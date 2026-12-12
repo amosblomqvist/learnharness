@@ -158,7 +158,7 @@ export function DeleteSessionBody({
 			</p>
 			<label
 				data-testid={TRACES_COPY.testid}
-				className="mt-4 flex cursor-pointer items-start gap-2.5 rounded-lg border border-border/60 px-4 py-3"
+				className="mt-4 flex cursor-pointer items-start gap-2.5 rounded-lg border border-border px-4 py-3"
 			>
 				<input
 					type="checkbox"
@@ -177,7 +177,7 @@ export function DeleteSessionBody({
 				<div
 					role="alert"
 					data-testid="delete-failure"
-					className="mt-3 rounded-sm border border-border/60 px-3 py-2 text-xs"
+					className="mt-3 rounded-sm border border-border px-3 py-2 text-xs"
 				>
 					<span className="text-foreground">{failure.error}</span>
 					<button

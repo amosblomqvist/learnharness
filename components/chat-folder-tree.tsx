@@ -322,7 +322,7 @@ export function ChatFolderRow({
 			}}
 			className={cn(
 				"group relative mb-0.5 flex w-full items-center rounded-lg py-1.5 pr-2 transition-colors cursor-pointer select-none text-muted-foreground hover:text-foreground hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-				selected && "bg-muted/20 ring-1 ring-border/50 text-foreground",
+				selected && "bg-muted/20 ring-1 ring-border text-foreground",
 				isOpen && !selected && "text-foreground",
 				dropIndicator === "inside" && "ring-2 ring-primary/80 bg-accent shadow-sm text-foreground",
 				dropIndicator === "before" && "border-t-2 border-primary pt-1 pb-1.5",
@@ -340,7 +340,7 @@ export function ChatFolderRow({
 						e.stopPropagation();
 						onToggle();
 					}}
-					className="flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground/70 transition-transform hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+					className="flex size-4 shrink-0 items-center justify-center rounded-[6px] text-muted-foreground/70 transition-transform hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
 				>
 					<ChevronRightIcon className={cn("size-3.5 transition-transform duration-150", isOpen && "rotate-90")} />
 				</button>
@@ -378,7 +378,7 @@ export function ChatFolderRow({
 									e.stopPropagation();
 									onNewSession();
 								}}
-								className="flex size-4 items-center justify-center rounded text-muted-foreground/70 transition-colors hover:bg-accent-foreground/10 hover:text-foreground cursor-pointer"
+								className="flex size-4 items-center justify-center rounded-[6px] text-muted-foreground/70 transition-colors hover:bg-accent-foreground/10 hover:text-foreground cursor-pointer"
 							>
 								<PlusIcon className="size-3" />
 							</button>
@@ -393,7 +393,7 @@ export function ChatFolderRow({
 									e.stopPropagation();
 									onOpenOptions(e);
 								}}
-								className="flex size-4 items-center justify-center rounded text-muted-foreground/70 transition-colors hover:bg-accent-foreground/10 hover:text-foreground cursor-pointer"
+								className="flex size-4 items-center justify-center rounded-[6px] text-muted-foreground/70 transition-colors hover:bg-accent-foreground/10 hover:text-foreground cursor-pointer"
 							>
 								<MoreVerticalIcon className="size-3" />
 							</button>
@@ -984,7 +984,7 @@ export function ChatFolderTree({
 					className={cn(
 						"transition-[border-color,background-color,color,min-height,opacity]",
 						draggedItem !== null || dropTarget?.id === "root"
-							? "mt-2 min-h-9 flex items-center justify-center rounded-md border-2 border-dashed border-border/80 bg-accent/20 px-3 py-2 text-center text-[11px] text-muted-foreground"
+							? "mt-2 min-h-9 flex items-center justify-center rounded-md border-2 border-dashed border-border bg-accent/20 px-3 py-2 text-center text-[11px] text-muted-foreground"
 							: "h-0 min-h-0 border-0 p-0 m-0 overflow-hidden opacity-0 pointer-events-none",
 						dropTarget?.id === "root" && "border-primary/90 bg-accent/40 text-foreground font-medium",
 					)}
@@ -1056,7 +1056,7 @@ export function ArchiveView({
 								e.stopPropagation();
 								onToggleFolder(folder.id);
 							}}
-							className="flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground/70 transition-transform hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+							className="flex size-4 shrink-0 items-center justify-center rounded-[6px] text-muted-foreground/70 transition-transform hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
 						>
 							<ChevronRightIcon className={cn("size-3.5 transition-transform duration-150", open && "rotate-90")} />
 						</button>
@@ -1088,7 +1088,7 @@ export function ArchiveView({
 										e.stopPropagation();
 										onRestoreFolder(folder.id);
 									}}
-									className="flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
+									className="flex items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
 								>
 									<RotateCcwIcon className="size-3" />
 									<span>Restore</span>
@@ -1104,7 +1104,7 @@ export function ArchiveView({
 										e.stopPropagation();
 										onContextMenuFolder(e, folder);
 									}}
-									className="flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
+									className="flex size-4 shrink-0 items-center justify-center rounded-[6px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
 								>
 									<MoreVerticalIcon className="size-3" />
 								</button>
@@ -1140,7 +1140,7 @@ export function ArchiveView({
 											e.stopPropagation();
 											onRestoreChat(c.id);
 										}}
-										className="absolute right-2 flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground group-hover:opacity-100 focus:opacity-100"
+										className="absolute right-2 flex items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[10px] text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground group-hover:opacity-100 focus:opacity-100"
 									>
 										<RotateCcwIcon className="size-3" />
 										<span>Restore</span>
@@ -1166,7 +1166,7 @@ export function ArchiveView({
 	return (
 		<div data-testid="archive-view" className="flex flex-col">
 			{/* Archive Header */}
-			<div className="flex items-center justify-between border-b border-border/40 pb-2 mb-2">
+			<div className="flex items-center justify-between border-b border-border pb-2 mb-2">
 				<button
 					type="button"
 					data-testid="archive-back-button"
@@ -1217,7 +1217,7 @@ export function ArchiveView({
 												e.stopPropagation();
 												onRestoreChat(c.id);
 											}}
-											className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground group-hover:opacity-100 focus:opacity-100"
+											className="flex items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[10px] text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground group-hover:opacity-100 focus:opacity-100"
 										>
 											<RotateCcwIcon className="size-3" />
 											<span>Restore</span>

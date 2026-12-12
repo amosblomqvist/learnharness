@@ -185,7 +185,7 @@ function CheatSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
 				className: "fixed inset-0 z-50 flex items-center justify-center bg-black/50",
 			}}
 			frame={<div
-				className="max-h-[80vh] w-full max-w-[36rem] overflow-y-auto overscroll-contain rounded-xl border bg-card p-5 shadow-lg"
+				className="max-h-[80vh] supports-[height:1dvh]:max-h-[80dvh] w-full max-w-[36rem] overflow-y-auto overscroll-contain rounded-xl border bg-card p-5 shadow-lg"
 				onClick={(e) => e.stopPropagation()}
 			/>}
 		>

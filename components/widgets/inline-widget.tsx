@@ -334,7 +334,7 @@ export function WidgetCard({ state, themeCss, actionError, onRetry, onRepair }: 
 				onClose={() => { setFullScreen(false); return "closed"; }}
 				aria-label={state.title}
 				backdropProps={{ className: "fixed inset-0 z-50 flex items-center justify-center bg-black/50" }}
-				frame={<div className="flex h-[90vh] w-[calc(100vw-2rem)] max-w-6xl flex-col rounded-xl border bg-card p-4 shadow-lg" onClick={(e) => e.stopPropagation()} />}
+				frame={<div className="flex h-[90vh] supports-[height:1dvh]:h-[90dvh] w-[calc(100vw-2rem)] max-w-6xl flex-col rounded-xl border bg-card p-4 shadow-lg" onClick={(e) => e.stopPropagation()} />}
 			>
 				<div className="mb-2 flex items-center justify-between gap-2">
 					<span className="truncate text-xs font-medium text-muted-foreground">{state.title}</span>

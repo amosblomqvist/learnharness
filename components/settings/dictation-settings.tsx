@@ -44,7 +44,7 @@ function DictationChoiceMenu({ label, selected, choices, placeholder, testid, di
 			menuClass="flex w-64 max-w-[calc(100vw-1rem)] flex-col gap-0.5 rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
 			onClose={reason => { setOpen(false); if (reason === "escape") triggerRef.current?.focus(); return "closed"; }}>
 			{choices.map(choice => <button type="button" key={choice.id} data-testid={`${testid}-${choice.id}`}
-				className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-card-foreground ${selected === choice.id ? "bg-muted/60" : ""}`}
+				className={`flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-card-foreground ${selected === choice.id ? "bg-muted/60" : ""}`}
 				onClick={() => { setOpen(false); triggerRef.current?.focus(); onPick(choice.id); }}>
 				<span>{choice.label}</span>{selected === choice.id && <span aria-hidden>✓</span>}
 			</button>)}

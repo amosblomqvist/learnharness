@@ -438,7 +438,7 @@ export function SessionRow({
 			className={cn(
 				"group relative mb-0.5 flex w-full items-center gap-1.5 rounded-lg py-1.5 pl-2.5 pr-2 text-left transition-colors hover:bg-muted/40 cursor-pointer",
 				active && "bg-accent text-foreground",
-				kbdSelected && !active && "bg-accent/40 ring-1 ring-border/80",
+				kbdSelected && !active && "bg-accent/40 ring-1 ring-border",
 			)}
 			style={style}
 		>
@@ -1462,7 +1462,7 @@ export function SessionsSidebar({
 								e.stopPropagation();
 								toggleFolder(folder.id);
 							}}
-							className="flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground/70 hover:text-foreground"
+							className="flex size-4 shrink-0 items-center justify-center rounded-[6px] text-muted-foreground/70 hover:text-foreground"
 						>
 							<ChevronRightIcon
 								className={cn("size-3.5 transition-transform duration-150", open && "rotate-90")}
@@ -1486,7 +1486,7 @@ export function SessionsSidebar({
 
 					<span
 						aria-label={`${count} ${count === 1 ? "item" : "items"}`}
-						className="text-[10px] tabular-nums font-mono text-muted-foreground/60 px-1 py-0.2 rounded bg-muted/30 shrink-0 select-none"
+						className="text-[10px] tabular-nums font-mono text-muted-foreground/60 px-1 py-0.2 rounded-[6px] bg-muted/30 shrink-0 select-none"
 					>
 						{count}
 					</span>
@@ -1499,7 +1499,7 @@ export function SessionsSidebar({
 							e.stopPropagation();
 							openFolderContext(e, folder);
 						}}
-						className="hidden group-hover:flex group-focus-within:flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent/80 hover:text-foreground cursor-pointer ml-1"
+						className="hidden group-hover:flex group-focus-within:flex size-5 shrink-0 items-center justify-center rounded-[6px] text-muted-foreground transition-colors hover:bg-accent/80 hover:text-foreground cursor-pointer ml-1"
 					>
 						<MoreVerticalIcon className="size-3" />
 					</button>
@@ -1625,7 +1625,7 @@ export function SessionsSidebar({
 								}}
 								placeholder="Search items…"
 								aria-label="Search items"
-								className="h-7 w-full rounded-md border-border/70 bg-background pl-7 pr-14 text-xs placeholder:text-muted-foreground/60 focus-visible:ring-1 focus-visible:ring-ring"
+								className="h-7 w-full rounded-md border-border bg-background pl-7 pr-14 text-xs placeholder:text-muted-foreground/60 focus-visible:ring-1 focus-visible:ring-ring"
 							/>
 							<SearchIcon className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground/70" />
 							{query ? (
@@ -1642,7 +1642,7 @@ export function SessionsSidebar({
 									<XIcon className="size-3" />
 								</button>
 							) : (
-								<kbd className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 rounded border border-border/60 bg-muted/40 px-1 py-0.5 text-[9px] font-mono text-muted-foreground/70 select-none">
+								<kbd className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 rounded border border-border bg-muted/40 px-1 py-0.5 text-[9px] font-mono text-muted-foreground/70 select-none">
 									{formatBinding(bindingForAction("sessions-search"))}
 								</kbd>
 							)}
@@ -1650,7 +1650,7 @@ export function SessionsSidebar({
 
 						{/* Compact Filters: All / Teaching / Practice */}
 						<div
-							className="flex h-7 items-center gap-0.5 rounded-full border border-border/70 bg-card/70 p-0.5 shadow-xs backdrop-blur"
+							className="flex h-7 items-center gap-0.5 rounded-full border border-border bg-card/70 p-0.5 shadow-xs backdrop-blur"
 							data-testid="session-kind-filter"
 							role="radiogroup"
 							aria-label="Filter sessions by kind"
@@ -1696,7 +1696,7 @@ export function SessionsSidebar({
 									<span className="min-w-0 flex-1 truncate">All Archived</span>
 									<span
 										aria-label={`${archivedChats.length} ${archivedChats.length === 1 ? "item" : "items"}`}
-										className="text-xs tabular-nums text-muted-foreground/70 px-1.5 py-0.5 rounded bg-muted/30"
+										className="text-xs tabular-nums text-muted-foreground/70 px-1.5 py-0.5 rounded-[6px] bg-muted/30"
 									>
 										{archivedChats.length}
 									</span>
@@ -1716,7 +1716,7 @@ export function SessionsSidebar({
 									<span className="min-w-0 flex-1 truncate">Unorganized</span>
 									<span
 										aria-label={`${unorganizedArchivedChatsCount} ${unorganizedArchivedChatsCount === 1 ? "item" : "items"}`}
-										className="text-xs tabular-nums text-muted-foreground/70 px-1.5 py-0.5 rounded bg-muted/30"
+										className="text-xs tabular-nums text-muted-foreground/70 px-1.5 py-0.5 rounded-[6px] bg-muted/30"
 									>
 										{unorganizedArchivedChatsCount}
 									</span>
@@ -1879,7 +1879,7 @@ export function SessionsSidebar({
 									}}
 									className="lh-new-session-option group flex items-start gap-2.5 rounded-lg p-2 text-left transition-[background-color,color,scale] duration-150 hover:bg-accent cursor-pointer active:scale-[0.99] motion-reduce:transition-none motion-reduce:active:scale-100"
 								>
-									<div className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border/60 bg-muted/40 group-hover:bg-accent-foreground/10 group-hover:border-border transition-colors">
+									<div className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-muted/40 group-hover:bg-accent-foreground/10 transition-colors">
 										<GraduationCapIcon className="size-3.5 text-foreground/80" />
 									</div>
 									<div className="flex flex-col min-w-0">
@@ -1897,7 +1897,7 @@ export function SessionsSidebar({
 									}}
 									className="lh-new-session-option group flex items-start gap-2.5 rounded-lg p-2 text-left transition-[background-color,color,scale] duration-150 hover:bg-accent cursor-pointer active:scale-[0.99] motion-reduce:transition-none motion-reduce:active:scale-100"
 								>
-									<div className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border/60 bg-muted/40 group-hover:bg-accent-foreground/10 group-hover:border-border transition-colors">
+									<div className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-muted/40 group-hover:bg-accent-foreground/10 transition-colors">
 										<DumbbellIcon className="size-3.5 text-foreground/80" />
 									</div>
 									<div className="flex flex-col min-w-0">
@@ -1931,7 +1931,7 @@ export function SessionsSidebar({
 				</PluginSidebarActions>
 
 				{/* Divider above Archive / Settings */}
-				<div className="mx-2 my-1 border-t border-border/40" />
+				<div className="mx-2 my-1 border-t border-border" />
 
 				{/* Archive navigation entry button */}
 				<div className="px-2 py-0.5">
@@ -1984,7 +1984,7 @@ export function SessionsSidebar({
 							setRenamingId(ctxChatId);
 							closeContextMenus();
 						}}
-						className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+						className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 					>
 						Rename
 					</button>
@@ -2003,7 +2003,7 @@ export function SessionsSidebar({
 							}
 							closeContextMenus();
 						}}
-						className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+						className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 					>
 						Move to…
 					</button>
@@ -2027,7 +2027,7 @@ export function SessionsSidebar({
 											}
 											closeContextMenus();
 										}}
-										className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+										className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 									>
 										Move up
 									</button>
@@ -2043,7 +2043,7 @@ export function SessionsSidebar({
 											}
 											closeContextMenus();
 										}}
-										className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+										className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 									>
 										Move down
 									</button>
@@ -2061,7 +2061,7 @@ export function SessionsSidebar({
 								void executeAction({ action: "archive", kind: "chat", id: chatId }, { organization, chats });
 							}
 						}}
-						className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+						className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 					>
 						Archive
 					</button>
@@ -2078,7 +2078,7 @@ export function SessionsSidebar({
 							a.click();
 							a.remove();
 						}}
-						className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+						className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 					>
 						Export as Markdown…
 					</button>
@@ -2090,13 +2090,13 @@ export function SessionsSidebar({
 							if (target) setDeleting(target);
 							closeContextMenus();
 						}}
-						className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-destructive transition-colors hover:bg-destructive/10 hover:text-destructive cursor-pointer"
+						className="flex items-center rounded-md px-2.5 py-1.5 text-left text-destructive transition-colors hover:bg-destructive/10 hover:text-destructive cursor-pointer"
 					>
 						Delete…
 					</button>
 					{chats?.some((c) => c.id === ctxChatId && c.kind !== "practice") && (
 						<>
-							<div className="my-0.5 border-t border-border/60" aria-hidden="true" />
+							<div className="my-0.5 border-t border-border" aria-hidden="true" />
 							<CoverageMenuBlock chatId={ctxChatId} />
 						</>
 					)}
@@ -2119,7 +2119,7 @@ export function SessionsSidebar({
 							closeContextMenus();
 							router.push(ctxWorkspaceTarget?.kind === "plugin-page" ? pluginPagePath(ctxWorkspaceTarget) : `/workspaces/${id}`);
 						}}
-						className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+						className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 					>
 						Open
 					</button>
@@ -2130,7 +2130,7 @@ export function SessionsSidebar({
 							setRenamingId(ctxWorkspaceId);
 							closeContextMenus();
 						}}
-						className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+						className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 					>
 						Rename
 					</button>
@@ -2149,7 +2149,7 @@ export function SessionsSidebar({
 							}
 							closeContextMenus();
 						}}
-						className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+						className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 					>
 						Move to…
 					</button>
@@ -2173,7 +2173,7 @@ export function SessionsSidebar({
 											}
 											closeContextMenus();
 										}}
-										className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+										className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 									>
 										Move up
 									</button>
@@ -2189,7 +2189,7 @@ export function SessionsSidebar({
 											}
 											closeContextMenus();
 										}}
-										className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+										className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 									>
 										Move down
 									</button>
@@ -2207,7 +2207,7 @@ export function SessionsSidebar({
 								void executeAction({ action: "archive", kind: ctxWorkspaceTarget?.kind === "plugin-page" ? "plugin-page" : "workspace", id: wsId }, { organization, chats });
 							}
 						}}
-						className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+						className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 					>
 						Archive
 					</button>
@@ -2220,7 +2220,7 @@ export function SessionsSidebar({
 							else if (target && target.kind === "plugin-page") setDeletingPluginPage(target);
 							closeContextMenus();
 						}}
-						className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-destructive transition-colors hover:bg-destructive/10 hover:text-destructive cursor-pointer"
+						className="flex items-center rounded-md px-2.5 py-1.5 text-left text-destructive transition-colors hover:bg-destructive/10 hover:text-destructive cursor-pointer"
 					>
 						Delete…
 					</button>
@@ -2255,7 +2255,7 @@ export function SessionsSidebar({
 												organization && chats ? { organization, chats } : undefined,
 											);
 										}}
-										className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+										className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 									>
 										Restore folder
 									</button>
@@ -2274,7 +2274,7 @@ export function SessionsSidebar({
 											}
 											closeContextMenus();
 										}}
-										className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+										className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 									>
 										Restore to…
 									</button>
@@ -2285,7 +2285,7 @@ export function SessionsSidebar({
 											if (targetFolder) setDeletingFolder(targetFolder);
 											closeContextMenus();
 										}}
-										className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-destructive transition-colors hover:bg-destructive/10 hover:text-destructive cursor-pointer"
+										className="flex items-center rounded-md px-2.5 py-1.5 text-left text-destructive transition-colors hover:bg-destructive/10 hover:text-destructive cursor-pointer"
 									>
 										Delete folder…
 									</button>
@@ -2303,7 +2303,7 @@ export function SessionsSidebar({
 										closeContextMenus();
 										void createFolder("New folder", fId);
 									}}
-									className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+									className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 								>
 									New subfolder…
 								</button>
@@ -2314,7 +2314,7 @@ export function SessionsSidebar({
 										setRenamingFolderId(ctxFolderId);
 										closeContextMenus();
 									}}
-									className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+									className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 								>
 									Rename
 								</button>
@@ -2333,7 +2333,7 @@ export function SessionsSidebar({
 										}
 										closeContextMenus();
 									}}
-									className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+									className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 								>
 									Move to…
 								</button>
@@ -2357,7 +2357,7 @@ export function SessionsSidebar({
 														}
 														closeContextMenus();
 													}}
-													className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+													className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 												>
 													Move up
 												</button>
@@ -2373,7 +2373,7 @@ export function SessionsSidebar({
 														}
 														closeContextMenus();
 													}}
-													className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+													className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 												>
 													Move down
 												</button>
@@ -2391,7 +2391,7 @@ export function SessionsSidebar({
 											void executeAction({ action: "archive", kind: "folder", id: fId }, { organization, chats });
 										}
 									}}
-									className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+									className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 								>
 									Archive folder
 								</button>
@@ -2422,7 +2422,7 @@ export function SessionsSidebar({
 												closeContextMenus();
 											}}
 											className={cn(
-												"flex items-center rounded-lg px-2.5 py-1.5 text-left transition-colors",
+												"flex items-center rounded-md px-2.5 py-1.5 text-left transition-colors",
 												!isFolderEmpty
 													? "opacity-40 cursor-not-allowed text-muted-foreground"
 													: "text-destructive hover:bg-destructive/10 hover:text-destructive cursor-pointer",

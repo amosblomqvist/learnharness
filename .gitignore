@@ -34,3 +34,4 @@ xai-credentials.json*
 # Claude Code: agent worktrees and personal overrides
 .claude/worktrees/
 .claude/settings.local.json
+.t3/

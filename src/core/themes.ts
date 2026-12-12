@@ -39,6 +39,11 @@ export const THEME_COLOR_KEYS = [
 export type ThemeColorKey = (typeof THEME_COLOR_KEYS)[number];
 /** A full palette: every key, each a #hex. */
 export type ThemeColors = Record<ThemeColorKey, string>;
+/** A theme's palette with the user's overrides merged in. */
+export type EffectiveColors = ThemeColors & {
+	/** Set when `border` is the user's override, not the theme's color. */
+	borderOverridden?: true;
+};
 
 /** The keys whose override lives in `appearance.colors` — the other three
  *  keep their pre-theme homes (`background`, `mdRendering.boldColor` and
@@ -65,6 +70,9 @@ export interface ThemeFile {
 	name: string;
 	mode: ThemeMode;
 	colors: ThemeColors;
+	/** Set on an export when `colors.border` is the user's border override;
+	 *  importing restores it as that override. */
+	borderOverride?: true;
 }
 
 /** A theme in the catalog: a preset (`builtin`) or an imported file,
@@ -100,7 +108,9 @@ export function parseThemeFile(raw: unknown): { ok: true; theme: ThemeFile } | {
 		if (!isHex(c[key])) return { ok: false, error: `colors.${key} must be a #hex color` };
 		colors[key] = c[key];
 	}
-	return { ok: true, theme: { name: r.name.trim(), mode: r.mode, colors } };
+	const theme: ThemeFile = { name: r.name.trim(), mode: r.mode, colors };
+	if (r.borderOverride === true) theme.borderOverride = true;
+	return { ok: true, theme };
 }
 
 /** The sanitizer form: the theme, or null when anything is off. */
@@ -222,12 +232,13 @@ export function resolveTheme(id: string | null | undefined, customs: readonly Th
 
 /** The single place the two override homes merge onto the theme: the
  *  legacy keys (`background`, `mdRendering.boldColor/italicColor`) and
- *  `colors`. A null/absent override = the theme's color. */
+ *  `colors`. A null/absent override = the theme's color. A border override
+ *  is also flagged, because themeVars only paints lines with a user's. */
 export function effectiveColors(
 	theme: ThemeFile,
 	appearance: Pick<AppearanceSettings, "background" | "colors" | "mdRendering"> | undefined,
-): ThemeColors {
-	const out: ThemeColors = { ...theme.colors };
+): EffectiveColors {
+	const out: EffectiveColors = { ...theme.colors };
 	if (!appearance) return out;
 	if (isHex(appearance.background)) out.background = appearance.background;
 	if (isHex(appearance.mdRendering?.boldColor)) out.bold = appearance.mdRendering.boldColor;
@@ -236,6 +247,7 @@ export function effectiveColors(
 		const v = appearance.colors?.[key];
 		if (isHex(v)) out[key] = v;
 	}
+	if (isHex(appearance.colors?.border)) out.borderOverridden = true;
 	return out;
 }
 
@@ -254,8 +266,12 @@ const HOVER_STEP = 14;
 /** THE adapter: 12 theme colors → the CSS variables set on <html>.
  *  `--accent` stays the shadcn HOVER surface (derived from `surface`, so
  *  hovers never turn the highlight color); the theme's accent is
- *  `--lh-accent` (ring, toggles, the selected theme card). */
-export function themeVars(c: ThemeColors, mode: ThemeMode): Record<string, string> {
+ *  `--lh-accent` (ring, toggles, the selected theme card). UI lines
+ *  (`--border`, `--input`) are the text color at 12%, unless the user set a
+ *  border color in Settings, which wins. The theme's own `border` color is
+ *  not used for them. */
+export function themeVars(c: EffectiveColors, mode: ThemeMode): Record<string, string> {
+	const line = c.borderOverridden ? c.border : "color-mix(in oklab, var(--foreground) 12%, transparent)";
 	return {
 		"--background": c.background,
 		"--foreground": c.text,
@@ -272,8 +288,8 @@ export function themeVars(c: ThemeColors, mode: ThemeMode): Record<string, strin
 		"--accent": shiftHex(c.surface, mode === "dark" ? HOVER_STEP : -HOVER_STEP),
 		"--accent-foreground": c.text,
 		"--destructive": c.error,
-		"--border": c.border,
-		"--input": c.border,
+		"--border": line,
+		"--input": line,
 		"--ring": c.accent,
 		"--lh-accent": c.accent,
 		"--lh-line-strong": c.text,
@@ -287,7 +303,10 @@ export function themeVars(c: ThemeColors, mode: ThemeMode): Record<string, strin
 }
 
 /** Export: the active theme with every override applied — importing the
- *  file back reproduces exactly what is on screen. */
+ *  file back reproduces exactly what is on screen. A user border override
+ *  is flagged, so the import can tell it from the theme's own `border`
+ *  (which never paints the lines). */
 export function exportThemeFile(theme: ThemeFile, appearance: AppearanceSettings | undefined): ThemeFile {
-	return { name: theme.name, mode: theme.mode, colors: effectiveColors(theme, appearance) };
+	const { borderOverridden, ...colors } = effectiveColors(theme, appearance);
+	return { name: theme.name, mode: theme.mode, colors, ...(borderOverridden ? { borderOverride: true } : {}) };
 }

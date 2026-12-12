@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { HostDialog } from "@/components/host-dialog";
 import { MenuShell } from "@/components/menu-shell";
+import { overflowXRef } from "@/components/overflow-x-ref";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { ThinSelect } from "@/components/settings/controls";
 import { cn } from "@/lib/utils";
@@ -123,7 +124,7 @@ export function TeachingStylePicker({ styles, hiddenBuiltins = [], loaded = true
 	};
 
 	return (
-		<div data-testid="teaching-style-picker" className="-mx-1 -mt-1 mb-2 flex gap-2 overflow-x-auto p-1">
+		<div ref={overflowXRef} data-testid="teaching-style-picker" className="lh-fade-x -mx-1 -mt-1 mb-2 flex gap-2 overflow-x-auto p-1">
 			{styles.length > 0 && (
 				<div ref={groupRef} role="radiogroup" aria-label="Teaching style" onKeyDown={move} className="flex gap-2">
 					{styles.map((style) => (
@@ -206,7 +207,7 @@ function StyleCard({ style, selected, onSelect, onEdit, onDuplicate, onDelete }:
 		return () => document.removeEventListener("pointerdown", onPointerDown);
 	}, [menuOpen, interactions, menuTestid]);
 
-	const item = "flex w-full cursor-pointer items-center rounded-md px-2.5 py-1.5 text-left text-xs text-card-foreground transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none";
+	const item = "flex w-full cursor-pointer items-center rounded-lg px-2.5 py-1.5 text-left text-xs text-card-foreground transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none";
 	const act = (fn: () => void) => () => { setMenuOpen(false); fn(); };
 
 	return (

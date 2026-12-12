@@ -73,7 +73,7 @@ export function TopicGranularitySlider({
 			{/* Interactive Track Area */}
 			<div className="relative flex h-4 items-center">
 				{/* Background track line */}
-				<div className="relative h-1 w-full rounded-full bg-border/80">
+				<div className="relative h-1 w-full rounded-full bg-border">
 					{/* Active progress fill */}
 					<div
 						className="absolute left-0 top-0 h-1 rounded-full bg-foreground/60 transition-[width] duration-200 ease-out"
