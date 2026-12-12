@@ -77,7 +77,7 @@ import type { SearchProvider } from "../src/core/search.ts";
 import { PATHS } from "../config.ts";
 import { projectView as projectNative } from "../src/core/view.ts";
 import { subscribe } from "../src/core/events.ts";
-import type { LhMessage } from "../src/core/native-messages.ts";
+import { newPlanBlockMessage, newUserSteer, type LhMessage } from "../src/core/native-messages.ts";
 import type { SteerInput, TurnInput } from "../src/core/input-events.ts";
 
 const JOBS_DIR = path.join(PATHS.data, "jobs");
@@ -1013,6 +1013,34 @@ describe("wake pipeline (src/server/jobs.ts)", () => {
 
 		await deliverJobResult(handoff);
 		assert.equal(fired, 0, "already delivered — the pump resolves without firing a wake");
+	});
+
+	it("holds a finished job while the initial teaching plan waits for the learner", async () => {
+		const { chatId, jobId, steer } = setup();
+		let fired = 0;
+		setTurnRunner(async () => {
+			fired++;
+			return 200;
+		});
+
+		const plan = nativeToolMessages("teach me calc", "plan_init", "plan-call", {});
+		const messages = [
+			...nativeToolMessages("teach me calc", "probe_done", "probe-call", { ok: true }),
+			...plan.slice(1).map((message) => ({ ...message, id: `plan-${message.id}` })),
+			newPlanBlockMessage("plan-call", {}),
+		];
+		chatStore.saveMessages(chatId, messages);
+		const delivery = deliverJobResult(steer);
+		await delay(1200);
+		assert.equal(fired, 0, "background work cannot start the teaching turn");
+		assert.equal(jobStore.getJob(jobId)!.delivery?.status, "pending");
+
+		const replied = [...messages, newUserSteer("That plan works for me", "plan-accepted")];
+		chatStore.saveMessages(chatId, replied);
+		settleSteers(chatId, replied);
+		await waitFor(() => fired === 1, 8000, "wake after the learner replies");
+		await delivery;
+		assert.equal(jobStore.getJob(jobId)!.delivery?.status, "delivered");
 	});
 
 	it("delivers: fires the turn runner with the record + steer, then flips the job done", async () => {
