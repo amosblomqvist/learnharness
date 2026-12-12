@@ -70,6 +70,8 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginAgentService](plugin-agents.md#pluginagentservice) | `plugin-agents` |
 | [PluginAgentSnapshot](plugin-agents.md#pluginagentsnapshot) | `plugin-agents` |
 | [PluginAgentTool](plugin-agents.md#pluginagenttool) | `plugin-agents` |
+| [PluginAnsweredOption](plugin-ui.md#pluginansweredoption) | `plugin-ui` |
+| [PluginAnsweredOptionsProps](plugin-ui.md#pluginansweredoptionsprops) | `plugin-ui` |
 | [PluginBackendContext](plugins.md#pluginbackendcontext) | `plugins` |
 | [PluginBackendModule](plugins.md#pluginbackendmodule) | `plugins` |
 | [PluginBackgroundMeta](plugin-workers.md#pluginbackgroundmeta) | `plugin-workers` |
@@ -82,13 +84,21 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginButtonColorState](plugin-ui.md#pluginbuttoncolorstate) | `plugin-ui` |
 | [PluginButtonProps](plugin-ui.md#pluginbuttonprops) | `plugin-ui` |
 | [PluginCallPurpose](plugin-agents.md#plugincallpurpose) | `plugin-agents` |
+| [PluginCheckboxProps](plugin-ui.md#plugincheckboxprops) | `plugin-ui` |
+| [PluginChoiceContent](plugin-ui.md#pluginchoicecontent) | `plugin-ui` |
+| [PluginChoiceOption](plugin-ui.md#pluginchoiceoption) | `plugin-ui` |
 | [PluginCleanup](plugins.md#plugincleanup) | `plugins` |
 | [PluginCodeBlockProps](plugins.md#plugincodeblockprops) | `plugins` |
 | [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer) | `plugins` |
 | [PluginComposerProps](plugin-ui.md#plugincomposerprops) | `plugin-ui` |
+| [PluginConfidencePickerProps](plugin-ui.md#pluginconfidencepickerprops) | `plugin-ui` |
+| [PluginConfidenceReadoutProps](plugin-ui.md#pluginconfidencereadoutprops) | `plugin-ui` |
+| [PluginConfidenceValue](plugin-ui.md#pluginconfidencevalue) | `plugin-ui` |
 | [PluginDialogProps](plugin-ui.md#plugindialogprops) | `plugin-ui` |
 | [PluginDictationHandle](plugin-ui.md#plugindictationhandle) | `plugin-ui` |
 | [PluginDictationProps](plugin-ui.md#plugindictationprops) | `plugin-ui` |
+| [PluginDisclosureProps](plugin-ui.md#plugindisclosureprops) | `plugin-ui` |
+| [PluginFocusableWidgetHandle](plugin-ui.md#pluginfocusablewidgethandle) | `plugin-ui` |
 | [PluginFrontendContext](plugins.md#pluginfrontendcontext) | `plugins` |
 | [PluginFrontendModule](plugins.md#pluginfrontendmodule) | `plugins` |
 | [PluginGraphFileData](plugins.md#plugingraphfiledata) | `plugins` |
@@ -96,6 +106,7 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginInferenceOptions](plugins.md#plugininferenceoptions) | `plugins` |
 | [PluginInferenceRequest](plugins.md#plugininferencerequest) | `plugins` |
 | [PluginInfo](plugins.md#plugininfo) | `plugins` |
+| [PluginInputProps](plugin-ui.md#plugininputprops) | `plugin-ui` |
 | [PluginInstructions](plugins.md#plugininstructions) | `plugins` |
 | [PluginKnowledgePickerProps](plugin-ui.md#pluginknowledgepickerprops) | `plugin-ui` |
 | [PluginLearningData](plugins.md#pluginlearningdata) | `plugins` |
@@ -108,8 +119,10 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginModelValue](plugin-ui.md#pluginmodelvalue) | `plugin-ui` |
 | [PluginNativeQuestionViewDraft](plugin-view-context.md#pluginnativequestionviewdraft) | `plugin-view-context` |
 | [PluginNotification](plugins.md#pluginnotification) | `plugins` |
+| [PluginOptionListProps](plugin-ui.md#pluginoptionlistprops) | `plugin-ui` |
 | [PluginPageActionContext](plugins.md#pluginpageactioncontext) | `plugins` |
 | [PluginPendingInput](plugin-agents.md#pluginpendinginput) | `plugin-agents` |
+| [PluginPopoverProps](plugin-ui.md#pluginpopoverprops) | `plugin-ui` |
 | [PluginProblemEditorHandle](plugin-problems.md#pluginproblemeditorhandle) | `plugin-problems` |
 | [PluginProblemEditorProps](plugin-problems.md#pluginproblemeditorprops) | `plugin-problems` |
 | [PluginProblemInput](plugin-problems.md#pluginprobleminput) | `plugin-problems` |
@@ -145,12 +158,22 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginQuestionValidationContext](plugin-questions.md#pluginquestionvalidationcontext) | `plugin-questions` |
 | [PluginQuestionValidationResult](plugin-questions.md#pluginquestionvalidationresult) | `plugin-questions` |
 | [PluginQuestionVariant](plugin-questions.md#pluginquestionvariant) | `plugin-questions` |
+| [PluginRegisteredSidePanel](plugins.md#pluginregisteredsidepanel) | `plugins` |
+| [PluginSelection](plugins.md#pluginselection) | `plugins` |
+| [PluginSelectionAction](plugins.md#pluginselectionaction) | `plugins` |
+| [PluginSelectionSource](plugins.md#pluginselectionsource) | `plugins` |
+| [PluginSelectOption](plugin-ui.md#pluginselectoption) | `plugin-ui` |
+| [PluginSelectProps](plugin-ui.md#pluginselectprops) | `plugin-ui` |
 | [PluginSessionViewContext](plugin-view-context.md#pluginsessionviewcontext) | `plugin-view-context` |
 | [PluginSessionViewInput](plugin-view-context.md#pluginsessionviewinput) | `plugin-view-context` |
 | [PluginSettingsRegistration](plugins.md#pluginsettingsregistration) | `plugins` |
 | [PluginSettingsRow](plugin-ui.md#pluginsettingsrow) | `plugin-ui` |
 | [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema) | `plugin-ui` |
 | [PluginShortcutViewScope](plugin-shortcuts.md#pluginshortcutviewscope) | `plugin-shortcuts` |
+| [PluginSidePanelContext](plugins.md#pluginsidepanelcontext) | `plugins` |
+| [PluginSidePanelProps](plugin-ui.md#pluginsidepanelprops) | `plugin-ui` |
+| [PluginSidePanelRegistration](plugins.md#pluginsidepanelregistration) | `plugins` |
+| [PluginSliderProps](plugin-ui.md#pluginsliderprops) | `plugin-ui` |
 | [PluginStandardComposerProps](plugin-ui.md#pluginstandardcomposerprops) | `plugin-ui` |
 | [PluginSubmission](plugin-submissions.md#pluginsubmission) | `plugin-submissions` |
 | [PluginSubmissionChannel](plugin-submissions.md#pluginsubmissionchannel) | `plugin-submissions` |
@@ -167,11 +190,16 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginTaskRecord](plugin-workers.md#plugintaskrecord) | `plugin-workers` |
 | [PluginTaskSnapshot](plugin-workers.md#plugintasksnapshot) | `plugin-workers` |
 | [PluginTaskStatus](plugin-workers.md#plugintaskstatus) | `plugin-workers` |
+| [PluginTextareaProps](plugin-ui.md#plugintextareaprops) | `plugin-ui` |
+| [PluginTextFieldProps](plugin-ui.md#plugintextfieldprops) | `plugin-ui` |
 | [PluginThinkingPickerProps](plugin-ui.md#pluginthinkingpickerprops) | `plugin-ui` |
+| [PluginToggleProps](plugin-ui.md#plugintoggleprops) | `plugin-ui` |
 | [PluginToolContext](plugins.md#plugintoolcontext) | `plugins` |
 | [PluginToolRenderer](plugins.md#plugintoolrenderer) | `plugins` |
 | [PluginToolRenderProps](plugins.md#plugintoolrenderprops) | `plugins` |
 | [PluginTools](plugins.md#plugintools) | `plugins` |
+| [PluginTopBarItem](plugins.md#plugintopbaritem) | `plugins` |
+| [PluginTopBarMountContext](plugins.md#plugintopbarmountcontext) | `plugins` |
 | [PluginTreeColumn](plugin-tree.md#plugintreecolumn) | `plugin-tree` |
 | [PluginTreeContent](plugin-tree.md#plugintreecontent) | `plugin-tree` |
 | [PluginTreeProps](plugin-tree.md#plugintreeprops) | `plugin-tree` |
@@ -256,4 +284,4 @@ These are reachable through public data, event, inheritance or helper-type relat
 
 Standard JavaScript/DOM types (`Promise`, `AbortSignal`, `File`, `HTMLElement`, and utility types) use their standard contracts. Pi model/messages/tools and TypeBox schemas use the exact peer versions declared by the bundled SDK's `package.json`. Supply those peers when typechecking; they are development types, not permission to import private LearnHarness runtime modules.
 
-Coverage: **140 public types**, **57 supporting declarations**, **898 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.
+Coverage: **168 public types**, **57 supporting declarations**, **1027 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { ANTIGRAVITY_MINIMUM_VERSION, parseAntigravityVersion, type AntigravityStatus, type ModelCatalogHttpRefreshResponse, type ModelCatalogHttpResponse } from "@/src/core";
+import { ANTIGRAVITY_MINIMUM_VERSION, parseAntigravityVersion, type AntigravityStatus, type ModelCatalogHttpRefreshResponse, type ModelCatalogHttpResponse, type ModelCatalogRefreshOutcome } from "@/src/core";
 import { onSettingsSaved } from "@/components/settings-signal";
 
 export const MODEL_CATALOG_LOAD_ERROR = "Model catalog could not be loaded. Check the connection and retry.";
@@ -64,7 +64,18 @@ function fetchCatalog(revalidate = false, discoverAntigravity = true): void {
 		.finally(() => { if (generation === catalogGeneration) catalogInflight = undefined; });
 }
 
-/** Explicit settings action, separate from ordinary reads/rereads. */
+/** Status copy for the explicit pi.dev refresh, shared by the Agent
+ *  settings row and the model menu's no-match state. */
+export const CATALOG_REFRESH_MESSAGES: Record<ModelCatalogRefreshOutcome | "pending" | "failed", string> = {
+	pending: "Refreshing…",
+	updated: "Model catalog updated.",
+	unchanged: "No catalog changes found.",
+	"no-providers": "No configured providers support catalog refresh.",
+	failed: "Could not refresh. Your current catalog is still available.",
+};
+
+/** Explicit user action (Agent settings row or the model menu's no-match
+ *  state), separate from ordinary reads/rereads. */
 export async function refreshRemoteModelCatalog() {
 	const generation = catalogGeneration;
 	const response = await fetch("/api/models", { method: "POST" });

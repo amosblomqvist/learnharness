@@ -7,7 +7,7 @@ import { createFixture, type MountRecord } from "./fixture.ts";
 
 const defaults = { selectionEnabled: false, selectedOccurrenceKeys: [], expanded: { "example-folder": true, "another-folder": true }, draft: "Local draft", lastCallback: "none" };
 function mounted() {
-  const f = createFixture(); const dispose = mountGallery(f.root, f.context, f.controller.signal);
+  const f = createFixture(); const dispose = mountGallery(f.root, f.context, f.controller.signal, f.panels);
   return { ...f, dispose };
 }
 function rows(tree: MountRecord): PluginTreeRow[] {

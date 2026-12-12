@@ -75,12 +75,48 @@ describe("GET /api/chats/:id/markdown", () => {
 		assert.match(body, /The key connects them\./);
 	});
 
-	it("an unsalvageable title falls back to 'session'", async () => {
+	it("a title without ASCII letters gets the session fallback but keeps its UTF-8 name", async () => {
 		const chat = createChat("日本語"); // no ascii alphanumerics survive the slug
 		saveMessages(chat.id, [{ id: "m1", role: "user", content: "hello" }]);
 		const res = await GET(new Request("http://x/api"), { params: Promise.resolve({ id: chat.id }) });
 		assert.equal(res.status, 200);
-		assert.ok((res.headers.get("content-disposition") ?? "").includes('filename="session.md"'));
+		const disposition = res.headers.get("content-disposition") ?? "";
+		assert.ok(disposition.includes('filename="session.md"'));
+		const encoded = disposition.match(/filename\*=UTF-8''(\S+)/)?.[1] ?? "";
+		assert.equal(decodeURIComponent(encoded), "日本語.md");
+	});
+
+	it("a symbol-only title falls back to session in both filenames", async () => {
+		const chat = createChat("🧮 / …");
+		const res = await GET(new Request("http://x/api"), { params: Promise.resolve({ id: chat.id }) });
+		assert.equal(res.status, 200);
+		const disposition = res.headers.get("content-disposition") ?? "";
+		assert.ok(disposition.includes('filename="session.md"'));
+		const encoded = disposition.match(/filename\*=UTF-8''(\S+)/)?.[1] ?? "";
+		assert.equal(decodeURIComponent(encoded), "session.md");
+	});
+
+	it("non-Latin titles keep their letters in the UTF-8 filename", async () => {
+		const chat = createChat("🧮 Emoji 数学 العربية title");
+		const res = await GET(new Request("http://x/api"), { params: Promise.resolve({ id: chat.id }) });
+		const disposition = res.headers.get("content-disposition") ?? "";
+		assert.ok(disposition.includes('filename="emoji-title.md"'), "ASCII fallback for old clients");
+		const encoded = disposition.match(/filename\*=UTF-8''(\S+)/)?.[1] ?? "";
+		assert.equal(decodeURIComponent(encoded), "emoji-数学-العربية-title.md");
+	});
+
+	it("a long title is capped to a valid filename length", async () => {
+		// U+20000 is a letter outside the BMP: 4 bytes in UTF-8, 2 UTF-16 code units.
+		const letter = "𠀀";
+		const chat = createChat("a" + letter.repeat(100) + " word ".repeat(150));
+		const res = await GET(new Request("http://x/api"), { params: Promise.resolve({ id: chat.id }) });
+		const disposition = res.headers.get("content-disposition") ?? "";
+		const plain = disposition.match(/filename="([^"]+)"/)?.[1] ?? "";
+		const encoded = disposition.match(/filename\*=UTF-8''(\S+)/)?.[1] ?? "";
+		assert.ok(plain.startsWith("a-word-word-") && plain.length <= 63, `plain name capped: ${plain.length}`);
+		const unicode = decodeURIComponent(encoded);
+		assert.equal(unicode, "a" + letter.repeat(59) + ".md");
+		assert.ok(Buffer.byteLength(unicode) <= 255, "decoded name fits the filename limit");
 	});
 
 	it("exports a practice learner's recorded working", async () => {

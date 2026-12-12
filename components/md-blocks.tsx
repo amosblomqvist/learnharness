@@ -359,11 +359,142 @@ export function MarkdownBlockquote(props: ComponentProps<"blockquote"> & ExtraPr
 
 // ─── Tables (the Streamdown `table` override) ────────────────────────────────
 
+type HastElement = NonNullable<ExtraProps["node"]>;
+
+/** Literal entity-like text must not decode to a different character on paste. */
+function escapeEntityText(value: string): string {
+	return value.replace(/&(?=#?[0-9A-Za-z]+;)/g, "\\&");
+}
+
+/** Literal cell text, escaped so a pasted copy reads it back as text: no
+ *  emphasis, links, math, entities or HTML out of what was plain. Encode
+ *  `]` as an entity, not `\]` (a legacy display-math delimiter here), so it
+ *  also preserves text within link and image labels. */
+function escapeMarkdownText(value: string): string {
+	const escaped = value
+		.replace(/[\\`*~[<>$|]/g, "\\$&")
+		.replace(/(^|[^\p{L}\p{N}])_|_(?=$|[^\p{L}\p{N}])/gu, (match) => match.replace("_", "\\_"));
+	return escapeEntityText(escaped).replace(/\]/g, "&#93;");
+}
+
+/** A link or image destination: bare when that parses back unchanged, else
+ *  the angle-bracket form (which allows spaces and parentheses). */
+function markdownDestination(url: string): string {
+	return escapeEntityText((/^[^\s()<>\\]*$/.test(url) ? url : `<${url.replace(/[\\<>]/g, "\\$&")}>`).replace(/\|/g, "\\|"));
+}
+
+function markdownTitle(title: unknown): string {
+	return typeof title === "string" && title ? ` "${escapeEntityText(title.replace(/["\\|]/g, "\\$&"))}"` : "";
+}
+
+/** TeX is already source, unlike literal text. In particular an escaped
+ *  pipe from the original table is still escaped in dataTex. Add a slash
+ *  only before pipes preceded by an even number of slashes, or the copied
+ *  cell will split. Fence with a longer dollar run when the TeX has dollars
+ *  of its own (as with inline math written with two dollar signs). */
+function markdownTableMath(source: string): string {
+	const value = source.replace(/(?<!\\)(?:\\\\)*\|/g, run => run.slice(0, -1) + "\\|");
+	const fence = "$".repeat(Math.max(0, ...(value.match(/\$+/g) ?? []).map(run => run.length)) + 1);
+	const pad = /^\$|\$$|^ .* $/.test(value) ? " " : "";
+	return `${fence}${pad}${value}${pad}${fence}`;
+}
+
+/** The corner copy for tables: the table's hast node back to GFM Markdown,
+ *  keeping inline code, emphasis, strikethrough, links, images, footnote
+ *  references, math and alignment; plain text is escaped so it stays plain.
+ *  Elements with no Markdown form (inline HTML such as kbd) keep their text.
+ *  Not the DOM: rendered links lose their href (link-safety buttons).
+ *  Transcript math stamps its raw TeX on the HTML-only KaTeX node. */
+export function tableNodeToMarkdown(node: HastElement): string {
+	const elements = (element: HastElement) => element.children.filter((child): child is HastElement => child.type === "element");
+	const text = (element: HastElement): string => element.children
+		.map(child => child.type === "text" ? child.value : child.type === "element" ? text(child) : "").join("");
+	const annotationTex = (element: HastElement): string | undefined => {
+		if (element.tagName === "annotation" && element.properties?.encoding === "application/x-tex") return text(element);
+		for (const child of elements(element)) {
+			const source = annotationTex(child);
+			if (source !== undefined) return source;
+		}
+		return undefined;
+	};
+	const hasClass = (element: HastElement, name: string) => String(element.properties?.className ?? "").split(/[,\s]+/).includes(name);
+	const inline = (element: HastElement): string => {
+		if (hasClass(element, "katex")) {
+			const source = element.properties?.dataTex;
+			const tex = typeof source === "string" ? source : annotationTex(element);
+			if (tex?.trim()) return markdownTableMath(tex);
+			// No source: copy the visual text, not an empty math span or
+			// a second copy from legacy MathML markup.
+			return escapeMarkdownText(text(elements(element).find(child => hasClass(child, "katex-html")) ?? element));
+		}
+		if (element.tagName === "code") {
+			const value = text(element).replace(/\r\n?|\n/g, " ");
+			const fence = "`".repeat(Math.max(0, ...(value.match(/`+/g) ?? []).map(run => run.length)) + 1);
+			const pad = /^`|`$/.test(value) || (/^ .* $/.test(value) && /[^ ]/.test(value));
+			return `${fence}${pad ? " " : ""}${value.replace(/\|/g, "\\|")}${pad ? " " : ""}${fence}`;
+		}
+		if (element.tagName === "img") {
+			const src = element.properties?.src;
+			const alt = escapeMarkdownText(String(element.properties?.alt ?? ""));
+			return typeof src === "string" && src ? `![${alt}](${markdownDestination(src)}${markdownTitle(element.properties?.title)})` : alt;
+		}
+		if (element.tagName === "a" && element.properties?.dataFootnoteRef !== undefined) {
+			// GFM footnote reference (`[^label]`): the label is the id after
+			// the generated `#…fn-` prefix of its href.
+			const label = /fn-(.+)$/.exec(String(element.properties?.href ?? ""))?.[1];
+			if (label) {
+				try {
+					return `[^${decodeURIComponent(label).replace(/\|/g, "\\|")}]`;
+				} catch {
+					// A malformed reference must not prevent copying the table.
+					return escapeMarkdownText(text(element));
+				}
+			}
+		}
+		const content = element.children.map(child =>
+			child.type === "text" ? escapeMarkdownText(child.value) : child.type === "element" ? inline(child) : ""
+		).join("");
+		switch (element.tagName) {
+			// An empty mark would paste as stray delimiters (`****`), not as
+			// an empty emphasis, so it contributes nothing.
+			case "strong": return content ? `**${content}**` : "";
+			case "em": return content ? `*${content}*` : "";
+			case "del": return content ? `~~${content}~~` : "";
+			case "a": {
+				const href = element.properties?.href;
+				return typeof href === "string" && href ? `[${content}](${markdownDestination(href)}${markdownTitle(element.properties?.title)})` : content;
+			}
+			case "br": return "<br>";
+			default: return content;
+		}
+	};
+	const rows = elements(node).flatMap(child =>
+		child.tagName === "tr" ? [child] :
+		/^(thead|tbody|tfoot)$/.test(child.tagName) ? elements(child).filter(row => row.tagName === "tr") : []
+	).map(row => elements(row).filter(cell => cell.tagName === "th" || cell.tagName === "td"));
+	const header = rows[0];
+	if (!header?.length) return "";
+	const alignment = (cell: HastElement | undefined): string => {
+		const value = String(cell?.properties?.align ?? "");
+		const style = String(cell?.properties?.style ?? "");
+		return (value || /(?:^|;)\s*text-align\s*:\s*(left|center|right)\b/i.exec(style)?.[1] || "").toLowerCase();
+	};
+	const separator = header.map((_, index) => {
+		const align = rows.map(row => alignment(row[index])).find(Boolean);
+		return align === "left" ? ":---" : align === "center" ? ":---:" : align === "right" ? "---:" : "---";
+	});
+	const line = (cells: string[]) => `| ${cells.join(" | ")} |`;
+	const renderRow = (cells: HastElement[]) => line(cells.map(cell =>
+		inline(cell).replace(/\r\n?|\n/g, " ").trim()
+	));
+	return [renderRow(header), line(separator), ...rows.slice(1).map(renderRow)].join("\n");
+}
+
 /** A plain PROSE table: no wrapper box, no button rows — just the table
  *  (streamdown's inner cells keep their padding/typography; the hairline
  *  rules live in globals.css on the data-streamdown attributes) inside a
  *  horizontal-scroller for wide ones, with the corner copy. The copy
- *  serializes the REAL DOM table (the library's own extractor → Markdown). */
+ *  serializes the semantic tree, with the library's DOM extractor as fallback. */
 export function MarkdownTable(props: ComponentProps<"table"> & ExtraProps) {
 	const displayOnly = useContext(MarkdownDisplayOnlyContext);
 	const { children, node, ...rest } = props;
@@ -378,7 +509,7 @@ export function MarkdownTable(props: ComponentProps<"table"> & ExtraProps) {
 				// corner is fixed to the wrapper, not the scrolling table).
 				className="absolute top-1 right-1 z-10"
 				label="Copy table"
-				getText={() => (ref.current ? tableDataToMarkdown(extractTableDataFromElement(ref.current)) : "")}
+				getText={() => node ? tableNodeToMarkdown(node) : (ref.current ? tableDataToMarkdown(extractTableDataFromElement(ref.current)) : "")}
 			/>}
 			<div className="overflow-x-auto">
 				<table

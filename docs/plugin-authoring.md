@@ -88,6 +88,8 @@ a plugin.
 | Custom practice problem and editor | `registerProblemType` + `registerProblemRenderer`; [problem contract](plugin-problem-contract.md) |
 | Transform learner input or attach images | `registerSubmissionInterceptor`; [session extensions](plugin-session-extension-contract.md) |
 | Cover the current page body | `ctx.ui.openSurface`; [surface contract](plugin-session-extension-contract.md#8-public-surface-contract) |
+| Add an ordinary companion that reopens when the learner returns to this view | `ctx.registerSidePanel`, then `panel.open()`; [right-panel guide](#right-panel) |
+| Show a one-off companion that should disappear when the learner leaves the page | `ctx.ui.openSidePanel`; [right-panel contract](plugin-session-extension-contract.md#9-public-right-panel-contract) |
 | Render code fences or tool results | `registerCodeBlock`, `registerToolRenderer` below |
 | Display a controlled hierarchy | `ctx.ui.mountTree`; [tree contract](plugin-tree-contract.md) |
 | Convert an uploaded PDF/text file | Frontend `ctx.documents.toMarkdown` below |
@@ -250,10 +252,10 @@ export function activate(ctx) {
 ```
 
 Activation is once per enabled plugin **per window**. Returned cleanup and
-`ctx.cleanup(fn)` run on disable. Register views/actions/settings during activation;
-do not start side effects at module top level, because native modules remain cached.
-View/action IDs are 1–128 ASCII letters, digits, dots, underscores or hyphens, starting
-with a letter or digit. Display names are ordinary text.
+`ctx.cleanup(fn)` run on disable. Register views/actions/side panels/settings during
+activation; do not start side effects at module top level, because native modules
+remain cached. View/action/side-panel IDs are 1–128 ASCII letters, digits, dots,
+underscores or hyphens, starting with a letter or digit. Display names are ordinary text.
 
 A view mounts only the feature body. The host owns its top bar, title, placed actions,
 overflow and settings gear. `mount(container, signal)` may return cleanup asynchronously;
@@ -302,6 +304,64 @@ awaits. Reads never reveal input, flush dictation, save, process or submit. Disa
 predicates receive the same read-only shape; clicks capture anew. Respect supplied
 reveal/availability flags when choosing learner-facing references: full history is
 inspectable, not sanitized to currently painted prose. See the [view-context contract](plugin-view-context.md).
+
+### Selection actions
+
+`ctx.registerSelectionAction()` explicitly adds a button to the same selection toolbar
+as native Cite and Ask. It does not need `registerAction()` or `placeAction()` and
+creates no top-bar button or shortcut. Cite and Ask retain precedence, followed by
+active plugins in host order and each plugin’s registration order. This example uses a
+**temporary** panel so a one-off selection result does not reopen on a later visit.
+
+```ts
+const unregister = ctx.registerSelectionAction({
+  id: "inspect", name: "Inspect selection",
+  disabledLabel: selection => selection.text.length > 4000 ? "Shorten selection" : null,
+  async run(selection) {
+    const result = await ctx.call<string>("inspect", { text: selection.text });
+    if (selection.signal.aborted) return;
+    ctx.ui.openSidePanel(selection.surfaceTarget, {
+      title: "Selection inspection",
+      content(container) { container.textContent = result; },
+    }, { signal: selection.signal });
+  },
+});
+```
+
+The toolbar is for persisted tutor text in native teaching and practice transcripts,
+not learner inputs, arbitrary page text, side replies, other views or in-progress
+streamed text. One source is one native message; selections spanning messages are
+ineligible. `PluginSelection` contains the exact projected selected text, source
+message ID, session ID/kind and quote selector (UTF-16 offsets in the whitespace-
+normalized rendered message and up to 32 normalized units of prefix/suffix). Block
+breaks and atomic TeX formulas follow native citation semantics, not raw Markdown
+or `Selection.toString()`. No DOM, live Range, native record or hidden transcript
+is supplied. Text/source/selector metadata is detached and frozen.
+
+An action has `id`, `name`, optional `ariaLabel` (defaults to name), optional trusted
+SVG `icon` (puzzle fallback), `visible` (sync boolean, defaults to true),
+`disabledLabel` (sync string or null; a nonblank reason replaces the button label
+and accessible name) and sync/async `run`. IDs are route-safe like ordinary actions,
+unique within this plugin's selection registrations. Definitions are captured on
+registration; unregister/re-register to change metadata. Keep predicates pure and
+synchronous; a throw or invalid result hides the action and reports a plugin error.
+`ctx.refreshActions()` refreshes both ordinary and selection-action availability.
+The host checks current page, exact registration, live selection and predicates again
+on invocation. Accepted clicks close the toolbar immediately, including async work;
+there is no keep-open return value. The exact action is busy until its returned work
+settles; other actions remain available. Errors are reported to the active registration.
+A stale or ineligible action never runs.
+
+`selection.surfaceTarget` is the opaque invocation page, and `selection.signal`
+expires when this page is left, the registration removed or the plugin deactivated
+(not on selection dismissal, run settlement or temporary page coverage). Use that
+signal for page-owned widgets and as a cooperative post-await guard; pass the explicit
+surface target to `openSurface`/`openSidePanel`, not the implicit current-page overload
+after awaiting. This does not force-stop accepted domain work. Activation-global
+work such as audio playback can use the existing activation APIs/lifetime intentionally.
+The toolbar does not supply a live anchor for a result popup; ordinary plugin menus
+still belong to their own eligible anchors. Returned unregister is idempotent and the
+activation automatically removes its registrations.
 
 ### Action shortcuts
 
@@ -358,9 +418,33 @@ not transient disabled/busy/focus state. Nonoverlapping scopes may share a chord
 saved assignments conflict after scope changes or manual storage edits, affected
 bindings fail closed and Settings explains the conflict. Clickable actions still work.
 
+### Custom top-bar controls
+
+Use `ctx.registerTopBarItem({ id, label, sessions?, views?, width, mount })` when
+an ordinary `placeAction` button is not enough. This is separate from registering
+or placing actions; sidebar and graph contributions still use standard actions.
+An item needs a route-safe ID, nonblank accessible label, and explicit teaching/
+practice targets and/or IDs from **its own** plugin views. Reserve a finite CSS-pixel
+width above 0 and at most 192. The host gives the control a 36px-high slot.
+
+`mount(container, { signal, surfaceTarget, readContext })` receives the live page's
+opaque target and may return cleanup (including asynchronously). `readContext()`
+reads a fresh, detached top-bar context when called, or `undefined` once retired.
+Only one slot mounts: the bar or, if it no longer fits, directly in **More plugin actions**
+while More is open. Moving between slots remounts the control with a new signal;
+keep any desired continuing state outside the mount. The signal ends on departure,
+More closure for its contents, unregister, or plugin disable. Use it for nested widgets.
+The returned unregister function is idempotent.
+
+The host does not add Tab navigation or register keyboard shortcuts for custom
+controls. Use a separate action with an explicit shortcut for any keyboard entry
+point, and own the behavior of your focused controls. Standard overflow actions
+keep their existing keyboard behavior; in mixed More, arrow/Home/End navigation
+is scoped to the standard action buttons.
+
 ### Controlled host UI
 
-All 15 `ctx.ui` methods take final `{ signal }` options and return a handle with
+All 29 `ctx.ui` methods take final `{ signal }` options and return a handle with
 shallow `update(partialProps)` and idempotent `dispose()`. Replace whole nested props
 when updating them. Abort/plugin disable disposes associated mounts/overlays. The
 plugin owns values and persistence; feed accepted values back through `update`.
@@ -375,15 +459,29 @@ plugin owns values and persistence; feed accepted values back through `update`.
 | `mountStandardComposer` | `{composer,model,thinking,dictation}` using independent control props |
 | `mountButton` | `label`, `onClick`; optional `icon`, `iconOnly`, `disabled`, `variant`, `colors`, `size`, `title` |
 | `mountBadge` | `text`, optional `color` |
+| `mountToggle` | `label`, `checked`, `onChange`; optional `disabled`, `title` |
+| `mountSelect` | `label`, `value`, `options: [{value,label,disabled?}]`, `onChange`; optional `disabled` |
+| `mountSlider` | `label`, `value`, `min`, `max`, `onChange`; optional `step`, `display`, `showLabel`, `disabled` |
+| `mountSegmentedControl` | Same props as `mountSelect`; segmented radios with local arrow navigation |
+| `mountCheckbox` | `label`, `checked`, `onChange`; optional `indeterminate`, `disabled` |
+| `mountInput` | `label`, string `value`, `onChange`; optional `type: "text" \| "number"`, `placeholder`, `min`, `max`, `step`, `disabled`, `readOnly` |
+| `mountTextarea` | `label`, string `value`, `onChange`; optional `placeholder`, `rows`, `disabled`, `readOnly` |
+| `mountDisclosure` | `label`, `expanded`, `content`, `onChange`; optional `disabled` |
+| `mountOptionList` | `label`, `mode: "single" \| "multiple"`, `options`, `selected` keys, `onChange`; optional `disabled` |
+| `mountAnsweredOptions` | `label`, `options` with explicit selected/correct flags |
+| `mountConfidencePicker` | `label`, `value: 0 \| 30 \| 50 \| 70 \| 90 \| 100`, `onChange`; optional `disabled` |
+| `mountConfidenceReadout` | `label`, finite percentage `value` from 0–100 |
 | `mountSettingsRows` | `{rows}` as described below |
 | `mountWorkerResult` | `label`, terminal `status`, `text`; optional `content`, `presentation` |
 | `mountMarkdown` | `text` (complete static Markdown) |
 | `mountTree` | Accessible `label`, controlled `rows`; optional `header`, trailing `columns` |
 | `openMenu` | `items: [{key,label,onSelect,disabled?}]`; optional `label`, `preferredSide`, `onClose` |
+| `openPopover` | Accessible `title`, `content`; optional `preferredSide`, `align`, `onClose` |
 | `openDialog` | Accessible `title`, `content`, optional `onClose` |
 | `openSurface` | Accessible `title`, `content`; optional `background`, `onClose`; optional explicit native-view target |
+| `openSidePanel` | Ad hoc entry: accessible `title` (tab label), `content`, optional `onClose`; optional explicit live-view target |
 
-Mount methods take a container before props; `openMenu` takes an anchor. See the types
+Mount methods take a container before props; `openMenu` and `openPopover` take an anchor. See the types
 for complete signatures. Callbacks may be async; errors surface rather than count as success.
 
 Calling `openMenu` again from the same UI owner with the exact same anchor element
@@ -393,6 +491,24 @@ handle and does not use its incoming props or callback. Other UI owners and anch
 remain independent. Outside clicks (including other buttons), menu actions and Escape
 keep their existing dismissal rules; only Escape restores anchor focus. Explicit
 handle disposal and caller/plugin/surface expiry remain disposal, without `onClose`.
+
+Use `ctx.ui.openPopover(anchor, { title, content, preferredSide?, align?, onClose? }, { signal })`
+for arbitrary transient content next to a live element. `content` is an `HTMLElement`
+or a `(container, signal) => cleanup` mount like other host content. The title names
+an accessible nonmodal dialog; there is no visible title bar, close button or action
+inference. It opens down and aligns right by default, flips to the roomier side when
+needed, and scrolls internally when constrained. The host initially focuses an
+eligible editable field, then a control, then the popover itself. Otherwise it adds
+no local Tab loop or menu-key navigation. Escape dismisses and restores the original
+invoker if still eligible; outside pointerdown dismisses without stealing focus.
+Clicking inside, including owned child popups, doesn't dismiss it.
+
+Repeated calls from the same UI owner on the identical anchor toggle the popover,
+independently of `openMenu`. The latest `onClose` fires once on dismissal and cannot
+veto it. Explicit disposal, abort, scope/owner retirement or a locally unavailable
+anchor (for example, hidden, disabled or detached) expire it silently. A temporary
+host cover can retain the same popover, but the anchor must still be available when
+the cover leaves. For a working example of both APIs, see the UI Showcase calculator.
 
 **Writing controls.** Model/thinking pickers use the host catalog without changing core
 defaults or choosing fallback models. Their compact typography is self-contained. The
@@ -429,6 +545,106 @@ There are no arbitrary CSS, geometry or keyboard overrides.
 text and a `color-mix(in oklab, color 15%, transparent)` background; omission is neutral.
 Invalid types/color syntax (including CSS-wide keywords) reject atomically. No scoring,
 persistence, click behavior or live announcement is implied.
+
+**Standalone controls.** Use the native switches, thin select, segmented radios,
+range, checkbox, text/number input, textarea and disclosure directly in views, dialogs,
+or editor bodies. They are not settings rows: no validation callback, automatic save,
+commit-on-blur, normalization, pending lock or inline error message is implied. Supply
+accepted values with `update` (and `disabled` while awaiting work, if desired). Text
+and number inputs publish live strings, including empty strings, without trimming or
+conversion. A browser number editor can report an empty string for an incomplete token;
+keep anything important in plugin-owned draft state. `min`/`max`/`step` on a number input
+are browser affordances, not save validation. `mountSlider` requires finite inclusive
+bounds and an aligned value (`step` defaults to 1); `display` changes visible value text
+only, and `showLabel` defaults to true. Options of selects/segments must have unique
+values and include the controlled value; they may be individually disabled. A checkbox's
+`indeterminate` bit is independently caller-controlled, not a third saved value.
+
+All interactive new mounts return `PluginFocusableWidgetHandle` with `focus()` in addition
+to update/dispose. Focus goes to the real control (selected or first enabled option for a
+choice group), does nothing before render or after disposal, and cannot steal focus
+from a hidden, disabled or covered surface. Choice focus resolves the accepted keys and
+order even between `update` and the next render, considering only currently rendered,
+eligible controls. There is no autofocus on update or change to
+the app-wide Tab/Shift+Tab policy. Labels supply required nonblank accessible names;
+toggle/select/checkbox/input/textarea labels are not automatically visible headings.
+The segmented labels and disclosure trigger show visible text. Focused segmented
+radios use local arrows (and Home/End) to move and propose the new choice. A disclosure mounts
+its `PluginUiContent` only when expanded; collapse, replacement or expiry aborts the
+content's signal and runs cleanup, including late async cleanup. No persisted expansion
+or built-in Why semantics is added.
+
+**Question option presentation.** `mountOptionList` shares the native question-row
+shell and selection marks. It accepts options with unique stable `key`, accessible
+`label` (plain visible text by default), optional `letter`, `description` (Markdown),
+`disabled`, and either `markdown` or `content` as a visual label override. The latter
+is the usual signal-scoped `PluginUiContent`; it is a *noninteractive* slot, not a nested
+editor/button. Option Markdown uses the built-in renderer with passive links;
+descriptions remain accessible alongside the option's name. Keep mount
+function identities stable and retain drafts outside content DOM. Row removal/content
+replacement/disposal abort the relevant content mount. The plugin owns order and selected
+keys; single mode allows zero or one and clicking an option picks it; multiple mode
+allows independent toggles. Use Up/Down to walk enabled rows when focused and Space to
+activate; normal button Enter behavior remains subject to host submission rules in
+native sessions. A widget's local Space/arrow operations take precedence over the
+unrelated native question's row/rail shortcuts when that widget is focused, without
+changing the host's Tab, Enter or Escape rules. This is not the
+native dock's global keyboard machine and it adds no special “Other” or “I don't know”
+answer semantics.
+
+`mountAnsweredOptions` shares the native static answered rows. Each option supplies
+`selected: boolean` and optional `correct: boolean`. Omit `correct` for ungraded paint;
+provide it only when you already have that information. Selected correct/incorrect rows
+show green/red marks and tints; unselected correct rows show an outline/check; unselected
+incorrect rows remain neutral. These flags are presentation, not an assessment or
+score schema. No host answer is looked up, correctness computed, grade saved, or mastery
+updated. Combine with badges, Markdown and disclosures as needed. `mountConfidencePicker`
+uses the exact native six stops, rail, ticks and thumb; focused arrow/Home/End keys walk
+stops, and a disabled picker shows “—”. `mountConfidenceReadout` uses the static rail
+and percentage without a thumb, including non-stop historical percentages. Neither
+control owns a native confidence record or adds confidence to submission payloads.
+
+**In a question/problem editor.** Use its own mount signal and publish drafts through the
+existing editor context. The host still owns Enter submission, Tab field cycling, Escape
+and reserved Mod+Enter. `handleKeyDown` is the editor's opt-in override for plain
+Tab/Enter/Shift+Enter/Escape; returning `"handled"` claims the event: you own the action (or intentional suppression), not a
+reliance on the browser's default. Space and local arrow keys
+retain their ordinary widget behavior. No synthetic key dispatch or private host DOM
+queries are needed. Here is an editor body for a plugin whose answer schema is a string
+choice `"a" | "b"` (the backend registration is separate):
+
+```js
+mountAnswerEditor(container, context) {
+  const selected = answer => answer.status !== "empty" &&
+    ["a", "b"].includes(answer.value) ? [answer.value] : [];
+  let active = context.active;
+  const options = [{ key: "a", label: "First" }, { key: "b", label: "Second" }];
+  const widget = ctx.ui.mountOptionList(container, {
+    label: "Choose an answer", mode: "single", options,
+    selected: selected(context.answer), disabled: !active,
+    onChange(keys) {
+      if (!active || context.signal.aborted) return;
+      widget.update({ selected: keys });
+      context.onChange(keys.length ? { status: "ready", value: keys[0] }
+        : { status: "empty" });
+    },
+  }, { signal: context.signal });
+  return {
+    update({ answer, active: nextActive }) {
+      active = nextActive;
+      widget.update({ selected: selected(answer), disabled: !active });
+    },
+    focus() { widget.focus(); },
+    dispose() { widget.dispose(); },
+    // No override: Enter submits through host; Tab cycles existing host fields.
+  };
+}
+```
+
+The same pattern works in a practice problem's `mountSubmissionEditor`, using its
+`submission` state rather than `answer`. Pass input editing strings separately from any
+plugin assessment. `mountAnsweredOptions` can be used in `mountAnswered`/`mountSubmitted`
+with caller-supplied historical flags, without affecting the host's saved result.
 
 **Markdown.** `mountMarkdown` uses the actual shared host pipeline for math, highlighted
 code, tables, callouts, Mermaid, images and typography, with built-ins only: registered
@@ -467,6 +683,73 @@ then fields/headings/frame. No async autofocus retry or focus-on-update is promi
 Shared modal/menu/Escape/focus ownership follows the [interaction contract](dialog-overlay-contract.md);
 Tab/Shift+Tab do not become browser focus navigation. See the [surface contract](plugin-session-extension-contract.md#8-public-surface-contract)
 for lifetime, stacking, close and return-focus rules.
+
+#### Right panel
+
+The nonmodal right-hand split is shared with docked native Side Questions.
+The page reflows beside it; the learner controls the width. Multiple entries have tabs;
+only the active one is interactive, and switching tabs or hiding the whole panel keeps
+its live content mounted for that visit.
+
+- **Registered (recommended for ordinary panels):** `ctx.registerSidePanel({id, title, mount})`
+  during activation gives the host a factory with a stable identity. Registration alone
+  does not open a tab. Call the returned registration's `open(target?)` from an action or
+  other current-view interaction. Repeated opens select the same entry in that view,
+  rather than creating duplicates. The host can reopen it when the learner returns, using
+  a fresh container and mount context.
+- **Temporary (ad hoc):** use `ctx.ui.openSidePanel(props, {signal})` or
+  `ctx.ui.openSidePanel(surfaceTarget, props, {signal})` for one-off content, such as a
+  selection result that should disappear when the learner leaves. Each call creates an
+  independent entry with controlled props and optional `onClose`. No registration is
+  required; the entry and its local state do not survive leaving or reloading the page.
+  Existing plugins using this API behave as before.
+
+For example, inside `activate(ctx)`:
+
+```ts
+const notes = ctx.registerSidePanel({
+  id: "notes",
+  title: "Notes",
+  mount(container, context) {
+    const label = container.ownerDocument.createElement("p");
+    label.textContent = context.surface === "session"
+      ? `Notes for ${context.sessionId}` : "View notes";
+    container.append(label);
+    return () => label.remove();
+  },
+});
+ctx.registerAction({
+  id: "open-notes", name: "Open notes",
+  run(context) {
+    if (context.surface === "session") notes.open(context.surfaceTarget);
+    else notes.open();
+  },
+});
+```
+
+Place the action or give it a shortcut as described above. `open()` captures the current
+view synchronously; pass an explicit live `surfaceTarget` to bind to an earlier capture.
+Explicit expired targets throw for a live registration; expired handles cannot affect
+a later opening. The mount
+context distinguishes `home`, `draft` (teaching/practice), `session`, and `plugin-view`.
+It includes a fresh opaque target and **per-mount** `signal`; session contexts include
+the detached readonly `view` snapshot, and plugin-view contexts identify the viewed
+plugin and view. Pass that signal to nested UI and release resources in mount cleanup.
+Never retain the container, target or callbacks after the mount expires.
+
+Closing a registered tab, or calling its exact opening handle's `dispose()`, forgets
+that opening. Registration `dispose()` unregisters it and forgets its openings across
+views. Ordinary page departure or transient mount/activation failure releases live
+resources but does not imply explicit close: remembered entries can remount on a return
+visit. Keep stable IDs across compatible builds; use different IDs for different panel
+identities, never IDs containing learner content. The host owns bounded, per-view layout
+preferences (not plugin data), including order, active/recent tabs, visibility and width.
+These can survive browser reloads and desktop app restarts when storage is available,
+but never include panel content, unsent drafts or DOM. Reload plugin-owned data from its
+normal source at each mount.
+
+See the [right-panel contract](plugin-session-extension-contract.md#9-public-right-panel-contract)
+for exact lifecycle, restoration and keyboard behavior.
 
 ### Dedicated settings
 
@@ -524,7 +807,12 @@ per-plugin process or forced termination of uncooperative code.
 Register JSON-compatible operations with `ctx.handle(name, handler)` and call them
 from the frontend with `await ctx.call(name, input)`. This routes only to that plugin,
 not arbitrary HTTP endpoints. Validate inputs, expose genuine errors, and use atomic
-writes for important plugin-owned state under `ctx.dataDirectory`.
+writes for important plugin-owned state under `ctx.dataDirectory`. Keep secrets such as
+API keys in `credentials.json` directly in `ctx.dataDirectory`. The shared agent file
+access guard refuses reads of that filename and its `.credentials.json-<uuid>.tmp`
+atomic-write temporary; recursive file searches skip them. This is a filename/location
+convention, not a secret store, sandbox, content scanner or guarantee that file names
+are hidden. Other plugin data remains subject to the ordinary file access policy.
 
 `ctx.learning` is read-only:
 

@@ -2,18 +2,26 @@
  * No host implementation imports and no runtime test or provider calls. */
 import type {
   PluginBackendContext, PluginBadgeProps, PluginButtonColors, PluginButtonColorState, PluginButtonProps, PluginFrontendContext, PluginKnowledgePickerProps, PluginSettingsRow,
-  PluginStandardComposerProps, PluginSurfaceProps, PluginSurfaceTarget, PluginTreeProps, PluginUi, PluginWidgetHandle, PluginWidgetOptions,
+  PluginPopoverProps, PluginStandardComposerProps, PluginSurfaceProps, PluginSurfaceTarget, PluginTopBarItem, PluginTopBarMountContext, PluginTreeProps, PluginUi, PluginWidgetHandle, PluginWidgetOptions,
+  PluginFocusableWidgetHandle, PluginOptionListProps, PluginAnsweredOptionsProps, PluginConfidencePickerProps, PluginConfidenceReadoutProps, PluginInputProps,
 } from "learnharness-plugin-api";
 import type { mountGallery } from "../src/gallery.ts";
 import type { REQUIRED_UI_METHODS } from "../src/main.ts";
+import type { ShowcasePanels } from "../src/surfaces.ts";
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 type Assert<T extends true> = T;
 
 export type GalleryMountContract = Assert<Equal<typeof mountGallery,
-  (root: HTMLElement, context: PluginFrontendContext, signal: AbortSignal) => () => void>>;
+  (root: HTMLElement, context: Pick<PluginFrontendContext, "ui">, signal: AbortSignal, panels: ShowcasePanels) => () => void>>;
 export type EveryPublicWidgetIsRequired = Assert<Equal<Exclude<keyof PluginUi, typeof REQUIRED_UI_METHODS[number]>, never>>;
 export type NativeTargetIsOpaque = Assert<Equal<{} extends PluginSurfaceTarget ? true : false, false>>;
+export type PopoverHasOnlyApprovedProps = Assert<Equal<keyof PluginPopoverProps, "title" | "content" | "preferredSide" | "align" | "onClose">>;
+export type PopoverIsAnchoredAndControlled = Assert<Equal<PluginUi["openPopover"],
+  (anchor: HTMLElement, props: PluginPopoverProps, options: PluginWidgetOptions) => PluginWidgetHandle<PluginPopoverProps>>>;
+export type TopBarItemRegistration = Assert<Equal<PluginFrontendContext["registerTopBarItem"], (item: PluginTopBarItem) => () => void>>;
+export type TopBarMountLifetime = Assert<Equal<Pick<PluginTopBarMountContext, "signal" | "surfaceTarget">,
+  { readonly signal: AbortSignal; readonly surfaceTarget: PluginSurfaceTarget }>>;
 export type SurfaceSupportsBothPublicOverloads = Assert<PluginUi["openSurface"] extends {
   (surface: PluginSurfaceProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginSurfaceProps>;
   (target: PluginSurfaceTarget, surface: PluginSurfaceProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginSurfaceProps>;
@@ -39,6 +47,14 @@ export type SettingsCoverFiveTypes = Assert<Equal<PluginSettingsRow["type"], "to
 export type PresetReadinessRemainsOptional = Assert<Equal<PluginStandardComposerProps["composer"]["canSend"], boolean | undefined>>;
 export type TreeMountConsumesPublicProps = Assert<Equal<Parameters<PluginUi["mountTree"]>[1], PluginTreeProps>>;
 export type TreeUpdatesRemainControlled = Assert<Equal<Parameters<ReturnType<PluginUi["mountTree"]>["update"]>[0], Partial<PluginTreeProps>>>;
+export type ChoicesAreFocusableAndControlled = Assert<Equal<ReturnType<PluginUi["mountOptionList"]>, PluginFocusableWidgetHandle<PluginOptionListProps>>>;
+export type ChoiceKeysAreReadonly = Assert<Equal<PluginOptionListProps["selected"], readonly string[]>>;
+export type AnsweredChoicesOnlyPresent = Assert<Equal<ReturnType<PluginUi["mountAnsweredOptions"]>, PluginWidgetHandle<PluginAnsweredOptionsProps>>>;
+export type ConfidenceSelectionHasSixNativeStops = Assert<Equal<PluginConfidencePickerProps["value"], 0 | 30 | 50 | 70 | 90 | 100>>;
+export type ReadoutAllowsAnyPercentage = Assert<Equal<PluginConfidenceReadoutProps["value"], number>>;
+export type NumberInputUsesStringValue = Assert<Equal<PluginInputProps["value"], string>>;
+export type InteractiveNewMounts = "mountToggle" | "mountSelect" | "mountSlider" | "mountSegmentedControl" | "mountCheckbox" | "mountInput" | "mountTextarea" | "mountDisclosure" | "mountOptionList" | "mountConfidencePicker";
+export type AllNewControlsHaveFocus = Assert<Equal<{ [K in InteractiveNewMounts]: ReturnType<PluginUi[K]> extends { focus(): void } ? true : false }[InteractiveNewMounts], true>>;
 
 export type DocumentsHaveOnlyTheApprovedHelper = Assert<Equal<keyof PluginFrontendContext["documents"], "toMarkdown">>;
 export type DocumentConversionHasExactAsyncShape = Assert<Equal<PluginFrontendContext["documents"]["toMarkdown"],
