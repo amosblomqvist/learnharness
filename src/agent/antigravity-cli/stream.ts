@@ -16,6 +16,7 @@ import {
 	type ToolCall,
 	type ToolResultMessage,
 	type TranscriptContext,
+	type UserMessage,
 } from "@earendil-works/pi-ai";
 import { getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
 import packageMetadata from "../../../package.json" with { type: "json" };
@@ -431,6 +432,7 @@ class AntigravityAcpProcess implements AntigravityLiveProcess {
 		effort: string | null,
 		messages: Message[],
 		results: ToolResultMessage[],
+		extraTrailingCount = 0,
 	): boolean {
 		const conv = conversationForReuse(messages);
 		return !this.stopping && !this.disposed
@@ -442,7 +444,7 @@ class AntigravityAcpProcess implements AntigravityLiveProcess {
 			&& effort === this.currentEffort
 			&& isDeepStrictEqual(baseConfiguration, this.baseConfiguration)
 			&& isDeepStrictEqual(conv.slice(0, this.committedConversation.length), this.committedConversation)
-			&& conv.length === this.committedConversation.length + this.admitted.length
+			&& conv.length === this.committedConversation.length + this.admitted.length + extraTrailingCount
 			&& results.length === this.admitted.length
 			&& new Set(results.map((r) => r.toolCallId)).size === results.length
 			&& this.admitted.every((call) => results.some((r) => r.toolCallId === call.id && r.toolName === call.name));
@@ -484,6 +486,7 @@ class AntigravityAcpProcess implements AntigravityLiveProcess {
 		results: ToolResultMessage[],
 		signal: AbortSignal | undefined,
 		onEmptyFallback?: () => void,
+		trailingImageUser?: UserMessage,
 	): Promise<void> {
 		removeAntigravityLiveProcess(this);
 		clearTimeout(this.parkedToolTimer);
@@ -502,9 +505,25 @@ class AntigravityAcpProcess implements AntigravityLiveProcess {
 		this.latestMessages = messages;
 		this.setSignal(signal);
 
+		// When image-in-the-loop workers (pdf-reader, visual-maker) append a trailing
+		// user message carrying rendered images right after toolResults, fold those
+		// blocks directly into the matching render/capture MCP CallToolResult so the
+		// warm ACP process and its prompt cache stay alive instead of cold-replaying.
+		const imageTargetCall = trailingImageUser
+			? admitted.find((call) => /^(?:pdf_render|render|capture|screenshot)/i.test(call.name)) ?? admitted[admitted.length - 1]
+			: undefined;
+		const extraBlocks = trailingImageUser
+			? (typeof trailingImageUser.content === "string"
+				? [{ type: "text" as const, text: trailingImageUser.content }]
+				: trailingImageUser.content)
+			: [];
+
 		for (const call of admitted) {
-			const result = results.find((candidate) => candidate.toolCallId === call.id)!;
-			this.bridge?.resolveToolCall(call, result);
+			const baseResult = results.find((candidate) => candidate.toolCallId === call.id)!;
+			const resolved = call === imageTargetCall && extraBlocks.length > 0
+				? { ...baseResult, content: [...baseResult.content, ...extraBlocks] }
+				: baseResult;
+			this.bridge?.resolveToolCall(call, resolved);
 		}
 		this.flushAdmissions();
 	}
@@ -859,16 +878,27 @@ function tryReuseProcess(
 	const trailing = assistantIndex >= 0 ? messages.slice(assistantIndex + 1) : [];
 	const results = trailing.filter((m): m is ToolResultMessage => m.role === "toolResult");
 
-	if (assistant?.role === "assistant" && trailing.length > 0 && trailing.length === results.length) {
+	const lastTrailing = trailing[trailing.length - 1];
+	const trailingImageUser: UserMessage | undefined =
+		results.length > 0
+		&& trailing.length === results.length + 1
+		&& trailing.slice(0, -1).every((m) => m.role === "toolResult")
+		&& lastTrailing?.role === "user"
+		&& Array.isArray(lastTrailing.content)
+		&& lastTrailing.content.some((block) => block.type === "image")
+			? lastTrailing
+			: undefined;
+
+	if (assistant?.role === "assistant" && results.length > 0 && (trailing.length === results.length || trailingImageUser !== undefined)) {
 		const ids = assistant.content.flatMap((b) => (b.type === "toolCall" ? [b.id] : []));
 		const proc = getAntigravityLiveProcessByTools(ids, owner, sessionId);
 		if (proc instanceof AntigravityAcpProcess) {
 			if (proc.consumeFailure(owner, turn)) return true;
-			if (!proc.canContinueTools(owner, sessionId, baseConfiguration, model.id, effort, messages, results)) {
+			if (!proc.canContinueTools(owner, sessionId, baseConfiguration, model.id, effort, messages, results, trailingImageUser ? 1 : 0)) {
 				proc.kill();
 				return false;
 			}
-			void proc.continueToolCalls(turn, model.id, effort, messages, results, signal, onEmptyFallback);
+			void proc.continueToolCalls(turn, model.id, effort, messages, results, signal, onEmptyFallback, trailingImageUser);
 			return true;
 		}
 	}

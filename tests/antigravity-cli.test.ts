@@ -1384,6 +1384,121 @@ describe("Antigravity CLI ACP stream & server endpoints", () => {
 		}
 	});
 
+	it("folds trailing rendered-page user images into warm MCP pdf_render tool result without cold replay", async () => {
+		const children: FakeAcpChild[] = [];
+		const mcpToolResults: Array<{ name: string; content: Array<{ type: string; text?: string; data?: string; mimeType?: string }> }> = [];
+		const runAntigravity: RunAntigravity = () => {
+			const child = new FakeAcpChild();
+			children.push(child);
+			let mcpUrl = "";
+			let mcpAuth = "";
+			const sessionId = `acp-img-${children.length}`;
+
+			child.onRpcMessage = async (msg) => {
+				if (msg.method === "initialize") {
+					child.sendRpc({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } });
+				} else if (msg.method === "session/new") {
+					const servers = (msg.params as { mcpServers?: Array<{ url: string; headers: Array<{ value: string }> }> }).mcpServers ?? [];
+					mcpUrl = servers[0]?.url ?? "";
+					mcpAuth = servers[0]?.headers?.[0]?.value ?? "";
+					child.sendRpc({ jsonrpc: "2.0", id: msg.id, result: { sessionId } });
+				} else if (msg.method === "session/set_config_option") {
+					child.sendRpc({ jsonrpc: "2.0", id: msg.id, result: {} });
+				} else if (msg.method === "session/prompt") {
+					const initRes = await fetch(mcpUrl, {
+						method: "POST",
+						headers: { Authorization: mcpAuth, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+						body: JSON.stringify({
+							jsonrpc: "2.0", id: 1, method: "initialize",
+							params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "agy", version: "1.5.26" } },
+						}),
+					});
+					const mcpSid = initRes.headers.get("mcp-session-id") ?? "";
+					await fetch(mcpUrl, {
+						method: "POST",
+						headers: { Authorization: mcpAuth, "Content-Type": "application/json", "mcp-session-id": mcpSid },
+						body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized", params: {} }),
+					});
+					const callRes = await fetch(mcpUrl, {
+						method: "POST",
+						headers: { Authorization: mcpAuth, "Content-Type": "application/json", Accept: "application/json, text/event-stream", "mcp-session-id": mcpSid },
+						body: JSON.stringify({
+							jsonrpc: "2.0", id: 2, method: "tools/call",
+							params: { name: "pdf_render", arguments: { pages: [1] } },
+						}),
+					});
+					const rawText = await callRes.text();
+					const dataLine = rawText.split(/\r?\n/).find((l) => l.startsWith("data: "));
+					const payload = JSON.parse(dataLine ? dataLine.slice(6) : rawText) as {
+						result?: { content?: Array<{ type: string; text?: string; data?: string; mimeType?: string }> };
+					};
+					mcpToolResults.push({ name: "pdf_render", content: payload.result?.content ?? [] });
+
+					const sawImage = (payload.result?.content ?? []).some((b) => b.type === "image" && b.data === "iVBORw0KGgo=");
+					child.sendRpc({
+						jsonrpc: "2.0",
+						method: "session/update",
+						params: {
+							sessionId,
+							update: {
+								sessionUpdate: "agent_message_chunk",
+								content: { type: "text", text: sawImage ? "Warm MCP image received!" : "Missing image!" },
+							},
+						},
+					});
+					child.sendRpc({
+						jsonrpc: "2.0",
+						id: msg.id,
+						result: { stopReason: "end_turn", usage: { inputTokens: 120, outputTokens: 20, totalTokens: 140 } },
+					});
+				}
+			};
+			return child as unknown as ChildProcessWithoutNullStreams;
+		};
+
+		const streamFn = createAntigravityStreamFunction(runAntigravity, () => ({ PATH: "/usr/bin", NODE_ENV: "test" }));
+		try {
+			const model = parseAgyModelsOutput("gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)")[0]!;
+			const pdfRenderTool = {
+				name: "pdf_render",
+				description: "Render PDF pages",
+				parameters: Type.Object({ pages: Type.Array(Type.Number()) }),
+			};
+			const msg0 = { role: "user" as const, content: "Inspect page 1 figure", timestamp: 1 };
+			const ctx1 = normalizeContext({ systemPrompt: "PDF reader", messages: [msg0], tools: [pdfRenderTool] });
+			const m1 = await streamFn(model, ctx1, { sessionId: "pdf-warm-img", reasoning: "low" }).result();
+			assert.equal(m1.stopReason, "toolUse");
+			const tc = m1.content.find((b) => b.type === "toolCall")!;
+
+			const tr1: ToolResultMessage = {
+				role: "toolResult",
+				toolCallId: tc.id,
+				toolName: "pdf_render",
+				content: [{ type: "text", text: "{\"rendered\":[1]}" }],
+				isError: false,
+				timestamp: 2,
+			};
+			const imgUser = {
+				role: "user" as const,
+				content: [
+					{ type: "text" as const, text: "Rendered pages attached: 1. Inspect them now." },
+					{ type: "image" as const, data: "iVBORw0KGgo=", mimeType: "image/png" },
+				],
+				timestamp: 3,
+			};
+
+			const ctx2 = normalizeContext({ systemPrompt: "PDF reader", messages: [msg0, m1, tr1, imgUser], tools: [pdfRenderTool] });
+			const m2 = await streamFn(model, ctx2, { sessionId: "pdf-warm-img", reasoning: "low" }).result();
+			assert.equal(m2.stopReason, "stop");
+			assert.equal(children.length, 1, "pdf_render + trailing image user message must keep ONE warm ACP process");
+			assert.match(m2.content.map((b) => (b.type === "text" ? b.text : "")).join(""), /Warm MCP image received!/);
+			assert.equal(mcpToolResults.length, 1);
+			assert.equal(mcpToolResults[0]!.content.some((b) => b.type === "image" && b.data === "iVBORw0KGgo="), true);
+		} finally {
+			for (const c of children) c.kill();
+		}
+	});
+
 	it("omits placeholder contextWindow for antigravity-cli and bounds cold-replay base64 images", () => {
 		const claude = parseAgyModelsOutput("claude-opus-5-5-medium\tClaude Opus 5.5 (Medium)")[0]!;
 		const dto = toModelDto(claude);
