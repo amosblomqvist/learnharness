@@ -418,6 +418,33 @@ describe("practice prompt composition (own directory + the formatting appendix)"
 		assert.ok(prompt.indexOf("# The practice session") < prompt.indexOf("## Formatting"), "formatting rides as the appendix");
 	});
 
+	it("the shared formatting guide keeps prose and diagrams complementary and forbids raw inline SVG in chat", () => {
+		for (const agent of ["practice", "prober", "teacher"] as const) {
+			const instructions = composeInstructions(agent);
+			assert.match(instructions, /Let prose and a diagram \(or table\) complement each other rather than duplicate/);
+			assert.match(instructions, /Never emit raw `<svg>` markup in chat — use a mermaid block or structured table instead\./);
+		}
+	});
+
+	it("teacher layers explicit scope, scaffolds calculations one exercise per turn, and prefers authentic source visuals without leaking into practice or prober", () => {
+		const teacher = composeInstructions("teacher");
+		assert.match(teacher, /### Explicit scope and depth layering/);
+		assert.match(teacher, /keep the main explanation strictly on that core layer/);
+		assert.match(teacher, /Place the deferred advanced items in a separate closing section/);
+		assert.match(teacher, /### Calculation and procedural scaffolding/);
+		assert.match(teacher, /inside one complete worked example, then close the turn with a single partially worked \(backward-fading\) practice step/);
+		assert.match(teacher, /so two separate exercises never pile into the same message/);
+		assert.match(teacher, /Prefer authentic source visuals over freehand AI drawings for real biological or photographic specimens/);
+		assert.match(teacher, /over a freehand AI-drawn SVG/);
+
+		for (const other of ["practice", "prober"] as const) {
+			const instructions = composeInstructions(other);
+			assert.doesNotMatch(instructions, /### Explicit scope and depth layering/);
+			assert.doesNotMatch(instructions, /### Calculation and procedural scaffolding/);
+			assert.doesNotMatch(instructions, /Prefer authentic source visuals over freehand AI drawings/);
+		}
+	});
+
 	it("base precedes doctrine (00- sorts before 10-)", () => {
 		const prompt = composeInstructions("practice");
 		assert.ok(prompt.indexOf("The agent") < prompt.indexOf("# The practice session"));
