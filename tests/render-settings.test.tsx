@@ -16,7 +16,7 @@ import { InteractionLayersProvider } from "../components/interaction-layers.tsx"
 import { TOGGLE_TOOLS, AgentSection } from "../components/settings/agent-section.tsx";
 import { AppearanceSection, GraphSection } from "../components/settings/appearance-section.tsx";
 import { AppearanceProvider } from "../components/settings/appearance.tsx";
-import { BUILTIN_THEMES, resolveTheme, type AppearanceSettings, type Theme } from "../src/core/index.ts";
+import { BUILTIN_THEMES, THEME_STYLE_IDS, resolveTheme, type AppearanceSettings, type Theme } from "../src/core/index.ts";
 import { KeyboardSection } from "../components/settings/keyboard-section.tsx";
 import { KEYBOARD_ACTIONS } from "../src/core/index.ts";
 
@@ -159,11 +159,26 @@ describe("AppearanceSection (thin SSR)", () => {
 		for (const t of BUILTIN_THEMES.filter((t) => t.id !== "catppuccin-latte")) {
 			assert.ok(tagOf(html, `theme-card-${t.id}`).includes('aria-pressed="false"'), t.id);
 		}
-		assert.equal((html.match(/lucide-check/g) ?? []).length, 1, "one check, on the selected card");
+		const themeRow = html.slice(html.indexOf('data-testid="row-theme"'));
+		assert.equal((themeRow.match(/lucide-check/g) ?? []).length, 1, "one check, on the selected card");
 		assert.match(html, /Catppuccin Latte · light · sets every color below/);
 		assert.ok(html.includes('data-testid="theme-import"'));
 		assert.ok(html.includes('data-testid="theme-export"'));
 		assert.ok(!html.includes("theme-remove-"), "presets cannot be removed");
+	});
+
+	it("the style row lists every style above the palette grid; the active one is pressed and checked", () => {
+		const html = renderAppearance({ theme: "catppuccin-latte" });
+		const styleRow = html.slice(html.indexOf('data-testid="row-style"'), html.indexOf('data-testid="row-theme"'));
+		for (const id of THEME_STYLE_IDS) assert.ok(styleRow.includes(`data-testid="style-card-${id}"`), id);
+		assert.ok(tagOf(styleRow, "style-card-default").includes('aria-pressed="true"'));
+		assert.equal((styleRow.match(/lucide-check/g) ?? []).length, 1, "one check, on the active style");
+		assert.match(styleRow, />Style</);
+	});
+
+	it("absent style = the Default style card pressed", () => {
+		const html = renderAppearance({ theme: "catppuccin-latte", style: undefined });
+		assert.ok(tagOf(html, "style-card-default").includes('aria-pressed="true"'));
 	});
 
 	it("absent theme = the Default card pressed", () => {

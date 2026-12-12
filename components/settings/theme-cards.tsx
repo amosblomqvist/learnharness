@@ -17,7 +17,14 @@
 import { useRef, useState } from "react";
 import { CheckIcon, DownloadIcon, Trash2Icon, UploadIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { exportThemeFile, type AppearanceSettings, type Theme } from "@/src/core";
+import {
+	THEME_STYLE_IDS,
+	THEME_STYLES,
+	exportThemeFile,
+	type AppearanceSettings,
+	type Theme,
+	type ThemeStyle,
+} from "@/src/core";
 
 /** The selected card's frame: a 2px gap in the dialog surface, then a 1px
  *  ring in the theme accent (the check by the name does the rest). */
@@ -210,6 +217,37 @@ export function ThemeCards({
 						if (file) void importFile(file);
 					}}
 				/>
+			</div>
+		</div>
+	);
+}
+
+/** The Style row (core/theme-styles.ts): one card per style, the active
+ *  one framed and checked like the selected theme card. */
+export function StyleCards({ active, onSelect }: { active: ThemeStyle; onSelect: (id: ThemeStyle) => void }) {
+	return (
+		<div data-testid="row-style" className="mb-5 flex flex-col gap-2">
+			<p className="text-xs text-muted-foreground">Style</p>
+			<div className="grid grid-cols-3 gap-3">
+				{THEME_STYLE_IDS.map((id) => {
+					const selected = id === active;
+					return (
+						<button
+							key={id}
+							type="button"
+							data-testid={`style-card-${id}`}
+							aria-pressed={selected}
+							onClick={() => onSelect(id)}
+							className={cn(
+								"flex w-full items-center gap-1.5 rounded-lg border border-border bg-background p-3 text-left font-prose text-base transition-colors",
+								selected ? SELECTED_FRAME : "hover:border-muted-foreground/50",
+							)}
+						>
+							{selected && <CheckIcon className="size-3.5 shrink-0" strokeWidth={2.5} />}
+							<span className="truncate">{THEME_STYLES[id].name}</span>
+						</button>
+					);
+				})}
 			</div>
 		</div>
 	);
