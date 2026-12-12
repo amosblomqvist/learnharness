@@ -10,7 +10,7 @@
  */
 
 import type { LhMessage } from "./native-messages.ts";
-import type { PluginAgentRecord } from "./plugin-agents.ts";
+import type { AntigravityResumeReference, StoredChatRecord, StoredPluginAgentRecord } from "./antigravity-resume.ts";
 import type { PluginTaskRecord } from "./plugin-workers.ts";
 import type {
 	ChatRecord,
@@ -38,9 +38,11 @@ import type { Theme, ThemeFile } from "./themes.ts";
 
 /** One writer per plugin directory. Failed atomic replacements must throw. */
 export interface PluginAgentRecordStore {
-	list(): PluginAgentRecord[];
-	get(id: string): PluginAgentRecord | null;
-	save(record: PluginAgentRecord): void;
+	/** Stable host-owned plugin storage namespace; never exposed to plugins. */
+	readonly resumeNamespace: string;
+	list(): StoredPluginAgentRecord[];
+	get(id: string): StoredPluginAgentRecord | null;
+	save(record: StoredPluginAgentRecord): void;
 }
 
 /** One writer per plugin task directory; accepted results require an atomic save. */
@@ -58,9 +60,11 @@ export interface ChatStore {
 	 *  (absent = teach, the default). */
 	createChat(title: string, kind?: "practice"): ChatRecord;
 	/** The full record, or null if unknown id / corrupt file. */
-	getChat(id: string): ChatRecord | null;
+	getChat(id: string): StoredChatRecord | null;
+	/** Local provider resume cache; absent clears it without changing activity. */
+	saveAntigravityResume(id: string, reference?: AntigravityResumeReference): void;
 	/** All sessions, newest activity first (the sidebar's list view). */
-	listChats(): ChatSummary[];
+	listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMessage[]): ChatSummary[];
 	/** Persist the full native message list (the record IS the agent
 	 * state — Wave B, owner-approved 2026-09-26). */
 	saveMessages(id: string, messages: LhMessage[]): void;
@@ -95,6 +99,10 @@ export interface ChatStore {
 	 *  side-chat service announces its own changes. Not conversation
 	 *  activity — updatedAt stays put. */
 	updateSideChats(id: string, update: (threads: SideChatThread[]) => SideChatThread[]): SideChatThread[] | null;
+	/** Internal cache access only: never included in a public thread. */
+	getSideAntigravityResume(id: string, threadId: string): AntigravityResumeReference | undefined;
+	/** Compare the canonical thread and current reference before atomic write. */
+	saveSideAntigravityResume(id: string, thread: SideChatThread, expected: AntigravityResumeReference | undefined, reference?: AntigravityResumeReference, messages?: SideChatThread["messages"]): void;
 }
 
 // ─── GraphStore — the append-only evidence ledgers (data/graph) ──────────────

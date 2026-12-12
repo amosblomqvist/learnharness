@@ -18,11 +18,12 @@ import { after, before, describe, it } from "node:test";
 // ── the seam, BEFORE any config-loading import ──────────────────────────────
 const TMP_DATA = fs.mkdtempSync(path.join(os.tmpdir(), "lh-md-export-"));
 process.env.LH_DATA_DIR = TMP_DATA;
+process.env.TZ = "Europe/Helsinki";
 
 /** The route handler + the store seam, loaded AFTER the env is set. */
 type Get = (req: Request, ctx: { params: Promise<{ id: string }> }) => Promise<Response>;
 let GET: Get;
-let createChat: (title: string, kind?: "practice") => { id: string; title: string };
+let createChat: (title: string, kind?: "practice") => { id: string; title: string; createdAt: string };
 let saveMessages: (id: string, messages: unknown[]) => void;
 
 before(async () => {
@@ -34,6 +35,12 @@ before(async () => {
 	saveMessages = (id, messages) => chatStore.saveMessages(id, messages as never);
 });
 
+function assertCreationTime(body: string, createdAt: string): void {
+	const timestamp = body.match(/^\*\*Created:\*\* (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+0[23]:00)$/m)?.[1];
+	assert.ok(timestamp, "creation time in Helsinki, with seconds and its numeric offset");
+	assert.equal(Date.parse(timestamp), Math.floor(Date.parse(createdAt) / 1000) * 1000);
+}
+
 describe("GET /api/chats/:id/markdown", () => {
 	it("404s an unknown chat", async () => {
 		const res = await GET(new Request("http://x/api/chats/nope/markdown"), { params: Promise.resolve({ id: "nope" }) });
@@ -43,8 +50,10 @@ describe("GET /api/chats/:id/markdown", () => {
 	it("exports the session as an anchorless markdown attachment, filename from the title", async () => {
 		const chat = createChat("Relational Databases — Joins & Normal Forms");
 		saveMessages(chat.id, [
-			{ id: "m1", role: "user", content: "Teach me joins" },
-			{ id: "m2", role: "assistant", content: "A join combines rows." },
+			{ id: "m1", role: "user", content: "Teach me joins", timestamp: 1796716800000 },
+			{ id: "m2", role: "assistant", content: "A join combines rows.", timestamp: 1796716801000 },
+			{ id: "m3", role: "toolResult", toolName: "quiz", toolCallId: "q1", isError: false, timestamp: 1796716802000,
+				details: { questionText: "What does a join combine?", options: [{ index: 1, label: "Rows" }, { index: 2, label: "Tablespaces" }], optionOrder: { A: 2, B: 1 }, answers: [{ index: 1, label: "Rows", value: "row" }], correct: true, correctIndices: [1], explanation: "A join combines matching rows from its input relations.", confidence: 90, thinking: "I pictured matching rows.", readingThinking: "The key connects them." } },
 		]);
 		const res = await GET(new Request("http://x/api"), { params: Promise.resolve({ id: chat.id }) });
 		assert.equal(res.status, 200);
@@ -57,22 +66,84 @@ describe("GET /api/chats/:id/markdown", () => {
 		assert.ok(body.includes("### Learner"), "learner blocks render");
 		assert.ok(body.includes("### Teacher"), "teacher blocks render");
 		assert.ok(!body.includes("m1"), "anchorless — no message-id provenance in the user-facing export");
+		assertCreationTime(body, chat.createdAt);
+		assert.match(body, /### Learner · 2026-12-08T10:00:00\+02:00/);
+		assert.match(body, /\*\*Confidence:\*\* 90%/);
+		assert.match(body, /- A\. \*\(chosen\)\* \*\(correct\)\* Rows/);
+		assert.match(body, /\*\*Explanation:\*\*\n\n> A join combines matching rows from its input relations\./);
+		assert.match(body, /I pictured matching rows\./);
+		assert.match(body, /The key connects them\./);
 	});
 
-	it("an unsalvageable title falls back to 'session'", async () => {
+	it("a title without ASCII letters gets the session fallback but keeps its UTF-8 name", async () => {
 		const chat = createChat("日本語"); // no ascii alphanumerics survive the slug
 		saveMessages(chat.id, [{ id: "m1", role: "user", content: "hello" }]);
 		const res = await GET(new Request("http://x/api"), { params: Promise.resolve({ id: chat.id }) });
 		assert.equal(res.status, 200);
-		assert.ok((res.headers.get("content-disposition") ?? "").includes('filename="session.md"'));
+		const disposition = res.headers.get("content-disposition") ?? "";
+		assert.ok(disposition.includes('filename="session.md"'));
+		const encoded = disposition.match(/filename\*=UTF-8''(\S+)/)?.[1] ?? "";
+		assert.equal(decodeURIComponent(encoded), "日本語.md");
 	});
 
-	it("an empty session exports the bare header document", async () => {
+	it("a symbol-only title falls back to session in both filenames", async () => {
+		const chat = createChat("🧮 / …");
+		const res = await GET(new Request("http://x/api"), { params: Promise.resolve({ id: chat.id }) });
+		assert.equal(res.status, 200);
+		const disposition = res.headers.get("content-disposition") ?? "";
+		assert.ok(disposition.includes('filename="session.md"'));
+		const encoded = disposition.match(/filename\*=UTF-8''(\S+)/)?.[1] ?? "";
+		assert.equal(decodeURIComponent(encoded), "session.md");
+	});
+
+	it("non-Latin titles keep their letters in the UTF-8 filename", async () => {
+		const chat = createChat("🧮 Emoji 数学 العربية title");
+		const res = await GET(new Request("http://x/api"), { params: Promise.resolve({ id: chat.id }) });
+		const disposition = res.headers.get("content-disposition") ?? "";
+		assert.ok(disposition.includes('filename="emoji-title.md"'), "ASCII fallback for old clients");
+		const encoded = disposition.match(/filename\*=UTF-8''(\S+)/)?.[1] ?? "";
+		assert.equal(decodeURIComponent(encoded), "emoji-数学-العربية-title.md");
+	});
+
+	it("a long title is capped to a valid filename length", async () => {
+		// U+20000 is a letter outside the BMP: 4 bytes in UTF-8, 2 UTF-16 code units.
+		const letter = "𠀀";
+		const chat = createChat("a" + letter.repeat(100) + " word ".repeat(150));
+		const res = await GET(new Request("http://x/api"), { params: Promise.resolve({ id: chat.id }) });
+		const disposition = res.headers.get("content-disposition") ?? "";
+		const plain = disposition.match(/filename="([^"]+)"/)?.[1] ?? "";
+		const encoded = disposition.match(/filename\*=UTF-8''(\S+)/)?.[1] ?? "";
+		assert.ok(plain.startsWith("a-word-word-") && plain.length <= 63, `plain name capped: ${plain.length}`);
+		const unicode = decodeURIComponent(encoded);
+		assert.equal(unicode, "a" + letter.repeat(59) + ".md");
+		assert.ok(Buffer.byteLength(unicode) <= 255, "decoded name fits the filename limit");
+	});
+
+	it("exports a practice learner's recorded working", async () => {
+		const chat = createChat("Practice integrals", "practice");
+		saveMessages(chat.id, [
+			{ id: "m1", role: "assistant", content: [{ type: "toolCall", id: "p1", name: "problem", arguments: { statement: "Integrate x.", modelSolution: "x²/2 + C" } }], timestamp: 1796716800000 },
+			{ id: "m2", role: "toolResult", toolName: "problem", toolCallId: "p1", isError: false, timestamp: 1796716801000 },
+			{ id: "m3", role: "custom", customType: "practice-thinking", content: "Your thinking:\nPower rule", display: true, details: { problemCallId: "p1", text: "Power rule" }, timestamp: 1796716802000 },
+			{ id: "m4", role: "assistant", content: [{ type: "toolCall", id: "c1", name: "conclude", arguments: { outcome: "solved", verdict: "Correct." } }], timestamp: 1796716803000 },
+			{ id: "m5", role: "toolResult", toolName: "conclude", toolCallId: "c1", isError: false, timestamp: 1796716804000 },
+		]);
+		const res = await GET(new Request("http://x/api"), { params: Promise.resolve({ id: chat.id }) });
+		assert.equal(res.status, 200);
+		const body = await res.text();
+		assert.match(body, /### Problem · .*\n\nIntegrate x\./);
+		assert.match(body, /### Learner \(notes on the problem\) · 2026-12-08T10:00:02\+02:00\n\n> Power rule/);
+		assert.match(body, /### Concluded · .*\n\n\*\*Solved\.\*\* Correct\./);
+		assert.match(body, /x²\/2 \+ C/);
+	});
+
+	it("an empty session exports the header and creation time", async () => {
 		const chat = createChat("Quiet one");
 		const res = await GET(new Request("http://x/api"), { params: Promise.resolve({ id: chat.id }) });
 		assert.equal(res.status, 200);
 		const body = await res.text();
-		assert.equal(body, "# Quiet one");
+		assert.match(body, /^# Quiet one\n\n\*\*Created:\*\* [^\n]+$/);
+		assertCreationTime(body, chat.createdAt);
 	});
 });
 

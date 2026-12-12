@@ -1,27 +1,28 @@
 export const ANTIGRAVITY_PROVIDER = "antigravity";
 
-/** Installation/version only. Never an authentication, quota, or billing verdict. */
+/** Host-generated terminal errors for a particular historical native pose.
+ * They are ordinary error snapshots, not learner answers or dismissals. */
+export const ANTIGRAVITY_POSE_UNSYNCHRONIZED = "This Antigravity question or problem is saved, but its native continuation is not synchronized. It cannot be answered in this session.";
+export const ANTIGRAVITY_POSE_METADATA_UNAVAILABLE = "Antigravity model metadata is not available yet. Refresh the model catalog and reload this session to check whether the saved question or problem can be resumed.";
+export const antigravityPoseErrorId = (messageId: string) => `agy-unsynchronized-${messageId}`;
+
+/** Side answers retain their text when native continuation is unavailable.
+ * These host messages are not ordinary provider failures offering Retry. */
+export const ANTIGRAVITY_SIDE_UNSYNCHRONIZED = "This Antigravity side answer is saved, but its native continuation is not synchronized. This thread cannot be continued with Antigravity.";
+export const ANTIGRAVITY_SIDE_METADATA_UNAVAILABLE = "Antigravity model metadata is not available yet. Refresh the model catalog and reload this side conversation to check whether it can be resumed.";
+export function isAntigravitySideContinuationUnavailable(error: string | undefined): boolean {
+	return error === ANTIGRAVITY_SIDE_UNSYNCHRONIZED || error === ANTIGRAVITY_SIDE_METADATA_UNAVAILABLE;
+}
+
+/** Installation/version and optional metadata discovery. Never a quota,
+ * billing, or successful-inference verdict. */
 export interface AntigravityStatus {
 	state: "not-found" | "meets-minimum" | "update-required" | "version-unchecked";
 	version: string | null;
 	minimumVersion: string;
+	modelCount?: number;
+	catalogError?: string;
 }
 
-export type AntigravitySignInPhase = "idle" | "starting" | "waiting-for-code" | "finishing";
-
-/** The in-app Google sign-in on the LearnHarness-owned agy profile. */
-export interface AntigravitySignInState {
-	phase: AntigravitySignInPhase;
-	/** While waiting for the code: a one-use same-origin path that redirects to
-	 *  Google. The Google link itself never leaves the server. */
-	browserAction?: string;
-	/** The last attempt's failure, in words the learner can act on. */
-	error?: string;
-	/** A sign-in token file exists on the profile (never read). */
-	signedIn: boolean;
-	/** How many models agy has reported for this account; 0 or absent while the built-in list is offered. */
-	accountModelCount?: number;
-}
-
-// `agy acp` with HTTP MCP server support and session/set_model.
-export const ANTIGRAVITY_MINIMUM_VERSION = "1.5.16";
+// Minimum supported native default-agent ACP build with HTTP MCP and native resume.
+export const ANTIGRAVITY_MINIMUM_VERSION = "1.5.28";

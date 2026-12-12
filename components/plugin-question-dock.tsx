@@ -5,7 +5,7 @@ import type { ChatInput } from "@/src/core";
 import { pluginQuestionOccurrenceKey, type PluginQuestionSnapshot } from "@/src/core";
 import type { PluginQuestionDraft } from "./session-core";
 import type { QuestionRendererRegistration } from "./plugin-manager";
-import { usePlugins } from "./plugins";
+import { useEditorWidthPreference, type EditorWidthPreference } from "./plugin-editor-width";
 import { QuestionDockBar } from "./question-dock";
 import { PathInput } from "./path-input";
 import { finishDictation, joinDictation, usePluginQuestionDictationTarget } from "./dictation";
@@ -22,19 +22,14 @@ const keyOf = (snapshot: PluginQuestionSnapshot) => pluginQuestionOccurrenceKey(
 
 interface PluginQuestionDockProps {
 	viewReader?: import("./session-view-readers").ViewReaderRef<{ available: boolean }>;
+	widthPreference?: EditorWidthPreference;
 	snapshot: PluginQuestionSnapshot; chatId: string; draft: PluginQuestionDraft; expanded: boolean; reveal: boolean; onExpand(): void;
 	prepareSubmission?: PreparePluginQuestionSubmission;
 	ready: boolean; reconciliation: "ready" | "syncing" | "failed"; available: boolean; readingRef: RefObject<HTMLDivElement | null>;
 	onMicAvailable(available: boolean): void; send(input: ChatInput): Promise<boolean>; dismiss(): Promise<void>;
 }
-export function PluginQuestionDock(props: PluginQuestionDockProps) {
-	const { snapshot: plugins } = usePlugins();
-	const registration = plugins.questionRenderers?.find(entry => entry.pluginId === props.snapshot.pluginId && entry.renderer.id === props.snapshot.typeId && entry.renderer.supportedContractVersions.includes(props.snapshot.contractVersion));
-	return <PluginQuestionDockContent {...props} registration={registration} />;
-}
-
-/** Host-only component seam for deterministic DOM/capture fixtures, not SDK. */
-export function PluginQuestionDockContent({ viewReader, snapshot, chatId, draft, expanded, reveal, onExpand, ready, reconciliation, available, readingRef, onMicAvailable, send, dismiss, registration, prepareSubmission }: PluginQuestionDockProps & { registration?: QuestionRendererRegistration }) {
+/** Host-owned dock chrome around the registered question and editor mounts. */
+export function PluginQuestionDockContent({ viewReader, widthPreference, snapshot, chatId, draft, expanded, reveal, onExpand, ready, reconciliation, available, readingRef, onMicAvailable, send, dismiss, registration, prepareSubmission }: PluginQuestionDockProps & { registration?: QuestionRendererRegistration }) {
 	const controller = useOptionalInteractionLayers();
 	const root = useRef<HTMLDivElement>(null);
 	const editor = useRef<HTMLDivElement>(null);
@@ -82,6 +77,8 @@ export function PluginQuestionDockContent({ viewReader, snapshot, chatId, draft,
 		if (lease.current && (leaseRegistration.current !== registration || leaseKey.current !== key || !mountRegistration)) { lease.current.dispose(); lease.current = null; }
 		lease.current?.update(draft.answer, expanded && canonicalReady && ready && !reveal && !failed);
 	});
+	const widthLease = sameLease && mountRegistration && available && !failed && lease.current?.props.chatId === chatId ? lease.current : null;
+	useEditorWidthPreference(widthLease, expanded && !reveal && canonicalReady && ready, widthPreference);
 
 	const submit = useCallback(async () => {
 		const before = current.current;

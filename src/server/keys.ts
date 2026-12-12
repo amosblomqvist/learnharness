@@ -200,8 +200,9 @@ export function keyValue(id: string): string | undefined {
  * no key at all: nothing to gate, present by definition. */
 export function providerKeyPresent(provider: string): boolean {
 	if (provider === CUSTOM_PROVIDER.id) return customProviderAvailable();
-	// Explicit opt-in + installation only, never authentication readiness.
-	// Consulted at admission, not inside already-running agent loops.
+	// Native CLI availability is checked at admission, not in running loops.
+	// Claude Code uses installation/opt-in; Antigravity also requires a
+	// discovered model list. Neither constitutes a quota/billing verdict.
 	if (provider === CLAUDE_CODE_PROVIDER) return claudeCodeAvailable();
 	if (provider === ANTIGRAVITY_PROVIDER) return antigravityAvailable();
 	if (isSubscriptionProvider(provider)) return subscriptionConnected(provider);
