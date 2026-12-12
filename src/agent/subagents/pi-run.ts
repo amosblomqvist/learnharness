@@ -1,9 +1,9 @@
 import { Agent, type AgentEvent, type AgentMessage, type AgentTool } from "@earendil-works/pi-agent-core";
-import type { AssistantMessage, ToolResultMessage, Usage } from "@earendil-works/pi-ai";
+import type { AssistantMessage, AssistantMessageEvent, ToolResultMessage, Usage } from "@earendil-works/pi-ai";
 import { randomUUID } from "node:crypto";
 import { APP_IDENTITY, piEngineFor, type PiEngine } from "../models.ts";
 import { usageWasAdmitted } from "../subscription-request-cycle.ts";
-import { createWorkerRequestScope } from "../worker-request-admission.ts";
+import { createWorkerRequestScope, type WorkerAdmissionObserver } from "../worker-request-admission.ts";
 import { providerEventObserver } from "../provider-events.ts";
 import { backgroundCaptureStream, createBackgroundCapture } from "../background-capture.ts";
 import type { ModelRole } from "../../../config.ts";
@@ -39,6 +39,10 @@ export interface SubagentRunOptions {
 	onUsage?: (usage: Usage) => void;
 	/** Activity line per tool execution (job record progress). */
 	onToolStart?: (toolName: string, args: unknown) => void;
+	/** Live model streaming events (thinking/text/toolcall deltas) for progress UI. */
+	onStreamEvent?: (event: AssistantMessageEvent) => void;
+	/** Worker request admission queue/admitted notifications for progress UI. */
+	onAdmission?: WorkerAdmissionObserver;
 	/** Awaited native checkpoint barrier, before other observers or tool execution. */
 	onEvent?: (event: AgentEvent) => void | Promise<void>;
 	/** Guard immediately before each native provider request. */
@@ -82,7 +86,9 @@ export async function runSubagent(tools: AgentTool<any, any>[], opts: SubagentRu
 	// Captures have a core-role identity. Explicit plugin engines have no such
 	// role; do not misattribute them or invent a new capture product surface.
 	const capture = opts.role ? createBackgroundCapture({ role: opts.role, runId: sessionId, sourceId: opts.chatId }) : undefined;
-	const requests = opts.bypassWorkerRequestAdmission ? undefined : createWorkerRequestScope(engine.streamFn, opts.abortSignal);
+	const requests = opts.bypassWorkerRequestAdmission
+		? undefined
+		: createWorkerRequestScope(engine.streamFn, opts.abortSignal, opts.onAdmission);
 	const agent = new Agent({
 		identity: APP_IDENTITY,
 		// One unsaved conversation per invocation, stable through every turn.
@@ -140,6 +146,11 @@ export async function runSubagent(tools: AgentTool<any, any>[], opts: SubagentRu
 						if (m.stopReason === "error") errorMessage = m.errorMessage ?? "Subagent provider error";
 					} else if (event.message.role === "toolResult") {
 						capture?.toolResult(event.message);
+					}
+					break;
+				case "message_update":
+					if ((event.message as { role?: string }).role === "assistant") {
+						opts.onStreamEvent?.(event.assistantMessageEvent);
 					}
 					break;
 				case "tool_execution_start":

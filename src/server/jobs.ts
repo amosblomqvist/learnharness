@@ -71,6 +71,7 @@ import type { TurnInput, UserSteerInput } from "../core/input-events.ts";
 import { hasUnresolvedQuestion, endsInDismissal, endsInQuestionRecovery, newUserSteer, probeHandoffOwed, type LhMessage } from "../core/native-messages.ts";
 import { prepareSubmissionImages, submissionImagePolicyKey } from "./submission-images.ts";
 import { fireJobAbort, isJobLive } from "../agent/subagents/aborts.ts";
+import { clearLiveJobProgress, getLiveJobProgress } from "../agent/subagents/live-progress.ts";
 import { stores, effectiveSettings } from "./stores.ts";
 import { resolveConversationSpec } from "../core/settings-resolution.ts";
 import { connectionBackgroundAllowed, isSubscriptionProvider, onSubscriptionChange } from "../agent/subscription-connections.ts";
@@ -470,6 +471,7 @@ export function abortJob(jobId: string): AbortOutcome {
 		status: "error", error: "Aborted by learner", activity: "aborted",
 		delivery: { kind: "abort", status: "pending" },
 	});
+	clearLiveJobProgress(jobId);
 	fireJobAbort(jobId);
 	void deliverJobResult(buildAbortSteer(job)).catch(() => {
 		/* The saved pending abort notice remains owned by the session. */
@@ -840,5 +842,9 @@ export function listJobs(chatId: string): JobRecord[] {
 		}
 	}
 	if (process.env.NODE_ENV !== "test") recoverStaleJobs();
-	return stores.jobStore.listJobs(chatId);
+	return stores.jobStore.listJobs(chatId).map((job) => {
+		if (job.status !== "running") return job;
+		const progress = getLiveJobProgress(job.id);
+		return progress ? { ...job, progress } : job;
+	});
 }

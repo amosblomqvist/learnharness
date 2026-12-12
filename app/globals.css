@@ -889,3 +889,45 @@ body {
 	outline: 1px solid var(--border);
 	border-radius: 0.25rem;
 }
+
+/* Background-task progress bars (sidebar ActivitySection + chat DispatchCard):
+   compositor-only slide & sheen animations; static under reduced motion. */
+@keyframes lh-progress-slide {
+	0% {
+		transform: translateX(-110%);
+	}
+	100% {
+		transform: translateX(260%);
+	}
+}
+
+.lh-progress-indeterminate {
+	width: 42%;
+	animation: lh-progress-slide 1.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes lh-progress-sheen {
+	0% {
+		transform: translateX(-120%);
+	}
+	100% {
+		transform: translateX(220%);
+	}
+}
+
+.lh-progress-sheen {
+	width: 45%;
+	animation: lh-progress-sheen 1.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.lh-progress-indeterminate {
+		width: 100%;
+		animation: none;
+		opacity: 0.55;
+	}
+	.lh-progress-sheen {
+		display: none;
+		animation: none;
+	}
+}

@@ -37,10 +37,24 @@ function drain(state: Pool): void {
 		queueMicrotask(() => waiter.grant(release));
 	}
 }
-function acquire(state: Pool, grant: Waiter["grant"]): () => void {
+export type WorkerAdmissionObserver = (
+	event: { status: "queued"; position: number } | { status: "admitted" },
+) => void;
+
+function acquire(
+	state: Pool,
+	grant: Waiter["grant"],
+	onQueued?: (position: number) => void,
+): () => void {
 	const waiter: Waiter = { state: "queued", grant };
 	state.queue.push(waiter);
 	drain(state);
+	if (waiter.state === "queued") {
+		const position = state.queue.indexOf(waiter) + 1;
+		if (position > 0) {
+			try { onQueued?.(position); } catch { /* observation only */ }
+		}
+	}
 	return () => {
 		if (waiter.state === "active") waiter.release!();
 		else if (waiter.state === "queued") {
@@ -103,17 +117,29 @@ class WorkerRequestStream extends AssistantMessageEventStream {
 	private readonly signal?: AbortSignal;
 	private readonly onAbort = () => this.cancel();
 
-	constructor(private readonly streamFn: StreamFunction, private readonly args: StreamArgs, private readonly owner?: AbortSignal) {
+	constructor(
+		private readonly streamFn: StreamFunction,
+		private readonly args: StreamArgs,
+		private readonly owner?: AbortSignal,
+		private readonly onAdmission?: WorkerAdmissionObserver,
+	) {
 		super();
 		this.ready = new Promise((resolve) => { this.resolveReady = resolve; });
 		this.signal = args[2]?.signal;
 		this.signal?.addEventListener("abort", this.onAbort, { once: true });
 		if (this.signal?.aborted) this.cancel();
-		else this.cancelAdmission = acquire(pool(), (release) => {
-			if (this.final) { release(); return; }
-			// acquire's cancellation function owns this same idempotent release.
-			void this.start();
-		});
+		else this.cancelAdmission = acquire(
+			pool(),
+			(release) => {
+				if (this.final) { release(); return; }
+				try { this.onAdmission?.({ status: "admitted" }); } catch { /* observation only */ }
+				// acquire's cancellation function owns this same idempotent release.
+				void this.start();
+			},
+			(position) => {
+				try { this.onAdmission?.({ status: "queued", position }); } catch { /* observation only */ }
+			},
+		);
 	}
 
 	private failure(aborted: boolean, error?: unknown): AssistantMessage {
@@ -294,17 +320,25 @@ class WorkerRequestStream extends AssistantMessageEventStream {
 }
 
 /** Idempotent across duplicated Next modules, with explicit shared metadata. */
-export function workerRequestStream(streamFn: StreamFunction, owner?: AbortSignal): StreamFunction {
+export function workerRequestStream(
+	streamFn: StreamFunction,
+	owner?: AbortSignal,
+	onAdmission?: WorkerAdmissionObserver,
+): StreamFunction {
 	if ((streamFn as StreamFunction & { [WRAPPED_KEY]?: boolean })[WRAPPED_KEY]) return streamFn;
-	const wrapped: StreamFunction = (...args) => new WorkerRequestStream(streamFn, args, owner);
+	const wrapped: StreamFunction = (...args) => new WorkerRequestStream(streamFn, args, owner, onAdmission);
 	Object.defineProperty(wrapped, WRAPPED_KEY, { value: true });
 	return wrapped;
 }
 
 /** One owner per background run, not per admitted model request. Closing the
  * scope also retires a parked child when the job exits on a tool turn. */
-export function createWorkerRequestScope(streamFn: StreamFunction, signal?: AbortSignal) {
+export function createWorkerRequestScope(
+	streamFn: StreamFunction,
+	signal?: AbortSignal,
+	onAdmission?: WorkerAdmissionObserver,
+) {
 	const scope = new AbortController();
 	const owner = signal ? AbortSignal.any([signal, scope.signal]) : scope.signal;
-	return { streamFn: workerRequestStream(streamFn, owner), close: () => scope.abort() };
+	return { streamFn: workerRequestStream(streamFn, owner, onAdmission), close: () => scope.abort() };
 }

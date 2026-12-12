@@ -22,6 +22,8 @@ import {
 	type VisualToolInput,
 } from "../../core/contracts.ts";
 import { registerJobAbort, unregisterJobAbort } from "./aborts.ts";
+import { clearLiveJobProgress, createStreamProgressTracker, setLiveJobProgress } from "./live-progress.ts";
+import type { JobProgress, JobProgressLive, JobProgressUnit } from "../../core/job-progress.ts";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -266,6 +268,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			await run(jobId, engine, input, makeLoopContext(jobId, engine));
 		} finally {
 			unregisterJobAbort(jobId);
+			clearLiveJobProgress(jobId);
 			// The last usage write may have been mid-flight when the loop died;
 			// persist what was folded (the abort path patches only status, so
 			// this never resurrects an aborted job — merge patch).
@@ -311,6 +314,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 		// the loop unwinds): no result write, no steer — the abort path owns
 		// the record and queues the abort steer itself.
 		if (job.status !== "running") return;
+		clearLiveJobProgress(jobId);
 		const failed = isSubagentFailure(job.kind, result);
 		jobStore.updateJob(jobId, {
 			result,
@@ -367,6 +371,33 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			.join("\n\n");
 
 		const fetchedUrls: string[] = [];
+		const fetchedSet = new Set<string>();
+		let researchStageIndex = 0;
+		let researchStageKey = "searching";
+		let researchToolRan = false;
+		const publishResearchProgress = (live?: JobProgressLive, immediate = false) => {
+			if (!stillRunning(jobId)) return;
+			const unit: JobProgressUnit | undefined =
+				fetchedSet.size > 0 ? { kind: "sources", current: fetchedSet.size } : undefined;
+			const progress: JobProgress = {
+				stageIndex: researchStageIndex,
+				stageCount: 3,
+				stageKey: researchStageKey,
+				determinate: false,
+				...(unit ? { unit } : {}),
+				...(live ? { live } : {}),
+			};
+			setLiveJobProgress(jobId, job.chatId, progress, { immediate });
+		};
+		const researchTracker = createStreamProgressTracker((live, immediate) => {
+			if (live.state === "writing" && researchToolRan && researchStageIndex < 2) {
+				researchStageIndex = 2;
+				researchStageKey = "synthesizing";
+				publishResearchProgress(live, true);
+				return;
+			}
+			publishResearchProgress(live, immediate);
+		});
 		// Per-job PDF dir (researcher PDF wave, 2026-10-07): web_fetch_pdf
 		// downloads land here; every pdf tool is scoped to it; it dies with
 		// the job (never enters the record).
@@ -374,6 +405,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 
 		try {
 			jobStore.updateJob(jobId, { activity: "researching" });
+			publishResearchProgress(undefined, true);
 			const brief = await runResearcherAgent(prompt, {
 				engine: model,
 				search: deps.searchProvider,
@@ -383,11 +415,27 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 				// Money channel: each agent step is one model call — fold its
 				// usage into the record as it completes (progress write).
 				onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),
-					onToolStart: (toolName, args) => {
+				onStreamEvent: (event) => researchTracker.onStreamEvent(event),
+				onAdmission: (event) => researchTracker.onAdmission(event),
+				onToolStart: (toolName, args) => {
+					researchToolRan = true;
 					const input = args as { query?: string; url?: string } | undefined;
 					if (typeof input?.url === "string" && (toolName === "web_fetch" || toolName === "web_fetch_pdf")) {
 						fetchedUrls.push(input.url);
+						fetchedSet.add(input.url);
 					}
+					if (toolName === "web_search") {
+						researchStageIndex = 0;
+						researchStageKey = "searching";
+					} else if (
+						toolName === "web_fetch" ||
+						toolName === "web_fetch_pdf" ||
+						toolName.startsWith("pdf_")
+					) {
+						researchStageIndex = 1;
+						researchStageKey = "reading";
+					}
+					researchTracker.onToolStart(toolName);
 					jobStore.updateJob(jobId, { activity: activityLine(toolName, input) });
 				},
 			});
@@ -423,8 +471,30 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 		const title = typeof input?.title === "string" && input.title.trim() ? input.title : "Interactive demo";
 		const brief = typeof input?.brief === "string" ? input.brief : "";
 
+		const demoStages = ["writing", "testing", "verifying"] as const;
+		let demoStage: (typeof demoStages)[number] = "writing";
+		const publishDemoProgress = (live?: JobProgressLive, immediate = false) => {
+			if (!stillRunning(jobId)) return;
+			setLiveJobProgress(
+				jobId,
+				job.chatId,
+				{
+					stageIndex: demoStages.indexOf(demoStage),
+					stageCount: demoStages.length,
+					stageKey: demoStage,
+					determinate: false,
+					...(live ? { live } : {}),
+				},
+				{ immediate },
+			);
+		};
+		const demoTracker = createStreamProgressTracker((live, immediate) => {
+			publishDemoProgress(live, immediate);
+		});
+
 		try {
 			jobStore.updateJob(jobId, { activity: "building demo" });
+			publishDemoProgress(undefined, true);
 			const result = await runDemoBuilder(
 				{ title, brief },
 				{
@@ -433,6 +503,13 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 					chatId: loop.chatId,
 					onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),
 					onActivity: (line) => jobStore.updateJob(jobId, { activity: line }),
+					onStage: (stage) => {
+						demoStage = stage;
+						publishDemoProgress(demoTracker.current(), true);
+					},
+					onToolStart: (toolName) => demoTracker.onToolStart(toolName),
+					onStreamEvent: (event) => demoTracker.onStreamEvent(event),
+					onAdmission: (event) => demoTracker.onAdmission(event),
 				},
 			);
 			if (isDemoFailure(result) && stillRunning(jobId))
@@ -461,11 +538,38 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 		const imagePath = typeof input?.image === "string" ? input.image : undefined;
 		const pdfInput = input?.pdf && typeof input.pdf.path === "string" && typeof input.pdf.page === "number" ? input.pdf : undefined;
 
+		const annotationMode = imagePath !== undefined || pdfInput !== undefined;
+		const visualStages = annotationMode
+			? (["preparing", "drawing", "inspecting", "finishing"] as const)
+			: (["drawing", "inspecting", "finishing"] as const);
+		let visualStage: "preparing" | "drawing" | "inspecting" | "finishing" = annotationMode ? "preparing" : "drawing";
+		const publishVisualProgress = (live?: JobProgressLive, immediate = false) => {
+			if (!stillRunning(jobId)) return;
+			const idx = (visualStages as readonly string[]).indexOf(visualStage);
+			setLiveJobProgress(
+				jobId,
+				job.chatId,
+				{
+					stageIndex: idx >= 0 ? idx : 0,
+					stageCount: visualStages.length,
+					stageKey: idx >= 0 ? visualStage : visualStages[0],
+					determinate: false,
+					...(live ? { live } : {}),
+				},
+				{ immediate },
+			);
+		};
+		const visualTracker = createStreamProgressTracker((live, immediate) => {
+			publishVisualProgress(live, immediate);
+		});
+
 		try {
 			// Annotation (issue #363): the learner image is read once, here,
 			// and rides into the maker bounded for storage.
 			let image: LearnerImage | undefined;
 			if (imagePath !== undefined) {
+				visualStage = "preparing";
+				publishVisualProgress(undefined, true);
 				jobStore.updateJob(jobId, { activity: "loading image" });
 				image = await loadLearnerImage(imagePath, loop.abortSignal);
 			}
@@ -476,9 +580,13 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			let annotated: LearnerImage | undefined;
 			try {
 				if (pdfInput) {
+					visualStage = "preparing";
+					publishVisualProgress(undefined, true);
 					jobStore.updateJob(jobId, { activity: `rendering page ${pdfInput.page}` });
 					pdf = await loadPdfFigureSource(pdfInput.path, pdfInput.page, loop.abortSignal);
 				}
+				visualStage = pdf ? "preparing" : "drawing";
+				publishVisualProgress(undefined, true);
 				jobStore.updateJob(jobId, { activity: pdf ? "finding figure" : image ? "annotating image" : "drawing figure" });
 				result = await runVisualMaker(
 					{ brief, image, pdf },
@@ -488,6 +596,13 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 						chatId: loop.chatId,
 						onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),
 						onActivity: (line) => jobStore.updateJob(jobId, { activity: line }),
+						onStage: (stage) => {
+							visualStage = stage;
+							publishVisualProgress(visualTracker.current(), true);
+						},
+						onToolStart: (toolName) => visualTracker.onToolStart(toolName),
+						onStreamEvent: (event) => visualTracker.onStreamEvent(event),
+						onAdmission: (event) => visualTracker.onAdmission(event),
 					},
 				);
 				annotated = image ?? (result.image ? pdf?.imageFor(result.image.snapshotId) : undefined);
@@ -524,17 +639,55 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 		const path = typeof input?.path === "string" && input.path.trim() ? input.path.trim() : "";
 		const question = typeof input?.question === "string" ? input.question : "";
 
+		const pdfStages = ["triage", "reading", "synthesizing"] as const;
+		let pdfStage: (typeof pdfStages)[number] = "triage";
+		let pdfPagesRead = 0;
+		let pdfTotalPages: number | undefined;
+		const publishPdfProgress = (live?: JobProgressLive, immediate = false) => {
+			if (!stillRunning(jobId)) return;
+			const unit: JobProgressUnit | undefined =
+				pdfTotalPages !== undefined || pdfPagesRead > 0
+					? { kind: "pages", current: pdfPagesRead, ...(pdfTotalPages !== undefined ? { total: pdfTotalPages } : {}) }
+					: undefined;
+			setLiveJobProgress(
+				jobId,
+				job.chatId,
+				{
+					stageIndex: pdfStages.indexOf(pdfStage),
+					stageCount: pdfStages.length,
+					stageKey: pdfStage,
+					determinate: false,
+					...(unit ? { unit } : {}),
+					...(live ? { live } : {}),
+				},
+				{ immediate },
+			);
+		};
+		const pdfTracker = createStreamProgressTracker((live, immediate) => {
+			publishPdfProgress(live, immediate);
+		});
+
 		try {
 			jobStore.updateJob(jobId, { activity: "reading pdf" });
+			publishPdfProgress(undefined, true);
 			const result = await runPdfReaderAgent(
 				{ path, question },
-			{
-				engine: model,
-				abortSignal: loop.abortSignal,
-				chatId: loop.chatId,
-				onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),
-				onActivity: (line) => jobStore.updateJob(jobId, { activity: line }),
-			},
+				{
+					engine: model,
+					abortSignal: loop.abortSignal,
+					chatId: loop.chatId,
+					onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),
+					onActivity: (line) => jobStore.updateJob(jobId, { activity: line }),
+					onProgress: (info) => {
+						pdfStage = info.stage;
+						pdfPagesRead = info.pagesRead;
+						if (info.totalPages !== undefined) pdfTotalPages = info.totalPages;
+						publishPdfProgress(pdfTracker.current(), true);
+					},
+					onToolStart: (toolName) => pdfTracker.onToolStart(toolName),
+					onStreamEvent: (event) => pdfTracker.onStreamEvent(event),
+					onAdmission: (event) => pdfTracker.onAdmission(event),
+				},
 			);
 			if (isPdfFailure(result) && stillRunning(jobId))
 				jobStore.updateJob(jobId, { error: result.brief.replace(/^PDF failed:\s*/i, "") });
