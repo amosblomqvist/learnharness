@@ -548,6 +548,11 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 		});
 		// nothing ran: no phase residue, no usage, no coverage writes
 		assert.equal(ledgers.readCoverage().length, 0);
+		// The coverage surfaces say why the session does not reach the graph.
+		assert.equal(
+			extractionError(chatId),
+			"Graph extraction is paused: no Cheap model is set (Settings → Agent). Mastery and practice won't include this session until then.",
+		);
 	});
 
 	it("key-presence refusal: a stage engine whose provider key is gone throws before any batch (provider-key interlude, 2026-09-25)", async () => {

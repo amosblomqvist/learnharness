@@ -246,6 +246,68 @@ describe("desktop standalone payload", () => {
 		});
 	});
 
+	it("removes only the known traced test files without touching the repository or requiring the full subset", () => {
+		const files = ["gemini-thought-signature.test.ts", ...["README.md", "test_data_helpers.py", "test_graph.py", "test_sessions.py", "test_skill.py"].map(file => `skills/${file}`)];
+		for (const traced of [files, files.slice(1, 2)]) {
+			withPayload(({ root, write, run }) => {
+				for (const file of traced) {
+					write(path.join("tests", file), "repository copy");
+					write(path.join(STANDALONE, "tests", file));
+				}
+				const result = run();
+				assert.equal(result.status, 0, String(result.stderr));
+				assert.equal(fs.existsSync(path.join(root, STANDALONE, "tests")), false);
+				for (const file of traced) assert.equal(fs.readFileSync(path.join(root, "tests", file), "utf8"), "repository copy");
+			});
+		}
+	});
+
+	it("refuses unknown files or unexpected directories in the traced tests before removing anything", () => {
+		for (const extra of ["extra.test.ts", "skills/private.txt", "skills/test_graph.py/nested"]) {
+			withPayload(({ root, write, run }) => {
+				const known = path.join(STANDALONE, "tests", "gemini-thought-signature.test.ts");
+				write(known);
+				write(path.join(STANDALONE, "tests", extra));
+				const result = run();
+				assert.equal(result.status, 1);
+				assert.match(String(result.stderr), /REFUSING: standalone contains unexpected repository entry: tests/);
+				assert.ok(fs.existsSync(path.join(root, known)), "validate the whole tree before deleting");
+			});
+		}
+	});
+
+	it("refuses junctions at the traced tests root or at skills without touching their targets", () => {
+		for (const directory of ["tests", "tests/skills"]) {
+			withPayload(({ root, write, run }) => {
+				const target = path.join(root, "fixture-target");
+				const link = path.join(root, STANDALONE, directory);
+				write("fixture-target/test_skill.py");
+				fs.mkdirSync(path.dirname(link), { recursive: true });
+				fs.symlinkSync(target, link, "junction");
+				const result = run();
+				assert.equal(result.status, 1);
+				assert.match(String(result.stderr), /REFUSING: standalone contains unexpected repository entry: tests/);
+				assert.ok(fs.lstatSync(link).isSymbolicLink());
+				assert.ok(fs.existsSync(path.join(target, "test_skill.py")));
+			});
+		}
+	});
+
+	it("refuses a linked test file even if its name is known", { skip: process.platform === "win32" && "File symlinks require Windows Developer Mode" }, () => {
+		withPayload(({ root, write, run }) => {
+			const link = path.join(root, STANDALONE, "tests", "gemini-thought-signature.test.ts");
+			const target = path.join(root, "fixture-target.ts");
+			write("fixture-target.ts");
+			fs.mkdirSync(path.dirname(link), { recursive: true });
+			fs.symlinkSync(target, link, "file");
+			const result = run();
+			assert.equal(result.status, 1);
+			assert.match(String(result.stderr), /REFUSING: standalone contains unexpected repository entry: tests/);
+			assert.ok(fs.lstatSync(link).isSymbolicLink());
+			assert.ok(fs.existsSync(target));
+		});
+	});
+
 	it("refuses a repository-wide trace rather than shipping development files", () => {
 		withPayload(({ write, run }) => {
 			write(path.join(STANDALONE, "tests", "fixture.test.ts"));
@@ -266,7 +328,7 @@ describe("desktop standalone payload", () => {
 	});
 
 	it("still refuses leaked developer data or keys", () => {
-		for (const leaked of ["data/chat.json", "auth.json", ".env", ".env.local"]) {
+		for (const leaked of ["data/chat.json", "auth.json", ".env", ".env.local", "tests/skills/auth.json"]) {
 			withPayload(({ write, run }) => {
 				write(path.join(STANDALONE, leaked));
 				const result = run();

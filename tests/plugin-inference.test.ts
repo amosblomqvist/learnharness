@@ -16,6 +16,7 @@ import type { PluginModelSpec } from "../src/core/plugin-agents.ts";
 import type { PluginInferenceOptions, PluginInferenceRequest } from "../src/core/plugins.ts";
 import { usageWasAdmitted, type SubscriptionDispatchLifecycle } from "../src/agent/subscription-request-cycle.ts";
 import { CLAUDE_CODE_PROVIDER } from "../src/agent/claude-code/constants.ts";
+import { ANTIGRAVITY_PROVIDER } from "../src/core/contracts/antigravity.ts";
 
 const spec = { provider: "fixture", id: "explicit-model", thinkingLevel: "medium" } as const;
 const usage = () => ({ input: 3, output: 4, cacheRead: 1, cacheWrite: 0, totalTokens: 8, cost: { input: 0.1, output: 0.2, cacheRead: 0.01, cacheWrite: 0, total: 0.31 } });
@@ -36,17 +37,21 @@ function deferred<T = void>() {
 	return { promise, resolve };
 }
 type Dispatch = { model: PluginModelSpec; background: boolean; context: TranscriptContext; options: SimpleStreamOptions; lifecycle?: SubscriptionDispatchLifecycle };
-function fixture(t: TestContext, customize?: { model?: PluginModelSpec; admitted?: boolean; produce?: (stream: AssistantMessageEventStream, call: Dispatch) => void }) {
+function fixture(t: TestContext, customize?: { model?: PluginModelSpec; admitted?: boolean; allowAntigravityPluginInference?: boolean | (() => boolean); catalogOverride?: ModelCatalogResponse; produce?: (stream: AssistantMessageEventStream, call: Dispatch) => void }) {
 	const directory = mkdtempSync(join(tmpdir(), "lh-plugin-inference-test-"));
 	t.after(() => rmSync(directory, { recursive: true, force: true }));
 	const signal = new AbortController();
 	const model = customize?.model ?? spec;
-	const catalog = listing(model);
+	const catalog = customize?.catalogOverride ?? listing(model);
 	const calls: Dispatch[] = [];
 	let keyPresent = true;
+	const allowAntigravity = customize?.allowAntigravityPluginInference;
 	const deps: PluginInferenceDeps = {
 		catalog: () => catalog,
 		providerKeyPresent: () => keyPresent,
+		...(allowAntigravity === undefined
+			? {}
+			: { antigravityPluginInferenceAllowed: typeof allowAntigravity === "function" ? allowAntigravity : () => allowAntigravity }),
 		engineForSpec: (pin, background, lifecycle) => ({
 			model: { api: "fixture", provider: pin.provider, id: pin.id } as never,
 			level: pin.thinkingLevel ?? "medium",
@@ -133,6 +138,18 @@ test("one-shot Claude Code calls never receive a reusable session id", async (t)
 	await collect(f.adapter.inference.stream(request(pin)));
 	assert.equal(f.calls.length, 2);
 	for (const call of f.calls) assert.equal(call.options.sessionId, undefined);
+});
+
+test("one-shot Antigravity calls never receive a reusable session id", async (t) => {
+	const pin = { ...spec, provider: ANTIGRAVITY_PROVIDER };
+	const f = fixture(t, { model: pin, allowAntigravityPluginInference: true });
+	await f.adapter.inference.complete({ ...request(pin), purpose: "user" });
+	await collect(f.adapter.inference.stream(request(pin)));
+	assert.equal(f.calls.length, 2);
+	for (const call of f.calls) {
+		assert.equal(call.options.sessionId, undefined);
+		assert.equal(call.options.metadata?.lhPluginInference, true);
+	}
 });
 
 test("stream forwards native events without text-only conversion; native error states are returned by complete", async (t) => {
@@ -536,4 +553,114 @@ test("Claude Code explicit pins retain host availability gating without forwardi
 	f.removeKey();
 	await assert.rejects(f.adapter.inference.complete(request(pin)), /Claude Code is unavailable.*Settings/);
 	assert.equal(f.calls.length, 1, "unavailable CLI never dispatches or falls back to an API provider");
+});
+
+test("Antigravity plugin inference toggle hides Antigravity from catalog, blocks user/background calls, and halts mid-run when disabled", async (t) => {
+	const agyPin = { provider: ANTIGRAVITY_PROVIDER, id: "gemini-4-neon", thinkingLevel: "medium" as const };
+	const otherPin = { provider: "openai", id: "gpt-5" };
+	let allowPluginInference = false;
+	const mixedCatalog: ModelCatalogResponse = {
+		models: [
+			{
+				provider: ANTIGRAVITY_PROVIDER,
+				id: agyPin.id,
+				name: "Gemini 4 Neon",
+				reasoning: true,
+				input: ["text"],
+				supportedLevels: ["off", "medium"],
+				cost: null,
+				contextWindow: 128000,
+				maxTokens: 8192,
+			},
+			{
+				provider: otherPin.provider,
+				id: otherPin.id,
+				name: "GPT-5",
+				reasoning: false,
+				input: ["text"],
+				supportedLevels: ["off"],
+				cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
+				contextWindow: 128000,
+				maxTokens: 4096,
+			},
+		],
+		providers: [
+			{ id: ANTIGRAVITY_PROVIDER, envVar: "", keyPresent: true },
+			{ id: otherPin.provider, envVar: "OPENAI_API_KEY", keyPresent: true },
+		],
+		defaults: { model: agyPin, thinkingLevel: "medium" },
+		rolePins: {
+			researcher: { model: agyPin, thinkingLevel: "medium" },
+			demoBuilder: { model: otherPin },
+			visualMaker: null,
+			extractor: { model: agyPin },
+			auditor: null,
+			sideQuestion: null,
+		},
+		slots: {
+			strong: { model: agyPin, thinkingLevel: "medium" },
+			cheap: { model: otherPin },
+			vision: null,
+		},
+	};
+	const f = fixture(t, {
+		model: agyPin,
+		allowAntigravityPluginInference: () => allowPluginInference,
+		catalogOverride: mixedCatalog,
+	});
+
+	// When off, catalog() strips Antigravity models/provider and nulls Antigravity defaults/slots/rolePins.
+	const hidden = await f.adapter.inference.catalog();
+	assert.deepEqual(hidden.models.map((m) => m.provider), [otherPin.provider]);
+	assert.deepEqual(hidden.providers.map((p) => p.id), [otherPin.provider]);
+	assert.equal(hidden.defaults, null);
+	assert.equal(hidden.slots.strong, null);
+	assert.deepEqual(hidden.slots.cheap, { model: otherPin });
+	assert.equal(hidden.rolePins.researcher, null);
+	assert.equal(hidden.rolePins.extractor, null);
+	assert.deepEqual(hidden.rolePins.demoBuilder, { model: otherPin });
+
+	// Both user and background requests fail before engineForSpec when off.
+	await assert.rejects(
+		f.adapter.inference.complete({ ...request(agyPin), purpose: "user" }),
+		/Antigravity plugin inference is off.*Allow plugin inference/,
+	);
+	await assert.rejects(
+		f.adapter.inference.complete({ ...request(agyPin), purpose: "background" }),
+		/Antigravity plugin inference is off.*Allow plugin inference/,
+	);
+	await assert.rejects(
+		collect(f.adapter.inference.stream({ ...request(agyPin), purpose: "user" })),
+		/Antigravity plugin inference is off.*Allow plugin inference/,
+	);
+	await assert.rejects(
+		f.adapter.engineFor(agyPin, "user"),
+		/Antigravity plugin inference is off.*Allow plugin inference/,
+	);
+	assert.equal(f.calls.length, 0);
+
+	// Fail-closed when antigravityPluginInferenceAllowed is omitted entirely.
+	const omitted = fixture(t, { model: agyPin, catalogOverride: mixedCatalog });
+	assert.deepEqual((await omitted.adapter.inference.catalog()).models.map((m) => m.provider), [otherPin.provider]);
+	await assert.rejects(
+		omitted.adapter.inference.complete({ ...request(agyPin), purpose: "user" }),
+		/Antigravity plugin inference is off/,
+	);
+
+	// Enabling restores catalog and inference, and disabling mid-run stops the next turn.
+	allowPluginInference = true;
+	const shown = await f.adapter.inference.catalog();
+	assert.equal(shown.models.length, 2);
+	assert.deepEqual(shown.defaults?.model, agyPin);
+
+	const engine = await f.adapter.engineFor(agyPin, "user");
+	const turn1 = await engine.streamFn(engine.model, normalizeContext(request(agyPin).context), {}).result();
+	assert.equal(turn1.stopReason, "toolUse");
+	assert.equal(f.calls.length, 1);
+
+	allowPluginInference = false;
+	const turn2 = await engine.streamFn(engine.model, normalizeContext(request(agyPin).context), {}).result();
+	assert.equal(turn2.stopReason, "error");
+	assert.match(turn2.errorMessage ?? "", /Antigravity plugin inference is off/);
+	assert.equal(f.calls.length, 1, "disabled mid-run must stop before next dispatch");
 });

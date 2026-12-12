@@ -21,6 +21,7 @@ import { capturePreparedBackgroundPayload } from "./background-capture.ts";
 import { chatGPTModel } from "./chatgpt-bridge.ts";
 import { chatGPTStream } from "./chatgpt-stream.ts";
 import type { ChatGPTDispatchLifecycle } from "./chatgpt-request-cycle.ts";
+import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
 import { createClaudeCodeProvider } from "./claude-code/provider.ts";
 import { streamClaudeCode } from "./claude-code/stream.ts";
 import { nativeSubscriptionId, nativeSubscriptionModel } from "./subscription-bridge.ts";
@@ -86,6 +87,8 @@ interface ProviderSource {
 	isCustom(id: string): boolean;
 }
 let providerSource: ProviderSource | undefined;
+type AntigravitySource = (models: MutableModels) => void;
+let antigravitySource: AntigravitySource | undefined;
 
 /** Configuration IO is injected by the server; the agent never imports stores. */
 export function configureProviderSource(source: ProviderSource): void {
@@ -97,6 +100,11 @@ export function configureProviderSource(source: ProviderSource): void {
 		}
 	}
 	providerSource = source;
+}
+
+/** Antigravity availability & models.json sync injected by the server layer. */
+export function configureAntigravitySource(sync: AntigravitySource): void {
+	antigravitySource = sync;
 }
 
 /** The process-wide pi-ai Models collection — EVERY builtin provider's
@@ -121,6 +129,7 @@ export function piModels() {
 		collection.setProvider(createClaudeCodeProvider(streamClaudeCode));
 	}
 	providerSource?.sync(collection);
+	antigravitySource?.(collection);
 	return collection;
 }
 
@@ -271,12 +280,15 @@ export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (
 			}
 			const purpose = typeof background === "function" ? background : () => background;
 			const stream = spec.provider === "chatgpt" ? chatGPTStream(purpose, lifecycle) : nativeId ? nativeSubscriptionStream(models.getProvider(nativeId)!, purpose, lifecycle) : models.streamSimple.bind(models);
+			const providerOptions = spec.provider === ANTIGRAVITY_PROVIDER
+				? { ...requestOptions, metadata: { ...requestOptions.metadata, lhBackground: purpose() } }
+				: requestOptions;
 			// Direct Anthropic auth is resolved per request. Keep full replay: Pi's
 			// message-thread fingerprint does not include that rotating credential.
 			const wireModel = requestModel.provider === "anthropic" && requestModel.api === "anthropic-messages"
 				? { ...requestModel, compat: { ...requestModel.compat, supportsMessageThreads: false } }
 				: requestModel;
-			return stream(wireModel, context, withGoogleSignatureGuard(wireModel, requestOptions));
+			return stream(wireModel, context, withGoogleSignatureGuard(wireModel, providerOptions));
 		},
 	};
 }

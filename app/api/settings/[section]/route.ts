@@ -5,7 +5,7 @@
  * discipline, same as the per-chat and defaults routes); sections are
  * independent, so partial writes can never clobber each other.
  *
- *   section ∈ general | chat | agent | appearance | graph | compaction | models | dictation
+ *   section ∈ general | chat | agent | appearance | graph | compaction | models | dictation | claudeCode | antigravity
  *   Body: the complete desired section object. Parse + validate strictly
  *   (server/settings-body.ts): a bad shape/type is a 400 carrying the
  *   supported list where one exists. The chat and models sections
@@ -33,6 +33,7 @@
 import { isBuiltinThemeId, type AgentSettings, type AppearanceSettings, type ChatSettings, type DictationSettings, type ModelsSettings } from "@/src/core";
 import {
 	SETTINGS_SECTIONS,
+	antigravitySettingsChanged,
 	allSegmentPaths,
 	clampChatLevel,
 	clampModelsLevels,
@@ -155,6 +156,7 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 		}
 	}
 	const stored = writeSettingsRecord(next);
+	if (section === "antigravity") await antigravitySettingsChanged(record.antigravity, stored.antigravity);
 	// Only a successful durable write changes admission. Increasing the
 	// limit immediately drains queued requests; decreasing never cancels active work.
 	refreshWorkerRequestAdmission();

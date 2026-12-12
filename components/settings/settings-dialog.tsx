@@ -524,6 +524,7 @@ export function SettingsDialogBody({
 								>
 									<AgentSection
 										agent={record.agent}
+										antigravity={record.antigravity ?? null}
 										fileAccessError={fileAccessError}
 										models={record.models}
 										graph={record.graph}

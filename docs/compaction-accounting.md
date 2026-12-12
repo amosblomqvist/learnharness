@@ -46,6 +46,7 @@ The server uses Pi AI's catalog and public `calculateCost`; the browser receives
 | API providers | Dollar estimates when catalog model and required usage detail are available. |
 | Built-in subscription connections | Labelled plan usage through explicit logical provider IDs, not API dollars. |
 | [Claude Code](claude-code.md) | CLI tokens retained; dollar costs unpriced. CLI result-line dollar totals are not imported; routing/billing belongs to the CLI. |
+| [Antigravity](antigravity.md) | ACP token usage is retained. The app shows CLI billing. Antigravity handles quota and costs. |
 | [Custom/local endpoints](custom-providers.md) | Tokens retained; unknown/unpriced costs, not $0. No rate editor. |
 
 Mixed sessions sum known API estimates and retain subscription/CLI labels. Unpriced turns remain unpriced, not free. Summarizer spending counts under the same rules but does not populate the conversation meter.
@@ -105,6 +106,16 @@ synthetic summary and saved usage; it does not measure real provider input.
 ### Implementation references
 
 Implementation: [`server/compaction.ts`](../src/server/compaction.ts), [`context-usage.ts`](../src/core/context-usage.ts), [`server/pricing.ts`](../src/server/pricing.ts). Regressions: `compaction-native-parity`, `context-usage`, `pricing-native-parity`, `subscription-usage`, and `session-cache-hit-rate` under `tests/`, plus CLI/custom-provider suites.
+
+### Antigravity context transfer
+
+The 190,976-byte allowance applies to each ACP prompt, independently of the model's token window. Completed turns save a private checkpoint. Where the CLI supports `session/fork`, LearnHarness keeps up to four checkpoints and forks from the longest matching history prefix, sending only new entries. Failed or cancelled turns retain earlier checkpoints; changing the model starts a new session.
+
+For larger replays or new inputs, the newest turns remain inline and older entries are available through two read-only MCP tools: `lh_search_session_context` and `lh_read_session_context`. They serve the original text and images locally, without additional ACK turns. This makes the history retrievable; it does not mean every older entry is present in the model's active context at once. The context tools remain available on subsequent resumed or forked turns.
+
+**ACK context preloading**, off by default under Antigravity's advanced settings, instead sends bounded chunks and waits for an acknowledgement after each. It takes extra model calls and can consume more quota. Neither transfer path triggers compaction solely because the complete history exceeds one prompt's byte allowance.
+
+Antigravity compaction uses the configured token threshold or, when unset, 90% of the discovered context window, while reserving 16,384 tokens. Gemini 4 Neon is additionally capped at 495,616 tokens to leave room before native CLI compaction. Automatic compaction requires **Allow background use**, which is off by default. See [Antigravity](antigravity.md) for setup, continuation and background-use controls.
 
 ## Upstream attribution
 

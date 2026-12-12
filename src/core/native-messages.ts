@@ -39,6 +39,7 @@ import type { PluginSubmissionImages, PluginSubmissionOccurrence } from "./plugi
 import { ImmutableReadCache } from "./immutable-data.ts";
 import { QUESTION_TOOLS, type PendingQuestion } from "./pending.ts";
 import { pluginProblemForCall, readPluginProblemSubmission, type PluginProblemSnapshot } from "./plugin-problems.ts";
+import { ANTIGRAVITY_PROVIDER } from "./contracts/antigravity.ts";
 import { CLAUDE_CODE_PROVIDER } from "./contracts/claude-code.ts";
 import {
 	CONCLUDE_ACK_TEXT,
@@ -121,10 +122,19 @@ export function cliContextWindowOf(messages: readonly LhMessage[]): { model: str
 		if (message.role === "custom" && message.customType === "compaction") return null;
 		if (message.role !== "assistant") continue;
 		const tokens = message.cliContextWindow;
-		return message.provider === CLAUDE_CODE_PROVIDER && typeof tokens === "number" && Number.isSafeInteger(tokens) && tokens > 0
+		return (message.provider === CLAUDE_CODE_PROVIDER || message.provider === ANTIGRAVITY_PROVIDER) && typeof tokens === "number" && Number.isSafeInteger(tokens) && tokens > 0
 			? { model: `${message.provider}:${message.model}`, tokens } : null;
 	}
 	return null;
+}
+
+/** Use the selected model's catalog window or its matching CLI session report. */
+export function contextWindowForModel(model: string, catalogWindow: number | undefined, cliReport: ReturnType<typeof cliContextWindowOf> = null): number | undefined {
+	const isClaudeCode = model.startsWith(`${CLAUDE_CODE_PROVIDER}:`);
+	const isAntigravity = model.startsWith(`${ANTIGRAVITY_PROVIDER}:`);
+	let window = isClaudeCode ? undefined : catalogWindow;
+	if ((isClaudeCode || isAntigravity) && cliReport?.model === model) window = cliReport.tokens;
+	return window !== undefined && Number.isSafeInteger(window) && window > 0 ? window : undefined;
 }
 
 /** A record message list is assignable to the agent's context — that IS

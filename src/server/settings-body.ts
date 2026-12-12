@@ -13,7 +13,7 @@
 
 import path from "node:path";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import { isHexColor, type ChatSettings } from "../core";
+import { isHexColor, type AntigravitySettings, type ChatSettings } from "../core";
 import { COLOR_OVERRIDE_KEYS, isThemeId, type AppearanceColorOverrides, type ColorOverrideKey } from "../core/themes.ts";
 import type {
 	AgentSettings,
@@ -106,6 +106,67 @@ export function parseClaudeCodeSettingsBody(body: unknown): SettingsBodyResult<{
 	if (raw.enabled === undefined) return { ok: true, settings: {} };
 	if (typeof raw.enabled !== "boolean") return { ok: false, error: "enabled must be a boolean" };
 	return { ok: true, settings: { enabled: raw.enabled } };
+}
+
+/** antigravity: explicit app-wide opt-in + optional binary override. Empty section resets to off. */
+export function parseAntigravitySettingsBody(body: unknown): SettingsBodyResult<AntigravitySettings> {
+	const raw = asRecord(body);
+	if (!raw) return { ok: false, error: "Invalid JSON body" };
+	const settings: AntigravitySettings = {};
+	if (raw.autoUpdate !== undefined) {
+		if (typeof raw.autoUpdate !== "boolean") return { ok: false, error: "autoUpdate must be a boolean" };
+		settings.autoUpdate = raw.autoUpdate;
+	}
+	if (raw.disableTelemetry !== undefined) {
+		if (typeof raw.disableTelemetry !== "boolean") return { ok: false, error: "disableTelemetry must be a boolean" };
+		settings.disableTelemetry = raw.disableTelemetry;
+	}
+	if (raw.ackContextPreloading !== undefined) {
+		if (typeof raw.ackContextPreloading !== "boolean") {
+			return { ok: false, error: "ackContextPreloading must be a boolean" };
+		}
+		settings.ackContextPreloading = raw.ackContextPreloading;
+	}
+	if (raw.autoRetryEmptyResponses !== undefined) {
+		if (typeof raw.autoRetryEmptyResponses !== "boolean") {
+			return { ok: false, error: "autoRetryEmptyResponses must be a boolean" };
+		}
+		settings.autoRetryEmptyResponses = raw.autoRetryEmptyResponses;
+	}
+	if (raw.allowBackgroundUse !== undefined) {
+		if (typeof raw.allowBackgroundUse !== "boolean") return { ok: false, error: "allowBackgroundUse must be a boolean" };
+		settings.allowBackgroundUse = raw.allowBackgroundUse;
+	}
+	if (raw.allowPluginInference !== undefined) {
+		if (typeof raw.allowPluginInference !== "boolean") return { ok: false, error: "allowPluginInference must be a boolean" };
+		settings.allowPluginInference = raw.allowPluginInference;
+	}
+	if (raw.compactionModel !== undefined && raw.compactionModel !== null) {
+		const model = asRecord(raw.compactionModel);
+		if (!model || typeof model.provider !== "string" || !model.provider || typeof model.id !== "string" || !model.id) {
+			return { ok: false, error: "compactionModel must be {provider, id, thinkingLevel?} or null" };
+		}
+		if (model.thinkingLevel !== undefined && typeof model.thinkingLevel !== "string") {
+			return { ok: false, error: "compactionModel.thinkingLevel must be a string" };
+		}
+		settings.compactionModel = {
+			provider: model.provider,
+			id: model.id,
+			...(model.thinkingLevel ? { thinkingLevel: model.thinkingLevel as ThinkingLevel } : {}),
+		};
+	}
+	if (raw.enabled !== undefined) {
+		if (typeof raw.enabled !== "boolean") return { ok: false, error: "enabled must be a boolean" };
+		settings.enabled = raw.enabled;
+	}
+	if (raw.binaryPath !== undefined) {
+		if (typeof raw.binaryPath !== "string" || raw.binaryPath.includes("\0")) {
+			return { ok: false, error: "binaryPath must be a string" };
+		}
+		const trimmed = raw.binaryPath.trim();
+		if (trimmed) settings.binaryPath = trimmed;
+	}
+	return { ok: true, settings };
 }
 
 /** agent.models: only the six known background roles; each override's
@@ -539,6 +600,7 @@ export const SETTINGS_SECTIONS = {
 	models: parseModelsSettingsBody,
 	dictation: parseDictationSettingsBody,
 	claudeCode: parseClaudeCodeSettingsBody,
+	antigravity: parseAntigravitySettingsBody,
 } as const;
 
 export type SettingsSectionName = keyof typeof SETTINGS_SECTIONS;

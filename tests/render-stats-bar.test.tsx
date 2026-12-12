@@ -1,7 +1,7 @@
 import { renderWithInteractionLayers as renderToStaticMarkup } from "./interaction-layer-render.tsx";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { StatsBar, formatContextMeasurement } from "../components/stats-bar.tsx";
+import { StatsBar, contextLimitForModel, formatContextMeasurement } from "../components/stats-bar.tsx";
 import { sessionCost } from "../src/server/pricing.ts";
 import { catalogLimits } from "../components/model-picker.tsx";
 import type { ModelCatalogEntry, ModelCatalogResponse } from "../src/core/contracts.ts";
@@ -157,5 +157,30 @@ describe("catalogLimits (the stats-bar live-limits join, pure)", () => {
 		const limits = catalogLimits(twin);
 		assert.equal(limits.get("openrouter:z-ai/glm-5.3-flash"), 1_048_576);
 		assert.equal(limits.get("zai:z-ai/glm-5.3-flash"), 200_000);
+	});
+
+	it("uses matching session cliContextWindow for Antigravity models when catalog limit is absent or overridden", () => {
+		const limits = new Map<string, number>([["antigravity:gemini-4-neon", 128_000]]);
+		assert.equal(
+			contextLimitForModel("antigravity:gemini-4-neon", limits, {
+				model: "antigravity:gemini-4-neon",
+				tokens: 262_144,
+			}),
+			262_144,
+		);
+		assert.equal(
+			contextLimitForModel("antigravity:gemini-4-neon", limits, {
+				model: "antigravity:other",
+				tokens: 262_144,
+			}),
+			128_000,
+		);
+		assert.equal(
+			contextLimitForModel("antigravity:unknown", limits, {
+				model: "antigravity:unknown",
+				tokens: 65_536,
+			}),
+			65_536,
+		);
 	});
 });

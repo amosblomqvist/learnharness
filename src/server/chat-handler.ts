@@ -1,5 +1,8 @@
 import type { Usage } from "@earendil-works/pi-ai";
+import { markAntigravityToolBatchDurable, releaseParkedAntigravitySession } from "../agent/antigravity/live-processes.ts";
+import { ANTIGRAVITY_PROVIDER } from "../core/contracts/antigravity.ts";
 import {
+	CONVERSATION_TOOL_NAMES,
 	createPracticeAgent,
 	createProberAgent,
 	createTeacherAgent,
@@ -17,6 +20,7 @@ import { createExtractionPipeline } from "../agent/subagents/extraction.ts";
 import type { ModelRole } from "../../config.ts";
 import {
 	deliverJobResult,
+	followUpsReleased,
 	noteSteersDurable,
 	reconcileUserSteers,
 	registerLiveAgent,
@@ -38,11 +42,13 @@ import { preparePluginQuestionSubmission, reconcilePluginQuestionCompatibility, 
 import { searchAvailable, searchProvider } from "./search.ts";
 import { prepareSubmissionImages, prepareSubmissionImageChannels, prepareProblemSubmissionImageChannels, submissionImagePolicyKey } from "./submission-images.ts";
 import { preparePluginProblemSubmission, requirePluginProblemTarget, type ProblemTypeResolver } from "./plugin-problems.ts";
+import { antigravityBackgroundAllowed } from "./antigravity-config.ts";
 import { providerKeyPresent } from "./keys.ts";
 import { CLAUDE_CODE_PROVIDER } from "../core/contracts/claude-code.ts";
 import {
 	extractionEnabled,
 	graphToolsEnabled,
+	resolveAntigravityCompactionSpec,
 	resolveConversationSpec,
 	resolveRoleSpec,
 } from "../core/settings-resolution.ts";
@@ -52,14 +58,15 @@ import { claimPreparingTurn, type TurnPreparation } from "./turn-preparation.ts"
 import { applyParkedDismissal } from "./dismissal-park.ts";
 import { sideConversationEntries } from "../core/side-chat.ts";
 import { sideChats, type SideChatService } from "./side-chat.ts";
-import { SIDE_CONTEXT_BUDGET_ERROR, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
+import { SIDE_CONTEXT_BUDGET_ERROR, isLocalAntigravityPromptBudgetFailure, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
 import { registerTurn, rememberTurnFailure, unregisterTurn } from "./turn-runs.ts";
 import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
 import { hasProbeDone, hasUnresolvedQuestion, pendingPluginQuestionOf, pluginQuestionCallsOf, questionCallsOf } from "../core/native-messages.ts";
 import { samePluginQuestionOccurrence } from "../core/plugin-questions.ts";
-import { composeInstructions } from "../agent/teacher-agent.ts";
-import { ensureCompacted, kickCompaction, effectiveThresholdTokens, projectedContextTokens, compactionInFlight } from "./compaction.ts";
-import { COMPACTION_RESERVE_TOKENS } from "../core/compaction.ts";
+import { composeInstructions, conversationInstructions } from "../agent/teacher-agent.ts";
+import { ensureCompacted, kickCompaction, compactionThresholdForModel, projectedContextTokens, compactionInFlight, summarizeTranscriptSpan } from "./compaction.ts";
+import { setAntigravityReplaySummarizer } from "../agent/antigravity/replay-summary.ts";
+import { COMPACTION_RESERVE_TOKENS, planTreeToText } from "../core/compaction.ts";
 import { catalogContextLimits, refreshConnectionCatalog } from "./model-catalog.ts";
 import { emit } from "../core/events.ts";
 import { settledTurnResponse } from "./turn-runs.ts";
@@ -100,7 +107,44 @@ import type {CallUsage} from "../core/contracts.ts";
 /** Fresh check only at new background-run admission; never cancel a run
  * already in progress when the opt-in is switched off. */
 function connectionBackgroundAllowed(provider: string): boolean {
-	return subscriptionBackgroundAllowed(provider) && (provider !== CLAUDE_CODE_PROVIDER || providerKeyPresent(provider));
+	if (provider === ANTIGRAVITY_PROVIDER) {
+		return providerKeyPresent(provider) && antigravityBackgroundAllowed();
+	}
+	return (
+		subscriptionBackgroundAllowed(provider) &&
+		(provider !== CLAUDE_CODE_PROVIDER || providerKeyPresent(provider))
+	);
+}
+
+/** Antigravity sessions summarize with the chosen compaction model (default:
+ *  the cheap slot), never implicitly with agy. undefined = use the session
+ *  engine (other providers); null = no usable summarizer, compaction stays off. */
+function compactionSummarizer(sessionProvider: string): { engine: PiEngine; provider: string } | null | undefined {
+	if (sessionProvider !== ANTIGRAVITY_PROVIDER) return undefined;
+	const spec = resolveAntigravityCompactionSpec(stores.settingsStore.readSettings());
+	if (!spec || !providerKeyPresent(spec.provider) || !connectionBackgroundAllowed(spec.provider)) return null;
+	try { return { engine: piEngineForSpec(spec, true, undefined, retentionForSlot("cheap")), provider: spec.provider }; }
+	catch { return null; }
+}
+
+function backgroundUseRefusal(provider: string): string | null {
+	if (provider === ANTIGRAVITY_PROVIDER) {
+		return antigravityBackgroundAllowed()
+			? null
+			: "Antigravity background use is off in this app. Enable Allow background use in Settings → Providers to run this work.";
+	}
+	if (provider === "chatgpt") {
+		return subscriptionBackgroundAllowed(provider) ? null : chatGPTStreamError("background use disabled");
+	}
+	if (isSubscriptionProvider(provider)) {
+		return subscriptionBackgroundAllowed(provider) ? null : nativeSubscriptionError(provider, "background use disabled");
+	}
+	return null;
+}
+
+/** Antigravity's auto threshold uses its discovered session capacity. */
+function configuredCompactionThreshold(provider: string, defaultThreshold: number): number | undefined {
+	return provider === ANTIGRAVITY_PROVIDER ? stores.settingsStore.readSettings()?.compaction?.thresholdTokens : defaultThreshold;
 }
 
 function settlementErrorText(error: unknown): string {
@@ -123,6 +167,7 @@ const jobRunner = createJobRunner({
 	// with the 503-envelope family instead of dying mid-run.
 	providerKeyMissing: (provider, tier) =>
 		providerKeyPresent(provider) ? null : providerKeyMissingEnvelope(provider, [tier]),
+	backgroundUseDisallowed: backgroundUseRefusal,
 	// Search port wave (2026-09-20): the researcher's web_search runs on the
 	// injected port — resolved FRESH per job (key rotations land immediately).
 	// null = honestly unavailable; the dispatch-level drop (below) uses the
@@ -158,6 +203,7 @@ export const extraction = createExtractionPipeline({
 	// refuses BEFORE any batch runs (the typed throw), never mid-run.
 	providerKeyMissing: (provider, tier) =>
 		providerKeyPresent(provider) ? null : providerKeyMissingEnvelope(provider, [tier]),
+	backgroundUseDisallowed: backgroundUseRefusal,
 });
 
 
@@ -192,6 +238,35 @@ function retentionForSlot(slot: ModelSlotName) {
 }
 
 setJobRespawn((jobId) => void jobRunner.runJob(jobId));
+// Antigravity cold-start replays summarize the history they offload with the
+// compaction model; its usage counts toward the session like compaction.
+setAntigravityReplaySummarizer(async (chatId, messages) => {
+	const summarizer = compactionSummarizer(ANTIGRAVITY_PROVIDER);
+	const record = stores.chatStore.getChat(chatId);
+	if (!summarizer || !record) return null;
+	const { summary, usages } = await summarizeTranscriptSpan(messages as unknown as LhMessage[], {
+		engine: summarizer.engine,
+		planTreeText: planTreeToText(record.tree, record.messages),
+		kind: record.kind === "practice" ? "practice" : hasProbeDone(record.messages) ? "teach" : "probe",
+	});
+	if (usages.length > 0) {
+		stores.chatStore.appendTurnUsage(chatId, {
+			id: crypto.randomUUID(),
+			messageId: record.messages.at(-1)?.id ?? chatId,
+			at: new Date().toISOString(),
+			model: `${summarizer.engine.model.provider}:${summarizer.engine.model.id}`,
+			steps: usages.map((usage) => ({
+				inputTokens: usage.input,
+				outputTokens: usage.output,
+				cacheReadTokens: usage.cacheRead,
+				cacheWriteTokens: usage.cacheWrite,
+				cacheWrite1hTokens: usage.cacheWrite1h ?? 0,
+				reasoningTokens: usage.reasoning ?? 0,
+			})),
+		});
+	}
+	return summary;
+});
 // The learner-filesystem policy (file-access wave): every tool registry is
 // built in this composition root, so the seam is installed here — the
 // tools read it fresh per call (allowed folders + the app's private paths).
@@ -331,6 +406,13 @@ export async function handleChatInput(
 		return Response.json(envelope, { status: 503 });
 	}
 
+	// A learner-released Antigravity wake (the waiting-results click) is a foreground turn.
+	const learnerReleased = input.type === "steers" && conversation.provider === ANTIGRAVITY_PROVIDER && followUpsReleased(chatId);
+	const callPurpose = { background: (input.type === "steers" && !learnerReleased) || (input.type === "continue" && reconstructRequestCause(record.messages) !== "foreground") };
+	if (callPurpose.background && conversation.provider === ANTIGRAVITY_PROVIDER && !antigravityBackgroundAllowed()) {
+		return Response.json({ error: "Background use is off for this connection. Automatic follow-up remains deferred in its queue." }, { status: 403 });
+	}
+
 	// THE COMPACTION GATE (owner round 14, 2026-10-05 — the structural
 	// ruling: NOTHING model-facing for this chat interleaves with a
 	// running compaction): await any in-flight compaction (the settle
@@ -340,11 +422,11 @@ export async function handleChatInput(
 	// placement mirrors the BYOK/key gates — BEFORE appends and
 	// beginTurn, no liveness effects — and the record re-reads after
 	// because compaction appends the marker.
-	const callPurpose = { background: input.type === "steers" || (input.type === "continue" && reconstructRequestCause(record.messages) !== "foreground") };
 	let requestCycle: SubscriptionRequestCycle | undefined;
 	const tentativeSideIds = new Set<string>();
 	const admittedSideIds = new Set<string>();
 	let preparedSideIds = new Set<string>();
+	let antigravityNewSideIds = new Set<string>();
 	const admitSideContext = () => { for (const id of preparedSideIds) admittedSideIds.add(id); };
 	const lifecycle: SubscriptionDispatchLifecycle = {
 		captured: (scope) => requestCycle?.captured(scope),
@@ -381,8 +463,23 @@ export async function handleChatInput(
 	}
 	const modelIdForCompaction = `${conversationEngine.model.provider}:${conversationEngine.model.id}`;
 	const contextWindow = catalogContextLimits().get(modelIdForCompaction);
-	const thresholdTokens = effectiveThresholdTokens(effective.compaction?.thresholdTokens, contextWindow);
-	const systemPromptTokens = Math.ceil(composeInstructions(record.kind === "practice" ? "practice" : "teacher").length / 4);
+	const thresholdTokens = compactionThresholdForModel(configuredCompactionThreshold(conversation.provider, effective.compaction.thresholdTokens), conversationEngine.model, record.messages, contextWindow);
+	const agentKind = record.kind === "practice" ? "practice" : hasProbeDone(record.messages) ? "teacher" : "prober";
+	let pluginContributions: AgentBuildOptions["pluginContributions"];
+	let pluginInstructions: readonly string[] = [];
+	if (conversation.provider === ANTIGRAVITY_PROVIDER && !buildAgent) {
+		try {
+			const factory = await getPluginAgentContributions();
+			// Use one snapshot for both token preflight and the eventual Agent:
+			// plugin factories must not run twice just to measure instructions.
+			const snapshot = factory({ chatId, agent: agentKind }, CONVERSATION_TOOL_NAMES);
+			pluginInstructions = snapshot.instructions;
+			pluginContributions = (context, names) => context.agent === agentKind ? snapshot : factory(context, names);
+		} catch (error) { console.error("[plugins] Agent contributions unavailable:", error); }
+	}
+	const systemPromptTokens = Math.ceil((conversation.provider === ANTIGRAVITY_PROVIDER
+		? conversationInstructions(agentKind, conversationEngine.model, effective.agent.prompts, pluginInstructions)
+		: composeInstructions(record.kind === "practice" ? "practice" : "teacher")).length / 4);
 	const estimateModel = effective.compaction.includeReasoning ? conversationEngine.model : undefined;
 	const fitsSideContext = (messages: readonly LhMessage[]) => {
 		const live = messages.filter((message) => (message as { role: string }).role !== "system");
@@ -392,21 +489,23 @@ export async function handleChatInput(
 		// Retry's transient SDK prefix omits ALL tail failures. Keep the saved
 		// history in the metadata-only view so omission cannot revive a report
 		// invalidated by a genuine provider failure. New live responses win.
-		const saved = conversation.provider === CLAUDE_CODE_PROVIDER ? stores.chatStore.getChat(chatId)?.messages ?? [] : [];
+		const saved = conversation.provider === CLAUDE_CODE_PROVIDER || conversation.provider === ANTIGRAVITY_PROVIDER ? stores.chatStore.getChat(chatId)?.messages ?? [] : [];
 		const savedIds = new Set(saved.map((message) => message.id));
 		const reportHistory = saved.length ? [...saved, ...live.filter((message) => !savedIds.has(message.id))] : live;
 		const window = sideContextWindow(reportHistory, conversationEngine.model, contextWindow, input.type === "retry");
 		const budget = window === undefined ? thresholdTokens : Math.max(1, window - Math.min(COMPACTION_RESERVE_TOKENS, conversationEngine.model.maxTokens));
-		return projectedContextTokens(live, systemPromptTokens, estimateModel) <= budget;
+		return projectedContextTokens(live, systemPromptTokens, estimateModel, conversationEngine.model) <= budget;
 	};
 	const sideBudgetError = () => new Error(SIDE_CONTEXT_BUDGET_ERROR);
 	const beforeCompaction = record.messages;
+	const summarizer = compactionSummarizer(conversation.provider);
 	await ensureCompacted(
 		{
 			chatStore: stores.chatStore,
 			engine: compactionEngine,
-			canStart: () => !isTurnRunning(chatId) && connectionBackgroundAllowed(conversation.provider),
-			modelId: modelIdForCompaction,
+			...(summarizer ? { summaryEngine: summarizer.engine } : {}),
+			canStart: () => !isTurnRunning(chatId) && summarizer !== null && connectionBackgroundAllowed(summarizer?.provider ?? conversation.provider),
+			modelId: summarizer ? `${summarizer.engine.model.provider}:${summarizer.engine.model.id}` : modelIdForCompaction,
 			kind: record.kind === "practice" ? "practice" : hasProbeDone(record.messages) ? "teach" : "probe",
 			includeReasoning: effective.compaction.includeReasoning,
 			thresholdTokens,
@@ -433,7 +532,7 @@ export async function handleChatInput(
 					const after = [...current.messages, ...next];
 					if (hasUnresolvedQuestion(after)) return current.messages;
 					const updates = sideConversationEntries({ messages: current.messages, sideChats: sideContext.snapshot(chatId) }, after);
-					if (!updates.length) return current.messages;
+					if (!updates.length && conversation.provider !== ANTIGRAVITY_PROVIDER) return current.messages;
 					const projected = [...current.messages, ...(input.type === "answer" || input.type === "retry-question" ? [...next, ...updates] : [...updates, ...next])];
 					const omitted = input.type === "retry" ? retryDrops(current.messages) : new Set<string>();
 					return projected.filter((message) => !omitted.has(message.id));
@@ -445,8 +544,7 @@ export async function handleChatInput(
 		},
 		chatId,
 	);
-	let pluginContributions: AgentBuildOptions["pluginContributions"];
-	if (!buildAgent) {
+	if (!buildAgent && conversation.provider !== ANTIGRAVITY_PROVIDER) {
 		try { pluginContributions = await getPluginAgentContributions(); }
 		catch (error) {
 			// Plugin startup failures must not make the native lesson unusable.
@@ -701,8 +799,13 @@ export async function handleChatInput(
 			// and already-drained steering have joined it. A pre-queue estimate
 			// cannot authorize this combined payload.
 			preparedSideIds = new Set(messages.map((message) => (message as LhMessage).id).filter((id) => tentativeSideIds.has(id)));
+			// Keep the newly delivered references available for rollback if the
+			// Antigravity request fails its byte check before dispatch.
+			if (conversation.provider === ANTIGRAVITY_PROVIDER) {
+				antigravityNewSideIds = new Set([...preparedSideIds].filter((id) => !admittedSideIds.has(id)));
+			}
 			if (pendingSideBudgetError || (preparedSideIds.size > 0 && !fitsSideContext(messages as readonly LhMessage[]))) {
-				pendingSideBudgetError = sideBudgetError();
+				pendingSideBudgetError ??= sideBudgetError();
 				const rejected = new Set([...tentativeSideIds].filter((id) => !admittedSideIds.has(id)));
 				// Only unadmitted reference entries are withdrawn from transient
 				// loop state. No saved prefix, learner steer or completed tool is removed.
@@ -749,6 +852,7 @@ export async function handleChatInput(
 	// split, no plan/question tools; problem + conclude and the practice
 	// side-tool registry. buildAgent stays honored (the test seam is
 	// uniform across kinds).
+	if (conversation.provider !== ANTIGRAVITY_PROVIDER) void releaseParkedAntigravitySession(chatId);
 	const constructed: TeachingAgent = buildAgent
 		? buildAgent({ ...agentOpts, teaching })
 		: record.kind === "practice"
@@ -881,8 +985,22 @@ export async function handleChatInput(
 				// Retry's saved record still includes its earlier failed attempts.
 				// Unadmitted reference entries cannot become delivery watermarks
 				// merely because a local/provider refusal settled the running turn.
+				// A persisted ACP checkpoint can disappear between validation and
+				// dispatch. If the cold fallback was refused locally, these latest
+				// side entries are still pending. Earlier admitted steps stay saved.
+				const finalAssistant = turnMessages.findLast((message) => message.role === "assistant") as LhMessage | undefined;
+				if (antigravityNewSideIds.size > 0 && finalAssistant && isLocalAntigravityPromptBudgetFailure(finalAssistant)) {
+					for (const id of antigravityNewSideIds) admittedSideIds.delete(id);
+				}
 				const admittedMessages = turnMessages.filter((message) => !tentativeSideIds.has((message as LhMessage).id) || admittedSideIds.has((message as LhMessage).id));
 				const stamped = persistTurn(stores.chatStore, chatId, persistBaseCount, admittedMessages, isAborted);
+				if (conversation.provider === ANTIGRAVITY_PROVIDER) {
+					for (const message of stamped) {
+						if (message.role === "assistant") {
+							markAntigravityToolBatchDurable(chatId, message.content.flatMap((block) => block.type === "toolCall" ? [block.id] : []));
+						}
+					}
+				}
 				noteSteersDurable(chatId, stores.chatStore.getChat(chatId)?.messages ?? stamped);
 				// usage log append (idempotent per turn id) — the stats bar
 				// refolds this on the client after the turn settles. The
@@ -940,28 +1058,40 @@ export async function handleChatInput(
 				// beneath-threshold record is a silent no-op. Skipped under
 				// tests (the extraction precedent — scripted chats are
 				// fixtures; the service itself is pinned directly).
-				if (process.env.NODE_ENV !== "test" && !pendingSideBudgetError && (!requestCycle || requestCycle.dispatched))
+				const lastAssistant = stamped.findLast((message) => message.role === "assistant");
+				if (process.env.NODE_ENV !== "test" && !pendingSideBudgetError && !isLocalAntigravityPromptBudgetFailure(lastAssistant) && (!requestCycle || requestCycle.dispatched))
 					kickCompaction(() => {
 						const fresh = effectiveSettings();
 						const spec = resolveConversationSpec(stores.chatStore.getChat(chatId)?.settings, fresh.models.strong);
-						if (!spec || !connectionBackgroundAllowed(spec.provider)) return null;
+						if (!spec) return null;
+						const kickSummarizer = compactionSummarizer(spec.provider);
+						if (kickSummarizer === null || (!kickSummarizer && !connectionBackgroundAllowed(spec.provider))) return null;
 						let kickEngine: PiEngine;
 						try { kickEngine = piEngineForSpec(spec, true, undefined, retentionForSlot("strong")); } catch { return null; }
 						const kickModelId = `${kickEngine.model.provider}:${kickEngine.model.id}`;
 						const freshRecord = stores.chatStore.getChat(chatId);
 						if (!freshRecord) return null;
+						const freshKind = freshRecord.kind === "practice" ? "practice" : hasProbeDone(freshRecord.messages) ? "teacher" : "prober";
+						// A phase change needs a fresh plugin snapshot. Let the next
+						// preflight obtain it rather than budgeting the former role.
+						if (spec.provider === ANTIGRAVITY_PROVIDER && freshKind !== agentKind) return null;
 						return {
 							chatStore: stores.chatStore,
 							engine: kickEngine,
-							canStart: () => !isTurnRunning(chatId) && connectionBackgroundAllowed(spec.provider),
-							modelId: kickModelId,
+							...(kickSummarizer ? { summaryEngine: kickSummarizer.engine } : {}),
+							canStart: () => !isTurnRunning(chatId) && connectionBackgroundAllowed(kickSummarizer?.provider ?? spec.provider),
+							modelId: kickSummarizer ? `${kickSummarizer.engine.model.provider}:${kickSummarizer.engine.model.id}` : kickModelId,
 							kind: freshRecord.kind === "practice" ? "practice" : hasProbeDone(freshRecord.messages) ? "teach" : "probe",
 							includeReasoning: fresh.compaction.includeReasoning,
-							thresholdTokens: effectiveThresholdTokens(
-								fresh.compaction?.thresholdTokens,
+							thresholdTokens: compactionThresholdForModel(
+								configuredCompactionThreshold(kickEngine.model.provider, fresh.compaction.thresholdTokens),
+								kickEngine.model,
+								freshRecord.messages,
 								catalogContextLimits().get(kickModelId),
 							),
-							systemPromptTokens: Math.ceil(composeInstructions(freshRecord.kind === "practice" ? "practice" : "teacher").length / 4),
+							systemPromptTokens: Math.ceil((spec.provider === ANTIGRAVITY_PROVIDER
+								? conversationInstructions(freshKind, kickEngine.model, fresh.agent.prompts, pluginInstructions)
+								: composeInstructions(freshRecord.kind === "practice" ? "practice" : "teacher")).length / 4),
 						};
 					}, chatId);
 			},

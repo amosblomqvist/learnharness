@@ -1,9 +1,9 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { CLAUDE_CODE_PROVIDER, sessionCacheHitRate, subscriptionLabels, subscriptionLabel, type cliContextWindowOf, type SessionPricing, type TurnUsage } from "@/src/core";
-import { formatTokens, formatUsd, planCostLabel, prettyModel } from "@/components/usage-format";
+import { ANTIGRAVITY_PROVIDER, type AntigravityStatus, contextWindowForModel, CLAUDE_CODE_PROVIDER, sessionCacheHitRate, subscriptionLabels, subscriptionLabel, type cliContextWindowOf, type SessionPricing, type TurnUsage } from "@/src/core";
+import { ANTIGRAVITY_USAGE_PLACEHOLDER, antigravityUsageParts, formatTokens, formatUsd, planCostLabel, prettyModel, cliUsageLabel } from "@/components/usage-format";
 import { ModelControl, catalogLimits, useModelCatalog } from "@/components/model-picker";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
 import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
@@ -20,7 +20,7 @@ export function contextLimitForModel(model: string | undefined, limits: Readonly
 	cliWindow: ReturnType<typeof cliContextWindowOf> = null): number | null {
 	if (!model) return null;
 	if (model.startsWith(`${CLAUDE_CODE_PROVIDER}:`)) return cliWindow?.model === model ? cliWindow.tokens : null;
-	return limits?.get(model) ?? null;
+	return contextWindowForModel(model, limits?.get(model), cliWindow) ?? null;
 }
 
 /**
@@ -102,8 +102,32 @@ export function StatsBar({
 	// otherwise "—" (never a fake $0.0000).
 	const pricedCount = turns.length - unpriced - subscription;
 	const providers = pricing?.subscriptionProviders ?? subscriptionLabels(turns.map((turn) => turn.model));
-	const cliBilled = turns.some((turn) => turn.model.startsWith(`${CLAUDE_CODE_PROVIDER}:`));
-	const costLabel = planCostLabel(pricedCount > 0 ? cost : null, cliBilled ? [...providers, "CLI"] : providers);
+	const cliProviders = turns.map((turn) => cliUsageLabel(turn.model)).filter((label) => label !== undefined);
+	const costLabel = planCostLabel(pricedCount > 0 ? cost : null, [...providers, ...cliProviders]);
+	// Antigravity quota: each open reads the app-wide server cache, which re-reads the
+	// CLI only when older than 5 minutes ("stale"), showing only the shared quota
+	// group the CLI lists for the selected model's display name.
+	const antigravityModel = selectedModel?.startsWith(`${ANTIGRAVITY_PROVIDER}:`) ? selectedModel : undefined;
+	const [usageRequest, setUsageRequest] = useState(0);
+	const [usageResult, setUsageResult] = useState<{ request: number; usage: AntigravityStatus["usage"] }>();
+	useEffect(() => {
+		if (!usageRequest || !antigravityModel) return;
+		const controller = new AbortController();
+		fetch("/api/antigravity", {
+			cache: "no-store",
+			signal: controller.signal,
+			headers: { "x-learnharness-antigravity": "1", "x-learnharness-antigravity-refresh": "stale" },
+		})
+			.then(async (response) => response.ok ? ((await response.json()) as AntigravityStatus).usage ?? null : null)
+			.catch(() => null)
+			.then((usage) => { if (!controller.signal.aborted) setUsageResult({ request: usageRequest, usage }); });
+		return () => controller.abort();
+	}, [usageRequest, antigravityModel]);
+	const antigravityModelName = antigravityModel && catalog?.models.find((m) => `${m.provider}:${m.id}` === antigravityModel)?.name;
+	const antigravityUsage = usageResult?.request !== usageRequest
+		? ""
+		: antigravityUsageParts(usageResult.usage?.find((group) => antigravityModelName && group.models.includes(antigravityModelName))?.buckets ?? [])
+			.map((part) => `${part.label} ${part.percent}`).join(" · ");
 
 	return (
 		<div
@@ -131,7 +155,10 @@ export function StatsBar({
 			    speaks on click (owner, subtlety round 2026-09-25). */}
 			<button
 				type="button"
-				onClick={() => setOpen((o) => !o)}
+				onClick={() => {
+					if (!open) setUsageRequest((request) => request + 1);
+					setOpen(!open);
+				}}
 				aria-expanded={open}
 				data-testid="stats-summary"
 				className="flex items-center gap-1.5 tabular-nums transition-colors hover:text-foreground"
@@ -162,10 +189,19 @@ export function StatsBar({
 							{selectedModel?.startsWith(`${CLAUDE_CODE_PROVIDER}:`) && (
 								<p>Window reported by Claude Code; may be lower for auto-compaction.</p>
 							)}
+							{antigravityModel && (
+								<p>Window reported by Antigravity.</p>
+							)}
 							<div className="flex justify-between gap-2">
-								<span>{subscription ? "Usage" : "Total cost"}</span>
+								<span>{subscription > 0 || (pricedCount === 0 && (providers.length > 0 || cliProviders.length > 0)) ? "Usage" : "Total cost"}</span>
 								<span className="tabular-nums text-card-foreground">{costLabel}</span>
 							</div>
+							{antigravityModel && (
+								<div data-testid="stats-antigravity-usage" className="flex justify-between gap-2">
+									<span>Remaining usage</span>
+									<span className={`tabular-nums ${antigravityUsage ? "text-card-foreground" : "text-muted-foreground"}`}>{antigravityUsage || ANTIGRAVITY_USAGE_PLACEHOLDER}</span>
+								</div>
+							)}
 							{cacheHitRate !== null && (
 								<div data-testid="stats-cache-hit-rate" className="flex justify-between gap-2">
 									<span>Cache hit rate</span>
@@ -195,7 +231,7 @@ export function StatsBar({
 												</span>
 												<span className="flex shrink-0 items-center gap-2 tabular-nums text-card-foreground">
 													<span className="text-muted-foreground">{turn.steps.length} steps</span>
-													<span>{turn.model.startsWith(`${CLAUDE_CODE_PROVIDER}:`) ? "CLI" : subscriptionLabel(turn.model) ?? (c === null ? "—" : formatUsd(c))}</span>
+													<span>{cliUsageLabel(turn.model) ?? subscriptionLabel(turn.model) ?? (c === null ? "—" : formatUsd(c))}</span>
 												</span>
 											</li>
 										);

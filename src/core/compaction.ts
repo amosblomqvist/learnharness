@@ -63,6 +63,8 @@ const SUMMARY_TOOL_RESULT_TRUNCATE = 2_000;
 
 // ─── token estimation (pi's law: usage-anchored, chars/4 only for the tail) ─
 
+export const CONTEXT_ESTIMATE_CHARS_PER_TOKEN = 4;
+
 /** Context tokens from a provider-reported usage block — the most honest
  * measure of "what the last request actually carried." Mirrors pi's
  * calculateContextTokens. */
@@ -114,7 +116,7 @@ export function estimateMessageTokens(message: LhMessage | AgentMessage, model?:
 			assistant.provider === model.provider && assistant.model === model.id && hasSignedThinking &&
 			assistant.stopReason !== "error" && assistant.stopReason !== "aborted" &&
 			typeof output === "number" && Number.isSafeInteger(output) && output > 0) {
-			return Math.max(Math.ceil(chars / 4), output);
+			return Math.max(Math.ceil(chars / CONTEXT_ESTIMATE_CHARS_PER_TOKEN), output);
 		}
 	} else {
 		chars += textCharsOfContent(content);
@@ -124,7 +126,7 @@ export function estimateMessageTokens(message: LhMessage | AgentMessage, model?:
 			if (system.toolsAdded) chars += JSON.stringify(system.toolsAdded).length;
 		}
 	}
-	return Math.ceil(chars / 4);
+	return Math.ceil(chars / CONTEXT_ESTIMATE_CHARS_PER_TOKEN);
 }
 
 // Pi coding-agent 1.4.0 estimateTokens: fixed image allowance, NOT a
@@ -142,6 +144,8 @@ function textCharsOfContent(content: unknown): number {
 	return chars;
 }
 
+export type ContextUsageModel = Pick<Model<Api>, "provider" | "id" | "api">;
+
 /** The newest assistant message carrying VALID provider-reported usage
  * (pi's rule: skip aborted/error messages and all-zero usage — they carry no
  * truth about the wire). The scan STOPS at the newest compaction
@@ -152,6 +156,7 @@ function textCharsOfContent(content: unknown): number {
  * null. */
 export function lastAssistantUsageIndex(
 	messages: readonly (LhMessage | AgentMessage)[],
+	targetModel?: ContextUsageModel,
 ): number | null {
 	for (let i = messages.length - 1; i >= 0; i--) {
 		const m = messages[i]!;
@@ -160,6 +165,10 @@ export function lastAssistantUsageIndex(
 		const a = m as AssistantMessage & { stopReason?: string };
 		if (a.stopReason === "aborted" || a.stopReason === "error") continue;
 		if (calculateContextTokens((a.usage ?? {}) as Parameters<typeof calculateContextTokens>[0]) === 0) continue;
+		// An older matching turn would still predate the intervening model's
+		// response. Cold replay uses the target's projection, not either old
+		// process's tokenizer, cache, or native tools.
+		if (targetModel && (a.provider !== targetModel.provider || a.model !== targetModel.id || a.api !== targetModel.api)) return null;
 		return i;
 	}
 	return null;
@@ -186,8 +195,9 @@ export interface ContextTokenEstimate {
 export function estimateContextTokens(
 	messages: readonly (LhMessage | AgentMessage)[],
 	model?: Model<Api>,
+	targetModel?: ContextUsageModel,
 ): ContextTokenEstimate {
-	const anchor = lastAssistantUsageIndex(messages);
+	const anchor = lastAssistantUsageIndex(messages, targetModel);
 	if (anchor === null) {
 		let trailing = 0;
 		for (const m of messages) trailing += estimateMessageTokens(m, model);

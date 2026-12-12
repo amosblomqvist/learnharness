@@ -699,6 +699,12 @@ function setExtractionError(chatId: string, message: string): void {
 	}
 }
 
+/** The coverage note for a run refused because no stage model is set. */
+function extractionModelsNote(err: ModelsNotConfiguredError): string {
+	const slots = err.envelope.missing.map((slot) => slot[0]!.toUpperCase() + slot.slice(1)).join(" or ");
+	return `Graph extraction is paused: no ${slots} model is set (Settings → Agent). Mastery and practice won't include this session until then.`;
+}
+
 /** Last sanitized extraction failure recorded for a chat, or null when clear. */
 export function extractionError(chatId: string): string | null {
 	return extractionErrors().get(chatId) ?? null;
@@ -732,6 +738,20 @@ export class ExtractionStageUnavailableError extends Error {
 	}
 }
 
+export const EXTRACTION_BACKGROUND_DISABLED_MESSAGE =
+	"Extraction requires background use. Enable it for the selected connection in Providers.";
+
+export class ExtractionBackgroundDisabledError extends Error {
+	readonly provider?: string;
+	readonly reason: string;
+	constructor(provider: string | undefined, reason: string) {
+		super(EXTRACTION_BACKGROUND_DISABLED_MESSAGE);
+		this.name = "ExtractionBackgroundDisabledError";
+		this.provider = provider;
+		this.reason = reason;
+	}
+}
+
 function unavailableStageMessage(provider: string | undefined): string {
 	if (provider === "chatgpt") return chatGPTStreamError("model catalog");
 	if (isSubscriptionProvider(provider)) return nativeSubscriptionError(provider!, "model catalog");
@@ -746,9 +766,10 @@ export function formatExtractionError(err: unknown): string {
 	if (err instanceof ModelsNotConfiguredError) return err.envelope.error;
 	if (err instanceof ProviderKeyMissingError) return err.envelope.error;
 	if (err instanceof ExtractionStageUnavailableError) return err.message;
+	if (err instanceof ExtractionBackgroundDisabledError) return err.message;
 	const raw = err instanceof Error ? err.message : typeof err === "string" ? err : "";
 	if (/background use (?:is off|disabled)/i.test(raw)) {
-		return "Extraction requires background use. Enable it for the selected connection in Providers.";
+		return EXTRACTION_BACKGROUND_DISABLED_MESSAGE;
 	}
 	if (/never submitted findings/i.test(raw)) {
 		return "The extractor did not submit findings. Try running extraction again.";
@@ -830,6 +851,10 @@ export interface ExtractionModels {
 	 *  inject engines directly (test engines never owe a key). A keyless
 	 *  stage refuses with ProviderKeyMissingError BEFORE any batch runs. */
 	providerKeyMissing?: (provider: string, tier: ModelSlotName) => ProviderKeyMissing | null;
+	/** Optional pre-admission background-use check. Returning a refusal message
+	 *  refuses the stage with ExtractionBackgroundDisabledError BEFORE any batch
+	 *  or source write runs. */
+	backgroundUseDisallowed?: (provider: string) => string | null;
 }
 
 export interface ExtractionPipelineDeps extends GraphDeps, ExtractionModels {
@@ -950,6 +975,13 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 					throw new ProviderKeyMissingError(refusal.provider, refusal.slots);
 				}
 			}
+			for (const [, , provider] of configured) {
+				const bgRefusal = deps.backgroundUseDisallowed?.(provider!) ?? null;
+				if (bgRefusal) {
+					console.info(`[extraction] refused — ${bgRefusal}`);
+					throw new ExtractionBackgroundDisabledError(provider, bgRefusal);
+				}
+			}
 			// 3. Engine/catalog resolution AFTER key presence, with sanitized failure.
 			for (const [role, override, provider] of configured) {
 				if (override) continue;
@@ -988,6 +1020,13 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			if (refusal) {
 				console.info(`[extraction] refused — ${JSON.stringify(refusal)}`);
 				throw new ProviderKeyMissingError(refusal.provider, refusal.slots);
+			}
+		}
+		for (const [, engine] of stages) {
+			const bgRefusal = deps.backgroundUseDisallowed?.(engine!.model.provider) ?? null;
+			if (bgRefusal) {
+				console.info(`[extraction] refused — ${bgRefusal}`);
+				throw new ExtractionBackgroundDisabledError(engine!.model.provider, bgRefusal);
 			}
 		}
 	}
@@ -1421,11 +1460,19 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			return { status: "started", done };
 		} catch (err) {
 			if (preparing?.controller.signal.aborted) return { status: "cancelled" };
-			if (!(err instanceof ModelsNotConfiguredError) && !(err instanceof ProviderKeyMissingError)) {
+			// A missing model shows why the session does not reach the graph; a missing
+			// key stays quiet because the provider surfaces already ask for it.
+			if (err instanceof ModelsNotConfiguredError) {
+				if (chatStore.getChat(chatId)) setExtractionError(chatId, extractionModelsNote(err));
+			} else if (!(err instanceof ProviderKeyMissingError)) {
 				if (chatStore.getChat(chatId)) {
 					setExtractionError(chatId, formatExtractionError(err));
 				}
-				console.error(`[extraction ${chatId}] pipeline failed (${Math.round(performance.now() - t0)}ms):`, err);
+				if (err instanceof ExtractionBackgroundDisabledError) {
+					console.info(`[extraction ${chatId}] pipeline refused (${Math.round(performance.now() - t0)}ms): ${err.reason}`);
+				} else {
+					console.error(`[extraction ${chatId}] pipeline failed (${Math.round(performance.now() - t0)}ms):`, err);
+				}
 			}
 			throw err;
 		} finally {
@@ -1665,6 +1712,9 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			return await runNotesExtraction({ id, ...input, importedAt });
 		} catch (err) {
 			if (err instanceof NotesImportError || err instanceof ModelsNotConfiguredError || err instanceof ProviderKeyMissingError) throw err;
+			if (err instanceof ExtractionBackgroundDisabledError) {
+				throw new NotesImportError("failed", { nodes: 0, chains: 0 }, formatExtractionError(err), { cause: err });
+			}
 			throw new NotesImportError("failed", { nodes: 0, chains: 0 }, err instanceof Error ? err.message : String(err), { cause: err });
 		} finally {
 			inFlight.delete(id);

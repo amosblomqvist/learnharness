@@ -127,6 +127,23 @@ describe("estimateContextTokens (usage-anchored, pi's law)", () => {
 		assert.equal(est.lastUsageIndex, null);
 		assert.equal(est.tokens, estimateTokens(msgs));
 	});
+
+	it("does not use a previous model's usage or reach across it to an older target sample", () => {
+		const target = { provider: "antigravity", id: "target", api: "antigravity-acp" } as const;
+		const prior = { ...usageAssistant("old-target", 125_000), provider: target.provider, model: target.id, api: target.api } as LhMessage;
+		for (const identity of [
+			{ provider: "other", id: target.id, api: target.api },
+			{ provider: target.provider, id: "source", api: target.api },
+			{ provider: target.provider, id: target.id, api: "old-api" },
+		]) {
+			const latest = { ...usageAssistant("latest", 80_000), provider: identity.provider, model: identity.id, api: identity.api } as LhMessage;
+			const messages = [prior, latest, newUserMessage("prospective input")];
+			const est = estimateContextTokens(messages, undefined, target);
+			assert.equal(est.lastUsageIndex, null);
+			assert.equal(est.tokens, estimateTokens(messages));
+			assert.equal(estimateContextTokens(messages, undefined, identity).usageTokens, 80_000);
+		}
+	});
 });
 
 describe("estimateMessageTokens (wire text only — the 3x-inflation fix)", () => {

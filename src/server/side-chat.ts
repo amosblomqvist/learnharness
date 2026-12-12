@@ -196,7 +196,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 		run.settled = (async () => {
 			let settledThread: SideChatThread | undefined;
 			try {
-				const result = await streamSideAnswer({ engine, instructions, turns, signal: run.controller.signal, chatId, runId: run.answerId,
+				const result = await streamSideAnswer({ engine, instructions, turns, signal: run.controller.signal, chatId, threadId: thread.id, runId: run.answerId,
 					onText: (text) => { run.text = text; run.updatedAt = new Date().toISOString(); broadcast({ type: "text", text }); },
 				});
 				const at = new Date().toISOString();

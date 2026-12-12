@@ -10,7 +10,7 @@ export * from "./chats.ts";
 export * from "./graph.ts";
 export * from "./source-organization.ts";
 export * from "./source-deletion.ts";
-export { NotesImportError } from "../agent/subagents/extraction.ts";
+export { ExtractionBackgroundDisabledError, NotesImportError } from "../agent/subagents/extraction.ts";
 export { convertPdf } from "../agent/subagents/pdf-ops.ts";
 export { joinPages } from "../agent/subagents/pdf-markdown.ts";
 export * from "./commit-positions.ts";
@@ -66,6 +66,15 @@ export { createPluginDocumentRoute } from "./plugin-transport.ts";
 export { pluginProblemAvailabilityOf, type ProblemTypeResolver } from "./plugin-problems.ts";
 export { pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, preparePluginQuestionDismissal, type QuestionTypeResolver } from "./plugin-questions.ts";
 export { claudeCodeInstallationResponse } from "./claude-code.ts";
+export {
+	antigravityStatusResponse,
+	antigravityInstallResponse,
+	antigravityUpdateResponse,
+	antigravityAuthResponse,
+	antigravityModelsResponse,
+	antigravitySettingsChanged,
+	shutdownAntigravityProcesses,
+} from "./antigravity.ts";
 // The custom endpoint module (registers into piModels() + probes for models).
 // No import side effects; the boot sync lives in stores.ts.
 export * from "./custom-provider.ts";

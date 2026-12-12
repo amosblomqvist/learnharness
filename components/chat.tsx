@@ -240,6 +240,28 @@ const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayout
 /** The quiet system line (custom-message scheme rendering): centered, muted,
  *  small — the transcript's voice for events that are not speech (wake
  *  scaffolding). */
+/** Antigravity without background use: what waits for the learner's click. */
+export interface WaitingFollowUps {
+	results: number;
+	handoff: boolean;
+}
+
+/** One click (or the learner's next message) delivers waiting results in a
+ *  normal foreground turn, so Antigravity never runs a turn on its own. */
+export function WaitingFollowUpsNotice({ followUps, onContinue }: { followUps: WaitingFollowUps; onContinue: () => void }) {
+	const text = followUps.handoff
+		? "Your assessment is done."
+		: followUps.results === 1 ? "A background result is ready." : `${followUps.results} background results are ready.`;
+	return (
+		<div data-testid="waiting-follow-ups" className="pointer-events-auto mb-2 flex items-center justify-center gap-2 text-xs text-muted-foreground">
+			<span>{text}</span>
+			<Button type="button" size="xs" variant="outline" className="cursor-pointer" data-testid="waiting-follow-ups-continue" onClick={onContinue}>
+				{followUps.handoff ? "Start lesson" : "Continue"}
+			</Button>
+		</div>
+	);
+}
+
 function SystemLine({ children, testId }: { children: React.ReactNode; testId?: string }) {
 	return (
 		<div
@@ -1493,6 +1515,8 @@ export function Chat({
 	// (duplicate message ids). So: a settle during a busy turn defers the
 	// sync; the next idle fetch adopts the finished record.
 	const [jobs, setJobs] = useState<JobRecord[]>([]);
+	// Antigravity without background use: results that wait for the learner.
+	const [followUps, setFollowUps] = useState<WaitingFollowUps | null>(null);
 	const localStreamRef = useRef(false);
 	localStreamRef.current = localStream;
 	const jobStatusRef = useRef<Map<string, string>>(new Map());
@@ -1514,8 +1538,9 @@ export function Chat({
 		try {
 			const res = await fetch(`/api/jobs?chatId=${encodeURIComponent(chatId)}`);
 			if (!res.ok) return;
-			const data = (await res.json()) as { jobs?: JobRecord[]; turnInFlight?: boolean };
+			const data = (await res.json()) as { jobs?: JobRecord[]; turnInFlight?: boolean; followUps?: WaitingFollowUps | null };
 			const list = data.jobs ?? [];
+			setFollowUps(data.followUps ?? null);
 			for (const j of list) {
 				const prev = jobStatusRef.current.get(j.id);
 				if (prev === "running" && j.status !== "running") {
@@ -1555,6 +1580,19 @@ export function Chat({
 		}
 	}, [chatId, syncFromServer, adoptAppendOnly]);
 	fetchJobsRef.current = () => void fetchJobs();
+	// A settled turn can leave a lesson start or results waiting for a click.
+	useEffect(() => {
+		if (!busy) fetchJobsRef.current();
+	}, [busy]);
+	const releaseFollowUps = useCallback(async () => {
+		setFollowUps(null);
+		try {
+			const res = await fetch(`/api/chats/${encodeURIComponent(chatId)}/follow-ups`, { method: "POST" });
+			if (!res.ok) fetchJobsRef.current();
+		} catch {
+			fetchJobsRef.current();
+		}
+	}, [chatId]);
 	// Mount + chat switch: the IMMEDIATE (non-debounced) initial read. The
 	// firstFetch guard resets with the old rule — true only when this
 	// session has never seen a job (a chat switch keeps the map: job ids
@@ -1650,6 +1688,8 @@ export function Chat({
 		// and the write is 409-guarded against exactly that anyway.
 		if (p.chatId !== chatId) return;
 		if (localStreamRef.current || turnInFlightRef.current) return;
+		// A silent dismissal can make Continue available without a turn or a job write.
+		if (jobs.some((job) => job.delivery?.status === "pending")) fetchJobsRef.current();
 		void syncFromServer();
 	});
 
@@ -2204,7 +2244,9 @@ export function Chat({
 					dictationCancel={dictation.cancel}
 					queuedSteers={visibleQueuedSteers(steerQueue, nativeMessages)}
 					setupCta={
-						zeroKeys ? (
+						followUps && !busy && !zeroKeys && configured ? (
+							<WaitingFollowUpsNotice followUps={followUps} onContinue={() => void releaseFollowUps()} />
+						) : zeroKeys ? (
 							<ZeroKeysPill onOpen={() => setSetupOpen(true)} />
 						) : (
 							!configured && (

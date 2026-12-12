@@ -96,6 +96,9 @@ export interface JobRunnerDeps {
 	 *  Injected because the agent layer may not read the key store; absent
 	 *  in tests that inject engines directly (test engines never owe a key). */
 	providerKeyMissing?: (provider: string, tier: ModelSlotName) => ProviderKeyMissing | null;
+	/** Optional pre-admission background-use check. Returning a refusal message
+	 *  refuses the job BEFORE starting the sub-agent loop. */
+	backgroundUseDisallowed?: (provider: string) => string | null;
 }
 
 export interface JobRunner {
@@ -260,6 +263,12 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 		if (keyRefusal) {
 			console.info(`[job ${jobId}] refused — ${JSON.stringify(keyRefusal)}`);
 			await refuse(keyRefusal.error);
+			return;
+		}
+		const backgroundRefusal = deps.backgroundUseDisallowed?.(engine.model.provider) ?? null;
+		if (backgroundRefusal) {
+			console.info(`[job ${jobId}] refused — ${backgroundRefusal}`);
+			await refuse(backgroundRefusal);
 			return;
 		}
 		try {

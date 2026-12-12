@@ -29,12 +29,15 @@ const {
 	awaitCompaction,
 	compactionInFlight,
 	effectiveThresholdTokens,
+	compactionThresholdForModel,
 	projectedContextTokens,
 } = await import("../src/server/compaction.ts");
 import type { CompactionDeps } from "../src/server/compaction.ts";
 import { createFauxCore, fauxAssistantMessage, type ToolCall } from "@earendil-works/pi-ai";
 const { subscribe } = await import("../src/core/events.ts");
-const { activeCompactionOf, newCompactionMarker, newUserMessage, measuredContextTokens, toLlmMessages, COMPACTED_HISTORY_HEADER, activeProblemOf, buildSubagentSteer, danglingQuestionOf, dismissedAnswer, endsInDismissal, newMessageId } = await import("../src/core/index.ts");
+const { activeCompactionOf, newCompactionMarker, newUserMessage, measuredContextTokens, toLlmMessages, COMPACTED_HISTORY_HEADER, activeProblemOf, buildSubagentSteer, danglingQuestionOf, dismissedAnswer, endsInDismissal, newMessageId, newAnswerResult, newThinkingMessage, serializeForSummary } = await import("../src/core/index.ts");
+const { antigravityPromptBytes, ANTIGRAVITY_MAX_PROMPT_BYTES } = await import("../src/agent/antigravity/prompt-budget.ts");
+const { toAntigravityPromptBlocks } = await import("../src/agent/antigravity/transcript.ts");
 const dismissRoute = await import("../app/api/chats/[id]/dismiss/route.ts");
 const artifactUiRoute = await import("../app/api/chats/[id]/artifact-ui/route.ts");
 import type { LhMessage } from "../src/core/index.ts";
@@ -78,6 +81,312 @@ const depsOf = (chatId: string, thresholdTokens: number): CompactionDeps => ({
 });
 
 // ── the laws ────────────────────────────────────────────────────────────────
+
+describe("Antigravity compaction", () => {
+	const antigravityEngine = { model: { provider: "antigravity", api: "antigravity-acp", id: "test", contextWindow: 1_000_000 } } as CompactionDeps["engine"];
+
+	it("does not trigger compaction based on a source model's usage after a switch, with either reasoning setting", async () => {
+		const target = { ...antigravityEngine.model, api: "antigravity-acp" };
+		for (const includeReasoning of [false, true]) {
+			const { id } = chatStore.createChat("Antigravity source-vs-target usage");
+			const prior = {
+				...fauxAssistantMessage("Source reply"), id: newMessageId(), provider: target.provider, model: "source", api: target.api,
+				usage: { ...summaryUsage, totalTokens: 80_000 },
+			} as LhMessage;
+			const saved = [big("oldest", 20), big("middle", 40), prior, big("latest", 48)];
+			chatStore.saveMessages(id, saved);
+			const deps = { ...depsOf(id, 32_000), includeReasoning };
+			await ensureCompacted({ ...deps, engine: { model: target } as CompactionDeps["engine"] }, id);
+			assert.deepEqual(chatStore.getChat(id)!.messages, saved);
+			await ensureCompacted({ ...deps, engine: { model: { ...target, id: "source" } } as CompactionDeps["engine"] }, id);
+			assert.ok(activeCompactionOf(chatStore.getChat(id)!.messages), "the matching source report still triggers compaction");
+		}
+	});
+
+	function smallTargetSwitch(latestSize = 26) {
+		const { id } = chatStore.createChat("Antigravity smaller target");
+		const target = { ...antigravityEngine.model, id: "target", contextWindow: 32_768 };
+		const first = big("old-turn", 90);
+		const second = big("middle-turn", 44);
+		const latest = big("protected learner turn", latestSize);
+		const call = {
+			...fauxAssistantMessage({ type: "toolCall", id: "switch-question", name: "explain", arguments: { question: "Keep the pending question?" } }),
+			id: newMessageId(), provider: target.provider, model: "source", api: target.api,
+			usage: { ...summaryUsage, totalTokens: 110_000 },
+		} as LhMessage;
+		const answer = newAnswerResult("switch-question", "explain", {
+			kind: "explain", questionText: "Keep the pending question?", dontKnow: false, answers: [],
+			answeredAt: new Date().toISOString(), text: "prospective answer " + "u".repeat(12_000),
+		});
+		const messages = [first, second, latest, call];
+		chatStore.saveMessages(id, messages);
+		const threshold = compactionThresholdForModel(undefined, target, messages, target.contextWindow);
+		assert.equal(threshold, 16_384, "the native model capacity reserve is included once");
+		const deps: CompactionDeps = {
+			...depsOf(id, threshold), engine: { model: target } as CompactionDeps["engine"],
+			summaryEngine: { model: { ...target, provider: "faux", id: "summary" } } as CompactionDeps["engine"],
+			projectMessages: (record) => [...record.messages, answer],
+		};
+		return { id, latest, messages, answer, deps };
+	}
+
+	it("lands a switched replay at the exact target threshold, preserving the whole pending learner round", async () => {
+		const { id, latest, messages, answer, deps } = smallTargetSwitch();
+		let calls = 0;
+		const configured = { ...deps, summarize: async (prompt: string) => {
+			calls++;
+			assert.ok(prompt.includes("middle-turn"), "the old fixed tail is too large and drops a complete turn");
+			assert.ok(!prompt.includes("protected learner turn") && !prompt.includes("prospective answer"));
+			const limit = Number(/within (\d+) characters/u.exec(prompt)?.[1]);
+			assert.ok(limit > 0);
+			return { summary: "s".repeat(limit), usage: summaryUsage };
+		} };
+		await ensureCompacted(configured, id);
+		const saved = chatStore.getChat(id)!.messages;
+		assert.deepEqual(saved.slice(0, -1), messages);
+		assert.equal(activeCompactionOf(saved)?.details.firstKeptMessageId, latest.id);
+		const wire = toLlmMessages([...saved, answer]);
+		assert.ok(wire.some((m) => m.role === "toolResult" && m.toolCallId === "switch-question"));
+		assert.ok(wire.some((m) => m.role === "assistant" && m.content.some((b) => b.type === "toolCall" && b.id === "switch-question")));
+		assert.equal(projectedContextTokens([...saved, answer], deps.systemPromptTokens), deps.thresholdTokens);
+		await ensureCompacted(configured, id);
+		kickCompaction(() => configured, id);
+		await awaitCompaction(id);
+		assert.equal(calls, 1, "an unchanged fitting replay does not compact again");
+	});
+
+	it("does not summarize if no legal cut fits even without a summary", async () => {
+		const { id, messages, deps } = smallTargetSwitch(80);
+		let calls = 0;
+		const configured = { ...deps, summarize: async () => {
+			calls++;
+			return { summary: "unexpected", usage: summaryUsage };
+		} };
+		await ensureCompacted(configured, id);
+		kickCompaction(() => configured, id);
+		await awaitCompaction(id);
+		assert.equal(calls, 0);
+		assert.deepEqual(chatStore.getChat(id)!.messages, messages);
+	});
+
+	it("rejects an oversized revised summary without another automatic attempt for the same landing", async () => {
+		const { id, messages, deps } = smallTargetSwitch();
+		let calls = 0;
+		const configured = { ...deps, projectMessages: undefined, summarize: async (prompt: string) => {
+			calls++;
+			assert.equal(prompt.includes("[DRAFT SUMMARY]"), calls === 2);
+			return { summary: "s".repeat(80_000), usage: summaryUsage };
+		} };
+		await ensureCompacted(configured, id);
+		await ensureCompacted(configured, id);
+		kickCompaction(() => configured, id);
+		await awaitCompaction(id);
+		assert.equal(calls, 2, "one draft and one revision across both entrypoints and repeated preflight");
+		assert.deepEqual(chatStore.getChat(id)!.messages, messages);
+	});
+	const summaryUsage = { input: 5, output: 6, cacheRead: 7, cacheWrite: 8, totalTokens: 26, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+	const image = { type: "image", data: "test-image", mimeType: "image/png" } as const;
+	const recentContext = "r".repeat(90_000);
+	const byteSize = (messages: readonly LhMessage[]) =>
+		antigravityPromptBytes(toAntigravityPromptBlocks(toLlmMessages(messages)));
+
+	function fixture() {
+		const { id } = chatStore.createChat("Antigravity byte limit");
+		const old = [
+			newUserMessage("Older start " + "🙂".repeat(75_000)),
+			newUserMessage("Older end", [{ ...image, data: "archived-image" }]),
+		];
+		const question: LhMessage = {
+			...fauxAssistantMessage({ type: "toolCall", id: "agy-open", name: "explain", arguments: { question: "Current question" } }),
+			provider: antigravityEngine.model.provider,
+			model: antigravityEngine.model.id,
+			api: antigravityEngine.model.api,
+			id: newMessageId(),
+			usage: { ...summaryUsage, input: 35_000, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 35_000 },
+		};
+		const answer: LhMessage = {
+			id: newMessageId(), role: "toolResult", toolCallId: "agy-open", toolName: "explain",
+			content: [{ type: "text", text: "Current answer" }, image], isError: false, timestamp: Date.now(),
+		};
+		const current = newUserMessage(`Current learner message ${recentContext}`, [{ ...image, data: "current-user-image" }]);
+		const read: LhMessage = {
+			...fauxAssistantMessage({ type: "toolCall", id: "agy-read", name: "read", arguments: { path: "fixture.md" } }),
+			id: newMessageId(),
+		};
+		const readResult: LhMessage = {
+			id: newMessageId(), role: "toolResult", toolCallId: "agy-read", toolName: "read",
+			content: [{ type: "text", text: "Current source material" }], isError: false, timestamp: Date.now(),
+		};
+		const saved = [...old, current, read, readResult, question];
+		chatStore.saveMessages(id, saved);
+		const deps: CompactionDeps = {
+			...depsOf(id, 30_000),
+			engine: antigravityEngine,
+			modelId: "antigravity:test",
+			projectMessages: (record) => [...record.messages, answer],
+		};
+		return { id, old, current, question, answer, saved, deps };
+	}
+
+	it("summarizes an Antigravity session with a separate summaryEngine in one prompt, keeping the session's cut", async () => {
+		const { id, current, saved, deps } = fixture();
+		const summaryEngine = { model: { provider: "faux", id: "cheap", contextWindow: 1_000_000 } } as CompactionDeps["engine"];
+		const engines: unknown[] = [];
+		await ensureCompacted({
+			...deps,
+			summaryEngine,
+			modelId: "faux:cheap",
+			summarize: async (prompt, engine) => {
+				engines.push(engine);
+				assert.ok(!prompt.includes("[NEXT TRANSCRIPT SECTION]"));
+				return { summary: "Summary by the cheap model", usage: summaryUsage };
+			},
+		}, id);
+		assert.deepEqual(engines, [summaryEngine], "one summarizer call, on the chosen engine, never chunked for agy");
+		const record = chatStore.getChat(id)!;
+		const marker = activeCompactionOf(record.messages)!;
+		assert.ok(marker.content.includes("Summary by the cheap model"));
+		assert.equal(marker.details.model, "faux:cheap");
+		assert.equal(marker.details.firstKeptMessageId, current.id, "the Antigravity session still keeps the latest learner input");
+		assert.ok(saved.length > 0);
+	});
+
+	it("summarizes each UTF-8 byte in chronological order and retains the question, answer, and image", async () => {
+		const { id, old, current, answer, saved, deps } = fixture();
+		const chunks: string[] = [];
+		const summaries: string[] = [];
+		await ensureCompacted({
+			...deps,
+			summarize: async (prompt) => {
+				assert.ok(Buffer.byteLength(prompt, "utf8") <= ANTIGRAVITY_MAX_PROMPT_BYTES);
+				assert.ok(!prompt.includes("\uFFFD"));
+				if (summaries.length > 0) assert.ok(prompt.includes(summaries.at(-1)!));
+				const contents = prompt.split("TRANSCRIPT TO SUMMARIZE:\n\n")[1]!;
+				chunks.push(contents.includes("[NEXT TRANSCRIPT SECTION]\n")
+					? contents.split("[NEXT TRANSCRIPT SECTION]\n")[1]!
+					: contents.slice(contents.indexOf("\n\n") + 2));
+				assert.ok(!prompt.includes("Current answer"));
+				assert.ok(!prompt.includes("Current question"));
+				const summary = "Cumulative summary " + (summaries.length + 1);
+				summaries.push(summary);
+				return { summary, usage: { ...summaryUsage, input: summaries.length } };
+			},
+		}, id);
+		const record = chatStore.getChat(id)!;
+		const marker = activeCompactionOf(record.messages);
+		assert.ok(marker);
+		assert.ok(marker.content.endsWith(summaries.at(-1)!));
+		assert.equal(chunks.join(""), serializeForSummary([old[0]!, newUserMessage("Older end\n[Image attachment]")]));
+		assert.ok(chunks.length > 1);
+		assert.equal(marker.details.firstKeptMessageId, current.id);
+		assert.deepEqual(record.messages.slice(0, -1), saved);
+		assert.deepEqual(record.turns?.at(-1)?.steps.map((step) => step.inputTokens), [1, 2]);
+		const projected = deps.projectMessages!(record);
+		assert.ok(byteSize(projected) <= ANTIGRAVITY_MAX_PROMPT_BYTES);
+		const blocks = toAntigravityPromptBlocks(toLlmMessages(projected));
+		assert.ok(blocks.some((block) => block.type === "text" && block.text.includes("[tool result explain]\nCurrent answer")));
+		assert.ok(blocks.some((block) => block.type === "image" && block.data === image.data));
+		assert.ok(blocks.some((block) => block.type === "image" && block.data === "current-user-image"));
+		assert.ok(blocks.some((block) => block.type === "text" && block.text.includes("Current question")));
+		assert.ok(blocks.some((block) => block.type === "text" && block.text.includes("Current source material")));
+		assert.deepEqual(projected.at(-1), answer);
+	});
+
+	it("retains a saved answer's question and custom practice input before a new pending question", async () => {
+		for (const kind of ["answer", "practice"] as const) {
+			const { id, old, question, deps } = fixture();
+			const earlierQuestion: LhMessage = {
+				...fauxAssistantMessage({ type: "toolCall", id: "agy-earlier", name: "explain", arguments: { question: "Earlier question" } }),
+				id: newMessageId(),
+			};
+			const learningInput = `Current saved learning input ${recentContext}`;
+			const learner = kind === "answer" ? newAnswerResult("agy-earlier", "explain", {
+				kind: "explain", questionText: "Earlier question", dontKnow: false, answers: [],
+				answeredAt: new Date().toISOString(), text: learningInput, images: { answer: [image] },
+			}) : newThinkingMessage("practice-problem", learningInput, [image]);
+			const kept = kind === "answer" ? earlierQuestion : learner;
+			chatStore.saveMessages(id, [...old, ...(kind === "answer" ? [earlierQuestion] : []), learner, question]);
+			await ensureCompacted({
+				...deps,
+				projectMessages: undefined,
+				summarize: async (prompt) => {
+					assert.ok(!prompt.includes("Current saved learning input"));
+					return { summary: "Summary", usage: summaryUsage };
+				},
+			}, id);
+			const messages = chatStore.getChat(id)!.messages;
+			assert.equal(activeCompactionOf(messages)?.details.firstKeptMessageId, kept.id);
+			const blocks = toAntigravityPromptBlocks(toLlmMessages(messages));
+			assert.ok(blocks.some((block) => block.type === "text" && block.text.includes("Current saved learning input")));
+			assert.ok(blocks.some((block) => block.type === "image" && block.data === image.data));
+		}
+	});
+
+	it("publishes no marker when the second chunk fails", async () => {
+		const { id, deps } = fixture();
+		const before = chatStore.getChat(id)!;
+		let calls = 0;
+		await ensureCompacted({
+			...deps,
+			summarize: async () => {
+				if (++calls === 2) throw new Error("second chunk failed");
+				return { summary: "Partial progress", usage: summaryUsage };
+			},
+		}, id);
+		assert.equal(calls, 2);
+		assert.deepEqual(chatStore.getChat(id), before);
+	});
+
+	it("preserves a replay larger than one ACP prompt below the token threshold", async () => {
+		const { id } = chatStore.createChat("Antigravity large replay");
+		const earlier = newUserMessage("x".repeat(ANTIGRAVITY_MAX_PROMPT_BYTES));
+		const latest = newUserMessage("Latest learner input");
+		const saved = [earlier, latest];
+		const upcoming = newUserMessage("Next learner input");
+		chatStore.saveMessages(id, saved);
+		assert.ok(byteSize(saved) > ANTIGRAVITY_MAX_PROMPT_BYTES);
+
+		let calls = 0;
+		const deps: CompactionDeps = {
+			...depsOf(id, 1_000_000),
+			engine: antigravityEngine,
+			modelId: "antigravity:test",
+			projectMessages: (record) => [...record.messages, upcoming],
+			summarize: async () => {
+				calls++;
+				return { summary: "Summary", usage: summaryUsage };
+			},
+		};
+		await ensureCompacted(deps, id);
+		kickCompaction(() => deps, id);
+		await awaitCompaction(id);
+		assert.equal(calls, 0);
+		assert.deepEqual(chatStore.getChat(id)!.messages, saved);
+	});
+
+	it("still compacts on the model token threshold below the ACP prompt limit", async () => {
+		const { id } = chatStore.createChat("Antigravity model token threshold");
+		const saved = [newUserMessage("x".repeat(60_000)), newUserMessage("y".repeat(100_000)), newUserMessage("Latest learner input")];
+		chatStore.saveMessages(id, saved);
+		assert.ok(byteSize(saved) < ANTIGRAVITY_MAX_PROMPT_BYTES);
+		await ensureCompacted({
+			...depsOf(id, 30_000),
+			engine: antigravityEngine,
+			modelId: "antigravity:test",
+			summarize: async () => ({ summary: "Summary", usage: summaryUsage }),
+		}, id);
+		assert.ok(activeCompactionOf(chatStore.getChat(id)!.messages));
+	});
+
+	it("caps Neon before native ACP compaction while honoring lower settings", () => {
+		const neon = { provider: "antigravity", id: "gemini-4-neon" };
+		assert.equal(compactionThresholdForModel(undefined, neon, [], 1_048_576), 495_616);
+		assert.equal(compactionThresholdForModel(900_000, neon, [], 1_048_576), 495_616);
+		assert.equal(compactionThresholdForModel(100_000, neon, [], 1_048_576), 100_000);
+		assert.equal(compactionThresholdForModel(undefined, { ...neon, id: "other" }, [], 1_048_576), 943_718);
+		assert.equal(compactionThresholdForModel(undefined, { ...neon, provider: "other" }, [], 1_048_576), 150_000);
+	});
+});
 
 describe("the compaction service", () => {
 	it("compares identical pre-compaction snapshots with reasoning accounting off and on", async (t) => {
@@ -522,6 +831,7 @@ describe("the compaction service", () => {
 		let calls = 0;
 		const deps: CompactionDeps = {
 			...depsOf(chat.id, 150_000),
+			engine: { model: { ...depsOf(chat.id, 150_000).engine.model, api: "faux" } } as CompactionDeps["engine"],
 			summarize: async (prompt) => {
 				assert.equal(prompt.split(COMPACTED_HISTORY_HEADER).length - 1, calls === 0 ? 0 : 1);
 				if (calls > 0) assert.ok(prompt.includes(`SUMMARY-${calls}.`), "only the immediately prior summary rides forward");
@@ -536,7 +846,9 @@ describe("the compaction service", () => {
 			if (cycle > 1) messages.push(big(`growth-${cycle}`, 8));
 			// Controlled provider readings trigger compaction while the visible
 			// retained tail advances slowly enough to contain older markers.
-			messages.push({ id: `usage-${cycle}`, role: "assistant", content: [{ type: "text", text: "measured response" }], stopReason: "stop", usage: { input: 150_001, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 150_002 }, timestamp: cycle } as LhMessage);
+			messages.push({ id: `usage-${cycle}`, role: "assistant", content: [{ type: "text", text: "measured response" }],
+				api: deps.engine.model.api, provider: deps.engine.model.provider, model: deps.engine.model.id,
+				stopReason: "stop", usage: { input: 150_001, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 150_002 }, timestamp: cycle } as LhMessage);
 			chatStore.saveMessages(chat.id, messages);
 			await ensureCompacted(deps, chat.id);
 			assert.equal(calls, cycle);

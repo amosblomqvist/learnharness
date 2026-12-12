@@ -32,6 +32,7 @@ import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { CacheRetention } from "@earendil-works/pi-ai";
 import { AUTH_PROVIDER_KEYS } from "./auth-keys.ts";
 import { CLAUDE_CODE_PROVIDER } from "./contracts/claude-code.ts";
+import { ANTIGRAVITY_PROVIDER, type AntigravitySettings } from "./contracts/antigravity.ts";
 import type { ModelRole } from "../../config.ts";
 import type { ChatSettings } from "./contracts/chat.ts";
 import { isSearchEngineId, type SearchEngineId } from "./search.ts";
@@ -169,21 +170,30 @@ const PROVIDER_KEY_MISSING_TAIL = "key is set — add one in Settings → Provid
 /** The tail before the section was renamed; job records saved then still carry it. */
 const LEGACY_PROVIDER_KEY_MISSING_TAIL = "key is set — add one in Settings → Keys";
 const CLAUDE_CODE_UNAVAILABLE = "Claude Code is unavailable. Enable and set it up in Settings → Providers.";
+const ANTIGRAVITY_UNAVAILABLE = "Antigravity is unavailable. Enable and set it up in Settings → Providers.";
 export function providerKeyMissing(provider: string, slots: ModelSlotName[]): ProviderKeyMissing {
 	const label = AUTH_PROVIDER_KEYS.find((p) => p.id === provider)?.label ?? provider;
 	return {
-		error: provider === CLAUDE_CODE_PROVIDER ? CLAUDE_CODE_UNAVAILABLE : `No ${label} ${PROVIDER_KEY_MISSING_TAIL}`,
+		error:
+			provider === CLAUDE_CODE_PROVIDER
+				? CLAUDE_CODE_UNAVAILABLE
+				: provider === ANTIGRAVITY_PROVIDER
+					? ANTIGRAVITY_UNAVAILABLE
+					: `No ${label} ${PROVIDER_KEY_MISSING_TAIL}`,
 		code: PROVIDER_KEY_MISSING_CODE,
 		provider,
 		slots,
 	};
+}
+export function isExternalCliUnavailableRefusal(error: string | undefined): boolean {
+	return error === CLAUDE_CODE_UNAVAILABLE || error === ANTIGRAVITY_UNAVAILABLE;
 }
 /** The refusal error text (same discipline as isModelsRefusal): UI
  * consumers detect key-refused work by the wording (info tone, not
  * scary-error) — the envelope's home module owns the string so the
  * writer and the matcher can never drift. */
 export function isProviderKeyRefusal(error: string | undefined): boolean {
-	return !!error && (error.endsWith(PROVIDER_KEY_MISSING_TAIL) || error.endsWith(LEGACY_PROVIDER_KEY_MISSING_TAIL) || error === CLAUDE_CODE_UNAVAILABLE);
+	return !!error && (error.endsWith(PROVIDER_KEY_MISSING_TAIL) || error.endsWith(LEGACY_PROVIDER_KEY_MISSING_TAIL) || isExternalCliUnavailableRefusal(error));
 }
 /** The typed throw for in-process seams (extraction pipeline) — the
  * ProviderKeyMissing sibling of ModelsNotConfiguredError: callers catch
@@ -556,6 +566,8 @@ export interface UserSettings {
 	dictation?: DictationSettings;
 	/** Explicit app-wide opt-in; absent/invalid is off, including older records. */
 	claudeCode?: { enabled?: boolean };
+	/** Explicit app-wide opt-in with an optional binary override. */
+	antigravity?: AntigravitySettings;
 	agent?: AgentSettings;
 	/** The strong/cheap/vision model slots (model slots wave, 2026-09-20). */
 	models?: ModelsSettings;
@@ -962,6 +974,34 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 		out.claudeCode = raw !== null && typeof raw === "object" && !Array.isArray(raw)
 			&& typeof (raw as Record<string, unknown>).enabled === "boolean"
 			? { enabled: (raw as { enabled: boolean }).enabled } : {};
+	}
+	if (r.antigravity !== undefined) {
+		const raw = r.antigravity;
+		if (raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
+			const rec = raw as Record<string, unknown>;
+			const antigravity: AntigravitySettings = {};
+			if (typeof rec.enabled === "boolean") antigravity.enabled = rec.enabled;
+			if (typeof rec.autoUpdate === "boolean") antigravity.autoUpdate = rec.autoUpdate;
+			if (typeof rec.disableTelemetry === "boolean") antigravity.disableTelemetry = rec.disableTelemetry;
+			if (typeof rec.ackContextPreloading === "boolean") antigravity.ackContextPreloading = rec.ackContextPreloading;
+			if (typeof rec.autoRetryEmptyResponses === "boolean") antigravity.autoRetryEmptyResponses = rec.autoRetryEmptyResponses;
+			if (typeof rec.allowBackgroundUse === "boolean") antigravity.allowBackgroundUse = rec.allowBackgroundUse;
+			if (typeof rec.allowPluginInference === "boolean") antigravity.allowPluginInference = rec.allowPluginInference;
+			const compaction = rec.compactionModel as { provider?: unknown; id?: unknown; thinkingLevel?: unknown } | null | undefined;
+			if (compaction && typeof compaction === "object" && typeof compaction.provider === "string" && typeof compaction.id === "string") {
+				antigravity.compactionModel = {
+					provider: compaction.provider,
+					id: compaction.id,
+					...(typeof compaction.thinkingLevel === "string" ? { thinkingLevel: compaction.thinkingLevel as ThinkingLevel } : {}),
+				};
+			}
+			if (typeof rec.binaryPath === "string" && !rec.binaryPath.includes("\0") && rec.binaryPath.trim()) {
+				antigravity.binaryPath = rec.binaryPath.trim();
+			}
+			out.antigravity = antigravity;
+		} else {
+			out.antigravity = {};
+		}
 	}
 	if (r.agent !== null && typeof r.agent === "object" && !Array.isArray(r.agent)) {
 		out.agent = sanitizeAgent(r.agent as Record<string, unknown>);

@@ -3,6 +3,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { AUTH_FILE, PATHS } from "../../../config.ts";
+import { ANTIGRAVITY_PROFILE_DIRNAME } from "../../core/contracts/antigravity.ts";
 import { comparisonPath, guardSourcePath, isWithin, realSourcePath as realOrMissing, resolvePolicy, type ResolvedFileAccessPolicy } from "./file-access.ts";
 
 /**
@@ -103,7 +104,12 @@ function isPluginCredential(absolute: string, dataDir: string): boolean {
 }
 
 function credentialFiles(authFile: string): string[] {
-	return [authFile, ...SUBSCRIPTION_FILES.map((name) => path.join(/* turbopackIgnore: true */ path.dirname(authFile), name))];
+	const dir = path.dirname(authFile);
+	return [
+		authFile,
+		path.join(/* turbopackIgnore: true */ dir, ANTIGRAVITY_PROFILE_DIRNAME),
+		...SUBSCRIPTION_FILES.map((name) => path.join(/* turbopackIgnore: true */ dir, name)),
+	];
 }
 
 function isCredentialTemp(absolute: string, directory: string, authBasename: string): boolean {

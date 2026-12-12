@@ -16,6 +16,13 @@ import { claimPluginInputFocus } from "@/components/plugin-dictation";
 export type PickerCommand = { invoke(): void };
 type Extra = { onError?: (error: unknown) => void; commandRef?: RefObject<PickerCommand | null> };
 
+function isPluginProviderAllowed(
+	catalog: ReturnType<typeof useModelCatalog>["catalog"],
+	provider: string,
+): boolean {
+	return catalog?.providers.find((entry) => entry.id === provider)?.pluginInferenceAllowed !== false;
+}
+
 /** Dismissal is scoped to this menu, not every menu in the document. */
 export function usePluginMenuDismiss(open: boolean, root: RefObject<HTMLElement | null>, close: () => void) {
 	const interactions = useInteractionLayers();
@@ -38,6 +45,7 @@ export function usePluginMenuDismiss(open: boolean, root: RefObject<HTMLElement 
 
 export function PluginModelPicker({ value, onChange, disabled, onError, commandRef }: PluginModelPickerProps & Extra) {
 	const { catalog, refresh } = useModelCatalog();
+	const models = catalog?.models.filter((entry) => isPluginProviderAllowed(catalog, entry.provider));
 	const root = useRef<HTMLDivElement>(null);
 	const [open, setOpen] = useState(false);
 	const [error, setError] = useState<string>();
@@ -56,7 +64,7 @@ export function PluginModelPicker({ value, onChange, disabled, onError, commandR
 		</ModelPickerPill>
 		{open && !disabled && <MenuShell anchorRef={root} preferredSide="up" testid="plugin-model-menu" onClose={() => { close(); return "closed"; }} menuClass="flex w-[22rem] flex-col rounded-xl border bg-card p-2 text-xs shadow-xl">
 			{error && <div role="alert" className="text-destructive">{error}</div>}
-			<ModelMenuList models={catalog?.models} effectiveId={value?.id} effectiveProvider={value?.provider} onPick={(model) => {
+			<ModelMenuList models={models} effectiveId={value?.id} effectiveProvider={value?.provider} onPick={(model) => {
 				setError(undefined);
 				Promise.resolve().then(() => onChange({ provider: model.provider, id: model.id })).then(close).catch((error: unknown) => {
 					setError(error instanceof Error ? error.message : String(error)); onError?.(error);
@@ -68,7 +76,9 @@ export function PluginModelPicker({ value, onChange, disabled, onError, commandR
 
 export function PluginThinkingPicker({ model, value, onChange, disabled, onError, commandRef }: PluginThinkingPickerProps & Extra) {
 	const { catalog } = useModelCatalog();
-	const levels = catalog?.models.find((entry) => entry.id === model?.id && entry.provider === model?.provider)?.supportedLevels ?? [];
+	const levels = model && isPluginProviderAllowed(catalog, model.provider)
+		? (catalog?.models.find((entry) => entry.id === model.id && entry.provider === model.provider)?.supportedLevels ?? [])
+		: [];
 	const root = useRef<HTMLDivElement>(null);
 	const [open, setOpen] = useState(false);
 	const [error, setError] = useState<string>();

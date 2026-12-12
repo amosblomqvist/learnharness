@@ -54,14 +54,41 @@ if (exists(leakedData)) {
 // (the DEV BYOK key store, 0600) byte-identical into the DMG (caught in
 // the 2026-10-08 payload audit; excluded in next.config.ts — this guard
 // makes a regression loud instead of silent).
-const subscriptionSecrets = fs.readdirSync(STANDALONE).filter((name) => /^(chatgpt|github-copilot|xai)-credentials\.json/.test(name));
-for (const secret of ["auth.json", ...subscriptionSecrets, ".env", ".env.local"]) {
-	if (exists(path.join(STANDALONE, secret))) {
-		console.error(`[build-server] REFUSING: standalone contains ${secret} — dev secrets would ship in the app.`);
+function isSecretEntryName(name) {
+	if (name === "antigravity-profile") return true;
+	if (/^auth\.json/.test(name)) return true;
+	if (/^(chatgpt|github-copilot|xai)-credentials\.json/.test(name)) return true;
+	if (/^\.env(\.|$)/.test(name) && !name.endsWith(".example")) return true;
+	return false;
+}
+
+function findLeakedSecret(rootDir) {
+	const stack = [rootDir];
+	while (stack.length > 0) {
+		const dir = stack.pop();
+		for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+			const full = path.join(dir, entry.name);
+			if (isSecretEntryName(entry.name)) return full;
+			if (!entry.isSymbolicLink() && entry.isDirectory()) {
+				stack.push(full);
+			}
+		}
+	}
+	return null;
+}
+
+function assertNoLeakedSecrets() {
+	const leaked = findLeakedSecret(STANDALONE);
+	if (leaked) {
+		console.error(
+			`[build-server] REFUSING: standalone contains ${path.relative(STANDALONE, leaked)} — dev secrets would ship in the app.`,
+		);
 		console.error("             Check outputFileTracingExcludes in next.config.ts.");
 		process.exit(1);
 	}
 }
+
+assertNoLeakedSecrets();
 
 // Assemble plugin assets only after refusing unsafe traced data/credentials.
 // Runtime native plugin loader is deliberately outside Next's module graph.
@@ -98,6 +125,37 @@ for (const extra of ["plugins", "dist", path.join("node_modules", "electron")]) 
 		console.log(`[build-server] removed build-only payload: ${extra}`);
 	}
 }
+
+// The Turbopack instrumentation trace can include these exact repository
+// tests even with route-level excludes. Inspect the whole tests subtree
+// before deleting any file. Unexpected paths, directories and links are
+// left for the repository-entry guard; never prune tests recursively.
+function removeKnownTracedTests() {
+	const tests = path.join(STANDALONE, "tests");
+	if (!fs.lstatSync(tests, { throwIfNoEntry: false })?.isDirectory()) return;
+	const skillFiles = new Set(["README.md", "test_data_helpers.py", "test_graph.py", "test_sessions.py", "test_skill.py"]);
+	const removable = [];
+	let skills;
+	for (const entry of fs.readdirSync(tests, { withFileTypes: true })) {
+		const target = path.join(tests, entry.name);
+		if (entry.name === "gemini-thought-signature.test.ts" && entry.isFile()) {
+			removable.push(target);
+		} else if (entry.name === "skills" && entry.isDirectory()) {
+			for (const fixture of fs.readdirSync(target, { withFileTypes: true })) {
+				if (!skillFiles.has(fixture.name) || !fixture.isFile()) return;
+				removable.push(path.join(target, fixture.name));
+			}
+			skills = target;
+		} else {
+			return;
+		}
+	}
+	for (const file of removable) fs.unlinkSync(file);
+	if (skills) fs.rmdirSync(skills);
+	fs.rmdirSync(tests);
+	console.log(`[build-server] removed ${removable.length} known traced test files`);
+}
+removeKnownTracedTests();
 
 // A dynamic path can widen Turbopack's trace to the entire repository (#1206).
 // These repo-root entries are not runtime assets: application code is bundled
@@ -251,6 +309,9 @@ if (exists(hashedModules) && fs.readdirSync(hashedModules).some((name) => name.s
 	console.error("[build-server] REFUSING: app bundle imports sherpa-onnx; only the unbundled worker may load it.");
 	process.exit(1);
 }
+
+// Re-check secrets after assembling plugin payloads and removing build-only artifacts.
+assertNoLeakedSecrets();
 
 console.log(`[build-server] verified ${requiredAssetCount} required runtime files (core packages validated separately)`);
 console.log("[build-server] server payload ready:", STANDALONE);

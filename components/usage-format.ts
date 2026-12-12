@@ -3,6 +3,20 @@
  * activity dock and the stats bar. Pure; exported for tests.
  */
 
+/** Antigravity quota windows in reading order: the 5-hour limit first, then the rest as reported. */
+/** Shown while Antigravity usage is not loaded (or could not be read). */
+export const ANTIGRAVITY_USAGE_PLACEHOLDER = "5h ?? · week ??";
+
+export function antigravityUsageParts(buckets: readonly { id: string; name: string; window: string; remainingFraction: number }[]) {
+	return [...buckets]
+		.sort((a, b) => Number(b.window === "5h") - Number(a.window === "5h"))
+		.map((bucket) => ({
+			id: bucket.id,
+			label: bucket.window === "5h" ? "5h" : bucket.window === "weekly" ? "week" : bucket.window || bucket.name,
+			percent: `${Math.round(bucket.remainingFraction * 100)}%`,
+		}));
+}
+
 /** USD for cent-scale money: >= $1 keeps two decimals, smaller keeps four. */
 export function formatUsd(c: number): string {
 	return c >= 1 ? `$${c.toFixed(2)}` : `$${c.toFixed(4)}`;
@@ -11,6 +25,13 @@ export function formatUsd(c: number): string {
 export function planCostLabel(dollars: number | null, subscription: boolean | string | readonly string[] | undefined, format = formatUsd): string {
 	const labels = subscription === true ? ["ChatGPT"] : typeof subscription === "string" ? [subscription] : Array.isArray(subscription) ? [...new Set(subscription)] : [];
 	return [...(dollars === null ? [] : [format(dollars)]), ...labels].join(" + ") || "—";
+}
+
+export function cliUsageLabel(model: string | undefined): "Antigravity" | "CLI" | undefined {
+	if (!model) return undefined;
+	if (model.startsWith("antigravity:")) return "Antigravity";
+	if (model.startsWith("claude-code:")) return "CLI";
+	return undefined;
 }
 
 /** 38000 → "38k", 1234567 → "1.2M" — trimmed, never "38.0k". */

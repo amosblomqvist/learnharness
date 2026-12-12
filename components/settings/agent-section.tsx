@@ -68,6 +68,7 @@ import {
 	resolveSettings,
 	isFileAccessFolder,
 	type AgentSettings,
+	type AntigravitySettings,
 	type CompactionSettings,
 	type GraphSettings,
 	type ModelSlotName,
@@ -81,6 +82,7 @@ import { SettingsGroup, SettingsRow, SettingsMenuTrigger, SettingsSegmentedContr
 import { ModelMenuList, ThinkingMenuList } from "./model-menu";
 import { ChatGPTBackgroundAccess } from "./chatgpt-connection";
 import { NativeSubscriptionBackgroundAccess } from "./subscription-connections";
+import { AntigravityBackgroundOffNote, AntigravityEmptySlotNote, antigravityBackgroundModels, useAntigravityBackgroundAllowed } from "./antigravity-status";
 
 /** One slot's display identity — the tier's roster as the row hint rides
  *  with the resolved default (owner: the hint ALWAYS names the default). */
@@ -362,7 +364,10 @@ export function AgentSection({
 	onDeletePromptOverride,
 	onModelsChange,
 	onCompactionChange,
+	antigravity,
 }: {
+	/** The `antigravity` section, read only: its background-use switch gates Antigravity in the cheap and vision pickers. */
+	antigravity?: AntigravitySettings | null;
 	agent: AgentSettings | undefined;
 	fileAccessError?: string | null;
 	/** The `models` section (slot pins — engine-level, PUT /api/settings/models). */
@@ -384,6 +389,7 @@ export function AgentSection({
 	onCompactionChange: (next: CompactionSettings) => boolean | Promise<boolean>;
 }) {
 	const { catalog: body, failed: catalogFailed, refresh: refreshCatalog } = useModelCatalog();
+	const antigravityBackground = useAntigravityBackgroundAllowed(antigravity === undefined ? undefined : antigravity ?? null);
 	const catalog = body?.models;
 	const slots = body?.slots;
 	/** The live search state (/api/search) — the row's reason line. */
@@ -623,7 +629,7 @@ export function AgentSection({
 						<SettingsRow
 							key={slot}
 							label={SLOT_META[slot].label}
-							hint={SLOT_META[slot].roster}
+							hint={slot === "strong" ? SLOT_META[slot].roster : <>{SLOT_META[slot].roster}<AntigravityBackgroundOffNote provider={coord?.provider} allowed={antigravityBackground} /><AntigravityEmptySlotNote slot={slot} models={catalog ?? undefined} allowed={antigravityBackground} /></>}
 							testid={`slot-row-${slot}`}
 						>
 							{/* The anchor for the outside-click contract is the
@@ -686,7 +692,7 @@ export function AgentSection({
 										menuClass="flex w-[22rem] flex-col rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
 									>
 										<ModelMenuList
-											models={catalog ?? undefined}
+											models={slot === "strong" ? catalog ?? undefined : antigravityBackgroundModels(catalog ?? undefined, antigravityBackground)}
 											effectiveId={modelId}
 											effectiveProvider={provider}
 											vision={slot === "vision"}

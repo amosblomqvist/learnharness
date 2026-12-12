@@ -42,6 +42,9 @@ test("mixed session totals retain known API dollars and subscription labels alon
 	const subscription = { ...cli, id: "plan", messageId: "plan", model: "chatgpt:fixture" };
 	const mixed = renderToStaticMarkup(<StatsBar turns={[api, cli, subscription]} pricing={{ ...pricing, subscription: 1, subscriptionProviders: ["ChatGPT"] }} />);
 	assert.match(mixed, /data-testid="stats-cost">\$0\.1200 \+ ChatGPT \+ CLI<\/span>/);
+	const antigravity = { ...cli, id: "agy", messageId: "agy", model: "antigravity:gemini-4-neon" };
+	const agyMixed = renderToStaticMarkup(<StatsBar turns={[subscription, antigravity]} />);
+	assert.match(agyMixed, /data-testid="stats-cost">ChatGPT \+ Antigravity<\/span>/);
 	assert.equal(callCost(step, cli.model), null, "CLI stays unpriced in accounting");
 });
 

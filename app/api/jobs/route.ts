@@ -1,4 +1,4 @@
-import { isTurnRunning, listJobs } from "@/src/server";
+import { gatedFollowUps, isTurnRunning, listJobs } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
@@ -19,5 +19,7 @@ export async function GET(req: Request) {
 	if (!/^[A-Za-z0-9_-]+$/.test(chatId)) {
 		return Response.json({ error: "Invalid chatId" }, { status: 400 });
 	}
-	return Response.json({ jobs: listJobs(chatId), turnInFlight: isTurnRunning(chatId) });
+	const jobs = listJobs(chatId);
+	// followUps: results waiting for the learner's click (Antigravity without background use).
+	return Response.json({ jobs, turnInFlight: isTurnRunning(chatId), followUps: gatedFollowUps(chatId) });
 }

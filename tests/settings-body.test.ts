@@ -9,8 +9,10 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { sanitizeUserSettings } from "../src/core/settings.ts";
 import {
 	parseAgentSettingsBody,
+	parseAntigravitySettingsBody,
 	parseModelsSettingsBody,
 	parseAppearanceSettingsBody,
 	parseGeneralSettingsBody,
@@ -286,14 +288,14 @@ describe("parseCompactionSettingsBody (owner round 14)", () => {
 });
 
 describe("SETTINGS_SECTIONS (the route's section map)", () => {
-	it("maps exactly the eight record sections", () => {
+	it("maps the supported record sections", () => {
 		// compaction joined (owner round 14): its own section PUT — the
 		// threshold is engine behavior, not an agent-section key. The custom
 		// endpoint is NOT a section: it is one more provider in the Keys list,
 		// connected through POST /api/custom-provider.
 		assert.deepEqual(
 			Object.keys(SETTINGS_SECTIONS),
-			["general", "chat", "agent", "appearance", "graph", "compaction", "models", "dictation", "claudeCode"],
+			["general", "chat", "agent", "appearance", "graph", "compaction", "models", "dictation", "claudeCode", "antigravity"],
 		);
 	});
 });
@@ -341,5 +343,116 @@ describe("parseModelsSettingsBody (model slots wave, 2026-09-20)", () => {
 		assert.equal(parseModelsSettingsBody({ cheap: { model: { provider: "x" } } }).ok, false);
 		assert.equal(parseModelsSettingsBody({ vision: { thinkingLevel: 7 } }).ok, false);
 		assert.equal(parseModelsSettingsBody("nope").ok, false);
+	});
+});
+
+describe("parseAntigravitySettingsBody & sanitizeUserSettings (allowBackgroundUse)", () => {
+	it("parses boolean allowBackgroundUse and rejects non-booleans", () => {
+		const enabled = parseAntigravitySettingsBody({ enabled: true, allowBackgroundUse: true });
+		assert.ok(enabled.ok);
+		assert.deepEqual(enabled.settings, { enabled: true, allowBackgroundUse: true });
+
+		const disabled = parseAntigravitySettingsBody({ enabled: true, allowBackgroundUse: false });
+		assert.ok(disabled.ok);
+		assert.deepEqual(disabled.settings, { enabled: true, allowBackgroundUse: false });
+
+		for (const bad of ["true", 1, 0, null, {}, []]) {
+			const rejected = parseAntigravitySettingsBody({ enabled: true, allowBackgroundUse: bad });
+			assert.equal(rejected.ok, false);
+			if (!rejected.ok) assert.match(rejected.error, /allowBackgroundUse must be a boolean/);
+		}
+	});
+
+	it("sanitizes antigravity.allowBackgroundUse strictly as boolean, defaulting to absent (off)", () => {
+		const missing = sanitizeUserSettings({ version: 1, antigravity: { enabled: true } });
+		assert.equal(missing?.antigravity?.allowBackgroundUse, undefined);
+
+		const invalid = sanitizeUserSettings({ version: 1, antigravity: { enabled: true, allowBackgroundUse: "yes" } });
+		assert.equal(invalid?.antigravity?.allowBackgroundUse, undefined);
+
+		const valid = sanitizeUserSettings({ version: 1, antigravity: { enabled: true, allowBackgroundUse: true } });
+		assert.equal(valid?.antigravity?.allowBackgroundUse, true);
+	});
+});
+
+describe("parseAntigravitySettingsBody & sanitizeUserSettings (allowPluginInference)", () => {
+	it("parses boolean allowPluginInference and rejects non-booleans", () => {
+		const enabled = parseAntigravitySettingsBody({ enabled: true, allowPluginInference: true });
+		assert.ok(enabled.ok);
+		assert.deepEqual(enabled.settings, { enabled: true, allowPluginInference: true });
+
+		const disabled = parseAntigravitySettingsBody({ enabled: true, allowPluginInference: false });
+		assert.ok(disabled.ok);
+		assert.deepEqual(disabled.settings, { enabled: true, allowPluginInference: false });
+
+		for (const bad of ["true", 1, 0, null, {}, []]) {
+			const rejected = parseAntigravitySettingsBody({ enabled: true, allowPluginInference: bad });
+			assert.equal(rejected.ok, false);
+			if (!rejected.ok) assert.match(rejected.error, /allowPluginInference must be a boolean/);
+		}
+	});
+
+	it("sanitizes antigravity.allowPluginInference strictly as boolean, defaulting to absent (off)", () => {
+		const missing = sanitizeUserSettings({ version: 1, antigravity: { enabled: true } });
+		assert.equal(missing?.antigravity?.allowPluginInference, undefined);
+
+		const invalid = sanitizeUserSettings({ version: 1, antigravity: { enabled: true, allowPluginInference: "yes" } });
+		assert.equal(invalid?.antigravity?.allowPluginInference, undefined);
+
+		const valid = sanitizeUserSettings({ version: 1, antigravity: { enabled: true, allowPluginInference: true } });
+		assert.equal(valid?.antigravity?.allowPluginInference, true);
+	});
+});
+
+describe("parseAntigravitySettingsBody & sanitizeUserSettings (autoRetryEmptyResponses)", () => {
+	it("parses boolean autoRetryEmptyResponses and rejects non-booleans", () => {
+		const enabled = parseAntigravitySettingsBody({ enabled: true, autoRetryEmptyResponses: true });
+		assert.ok(enabled.ok);
+		assert.deepEqual(enabled.settings, { enabled: true, autoRetryEmptyResponses: true });
+
+		const disabled = parseAntigravitySettingsBody({ enabled: true, autoRetryEmptyResponses: false });
+		assert.ok(disabled.ok);
+		assert.deepEqual(disabled.settings, { enabled: true, autoRetryEmptyResponses: false });
+
+		for (const bad of ["true", 1, 0, null, {}, []]) {
+			const rejected = parseAntigravitySettingsBody({ enabled: true, autoRetryEmptyResponses: bad });
+			assert.equal(rejected.ok, false);
+			if (!rejected.ok) assert.match(rejected.error, /autoRetryEmptyResponses must be a boolean/);
+		}
+	});
+
+	it("sanitizes antigravity.autoRetryEmptyResponses strictly as boolean, defaulting to absent (off)", () => {
+		const missing = sanitizeUserSettings({ version: 1, antigravity: { enabled: true } });
+		assert.equal(missing?.antigravity?.autoRetryEmptyResponses, undefined);
+
+		const invalid = sanitizeUserSettings({ version: 1, antigravity: { enabled: true, autoRetryEmptyResponses: "yes" } });
+		assert.equal(invalid?.antigravity?.autoRetryEmptyResponses, undefined);
+
+		const valid = sanitizeUserSettings({ version: 1, antigravity: { enabled: true, autoRetryEmptyResponses: true } });
+		assert.equal(valid?.antigravity?.autoRetryEmptyResponses, true);
+	});
+});
+
+describe("parseAntigravitySettingsBody & sanitizeUserSettings (compactionModel)", () => {
+	it("parses an explicit summarizer, treats null as following the cheap slot, and rejects bad shapes", () => {
+		const chosen = parseAntigravitySettingsBody({ enabled: true, compactionModel: { provider: "openrouter", id: "cheap", thinkingLevel: "low" } });
+		assert.ok(chosen.ok);
+		assert.deepEqual(chosen.settings, { enabled: true, compactionModel: { provider: "openrouter", id: "cheap", thinkingLevel: "low" } });
+
+		const follow = parseAntigravitySettingsBody({ enabled: true, compactionModel: null });
+		assert.ok(follow.ok);
+		assert.deepEqual(follow.settings, { enabled: true });
+
+		for (const bad of ["x", 1, {}, { provider: "p" }, { provider: "p", id: "" }, { provider: "p", id: "i", thinkingLevel: 3 }]) {
+			const rejected = parseAntigravitySettingsBody({ enabled: true, compactionModel: bad });
+			assert.equal(rejected.ok, false);
+		}
+	});
+
+	it("sanitizes antigravity.compactionModel, dropping malformed values", () => {
+		const valid = sanitizeUserSettings({ version: 1, antigravity: { compactionModel: { provider: "p", id: "i" } } });
+		assert.deepEqual(valid?.antigravity?.compactionModel, { provider: "p", id: "i" });
+		const invalid = sanitizeUserSettings({ version: 1, antigravity: { compactionModel: { provider: 1 } } });
+		assert.equal(invalid?.antigravity?.compactionModel, undefined);
 	});
 });
