@@ -48,7 +48,7 @@ import { SubagentSteerCard } from "../components/artifacts/steer-card.tsx";
 import { DispatchCard } from "../components/artifacts/dispatch-card.tsx";
 import { JobCard, PdfJobCard } from "../components/artifacts/job-card.tsx";
 import { ToolCallCard } from "../components/artifacts/tool-call-card.tsx";
-import { JobsContext } from "../components/jobs-context.ts";
+import { collectDeliveredJobIds, DeliveredJobIdsContext, JobsContext } from "../components/jobs-context.ts";
 import { demoInputSchema, jobTools, pdfInputSchema, visualInputSchema } from "../src/agent/tools/jobs.ts";
 import { runDemoBuilder } from "../src/agent/subagents/demo-builder.ts";
 import { headlessOverride, realHeadless, type DemoRunResult, type HeadlessApi } from "../src/agent/subagents/headless.ts";
@@ -348,6 +348,76 @@ describe("dispatch card rendering (the tool-call ack box)", () => {
 		);
 		assert.match(html, /PDF reader/);
 		assert.match(html, /finished/);
+	});
+
+	it("visual and demo cards render finished artifacts immediately while steer delivery is pending (e.g. behind an unanswered question), without duplicating once delivered", () => {
+		const visualPart = { type: "tool-visual", state: "output-available", toolCallId: "call-v1", input: { brief: "draw" }, output: "Dispatched (job jv1)." };
+		const pendingVisualJob: JobRecord = {
+			id: "jv1",
+			kind: "visual",
+			chatId: "c",
+			toolCallId: "call-v1",
+			status: "done",
+			activity: "finished",
+			createdAt: new Date(Date.now() - 5000).toISOString(),
+			updatedAt: new Date().toISOString(),
+			delivery: { kind: "result", status: "pending" },
+			result: {
+				svg: `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><circle cx="50" cy="50" r="20"/></svg>`,
+				notes: "ok",
+			},
+		};
+		const pendingVisualHtml = renderToStaticMarkup(
+			<JobsContext.Provider value={[pendingVisualJob]}>
+				<DeliveredJobIdsContext.Provider value={new Set()}>
+					<VisualCard part={visualPart as never} />
+				</DeliveredJobIdsContext.Provider>
+			</JobsContext.Provider>,
+		);
+		assert.match(pendingVisualHtml, /visual-pending-delivery/);
+		assert.match(pendingVisualHtml, /data-testid="visual-card"/);
+
+		const steerMsg = projectNative([buildSubagentSteer({ id: "jv1", kind: "visual", toolCallId: "call-v1" }, pendingVisualJob.result as never)])[0]!;
+		const deliveredIds = collectDeliveredJobIds([steerMsg]);
+		assert.equal(deliveredIds.has("jv1"), true);
+		const dedupedByTranscript = renderToStaticMarkup(
+			<JobsContext.Provider value={[pendingVisualJob]}>
+				<DeliveredJobIdsContext.Provider value={deliveredIds}>
+					<VisualCard part={visualPart as never} />
+				</DeliveredJobIdsContext.Provider>
+			</JobsContext.Provider>,
+		);
+		assert.ok(!dedupedByTranscript.includes("visual-pending-delivery"));
+		assert.ok(!dedupedByTranscript.includes('data-testid="visual-card"'));
+
+		const deliveredVisualHtml = renderToStaticMarkup(
+			<JobsContext.Provider value={[{ ...pendingVisualJob, delivery: { kind: "result", status: "delivered" } }]}>
+				<VisualCard part={visualPart as never} />
+			</JobsContext.Provider>,
+		);
+		assert.ok(!deliveredVisualHtml.includes("visual-pending-delivery"));
+		assert.ok(!deliveredVisualHtml.includes('data-testid="visual-card"'));
+
+		const demoPart = { type: "tool-demo", state: "output-available", toolCallId: "call-d1", input: { title: "Oscillator", brief: "sim" }, output: "Dispatched (job jd1)." };
+		const pendingDemoJob: JobRecord = {
+			id: "jd1",
+			kind: "demo",
+			chatId: "c",
+			toolCallId: "call-d1",
+			status: "done",
+			activity: "finished",
+			createdAt: new Date(Date.now() - 5000).toISOString(),
+			updatedAt: new Date().toISOString(),
+			delivery: { kind: "result", status: "pending" },
+			result: { title: "Oscillator", html: DEMO_HTML, tested: true },
+		};
+		const pendingDemoHtml = renderToStaticMarkup(
+			<JobsContext.Provider value={[pendingDemoJob]}>
+				<DemoCard part={demoPart as never} />
+			</JobsContext.Provider>,
+		);
+		assert.match(pendingDemoHtml, /demo-pending-delivery/);
+		assert.match(pendingDemoHtml, /sandbox="allow-scripts"/);
 	});
 });
 
