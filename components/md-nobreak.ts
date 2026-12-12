@@ -2,13 +2,11 @@ import type { Element, ElementContent, Root, RootContent, Text } from "hast";
 
 /**
  * Punctuation glue (owner, session-appearance-layout): on the session page
- * inline code and inline math never wrap, and each scrolls sideways when
- * wider than its column — an inline-block. Chrome may break a line on
- * either side of an inline-block even before a comma, so "f, the slope"
- * could start a line with ",". This step wraps each inline code/math span
- * together with the punctuation directly touching it (no space between) in
- * a `span.lh-nobreak`; globals.css stops wrapping inside it on the session
- * page only (elsewhere the span is inert).
+ * inline code and math move between lines whole unless wider than the
+ * column. Chrome may break before a comma after an inline-block, so this
+ * groups each span with punctuation directly touching it (no spaces) in a
+ * `span.lh-nobreak`. On session surfaces, CSS makes the group the unit that
+ * moves whole or wraps internally when overwide; elsewhere it is inert.
  *
  * Runs in Streamdown's rehype list, after sanitize/harden and BEFORE
  * rehype-katex (the math plugin is appended after the list), so inline math
@@ -16,7 +14,6 @@ import type { Element, ElementContent, Root, RootContent, Text } from "hast";
  * inside the wrapper. Inline = any `code` not inside `pre`.
  *
  * A link or emphasis holding only such a span counts as the span itself.
- * The group, not the span, is then what scrolls when too wide (globals.css).
  *
  * Only Unicode punctuation glues (",", ".", ")", "(", quotes, CJK "，。"):
  * letters never do, so text without spaces (CJK) keeps wrapping normally.

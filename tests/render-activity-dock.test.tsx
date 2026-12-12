@@ -101,7 +101,8 @@ describe("activity dock pure layer", () => {
 		});
 		const blob = toBlobs({ jobs: [priced], extractions: [] })[0]!;
 		// Pi-normalized fresh input is priced directly, never reduced by reads.
-		assert.equal(blob.cost, 0.00215);
+		// pi-ai 1.10.0 glm-5.3-flash: 0.105/0.34/0.02 per 1M → 0.00105 + 0.00034 + 0.00010 = 0.00149
+		assert.equal(blob.cost, 0.00149);
 		const missingProjection = toBlobs({ jobs: [{ ...priced, costUsd: undefined }], extractions: [] })[0]!;
 		assert.equal(missingProjection.cost, null, "the browser must not invent a fallback price");
 		const absent = toBlobs({ jobs: [job()], extractions: [] })[0]!;
@@ -274,9 +275,9 @@ describe("activity section render", () => {
 				}}
 			/>,
 		);
-		// two identical priced jobs → 2 × $0.002 = $0.0040 total (pi prices,
-		// glm-5.3-flash drifted in pi-ai 0.87.1)
-		assert.match(html, /activity-total-cost[^>]*>\$0\.0040</);
+		// two identical priced jobs → 2 × $0.00139 = $0.00278 → $0.0028 total
+		// (pi-ai 1.10.0 glm-5.3-flash: 0.105/0.34 per 1M)
+		assert.match(html, /activity-total-cost[^>]*>\$0\.0028</);
 	});
 
 	it("expanded card: END stays on the face row, the title isn't repeated (#450)", async () => {

@@ -77,16 +77,19 @@ it("the transcript column reads the variable; unset leaves today's full-bleed co
 	assert.match(chat, /const DOCK = "mx-auto w-full max-w-\[46rem\] px-4";/);
 });
 
-it("inline code and inline math never wrap on the session page; a span wider than its column scrolls", () => {
+it("session inline code, math and glued punctuation share a bounded box, except in the single-line preview", () => {
 	const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
-	const rule = /\[data-session-surface\] \[data-streamdown="inline-code"\],\s*\[data-session-surface\] :not\(\.katex-display\) > \.katex \{([^}]*)\}/.exec(css)?.[1] ?? "";
-	for (const decl of ["white-space: nowrap", "display: inline-block", "max-width: 100%", "overflow-x: auto", "baseline-source: first"]) {
-		assert.ok(rule.includes(decl), decl);
-	}
-	// Display math keeps its own sideways scroller; only inline math is scoped.
+	const selector = '[data-session-surface] :is([data-streamdown="inline-code"], :not(.katex-display) > .katex, .lh-nobreak):not(:where([data-question-preview] *))';
+	const start = css.indexOf(`${selector} {`);
+	assert.notEqual(start, -1, "the shared rule is session-only and excludes the preview");
+	const rule = css.slice(start + selector.length).split("}")[0]!;
+	for (const decl of ["display: inline-block", "max-width: 100%", "baseline-source: first"]) assert.ok(rule.includes(decl), decl);
+	assert.doesNotMatch(rule, /overflow-[xy]:/);
+	assert.match(css, /\[data-streamdown="inline-code"\]:not\(:where\(\[data-question-preview\] \*\)\) \{\s*white-space: pre-wrap;\s*overflow-wrap: anywhere;/);
+	assert.match(css, /\.katex:not\(:where\(\[data-question-preview\] \*\)\) \{[^}]*white-space: normal;\s*overflow-wrap: normal;/);
 	assert.match(css, /\.katex-display \{\s*overflow-x: auto;/);
 	const chat = readFileSync(new URL("../components/chat.tsx", import.meta.url), "utf8");
-	assert.match(chat, /<div data-session-surface="" className="flex h-dvh">/);
+	assert.match(chat, /<div\b[^>]*data-session-surface=""[^>]*className="[^"\n]*\bh-dvh\b[^"\n]*">/);
 });
 
 it("labels: px at 16px per rem, or Full", () => {
