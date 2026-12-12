@@ -1,6 +1,6 @@
 /**
- * Local ESLint rules (eslint-rules/): lh/pill-class (docs/pill-buttons.md)
- * and lh/theme-tokens (docs/themes.md). Valid cases include the deliberate
+ * Local ESLint rules (eslint-rules/): lh/pill-class (docs/pill-buttons.md),
+ * lh/theme-tokens and lh/surface-roles (docs/themes.md). Valid cases include the deliberate
  * non-matches: icon circles, dots, sliders, theme tokens, var(--…).
  */
 import assert from "node:assert/strict";
@@ -11,6 +11,7 @@ import { ESLint, RuleTester } from "eslint";
 import electronBrowserWindow from "../eslint-rules/electron-browser-window.mjs";
 import electronOpenExternal from "../eslint-rules/electron-open-external.mjs";
 import pillClass from "../eslint-rules/pill-class.mjs";
+import surfaceRoles from "../eslint-rules/surface-roles.mjs";
 import themeTokens from "../eslint-rules/theme-tokens.mjs";
 
 RuleTester.describe = describe;
@@ -175,6 +176,54 @@ tester.run("lh/theme-tokens", themeTokens, {
 });
 
 const SECURE_PREFS = `webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false }`;
+
+tester.run("lh/surface-roles", surfaceRoles, {
+	valid: [
+		// The roles own translucency and backdrop filters.
+		`<div className="rounded-xl border lh-surface-floating px-1 py-1" />`,
+		`<div className="fixed inset-0 lh-scrim" />`,
+		// Opaque fills, other tokens' tints and hover states stay utilities.
+		`<div className="rounded-xl border bg-card shadow-xl" />`,
+		`<div className="bg-muted/40 hover:bg-accent/50 bg-foreground/10" />`,
+		`<div className="lh-surface-raised hover:bg-background" />`,
+		// Not a class context.
+		`const label = "bg-card/85 backdrop-blur";`,
+		// Other style keys.
+		`<div style={{ filter: "blur(2px)", background: "var(--card)" }} />`,
+	],
+	invalid: [
+		{
+			code: `<div className="rounded-xl border bg-card/85 shadow-lg backdrop-blur" />`,
+			errors: [
+				{ messageId: "surfaceClass", data: { utility: "bg-card/85" } },
+				{ messageId: "surfaceClass", data: { utility: "backdrop-blur" } },
+			],
+		},
+		{
+			code: `<div className={cn("fixed inset-0", open ? "bg-background/80 backdrop-blur-sm" : "bg-black/60")} />`,
+			errors: [
+				{ messageId: "surfaceClass", data: { utility: "bg-background/80" } },
+				{ messageId: "surfaceClass", data: { utility: "backdrop-blur-sm" } },
+				{ messageId: "surfaceClass", data: { utility: "bg-black/60" } },
+			],
+		},
+		{ code: `<div className="hover:bg-popover/95" />`, errors: [{ messageId: "surfaceClass", data: { utility: "bg-popover/95" } }] },
+		{ code: `<div className="sm:backdrop-saturate-150" />`, errors: [{ messageId: "surfaceClass", data: { utility: "backdrop-saturate-150" } }] },
+		{ code: `<div className="[backdrop-filter:blur(2px)]" />`, errors: [{ messageId: "surfaceClass", data: { utility: "[backdrop-filter:blur(2px)]" } }] },
+		// An interpolated alpha is still a translucent surface.
+		{ code: "<div className={`bg-card/${alpha}`} />", errors: [{ messageId: "surfaceClass", data: { utility: "bg-card/" } }] },
+		{ code: `<div className="bg-card/[0.85]" />`, errors: [{ messageId: "surfaceClass", data: { utility: "bg-card/[0.85]" } }] },
+		{ code: `el.className = "bg-background/85 backdrop-blur-xs";`, errors: 2 },
+		{ code: `const menu = <MenuShell menuClass={cn("rounded-xl", "bg-card/95")} />;`, errors: [{ messageId: "surfaceClass", data: { utility: "bg-card/95" } }] },
+		{
+			code: `<div style={{ backdropFilter: "blur(8px)", WebkitBackdropFilter: "blur(8px)" }} />`,
+			errors: [
+				{ messageId: "backdropStyle", data: { key: "backdropFilter" } },
+				{ messageId: "backdropStyle", data: { key: "WebkitBackdropFilter" } },
+			],
+		},
+	],
+});
 
 tester.run("lh/electron-browser-window", electronBrowserWindow, {
 	valid: [
