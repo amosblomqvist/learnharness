@@ -110,12 +110,16 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		assert.ok(page()?.textContent?.includes("Feature enabled"), "deep link renders while core settings are pending");
 		const nav = document.querySelector('[data-testid="settings-nav"]')!;
 		assert.deepEqual([...nav.querySelectorAll("button")].map(button => button.textContent), ["Providers", "Agent", "Appearance", "Graph", "Keyboard", "General", "Core plugins", "Community plugins", "Plugin schema", "Plugin custom", "Plugin backend", "Plugin loading", "Plugin broken"]);
-		assert.equal(nav.querySelectorAll("svg").length, 8, "only built-in navigation entries receive icons");
-		for (const button of nav.querySelectorAll("button")) {
-			if (button.getAttribute("data-testid")?.startsWith("settings-nav-plugin:")) {
-				assert.equal(button.querySelector("svg"), null, "individual plugin entries remain unchanged");
-			}
-		}
+		assert.equal(nav.querySelectorAll("svg").length, 13, "one decorative icon per navigation entry");
+		assert.ok(nav.querySelector('[data-testid="settings-nav-core-plugins"] .lucide-plug'));
+		assert.ok(nav.querySelector('[data-testid="settings-nav-plugins"] .lucide-puzzle'));
+		assert.ok(nav.querySelector('[data-testid="settings-nav-plugin:custom"] .lucide-puzzle'), "a plugin without an icon uses Puzzle");
+		const coreNav = nav.querySelector('[data-testid="settings-nav-plugin:schema"]')!;
+		const icon = await waitForPluginIcon(() => coreNav.querySelector(".lucide-pencil-ruler"));
+		assert.equal(icon?.getAttribute("aria-hidden"), "true");
+		assert.equal(icon?.getAttribute("focusable"), "false");
+		assert.ok(icon?.classList.contains("size-3.5"));
+		assert.equal(coreNav.getAttribute("aria-current"), "true", "plugin deep link still selects its own navigation entry");
 		assert.equal(nav.querySelectorAll("hr").length, 2);
 		assert.ok(nav.className.includes("overflow-y-auto"));
 		await click('[data-testid="settings-nav-core-plugins"]');
