@@ -22,7 +22,8 @@ import { ThinkingBlock } from "@/components/thinking-block";
 import { MermaidOverlay, SessionMermaidContext, chartSize } from "../components/session-overlay.tsx";
 import { renderMermaid, resolvedChartFont } from "../components/mermaid-render.ts";
 import { PlanPopup } from "../components/plan-block.tsx";
-import { MarkdownCode, codeSource, mdComponents, tableNodeToMarkdown } from "../components/md-blocks.tsx";
+import { MarkdownCode, codeSource, mdComponents, tableMarkdownForCopy, tableNodeToMarkdown } from "../components/md-blocks.tsx";
+import { extractTableDataFromElement, tableDataToMarkdown } from "streamdown";
 
 function render(md: string): string {
 	return renderToStaticMarkup(<MessageResponse mode="static">{md}</MessageResponse>);
@@ -433,6 +434,91 @@ describe("md-blocks — tables", () => {
 		// cells' own text-sm is overridden to inherit via globals.css).
 		assert.ok(!/border-collapse text-sm/.test(html), "the table itself pins no smaller text size");
 	});
+
+	// The DOM path (tableMarkdownForCopy): the copy corner's fallback for a
+	// table rendered without a hast node. It must restore a formula's source
+	// just like the semantic path does (#1131).
+
+	it("copies a formula as its source, not the rendered glyphs (issue #1131)", () => {
+		const md = "| Term | Meaning |\n| --- | --- |\n| $x^2$ | $\\frac{1}{2}$ |";
+		const { document } = parseHTML(render(md));
+		const table = document.querySelector('table[data-streamdown="table"]')!;
+		// The DOM holds the RENDERED glyphs — KaTeX renders HTML only here
+		// (components/transcript-math.ts) — while the source rides on data-tex.
+		assert.equal(table.querySelectorAll(".katex[data-tex]").length, 2, "both formulas carry their source");
+		assert.notEqual(table.querySelector("td")!.textContent, "$x^2$", "the cell text alone is the glyph form, not the source");
+		// The copy carries the source, written the way the app writes a
+		// formula as text (components/formula-text.ts) — and RAW: a doubled
+		// backslash would reach KaTeX as a line break, not as "\frac".
+		const copied = tableMarkdownForCopy(table);
+		assert.ok(copied.includes("| $x^2$ | $\\frac{1}{2}$ |"), `the copied Markdown keeps both formulas readable: ${copied}`);
+	});
+
+	it("round-trips the copied Markdown back into the same formulas (issue #1131)", () => {
+		const md = "| Term | Meaning |\n| --- | --- |\n| $x^2$ | $\\frac{1}{2}$ |";
+		const { document } = parseHTML(render(md));
+		const copied = tableMarkdownForCopy(document.querySelector('table[data-streamdown="table"]')!);
+		// Paste it back into the app's own renderer: the copy must come back
+		// as math, with the same source — not as the rendered glyph text.
+		const { document: pasted } = parseHTML(render(copied));
+		const sources = [...pasted.querySelectorAll("td .katex[data-tex]")].map((formula) => formula.getAttribute("data-tex"));
+		assert.deepEqual(sources, ["x^2", "\\frac{1}{2}"]);
+	});
+
+	it("copies a formula in a header as its source too", () => {
+		const { document } = parseHTML(render("| $E$ | Force |\n| --- | --- |\n| 1 | 2 |"));
+		const table = document.querySelector('table[data-streamdown="table"]')!;
+		assert.ok(tableMarkdownForCopy(table).startsWith("| $E$ | Force |"), "the header formula keeps its source");
+	});
+
+	it("keeps the rendered glyphs when a formula carries no source to restore", () => {
+		const { document } = parseHTML("<table><thead><tr><th>x</th></tr></thead><tbody><tr><td><span class=\"katex\">2</span></td></tr></tbody></table>");
+		const table = document.querySelector("table")!;
+		assert.ok(tableMarkdownForCopy(table).includes("| 2 |"), "a source-less formula is copied as it renders");
+	});
+
+	it("keeps the rendered glyphs when a formula's source is blank (issue #1131)", () => {
+		// An empty data-tex is NO source: writing it out would leave a bare
+		// "$$" in the cell — a display-math delimiter, not a formula — and the
+		// old reader skipped a blank source the same way.
+		const { document } = parseHTML("<table><thead><tr><th>x</th></tr></thead><tbody><tr><td><span class=\"katex\" data-tex=\"\">2</span></td></tr></tbody></table>");
+		const table = document.querySelector("table")!;
+		const copied = tableMarkdownForCopy(table);
+		assert.ok(copied.includes("| 2 |"), `a blank source keeps the glyphs: ${copied}`);
+		assert.ok(!copied.includes("$$"), "a blank source writes no empty formula");
+	});
+
+	it("keeps a formula's escaped pipe in its own cell (issue #1131)", () => {
+		// The source's own "\|" is what kept the cell together in the first
+		// place, and the TeX carries it. Escaping it AGAIN would write "\\|",
+		// which Markdown reads as a bare pipe: the cell splits in two and the
+		// formula is gone.
+		const md = "| a | b |\n| --- | --- |\n| $x\\|y$ | plain |";
+		const { document } = parseHTML(render(md));
+		const table = document.querySelector('table[data-streamdown="table"]')!;
+		const copied = tableMarkdownForCopy(table);
+		assert.ok(copied.includes("| $x\\|y$ | plain |"), `the copied cell keeps its escaped pipe: ${copied}`);
+		// Round trip: pasting it back gives the same cell AND the same formula.
+		const { document: pasted } = parseHTML(render(copied));
+		assert.equal(pasted.querySelectorAll("tbody td").length, 2, "the cell did not split");
+		const sources = [...pasted.querySelectorAll("td .katex[data-tex]")].map((formula) => formula.getAttribute("data-tex"));
+		assert.deepEqual(sources, ["x\\|y"]);
+	});
+
+	it("copies a table without formulas exactly as the library's own serializer does", () => {
+		const { document } = parseHTML(render("| A | B |\n| --- | --- |\n| `x` | a|b |\n| 1 | 2 |"));
+		const table = document.querySelector('table[data-streamdown="table"]')!;
+		// The library's extractor + serializer stay the reference for a table
+		// that has no formula in it: only the formula path differs.
+		assert.equal(tableMarkdownForCopy(table), tableDataToMarkdown(extractTableDataFromElement(table as HTMLElement)));
+	});
+
+	it("copies a table without a header as nothing at all", () => {
+		const { document } = parseHTML("<table><tbody><tr><td>x</td></tr></tbody></table>");
+		const table = document.querySelector("table")!;
+		assert.equal(tableMarkdownForCopy(table), tableDataToMarkdown(extractTableDataFromElement(table as HTMLElement)));
+	});
+
 });
 
 describe("md-blocks — display math", () => {

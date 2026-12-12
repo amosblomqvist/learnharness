@@ -39,6 +39,13 @@ describe("readSourceText", () => {
 		const v = viewport(`<div data-source-message-id="m"><p>a <span class="katex"><span>?</span></span> b</p></div>`);
 		assert.equal(readSourceText(sourceElements(v, "m")).text, "a  b");
 	});
+
+	it("skips formulas whose TeX source is blank", () => {
+		// A blank source is NO source: reading it as a formula would write a
+		// bare "$$" into the text — a display-math delimiter, not a formula.
+		const v = viewport(`<div data-source-message-id="m"><p>a <span class="katex" data-tex=""><span>?</span></span> b</p></div>`);
+		assert.equal(readSourceText(sourceElements(v, "m")).text, "a  b");
+	});
 });
 
 describe("selectorFromBoundaries", () => {

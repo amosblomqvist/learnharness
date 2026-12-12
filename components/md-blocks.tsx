@@ -32,13 +32,13 @@ import { CheckIcon, CopyIcon, MaximizeIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
 	CodeBlock,
-	extractTableDataFromElement,
-	tableDataToMarkdown,
+	escapeMarkdownTableCell,
 	useIsCodeFenceIncomplete,
 } from "streamdown";
 import type { ExtraProps } from "streamdown";
 import { MERMAID_FONT_SIZE, renderMermaid } from "@/components/mermaid-render";
 import { MermaidError } from "@/components/mermaid-error";
+import { formulaTex, inlineMathText } from "@/components/formula-text";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { chartSize, useChartFont, useSessionMermaid } from "@/components/session-overlay";
 import { Hint } from "@/components/ui/hint";
@@ -490,11 +490,111 @@ export function tableNodeToMarkdown(node: HastElement): string {
 	return [renderRow(header), line(separator), ...rows.slice(1).map(renderRow)].join("\n");
 }
 
+/** A cell's copy text, with plain text and formulas kept apart: a formula's
+ *  TeX must reach the clipboard RAW, while plain text is escaped as Markdown. */
+export type CopySegment = { kind: "text"; text: string } | { kind: "formula"; tex: string };
+
+/** A cell's segments: its text, with every formula replaced by its source.
+ *
+ *  KaTeX renders HTML ONLY here (components/transcript-math.ts passes
+ *  `output: "html"`), so a cell's `textContent` is the RENDERED glyphs:
+ *  `$x^2$` reads back as "x2" and `$\frac{1}{2}$` as "12" — copying the
+ *  table mangled every formula in it (issue #1131). The source is on the
+ *  formula's `data-tex`, so the copy restores it, written the way the rest
+ *  of the app writes a formula as text: "$tex$" (components/formula-text.ts). */
+export function cellSegmentsForCopy(cell: Element): CopySegment[] {
+	const segments: CopySegment[] = [];
+	const visit = (node: Node) => {
+		if (node.nodeType === 3) {
+			const text = node.nodeValue ?? "";
+			if (text) segments.push({ kind: "text", text });
+			return;
+		}
+		if (node.nodeType !== 1) return;
+		const element = node as Element;
+		if (element.classList.contains("katex")) {
+			const tex = formulaTex(element);
+			// No source to restore → keep the rendered glyphs (better than nothing).
+			segments.push(tex === null ? { kind: "text", text: element.textContent ?? "" } : { kind: "formula", tex });
+			return;
+		}
+		for (const child of element.childNodes) visit(child);
+	};
+	for (const child of cell.childNodes) visit(child);
+	// The extractor this replaces trimmed the cell's text; keep that.
+	const first = segments[0];
+	if (first?.kind === "text") {
+		const text = first.text.replace(/^\s+/, "");
+		if (text) first.text = text; else segments.shift();
+	}
+	const last = segments[segments.length - 1];
+	if (last?.kind === "text") {
+		const text = last.text.replace(/\s+$/, "");
+		if (text) last.text = text; else segments.pop();
+	}
+	return segments;
+}
+
+/** A formula's TeX, with the pipes that would split the cell escaped.
+ *
+ *  A pipe inside a table cell has to be escaped ("\|") or the cell splits
+ *  in two. But only a pipe that is NOT escaped already: the TeX of a
+ *  formula that lives in a table cell already carries the source's own
+ *  "\|" — the Markdown that produced the cell had to escape it too, and the
+ *  math plugin hands the TeX over untouched. Escaping that a second time
+ *  writes "\\|", and then BOTH sides break: Markdown reads "\\" as ONE
+ *  backslash and the "|" behind it as a bare pipe (the cell splits), and
+ *  KaTeX reads "\\" as a line break (the formula fails to render).
+ *
+ *  A pipe with an EVEN number of backslashes before it is a bare pipe and
+ *  does split the cell, so it gets one more backslash — odd is what
+ *  Markdown reads as an escaped pipe. */
+function escapeFormulaPipes(tex: string): string {
+	return tex.replace(/(\\*)(\|)/g, (match, slashes: string) => (slashes.length % 2 === 1 ? match : `${slashes}\\|`));
+}
+
+/** The table's Markdown for the copy corner — the DOM path.
+ *
+ *  The copy corner prefers the semantic tree (tableNodeToMarkdown, which
+ *  keeps what the DOM drops: link destinations, emphasis, code fences);
+ *  this is the fallback for a table rendered WITHOUT a hast node. It reads
+ *  the RENDERED table, and it restores what the rendered table loses — a
+ *  formula's source.
+ *
+ *  GFM, the same shape streamdown's own serializer writes — EXCEPT that a
+ *  formula's TeX is written RAW. streamdown escapes every backslash
+ *  ("\frac" → "\\frac"), which is right for literal text but breaks a
+ *  formula: Markdown reads "\\frac" as ONE backslash, and the app's math
+ *  plugin takes the raw source between the "$" signs, so a pasted formula
+ *  would carry a doubled backslash and KaTeX would fail on it. A formula is
+ *  therefore written raw, the way the app writes a formula as text. */
+export function tableMarkdownForCopy(table: Element): string {
+	const headers = [...table.querySelectorAll("thead th")].map(cellSegmentsForCopy);
+	// No header → no table to write (the library's serializer writes nothing).
+	if (headers.length === 0) return "";
+	const rows = [...table.querySelectorAll("tbody tr")].map((row) => [...row.querySelectorAll("td")].map(cellSegmentsForCopy));
+	const cell = (segments: CopySegment[]) => segments.map((segment) => segment.kind === "formula"
+		// A pipe inside a formula would split the cell — escape it, as the
+		// plain escaper does for the rest of the cell.
+		? inlineMathText(escapeFormulaPipes(segment.tex))
+		: escapeMarkdownTableCell(segment.text)).join("");
+	const line = (cells: CopySegment[][]) => `| ${cells.map(cell).join(" | ")} |`;
+	const lines = [line(headers), `| ${headers.map(() => "---").join(" | ")} |`];
+	for (const row of rows) {
+		// streamdown's own shape: a short row is padded to the header count,
+		// a longer one keeps its own cells.
+		lines.push(line(row.length < headers.length ? headers.map((_, index) => row[index] ?? []) : row));
+	}
+	return lines.join("\n");
+}
+
 /** A plain PROSE table: no wrapper box, no button rows — just the table
  *  (streamdown's inner cells keep their padding/typography; the hairline
  *  rules live in globals.css on the data-streamdown attributes) inside a
  *  horizontal-scroller for wide ones, with the corner copy. The copy
- *  serializes the semantic tree, with the library's DOM extractor as fallback. */
+ *  serializes the semantic tree (tableNodeToMarkdown), with the DOM table
+ *  as the fallback (tableMarkdownForCopy) — a formula reads as its TeX
+ *  source on BOTH paths. */
 export function MarkdownTable(props: ComponentProps<"table"> & ExtraProps) {
 	const displayOnly = useContext(MarkdownDisplayOnlyContext);
 	const { children, node, ...rest } = props;
@@ -509,7 +609,11 @@ export function MarkdownTable(props: ComponentProps<"table"> & ExtraProps) {
 				// corner is fixed to the wrapper, not the scrolling table).
 				className="absolute top-1 right-1 z-10"
 				label="Copy table"
-				getText={() => node ? tableNodeToMarkdown(node) : (ref.current ? tableDataToMarkdown(extractTableDataFromElement(ref.current)) : "")}
+				// The hast node is the source of truth (it keeps the link
+				// destinations the rendered DOM drops); the DOM table is the
+				// fallback for a table rendered without one — and it still
+				// restores a formula's TeX source.
+				getText={() => node ? tableNodeToMarkdown(node) : (ref.current ? tableMarkdownForCopy(ref.current) : "")}
 			/>}
 			<div className="overflow-x-auto">
 				<table
