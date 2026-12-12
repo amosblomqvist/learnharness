@@ -58,10 +58,6 @@ const nextConfig: NextConfig = {
 			"github-copilot-credentials.json*",
 			"xai-credentials.json*",
 			".env*",
-			// These repository-only tests were swept into the standalone trace,
-			// including instrumentation. Keep the payload guard for unexpected traces.
-			"./tests/gemini-thought-signature.test.ts",
-			"./tests/skills/**/*",
 		],
 	},
 	// Empirically verified gaps (2026-09-17 standalone smoke): the tracer

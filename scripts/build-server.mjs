@@ -126,6 +126,37 @@ for (const extra of ["plugins", "dist", path.join("node_modules", "electron")]) 
 	}
 }
 
+// The Turbopack instrumentation trace can include these exact repository
+// tests even with route-level excludes. Inspect the whole tests subtree
+// before deleting any file. Unexpected paths, directories and links are
+// left for the repository-entry guard; never prune tests recursively.
+function removeKnownTracedTests() {
+	const tests = path.join(STANDALONE, "tests");
+	if (!fs.lstatSync(tests, { throwIfNoEntry: false })?.isDirectory()) return;
+	const skillFiles = new Set(["README.md", "test_data_helpers.py", "test_graph.py", "test_sessions.py", "test_skill.py"]);
+	const removable = [];
+	let skills;
+	for (const entry of fs.readdirSync(tests, { withFileTypes: true })) {
+		const target = path.join(tests, entry.name);
+		if (entry.name === "gemini-thought-signature.test.ts" && entry.isFile()) {
+			removable.push(target);
+		} else if (entry.name === "skills" && entry.isDirectory()) {
+			for (const fixture of fs.readdirSync(target, { withFileTypes: true })) {
+				if (!skillFiles.has(fixture.name) || !fixture.isFile()) return;
+				removable.push(path.join(target, fixture.name));
+			}
+			skills = target;
+		} else {
+			return;
+		}
+	}
+	for (const file of removable) fs.unlinkSync(file);
+	if (skills) fs.rmdirSync(skills);
+	fs.rmdirSync(tests);
+	console.log(`[build-server] removed ${removable.length} known traced test files`);
+}
+removeKnownTracedTests();
+
 // A dynamic path can widen Turbopack's trace to the entire repository (#1206).
 // These repo-root entries are not runtime assets: application code is bundled
 // in .next, the desktop shell ships separately, and authoring docs have their
