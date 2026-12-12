@@ -425,8 +425,8 @@ messageCount: number;
 
 ### ChatSummary phase
 
-Transcript-derived phase: probe ends at successful probe_done completion;
-plan ends at the first node-tagged teaching question call, not its answer.
+Transcript-derived phase. An explanation-first request goes directly to teach.
+Otherwise probe_done starts planning and the first tagged question starts teaching.
 
 ```ts
 phase: Phase3;

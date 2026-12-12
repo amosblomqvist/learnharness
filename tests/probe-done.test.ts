@@ -114,6 +114,16 @@ describe("probe_done: the probe→planning seam", () => {
 		assert.equal(delivered.length, 0, "nothing queued on refusal");
 	});
 
+	it("never queues a handoff from a late prober after the learner chose teaching", async () => {
+		const { newExplainFirstMessage } = await import("../src/core/native-messages.ts");
+		const chatId = newChat("Probe: late completion");
+		chatStore.saveMessages(chatId, [newExplainFirstMessage(false)]);
+		const delivered: SteerMessage[] = [];
+		const tools = probeDoneTool({ chatId, chatStore, deliver: s => delivered.push(s) });
+		assert.equal((await execute(tools, { assessment: ASSESSMENT })).ok, false);
+		assert.equal(delivered.length, 0);
+	});
+
 	it("REFUSES a second conclusion — probe_done fires exactly once", async () => {
 		const chatId = newChat("Probe: twice");
 		chatStore.saveMessages(chatId, [

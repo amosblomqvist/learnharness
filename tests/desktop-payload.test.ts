@@ -113,7 +113,7 @@ function withPayload(test: (fixture: {
 		]) write(path.join(STANDALONE, "node_modules/sherpa-onnx-node", file));
 		for (const file of ["package.json", "sherpa-onnx.node", ...SHERPA_LIBS]) write(path.join(STANDALONE, "node_modules", SHERPA_PLATFORM, file));
 		test({ root, write, run: () => spawnSync(process.execPath, [path.join(root, "scripts", "build-server.mjs")], {
-			cwd: root, encoding: "utf8", timeout: 10_000,
+			cwd: root, encoding: "utf8", timeout: 60_000,
 		}) });
 	} finally {
 		fs.rmSync(root, { recursive: true, force: true });

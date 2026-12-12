@@ -126,6 +126,7 @@ import {
 	endsInFailedTurn,
 	findPendingToolCall,
 	phaseAt3,
+	explainFirstAnchor,
 	phaseTimeline,
 	teachStepIndex,
 	toolQuestionKind,
@@ -1198,6 +1199,10 @@ export function Chat({
 	// affordance).
 	const [compacting, setCompacting] = useState(initiallyCompacting);
 	submissionLive.current.ready = !compacting && reconciliation === "ready";
+	const probeAnchor = useMemo(
+		() => kind !== "practice" ? explainFirstAnchor(canonicalMessages) : undefined,
+		[kind, canonicalMessages],
+	);
 	// A failed model response (issue #110): Retry keeps the saved input
 	// and completed work, without another learner message. Offered from
 	// "error" too: a dropped stream leaves the model there, and send()
@@ -1899,6 +1904,13 @@ export function Chat({
 								<Fragment key={m.id || `m-${mi}`}>
 									{m.parts.map((part, pi) => {
 										switch (part.type) {
+											case "data-explain-first":
+												return (
+													<div key={pi} className="my-2 flex items-center justify-center gap-1.5 font-ui text-xs font-medium text-muted-foreground">
+														<ArrowRightIcon aria-hidden className="size-3.5" />
+														{(part.data as { atStart: boolean }).atStart ? "Explain first" : "Start explaining"}
+													</div>
+												);
 											case "data-graph-context":
 												return <GraphContextCard key={pi} data={part.data as GraphContextData} />;
 											case "data-compaction":
@@ -2203,6 +2215,22 @@ export function Chat({
 					dictationSlot={<DictationBar dictation={dictation} disabled={pluginOwnsDock && !pluginMicAvailable} />}
 					dictationCancel={dictation.cancel}
 					queuedSteers={visibleQueuedSteers(steerQueue, nativeMessages)}
+					probeAction={probeAnchor && (
+						<button
+							type="button"
+							disabled={busy || compacting || submissionRunner.occupied}
+							onClick={() => {
+								void finishDictation().then(() => {
+									if (submissionLive.current.ready && !submissionRunner.occupied) {
+										void send({ type: "explain-first", lastMessageId: probeAnchor });
+									}
+								}, () => {});
+							}}
+							className="mb-2 flex cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 font-ui text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:cursor-default disabled:opacity-50"
+						>
+							Start explaining <ArrowRightIcon aria-hidden className="size-3.5" />
+						</button>
+					)}
 					setupCta={
 						zeroKeys ? (
 							<ZeroKeysPill onOpen={() => setSetupOpen(true)} />
@@ -2525,6 +2553,7 @@ export function DockOverlay({
 	onOpenPlan,
 	dictationSlot,
 	dictationCancel,
+	probeAction,
 	setupCta,
 	queuedSteers,
 }: {
@@ -2603,6 +2632,7 @@ export function DockOverlay({
 	/** The queued-steer indicator's lines (composer steering, 2026-10-03):
 	 *  already filtered by visibleQueuedSteers — only undrained steers. */
 	queuedSteers: QueuedSteerLine[];
+	probeAction?: React.ReactNode;
 	/** The persistent setup CTA (BYOK, owner 2026-09-22): the same pill
 	 *  home and /chat/new carry, above the composer while slots are unset. */
 	setupCta?: React.ReactNode;
@@ -3024,6 +3054,7 @@ export function DockOverlay({
 					<div ref={viewportRef} data-dock-viewport="" className="pointer-events-auto">
 					<div ref={bodyRef}>
 					{setupCta}
+					{probeAction}
 					{reconciliation === "failed" && <div role="alert" className="mb-2 rounded-2xl border bg-card px-4 py-3 text-sm">Could not sync the saved session. <Button type="button" variant="ghost" onClick={onRetrySync}>Retry syncing</Button></div>}
 					{/* The queued-steer indicator (owner spec 2026-10-03): quiet
 					    one-liners above the shell - right-aligned to where its corner

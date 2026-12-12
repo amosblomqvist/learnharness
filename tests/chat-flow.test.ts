@@ -1758,3 +1758,243 @@ describe("duplicate provider tool-call ids (the Lacan fix)", () => {
 		assert.equal(quizPart?.output?.kind, "quiz", "the quiz card got ITS answer (the pre-fix bug: it landed on the ask card)");
 	});
 });
+
+describe("explanation-first teaching", () => {
+	const topic = "Teach me rational equations";
+	const choice = (lastMessageId: string) => ({ type: "explain-first", lastMessageId });
+	async function create(kind?: "practice") {
+		const route = await import("../app/api/chats/route.ts");
+		const res = await route.POST(new Request("http://localhost/api/chats", {
+			method: "POST", body: JSON.stringify({ title: topic, explainFirst: true, kind }),
+		}));
+		const { id } = await res.json() as { id: string };
+		createdChats.push(id);
+		chatStore.saveSettings(id, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
+		return id;
+	}
+
+	it("starts with the teacher, keeps the map, explains before a fresh check and repairs uncertainty", async () => {
+		const id = await create();
+		const opening = "Cancelling divides by a factor, which is allowed only when it is nonzero. In (x²−4)/(x−2), x=2 makes the original denominator zero. The shorter x+2 still excludes 2.";
+		const check = { type: "check", nodeId: "domain", question: "Which input stays excluded in (x²−9)/(x−3), and why?", correctAnswer: "3 makes the original denominator zero." };
+		const repair = "Think of a missing point. At 3 the original fraction reads 0/0. The shorter rule can draw the rest of the line, but it cannot fill that hole.";
+		const { engine } = scriptedTeacher(() => [
+			fauxAssistantMessage([fauxToolCall("plan_init", { mermaid: "graph TD\n  domain[Excluded inputs] --> solve[Solve equations]" }, { id: "map" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxText(opening), fauxToolCall("explain", check, { id: "apply" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxText(repair), fauxToolCall("explain", { ...check, question: "Which input leaves a hole in (x²−25)/(x−5)?", correctAnswer: "5" }, { id: "again" })], { stopReason: "toolUse" }),
+		]);
+		const roles: boolean[] = [];
+		const factory: NonNullable<Parameters<typeof handleChatRequest>[1]> = (opts) => {
+			roles.push(opts.teaching);
+			return createTeacherAgent({ chatId: id, chatStore, jobStore, spawn: () => {} },
+				{ engine, messages: opts.messages, toolToggles: { explain: true } });
+		};
+		await drainTurn(post(id, { type: "text", text: topic }), factory);
+		const saved = chatStore.getChat(id)!;
+		assert.deepEqual(roles, [true]);
+		assert.equal(saved.messages[0]?.role, "custom");
+		assert.deepEqual((saved.messages[0] as { details: unknown }).details, { atStart: true });
+		assert.ok(saved.tree?.nodes.some(node => node.id === "domain"));
+		assert.equal(danglingQuestionOf(saved.messages)?.toolCallId, "apply");
+		const view = projectView(saved.messages);
+		assert.equal(view[0]?.parts[0]?.type, "data-explain-first");
+		const parts = view.flatMap(message => message.parts);
+		assert.ok(parts.some(p => p.type === "tool-plan_init" && p.state === "output-available"));
+		assert.equal(parts.some(p => p.type === "data-plan-block"), false);
+		const explanation = parts.findIndex(p => p.type === "text" && p.text === opening);
+		assert.ok(explanation >= 0 && explanation < parts.findIndex(p => p.type === "tool-explain"));
+		await drainTurn(post(id, { type: "answer", toolCallId: "apply", answer: {
+			kind: "explain", questionText: check.question, answers: [], dontKnow: true, answeredAt: new Date().toISOString(),
+		} }), factory);
+		const after = chatStore.getChat(id)!.messages;
+		assert.deepEqual(roles, [true, true]);
+		assert.ok(JSON.stringify(after).includes(repair));
+		assert.equal(danglingQuestionOf(after)?.toolCallId, "again");
+		assert.equal(needsContinuation(after), false);
+	});
+
+	it("rejects stale and duplicate switches, preserving an answered sibling and dismissing only the remaining probe", async () => {
+		const { id } = createConfiguredChat("Solar system");
+		createdChats.push(id);
+		const before = [newUserMessage("Teach me astronomy"), { ...fauxAssistantMessage([
+			fauxToolCall("probe", QUIZ_INPUT, { id: "first" }), fauxToolCall("probe", QUIZ_INPUT, { id: "second" }),
+		], { stopReason: "toolUse" }), id: "batch" }] as LhMessage[];
+		chatStore.saveMessages(id, before);
+		const roles: boolean[] = [];
+		const { engine } = scriptedTeacher(() => [
+			fauxAssistantMessage([fauxText("A smaller orbit takes less time because the planet travels a shorter path at higher speed. Mercury takes only 88 days."), fauxToolCall("quiz", QUIZ_INPUT, { id: "application" })], { stopReason: "toolUse" }),
+		]);
+		const factory: NonNullable<Parameters<typeof handleChatRequest>[1]> = (opts) => {
+			roles.push(opts.teaching);
+			return createTeacherAgent({ chatId: id, chatStore, jobStore, spawn: () => {} }, { engine, messages: opts.messages });
+		};
+		const answer = gradedAnswer(QUIZ_INPUT, ["Mercury"]);
+		await drainTurn(post(id, { type: "answer", toolCallId: "first", answer }), factory);
+		const partial = chatStore.getChat(id)!.messages;
+		assert.equal((await handleChatRequest(post(id, choice("batch")), factory)).status, 400);
+		assert.deepEqual(chatStore.getChat(id)!.messages, partial);
+		const input = choice(partial.at(-1)!.id);
+		const results = await Promise.all([handleChatRequest(post(id, input), factory), handleChatRequest(post(id, input), factory)]);
+		assert.equal(results.filter(r => r.ok).length, 1);
+		await waitFor(() => !isTurnRunning(id), 8000, "single switch");
+		const after = chatStore.getChat(id)!.messages;
+		assert.deepEqual(after.slice(0, partial.length), partial);
+		assert.deepEqual((partial.at(-1) as { details: unknown }).details, JSON.parse(JSON.stringify(answer)));
+		const closed = after[partial.length]!;
+		assert.ok(closed.role === "toolResult" && closed.toolCallId === "second");
+		assert.deepEqual(closed.details, { ...dismissedAnswer("quiz", QUIZ_INPUT.question), answeredAt: (closed.details as { answeredAt: string }).answeredAt });
+		const marker = after[partial.length + 1]!;
+		assert.ok(marker.role === "custom" && marker.customType === "explain-first");
+		assert.deepEqual(marker.details, { atStart: false });
+		assert.equal(danglingQuestionOf(after)?.toolCallId, "application");
+		assert.equal((await handleChatRequest(post(id, input), factory)).status, 400);
+		assert.deepEqual(roles, [true]);
+	});
+
+	it("a reloaded plugin probe switches without a registered grader, even with an unreadable sibling", async () => {
+		const { pendingPluginQuestionOf, pluginQuestionCallsOf, toLlmMessages } = await import("../src/core/native-messages.ts");
+		const { id } = createConfiguredChat("Plugin");
+		createdChats.push(id);
+		const occurrence = { messageId: "pose", contentIndex: 0, toolCallId: "call", toolName: "plugin_code" };
+		const snapshot = {
+			protocolVersion: 2, pluginId: "fixture", typeId: "code", label: "Code", variant: "probe", questionId: "question", contractVersion: 1,
+			occurrence, input: { question: "Trace the loop", payload: {} }, questionSchema: { type: "object" },
+			answerSchema: { type: "string" }, showThinking: true, requiresAnswerRefinement: true, requiresGrading: true,
+		};
+		const messages: LhMessage[] = [newUserMessage("Teach me loops"), { ...fauxAssistantMessage([
+			fauxToolCall("plugin_code", snapshot.input, { id: "call" }),
+			fauxToolCall("plugin_code", {}, { id: "broken" }),
+		], { stopReason: "toolUse" }), id: "pose", lhQuestions: { "0": snapshot, "1": { invalid: true } } } as unknown as LhMessage];
+		chatStore.saveMessages(id, messages);
+		assert.equal(pendingPluginQuestionOf(messages)?.questionId, "question");
+		assert.deepEqual(pluginQuestionCallsOf(messages).map(c => c.status), ["answerable", "unreadable"]);
+		const { engine } = scriptedTeacher(() => [
+			fauxAssistantMessage([fauxText("A loop repeats its body once per item. For [2, 4], printing each item prints 2 then 4.")]),
+		]);
+		const roles: boolean[] = [];
+		const client = new SessionModel({ chatId: id, initialMessages: messages, fetch: async (url, init) => {
+			if (url === "/api/chat") return handleChatRequest(new Request("http://localhost/api/chat", init), opts => {
+				roles.push(opts.teaching);
+				return createTeacherAgent(undefined, { engine, messages: opts.messages });
+			});
+			if (String(url).endsWith("/stream")) return runningTurn(id) ? new Response(runningTurn(id)!.subscribe()) : settledTurnResponse();
+			return Response.json({ ...chatStore.getChat(id), turnInFlight: isTurnRunning(id) });
+		} });
+		const event = { type: "explain-first", lastMessageId: "pose" } as const;
+		assert.equal(await client.send(event), false, "must reconcile first");
+		assert.equal(await client.reconcile(), true);
+		assert.deepEqual(await Promise.all([client.send(event), client.send(event)]), [true, false]);
+		assert.deepEqual(roles, [true]);
+		const saved = chatStore.getChat(id)!.messages;
+		assert.deepEqual(pluginQuestionCallsOf(saved), []);
+		for (const result of saved.slice(2, 4)) {
+			assert.ok(result.role === "toolResult");
+			assert.equal((result.details as { kind: string }).kind, "plugin-question-cancelled");
+			assert.equal((result.details as { reason: string }).reason, "dismissed");
+			assert.equal(result.lhQuestionOccurrence?.toolCallId, result.toolCallId);
+		}
+		assert.deepEqual(toLlmMessages(saved).slice(2, 5).map(m => m.role), ["toolResult", "toolResult", "user"]);
+		assert.equal(await client.send(event), false);
+		assert.equal(needsContinuation(saved), false);
+	});
+
+	it("scopes instruction and blocks a prediction and a check without prose before accepting a real check", async () => {
+		const { newExplainFirstMessage } = await import("../src/core/native-messages.ts");
+		const { id } = createConfiguredChat("Opening guard");
+		createdChats.push(id);
+		chatStore.saveMessages(id, [newExplainFirstMessage(true)]);
+		const { engine } = scriptedTeacher(() => [
+			fauxAssistantMessage([fauxToolCall("quiz", { ...QUIZ_INPUT, type: "predict" }, { id: "prediction" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxToolCall("quiz", QUIZ_INPUT, { id: "premature" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxText("Mercury takes only 88 days to circle the Sun because it travels a shorter orbit at higher speed."), fauxToolCall("quiz", QUIZ_INPUT, { id: "ready" })], { stopReason: "toolUse" }),
+		]);
+		const ctx = { chatId: id, chatStore, jobStore, spawn: () => {} };
+		const normal = createTeacherAgent(ctx, { engine });
+		assert.doesNotMatch(normal.state.systemPrompt, /Host instruction for this turn/);
+		assert.match(normal.state.systemPrompt, /Ask him to confirm the plan/);
+		await drainTurn(post(id, { type: "text", text: "Teach me astronomy" }), opts => {
+			const teacher = createTeacherAgent(ctx, { engine, messages: opts.messages, promptSwitches: {} });
+			assert.match(teacher.state.systemPrompt, /concrete example before asking any question/);
+			assert.match(teacher.state.systemPrompt, /without waiting for approval/);
+			assert.match(teacher.state.systemPrompt, /sticking point another way/);
+			assert.deepEqual(teacher.state.tools.map(t => t.name), normal.state.tools.map(t => t.name));
+			return teacher;
+		});
+		const saved = chatStore.getChat(id)!.messages;
+		assert.equal(danglingQuestionOf(saved)?.toolCallId, "ready");
+		assert.deepEqual(saved.flatMap(m => m.role === "toolResult" && m.isError ? [m.toolCallId] : []), ["prediction", "premature"]);
+	});
+
+	it("a refused switch preserves the pending question, and a failed teacher retry reuses one saved choice", async () => {
+		const { id } = createConfiguredChat("Switch recovery");
+		createdChats.push(id);
+		const pending = [newUserMessage(topic), { ...fauxAssistantMessage([
+			fauxToolCall("probe", QUIZ_INPUT, { id: "waiting" }),
+		], { stopReason: "toolUse" }), id: "pending" }] as LhMessage[];
+		chatStore.saveMessages(id, pending);
+		const original = process.env.TOGETHER_API_KEY;
+		delete process.env.TOGETHER_API_KEY;
+		try {
+			chatStore.saveSettings(id, { model: { provider: "together", id: "no-such-model" } });
+			const response = await handleChatRequest(post(id, choice("pending")), () => assert.fail("No model call on refusal"));
+			assert.equal(response.status, 503);
+			assert.equal(isTurnRunning(id), false);
+			assert.deepEqual(chatStore.getChat(id)!.messages, pending);
+		} finally {
+			if (original !== undefined) process.env.TOGETHER_API_KEY = original;
+		}
+		chatStore.saveSettings(id, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
+		const roles: boolean[] = [];
+		const { engine } = scriptedTeacher(() => [
+			fauxAssistantMessage([], { stopReason: "error", errorMessage: "Synthetic connection failure" }),
+			fauxAssistantMessage([fauxText("Dividing by zero is undefined. For example 1/x excludes zero.")]),
+		]);
+		const factory: NonNullable<Parameters<typeof handleChatRequest>[1]> = opts => {
+			roles.push(opts.teaching);
+			return createTeacherAgent(undefined, { engine, messages: opts.messages });
+		};
+		await drainTurn(post(id, choice("pending")), factory);
+		const failed = chatStore.getChat(id)!.messages;
+		assert.equal(needsContinuation(failed), false);
+		await drainTurn(post(id, { type: "retry" }), factory);
+		const retried = chatStore.getChat(id)!.messages;
+		assert.deepEqual(retried.slice(0, failed.length), failed);
+		assert.equal(retried.filter(m => m.role === "custom" && m.customType === "explain-first").length, 1);
+		assert.equal(retried.filter(m => m.role === "toolResult" && m.toolCallId === "waiting").length, 1);
+		assert.deepEqual(roles, [true, true]);
+	});
+
+	it("a completed assessment wins over an older switch and keeps the normal teacher instructions", async () => {
+		const { id } = createConfiguredChat("Default probe handoff");
+		createdChats.push(id);
+		const { newHandoffMessage } = await import("../src/core/native-messages.ts");
+		const record = [newUserMessage(topic), { ...fauxAssistantMessage([
+			fauxToolCall("probe_done", {}, { id: "conclusion" }),
+		], { stopReason: "toolUse" }), id: "completed" }, {
+			id: "result", role: "toolResult", toolCallId: "conclusion", toolName: "probe_done",
+			details: { ok: true }, isError: false, content: [{ type: "text", text: "ok" }], timestamp: 1,
+		}] as LhMessage[];
+		chatStore.saveMessages(id, record);
+		const { engine } = scriptedTeacher(() => [fauxAssistantMessage([fauxText("Does this plan work for you?")])]);
+		const factory: NonNullable<Parameters<typeof handleChatRequest>[1]> = opts => {
+			assert.equal(opts.teaching, true);
+			const agent = createTeacherAgent(undefined, { engine, messages: opts.messages });
+			assert.doesNotMatch(agent.state.systemPrompt, /Host instruction for this turn/);
+			return agent;
+		};
+		assert.equal((await handleChatRequest(post(id, choice(record[0]!.id)), factory)).status, 400);
+		assert.deepEqual(chatStore.getChat(id)!.messages, record);
+		assert.equal((await handleChatInput(id, { type: "steers", steers: [newHandoffMessage(id)] }, factory)).status, 200);
+		await waitFor(() => !isTurnRunning(id));
+		assert.equal(chatStore.getChat(id)!.messages.filter(m => m.role === "custom" && m.customType === "probe-handoff").length, 1);
+	});
+
+	it("ignores the creation flag and refuses a switch in practice", async () => {
+		const id = await create("practice");
+		assert.deepEqual(chatStore.getChat(id)!.messages, []);
+		const user = newUserMessage("Practice");
+		chatStore.saveMessages(id, [user]);
+		assert.equal((await handleChatRequest(post(id, choice(user.id)), () => assert.fail("no agent"))).status, 400);
+		assert.deepEqual(chatStore.getChat(id)!.messages, [user]);
+	});
+});

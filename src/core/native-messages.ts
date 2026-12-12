@@ -76,6 +76,7 @@ export interface LhMarkerMessage {
 	customType:
 		| "graph-context"
 		| "probe-handoff"
+		| "explain-first"
 		| "subagent-steer"
 		| "subagent-abort"
 		| "plan-block"
@@ -287,6 +288,15 @@ export function newHandoffMessage(chatId: string): LhMarkerMessage {
 		display: true,
 		details: { chatId },
 		timestamp: Date.now(),
+	};
+}
+
+/** A learner choice, independent of any assessment or automatic handoff. */
+export function newExplainFirstMessage(atStart: boolean): LhMarkerMessage {
+	return {
+		id: newMessageId(), role: "custom", customType: "explain-first",
+		content: atStart ? "Explain first" : "Start explaining",
+		details: { atStart }, display: true, timestamp: Date.now(),
 	};
 }
 
@@ -931,10 +941,24 @@ export function probeDoneResultIds(messages: readonly LhMessage[]): Set<string> 
 	return results;
 }
 
-/** The probe→teach construction seam (chat-handler and the tool guard):
- *  only a concluded call plus a matching successful result means teach. */
+/** The prober actually concluded an assessment. A request to teach is separate. */
 export function hasProbeDone(messages: readonly LhMessage[]): boolean {
 	return probeDoneResultIds(messages).size > 0;
+}
+
+export function hasExplainFirst(messages: readonly AgentMessage[]): boolean {
+	return messages.some(m => m.role === "custom" && m.customType === "explain-first");
+}
+
+export function teacherSelected(messages: readonly LhMessage[]): boolean {
+	return hasExplainFirst(messages) || hasProbeDone(messages);
+}
+
+/** Bind a click to the saved probe the learner saw. Background notes and
+ * compaction never retarget it, but a sibling answer or a new turn does. */
+export function explainFirstAnchor(messages: readonly LhMessage[]): string | undefined {
+	if (!messages.some(m => m.role === "user") || teacherSelected(messages)) return;
+	return tailIgnoringNeutralMarkers(messages).at(-1)?.id;
 }
 
 /** Every toolResult id in the record — answer-event validation (the call
@@ -1001,6 +1025,9 @@ export function nativeInputCause(message: AgentMessage, history: readonly AgentM
 	if (message.role === "user") return "learner";
 	if (message.role === "system" || message.role === "assistant") return "neutral";
 	if (message.role === "custom") {
+		if (message.customType === "explain-first") {
+			return (message.details as { atStart?: unknown } | null)?.atStart === false ? "learner" : "neutral";
+		}
 		if (["probe-handoff", "subagent-steer", "subagent-abort"].includes(message.customType)) return "automatic";
 		if (["practice-thinking", "plugin-problem-submission", "practice-next"].includes(message.customType)) return "learner";
 		return ["graph-context", "plan-block", "problem-dismissed", "compaction", "side-question", "side-question-told"].includes(message.customType) ? "neutral" : "unrecognizable";
