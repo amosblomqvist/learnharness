@@ -314,16 +314,26 @@ describe("side lesson document", () => {
 // ── instructions ────────────────────────────────────────────────────────────
 
 describe("side instructions", () => {
-	it("compose the side base with the shared voice/accuracy/formatting appendix", () => {
+	it("compose the side base with the shared voice appendix and side-only brevity", () => {
 		const prompt = composeSideChatInstructions();
 		assert.match(prompt, /## Side questions/);
 		assert.match(prompt, /OPEN question/);
+		assert.match(prompt, /explain in plain everyday language whenever a term or concept is unclear/);
+		assert.match(prompt, /drop the angle that missed/);
 		assert.match(prompt, /## Voice/);
-		assert.match(prompt, /## Accuracy/);
-		assert.match(prompt, /## Formatting/);
-		assert.match(prompt, /normally one or two short sentences in plain prose/);
-		assert.ok(prompt.indexOf("## Side-answer brevity") > prompt.indexOf("## Formatting"), "side-specific brevity wins over the shared appendix");
+		assert.doesNotMatch(prompt, /## Accuracy|verify it before you teach it|revisit at the end of the session/);
+		assert.doesNotMatch(prompt, /## Formatting|documents, not chat messages/);
+		assert.match(prompt, /## Side-answer brevity/);
+		assert.match(prompt, /narrow side popover/);
+		assert.match(prompt, /smallest useful answer/);
+		assert.match(prompt, /brief sentence for a quick word meaning, yes\/no, or factual lookup/);
+		assert.match(prompt, /short paragraph when an idea genuinely needs unpacking/);
+		assert.match(prompt, /without unasked background or extra jargon/);
+		assert.match(prompt, /Use `\$\.\.\.\$` for inline math, `\$\$\.\.\.\$\$` on its own lines for display math/);
+		assert.doesNotMatch(prompt, /never give a bare literal dictionary definition|usually one short paragraph|1–2 short sentences|2–6 clear sentences/);
+		assert.ok(prompt.indexOf("## Side-answer brevity") > prompt.indexOf("## Voice"), "side-specific brevity follows the shared appendix");
 		assert.match(prompt, /Use the supplied context; don't claim to have inspected files or images that weren't provided/);
+		assert.match(prompt, /say so plainly rather than guessing/);
 		assert.doesNotMatch(prompt, /one to three|You have no tools/);
 		assert.doesNotMatch(prompt, /probe_done|plan_init/, "no teaching base or tool doctrine");
 	});
