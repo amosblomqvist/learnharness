@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { PanelRightClose, Puzzle, Search, X } from "lucide-react";
+import { PanelRightClose, Search, X } from "lucide-react";
+import { PluginIcon } from "@/components/plugin-icon";
 import { HostDialog } from "@/components/host-dialog";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import type { CatalogOperation, FrontendPlugin } from "@/components/plugin-manager";
@@ -108,7 +109,7 @@ export function CommunityPluginBrowser({ onClose, onInstall, onUninstall, onOpen
 		backdropProps={{ className: "fixed inset-0 flex items-center justify-center bg-background/80" }}
 		frame={<div data-testid="community-plugin-browser" onKeyDown={moveFocus} className="settings-dialog-pop relative mx-4 flex h-[768px] max-h-[85vh] w-[1280px] max-w-[95vw] flex-col overflow-hidden rounded-md border border-border bg-card shadow-xl md:flex-row" />}>
 		<h2 id={title} className="sr-only">Browse community plugins</h2>
-		<div className={cn("@container/catalog-list flex min-h-0 min-w-0 flex-col", selected ? "max-h-[40%] md:max-h-none md:w-1/4 md:shrink-0 md:border-r border-border" : "flex-1")}>
+		<div className={cn("@container/catalog-list flex min-h-0 min-w-0 flex-col", selected ? "max-h-[40%] md:max-h-none md:w-1/4 md:min-w-52 md:shrink-0 md:border-r border-border" : "flex-1")}>
 			<div className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 border-b border-border px-5 py-3 @xs/catalog-list:h-14 @xs/catalog-list:grid-cols-[minmax(0,1fr)_auto_auto] @xs/catalog-list:py-0" data-testid="community-plugin-list-header">
 				<div className="relative col-span-2 min-w-0 @xs/catalog-list:col-span-1">
 					<Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -127,13 +128,13 @@ export function CommunityPluginBrowser({ onClose, onInstall, onUninstall, onOpen
 				{!catalog && !problem && <p role="status" className="text-sm text-muted-foreground">Loading community plugins…</p>}
 				{visible?.length === 0 && <p role="status" className="text-sm text-muted-foreground">No plugins match.</p>}
 				<div className={cn("grid shrink-0 gap-3", !selected && "sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4")}>
-					{visible?.map(({ listing }) => {
+					{visible?.map(({ listing, release }) => {
 						const active = selected?.listing.id === listing.id;
 						const countId = listing.downloadCount === undefined ? undefined : `${title}-downloads-${listing.id}`;
 						return <button key={listing.id} type="button" ref={active ? selectedCardRef : undefined} aria-label={`Open ${listing.name}`} aria-describedby={countId} aria-current={active ? "true" : undefined} aria-controls={active ? detailId : undefined}
 							className={cn("flex min-w-0 cursor-pointer flex-col gap-2 rounded-md border p-3 text-left text-sm transition-colors hover:bg-accent/50 focus-visible:outline-2 focus-visible:outline-ring", active ? "border-ring bg-accent/50" : "border-border")}
 							onClick={() => { setSelectedId(listing.id); if (detailRef.current) detailRef.current.scrollTop = 0; }}>
-							<span className="flex gap-2"><Puzzle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" /><span className="min-w-0"><span className="block break-words font-semibold">{listing.name}</span><span className="block break-words text-xs text-muted-foreground">{listing.author}</span></span></span>
+							<span className="flex gap-2"><PluginIcon name={release?.icon} className="mt-0.5 size-4 shrink-0 text-muted-foreground" /><span className="min-w-0"><span className="block break-words font-semibold">{listing.name}</span><span className="block break-words text-xs text-muted-foreground">{listing.author}</span></span></span>
 							<span className="line-clamp-3 break-words font-prose text-muted-foreground">{listing.description}</span>
 							{listing.downloadCount !== undefined && <span id={countId} className="text-xs text-muted-foreground">{downloadLabel(listing.downloadCount)}</span>}
 						</button>;
@@ -144,7 +145,10 @@ export function CommunityPluginBrowser({ onClose, onInstall, onUninstall, onOpen
 		</div>
 		{selected && <section id={detailId} aria-label={`Details for ${selected.listing.name}`} data-testid="community-plugin-details" className="flex min-h-0 min-w-0 flex-1 flex-col border-t border-border md:border-t-0">
 			<div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border px-5" data-testid="community-plugin-detail-header">
-				<h3 className="min-w-0 truncate font-title text-2xl tracking-tight" title={selected.listing.name}>{selected.listing.name}</h3>
+				<h3 className="flex min-w-0 items-center gap-2 font-title text-2xl tracking-tight" title={selected.listing.name}>
+					<PluginIcon name={selected.release?.icon} className="size-5 shrink-0 text-muted-foreground" />
+					<span className="truncate">{selected.listing.name}</span>
+				</h3>
 				<CloseBrowse onClose={onClose} />
 			</div>
 			<div ref={detailScrollRef} style={scrollPadding} className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto p-5" data-testid="community-plugin-detail-scroll">

@@ -127,6 +127,11 @@ across openings. Most downloaded sorts measured counts highest first (including
 zero), unknown counts last, and uses A–Z for ties. Download counts do not affect
 compatibility or installation.
 
+Browse uses the selected compatible release's optional `icon` name on its card
+and in details. It uses the same bounded Lucide name format as the plugin
+manifest. Missing, invalid or unavailable names and listings without a compatible
+release use the Puzzle fallback. This metadata never affects package verification.
+
 A release may declare `readme: { commit, path }`, where the commit is the 40-character
 Git SHA resolved from the release tag and path is a canonical repository-relative README
 file. Opening details fetches that exact file on demand via the app server from

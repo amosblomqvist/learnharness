@@ -1,3 +1,5 @@
+import { normalizePluginIcon } from "./plugin-icon.ts";
+
 export const COMMUNITY_FEED_URL = "https://learnharness.ai/community-plugins.json";
 export const COMMUNITY_SECURITY_URL = "https://github.com/amosblomqvist/learnharness/security/advisories/new";
 export const COMMUNITY_CREDIT_URL = "https://github.com/tn-lorenz/awesome-learnharness";
@@ -19,6 +21,7 @@ export interface CommunityRelease {
 	asset: string;
 	sha256: string;
 	readme?: CommunityReadmeSource;
+	icon?: string;
 }
 export interface CommunityListing {
 	id: string;
@@ -62,10 +65,11 @@ export function parseCommunityFeed(data: unknown, reservedIds: readonly string[]
 		const versions = new Set<string>();
 		const downloads = typeof downloadCount === "number" && Number.isSafeInteger(downloadCount) && downloadCount >= 0 ? { downloadCount } : {};
 		return { id, name, author, description, repository, ...downloads, releases: releases.map((entry: unknown): CommunityRelease => {
-			const { version, apiVersion, minAppVersion, publishedAt, tag, asset, sha256, readme } = record(entry);
+			const { version, apiVersion, minAppVersion, publishedAt, tag, asset, sha256, readme, icon: rawIcon } = record(entry);
 			if (!like(version, versionPattern) || versions.has(version) || typeof apiVersion !== "number" || !Number.isSafeInteger(apiVersion) || apiVersion < 1 || !like(minAppVersion, versionPattern) || !published(publishedAt) || (tag !== version && tag !== `v${version}`) || !like(asset, /^[A-Za-z0-9][A-Za-z0-9._-]{0,123}\.zip$/) || !like(sha256, SHA256_PATTERN)) throw new Error("Invalid community release metadata");
 			versions.add(version);
-			return { version, apiVersion, minAppVersion, publishedAt, tag, asset, sha256, ...(readme === undefined ? {} : { readme: parseReadmeSource(readme) }) };
+			const icon = normalizePluginIcon(rawIcon);
+			return { version, apiVersion, minAppVersion, publishedAt, tag, asset, sha256, ...(readme === undefined ? {} : { readme: parseReadmeSource(readme) }), ...(icon === undefined ? {} : { icon }) };
 		}) };
 	});
 	return { schemaVersion: 1, plugins };
