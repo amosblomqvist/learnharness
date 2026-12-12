@@ -136,3 +136,39 @@ export function deepgramListenUrl(language: DictationLanguage): string {
 		"&smart_format=true&punctuate=true&endpointing=300" +
 		`&language=${encodeURIComponent(language)}`;
 }
+
+/** How the switch key behaves during a dictation. */
+export const DICTATION_SWITCH_MODES = [
+	{ id: "press", label: "Press to switch" },
+	{ id: "hold", label: "Hold to speak" },
+] as const;
+export type DictationSwitchMode = (typeof DICTATION_SWITCH_MODES)[number]["id"];
+export function isDictationSwitchMode(value: unknown): value is DictationSwitchMode {
+	return DICTATION_SWITCH_MODES.some(mode => mode.id === value);
+}
+
+/** The catalogue name without its region or script, so zh-HK reads "Chinese". */
+export function dictationLanguageName(code: DictationLanguage): string {
+	const label = DICTATION_LANGUAGES.find(item => item.code === code)?.label ?? code;
+	return label.split(" (")[0]!;
+}
+
+/** The short capitalised base code shown in the recording bar, e.g. "ZH". */
+export function dictationLanguageTag(code: DictationLanguage): string {
+	return code.split("-")[0]!.toUpperCase();
+}
+
+/** Two codes name the same catalogue entry, e.g. en and en-US. Codes of
+ * different entries with the same base code, such as zh and zh-HK, differ. */
+export function isSameDictationLanguage(a: DictationLanguage, b: DictationLanguage): boolean {
+	if (a === b) return true;
+	return NOVA_3_LANGUAGES.some(([, codes]) => (codes as readonly string[]).includes(a) && (codes as readonly string[]).includes(b));
+}
+
+/** The language switch works only on Deepgram with a single first language
+ * and a different second language set. */
+export function dictationSwitchPair(config: { engine: DictationEngineId; language: DictationLanguage; secondLanguage: DictationLanguage | null }): { first: DictationLanguage; second: DictationLanguage } | null {
+	if (config.engine !== "deepgram" || config.language === "multi" || !config.secondLanguage) return null;
+	if (isSameDictationLanguage(config.language, config.secondLanguage)) return null;
+	return { first: config.language, second: config.secondLanguage };
+}

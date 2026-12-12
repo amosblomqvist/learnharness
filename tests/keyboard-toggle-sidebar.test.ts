@@ -96,3 +96,13 @@ describe("formatBinding preserves the '+' key", () => {
 		assert.equal(formatBinding("mod+shift++"), IS_MAC ? "⌘⇧+" : "Ctrl+Shift++");
 	});
 });
+
+describe("the dictation language switch — ⌥D via the registry", () => {
+	it("alt+d is the switch-dictation-language action, global, labelled for the cheat sheet", () => {
+		assert.equal(actionForBinding("alt+d"), "switch-dictation-language");
+		assert.equal(bindingForAction("switch-dictation-language"), "alt+d");
+		assert.equal(kbdEventForAction("switch-dictation-language"), "lh:kbd-switch-dictation-language");
+		const def = KEYBOARD_ACTIONS.find((a) => a.id === "switch-dictation-language");
+		assert.deepEqual([def?.label, def?.scope], ["Switch dictation language", "global"]);
+	});
+});

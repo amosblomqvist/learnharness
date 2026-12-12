@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2Icon, MicIcon } from "lucide-react";
 import { useSettingsDialog } from "@/components/settings/settings-dialog";
 import { Hint } from "@/components/ui/hint";
-import { DICTATION_SAMPLE_RATE } from "@/src/core";
+import { bindingForAction, dictationLanguageName, dictationLanguageTag, dictationSwitchPair, DICTATION_SAMPLE_RATE, isBindingRelease, type DictationLanguage, type DictationSwitchMode } from "@/src/core";
 import { useDictationLanguage } from "@/components/dictation-preference";
 import { setDictationActive } from "@/components/dictation-state";
 import { dispatchFocusedPluginShortcut } from "@/components/plugin-input-focus";
@@ -25,7 +25,8 @@ export const DICTATION_ACTIVE_ELSEWHERE = "Dictation is active elsewhere";
 
 let recordingOwner: symbol | null = null;
 let recordingTarget: ((text: string) => unknown) | null = null;
-const controllers = new Map<symbol, { primary: boolean; toggle: () => void; cancel: () => void }>();
+type Controller = { primary: boolean; toggle: () => void; cancel: () => void; switchKey: () => void };
+const controllers = new Map<symbol, Controller>();
 function toggleGlobalDictation() {
 	if (dispatchFocusedPluginShortcut("toggle-dictation")) return;
 	for (const controller of controllers.values()) {
@@ -35,10 +36,15 @@ function toggleGlobalDictation() {
 function cancelGlobalDictation() {
 	if (recordingOwner) controllers.get(recordingOwner)?.cancel();
 }
-function registerController(id: symbol, controller: { primary: boolean; toggle: () => void; cancel: () => void }) {
+// The switch key goes to whichever hook is recording, plugin recordings included.
+function switchGlobalDictationLanguage() {
+	if (recordingOwner) controllers.get(recordingOwner)?.switchKey();
+}
+function registerController(id: symbol, controller: Controller) {
 	if (controllers.size === 0) {
 		window.addEventListener("lh:kbd-toggle-dictation", toggleGlobalDictation);
 		window.addEventListener("lh:kbd-cancel-dictation", cancelGlobalDictation);
+		window.addEventListener("lh:kbd-switch-dictation-language", switchGlobalDictationLanguage);
 	}
 	controllers.set(id, controller);
 	return () => {
@@ -46,6 +52,7 @@ function registerController(id: symbol, controller: { primary: boolean; toggle: 
 		if (controllers.size === 0) {
 			window.removeEventListener("lh:kbd-toggle-dictation", toggleGlobalDictation);
 			window.removeEventListener("lh:kbd-cancel-dictation", cancelGlobalDictation);
+			window.removeEventListener("lh:kbd-switch-dictation-language", switchGlobalDictationLanguage);
 		}
 	};
 }
@@ -108,6 +115,7 @@ export function useDictationTarget(append: (text: string) => void, claimed: bool
 
 export type DictationPhase = "idle" | "connecting" | "recording" | "stopping";
 export interface DictationDestination { id: string; append: (text: string) => void | Promise<void> }
+export type DictationLanguageSwitch = { active: DictationLanguage; first: DictationLanguage; second: DictationLanguage };
 export type Dictation = {
 	phase: DictationPhase;
 	destinationId: string;
@@ -125,6 +133,10 @@ export type Dictation = {
 	finish: () => Promise<void>;
 	cancel: () => void;
 	clearError: () => void;
+	/** The language pair, fixed at Start; null when the switch is off. */
+	languageSwitch: DictationLanguageSwitch | null;
+	/** Flip between the two languages. */
+	switchLanguage: () => void;
 };
 
 export function useDictation({ append, destination = "primary", disabled = false }: {
@@ -164,6 +176,11 @@ export function useDictation({ append, destination = "primary", disabled = false
 	const waitersRef = useRef<Array<{ resolve: () => void; reject: (error: unknown) => void }>>([]);
 	const appendFailureRef = useRef<{ error: unknown } | null>(null);
 	const appendPendingRef = useRef(false);
+	const [languageSwitch, setLanguageSwitch] = useState<DictationLanguageSwitch | null>(null);
+	const switchRef = useRef<(DictationLanguageSwitch & { mode: DictationSwitchMode }) | null>(null);
+	const endHoldRef = useRef<(() => void) | null>(null);
+	/** Switch-key presses made before the session and its language pair exist. */
+	const pendingKeyRef = useRef<{ presses: number; held: boolean } | null>(null);
 	const selectedRef = useRef(selectedEngine);
 	selectedRef.current = selectedEngine;
 	// Warm only the selected streaming engine, not every mounted input.
@@ -181,6 +198,8 @@ export function useDictation({ append, destination = "primary", disabled = false
 	const cleanup = useCallback((text = "", failure?: { error: unknown }, warmNext = true) => {
 		const endGen = ++genRef.current;
 		const wasOwner = recordingOwner === owner;
+		endHoldRef.current?.(); pendingKeyRef.current = null;
+		switchRef.current = null; setLanguageSwitch(null);
 		controllerRef.current?.abort(); controllerRef.current = null;
 		sessionRef.current?.cancel(); sessionRef.current = null;
 		flushRef.current?.(); flushRef.current = null;
@@ -243,6 +262,52 @@ export function useDictation({ append, destination = "primary", disabled = false
 		worklet.port.postMessage({ type: "flush" });
 	}, [cleanup, setPhase, stopMic]);
 
+	const switchTo = useCallback((language: DictationLanguage) => {
+		const run = switchRef.current;
+		const session = sessionRef.current;
+		if (!run || !session || (phaseRef.current !== "recording" && phaseRef.current !== "connecting")) return false;
+		if (run.active !== language) {
+			run.active = language;
+			session.switchLanguage?.(language);
+			setLanguageSwitch({ active: language, first: run.first, second: run.second });
+		}
+		return true;
+	}, []);
+	const switchLanguage = useCallback(() => {
+		const run = switchRef.current;
+		if (run) switchTo(run.active === run.first ? run.second : run.first);
+	}, [switchTo]);
+	/** A release of the switch key or of any of its modifiers, or losing window focus. */
+	const watchRelease = useCallback((onRelease: () => void) => {
+		const binding = bindingForAction("switch-dictation-language");
+		const release = () => { endHoldRef.current?.(); onRelease(); };
+		const onKeyUp = (event: KeyboardEvent) => { if (isBindingRelease(binding, event)) release(); };
+		window.addEventListener("keyup", onKeyUp, true);
+		window.addEventListener("blur", release);
+		endHoldRef.current = () => {
+			window.removeEventListener("keyup", onKeyUp, true);
+			window.removeEventListener("blur", release);
+			endHoldRef.current = null;
+		};
+	}, []);
+	const switchKey = useCallback(() => {
+		const run = switchRef.current;
+		if (!run) {
+			// Start is still confirming settings: remember the press until the
+			// language pair is known, and whether the key is still held.
+			if (phaseRef.current !== "connecting" || sessionRef.current) return;
+			const pending = pendingKeyRef.current ??= { presses: 0, held: false };
+			pending.presses++;
+			pending.held = true;
+			if (!endHoldRef.current) watchRelease(() => { pending.held = false; });
+			return;
+		}
+		if (run.mode === "press") { switchLanguage(); return; }
+		if (!switchTo(run.second) || endHoldRef.current) return;
+		// Hold mode: a release returns to the first language, also after a click flip.
+		watchRelease(() => switchTo(run.first));
+	}, [switchLanguage, switchTo, watchRelease]);
+
 	const start = useCallback(async (destination?: DictationDestination) => {
 		if (disabledRef.current || phaseRef.current !== "idle") return;
 		if (recordingOwner !== null && recordingOwner !== owner) { setError(DICTATION_ACTIVE_ELSEWHERE); return; }
@@ -264,6 +329,16 @@ export function useDictation({ append, destination = "primary", disabled = false
 			}, controller.signal);
 			if (gen !== genRef.current) { session.cancel(); return; }
 			sessionRef.current = session;
+			const pair = dictationSwitchPair(config);
+			switchRef.current = pair ? { ...pair, active: pair.first, mode: config.switchMode } : null;
+			setLanguageSwitch(pair ? { ...pair, active: pair.first } : null);
+			const pending = pendingKeyRef.current;
+			pendingKeyRef.current = null;
+			endHoldRef.current?.();
+			if (pending && pair) {
+				if (config.switchMode === "hold") { if (pending.held) switchKey(); }
+				else if (pending.presses % 2) switchLanguage();
+			}
 			void session.result.then(text => {
 				if (gen === genRef.current) cleanup(text);
 			}, error => {
@@ -301,7 +376,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 				? "Microphone permission denied" : error instanceof Error ? error.message : "Dictation unavailable";
 			cleanup("", { error: new Error(message) });
 		}
-	}, [confirmRecordingConfig, cleanup, owner, primary, setPhase, stop]);
+	}, [confirmRecordingConfig, cleanup, owner, primary, setPhase, stop, switchKey, switchLanguage]);
 
 	const cancel = useCallback(() => { if (phaseRef.current !== "idle") cleanup(); }, [cleanup]);
 	const finishCurrent = useCallback((): Promise<void> => new Promise((resolve, reject) => {
@@ -325,13 +400,35 @@ export function useDictation({ append, destination = "primary", disabled = false
 	}, [start, stop]);
 	const toggle = useCallback(() => toggleFor(), [toggleFor]);
 	useEffect(() => () => cleanup("", undefined, false), [cleanup]);
-	useEffect(() => registerController(owner, { primary, toggle, cancel }), [owner, primary, toggle, cancel]);
-	return { phase, destinationId, toggleFor, finishFor, error, setupRow, levelRef, active: phase !== "idle", toggle, stop, finish, cancel, clearError: () => { setError(null); setSetupRow(null); } };
+	useEffect(() => registerController(owner, { primary, toggle, cancel, switchKey }), [owner, primary, toggle, cancel, switchKey]);
+	return { phase, destinationId, toggleFor, finishFor, error, setupRow, levelRef, active: phase !== "idle", toggle, stop, finish, cancel, clearError: () => { setError(null); setSetupRow(null); }, languageSwitch, switchLanguage };
+}
+
+/** The active language of a dictation with a language pair. A click flips it;
+ * changes, not the start, are announced to screen readers. */
+export function DictationLanguagePill({ languageSwitch, switchLanguage }: { languageSwitch: DictationLanguageSwitch; switchLanguage: () => void }) {
+	const name = dictationLanguageName(languageSwitch.active);
+	const label = `Dictating in ${name}. Switch language`;
+	const [seen, setSeen] = useState(languageSwitch.active);
+	const [announcement, setAnnouncement] = useState("");
+	if (seen !== languageSwitch.active) {
+		setSeen(languageSwitch.active);
+		setAnnouncement(`Dictating in ${name}`);
+	}
+	return <>
+		<Hint label={label} action="switch-dictation-language" side="top">
+			<button type="button" onMouseDown={event => event.preventDefault()} onClick={switchLanguage} aria-label={label} data-testid="dictation-language"
+				className="flex h-5 shrink-0 items-center rounded-md border border-border/50 bg-card/50 px-1.5 text-[11px] font-medium tracking-wide text-muted-foreground transition-colors hover:border-border hover:text-foreground">
+				{dictationLanguageTag(languageSwitch.active)}
+			</button>
+		</Hint>
+		<span role="status" className="sr-only">{announcement}</span>
+	</>;
 }
 
 /** The meter is the only live recording feedback. */
 export function DictationBar({ dictation, disabled = false }: { dictation: Dictation; disabled?: boolean }) {
-	const { phase, error, levelRef, toggle, active, clearError, blocked, setupRow } = dictation;
+	const { phase, error, levelRef, toggle, active, clearError, blocked, setupRow, languageSwitch, switchLanguage } = dictation;
 	const { open: openSettings } = useSettingsDialog();
 	const row = setupRow ?? (error === DICTATION_KEYLESS ? "dictation" : null);
 	const [levels, setLevels] = useState<number[]>(() => new Array(METER_CELLS).fill(0));
@@ -362,7 +459,8 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 			</button>
 		</Hint>;
 	}
-	return <div className="flex w-full min-w-0 items-center gap-2" data-testid="dictation-bar">
+	// The marker tells the switch key where the running recording lives.
+	return <div className="flex w-full min-w-0 items-center gap-2" data-testid="dictation-bar" data-dictation-recording="">
 		<Hint label="Stop dictation (Esc)" side="top">
 			<button type="button" onClick={toggle} disabled={phase === "stopping"} aria-label="Stop dictation" data-testid="dictation-toggle"
 				className="flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-destructive/10 px-2 text-xs font-medium text-destructive transition-colors hover:bg-destructive/20">
@@ -370,6 +468,7 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 			</button>
 		</Hint>
 		<span className="size-1.5 shrink-0 animate-pulse rounded-full bg-destructive" aria-hidden />
+		{languageSwitch && <DictationLanguagePill languageSwitch={languageSwitch} switchLanguage={switchLanguage} />}
 		<div ref={meterRef} className="flex h-4 min-w-0 flex-1 items-center gap-[2px]" data-testid="dictation-meter">
 			{levels.slice(-cellCount).map((v, i) => <span key={i} className="min-w-0 flex-1 rounded-full bg-foreground/40" style={{ height: `${2 + Math.round(v * 14)}px` }} />)}
 		</div>

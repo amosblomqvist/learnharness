@@ -9,6 +9,7 @@ in-app cheat sheet. See [Getting started](getting-started.md) for setup.
 | Action | Binding |
 |---|---|
 | Toggle dictation | Mod+D |
+| Switch dictation language | Alt+D (Option+D on macOS) |
 | Open settings | Mod+, |
 | Model selector | Mod+K |
 | Cycle thinking level | Shift+Tab |
@@ -22,6 +23,8 @@ in-app cheat sheet. See [Getting started](getting-started.md) for setup.
 | Toggle all agent thinking in the session | Unbound |
 | Find in session / search graph or chains view | Mod+F |
 | Shortcut cheat sheet | ? |
+
+The switch key acts only while dictating. In **Press to switch** mode each press flips between the two dictation languages. In **Hold to speak** mode the second language is active while you hold the key. With focus in the right panel, the switch key acts only on a dictation that runs in that panel.
 
 Surface-specific actions require their surface to be mounted. Bare shortcuts
 such as **?** and **F2** do not fire while typing; modifier shortcuts still do.

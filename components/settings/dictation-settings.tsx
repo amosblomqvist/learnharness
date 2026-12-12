@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { DICTATION_ENGINES, GROQ_DICTATION_MODELS, isDictationEngineId, isGroqDictationModel, normalizeBaseUrl, type LocalSttStatus } from "@/src/core";
+import { DICTATION_ENGINES, DICTATION_LANGUAGES, DICTATION_SWITCH_MODES, GROQ_DICTATION_MODELS, isDictationEngineId, isDictationLanguage, isDictationSwitchMode, isGroqDictationModel, isSameDictationLanguage, normalizeBaseUrl, type LocalSttStatus } from "@/src/core";
+import { DictationLanguagePicker } from "@/components/dictation-language";
 import { useDictationLanguage } from "@/components/dictation-preference";
 import { useDictationActive } from "@/components/dictation-state";
 import { SettingsMenuTrigger, SettingsRow } from "./controls";
@@ -79,6 +80,37 @@ export function GroqDictationModelSetting() {
 				if (isGroqDictationModel(value)) void preference.savePatch({ groqModel: value });
 			}} />
 	</SettingsRow>;
+}
+
+/** The language switch: a second language and how the switch key behaves.
+ * The rows stay visible but greyed where the switch cannot work; the saved
+ * choice is kept and comes back when the condition clears. Setting the
+ * dictation language to the second language resets the second to None. */
+export function DictationSwitchSettings() {
+	const preference = useDictationLanguage();
+	const active = useDictationActive();
+	const first = preference.language ?? "en";
+	const second = preference.section?.secondLanguage ?? "none";
+	const note = preference.selectedEngine != null && preference.selectedEngine !== "deepgram" ? "Works with Deepgram only."
+		: first === "multi" ? "Not available with Multilingual." : null;
+	const options = [{ code: "none", label: "None" }, ...DICTATION_LANGUAGES.filter(item => item.code !== "multi" && !isSameDictationLanguage(item.code, first))];
+	const disabled = active || note !== null;
+	// The switch key needs a second language. Before settings load the row is
+	// not dimmed, like the second-language row; its menu is disabled below.
+	const modeDisabled = disabled || (preference.section !== undefined && second === "none");
+	return <>
+		<SettingsRow label="Second language" testid="row-dictation-second-language" dimmed={disabled}
+			hint={note ?? "Switch to this language while dictating. Pause briefly when you switch."}>
+			<DictationLanguagePicker preference={preference} disabled={disabled} value={second} options={options}
+				controlLabel="Second language" testid="dictation-second-language"
+				onPick={code => preference.savePatch({ secondLanguage: isDictationLanguage(code) ? code : null })} />
+		</SettingsRow>
+		<SettingsRow label="Switch key" testid="row-dictation-switch-mode" dimmed={modeDisabled}>
+			<DictationChoiceMenu label="Switch key" selected={preference.section?.switchMode ?? "press"} choices={DICTATION_SWITCH_MODES}
+				placeholder="Press to switch" testid="dictation-switch-mode" disabled={modeDisabled || preference.saving || preference.section === undefined}
+				onPick={value => { if (isDictationSwitchMode(value)) void preference.savePatch({ switchMode: value }); }} />
+		</SettingsRow>
+	</>;
 }
 
 const actionClass = "shrink-0 rounded-sm border border-border px-2 py-1 text-xs hover:border-muted-foreground disabled:opacity-40";

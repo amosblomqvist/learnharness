@@ -363,3 +363,19 @@ test("stop without a finish waiter safely consumes async transcript rejection", 
 	assert.equal(f.plugin.error, "delivery failed");
 	assert.equal(isDictationActive(), false);
 });
+
+test("the switch key reaches a plugin recording", async () => {
+	const f = await fixture();
+	globalThis.fetch = (async (url: string) => {
+		if (url === "/api/stt/token") return Response.json({ token: "test-token" });
+		assert.equal(url, "/api/settings");
+		return Response.json({ settings: { version: 1, dictation: { language: "en", secondLanguage: "zh" } }, dictationEngine: "deepgram" });
+	}) as typeof fetch;
+	await act(async () => { notifySettingsSaved("dictation"); });
+	await act(async () => { f.plugin.toggle(); });
+	assert.deepEqual(f.plugin.languageSwitch, { active: "en", first: "en", second: "zh" });
+	await f.event("switch-dictation-language");
+	assert.equal(f.plugin.languageSwitch?.active, "zh");
+	assert.equal(f.core.languageSwitch, null, "the idle core hook is not switched");
+	assert.deepEqual(Socket.all.map(socket => new URL(socket.url).searchParams.get("language")), ["en", "zh"]);
+});

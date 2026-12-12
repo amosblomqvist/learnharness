@@ -1,6 +1,6 @@
 "use client";
 
-import { deepgramListenUrl, DICTATION_MAX_PCM_BYTES, DICTATION_ENGINES } from "@/src/core";
+import { deepgramListenUrl, DICTATION_MAX_PCM_BYTES, DICTATION_ENGINES, type DictationLanguage } from "@/src/core";
 import type { DictationRunConfig } from "./dictation-preference";
 
 export const DICTATION_KEYLESS = "Dictation needs a Deepgram key";
@@ -48,6 +48,8 @@ export interface DictationSession {
 	push(frame: Int16Array): void;
 	finish(): void;
 	cancel(): void;
+	/** Deepgram only: start a new stretch in this language. */
+	switchLanguage?(language: DictationLanguage): void;
 	result: Promise<string>;
 }
 interface SessionEvents { ready(): void; limit(): void }
@@ -67,87 +69,196 @@ function completion() {
 	return { result, resolve, reject };
 }
 
+/** One run of speech in a single language, on its own socket. */
+interface Stretch {
+	index: number;
+	language: DictationLanguage;
+	finals: string[];
+	socket: WebSocket | null;
+	/** Frames waiting for this stretch's socket to open. */
+	pending: Int16Array[];
+	opened: boolean;
+	/** The socket opened at least once, so the switch itself worked. */
+	hasOpened: boolean;
+	/** A language switch moved on from this stretch. */
+	left: boolean;
+	closed: boolean;
+	retried: boolean;
+}
+
 /** Deepgram wire protocol, token cache, reconnect and completion live here.
- * Socket opens only after the mic graph is live; startup speech is queued. */
+ * Socket opens only after the mic graph is live; startup speech is queued.
+ * Each language switch starts a new stretch with its own socket. */
 function deepgramSession(config: DictationRunConfig, token: Promise<string>, events: SessionEvents): DictationSession {
 	const done = completion();
-	let socket: WebSocket | null = null;
-	let pending: Int16Array[] = [];
-	const finals: string[] = [];
+	const stretches: Stretch[] = [];
+	const addStretch = (language: DictationLanguage): Stretch => {
+		const stretch: Stretch = { index: stretches.length, language, finals: [], socket: null, pending: [], opened: false, hasOpened: false, left: false, closed: false, retried: false };
+		stretches.push(stretch);
+		return stretch;
+	};
+	const current = () => stretches[stretches.length - 1]!;
+	addStretch(config.language);
 	let ended = false;
 	let stopping = false;
-	let reconnects = 0;
+	let connected = false;
+	let everOpened = false;
 	let safety: ReturnType<typeof setTimeout> | undefined;
-	function close() {
+	let safetyWaitsForOpen = false;
+	const send = (ws: WebSocket, type: string) => ws.send(JSON.stringify({ type }));
+	function closeAll() {
 		clearTimeout(safety);
-		const ws = socket;
-		socket = null;
-		pending = [];
-		try { ws?.close(); } catch {}
+		for (const stretch of stretches) {
+			const ws = stretch.socket;
+			stretch.socket = null;
+			stretch.pending = [];
+			try { ws?.close(); } catch {}
+		}
 	}
 	function settle(error?: unknown) {
 		if (ended) return;
 		ended = true;
-		close();
-		const text = finals.join(" ");
+		closeAll();
+		const text = stretches.map(stretch => stretch.finals.join(" ")).filter(Boolean).join(" ");
 		if (error) done.reject(text ? new DictationTransportError(text, error) : error);
 		else done.resolve(text);
 	}
-	function closeStream() {
-		if (!socket || socket.readyState !== WebSocket.OPEN) return;
-		try { socket.send(JSON.stringify({ type: "CloseStream" })); }
-		catch { settle(new Error("Deepgram connection lost")); return; }
+	/** After Stop: 3 s once every socket has opened, 10 s while one still connects.
+	 * Only the current stretch failing to open is an error; a left stretch that
+	 * never opened is dropped silently. */
+	function armSafety() {
+		const waitsForOpen = stretches.some(stretch => !stretch.closed && !stretch.opened);
+		if (safety !== undefined && waitsForOpen && safetyWaitsForOpen) return;
 		clearTimeout(safety);
-		safety = setTimeout(() => settle(), 3000);
+		safetyWaitsForOpen = waitsForOpen;
+		safety = waitsForOpen
+			? setTimeout(() => {
+				const stretch = current();
+				settle(!stretch.closed && !stretch.opened ? new Error("Deepgram connection timed out") : undefined);
+			}, 10_000)
+			: setTimeout(() => settle(), 3000);
 	}
-	function open(jwt: string) {
-		if (ended) return;
+	function settleWhenClosed() {
+		if (!stopping) return;
+		if (stretches.every(stretch => stretch.closed)) settle();
+		else armSafety();
+	}
+	function markClosed(stretch: Stretch) {
+		stretch.closed = true;
+		const ws = stretch.socket;
+		stretch.socket = null;
+		stretch.pending = [];
+		try { ws?.close(); } catch {}
+	}
+	/** A left stretch flushes, then asks Deepgram for its last words and closes. */
+	function leave(stretch: Stretch) {
+		const ws = stretch.socket;
+		if (!ws || ws.readyState !== WebSocket.OPEN) return;
+		try { send(ws, "Finalize"); send(ws, "CloseStream"); }
+		catch { markClosed(stretch); settleWhenClosed(); }
+	}
+	function fail(stretch: Stretch, error: Error) {
+		// A stretch closed by Stop before its socket opened holds no audio to lose.
+		if (ended || stretch.closed) return;
+		stretch.socket = null;
+		stretch.opened = false;
+		// Only a switch that never connected failed as a switch; a stretch that
+		// had opened fails as the first one does.
+		const switchFailed = stretch.index > 0 && !stretch.hasOpened;
+		// A left socket that opened keeps the words it already gave, and one with
+		// no queued speech has none to lose: no retry and no error. After Stop a
+		// left stretch is dropped. A left switch that never opened and holds
+		// speech is a failed switch, retried like the current one.
+		const dropped = () => stretch.left && (stretch.hasOpened || !stretch.pending.length || stopping);
+		if (dropped()) { markClosed(stretch); settleWhenClosed(); return; }
+		if (!stopping && !stretch.retried) {
+			stretch.retried = true;
+			mintFreshToken().then(jwt => open(stretch, jwt)).catch(() => {
+				if (stretch.closed || dropped()) { markClosed(stretch); settleWhenClosed(); }
+				else settle(switchFailed ? new Error("Could not switch dictation language") : new Error("Deepgram reconnect failed"));
+			});
+			return;
+		}
+		settle(stretch.retried && switchFailed ? new Error("Could not switch dictation language") : error);
+	}
+	function open(stretch: Stretch, jwt: string) {
+		if (ended || stretch.closed) return;
 		let ws: WebSocket;
-		try { ws = new WebSocket(deepgramListenUrl(config.language), ["bearer", jwt]); }
+		try { ws = new WebSocket(deepgramListenUrl(stretch.language), ["bearer", jwt]); }
 		catch { settle(new Error("Could not connect to Deepgram")); return; }
-		socket = ws;
-		const live = () => !ended && socket === ws;
+		stretch.socket = ws;
+		// Late results of a left stretch still count; only a replaced socket is ignored.
+		const live = () => !ended && stretch.socket === ws;
 		ws.addEventListener("open", () => {
 			if (!live()) return;
-			try { for (const frame of pending) ws.send(frame); }
+			stretch.opened = true;
+			stretch.hasOpened = true;
+			try { for (const frame of stretch.pending) ws.send(frame); }
 			catch { settle(new Error("Deepgram connection lost")); return; }
-			pending = [];
-			if (stopping) closeStream(); else events.ready();
+			stretch.pending = [];
+			if (stretch.left) leave(stretch);
+			else if (stopping) {
+				try { send(ws, "CloseStream"); } catch { settle(new Error("Deepgram connection lost")); return; }
+			}
+			if (!everOpened) { everOpened = true; if (!stopping) events.ready(); }
+			if (stopping) armSafety();
 		});
 		ws.addEventListener("message", event => {
 			if (!live()) return;
 			try {
 				const msg = JSON.parse(event.data as string);
 				const text: unknown = msg.channel?.alternatives?.[0]?.transcript;
-				if (msg.type === "Results" && msg.is_final && typeof text === "string" && text) finals.push(text);
+				if (msg.type === "Results" && msg.is_final && typeof text === "string" && text) stretch.finals.push(text);
 			} catch { /* ignore non-transcript events */ }
 		});
 		ws.addEventListener("close", event => {
 			if (!live()) return;
-			if (event.code === 1000) { settle(); return; }
-			socket = null;
-			if (!stopping && reconnects++ < 1) {
-				mintFreshToken().then(open).catch(() => settle(new Error("Deepgram reconnect failed")));
-			} else settle(new Error(`Deepgram connection lost (${event.code})`));
+			if (event.code !== 1000) { fail(stretch, new Error(`Deepgram connection lost (${event.code})`)); return; }
+			stretch.socket = null;
+			stretch.closed = true;
+			// The current socket closing on its own ends the dictation, as a Stop would.
+			if (stretch === current()) stopping = true;
+			settleWhenClosed();
 		});
 	}
 	return {
 		result: done.result,
-		connect: () => { void token.then(open, settle); },
+		connect: () => {
+			connected = true;
+			void token.then(jwt => open(stretches[0]!, jwt), settle);
+		},
 		push(frame) {
 			if (ended || stopping) return;
-			if (socket?.readyState === WebSocket.OPEN) {
-				try { socket.send(frame); } catch { settle(new Error("Deepgram connection lost")); }
-			} else { pending.push(frame); if (pending.length > 256) pending.shift(); }
+			const stretch = current();
+			if (stretch.socket?.readyState === WebSocket.OPEN) {
+				try { stretch.socket.send(frame); } catch { settle(new Error("Deepgram connection lost")); }
+			} else { stretch.pending.push(frame); if (stretch.pending.length > 256) stretch.pending.shift(); }
+		},
+		switchLanguage(language) {
+			if (ended || stopping) return;
+			const previous = current();
+			if (language === previous.language) return;
+			// Before the mic is live no socket is open yet: the first stretch
+			// simply starts in the new language.
+			if (!connected) { previous.language = language; return; }
+			previous.left = true;
+			leave(previous);
+			const next = addStretch(language);
+			warmTokens.mint().then(jwt => open(next, jwt)).catch((error: unknown) => fail(next, error instanceof Error ? error : new Error("Could not switch dictation language")));
 		},
 		finish() {
 			if (ended || stopping) return;
 			stopping = true;
-			if (socket?.readyState === WebSocket.OPEN) closeStream();
-			else if (!pending.length) settle();
-			else safety = setTimeout(() => settle(new Error("Deepgram connection timed out")), 10_000);
+			const stretch = current();
+			if (stretch.socket?.readyState === WebSocket.OPEN) {
+				try { send(stretch.socket, "CloseStream"); }
+				catch { settle(new Error("Deepgram connection lost")); return; }
+			}
+			// A socket that never opened and holds no audio has nothing to wait for.
+			for (const other of stretches) if (!other.closed && !other.opened && !other.pending.length) markClosed(other);
+			settleWhenClosed();
 		},
-		cancel() { if (!ended) { ended = true; close(); done.resolve(""); } },
+		cancel() { if (!ended) { ended = true; closeAll(); done.resolve(""); } },
 	};
 }
 

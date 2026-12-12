@@ -9,6 +9,8 @@ import { notifySettingsSaved, onSettingsSaved } from "@/components/settings-sign
 
 export type DictationRunConfig = Required<DictationSettings>;
 const resolve = (section: DictationSettings): DictationRunConfig => ({ ...FACTORY_SETTINGS.dictation, ...section });
+// A failed save of these keys never blocks recording; the others pick the engine.
+const NON_ROUTING_KEYS = new Set(["language", "secondLanguage", "switchMode"]);
 const INITIAL = { section: undefined as DictationSettings | undefined, language: undefined as DictationLanguage | undefined, selectedEngine: undefined as DictationEngineId | null | undefined, saving: false, error: null as string | null };
 
 /** One confirmed section and one write in flight, shared by every surface. */
@@ -61,7 +63,7 @@ export function createDictationLanguageStore(request: typeof fetch, saved: () =>
 	function savePatch(patch: Partial<DictationSettings>): Promise<boolean> {
 		if (writing || snapshot.section === undefined) return Promise.resolve(false);
 		const desired = sanitizeDictationSettings({ ...snapshot.section, ...patch });
-		const changesRouting = Object.keys(patch).some(key => key !== "language");
+		const changesRouting = Object.keys(patch).some(key => !NON_ROUTING_KEYS.has(key));
 		revision++;
 		reading = null;
 		writing = Promise.resolve().then(async () => {

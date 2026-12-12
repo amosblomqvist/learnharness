@@ -3,7 +3,7 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, CornerDownLeft, GripVertical, MessageCircleQuestion, Mic, Pin, PinOff, Square } from "lucide-react";
 import { actionForBinding, ANTIGRAVITY_PROVIDER, collectCitations, eventBinding, isAntigravitySideContinuationUnavailable, SIDE_QUOTE_MAX_CHARS, SIDE_QUESTION_MAX_CHARS, type TextSelector, type TutorCitation } from "@/src/core";
-import { rmsToMeter, type DictationPhase } from "./dictation";
+import { DictationLanguagePill, rmsToMeter, type DictationLanguageSwitch, type DictationPhase } from "./dictation";
 import { CitationActionsContext } from "./citation-chip";
 import { MessageResponse } from "./ai-elements/message";
 import { BrailleSpinner } from "./braille-spinner";
@@ -36,7 +36,8 @@ export function sideThreadPlaceholder(state: SideThreadState): string {
 	return state.pendingPassage ? "Ask about this passage…" : state.messages.length ? "Ask a follow-up…" : "Ask a side question…";
 }
 export interface SideThreadHandlers {
-	dictation?: { phase: DictationPhase; active: boolean; blocked: boolean; error: string | null; levelRef?: { current: number }; toggle: () => void; finish: () => Promise<void> };
+	dictation?: { phase: DictationPhase; active: boolean; blocked: boolean; error: string | null; levelRef?: { current: number }; toggle: () => void; finish: () => Promise<void>;
+		languageSwitch?: DictationLanguageSwitch | null; switchLanguage?: () => void };
 	readDraft?: () => string;
 	draft?: string;
 	onDraftChange?: (text: string) => void;
@@ -78,6 +79,12 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 	const controller = useOptionalInteractionLayers();
 	const panelChrome = useRightPanelChrome();
 	const [question, setQuestion] = useState(draft || state.failedQuestion || "");
+	// The pill widens the overlay beside the text; the padding follows it.
+	// Like the other side controls, its click acts only while the side
+	// composer may take input.
+	const switchLanguage = dictation?.switchLanguage;
+	const languagePill = dictation?.active && dictation.languageSwitch && switchLanguage
+		? { languageSwitch: dictation.languageSwitch, switchLanguage: () => { if (isInteractionScopeEligible(inputRef.current, controller)) switchLanguage(); } } : null;
 	const draftRef = useRef(question);
 	const draftWriter = useRef(onDraftChange); draftWriter.current = onDraftChange;
 	const changeDraft = (text: string) => { draftRef.current = text; setQuestion(text); draftWriter.current?.(text); };
@@ -161,7 +168,7 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 				{dictation?.error && <p role="alert" className="font-ui text-xs text-destructive">{dictation.error}</p>}
 				<div className="flex items-end gap-1.5">
 					<div data-testid="side-composer-surface" className="relative min-w-0 flex-1 rounded-[10px] border bg-card focus-within:border-primary/50">
-					<Textarea ref={inputRef} aria-label="Side question" data-testid="side-thread-input" className="min-h-9 resize-none border-0 bg-transparent pr-14 font-prose text-sm shadow-none focus-visible:ring-0 dark:bg-transparent" rows={1}
+					<Textarea ref={inputRef} aria-label="Side question" data-testid="side-thread-input" className={`min-h-9 resize-none border-0 bg-transparent ${languagePill ? "pr-24" : "pr-14"} font-prose text-sm shadow-none focus-visible:ring-0 dark:bg-transparent`} rows={1}
 						value={question} maxLength={SIDE_QUESTION_MAX_CHARS} placeholder={sideThreadPlaceholder(state)} onChange={(event) => changeDraft(event.target.value)}
 						onKeyDown={(event) => {
 							if (event.nativeEvent.isComposing || !isInteractionScopeEligible(inputRef.current, controller)) return;
@@ -169,8 +176,9 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 							else if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onClose(); }
 						}} />
 					{dictation && <div className="absolute right-1 bottom-1 flex h-7 items-center gap-1">
+						{languagePill && <DictationLanguagePill languageSwitch={languagePill.languageSwitch} switchLanguage={languagePill.switchLanguage} />}
 						{dictation.phase === "recording" && <SideInputMeter levelRef={dictation.levelRef} />}
-						<button type="button" data-testid="side-dictation-toggle"
+						<button type="button" data-testid="side-dictation-toggle" data-dictation-recording={dictation.active ? "" : undefined}
 						aria-label={dictation.active ? "Stop side dictation" : "Start side dictation"} aria-pressed={dictation.active}
 						title={dictation.error ?? (dictation.active ? "Stop side dictation" : "Dictate side question")}
 						disabled={dictation.blocked || dictation.phase === "stopping"} onClick={event => { if (isInteractionScopeEligible(event.currentTarget, controller)) dictation.toggle(); }}

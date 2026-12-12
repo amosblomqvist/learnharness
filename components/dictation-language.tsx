@@ -15,29 +15,37 @@ type LanguagePreference = ReturnType<typeof useDictationLanguage>;
 export function DictationLanguageSetting() {
 	const preference = useDictationLanguage();
 	const active = useDictationActive();
+	const { language } = preference;
 	const engine = preference.section?.engine;
 	const batch = engine === "openai" || engine === "groq" || engine === "custom";
 	return <SettingsRow label={batch ? "Language hint" : "Dictation language"} testid="row-dictation-language" dimmed={active}
 		hint={batch ? engine === "custom" ? "Base language only; support depends on your server." : "Base language only; no regional or script selection." : undefined}>
-		<DictationLanguagePicker preference={preference} disabled={active} batch={batch} />
+		<DictationLanguagePicker preference={preference} disabled={active}
+			// Display what this engine receives, not an unsupported locale alias.
+			// The original saved preference survives unless the learner picks a value.
+			value={batch && language !== undefined ? batchDictationLanguageHint(language) ?? "multi" : language}
+			options={batch ? BATCH_DICTATION_LANGUAGES : DICTATION_LANGUAGES}
+			onPick={code => preference.save(code as DictationLanguage)}
+			controlLabel={batch ? "Dictation language hint" : "Dictation language"} />
 	</SettingsRow>;
 }
 
-function DictationLanguagePicker({ preference, disabled, batch }: {
+/** The searchable language menu, shared by the dictation and second language rows. */
+export function DictationLanguagePicker({ preference, disabled, value, options, onPick, controlLabel, testid = "dictation-language" }: {
 	preference: LanguagePreference;
 	disabled: boolean;
-	batch: boolean;
+	value: string | undefined;
+	options: readonly { code: string; label: string }[];
+	onPick: (code: string) => Promise<boolean>;
+	controlLabel: string;
+	testid?: string;
 }) {
-	const { language, saving, error, load, save } = preference;
+	const { language, saving, error, load } = preference;
 	const [open, setOpen] = useState(false);
 	const triggerRef = useRef<HTMLButtonElement>(null);
 	const interactions = useInteractionLayers();
-	const options = batch ? BATCH_DICTATION_LANGUAGES : DICTATION_LANGUAGES;
-	// Display what this engine receives, not an unsupported locale alias.
-	// The original saved preference survives unless the learner picks a value.
-	const selected = batch && language !== undefined ? batchDictationLanguageHint(language) ?? "multi" : language;
+	const selected = value;
 	const label = options.find((item) => item.code === selected)?.label ?? "—";
-	const controlLabel = batch ? "Dictation language hint" : "Dictation language";
 
 	useEffect(() => { if (disabled) setOpen(false); }, [disabled]);
 	useEffect(() => {
@@ -46,15 +54,15 @@ function DictationLanguagePicker({ preference, disabled, batch }: {
 			const popup = interactions.getTopLayer();
 			if (popup?.kind !== "popup" || popup.anchorRef?.current !== triggerRef.current || !interactions.isElementEligible(popup.rootRef.current)) return;
 			const target = event.target as Element;
-			if (target instanceof Element && target.closest('[data-testid="dictation-language-menu"]')) return;
+			if (target instanceof Element && target.closest(`[data-testid="${testid}-menu"]`)) return;
 			if (!triggerRef.current?.contains(target)) setOpen(false);
 		};
 		document.addEventListener("pointerdown", onPointerDown);
 		return () => document.removeEventListener("pointerdown", onPointerDown);
-	}, [open, interactions]);
-	const pick = async (code: DictationLanguage) => {
+	}, [open, interactions, testid]);
+	const pick = async (code: string) => {
 		if (disabled || saving || language === undefined) return;
-		if (await save(code)) {
+		if (await onPick(code)) {
 			setOpen(false);
 			if (interactions.isElementEligible(triggerRef.current) || interactions.isPopupOrigin(triggerRef.current)) triggerRef.current?.focus();
 		}
@@ -65,7 +73,7 @@ function DictationLanguagePicker({ preference, disabled, batch }: {
 			<SettingsMenuTrigger
 				ref={triggerRef}
 				value={label}
-				data-testid="dictation-language"
+				data-testid={testid}
 				aria-label={`${controlLabel}: ${label}`}
 				aria-expanded={open && !disabled}
 				disabled={disabled || saving}
@@ -78,7 +86,7 @@ function DictationLanguagePicker({ preference, disabled, batch }: {
 		</Hint>
 		{open && !disabled && <MenuShell
 			anchorRef={triggerRef}
-			testid="dictation-language-menu"
+			testid={`${testid}-menu`}
 			onClose={(reason) => { setOpen(false); if (reason === "escape") triggerRef.current?.focus(); return "closed"; }}
 			preferredSide="down"
 			menuClass="flex w-72 max-w-[calc(100vw-1rem)] flex-col rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
@@ -99,9 +107,9 @@ function DictationLanguagePicker({ preference, disabled, batch }: {
 					isSelected={(item) => item.code === selected}
 					onPick={(item) => { void pick(item.code); }}
 					disabled={saving || language === undefined}
-					searchTestid="dictation-language-search"
-					listTestid="dictation-language-list"
-					optionTestid={(item) => `dictation-language-${item.code}`}
+					searchTestid={`${testid}-search`}
+					listTestid={`${testid}-list`}
+					optionTestid={(item) => `${testid}-${item.code}`}
 					ariaLabel="Search dictation languages"
 					placeholder="Search languages…"
 					empty="No languages match."

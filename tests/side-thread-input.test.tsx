@@ -5,11 +5,12 @@ import { parseHTML } from "linkedom";
 import { SideThreadBody } from "../components/side-thread.tsx";
 import { useEnterSubmits } from "../components/enter-submits.ts";
 import type { SideThreadState } from "../components/use-side-thread.ts";
+import type { DictationLanguageSwitch } from "../components/dictation.tsx";
 
 let dispose: (() => Promise<void>) | undefined;
 afterEach(async () => { await dispose?.(); dispose = undefined; });
 
-async function fixture(recording: boolean, mode: "popover" | "panel" = "popover", restored = false) {
+async function fixture(recording: boolean, mode: "popover" | "panel" = "popover", restored = false, withPair = false) {
 	const dom = parseHTML("<html><body><div id='root'></div></body></html>");
 	// Linkedom has no native oninput property; advertise modern input
 	// support so React does not select its legacy IE value-change polyfill.
@@ -36,12 +37,14 @@ async function fixture(recording: boolean, mode: "popover" | "panel" = "popover"
 		useEnterSubmits(() => { mainSubmits++; });
 		const [draft, setDraft] = useState(saved);
 		const [active, setActive] = useState(recording);
+		const [pair, setPair] = useState<DictationLanguageSwitch>({ active: "en", first: "en", second: "zh" });
 		return <SideThreadBody key={state.threadId} state={state} draft={draft} readDraft={() => saved}
 			onDraftChange={(text) => { saved = text; }}
 			dictation={{ active, phase: active ? "recording" : "idle", blocked: false, error: null, levelRef,
 				toggle: () => { toggles++; }, finish: async () => {
 					finishes++; saved = "Dictated clarification"; setDraft(saved); setActive(false);
-				} }}
+				},
+				...withPair && { languageSwitch: pair, switchLanguage: () => setPair(current => ({ ...current, active: current.active === current.first ? current.second : current.first })) } }}
 			onAsk={async (text) => { sent.push(text); return true; }} onStop={() => {}} onExpand={() => {}} onFloat={() => {}} onClose={() => {}} />;
 	}
 	dispose = async () => {
@@ -122,4 +125,52 @@ test("side input bars follow actual microphone level, not a decorative animation
 	assert.equal(meter().getAttribute("aria-valuenow"), "0");
 	assert.notEqual(meter().children[1]!.getAttribute("style"), loud);
 	assert.equal(f.mainSubmits(), 0); assert.deepEqual(f.sent, []);
+});
+
+test("a side dictation with a language pair shows the language pill, and a click flips and announces it", async () => {
+	const f = await fixture(true, "popover", false, true);
+	const pill = () => document.querySelector<HTMLButtonElement>('[data-testid="dictation-language"]')!;
+	assert.ok(document.querySelector('[data-testid="side-composer-surface"]')!.contains(pill()));
+	assert.equal(pill().textContent, "EN");
+	assert.ok(document.querySelector('[data-testid="side-dictation-toggle"]')!.hasAttribute("data-dictation-recording"), "marks where the recording lives");
+	assert.equal(pill().getAttribute("aria-label"), "Dictating in English. Switch language");
+	const status = () => document.querySelector("[role='status']")!;
+	assert.equal(status().textContent, "");
+	await act(async () => pill().click());
+	assert.equal(pill().textContent, "ZH");
+	assert.equal(status().textContent, "Dictating in Chinese");
+	assert.equal(f.toggles(), 0, "the pill does not stop the dictation");
+});
+
+test("a side dictation without a language pair, or not recording, shows no pill", async () => {
+	await fixture(true);
+	assert.equal(document.querySelector('[data-testid="dictation-language"]'), null);
+	await dispose?.(); dispose = undefined;
+	await fixture(false, "popover", false, true);
+	assert.equal(document.querySelector('[data-testid="dictation-language"]'), null);
+	assert.equal(document.querySelector("[data-dictation-recording]"), null);
+});
+
+test("the side input leaves room for the language pill only while the pill is shown", async () => {
+	const input = () => document.querySelector<HTMLTextAreaElement>('[data-testid="side-thread-input"]')!.classList;
+	await fixture(true, "popover", false, true);
+	assert.ok(input().contains("pr-24"), "the pill, meter and microphone fit beside the text");
+	assert.ok(!input().contains("pr-14"));
+	await dispose?.(); dispose = undefined;
+	await fixture(true);
+	assert.ok(input().contains("pr-14"), "without the pill the padding is unchanged");
+	assert.ok(!input().contains("pr-24"));
+});
+
+test("the side language pill flips only while the side composer may take input", async () => {
+	await fixture(true, "popover", false, true);
+	const pill = () => document.querySelector<HTMLButtonElement>('[data-testid="dictation-language"]')!;
+	const menu = document.createElement("div");
+	menu.setAttribute("data-lh-menu", "");
+	document.body.appendChild(menu);
+	await act(async () => pill().click());
+	assert.equal(pill().textContent, "EN", "an open menu above the composer keeps the language");
+	menu.remove();
+	await act(async () => pill().click());
+	assert.equal(pill().textContent, "ZH");
 });
