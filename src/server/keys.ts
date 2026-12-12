@@ -76,9 +76,9 @@ export function googleVertexAvailable(): boolean {
 	const project = process.env.GOOGLE_CLOUD_PROJECT?.trim() || process.env.GCLOUD_PROJECT?.trim();
 	const location = process.env.GOOGLE_CLOUD_LOCATION?.trim();
 	if (!project || !location) return false;
-	const adcPath = process.env.GOOGLE_APPLICATION_CREDENTIALS?.trim() || path.join(os.homedir(), ".config", "gcloud", "application_default_credentials.json");
+	const adcPath = process.env.GOOGLE_APPLICATION_CREDENTIALS?.trim() || path.join(/* turbopackIgnore: true */ os.homedir(), ".config", "gcloud", "application_default_credentials.json");
 	try {
-		return fs.statSync(adcPath).isFile();
+		return fs.statSync(/* turbopackIgnore: true */ adcPath).isFile();
 	} catch {
 		return false;
 	}
