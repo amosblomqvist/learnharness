@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import { measuredContextTokens, newCompactionMarker, type LhMessage } from "../src/core/index.ts";
+import { ANTIGRAVITY_PROVIDER, measuredContextTokens, newCompactionMarker, toLlmMessages, type LhMessage } from "../src/core/index.ts";
 import { SessionModel } from "../components/session-core.ts";
 
 function assistant(id: string, stopReason: AssistantMessage["stopReason"] = "stop", total = 999_999): LhMessage {
@@ -34,6 +34,27 @@ test("errors, aborts, all-zero/invalid usage and unfinished slots preserve the p
 	assert.equal(measuredContextTokens([zero]), null);
 	assert.equal(measuredContextTokens([old, assistant("partial")], new Set(["partial"])), 83_000);
 	assert.equal(measuredContextTokens([marker(), assistant("bad", "error")]), null);
+});
+
+test("Antigravity occupancy is measured separately from cumulative usage, and not sent to the model", () => {
+	const agy = { ...assistant("agy"), provider: ANTIGRAVITY_PROVIDER, cliContextUsed: 35_000 } as LhMessage;
+	const reloaded = JSON.parse(JSON.stringify(agy)) as LhMessage;
+	assert.equal(measuredContextTokens([reloaded]), 35_000);
+	assert.equal(measuredContextTokens([reloaded], new Set(["agy"])), null);
+	assert.equal(measuredContextTokens([{ ...agy, stopReason: "aborted" } as LhMessage]), null);
+	for (const used of [undefined, 0, -1, 1.5, Infinity]) {
+		assert.equal(measuredContextTokens([{ ...agy, cliContextUsed: used }]), null, "cumulative usage cannot serve as occupancy fallback");
+	}
+	assert.equal(measuredContextTokens([agy, marker()]), null);
+	assert.ok(!("cliContextUsed" in toLlmMessages([agy])[0]!));
+	assert.equal(agy.cliContextUsed, 35_000);
+	assert.equal(measuredContextTokens([{ ...assistant("other"), cliContextUsed: 123 }]), 83_000);
+	const model = new SessionModel({ chatId: "fixture", initialMessages: [] });
+	model.applyWireEvent({ type: "message_start", message: agy });
+	model.applyWireEvent({ type: "message_update", message: agy });
+	assert.equal(model.getState().contextTokens, null);
+	model.applyWireEvent({ type: "message_end", message: agy });
+	assert.equal(model.getState().contextTokens, 35_000);
 });
 
 test("live terminal-looking message_update is not completion; each message_end updates immediately", () => {
