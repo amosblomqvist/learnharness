@@ -3,6 +3,7 @@ import {
 	effectiveSettings,
 	getChat,
 	parseSettingsBody,
+	refreshConnectionCatalog,
 	stores,
 	validateChatSettings,
 } from "@/src/server";
@@ -31,6 +32,10 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
 	const body = await req.json().catch(() => null);
 	const parsed = parseSettingsBody(body);
 	if (!parsed.ok) return Response.json({ error: parsed.error }, { status: 400 });
+
+	if (parsed.settings.model?.provider === "antigravity") {
+		await refreshConnectionCatalog("antigravity");
+	}
 
 	const verdict = validateChatSettings(parsed.settings);
 	if (!verdict.ok) {
