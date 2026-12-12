@@ -1,3 +1,5 @@
+import type { PluginInfo } from "./plugins.ts";
+
 export const COMMUNITY_FEED_URL = "https://learnharness.ai/community-plugins.json";
 export const COMMUNITY_SECURITY_URL = "https://github.com/amosblomqvist/learnharness/security/advisories/new";
 export const COMMUNITY_CREDIT_URL = "https://github.com/tn-lorenz/awesome-learnharness";
@@ -107,11 +109,21 @@ export function compareCommunityVersions(a: string, b: string): number {
 	const left = a.split(".").map(Number), right = b.split(".").map(Number);
 	return (left[0]! - right[0]!) || (left[1]! - right[1]!) || (left[2]! - right[2]!);
 }
+export function isCommunityUpdate(info: PluginInfo, offer: CommunityOffer | undefined): offer is CommunityOffer & { release: CommunityRelease } {
+	// The catalog checks ownership and the installed file tree even while a plugin is enabled.
+	return !!(offer?.release && info.origin === "community" && info.id === offer.listing.id && info.manifest &&
+		info.repository === offer.listing.repository && !info.restartRequired &&
+		compareCommunityVersions(offer.release.version, info.manifest.version) > 0 &&
+		(offer.action === "Update" || (info.enabled && offer.uninstallable)));
+}
 export function compatibleCommunityRelease(listing: CommunityListing, appVersion: string, apiVersion: number): CommunityRelease | null {
 	return listing.releases.filter(release => release.apiVersion === apiVersion && compareCommunityVersions(appVersion, release.minAppVersion) >= 0)
 		.sort((a, b) => compareCommunityVersions(b.version, a.version))[0] ?? null;
 }
 export const communitySource = (repository: string) => `https://github.com/${repository}`;
+export function communityReleasePage(listing: CommunityListing, release: CommunityRelease) {
+	return `${communitySource(listing.repository)}/releases/tag/${release.tag}`;
+}
 export function communityReleaseAsset(listing: CommunityListing, release: CommunityRelease) {
 	return `${communitySource(listing.repository)}/releases/download/${release.tag}/${release.asset}`;
 }

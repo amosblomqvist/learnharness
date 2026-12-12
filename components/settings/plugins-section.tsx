@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ChevronRight, ExternalLink, FolderOpen, RefreshCw, Shield } from "lucide-react";
 import { usePlugins } from "@/components/plugins";
 import type { FrontendPlugin } from "@/components/plugin-manager";
@@ -8,7 +8,9 @@ import { Button } from "@/components/ui/button";
 import { SettingsRow, SettingsSection } from "./controls";
 import { PluginEnableControls } from "./plugin-enable-controls";
 import { CatalogOperationStatus, CommunityPluginBrowser } from "./community-plugin-browser";
-import { communitySource } from "@/src/core";
+import { communitySource, isCommunityUpdate, type CommunityOffer } from "@/src/core";
+
+const CATALOG_CHECK_INTERVAL = 15 * 60 * 1000;
 
 export const PLUGIN_TRUST_WARNING = "Community plugins run unreviewed third-party code. They are not sandboxed and can read or change local files, including your chats and credentials, and make network requests.";
 
@@ -18,12 +20,9 @@ export function PluginsSection({ onOpenSettings, origin = "community" }: { onOpe
 	const allowed = snapshot.communityEnabled === true;
 	const modeBusy = snapshot.loading || snapshot.communityChanging || (!allowed && (snapshot.refreshing || snapshot.plugins.some(plugin => plugin.busy)));
 	const plugins = snapshot.plugins.filter(plugin => plugin.info.origin === origin);
-	const installed = snapshot.loading ? <p role="status" className="text-xs text-muted-foreground">Loading plugins…</p>
-		: plugins.length === 0 ? <p className="text-xs text-muted-foreground">{core ? "No Core plugins available." : "No community plugins installed."}</p>
-			: plugins.map(plugin => <PluginRow key={plugin.info.id} plugin={plugin} onSettings={() => onOpenSettings?.(plugin.info.id)} />);
 	return <SettingsSection title={core ? "Core plugins" : "Community plugins"} testid={core ? "section-core-plugins" : "section-plugins"}>
 		{snapshot.error && snapshot.error !== snapshot.communityModeError && <p role="alert" className="text-xs text-destructive">{snapshot.error}</p>}
-		{core ? installed : <div className="flex flex-col gap-3 [&>*:not(:last-child)]:border-b [&>*:not(:last-child)]:border-border/60 [&>*:not(:last-child)]:pb-4">
+		{core ? <InstalledRows plugins={plugins} loading={snapshot.loading} core onOpenSettings={onOpenSettings} /> : <div className="flex flex-col gap-3 [&>*:not(:last-child)]:border-b [&>*:not(:last-child)]:border-border/60 [&>*:not(:last-child)]:pb-4">
 			<div>
 				<div className={allowed ? undefined : "rounded-lg border border-border bg-muted/25 p-4"}>
 					<PluginSettingsAction
@@ -57,7 +56,7 @@ export function PluginsSection({ onOpenSettings, origin = "community" }: { onOpe
 					</ol>
 				</details>}
 			</div>
-			{allowed && !snapshot.communityChanging && <InstalledCommunityPlugins>{installed}</InstalledCommunityPlugins>}
+			{allowed && !snapshot.communityChanging && <InstalledCommunityPlugins plugins={plugins} onOpenSettings={onOpenSettings} />}
 		</div>}
 	</SettingsSection>;
 }
@@ -72,10 +71,39 @@ function PluginSettingsAction({ label, hint, children }: { label: React.ReactNod
 	</div>;
 }
 
-function InstalledCommunityPlugins({ children }: { children: React.ReactNode }) {
+function InstalledRows({ plugins, loading, core, offers, onOpenSettings }: { plugins: FrontendPlugin[]; loading: boolean; core?: boolean; offers?: CommunityOffer[]; onOpenSettings?: (id: string) => void }) {
+	if (loading) return <p role="status" className="text-xs text-muted-foreground">Loading plugins…</p>;
+	if (!plugins.length) return <p className="text-xs text-muted-foreground">{core ? "No Core plugins available." : "No community plugins installed."}</p>;
+	return plugins.map(plugin => <PluginRow key={plugin.info.id} plugin={plugin} offer={offers?.find(({ listing }) => listing.id === plugin.info.id)} onSettings={() => onOpenSettings?.(plugin.info.id)} />);
+}
+
+function InstalledCommunityPlugins({ plugins, onOpenSettings }: { plugins: FrontendPlugin[]; onOpenSettings?: (id: string) => void }) {
 	const { manager, snapshot } = usePlugins();
 	const openFolder = window.lh?.openPluginsFolder;
 	const [folderError, setFolderError] = useState(false);
+	const [catalog, setCatalog] = useState<{ revision: string; offers: CommunityOffer[] }>();
+	const revision = JSON.stringify(plugins.filter(({ info }) => info.repository).map(({ info }) =>
+		[info.id, info.repository, info.revision, info.enabled, info.status, info.restartRequired]));
+	useEffect(() => {
+		if (revision === "[]" || snapshot.refreshing) return;
+		const load = new AbortController();
+		let nextCheck: ReturnType<typeof setTimeout>;
+		async function check() {
+			try {
+				const response = await fetch("/api/plugin-catalog", { signal: load.signal });
+				if (!response.ok) throw new Error("Community catalog request failed.");
+				const { offers } = await response.json() as { offers: CommunityOffer[] };
+				if (!load.signal.aborted) setCatalog({ revision, offers });
+			} catch {
+				if (!load.signal.aborted) setCatalog(undefined);
+			} finally {
+				if (!load.signal.aborted) nextCheck = setTimeout(() => void check(), CATALOG_CHECK_INTERVAL);
+			}
+		}
+		void check();
+		return () => { load.abort(); clearTimeout(nextCheck); };
+	}, [revision, snapshot.refreshing]);
+	const offers = !snapshot.refreshing && catalog?.revision === revision ? catalog.offers : undefined;
 	return <div className="space-y-3" data-testid="group-installed-plugins">
 		<div className="flex items-center justify-between gap-2">
 			<h3 className="text-xs uppercase tracking-widest text-muted-foreground">Installed plugins</h3>
@@ -92,7 +120,7 @@ function InstalledCommunityPlugins({ children }: { children: React.ReactNode }) 
 		</div>
 		{folderError && <p role="alert" className="font-prose text-sm text-destructive">Could not open the plugins folder.</p>}
 		{snapshot.conflicts.map(conflict => <p role="alert" key={conflict.id} className="break-words font-prose text-sm text-destructive">{conflict.error}</p>)}
-		{children}
+		<InstalledRows plugins={plugins} loading={snapshot.loading} offers={offers} onOpenSettings={onOpenSettings} />
 	</div>;
 }
 
@@ -110,12 +138,13 @@ function BrowseControl({ onOpenSettings }: { onOpenSettings?: (pluginId: string)
 	</div>;
 }
 
-function PluginRow({ plugin, onSettings }: { plugin: FrontendPlugin; onSettings: () => void }) {
+function PluginRow({ plugin, offer, onSettings }: { plugin: FrontendPlugin; offer?: CommunityOffer; onSettings: () => void }) {
 	const { info } = plugin;
 	const { manager, snapshot } = usePlugins();
 	const name = info.manifest?.name ?? info.id;
 	const community = info.origin === "community";
 	const status = plugin.busy ? "Saving…" : plugin.phase === "loading" ? "Loading…" : undefined;
+	const update = isCommunityUpdate(info, offer) ? offer.release : undefined;
 	const controls = <div className="flex shrink-0 items-center gap-2">
 		{community && info.repository && <Button asChild variant="ghost" size="icon-sm">
 			<a href={communitySource(info.repository)} target="_blank" rel="noreferrer" aria-label={`Catalog source for ${name}: ${info.repository}`} title={info.repository}><ExternalLink aria-hidden="true" /></a>
@@ -133,6 +162,10 @@ function PluginRow({ plugin, onSettings }: { plugin: FrontendPlugin; onSettings:
 					{info.manifest?.author && <span className="text-sm text-muted-foreground">{info.manifest.author}</span>}
 				</div>
 				{description && <p className="mt-0.5 break-words text-sm text-muted-foreground">{description}</p>}
+				{update && <div className="mt-2 flex flex-wrap items-center gap-2">
+					<p className="text-sm text-muted-foreground">Update available: v{update.version}{info.enabled && ". Disable the plugin to update."}</p>
+					{offer?.action === "Update" && <Button type="button" variant="outline" size="sm" aria-label={`Update ${name}`} disabled={!manager || plugin.busy || snapshot.catalogOperation?.phase === "pending"} onClick={() => void manager?.installFromCatalog(offer)}>Update</Button>}
+				</div>}
 				{status && <p role="status" className="text-sm text-muted-foreground">{status}</p>}
 			</div>
 			{controls}
