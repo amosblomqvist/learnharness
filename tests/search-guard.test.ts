@@ -17,6 +17,15 @@ describe("isSearchEngineId", () => {
 
 	it("keeps the documented automatic preference order and env-var wiring", () => {
 		assert.deepEqual(SEARCH_ENGINES.map((e) => e.id), ["tavily", "brave", "exa", "firecrawl", "ollama"]);
-		for (const engine of SEARCH_ENGINES) assert.equal(engine.envVar.endsWith("_API_KEY"), true, engine.id);
+		const expectedEnvVars: Record<string, string> = {
+			tavily: "TAVILY_API_KEY",
+			brave: "BRAVE_API_KEY",
+			exa: "EXA_API_KEY",
+			firecrawl: "FIRECRAWL_API_KEY",
+			ollama: "OLLAMA_API_KEY",
+		};
+		for (const engine of SEARCH_ENGINES) {
+			assert.equal(engine.envVar, expectedEnvVars[engine.id], engine.id);
+		}
 	});
 });
