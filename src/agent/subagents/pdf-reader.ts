@@ -63,6 +63,10 @@ extracted or rendered.`;
 const RENDER_BATCH_CAP = 6;
 /** Extract output ceiling — narrow the spec instead of dumping a book. */
 const EXTRACT_CAP = 24_000;
+/** Default safety cap preventing runaway 30+ turn render loops on long slide decks. */
+export const DEFAULT_MAX_ITERATIONS = 18;
+const BUDGET_WRAPUP_MESSAGE =
+	"You have reached the reading step budget. Do not call any more tools — synthesize and deliver your final brief right now from the pages already consulted, with (p. N) citations and the trailing \"Pages consulted:\" line.";
 
 export interface PdfReaderOptions {
 	engine?: PiEngine;
@@ -70,7 +74,7 @@ export interface PdfReaderOptions {
 	onUsage?: (usage: Usage) => void;
 	onActivity?: (line: string) => void;
 	headless?: HeadlessApi;
-	/** Optional assistant-turn cap; omitted = no turn-count limit. */
+	/** Optional assistant-turn cap; defaults to DEFAULT_MAX_ITERATIONS (18). */
 	maxIterations?: number;
 	/** Debug: raw provider-event recording key (LH_PROVIDER_EVENTS=1). */
 	chatId?: string;
@@ -168,7 +172,7 @@ export async function runPdfReaderAgent(
 	input: PdfReaderInput,
 	opts: PdfReaderOptions = {},
 ): Promise<PdfResult> {
-	const maxIterations = opts.maxIterations;
+	const maxIterations = opts.maxIterations ?? DEFAULT_MAX_ITERATIONS;
 	let pdfPath = input.path;
 	let openError: string | null;
 	// Source denial is an ordinary upfront PDF failure, before parsing,
@@ -216,12 +220,13 @@ export async function runPdfReaderAgent(
 	let captureError: unknown;
 
 	try {
-		for (let iteration = 0; maxIterations === undefined || iteration < maxIterations; iteration++) {
+		for (let iteration = 0; iteration < maxIterations; iteration++) {
+			const isFinalIteration = iteration === maxIterations - 1;
 			const result = await streamOnce(
 				streamEngine,
 				INSTRUCTIONS,
 				messages,
-				toolDeclarations,
+				isFinalIteration ? [] : toolDeclarations,
 				sessionId,
 				reasoning,
 				opts.abortSignal,
@@ -358,6 +363,12 @@ export async function runPdfReaderAgent(
 						],
 						timestamp: Date.now(),
 					},
+				];
+			}
+			if (iteration === maxIterations - 2 && consulted.size > 0) {
+				messages = [
+					...messages,
+					{ role: "user", content: BUDGET_WRAPUP_MESSAGE, timestamp: Date.now() },
 				];
 			}
 		}
