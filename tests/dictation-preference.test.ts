@@ -155,3 +155,31 @@ test("capture also waits for a write initiated as a pending read publishes its r
 	assert.equal(await store.getLanguage(), "multi");
 	off();
 });
+
+test("choosing the saved second language as dictation language resets it to None", async () => {
+	let section: DictationSettings = { engine: "deepgram", language: "en", secondLanguage: "zh", switchMode: "hold" };
+	const store = createDictationLanguageStore(async (_url, init) => {
+		if (init?.method === "PUT") section = JSON.parse(init.body as string);
+		return Response.json({ settings: { version: 1, dictation: section } });
+	});
+	assert.equal((await store.getConfig()).secondLanguage, "zh");
+	assert.equal(await store.save("zh"), true);
+	assert.deepEqual(section, { engine: "deepgram", language: "zh", switchMode: "hold" });
+	const config = await store.getConfig();
+	assert.equal(config.language, "zh");
+	assert.equal(config.secondLanguage, null);
+});
+
+test("a failed second-language save does not block recording", async () => {
+	const store = createDictationLanguageStore(async (_url, init) => {
+		if (init?.method === "PUT") return Response.json({}, { status: 500 });
+		return Response.json({ settings: { version: 1, dictation: { engine: "deepgram", language: "en" } }, dictationEngine: "deepgram" });
+	});
+	await store.getConfig();
+	assert.equal(await store.savePatch({ secondLanguage: "zh" }), false);
+	assert.equal(await store.savePatch({ switchMode: "hold" }), false);
+	const config = await store.confirmRecordingConfig();
+	assert.equal(config?.engine, "deepgram");
+	assert.equal(config?.secondLanguage, null);
+	assert.equal(config?.switchMode, "press");
+});
