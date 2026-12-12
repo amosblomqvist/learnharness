@@ -6,6 +6,9 @@ import { DraftShell } from "../components/new-session.tsx";
 import { Chat } from "../components/chat.tsx";
 import { PluginStandardComposer } from "../components/plugin-composer.tsx";
 import { notifySettingsSaved } from "../components/settings-signal.ts";
+import { rightPanelLayouts } from "../components/right-panel-layout.ts";
+import { NATIVE_SIDE_PANEL_IDENTITY } from "../components/right-panel-state.ts";
+import { findCurrentSurfaceBoundary } from "../components/plugin-surface-targets.ts";
 import type { LhMessage } from "../src/core/index.ts";
 import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
 
@@ -45,6 +48,11 @@ async function fixture(pathname: string, component: React.ReactNode, messages = 
 			const previous = new Map<string, PropertyDescriptor | undefined>();
 			for (const [key, value] of Object.entries({
 				AudioContext: AudioGraph, AudioWorkletNode: Worklet, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
+				DOMRect: class {
+					constructor(public x = 0, public y = 0, public width = 0, public height = 0) {}
+					get left() { return this.x; } get right() { return this.x + this.width; }
+					get top() { return this.y; } get bottom() { return this.y + this.height; }
+				},
 				navigator: { userAgent: "", platform: "", mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } },
 				location: new URL(`http://fixture${pathname}`),
 				localStorage: { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value), removeItem: (key: string) => values.delete(key) },
@@ -64,7 +72,7 @@ async function fixture(pathname: string, component: React.ReactNode, messages = 
 			if (init?.method === "POST") { posts++; return Response.json({ message: "Unexpected POST" }, { status: 500 }); }
 			if (url === "/api/models") return Response.json({ providers: [], models: [], slots: {} });
 			if (url === "/api/chats/one") return Response.json({ id: "one", messages });
-			if (url === "/api/chats/one/side-chats") return Response.json({ threads: [] });
+			if (url === "/api/chats/one/side-chats") return Response.json({ threads: [], answering: {} });
 			if (url === "/api/jobs?chatId=one") return Response.json({ jobs: [], turnInFlight: false });
 			if (url === "/api/chats") return Response.json({ chats: [] });
 			if (url === "/api/graph") return Response.json({ propositions: [], chains: [], sessions: [] });
@@ -190,5 +198,70 @@ test("side send, close and navigation leave the companion and draft intact on fa
 			assert.equal(f.posts(), 0);
 		}
 		await f.click(close()); assert.equal(input(), null, "explicit retry closes after failure");
+	} finally { await f.close(); }
+});
+
+test("a held side dictation close or switch cannot undo newer pin, float or hide choices", async () => {
+	const messages: LhMessage[] = [
+		{ ...lesson[0]!, id: "earlier", content: [{ type: "text", text: "Earlier lesson." }], stopReason: "stop" } as LhMessage,
+		{ role: "user", id: "learner", timestamp: 2, content: "I follow." },
+		...lesson,
+	];
+	const chat = <Chat chatId="one" title="Synthetic lesson" initialMessages={messages} />;
+	const activity = (hidden = false) => <React.Activity mode={hidden ? "hidden" : "visible"}>{chat}</React.Activity>;
+	const f = await fixture("/chat/one", activity(), messages);
+	const click = async (selector: string) => { const element = document.querySelector<HTMLElement>(selector); assert.ok(element, selector); await f.click(element); };
+	const layout = () => rightPanelLayouts(document).get(["session", "one"]);
+	const native = (segmentId: string) => ({ id: NATIVE_SIDE_PANEL_IDENTITY, nativeThread: { threadId: `side_${segmentId}`, segmentId } });
+	const popover = () => document.querySelector('[data-testid="side-thread-popover"]');
+	const dock = () => document.querySelector('[data-testid="side-thread-panel"]');
+	const step = () => document.querySelector('[data-testid="side-current-step"]');
+	const mic = () => click('[data-testid="side-dictation-toggle"]');
+	const pin = () => click('[aria-label="Dock side conversation"]');
+	const float = () => click('[aria-label="Float side conversation"]');
+	const close = () => click('[aria-label="Close side conversation"]');
+	const switchStep = () => click('[data-testid="side-current-step"]');
+	const finish = () => f.settle(Response.json({ text: "kept words" }));
+	try {
+		await click('[data-side-segment-id="earlier"]');
+		await mic(); await close(); // waits for transcription response
+		await pin();
+		assert.deepEqual(layout().entries, [native("earlier")]);
+		await finish();
+		assert.ok(dock(), "late floating Close must not close a newly pinned view");
+		assert.deepEqual(layout().entries, [native("earlier")]);
+		assert.match(document.querySelector<HTMLTextAreaElement>('[data-testid="side-thread-input"]')!.value, /kept words/);
+		const serialized = localStorage.getItem("lh:right-panel-layout");
+		assert.ok(serialized && !serialized.includes("kept words"), "unsent draft never enters browser layout");
+		const retainedPanel = findCurrentSurfaceBoundary(document)?.rightPanel;
+		await f.render(activity(true));
+		assert.equal(localStorage.getItem("lh:right-panel-layout"), serialized);
+		await f.render(activity());
+		assert.equal(findCurrentSurfaceBoundary(document)?.rightPanel, retainedPanel, "Activity retained the same Chat instance");
+		assert.ok(dock()); assert.ok(step(), "exact earlier blank dock restores instead of the current step");
+		assert.deepEqual(layout().entries, [native("earlier")]);
+		// React initializes the controlled textarea through defaultValue;
+		// linkedom does not implement that property-to-textContent reflection.
+		assert.match(document.querySelector<HTMLTextAreaElement>('[data-testid="side-thread-input"]')!.defaultValue, /kept words/, "the existing same-mount draft map survives Activity");
+
+		await mic(); await close(); await float(); await finish();
+		assert.ok(popover(), "late docked Close must not close a newly floated view");
+		assert.deepEqual(layout().entries, []);
+
+		await pin(); await mic(); await switchStep(); await float(); await finish();
+		assert.ok(popover());
+		assert.ok(step(), "late switch cannot change a subsequently floated conversation");
+		assert.deepEqual(layout().entries, []);
+
+		await pin(); await mic(); await switchStep();
+		await click('[aria-label="Hide right panel"]');
+		await finish();
+		assert.ok(dock()); assert.equal(step(), null, "chosen switch may still complete within the retained dock");
+		assert.deepEqual(layout().entries, [native("question")]);
+		assert.equal(layout().visible, false, "identity replacement must not reveal a panel hidden while dictation settles");
+		assert.equal(findCurrentSurfaceBoundary(document)?.rightPanel?.getSnapshot().visible, false);
+		await click('[aria-label="Show right panel"]'); await close();
+		assert.equal(dock(), null); assert.deepEqual(layout().entries, []);
+		assert.equal(f.posts(), 0, "no side question or other record mutation was submitted");
 	} finally { await f.close(); }
 });

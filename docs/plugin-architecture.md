@@ -38,7 +38,8 @@ source management in the knowledge picker is not a programmable graph-write API.
 | Canonical question/problem submission | `src/server/plugin-questions.ts`, `plugin-problems.ts` |
 | Frontend submission preparation | `components/plugin-submission-runner.ts`, `plugin-submission-adapters.ts` |
 | Chrome/controlled UI/settings | `components/plugin-chrome.tsx`, `plugin-ui-host.tsx`, `plugin-settings-rows.tsx` |
-| Surface identity and body coverage | `components/plugin-surface-targets.ts`, `plugin-surfaces.tsx`, `plugin-surface-shell.tsx` |
+| Surface identity, body coverage, shared frame/close and nonmodal panel | `components/plugin-surface-targets.ts`, `plugin-surfaces.tsx`, `plugin-surface-shell.tsx`, `page-surface-frame.tsx`, `host-close-button.tsx`, `right-panel-state.ts`, `right-panel.tsx` |
+| Registered panel factories and layout restoration | `components/plugin-manager.ts`, `right-panel-restoration.ts`, `right-panel-layout.ts` |
 | View-local snapshot readers | `components/chat.tsx`, `session-view-readers.ts`, native/custom dock owners |
 | Authoring payload/types | `scripts/build-server.mjs`, `build-plugin-types.mjs` |
 
@@ -174,6 +175,20 @@ package management is split between Settings → Core plugins and Community plug
 Core management omits installation/trust preambles, directory, refresh and routine
 versions; community management retains them and shows reserved-ID conflicts.
 
+Explicit selection-action registration is an additive placement in the native
+Cite/Ask toolbar, not a general action placement or shortcut. `selection-text.ts`
+projects live native tutor text; `selection-action-registry.ts` adapts native and
+plugin entries to one host list. `selection-toolbar.tsx` owns geometry, current
+selection/page eligibility, local keyboard admission and matching-selection dismissal.
+`PluginFrontendManager` verifies the exact activation/registration, snapshots the
+quote metadata without DOM, guards sync predicates and keeps the accepted run
+single-flight until settlement. Its composite registration/page signal supports
+page-owned result widgets without tying their lifetime to the disappearing toolbar.
+Cite and Ask keep their private composer and range-anchor behavior through the same
+admission/rendering path. The [authoring contract](plugin-authoring.md#selection-actions)
+describes the supported source and lifetime; no saved format or existing plugin
+placement changes.
+
 `ctx.ui` exposes controlled helpers rather than React/private component access.
 Handles shallow-update props, dispose idempotently and follow their mount signals.
 Values/persistence remain plugin-owned; selectors never mutate core model defaults.
@@ -207,6 +222,21 @@ ordinary stack siblings do not acquire each other's lifetimes. Navigation expire
 boundaries; tokens never revive on return. Dialogs/Settings remain in front regardless
 of opening order. Titles are accessible names, not forced visible headings. See the
 [surface contract](plugin-session-extension-contract.md#8-public-surface-contract).
+
+Right-panel entries share the same live page boundary but are not interaction layers.
+Actual sibling layout reflows the page body. Inactive content remains mounted but
+hidden/inert; native Side Questions use the same region without moving thread state
+outside Chat. For ordinary companions, authors register a stable factory during activation
+and explicitly open it in a live view. Page departure expires the live mount, not the
+registered opening; an explicit close forgets it. Returning to the view resolves the
+factory through the active frontend lifecycle and mounts fresh. Ad hoc `openSidePanel`
+entries are for one-off content that should disappear with the page. Bounded host layout
+preferences store per-view identities/order/selection/visibility/width and native dock
+references, not mounts, drafts or other content. The renderer uses browser localStorage
+on the web and trusted IPC to the stable desktop profile in Electron. The preference is
+neither a plugin prop nor a learning-data record. See the
+[authoring guide](plugin-authoring.md#right-panel) and
+[right-panel contract](plugin-session-extension-contract.md#9-public-right-panel-contract).
 
 ## Agent contributions and native input authority
 

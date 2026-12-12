@@ -808,17 +808,125 @@ body {
 	--lh-wco-right: max(0px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)));
 }
 .lh-electron .lh-wco-gutter {
+	/* Only the bar's actual overlap with the native controls, never more
+	   than the overlay's width. A transient overflow must not inflate the
+	   padding and feed back into the measured header width. */
+	padding-right: calc(0.75rem + min(var(--lh-wco-right, 0px), max(0px, calc(var(--lh-header-right, 100vw) - 100vw + var(--lh-wco-right, 0px)))));
+}
+/* Panel intent/eligibility changes synchronously. Only explicit Hide/Show
+   enables the sidebar's 200ms width/margin/opacity transition; X, initial
+   opens, resizing, view expiration and desktop suppression never animate.
+   The inner pane stays at its real width, right-anchored and clipped only
+   during motion, so text does not reflow and WCO chrome stays at the edge. */
+.lh-right-panel {
+	width: var(--lh-panel-width);
+}
+/* Tailwind's base [hidden] rule is important. Override it in the same
+   layer for collapsed, retained DOM only; inert/aria-hidden still apply. */
+@layer base {
+	.lh-right-panel[hidden][data-right-panel-retained] { display: flex !important; }
+	[data-right-panel-reveal][hidden][data-right-panel-retained] { display: inline-flex !important; }
+}
+.lh-right-panel[data-right-panel-motion] {
+	overflow: hidden;
+	transition-property: width, margin, opacity;
+	transition-duration: 200ms;
+	transition-timing-function: var(--default-transition-timing-function);
+}
+.lh-right-panel[hidden]:not([data-right-panel-motion]), [data-right-panel-reveal][hidden]:not([data-right-panel-motion]) {
+	visibility: hidden;
+}
+.lh-right-panel[hidden] {
+	overflow: hidden;
+	width: 0;
+	margin-left: -1px;
+	opacity: 0;
+	pointer-events: none;
+}
+[data-right-panel-reveal][data-right-panel-motion] {
+	display: inline-flex;
+	overflow: hidden;
+	transition-property: width, margin, opacity, color, background-color;
+	transition-duration: 200ms;
+	transition-timing-function: var(--default-transition-timing-function);
+}
+[data-right-panel-reveal][hidden] {
+	width: 0;
+	margin-left: -0.75rem;
+	margin-right: 0;
+	padding-inline: 0;
+	opacity: 0;
+	pointer-events: none;
+}
+[data-right-panel-reveal].lh-wco-reveal[hidden] {
+	margin-left: auto;
+	margin-right: -0.5rem;
+}
+.lh-electron [data-right-panel-header] > header {
 	padding-right: calc(0.75rem + var(--lh-wco-right, 0px));
 }
-.lh-electron .lh-wco-floating {
-	right: calc(0.5rem + var(--lh-wco-right, 0px));
-	max-width: max(0px, calc(100% - 5.5rem - var(--lh-wco-right, 0px)));
+/* A visible main-column reveal means the companion is absent and the
+   header reaches the window edge. Reserve the full overlay immediately,
+   including the commit before the ResizeObserver updates a former split. */
+.lh-electron header.lh-wco-gutter:has(> [data-right-panel-reveal]:not([hidden])) {
+	padding-right: calc(0.75rem + var(--lh-wco-right, 0px));
+}
+/* Normally the top-bar contents participate directly in the standard flex
+   row. When the companion reveal is shown, give the rest of the chrome a
+   bounded horizontal rail so its fixed controls cannot push the reveal
+   outside the window. Overflow remains scrollable, rather than losing
+   access to the plan, rename or top-bar actions. */
+header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
+	display: flex;
+	flex: 1 1 0%;
+	min-width: 0;
+	align-items: center;
+	gap: 0.75rem;
+	height: 100%;
+	overflow-x: auto;
+	overscroll-behavior-x: contain;
+	scrollbar-width: thin;
+}
+/* Scrollbar and nonbutton portions of the genuinely overflowing rail are
+   interactive in Electron too; the ordinary blank drag strip is unchanged. */
+.lh-electron .lh-drag:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow][data-top-bar-overflow] {
+	-webkit-app-region: no-drag;
+}
+.lh-wco-floating {
+	right: calc(0.5rem + var(--lh-wco-right, 0px) + var(--lh-panel-reveal-offset, 0px));
+	max-width: max(0px, calc(100% - 5.5rem - var(--lh-wco-right, 0px) - var(--lh-panel-reveal-offset, 0px)));
+}
+/* The reveal control is a flex child, not an absolutely positioned rail.
+   Its own opaque positioned hitbox paints above the Home chrome rail: the
+   graph's deliberately non-wrapping row can overflow its cap at high zoom. */
+.lh-wco-reveal {
+	margin-right: var(--lh-wco-right, 0px);
 }
 
 /* A closed graph rail starts below the floating toggle/native lights band.
    Like the existing light gutter, its physical clearance survives desktop zoom. */
 .lh-electron[data-lh-platform="darwin"] .lh-plugin-graph-closed {
 	top: max(2.75rem, calc(44px / var(--lh-zoom)));
+}
+
+/* The chrome-less Home keeps its existing graph/chain controls beside the
+   main header's reveal button, not underneath it. Reserve nothing when empty. */
+[data-page-frame]:has([data-right-panel-reveal]:not([hidden])) [data-graph-right-chrome] {
+	--lh-panel-reveal-offset: 3rem;
+}
+
+/* A chrome-less Home/Draft cover reaches the window drag band. Its pinned
+   close must clear the native overlay when the companion is absent, and
+   leave the floating reveal its own hit target. During explicit Show the
+   companion becomes eligible before its width expands from zero. Keep
+   both reservations through the motion (including the collapsing reveal)
+   to avoid jumping the X into native controls at the start. Ordinary session
+   covers start below the titlebar; a settled companion owns the right edge. */
+[data-page-frame]:has(> [data-right-panel]:is([hidden], [data-right-panel-motion])):has(.lh-wco-reveal) [data-page-surface-corner-close] {
+	right: calc(0.5rem + var(--lh-wco-right, 0px) + var(--lh-panel-reveal-offset, 0px));
+}
+[data-page-frame]:has(.lh-wco-reveal:is(:not([hidden]), [data-right-panel-motion])) [data-page-surface-corner-close] {
+	--lh-panel-reveal-offset: 3rem;
 }
 
 /* Plugin action lists scroll without adding visible chrome to the graph rail. */
