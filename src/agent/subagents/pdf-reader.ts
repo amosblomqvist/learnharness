@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { AgentEvent, AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
 import { createAppAgent } from "../app-agent.ts";
-import type { AssistantMessage, Message, ToolResultMessage, Usage, Tool } from "@earendil-works/pi-ai";
+import type { AssistantMessage, AssistantMessageEvent, Message, ToolResultMessage, Usage, Tool } from "@earendil-works/pi-ai";
 import { normalizeContext } from "@earendil-works/pi-ai";
 import { processImage, type ProcessImageResult } from "../image-processing/index.ts";
 import { Type } from "typebox";
@@ -11,7 +11,7 @@ import { ANTIGRAVITY_PROVIDER } from "../antigravity/constants.ts";
 import { closeLiveAcpSession, commitLiveAcpSession, type RunAcpBinary } from "../antigravity/acp-agent.ts";
 import { providerEventObserver, type ProviderEventObserver } from "../provider-events.ts";
 import { backgroundCaptureStream, createBackgroundCapture, type BackgroundCapture } from "../background-capture.ts";
-import { acquireNativeWorkerRequest, createWorkerRequestScope } from "../worker-request-admission.ts";
+import { acquireNativeWorkerRequest, createWorkerRequestScope, type WorkerAdmissionObserver } from "../worker-request-admission.ts";
 import type { PdfResult, PdfToolInput } from "../../core/contracts.ts";
 import { getHeadless, type HeadlessApi } from "./headless.ts";
 import { pdfExtract, pdfInfo, pdfProbe, pdfSearch, type PdfSearchHit } from "./pdf-ops.ts";
@@ -68,11 +68,21 @@ const RENDER_BATCH_CAP = 6;
 /** Extract output ceiling — narrow the spec instead of dumping a book. */
 const EXTRACT_CAP = 24_000;
 
+export interface PdfReaderProgressEvent {
+	stage: "triage" | "reading" | "synthesizing";
+	pagesRead: number;
+	totalPages?: number;
+}
+
 export interface PdfReaderOptions {
 	engine?: PiEngine;
 	abortSignal?: AbortSignal;
 	onUsage?: (usage: Usage) => void;
 	onActivity?: (line: string) => void;
+	onProgress?: (progress: PdfReaderProgressEvent) => void;
+	onToolStart?: (toolName: string) => void;
+	onStreamEvent?: (event: AssistantMessageEvent) => void;
+	onAdmission?: WorkerAdmissionObserver;
 	headless?: HeadlessApi;
 	/** Optional assistant-turn cap; omitted = no turn-count limit. */
 	maxIterations?: number;
@@ -130,8 +140,8 @@ export function createPdfTools(_pdfPath: string): Record<string, Tool> {
 	};
 }
 
-/** pdf_info's body (the loop's dispatch target): the triage readout. */
-async function pdfInfoText(pdfPath: string): Promise<string> {
+/** pdf_info's body (the loop's dispatch target): the triage readout + page count. */
+async function pdfInfoResult(pdfPath: string): Promise<{ text: string; pageCount: number }> {
 	const info = await pdfInfo(pdfPath);
 	const lines = [
 		`File: ${info.path}`,
@@ -141,7 +151,7 @@ async function pdfInfoText(pdfPath: string): Promise<string> {
 				`p${p.page}: len=${p.text_length} img=${p.image_count} math=${p.math_density.toFixed(2)}`,
 		),
 	];
-	return lines.join("\n");
+	return { text: lines.join("\n"), pageCount: info.page_count };
 }
 
 /** pdf_extract's body: capped text extraction with the narrow-the-spec notice. */
@@ -201,7 +211,7 @@ export async function runPdfReaderAgent(
 	const reasoning = engine.level;
 	const sessionId = randomUUID();
 	const capture = createBackgroundCapture({ role: "pdfReader", runId: sessionId, sourceId: opts.chatId });
-	const requests = createWorkerRequestScope(engine.streamFn, opts.abortSignal);
+	const requests = createWorkerRequestScope(engine.streamFn, opts.abortSignal, opts.onAdmission);
 	const streamEngine = { ...engine, streamFn: backgroundCaptureStream(requests.streamFn, capture) };
 	const prompt = [
 		`PDF path: ${pdfPath}`,
@@ -217,9 +227,12 @@ export async function runPdfReaderAgent(
 	 *  Search-hit context lines consult but don't read (the "78 pages
 	 *  consulted" overstatement split, sources v1 2026-09-19). */
 	const read = new Set<number>();
+	let totalPages: number | undefined;
 	let finalText = "";
 	let nudged = false;
 	let captureError: unknown;
+
+	opts.onProgress?.({ stage: "triage", pagesRead: 0 });
 
 	// The task owns tool execution and the citation ledger. Both frontends
 	// use these same operations; only the image carrier is transport-specific.
@@ -234,23 +247,33 @@ export async function runPdfReaderAgent(
 	const executeTool = async (name: string, args: Record<string, unknown>): Promise<ToolOutcome> => {
 		switch (name) {
 			case "pdf_info": {
+				opts.onToolStart?.("pdf_info");
+				opts.onProgress?.({ stage: "triage", pagesRead: read.size, totalPages });
 				opts.onActivity?.("pdf_info: triaging");
-				return { kind: "text", text: await pdfInfoText(pdfPath) };
+				const r = await pdfInfoResult(pdfPath);
+				totalPages = r.pageCount;
+				opts.onProgress?.({ stage: "triage", pagesRead: read.size, totalPages });
+				return { kind: "text", text: r.text };
 			}
 			case "pdf_extract": {
 				const spec = String(args.pages ?? "all");
+				opts.onToolStart?.("pdf_extract");
+				opts.onProgress?.({ stage: "reading", pagesRead: read.size, totalPages });
 				opts.onActivity?.(`pdf_extract: ${spec}`);
 				const text = await pdfExtractText(pdfPath, spec);
-				for (const page of specNumbers(spec, Infinity)) {
+				for (const page of specNumbers(spec, totalPages ?? Infinity)) {
 					consulted.add(page);
 					read.add(page);
 				}
+				opts.onProgress?.({ stage: "reading", pagesRead: read.size, totalPages });
 				return { kind: "text", text };
 			}
 			case "pdf_search": {
 				const query = String(args.query ?? "");
 				const contextLines = numOr(args.context_lines, 3);
 				const literal = Boolean(args.literal);
+				opts.onToolStart?.("pdf_search");
+				opts.onProgress?.({ stage: "reading", pagesRead: read.size, totalPages });
 				opts.onActivity?.(`pdf_search: "${query}"`);
 				// Search-hit context lines count as consultation, not reading.
 				const { hits } = await pdfSearch(pdfPath, query, { contextLines, literal });
@@ -266,6 +289,8 @@ export async function runPdfReaderAgent(
 				const spec = String(args.pages ?? "1");
 				const dpi = numOr(args.dpi, 150);
 				const wanted = specNumbers(spec, RENDER_BATCH_CAP);
+				opts.onToolStart?.("pdf_render");
+				opts.onProgress?.({ stage: "reading", pagesRead: read.size, totalPages });
 				opts.onActivity?.(`pdf_render: ${spec} @${dpi}dpi`);
 				const resize = engine.model.inputLimits?.images?.resize;
 				const rawFit = Math.max(resize?.maxWidth ?? 2000, resize?.maxHeight ?? 2000);
@@ -284,6 +309,7 @@ export async function runPdfReaderAgent(
 						read.add(p.page);
 					}
 				}
+				opts.onProgress?.({ stage: "reading", pagesRead: read.size, totalPages });
 				return { kind: "render", dpi, images };
 			}
 			default: return { kind: "text", text: `ERROR: unknown tool "${name}"` };
@@ -408,6 +434,12 @@ export async function runPdfReaderAgent(
 				opts.abortSignal,
 				opts.chatId ? providerEventObserver(opts.chatId, "job:pdfReader") : undefined,
 				capture,
+				(event) => {
+					if (event.type === "text_start" && consulted.size > 0) {
+						opts.onProgress?.({ stage: "synthesizing", pagesRead: read.size, totalPages });
+					}
+					opts.onStreamEvent?.(event);
+				},
 			);
 			// Money channel: each iteration is one model call.
 			opts.onUsage?.(result.usage);
@@ -550,6 +582,7 @@ async function streamOnce(
 	abortSignal?: AbortSignal,
 	onProviderStreamEvent?: ProviderEventObserver,
 	capture?: BackgroundCapture,
+	onStreamEvent?: (event: AssistantMessageEvent) => void,
 ): Promise<AssistantMessage> {
 	// 0.87.1: provider-facing contexts are TranscriptContexts — the prompt
 	// and tool declarations fold into a leading system message.
@@ -561,6 +594,7 @@ async function streamOnce(
 		onProviderStreamEvent: onProviderStreamEvent as never,
 	} as never);
 	for await (const event of stream) {
+		onStreamEvent?.(event);
 		if (event.type === "done") { capture?.reply(event.message); return event.message; }
 		if (event.type === "error") {
 			capture?.reply(event.error);

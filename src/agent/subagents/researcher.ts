@@ -1,9 +1,10 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
-import type { Usage } from "@earendil-works/pi-ai";
+import type { AssistantMessageEvent, Usage } from "@earendil-works/pi-ai";
 import { createWebTools } from "../tools/web.ts";
 import { createPdfReadTools } from "../tools/pdf-read.ts";
 import type { SearchProvider } from "../../core/search.ts";
 import type { PiEngine } from "../models.ts";
+import type { WorkerAdmissionObserver } from "../worker-request-admission.ts";
 import { runSubagent } from "./pi-run.ts";
 
 /**
@@ -82,6 +83,8 @@ export interface ResearcherRunOptions {
 	abortSignal?: AbortSignal;
 	onUsage?: (usage: Usage) => void;
 	onToolStart?: (toolName: string, args: unknown) => void;
+	onStreamEvent?: (event: AssistantMessageEvent) => void;
+	onAdmission?: WorkerAdmissionObserver;
 	/** Debug: raw provider-event recording key (LH_PROVIDER_EVENTS=1). */
 	chatId?: string;
 }
@@ -102,6 +105,8 @@ export async function runResearcherAgent(prompt: string, opts: ResearcherRunOpti
 		abortSignal: opts.abortSignal,
 		onUsage: opts.onUsage,
 		onToolStart: opts.onToolStart,
+		onStreamEvent: opts.onStreamEvent,
+		onAdmission: opts.onAdmission,
 		chatId: opts.chatId,
 	});
 	return text;

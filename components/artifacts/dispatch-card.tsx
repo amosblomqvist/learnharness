@@ -4,8 +4,17 @@ import { useContext, useEffect, useState } from "react";
 import { CheckIcon, CircleHelpIcon, SettingsIcon, XIcon } from "lucide-react";
 import { JobsContext, SavedDispatchReturnsContext, type DispatchOutcome } from "@/components/jobs-context";
 import { ChatActionsContext } from "@/components/chat";
-import { isModelsRefusal, isProviderKeyRefusal, type DispatchJobStatus, type JobKind } from "@/src/core";
+import {
+	deriveBuiltinJobProgress,
+	formatLiveHint,
+	isModelsRefusal,
+	isProviderKeyRefusal,
+	type DispatchJobStatus,
+	type JobKind,
+	type JobRecord,
+} from "@/src/core";
 import { BrailleSpinner } from "@/components/braille-spinner";
+import { BackgroundProgressBar, PendingProgressBar } from "@/components/background-progress";
 
 /**
  * The dispatch card (contracts.ts "THE ASYNC PROTOCOL" §4): the tool-call
@@ -34,7 +43,7 @@ export function DispatchCard({ toolCallId, kind }: { toolCallId: string; kind: J
 
 	if (saved?.kind === kind) return <DispatchStatusLine label={label} outcome={saved.outcome} />;
 	if (!job) return <DispatchStatusLine label={label} />;
-	if (job.status === "running") return <DispatchActivityCard job={job} label={label} />;
+	if (job.status === "running") return <DispatchActivityCard job={job} kind={kind} label={label} />;
 	// BYOK (owner, 2026-09-22): a job refused for missing models is INFO,
 	// not scary-error — gray glyph + "needs model setup" + the deep-link
 	// into the SetupDialog (the same flow the send interception uses).
@@ -86,7 +95,20 @@ function DispatchRefusedCard({ label, line, button }: { label: string; line: str
 	);
 }
 
-function DispatchActivityCard({ job, label }: { job: DispatchJobStatus; label: string }) {
+const GENERIC_ACTIVITIES = new Set([
+	"starting",
+	"queued",
+	"researching",
+	"building demo",
+	"drawing figure",
+	"annotating image",
+	"finding figure",
+	"reading pdf",
+]);
+
+type LiveDispatchJob = DispatchJobStatus & Partial<Pick<JobRecord, "progress" | "usage" | "input">>;
+
+function DispatchActivityCard({ job, kind, label }: { job: LiveDispatchJob; kind: JobKind; label: string }) {
 	const createdAt = job.createdAt;
 	const createdMs = createdAt ? Date.parse(createdAt) : Number.NaN;
 	// Start the clock after hydration; the initial snapshot can include running jobs.
@@ -100,6 +122,22 @@ function DispatchActivityCard({ job, label }: { job: DispatchJobStatus; label: s
 	}, [createdMs]);
 
 	const elapsed = now !== undefined && Number.isFinite(createdMs) ? Math.max(0, Math.round((now - createdMs) / 1000)) : null;
+	const progress =
+		job.progress ??
+		deriveBuiltinJobProgress(kind, job.activity, {
+			steps: job.usage?.steps,
+			hasImageOrPdf:
+				kind === "visual" &&
+				Boolean(
+					(job.input as { image?: unknown; pdf?: unknown } | undefined)?.image ||
+						(job.input as { image?: unknown; pdf?: unknown } | undefined)?.pdf,
+				),
+		});
+	const liveHint = progress?.live ? formatLiveHint(progress.live) : null;
+	const showRawActivityDetail =
+		Boolean(liveHint) &&
+		Boolean(job.activity) &&
+		!GENERIC_ACTIVITIES.has(job.activity.trim().toLowerCase());
 	return (
 		<div
 			className="rounded-xl border bg-card p-4 text-card-foreground"
@@ -108,14 +146,28 @@ function DispatchActivityCard({ job, label }: { job: DispatchJobStatus; label: s
 			<div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
 				{/* The working-state grammar (owner, streaming round 2026-10-01):
 				    the Braille spinner replaces the pulsing dot — one indicator
-				    everywhere. This is the ONLY dispatch-card change; the card's
-				    shape is untouched. */}
+				    everywhere. */}
 				<BrailleSpinner label={`${label} running`} />
 				{label}
 				{elapsed !== null && <span className="font-normal">· {elapsed}s</span>}
 			</div>
-			{job.activity && (
-				<div className="mt-1 truncate text-sm text-muted-foreground" data-testid="dispatch-activity-line">
+			{progress ? (
+				<BackgroundProgressBar
+					process="job"
+					jobKind={kind}
+					progress={progress}
+					variant="card"
+				/>
+			) : (
+				<PendingProgressBar label="Dispatched…" />
+			)}
+			{(liveHint || job.activity) && (
+				<div className="mt-2 truncate text-sm text-muted-foreground" data-testid="dispatch-activity-line">
+					{liveHint ?? job.activity}
+				</div>
+			)}
+			{showRawActivityDetail && (
+				<div className="mt-0.5 truncate text-xs text-muted-foreground/75" title={job.activity}>
 					{job.activity}
 				</div>
 			)}
