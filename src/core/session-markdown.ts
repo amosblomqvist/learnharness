@@ -88,6 +88,12 @@ function quotedMarkdown(text: string): string {
 	return citationsToReadableText(text).split(/\r\n?|\n/).map(line => `> ${line}`).join("\n");
 }
 
+function questionBody(question: unknown, learnerRecord: boolean): BodyLine[] {
+	const text = typeof question === "string" && question ? question : "(no question text)";
+	// A leading fence needs its own line. Quoting keeps open blocks within the question.
+	return learnerRecord && /[\r\n]/.test(text) ? ["**Q:**", { quotedText: text }] : [`**Q:** ${text}`];
+}
+
 function formattedTime(value: string | number | undefined): string {
 	const date = new Date(value ?? NaN);
 	if (!Number.isFinite(date.getTime())) return "time unavailable";
@@ -207,8 +213,7 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 			|| out.dontKnow === true || typeof out.text === "string" || typeof out.explanation === "string" || typeof out.committed === "string");
 		const presented = learnerRecord && hasAnswer && !out.dismissed && (out.kind === undefined || out.kind === kind)
 			? answerForPresentation({ ...out, kind, options: savedOptions(out) }, input) : undefined;
-		const question = presented?.questionText ?? out?.questionText;
-		const body: BodyLine[] = [`**Q:** ${typeof question === "string" && question ? question : "(no question text)"}`];
+		const body = questionBody(presented?.questionText ?? out?.questionText, learnerRecord);
 		if (learnerRecord && isChoice) body.push(...optionBody(out, "quiz", input, presented));
 		if (out?.dismissed === true) body.push("The learner skipped this check.");
 		else if (out?.dontKnow === true) body.push("The learner did not know.");
@@ -255,8 +260,7 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 	}
 
 	if (result.toolName === "ask_user_question") {
-		const question = typeof out?.questionText === "string" && out.questionText ? out.questionText : "(no question text)";
-		const body: BodyLine[] = [`**Q:** ${question}`];
+		const body = questionBody(out?.questionText, learnerRecord);
 		if (learnerRecord) {
 			body.push(...optionBody(out, "ask", ctx?.answeredInputs?.get(result)));
 			if (typeof out?.text === "string" && out.text.trim()) body.push({ quotedText: `The learner answered: ${out.text.trim()}` });
