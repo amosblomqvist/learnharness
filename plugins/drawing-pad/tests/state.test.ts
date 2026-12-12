@@ -232,3 +232,90 @@ it("pending and signatures keep their meaning: undo to the sent drawing, missed 
   assert.equal(sheets.signature(state), signature, "an eraser that misses everything changes nothing"); assert.equal(sheets.pending(state), false);
   sheets.setColor("#ff0000"); assert.notEqual(sheets.signature(state), signature); assert.equal(sheets.pending(state), true);
 });
+it("D1a: toggleBlank hides reference, flips ref/blank signature and pending reversibly, and no-ops without background", () => {
+  const reasons: PublishReason[] = [];
+  const sheets = new Sheets(reason => reasons.push(reason), () => {});
+  const state = sheets.session("p", "practice");
+  sheets.create(state, { ...blank, palette: "dark" });
+  const s1 = stroke(10), s2 = stroke(60);
+  sheets.update(state, [s1, s2]);
+  sheets.setPan(state, { x: 15, y: -25 });
+  const initialSig = sheets.signature(state);
+  assert.match(initialSig, /:dark:ref:/);
+  sheets.accepted(sheets.capture(state)!);
+  assert.equal(sheets.pending(state), false);
+
+  reasons.length = 0;
+  const revBefore = state.draft!.revision;
+  sheets.toggleBlank(state);
+  assert.deepEqual(reasons, ["sheet"]);
+  assert.equal(state.draft!.hideBackground, true);
+  assert.equal(state.draft!.revision, revBefore + 1);
+  assert.deepEqual(state.draft!.strokes, [s1, s2]);
+  assert.deepEqual(state.pan, { x: 15, y: -25 });
+  assert.equal(state.draft!.height, blank.height);
+  assert.match(sheets.signature(state), /:dark:blank:/);
+  assert.equal(sheets.pending(state), true);
+  assert.equal(sheets.capture(state)!.sendImage, true);
+
+  sheets.toggleBlank(state);
+  assert.equal(state.draft!.hideBackground, false);
+  assert.equal(sheets.signature(state), initialSig);
+  assert.equal(sheets.pending(state), false);
+
+  const emptyBg = sheets.session("b", "teaching");
+  sheets.create(emptyBg, { ...blank, background: "", width: 0, height: 0 });
+  const draftBefore = emptyBg.draft; reasons.length = 0;
+  sheets.toggleBlank(emptyBg);
+  assert.equal(emptyBg.draft, draftBefore);
+  assert.deepEqual(reasons, []);
+});
+it("D1b: Blank survives palette switch, restores pending=false on original palette+unblank, and resets on new pose", () => {
+  const sheets = new Sheets(() => {}, () => {});
+  const state = sheets.session("p", "practice");
+  sheets.observePoses(state, ["pose1"], true);
+  sheets.create(state, { ...blank, palette: "dark" });
+  sheets.update(state, [stroke(10), stroke(40)]);
+  sheets.accepted(sheets.capture(state)!);
+  assert.equal(sheets.pending(state), false);
+
+  sheets.toggleBlank(state);
+  assert.equal(state.draft!.hideBackground, true);
+  assert.equal(sheets.pending(state), true);
+
+  const id = state.draft!.id;
+  sheets.setPalette("#000000", "light", new Map([[state, { id, background: "light-ref", backgroundColor: "#ffffff" }]]));
+  assert.equal(state.draft!.hideBackground, true);
+  assert.equal(state.draft!.backgroundColor, "#ffffff");
+  assert.equal(state.draft!.color, "#000000");
+  assert.equal(state.draft!.palette, "light");
+  assert.equal(sheets.pending(state), true);
+
+  sheets.setPalette("#ffffff", "dark", new Map([[state, { id, background: blank.background, backgroundColor: blank.backgroundColor }]]));
+  assert.equal(state.draft!.hideBackground, true);
+  assert.equal(sheets.pending(state), true);
+  sheets.toggleBlank(state);
+  assert.equal(state.draft!.hideBackground, false);
+  assert.equal(sheets.pending(state), false);
+
+  sheets.setTool(state, "arrow");
+  assert.equal(state.tool, "arrow");
+  sheets.observePoses(state, ["pose1", "pose2"]);
+  assert.equal(state.draft, undefined);
+  assert.equal(state.tool, "pen");
+});
+it("D3: mixed pen/line/arrow strokes preserve Clear/Undo pending and ink state", () => {
+  const { sheets, state } = fixture("practice");
+  const freehand = stroke(10);
+  const line: Stroke = { tool: "pen", points: [{ x: 0, y: 50, pressure: .5 }, { x: 100, y: 50, pressure: .5 }] };
+  const arr: Stroke = { tool: "arrow", points: [{ x: 0, y: 100, pressure: .5 }, { x: 100, y: 100, pressure: .5 }] };
+  sheets.update(state, [freehand, line, arr]);
+  assert.equal(state.draft!.hasInk, true);
+  assert.equal(sheets.pending(state), true);
+  sheets.clear(state);
+  assert.equal(state.draft!.hasInk, false);
+  assert.equal(sheets.pending(state), false);
+  sheets.undo(state);
+  assert.equal(state.draft!.hasInk, true);
+  assert.equal(sheets.pending(state), true);
+});

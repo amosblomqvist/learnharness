@@ -102,7 +102,8 @@ export async function captureBackground(root: HTMLElement | undefined, slots: re
 export async function exportSheet(captured: Capture, signal: AbortSignal): Promise<{ type: "image"; mimeType: "image/png"; data: string }> {
   signal.throwIfAborted();
   const draft = captured.draft;
-  const bounds = exportBounds(draft.width, draft.height, draft.strokes);
+  const showBg = !!draft.background && !draft.hideBackground;
+  const bounds = exportBounds(showBg ? draft.width : 0, showBg ? draft.height : 0, draft.strokes);
   if (!bounds) throw new Error("No visible ink could be captured. Your drawing has been kept.");
   const raster = exportRaster(bounds, draft.pixelRatio, captured.imageScale);
   const ink = document.createElement("canvas"); ink.width = raster.width; ink.height = raster.height;
@@ -112,7 +113,7 @@ export async function exportSheet(captured: Capture, signal: AbortSignal): Promi
   const context = combined.getContext("2d");
   if (!context) throw new Error("Could not export your drawing. Your drawing has been kept.");
   context.fillStyle = draft.backgroundColor; context.fillRect(0, 0, combined.width, combined.height);
-  if (draft.background) {
+  if (showBg) {
     const image = new Image(); image.src = draft.background;
     await abortable(image.decode(), signal);
     const reference = referenceBounds(draft.width, draft.height);

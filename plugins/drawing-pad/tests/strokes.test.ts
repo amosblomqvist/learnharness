@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { inkSignature, liveBounds, strokeBounds, strokeWidth, visibleStrokes, visibleUnderEraser, type Point, type Stroke } from "../src/strokes.ts";
+import { arrowHeadPoints, inkSignature, isInkStroke, liveBounds, strokeBounds, strokeSegments, strokeWidth, visibleStrokes, visibleUnderEraser, type Point, type Stroke } from "../src/strokes.ts";
 const point = (x: number, y = 0, pressure = .5): Point => ({ x, y, pressure });
 const pen = (points: Point[]): Stroke => ({ tool: "pen", points });
+const arrow = (points: Point[]): Stroke => ({ tool: "arrow", points });
 const erase = (points: Point[]): Stroke => ({ tool: "eraser", points });
 
 it("uses reference pressure widths, including fixed mouse pressure", () => {
@@ -199,4 +200,61 @@ it("measures committed and live bounds including each segment's half width", () 
 it("never returns the input history array", () => {
   const history = [pen([point(0)]), pen([point(50)])];
   assert.notEqual(visibleStrokes(history), history); assert.notEqual(visibleStrokes([...history]), history);
+});
+it("computes arrowhead wings at +/-pi/6 and rejects 0-length or non-finite inputs (D2)", () => {
+  assert.equal(isInkStroke(pen([point(0)])), true);
+  assert.equal(isInkStroke(arrow([point(0), point(50)])), true);
+  assert.equal(isInkStroke(erase([point(0)])), false);
+  assert.equal(isInkStroke({ tool: "clear", points: [] }), false);
+
+  const a = point(0, 0, 0.5), b = point(100, 0, 0.75);
+  const wings = arrowHeadPoints(a, b);
+  assert.ok(wings);
+  const expectedLen = Math.min(Math.max(10, strokeWidth(a, b) * 4), 100 * 0.45);
+  for (const [wing, sign] of [[wings[0], -1], [wings[1], 1]] as const) {
+    assert.ok(Math.abs(wing.x - (100 - expectedLen * Math.cos(sign * Math.PI / 6))) < 1e-9);
+    assert.ok(Math.abs(wing.y - (0 - expectedLen * Math.sin(sign * Math.PI / 6))) < 1e-9);
+    assert.equal(wing.pressure, 0.75);
+  }
+
+  for (const [p1, p2] of [
+    [point(10, 10), point(10, 10)],
+    [point(0, 0), point(1e-4, 0)],
+    [point(NaN, 0), point(100, 0)],
+    [point(0, 0), point(100, Infinity)],
+    [point(0, 0, NaN), point(100, 0, 0.5)],
+    [point(0, 0, 0.5), point(100, 0, Infinity)],
+  ] as const) {
+    assert.equal(arrowHeadPoints(p1, p2), undefined);
+  }
+});
+it("strokeSegments preserves pen i=0 dot, 1-point arrow dot, and 2-point arrow wings", () => {
+  const p0 = point(5, 6), p1 = point(105, 6);
+  assert.deepEqual(strokeSegments(pen([p0, p1])), [[p0, p0], [p0, p1]]);
+  assert.deepEqual(strokeSegments(arrow([p0])), [[p0, p0]]);
+  const segs = strokeSegments(arrow([p0, p1]));
+  assert.equal(segs.length, 3);
+  assert.deepEqual(segs[0], [p0, p1]);
+  assert.deepEqual(segs[1]![0], p1);
+  assert.deepEqual(segs[2]![0], p1);
+  assert.deepEqual(strokeSegments(arrow([p0, p0])), [[p0, p0]]);
+});
+it("erasing only an arrowhead wing removes the arrow while preserving other strokes, Undo and Clear (D3)", () => {
+  const freehand = pen([point(0, 100), point(40, 120), point(80, 100)]);
+  const shiftLine = pen([point(0, 200), point(100, 200)]);
+  const arr = arrow([point(0, 0), point(100, 0)]);
+  const wings = arrowHeadPoints(arr.points[0]!, arr.points[1]!)!;
+  // Touch outside shaft contact (shaft is y=0, contact radius=13.5) near wing tip (y ~= +6, so y=18 is within 12+1.5 of wing tip, >13.5 from shaft).
+  const wingTouch = erase([point(wings[0].x, wings[0].y + 12)]);
+  assert.ok(Math.abs(wings[0].y + 12) > 15, "eraser is outside shaft contact radius");
+  const afterErase = [freehand, shiftLine, arr, wingTouch];
+  assert.deepEqual(visibleStrokes(afterErase), [freehand, shiftLine]);
+  assert.deepEqual(visibleStrokes(afterErase.slice(0, -1)), [freehand, shiftLine, arr], "Undo restores arrow");
+  const cleared: Stroke[] = [freehand, shiftLine, arr, { tool: "clear", points: [] }];
+  assert.deepEqual(visibleStrokes(cleared), []);
+  assert.deepEqual(visibleStrokes(cleared.slice(0, -1)), [freehand, shiftLine, arr], "Undo restores mixed strokes after Clear");
+
+  const box = strokeBounds(arr);
+  assert.ok(box.top < -6 && box.bottom > 6, "strokeBounds includes arrowhead wings");
+  assert.deepEqual(liveBounds(arr), box);
 });
