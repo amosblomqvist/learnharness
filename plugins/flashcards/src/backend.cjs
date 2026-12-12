@@ -14,7 +14,8 @@ const resultSchema = {
     } } },
   },
 };
-const estimate = (input) => Math.ceil(Buffer.byteLength(instructions + JSON.stringify(resultSchema) + promptFor(input), 'utf8') / 3) + 256;
+const MAX_CUSTOM_INSTRUCTIONS = 1000;
+const estimate = (input, customInstructions) => Math.ceil(Buffer.byteLength(instructions + JSON.stringify(resultSchema) + promptFor(input, customInstructions), 'utf8') / 3) + 256;
 const fingerprint = (input) => createHash('sha256').update(JSON.stringify(input)).digest('hex');
 const activeBatch = (s) => s.batches.findLast(b => ['running', 'cancelling'].includes(b.status));
 const memberships = (s, id) => s.decks.filter(d => d.propositionIds.includes(id)).map(d => d.id);
@@ -23,10 +24,20 @@ const reviewConfiguration = s => fingerprint({ retention: s.retention, learningS
 const fail = (message) => { throw new Error(message); };
 function requiredText(value, label) { if (typeof value !== 'string' || !value.trim()) fail(`${label} must not be blank.`); return value; }
 function validateSettings(patch, old) {
-  const allowed = new Set(['retention', 'learningSteps', 'relearningSteps', 'dayStart', 'chunkBudget', 'modelOverride', 'thinkingOverride']);
+  const allowed = new Set(['retention', 'learningSteps', 'relearningSteps', 'dayStart', 'chunkBudget', 'modelOverride', 'thinkingOverride', 'customInstructions']);
   for (const key of Object.keys(patch)) if (!allowed.has(key)) fail(`Unsupported setting: ${key}`);
   const s = { ...old, ...patch };
   if (s.thinkingOverride === null) delete s.thinkingOverride;
+  if (s.customInstructions === null || s.customInstructions === undefined) delete s.customInstructions;
+  if (s.customInstructions !== undefined) {
+    if (typeof s.customInstructions !== 'string') fail('Custom instructions must be text.');
+    if (typeof s.customInstructions.isWellFormed === 'function' && !s.customInstructions.isWellFormed()) fail('Custom instructions must contain valid Unicode.');
+    if (/(?!\r|\n|\t)\p{Cc}/u.test(s.customInstructions)) fail('Custom instructions must not contain control characters.');
+    const normalized = s.customInstructions.replace(/\r\n?/g, '\n').trim();
+    if (normalized.length > MAX_CUSTOM_INSTRUCTIONS) fail(`Custom instructions must be at most ${MAX_CUSTOM_INSTRUCTIONS} characters.`);
+    if (normalized) s.customInstructions = normalized;
+    else delete s.customInstructions;
+  }
   if (!Number.isFinite(s.retention) || s.retention < .7 || s.retention > .99) fail('Desired retention must be between 70% and 99%.');
   for (const key of ['learningSteps', 'relearningSteps']) {
     if (!Array.isArray(s[key]) || !s[key].length || s[key].some((v, i, a) => !Number.isSafeInteger(v) || v < 1 || v >= 1440 || (i > 0 && v <= a[i - 1]))) fail('Use nonempty, increasing whole-minute steps shorter than one day.');
@@ -368,14 +379,15 @@ function activate(ctx) {
     if (activeBatch(store.get())) fail('A generation batch is already active.');
     const resolved = await resolveModel(store.get().settings);
     const state = store.get(), chunks = pack(graphNow(), propositionIds, state);
-    const plans = chunks.map(input => ({ input, prompt: promptFor(input), tokens: estimate(input) }));
+    const customInstructions = state.settings.customInstructions;
+    const plans = chunks.map(input => ({ input, prompt: promptFor(input, customInstructions), tokens: estimate(input, customInstructions) }));
     const id = randomUUID();
     preflights.set(id, { kind: 'graph', revision: state.revision, settingsHash: fingerprint(state.settings), model: resolved.spec, plans, createdAt: Date.now() });
     for (const [key, value] of preflights) if (Date.now() - value.createdAt > 600000) preflights.delete(key);
     return { id, chunkCount: plans.length, propositionCount: new Set(propositionIds).size, estimatedTokens: plans.reduce((n, p) => n + p.tokens, 0), modelLabel: resolved.entry.name };
   });
   function rememberFilePlan(file, resolved, state, source, ranges, retryOf) {
-    const plans = fileGeneration.prepareFileChunks({ name: file.name, markdown: file.markdown, chunkBudget: state.settings.chunkBudget, ...(ranges ? { ranges } : {}) });
+    const plans = fileGeneration.prepareFileChunks({ name: file.name, markdown: file.markdown, chunkBudget: state.settings.chunkBudget, ...(state.settings.customInstructions ? { customInstructions: state.settings.customInstructions } : {}), ...(ranges ? { ranges } : {}) });
     const id = randomUUID(), sourceId = source?.id ?? randomUUID(), deckId = source?.deckId ?? randomUUID();
     preflights.set(id, { kind: 'file', file, sourceId, deckId, retryOf, revision: state.revision, settingsHash: fingerprint(state.settings), model: resolved.spec, plans, createdAt: Date.now() });
     for (const [key, value] of preflights) if (Date.now() - value.createdAt > 600000) preflights.delete(key);
@@ -560,7 +572,9 @@ function activate(ctx) {
       p.schedule = scheduler.rate(before, rating, now, s.settings);
       p.learningCueId = [1, 3].includes(p.schedule.state) ? c.id : null;
       p.firstReviewedAt ??= now; c.latestRating = rating; c.lastReviewedAt = now; p.version++;
-      s.reviews.push({ id: randomUUID(), requestId, ticketId, propositionId: p.id, cueId: c.id, rating, at: now, before, after: p.schedule, introduced, deckIds: introduced ? memberships(s, p.id) : [], settings: structuredClone(s.settings) });
+      const reviewSettings = { ...s.settings };
+      delete reviewSettings.customInstructions;
+      s.reviews.push({ id: randomUUID(), requestId, ticketId, propositionId: p.id, cueId: c.id, rating, at: now, before, after: p.schedule, introduced, deckIds: introduced ? memberships(s, p.id) : [], settings: structuredClone(reviewSettings) });
     });
     tickets.delete(ticketId); return { ok: true };
   });
