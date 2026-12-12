@@ -7,7 +7,8 @@ import os from "node:os";
 import path from "node:path";
 import { after, describe, it } from "node:test";
 import { Type } from "typebox";
-import { createAssistantMessageEventStream, createFauxCore, fauxAssistantMessage, fauxToolCall, type TranscriptContext } from "@earendil-works/pi-ai";
+import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import { createAssistantMessageEventStream, createFauxCore, createProvider, fauxAssistantMessage, fauxToolCall, type StreamFunction, type TranscriptContext } from "@earendil-works/pi-ai";
 import type { PiEngine } from "../src/agent/models.ts";
 import type { LhMessage, SideChatThread } from "../src/core/index.ts";
 
@@ -21,15 +22,15 @@ const { chatStore } = await import("../src/store/chats.ts");
 const { createSideChatService } = await import("../src/server/side-chat.ts");
 const { handleChatRequest } = await import("../src/server/chat-handler.ts");
 const { createTeacherAgent, composeInstructions } = await import("../src/agent/teacher-agent.ts");
-const { projectedContextTokens } = await import("../src/server/compaction.ts");
+const { awaitCompaction, projectedContextTokens } = await import("../src/server/compaction.ts");
 const { runningTurn } = await import("../src/server/turn-runs.ts");
 const { buildAnswer, normalizeOptions, resolveCorrect } = await import("../src/core/question-core.ts");
 const { sideConversationEntries, sideSegmentId } = await import("../src/core/side-chat.ts");
-const { newUserMessage } = await import("../src/core/native-messages.ts");
+const { newUserMessage, toLlmMessages } = await import("../src/core/native-messages.ts");
 const { catalogContextLimits } = await import("../src/server/model-catalog.ts");
 const { retryDrops } = await import("../src/core/input-events.ts");
 const { SIDE_CONTEXT_BUDGET_ERROR, sideBudgetRetryDrops } = await import("../src/server/side-context-budget.ts");
-const { newCompactionMarker, estimateContextTokens, compactionCutIndex } = await import("../src/core/compaction.ts");
+const { activeCompactionOf, newCompactionMarker, estimateContextTokens, estimateTokens, compactionCutIndex, KEEP_RECENT_TOKENS } = await import("../src/core/compaction.ts");
 const { piModels } = await import("../src/agent/models.ts");
 const { readSettings, writeSettings } = await import("../src/store/settings.ts");
 const { collectCitations, serializeCitation } = await import("../src/core/citations.ts");
@@ -630,6 +631,191 @@ describe("append-only main-request delivery", () => {
 		assert.equal(saved.messages.filter((message) => message.role === "custom" && message.customType === "side-question").length,
 			batch.length * 2 + (phase === "first" ? 0 : 2));
 		assert.deepEqual(sideConversationEntries(saved), []);
+	});
+
+	it("retries an internal budget refusal after a large tool result by compacting onto the tool call instead of the failed assistant", async () => {
+		const previousSettings = readSettings();
+		const providerId = "compaction-retry-fixture";
+		const summaryFaux = createFauxCore({});
+		const entry = { ...summaryFaux.getModel(), provider: providerId, id: "retry-model" };
+		summaryFaux.setResponses([fauxAssistantMessage("Compact summary of older lesson.")]);
+		let summaryCalls = 0;
+		const summaryStream: StreamFunction = (model, context, options) => {
+			summaryCalls++;
+			return summaryFaux.streamSimple(model, context, options);
+		};
+		piModels().setProvider(createProvider({
+			id: providerId,
+			models: [entry],
+			auth: { apiKey: { name: "fixture", resolve: async () => ({ auth: {} }) } },
+			api: { stream: summaryStream, streamSimple: summaryStream },
+		}));
+		const f = fixture();
+		const prompt = Math.ceil(composeInstructions("teacher").length / 4);
+		const threshold = prompt + 70_000;
+		writeSettings({ compaction: { thresholdTokens: threshold }, graph: { enabled: false } });
+		const env: Record<string, string | undefined> = process.env;
+		const originalNodeEnv = env.NODE_ENV;
+		try {
+			chatStore.saveSettings(f.chatId, { model: { provider: providerId, id: entry.id } });
+			const base = chatStore.getChat(f.chatId)!.messages;
+			const oldLesson = { ...newUserMessage(`OLD LESSON HISTORY ${"O".repeat(160_000)}`), id: "old_lesson" };
+			chatStore.saveMessages(f.chatId, [oldLesson, ...base.slice(1)]);
+			const threads: SideChatThread[] = [{
+				id: "side_compaction_retry",
+				anchor: f.anchor,
+				open: true,
+				createdAt: at,
+				messages: [
+					{ id: "sq_retry", role: "user", text: `PENDING SIDE QUESTION ${"Q".repeat(30_000)}`, at },
+					{ id: "sa_retry", role: "assistant", text: `PENDING SIDE ANSWER ${"A".repeat(30_000)}`, at },
+				],
+			}];
+			const teacherStream = (
+				replyFor: (call: number) => ReturnType<typeof fauxAssistantMessage>,
+				recorded: TranscriptContext[],
+			): PiEngine["streamFn"] => (_model, context) => {
+				recorded.push(structuredClone(context));
+				const stream = createAssistantMessageEventStream();
+				const reply = replyFor(recorded.length);
+				const message = { ...reply, provider: entry.provider, api: entry.api, model: entry.id };
+				queueMicrotask(() => {
+					stream.push({ type: "done", reason: message.stopReason as "stop" | "toolUse", message });
+					stream.end(message);
+				});
+				return stream;
+			};
+
+			let reads = 0;
+			const initialContexts: TranscriptContext[] = [];
+			const initial = await handleChatRequest(
+				new Request("http://offline.test/api/chat", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ chatId: f.chatId, input: { type: "answer", toolCallId: "check", answer: gradedAnswer() } }),
+				}),
+				(opts) => createTeacherAgent(undefined, {
+					...opts,
+					engine: {
+						...opts.engine!,
+						streamFn: teacherStream(
+							() => fauxAssistantMessage([fauxToolCall("offline_read", {}, { id: "large_read" })], { stopReason: "toolUse" }),
+							initialContexts,
+						),
+					},
+					tools: {
+						offline_read: {
+							name: "offline_read",
+							label: "Offline read",
+							description: "Synthetic large tool",
+							parameters: Type.Object({}),
+							execute: async () => {
+								reads++;
+								chatStore.updateSideChats(f.chatId, () => threads);
+								return {
+									content: [{ type: "text", text: `LARGE COMPLETED TOOL WORK ${"R".repeat((KEEP_RECENT_TOKENS + 2_000) * 4)}` }],
+									details: null,
+								};
+							},
+						},
+					},
+				}),
+				f.service,
+			);
+			assert.equal(initial.status, 200);
+			const initialTurn = runningTurn(f.chatId);
+			if (initialTurn) await new Response(initialTurn.subscribe()).text();
+			assert.equal(initialContexts.length, 1);
+			assert.equal(reads, 1);
+
+			const stopped = chatStore.getChat(f.chatId)!;
+			const toolCallMsg = stopped.messages.find((message) =>
+				message.role === "assistant" && message.content.some((block) => block.type === "toolCall" && block.id === "large_read"),
+			);
+			const toolResultMsg = stopped.messages.find((message) =>
+				message.role === "toolResult" && message.toolCallId === "large_read",
+			);
+			assert.ok(toolCallMsg, "completed tool call is persisted");
+			assert.ok(toolResultMsg, "large tool result is persisted");
+			assert.ok(estimateTokens([toolResultMsg]) >= KEEP_RECENT_TOKENS, "tool result exceeds KEEP_RECENT_TOKENS");
+			const failure = stopped.messages.at(-1)!;
+			assert.equal(failure.role, "assistant");
+			if (failure.role === "assistant") {
+				assert.equal(failure.stopReason, "error");
+				assert.equal(failure.errorMessage, SIDE_CONTEXT_BUDGET_ERROR);
+			}
+			assert.equal(sideConversationEntries(stopped).length, 2, "pending side exchanges remain undelivered");
+
+			const retryContexts: TranscriptContext[] = [];
+			const captured: { agentMessages?: AgentMessage[] } = {};
+			let retryResponse: Response;
+			env.NODE_ENV = "development";
+			try {
+				retryResponse = await handleChatRequest(
+					new Request("http://offline.test/api/chat", {
+						method: "POST",
+						headers: { "Content-Type": "application/json" },
+						body: JSON.stringify({ chatId: f.chatId, input: { type: "retry" } }),
+					}),
+					(opts) => {
+						captured.agentMessages = opts.messages ? [...opts.messages] : undefined;
+						return createTeacherAgent(undefined, {
+							...opts,
+							engine: {
+								...opts.engine!,
+								streamFn: teacherStream(() => fauxAssistantMessage("Recovered after compaction."), retryContexts),
+							},
+						});
+					},
+					f.service,
+				);
+			} finally {
+				if (originalNodeEnv === undefined) delete env.NODE_ENV;
+				else env.NODE_ENV = originalNodeEnv;
+			}
+			assert.equal(retryResponse.status, 200);
+			const retryTurn = runningTurn(f.chatId);
+			if (retryTurn) await new Response(retryTurn.subscribe()).text();
+
+			assert.equal(summaryCalls, 1, "Retry preflight runs compaction once");
+			const saved = chatStore.getChat(f.chatId)!;
+			const marker = activeCompactionOf(saved.messages);
+			assert.ok(marker, "preflight compaction appends a compaction marker");
+			assert.equal(marker.details.firstKeptMessageId, toolCallMsg.id, "cut lands on the tool call instead of the failed assistant");
+
+			const retryAgentMessages = captured.agentMessages;
+			assert.ok(retryAgentMessages, "Retry constructs agent context after preflight compaction");
+			const beforeLlm = toLlmMessages(stopped.messages);
+			const retryLlm = toLlmMessages(retryAgentMessages);
+			assert.ok(estimateTokens(retryLlm) < estimateTokens(beforeLlm), "compaction shrinks toLlmMessages(agentMessages)");
+			assert.ok(
+				retryLlm.some((message) => message.role === "assistant" && message.content.some((block) => block.type === "toolCall" && block.id === "large_read")),
+				"retained model context preserves the completed tool call",
+			);
+			assert.ok(
+				retryLlm.some((message) => message.role === "toolResult" && message.toolCallId === "large_read"),
+				"retained model context preserves the large tool result",
+			);
+			assert.ok(!JSON.stringify(retryLlm).includes("OLD LESSON HISTORY"), "pre-cut history is omitted from model context");
+
+			assert.equal(retryContexts.length, 1, "Retry dispatches and succeeds on the same model");
+			assert.equal(reads, 1, "completed tool is not replayed on Retry");
+			const retryWire = JSON.stringify(retryContexts[0]!.messages);
+			assert.match(retryWire, /LARGE COMPLETED TOOL WORK/);
+			assert.match(retryWire, /PENDING SIDE QUESTION/);
+			assert.match(retryWire, /PENDING SIDE ANSWER/);
+			assert.doesNotMatch(retryWire, /OLD LESSON HISTORY/);
+			const finalMessage = saved.messages.at(-1)!;
+			assert.equal(finalMessage.role, "assistant");
+			if (finalMessage.role === "assistant") assert.equal(finalMessage.stopReason, "stop");
+			assert.deepEqual(sideConversationEntries(saved), [], "all pending side exchanges are delivered");
+		} finally {
+			if (originalNodeEnv === undefined) delete env.NODE_ENV;
+			else env.NODE_ENV = originalNodeEnv;
+			await awaitCompaction(f.chatId);
+			writeSettings(previousSettings ?? {});
+			piModels().deleteProvider(providerId);
+		}
 	});
 
 	it("does not charge usage marked as never admitted", async () => {

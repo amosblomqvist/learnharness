@@ -194,6 +194,89 @@ describe("compactionCutIndex", () => {
 	it("whole history within budget keeps everything (zero cut)", () => {
 		assert.equal(compactionCutIndex([newUserMessage("hi")], 100), 0);
 	});
+
+	const failedAssistant = (id: string, stopReason: "error" | "aborted", text = ""): LhMessage =>
+		({
+			id,
+			role: "assistant",
+			content: text ? [{ type: "text", text }] : [],
+			stopReason,
+			timestamp: 3,
+		}) as never;
+
+	const planBlock = (id: string): LhMessage =>
+		({ id, role: "custom", customType: "plan-block", content: "", display: true, details: {}, timestamp: 3 }) as never;
+
+	it("does not land on a trailing errored assistant after an oversized tool result", () => {
+		const messages = [
+			big("u0", 16),
+			assistantWithCall("a_tool", "call_big"),
+			resultFor("call_big", "r".repeat(20_000)),
+			failedAssistant("a_fail", "error"),
+		];
+		const cut = compactionCutIndex(messages, 4_000);
+		assert.equal(cut, 1);
+		assert.equal(messages[cut]!.id, "a_tool");
+	});
+
+	it("skips a trailing aborted assistant with large partial text for both cut points and tail budget", () => {
+		const oversizedResult = [
+			big("u0", 16),
+			assistantWithCall("a_tool", "call_big"),
+			resultFor("call_big", "r".repeat(20_000)),
+			failedAssistant("a_abort", "aborted", "p".repeat(40_000)),
+		];
+		const oversizedCut = compactionCutIndex(oversizedResult, 4_000);
+		assert.equal(oversizedCut, 1);
+		assert.equal(oversizedResult[oversizedCut]!.id, "a_tool");
+
+		const smallResult = [
+			big("u0", 16),
+			big("u1", 8),
+			assistantWithCall("a_tool", "call_small"),
+			resultFor("call_small", "ok"),
+			failedAssistant("a_abort", "aborted", "p".repeat(40_000)),
+		];
+		const smallCut = compactionCutIndex(smallResult, 2_000);
+		assert.equal(smallCut, 1, "aborted partial text must not exhaust keepRecentTokens or drop real turns");
+		assert.equal((smallResult[smallCut] as { content: string }).content.startsWith("u1"), true);
+	});
+
+	it("never lands on a failed assistant before a user turn, even across adjacent plan-block metadata", () => {
+		const direct = [big("u0", 16), failedAssistant("a_fail", "error"), big("u1", 16)];
+		assert.equal(compactionCutIndex(direct, 2_000), 2);
+		assert.notEqual(direct[compactionCutIndex(direct, 2_000)]!.id, "a_fail");
+
+		const withPlanBlock = [big("u0", 16), failedAssistant("a_fail", "error"), planBlock("pb1"), big("u1", 16)];
+		const planCut = compactionCutIndex(withPlanBlock, 2_000);
+		assert.equal(planCut, 2, "metadata sweep keeps the plan block but stops before the failed assistant");
+		assert.notEqual(withPlanBlock[planCut]!.id, "a_fail");
+
+		const withLargeErrorText = [
+			big("u0", 16),
+			big("u1", 16),
+			failedAssistant("a_fail", "error", "e".repeat(20_000)),
+			newUserMessage("short"),
+		];
+		const errorTextCut = compactionCutIndex(withLargeErrorText, 2_000);
+		assert.equal(errorTextCut, 1, "failed assistant text neither becomes the cut nor consumes tail budget");
+	});
+
+	it("returns start safely when all suffix candidates are failed or aborted assistants", () => {
+		assert.equal(compactionCutIndex([failedAssistant("a_fail", "error")], 100), 0);
+		assert.equal(
+			compactionCutIndex([failedAssistant("a_fail", "error"), failedAssistant("a_abort", "aborted", "partial")], 100),
+			0,
+		);
+		const prevFailed = failedAssistant("a_prev_fail", "error");
+		const marker = newCompactionMarker("prev summary", {
+			firstKeptMessageId: prevFailed.id,
+			tokensBefore: 100_000,
+			at: "t",
+		});
+		const chained = [big("u0", 8), prevFailed, marker, failedAssistant("a_abort", "aborted", "partial")];
+		assert.equal(compactionCutIndex(chained, 100), 1);
+	});
 });
 
 // ─── the marker + the active scan ───────────────────────────────────────────
