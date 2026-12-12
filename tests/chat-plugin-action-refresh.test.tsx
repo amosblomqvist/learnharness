@@ -13,13 +13,15 @@ for (const thinking of [false, true]) for (const overflow of [false, true]) test
   let ownerRenders = 0, controller!: InteractionLayersController;
   // Count the actual component function without replacing its hooks or children.
   const TrackedChat = new Proxy(Chat, { apply(target, self, args) { ownerRenders++; return Reflect.apply(target, self, args); } });
-  const messages: LhMessage[] = [{
-    id: "question", role: "assistant", api: "openai-completions", provider: "fixture", model: "fixture", timestamp: 1,
+  const question = (id: string): LhMessage[] => [{
+    id, role: "assistant", api: "openai-completions", provider: "fixture", model: "fixture", timestamp: 1,
     stopReason: "toolUse", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-    content: [{ type: "text", text: "Unchanged synthetic lesson." }, { type: "toolCall", id: "pending", name: thinking ? "quiz" : "explain", arguments: thinking
+    content: [{ type: "text", text: "Unchanged synthetic lesson." }, { type: "toolCall", id: `pending-${id}`, name: thinking ? "quiz" : "explain", arguments: thinking
       ? { type: "predict", question: "Choose the result", options: [{ label: "One", value: "one" }, { label: "Two", value: "two" }], correctAnswer: "one", explanation: "Fixture" }
       : { question: "Explain the result", correctAnswer: "Fixture" } }],
   }];
+  const questionId = `${thinking ? "thinking" : "answer"}-${overflow ? "overflow" : "inline"}`;
+  let messages = question(questionId);
   function Session() {
     controller = useInteractionLayers();
     return <><KeyboardShortcuts /><TrackedChat chatId="one" title="Synthetic lesson" initialMessages={messages} /></>;
@@ -85,7 +87,14 @@ for (const thinking of [false, true]) for (const overflow of [false, true]) test
     await mounted.render(null);
     assert.equal(mounted.owner.manager.shortcutPageContext(), undefined, "departed Chat must release its shortcut reader");
     await mounted.render(<Session />);
-    assert.equal(editor().textContent, "", "re-entry must not retain the departed form's draft");
+    assert.equal(editor().textContent, "shortcut draft", "reopening the same question restores its draft");
+    const restored = mounted.owner.manager.shortcutPageContext();
+    assert.ok(restored?.surface === "session" && restored.view.input.type === "answer");
+    assert.equal(thinking ? restored.view.input.draft.thinking : restored.view.input.draft.text, "shortcut draft");
+    await mounted.render(null);
+    messages = question(`${questionId}-next`);
+    await mounted.render(<Session />);
+    assert.equal(editor().textContent, "", "a different question must start with an empty draft");
     const context = mounted.owner.manager.shortcutPageContext();
     assert.equal(context?.surface, "session");
     if (context?.surface === "session") { assert.equal(context.view.input.type, "answer"); if (context.view.input.type === "answer") assert.equal(thinking ? context.view.input.draft.thinking : context.view.input.draft.text, ""); }
