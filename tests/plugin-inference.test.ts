@@ -165,6 +165,34 @@ test("every model is explicit and available: missing, unknown, removed keys and 
 	assert.deepEqual(ledger(f.directory), []);
 });
 
+test("a retired model in plugin-owned settings is refused until the plugin saves a replacement", async (t) => {
+	const directory = mkdtempSync(join(tmpdir(), "lh-plugin-retired-model-"));
+	const key = process.env.OPENROUTER_API_KEY;
+	process.env.OPENROUTER_API_KEY = "fixture-openrouter-key";
+	const controller = new AbortController();
+	t.after(() => {
+		controller.abort();
+		if (key === undefined) delete process.env.OPENROUTER_API_KEY;
+		else process.env.OPENROUTER_API_KEY = key;
+		rmSync(directory, { recursive: true, force: true });
+	});
+	const adapter = createPluginInference({ signal: controller.signal, dataDirectory: directory });
+	const settingsFile = join(directory, "settings.json");
+	const readPin = () => (JSON.parse(readFileSync(settingsFile, "utf8")) as { model: PluginModelSpec }).model;
+	const retired = { provider: "openrouter", id: "recursive/flint-v1.0:free" };
+	writeFileSync(settingsFile, JSON.stringify({ model: retired }));
+	await assert.rejects(adapter.inference.complete(request(readPin())), /Selected model unavailable in host catalog/);
+	assert.deepEqual(readPin(), retired, "inference does not rewrite a plugin's saved settings");
+	assert.deepEqual(readdirSync(directory), ["settings.json"], "refusal does not record usage");
+
+	const pick = (await adapter.inference.catalog()).models.find(({ provider, id }) => provider === "openrouter" && id === "recursive/flint-v1.1:free");
+	assert.ok(pick);
+	const repicked = { provider: pick.provider, id: pick.id };
+	writeFileSync(settingsFile, JSON.stringify({ model: repicked }));
+	const { model } = await adapter.engineFor(readPin(), "background");
+	assert.deepEqual({ provider: model.provider, id: model.id }, repicked);
+});
+
 test("runtime rejects unsupported transport/auth/deferred options and invalid numeric values", async (t) => {
 	const f = fixture(t);
 	for (const key of ["apiKey", "headers", "signal", "fetch", "env", "onPayload", "onResponse", "onProviderStreamEvent", "samplingParams", "deferred", "transport", "sessionId", "identity", "telemetry"]) {
