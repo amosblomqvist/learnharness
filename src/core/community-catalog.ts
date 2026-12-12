@@ -26,6 +26,7 @@ export interface CommunityListing {
 	author: string;
 	description: string;
 	repository: string;
+	downloadCount?: number;
 	releases: CommunityRelease[];
 }
 export interface CommunityFeed { schemaVersion: 1; plugins: CommunityListing[] }
@@ -55,11 +56,12 @@ export function parseCommunityFeed(data: unknown, reservedIds: readonly string[]
 	if (feed.schemaVersion !== 1 || !Array.isArray(feed.plugins) || feed.plugins.length > 256) throw new Error("Unsupported community catalog");
 	const ids = new Set(reservedIds);
 	const plugins = feed.plugins.map((value: unknown): CommunityListing => {
-		const { id, name, author, description, repository, releases } = record(value);
+		const { id, name, author, description, repository, releases, downloadCount } = record(value);
 		if (!like(id, /^[a-z0-9]+(?:-[a-z0-9]+)*$/) || id.length > 80 || ids.has(id) || !text(name, 128) || !text(author, 128) || !text(description, 512) || !like(repository, REPOSITORY_PATTERN) || !Array.isArray(releases) || releases.length > 24) throw new Error("Invalid community catalog listing");
 		ids.add(id);
 		const versions = new Set<string>();
-		return { id, name, author, description, repository, releases: releases.map((entry: unknown): CommunityRelease => {
+		const downloads = typeof downloadCount === "number" && Number.isSafeInteger(downloadCount) && downloadCount >= 0 ? { downloadCount } : {};
+		return { id, name, author, description, repository, ...downloads, releases: releases.map((entry: unknown): CommunityRelease => {
 			const { version, apiVersion, minAppVersion, publishedAt, tag, asset, sha256, readme } = record(entry);
 			if (!like(version, versionPattern) || versions.has(version) || typeof apiVersion !== "number" || !Number.isSafeInteger(apiVersion) || apiVersion < 1 || !like(minAppVersion, versionPattern) || !published(publishedAt) || (tag !== version && tag !== `v${version}`) || !like(asset, /^[A-Za-z0-9][A-Za-z0-9._-]{0,123}\.zip$/) || !like(sha256, SHA256_PATTERN)) throw new Error("Invalid community release metadata");
 			versions.add(version);

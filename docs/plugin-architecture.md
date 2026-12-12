@@ -119,6 +119,14 @@ requires a disabled, unchanged catalog build from the same repository, and requi
 restart before explicit Enable. Delisting affects later catalog installs, not existing
 local builds. There is no offline install fallback.
 
+Listings can include an advisory `downloadCount`: a nonnegative safe integer
+counting release ZIP downloads, not unique installs. Missing or malformed counts
+stay unknown; zero is a measured count. Browse shows known counts on cards and
+in details. Its local A–Z / Most downloaded sort does not fetch again or persist
+across openings. Most downloaded sorts measured counts highest first (including
+zero), unknown counts last, and uses A–Z for ties. Download counts do not affect
+compatibility or installation.
+
 A release may declare `readme: { commit, path }`, where the commit is the 40-character
 Git SHA resolved from the release tag and path is a canonical repository-relative README
 file. Opening details fetches that exact file on demand via the app server from

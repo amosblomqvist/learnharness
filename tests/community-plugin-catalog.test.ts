@@ -8,7 +8,7 @@ import * as path from "node:path";
 import { tmpdir } from "node:os";
 import { test, type TestContext } from "node:test";
 import { crc32, deflateRawSync } from "node:zlib";
-import { COMMUNITY_FEED_URL, COMMUNITY_README_IMAGE_LIMIT, COMMUNITY_README_LIMIT, COMMUNITY_README_MARKDOWN_LIMIT, communityReadmeAsset, communityReadmeImagePath, communityRepositoryFile, communityListingReport, compatibleCommunityRelease, parseCommunityFeed, parseCommunityReadme, type CommunityRelease } from "../src/core/community-catalog.ts";
+import { COMMUNITY_FEED_URL, COMMUNITY_README_IMAGE_LIMIT, COMMUNITY_README_LIMIT, COMMUNITY_README_MARKDOWN_LIMIT, communityReadmeAsset, communityReadmeImagePath, communityRepositoryFile, communityListingReport, communityReleaseAsset, compatibleCommunityRelease, parseCommunityFeed, parseCommunityReadme, type CommunityRelease } from "../src/core/community-catalog.ts";
 import { createCommunityPluginCatalog } from "../src/server/community-plugin-catalog.ts";
 import { communityReadmeReferences } from "../src/server/community-readme-references.ts";
 import { createPluginHost, type PluginHostDependencies } from "../src/server/plugin-host.ts";
@@ -18,6 +18,7 @@ import { verifyCommunityPluginPackage } from "../src/server/community-plugin-pac
 import { publishCatalogFiles, removeCatalogFiles } from "../src/server/community-plugin-files.ts";
 import coreIds from "../core-plugins.json";
 import { recoverPluginTaskRecords } from "../src/store/plugin-task-records.ts";
+import { communityReleaseAsset as releaseAsset080, compatibleCommunityRelease as compatibleRelease080, parseCommunityFeed as parseFeed080 } from "./fixtures/community-catalog-v0.8.0/community-catalog.ts";
 
 const id = "fixture-plugin", repo = "example/fixture-plugin";
 const manifest = (version: string, extra = {}) => JSON.stringify({ id, version, name: "Fixture plugin", minAppVersion: "0.7.0", apiVersion: 1, backend: "backend.cjs", main: "main.js", ...extra });
@@ -65,6 +66,7 @@ function fixture(t: TestContext) {
 	t.after(async () => { await Promise.all([...hosts].map(h => h.dispose())); fs.rmSync(root, { recursive: true, force: true }); });
 	let bytes: Buffer = build();
 	let current: CommunityRelease = release(bytes), delisted = false;
+	let downloadCount: unknown;
 	let assetResponse: Response | undefined, readmeResponse: Response | undefined, imageResponse: Response | undefined;
 	const snapshot = { repository: repo, commit: "a".repeat(40), path: "README.md", markdown: "# Fixture README\n\n![Screenshot](screenshot.png)" };
 	const fetched: string[] = [];
@@ -72,7 +74,7 @@ function fixture(t: TestContext) {
 		const url = String(input); fetched.push(url);
 		assert.equal(options?.credentials, "omit");
 		assert.equal(options?.redirect, "manual");
-		if (url === COMMUNITY_FEED_URL) return Response.json({ schemaVersion: 1, plugins: delisted ? [] : [{ id, name: "Fixture plugin", author: "Example", description: "A test fixture", repository: repo, releases: [current] }] });
+		if (url === COMMUNITY_FEED_URL) return Response.json({ schemaVersion: 1, plugins: delisted ? [] : [{ id, name: "Fixture plugin", author: "Example", description: "A test fixture", repository: repo, downloadCount, releases: [current] }] });
 		if (url === communityReadmeAsset(id, current.sha256)) return readmeResponse ?? Response.json(snapshot);
 		if (current.readme && url === communityRepositoryFile(repo, current.readme.commit, current.readme.path)) return readmeResponse ?? new Response(snapshot.markdown);
 		if (current.readme && url === communityRepositoryFile(repo, current.readme.commit, "docs/screenshot.png")) return imageResponse ?? new Response(Uint8Array.from(png));
@@ -87,6 +89,7 @@ function fixture(t: TestContext) {
 		uninstall(revision = host.list().find(p => p.id === id)?.revision ?? "a".repeat(64), repository = repo) { return catalog.uninstall(id, new Request(request(), { method: "DELETE", body: JSON.stringify({ revision, repository }) })); },
 		setBuild(zipBytes: Buffer, version?: string) { bytes = zipBytes; current = release(bytes, version); },
 		setResponse(response?: Response) { assetResponse = response; }, delist() { delisted = true; },
+		setDownloadCount(value: unknown) { downloadCount = value; },
 		readme(sha256 = current.sha256, pluginId = id) { return catalog.readme(pluginId, new Request(`${request().url}/${pluginId}?sha256=${sha256}`)); },
 		setReadme(response?: Response) { readmeResponse = response; }, snapshot,
 		pinReadme(commit = snapshot.commit, path = "docs/README.md") { current = { ...current, readme: { commit, path } }; },
@@ -109,6 +112,44 @@ test("compatible release selection and listing reports work without a local cata
 	assert.throws(() => parseCommunityFeed({ schemaVersion: 1, plugins: [{ ...listing, repository: "../bad" }] }));
 	assert.throws(() => parseCommunityFeed({ schemaVersion: 1, plugins: [listing, listing] }));
 	assert.throws(() => parseCommunityFeed({ schemaVersion: 1, plugins: [{ ...listing, id: coreIds[0] }] }, coreIds));
+});
+
+test("download count is advisory: only nonnegative safe integers survive parsing", () => {
+	const listing = { id, repository: repo, name: "Fixture", author: "Example", description: "Fixture", releases: [release(build())] };
+	const parse = (downloadCount: unknown) => parseCommunityFeed({ schemaVersion: 1, plugins: [{ ...listing, downloadCount }] }).plugins[0];
+	for (const count of [0, 1, 1500, Number.MAX_SAFE_INTEGER]) assert.deepEqual(parse(count), { ...listing, downloadCount: count });
+	for (const count of [undefined, null, false, "1500", {}, [], -1, 1.5, Number.MAX_SAFE_INTEGER + 1, Infinity, NaN]) assert.deepEqual(parse(count), listing);
+});
+
+test("the released 0.8.0 consumer ignores advisory metadata and keeps the same compatible release and pins", () => {
+	const pinned = { ...release(build()), readme: { commit: "b".repeat(40), path: "docs/README.md" } };
+	const future = { ...release(build("2.0.0"), "2.0.0"), minAppVersion: "1.0.0" };
+	const listing = { id, repository: repo, name: "Fixture", author: "Example", description: "Fixture", releases: [future, pinned] };
+	const feed = { schemaVersion: 1, plugins: [{ ...listing, downloadCount: 1234 }] };
+	const old = parseFeed080(feed).plugins[0]!;
+	const current = parseCommunityFeed(feed).plugins[0]!;
+	assert.deepEqual(old, listing);
+	assert.deepEqual(current, { ...listing, downloadCount: 1234 });
+	const oldRelease = compatibleRelease080(old, "0.8.0", 1)!;
+	const currentRelease = compatibleCommunityRelease(current, "0.8.0", 1)!;
+	assert.deepEqual(oldRelease, pinned);
+	assert.deepEqual(currentRelease, pinned);
+	assert.equal(communityReleaseAsset(current, currentRelease), releaseAsset080(old, oldRelease));
+});
+
+test("Browse offers advisory counts without changing install admission or ZIP selection", async t => {
+	const f = fixture(t);
+	f.setDownloadCount(0);
+	assert.equal((await f.browse()).status, 409);
+	assert.deepEqual(f.fetched, []);
+	await f.host.setCommunityEnabled(true);
+	const { body } = await f.browse();
+	assert.equal(body.offers[0].listing.downloadCount, 0);
+	assert.equal(body.offers[0].action, "Install");
+	f.setDownloadCount("malformed");
+	assert.equal((await f.install()).status, 200);
+	assert.deepEqual(f.fetched, [COMMUNITY_FEED_URL, COMMUNITY_FEED_URL, `https://github.com/${repo}/releases/download/v1.0.0/fixture.zip`]);
+	assert.equal(f.host.list().find(plugin => plugin.id === id)?.enabled, false);
 });
 
 test("README is fetched only for the chosen compatible release from the website; failures are isolated", async t => {
