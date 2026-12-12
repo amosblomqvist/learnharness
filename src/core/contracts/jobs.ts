@@ -7,6 +7,7 @@
  * of "ai" (safe everywhere: server, client, tests). See docs/archive/vision.md.
  */
 import type { CallUsage } from "./chat.ts";
+import type { JobProgress } from "../job-progress.ts";
 import type { PluginBackgroundResult } from "../plugin-workers.ts";
 import type { LhMessage, LhMarkerMessage } from "../native-messages.ts";
 import { newHandoffMessage } from "../native-messages.ts";
@@ -58,6 +59,8 @@ export interface JobRecord {
 	 * until the runner's capture lands — renderers show "—", never zero. */
 	usage?: JobUsage;
 	plugin?: PluginJobMetadata;
+	/** Ephemeral live progress attached at read time for running jobs (never persisted). */
+	progress?: JobProgress;
 }
 
 /** Accumulated model usage for one worker run: token totals plus a call

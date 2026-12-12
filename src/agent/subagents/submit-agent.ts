@@ -7,12 +7,13 @@
  * defaults) applies at the capture.
  */
 
-import type { Usage } from "@earendil-works/pi-ai";
+import type { AssistantMessageEvent, Usage } from "@earendil-works/pi-ai";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { TSchema } from "typebox";
 import { invalidInputResult, toToolResult } from "../tool-execute.ts";
 import type { ModelRole } from "../../../config.ts";
 import type { PiEngine } from "../models.ts";
+import type { WorkerAdmissionObserver } from "../worker-request-admission.ts";
 import { runSubagent } from "./pi-run.ts";
 import { healToolRecord } from "../tools/heal.ts";
 import { healEncodedArguments } from "../../core/argument-heal.ts";
@@ -58,6 +59,9 @@ export async function runSubmitAgent<T>(opts: {
 	engine: PiEngine | undefined;
 	signal: AbortSignal | undefined;
 	onStep: (usage: Usage, model: string, step: number, finishReason: string, tools: string) => void;
+	onToolStart?: (toolName: string, args: unknown) => void;
+	onStreamEvent?: (event: AssistantMessageEvent) => void;
+	onAdmission?: WorkerAdmissionObserver;
 	neverSubmitted: string;
 	/** Extra tools beside the submit call (the auditor's graph-exploration
 	 *  set, 2026-09-27): a small agentic loop instead of a bare retry. */
@@ -113,6 +117,9 @@ export async function runSubmitAgent<T>(opts: {
 			maxTurns: opts.maxTurns,
 			abortSignal: opts.signal,
 			chatId: opts.chatId,
+			onToolStart: opts.onToolStart,
+			onStreamEvent: opts.onStreamEvent,
+			onAdmission: opts.onAdmission,
 			onAssistantMessage: (message, step) =>
 				opts.onStep(
 					message.usage,

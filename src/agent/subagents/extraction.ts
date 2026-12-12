@@ -1,5 +1,5 @@
 import * as crypto from "node:crypto";
-import type { Usage } from "@earendil-works/pi-ai";
+import type { AssistantMessageEvent, Usage } from "@earendil-works/pi-ai";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { Type, type Static, type TSchema } from "typebox";
 import { toToolResult } from "../tool-execute.ts";
@@ -33,6 +33,9 @@ import { batchRuns, coverageOf, messageViewLines } from "../../core/coverage.ts"
 import { failedOutputCallIds, type LhMessage } from "../../core/native-messages.ts";
 import { prepareAuditorReview } from "../tools/graph.ts";
 import { runSubmitAgent, healStringifiedArrays } from "./submit-agent.ts";
+import { createStreamProgressTracker } from "./live-progress.ts";
+import type { JobProgressLive } from "../../core/job-progress.ts";
+import type { WorkerAdmissionObserver } from "../worker-request-admission.ts";
 
 /**
  * The extraction pipeline (vision §1 construction, 2026-09-02 redesign;
@@ -488,6 +491,12 @@ export function sourceDigest(graph: DerivedGraph, sourceId: string): string {
 	return lines.join("\n");
 }
 
+interface StageStreamHooks {
+	onToolStart?: (toolName: string, args: unknown) => void;
+	onStreamEvent?: (event: AssistantMessageEvent) => void;
+	onAdmission?: WorkerAdmissionObserver;
+}
+
 /** The extractor over ONE session transcript (the chat front door).
  *  `batchIds` — the CURRENT batch's teacher-prose message ids — is the
  *  anchor boundary: every submitted proposition's messageId must name
@@ -500,6 +509,7 @@ function runExtractor(
 	batchIds: ReadonlySet<string>,
 	signal: AbortSignal | undefined,
 	onStep: (usage: Usage, model: string, step: number, finishReason: string, tools: string) => void,
+	streamHooks?: StageStreamHooks,
 ): Promise<SessionFindings> {
 	// Chains in (the wire), chains out (the store) — no translation seam
 	// since chains-primary. Validation runs at the submit seam (error-back)
@@ -520,6 +530,9 @@ function runExtractor(
 		engine,
 		signal,
 		onStep,
+		onToolStart: streamHooks?.onToolStart,
+		onStreamEvent: streamHooks?.onStreamEvent,
+		onAdmission: streamHooks?.onAdmission,
 		neverSubmitted: "the extractor never submitted findings",
 		prepareArguments: healStringifiedArrays,
 	}).then(asSessionFindings);
@@ -536,6 +549,7 @@ function runNotesExtractor(
 	existingIds: ReadonlySet<string>,
 	signal: AbortSignal | undefined,
 	onStep: (usage: Usage, model: string, step: number, finishReason: string, tools: string) => void,
+	streamHooks?: StageStreamHooks,
 ): Promise<NotesFindings> {
 	return runSubmitAgent<FindingsSubmit>({
 		role: "extractor",
@@ -551,6 +565,9 @@ function runNotesExtractor(
 		engine,
 		signal,
 		onStep,
+		onToolStart: streamHooks?.onToolStart,
+		onStreamEvent: streamHooks?.onStreamEvent,
+		onAdmission: streamHooks?.onAdmission,
 		neverSubmitted: "the extractor never submitted findings",
 		prepareArguments: healStringifiedArrays,
 	}).then(asSessionFindings);
@@ -594,6 +611,7 @@ function runAuditor(
 	signal: AbortSignal | undefined,
 	onStep: (usage: Usage, model: string, step: number, finishReason: string, tools: string) => void,
 	tools: Record<string, AgentTool<any>>,
+	streamHooks?: StageStreamHooks,
 ): Promise<AuditVerdicts> {
 	return runSubmitAgent({
 		role: "auditor",
@@ -608,6 +626,9 @@ function runAuditor(
 		engine,
 		signal,
 		onStep,
+		onToolStart: streamHooks?.onToolStart,
+		onStreamEvent: streamHooks?.onStreamEvent,
+		onAdmission: streamHooks?.onAdmission,
 		neverSubmitted: "the auditor never submitted a review",
 		extraTools: tools,
 		prepareArguments: healStringifiedArrays,
@@ -650,6 +671,8 @@ export interface RunningExtraction {
 	label?: string;
 	phase: ExtractionPhase;
 	startedAt: number;
+	/** Ephemeral live streaming state within the active LLM stage. */
+	live?: JobProgressLive;
 	/** Live per-stage usage, accumulated as steps bill (the dock's cost /
 	 *  context-window blobs read this through /api/graph/status). */
 	usage: {
@@ -670,6 +693,9 @@ interface LhExtractionGlobal {
 		/** Last minted startedAt — kept monotonic so two runs starting in the
 		 *  same millisecond never collide on the usage idempotency key. */
 		lastStartedAt: number;
+		/** Throttle bookkeeping for live streaming updates inside extraction stages. */
+		liveEmitAt?: Map<string, number>;
+		liveTimers?: Map<string, ReturnType<typeof setTimeout>>;
 	};
 	/** The serialized-audit mutex (owner 2026-09-28): a FIFO promise
 	 *  chain — the audit+merge critical section runs one job at a time,
@@ -997,6 +1023,51 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	const runningExtractions = runs().running;
 	const inFlight = runs().inFlight;
 
+	const EXTRACTION_LIVE_EMIT_INTERVAL_MS = 900;
+
+	function clearLiveTimer(jobKey: string): void {
+		const timers = runs().liveTimers;
+		const timer = timers?.get(jobKey);
+		if (timer) {
+			clearTimeout(timer);
+			timers!.delete(jobKey);
+		}
+		runs().liveEmitAt?.delete(jobKey);
+	}
+
+	function setLive(jobKey: string, live: JobProgressLive, immediate = false): void {
+		const run = runningExtractions.get(jobKey);
+		if (!run) return;
+		run.live = live;
+		const R = runs();
+		const emitAt = (R.liveEmitAt ??= new Map());
+		const timers = (R.liveTimers ??= new Map());
+		const now = Date.now();
+		const last = emitAt.get(jobKey) ?? 0;
+		const announce = () => {
+			const existing = timers.get(jobKey);
+			if (existing) {
+				clearTimeout(existing);
+				timers.delete(jobKey);
+			}
+			emitAt.set(jobKey, Date.now());
+			emit("activity-changed", {});
+		};
+		if (immediate || now - last >= EXTRACTION_LIVE_EMIT_INTERVAL_MS) {
+			announce();
+		} else if (!timers.has(jobKey)) {
+			const wait = Math.max(10, EXTRACTION_LIVE_EMIT_INTERVAL_MS - (now - last));
+			const timer = setTimeout(() => {
+				timers.delete(jobKey);
+				if (!runningExtractions.has(jobKey)) return;
+				emitAt.set(jobKey, Date.now());
+				emit("activity-changed", {});
+			}, wait);
+			timer.unref?.();
+			timers.set(jobKey, timer);
+		}
+	}
+
 	function setPhase(
 		jobKey: string,
 		phase: ExtractionPhase,
@@ -1006,6 +1077,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	): void {
 		const R = runs();
 		const prev = runningExtractions.get(jobKey);
+		clearLiveTimer(jobKey);
 		if (!prev) R.lastStartedAt = Math.max(Date.now(), R.lastStartedAt + 1);
 		runningExtractions.set(jobKey, {
 			chatId: prev?.chatId ?? jobKey.split("#")[0]!,
@@ -1014,6 +1086,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			label: prev?.label ?? label, // phase changes never lose the label
 			phase,
 			startedAt: prev?.startedAt ?? R.lastStartedAt,
+			live: undefined,
 			usage: prev?.usage ?? {}, // phase changes never lose usage
 			controller: prev?.controller ?? new AbortController(),
 		});
@@ -1026,6 +1099,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	 *  leaves the feed. ONE seam for all delete sites so no exit path can
 	 *  miss the announce (push S5, 2026-10-02). */
 	function finishExtraction(jobKey: string): void {
+		clearLiveTimer(jobKey);
 		runningExtractions.delete(jobKey);
 		emit("activity-changed", {});
 	}
@@ -1035,6 +1109,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	function clearChatRunningEntries(chatId: string): void {
 		for (const [key, run] of runningExtractions.entries()) {
 			if (run.kind === "chat" && run.chatId === chatId) {
+				clearLiveTimer(key);
 				runningExtractions.delete(key);
 			}
 		}
@@ -1113,6 +1188,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		);
 		const t0 = performance.now();
 
+		const tracker = createStreamProgressTracker((live, immediate) => setLive(jobKey, live, immediate));
 		const findings = await runExtractor(
 			stageEngine("extractor", deps.extractor),
 			sourceId,
@@ -1123,6 +1199,11 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			(usage, model, step, finishReason, tools) => {
 				recordStep(jobKey, "extractor", callUsage(usage), model);
 				console.info(`[extraction] extractor step ${step}: ${finishReason}, tools: ${tools}`);
+			},
+			{
+				onToolStart: (toolName) => tracker.onToolStart(toolName),
+				onStreamEvent: (event) => tracker.onStreamEvent(event),
+				onAdmission: (event) => tracker.onAdmission(event),
 			},
 		);
 		console.info(`[extraction ${jobKey}] extractor done in ${Math.round(performance.now() - t0)}ms`);
@@ -1146,6 +1227,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		// IDENTITY-only and never sees the passages, so anchors are useless
 		// to it — they add cognitive load, not signal.
 		const review = prepareAuditorReview({ chatStore, graphStore }, findings.propositions);
+		const tracker = createStreamProgressTracker((live, immediate) => setLive(jobKey, live, immediate));
 		const auditResult = await runAuditor(
 			stageEngine("auditor", deps.auditor),
 			sourceId,
@@ -1169,6 +1251,11 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 				console.info(`[extraction] auditor step ${step}: ${finishReason}, tools: ${tools}`);
 			},
 			review.tools,
+			{
+				onToolStart: (toolName) => tracker.onToolStart(toolName),
+				onStreamEvent: (event) => tracker.onStreamEvent(event),
+				onAdmission: (event) => tracker.onAdmission(event),
+			},
 		);
 		console.info(
 			`[extraction ${jobKey}] audit: ${findings.propositions.length} propositions through, ` +
@@ -1499,6 +1586,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 				`${digest === "" ? "" : `, digest ${digest.split("\n").length} lines`})`,
 		);
 		const t0 = performance.now();
+		const tracker = createStreamProgressTracker((live, immediate) => setLive(jobKey, live, immediate));
 		const findings = await runNotesExtractor(
 			stageEngine("extractor", deps.extractor),
 			input.id,
@@ -1508,6 +1596,11 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			(usage, model, step, finishReason, tools) => {
 				recordStep(jobKey, "extractor", callUsage(usage), model);
 				console.info(`[extraction] extractor step ${step}: ${finishReason}, tools: ${tools}`);
+			},
+			{
+				onToolStart: (toolName) => tracker.onToolStart(toolName),
+				onStreamEvent: (event) => tracker.onStreamEvent(event),
+				onAdmission: (event) => tracker.onAdmission(event),
 			},
 		);
 		console.info(`[extraction ${jobKey}] notes extractor done in ${Math.round(performance.now() - t0)}ms`);
