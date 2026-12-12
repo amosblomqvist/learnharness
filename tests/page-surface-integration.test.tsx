@@ -1,6 +1,7 @@
 import React, { act, type ReactNode } from "react";
 (globalThis as Record<string, unknown>).React = React;
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { it } from "node:test";
 import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime.js";
 import { Home } from "../components/home.tsx";
@@ -101,27 +102,52 @@ for (const page of pages) it(`${page.name}: covers page content but not native c
 	assert.doesNotMatch(body.className, /\bisolate\b|\bz-\d+\b|\btransform\b/);
 	assert.doesNotMatch(boundary.stack.className, /\bisolate\b|\bz-\d+\b|\btransform\b/);
 	if (page.name.startsWith("Home")) {
-		assert.equal(body.className, "absolute inset-0");
+		assert.equal(body.className, "absolute inset-0 flex");
 		assert.ok(body.querySelector('main.absolute.inset-0'));
 		assert.ok(body.querySelector('[data-testid="home-mode-switch"]'), "graph and composer share coverage");
 	} else if (page.floating) assert.equal(body.className, "relative flex min-h-0 flex-1");
 	else {
-		assert.equal(body.className, "relative flex min-h-0 min-w-0 flex-1 flex-col");
+		assert.equal(body.className, "relative flex min-h-0 min-w-0 flex-1");
 		const viewport = content.closest("[data-plugin-view-scroll]"); assert.ok(viewport);
 		assert.equal(viewport.parentElement, body, "only plugin content enters the bounded scroll viewport");
 		assert.equal(viewport.className, "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto");
 		assert.equal(body.children.length, 2, "scroll viewport and surface region stay direct siblings");
 		assert.equal(viewport.contains(boundary.stack), false, "surface overlays never join the background scroll viewport");
 	}
+	const panel = boundary.rightPanel?.region;
+	assert.ok(panel); assert.equal(panel.parentElement, boundary.frame); assert.equal(panel.hidden, true);
+	const probe = boundary.frame.querySelector<HTMLElement>("[data-right-panel-wco-probe]");
+	assert.equal(probe?.parentElement, boundary.frame, "probe remains measurable while aside is hidden");
+	assert.ok(probe); assert.equal(probe.style.width, "var(--lh-wco-right, 0px)");
+	assert.equal(probe.getAttribute("aria-hidden"), "true");
+	assert.equal(boundary.frame.hasAttribute("data-page-frame"), true);
+	assert.equal(body.contains(panel), false);
+	assert.equal(header.parentElement?.parentElement, boundary.frame, "main chrome shares a column distinct from companion");
 	const originalClass = body.className;
 	if (page.floating) {
+		const reveal = header.querySelector<HTMLElement>("[data-right-panel-reveal]");
+		assert.ok(reveal);
+		assert.ok(reveal.classList.contains("lh-wco-reveal"), "a flex child reserves actual native right gutter as margin");
+		for (const name of ["relative", "z-30", "bg-background", "pointer-events-auto", "transition-colors"]) assert.ok(reveal.classList.contains(name), `reveal retains opaque hit priority above overflowing rail: ${name}`);
+		if (page.name.startsWith("Home")) assert.ok(body.querySelector("[data-graph-right-chrome].lh-wco-floating.absolute"), "graph/chain chrome shares additive gutter");
 		const shell = header.parentElement!;
 		assert.ok(shell.firstElementChild?.classList.contains("lh-drag"), "window drag mask remains first");
 		const orderedElements = [...shell.querySelectorAll("*")];
 		assert.ok(orderedElements.indexOf(body) < orderedElements.indexOf(header), "floating chrome follows body and surface region in DOM order");
+	} else {
+		for (const token of ["w-full", "min-w-0", "max-w-full"]) assert.ok(header.classList.contains(token));
+		const flow = header.querySelector<HTMLElement>("[data-top-bar-flow]"); assert.ok(flow);
+		assert.equal(flow.parentElement, header); assert.ok(flow.classList.contains("contents"));
+		assert.equal(header.querySelector("[data-right-panel-reveal]")?.parentElement, header, "reveal stays outside overflowing main chrome");
 	}
+	let companion!: ReturnType<PluginUi["openSidePanel"]>;
+	await act(async () => { companion = f.ui.openSidePanel({ title: "Companion", content(container) { const input = container.ownerDocument.createElement("input"); input.dataset.companionInput = ""; container.append(input); } }, { signal: f.activationSignal }); });
+	const panelField = panel.querySelector<HTMLElement>("[data-companion-input]")!;
+	assert.equal(panel.hidden, false);
 	const handle = await f.open();
 	try {
+		assert.equal(panelField.closest("[inert]"), null, "cover excludes full-height companion");
+		assert.equal(f.controller.getTopLayerFor(panelField), null);
 		assert.ok(content.closest("[inert]"), "all underlying page controls are covered");
 		assert.equal(header.closest("[inert]"), null);
 		assert.equal(f.document.querySelector("[data-page-sidebar]")?.closest("[inert]"), null);
@@ -140,10 +166,29 @@ for (const page of pages) it(`${page.name}: covers page content but not native c
 			assert.ok(100 + f.controller.getLayer("later-pane-picker")!.order > Number(header.style.zIndex));
 			await act(async () => { unregister(); picker.remove(); });
 		}
-	} finally { await act(async () => handle.dispose()); }
+	} finally { await act(async () => { handle.dispose(); companion.dispose(); }); }
 	assert.equal(content.closest("[inert]"), null);
 	assert.equal(header.style.zIndex || "", "");
 }));
+
+it("standard TopBar bounds overlay padding and gives the visible reveal a non-scrolling sibling slot", () => {
+	const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
+	assert.match(css, /padding-right: calc\(0\.75rem \+ min\(var\(--lh-wco-right, 0px\), max\(0px,/);
+	assert.match(css, /header\.lh-wco-gutter:has\(> \[data-right-panel-reveal\]:not\(\[hidden\]\)\)\s*\{\s*padding-right: calc\(0\.75rem \+ var\(--lh-wco-right, 0px\)\);/);
+	const rail = /header:has\(> \[data-right-panel-reveal\]:not\(\[hidden\]\)\) > \[data-top-bar-flow\]\s*\{([^}]*)\}/.exec(css)?.[1];
+	assert.ok(rail); assert.match(rail, /min-width: 0;/); assert.match(rail, /overflow-x: auto;/);
+	assert.match(css, /\.lh-electron \.lh-drag:has\(> \[data-right-panel-reveal\]:not\(\[hidden\]\)\) > \[data-top-bar-flow\]\[data-top-bar-overflow\]\s*\{\s*-webkit-app-region: no-drag;/);
+});
+
+it("floating reveal and graph chrome reserve additive native overlay clearance", () => {
+	const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
+	assert.match(css, /\.lh-wco-reveal\s*\{\s*margin-right: var\(--lh-wco-right, 0px\);/);
+	const graph = /\.lh-wco-floating\s*\{([^}]*)\}/.exec(css)?.[1];
+	assert.ok(graph);
+	assert.match(graph, /right: calc\(0\.5rem \+ var\(--lh-wco-right, 0px\) \+ var\(--lh-panel-reveal-offset, 0px\)\)/);
+	assert.match(graph, /max-width: max\(0px, calc\(100% - 5\.5rem - var\(--lh-wco-right, 0px\) - var\(--lh-panel-reveal-offset, 0px\)\)\)/);
+	assert.match(css, /\[data-page-frame\]:has\(\[data-right-panel-reveal\]:not\(\[hidden\]\)\) \[data-graph-right-chrome\]\s*\{\s*--lh-panel-reveal-offset: 3rem;/);
+});
 
 it("plugin loading content is inside the same body boundary while TopBar stays outside", () => {
 	const { document } = parseHTML(renderWithInteractionLayers(<PluginViewScreen pluginId="fixture" viewId="overview" />));
@@ -232,10 +277,9 @@ it("a pending NewDraft picker becomes the interactive foreground above a later-o
 		const overlayInput = surface.querySelector<HTMLInputElement>('[aria-label="Overlay draft"]'); assert.ok(overlayInput);
 		await act(async () => { resolveGraph(Response.json({ propositions: [], chains: [], sessions: {}, fileSources: {} })); });
 		const picker = f.document.querySelector<HTMLElement>('[data-testid="chain-table-overlay"]'); assert.ok(picker);
-		const pointerOwner = picker.closest<HTMLElement>(".pointer-events-auto");
-		assert.ok(pointerOwner, "native picker overrides the surface region's inherited pointer-events:none");
-		assert.equal(pointerOwner.className, "contents pointer-events-auto", "pointer handoff introduces no layout box");
-		assert.ok(pointerOwner.parentElement === findCurrentSurfaceBoundary(f.document)?.stack, "pointer handoff stays inside the shared surface region");
+		assert.equal(picker.hasAttribute("data-page-surface-frame"), true);
+		assert.ok(picker.classList.contains("pointer-events-auto"), "the shared frame overrides the surface region's inherited pointer-events:none");
+		assert.equal(picker.parentElement, findCurrentSurfaceBoundary(f.document)?.stack, "the frame needs no separate pointer handoff wrapper");
 		const search = picker.querySelector<HTMLInputElement>('[aria-label="Search nodes"]'); assert.ok(search);
 		assert.ok(!picker.closest("[inert]"), "late native picker is not covered as ordinary page content");
 		assert.equal(f.controller.isElementEligible(search), true);

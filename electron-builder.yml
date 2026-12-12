@@ -87,9 +87,6 @@ extraResources:
   # Attribution/license for the bounded local Pi cutoff-selector port.
   - from: docs/compaction-accounting.md
     to: licenses/pi-compaction.md
-  # MIT notice for the Antigravity sign-in and launch code adapted from T3 Code.
-  - from: src/agent/antigravity/THIRD_PARTY_NOTICES.md
-    to: licenses/t3code-antigravity.md
   # Native dictation runtime license and downloadable model attribution.
   - from: docs/parakeet-model.md
     to: licenses/parakeet-model.md

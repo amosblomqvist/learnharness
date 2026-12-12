@@ -170,7 +170,7 @@ const PROVIDER_KEY_MISSING_TAIL = "key is set — add one in Settings → Provid
 /** The tail before the section was renamed; job records saved then still carry it. */
 const LEGACY_PROVIDER_KEY_MISSING_TAIL = "key is set — add one in Settings → Keys";
 const CLAUDE_CODE_UNAVAILABLE = "Claude Code is unavailable. Enable and set it up in Settings → Providers.";
-const ANTIGRAVITY_UNAVAILABLE = "Antigravity (ACP) is unavailable. Enable it and sign in under Settings → Providers; helper agents also need background use allowed there.";
+const ANTIGRAVITY_UNAVAILABLE = "Antigravity (ACP) is unavailable. Enable and set it up in Settings → Providers.";
 export function providerKeyMissing(provider: string, slots: ModelSlotName[]): ProviderKeyMissing {
 	const label = AUTH_PROVIDER_KEYS.find((p) => p.id === provider)?.label ?? provider;
 	return {
@@ -562,9 +562,8 @@ export interface UserSettings {
 	dictation?: DictationSettings;
 	/** Explicit app-wide opt-in; absent/invalid is off, including older records. */
 	claudeCode?: { enabled?: boolean };
-	/** Explicit app-wide opt-in for Antigravity ACP CLI; absent/invalid is off.
-	 *  allowBackgroundUse gates helper agents and automatic follow-ups; absent is on. */
-	antigravity?: { enabled?: boolean; allowBackgroundUse?: boolean };
+	/** Explicit app-wide opt-in for Antigravity ACP CLI; absent/invalid is off. */
+	antigravity?: { enabled?: boolean };
 	agent?: AgentSettings;
 	/** The strong/cheap/vision model slots (model slots wave, 2026-09-20). */
 	models?: ModelsSettings;
@@ -974,11 +973,9 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	}
 	if (r.antigravity !== undefined) {
 		const raw = r.antigravity;
-		const section = raw !== null && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
-		out.antigravity = {
-			...(typeof section.enabled === "boolean" ? { enabled: section.enabled } : {}),
-			...(typeof section.allowBackgroundUse === "boolean" ? { allowBackgroundUse: section.allowBackgroundUse } : {}),
-		};
+		out.antigravity = raw !== null && typeof raw === "object" && !Array.isArray(raw)
+			&& typeof (raw as Record<string, unknown>).enabled === "boolean"
+			? { enabled: (raw as { enabled: boolean }).enabled } : {};
 	}
 	if (r.agent !== null && typeof r.agent === "object" && !Array.isArray(r.agent)) {
 		out.agent = sanitizeAgent(r.agent as Record<string, unknown>);

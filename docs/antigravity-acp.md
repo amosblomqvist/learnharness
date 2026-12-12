@@ -1,48 +1,111 @@
-# Antigravity (ACP)
+# Antigravity (ACP) integration
 
-LearnHarness can use a Google Antigravity plan by running Google's own Antigravity CLI (`agy`) as an [Agent Client Protocol](https://agentclientprotocol.com) agent, the way [T3 Code](https://github.com/pingdotgg/t3code) does. agy runs the agent loop and calls LearnHarness's tutoring tools; LearnHarness never handles your Google credentials.
+The native ACP integration keeps authentication, model calls, native agent history and the agent loop in the official CLI; it is not a generic Gemini API replacement. It is an explicit opt-in, off by default, under Settings → Providers → External CLI.
 
-## Set up
+The [Antigravity Additional Terms of Service](https://antigravity.google/terms-of-service) describe supported use of the unmodified harness through ACP, headless CLI and supported customizations, and prohibit reusing credentials, sharing entitlements and repurposing the harness as a raw model proxy. LearnHarness follows the native-agent architecture rather than a model-proxy architecture. This describes the implementation, not Google certification or a guarantee against enforcement. Check the current terms and your plan before enabling it.
 
-1. [Install Antigravity CLI](https://antigravity.google/docs/getting-started) on the machine running LearnHarness. LearnHarness needs `agy` 1.5.16 or newer; 1.5.22 or newer is recommended. On Windows a directly runnable `agy.exe` is required (on `PATH` or in `%LOCALAPPDATA%\agy\bin`).
-2. Open **Settings → Providers → Antigravity (ACP)** and turn it on.
-3. Choose **Sign in with Google**. Starting agy can take up to a minute on Windows.
-4. Open the Google link, sign in, copy the code Google's Antigravity page shows, paste it into LearnHarness, and choose **Finish sign-in**. LearnHarness then asks agy which models your account has.
-5. Choose Antigravity models for your model slots.
+---
 
-The sign-in lives in a profile that belongs to LearnHarness (`antigravity-profile` beside the app's credential files), separate from agy in your terminal and from other apps. **Sign out** deletes that profile; it does not revoke access at Google.
+## 1. Summary
 
-**Allow background use** (on by default) lets helper agents (research, graph extraction, figures, PDF reading), automatic follow-ups and background plugin calls use Antigravity. Their requests count toward your plan.
+The runtime integrates with Google Antigravity strictly as a **third-party ACP (Agent Client Protocol) frontend** paired with a **standard loopback MCP server**:
 
-Google records Antigravity interactions to improve its products unless you turn that off in Antigravity's settings. Antigravity's terms and plan limits apply.
+* **Unmodified official binary:** Launches the user's locally installed, unmodified `agy` binary via its native `agy acp` subcommand over stdio.
+* **No OAuth handling:** LearnHarness never reads, extracts, stores, stages, or proxies Google/Antigravity OAuth tokens or credential files. Authentication is managed exclusively by `agy` outside LearnHarness.
+* **No tool-loop hijacking / no raw API proxy:** `agy acp` owns the agent loop, model calls, and tool invocation decisions end-to-end. LearnHarness does **not** pause `agy` on tool calls to drive an external `pi-agent-core` loop, and does **not** expose `agy` as an OpenAI-compatible or raw LLM API proxy.
+* **Standard MCP server:** LearnHarness exposes its domain tools (lesson planning, knowledge graph, learner questions, etc.) over a standard JSON-RPC 2.0 MCP server (`127.0.0.1`, ephemeral port, private random 32-byte Bearer token). Each `tools/call` uses the same public Pi tool execution machinery for preparation, validation and execution, returning the result directly to the native agent.
 
-## How it works
+---
 
-- **Unmodified binary, its own sign-in.** LearnHarness starts `agy acp` with no shell and pins it to the profile:
+## 2. Exact Runtime Behavior
+
+### Process Launch (`src/agent/antigravity/acp-agent.ts`)
+* **Executable discovery (`src/agent/antigravity/binary.ts`):** Locates `agy.exe` (Windows) or `agy` (POSIX) on `PATH` or standard install directories (`%LOCALAPPDATA%\agy\bin`, `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`). Direct `spawn()` with no shell (`windowsHide: true`).
+* **Exact command & flags:**
   ```text
-  agy acp --gemini-dir <profile> --app-data-dir antigravity-acp --include-default-customizations=false --sandbox
+  agy acp --stdio --include-default-customizations=false --sandbox --process-per-session
   ```
-  Sign-in runs the same command with `--login`. agy prints Google's link; LearnHarness checks that it is a Google authorization link that returns to `https://antigravity.google/oauth-callback`, and writes only the pasted code (or that page's callback URL) to agy's stdin. agy exchanges the code and stores the token. LearnHarness only checks that the token file exists; it never opens it.
-- **The Google link stays on the server.** As with the other subscription sign-ins, the Settings page gets only a one-use `/api/antigravity/browser?id=…` link that redirects to Google. In the desktop app, the main process resolves that link and opens Google in your browser.
-- **Models from your account.** agy 1.4 and newer report their models as a `model` session option, and the selected model's thinking levels as a `thought_level` option. After sign-in, LearnHarness opens one session without a prompt, selects each model once to read its thinking levels, and leaves agy on the model it started with. The list is saved on the profile and refreshed from every later session. Until agy has reported a list, the built-in one is offered. A turn selects its model and thinking level with `session/set_config_option`; an agy that reports no options gets `session/set_model` with a model ID instead.
-- **Clean environment.** Inherited Google and Gemini credentials and project variables are removed, token storage is forced into the profile, agy's auto-update is off, and a small helper takes the place of a browser so agy prints links instead of opening them.
-- **agy owns the loop.** LearnHarness passes its tools to agy as a loopback MCP server (`127.0.0.1`, random port, per-session 32-byte bearer token) in `session/new`. Because `agy` 1.5.x silently drops MCP tools whose `tools/list` declaration exceeds ~335 bytes, `tools/list` publishes compact `{ args }` declarations (empty schema for zero-parameter tools) so every tool loads eagerly, while the full parameter schemas and usage rules are appended to the session system prompt. Each `tools/call` unwraps `{ args, toolSummary }`, applies tool argument healing, validates against the real schema before signaling tool start, runs the tool, and returns its result to agy. LearnHarness renders agy's `session/update` messages, thinking and usage. A posed question ends agy's turn with `session/cancel`, so the learner answers before the lesson goes on.
-- **Narrow permissions.** When agy asks permission, LearnHarness approves only its own tools that the current turn offers, matched by exact name, and only once. Everything else (shell commands, file edits, agy's own web search, other MCP servers) is rejected. The client tells agy it offers no file system or terminal, and refuses those requests if they come anyway. If agy attempts a blocked non-LearnHarness tool and ends the turn with no assistant text or LearnHarness tool calls, LearnHarness completes the turn with `stopReason: "error"` naming the blocked tool instead of leaving a blank message.
-- **Clear sign-in errors.** If the profile has no sign-in, or agy reports that one is needed (including a stale sign-in that makes agy try to open a browser), the turn stops with a message pointing to Settings. If agy does not answer its start-up requests within 60 seconds, the turn stops and agy is ended.
-- **Process cleanup.** One agy session is kept per chat for 15 idle minutes. Closing it ends agy's whole process tree on Windows.
-- **The agent's own file tools** treat the profile as a protected credential location and never read it.
+* **Default native agent:** The official default agent (no `--agent` flag) runs the native loop. The custom-agent allowlist path reproduced the registry failure in upstream issue [#1603](https://github.com/google-antigravity/antigravity-cli/issues/1603); for now it is not used. [Antigravity 1.5.26](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.26) changed client-supplied MCP servers to lazy loading by default. LearnHarness requests eager loading of its own `learnharness` server using `_meta.antigravity.eagerMcpServers` on both `session/new` and `session/resume`, retaining exact-tool permission checks rather than approving the generic lazy dispatcher. `--include-default-customizations=false` suppresses the CLI's default customizations while leaving native auth and routing to the CLI, in the same spirit as the Claude Code integration's instruction-channel overrides.
+* **Scoped ACP permissions:** A request must identify an exact registered active MCP tool; display titles and prefixes are not sufficient. Only `allow_once` can be selected. Unknown requests are declined. Native actions already permitted by the CLI's rules may bypass this callback, and `--sandbox` is a terminal sandbox, not a guarantee of a restricted native tool inventory. In particular, the default agent may expose native coding tools; the standalone check did not exercise or attest all of them. LearnHarness supplies its own tutoring tools and asks the native agent to use those.
+* **Per-chat sessions:** Each app turn launches a fresh native process and one-shot MCP server. A compatible follow-up sends only the new learner input (including validated answers to the exact posed built-in or plugin question, or a separately identified host cancellation disposition); the official [ACP resume contract](https://agentclientprotocol.com/protocol/session-setup#resuming-sessions) reconnects the requested MCP servers and restores native history without replay. LearnHarness checks advertised resume/HTTP capabilities and requires advertised `session/close` for every resumable conversation. It stores only a native session reference, synchronized message count and cryptographic fingerprint binding chat ID, native session ID, model-visible projection and configuration. For an annotated plugin teaching question, the fingerprint additionally binds its saved question and answer occurrence metadata. Older references that cannot establish those bindings are refused, not replayed. This local reference is not exported or exposed through public chat responses. It is invalidated before native mutation and replaced only after a positive native session-close acknowledgement, confirmed process retirement and durable settlement. One-shot tasks do not require the close capability, and send `session/close` only when advertised. Unconfirmed closure or retirement is reported on the current turn rather than silently withholding a future continuation. LearnHarness trusts the native CLI's spec-defined successful resume; it cannot independently attest hidden native history. Incompatible history, model/effort selection or uncertain execution cannot silently reuse an old session. Compatible tutoring phase transitions can change the system-prompt append and reconnect a new exact tool registry on native resume. The reference is preserved through purely local preparation failures if its synchronized prefix has not changed; failed resume or existing assistant history without a valid reference does not trigger automatic full transcript replay. Antigravity manages its own native context rather than LearnHarness compacting its native transcript. Deleting a LearnHarness chat removes the local reference, not Antigravity's own session history.
+* **Working directory:** Empty private temporary directory under `os.tmpdir()`, with stable per-chat identity and exclusive creation for each turn. The runtime removes its own directory after retiring the process and fails closed on an existing leftover directory. On POSIX it launches an owned process group and verifies both child exit and group retirement; this does not attest escaped descendants. On Windows the launched child is checked for exit, not all possible descendant processes.
+* **Environment:** `externalCliEnv()` (`src/core/auth-env.ts`), which strips credentials injected by LearnHarness's own key store and leaves the user's native OS/CLI configuration untouched. CLI automatic updating is disabled for LearnHarness launches. Billing follows the CLI's own sign-in, configuration and ambient credentials, which may not be a consumer subscription. The provider label identifies the route, not a verified billing plan.
+* **Installation gate (`src/agent/antigravity/installation.ts`):** Settings → Providers → External CLI checks `agy --version` (5s timeout). Minimum required version: `1.5.28`, with explicit eager loading of the LearnHarness MCP server. The version command's observed bare output line is parsed separately from the strict semantic version in `initialize.agentInfo.version`; unidentifiable, malformed or older runtimes (including `1.5.28-rc.1`) cannot create a session. Normal semantic-version ordering applies: newer versions above the supported minimum, including `1.5.29-rc.1`, are admitted but not individually proven.
+* **Catalog discovery (`src/agent/antigravity/catalog.ts`):** Opt-in only. A disposable scratch-directory ACP session with no tools reads the signed-in CLI's model and thinking-level configuration options. A bounded survey selects the offered models to learn each model's own effort choices. No `authenticate` or `session/prompt` is sent, and the app does not inspect Antigravity credential files. The discovered models exist only in memory, cached for five minutes (failed checks for 15 seconds); **Check again** explicitly refreshes. Version and catalog checks disable CLI auto-updates (`AGY_CLI_DISABLE_AUTO_UPDATE=true`). The shared picker GET never waits for Antigravity: an opted-in cold-start read can request the dedicated status check independently, then refresh model choices once. A saved native task also prepares its catalog at admission. Offers require a supported installation, successful metadata discovery, acknowledgement of `session/close` when advertised, and bounded retirement of the launched process (its owned process group on POSIX). Unconfirmed retirement discards the offers and retains the scratch directory rather than removing it under a possible writer. Neither successful discovery nor an installed version establishes quota, inference success, or confinement of native tools.
 
-Source: `src/agent/antigravity/`. Parts are adapted from T3 Code under the MIT license; see `src/agent/antigravity/THIRD_PARTY_NOTICES.md`.
+### ACP Wire Protocol (`src/agent/antigravity/acp-client.ts`)
+LearnHarness speaks standard ACP JSON-RPC 2.0 over `stdin`/`stdout`:
+1. `initialize` (`protocolVersion: 1`, `clientInfo: { name: "learnharness", version }`)
+2. `session/new` or verified `session/resume` (`cwd`, `mcpServers: [learnharnessMcpConfig]`, `_meta.antigravity.systemPrompt.append` and, for tool-bearing sessions, `_meta.antigravity.eagerMcpServers: ["learnharness"]`; resume also takes the saved session ID)
+3. `session/set_config_option` for the advertised model ID, then its advertised thinking level, and default permission mode where offered. Model/effort selections are confirmed by the runtime's response. Legacy `session/set_model` is used only for an exact ID offered by the legacy model list. The CLI's own default is retained where no supported effort option is advertised; no fabricated model suffix is sent.
+4. `session/prompt` (`sessionId`, `prompt` content blocks — text + images)
+5. `session/cancel` on user abort
 
-## Terms of service
+As `agy acp` runs its own loop, LearnHarness subscribes to `session/update` notifications (`agent_thought_chunk`, `agent_message_chunk`, `usage_update`) and renders them onto LearnHarness's UI SSE stream. On runtimes supporting native mid-turn steering, a second `session/prompt` sends the new input. The host does not assume internal inference-step boundaries are observable. A main tutoring or practice turn that finishes without visible reply text or an admitted LearnHarness tool call reports an error rather than a successful empty turn. An answer already submitted to a posed question stays saved, but such a failed turn publishes no continuation reference and is not automatically replayed. The ACP `usage_update.used` and `size` reports describe occupancy and context budget, respectively; cumulative prompt usage is retained separately for accounting.
 
-Google's [Antigravity terms](https://antigravity.google/terms/) permit "running the unmodified Antigravity harness through its supported interfaces—such as wrapping it with a third-party user interface (e.g., via agent client protocol) … or configuring it through supported customization and extension mechanisms (such as custom agents, MCP servers …)". They forbid using Antigravity's credentials "within third-party software, tools, or services outside the official Antigravity runtime" and "repurposing the Antigravity harness to act as a raw model proxy for an external agent loop or inference backend". The stated consequence of a violation is suspension of Antigravity access with an appeal path, with no impact on the broader Google account.
+### Direct-Execution MCP Server (`src/agent/antigravity/mcp-server.ts`)
+* Bound exclusively to `127.0.0.1:0` (loopback only, never exposed to the network).
+* Authenticated with a private per-server `Authorization: Bearer <64-hex-char random token>` header using constant-time comparison (`timingSafeEqual`); foreign browser origins are rejected.
+* Handles standard MCP JSON-RPC 2.0 methods (`initialize`, `ping`, `tools/list`, `tools/call`). A tool-bearing turn cannot dispatch its prompt until a successful authenticated `tools/list` response for the exact current registry has finished. An authenticated premature `tools/call` latches setup failure even if a later tool-list request succeeds. Discovery requests outside the MCP endpoint perform no actions.
+* On `tools/call`, runs Pi's public `runToolCall` with the original tool schema and hooks, including preparation, validation, tool updates and error results. AGY receives the result and decides its next native model step.
+* Only an active native prompt admits tool executions. One server and bearer are valid for one app run; the next run reconnects a fresh server on native resume. Google fixed persistence of client-provided MCP headers in [1.5.26](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.26), below the supported minimum. Each bearer authorizes only an ephemeral loopback server, revoked on retirement. It is not a Google account credential. Requests are bounded to 16 MiB and executed serially. A successful learner-question stop revokes admission immediately, including queued sibling calls; ACP does not expose a reliable model-issued batch boundary. Disconnect or failed response delivery makes the native run uncertain and revokes admission. Cancellation aborts the turn and suppresses stale callbacks. An already-running tool that ignores cancellation cannot be forcibly interrupted by the host.
+* Set `LH_AGY_DIAGNOSTICS=1` on the LearnHarness server for opt-in aggregate ACP/MCP counts (registry/list readiness, native action kinds, permission callbacks and LearnHarness tool calls). These diagnostics omit raw tool parameters and output, paths, session IDs and credentials. Counts describe observed ACP notifications, permission callbacks and MCP requests, not an exhaustive record of native actions.
+* Host-side preparation and validation run at observable tool boundaries before returning results where feasible. Native step counts and exact timing between internal inference steps are not observable; input delivery is tracked only after actual prompt dispatch, not after preparation.
 
-This integration is built to stay inside the permitted wording: the official binary, its own sign-in, its own agent loop, and LearnHarness's tools as an MCP server. No design can promise that an account will never be flagged.
+### No generic raw inference route
+Antigravity model metadata is not registered as a Pi stream provider. The generic stream guard and plugin `inference.stream`/`complete` refuse Antigravity. Managed native tasks use the ACP agent route, subject to the same opt-in and version checks. The host avoids local compaction of Antigravity's native tutoring history. Side-question threads and managed plugin conversations retain their own optional private native resume reference, bound to the durable chat/thread or plugin-storage/definition/record identity independently of the current host service instance. A side thread starts with the new question and quoted lesson context; compatible follow-ups send only the new question, attached quotes and current working, not prior lesson or assistant text. Its synchronized fingerprint covers the saved side questions, quotes and textual answers, not transient historical lesson/working context owned by the CLI. Managed plugin continuations, including a validated answer to an exact pending input-tool occurrence, work after restart when the saved reference remains compatible. An external answer is accepted atomically with reference invalidation only after local continuation checks succeed; a purely local refusal leaves the pending occurrence available. Missing or incompatible references fail closed rather than replaying native history. One-shot managed workers do not need a persistent native reference. These limitations do not apply to other providers.
 
-## Limits
+---
 
-- Thinking levels are matched by name (`low`, `medium`, `high`, `xhigh`, …). A level agy names differently is not offered, and agy uses its own default for it. A model that a slot names but your account does not have fails with a "no model" error until you pick another.
-- One Google account (the LearnHarness profile). Several accounts, a generic ACP provider for other agents, and showing agy's usage limits are not built yet.
-- agy cannot remove its own built-in tools; they are refused when they ask for permission. Tools that run without asking cannot be stopped this way.
-- The tutor prompt is appended to agy's own system prompt, which is written for coding.
+## 3. Runtime boundary checks
+
+| Pattern | Status in This Fork | Evidence |
+| :--- | :--- | :--- |
+| Running unmodified `agy` binary via native ACP interface | **Yes** | `src/agent/antigravity/acp-agent.ts`, `acp-client.ts` |
+| Wrapping `agy` with a third-party UI via ACP | **Yes** | `src/server/chat-handler.ts` (`createAcpFrontendAgent`) |
+| Providing domain tools via a standard MCP server | **Yes; live tutoring and question continuation verified on supported minimum 1.5.28** | `src/agent/antigravity/mcp-server.ts` |
+| Extracting, reading, storing, or staging OAuth tokens/grants | **No (Never)** | No credential/OAuth code anywhere in `src/agent/antigravity/` |
+| Reverse-engineering internal Google/Cloud Code endpoints | **No (Never)** | Communicates only with local `agy acp --stdio` |
+| Driving an external agent's tool loop through a paused MCP bridge or raw inference API | **No** | MCP executes tools directly; no Pi stream registration; generic plugin raw inference refuses AGY |
+| Exposing `agy` as a raw OpenAI/LLM HTTP API proxy | **No (Never)** | No proxy endpoint exists |
+
+---
+
+### Live conformance evidence
+
+A historical standalone check on 1.5.25 confirmed that the default native agent could invoke a synthetic MCP echo tool and resume with a fresh MCP connection. That version is below the supported minimum. On 1.5.28, with explicit eager registration, five synthetic in-app prompts on `gemini-4-hydrogen` at medium effort verified a fresh lesson (`list_sessions`), an interactive `ask_user_question` pose, a resumed learner answer producing a new `probe` pose, and a side question with native follow-up. Each of the three tutoring turns successfully listed all 11 current tools and executed one LearnHarness MCP call with an exact allow-once permission. The two side turns were tool-free. ACP reported no native tool actions on those five turns; this observation does not establish confinement. The supported minimum is 1.5.28, not a claim that every newer version or account configuration has been tested.
+
+## 4. File Inventory (`feat/antigravity-acp`)
+
+### New Files
+* `src/core/contracts/antigravity.ts` — Provider ID (`"antigravity"`), minimum CLI version (`1.5.28`), and status type
+* `src/agent/antigravity/constants.ts` — API ID (`"antigravity-acp"`) and error messages
+* `src/agent/antigravity/binary.ts` — Local `agy` binary discovery
+* `src/agent/antigravity/installation.ts` — Version and ACP runtime identity checks
+* `src/agent/antigravity/provider.ts` — Fail-closed guard against raw Pi streams; Antigravity metadata is resolved separately for managed ACP tasks, with no Pi provider registration
+* `src/agent/antigravity/catalog.ts` — Prompt-free metadata discovery and in-memory catalog
+* `src/agent/antigravity/model-selection.ts` — Advertised model, effort and permission mode selection
+* `src/agent/antigravity/acp-client.ts` — Standard ACP JSON-RPC 2.0 stdio client
+* `src/agent/antigravity/diagnostics.ts` — Opt-in sanitized aggregate observations
+* `src/agent/antigravity/mcp-server.ts` — Direct-execution loopback MCP server
+* `src/agent/antigravity/acp-agent.ts` — Native ACP frontend adapter and session synchronization
+* `src/agent/app-agent.ts` — App agent factory selecting the correct loop before observers bind
+* `src/core/antigravity-resume.ts` — Local native session resume reference
+* `src/store/chats.ts` — Durable resume reference invalidation and settlement
+* `src/agent/antigravity/transcript.ts` — Message/image to ACP `ContentBlock[]` converter
+* `src/server/antigravity-config.ts` — Opt-in gate and bounded catalog refresh/cache
+* `src/server/antigravity.ts` & `app/api/antigravity/route.ts` — Same-origin installation and catalog status endpoint
+* `components/settings/antigravity-status.tsx` — Settings → Providers → External CLI toggle & status UI
+* `tests/antigravity-acp.test.ts` — Unit tests
+
+### Modified Wiring Files
+* `src/agent/models.ts`, `src/agent/side-chat.ts`
+* `src/core/index.ts`, `src/core/settings.ts`, `src/core/native-messages.ts`
+* `src/server/chat-handler.ts`, `src/server/index.ts`, `src/server/keys.ts`, `src/server/model-catalog.ts`, `src/server/plugin-inference.ts`, `src/server/pricing.ts`, `src/server/settings-body.ts`, `src/server/side-context-budget.ts`
+* `components/model-catalog.ts`, `components/settings-signal.ts`, `components/settings/keys-section.tsx`, `components/settings/model-menu.tsx`, `components/stats-bar.tsx`
+
+---
+
+## 5. References
+
+The initial implementation came from LearnHarness PR #1045. The native-session design also draws on OpenMausBot's [v0.1.193](https://github.com/milind-soni/OpenMausBot/releases/tag/v0.1.193) release and [Google sign-in changes](https://github.com/milind-soni/OpenMausBot/pull/8335), and its [later native steering changes](https://github.com/milind-soni/OpenMausBot/pull/8991). LearnHarness's [Claude Code integration](claude-code.md) is a reference for local CLI lifecycle and tool behavior, not for moving AGY's loop into Pi. These are engineering references, not provider approval of this application. In the [December 8 suspension discussion](https://discuss.ai.google.dev/t/antigravity-access-suspended-while-using-agy-acp-with-a-custom-agent-and-systemprompt-append-from-opencode-which-part-is-not-allowed/210892), Google support confirmed the unmodified ACP harness, custom agents, MCP and documented `systemPrompt.append` are permitted; it could not determine whether the reported host-owned full-history replay or other behavior contributed to the suspension. No automatic replay is enabled while that question remains unresolved.

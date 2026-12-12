@@ -75,7 +75,7 @@ describe("desktop development startup", () => {
 				return mainRequire(id);
 			},
 			process: { platform: "linux", argv: [], env: { LH_DEV_URL: devUrl }, on() {} },
-			AbortController,
+			AbortController, URL,
 			__dirname: dirname(mainFile),
 		};
 		runInNewContext(mainSource, context, { filename: mainFile });
@@ -211,18 +211,6 @@ describe("desktop window chrome", () => {
 		assert.deepEqual(invoked, [["lh:subscriptions:web-browser", action]]);
 	});
 
-	it("preload hands the opaque Antigravity sign-in action to main, which opens the system browser", async () => {
-		let bridge!: { openAntigravitySignIn(action: string): Promise<void> };
-		const invoked: unknown[][] = [];
-		runInNewContext(readFileSync(new URL("../electron/preload.cjs", import.meta.url), "utf8"), {
-			process: { platform: "win32", argv: [] },
-			require: () => ({ contextBridge: { exposeInMainWorld: (_: string, value: typeof bridge) => { bridge = value; } }, ipcRenderer: { on() {}, invoke: async (...args: unknown[]) => { invoked.push(args); } } }),
-		});
-		const action = "/api/antigravity/browser?id=00000000-0000-4000-8000-000000000001";
-		await bridge.openAntigravitySignIn(action);
-		assert.deepEqual(invoked, [["lh:antigravity:sign-in-browser", action]]);
-	});
-
 	it("preload exposes OS identity without exposing Node/Electron to the renderer", () => {
 		let bridge: Record<string, unknown> = {};
 		const sent: unknown[][] = [];
@@ -235,17 +223,23 @@ describe("desktop window chrome", () => {
 						bridge = api;
 					},
 				},
-				ipcRenderer: { on() {}, send: (...args: unknown[]) => sent.push(args) },
+				ipcRenderer: {
+					on() {}, send: (...args: unknown[]) => sent.push(args), invoke: (...args: unknown[]) => sent.push(args),
+					sendSync: (...args: unknown[]) => { sent.push(args); return { ok: true, value: "cached layout" }; },
+				},
 			}),
 		};
 		runInNewContext(readFileSync(new URL("../electron/preload.cjs", import.meta.url), "utf8"), context);
 		assert.equal(bridge.platform, "win32");
 		assert.deepEqual(Object.keys(bridge).sort(), [
-			"chatgpt", "checkForUpdates", "chooseAttachmentFolder", "dismissStartupMessage", "expandWindow", "getPathForFile", "getUpdateState", "getZoom", "installUpdate", "onOpenSettings", "onUpdateStatus", "onZoom", "openAntigravitySignIn", "openPluginsFolder", "platform", "setAppearance", "subscriptions", "takeStartupMessage",
+			"chatgpt", "checkForUpdates", "chooseAttachmentFolder", "dismissStartupMessage", "expandWindow", "getPathForFile", "getUpdateState", "getZoom", "installUpdate", "onOpenSettings", "onUpdateStatus", "onZoom", "openPluginsFolder", "platform", "setAppearance", "subscriptions", "takeStartupMessage", "uiPreferences",
 		]);
 		const appearance = { mode: "light", background: "#eeeeee" };
 		(bridge.setAppearance as (a: unknown) => void)(appearance);
-		assert.deepEqual(sent, [["lh:appearance", appearance]]);
+		const preferences = bridge.uiPreferences as { read(key: string): string; write(key: string, value: string): void };
+		assert.equal(preferences.read("lh:right-panel-layout"), "cached layout");
+		preferences.write("lh:right-panel-layout", "layout");
+		assert.deepEqual(sent, [["lh:appearance", appearance], ["lh:ui-preferences:read", "lh:right-panel-layout"], ["lh:ui-preferences:write", "lh:right-panel-layout", "layout"]]);
 		assert.deepEqual(Object.keys(bridge.subscriptions as object).sort(), ["cancel", "consent", "disconnect", "login", "onChange", "open", "respond", "retry", "status"]);
 	});
 });

@@ -62,6 +62,7 @@ for (const kind of ["chains", "diagram", "plan"] as const) {
 		const layer = controller.getTopLayer()!;
 		assert.equal(layer.kind, "view"); assert.equal(controller.getActiveModal(), null);
 		const frame = layer.rootRef.current!;
+		assert.equal(frame.hasAttribute("data-page-surface-frame"), true);
 		assert.match(frame.className, /absolute inset-0 z-40/);
 		assert.match(frame.className, /bg-background\/80/); assert.match(frame.className, /backdrop-blur-sm/);
 		assert.equal(frame.hasAttribute("aria-modal"), false);
@@ -73,6 +74,27 @@ for (const kind of ["chains", "diagram", "plan"] as const) {
 		sidebar.focus(); assert.equal(document.activeElement, sidebar, "no focus containment");
 		const event = await escape(sidebar);
 		assert.equal(event.defaultPrevented, true); assert.equal(closes, 1);
+		const closeButtons = frame.querySelectorAll<HTMLButtonElement>('button[aria-label="Close"],button[aria-label="Close chains"]');
+		assert.equal(closeButtons.length, 1, "only one host close per cover");
+		const button = closeButtons[0]!;
+		assert.equal(button.getAttribute("data-variant"), "ghost");
+		assert.equal(button.getAttribute("data-size"), "icon-xs");
+		assert.ok(button.querySelector('svg.lucide-x[aria-hidden="true"]'));
+		if (kind === "chains") {
+			assert.equal(button.getAttribute("title"), "Close chains");
+			assert.equal(button.closest("header")?.lastElementChild, button, "close remains at the end of the native TopBar");
+			assert.equal(button.hasAttribute("data-page-surface-corner-close"), false);
+		} else {
+			assert.equal(button.parentElement, frame);
+			assert.match(button.className, /absolute right-2 top-2/);
+		}
+		await act(async () => { (frame.firstElementChild as HTMLElement).click(); });
+		assert.equal(closes, 1, "content itself never dismisses the view");
+		await act(async () => { frame.click(); });
+		assert.equal(closes, kind === "plan" ? 2 : 1, "only Plan dismisses on the exact frame backdrop");
+		const beforeClick = closes;
+		await act(async () => { button.click(); });
+		assert.equal(closes, beforeClick + 1, "the one close control invokes the supplied callback once");
 	});
 }
 
@@ -137,6 +159,10 @@ it("the full-window picker opts out of duplicate view ownership and inherits the
 	await mount(<Picker />);
 	assert.equal(controller.getSnapshot().length, 1, "one surface, one registration");
 	assert.equal(controller.getTopLayer()!.kind, "modal");
+	const close = document.querySelector('[data-testid="chain-table-close"]');
+	assert.equal(close?.getAttribute("data-size"), "icon-xs");
+	assert.equal(close?.closest("header")?.lastElementChild, close);
+	assert.equal(document.querySelectorAll('[data-page-surface-corner-close]').length, 0);
 	const modalId = controller.getTopLayer()!.id;
 	await act(async () => { window.dispatchEvent(new dom.window.CustomEvent("lh:kbd-find")); });
 	const search = document.querySelector<HTMLElement>('[data-testid="chain-table-search"]')!;
