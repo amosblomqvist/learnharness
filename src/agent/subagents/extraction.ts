@@ -699,6 +699,12 @@ function setExtractionError(chatId: string, message: string): void {
 	}
 }
 
+/** The coverage note for a run refused because no stage model is set. */
+function extractionModelsNote(err: ModelsNotConfiguredError): string {
+	const slots = err.envelope.missing.map((slot) => slot[0]!.toUpperCase() + slot.slice(1)).join(" or ");
+	return `Graph extraction is paused: no ${slots} model is set (Settings → Agent). Mastery and practice won't include this session until then.`;
+}
+
 /** Last sanitized extraction failure recorded for a chat, or null when clear. */
 export function extractionError(chatId: string): string | null {
 	return extractionErrors().get(chatId) ?? null;
@@ -1454,7 +1460,11 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			return { status: "started", done };
 		} catch (err) {
 			if (preparing?.controller.signal.aborted) return { status: "cancelled" };
-			if (!(err instanceof ModelsNotConfiguredError) && !(err instanceof ProviderKeyMissingError)) {
+			// A missing model shows why the session does not reach the graph; a missing
+			// key stays quiet because the provider surfaces already ask for it.
+			if (err instanceof ModelsNotConfiguredError) {
+				if (chatStore.getChat(chatId)) setExtractionError(chatId, extractionModelsNote(err));
+			} else if (!(err instanceof ProviderKeyMissingError)) {
 				if (chatStore.getChat(chatId)) {
 					setExtractionError(chatId, formatExtractionError(err));
 				}

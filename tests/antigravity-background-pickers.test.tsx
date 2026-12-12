@@ -2,7 +2,7 @@ import React from "react";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { AntigravityBackgroundOffNote, antigravityBackgroundModels } from "../components/settings/antigravity-status.tsx";
+import { AntigravityBackgroundOffNote, AntigravityEmptySlotNote, antigravityBackgroundModels } from "../components/settings/antigravity-status.tsx";
 import { WaitingFollowUpsNotice } from "../components/chat.tsx";
 import { resolveAntigravityCompactionSpec } from "../src/core/settings-resolution.ts";
 
@@ -20,6 +20,19 @@ test("a saved Antigravity pick is marked only once background use is known to be
 	assert.equal(note("antigravity", true), "");
 	assert.equal(note("antigravity", undefined), "");
 	assert.equal(note("openrouter", false), "");
+});
+
+test("an empty Cheap or Vision picker explains that only Antigravity could fill it", () => {
+	const agy = { provider: "antigravity", input: ["text", "image"] };
+	const textOnly = { provider: "openrouter", input: ["text"] };
+	const note = (slot: "cheap" | "vision", list: { provider: string; input: string[] }[], allowed: boolean | undefined) =>
+		renderToStaticMarkup(<AntigravityEmptySlotNote slot={slot} models={list} allowed={allowed} />);
+	assert.match(note("cheap", [agy], false), /No other connected model can fill this slot\.[\s\S]*research, demos, grading, graph extraction, and automatic session compaction stay off\./);
+	assert.match(note("vision", [agy, textOnly], false), /visuals and the PDF reader stay off\./, "a text-only model cannot fill Vision");
+	assert.equal(note("cheap", [agy, textOnly], false), "", "another model can fill Cheap");
+	assert.equal(note("cheap", [agy], true), "", "background use on lists Antigravity");
+	assert.equal(note("cheap", [agy], undefined), "");
+	assert.equal(note("cheap", [textOnly], false), "", "without Antigravity the note does not apply");
 });
 
 test("waiting results show Continue, a pending lesson start shows Start lesson", () => {

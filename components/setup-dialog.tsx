@@ -52,7 +52,7 @@ import { type ProviderKeyInfo, CUSTOM_PROVIDER_INFO, CustomEndpointSetup } from 
 import { ProviderMenuList } from "@/components/settings/model-menu";
 import { ChatGPTBackgroundAccess } from "@/components/settings/chatgpt-connection";
 import { NativeSubscriptionBackgroundAccess, SubscriptionConnections } from "@/components/settings/subscription-connections";
-import { AntigravityBackgroundOffNote, antigravityBackgroundModels, useAntigravityBackgroundAllowed } from "@/components/settings/antigravity-status";
+import { AntigravityBackgroundOffNote, AntigravityEmptySlotNote, antigravityBackgroundModels, useAntigravityBackgroundAllowed } from "@/components/settings/antigravity-status";
 import { defaultOrderLevel, populateLevel, THINKING_LABEL } from "@/components/thinking-default";
 import { ThinkingMenuList } from "@/components/settings/model-menu";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
@@ -495,7 +495,7 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 										)}
 									</span>
 									<span className="text-xs text-muted-foreground/70">{SLOT_META[slot].roster}</span>
-									{slot !== "strong" && <><ChatGPTBackgroundAccess provider={entry?.provider} /><NativeSubscriptionBackgroundAccess provider={entry?.provider} /><AntigravityBackgroundOffNote provider={entry?.provider} allowed={antigravityBackground} /></>}
+									{slot !== "strong" && <><ChatGPTBackgroundAccess provider={entry?.provider} /><NativeSubscriptionBackgroundAccess provider={entry?.provider} /><AntigravityBackgroundOffNote provider={entry?.provider} allowed={antigravityBackground} /><AntigravityEmptySlotNote slot={slot} models={allModels} allowed={antigravityBackground} /></>}
 									<div className="flex items-center gap-2">
 										<div className="relative flex-1">
 											<Hint label={entry ? `${entry.provider}:${entry.id}` : "Pick a model…"}>

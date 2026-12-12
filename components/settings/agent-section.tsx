@@ -83,7 +83,7 @@ import { SettingsGroup, SettingsRow, SettingsMenuTrigger, SettingsSegmentedContr
 import { ModelMenuList, ThinkingMenuList } from "./model-menu";
 import { ChatGPTBackgroundAccess } from "./chatgpt-connection";
 import { NativeSubscriptionBackgroundAccess } from "./subscription-connections";
-import { AntigravityBackgroundOffNote, antigravityBackgroundModels, useAntigravityBackgroundAllowed } from "./antigravity-status";
+import { AntigravityBackgroundOffNote, AntigravityEmptySlotNote, antigravityBackgroundModels, useAntigravityBackgroundAllowed } from "./antigravity-status";
 
 /** One slot's display identity — the tier's roster as the row hint rides
  *  with the resolved default (owner: the hint ALWAYS names the default). */
@@ -638,7 +638,7 @@ export function AgentSection({
 						<SettingsRow
 							key={slot}
 							label={SLOT_META[slot].label}
-							hint={slot === "strong" ? SLOT_META[slot].roster : <>{SLOT_META[slot].roster}<AntigravityBackgroundOffNote provider={coord?.provider} allowed={antigravityBackground} /></>}
+							hint={slot === "strong" ? SLOT_META[slot].roster : <>{SLOT_META[slot].roster}<AntigravityBackgroundOffNote provider={coord?.provider} allowed={antigravityBackground} /><AntigravityEmptySlotNote slot={slot} models={catalog ?? undefined} allowed={antigravityBackground} /></>}
 							testid={`slot-row-${slot}`}
 						>
 							{/* The anchor for the outside-click contract is the

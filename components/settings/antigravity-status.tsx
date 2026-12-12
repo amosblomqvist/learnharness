@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
 	ANTIGRAVITY_PROVIDER,
+	CUSTOM_PROVIDER,
 	type AntigravityInstallProgress,
 	type AntigravityRuntimeSource,
 	type AntigravitySettings,
@@ -1370,6 +1371,27 @@ export function useAntigravityBackgroundAllowed(known?: AntigravitySettings | nu
 /** Background-tier pickers (cheap, vision, compaction) list Antigravity only while background use is on. */
 export function antigravityBackgroundModels<T extends { provider: string }>(models: T[] | undefined, allowed: boolean | undefined): T[] | undefined {
 	return allowed ? models : models?.filter((model) => model.provider !== ANTIGRAVITY_PROVIDER);
+}
+
+/** Explains an empty Cheap or Vision picker that only Antigravity could fill. */
+export function AntigravityEmptySlotNote({ slot, models, allowed }: {
+	slot: "cheap" | "vision";
+	models: readonly { provider: string; input: readonly string[] }[] | undefined;
+	allowed: boolean | undefined;
+}) {
+	if (allowed !== false || !models?.some((model) => model.provider === ANTIGRAVITY_PROVIDER)) return null;
+	const selectable = models.filter((model) => model.provider !== ANTIGRAVITY_PROVIDER &&
+		(slot === "cheap" || model.input.includes("image") || model.provider === CUSTOM_PROVIDER.id));
+	if (selectable.length > 0) return null;
+	return (
+		<span data-testid={`antigravity-empty-slot-${slot}`} className="block text-xs text-warning">
+			No other connected model can fill this slot. Antigravity fills it only with Allow background use
+			(Settings → Providers → Antigravity → Advanced settings). Until then,{" "}
+			{slot === "cheap"
+				? "research, demos, grading, graph extraction, and automatic session compaction stay off."
+				: "visuals and the PDF reader stay off."}
+		</span>
+	);
 }
 
 /** Marks a saved Antigravity pick that cannot run while background use is off. */
