@@ -427,4 +427,18 @@ describe("practice prompt composition (own directory + the formatting appendix)"
 		assert.ok(allSegmentPaths().includes("practice/00-base.md"));
 		assert.ok(allSegmentPaths().includes("practice/10-doctrine.md"));
 	});
+
+	it("practice and teacher prompts include EOF H2 sketch invitation and structural grading order", () => {
+		const practice = composeInstructions("practice");
+		const teacher = composeInstructions("teacher");
+		for (const [label, text] of [["practice", practice], ["teacher", teacher]] as const) {
+			assert.match(text, /(?:^|\r?\n)## [^\r\n]*sketch/i, `${label} must include an H2 sketch section`);
+			assert.match(text, /`Draw` \(`Cmd\/Ctrl\+Shift\+D`\)/, `${label} must mention Draw (Cmd/Ctrl+Shift+D)`);
+			assert.match(text, /attached photo of a paper sketch/i, `${label} must allow an attached photo of a paper sketch`);
+			assert.doesNotMatch(text, /Ctrl\+V/i, `${label} must not claim Ctrl+V paste in upstream core`);
+			assert.match(text, /axes\/direction → boundaries → content\/order/, `${label} must specify structural grading order`);
+		}
+		assert.match(practice, /R0[–-]R5/, "practice sketch guidance must tie into R0–R5 nudges");
+		assert.doesNotMatch(practice, /predict/i, "practice prompt must remain free of /predict/i");
+	});
 });

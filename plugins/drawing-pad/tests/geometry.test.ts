@@ -60,3 +60,15 @@ it("erased distant strokes do not expand the crop and Undo restores their bounds
   assert.equal(exportBounds(600, 200, [far, erase]), undefined);
   assert.equal(inkBounds([]), undefined);
 });
+it("inkBounds and exportBounds include arrowhead wings beyond the shaft", () => {
+  const shaftOnly: Stroke = { tool: "pen", points: [{ x: 0, y: 0, pressure: .5 }, { x: 100, y: 0, pressure: .5 }] };
+  const arrow: Stroke = { tool: "arrow", points: [{ x: 0, y: 0, pressure: .5 }, { x: 100, y: 0, pressure: .5 }] };
+  const shaftBox = inkBounds([shaftOnly])!;
+  const arrowBox = inkBounds([arrow])!;
+  assert.ok(arrowBox.y < shaftBox.y - 4 && arrowBox.height > shaftBox.height + 8);
+  const exported = exportBounds(0, 0, [arrow])!;
+  assert.equal(exported.x, Math.floor(arrowBox.x - 24));
+  assert.equal(exported.y, Math.floor(arrowBox.y - 24));
+  assert.equal(exported.x + exported.width, Math.ceil(arrowBox.x + arrowBox.width + 24));
+  assert.equal(exported.y + exported.height, Math.ceil(arrowBox.y + arrowBox.height + 24));
+});

@@ -7,6 +7,7 @@ export interface Draft {
   revision: number;
   /** Raster of the reference alone; empty on blank sheets. No viewport baked in. */
   background: string;
+  hideBackground?: boolean;
   backgroundColor: string;
   /** Ink paired with this raster, independent of other pending sheet repaints. */
   color: string;
@@ -102,6 +103,12 @@ export class Sheets {
     this.publish("ink");
   }
   setTool(state: SessionSheet, tool: Tool): void { state.tool = tool; this.publish("tool"); }
+  toggleBlank(state: SessionSheet): void {
+    const draft = state.draft;
+    if (!draft?.background) return;
+    state.draft = { ...draft, hideBackground: !draft.hideBackground, revision: draft.revision + 1 };
+    this.publish("sheet");
+  }
   /** Camera movement is not a content edit and cannot invalidate an acceptance. */
   setPan(state: SessionSheet, pan: SessionSheet["pan"]): void { state.pan = pan; this.publish("camera"); }
   undo(state: SessionSheet): void { if (state.draft?.strokes.length) this.update(state, state.draft.strokes.slice(0, -1)); }
@@ -118,7 +125,8 @@ export class Sheets {
     const cached = this.signatures.get(draft);
     if (cached !== undefined) return cached;
     const ink = inkSignature(draft.strokes, draft.color);
-    const signature = ink ? `${draft.id}:${draft.palette ?? ""}:${ink}` : "";
+    const surface = draft.background && !draft.hideBackground ? "ref" : "blank";
+    const signature = ink ? `${draft.id}:${draft.palette ?? ""}:${surface}:${ink}` : "";
     this.signatures.set(draft, signature);
     return signature;
   }
