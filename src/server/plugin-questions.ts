@@ -3,7 +3,7 @@ import { ChatInputError } from "../core/input-events.ts";
 import { newMessageId, nativeAnswerContent, pendingPluginQuestionOf, pluginQuestionCallsOf, type LhMessage } from "../core/native-messages.ts";
 import { validatePluginSubmissionImages, type PluginSubmissionImages } from "../core/plugin-submissions.ts";
 import {
-	samePluginQuestionOccurrence, validatePluginQuestionAnswer, clonePluginQuestionJson, freezePluginQuestionValue,
+	samePluginQuestionOccurrence, validatePluginQuestionAnswer, clonePluginQuestionJson, freezePluginQuestionValue, pluginQuestionCancellationText,
 	type PluginQuestionAnswer, type PluginQuestionCancellation, type PluginQuestionOccurrence,
 	type PluginQuestionSnapshot, type PluginQuestionGradingOutcome,
 } from "../core/plugin-questions.ts";
@@ -12,6 +12,7 @@ import type { ChatStore } from "../core/ports.ts";
 import { emit } from "../core/events.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 import { getPluginHost } from "./plugins.ts";
+import { projectNativePoseMessages } from "./antigravity-pose.ts";
 
 export type QuestionTypeResolution =
 	| { status: "available"; definition: NativePluginQuestionDefinition; signal: AbortSignal; requireActive(): void }
@@ -165,10 +166,7 @@ export function preparePluginQuestionAnswer(record: { id: string; messages: LhMe
 
 function cancellation(occurrence: PluginQuestionOccurrence, questionId: string | undefined, reason: PluginQuestionCancellation["reason"]): LhMessage {
 	const details: PluginQuestionCancellation = { kind: "plugin-question-cancelled", ...(questionId ? { questionId } : {}), occurrence, reason };
-	const text = reason === "dismissed" ? "The learner dismissed this question without submitting an answer."
-		: reason === "incompatible" ? "The host cancelled this question because its plugin explicitly declared the saved contract incompatible."
-		: "The host cancelled this question because its saved host protocol is unreadable.";
-	return nativeResult(occurrence, details, text);
+	return nativeResult(occurrence, details, pluginQuestionCancellationText(reason));
 }
 
 /** Projection verifies real native occurrence and genuine bound results, never metadata alone. */
@@ -228,13 +226,15 @@ export function pluginQuestionCompatibilityAppends(record: { messages: LhMessage
 export async function reconcilePluginQuestionCompatibility(chatStore: ChatStore, chatId: string): Promise<void> {
 	if (isTurnRunning(chatId)) return;
 	const initial = chatStore.getChat(chatId);
-	if (!initial || (!pendingPluginQuestionOf(initial.messages) && !unreadablePending(initial.messages))) return;
+	if (!initial) return;
+	const initialMessages = projectNativePoseMessages(initial);
+	if (!pendingPluginQuestionOf(initialMessages) && !unreadablePending(initialMessages)) return;
 	let host: Awaited<ReturnType<typeof getPluginHost>>;
 	try { host = await getPluginHost(); } catch { return; } // unavailable keeps the saved question pending
 	if (isTurnRunning(chatId)) return;
 	const record = chatStore.getChat(chatId);
 	if (!record) return;
-	const appends = pluginQuestionCompatibilityAppends(record, (pluginId, typeId, version) => host.resolveQuestionType(pluginId, typeId, version));
+	const appends = pluginQuestionCompatibilityAppends({ messages: projectNativePoseMessages(record) }, (pluginId, typeId, version) => host.resolveQuestionType(pluginId, typeId, version));
 	if (!appends.length) return;
 	chatStore.saveMessages(chatId, [...record.messages, ...appends]);
 	emit("record-changed", { chatId });
