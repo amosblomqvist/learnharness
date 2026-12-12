@@ -295,6 +295,54 @@ describe("persistent practice nudges", () => {
 		}
 	});
 
+	it("frames standing invariants positively without retired prohibitions or consecutive Never runs", () => {
+		const approvedInvariants = [
+			"- Solve every problem and hunt for shortcuts before posing it.",
+			"- Ground every required move strictly inside the material.",
+			"- Let the situation's features cue the target implicitly rather than naming it.",
+			"- Keep every recoverable step with the learner — offer one rung per request, and prompt verification before correction.",
+			"- Land every retry and retest in a fresh surface.",
+			"- Keep each misconception nudge surgical and minimal across as many exchanges as the repair needs, without drifting into re-teaching.",
+			"- Own progression independently of answer count — stay on the active problem until the learner solves it correctly or explicitly asks to end it.",
+			"- Deliver honest, unvarnished verdicts — call every miss plainly and credit right answers strictly for their load-bearing moves.",
+		];
+		const retiredProhibitions = [
+			"Never teach beyond a surgical line.",
+			"Never pose a problem you have not solved and tried to shortcut.",
+			"Never require anything beyond the material.",
+			"Never announce the target.",
+			"Never reveal what the learner can still generate — one rung per request, verification before correction.",
+			"Never re-ask in the same surface.",
+			"Never mistake a claimed answer for a progress signal.",
+			"Never soften a verdict or inflate one.",
+		];
+		for (const text of [doctrine, composeInstructions("practice")]) {
+			const normalized = normalizeWhitespace(text);
+			for (const retired of retiredProhibitions) {
+				assert.ok(!normalized.includes(retired), `retired prohibition must not appear: ${retired}`);
+			}
+			assert.doesNotMatch(text, /^## Standing prohibitions[ \t]*\r?$/m);
+			const sectionMatch = text.match(/(?:^|\r?\n)## Standing invariants[ \t]*\r?\n([\s\S]*?)(?=\r?\n---(?:\r?\n|$)|\r?\n## |$)/);
+			assert.ok(sectionMatch, "missing ## Standing invariants section");
+			const section = sectionMatch[1]!;
+			const normalizedSection = normalizeWhitespace(section);
+			for (const invariant of approvedInvariants) {
+				assert.ok(normalizedSection.includes(invariant), `missing standing invariant: ${invariant}`);
+			}
+			let run = 0;
+			let maxRun = 0;
+			for (const line of section.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)) {
+				if (/^-\s+Never\b/i.test(line)) {
+					run += 1;
+					maxRun = Math.max(maxRun, run);
+				} else {
+					run = 0;
+				}
+			}
+			assert.ok(maxRun <= 1, `expected at most 1 consecutive "- Never " line in ## Standing invariants, got ${maxRun}`);
+		}
+	});
+
 	it("keeps the many-claims default, hint ladder, dismissal, and explicit-go-ahead pause", () => {
 		const prompt = normalizeWhitespace(composeInstructions("practice"));
 		assert.match(prompt, /A problem may take many claims; staying is the default/);
@@ -332,7 +380,7 @@ describe("practice prompt composition (own directory + the formatting appendix)"
 		// The base's voice section and the doctrine's spine are present…
 		assert.match(prompt, /Everything in this section deletes a default/);
 		assert.match(prompt, /You run practice sessions\./);
-		assert.match(prompt, /## Standing prohibitions/);
+		assert.match(prompt, /## Standing invariants/);
 		// …and nothing from the teaching system prompt or shared fragments.
 		assert.doesNotMatch(prompt, /install understanding/);
 		// The shared 20-question-tools doctrine (predict/check) must not
