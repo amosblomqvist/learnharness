@@ -34,6 +34,7 @@ export interface SideChatDeps {
 	engineFor: (record: ChatRecord) => Promise<SideEngine | Response>;
 	instructions: () => string;
 	beforeAsk?: (chatId: string) => Promise<void>;
+	streamAnswer?: typeof streamSideAnswer;
 }
 interface SideRun {
 	controller: AbortController;
@@ -196,14 +197,20 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 		run.settled = (async () => {
 			let settledThread: SideChatThread | undefined;
 			try {
-				const result = await streamSideAnswer({ engine, instructions, turns, signal: run.controller.signal, chatId, runId: run.answerId,
+				const result = await (deps.streamAnswer ?? streamSideAnswer)({ engine, instructions, turns, signal: run.controller.signal, chatId, runId: run.answerId,
 					onText: (text) => { run.text = text; run.updatedAt = new Date().toISOString(); broadcast({ type: "text", text }); },
 				});
 				const at = new Date().toISOString();
+				const emptyDone = result.outcome === "done" && !result.text.trim();
+				const error = result.outcome === "error"
+					? (result.errorMessage ?? "The model call failed.")
+					: emptyDone
+						? "The model returned an empty response."
+						: undefined;
 				const answer: SideChatMessage = {
-					id: run.answerId, role: "assistant", text: result.text, at, model: run.model, requestId: input.requestId,
+					id: run.answerId, role: "assistant", text: emptyDone ? "" : result.text, at, model: run.model, requestId: input.requestId,
 					...(result.outcome === "aborted" ? { stopped: true } : {}),
-					...(result.outcome === "error" ? { error: result.errorMessage ?? "The model call failed." } : {}),
+					...(error !== undefined ? { error } : {}),
 				};
 				deps.chatStore.updateSideChats(chatId, (current) => current.map((entry) => {
 					if (entry.id !== thread.id) return entry;
