@@ -1,6 +1,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
-const { randomUUID } = require("node:crypto");
+const { replaceWithOwnedTemp } = require("./owned-temp-file.cjs");
 
 // Only literal, direct paths. Desktop Exec has both string escaping and
 // command quoting rules; do not try to interpret escaped paths or field codes.
@@ -77,8 +77,6 @@ function repointDesktopEntries({ dir, oldPath, newPath }) {
 	for (const name of names) {
 		if (!name.endsWith(".desktop")) continue;
 		const file = path.join(dir, name);
-		const temp = path.join(dir, `.learnharness-${randomUUID()}.tmp`);
-		let fd, created = false;
 		try {
 			const stat = fs.lstatSync(file);
 			if (!stat.isFile()) continue;
@@ -88,30 +86,22 @@ function repointDesktopEntries({ dir, oldPath, newPath }) {
 			const next = rewriteEntry(text, oldPath, newPath);
 			if (next === text) continue;
 			fs.accessSync(file, fs.constants.W_OK);
-			// Exclusively create a private temporary in the same directory. The
-			// explicit chmod restores mode bits regardless of the process umask.
-			fd = fs.openSync(temp, "wx", 0o600);
-			created = true;
-			const temporary = fs.fstatSync(fd);
-			if (temporary.uid !== stat.uid || temporary.gid !== stat.gid) throw new Error("desktop entry ownership would change");
-			fs.writeFileSync(fd, next, "utf8");
-			fs.fchmodSync(fd, stat.mode & 0o7777);
-			if (fs.fstatSync(fd).mode !== stat.mode) throw new Error("desktop entry permissions would change");
-			fs.closeSync(fd);
-			fd = undefined;
-			// Best-effort concurrency check immediately before atomic replacement.
-			// Do not replace an entry that was edited, removed or swapped meanwhile.
-			if (!sameEntry(stat, fs.lstatSync(file)) || !readEntry(file, stat).equals(bytes) || !sameEntry(stat, fs.lstatSync(file))) {
-				throw new Error("desktop entry changed during rewrite");
-			}
-			fs.renameSync(temp, file);
-			created = false;
+			replaceWithOwnedTemp(file, fd => {
+				const temporary = fs.fstatSync(fd);
+				if (temporary.uid !== stat.uid || temporary.gid !== stat.gid) throw new Error("desktop entry ownership would change");
+				fs.writeFileSync(fd, next, "utf8");
+				// Restore mode bits regardless of the process umask.
+				fs.fchmodSync(fd, stat.mode & 0o7777);
+				if (fs.fstatSync(fd).mode !== stat.mode) throw new Error("desktop entry permissions would change");
+			}, () => {
+				// Do not replace an entry edited, removed or swapped meanwhile.
+				if (!sameEntry(stat, fs.lstatSync(file)) || !readEntry(file, stat).equals(bytes) || !sameEntry(stat, fs.lstatSync(file))) {
+					throw new Error("desktop entry changed during rewrite");
+				}
+			});
 			result.rewritten.push(file);
 		} catch (err) {
 			result.failed.push(`${file} (${err?.code ?? err?.message ?? err})`);
-		} finally {
-			if (fd !== undefined) { try { fs.closeSync(fd); } catch { /* Best-effort cleanup. */ } }
-			if (created) { try { fs.unlinkSync(temp); } catch { /* Never remove a temp we didn't create. */ } }
 		}
 	}
 	return result;

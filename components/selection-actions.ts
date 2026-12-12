@@ -77,8 +77,12 @@ export function observeSelectionActions({ element, getActionElement, restoreAfte
 			});
 		}, delay);
 	};
+	const clearScroll = () => {
+		if (scrollTimer !== undefined) view.clearTimeout(scrollTimer);
+		scrollTimer = undefined;
+	};
 	const dismiss = (reason: SelectionDismissReason) => {
-		clearPending();
+		clearPending(); clearScroll();
 		shown = false;
 		onDismiss(reason);
 	};
@@ -88,8 +92,8 @@ export function observeSelectionActions({ element, getActionElement, restoreAfte
 	};
 
 	const pointerDownCapture = (event: PointerEvent) => {
-		if (onAction(event.target)) { clearPending(); return; }
-		if (shown || timer !== undefined) dismiss("interaction");
+		if (onAction(event.target)) { clearPending(); clearScroll(); return; }
+		if (shown || timer !== undefined || frame !== undefined || scrollTimer !== undefined) dismiss("interaction");
 		pointerDown = true;
 		const target = event.target as Element | null;
 		gesture = event.button === 0 && !event.defaultPrevented && element.contains(target) && !target?.closest("button, [role=button]");
@@ -100,19 +104,18 @@ export function observeSelectionActions({ element, getActionElement, restoreAfte
 		gesture = false;
 		schedule(event.detail >= 2 ? MULTI_CLICK_SETTLE_MS : 0, { x: event.clientX, y: event.clientY });
 	};
-	const keyDown = (event: KeyboardEvent) => {
-		if (event.key === "Escape") { if (shown || timer !== undefined) dismiss("cancel"); return; }
-		pointerDown = false;
-	};
-	const cancel = () => { if (shown || timer !== undefined) dismiss("cancel"); };
+	// The toolbar owns Escape admission (the interaction controller has
+	// captured its original owner before this listener). Don't dismiss here
+	// before it can claim the same event.
+	const keyDown = () => { pointerDown = false; };
+	const cancel = () => { if (shown || timer !== undefined || frame !== undefined || scrollTimer !== undefined) dismiss("cancel"); };
 	const contextMenu = () => dismiss("interaction");
 	const focusIn = (event: FocusEvent) => { if (shown && !onAction(event.target)) dismiss("interaction"); };
 	const scroll = () => {
 		if (pointerDown) return; // autoscroll while dragging keeps the gesture
-		const wasShown = shown;
-		if (shown || timer !== undefined) dismiss("cancel");
+		const wasShown = shown || scrollTimer !== undefined;
+		if (shown || timer !== undefined || frame !== undefined || scrollTimer !== undefined) dismiss("cancel");
 		if (!restoreAfterScroll || !wasShown) return;
-		if (scrollTimer !== undefined) view.clearTimeout(scrollTimer);
 		scrollTimer = view.setTimeout(() => { scrollTimer = undefined; schedule(0, null); }, SCROLL_SETTLE_MS);
 	};
 
@@ -131,10 +134,9 @@ export function observeSelectionActions({ element, getActionElement, restoreAfte
 			if (pointerDown) { if (shown) dismiss("cancel"); return; }
 			if (timer === undefined && frame === undefined) schedule(0, null);
 		},
-		cancel() { clearPending(); shown = false; },
+		cancel() { clearPending(); clearScroll(); shown = false; },
 		dispose() {
-			clearPending();
-			if (scrollTimer !== undefined) view.clearTimeout(scrollTimer);
+			clearPending(); clearScroll();
 			document.removeEventListener("pointerdown", pointerDownCapture, true);
 			document.removeEventListener("mouseup", mouseUp, true);
 			document.removeEventListener("keydown", keyDown, true);

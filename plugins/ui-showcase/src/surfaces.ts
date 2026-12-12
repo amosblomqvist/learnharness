@@ -1,4 +1,4 @@
-import type { PluginUi, PluginSurfaceTarget, PluginSurfaceProps, PluginWidgetHandle } from "learnharness-plugin-api";
+import type { PluginUi, PluginSurfaceTarget, PluginSurfaceProps, PluginSidePanelProps, PluginWidgetHandle, PluginConfidenceValue, PluginFrontendContext, PluginSidePanelRegistration } from "learnharness-plugin-api";
 import { Scope, button, element, example, family, note, readout, row } from "./dom.ts";
 
 /** Shared ordinary overlays, always using the real host stack and keyboard policy. */
@@ -74,11 +74,12 @@ function openDialog(ui: PluginUi, owner: Scope, mode: "ordinary" | "long" | "nes
   }, { signal: owner.signal }));
 }
 
-function retainedField(ui: PluginUi, root: HTMLElement, life: Scope, id: string): void {
+function retainedField(ui: PluginUi, root: HTMLElement, life: Scope, id: string,
+  description = "Edit this before opening a child. Closing the child does not remount this field."): void {
   let value = "Retained local text";
   let lastCallback = "none";
   const show = readout(root, id);
-  const schema = () => ({ rows: [{ key: "retained", type: "text" as const, label: "Retained text", description: "Edit this before opening a child. Closing the child does not remount this field.", value,
+  const schema = () => ({ rows: [{ key: "retained", type: "text" as const, label: "Retained text", description, value,
     onChange(next: string) { if (!life.signal.aborted) { value = next; lastCallback = "retained.onChange"; field.update(schema()); render(); } },
   }] });
   const field = life.widget(ui.mountSettingsRows(example(root, `${id}-retained-field`), schema(), { signal: life.signal }));
@@ -97,6 +98,61 @@ function knowledgeExample(ui: PluginUi, root: HTMLElement, life: Scope, id: stri
     },
   }, { signal: life.signal }));
   show({ value });
+}
+
+function panelControls(ui: PluginUi, root: HTMLElement, life: Scope): void {
+  note(root, "These standalone widgets keep Space and arrow keys local. Tab stays within the active companion's same-document controls. Ctrl+Tab switches companion tabs when delivered to the app; in a browser, click a tab or use Left/Right/Home/End on the focused tab instead. All choices are local examples.");
+  const options = { signal: life.signal };
+  let checked = false, selected: readonly string[] = ["a"], confidence: PluginConfidenceValue = 50;
+  const show = readout(root, "panel-controls");
+  const toggle = life.widget(ui.mountToggle(example(root, "panel-toggle"), { label: "Reader switch", checked, onChange(value) { checked = value; render(); } }, options));
+  const choices = life.widget(ui.mountOptionList(example(root, "panel-options", "Reader choices"), {
+    label: "Reader choices", mode: "single", options: [{ key: "a", letter: "A", label: "First" }, { key: "b", letter: "B", label: "Second" }], selected,
+    onChange(value) { selected = value; render(); },
+  }, options));
+  const picker = life.widget(ui.mountConfidencePicker(example(root, "panel-confidence"), { label: "Reader confidence", value: confidence, onChange(value) { confidence = value; render(); } }, options));
+  button(ui, root, life, "panel-focus", { label: "Focus reader choices", variant: "outline", onClick() { choices.focus(); } });
+  function render() { toggle.update({ checked }); choices.update({ selected }); picker.update({ value: confidence }); show({ checked, selected, confidence }); }
+  render();
+}
+
+export type ShowcasePanels = Record<"reader" | "notes", Pick<PluginSidePanelRegistration, "open">>;
+
+/** Register stable identities during activation; the host owns their lifetime.
+ * Do not explicitly unregister on page departure: that would forget openings. */
+export function registerPanelDemos(ctx: PluginFrontendContext): ShowcasePanels {
+  const ui = ctx.ui;
+  const register = (id: keyof ShowcasePanels, title: string) => ctx.registerSidePanel({
+    id, title,
+    mount(container, { signal }) { return mountPanelDemo(ui, container, signal, title, false); },
+  });
+  return { reader: register("reader", "Showcase reader"), notes: register("notes", "Showcase notes") };
+}
+
+/** One ad hoc example for content that should disappear when this page is left. */
+export function openTemporaryPanelDemo(ui: PluginUi, signal: AbortSignal): PluginWidgetHandle<PluginSidePanelProps> {
+  const title = "Showcase temporary panel";
+  return ui.openSidePanel({
+    title,
+    content(container, mountSignal) { return mountPanelDemo(ui, container, mountSignal, title, true); },
+  }, { signal });
+}
+
+function mountPanelDemo(ui: PluginUi, container: HTMLElement, signal: AbortSignal, title: string, temporary: boolean): () => void {
+  const life = new Scope(signal);
+  if (life.signal.aborted) return life.dispose;
+  const root = element("div", undefined, "ui-showcase ui-showcase-overlay");
+  root.dataset.showcase = "right-panel";
+  container.append(root); life.own(() => root.remove());
+  root.append(element("h2", title));
+  note(root, temporary
+    ? "This temporary tab and its draft disappear when you leave the page."
+    : "This tab can reopen when you return, but its draft is not saved. Close the tab with X to forget it.");
+  retainedField(ui, root, life, "panel-draft", "Resize, hide the pane or switch tabs without losing this draft during the visit.");
+  family(ui, root, life, "panel-controls", "Panel controls", (body, scope) => panelControls(ui, body, scope));
+  family(ui, root, life, "menus", "Panel menus", (body, scope) => mountOverlayExamples(ui, body, scope, "menus"));
+  knowledgeExample(ui, root, life, "panel-knowledge");
+  return life.dispose;
 }
 
 /** The target is passed through unchanged from the native action context. */

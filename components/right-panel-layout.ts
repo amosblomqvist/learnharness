@@ -1,0 +1,148 @@
+// Renderer-owned layout preference, not a registry of live panel mounts and
+// not plugin/learner data. Only identities, ordering and geometry belong here.
+import {
+	emptyLayout, isWidth, MAX_BYTES, MAX_INTENTS, MAX_VIEWS, panelIdentityKey, parseLayout,
+	parseViewKey, PREFIX, readViews, RIGHT_PANEL_LAYOUT_KEY, savedView, SUFFIX, totalBytes, writeViews,
+} from "../electron/right-panel-layout-codec.cjs";
+import type { PanelIdentity, PanelLayout, PanelViewKey, SavedView, Views } from "../electron/right-panel-layout-codec.cjs";
+import { uiPreference } from "./ui-preferences";
+import type { UIPreference } from "./ui-preferences";
+
+export { panelIdentityKey };
+export type { PanelIdentity, PanelIntent, PanelLayout, PanelViewKey } from "../electron/right-panel-layout-codec.cjs";
+export interface PanelLayoutStore {
+	get(key: PanelViewKey): PanelLayout;
+	/** A pure operation on the latest intent, replayable after startup reads. */
+	update(key: PanelViewKey, mutate: (layout: PanelLayout) => PanelLayout): void;
+	forgetPlugin(pluginId: string, panelId?: string): void;
+	/** A pure predicate, also replayed across layouts loaded at startup. */
+	prunePlugins(keep: (pluginId: string, panelId: string) => boolean): void;
+	subscribe(listener: () => void): () => void;
+	readonly ready: boolean;
+	readonly legacyWidth: number | undefined;
+}
+
+const LEGACY_WIDTH_KEY = "lh:right-panel-width";
+const EMPTY: PanelLayout = Object.freeze({ entries: Object.freeze([]), active: null, recent: Object.freeze([]), visible: false });
+
+function filterLayout(layout: PanelLayout, keep: (id: PanelIdentity) => boolean): PanelLayout {
+	const entries = layout.entries.filter(entry => keep(entry.id));
+	if (entries.length === layout.entries.length) return layout;
+	const recent = Object.freeze(layout.recent.filter(keep));
+	return Object.freeze({ ...layout, entries: Object.freeze(entries), recent, active: recent.at(-1) ?? null, visible: entries.length > 0 && layout.visible });
+}
+function keepRecent(layout: PanelLayout, count: number): PanelLayout {
+	const keep = new Set(layout.recent.slice(layout.recent.length - count).map(panelIdentityKey));
+	return filterLayout(layout, id => keep.has(panelIdentityKey(id)));
+}
+
+export function createPanelLayoutStore(preference: UIPreference, legacyWidth?: number): PanelLayoutStore {
+	let views: Views = new Map();
+	let ready = false, writable = true;
+	const startup: (() => boolean)[] = [];
+	const listeners = new Set<() => void>();
+	const notify = () => { for (const listener of listeners) listener(); };
+	function persist() {
+		if (!ready || !writable) return;
+		// A failed commit does not undo the live layout. A later distinct
+		// change can try the latest complete value again, without any timer.
+		try { void preference.write(writeViews(views))?.catch(() => {}); }
+		catch { /* Storage is optional; the next commit can retry. */ }
+	}
+	function touch(id: string, view: SavedView) {
+		views.delete(id);
+		views.set(id, view);
+	}
+	function boundViews() {
+		let size = totalBytes(views);
+		while (views.size > MAX_VIEWS || size > MAX_BYTES) {
+			const oldest = views.entries().next().value!;
+			views.delete(oldest[0]);
+			size -= oldest[1].size + (views.size ? 1 : 0);
+		}
+	}
+	function change(key: PanelViewKey, mutate: (layout: PanelLayout) => PanelLayout): boolean {
+		const id = JSON.stringify(key);
+		const old = views.get(id);
+		let layout = parseLayout(mutate(old?.layout ?? EMPTY), key, Infinity);
+		if (!layout) return false;
+		if (layout.entries.length > MAX_INTENTS) layout = keepRecent(layout, MAX_INTENTS);
+		let next = savedView(key, layout);
+		while (next.size + PREFIX.length + SUFFIX.length > MAX_BYTES && layout.entries.length) {
+			layout = keepRecent(layout, layout.entries.length - 1);
+			next = savedView(key, layout);
+		}
+		if (emptyLayout(layout) || next.size + PREFIX.length + SUFFIX.length > MAX_BYTES) return views.delete(id);
+		if (old?.raw === next.raw) { touch(id, old); return false; }
+		touch(id, next);
+		boundViews();
+		return true;
+	}
+	function prune(keep: (pluginId: string, panelId: string) => boolean): boolean {
+		let changed = false;
+		for (const [key, view] of views) {
+			const layout = filterLayout(view.layout, id => id[0] !== "plugin" || keep(id[1], id[2]));
+			if (layout === view.layout) continue;
+			if (emptyLayout(layout)) views.delete(key);
+			else views.set(key, savedView(view.key, layout));
+			changed = true;
+		}
+		return changed;
+	}
+	function apply(operation: () => boolean) {
+		const changed = operation();
+		// Even a provisional no-op may affect persisted entries not loaded yet.
+		if (!ready) startup.push(operation);
+		if (changed) { persist(); notify(); }
+	}
+	function loaded(raw?: string | null) {
+		const saved = raw === undefined ? undefined : readViews(raw);
+		let changed = false;
+		if (saved) {
+			views = saved;
+			for (const operation of startup) changed = operation() || changed;
+		} else writable = false;
+		startup.length = 0;
+		ready = true;
+		if (changed) persist();
+		notify();
+	}
+	try {
+		const result = preference.read();
+		if (result === null || typeof result === "string") loaded(result);
+		else void result.then(loaded, () => loaded());
+	} catch { loaded(); }
+
+	return {
+		get(key) {
+			const id = JSON.stringify(key), view = views.get(id);
+			if (!view) return EMPTY;
+			touch(id, view); // Only recency in memory changes on ordinary reads.
+			return view.layout;
+		},
+		update(key, mutate) {
+			const parsed = parseViewKey(key);
+			if (parsed) apply(() => change(parsed, mutate));
+		},
+		forgetPlugin(pluginId, panelId) { apply(() => prune((owner, id) => owner !== pluginId || (panelId !== undefined && id !== panelId))); },
+		prunePlugins(keep) { apply(() => prune(keep)); },
+		subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+		get ready() { return ready; },
+		legacyWidth: isWidth(legacyWidth) ? legacyWidth : undefined,
+	};
+}
+
+const documents = new WeakMap<Document, PanelLayoutStore>();
+export function rightPanelLayouts(document: Document): PanelLayoutStore {
+	let store = documents.get(document);
+	if (!store) {
+		let legacyWidth: number | undefined;
+		try {
+			const width = Number(document.defaultView?.localStorage.getItem(LEGACY_WIDTH_KEY));
+			if (isWidth(width)) legacyWidth = width;
+		} catch { /* Optional preference. */ }
+		store = createPanelLayoutStore(uiPreference(document, RIGHT_PANEL_LAYOUT_KEY), legacyWidth);
+		documents.set(document, store);
+	}
+	return store;
+}

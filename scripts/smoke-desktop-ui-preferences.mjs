@@ -1,0 +1,170 @@
+#!/usr/bin/env node
+// Real Electron shell/preload and renderer panel state, with a tiny loopback
+// page instead of the Next server/learning data. Each phase is a fresh app
+// process; it quits normally right after the action, without awaiting a write.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
+
+const require = createRequire(import.meta.url);
+const root = fileURLToPath(new URL("../", import.meta.url));
+// Compile only the panel's pure host modules with the declared TypeScript
+// tool. The fixed, in-page module list serves no arbitrary disk paths.
+const files = {
+	"./ui-preferences": "components/ui-preferences.ts",
+	"./right-panel-layout": "components/right-panel-layout.ts",
+	"./right-panel-state": "components/right-panel-state.ts",
+	"../electron/right-panel-layout-codec.cjs": "electron/right-panel-layout-codec.cjs",
+};
+const moduleSources = await Promise.all(Object.entries(files).map(async ([id, fileName]) => {
+	const raw = await readFile(path.join(root, fileName), "utf8");
+	const code = fileName.endsWith(".ts") ? ts.transpileModule(raw, {
+		fileName, compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, verbatimModuleSyntax: false },
+	}).outputText : raw;
+	return `${JSON.stringify(id)}: (module, exports, require) => {\n${code}\n}`;
+}));
+const probe = `(() => {
+		const modules = { ${moduleSources.join(",\n")} };
+		const instances = new Map();
+		function require(id) {
+			if (instances.has(id)) return instances.get(id).exports;
+			if (!Object.hasOwn(modules, id)) throw Error('Unexpected proof module: ' + id);
+			const module = { exports: {} }; instances.set(id, module);
+			modules[id](module, module.exports, require);
+			return module.exports;
+		}
+		const { rightPanelLayouts } = require('./right-panel-layout');
+		const { rightPanelState } = require('./right-panel-state');
+		const key = ['session', 'scratch-session'], otherKey = ['draft', 'practice'];
+		const native = { id: ['native-side-question'], nativeThread: { threadId: 'side-a', segmentId: 'earlier' } };
+		window.probeLayout = phase => {
+			// Poison this origin's browser preference. Desktop must ignore it,
+			// and never replace it with host preferences.
+			const browserKey = 'lh:right-panel-layout';
+			const poison = '{"version":1,"views":[{"key":["session","scratch-session"],"layout":{"entries":[],"active":null,"recent":[],"visible":false,"width":123}}]}';
+			localStorage.setItem(browserKey, poison);
+			const region = document.querySelector('aside');
+			const panel = rightPanelState(region, {
+				getSnapshot: () => [], getFocusRevision: () => 0, getTopLayer: () => null,
+				getTopLayerFor: () => null, isElementEligible: () => false,
+			});
+			// No explicit read/readiness wait before the first panel action.
+			panel.bindPageLifetime(new AbortController().signal, key);
+			const store = rightPanelLayouts(document);
+			const attach = (intent, explicit) => {
+				const root = document.createElement('div'); region.append(root);
+				const id = intent.id.at(-1);
+				panel.attachRemembered({ id, title: id, root, opener: null, close: () => panel.forgetIntent(intent.id) }, intent, explicit);
+			};
+			const before = panel.getLayout();
+			for (const intent of before.entries) attach(intent, false);
+			if (phase === 'open') {
+				attach(native, true);
+				panel.setPreferredWidth(360, false); panel.setPreferredWidth(400, false); panel.setPreferredWidth(441);
+			} else if (phase === 'hide') panel.hide();
+			else if (phase === 'close') panel.getSnapshot().entries.find(entry => entry.id === 'native-side-question')?.close();
+			return { origin: location.origin, before, after: panel.getLayout(), other: store.get(otherKey),
+				liveActive: panel.getSnapshot().active, browserUnchanged: localStorage.getItem(browserKey) === poison };
+		};
+})();`;
+const scratch = await mkdtemp(path.join(os.tmpdir(), "lh-ui-preferences-smoke-"));
+const home = path.join(scratch, "home"), profile = path.join(scratch, "profile"), temp = path.join(scratch, "tmp");
+const servers = [];
+async function serve() {
+	const server = createServer((request, response) => {
+		if (request.url === "/probe.js") response.writeHead(200, { "Content-Type": "text/javascript" }).end(probe);
+		else response.writeHead(200, { "Content-Type": "text/html" }).end('<!doctype html><meta charset="utf-8"><aside></aside><script src="/probe.js"></script>');
+	});
+	servers.push(server);
+	await new Promise((resolve, reject) => server.listen(0, "127.0.0.1", resolve).once("error", reject));
+	return `http://127.0.0.1:${server.address().port}`;
+}
+async function run(origin, phase, launcher) {
+	const pass = ["PATH", "SystemRoot", "SYSTEMROOT", "WINDIR", "DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XAUTHORITY"];
+	const env = Object.fromEntries(pass.filter(key => process.env[key]).map(key => [key, process.env[key]]));
+	const child = spawn(require("electron"), [launcher], {
+		cwd: root, stdio: ["ignore", "pipe", "pipe"], windowsHide: true,
+		env: { ...env, HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home, XDG_CONFIG_HOME: home,
+			TMPDIR: temp, TMP: temp, TEMP: temp, LH_DATA_DIR: path.join(scratch, "data"), LH_AUTH_FILE: path.join(scratch, "auth.json"),
+			LH_DEV_URL: origin, LH_PROBE_PHASE: phase },
+	});
+	let output = "";
+	for (const stream of [child.stdout, child.stderr]) stream.on("data", chunk => { output = (output + chunk).slice(-18000); });
+	const timeout = setTimeout(() => child.kill("SIGKILL"), 30000);
+	try {
+		const [code] = await once(child, "close");
+		assert.equal(code, 0, `Electron ${phase} quit failed:\n${output}`);
+		const line = output.match(/^PREFERENCES_PROBE (.+)$/m);
+		assert.ok(line, output);
+		const proof = JSON.parse(line[1]);
+		assert.equal(proof.origin, origin);
+		assert.equal(proof.browserUnchanged, true);
+		return proof;
+	} finally { clearTimeout(timeout); }
+}
+try {
+	await Promise.all([home, profile, `${profile}-dev`, temp, path.join(scratch, "data"), path.join(scratch, "session"), path.join(scratch, "crashes")].map(dir => mkdir(dir)));
+	await writeFile(path.join(scratch, "auth.json"), "{}");
+	const launcher = path.join(scratch, "launcher.cjs");
+	await writeFile(launcher, `const { app, session } = require('electron');
+		app.setPath('home', ${JSON.stringify(home)});
+		app.setPath('userData', ${JSON.stringify(profile)});
+		app.setPath('sessionData', ${JSON.stringify(path.join(scratch, "session"))});
+		app.setPath('crashDumps', ${JSON.stringify(path.join(scratch, "crashes"))});
+		app.commandLine.appendSwitch('disable-background-networking');
+		app.commandLine.appendSwitch('disable-sync');
+		app.whenReady().then(() => session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
+			callback({ cancel: new URL(details.url).origin !== process.env.LH_DEV_URL });
+		}));
+		app.once('browser-window-created', (_event, win) => {
+			win.webContents.once('did-finish-load', async () => {
+				try {
+					if (app.getPath('userData') !== ${JSON.stringify(`${profile}-dev`)}) throw Error('not a scratch Electron profile');
+					const proof = await win.webContents.executeJavaScript('window.probeLayout(' + JSON.stringify(process.env.LH_PROBE_PHASE) + ')');
+					// No extra tick, fs wait, renderer ack wait or shutdown hook.
+					console.log('PREFERENCES_PROBE ' + JSON.stringify(proof));
+					app.quit();
+				} catch (error) { console.error(error); app.exit(1); }
+			});
+		});
+		require(${JSON.stringify(path.join(root, "electron", "main.cjs"))});`);
+	const first = await serve(), second = await serve();
+	assert.notEqual(first, second);
+	const profileFile = path.join(`${profile}-dev`, "ui-preferences.json");
+	const layoutKey = "lh:right-panel-layout";
+	const tab = (id, width) => ({ entries: [{ id }], active: id, recent: [id], visible: false, width });
+	const reading = tab(["plugin", "scratch-plugin", "reading"], 418);
+	const untouched = tab(["plugin", "scratch-plugin", "notes"], 347);
+	await writeFile(profileFile, JSON.stringify({ version: 1, values: { [layoutKey]: { version: 1, views: [
+		{ key: ["session", "scratch-session"], layout: reading }, { key: ["draft", "practice"], layout: untouched },
+	] } } }));
+	const native = { id: ["native-side-question"], nativeThread: { threadId: "side-a", segmentId: "earlier" } };
+	const expectedOpen = { entries: [...reading.entries, native], active: native.id, recent: [...reading.recent, native.id], visible: true, width: 441 };
+	const open = await run(first, "open", launcher);
+	assert.equal(open.liveActive, "native-side-question", "cold explicit open must be synchronous");
+	const hide = await run(second, "hide", launcher);
+	assert.deepEqual(hide.before, expectedOpen, "cold open was committed before normal quit");
+	assert.deepEqual(open.before, reading);
+	assert.deepEqual(open.after, expectedOpen);
+	assert.deepEqual(hide.after, { ...expectedOpen, visible: false });
+	const close = await run(first, "close", launcher);
+	assert.deepEqual(close.before, hide.after);
+	assert.deepEqual(close.after, { ...reading, width: 441 });
+	const last = await run(second, "read", launcher);
+	assert.deepEqual(last.before, close.after);
+	for (const proof of [open, hide, close, last]) assert.deepEqual(proof.other, untouched, "an untouched view must survive every restart and write");
+	const views = JSON.parse(await readFile(profileFile, "utf8")).values[layoutKey].views;
+	assert.deepEqual(views.find(view => view.key[0] === "session").layout, close.after);
+	assert.deepEqual(views.find(view => view.key[0] === "draft").layout, untouched);
+	console.log("Real Electron: cold synchronous open, hide and close survived immediate normal quit across origins; unrelated view unchanged.");
+} finally {
+	await Promise.all(servers.map(server => new Promise(resolve => server.close(resolve))));
+	await rm(scratch, { recursive: true, force: true, maxRetries: 5 });
+}
