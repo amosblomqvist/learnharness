@@ -16,6 +16,7 @@ import {
 	parseGeneralSettingsBody,
 	parseCompactionSettingsBody,
 	parseGraphSettingsBody,
+	parseMcpSettingsBody,
 	SETTINGS_SECTIONS,
 } from "../src/server/settings-body.ts";
 
@@ -293,8 +294,26 @@ describe("SETTINGS_SECTIONS (the route's section map)", () => {
 		// connected through POST /api/custom-provider.
 		assert.deepEqual(
 			Object.keys(SETTINGS_SECTIONS),
-			["general", "chat", "agent", "appearance", "graph", "compaction", "models", "dictation", "claudeCode"],
+			["general", "chat", "agent", "appearance", "graph", "compaction", "models", "dictation", "claudeCode", "mcp"],
 		);
+	});
+});
+
+describe("parseMcpSettingsBody", () => {
+	it("accepts {}, {enabled}, {port}, and {enabled, port} within 1024..65535", () => {
+		assert.deepEqual(parseMcpSettingsBody({}), { ok: true, settings: {} });
+		assert.deepEqual(parseMcpSettingsBody({ enabled: true, port: 3333 }), { ok: true, settings: { enabled: true, port: 3333 } });
+		assert.deepEqual(parseMcpSettingsBody({ enabled: false, port: 1024 }), { ok: true, settings: { enabled: false, port: 1024 } });
+		assert.deepEqual(parseMcpSettingsBody({ port: 65535 }), { ok: true, settings: { port: 65535 } });
+	});
+
+	it("rejects non-booleans and out-of-range or non-integer ports", () => {
+		assert.equal(parseMcpSettingsBody(null).ok, false);
+		assert.equal(parseMcpSettingsBody({ enabled: "yes" }).ok, false);
+		for (const port of [0, 80, 1023, 65536, 3333.5, "3333", NaN, Infinity]) {
+			const r = parseMcpSettingsBody({ port });
+			assert.equal(r.ok, false, String(port));
+		}
 	});
 });
 

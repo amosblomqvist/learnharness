@@ -295,10 +295,10 @@ function writeSourceMap(map: Record<string, NotesSource>): void {
 	writeFileAtomicSync(SOURCES_FILE, JSON.stringify(map, null, "\t"), { allowInPlaceFallback: true });
 }
 
-// ─── one-way purges at adapter load: dead ledgers are exactly the confusion
+// ─── one-way purges at app startup: dead ledgers are exactly the confusion
 // the cleanup removes (owner doctrine — nothing reads them, nothing writes
-// them, a stale file lying around is a lie). ────────────────────────────────
-{
+// them, a stale file lying around is a lie). Read-only consumers never call this.
+export function purgeLegacyGraphLedgers(): void {
 	const graphDir = path.dirname(LEDGER_FILES.nodes);
 	for (const legacy of ["edges.jsonl", "events.jsonl"]) {
 		// Runtime user records are not assets for instrumentation's build trace.

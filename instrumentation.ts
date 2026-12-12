@@ -6,6 +6,8 @@ export async function register() {
 		(await import("node:net")).setDefaultAutoSelectFamilyAttemptTimeout(2000);
 		const { initializeModelCatalog } = await import("./src/server/remote-model-catalog.ts");
 		initializeModelCatalog();
+		const { initializeMcpRuntime } = await import("./src/server/mcp-runtime.ts");
+		await initializeMcpRuntime().catch((error) => console.error("[mcp] initialization failed:", error));
 		const { initializePlugins } = await import("./src/server/plugins.ts");
 		try { await initializePlugins(); }
 		catch (error) { console.error("[plugins] Initialization failed; plugin management will report the error:", error); }
