@@ -49,6 +49,7 @@ const dismissRoute = await import("../app/api/chats/[id]/dismiss/route.ts");
 const steerRoute = await import("../app/api/chats/[id]/steer/route.ts");
 const streamRoute = await import("../app/api/chats/[id]/stream/route.ts");
 const recordRoute = await import("../app/api/chats/[id]/route.ts");
+const chatSettingsRoute = await import("../app/api/chats/[id]/settings/route.ts");
 import { PATHS } from "../config.ts";
 
 // The key-presence turn gate (provider-key interlude, 2026-09-25): scripted
@@ -1069,6 +1070,30 @@ describe("the BYOK turn gate (no factory floor — owner, 2026-09-22)", () => {
 		createdChats.push(chat.id);
 		const res = await handleChatRequest(post(chat.id, { type: "text", text: "teach me the solar system" }), agentFactory(scriptedTeacher(defaultLesson).engine));
 		assert.equal(res.status, 200, "chat.settings.model satisfies the chain without any record slot");
+		await drainRunning(chat.id);
+	});
+
+	it("refuses a session's saved retired model until the learner selects a replacement", async () => {
+		const chat = chatStore.createChat("Test: retired session model");
+		createdChats.push(chat.id);
+		const retired = { provider: "openrouter", id: "recursive/flint-v1.0:free" };
+		const replacement = { provider: "openrouter", id: "recursive/flint-v1.1:free" };
+		chatStore.saveSettings(chat.id, { model: retired }); // Simulate a pre-upgrade record.
+		const before = chatStore.getChat(chat.id);
+		const input = () => post(chat.id, { type: "text", text: "Teach me something" });
+		const refused = await handleChatRequest(input(), () => { throw new Error("must not build a fallback agent"); });
+		assert.equal(refused.status, 503);
+		assert.deepEqual(await refused.json(), { error: "The selected model is unavailable." });
+		assert.equal(isTurnRunning(chat.id), false);
+		assert.deepEqual(chatStore.getChat(chat.id), before);
+
+		const res = await chatSettingsRoute.PUT(new Request(`http://localhost/api/chats/${chat.id}/settings`, {
+			method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: replacement }),
+		}), { params: Promise.resolve({ id: chat.id }) });
+		assert.equal(res.status, 200);
+		assert.deepEqual(chatStore.getChat(chat.id)?.settings, { model: replacement });
+		const { engine } = scriptedTeacher(() => [fauxAssistantMessage([fauxText("Ready.")])]);
+		assert.equal((await handleChatRequest(input(), agentFactory(engine))).status, 200);
 		await drainRunning(chat.id);
 	});
 });
