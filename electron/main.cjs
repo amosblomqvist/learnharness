@@ -39,7 +39,6 @@ const { formatRejectionReason, waitForPackagedServer, promptStartupFailure } = r
 const { randomBytes } = require("node:crypto");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const http = require("node:http");
 const net = require("node:net");
 const path = require("node:path");
 const { URL } = require("node:url");
@@ -256,7 +255,7 @@ function log(line) {
 }
 
 function startServer(port) {
-	return new Promise((resolve, reject) => {
+	return new Promise((resolve) => {
 		const child = spawn(
 			process.execPath,
 			// Only the macOS backend needs this: Next's native title setter
@@ -623,7 +622,7 @@ function setupAutoUpdater() {
 	autoUpdater.logger = {
 		info: (m) => log(`updater: ${m}`),
 		warn: (m) => log(`updater warn: ${m}`),
-		debug: (m) => {}, // too chatty for the persistent log
+		debug: () => {}, // too chatty for the persistent log
 		error: (m) => log(`updater error: ${m}`),
 	};
 	autoUpdater.on("checking-for-update", () => reportUpdateStatus("checking"));
