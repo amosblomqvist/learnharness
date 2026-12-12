@@ -11,7 +11,8 @@ import * as path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { createFauxCore, fauxAssistantMessage, fauxText, fauxToolCall, type FauxResponseStep } from "@earendil-works/pi-ai";
 import type { PiEngine } from "../src/agent/models.ts";
-import { runPdfReaderAgent } from "../src/agent/subagents/pdf-reader.ts";
+import { getDeclaredTools } from "@earendil-works/pi-ai";
+import { DEFAULT_MAX_ITERATIONS, runPdfReaderAgent } from "../src/agent/subagents/pdf-reader.ts";
 import type { HeadlessApi, RenderPdfOptions } from "../src/agent/subagents/headless.ts";
 import type { ModelImageResizeOptions } from "../src/agent/image-processing/index.ts";
 
@@ -277,5 +278,54 @@ describe("pdf-reader loop (faux engine)", () => {
 		assert.ok(!result.brief.includes("never reached"));
 		assert.deepEqual(result.pagesRead, []);
 		assert.deepEqual(result.pagesConsulted, []);
+	});
+
+	it("wraps up gracefully on the final budget turn without tools instead of discarding consulted pages", async () => {
+		const seenToolCounts: number[] = [];
+		const seenWrapupHints: boolean[] = [];
+		const base = fauxEngine([
+			fauxAssistantMessage([fauxToolCall("pdf_info", {}, { id: "i1" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxToolCall("pdf_extract", { pages: "1" }, { id: "e1" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxText("Synthesized brief from page 1 (p. 1).\n\nPages consulted: 1")]),
+		]);
+		const engine = {
+			...base,
+			streamFn: (model: typeof base.model, context: Parameters<typeof base.streamFn>[1], opts: Parameters<typeof base.streamFn>[2]) => {
+				seenToolCounts.push((getDeclaredTools(context.messages) ?? []).length);
+				const last = context.messages[context.messages.length - 1];
+				const lastText = last?.role === "user" && typeof last.content === "string" ? last.content : "";
+				seenWrapupHints.push(lastText.includes("reached the reading step budget"));
+				return base.streamFn(model, context, opts);
+			},
+		};
+		const result = await runPdfReaderAgent(
+			{ path: FIXTURE, question: "Summarize page 1" },
+			{ engine, maxIterations: 3 },
+		);
+		assert.match(result.brief, /Synthesized brief from page 1/);
+		assert.deepEqual(result.pagesRead, [1]);
+		assert.deepEqual(seenToolCounts, [4, 4, 0], "final budget iteration must omit tools to force synthesis");
+		assert.deepEqual(seenWrapupHints, [false, false, true], "penultimate iteration must append wrap-up hint");
+	});
+
+	it("enforces DEFAULT_MAX_ITERATIONS when maxIterations is omitted", async () => {
+		let calls = 0;
+		const replies = Array.from({ length: DEFAULT_MAX_ITERATIONS + 4 }, (_, idx) =>
+			idx === DEFAULT_MAX_ITERATIONS - 1
+				? fauxAssistantMessage([fauxText("Final capped brief (p. 1).\n\nPages consulted: 1")])
+				: fauxAssistantMessage([fauxToolCall("pdf_extract", { pages: "1" }, { id: `e${idx}` })], { stopReason: "toolUse" }),
+		);
+		const base = fauxEngine(replies);
+		const engine = {
+			...base,
+			streamFn: (model: typeof base.model, context: Parameters<typeof base.streamFn>[1], opts: Parameters<typeof base.streamFn>[2]) => {
+				calls++;
+				return base.streamFn(model, context, opts);
+			},
+		};
+		const result = await runPdfReaderAgent({ path: FIXTURE, question: "Read repeatedly" }, { engine });
+		assert.equal(calls, DEFAULT_MAX_ITERATIONS);
+		assert.match(result.brief, /Final capped brief/);
+		assert.deepEqual(result.pagesRead, [1]);
 	});
 });
