@@ -61,6 +61,11 @@ export interface PluginProblemEditorHandle {
   focus(): void;
   handleKeyDown?(key: PluginQuestionEditorKey): "handled" | "pass";
   appendTranscript?(text: string): void | Promise<void>;
+  /** Optional preferred content width in positive, finite CSS pixels. Include
+   * plugin chrome, not host padding/borders. Called at most once per live
+   * mounted editor when expanded and Adapt question layout is on. Use posed
+   * content, never the learner's draft. The host may clamp or ignore it. */
+  getPreferredContentWidth?(): number | undefined | Promise<number | undefined>;
   dispose(): void;
 }
 export interface PluginProblemRenderer<Q = JsonValue, S = JsonValue> {

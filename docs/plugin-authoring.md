@@ -880,6 +880,12 @@ These extension points share native host lifecycles; they are not generic form A
   acknowledged `onAccepted`, not model retries, dismissals or lost acknowledgments.
   Ready custom editor values remain mandatory. [Session-extension contract](plugin-session-extension-contract.md).
 
+Teaching and practice editor handles can optionally return `getPreferredContentWidth()`
+from the posed content. With **Adapt question layout** on, the host may widen the open
+dock within its existing bounds; plugins do not own the outer card. See the [editor
+contract](plugin-question-contract.md#7-frontend-slots-drafts-and-lifetime) for timing,
+units, and fallback.
+
 Do not infer authority from raw model tool names or private DOM, reconstruct shuffled
 options from saved history, fabricate native answer envelopes, or re-run processing on
 historical presentation. Exact occurrence/saved contract and availability gates matter.

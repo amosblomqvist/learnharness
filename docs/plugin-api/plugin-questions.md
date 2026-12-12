@@ -485,6 +485,7 @@ export interface PluginQuestionEditorHandle {
     focus(): void;
     handleKeyDown?(key: PluginQuestionEditorKey): "handled" | "pass";
     appendTranscript?(text: string): void | Promise<void>;
+    getPreferredContentWidth?(): number | undefined | Promise<number | undefined>;
     dispose(): void;
 }
 ```
@@ -497,6 +498,7 @@ export interface PluginQuestionEditorHandle {
 - [focus](#pluginquestioneditorhandle-focus)
 - [handleKeyDown](#pluginquestioneditorhandle-handlekeydown)
 - [appendTranscript](#pluginquestioneditorhandle-appendtranscript)
+- [getPreferredContentWidth](#pluginquestioneditorhandle-getpreferredcontentwidth)
 - [dispose](#pluginquestioneditorhandle-dispose)
 
 ### PluginQuestionEditorHandle update
@@ -550,6 +552,19 @@ appendTranscript?(text: string): void | Promise<void>;
 | `text` | `string` |
 
 **Returns:** `void \| Promise<void>`.
+
+### PluginQuestionEditorHandle getPreferredContentWidth
+
+Optional preferred content width in positive, finite CSS pixels. Include
+plugin chrome, not host padding/borders. Called at most once per live
+mounted editor when expanded, revealed and Adapt question layout is on.
+Use posed content, never the learner's draft. The host may clamp or ignore it.
+
+```ts
+getPreferredContentWidth?(): number | undefined | Promise<number | undefined>;
+```
+
+**Returns:** `number \| undefined \| Promise<number \| undefined>`.
 
 ### PluginQuestionEditorHandle dispose
 

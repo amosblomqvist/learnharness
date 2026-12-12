@@ -101,6 +101,71 @@ try {
     await page.keyboard.down(mod); await page.keyboard.press('a'); await page.keyboard.up(mod);
     await page.keyboard.sendCharacter(value);
   };
+  // Styles and JS are separate assets; activation can mount before CSS arrives.
+  const lateStyle = await page.evaluate(async () => {
+    const link = document.querySelector('link[href="/styles.css"]'), h = window.host;
+    link.disabled = true;
+    h.mount({language:'unknown-source', starterCode:'x\t'.repeat(60)});
+    let early = false;
+    const width = Promise.resolve(h.handle.getPreferredContentWidth?.()).then(value => { early = link.disabled; return value; });
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    link.disabled = false;
+    return { width: await Promise.race([width, new Promise(resolve => setTimeout(resolve, 1000))]), early };
+  });
+  assert.equal(lateStyle.early, false, 'Do not consume the one hint before the editor stylesheet is applied');
+  assert.ok(lateStyle.width > 0);
+  assert.equal(await page.evaluate(async () => {
+    const link = document.querySelector('link[href="/styles.css"]'), h = window.host;
+    link.disabled = true;
+    h.mount({language:'unknown-source', starterCode:'x\t'.repeat(60)});
+    const width = h.handle.getPreferredContentWidth(); h.unmount();
+    const result = await Promise.race([width, new Promise(resolve => setTimeout(() => resolve('not cancelled'), 1000))]);
+    link.disabled = false;
+    return result;
+  }), undefined, 'Unmount cancels a pending stylesheet wait');
+  for (const practice of [false, true]) {
+    const measured = await page.evaluate(async practice => {
+      const h = window.host, language = 'unknown-source', longLine = `x\t${'m'.repeat(78)}`;
+      const starterCode = `${longLine}\n${'x\n'.repeat(999)}`;
+      const mount = (starterCode, answer) => h.mount({language, starterCode, practice, answer});
+      const preferredWidth = () => h.handle.getPreferredContentWidth?.();
+      mount(starterCode);
+      const width = await preferredWidth();
+      const frame = document.querySelector('#editor .lh-coding-question');
+      const line = frame.querySelector('.cm-line'), gutter = frame.querySelector('.cm-gutters');
+      const text = document.createRange(); text.selectNodeContents(line);
+      const css = getComputedStyle(line);
+      const rendered = text.getBoundingClientRect().width + gutter.getBoundingClientRect().width +
+        parseFloat(css.paddingLeft) + parseFloat(css.paddingRight) + frame.offsetWidth - frame.clientWidth;
+      const expandedTabs = longLine.replace('\t', '   ');
+      mount(starterCode.replace(longLine, expandedTabs));
+      const equivalentSpaces = await preferredWidth();
+      mount(longLine);
+      const oneDigitGutter = await preferredWidth();
+      mount(starterCode, { status: 'ready', value: 'restored '.repeat(400) });
+      const restored = await preferredWidth();
+      h.update({status: 'ready', value: 'x'});
+      const edited = await preferredWidth();
+      mount(undefined, { status: 'ready', value: 'restored '.repeat(400) });
+      const noStarter = await preferredWidth();
+      const editor = document.querySelector('#editor'); editor.style.width = '340px';
+      mount(starterCode);
+      const inner = editor.querySelector('.cm-scroller'); inner.scrollLeft = 100;
+      const scroll = { left: inner.scrollLeft, editorOverflows: editor.scrollWidth > editor.clientWidth };
+      editor.style.removeProperty('width');
+      const aborted = preferredWidth(); h.unmount();
+      return { width, rendered, equivalentSpaces, oneDigitGutter, restored, edited, noStarter, scroll, aborted: await aborted };
+    }, practice);
+    assert.ok(Math.abs(measured.width - measured.rendered) <= 1, `Starter width fits the rendered line, including tabs, padding, borders and line numbers: ${JSON.stringify(measured)}`);
+    assert.equal(measured.equivalentSpaces, measured.width, 'A tab advances to the next four-column tab stop');
+    assert.ok(measured.oneDigitGutter < measured.width, 'The starter line count determines the gutter width');
+    assert.equal(measured.restored, measured.width);
+    assert.equal(measured.edited, measured.width);
+    assert.equal(measured.noStarter, undefined);
+    assert.ok(measured.scroll.left > 0);
+    assert.equal(measured.scroll.editorOverflows, false);
+    assert.equal(measured.aborted, undefined);
+  }
   await page.evaluate(() => window.host.mount({starterCode:"def example():\r\n    return 1  \r\n"}));
   assert.deepEqual(await state(), {status:"ready",value:"def example():\n    return 1  \n"});
   await page.waitForFunction(() => document.querySelector('#editor [role="status"]').textContent === "");
@@ -554,7 +619,7 @@ try {
   assert.ok(requests.every(url=>url.startsWith(base + '/') || url.startsWith('data:image/svg+xml,')),"Only local assets and inline CodeMirror diagnostic SVGs may load");
   assert.deepEqual(errors,[]);
   fs.writeFileSync(path.join(evidence,'result.json'),JSON.stringify({passed:true,requests,errors,diagnosticLanguages:diagnosticExamples.map(([name])=>name),diagnosticDelay,practice:{controlledProps:true,retainedEditor:true,multipleAttempts:true,observationsOnly:true,hiddenSolution:true,footerOrder:practiceOrder,bodyFallback:true,abortIsolation:true},disclosures:{transcriptOrder:['question','code','thinking','test-output','model-solution'],whyTypography:true,textOnlyHover:true,silentOutputHidden:true,modelSolutionHelper:'public Markdown spy; real renderer covered by host integration test',independentToggles:true,abortCleanup:true}},null,2));
-  console.log(`PASS: built editor, whitespace, highlighting, readiness, keyboard/history, controlled selection/fold, plain fallback, saved read-only code, nine-language diagnostics/hover/debounce/advisory submission, test-result badges/output/history, quiet Why-matched controls, saved-question/code/thinking/output/model-solution order, silent output hiding, lazy exact model-solution Markdown, independent toggles, practice adapter/retained editor/multiple attempts/hidden solution/footer observations, late-load/unload/abort cleanup. Evidence: ${evidence}`);
+  console.log(`PASS: built editor, starter-only width (tabs, gutters, drafts, editor-only overflow, abort), whitespace, highlighting, readiness, keyboard/history, controlled selection/fold, plain fallback, saved read-only code, nine-language diagnostics/hover/debounce/advisory submission, test-result badges/output/history, quiet Why-matched controls, saved-question/code/thinking/output/model-solution order, silent output hiding, lazy exact model-solution Markdown, independent toggles, practice adapter/retained editor/multiple attempts/hidden solution/footer observations, late-load/unload/abort cleanup. Evidence: ${evidence}`);
 } finally {
   if(browser)await browser.close();
   server.closeAllConnections();await new Promise(resolve=>server.close(resolve));

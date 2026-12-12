@@ -156,6 +156,10 @@ and `onChange`. State is `{status:"empty"}` or `{status:"unready"|"ready",value:
 A ready editor value is mandatory even when an interceptor has pending external input.
 The required handle has `update`, `focus`, `dispose`; optional `handleKeyDown` and
 `appendTranscript` use the same editor-handle vocabulary as teaching questions.
+The optional `getPreferredContentWidth()` follows the [same width contract](plugin-question-contract.md#7-frontend-slots-drafts-and-lifetime):
+base a positive finite CSS-pixel preference on posed content, not the submission draft.
+Only an expanded, adopted editor with **Adapt question layout** enabled may widen
+beyond the standard dock, under the host's transcript and main-column limits.
 
 The native practice dock retains its statement, then inserts the plugin editor above
 **Your thinking**, with one **Submit** button. After acceptance the editor value stays

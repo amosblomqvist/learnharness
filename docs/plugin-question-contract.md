@@ -205,6 +205,21 @@ Apply controlled updates without echoing publication or resetting identical sele
 composition. Async mounts/late callbacks are exact-occurrence/generation scoped: obsolete
 handles cannot publish, focus, consume keys or receive speech.
 
+An editor handle can also opt into **Settings → Appearance → Adapt question layout**
+with `getPreferredContentWidth?(): number | undefined | Promise<number | undefined>`.
+Return a positive finite number of CSS pixels for the posed content, including the
+plugin's own padding/borders, not the host's. The host can call it once per adopted
+editor mount, when the question is open and revealed and the setting is on. A plugin
+may measure its own styled content at that point. Base the hint on immutable posed
+content, never the current or restored answer; it is not a resize subscription.
+
+Without a usable hint (including a throw, rejection, or stale result), or with Adapt
+question layout off, the dock uses its standard fluid width. The host can widen beyond
+that width only as far as the transcript cap and available main column allow. Folded
+bars, reveal invitations and history don't use the hint. The host still owns the frame,
+heading, thinking, submission, focus, keyboard, dictation and width animation. Keep
+any overflow within plugin content, without inspecting the surrounding host DOM.
+
 Keep mounts alive across folding, updating active state. Same-question canonical adoption
 must not remount. In-memory occurrence-keyed drafts survive remounts while the session model
 lives, not necessarily model destruction/reload/restart. No persistent draft format is added.

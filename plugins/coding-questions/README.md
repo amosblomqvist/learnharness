@@ -71,7 +71,11 @@ without it keep their original data and have no Model solution toggle.
 
 A missing/empty starter starts blank; the learner submits their full code, not a diff. Unchanged starter code is allowed.
 Readiness requires non-whitespace code, not passing syntax checks or passing tests.
-Editor line endings become LF; other whitespace is preserved.
+Editor line endings become LF; other whitespace is preserved. With **Adapt question
+layout** on, the posed starter code can widen the open question or practice dock, up
+to the host's transcript and main-column limits. This uses the longest rendered
+starter line, its tabs, and the line-number gutter. Editing or restoring an answer
+never changes the preferred width; long lines scroll inside the editor.
 
 On a valid submission, before saving and continuing the teacher, the plugin:
 
