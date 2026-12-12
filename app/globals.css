@@ -1121,8 +1121,8 @@ body {
 /* Surface roles (docs/themes.md): what kind of surface an element is, so a
    theme style restyles every surface of one kind at once. A role owns the
    background (with its translucency) and backdrop-filter, and for raised
-   and floating surfaces the elevation (--tw-shadow, so rings and a shadow-*
-   utility on the element still compose). Radius, border width, padding and
+   and floating surfaces the elevation (--tw-shadow, so rings still compose; a
+   shadow-* utility on the element replaces it). Radius, border width, padding and
    layout stay utilities on the element and win over the role.
      .lh-surface-floating  chrome over content: toolbars, docks, floating pills
      .lh-surface-raised    popovers, menus, dialog and modal shells

@@ -783,7 +783,7 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 								transition:
 									panning || !settled
 										? "none"
-										: "transform 180ms ease-out, opacity 160ms ease-out",
+										: "transform var(--lh-duration-180) ease-out, opacity calc(var(--lh-duration) * 16 / 15) ease-out",
 							}}
 						>
 							<PlanDiagram
