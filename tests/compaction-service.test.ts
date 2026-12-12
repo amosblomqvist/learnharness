@@ -84,6 +84,24 @@ const depsOf = (chatId: string, thresholdTokens: number): CompactionDeps => ({
 
 describe("Antigravity compaction", () => {
 	const antigravityEngine = { model: { provider: "antigravity", id: "test", contextWindow: 1_000_000 } } as CompactionDeps["engine"];
+
+	it("does not trigger compaction based on a source model's usage after a switch, with either reasoning setting", async () => {
+		const target = { ...antigravityEngine.model, api: "antigravity-acp" };
+		for (const includeReasoning of [false, true]) {
+			const { id } = chatStore.createChat("Antigravity source-vs-target usage");
+			const prior = {
+				...fauxAssistantMessage("Source reply"), id: newMessageId(), provider: target.provider, model: "source", api: target.api,
+				usage: { ...summaryUsage, totalTokens: 80_000 },
+			} as LhMessage;
+			const saved = [big("oldest", 20), big("middle", 40), prior, big("latest", 48)];
+			chatStore.saveMessages(id, saved);
+			const deps = { ...depsOf(id, 32_000), includeReasoning };
+			await ensureCompacted({ ...deps, engine: { model: target } as CompactionDeps["engine"] }, id);
+			assert.deepEqual(chatStore.getChat(id)!.messages, saved);
+			await ensureCompacted({ ...deps, engine: { model: { ...target, id: "source" } } as CompactionDeps["engine"] }, id);
+			assert.ok(activeCompactionOf(chatStore.getChat(id)!.messages), "the matching source report still triggers compaction");
+		}
+	});
 	const summaryUsage = { input: 5, output: 6, cacheRead: 7, cacheWrite: 8, totalTokens: 26, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
 	const image = { type: "image", data: "test-image", mimeType: "image/png" } as const;
 	const recentContext = "r".repeat(90_000);
@@ -742,7 +760,9 @@ describe("the compaction service", () => {
 			if (cycle > 1) messages.push(big(`growth-${cycle}`, 8));
 			// Controlled provider readings trigger compaction while the visible
 			// retained tail advances slowly enough to contain older markers.
-			messages.push({ id: `usage-${cycle}`, role: "assistant", content: [{ type: "text", text: "measured response" }], stopReason: "stop", usage: { input: 150_001, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 150_002 }, timestamp: cycle } as LhMessage);
+			messages.push({ id: `usage-${cycle}`, role: "assistant", content: [{ type: "text", text: "measured response" }],
+				api: deps.engine.model.api, provider: deps.engine.model.provider, model: deps.engine.model.id,
+				stopReason: "stop", usage: { input: 150_001, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 150_002 }, timestamp: cycle } as LhMessage);
 			chatStore.saveMessages(chat.id, messages);
 			await ensureCompacted(deps, chat.id);
 			assert.equal(calls, cycle);
