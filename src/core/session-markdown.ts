@@ -28,6 +28,7 @@ import {
 } from "./native-messages.ts";
 import { readPluginQuestionMessageAnnotation, readPluginQuestionAnswer, readPluginQuestionCancellation } from "./plugin-questions.ts";
 import { readPluginProblemSnapshot, readPluginProblemSubmission, pluginProblemById } from "./plugin-problems.ts";
+import { presentPracticeConclude } from "./practice-conclude.ts";
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
 import type { QuestionAnswerData, QuestionKind } from "./question-core.ts";
 import { answeredOptionLetters, answerForPresentation } from "./answer-presentation.ts";
@@ -241,10 +242,21 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 
 	if (ctx !== undefined && result.toolName === PRACTICE_CONCLUDE_TOOL) {
 		const args = ctx.calls.get(result.toolCallId)?.args;
-		const outcome = typeof args?.outcome === "string" && args.outcome.trim() ? args.outcome.trim() : "";
+		const presented = presentPracticeConclude(args);
 		const verdict = typeof args?.verdict === "string" && args.verdict.trim() ? args.verdict.trim() : undefined;
-		if (outcome === "dismissed") return { heading: "Concluded", body: ["The learner skipped this problem."] };
-		const label = outcome !== "" ? `**${outcomeLabel(outcome)}.**` : "**Concluded.**";
+		if (presented.dismissed) return { heading: "Concluded", body: ["The learner skipped this problem."] };
+		const meta: string[] = [];
+		if (presented.rung && presented.rungLabel) meta.push(`${presented.rung} — ${presented.rungLabel}`);
+		if (presented.missClass) meta.push(presented.missClass);
+		if (presented.retest) meta.push("retest");
+		const headingLabel = presented.badgeLabel
+			? meta.length > 0
+				? `${presented.badgeLabel} (${meta.join(" · ")})`
+				: presented.badgeLabel
+			: presented.outcome !== ""
+				? outcomeLabel(presented.outcome)
+				: "Concluded";
+		const label = `**${headingLabel}.**`;
 		const body = [verdict !== undefined ? `${label} ${verdict}` : label];
 		// The reveal (owner round, 2026-10-05): the solution committed at
 		// pose time — the newest cleanly-posed problem before this conclude.

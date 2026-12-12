@@ -193,6 +193,186 @@ describe("target validation — names normalize to ids, unknowns reject", () => 
 	});
 });
 
+// ── runtime invariants (conclude consistency + non-blank problem fields) ────
+
+describe("practice tool runtime invariants", () => {
+	it("rejects solved paired with hint rungs R1–R5 without clearing gate.problemActive", async () => {
+		for (const rung of ["R1", "R2", "R3", "R4", "R5"] as const) {
+			const needsRetest = rung === "R3" || rung === "R4" || rung === "R5";
+			const gate = createPracticeGate(ctxOf(activeProblemRecord()));
+			const tool = concludeTool(gate);
+			const rejected = await tool.execute(`call_solved_${rung}`, {
+				...CONCLUDE_INPUT,
+				outcome: "solved",
+				rung,
+				retest: needsRetest,
+			} as never);
+			assert.equal(rejected.isError, true, `solved + ${rung} must reject`);
+			assert.equal(gate.problemActive, true, `rejected solved + ${rung} must leave gate active`);
+			const problems = (rejected.details as { problems: string[] }).problems;
+			assert.equal(problems.length, 1);
+			assert.match(problems[0]!, /solvedWithHints/);
+
+			const retry = await tool.execute(`call_retry_${rung}`, {
+				...CONCLUDE_INPUT,
+				outcome: "solvedWithHints",
+				rung,
+				retest: needsRetest,
+			} as never);
+			assert.equal(retry.isError, undefined, `valid solvedWithHints + ${rung} retry must succeed`);
+			assert.equal(gate.problemActive, false);
+		}
+	});
+
+	it("rejects solved paired with missClass='structural' without clearing gate.problemActive", async () => {
+		const gate = createPracticeGate(ctxOf(activeProblemRecord()));
+		const tool = concludeTool(gate);
+		const rejected = await tool.execute("call_solved_structural", {
+			...CONCLUDE_INPUT,
+			outcome: "solved",
+			missClass: "structural",
+			retest: true,
+		} as never);
+		assert.equal(rejected.isError, true);
+		assert.equal(gate.problemActive, true);
+		const problems = (rejected.details as { problems: string[] }).problems;
+		assert.equal(problems.length, 1);
+		assert.match(problems[0]!, /structural/);
+
+		const retry = await tool.execute("call_retry_structural", {
+			...CONCLUDE_INPUT,
+			outcome: "solvedWithHints",
+			rung: "R1",
+			missClass: "structural",
+			retest: true,
+		} as never);
+		assert.equal(retry.isError, undefined);
+		assert.equal(gate.problemActive, false);
+	});
+
+	it("rejects retest=false when rung is R3–R5, missClass is structural, or outcome is surrendered", async () => {
+		const cases = [
+			{ label: "R3", input: { ...CONCLUDE_INPUT, outcome: "solvedWithHints", rung: "R3", missClass: null, retest: false } },
+			{ label: "R4", input: { ...CONCLUDE_INPUT, outcome: "solvedWithHints", rung: "R4", missClass: null, retest: false } },
+			{ label: "R5", input: { ...CONCLUDE_INPUT, outcome: "solvedWithHints", rung: "R5", missClass: null, retest: false } },
+			{ label: "structural", input: { ...CONCLUDE_INPUT, outcome: "solvedWithHints", rung: "R1", missClass: "structural", retest: false } },
+			{ label: "surrendered", input: { ...CONCLUDE_INPUT, outcome: "surrendered", rung: null, missClass: null, retest: false } },
+		] as const;
+
+		for (const item of cases) {
+			const gate = createPracticeGate(ctxOf(activeProblemRecord()));
+			const tool = concludeTool(gate);
+			const rejected = await tool.execute(`call_no_retest_${item.label}`, item.input as never);
+			assert.equal(rejected.isError, true, `retest=false with ${item.label} must reject`);
+			assert.equal(gate.problemActive, true, `rejected ${item.label} must leave gate active`);
+			const problems = (rejected.details as { problems: string[] }).problems;
+			assert.equal(problems.length, 1);
+			assert.match(problems[0]!, /retest must be true/i);
+
+			const retry = await tool.execute(`call_retest_${item.label}`, { ...item.input, retest: true } as never);
+			assert.equal(retry.isError, undefined, `same-turn retest=true retry for ${item.label} must succeed`);
+			assert.equal(gate.problemActive, false);
+		}
+	});
+
+	it("rejects empty or whitespace-only verdict without clearing gate.problemActive", async () => {
+		for (const verdict of ["", " \t\n "]) {
+			const gate = createPracticeGate(ctxOf(activeProblemRecord()));
+			const tool = concludeTool(gate);
+			const rejected = await tool.execute("call_blank_verdict", { ...CONCLUDE_INPUT, verdict } as never);
+			assert.equal(rejected.isError, true);
+			assert.equal(gate.problemActive, true);
+			const problems = (rejected.details as { problems: string[] }).problems;
+			assert.equal(problems.length, 1);
+			assert.match(problems[0]!, /verdict must not be blank/i);
+
+			const retry = await tool.execute("call_valid_verdict", CONCLUDE_INPUT as never);
+			assert.equal(retry.isError, undefined);
+			assert.equal(gate.problemActive, false);
+		}
+	});
+
+	it("lists every violated conclude invariant together and preserves same-turn recovery", async () => {
+		const gate = createPracticeGate(ctxOf(activeProblemRecord()));
+		const tool = concludeTool(gate);
+		const rejected = await tool.execute("call_multi_invalid", {
+			outcome: "solved",
+			verdict: "Needed R3 hint.",
+			rung: "R3",
+			missClass: "structural",
+			retest: false,
+		} as never);
+		assert.equal(rejected.isError, true);
+		assert.equal(gate.problemActive, true);
+		const problems = (rejected.details as { problems: string[] }).problems;
+		assert.equal(problems.length, 3);
+		assert.ok(problems.some((p) => /solvedWithHints/.test(p)), "reports solved + R1–R5 contradiction");
+		assert.ok(problems.some((p) => /structural/.test(p) && /solved/.test(p)), "reports solved + structural contradiction");
+		assert.ok(problems.some((p) => /retest must be true/i.test(p)), "reports retest=false contradiction");
+
+		const retry = await tool.execute("call_multi_retry", {
+			outcome: "solvedWithHints",
+			verdict: "Needed R3 hint.",
+			rung: "R3",
+			missClass: "structural",
+			retest: true,
+		} as never);
+		assert.equal(retry.isError, undefined);
+		assert.equal(gate.problemActive, false);
+	});
+
+	it("accepts valid conclude combinations without false positives", async () => {
+		const validCases = [
+			{ label: "solved + R0", input: { ...CONCLUDE_INPUT, outcome: "solved", rung: "R0", missClass: null, retest: false } },
+			{ label: "solved + R0 + careless", input: { ...CONCLUDE_INPUT, outcome: "solved", rung: "R0", missClass: "careless", retest: false } },
+			{ label: "solved + null + careless", input: { ...CONCLUDE_INPUT, outcome: "solved", rung: null, missClass: "careless", retest: false } },
+			{ label: "solvedWithHints + R0", input: { ...CONCLUDE_INPUT, outcome: "solvedWithHints", rung: "R0", missClass: null, retest: false } },
+			{ label: "solvedWithHints + R2 + cue", input: { ...CONCLUDE_INPUT, outcome: "solvedWithHints", rung: "R2", missClass: "cue", retest: false } },
+			{ label: "solvedWithHints + R3 + structural + retest", input: { ...CONCLUDE_INPUT, outcome: "solvedWithHints", rung: "R3", missClass: "structural", retest: true } },
+			{ label: "movedOn + retest=false", input: { ...CONCLUDE_INPUT, outcome: "movedOn", rung: null, missClass: null, retest: false } },
+			{ label: "surrendered + R5 + retest=true", input: { ...CONCLUDE_INPUT, outcome: "surrendered", rung: "R5", missClass: "structural", retest: true } },
+		] as const;
+
+		for (const item of validCases) {
+			const gate = createPracticeGate(ctxOf(activeProblemRecord()));
+			const result = await concludeTool(gate).execute(`call_ok_${item.label}`, item.input as never);
+			assert.equal(result.isError, undefined, `${item.label} must succeed`);
+			assert.equal(gate.problemActive, false, `${item.label} must clear gate.problemActive`);
+		}
+	});
+
+	it("rejects empty or whitespace-only statement or modelSolution on native problem without arming gate", async () => {
+		const gate = createPracticeGate(ctxOf([]));
+		const tool = problemTool(gate);
+
+		const blankStatement = await tool.execute("call_blank_stmt", { ...PROBLEM_INPUT, statement: " \t\n " } as never);
+		assert.equal(blankStatement.isError, true);
+		assert.equal(gate.problemActive, false);
+		assert.match((blankStatement.details as { problems: string[] }).problems[0]!, /statement/i);
+
+		const blankSolution = await tool.execute("call_blank_sol", { ...PROBLEM_INPUT, modelSolution: "" } as never);
+		assert.equal(blankSolution.isError, true);
+		assert.equal(gate.problemActive, false);
+		assert.match((blankSolution.details as { problems: string[] }).problems[0]!, /modelSolution/i);
+
+		const bothBlank = await tool.execute("call_both_blank", {
+			statement: " \t\n ",
+			modelSolution: "   ",
+			mode: "recall",
+		} as never);
+		assert.equal(bothBlank.isError, true);
+		assert.equal(gate.problemActive, false);
+		const bothProblems = (bothBlank.details as { problems: string[] }).problems;
+		assert.equal(bothProblems.length, 2);
+		assert.ok(bothProblems.some((p) => /statement/i.test(p)));
+		assert.ok(bothProblems.some((p) => /modelSolution/i.test(p)));
+
+		const valid = await tool.execute("call_valid_pose", PROBLEM_INPUT as never);
+		assert.equal(valid.isError, undefined);
+		assert.equal(gate.problemActive, true);
+	});
+});
+
 // ── the registry + the agent ────────────────────────────────────────────────
 
 describe("the practice agent", () => {
@@ -321,6 +501,49 @@ describe("persistent practice nudges", () => {
 		const result = await tool.execute("call_persistent_nudges", CONCLUDE_INPUT as never);
 		assert.equal((result.content[0] as { text: string }).text, CONCLUDE_ACK_TEXT);
 		assert.equal(result.terminate, undefined, "closing prose stays possible; the pause remains an instruction, not a new runtime gate");
+	});
+
+	it("rejects agent-authored outcome='dismissed' without clearing gate.problemActive", async () => {
+		const gate = createPracticeGate(ctxOf(activeProblemRecord()));
+		const tool = concludeTool(gate);
+		const rejected = await tool.execute("call_dismiss_attempt", { ...CONCLUDE_INPUT, outcome: "dismissed" } as never);
+		assert.equal(rejected.isError, true);
+		assert.equal(gate.problemActive, true, "rejected dismiss must leave the active problem open");
+		assert.match((rejected.details as { problems: string[] }).problems[0]!, /dismissed/i);
+		const valid = await tool.execute("call_valid_after_reject", CONCLUDE_INPUT as never);
+		assert.equal(valid.isError, undefined, "a valid conclude still succeeds on the active problem");
+		assert.equal(gate.problemActive, false);
+	});
+
+	it("keeps conclude field descriptions aligned with solution reveal and outcome/rung/retest semantics", () => {
+		const props = concludeInputObject.properties as Record<string, { description?: string }>;
+		const verdictDesc = props.verdict?.description ?? "";
+		const outcomeDesc = props.outcome?.description ?? "";
+		const rungDesc = props.rung?.description ?? "";
+		const retestDesc = props.retest?.description ?? "";
+
+		assert.doesNotMatch(verdictDesc, /do NOT give the correction/i);
+		assert.match(verdictDesc, /closing verdict/i);
+		assert.match(verdictDesc, /modelSolution/i);
+		assert.match(outcomeDesc, /solved.*unaided/i);
+		assert.match(outcomeDesc, /movedOn.*explicitly/i);
+		assert.match(rungDesc, /highest/i);
+		assert.match(rungDesc, /R3[–-]R5/);
+		assert.match(retestDesc, /R3[–-]R5/);
+		assert.match(retestDesc, /structural/i);
+		assert.match(retestDesc, /surrendered/i);
+	});
+
+	it("documents honest outcome, rung, and retest recording in §VIII as pure pedagogical doctrine", () => {
+		for (const text of [doctrine, composeInstructions("practice")]) {
+			const normalized = normalizeWhitespace(text);
+			assert.match(normalized, /\*\*Recording the conclusion\.\*\*/);
+			assert.match(normalized, /`solved`.*unaided/i);
+			assert.match(normalized, /`solvedWithHints`.*R3[–-]R5.*retest:\s*true/i);
+			assert.match(normalized, /`surrendered`.*explicitly gives up/i);
+			assert.match(normalized, /`movedOn`.*never conclude as `movedOn` on your own initiative/i);
+			assert.doesNotMatch(normalized, /Downstream UI|Guided through/i);
+		}
 	});
 });
 

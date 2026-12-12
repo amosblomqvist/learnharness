@@ -10,19 +10,23 @@
  * data part; the dismissal's silence).
  */
 
-import React from "react";
+import React, { act } from "react";
 (globalThis as Record<string, unknown>).React = React;
 
 import assert from "node:assert/strict";
 import { renderWithInteractionLayers as renderToStaticMarkup } from "./interaction-layer-render.tsx";
 import { describe, it } from "node:test";
+import { parseHTML } from "linkedom";
+import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
+import { installModalDom } from "./modal-dom.ts";
 
 import { PracticeDock } from "../components/practice-dock.tsx";
 import { ConcludeCard, ProblemCard, ThinkingCard } from "../components/practice-cards.tsx";
 import { GraphContextCard } from "../components/graph-context-card.tsx";
 import { newGraphContextMessage } from "../src/core/native-messages.ts";
 import { projectView } from "../src/core/view.ts";
-import type { ArtifactPartProps } from "../src/core";
+import * as core from "../src/core/index.ts";
+import { formatPracticeRung, presentPracticeConclude, type ArtifactPartProps } from "../src/core";
 import {
 	newThinkingMessage,
 	PRACTICE_PROBLEM_TOOL,
@@ -174,6 +178,174 @@ describe("the practice transcript cards", () => {
 		);
 		assert.match(html, /Problem dismissed\./);
 		assert.doesNotMatch(html, /The solution/);
+	});
+
+	it("ConcludeCard: surfaces quiet rung tooltip, conditional structural tag, Retest hairline tag, and flex-wrap heading", () => {
+		const r3Html = renderToStaticMarkup(
+			<ConcludeCard
+				part={part({
+					type: "tool-conclude",
+					input: { outcome: "solvedWithHints", verdict: "Needed name.", rung: "R3", missClass: "cue", retest: true },
+					reveal: "The solution.",
+				})}
+			/>,
+		);
+		const r3Doc = parseHTML(r3Html).document;
+		const r3Heading = r3Doc.querySelector('[data-testid="conclude-card"] > div')!;
+		assert.ok(r3Heading.classList.contains("flex-wrap"), "heading wraps cleanly on narrow panes");
+		const r3Rung = r3Doc.querySelector('[data-testid="conclude-rung"]')!;
+		assert.equal(r3Rung.tagName, "SPAN");
+		assert.equal(r3Rung.textContent, "R3");
+		assert.equal(r3Rung.getAttribute("title"), "R3 — proposition named");
+		assert.equal(r3Doc.querySelector('[data-testid="conclude-structural"]'), null);
+		const r3Retest = r3Doc.querySelector('[data-testid="conclude-retest"]')!;
+		assert.equal(r3Retest.tagName, "SPAN");
+		assert.equal(r3Retest.textContent, "Retest");
+		assert.equal(r3Retest.hasAttribute("data-slot"), false, "Retest is not a second status-badge");
+
+		const r1StructHtml = renderToStaticMarkup(
+			<ConcludeCard
+				part={part({
+					type: "tool-conclude",
+					input: { outcome: "solvedWithHints", verdict: "Fixed framing.", rung: "R1", missClass: "structural", retest: true },
+					reveal: "The solution.",
+				})}
+			/>,
+		);
+		const r1Doc = parseHTML(r1StructHtml).document;
+		const r1Rung = r1Doc.querySelector('[data-testid="conclude-rung"]')!;
+		assert.equal(r1Rung.textContent, "R1");
+		assert.equal(r1Rung.getAttribute("title"), "R1 — pattern re-description");
+		const structural = r1Doc.querySelector('[data-testid="conclude-structural"]')!;
+		assert.equal(structural.tagName, "SPAN");
+		assert.equal(structural.textContent, "structural");
+		assert.equal(structural.getAttribute("title"), "Structural misconception");
+
+		const movedOnHtml = renderToStaticMarkup(
+			<ConcludeCard
+				part={part({
+					type: "tool-conclude",
+					input: { outcome: "movedOn", verdict: "Switched.", rung: "R2", missClass: "structural", retest: true },
+				})}
+			/>,
+		);
+		const movedDoc = parseHTML(movedOnHtml).document;
+		assert.equal(movedDoc.querySelector('[data-testid="conclude-rung"]')?.getAttribute("title"), "R2 — candidate class");
+		assert.equal(movedDoc.querySelector('[data-testid="conclude-structural"]')?.textContent, "structural");
+		assert.equal(movedDoc.querySelector('[data-testid="conclude-retest"]')?.textContent, "Retest");
+	});
+
+	it("ConcludeCard: dirty rung, whitespace rung, bogus missClass, and unknown outcome emit no stray chips or undefined text", () => {
+		for (const input of [
+			{ outcome: "solvedWithHints", rung: "R9", missClass: "bogus", retest: "yes" },
+			{ outcome: "solved", rung: "   " },
+			{ outcome: "mystery", rung: "R3", missClass: "structural", retest: true },
+		]) {
+			const html = renderToStaticMarkup(
+				<ConcludeCard part={part({ type: "tool-conclude", input })} />,
+			);
+			const doc = parseHTML(html).document;
+			assert.equal(doc.querySelector('[data-testid="conclude-rung"]'), null);
+			assert.equal(doc.querySelector('[data-testid="conclude-structural"]'), null);
+			assert.equal(doc.querySelector('[data-testid="conclude-retest"]'), null);
+			assert.doesNotMatch(html, /undefined/);
+		}
+	});
+
+	it("core practice-conclude helpers format rungs, trim whitespace, keep PRACTICE_RUNG_LABEL private, and handle dirty values", () => {
+		assert.equal("PRACTICE_RUNG_LABEL" in core, false, "PRACTICE_RUNG_LABEL stays module-private");
+		assert.equal(formatPracticeRung("R0"), "R0 (attention redirect)");
+		assert.equal(formatPracticeRung("R1"), "R1 (pattern re-description)");
+		assert.equal(formatPracticeRung("R2"), "R2 (candidate class)");
+		assert.equal(formatPracticeRung("R3"), "R3 (proposition named)");
+		assert.equal(formatPracticeRung("R4"), "R4 (move outlined)");
+		assert.equal(formatPracticeRung("R5"), "R5 (worked step)");
+		assert.equal(formatPracticeRung(" R3 "), "R3 (proposition named)");
+		assert.equal(formatPracticeRung("   "), "none");
+		assert.equal(formatPracticeRung(null), "none");
+		assert.equal(formatPracticeRung(undefined), "none");
+		assert.equal(formatPracticeRung("R9"), "R9");
+		assert.equal(formatPracticeRung("toString"), "toString");
+
+		const trimmed = presentPracticeConclude({ outcome: "  solved  ", rung: "   " });
+		assert.equal(trimmed.badgeLabel, "Solved");
+		assert.equal(trimmed.badgeColor, "var(--lh-success)");
+		assert.equal(trimmed.rung, null);
+	});
+
+	it("MetadataPopover renders human-readable rungs, preserves raw outcome, handles dirty/whitespace rungs, and bounds <dd> cells", async () => {
+		const dom = parseHTML("<html><body><div id='root'></div></body></html>");
+		const values = {
+			React,
+			window: dom.window,
+			document: dom.document,
+			HTMLElement: dom.window.HTMLElement,
+			Element: dom.window.Element,
+			Event: dom.window.Event,
+			IS_REACT_ACT_ENVIRONMENT: true,
+			fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve({ nodes: [] }) }),
+		};
+		const saved = new Map(Object.keys(values).map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
+		Object.assign(globalThis, values);
+		const restore = installModalDom(dom);
+		const { createRoot } = await import("react-dom/client");
+		const root = createRoot(document.querySelector("#root")!);
+		const openPopoverFor = async (input: Record<string, unknown>, problemInput: Record<string, unknown>) => {
+			await act(async () => {
+				root.render(
+					<InteractionLayersProvider>
+						<ConcludeCard part={part({ type: "tool-conclude", input, problemInput, reveal: "Sol." })} />
+					</InteractionLayersProvider>,
+				);
+			});
+			const toggle = document.querySelector<HTMLButtonElement>('[data-testid="metadata-toggle"]')!;
+			assert.ok(toggle, "metadata toggle renders");
+			toggle.getBoundingClientRect = () => ({ left: 16, top: 20, right: 100, bottom: 40, width: 84, height: 20, x: 16, y: 20, toJSON: () => ({}) });
+			await act(async () => { toggle.click(); });
+			const box = document.querySelector<HTMLElement>('[data-testid="metadata-box"]')!;
+			assert.ok(box, "metadata popover box opens");
+			return box;
+		};
+		try {
+			const box1 = await openPopoverFor(
+				{ outcome: "solvedWithHints", rung: "R3", missClass: "cue", retest: true, verdict: "v" },
+				{ mode: "recall", target: ["supercalifragilisticexpialidocious_unbreakable_target_identifier_0123456789"] },
+			);
+			const dds1 = Array.from(box1.querySelectorAll("dd"));
+			assert.equal(dds1.length, 6);
+			for (const dd of dds1) {
+				assert.ok(dd.classList.contains("min-w-0"), "dd has min-w-0");
+				assert.ok(dd.classList.contains("break-words"), "dd has break-words");
+			}
+			assert.equal(dds1[2]!.textContent, "solvedWithHints");
+			assert.equal(dds1[3]!.textContent, "R3 (proposition named)");
+
+			// Toggle closed then re-render with dirty rung "R9"
+			await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="metadata-toggle"]')!.click(); });
+			const box2 = await openPopoverFor(
+				{ outcome: "solvedWithHints", rung: "R9", missClass: "bogus", retest: "yes" },
+				{ mode: "recall" },
+			);
+			const dds2 = Array.from(box2.querySelectorAll("dd"));
+			assert.equal(dds2[3]!.textContent, "R9");
+			assert.doesNotMatch(box2.textContent ?? "", /undefined/);
+
+			// Toggle closed then re-render with whitespace rung "   "
+			await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="metadata-toggle"]')!.click(); });
+			const box3 = await openPopoverFor(
+				{ outcome: "solved", rung: "   " },
+				{ mode: "recall" },
+			);
+			const dds3 = Array.from(box3.querySelectorAll("dd"));
+			assert.equal(dds3[3]!.textContent, "none");
+		} finally {
+			await act(async () => { root.unmount(); await new Promise((resolve) => setTimeout(resolve, 5)); });
+			restore();
+			for (const [k, descriptor] of saved) {
+				if (descriptor) Object.defineProperty(globalThis, k, descriptor);
+				else Reflect.deleteProperty(globalThis, k);
+			}
+		}
 	});
 
 	it("ThinkingCard: one label, right side, expanded arrival (owner round, 2026-10-07)", () => {

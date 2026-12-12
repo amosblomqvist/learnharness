@@ -220,6 +220,63 @@ describe("sessionMarkdown — the practice join (owner-approved, 2026-10-06)", (
 		assert.ok(!md.includes("### Problem"), "no problem block");
 		assert.ok(!md.includes("Never acked."), "no statement either — the pose never happened");
 	});
+
+	it("a rich conclude includes shared severity label and parenthesized rung/missClass/retest metadata", () => {
+		const concludeMd = (args: Record<string, unknown>) =>
+			sessionMarkdown([
+				callMsg("a1", "call-p1", "problem", { statement: "S.", modelSolution: "M." }),
+				result("r1", "call-p1", "problem", null),
+				callMsg("a2", "call-c1", "conclude", args),
+				result("r2", "call-c1", "conclude", null),
+			]);
+
+		assert.ok(
+			concludeMd({ outcome: "solvedWithHints", rung: "R3", missClass: "cue", retest: true, verdict: "Needed the concept name." })
+				.includes("**Guided through (R3 — proposition named · cue · retest).** Needed the concept name."),
+		);
+		assert.ok(
+			concludeMd({ outcome: "solved", rung: "R4", missClass: "cue", retest: true, verdict: "Walked through." })
+				.includes("**Guided through (R4 — move outlined · cue · retest).** Walked through."),
+		);
+		assert.ok(
+			concludeMd({ outcome: "solved", rung: "R1", missClass: null, retest: false })
+				.includes("**Solved with hints (R1 — pattern re-description).**"),
+		);
+		assert.ok(
+			concludeMd({ outcome: "solved", rung: null, missClass: null, retest: true })
+				.includes("**Solved (retest).**"),
+		);
+		assert.ok(
+			concludeMd({ outcome: "solvedWithHints", rung: "R1", missClass: "structural", retest: true, verdict: "Fixed the framing." })
+				.includes("**Solved with hints (R1 — pattern re-description · structural · retest).** Fixed the framing."),
+		);
+		assert.ok(
+			concludeMd({ outcome: "solved", rung: "R0", missClass: null, retest: false, verdict: "Caught the sign." })
+				.includes("**Solved (R0 — attention redirect).** Caught the sign."),
+		);
+	});
+
+	it("dirty rung/missClass/retest and unknown outcomes degrade cleanly in session markdown", () => {
+		const concludeMd = (args: Record<string, unknown>) =>
+			sessionMarkdown([
+				callMsg("a1", "call-p1", "problem", { statement: "S.", modelSolution: "M." }),
+				result("r1", "call-p1", "problem", null),
+				callMsg("a2", "call-c1", "conclude", args),
+				result("r2", "call-c1", "conclude", null),
+			]);
+
+		const dirtyHints = concludeMd({ outcome: "solvedWithHints", rung: "R9", missClass: "bogus", retest: "yes" });
+		assert.ok(dirtyHints.includes("**Solved with hints.**"));
+		assert.ok(!dirtyHints.includes("R9"));
+		assert.ok(!dirtyHints.includes("undefined"));
+
+		const whitespaceRung = concludeMd({ outcome: "solved", rung: "   " });
+		assert.ok(whitespaceRung.includes("**Solved.**"));
+
+		const unknownOutcome = concludeMd({ outcome: "mystery", rung: "R3" });
+		assert.ok(unknownOutcome.includes("**Mystery.**"));
+		assert.ok(!unknownOutcome.includes("R3"));
+	});
 });
 
 describe("sessionMarkdown", () => {
