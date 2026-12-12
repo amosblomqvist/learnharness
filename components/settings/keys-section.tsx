@@ -38,6 +38,7 @@ import {
 import { SettingsGroup } from "./controls.tsx";
 import { SubscriptionConnections } from "./subscription-connections.tsx";
 import { ClaudeCodeInstallationStatus } from "./claude-code-status.tsx";
+import { CodexCliInstallationStatus } from "./codex-cli-status.tsx";
 import { ProviderMenuList } from "./model-menu.tsx";
 import { useInteractionLayer, useInteractionLayers, useOptionalInteractionLayers } from "@/components/interaction-layers";
 import { isInteractionScopeEligible } from "@/components/plugin-input-focus";
@@ -634,7 +635,10 @@ export function KeysSection({
 			</SettingsGroup>
 
 			<SettingsGroup label="External CLI" testid="group-external-cli">
-				<ClaudeCodeInstallationStatus />
+				<div className="space-y-4">
+					<ClaudeCodeInstallationStatus />
+					<CodexCliInstallationStatus />
+				</div>
 			</SettingsGroup>
 
 			<SettingsGroup label="Dictation" testid="group-dictation">
