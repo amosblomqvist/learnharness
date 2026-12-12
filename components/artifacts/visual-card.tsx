@@ -7,6 +7,7 @@ import { InvertDiscIcon } from "@/components/artifacts/invert-disc";
 import { Toggle } from "@/components/settings/controls";
 import { useSessionMermaid } from "@/components/session-overlay";
 import { downloadFile } from "@/components/artifacts/download";
+import { DeliveredJobIdsContext, JobsContext } from "@/components/jobs-context";
 import { DispatchCard } from "@/components/artifacts/dispatch-card";
 import { SvgImage } from "@/components/artifacts/svg-image";
 import { embedLearnerImage, type ArtifactPartProps, type VisualResult } from "@/src/core";
@@ -37,8 +38,27 @@ export function svgNaturalWidth(svg: string): number | null {
 }
 
 export function VisualCard({ part }: ArtifactPartProps) {
+	const jobs = useContext(JobsContext);
+	const deliveredJobIds = useContext(DeliveredJobIdsContext);
 	if (part.state !== "output-available") return null;
-	return <DispatchCard toolCallId={part.toolCallId} kind="visual" />;
+	const job = jobs.find((j) => j.toolCallId === part.toolCallId) ?? null;
+	const pendingResult =
+		job &&
+		(job.status === "done" || job.status === "error") &&
+		job.delivery?.status === "pending" &&
+		job.result !== undefined &&
+		!deliveredJobIds.has(job.id)
+			? job.result
+			: undefined;
+	if (pendingResult === undefined) {
+		return <DispatchCard toolCallId={part.toolCallId} kind="visual" />;
+	}
+	return (
+		<div className="space-y-2" data-testid="visual-pending-delivery">
+			<DispatchCard toolCallId={part.toolCallId} kind="visual" />
+			<VisualOutputCard output={pendingResult} />
+		</div>
+	);
 }
 
 /** The figure itself — exported: the steer card renders the delivered artifact. */

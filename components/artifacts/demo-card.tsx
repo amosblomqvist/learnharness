@@ -6,6 +6,7 @@ import { Toggle } from "@/components/settings/controls";
 import { InvertDiscIcon } from "@/components/artifacts/invert-disc";
 import { ChatActionsContext } from "@/components/chat";
 import { downloadFile, slugFilename } from "@/components/artifacts/download";
+import { DeliveredJobIdsContext, JobsContext } from "@/components/jobs-context";
 import { DispatchCard } from "@/components/artifacts/dispatch-card";
 import type { ArtifactPartProps, DemoResult } from "@/src/core";
 
@@ -84,8 +85,27 @@ export function reduceDemoBridgeState(state: DemoBridgeState, data: unknown): De
  * is the DispatchCard (live status via the chat view's jobs feed). The demo
  * itself renders from the steer message via DemoOutputCard. */
 export function DemoCard({ part }: ArtifactPartProps) {
+	const jobs = useContext(JobsContext);
+	const deliveredJobIds = useContext(DeliveredJobIdsContext);
 	if (part.state !== "output-available") return null;
-	return <DispatchCard toolCallId={part.toolCallId} kind="demo" />;
+	const job = jobs.find((j) => j.toolCallId === part.toolCallId) ?? null;
+	const pendingResult =
+		job &&
+		(job.status === "done" || job.status === "error") &&
+		job.delivery?.status === "pending" &&
+		job.result !== undefined &&
+		!deliveredJobIds.has(job.id)
+			? job.result
+			: undefined;
+	if (pendingResult === undefined) {
+		return <DispatchCard toolCallId={part.toolCallId} kind="demo" />;
+	}
+	return (
+		<div className="space-y-2" data-testid="demo-pending-delivery">
+			<DispatchCard toolCallId={part.toolCallId} kind="demo" />
+			<DemoOutputCard output={pendingResult} />
+		</div>
+	);
 }
 
 /** The demo artifact — exported: the steer card renders the delivered

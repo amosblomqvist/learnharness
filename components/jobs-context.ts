@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext } from "react";
-import type { JobRecord } from "@/src/core";
+import type { JobRecord, LhViewMessage, SubagentResultMeta } from "@/src/core";
 
 /**
  * Background-job observability channel (contracts.ts "THE ASYNC PROTOCOL" §4).
@@ -16,3 +16,21 @@ import type { JobRecord } from "@/src/core";
  * to the composition root and the cards became pure renderers of this data.
  */
 export const JobsContext = createContext<JobRecord[]>([]);
+
+/**
+ * Job IDs whose steer artifact message is already present in the rendered
+ * chat transcript. Used by VisualCard / DemoCard to show a finished job's
+ * artifact immediately while its steer delivery is held behind an unanswered
+ * question — and disappear on the exact render frame the steer lands so the
+ * figure/demo is never duplicated.
+ */
+export const DeliveredJobIdsContext = createContext<ReadonlySet<string>>(new Set());
+
+export function collectDeliveredJobIds(messages: readonly LhViewMessage[]): Set<string> {
+	const ids = new Set<string>();
+	for (const message of messages) {
+		const meta = (message.metadata as { subagentResult?: SubagentResultMeta } | undefined)?.subagentResult;
+		if (meta?.jobId) ids.add(meta.jobId);
+	}
+	return ids;
+}
