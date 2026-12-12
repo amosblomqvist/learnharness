@@ -865,6 +865,7 @@ export interface PluginQuestionRenderer<Q = JsonValue, A = JsonValue> {
     supportedContractVersions: number[];
     mountQuestion?(container: HTMLElement, context: PluginQuestionMountContext<Q>): void | PluginCleanup | Promise<void | PluginCleanup>;
     mountAnswerEditor(container: HTMLElement, context: PluginQuestionEditorProps<Q>): PluginQuestionEditorHandle | Promise<PluginQuestionEditorHandle>;
+    formatGradingBadge?(grading: Readonly<PluginQuestionGradingOutcome>): PluginBadgeProps | undefined;
     mountAnswered?(container: HTMLElement, context: PluginQuestionMountContext<Q> & {
         readonly answer: A;
         readonly grading?: PluginQuestionGradingOutcome;
@@ -874,7 +875,7 @@ export interface PluginQuestionRenderer<Q = JsonValue, A = JsonValue> {
 }
 ```
 
-**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginCleanup](plugins.md#plugincleanup), [PluginQuestionEditorHandle](plugin-questions.md#pluginquestioneditorhandle), [PluginQuestionEditorProps](plugin-questions.md#pluginquestioneditorprops), [PluginQuestionGradingOutcome](plugin-questions.md#pluginquestiongradingoutcome), [PluginQuestionMountContext](plugin-questions.md#pluginquestionmountcontext).
+**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginBadgeProps](plugin-ui.md#pluginbadgeprops), [PluginCleanup](plugins.md#plugincleanup), [PluginQuestionEditorHandle](plugin-questions.md#pluginquestioneditorhandle), [PluginQuestionEditorProps](plugin-questions.md#pluginquestioneditorprops), [PluginQuestionGradingOutcome](plugin-questions.md#pluginquestiongradingoutcome), [PluginQuestionMountContext](plugin-questions.md#pluginquestionmountcontext).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -882,6 +883,7 @@ export interface PluginQuestionRenderer<Q = JsonValue, A = JsonValue> {
 - [supportedContractVersions](#pluginquestionrenderer-supportedcontractversions)
 - [mountQuestion](#pluginquestionrenderer-mountquestion)
 - [mountAnswerEditor](#pluginquestionrenderer-mountanswereditor)
+- [formatGradingBadge](#pluginquestionrenderer-formatgradingbadge)
 - [mountAnswered](#pluginquestionrenderer-mountanswered)
 
 ### PluginQuestionRenderer id
@@ -921,6 +923,22 @@ mountAnswerEditor(container: HTMLElement, context: PluginQuestionEditorProps<Q>)
 | `context` | `PluginQuestionEditorProps<Q>` |
 
 **Returns:** `PluginQuestionEditorHandle \| Promise<PluginQuestionEditorHandle>`.
+
+### PluginQuestionRenderer formatGradingBadge
+
+Synchronous badge for saved grading, called with a detached, deeply frozen
+outcome before `mountAnswered` (if present). A valid descriptor replaces only
+the legacy `headerContainer`; returning undefined leaves that slot unchanged.
+
+```ts
+formatGradingBadge?(grading: Readonly<PluginQuestionGradingOutcome>): PluginBadgeProps | undefined;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `grading` | `Readonly<PluginQuestionGradingOutcome>` |
+
+**Returns:** `PluginBadgeProps \| undefined`.
 
 ### PluginQuestionRenderer mountAnswered
 

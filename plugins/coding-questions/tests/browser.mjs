@@ -13,7 +13,7 @@ if (!chrome) throw new Error("Set CHROME_PATH to a local Chrome/Chromium executa
 const evidence = fs.mkdtempSync(path.join(os.tmpdir(), "lh-coding-browser-"));
 const html = `<!doctype html><html><head><link rel="stylesheet" href="/styles.css"><style>:root{--font-ui:ui-monospace,SFMono-Regular,monospace;--foreground:#e6e6e6;--muted-foreground:#8d8d8d}body{margin:30px;background:#141414;color:var(--foreground);font-family:var(--font-ui)}#editor,#answered-card{max-width:800px;margin-bottom:20px}#answered-heading,.practice-heading{display:flex;align-items:center;gap:8px;font-size:11px;margin-bottom:8px}#answered-header{display:inline-flex}#thinking{margin-top:8px;border-left:2px solid #434343;padding-left:14px;font-size:11px}#native-why{margin-top:8px}.native-why{padding:0;border:0;background:transparent;font-family:inherit;font-size:11px;line-height:1.4;font-weight:500;color:var(--muted-foreground);transition:color 150ms}.native-why:hover{color:var(--foreground)}</style></head><body><div id="editor"></div><section id="answered-card"><div id="answered-heading"><span>Coding question</span><span id="answered-header"></span></div><div id="answered"></div><div id="thinking">YOUR THINKING</div><div id="answered-footer"></div></section><div id="practice-history"></div><div id="native-why"><button class="native-why">Why</button></div><script type="module">
 import {activate} from '/main.js';
-let renderer,problemRenderer,activeBadges=0,activeMarkdown=0,activeQuestions=0;
+let renderer,problemRenderer,formatGradingBadge,formatProcessingBadge,activeBadges=0,activeMarkdown=0,activeQuestions=0;
 window.markdownMounts=[];window.questionMounts=[];
 Object.defineProperty(window,'activeBadgeCount',{get:()=>activeBadges});
 // Track lazy solution widgets separately from always-visible saved prompts.
@@ -37,10 +37,26 @@ const ui={mountBadge(container,props,{signal}){
  if(window.abortDuringMarkdownMount)window.host.answeredController.abort();
  return {update,dispose};
 }};
+// Use the old host allowlist for compatibility controls; only the acceptance
+// fixture below uses the new formatter. Both exercise the built plugin.
 const cleanup = activate({ui,
- registerQuestionRenderer(value){renderer=value;return ()=>{if(!window.host.practice)window.host.unmount();renderer=null}},
- registerProblemRenderer(value){problemRenderer=value;return ()=>{if(window.host.practice)window.host.unmount();problemRenderer=null}}
+ registerQuestionRenderer(value){
+  formatGradingBadge=value.formatGradingBadge?.bind(value);
+  renderer={id:value.id,supportedContractVersions:value.supportedContractVersions,mountAnswerEditor:value.mountAnswerEditor.bind(value),mountAnswered:value.mountAnswered?.bind(value),mountQuestion:value.mountQuestion?.bind(value)};
+  return ()=>{if(!window.host.practice)window.host.unmount();renderer=null};
+ },
+ registerProblemRenderer(value){
+  formatProcessingBadge=value.formatProcessingBadge?.bind(value);
+  problemRenderer={id:value.id,supportedContractVersions:value.supportedContractVersions,mountSubmissionEditor:value.mountSubmissionEditor.bind(value),mountSubmitted:value.mountSubmitted?.bind(value)};
+  return ()=>{if(window.host.practice)window.host.unmount();problemRenderer=null};
+ }
 });
+function mountFixtureHostBadge(header, format, outcome, signal){
+ const descriptor=format?.(structuredClone(outcome));
+ if(!descriptor)return false;
+ const badge=document.createElement('span');badge.dataset.fixtureHostBadge='';badge.textContent=descriptor.text;badge.dataset.color=descriptor.color??'';
+ header.append(badge);signal.addEventListener('abort',()=>badge.remove(),{once:true});return true;
+}
 window.host={answer:{status:'empty'},active:true,publications:[],handle:null,controller:null,submits:0,reserved:[],records:[],
 mount({language='python',starterCode,modelSolution,answer={status:'empty'},practice=false}={}){
  this.unmount();this.practice=practice;this.answer=answer;this.active=true;this.publications=[];this.controller=new AbortController();
@@ -52,14 +68,20 @@ mount({language='python',starterCode,modelSolution,answer={status:'empty'},pract
  this.props=props;this.handle=practice?problemRenderer.mountSubmissionEditor(document.querySelector('#editor'),props):renderer.mountAnswerEditor(document.querySelector('#editor'),props);this.update();return this.answer;
 },update(answer=this.answer,active=this.active){this.answer=answer;this.active=active;this.handle.update(this.practice?{submission:answer,active}:{answer,active})},
 unmount(){this.controller?.abort();this.handle?.dispose();this.handle?.dispose();this.handle=null},
-showAnswered(code,language='python',grading,withHeader=true,modelSolution,withFooter=true){this.answeredCleanup?.();this.answeredController?.abort();this.answeredController=new AbortController();this.answeredCleanup=renderer.mountAnswered(document.querySelector('#answered'),{...this.props,input:{...this.props.input,payload:{language,...(modelSolution===undefined?{}:{modelSolution})}},signal:this.answeredController.signal,answer:code,...(withHeader?{headerContainer:document.querySelector('#answered-header')}:{}),...(withFooter?{footerContainer:document.querySelector('#answered-footer')}:{}),...(grading===undefined?{}:{grading})})},
-addSubmitted(submission,processing,withHeader=true,withFooter=true){
+showAnswered(code,language='python',grading,withHeader=true,modelSolution,withFooter=true,hostBadge=false){
+ this.answeredCleanup?.();this.answeredController?.abort();this.answeredController=new AbortController();
+ const {signal}=this.answeredController,header=document.querySelector('#answered-header');
+ const accepted=hostBadge&&mountFixtureHostBadge(header,formatGradingBadge,grading,signal);
+ this.answeredCleanup=renderer.mountAnswered(document.querySelector('#answered'),{...this.props,input:{...this.props.input,payload:{language,...(modelSolution===undefined?{}:{modelSolution})}},signal,answer:code,...(withHeader&&!accepted?{headerContainer:header}:{}),...(withFooter?{footerContainer:document.querySelector('#answered-footer')}:{}),...(grading===undefined?{}:{grading})});
+},
+addSubmitted(submission,processing,withHeader=true,withFooter=true,hostBadge=false){
  const root=document.createElement('section');root.id='practice-'+this.records.length;
  const heading=document.createElement('div');heading.className='practice-heading';heading.textContent='Coding problem';
  const header=document.createElement('span'),body=document.createElement('div'),thinking=document.createElement('div'),footer=document.createElement('div');
  body.dataset.submissionBody='';thinking.dataset.submissionThinking='';thinking.textContent='YOUR THINKING: captured separately';footer.dataset.submissionFooter='';heading.append(header);root.append(heading,body,thinking,footer);document.querySelector('#practice-history').append(root);
  const controller=new AbortController();const {input,chatId,problemId,contractVersion}=this.props;
- const dispose=problemRenderer.mountSubmitted(body,Object.freeze({input,chatId,problemId,contractVersion,signal:controller.signal,submission,...(processing===undefined?{}:{processing}),...(withHeader?{headerContainer:header}:{}),...(withFooter?{footerContainer:footer}:{})}));
+ const accepted=hostBadge&&mountFixtureHostBadge(header,formatProcessingBadge,processing,controller.signal);
+ const dispose=problemRenderer.mountSubmitted(body,Object.freeze({input,chatId,problemId,contractVersion,signal:controller.signal,submission,...(processing===undefined?{}:{processing}),...(withHeader&&!accepted?{headerContainer:header}:{}),...(withFooter?{footerContainer:footer}:{})}));
  this.records.push({root,controller,dispose});return root.id;
 },
 disable(){cleanup();this.answeredCleanup?.();this.answeredController?.abort();for(const record of this.records){record.controller.abort();record.dispose?.();record.root.remove()}}};
@@ -310,8 +332,8 @@ try {
   assert.equal(await page.$$eval('#answered-card .lh-coding-test-result',nodes=>nodes.length),0,'Historical ungraded answers have no invented result');
   const passResult={status:'passed',exitCode:0,stdout:'<script>literal output</script>  \n',stderr:'',stdoutTruncated:false,stderrTruncated:false};
   for(const [grading,label,color] of [
-    [{result:passResult},'Tests passed','var(--color-green-500, #22c55e)'],
-    [{result:{...passResult,status:'failed',exitCode:1,stderr:'Assertion failed',stdoutTruncated:true,stderrTruncated:true}},'Tests failed','var(--color-red-500, #ef4444)'],
+    [{result:passResult},'Tests passed','var(--lh-success)'],
+    [{result:{...passResult,status:'failed',exitCode:1,stderr:'Assertion failed',stdoutTruncated:true,stderrTruncated:true}},'Tests failed','var(--lh-error)'],
     [{result:{...passResult,status:'error',exitCode:null,message:'Missing installed runtime'}},'Could not run tests',''],
     [{error:'Grading callback failed'},'Could not run tests',''],
     [{result:false},'Could not run tests',''],
@@ -453,11 +475,18 @@ try {
 
   await page.evaluate(({savedCode,passResult,modelSolution})=>window.host.showAnswered(savedCode,'JavaScript',{result:passResult},true,modelSolution,false),{savedCode,passResult,modelSolution});
   assert.equal(await page.$$eval('#answered .lh-coding-model-solution',nodes=>nodes.length),1,'Older hosts retain a readable body fallback');
+  assert.equal(await page.$eval('#answered-header [data-fixture-badge]',node=>node.textContent),'Tests passed','An older header-only host still receives one legacy badge');
   await page.locator('#answered .lh-coding-model-solution > button').click();
   assert.equal(await page.evaluate(()=>window.activeMarkdownCount),1);
   await page.evaluate(()=>window.host.showAnswered('historical code','unbundled-language'));
   assert.equal(await page.evaluate(()=>window.activeMarkdownCount),0,'Slot replacement disposes an open solution');
   assert.equal(await page.$$eval('.lh-coding-model-solution',nodes=>nodes.length),0,'Historical answers have no invented model solution');
+  await page.evaluate(({savedCode,passResult,modelSolution})=>window.host.showAnswered(savedCode,'JavaScript',{result:passResult},true,modelSolution,true,true),{savedCode,passResult,modelSolution});
+  assert.equal(await page.$eval('#answered-header [data-fixture-host-badge]',node=>node.textContent),'Tests passed');
+  assert.equal(await page.$$eval('#answered-card [data-fixture-badge]',nodes=>nodes.length),0,'Do not mount a duplicate manual badge after host acceptance');
+  assert.equal(await page.$$eval('#answered-footer .lh-coding-test-output, #answered-footer .lh-coding-model-solution',nodes=>nodes.length),2,'Host acceptance replaces no footer content');
+  await page.evaluate(()=>window.host.answeredController.abort());
+  assert.equal(await page.$$eval('#answered-card [data-fixture-host-badge]',nodes=>nodes.length),0,'Host-owned fixture badge follows the accepted mount lifetime');
   for(const value of [null,'',' \t\n',42]) {
     await page.evaluate(value=>window.host.showAnswered('historical code','unbundled-language',undefined,true,value),value);
     assert.equal(await page.$$eval('.lh-coding-model-solution',nodes=>nodes.length),0,'Malformed or blank historical solutions are not fabricated');
@@ -656,6 +685,13 @@ try {
   assert.equal(await page.$$eval('#practice-3 [data-fixture-badge], #practice-3 button',nodes=>nodes.length),0,'Historical observations are not fabricated');
   await page.evaluate(result=>window.host.addSubmitted('older-host code',{result},false,false),practicePassed);
   assert.equal(await page.$$eval('#practice-4 [data-submission-body] .lh-coding-test-output, #practice-4 [data-submission-body] [data-fixture-badge]',nodes=>nodes.length),2,'Older hosts keep readable body fallbacks without querying host DOM');
+  await page.evaluate(result=>window.host.addSubmitted('host-badged code',{result},true,true,true),practiceFailed);
+  assert.equal(await page.$eval('#practice-5 .practice-heading [data-fixture-host-badge]',node=>node.textContent),'Tests failed');
+  assert.equal(await page.$$eval('#practice-5 [data-fixture-badge]',nodes=>nodes.length),0);
+  assert.equal(await page.$eval('#practice-5 [data-submission-footer] .lh-coding-test-output button',node=>node.textContent),'Test output');
+  await page.evaluate(result=>window.host.addSubmitted('header-only code',{result},true,false),practicePassed);
+  assert.equal(await page.$eval('#practice-6 .practice-heading [data-fixture-badge]',node=>node.textContent),'Tests passed');
+  assert.equal(await page.$eval('#practice-6 [data-submission-body] .lh-coding-test-output button',node=>node.textContent),'Test output');
   assert.doesNotMatch(await page.$eval('#practice-history',node=>node.textContent),new RegExp(privateSolution));
   await page.screenshot({path:path.join(evidence,'practice-multiple-submissions.png')});
   await page.evaluate(()=>window.host.records[0].controller.abort());
@@ -670,7 +706,7 @@ try {
   assert.ok(requests.every(url=>url.startsWith(base + '/') || url.startsWith('data:image/svg+xml,')),"Only local assets and inline CodeMirror diagnostic SVGs may load");
   assert.deepEqual(errors,[]);
   fs.writeFileSync(path.join(evidence,'result.json'),JSON.stringify({passed:true,requests,errors,widthFonts,diagnosticLanguages:diagnosticExamples.map(([name])=>name),diagnosticDelay,practice:{controlledProps:true,retainedEditor:true,multipleAttempts:true,observationsOnly:true,hiddenSolution:true,footerOrder:practiceOrder,bodyFallback:true,abortIsolation:true},disclosures:{transcriptOrder:['question','code','thinking','test-output','model-solution'],whyTypography:true,textOnlyHover:true,silentOutputHidden:true,modelSolutionHelper:'public Markdown spy; real renderer covered by host integration test',independentToggles:true,abortCleanup:true}},null,2));
-  console.log(`PASS: built editor, starter-only width (tabs, gutters, drafts, editor-only overflow, stylesheet wait, font readiness and held-font abort), whitespace, highlighting, readiness, keyboard/history, controlled selection/fold, plain fallback, saved read-only code, nine-language diagnostics/hover/debounce/advisory submission, test-result badges/output/history, quiet Why-matched controls, saved-question/code/thinking/output/model-solution order, silent output hiding, lazy exact model-solution Markdown, independent toggles, practice adapter/retained editor/multiple attempts/hidden solution/footer observations, late-load/unload/abort cleanup. Evidence: ${evidence}`);
+  console.log(`PASS: built editor, starter-only width (tabs, gutters, drafts, editor-only overflow, stylesheet wait, font readiness and held-font abort), whitespace, highlighting, readiness, keyboard/history, controlled selection/fold, plain fallback, saved read-only code, nine-language diagnostics/hover/debounce/advisory submission, host-owned and old-allowlist test badges with rich output/history, quiet Why-matched controls, saved-question/code/thinking/output/model-solution order, silent output hiding, lazy exact model-solution Markdown, independent toggles, practice adapter/retained editor/multiple attempts/hidden solution/footer observations, late-load/unload/abort cleanup. Evidence: ${evidence}`);
 } finally {
   if(browser)await browser.close();
   server.closeAllConnections();await new Promise(resolve=>server.close(resolve));

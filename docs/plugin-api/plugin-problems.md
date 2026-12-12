@@ -382,6 +382,7 @@ export interface PluginProblemRenderer<Q = JsonValue, S = JsonValue> {
     id: string;
     supportedContractVersions: number[];
     mountSubmissionEditor(container: HTMLElement, context: PluginProblemEditorProps<Q>): PluginProblemEditorHandle | Promise<PluginProblemEditorHandle>;
+    formatProcessingBadge?(processing: Readonly<PluginProblemProcessingOutcome>): PluginBadgeProps | undefined;
     mountSubmitted?(container: HTMLElement, context: PluginProblemMountContext<Q> & {
         readonly submission: S;
         readonly processing?: PluginProblemProcessingOutcome;
@@ -391,13 +392,14 @@ export interface PluginProblemRenderer<Q = JsonValue, S = JsonValue> {
 }
 ```
 
-**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginCleanup](plugins.md#plugincleanup), [PluginProblemEditorHandle](plugin-problems.md#pluginproblemeditorhandle), [PluginProblemEditorProps](plugin-problems.md#pluginproblemeditorprops), [PluginProblemMountContext](plugin-problems.md#pluginproblemmountcontext), [PluginProblemProcessingOutcome](plugin-problems.md#pluginproblemprocessingoutcome).
+**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginBadgeProps](plugin-ui.md#pluginbadgeprops), [PluginCleanup](plugins.md#plugincleanup), [PluginProblemEditorHandle](plugin-problems.md#pluginproblemeditorhandle), [PluginProblemEditorProps](plugin-problems.md#pluginproblemeditorprops), [PluginProblemMountContext](plugin-problems.md#pluginproblemmountcontext), [PluginProblemProcessingOutcome](plugin-problems.md#pluginproblemprocessingoutcome).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
 - [id](#pluginproblemrenderer-id)
 - [supportedContractVersions](#pluginproblemrenderer-supportedcontractversions)
 - [mountSubmissionEditor](#pluginproblemrenderer-mountsubmissioneditor)
+- [formatProcessingBadge](#pluginproblemrenderer-formatprocessingbadge)
 - [mountSubmitted](#pluginproblemrenderer-mountsubmitted)
 
 ### PluginProblemRenderer id
@@ -424,6 +426,22 @@ mountSubmissionEditor(container: HTMLElement, context: PluginProblemEditorProps<
 | `context` | `PluginProblemEditorProps<Q>` |
 
 **Returns:** `PluginProblemEditorHandle \| Promise<PluginProblemEditorHandle>`.
+
+### PluginProblemRenderer formatProcessingBadge
+
+Synchronous badge for saved processing observations, called with a detached,
+deeply frozen outcome before `mountSubmitted` (if present). A valid descriptor replaces
+only the legacy `headerContainer`; undefined leaves that slot unchanged.
+
+```ts
+formatProcessingBadge?(processing: Readonly<PluginProblemProcessingOutcome>): PluginBadgeProps | undefined;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `processing` | `Readonly<PluginProblemProcessingOutcome>` |
+
+**Returns:** `PluginBadgeProps \| undefined`.
 
 ### PluginProblemRenderer mountSubmitted
 

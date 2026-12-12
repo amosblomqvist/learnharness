@@ -1,6 +1,7 @@
 /** Bounded plugin-question contracts and browser-safe saved-authority helpers. */
 import type { Static, TSchema } from "typebox";
 import type { PluginCleanup } from "./plugins.ts";
+import type { PluginBadgeProps } from "./plugin-ui.ts";
 import { checkPluginSchema, preparePluginSchema } from "./plugin-validation.ts";
 import { copyImmutableData, ImmutableReadCache } from "./immutable-data.ts";
 import { Format } from "typebox/format";
@@ -77,6 +78,10 @@ export interface PluginQuestionRenderer<Q = JsonValue, A = JsonValue> {
 	supportedContractVersions: number[];
 	mountQuestion?(container: HTMLElement, context: PluginQuestionMountContext<Q>): void | PluginCleanup | Promise<void | PluginCleanup>;
 	mountAnswerEditor(container: HTMLElement, context: PluginQuestionEditorProps<Q>): PluginQuestionEditorHandle | Promise<PluginQuestionEditorHandle>;
+	/** Synchronous badge for saved grading, called with a detached, deeply frozen
+	 * outcome before `mountAnswered` (if present). A valid descriptor replaces only
+	 * the legacy `headerContainer`; returning undefined leaves that slot unchanged. */
+	formatGradingBadge?(grading: Readonly<PluginQuestionGradingOutcome>): PluginBadgeProps | undefined;
 	mountAnswered?(container: HTMLElement, context: PluginQuestionMountContext<Q> & { readonly answer: A; readonly grading?: PluginQuestionGradingOutcome; readonly headerContainer?: HTMLElement; readonly footerContainer?: HTMLElement }): void | PluginCleanup | Promise<void | PluginCleanup>;
 }
 export interface PluginQuestionOccurrence {

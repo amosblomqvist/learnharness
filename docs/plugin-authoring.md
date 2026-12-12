@@ -646,6 +646,13 @@ The same pattern works in a practice problem's `mountSubmissionEditor`, using it
 plugin assessment. `mountAnsweredOptions` can be used in `mountAnswered`/`mountSubmitted`
 with caller-supplied historical flags, without affecting the host's saved result.
 
+**Saved outcome badges.** Use `formatGradingBadge` for [answered questions](plugin-question-contract.md#7-frontend-slots-drafts-and-lifetime)
+or `formatProcessingBadge` for [submitted practice attempts](plugin-problem-contract.md#frontend-registration-and-native-dock)
+to put your own label and CSS tone in the standard heading. Return `PluginBadgeProps`,
+just like `ctx.ui.mountBadge`, from the frozen saved outcome. The host paints it and leaves
+the rich body and footer intact. No formatter, `undefined` or a failed formatter keeps the
+legacy header slot. No grading or processing data changes.
+
 **Markdown.** `mountMarkdown` uses the actual shared host pipeline for math, highlighted
 code, tables, callouts, Mermaid, images and typography, with built-ins only: registered
 plugin fence renderers do not run. It omits auxiliary copy/download/retry/expand/zoom/
