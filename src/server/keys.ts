@@ -39,6 +39,9 @@
  * today's behavior, byte-for-byte.
  */
 
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import {
 	AUTH_KEYS,
 	AUTH_PROVIDER_KEYS,
@@ -62,6 +65,24 @@ import { CUSTOM_AUTH_BINDING } from "../core/custom-provider-auth.ts";
 // Shared HMR-stable provenance lets external CLIs exclude file-only injections
 // without importing this store-backed module into the agent layer.
 import { authEnvRecord as boot } from "../core/auth-env.ts";
+
+export const GOOGLE_VERTEX_PROVIDER = "google-vertex";
+
+/** Mirrors pi-ai's google-vertex auth resolution: GOOGLE_CLOUD_API_KEY, or
+ *  GOOGLE_CLOUD_PROJECT/GCLOUD_PROJECT + GOOGLE_CLOUD_LOCATION + ADC file. */
+export function googleVertexAvailable(): boolean {
+	if (envKeysIgnored()) return false;
+	if (process.env.GOOGLE_CLOUD_API_KEY?.trim()) return true;
+	const project = process.env.GOOGLE_CLOUD_PROJECT?.trim() || process.env.GCLOUD_PROJECT?.trim();
+	const location = process.env.GOOGLE_CLOUD_LOCATION?.trim();
+	if (!project || !location) return false;
+	const adcPath = process.env.GOOGLE_APPLICATION_CREDENTIALS?.trim() || path.join(os.homedir(), ".config", "gcloud", "application_default_credentials.json");
+	try {
+		return fs.statSync(adcPath).isFile();
+	} catch {
+		return false;
+	}
+}
 
 /** Ordinary writable key names. Custom auth writes must use the atomic
  * endpoint-binding seam, never the generic single-key API. */
@@ -201,6 +222,7 @@ export function providerKeyPresent(provider: string): boolean {
 	// Explicit opt-in + installation only, never authentication readiness.
 	// Consulted at admission, not inside already-running agent loops.
 	if (provider === CLAUDE_CODE_PROVIDER) return claudeCodeAvailable();
+	if (provider === GOOGLE_VERTEX_PROVIDER) return googleVertexAvailable();
 	if (isSubscriptionProvider(provider)) return subscriptionConnected(provider);
 	const info = AUTH_PROVIDER_KEYS.find((p) => p.id === provider);
 	return !info || keyValue(info.envVar) !== undefined || (info.legacyEnvVar !== undefined && keyValue(info.legacyEnvVar) !== undefined);
