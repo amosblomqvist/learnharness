@@ -54,7 +54,7 @@ import { sideConversationEntries } from "../core/side-chat.ts";
 import { sideChats, type SideChatService } from "./side-chat.ts";
 import { SIDE_CONTEXT_BUDGET_ERROR, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
 import { registerTurn, rememberTurnFailure, unregisterTurn } from "./turn-runs.ts";
-import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
+import { persistTurn, triggerExtraction, autoSyncGraphAfterTeaching, TurnPersistenceError } from "./turn-service.ts";
 import { hasProbeDone, hasUnresolvedQuestion, pendingPluginQuestionOf, pluginQuestionCallsOf, questionCallsOf } from "../core/native-messages.ts";
 import { samePluginQuestionOccurrence } from "../core/plugin-questions.ts";
 import { composeInstructions } from "../agent/teacher-agent.ts";
@@ -746,8 +746,8 @@ export async function handleChatInput(
 	};
 	// PRACTICE BRANCH (owner design, 2026-10-04): a kind:"practice"
 	// session builds the practitioner from turn 1 — no prober→teacher
-	// split, no plan/question tools; problem + conclude and the practice
-	// side-tool registry. buildAgent stays honored (the test seam is
+	// split, no plan/question/job tools; the whole registry is
+	// problem + conclude. buildAgent stays honored (the test seam is
 	// uniform across kinds).
 	const constructed: TeachingAgent = buildAgent
 		? buildAgent({ ...agentOpts, teaching })
@@ -820,8 +820,7 @@ export async function handleChatInput(
 		// agent BEFORE runPiTurn — the loop's start steering-poll drains the
 		// queue SYNCHRONOUSLY inside that call, so a later registration would
 		// miss it. Registration also steers any pending registry markers into
-		// this run: a marker parked behind a just-answered quiz rides THIS
-		// run's first LLM call (the native replacement for continuation
+		// this run's first LLM call (the native replacement for continuation
 		// coalescing). Settlement still cannot beat the flow below: it needs
 		// a streamed response, which never happens inside the constructor.
 		registerLiveAgent(chatId, constructed, input.type !== "steers" && input.type !== "continue",
@@ -907,6 +906,14 @@ export async function handleChatInput(
 					// (extraction-UX redesign, 2026-09-24): the trigger compares
 					// against it and the pipeline's batches share it.
 					triggerExtraction(stores, extraction, chatId, effective.graph.extractionChunkTokens);
+				}
+				// AUTO-SYNC AFTER TEACHING: force extraction after teaching turns
+				// so concepts enter the graph even when the model doesn't call
+				// plan_init proactively. Runs regardless of token budget; the
+				// pipeline is single-flight per chat and only processes
+				// uncovered (not-yet-extracted) messages.
+				if (record.kind !== "practice" && extractionEnabled(effective.graph) && teaching) {
+					autoSyncGraphAfterTeaching(stores, extraction, chatId);
 				}
 				// PARKED DISMISSAL (owner, 2026-10-04): a dismissal that arrived
 				// mid-turn was parked by the dismiss route (202); now that
