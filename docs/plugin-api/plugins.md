@@ -1667,6 +1667,7 @@ export interface PluginManifest {
     minAppVersion: string;
     description?: string;
     author?: string;
+    icon?: string;
     main?: string;
     backend?: string;
     styles?: string;
@@ -1682,6 +1683,7 @@ export interface PluginManifest {
 - [minAppVersion](#pluginmanifest-minappversion)
 - [description](#pluginmanifest-description)
 - [author](#pluginmanifest-author)
+- [icon](#pluginmanifest-icon)
 - [main](#pluginmanifest-main)
 - [backend](#pluginmanifest-backend)
 - [styles](#pluginmanifest-styles)
@@ -1726,6 +1728,14 @@ description?: string;
 
 ```ts
 author?: string;
+```
+
+### PluginManifest icon
+
+Optional Lucide kebab-case name; missing or unsupported names display Puzzle.
+
+```ts
+icon?: string;
 ```
 
 ### PluginManifest main
