@@ -418,6 +418,31 @@ describe("practice prompt composition (own directory + the formatting appendix)"
 		assert.ok(prompt.indexOf("# The practice session") < prompt.indexOf("## Formatting"), "formatting rides as the appendix");
 	});
 
+	it("practice blocks bare keyword name-dropping on mechanism demands and respects open-reference aids without leaking", () => {
+		const doctrine = readFileSync(new URL("../src/agent/prompts/practice/10-doctrine.md", import.meta.url), "utf8");
+		for (const text of [doctrine, composeInstructions("practice")]) {
+			const normalized = text.replace(/\s+/g, " ").trim();
+			assert.match(
+				normalized,
+				/When course context marks formulas or reference tables as open-reference aids, pose demands that test selecting, rearranging, and interpreting them instead of verbatim memorization\./,
+			);
+			assert.match(
+				normalized,
+				/\*\*Mechanisms vs\. bare keywords\.\*\* On mechanism, causal-chain, or relationship demands, mere keyword name-dropping without explaining how the pieces connect never earns a pass — ask one brief, surgical follow-up for the missing causal link\. Pure factual recall still passes on the right terms, and never penalize the learner for omitting details the problem did not ask for\./,
+			);
+			assert.match(
+				normalized,
+				/A mechanism or causal-chain demand is solved only once the learner supplies the requested causal link, never on bare keyword name-dropping\./,
+			);
+			assert.doesNotMatch(normalized, /predict/i);
+		}
+		for (const other of ["teacher", "prober"] as const) {
+			const instructions = composeInstructions(other);
+			assert.doesNotMatch(instructions, /Mechanisms vs\. bare keywords/);
+			assert.doesNotMatch(instructions, /open-reference aids/);
+		}
+	});
+
 	it("base precedes doctrine (00- sorts before 10-)", () => {
 		const prompt = composeInstructions("practice");
 		assert.ok(prompt.indexOf("The agent") < prompt.indexOf("# The practice session"));
