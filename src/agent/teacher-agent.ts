@@ -35,6 +35,7 @@ import { toLlmMessages, nativeInputCause, PRACTICE_PROBLEM_TOOL } from "../core/
 import type { ChatGPTRequestCycle } from "./chatgpt-request-cycle.ts";
 import { usageWasAdmitted } from "./subscription-request-cycle.ts";
 import { PluginQuestionLedger, type NativePluginQuestionContribution } from "./plugin-question-tools.ts";
+import { discardLessonQuestionRecovery, isLessonQuestionRecoveryCandidate, isSilentLessonQuestionRecovery, recoverLessonQuestion } from "./lesson-question-recovery.ts";
 
 /**
  * The two teaching-side agents (docs/archive/probe-teach-split.md): the PROBER and
@@ -122,6 +123,8 @@ export interface AgentBuildOptions {
 	engine?: PiEngine;
 	callPurpose?: { background: boolean };
 	requestCycle?: ChatGPTRequestCycle;
+	/** The accepted graded answer that opened this lesson turn, if any. */
+	questionRecoveryAnswerId?: string;
 	/** The initial transcript, as pi messages (the record IS agent state). */
 	messages?: AgentMessage[];
 	/** Money channel: one call per model request. */
@@ -356,6 +359,17 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	// the normal no-observer path (tests, env-off).
 	const providerEvents = opts.chatId ? providerEventObserver(opts.chatId, kind) : undefined;
 	const seenInputs = new Set((opts.messages ?? []).map((m) => (m as { id?: string }).id).filter(Boolean));
+	const registeredTools = contributions ? [...builtinTools, ...contributions.tools, ...(questionLedger?.tools ?? []), ...problemTools] : builtinTools;
+	const nativeQuestionNames: readonly string[] = QUESTION_TOOLS;
+	const questionNames = new Set([
+		...registeredTools.filter(tool => nativeQuestionNames.includes(tool.name)).map(tool => tool.name),
+		...(questionLedger?.tools.map(tool => tool.name) ?? []),
+	]);
+	const normalStream = guardEmptyLengthStream(engine.streamFn);
+	const recoveryStream = recoverLessonQuestion(engine.streamFn, questionNames);
+	let recoverAfter: AssistantMessage | undefined;
+	let recovering = false;
+	let recoveryScheduled = false;
 	const agent = new Agent({
 		identity: APP_IDENTITY,
 		sessionId: opts.chatId,
@@ -363,10 +377,10 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 			systemPrompt,
 			model: engine.model,
 			thinkingLevel: engine.level,
-			tools: contributions ? [...builtinTools, ...contributions.tools, ...(questionLedger?.tools ?? []), ...problemTools] : builtinTools,
+			tools: registeredTools,
 			messages: opts.messages ?? [],
 		},
-		streamFn: guardEmptyLengthStream(engine.streamFn),
+		streamFn: (model, context, options) => (recovering ? recoveryStream : normalStream)(model, context, options),
 		...(providerEvents ? { onProviderStreamEvent: providerEvents } : {}),
 		// Both policies share the SDK hook: preserve delivered-prose tracking
 		// and exact plugin occurrence binding rather than overwriting either.
@@ -384,7 +398,25 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 		// exits BEFORE the steering poll — the parked-marker stranding our
 		// Wave C registerLiveAgent-before-runPiTurn design depends on.
 		// undefined preserves normal scheduling (the old boolean false).
-		finishTurn: (turn) => (turn.toolResults.some(result => questionLedger?.isAcknowledgment(result) || (kind === "practice" && isPluginProblemPoseAcknowledgment(result))) || stopper(turn) ? { action: "end" } : undefined),
+		finishTurn: (turn, signal) => {
+			if (turn.toolResults.some(result => questionLedger?.isAcknowledgment(result) || (kind === "practice" && isPluginProblemPoseAcknowledgment(result))) || stopper(turn)) return { action: "end" };
+			// An invalid recovery call must not start another generation. A silent
+			// outcome can still let the SDK service an independently queued steer.
+			if (recovering) {
+				if (!isLessonQuestionRecoveryCandidate(turn.message)) return undefined;
+				discardLessonQuestionRecovery(turn.message, turn.toolResults);
+				return { action: "end" };
+			}
+			if (kind !== "teacher" || !opts.questionRecoveryAnswerId || recoveryScheduled || signal?.aborted || questionNames.size === 0 ||
+				turn.message.stopReason !== "stop" || turn.toolResults.length || turn.message.content.some(block => block.type === "toolCall") ||
+				!turn.message.content.some(block => block.type === "text" && block.text.trim())) return undefined;
+			const messages = turn.context.messages;
+			const answer = messages.findLastIndex(message => (message as { id?: string }).id === opts.questionRecoveryAnswerId);
+			if (answer < 0 || messages.slice(answer + 1).some(message => message.role === "user")) return undefined;
+			recoverAfter = turn.message;
+			recoveryScheduled = true;
+			return { action: "continue" };
+		},
 		// Wave C (2026-09-26, owner correction same day): markers handed to a
 		// live run drain from pi's STEERING queue — the lesson loop is one
 		// continuous teach→quiz→teach run, so delivery must inject at turn
@@ -399,12 +431,16 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 		// UI-only markers (plan-block) drop, the app's id fields strip, and
 		// an abort's dangling question call gets its INTERRUPTED result. It
 		// must never throw (pi's convertToLlm contract).
-		convertToLlm: toLlmMessages,
+		convertToLlm: (messages) => toLlmMessages(messages.filter(message => !isSilentLessonQuestionRecovery(message))),
 		...(opts.contextUpdates ? { prepareNextTurnWithContext: ({ context }: { context: { messages: AgentMessage[] } }) => {
 			const messages = opts.contextUpdates!(context.messages);
 			return messages.length ? { messages } : undefined;
 		} } : {}),
 		prepareRequest: (request) => {
+			// The SDK drains queued learner input and references first. When a
+			// newer input is present, let the ordinary turn handle it.
+			recovering = recoverAfter !== undefined && request.context.messages.at(-1) === recoverAfter;
+			recoverAfter = undefined;
 			if (opts.callPurpose) {
 				let learner = false, automatic = false;
 				const messages = request.context.messages;

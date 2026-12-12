@@ -225,7 +225,7 @@ test("chat-handler saves the genuine native answer before teacher construction, 
 		assert.deepEqual(availableDto.pluginQuestionAvailability, { questionId: snapshot.questionId, status: "available" });
 		assert.equal((stores.chatStore.getChat(chat.id) as any).pluginQuestionAvailability, undefined, "readiness is response-only, never stored");
 		const faux = createFauxCore({});
-		faux.setResponses([fauxAssistantMessage("Teacher review, without a grading hook.")]);
+		faux.setResponses([fauxAssistantMessage("Teacher review, without a grading hook."), fauxAssistantMessage("NO_FOLLOW_UP")]);
 		let constructed = 0;
 		const input = { type: "plugin-question-answer" as const, questionId: snapshot.questionId, occurrence: snapshot.occurrence, answer: false, thinking: "" };
 		const response = await handleChatInput(chat.id, input, options => {
@@ -241,7 +241,7 @@ test("chat-handler saves the genuine native answer before teacher construction, 
 		if (live) await new Response(live.subscribe()).text();
 		assert.equal((await handleChatInput(chat.id, input)).status, 400);
 		assert.equal(constructed, 1);
-		assert.equal(faux.state.callCount, 1);
+		assert.equal(faux.state.callCount, 2, "the prose-only review permits one optional follow-up");
 		assert.equal(stores.chatStore.getChat(chat.id)!.messages.filter(message => message.role === "toolResult" && (message.details as any)?.kind === "plugin-question").length, 1);
 		const dismissedChat = stores.chatStore.createChat("Isolated silent dismissal");
 		stores.chatStore.saveMessages(dismissedChat.id, canonical);

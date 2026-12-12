@@ -2,6 +2,7 @@ import type { Agent, AgentEvent, AgentMessage } from "@earendil-works/pi-agent-c
 import { ToolCallIdUniquifier } from "./call-ids.ts";
 import type { ChatGPTRequestCycle } from "../../agent/chatgpt-request-cycle.ts";
 import { pluginQuestionLedgerFor } from "../../agent/plugin-question-tools.ts";
+import { isLessonQuestionRecoveryCandidate, isSilentLessonQuestionRecovery } from "../../agent/lesson-question-recovery.ts";
 
 /**
  * THE NATIVE WIRE (Wave D, owner-approved 2026-09-26): one agent turn, streamed
@@ -233,7 +234,7 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 	// the role wholesale is exact; revisit if prompt-updates ever land.
 	const settleWith = () => {
 		try {
-			const settled_ = [...agent.state.messages].filter((m) => (m as { role?: string }).role !== "system");
+			const settled_ = agent.state.messages.filter((m) => m.role !== "system" && !isSilentLessonQuestionRecovery(m));
 			const mapped = (uniquifier?.remapSettled(settled_) as AgentMessage[]) ?? settled_;
 			onFinish(questions?.settled(settled_, mapped) ?? mapped, sawAbort);
 		} catch (err) {
@@ -249,6 +250,8 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 
 	const handle = (event: AgentEvent) => {
 		if (settled) return;
+		if ((event.type === "message_start" || event.type === "message_end" || event.type === "turn_end") && isSilentLessonQuestionRecovery(event.message)) return;
+		if (event.type === "agent_end") event = { ...event, messages: event.messages.filter(message => !isSilentLessonQuestionRecovery(message)) };
 		// THE LACAN FIX: ids uniquify HERE, before any view — the one seam
 		// every consumer downstream shares. No uniquifier → verbatim.
 		const mapped = uniquifier ? uniquifier.event(event) : event;
@@ -270,9 +273,22 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 			closeAll();
 		}
 	};
-	requestCycle?.bindRelease(handle);
+	// An optional recovery question only becomes public after the normal tool
+	// execution has validated it. The preceding teaching prose is already live.
+	let recoveryEvents: AgentEvent[] | undefined;
+	const handleValidated = (event: AgentEvent) => {
+		if (event.type === "message_start" && isLessonQuestionRecoveryCandidate(event.message)) recoveryEvents = [];
+		if (!recoveryEvents) { handle(event); return; }
+		if (event.type === "agent_end") { recoveryEvents = undefined; handle(event); return; }
+		recoveryEvents.push(event);
+		if (event.type !== "turn_end") return;
+		const buffered = recoveryEvents;
+		recoveryEvents = undefined;
+		if (!isSilentLessonQuestionRecovery(event.message)) for (const accepted of buffered) handle(accepted);
+	};
+	requestCycle?.bindRelease(handleValidated);
 	agent.subscribe((event) => {
-		if (!requestCycle?.hold(event)) handle(event);
+		if (!requestCycle?.hold(event)) handleValidated(event);
 	});
 
 	void (async () => {
