@@ -102,7 +102,7 @@ interface Package {
 interface CatalogInstall { repository: string; revision: string; tree: string }
 interface State { version: 1; enabled: Record<string, boolean>; communityEnabled: boolean; catalog: Record<string, CatalogInstall> }
 const errorText = (e: unknown) => e instanceof Error ? e.message : String(e);
-const exists = (p: string) => { try { fs.lstatSync(p); return true; } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return false; throw e; } };
+const exists = (p: string) => { try { fs.lstatSync(/* turbopackIgnore: true */ p); return true; } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return false; throw e; } };
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const operationId = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
 // Common native provider subset: no punctuation, leading digit, or >64-char names.
@@ -116,7 +116,7 @@ const safeSegment = (p: string) => /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(p);
 
 function readState(filename: string): State {
 	if (!exists(filename)) return { version: 1, enabled: Object.create(null), communityEnabled: false, catalog: Object.create(null) };
-	if (!fs.lstatSync(filename).isFile() || fs.lstatSync(filename).isSymbolicLink()) throw new Error("Unsafe plugins-state.json");
+	if (!fs.lstatSync(/* turbopackIgnore: true */ filename).isFile() || fs.lstatSync(/* turbopackIgnore: true */ filename).isSymbolicLink()) throw new Error("Unsafe plugins-state.json");
 	const value: unknown = JSON.parse(fs.readFileSync(/* turbopackIgnore: true */ filename, "utf8"));
 	if (!object(value) || value.version !== 1 || !object(value.enabled)) throw new Error("Invalid or unsupported plugins-state.json");
 	const enabled: Record<string, boolean> = Object.create(null);
@@ -138,10 +138,10 @@ function readState(filename: string): State {
 function writeState(filename: string, state: State): void {
 	const temp = `${filename}.${randomUUID()}.tmp`;
 	try {
-		const fd = fs.openSync(temp, "wx", 0o600);
+		const fd = fs.openSync(/* turbopackIgnore: true */ temp, "wx", 0o600);
 		try { fs.writeFileSync(fd, JSON.stringify(state)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-		fs.renameSync(temp, filename);
-	} finally { if (exists(temp)) fs.unlinkSync(temp); }
+		fs.renameSync(/* turbopackIgnore: true */ temp, /* turbopackIgnore: true */ filename);
+	} finally { if (exists(temp)) fs.unlinkSync(/* turbopackIgnore: true */ temp); }
 }
 function regularFile(root: string, relative: string): string {
 	const segments = relative.split("/");
@@ -159,7 +159,7 @@ function regularFile(root: string, relative: string): string {
 	return current;
 }
 function pluginRoot(directory: string): void {
-	const stat = fs.lstatSync(directory);
+	const stat = fs.lstatSync(/* turbopackIgnore: true */ directory);
 	if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error("Unsafe plugin directory");
 }
 function snapshot(rootDirectory: string, id: string, appVersion: string, origin: "core" | "community"): Package {
@@ -174,7 +174,7 @@ function snapshot(rootDirectory: string, id: string, appVersion: string, origin:
 		for (const name of fs.readdirSync(/* turbopackIgnore: true */ path.join(/* turbopackIgnore: true */ directory, relative)).sort()) {
 			if (!safeSegment(name) || (!relative && name === "data")) continue;
 			const file = relative ? `${relative}/${name}` : name;
-			const stat = fs.lstatSync(path.join(directory, file));
+			const stat = fs.lstatSync(/* turbopackIgnore: true */ path.join(/* turbopackIgnore: true */ directory, file));
 			if (stat.isSymbolicLink()) throw new Error(`Symlinks are not allowed in plugin package files: ${file}`);
 			if (stat.isDirectory()) {
 				if (file === "assets" || file.startsWith("assets/")) collect(file);
@@ -462,8 +462,8 @@ export function createPluginHost(deps: PluginHostDependencies) {
 	// available for explicit reinstallation from the same repository.
 	function retainedCatalogRoot(id: string, state: State): boolean {
 		if (!state.catalog[id]) return false;
-		const root = path.join(directory, id);
-		try { pluginRoot(root); return !exists(path.join(root, "dist")); }
+		const root = path.join(/* turbopackIgnore: true */ directory, id);
+		try { pluginRoot(root); return !exists(path.join(/* turbopackIgnore: true */ root, "dist")); }
 		catch { return false; }
 	}
 	function requireCatalogRestart(pkg: Package, message: string) {
@@ -581,23 +581,23 @@ export function createPluginHost(deps: PluginHostDependencies) {
 	function catalogAction(listing: CommunityListing, release: CommunityRelease): "Install" | "Update" | null {
 		if (!communityEnabled || coreIds.has(listing.id) || !PLUGIN_ID_PATTERN.test(listing.id) || Object.hasOwn(deps.installationErrors ?? {}, listing.id)) return null;
 		pluginRoot(directory);
-		const root = path.join(directory, listing.id);
+		const root = path.join(/* turbopackIgnore: true */ directory, listing.id);
 		const pkg = packages.get(listing.id), state = readState(stateFile), previous = state.catalog[listing.id];
 		const retained = retainedCatalogRoot(listing.id, state);
 		if (!exists(root) || (retained && previous?.repository === listing.repository)) return pkg && (!pkg.blocked || pkg.info.manifest) ? null : "Install";
 		if (!pkg?.info.manifest || pkg.info.enabled || pkg.activation || pkg.restart || pkg.blocked) return null;
 		if (previous?.repository !== listing.repository || previous.revision !== pkg.info.revision || state.enabled[listing.id] === true || compareCommunityVersions(release.version, pkg.info.manifest.version) <= 0 || pkg.retiring) return null;
 		try { pluginRoot(root); } catch { return null; }
-		return catalogTreeDigest(path.join(root, "dist")) === previous.tree ? "Update" : null;
+		return catalogTreeDigest(path.join(/* turbopackIgnore: true */ root, "dist")) === previous.tree ? "Update" : null;
 	}
 	function catalogUninstallable(id: string, repository: string, state = readState(stateFile)): boolean {
 		if (!communityEnabled || !state.communityEnabled || coreIds.has(id) || !PLUGIN_ID_PATTERN.test(id) || Object.hasOwn(deps.installationErrors ?? {}, id)) return false;
 		const pkg = packages.get(id), previous = state.catalog[id];
 		if (!pkg?.info.manifest || pkg.blocked || previous?.repository !== repository || previous.revision !== pkg.info.revision) return false;
-		const root = path.join(directory, id);
+		const root = path.join(/* turbopackIgnore: true */ directory, id);
 		try { pluginRoot(directory); pluginRoot(root); }
 		catch { return false; }
-		return catalogTreeDigest(path.join(root, "dist")) === previous.tree;
+		return catalogTreeDigest(path.join(/* turbopackIgnore: true */ root, "dist")) === previous.tree;
 	}
 
 	function canUninstall(pkg: Package, state: State): boolean {
