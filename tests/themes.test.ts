@@ -6,6 +6,7 @@
  */
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import {
 	BUILTIN_THEMES,
@@ -81,6 +82,33 @@ describe("presets", () => {
 });
 
 describe("themeVars — the adapter", () => {
+	it("lines are the text color at 12% in every theme, the same as the globals.css first paint", () => {
+		const line = "color-mix(in oklab, var(--foreground) 12%, transparent)";
+		const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
+		for (const token of ["--border", "--input"]) {
+			assert.equal(themeVars({ ...mocha.colors, border: "#ff0000" }, "dark")[token], line);
+			assert.ok(css.includes(`\t${token}: ${line};`), token);
+		}
+	});
+
+	it("a border color set by the user replaces the 12% lines; an unset one does not", () => {
+		const lines = (border: string | null) => {
+			const vars = themeVars(effectiveColors(mocha, { colors: { border } }), mocha.mode);
+			return [vars["--border"], vars["--input"]];
+		};
+		assert.deepEqual(lines("#ff0000"), ["#ff0000", "#ff0000"]);
+		assert.deepEqual(lines(mocha.colors.border), [mocha.colors.border, mocha.colors.border], "same hex as the theme is still the user's choice");
+		const line = "color-mix(in oklab, var(--foreground) 12%, transparent)";
+		assert.deepEqual(lines(null), [line, line]);
+	});
+
+	it("export flags a border override; the parser keeps only a literal true", () => {
+		const out = exportThemeFile(mocha, { colors: { border: "#ff0000" } });
+		assert.deepEqual(out.colors, { ...mocha.colors, border: "#ff0000" });
+		assert.equal(out.borderOverride, true);
+		assert.deepEqual(sanitizeThemeFile(out), out);
+		assert.deepEqual(sanitizeThemeFile({ ...validFile, borderOverride: "yes" }), validFile);
+	});
 
 	it("the hover surface derives from surface; the theme accent goes to --lh-accent", () => {
 		const dark = themeVars(mocha.colors, "dark");

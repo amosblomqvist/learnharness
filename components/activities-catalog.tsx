@@ -122,7 +122,7 @@ export function DefaultModeBanner({
 				<rect width="100%" height="100%" fill={`url(#quiet-grid-${mode.pluginId}-${mode.id})`} />
 			</svg>
 
-			<div className="relative z-10 flex size-11 items-center justify-center rounded-xl border border-border/40 bg-card/80 text-foreground/80 shadow-xs backdrop-blur-xs">
+			<div className="relative z-10 flex size-11 items-center justify-center rounded-xl border border-border bg-card/80 text-foreground/80 shadow-xs backdrop-blur-xs">
 				{iconNode ?? <Icon className="size-5 stroke-[1.5]" />}
 			</div>
 		</div>
@@ -133,7 +133,7 @@ function ReadmeModeBanner({ imageUrl, mode }: { imageUrl: string | null; mode: P
 	const [imageFailed, setImageFailed] = useState(false);
 	const hasImage = Boolean(imageUrl) && !imageFailed;
 	return (
-		<div className="relative w-full h-40 sm:h-48 overflow-hidden border-b border-border/40 bg-muted/40 shrink-0 select-none">
+		<div className="relative w-full h-40 sm:h-48 overflow-hidden border-b border-border bg-muted/40 shrink-0 select-none">
 			{hasImage ? (
 				/* eslint-disable-next-line @next/next/no-img-element */
 				<img
@@ -235,10 +235,10 @@ function ActivitiesModeCard({
 			className={cn(
 				"group relative rounded-xl border flex flex-col justify-between text-left overflow-hidden h-full activities-card-enter",
 				isUnavailable
-					? "border-border/60 bg-card cursor-default"
+					? "border-border bg-card cursor-default"
 					: isLaunching
 						? "border-foreground/30 bg-card shadow-xs cursor-wait"
-						: "border-border/60 bg-card hover:border-border hover:shadow-xs hover:bg-card/95 cursor-pointer transition-colors duration-150",
+						: "border-border bg-card hover:shadow-xs hover:bg-card/95 cursor-pointer transition-colors duration-150",
 			)}
 		>
 			{isUnavailable && (
@@ -246,7 +246,7 @@ function ActivitiesModeCard({
 					data-testid="activities-card-unavailable-overlay"
 					className="absolute inset-0 z-20 flex flex-col items-center justify-center p-4 bg-background/85 backdrop-blur-[2px] text-center select-none"
 				>
-					<div className="flex size-9 items-center justify-center rounded-xl border border-border/70 bg-muted/40 mb-2">
+					<div className="flex size-9 items-center justify-center rounded-xl border border-border bg-muted/40 mb-2">
 						{isPluginError ? (
 							<AlertCircleIcon className="size-4.5 text-destructive" />
 						) : (
@@ -268,7 +268,7 @@ function ActivitiesModeCard({
 							e.stopPropagation();
 							handleOpenReadme(mode);
 						}}
-						className="mt-3 inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-muted-foreground/80 hover:text-foreground bg-muted/40 hover:bg-muted/70 border border-border/50 rounded-md transition-colors cursor-pointer"
+						className="mt-3 inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-muted-foreground/80 hover:text-foreground bg-muted/40 hover:bg-muted/70 border border-border rounded-md transition-colors cursor-pointer"
 					>
 						<BookOpenIcon className="size-3 text-muted-foreground/70" />
 						<span>Readme</span>
@@ -280,7 +280,7 @@ function ActivitiesModeCard({
 				<div className="absolute top-0 inset-x-0 h-0.5 z-20 bg-foreground/30" />
 			)}
 
-			<div className="relative w-full h-24 overflow-hidden border-b border-border/40 shrink-0 bg-muted/40">
+			<div className="relative w-full h-24 overflow-hidden border-b border-border shrink-0 bg-muted/40">
 				{hasImage ? (
 					/* eslint-disable-next-line @next/next/no-img-element */
 					<img
@@ -298,7 +298,7 @@ function ActivitiesModeCard({
 			<div className="p-3.5 sm:p-4 flex-1 flex flex-col justify-between space-y-2.5">
 				<div className="space-y-1.5">
 					<div className="flex items-start gap-2.5">
-						<div className="flex size-7 items-center justify-center rounded-lg border border-border/40 bg-muted/25 text-foreground shrink-0 transition-colors mt-0.5">
+						<div className="flex size-7 items-center justify-center rounded-lg border border-border bg-muted/25 text-foreground shrink-0 transition-colors mt-0.5">
 							<IconComponent className="size-3.5 stroke-[1.5]" />
 						</div>
 						<div className="min-w-0 flex-1">
@@ -330,7 +330,7 @@ function ActivitiesModeCard({
 					)}
 					{mode.activityType && (
 						<>
-							{mode.difficulty && <span className="text-border/60 shrink-0">·</span>}
+							{mode.difficulty && <span className="text-border shrink-0">·</span>}
 							<span
 								data-slot="activity-type-badge"
 								className="text-[11px] text-muted-foreground/75 capitalize shrink-0"
@@ -351,7 +351,7 @@ function ActivitiesModeCard({
 				</div>
 			</div>
 
-			<div className="h-10 px-3.5 sm:px-4 border-t border-border/40 flex items-center justify-between gap-2 mt-auto bg-muted/10 shrink-0">
+			<div className="h-10 px-3.5 sm:px-4 border-t border-border flex items-center justify-between gap-2 mt-auto bg-muted/10 shrink-0">
 				<span
 					onClick={(e) => {
 						e.stopPropagation();
@@ -462,19 +462,19 @@ function ActivitiesPluginCard({
 				"group relative rounded-xl border flex flex-col justify-between text-left overflow-hidden h-full activities-card-enter",
 				busy
 					? "border-foreground/30 bg-card shadow-xs cursor-wait"
-					: "border-border/60 bg-card hover:border-border hover:shadow-xs hover:bg-card/95 cursor-pointer transition-colors duration-150",
+					: "border-border bg-card hover:shadow-xs hover:bg-card/95 cursor-pointer transition-colors duration-150",
 			)}
 		>
 			{busy && <div className="absolute top-0 inset-x-0 h-0.5 z-20 bg-foreground/30" />}
 
-			<div className="relative w-full h-24 overflow-hidden border-b border-border/40 shrink-0 bg-muted/40">
+			<div className="relative w-full h-24 overflow-hidden border-b border-border shrink-0 bg-muted/40">
 				{pluginCardBanner(card)}
 			</div>
 
 			<div className="p-3.5 sm:p-4 flex-1 flex flex-col justify-between space-y-2.5">
 				<div className="space-y-1.5">
 					<div className="flex items-start gap-2.5">
-						<div className="flex size-7 items-center justify-center rounded-lg border border-border/40 bg-muted/25 text-foreground shrink-0 mt-0.5">
+						<div className="flex size-7 items-center justify-center rounded-lg border border-border bg-muted/25 text-foreground shrink-0 mt-0.5">
 							<ActionIcon action={card.action} className="size-3.5" />
 						</div>
 						<div className="min-w-0 flex-1">
@@ -493,7 +493,7 @@ function ActivitiesPluginCard({
 				</div>
 			</div>
 
-			<div className="h-10 px-3.5 sm:px-4 border-t border-border/40 flex items-center justify-between gap-2 mt-auto bg-muted/10 shrink-0">
+			<div className="h-10 px-3.5 sm:px-4 border-t border-border flex items-center justify-between gap-2 mt-auto bg-muted/10 shrink-0">
 				<span
 					onClick={(e) => {
 						e.stopPropagation();
@@ -1316,7 +1316,7 @@ export function ActivitiesCatalog({
 						{[1, 2, 3, 4, 5, 6].map(n => (
 							<div
 								key={n}
-								className="rounded-xl border border-border/40 bg-card p-4 sm:p-5 animate-pulse space-y-3"
+								className="rounded-xl border border-border bg-card p-4 sm:p-5 animate-pulse space-y-3"
 							>
 								<div className="flex items-start gap-3">
 									<div className="size-8 rounded-lg bg-muted/60 shrink-0" />
@@ -1333,7 +1333,7 @@ export function ActivitiesCatalog({
 									<div className="h-4 w-16 bg-muted/40 rounded-md" />
 									<div className="h-4 w-14 bg-muted/40 rounded-md" />
 								</div>
-								<div className="mt-4 pt-3 border-t border-border/30 flex items-center justify-between">
+								<div className="mt-4 pt-3 border-t border-border flex items-center justify-between">
 									<div className="h-3 w-14 bg-muted/30 rounded" />
 									<div className="h-7 w-20 bg-muted/60 rounded-lg" />
 								</div>
@@ -1345,9 +1345,9 @@ export function ActivitiesCatalog({
 				) : activeModes.length === 0 && pluginCards.length === 0 ? (
 					<div
 						data-testid="activities-empty"
-						className="rounded-xl border border-border/50 bg-card p-10 sm:p-12 text-center max-w-md mx-auto space-y-4"
+						className="rounded-xl border border-border bg-card p-10 sm:p-12 text-center max-w-md mx-auto space-y-4"
 					>
-						<div className="mx-auto flex size-12 items-center justify-center rounded-lg border border-border/40 bg-muted/40 text-muted-foreground">
+						<div className="mx-auto flex size-12 items-center justify-center rounded-lg border border-border bg-muted/40 text-muted-foreground">
 							<LayoutGridIcon className="size-6 stroke-[1.5]" />
 						</div>
 						<div className="space-y-1.5">
@@ -1362,7 +1362,7 @@ export function ActivitiesCatalog({
 								size="sm"
 								onClick={() => openSettings("plugins")}
 								data-testid="activities-browse-plugins"
-								className="cursor-pointer rounded-lg border-border/50 text-xs font-medium hover:bg-muted/60"
+								className="cursor-pointer rounded-lg border-border text-xs font-medium hover:bg-muted/60"
 							>
 								Browse Community Plugins
 							</Button>
@@ -1371,9 +1371,9 @@ export function ActivitiesCatalog({
 				) : filteredEntries.length === 0 ? (
 					<div
 						data-testid="activities-no-results"
-						className="rounded-xl border border-border/50 bg-card p-10 sm:p-12 text-center max-w-md mx-auto space-y-4 activities-card-enter"
+						className="rounded-xl border border-border bg-card p-10 sm:p-12 text-center max-w-md mx-auto space-y-4 activities-card-enter"
 					>
-						<div className="mx-auto flex size-12 items-center justify-center rounded-lg border border-border/40 bg-muted/40 text-muted-foreground">
+						<div className="mx-auto flex size-12 items-center justify-center rounded-lg border border-border bg-muted/40 text-muted-foreground">
 							<SearchIcon className="size-6 stroke-[1.5]" />
 						</div>
 						<div className="space-y-1.5">
@@ -1388,7 +1388,7 @@ export function ActivitiesCatalog({
 								size="sm"
 								onClick={clearFilters}
 								data-testid="activities-reset-search"
-								className="cursor-pointer rounded-lg border-border/50 text-xs font-medium hover:bg-muted/60"
+								className="cursor-pointer rounded-lg border-border text-xs font-medium hover:bg-muted/60"
 							>
 								Reset Filters
 							</Button>
@@ -1442,7 +1442,7 @@ export function ActivitiesCatalog({
 												"lh-pill flex cursor-pointer items-center gap-1.5 font-ui text-xs transition-colors shadow-2xs select-none",
 												selectedCategory !== "all"
 													? "border border-border bg-card text-foreground hover:bg-accent"
-													: "border border-dashed border-border/80 bg-card/60 text-muted-foreground hover:border-border hover:bg-card hover:text-foreground"
+													: "border border-dashed border-border bg-card/60 text-muted-foreground hover:bg-card hover:text-foreground"
 											)}
 										>
 											<SlidersHorizontalIcon aria-hidden="true" className="text-muted-foreground" />
@@ -1469,11 +1469,11 @@ export function ActivitiesCatalog({
 
 										<div
 											className={cn(
-												"absolute bottom-full mb-2 left-0 z-30 min-w-[220px] max-w-[300px] w-max rounded-xl border border-border/80 bg-card/95 p-1.5 shadow-xl backdrop-blur-md",
+												"absolute bottom-full mb-2 left-0 z-30 min-w-[220px] max-w-[300px] w-max rounded-xl border border-border bg-card/95 p-1.5 shadow-xl backdrop-blur-md",
 												isTopicOpen ? "activities-popover-enter" : "hidden"
 											)}
 										>
-											<div className="px-2.5 py-1 text-[11px] font-medium text-muted-foreground/70 flex items-center justify-between border-b border-border/40 mb-1">
+											<div className="px-2.5 py-1 text-[11px] font-medium text-muted-foreground/70 flex items-center justify-between border-b border-border mb-1">
 												<span>Topics</span>
 												<span className="tabular-nums font-mono">{topicCount}</span>
 											</div>
@@ -1487,7 +1487,7 @@ export function ActivitiesCatalog({
 													aria-pressed={selectedCategory === "all"}
 													data-testid="filter-category-all"
 													className={cn(
-														"flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs text-left cursor-pointer transition-colors",
+														"flex w-full items-center justify-between gap-2 rounded-[10px] px-2.5 py-1.5 text-xs text-left cursor-pointer transition-colors",
 														selectedCategory === "all"
 															? "bg-accent text-foreground font-medium"
 															: "text-muted-foreground hover:bg-muted/50 hover:text-foreground"
@@ -1511,7 +1511,7 @@ export function ActivitiesCatalog({
 															aria-pressed={isSelected}
 															data-testid={`filter-category-${cat.toLowerCase().replace(/\s+/g, "-")}`}
 															className={cn(
-																"flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs text-left cursor-pointer transition-colors",
+																"flex w-full items-center justify-between gap-2 rounded-[10px] px-2.5 py-1.5 text-xs text-left cursor-pointer transition-colors",
 																isSelected
 																	? "bg-accent text-foreground font-medium"
 																	: "text-muted-foreground hover:bg-muted/50 hover:text-foreground"
@@ -1538,7 +1538,7 @@ export function ActivitiesCatalog({
 														aria-pressed={selectedCategory === PLUGINS_FILTER}
 														data-testid="filter-category-plugin-cards"
 														className={cn(
-															"flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs text-left cursor-pointer transition-colors",
+															"flex w-full items-center justify-between gap-2 rounded-[10px] px-2.5 py-1.5 text-xs text-left cursor-pointer transition-colors",
 															selectedCategory === PLUGINS_FILTER
 																? "bg-accent text-foreground font-medium"
 																: "text-muted-foreground hover:bg-muted/50 hover:text-foreground"
@@ -1572,7 +1572,7 @@ export function ActivitiesCatalog({
 												"lh-pill flex cursor-pointer items-center gap-1.5 font-ui text-xs transition-colors shadow-2xs select-none",
 												selectedDifficulty !== "all"
 													? "border border-border bg-card text-foreground hover:bg-accent"
-													: "border border-dashed border-border/80 bg-card/60 text-muted-foreground hover:border-border hover:bg-card hover:text-foreground"
+													: "border border-dashed border-border bg-card/60 text-muted-foreground hover:bg-card hover:text-foreground"
 											)}
 										>
 											<GaugeIcon aria-hidden="true" className="text-muted-foreground" />
@@ -1597,11 +1597,11 @@ export function ActivitiesCatalog({
 
 										<div
 											className={cn(
-												"absolute bottom-full mb-2 left-0 z-30 min-w-[192px] rounded-xl border border-border/80 bg-card/95 p-1.5 shadow-xl backdrop-blur-md",
+												"absolute bottom-full mb-2 left-0 z-30 min-w-[192px] rounded-xl border border-border bg-card/95 p-1.5 shadow-xl backdrop-blur-md",
 												isDiffOpen ? "activities-popover-enter" : "hidden"
 											)}
 										>
-											<div className="px-2.5 py-1 text-[11px] font-medium text-muted-foreground/70 flex items-center justify-between border-b border-border/40 mb-1">
+											<div className="px-2.5 py-1 text-[11px] font-medium text-muted-foreground/70 flex items-center justify-between border-b border-border mb-1">
 												<span>Difficulty</span>
 											</div>
 											<div className="space-y-0.5">
@@ -1622,7 +1622,7 @@ export function ActivitiesCatalog({
 															aria-pressed={isSelected}
 															data-testid={`filter-difficulty-${diff}`}
 															className={cn(
-																"flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs text-left cursor-pointer transition-colors capitalize",
+																"flex w-full items-center justify-between gap-2 rounded-[10px] px-2.5 py-1.5 text-xs text-left cursor-pointer transition-colors capitalize",
 																isSelected
 																	? "bg-accent text-foreground font-medium"
 																	: "text-muted-foreground hover:bg-muted/50 hover:text-foreground"
@@ -1652,10 +1652,10 @@ export function ActivitiesCatalog({
 								"group relative flex items-center rounded-2xl border bg-card/90 p-2 shadow-lg backdrop-blur transition-[border-color,box-shadow,background-color] duration-200 cursor-text",
 								isSearchFocused
 									? "border-foreground/30 ring-1 ring-foreground/20 shadow-xl bg-card"
-									: "border-border/80 hover:border-border hover:shadow-xl"
+									: "border-border hover:shadow-xl"
 							)}
 						>
-							<div className="flex size-9 items-center justify-center rounded-xl bg-muted/40 text-muted-foreground transition-colors group-hover:text-foreground shrink-0 mr-2.5">
+							<div className="flex size-9 items-center justify-center rounded-md bg-muted/40 text-muted-foreground transition-colors group-hover:text-foreground shrink-0 mr-2.5">
 								<SearchIcon className={cn("size-4 transition-transform duration-200", isSearchFocused && "scale-110 text-primary")} />
 							</div>
 
@@ -1690,7 +1690,7 @@ export function ActivitiesCatalog({
 								<kbd
 									suppressHydrationWarning
 									data-testid="activities-search-shortcut"
-									className="hidden sm:inline-flex items-center rounded border border-border/60 bg-muted/30 px-1.5 py-0.5 text-xs font-mono text-muted-foreground shrink-0 mr-1 select-none pointer-events-none"
+									className="hidden sm:inline-flex items-center rounded border border-border bg-muted/30 px-1.5 py-0.5 text-xs font-mono text-muted-foreground shrink-0 mr-1 select-none pointer-events-none"
 								>
 									{formatBinding("mod+k")}
 								</kbd>
@@ -1716,7 +1716,7 @@ export function ActivitiesCatalog({
 						frame={
 							<div
 								data-testid="activities-plugin-readme-dialog"
-								className="relative max-h-[88vh] w-full max-w-3xl flex flex-col rounded-2xl border border-border bg-card shadow-2xl overflow-hidden"
+								className="relative max-h-[88vh] supports-[height:1dvh]:max-h-[88dvh] w-full max-w-3xl flex flex-col rounded-2xl border border-border bg-card shadow-2xl overflow-hidden"
 								onClick={(e) => e.stopPropagation()}
 							/>
 						}
@@ -1726,18 +1726,18 @@ export function ActivitiesCatalog({
 							onClick={() => setSelectedPluginRef(null)}
 							aria-label="Close documentation"
 							data-testid="activities-close-readme"
-							className="absolute top-3.5 right-3.5 z-30 size-8 sm:size-9 rounded-full flex items-center justify-center bg-background/80 hover:bg-background text-muted-foreground hover:text-foreground backdrop-blur-md border border-border/50 shadow-xs transition-colors cursor-pointer"
+							className="absolute top-3.5 right-3.5 z-30 size-8 sm:size-9 rounded-full flex items-center justify-center bg-background/80 hover:bg-background text-muted-foreground hover:text-foreground backdrop-blur-md border border-border shadow-xs transition-colors cursor-pointer"
 						>
 							<XIcon className="size-4" />
 						</button>
 
 						<div onScroll={handleReadmeScroll} className="flex-1 overflow-y-auto overscroll-contain">
-							<div className="relative w-full h-40 sm:h-48 overflow-hidden border-b border-border/40 bg-muted/40 shrink-0 select-none">
+							<div className="relative w-full h-40 sm:h-48 overflow-hidden border-b border-border bg-muted/40 shrink-0 select-none">
 								{pluginCardBanner(card)}
 							</div>
 
 							<div className="p-6 sm:p-7 space-y-5 pb-8">
-								<div data-testid="activities-plugin-meta" className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground/80 pb-3 border-b border-border/30">
+								<div data-testid="activities-plugin-meta" className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground/80 pb-3 border-b border-border">
 									<span className="text-foreground/85 font-medium">{card.pluginName}</span>
 									{card.version && <span className="font-mono text-[11px]">v{card.version}</span>}
 									{card.author && <span>{card.author}</span>}
@@ -1821,7 +1821,7 @@ export function ActivitiesCatalog({
 						frame={
 							<div
 								data-testid="activities-readme-dialog"
-								className="relative max-h-[88vh] w-full max-w-3xl flex flex-col rounded-2xl border border-border bg-card shadow-2xl overflow-hidden"
+								className="relative max-h-[88vh] supports-[height:1dvh]:max-h-[88dvh] w-full max-w-3xl flex flex-col rounded-2xl border border-border bg-card shadow-2xl overflow-hidden"
 								onClick={(e) => e.stopPropagation()}
 							/>
 						}
@@ -1831,7 +1831,7 @@ export function ActivitiesCatalog({
 							onClick={() => setSelectedReadmeMode(null)}
 							aria-label="Close documentation"
 							data-testid="activities-close-readme"
-							className="absolute top-3.5 right-3.5 z-30 size-8 sm:size-9 rounded-full flex items-center justify-center bg-background/80 hover:bg-background text-muted-foreground hover:text-foreground backdrop-blur-md border border-border/50 shadow-xs transition-colors cursor-pointer"
+							className="absolute top-3.5 right-3.5 z-30 size-8 sm:size-9 rounded-full flex items-center justify-center bg-background/80 hover:bg-background text-muted-foreground hover:text-foreground backdrop-blur-md border border-border shadow-xs transition-colors cursor-pointer"
 						>
 							<XIcon className="size-4" />
 						</button>
@@ -1841,7 +1841,7 @@ export function ActivitiesCatalog({
 
 							<div className="p-6 sm:p-7 space-y-5 pb-8">
 								{(selectedReadmeMode.difficulty || selectedReadmeMode.activityType || (selectedReadmeMode.tags && selectedReadmeMode.tags.length > 0)) && (
-									<div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground/80 pb-3 border-b border-border/30">
+									<div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground/80 pb-3 border-b border-border">
 										{selectedReadmeMode.difficulty && (
 											<div className="inline-flex items-center gap-1.5 text-foreground/85 font-medium">
 												<DifficultyDots difficulty={selectedReadmeMode.difficulty} />
@@ -1849,7 +1849,7 @@ export function ActivitiesCatalog({
 											</div>
 										)}
 										{selectedReadmeMode.difficulty && (selectedReadmeMode.activityType || (selectedReadmeMode.tags && selectedReadmeMode.tags.length > 0)) && (
-											<span className="text-border/70" aria-hidden="true">•</span>
+											<span className="text-border" aria-hidden="true">•</span>
 										)}
 										{selectedReadmeMode.activityType && (
 											<span className="capitalize text-muted-foreground">
@@ -1857,7 +1857,7 @@ export function ActivitiesCatalog({
 											</span>
 										)}
 										{selectedReadmeMode.activityType && selectedReadmeMode.tags && selectedReadmeMode.tags.length > 0 && (
-											<span className="text-border/70" aria-hidden="true">•</span>
+											<span className="text-border" aria-hidden="true">•</span>
 										)}
 										{selectedReadmeMode.tags?.map(t => (
 											<span key={t} className="text-muted-foreground/70 font-mono text-[11px]">

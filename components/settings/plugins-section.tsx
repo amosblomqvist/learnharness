@@ -38,7 +38,7 @@ export function PluginsSection({ onOpenSettings, onEntryPointChange, origin = "c
 			: plugins.map(plugin => <PluginRow key={plugin.info.id} plugin={plugin} onSettings={() => onOpenSettings?.(plugin.info.id)} onEntryPointChange={onEntryPointChange} />);
 	return <SettingsSection title={core ? "Core plugins" : "Community plugins"} testid={core ? "section-core-plugins" : "section-plugins"}>
 		{snapshot.error && snapshot.error !== snapshot.communityModeError && <p role="alert" className="text-xs text-destructive">{snapshot.error}</p>}
-		{core ? installed : <div className="flex flex-col gap-3 [&>*:not(:last-child)]:border-b [&>*:not(:last-child)]:border-border/60 [&>*:not(:last-child)]:pb-4">
+		{core ? installed : <div className="flex flex-col gap-3 [&>*:not(:last-child)]:border-b [&>*:not(:last-child)]:border-border [&>*:not(:last-child)]:pb-4">
 			<div>
 				<div className={allowed ? undefined : "rounded-lg border border-border bg-muted/25 p-4"}>
 					<PluginSettingsAction
@@ -48,7 +48,7 @@ export function PluginsSection({ onOpenSettings, onEntryPointChange, origin = "c
 							{allowed ? "Turn on restricted mode" : "Exit restricted mode"}
 						</Button>
 					</PluginSettingsAction>
-					{!allowed && <div className="mt-3 space-y-1 border-t border-border/60 pt-3 font-prose text-sm leading-relaxed text-muted-foreground">
+					{!allowed && <div className="mt-3 space-y-1 border-t border-border pt-3 font-prose text-sm leading-relaxed text-muted-foreground">
 						<p>{PLUGIN_TRUST_WARNING}</p>
 						<p>Exiting restricted mode resumes any plugins you previously enabled.</p>
 					</div>}
@@ -220,7 +220,7 @@ function PluginRepositoriesSection() {
 							<div
 								key={repo.id}
 								data-testid={`plugin-repo-${repo.id}`}
-								className="flex items-center justify-between gap-3 rounded-sm border border-border/60 px-2.5 py-2"
+								className="flex items-center justify-between gap-3 rounded-sm border border-border px-2.5 py-2"
 							>
 								<div className="min-w-0 flex-1">
 									<p className="truncate text-xs font-medium text-foreground">{displayLabel}</p>
@@ -355,10 +355,10 @@ function PluginEntryPointSetting({ plugin, onEntryPointChange }: { plugin: Front
 	return <SettingsRow label="Entry point" hint="Where the plugin's entry point appears">
 		<div className="flex flex-col items-end gap-1">
 			<div role="radiogroup" aria-label={`Entry point for ${name}`} aria-describedby={off ? noteId : undefined} data-testid={`plugin-entry-point-${id}`}
-				className="flex gap-1 rounded-lg border border-border/60 bg-muted/30 p-0.5">
+				className="flex gap-1 rounded-lg border border-border bg-muted/30 p-0.5">
 				{ENTRY_POINT_OPTIONS.map(option => <button key={option.value} type="button" role="radio" aria-checked={option.value === value}
 					data-option-value={option.value} disabled={disabled} onClick={() => choose(option.value)}
-					className={`lh-pill border text-xs font-medium transition-colors disabled:opacity-60 ${option.value === value ? "border-border/60 bg-background text-foreground shadow-sm" : "border-transparent text-muted-foreground hover:text-foreground"}`}>
+					className={`lh-pill border text-xs font-medium transition-colors disabled:opacity-60 ${option.value === value ? "border-border bg-background text-foreground shadow-sm" : "border-transparent text-muted-foreground hover:text-foreground"}`}>
 					{option.label}
 				</button>)}
 			</div>
@@ -381,7 +381,7 @@ function PluginRow({ plugin, onSettings, onEntryPointChange }: { plugin: Fronten
 		<PluginEnableControls plugin={plugin} onSettings={onSettings} />
 	</div>;
 	const description = info.manifest?.description;
-	return <div className="border-t border-border/60 pt-3" data-testid={`plugin-${info.id}`}>
+	return <div className="border-t border-border pt-3" data-testid={`plugin-${info.id}`}>
 		{community ? <div className="flex items-start justify-between gap-4">
 			<div className="min-w-0 font-prose">
 				<div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 break-words" data-testid="community-plugin-metadata">

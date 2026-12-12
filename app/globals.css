@@ -74,8 +74,8 @@
 	--accent: #2a2a2a;
 	--accent-foreground: #e6e6e6;
 	--destructive: #ef4444;
-	--border: #434343;
-	--input: #434343;
+	--border: color-mix(in oklab, var(--foreground) 12%, transparent);
+	--input: color-mix(in oklab, var(--foreground) 12%, transparent);
 	--ring: #8d8d8d;
 	/* The theme accent (rings, toggles, the selected theme card). The
 	   shadcn --accent above is the HOVER surface, not this. */
@@ -250,6 +250,7 @@ body {
 	height: max-content;
 	margin-top: auto;
 	max-height: calc(100vh - 4rem);
+	max-height: calc(100dvh - 4rem);
 	max-height: stretch;
 	overflow-y: auto;
 }
@@ -947,7 +948,8 @@ body {
 	color: var(--muted-foreground); cursor: pointer;
 	transition: background-color 150ms, color 150ms, box-shadow 150ms, transform 100ms;
 }
-.lh-segmented-item { border-radius: var(--radius-sm, 4px); padding: 0 0.5rem; }
+/* Nested radius: .lh-segmented's radius (0.5rem) minus its padding (0.125rem). */
+.lh-segmented-item { border-radius: calc(0.5rem - 0.125rem); padding: 0 0.5rem; }
 .lh-segmented-item:active { transform: scale(0.96); }
 .lh-segmented-item:hover { color: var(--foreground); background-color: color-mix(in srgb, var(--muted) 30%, transparent); }
 .lh-segmented-item[aria-checked="true"], .lh-segmented-item[aria-pressed="true"], .lh-segmented-item[data-active="true"] {
@@ -955,7 +957,7 @@ body {
 }
 .lh-segmented {
 	display: flex; height: 1.75rem; align-items: center; border-radius: 0.5rem;
-	border: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+	border: 1px solid var(--border);
 	background-color: color-mix(in srgb, var(--muted) 20%, transparent); padding: 0.125rem;
 }
 
@@ -969,6 +971,47 @@ body {
 .lh-folder-inner { overflow: hidden; min-height: 0; }
 @media (prefers-reduced-motion: reduce) {
 	.lh-folder-collapse, .lh-folder-expand { transition: none; }
+}
+
+/* Default Lucide icons (stroke 2) read heavier than 400/500 UI text; thin
+   them. Icons with any other strokeWidth keep it; the base layer lets
+   Tailwind stroke-* utilities win too. */
+@layer base {
+	.lucide[stroke-width="2"] {
+		stroke-width: 1.75;
+	}
+}
+
+/* Horizontal edge fade, only while content overflows. CSS cannot detect
+   overflow: the component sets data-overflow-x="true" on the scroller when
+   scrollWidth > clientWidth and removes it otherwise. */
+.lh-fade-x[data-overflow-x="true"] {
+	-webkit-mask: linear-gradient(90deg, transparent, black 15% 85%, transparent);
+	mask: linear-gradient(90deg, transparent, black 15% 85%, transparent);
+}
+
+/* Icon swap for action/state toggles: the incoming icon sharpens into place.
+   Applied via useIconSwap only after the state changes, so mount does not
+   animate. Key the icon by state so each change remounts and replays it. */
+@keyframes lh-icon-swap {
+	from {
+		filter: blur(4px);
+		opacity: 0;
+	}
+	to {
+		filter: blur(0);
+		opacity: 1;
+	}
+}
+
+.lh-icon-swap {
+	animation: lh-icon-swap 180ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.lh-icon-swap {
+		animation: none;
+	}
 }
 
 /* Text pills: optical, not geometric, padding. The text side gets --px plus

@@ -150,10 +150,10 @@ export function TopicsControl({
 					role="menu"
 					aria-label="Topic Organization"
 					style={{ zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }}
-					className="absolute right-0 top-full mt-1.5 w-80 rounded-xl border border-border/80 bg-card/95 p-3.5 shadow-xl backdrop-blur-md flex flex-col gap-3 select-none"
+					className="absolute right-0 top-full mt-1.5 w-80 rounded-xl border border-border bg-card/95 p-3.5 shadow-xl backdrop-blur-md flex flex-col gap-3 select-none"
 				>
 					{/* Header: Title + count + settings gear + quiet auto-organize button */}
-					<div className="flex items-center justify-between pb-2 border-b border-border/50">
+					<div className="flex items-center justify-between pb-2 border-b border-border">
 						<div className="flex items-center gap-2">
 							<span className="font-ui text-xs font-medium text-foreground">Topics</span>
 							<span className="font-mono text-[11px] text-muted-foreground tabular-nums">
@@ -177,7 +177,7 @@ export function TopicsControl({
 							data-testid="btn-auto-assign-topics"
 							disabled={refreshing}
 							onClick={() => void runAutoAssign()}
-							className="flex h-6.5 items-center gap-1.5 rounded-md border border-border/70 bg-background/60 px-2 font-ui text-xs font-medium text-foreground transition-[background-color,border-color,scale] duration-150 hover:bg-muted/40 hover:border-border active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 disabled:opacity-40 cursor-pointer"
+							className="flex h-6.5 items-center gap-1.5 rounded-md border border-border bg-background/60 px-2 font-ui text-xs font-medium text-foreground transition-[background-color,border-color,scale] duration-150 hover:bg-muted/40 active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 disabled:opacity-40 cursor-pointer"
 							title="Re-run AI topic assignment on graph nodes"
 						>
 							<RefreshCwIcon className={cn("size-3 text-muted-foreground", refreshing && "animate-spin text-foreground")} />
@@ -187,7 +187,7 @@ export function TopicsControl({
 
 					{/* Status feedback banner */}
 					{statusMsg && (
-						<div className="rounded-md border border-border/40 bg-muted/25 px-2.5 py-1.5 text-[11px] text-muted-foreground leading-tight flex items-center justify-between">
+						<div className="rounded-md border border-border bg-muted/25 px-2.5 py-1.5 text-[11px] text-muted-foreground leading-tight flex items-center justify-between">
 							<span>{statusMsg}</span>
 							<button
 								type="button"
@@ -250,12 +250,12 @@ export function TopicsControl({
 												<span className="truncate font-prose text-xs text-foreground/90 font-medium">
 													{topic.label}
 												</span>
-												<span className="shrink-0 rounded-sm border border-border/50 bg-muted/20 px-1.5 py-0.5 font-mono text-xs text-muted-foreground tabular-nums">
+												<span className="shrink-0 rounded-sm border border-border bg-muted/20 px-1.5 py-0.5 font-mono text-xs text-muted-foreground tabular-nums">
 													{topic.members.length}
 												</span>
 												{topic.overriddenAt && (
 													<span
-														className="shrink-0 rounded-sm border border-border/50 px-1.5 py-0.5 font-ui text-xs text-muted-foreground/80"
+														className="shrink-0 rounded-sm border border-border px-1.5 py-0.5 font-ui text-xs text-muted-foreground/80"
 														title="Customized by user"
 													>
 														manual
@@ -291,7 +291,7 @@ export function TopicsControl({
 					</div>
 
 					{/* Footer: Create custom topic input */}
-					<div className="pt-2 border-t border-border/50 flex items-center gap-1.5">
+					<div className="pt-2 border-t border-border flex items-center gap-1.5">
 						<input
 							type="text"
 							placeholder="New topic…"
@@ -300,13 +300,13 @@ export function TopicsControl({
 							onKeyDown={(e) => {
 								if (e.key === "Enter") handleCreate();
 							}}
-							className="h-7 flex-1 rounded-md border border-border/70 bg-background/60 px-2.5 font-ui text-xs outline-none placeholder:text-muted-foreground/50 focus:border-foreground/40 transition-colors"
+							className="h-7 flex-1 rounded-md border border-border bg-background/60 px-2.5 font-ui text-xs outline-none placeholder:text-muted-foreground/50 focus:border-foreground/40 transition-colors"
 						/>
 						<button
 							type="button"
 							disabled={!newTopicLabel.trim()}
 							onClick={handleCreate}
-							className="flex h-7 items-center gap-1 rounded-md border border-border/70 bg-background/80 px-2.5 font-ui text-xs font-medium text-foreground transition-[background-color,border-color,scale] hover:bg-muted/40 hover:border-border active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 disabled:opacity-40 cursor-pointer"
+							className="flex h-7 items-center gap-1 rounded-md border border-border bg-background/80 px-2.5 font-ui text-xs font-medium text-foreground transition-[background-color,border-color,scale] hover:bg-muted/40 active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 disabled:opacity-40 cursor-pointer"
 						>
 							<PlusIcon className="size-3" />
 							Add

@@ -215,16 +215,16 @@ export function AttachFilesButton({ editorRef, sourceDocuments }: { editorRef: R
 					if (next >= 0) { event.preventDefault(); buttons[next]?.focus(); }
 				}}>
 				{open ? (hasDocsOption ? <>
-					<button type="button" role="menuitem" className="block w-full rounded px-2 py-1 text-left text-xs hover:bg-accent"
+					<button type="button" role="menuitem" className="block w-full rounded-md px-2 py-1 text-left text-xs hover:bg-accent"
 						onClick={() => { setOpen(false); docsPickerRef.current?.click(); }}>Lesson documents</button>
-					<button type="button" role="menuitem" disabled={!desktop} className="block w-full rounded px-2 py-1 text-left text-xs hover:bg-accent disabled:cursor-default disabled:opacity-45 disabled:hover:bg-transparent"
+					<button type="button" role="menuitem" disabled={!desktop} className="block w-full rounded-md px-2 py-1 text-left text-xs hover:bg-accent disabled:cursor-default disabled:opacity-45 disabled:hover:bg-transparent"
 						onClick={() => { setOpen(false); pickerRef.current?.click(); }}>Reference files{!desktop ? <span className="ml-1.5 text-muted-foreground">(desktop only)</span> : null}</button>
-					<button type="button" role="menuitem" disabled={!desktop} className="block w-full rounded px-2 py-1 text-left text-xs hover:bg-accent disabled:cursor-default disabled:opacity-45 disabled:hover:bg-transparent"
+					<button type="button" role="menuitem" disabled={!desktop} className="block w-full rounded-md px-2 py-1 text-left text-xs hover:bg-accent disabled:cursor-default disabled:opacity-45 disabled:hover:bg-transparent"
 						onClick={() => { void chooseFolder(); }}>Reference folder{!desktop ? <span className="ml-1.5 text-muted-foreground">(desktop only)</span> : null}</button>
 				</> : <>
-					<button type="button" role="menuitem" className="block w-full rounded px-2 py-1 text-left text-xs hover:bg-accent"
+					<button type="button" role="menuitem" className="block w-full rounded-md px-2 py-1 text-left text-xs hover:bg-accent"
 						onClick={() => { setOpen(false); pickerRef.current?.click(); }}>Files</button>
-					<button type="button" role="menuitem" className="block w-full rounded px-2 py-1 text-left text-xs hover:bg-accent"
+					<button type="button" role="menuitem" className="block w-full rounded-md px-2 py-1 text-left text-xs hover:bg-accent"
 						onClick={() => { void chooseFolder(); }}>Folder</button>
 				</>) : notice}
 			</div></AttachmentPopup>}

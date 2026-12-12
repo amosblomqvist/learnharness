@@ -1117,7 +1117,7 @@ export function Chat({
 			<Button type="button" variant="ghost" size="icon-xs" data-testid="side-conversation-button" data-side-segment-id={sourceMessageId}
 				data-has-history={hasHistory} aria-label={hasHistory ? "Open side conversation" : "Ask a side question"}
 				title={hasHistory ? "Open side conversation" : "Ask a side question"}
-				className={hasHistory ? "border border-border/60 text-muted-foreground" : "text-muted-foreground/40 hover:text-muted-foreground"}
+				className={hasHistory ? "border border-border text-muted-foreground" : "text-muted-foreground/40 hover:text-muted-foreground"}
 				onClick={(event) => openSideThread({ sourceMessageId, anchor: { kind: "element", element: event.currentTarget } })}>
 				<MessageCircleQuestionIcon aria-hidden className="size-3.5" fill="currentColor" fillOpacity={hasHistory ? 0.12 : 0} />
 			</Button>
@@ -1805,7 +1805,7 @@ export function Chat({
 								setPlanOpen((open) => !open);
 							}}
 							data-icon="start"
-							className={"lh-no-drag lh-pill flex shrink-0 cursor-pointer items-center gap-1.5 border text-xs font-medium transition-colors focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none " + (planOpen ? "border-primary/60 bg-accent text-foreground shadow-xs" : "border-border/80 text-muted-foreground hover:border-border hover:text-foreground hover:bg-muted/30")}
+							className={"lh-no-drag lh-pill flex shrink-0 cursor-pointer items-center gap-1.5 border text-xs font-medium transition-colors focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none " + (planOpen ? "border-primary/60 bg-accent text-foreground shadow-xs" : "border-border text-muted-foreground hover:text-foreground hover:bg-muted/30")}
 						>
 							<WaypointsIcon className="text-primary" aria-hidden />
 							Plan
@@ -3010,7 +3010,7 @@ export function DockOverlay({
 
 	return (
 		<div className="pointer-events-none absolute inset-x-0 bottom-0" style={{ right: sbInset }}>
-			<div className="h-24 bg-gradient-to-t from-background via-background/85 to-transparent" />
+			<div className="h-24 bg-linear-to-t/oklch from-background via-background/85 to-transparent" />
 			<div ref={blockRef} className="relative bg-background pb-5">
 				<div ref={dockRef} data-dock-width={adaptedW ?? undefined} className={DOCK} style={adaptedW ? { maxWidth: adaptedW } : undefined}>
 					<div ref={viewportRef} data-dock-viewport="" className="pointer-events-auto">

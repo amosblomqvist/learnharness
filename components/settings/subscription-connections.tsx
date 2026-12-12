@@ -228,7 +228,7 @@ export function NativeSubscriptionUIProvider({ children }: { children: React.Rea
 						)}
 						Open browser
 					</Button>}
-					{prompt && <form className="space-y-2 pt-2 border-t border-border/50" onSubmit={(event) => { event.preventDefault(); if (bridge) void bridge.respond(dialog, interaction.attemptId, prompt.id, promptValue).catch(() => setError(CONTROL_ERROR)); }}>
+					{prompt && <form className="space-y-2 pt-2 border-t border-border" onSubmit={(event) => { event.preventDefault(); if (bridge) void bridge.respond(dialog, interaction.attemptId, prompt.id, promptValue).catch(() => setError(CONTROL_ERROR)); }}>
 						<label className="block text-muted-foreground" htmlFor="subscription-auth-prompt">{prompt.message}</label>
 						{prompt.type === "select" ? <select id="subscription-auth-prompt" value={promptValue} onChange={(event) => setPromptValue(event.target.value)} className="w-full rounded-sm border border-border bg-background px-2.5 py-1.5 text-foreground"><option value="" disabled>Select…</option>{prompt.options?.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}</select> : <input id="subscription-auth-prompt" type={prompt.type === "secret" ? "password" : "text"} autoComplete="off" value={promptValue} placeholder={prompt.placeholder} onChange={(event) => setPromptValue(event.target.value)} className="w-full rounded-sm border border-border bg-background px-2.5 py-1.5 text-foreground placeholder:text-muted-foreground/60 font-mono text-[11px]" />}
 						<Button type="submit" variant="outline" size="sm" disabled={busy || (prompt.type === "select" && !promptValue)}>Continue</Button>

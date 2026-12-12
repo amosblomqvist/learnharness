@@ -114,7 +114,7 @@ export function CommunityPluginBrowser({ onClose, onInstall, onInstallFromReposi
 	}
 	return <HostDialog open aria-labelledby={title} onClose={() => { onClose(); return "closed"; }}
 		backdropProps={{ className: "fixed inset-0 flex items-center justify-center bg-background/80" }}
-		frame={<div data-testid="community-plugin-browser" onKeyDown={moveFocus} className="settings-dialog-pop relative mx-4 flex h-[768px] max-h-[85vh] w-[1280px] max-w-[95vw] flex-col overflow-hidden rounded-md border border-border bg-card shadow-xl md:flex-row" />}>
+		frame={<div data-testid="community-plugin-browser" onKeyDown={moveFocus} className="settings-dialog-pop relative mx-4 flex h-[768px] max-h-[85vh] supports-[height:1dvh]:max-h-[85dvh] w-[1280px] max-w-[95vw] flex-col overflow-hidden rounded-md border border-border bg-card shadow-xl md:flex-row" />}>
 		<h2 id={title} className="sr-only">Browse community plugins</h2>
 		<div className={cn("flex min-h-0 min-w-0 flex-col", selected ? "max-h-[40%] md:max-h-none md:w-1/4 md:shrink-0 md:border-r border-border" : "flex-1")}>
 			<div className="flex h-14 shrink-0 items-center gap-5 border-b border-border px-5" data-testid="community-plugin-list-header">

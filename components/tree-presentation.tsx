@@ -71,7 +71,7 @@ export function TreeCell({ widthClassName, grow, align, className, style, ...pro
 }
 
 export function TreeHeader({ sticky = false, className, ...props }: HTMLAttributes<HTMLDivElement> & { sticky?: boolean }) {
-	return <div {...props} className={classes(sticky && "sticky top-0 z-10", "flex shrink-0 items-center gap-1 border-b border-border/60 bg-background/80 px-3 py-1.5 text-[11px] uppercase tracking-widest text-muted-foreground/70 backdrop-blur", className)} />;
+	return <div {...props} className={classes(sticky && "sticky top-0 z-10", "flex shrink-0 items-center gap-1 border-b border-border bg-background/80 px-3 py-1.5 text-[11px] uppercase tracking-widest text-muted-foreground/70 backdrop-blur", className)} />;
 }
 
 /** `through`: the rail runs to the branch's bottom rule instead of stopping at
@@ -79,12 +79,12 @@ export function TreeHeader({ sticky = false, className, ...props }: HTMLAttribut
 export function TreeGuide({ depth = 0, selectionColumn, variant = "branch", through = false, className, style, ...props }: HTMLAttributes<HTMLDivElement> & {
 	depth?: number; selectionColumn: boolean; variant?: "branch" | "compact"; through?: boolean;
 }) {
-	return <div {...props} className={classes("pointer-events-none absolute", through ? "bottom-0" : "bottom-[8px]", variant === "compact" ? "top-[22px]" : "top-[23px]", "w-px bg-border/50", className)}
+	return <div {...props} className={classes("pointer-events-none absolute", through ? "bottom-0" : "bottom-[8px]", variant === "compact" ? "top-[22px]" : "top-[23px]", "w-px bg-border", className)}
 		style={{ left: (selectionColumn ? 37 : 19) + depth * 36, ...style }} />;
 }
 
 export function TreeSeparator({ inset = 0, outside = false, className, style, ...props }: HTMLAttributes<HTMLDivElement> & {
 	inset?: number; outside?: boolean;
 }) {
-	return <div {...props} className={classes("pointer-events-none absolute", outside ? "bottom-[-1px]" : "bottom-0", "right-0 border-b border-border/60", className)} style={{ left: inset, ...style }} />;
+	return <div {...props} className={classes("pointer-events-none absolute", outside ? "bottom-[-1px]" : "bottom-0", "right-0 border-b border-border", className)} style={{ left: inset, ...style }} />;
 }

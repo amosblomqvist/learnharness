@@ -54,7 +54,7 @@ export function EntityRow({
 			className={cn(
 				"group relative mb-0.5 flex w-full items-center gap-1.5 rounded-lg py-1.5 pl-2.5 pr-2 text-left transition-colors hover:bg-muted/40 cursor-pointer",
 				active && "bg-accent text-foreground",
-				kbdSelected && !active && "bg-accent/40 ring-1 ring-border/80",
+				kbdSelected && !active && "bg-accent/40 ring-1 ring-border",
 			)}
 			style={style}
 		>

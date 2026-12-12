@@ -40,7 +40,7 @@ export function NodePickerControl({ count, onOpen, onClear, disabled, triggerRef
 					"lh-pill flex cursor-pointer items-center gap-1.5 border font-ui text-xs transition-colors " +
 					(count > 0
 						? "border-border bg-card text-foreground hover:bg-accent"
-						: "border-dashed border-border/80 bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground")
+						: "border-dashed border-border bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground")
 				}
 			>
 				<DumbbellIcon aria-hidden="true" className="text-muted-foreground" />

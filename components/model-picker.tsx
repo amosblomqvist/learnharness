@@ -273,7 +273,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	};
 
 	return (
-		<div ref={containerRef} className="relative flex h-7 items-center rounded-full border border-border/80 bg-card/85 p-0.5 shadow-xs backdrop-blur" data-testid="model-control">
+		<div ref={containerRef} className="relative flex h-7 items-center rounded-full border border-border bg-card/85 p-0.5 shadow-xs backdrop-blur" data-testid="model-control">
 			<Hint
 				label={effectiveId ? `${effectiveProvider ? `${effectiveProvider}:` : ""}${effectiveId}` : "Model selector"}
 				action="open-model-picker"
@@ -284,7 +284,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 					<span aria-hidden className="text-xs text-muted-foreground/80">▾</span>
 				</button>
 			</Hint>
-			<span className="h-3 w-px bg-border/60 mx-0.5" aria-hidden="true" />
+			<span className="h-3 w-px bg-border mx-0.5" aria-hidden="true" />
 			<Hint
 				// "Thinking" + its real shortcut via the registry (owner interlude
 				// 2026-09-25): ⇧⇥ cycles the level, so "Thinking (⇧⇥)" —

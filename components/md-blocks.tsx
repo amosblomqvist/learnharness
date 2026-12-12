@@ -30,6 +30,7 @@
 import { cloneElement, createContext, isValidElement, useContext, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { CheckIcon, CopyIcon, MaximizeIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useIconSwap } from "@/components/use-icon-swap";
 import {
 	CodeBlock,
 	extractTableDataFromElement,
@@ -99,6 +100,7 @@ export function CopyCorner({
 	className?: string;
 }) {
 	const [copied, setCopied] = useState(false);
+	const swap = useIconSwap(copied);
 	const timerRef = useRef<number | undefined>(undefined);
 	useEffect(() => () => window.clearTimeout(timerRef.current), []);
 	return (
@@ -118,7 +120,7 @@ export function CopyCorner({
 					});
 				}}
 			>
-				{copied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
+				{copied ? <CheckIcon key="done" className={cn("size-3.5", swap && "lh-icon-swap")} /> : <CopyIcon key="idle" className={cn("size-3.5", swap && "lh-icon-swap")} />}
 			</button>
 		</span>
 	);

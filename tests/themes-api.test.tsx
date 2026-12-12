@@ -5,7 +5,7 @@
  * and exporting. This file OWNS its temp LH_DATA_DIR (set before any
  * config-loading import — config.ts reads it at module load).
  */
-import React from "react";
+import React, { act } from "react";
 (globalThis as Record<string, unknown>).React = React;
 
 import assert from "node:assert/strict";
@@ -13,6 +13,7 @@ import fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { after, beforeEach, describe, it } from "node:test";
+import { parseHTML } from "linkedom";
 import { renderToStaticMarkup } from "react-dom/server";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 
@@ -209,5 +210,83 @@ describe("export reflects what I see", () => {
 		const { theme } = (await res.json()) as { theme: Theme };
 		assert.equal(theme.id, "catppuccin-mocha-2", "the preset's id stays reserved");
 		assert.deepEqual(themeVars(effectiveColors(theme, undefined), theme.mode), readThemeBoot().vars);
+	});
+});
+
+describe("a border override survives export and import", () => {
+	/** Pick `body` in the real Import JSON card; every section write the
+	 *  component asks for goes through the settings route. */
+	async function importThroughSettings(body: unknown): Promise<void> {
+		const { window: win, document: doc } = parseHTML("<html><body><div id='root'></div></body></html>");
+		Object.assign(globalThis, { window: win, document: doc, HTMLElement: win.HTMLElement, Element: win.Element, IS_REACT_ACT_ENVIRONMENT: true });
+		const { createRoot } = await import("react-dom/client");
+		const originalFetch = globalThis.fetch;
+		const writes: Promise<Response>[] = [];
+		let posted!: () => void;
+		const done = new Promise<void>((resolve) => { posted = resolve; });
+		globalThis.fetch = async (url, init) => {
+			if (String(url) !== "/api/themes" || init?.method !== "POST") return Response.json({ themes: await list() });
+			const res = await postTheme(new Request("http://x/api/themes", init));
+			posted();
+			return res;
+		};
+		const root = createRoot(doc.getElementById("root")!);
+		try {
+			const { appearance, theme } = readThemeBoot();
+			await act(async () => root.render(
+				<InteractionLayersProvider>
+					<AppearanceProvider initialAppearance={appearance} initialTheme={theme}>
+						<AppearanceSection appearance={appearance} onSectionChange={(next) => { writes.push(put("appearance", next)); return true; }} />
+					</AppearanceProvider>
+				</InteractionLayersProvider>,
+			));
+			const input = doc.querySelector('[data-testid="theme-import-file"]')!;
+			Object.defineProperty(input, "files", { configurable: true, value: [new File([JSON.stringify(body)], "theme.json")] });
+			await act(async () => {
+				input.dispatchEvent(new win.Event("change", { bubbles: true }));
+				await done;
+				await new Promise((resolve) => setImmediate(resolve));
+			});
+			for (const res of await Promise.all(writes)) assert.equal(res.status, 200);
+		} finally {
+			await act(async () => root.unmount());
+			globalThis.fetch = originalFetch;
+		}
+	}
+	const exportNow = () => exportThemeFile(readThemeBoot().theme, readSettingsRecord()!.appearance);
+	const borderVar = () => {
+		const { theme, vars } = readThemeBoot();
+		assert.equal(theme.mode, "dark");
+		return vars["--border"];
+	};
+
+	it("with an override, importing restores it as the user's override", async () => {
+		await put("appearance", { theme: "catppuccin-mocha", colors: { border: "#ff0000" } });
+		const exported = exportNow();
+		assert.equal(exported.borderOverride, true);
+
+		writeSettingsRecord({ version: 1, appearance: { theme: "catppuccin-mocha" } });
+		await importThroughSettings(exported);
+		assert.deepEqual(readSettingsRecord()!.appearance!.colors, { border: "#ff0000" });
+		assert.equal(borderVar(), "#ff0000");
+	});
+
+	for (const flagged of [true, false]) {
+		it(`importing a file ${flagged ? "with" : "without"} the flag keeps the override I already have`, async () => {
+			await put("appearance", { theme: "catppuccin-mocha", colors: { border: "#00ff00" } });
+			await importThroughSettings(flagged ? { ...ayu, borderOverride: true } : ayu);
+			assert.deepEqual(readSettingsRecord()!.appearance!.colors, { border: "#00ff00" });
+			assert.equal(borderVar(), "#00ff00");
+		});
+	}
+
+	it("without one, the imported theme keeps the 12% lines", async () => {
+		await put("appearance", { theme: "catppuccin-mocha" });
+		const exported = exportNow();
+		assert.ok(!("borderOverride" in exported));
+
+		await importThroughSettings(exported);
+		assert.equal((await put("appearance", { theme: "catppuccin-mocha-2" })).status, 200);
+		assert.equal(borderVar(), "color-mix(in oklab, var(--foreground) 12%, transparent)");
 	});
 });

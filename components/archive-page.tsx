@@ -610,7 +610,7 @@ export function ArchivePage({
 			<div
 				key={folder.id}
 				data-testid={`archive-folder-${folder.id}`}
-				className="group flex w-full items-center gap-3 rounded-lg border border-border/50 bg-card/60 px-3 py-2.5 transition-colors hover:bg-accent/40 cursor-pointer"
+				className="group flex w-full items-center gap-3 rounded-lg border border-border bg-card/60 px-3 py-2.5 transition-colors hover:bg-accent/40 cursor-pointer"
 				onClick={() => router.push(`/archive?folder=${folder.id}`)}
 				onContextMenu={(e) => openFolderContext(e, folder)}
 			>
@@ -652,7 +652,7 @@ export function ArchivePage({
 							e.stopPropagation();
 							openFolderContext(e, folder);
 						}}
-						className="flex size-7 shrink-0 items-center justify-center rounded-md border border-transparent text-muted-foreground hover:border-border/60 hover:bg-accent hover:text-foreground cursor-pointer"
+						className="flex size-7 shrink-0 items-center justify-center rounded-md border border-transparent text-muted-foreground hover:border-border hover:bg-accent hover:text-foreground cursor-pointer"
 					>
 						<MoreVerticalIcon className="size-4" />
 					</button>
@@ -695,7 +695,7 @@ export function ArchivePage({
 				data-testid={`archive-chat-${chat.id}`}
 				data-workspace-item={isWorkspace ? "true" : undefined}
 				data-plugin-page-item={isPluginPage ? "true" : undefined}
-				className="group flex w-full items-center gap-2 rounded-md border border-border/40 bg-card px-3 py-2 text-left transition-colors hover:bg-accent/50 cursor-pointer"
+				className="group flex w-full items-center gap-2 rounded-md border border-border bg-card px-3 py-2 text-left transition-colors hover:bg-accent/50 cursor-pointer"
 				style={{ paddingLeft: `${12 + depth * 16}px` }}
 				onClick={() => router.push(chatHref)}
 				onContextMenu={(e) => openChatContext(e, chat)}
@@ -747,7 +747,7 @@ export function ArchivePage({
 						e.stopPropagation();
 						openChatContext(e, chat);
 					}}
-					className="flex size-7 shrink-0 items-center justify-center rounded-md border border-transparent text-muted-foreground hover:border-border/60 hover:bg-accent hover:text-foreground cursor-pointer"
+					className="flex size-7 shrink-0 items-center justify-center rounded-md border border-transparent text-muted-foreground hover:border-border hover:bg-accent hover:text-foreground cursor-pointer"
 				>
 					<MoreVerticalIcon className="size-4" />
 				</button>
@@ -853,7 +853,7 @@ export function ArchivePage({
 											: "Search archived items…"
 									}
 									aria-label="Search archived items"
-									className="h-8 w-full rounded-md border-border/70 bg-background pl-8 pr-8 text-xs placeholder:text-muted-foreground/60"
+									className="h-8 w-full rounded-md border-border bg-background pl-8 pr-8 text-xs placeholder:text-muted-foreground/60"
 								/>
 								<SearchIcon className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground/70" />
 								{searchQuery && (
@@ -876,7 +876,7 @@ export function ArchivePage({
 								data-testid="archive-kind-filter"
 								role="radiogroup"
 								aria-label="Filter archived items by kind"
-								className="flex h-7 items-center gap-0.5 rounded-full border border-border/70 bg-card/70 p-0.5 shadow-xs backdrop-blur"
+								className="flex h-7 items-center gap-0.5 rounded-full border border-border bg-card/70 p-0.5 shadow-xs backdrop-blur"
 							>
 								{(["all", "teach", "practice"] as const).map((k) => (
 									<button
@@ -928,7 +928,7 @@ export function ArchivePage({
 				{isSearchEmpty && (
 					<div
 						data-testid="archive-no-results"
-						className="flex flex-col items-center justify-center rounded-2xl border border-border/60 bg-muted/10 p-10 text-center"
+						className="flex flex-col items-center justify-center rounded-2xl border border-border bg-muted/10 p-10 text-center"
 					>
 						<div className="flex size-10 items-center justify-center rounded-full bg-muted/30 text-muted-foreground mb-3">
 							<SearchIcon className="size-5" />
@@ -958,7 +958,7 @@ export function ArchivePage({
 										setKindFilter("all");
 										searchInputRef.current?.focus();
 									}}
-									className="rounded-md border border-border/70 bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
+									className="rounded-md border border-border bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
 								>
 									Clear all
 								</button>
@@ -971,7 +971,7 @@ export function ArchivePage({
 				{isFilterEmpty && (
 					<div
 						data-testid="archive-no-results"
-						className="flex flex-col items-center justify-center rounded-2xl border border-border/60 bg-muted/10 p-10 text-center"
+						className="flex flex-col items-center justify-center rounded-2xl border border-border bg-muted/10 p-10 text-center"
 					>
 						<div className="flex size-10 items-center justify-center rounded-full bg-muted/30 text-muted-foreground mb-3">
 							<SearchIcon className="size-5" />
@@ -1052,7 +1052,7 @@ export function ArchivePage({
 									{/* Folder Header with Action Affordances */}
 									<div
 										data-testid="archive-folder-header"
-										className="flex items-center justify-between pb-3 border-b border-border/50"
+										className="flex items-center justify-between pb-3 border-b border-border"
 									>
 										<div className="flex items-center gap-2.5 min-w-0">
 											<span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted/40 text-muted-foreground">
@@ -1075,7 +1075,7 @@ export function ArchivePage({
 												data-testid={`restore-folder-${selectedFolder.id}`}
 												aria-label={`Restore folder ${selectedFolder.name}`}
 												onClick={() => handleRestoreFolder(selectedFolder.id)}
-												className="flex items-center gap-1.5 rounded-md border border-border/70 bg-card px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground hover:border-border cursor-pointer shadow-2xs"
+												className="flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer shadow-2xs"
 											>
 												<RotateCcwIcon className="size-3.5" />
 												<span>Restore folder</span>
@@ -1085,7 +1085,7 @@ export function ArchivePage({
 												data-testid={`archive-folder-options-${selectedFolder.id}`}
 												aria-label={`Options for archived folder ${selectedFolder.name}`}
 												onClick={(e) => openFolderContext(e, selectedFolder)}
-												className="flex size-7 items-center justify-center rounded-md border border-border/70 text-muted-foreground transition-colors hover:border-border hover:bg-accent hover:text-foreground cursor-pointer shadow-2xs"
+												className="flex size-7 items-center justify-center rounded-md border border-border text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer shadow-2xs"
 											>
 												<MoreVerticalIcon className="size-4" />
 											</button>
@@ -1106,7 +1106,7 @@ export function ArchivePage({
 														<div
 															key={child.id}
 															data-testid={`archive-nested-folder-${child.id}`}
-															className="group flex items-center justify-between gap-2 rounded-lg border border-border/50 bg-card/60 p-2.5 transition-colors hover:bg-accent/40"
+															className="group flex items-center justify-between gap-2 rounded-lg border border-border bg-card/60 p-2.5 transition-colors hover:bg-accent/40"
 														>
 															<Link
 																href={`/archive?folder=${child.id}`}
@@ -1228,7 +1228,7 @@ export function ArchivePage({
 									handleRestoreChat(id);
 								}
 							}}
-							className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+							className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 						>
 							{isWorkspace ? "Restore workspace" : isPluginPage ? "Restore plugin page" : "Restore session"}
 						</button>
@@ -1247,7 +1247,7 @@ export function ArchivePage({
 								}
 								closeContextMenus();
 							}}
-							className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+							className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 						>
 							Restore to…
 						</button>
@@ -1266,7 +1266,7 @@ export function ArchivePage({
 								}
 								closeContextMenus();
 							}}
-							className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-muted-foreground/80 transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
+							className="flex items-center rounded-md px-2.5 py-1.5 text-left text-muted-foreground/80 transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
 						>
 							Delete…
 						</button>
@@ -1290,7 +1290,7 @@ export function ArchivePage({
 							closeContextMenus();
 							handleRestoreFolder(id);
 						}}
-						className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+						className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 					>
 						Restore folder
 					</button>
@@ -1310,7 +1310,7 @@ export function ArchivePage({
 							}
 							closeContextMenus();
 						}}
-						className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+						className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 					>
 						Restore to…
 					</button>
@@ -1322,7 +1322,7 @@ export function ArchivePage({
 							if (target) setDeletingFolder(target);
 							closeContextMenus();
 						}}
-						className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-muted-foreground/80 transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
+						className="flex items-center rounded-md px-2.5 py-1.5 text-left text-muted-foreground/80 transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
 					>
 						Delete folder…
 					</button>

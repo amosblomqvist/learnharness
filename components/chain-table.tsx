@@ -561,7 +561,7 @@ export function ChainTableBody({
 									))}
 									<span
 										data-testid={`prop-chip-${id}`}
-										className="rounded border border-border/70 bg-muted/30 px-1.5 py-0.5"
+										className="rounded border border-border bg-muted/30 px-1.5 py-0.5"
 									>
 										{nameOf(id)}
 									</span>
@@ -571,7 +571,7 @@ export function ChainTableBody({
 						{mode === "sources" && topicLabel && (
 							<span
 								data-testid={`chain-topic-badge-${chain.id}`}
-								className="ml-2 inline-flex items-center rounded-sm border border-border/50 bg-muted/20 px-1.5 py-0.5 font-ui text-[10px] text-muted-foreground"
+								className="ml-2 inline-flex items-center rounded-sm border border-border bg-muted/20 px-1.5 py-0.5 font-ui text-[10px] text-muted-foreground"
 								title={`Topic: ${topicLabel}`}
 							>
 								{topicLabel}
@@ -580,7 +580,7 @@ export function ChainTableBody({
 						{mode === "topics" && sourceLabel && (
 							<span
 								data-testid={`chain-source-badge-${chain.id}`}
-								className="ml-2 inline-flex items-center rounded-sm border border-border/50 bg-muted/20 px-1.5 py-0.5 font-ui text-[10px] text-muted-foreground"
+								className="ml-2 inline-flex items-center rounded-sm border border-border bg-muted/20 px-1.5 py-0.5 font-ui text-[10px] text-muted-foreground"
 								title={`Source: ${sourceLabel}`}
 							>
 								{sourceLabel}
@@ -702,13 +702,13 @@ export function ChainTableBody({
 						</button>
 					</div>
 				)}
-				<div className="lh-no-drag flex items-center rounded-md border border-border/60 bg-muted/30 p-0.5 text-[11px] font-medium">
+				<div className="lh-no-drag flex items-center rounded-md border border-border bg-muted/30 p-0.5 text-[11px] font-medium">
 					<button
 						type="button"
 						data-testid="chains-group-by-sources"
 						onClick={() => setGroupBy("sources")}
 						className={cn(
-							"flex items-center gap-1.5 rounded px-2 py-1 transition-colors cursor-pointer",
+							"flex items-center gap-1.5 rounded-[6px] px-2 py-1 transition-colors cursor-pointer",
 							groupBy === "sources"
 								? "bg-background text-foreground shadow-xs font-semibold"
 								: "text-muted-foreground hover:text-foreground"
@@ -723,7 +723,7 @@ export function ChainTableBody({
 						data-testid="chains-group-by-topics"
 						onClick={() => setGroupBy("topics")}
 						className={cn(
-							"flex items-center gap-1.5 rounded px-2 py-1 transition-colors cursor-pointer",
+							"flex items-center gap-1.5 rounded-[6px] px-2 py-1 transition-colors cursor-pointer",
 							groupBy === "topics"
 								? "bg-background text-foreground shadow-xs font-semibold"
 								: "text-muted-foreground hover:text-foreground"
@@ -752,7 +752,7 @@ export function ChainTableBody({
 					data-testid="chain-table-close"
 					onClick={onClose}
 					aria-label="Close chains"
-					className="lh-no-drag flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-card/80 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+					className="lh-no-drag flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-card/80 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 				>
 					<XIcon className="size-4" />
 				</button>
@@ -807,7 +807,7 @@ export function ChainTableBody({
 				{creatingTopic && (
 					<div
 						data-testid="new-topic-row"
-						{...treeRowLayout({ className: "border-b border-border/40 bg-muted/15" })}
+						{...treeRowLayout({ className: "border-b border-border bg-muted/15" })}
 					>
 						<TreeSelectionSpacer />
 						<div className="size-3.5 shrink-0" />
@@ -846,7 +846,7 @@ export function ChainTableBody({
 								type="button"
 								onClick={() => void runAutoOrganize()}
 								disabled={refreshingTopics}
-								className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border/70 bg-card/80 px-3 text-xs font-medium text-foreground shadow-xs transition-colors hover:bg-accent disabled:opacity-50 cursor-pointer"
+								className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-card/80 px-3 text-xs font-medium text-foreground shadow-xs transition-colors hover:bg-accent disabled:opacity-50 cursor-pointer"
 							>
 								<RefreshCwIcon className={cn("size-3.5 text-muted-foreground", refreshingTopics && "animate-spin text-foreground")} />
 								<span>{refreshingTopics ? "Organizing…" : "Auto-organize topics"}</span>
@@ -854,7 +854,7 @@ export function ChainTableBody({
 							<button
 								type="button"
 								onClick={() => setCreatingTopic(true)}
-								className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border/60 bg-transparent px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
+								className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-transparent px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
 							>
 								<PlusIcon className="size-3.5" />
 								<span>Add topic</span>
@@ -1038,7 +1038,7 @@ export function ChainTableBody({
 								    the destructive action at the bar's right end — the
 								    safe actions and the kill switch never blend. The
 								    full-death confirm dialog catches the misclick. */}
-							<span data-testid="chain-danger-divider" aria-hidden="true" className="h-4 w-px bg-border/70" />
+							<span data-testid="chain-danger-divider" aria-hidden="true" className="h-4 w-px bg-border" />
 							<button
 								type="button"
 								data-testid="chain-delete"

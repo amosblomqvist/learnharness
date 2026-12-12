@@ -2,6 +2,7 @@
 
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, CornerDownLeft, GripVertical, MessageCircleQuestion, Mic, Pin, PinOff, Square, X } from "lucide-react";
+import { useIconSwap } from "@/components/use-icon-swap";
 import { actionForBinding, collectCitations, eventBinding, SIDE_QUOTE_MAX_CHARS, SIDE_QUESTION_MAX_CHARS, type TextSelector, type TutorCitation } from "@/src/core";
 import { rmsToMeter, type DictationPhase } from "./dictation";
 import { CitationActionsContext } from "./citation-chip";
@@ -76,6 +77,8 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 	const controller = useOptionalInteractionLayers();
 	const [question, setQuestion] = useState(draft || state.failedQuestion || "");
 	const draftRef = useRef(question);
+	const pinSwap = useIconSwap(state.mode === "popover");
+	const answerSwap = useIconSwap(state.answering);
 	const draftWriter = useRef(onDraftChange); draftWriter.current = onDraftChange;
 	const changeDraft = (text: string) => { draftRef.current = text; setQuestion(text); draftWriter.current?.(text); };
 	useEffect(() => {
@@ -125,7 +128,7 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 				<span className="flex-1 font-ui text-xs text-muted-foreground">Side question</span>
 				<Button type="button" size="icon-xs" variant="ghost" aria-label={state.mode === "popover" ? "Dock side conversation" : "Float side conversation"}
 					title={state.mode === "popover" ? "Pin to side" : "Unpin to float"} onClick={state.mode === "popover" ? onExpand : onFloat}>
-					{state.mode === "popover" ? <Pin aria-hidden="true" /> : <PinOff aria-hidden="true" />}
+					{state.mode === "popover" ? <Pin key="pin" aria-hidden="true" className={pinSwap ? "lh-icon-swap" : undefined} /> : <PinOff key="unpin" aria-hidden="true" className={pinSwap ? "lh-icon-swap" : undefined} />}
 				</Button>
 				<Button type="button" size="icon-xs" variant="ghost" aria-label="Close side conversation" title="Close" onClick={onClose}><X aria-hidden="true" /></Button>
 			</div>
@@ -174,7 +177,7 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 					<button type="button" aria-label={state.answering ? "Stop side answer" : "Send side question"}
 						disabled={!state.answering && !question.trim() && !dictation?.active} onClick={state.answering ? onStop : () => void submit()}
 						className={`flex size-9 shrink-0 items-center justify-center rounded-[10px] transition-colors ${state.answering ? "bg-secondary text-foreground hover:bg-accent" : "bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-40"}`}>
-						{state.answering ? <Square aria-hidden="true" className="size-4" /> : <CornerDownLeft aria-hidden="true" className="size-5" />}
+						{state.answering ? <Square key="stop" aria-hidden="true" className={answerSwap ? "lh-icon-swap size-4" : "size-4"} /> : <CornerDownLeft key="send" aria-hidden="true" className={answerSwap ? "lh-icon-swap size-5" : "size-5"} />}
 					</button>
 				</div>
 			</div>

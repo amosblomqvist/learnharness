@@ -169,7 +169,7 @@ export function StudyTimeBody({
 					))}
 				</div>
 
-				<div className="flex h-7 items-center gap-0.5 self-start rounded-full border border-border/70 bg-card/70 p-0.5 shadow-xs backdrop-blur" data-testid="study-range-switch">
+				<div className="flex h-7 items-center gap-0.5 self-start rounded-full border border-border bg-card/70 p-0.5 shadow-xs backdrop-blur" data-testid="study-range-switch">
 					{RANGES.map((r) => (
 						<button
 							key={r.key}
@@ -340,7 +340,7 @@ export function StudyTimeOverlay({ open, onClose }: { open: boolean; onClose: ()
 					data-testid="study-time-close"
 					onClick={onClose}
 					aria-label="Close study time"
-					className="lh-no-drag flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-card/80 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+					className="lh-no-drag flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-card/80 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 				>
 					<XIcon className="size-4" />
 				</button>

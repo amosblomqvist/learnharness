@@ -38,11 +38,11 @@ export function CompactionCutDivider({ data }: { data: CompactionDividerData }) 
 	const kTok = data.details.tokensBefore > 0 ? ` · ${Math.round(data.details.tokensBefore / 1000)}k tok` : "";
 	return (
 		<div data-testid="compaction-cut-divider" className="my-4 flex w-full items-center gap-3">
-			<span className="h-0 flex-1 border-t-2 border-dotted border-border/50" aria-hidden />
-			<span className="lh-pill flex [--pill:1.25rem] items-center border border-border/80 text-xs font-medium text-muted-foreground">
+			<span className="h-0 flex-1 border-t-2 border-dotted border-border" aria-hidden />
+			<span className="lh-pill flex [--pill:1.25rem] items-center border border-border text-xs font-medium text-muted-foreground">
 				History compacted{kTok}
 			</span>
-			<span className="h-0 flex-1 border-t-2 border-dotted border-border/50" aria-hidden />
+			<span className="h-0 flex-1 border-t-2 border-dotted border-border" aria-hidden />
 		</div>
 	);
 }
