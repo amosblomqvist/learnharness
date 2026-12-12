@@ -122,6 +122,22 @@ function waitForEditorStyles(frame: HTMLElement, win: Window, signal: AbortSigna
   });
 }
 
+/** FontFaceSet readiness itself is not cancellable. On disposal, release the
+ * waiting measurement and leave only an inert callback on the font promise. */
+function waitForEditorFonts(fonts: FontFaceSet | undefined, signal: AbortSignal) {
+  if (!fonts || signal.aborted) return;
+  return new Promise<void>(resolve => {
+    const settled = () => finish?.();
+    let finish: (() => void) | undefined = () => {
+      finish = undefined;
+      signal.removeEventListener("abort", settled);
+      resolve();
+    };
+    signal.addEventListener("abort", settled, { once: true });
+    void fonts.ready.then(settled, settled);
+  });
+}
+
 /** Measure only the posed code. A clipped, noninteractive probe in our own
  * editor inherits CodeMirror's font, tab stops, line padding and gutter CSS.
  * Neither virtualized live lines nor the live line count are inputs. */
@@ -130,7 +146,7 @@ async function preferredStarterWidth({ frame, view }: ReturnType<typeof createCo
   if (!starter || signal.aborted || !frame.isConnected || !win) return;
   await waitForEditorStyles(frame, win, signal);
   if (signal.aborted) return;
-  await doc.fonts?.ready;
+  await waitForEditorFonts(doc.fonts, signal);
   if (signal.aborted || !frame.isConnected) return;
   const node = (className: string) => {
     const el = doc.createElement("div");

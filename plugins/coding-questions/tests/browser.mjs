@@ -123,6 +123,57 @@ try {
     link.disabled = false;
     return result;
   }), undefined, 'Unmount cancels a pending stylesheet wait');
+  // Hold a real font response past editor disposal. A pending FontFaceSet
+  // must not keep an obsolete width measurement alive until the network settles.
+  const font = fs.readFileSync(new URL('../../../public/fonts/cmunbx.ttf', import.meta.url));
+  await page.setRequestInterception(true);
+  const fontRequests = new Set(['/width-abort.ttf', '/width-ready.ttf']);
+  const holdFont = request => {
+    if (!fontRequests.has(new URL(request.url()).pathname)) return request.continue();
+  };
+  page.on('request', holdFont);
+  const widthFonts = {};
+  for (const abort of [true, false]) {
+    const fontPath = abort ? '/width-abort.ttf' : '/width-ready.ttf';
+    const request = page.waitForRequest(base + fontPath);
+    const pending = await page.evaluate(async fontPath => {
+      const h = window.host, face = new FontFace('WidthFixture', `url(${fontPath})`);
+      document.fonts.add(face);
+      h.mount({language:'unknown-source', starterCode:'x\t'.repeat(60)});
+      const frame = document.querySelector('#editor .lh-coding-question');
+      frame.style.setProperty('--font-mono', 'WidthFixture');
+      void face.load();
+      let settled = false;
+      const width = h.handle.getPreferredContentWidth().then(value => { settled = true; return value; });
+      window.widthFontProbe = { frame, face, width };
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return { loading: document.fonts.status === 'loading', settled };
+    }, fontPath);
+    const held = await request;
+    assert.deepEqual(pending, { loading: true, settled: false }, 'The mounted editor waits for the real font');
+    if (abort) {
+      widthFonts.aborted = await page.evaluate(async () => {
+        const { frame, width } = window.widthFontProbe;
+        window.host.unmount();
+        const aborted = await Promise.race([width.then(value => value === undefined), new Promise(resolve => setTimeout(() => resolve('unsettled'), 1000))]);
+        return { aborted, frameDetached: !frame.isConnected, stillLoading: document.fonts.status === 'loading' };
+      });
+      assert.deepEqual(widthFonts.aborted, { aborted: true, frameDetached: true, stillLoading: true }, 'Unmount settles the width hint before the held font is released');
+    }
+    await held.respond({ status: 200, contentType: 'font/ttf', body: font });
+    widthFonts[abort ? 'lateWidth' : 'activeWidth'] = await page.evaluate(async () => {
+      const { face, width } = window.widthFontProbe;
+      await face.loaded;
+      const value = await width;
+      document.fonts.delete(face);
+      delete window.widthFontProbe;
+      return value;
+    });
+  }
+  page.off('request', holdFont);
+  await page.setRequestInterception(false);
+  assert.equal(widthFonts.lateWidth, undefined, 'A late font cannot revive an aborted width hint');
+  assert.ok(widthFonts.activeWidth > 0, 'Font readiness yields a hint when the editor is still mounted');
   for (const practice of [false, true]) {
     const measured = await page.evaluate(async practice => {
       const h = window.host, language = 'unknown-source', longLine = `x\t${'m'.repeat(78)}`;
@@ -618,8 +669,8 @@ try {
   assert.equal(await page.evaluate(()=>window.activeQuestionCount),0,'Plugin unload disposes the saved question');
   assert.ok(requests.every(url=>url.startsWith(base + '/') || url.startsWith('data:image/svg+xml,')),"Only local assets and inline CodeMirror diagnostic SVGs may load");
   assert.deepEqual(errors,[]);
-  fs.writeFileSync(path.join(evidence,'result.json'),JSON.stringify({passed:true,requests,errors,diagnosticLanguages:diagnosticExamples.map(([name])=>name),diagnosticDelay,practice:{controlledProps:true,retainedEditor:true,multipleAttempts:true,observationsOnly:true,hiddenSolution:true,footerOrder:practiceOrder,bodyFallback:true,abortIsolation:true},disclosures:{transcriptOrder:['question','code','thinking','test-output','model-solution'],whyTypography:true,textOnlyHover:true,silentOutputHidden:true,modelSolutionHelper:'public Markdown spy; real renderer covered by host integration test',independentToggles:true,abortCleanup:true}},null,2));
-  console.log(`PASS: built editor, starter-only width (tabs, gutters, drafts, editor-only overflow, abort), whitespace, highlighting, readiness, keyboard/history, controlled selection/fold, plain fallback, saved read-only code, nine-language diagnostics/hover/debounce/advisory submission, test-result badges/output/history, quiet Why-matched controls, saved-question/code/thinking/output/model-solution order, silent output hiding, lazy exact model-solution Markdown, independent toggles, practice adapter/retained editor/multiple attempts/hidden solution/footer observations, late-load/unload/abort cleanup. Evidence: ${evidence}`);
+  fs.writeFileSync(path.join(evidence,'result.json'),JSON.stringify({passed:true,requests,errors,widthFonts,diagnosticLanguages:diagnosticExamples.map(([name])=>name),diagnosticDelay,practice:{controlledProps:true,retainedEditor:true,multipleAttempts:true,observationsOnly:true,hiddenSolution:true,footerOrder:practiceOrder,bodyFallback:true,abortIsolation:true},disclosures:{transcriptOrder:['question','code','thinking','test-output','model-solution'],whyTypography:true,textOnlyHover:true,silentOutputHidden:true,modelSolutionHelper:'public Markdown spy; real renderer covered by host integration test',independentToggles:true,abortCleanup:true}},null,2));
+  console.log(`PASS: built editor, starter-only width (tabs, gutters, drafts, editor-only overflow, stylesheet wait, font readiness and held-font abort), whitespace, highlighting, readiness, keyboard/history, controlled selection/fold, plain fallback, saved read-only code, nine-language diagnostics/hover/debounce/advisory submission, test-result badges/output/history, quiet Why-matched controls, saved-question/code/thinking/output/model-solution order, silent output hiding, lazy exact model-solution Markdown, independent toggles, practice adapter/retained editor/multiple attempts/hidden solution/footer observations, late-load/unload/abort cleanup. Evidence: ${evidence}`);
 } finally {
   if(browser)await browser.close();
   server.closeAllConnections();await new Promise(resolve=>server.close(resolve));
