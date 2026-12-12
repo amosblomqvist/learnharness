@@ -17,8 +17,8 @@ import {
 import type { ResolvedAntigravityRuntime } from "./installation.ts";
 import { shutdownAntigravityProcesses } from "./live-processes.ts";
 import {
-	AntigravityUpdateInProgressError,
 	acquireAntigravityProcessLease,
+	acquireAntigravityProfileLease,
 	type AntigravityProcessLease,
 } from "./process-gate.ts";
 import {
@@ -529,6 +529,7 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 			let oauthTimer: ReturnType<typeof setTimeout> | null = null;
 			let urlPollTimer: ReturnType<typeof setInterval> | null = null;
 			let lease: AntigravityProcessLease | undefined;
+			let profileLease: AntigravityProcessLease | undefined;
 
 			const finishAttempt = async (
 				nextPhase: AntigravityAuthPhase,
@@ -566,6 +567,7 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 					await finishAttempt("cancelled", null);
 					return;
 				}
+				profileLease = acquireAntigravityProfileLease(profileDir, platform);
 				forgetAllAntigravityCheckpoints(profileDir);
 				const runDir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-agy-auth-"));
 				const cwd = path.join(runDir, "cwd");
@@ -639,6 +641,7 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 					platform,
 					spawnProcess: deps.spawnProcess,
 					lease,
+					profileLease,
 					onStderrLine: (line) => {
 						if (attempt.cancelled || attempt.authSettled) return;
 						const extracted = extractAntigravityOAuthUrlFromLine(line);
@@ -719,6 +722,8 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 					attempt.authUrl = null;
 					syncSnapshotFromAttempt(attempt);
 					await cleanupAttemptResources(attempt, false);
+					profileLease.release();
+					profileLease = undefined;
 					if (!attempt.cancelled) {
 						try {
 							await deps.onSignedIn(runtime);
@@ -737,6 +742,7 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 				const msg = err instanceof Error ? err.message : "Could not start Antigravity sign-in.";
 				await finishAttempt("failed", msg, true);
 			} finally {
+				profileLease?.release();
 				lease?.release();
 			}
 		})();
@@ -854,7 +860,7 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 		runtimeOrResolver: ResolvedAntigravityRuntime | null | (() => Promise<ResolvedAntigravityRuntime | null>),
 	): Promise<AntigravityAuthState> {
 		let lease: AntigravityProcessLease | undefined;
-		let blockedByMaintenance = false;
+		let profileLease: AntigravityProcessLease | undefined;
 		let logoutSucceeded = false;
 		try {
 			if (active) await cancelAuth();
@@ -870,6 +876,7 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 			const profileDir = runtime || deps.ensureProfile
 				? ensureProfile()
 				: resolveAntigravityProfileDir({ authFile: deps.authFile, env: deps.env });
+			profileLease = acquireAntigravityProfileLease(profileDir, platform);
 			forgetAllAntigravityCheckpoints(profileDir);
 			if (!runtime) {
 				logoutSucceeded = true;
@@ -898,6 +905,7 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 						platform,
 						spawnProcess: deps.spawnProcess,
 						lease,
+						profileLease,
 					});
 					try {
 						await client.initialize(logoutTimeoutMs);
@@ -918,12 +926,9 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 					}
 				}
 			}
-		} catch (error) {
-			blockedByMaintenance = error instanceof AntigravityUpdateInProgressError;
-			throw error;
 		} finally {
 			try {
-				if (!blockedByMaintenance) {
+				if (profileLease) {
 					clearTokenFile();
 					deps.onAuthStateChanged?.();
 					if (logoutSucceeded || !checkSignedIn()) {
@@ -935,6 +940,7 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 					}
 				}
 			} finally {
+				profileLease?.release();
 				lease?.release();
 			}
 		}

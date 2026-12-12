@@ -13,6 +13,7 @@ import {
 import type { AntigravityRuntimeKind, ResolvedAntigravityRuntime } from "./installation.ts";
 import {
 	ANTIGRAVITY_DISABLE_NATIVE_AUTO_UPDATE,
+	acquireAntigravityProfileLease,
 	type AntigravityProcessLease,
 	setEnvKey,
 	spawnAntigravityProcess,
@@ -318,6 +319,8 @@ export interface CreateAcpClientOptions {
 	platform?: NodeJS.Platform;
 	spawnProcess?: typeof spawn;
 	lease?: AntigravityProcessLease;
+	/** The caller already owns and will release this native-profile lease. */
+	profileLease?: AntigravityProcessLease;
 	onSessionUpdate?: (sessionId: string | undefined, update: AcpSessionUpdate) => void;
 	onRpcSettled?: (method: string, ok: boolean) => void;
 	onPermissionRequest?: (params: AcpPermissionRequestParams) => void;
@@ -380,6 +383,9 @@ export function spawnAcpClient(options: CreateAcpClientOptions): AcpClient {
 	const platform = options.platform ?? process.platform;
 	const profileDir = options.profileDir ?? options.env.GEMINI_HOME;
 	const runtimeKind: AntigravityRuntimeKind = options.runtime.kind ?? "acp-server";
+	const ownProfileLease = runtimeKind === "cli" && profileDir && !options.profileLease
+		? acquireAntigravityProfileLease(profileDir, platform)
+		: undefined;
 	if (runtimeKind === "cli" && profileDir) {
 		try {
 			if (fs.existsSync(profileDir)) {
@@ -430,7 +436,14 @@ export function spawnAcpClient(options: CreateAcpClientOptions): AcpClient {
 			throw error;
 		}
 	};
-	const child = spawnChild();
+	let child: ChildProcess;
+	try {
+		child = spawnChild();
+		(options.profileLease ?? ownProfileLease)?.track(child, ownProfileLease !== undefined);
+	} catch (error) {
+		ownProfileLease?.release();
+		throw error;
+	}
 
 	let nextId = 1;
 	let closed = false;

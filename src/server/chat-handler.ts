@@ -1,5 +1,5 @@
 import type { Usage } from "@earendil-works/pi-ai";
-import { releaseParkedAntigravitySession } from "../agent/antigravity/live-processes.ts";
+import { markAntigravityToolBatchDurable, releaseParkedAntigravitySession } from "../agent/antigravity/live-processes.ts";
 import { ANTIGRAVITY_PROVIDER } from "../core/contracts/antigravity.ts";
 import {
 	CONVERSATION_TOOL_NAMES,
@@ -994,6 +994,13 @@ export async function handleChatInput(
 				}
 				const admittedMessages = turnMessages.filter((message) => !tentativeSideIds.has((message as LhMessage).id) || admittedSideIds.has((message as LhMessage).id));
 				const stamped = persistTurn(stores.chatStore, chatId, persistBaseCount, admittedMessages, isAborted);
+				if (conversation.provider === ANTIGRAVITY_PROVIDER) {
+					for (const message of stamped) {
+						if (message.role === "assistant") {
+							markAntigravityToolBatchDurable(chatId, message.content.flatMap((block) => block.type === "toolCall" ? [block.id] : []));
+						}
+					}
+				}
 				noteSteersDurable(chatId, stores.chatStore.getChat(chatId)?.messages ?? stamped);
 				// usage log append (idempotent per turn id) — the stats bar
 				// refolds this on the client after the turn settles. The

@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { officialAntigravityCliPath } from "./release.ts";
 
 export const ANTIGRAVITY_DISABLE_NATIVE_AUTO_UPDATE = "AGY_CLI_DISABLE_AUTO_UPDATE";
@@ -47,6 +48,12 @@ export function setEnvKey(
 export class AntigravityUpdateInProgressError extends Error {
 	constructor() {
 		super("Antigravity CLI maintenance is in progress. Try again when it finishes.");
+	}
+}
+
+export class AntigravityProfileBusyError extends Error {
+	constructor() {
+		super("Another Antigravity operation is using this profile. Wait for it to finish or answer its pending question, then retry.");
 	}
 }
 
@@ -112,14 +119,14 @@ type LeaseConflictMode = "all" | "maintenance" | "update" | "install";
 
 interface LeaseRecord {
 	schema: 1;
-	kind: "use" | "install" | "update";
+	kind: "use" | "install" | "update" | "profile";
 	ownerPid: number;
 	childPid?: number;
 	createdAt: number;
 	updatedAt: number;
 }
 
-const LEASE_FILENAME_PATTERN = /^(use|install|update|maintenance)-(\d+)-[a-f\d-]+$/u;
+const LEASE_FILENAME_PATTERN = /^(use|install|update|maintenance|profile)-(\d+)-[a-f\d-]+$/u;
 
 function parseLeasePayload(raw: string, fallbackOwnerPid: number, fallbackMtimeMs: number): {
 	ownerPid: number;
@@ -196,7 +203,7 @@ function hasConflictingLease(directory: string, mode: LeaseConflictMode, own?: s
 				if ((error as NodeJS.ErrnoException).code === "ENOENT" || (error as NodeJS.ErrnoException).code === "EISDIR") {
 					continue;
 				}
-				if (now - stat.mtimeMs <= staleMs && pidIsAlive(filenamePid)) return true;
+				if (match[1] === "profile" || (now - stat.mtimeMs <= staleMs && pidIsAlive(filenamePid))) return true;
 				continue;
 			}
 			throw error;
@@ -205,6 +212,9 @@ function hasConflictingLease(directory: string, mode: LeaseConflictMode, own?: s
 		const info = parseLeasePayload(raw, filenamePid, stat.mtimeMs);
 		const fresh = now - info.updatedAt <= staleMs;
 		const alive = pidIsAlive(info.ownerPid) || (info.childPid !== undefined && pidIsAlive(info.childPid));
+		// A paused or crashed host can leave a live native ACP child behind. Do not
+		// overlap it just because the host is no longer updating the lease.
+		if (match[1] === "profile" && info.childPid !== undefined && pidIsAlive(info.childPid)) return true;
 		if (fresh && alive) return true;
 
 		try {
@@ -216,7 +226,7 @@ function hasConflictingLease(directory: string, mode: LeaseConflictMode, own?: s
 	return false;
 }
 
-function tryAcquireLease(directory: string, kind: "use" | "install" | "update"): AntigravityProcessLease | null {
+function tryAcquireLease(directory: string, kind: LeaseRecord["kind"]): AntigravityProcessLease | null {
 	fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
 	const now = Date.now();
 	const name = `${kind}-${process.pid}-${randomUUID()}`;
@@ -265,7 +275,7 @@ function tryAcquireLease(directory: string, kind: "use" | "install" | "update"):
 	}
 	try {
 		// Publish before scanning. A reader and a writer cannot both scan before
-		// the other is visible. Concurrent readers can proceed independently.
+		// the other is visible. Concurrent executable-use leases can proceed; shared-profile leases are exclusive.
 		const conflictMode: LeaseConflictMode = kind === "use" ? "maintenance" : "all";
 		if (hasConflictingLease(directory, conflictMode, name)) {
 			release();
@@ -317,6 +327,40 @@ function tryAcquireLease(directory: string, kind: "use" | "install" | "update"):
 	} catch (error) {
 		release();
 		throw error;
+	}
+}
+
+/** MCP workers may have different GEMINI_HOME values but the same real native store. */
+export function antigravityNativeProfileIdentity(profileDir: string, platform = process.platform): string {
+	return executableIdentity(path.join(profileDir, "antigravity-acp"), platform);
+}
+
+export function tryAcquireAntigravityProfileLease(profileDir: string, platform = process.platform): AntigravityProcessLease | null {
+	const nativeDir = resolveDeepestRealpath(path.join(profileDir, "antigravity-acp"));
+	const identity = antigravityNativeProfileIdentity(profileDir, platform);
+	const coord = path.join(/* turbopackIgnore: true */ path.dirname(nativeDir), ".learnharness-profile-leases");
+	return tryAcquireLease(leaseDirectory(identity, coord), "profile");
+}
+
+export function acquireAntigravityProfileLease(profileDir: string, platform = process.platform): AntigravityProcessLease {
+	const lease = tryAcquireAntigravityProfileLease(profileDir, platform);
+	if (!lease) throw new AntigravityProfileBusyError();
+	return lease;
+}
+
+export async function waitForAntigravityProfileLease(profileDir: string, options: {
+	platform?: NodeJS.Platform;
+	signal: AbortSignal;
+	onBusy: () => void;
+}): Promise<AntigravityProcessLease> {
+	for (;;) {
+		options.signal.throwIfAborted();
+		const lease = tryAcquireAntigravityProfileLease(profileDir, options.platform);
+		if (lease) return lease;
+		options.onBusy();
+		// Poll across installed/development server processes. Jitter prevents two
+		// simultaneously published exclusive candidates retrying in lockstep.
+		await delay(35 + Math.random() * 25, undefined, { signal: options.signal });
 	}
 }
 

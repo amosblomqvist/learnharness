@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AntigravityUsageGroup } from "../../core/contracts/antigravity.ts";
 import { type ResolvedAntigravityRuntime, compareSemver, parseAntigravityCliVersion } from "./installation.ts";
-import { ANTIGRAVITY_DISABLE_NATIVE_AUTO_UPDATE, acquireAntigravityProcessLease, setEnvKey } from "./process-gate.ts";
+import { ANTIGRAVITY_DISABLE_NATIVE_AUTO_UPDATE, AntigravityProfileBusyError, acquireAntigravityProcessLease, acquireAntigravityProfileLease, setEnvKey } from "./process-gate.ts";
 import {
 	buildAntigravityEnvironment,
 	resolveAntigravityProfileDir,
@@ -19,18 +19,25 @@ const SIGNED_IN_AS = /^Signed in as ([a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:
 function runAntigravityCli(
 	runtime: ResolvedAntigravityRuntime,
 	args: string[],
-	options: { cwd: string; env: NodeJS.ProcessEnv; timeout: number; baseEnv?: NodeJS.ProcessEnv },
+	options: { cwd: string; env: NodeJS.ProcessEnv; profileDir: string; timeout: number; baseEnv?: NodeJS.ProcessEnv },
 ): Promise<string> {
 	return new Promise<string>((resolve, reject) => {
-		const lease = acquireAntigravityProcessLease(runtime.executablePath, undefined, { env: options.baseEnv });
+		const profileLease = acquireAntigravityProfileLease(options.profileDir);
+		let lease: ReturnType<typeof acquireAntigravityProcessLease> | undefined;
 		try {
+			lease = acquireAntigravityProcessLease(runtime.executablePath, undefined, { env: options.baseEnv });
+			if (args[0] === "usage") {
+				try { touchAntigravityKeyringUnavailable(options.profileDir); } catch { /* Best effort. */ }
+			}
 			const child = execFile(runtime.executablePath, args,
 				{ cwd: options.cwd, env: options.env, windowsHide: true, timeout: options.timeout, killSignal: "SIGKILL", maxBuffer: MAX_OUTPUT_BYTES },
 				(error, output) => error ? reject(error) : resolve(output));
 			lease.track(child);
+			profileLease.track(child);
 			child.stdin?.end();
 		} catch (error) {
-			lease.release();
+			lease?.release();
+			profileLease.release();
 			reject(error);
 		}
 	});
@@ -63,11 +70,13 @@ export async function readAntigravityAccountEmail(
 		const stdout = await runAntigravityCli(runtime, ["login", "--status"], {
 			cwd: runDir,
 			env,
+			profileDir: options.profileDir,
 			timeout: LOGIN_STATUS_TIMEOUT_MS,
 			baseEnv: options.baseEnv,
 		});
 		return parseAntigravityLoginStatus(stdout);
-	} catch {
+	} catch (error) {
+		if (error instanceof AntigravityProfileBusyError) throw error;
 		return null;
 	} finally {
 		if (runDir) {
@@ -137,11 +146,6 @@ export async function readAntigravityUsage(
 		const tempDir = join(cwd, "tmp");
 		await mkdir(tempDir, { recursive: true, mode: 0o700 });
 		const profileDir = options.profileDir ?? resolveAntigravityProfileDir({ env: options.baseEnv });
-		try {
-			touchAntigravityKeyringUnavailable(profileDir);
-		} catch {
-			// Best-effort refresh; do not block synthetic tests without a persistent profile dir.
-		}
 		const env = buildAntigravityEnvironment({
 			baseEnv: options.baseEnv,
 			geminiHome: profileDir,
@@ -151,9 +155,10 @@ export async function readAntigravityUsage(
 		setEnvKey(env, ANTIGRAVITY_DISABLE_NATIVE_AUTO_UPDATE, "true");
 		// Like `login`, `usage` accepts no --gemini-dir/--app-data-dir/--disable-telemetry;
 		// GEMINI_HOME selects the profile. Current CLIs reject those flags before --print too.
-		const stdout = await runAntigravityCli(runtime, ["usage", "--json"], { cwd, env, timeout: USAGE_TIMEOUT_MS, baseEnv: options.baseEnv });
+		const stdout = await runAntigravityCli(runtime, ["usage", "--json"], { cwd, env, profileDir, timeout: USAGE_TIMEOUT_MS, baseEnv: options.baseEnv });
 		return parseAntigravityUsage(stdout);
-	} catch {
+	} catch (error) {
+		if (error instanceof AntigravityProfileBusyError) throw error;
 		return null;
 	} finally {
 		if (runDir) {

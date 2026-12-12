@@ -24,7 +24,7 @@ import { subscriptionRequestOrigin } from "./web-subscription-http.ts";
 import { createAntigravityUpdateManager } from "../agent/antigravity/updates.ts";
 import { readAntigravityModelsCache, sameAntigravityRuntime } from "../agent/antigravity/models-discovery.ts";
 import { settingsStore } from "../store/settings.ts";
-import { AntigravityUpdateInProgressError } from "../agent/antigravity/process-gate.ts";
+import { AntigravityProfileBusyError, AntigravityUpdateInProgressError } from "../agent/antigravity/process-gate.ts";
 
 import { readAntigravityAccountEmail, readAntigravityUsage } from "../agent/antigravity/account.ts";
 import { resolveAntigravityProfileDir } from "../agent/antigravity/profile.ts";
@@ -128,7 +128,11 @@ async function probeAntigravityAccount(
 			});
 		reads.set(key, pending);
 	}
-	const snapshot = await pending;
+	const snapshot = await pending.catch((error: unknown) => {
+		if (error instanceof AntigravityProfileBusyError) return null;
+		throw error;
+	});
+	if (!snapshot) return readCachedAntigravityAccount(key, (options.now ?? Date.now)()) ?? { accountEmail: null, usage: null };
 	const isEnabled = options.enabled ?? antigravityEnabled;
 	const currentBinaryPath = options.currentBinaryPath ?? antigravityBinaryPath;
 	const postAuth = auth.getState();
@@ -672,7 +676,7 @@ export async function antigravityAuthResponse(
 			return respondWithStatus(authState, 200);
 		} catch (err) {
 			const msg = err instanceof Error ? err.message : "Could not sign out of Antigravity.";
-			return Response.json({ error: msg }, { status: err instanceof AntigravityUpdateInProgressError ? 409 : 502, headers: HEADERS });
+			return Response.json({ error: msg }, { status: err instanceof AntigravityUpdateInProgressError || err instanceof AntigravityProfileBusyError ? 409 : 502, headers: HEADERS });
 		} finally {
 			invalidateAntigravityAccountCache();
 			models.clearError();

@@ -24,6 +24,8 @@ import { getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai/u
 import type { LhMessage } from "../../core/native-messages.ts";
 import { COMPACTED_HISTORY_HEADER } from "../../core/contracts/chat.ts";
 import {
+	ANTIGRAVITY_IPV6_ERROR_RE,
+	AcpRpcError,
 	formatAntigravityError,
 	spawnAcpClient,
 	type AcpClient,
@@ -53,6 +55,7 @@ import {
 	shutdownAntigravityProcesses,
 	unparkAntigravityProcess,
 	unregisterActiveAntigravityProcess,
+	yieldParkedAntigravityProfile,
 	type LiveAntigravityProcess,
 } from "./live-processes.ts";
 import {
@@ -77,6 +80,7 @@ import {
 import { offerWorkerContinuation } from "../worker-request-admission.ts";
 import { toAntigravityPromptBlocks } from "./transcript.ts";
 import { prepareAntigravityMcpProfile } from "./mcp-profile.ts";
+import { antigravityNativeProfileIdentity, waitForAntigravityProfileLease, type AntigravityProcessLease } from "./process-gate.ts";
 import { ANTIGRAVITY_MAX_PROMPT_BYTES, antigravityPromptBytes, assertAntigravityPromptFits } from "./prompt-budget.ts";
 import { ANTIGRAVITY_CONTEXT_TRANSFER_INSTRUCTIONS, planAntigravityPromptTransfer } from "./prompt-transfer.ts";
 import {
@@ -105,8 +109,6 @@ export function formatAntigravitySystemPromptAppend(
 }
 
 const ABORT_MESSAGE = "Request was aborted";
-/** Inline room a cold-start replay keeps for the offloaded history's summary. */
-const REPLAY_SUMMARY_RESERVE_BYTES = 16 * 1024;
 const REPLAY_SUMMARY_LABEL =
 	"[Summary of the earlier conversation offloaded to the context store. The store holds the exact entries.]";
 const EMPTY_RESPONSE_RETRY_PROMPT =
@@ -145,6 +147,18 @@ function releaseEphemeralGeminiDir(dir: string | null, forceSync = false): void 
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+const QUOTA_ERROR_RE = /\b(?:RESOURCE[_ ]EXHAUSTED|quota.{0,30}(?:exhausted|exceeded|used up)|(?:exhausted|exceeded).{0,20}quota)\b/i;
+
+function isAntigravityQuotaError(message: string, detail: unknown): boolean {
+	if (ANTIGRAVITY_IPV6_ERROR_RE.test(message)) return false;
+	if (QUOTA_ERROR_RE.test(message)) return true;
+	// ACP can put the upstream status in RPC data rather than in the display message.
+	const records = [detail, isPlainRecord(detail) ? detail.error : undefined];
+	return records.some((record) => isPlainRecord(record) && [record.status, record.reason, record.message].some(
+		(value) => typeof value === "string" && QUOTA_ERROR_RE.test(value),
+	));
 }
 
 function wrappedMcpTarget(input: unknown): { server: string; tool: string } | null {
@@ -242,13 +256,15 @@ function resolveThoughtLevelValue(model: Model<Api>, reasoning: ThinkingLevel | 
 	return typeof mapped === "string" && mapped.trim() ? mapped.trim() : null;
 }
 
+type AcpQuotaEvidence = { detail?: unknown };
+
 class AcpTurn {
 	private readonly output: AssistantMessage & Pick<LhMessage, "cliContextWindow">;
 	private activeBlock: { kind: "thinking" | "text"; contentIndex: number } | null = null;
 	started = false;
 	finished = false;
 	lastError: string | null = null;
-	/** Set while the learner's prompt runs: explains its failure (a used-up quota). */
+	/** Set while the learner's prompt runs; read only for a quota-classified failure. */
 	explainError: (() => Promise<string | null>) | null = null;
 	private lastUsageUpdateUsed = 0;
 
@@ -382,7 +398,7 @@ class AcpTurn {
 							: "Antigravity reported a stream error.";
 				const formatted = formatAntigravityError(raw, stderrTail, this.platform);
 				this.lastError = formatted;
-				this.fail(formatted, "error");
+				this.fail(formatted, "error", { detail: update.error });
 				return;
 			}
 
@@ -472,7 +488,7 @@ class AcpTurn {
 			return;
 		}
 		if (mapped === "error") {
-			this.fail(this.lastError ?? "Antigravity refused to complete the request.", "error");
+			this.fail(this.lastError ?? "Antigravity refused to complete the request.", "error", {});
 			return;
 		}
 
@@ -482,13 +498,14 @@ class AcpTurn {
 		this.stream.end();
 	}
 
-	fail(message: string, reason: "aborted" | "error"): void {
+	fail(message: string, reason: "aborted" | "error", quotaEvidence?: AcpQuotaEvidence): void {
 		if (this.finished) return;
 		this.closeActiveBlock();
 		this.finished = true;
 		this.output.stopReason = reason;
 		this.output.errorMessage = message;
-		const explain = reason === "error" ? this.explainError : null;
+		const explain = reason === "error" && quotaEvidence && isAntigravityQuotaError(message, quotaEvidence.detail)
+			? this.explainError : null;
 		this.explainError = null;
 		if (!explain) {
 			this.stream.push({ type: "error", reason, error: this.output });
@@ -496,8 +513,8 @@ class AcpTurn {
 			return;
 		}
 		// The turn is finished now; only the error event waits for the explanation.
-		void explain().catch(() => null).then((explained) => {
-			if (explained) this.output.errorMessage = explained;
+		void Promise.resolve().then(explain).catch(() => null).then((explained) => {
+			if (explained) this.output.errorMessage = `${message}\n\n${explained}`;
 			this.stream.push({ type: "error", reason, error: this.output });
 			this.stream.end();
 		});
@@ -506,6 +523,9 @@ class AcpTurn {
 
 class AcpSessionProcess implements LiveAntigravityProcess {
 	toolCallIds: string[] = [];
+	nativeProfileKey?: string;
+	private readonly lifecycle = new AbortController();
+	private profileLease: AntigravityProcessLease | null = null;
 	private client: AcpClient | null = null;
 	private acpSessionId: string | null = null;
 	private bridge: AntigravityToolBridge | null = null;
@@ -528,6 +548,7 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 	private ephemeralProfileDir: string | null = null;
 	private promptIdleTimer: ReturnType<typeof setTimeout> | undefined;
 	private preloadText: string | null = null;
+	private promptErrorExplanation: AcpTurn["explainError"] = null;
 
 	constructor(
 		private turn: AcpTurn,
@@ -570,6 +591,7 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 		this.profileDir = input.profileDir;
 		this.persistSession = input.persistSession;
 		this.cliRuntime = input.runtime.kind === "cli";
+		if (this.cliRuntime) this.nativeProfileKey = antigravityNativeProfileIdentity(input.profileDir, this.platform);
 		const candidates = input.checkpoints;
 		const existingCheckpoints =
 			input.persistSession && this.sessionId ? readAntigravityCheckpoints(input.profileDir, this.sessionId) : [];
@@ -628,29 +650,36 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 					inlineTools,
 				};
 			}
-			let maxPromptBytes = ANTIGRAVITY_MAX_PROMPT_BYTES;
-			// The first pass of a summarized cold replay leaves room for the summary;
-			// the second pass carries it at its real size.
-			if (coldReplay && replaySummary && bridge === undefined && nonSystemMessages.length > 1) {
-				const newestMessage = nonSystemMessages.at(-1);
-				const newestBytes = newestMessage ? antigravityPromptBytes(toAntigravityPromptBlocks([newestMessage])) : 0;
-				const ceiling = ANTIGRAVITY_MAX_PROMPT_BYTES - REPLAY_SUMMARY_RESERVE_BYTES;
-				if (newestBytes <= ceiling - 16 * 1024) {
-					maxPromptBytes = ceiling;
-				}
-			}
 			return planAntigravityPromptContext(allMessages, deltaMessages, {
 				mountStoreForResume,
-				maxPromptBytes,
 				pinFirstMessage: coldReplay && compactedHead,
 				...(bridge === undefined ? {} : { bridge }),
 			});
 		};
 
+		const offloadedHistory = (plan: AntigravityPromptContextPlan) => replaySummary && plan.overflowed
+			? nonSystemMessages.slice(plan.pinnedFirstMessage ? 1 : 0, plan.firstKeptMessageIndex ?? 0)
+			: [];
+		const withReplaySummary = async (plan: AntigravityPromptContextPlan, offloaded: Message[]) => {
+			if (offloaded.length === 0) return plan;
+			const summary = await summarizeAntigravityReplay(input.options!.sessionId!, offloaded);
+			if (!summary) return plan;
+			const bridge = `${REPLAY_SUMMARY_LABEL}\n${summary}`;
+			const withBridge = planForMessages(allMessages, false, true, bridge);
+			// An oversized summary must not displace a fitting compaction head or newest turn.
+			return withBridge.prompt.some((block) => block.type === "text" && block.text.includes(bridge)) ? withBridge : plan;
+		};
+
 		const initialDelta =
 			candidates.length > 0 ? nonSystemMessages.slice(candidates[0]!.prefixLength) : allMessages;
 		const initialMountStore = candidates.length > 0 && candidates[0]!.hasContextStore === true;
-		let activePlan = planForMessages(initialDelta, initialMountStore, candidates.length === 0);
+		const initialColdReplay = candidates.length === 0;
+		let activePlan = planForMessages(initialDelta, initialMountStore, initialColdReplay);
+		if (initialColdReplay) {
+			// The configured summarizer may itself use Antigravity. Run it before opening a native worker.
+			activePlan = await withReplaySummary(activePlan, offloadedHistory(activePlan));
+			if (this.stopping || this.closed) return;
+		}
 
 		let latestConfigOptions: AcpConfigOption[] | undefined;
 		let activeMcpProfileDir = input.profileDir;
@@ -658,6 +687,19 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 		let invalidateActiveWorker: (() => void) | null = null;
 
 		const openWorker = async (inlineTools: readonly AntigravityInlineMcpTool[]): Promise<AcpClient | null> => {
+			if (this.stopping || this.closed) return null;
+			if (this.nativeProfileKey) {
+				const lease = await waitForAntigravityProfileLease(input.profileDir, {
+					platform: this.platform,
+					signal: this.lifecycle.signal,
+					onBusy: () => yieldParkedAntigravityProfile(this.nativeProfileKey!, input.options?.metadata?.lhBackground !== true),
+				});
+				if (this.stopping || this.closed) {
+					lease.release();
+					return null;
+				}
+				this.profileLease = lease;
+			}
 			mountedInlineToolNames = new Set(
 				inlineTools.map((entry) => entry.tool.name).filter((name) => !regularToolNames.has(name)),
 			);
@@ -721,6 +763,7 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 				disableTelemetry: input.disableTelemetry,
 				platform: this.platform,
 				spawnProcess: input.spawnProcess,
+				profileLease: this.profileLease ?? undefined,
 				approvePermission: (params) =>
 					workerCurrent &&
 					!this.stopping &&
@@ -822,6 +865,24 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 			return workerClient;
 		};
 
+		const closeWorker = async (): Promise<void> => {
+			invalidateActiveWorker?.();
+			const oldClient = this.client;
+			const oldBridge = this.bridge;
+			const oldProfileLease = this.profileLease;
+			this.client = null;
+			this.bridge = null;
+			this.profileLease = null;
+			await Promise.allSettled([
+				oldClient ? oldClient.close({ eofGraceMs: this.cancelGraceMs }) : Promise.resolve(),
+				oldBridge ? oldBridge.close() : Promise.resolve(),
+			]);
+			oldProfileLease?.release();
+			const oldEphemeralDir = this.ephemeralProfileDir;
+			this.ephemeralProfileDir = null;
+			releaseEphemeralGeminiDir(oldEphemeralDir);
+		};
+
 		const initialClient = await openWorker(activePlan.inlineTools);
 		if (!initialClient) return;
 
@@ -835,18 +896,7 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 				requiredNames.size !== mountedInlineToolNames.size ||
 				[...requiredNames].some((name) => !mountedInlineToolNames.has(name));
 			if (!mismatch) return;
-			invalidateActiveWorker?.();
-			const oldClient = this.client;
-			const oldBridge = this.bridge;
-			this.client = null;
-			this.bridge = null;
-			await Promise.allSettled([
-				oldClient ? oldClient.close({ eofGraceMs: this.cancelGraceMs }) : Promise.resolve(),
-				oldBridge ? oldBridge.close() : Promise.resolve(),
-			]);
-			const oldEphemeralDir = this.ephemeralProfileDir;
-			this.ephemeralProfileDir = null;
-			releaseEphemeralGeminiDir(oldEphemeralDir);
+			await closeWorker();
 			const reopened = await openWorker(requiredTools);
 			if (!reopened) return;
 			client = reopened;
@@ -937,15 +987,22 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 			}
 
 			if (!sessionResult) {
-				let fullPlan = planForMessages(allMessages, false, true);
-				const summaryStart = fullPlan.pinnedFirstMessage ? 1 : 0;
-				const firstKept = fullPlan.firstKeptMessageIndex ?? 0;
-				if (replaySummary && fullPlan.overflowed && firstKept > summaryStart) {
-					const summary = await summarizeAntigravityReplay(input.options!.sessionId!, nonSystemMessages.slice(summaryStart, firstKept));
-					if (this.stopping || !this.client) return;
-					if (summary) fullPlan = planForMessages(allMessages, false, true, `${REPLAY_SUMMARY_LABEL}\n${summary}`);
+				let fullPlan = initialColdReplay ? activePlan : planForMessages(allMessages, false, true);
+				const offloaded = initialColdReplay ? [] : offloadedHistory(fullPlan);
+				if (offloaded.length > 0) {
+					// A failed checkpoint may require a summary. Close its worker before calling a same-provider summarizer.
+					await closeWorker();
+					if (this.stopping || this.closed) return;
+					fullPlan = await withReplaySummary(fullPlan, offloaded);
+					if (this.stopping || this.closed) return;
+					const reopened = await openWorker(fullPlan.inlineTools);
+					if (!reopened) return;
+					client = reopened;
+					latestConfigOptions = undefined;
+					await client.initialize();
+				} else {
+					await ensureInlineToolsMounted(fullPlan.inlineTools);
 				}
-				await ensureInlineToolsMounted(fullPlan.inlineTools);
 				if (this.stopping || !this.client) return;
 				activePlan = fullPlan;
 				this.checkpointRunDir = runDir;
@@ -1005,13 +1062,18 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 				);
 			}
 			this.resetPromptIdleTimer();
-			// A failure during the prompt reads `agy usage --json` once to explain a used-up quota.
-			this.turn.explainError = async () => antigravityQuotaExhaustedMessage(
-				await (input.readUsage ?? readAntigravityUsage)(input.runtime, { profileDir: input.profileDir, baseEnv: input.baseEnv as NodeJS.ProcessEnv }),
-				input.model.name,
-			);
+			if (this.cliRuntime) {
+				this.turn.explainError = this.promptErrorExplanation = async () => {
+					// Never overlap the quota process with the failed native prompt worker.
+					await this.cleanup();
+					return antigravityQuotaExhaustedMessage(
+						await (input.readUsage ?? readAntigravityUsage)(input.runtime, { profileDir: input.profileDir, baseEnv: input.baseEnv as NodeJS.ProcessEnv }),
+						input.model.name,
+					);
+				};
+			}
 			let response = await client.prompt(sessionResult.sessionId, finalPrompt);
-			this.turn.explainError = null;
+			this.promptErrorExplanation = null;
 			this.clearPromptIdleTimer();
 			if (this.stopping) return;
 
@@ -1044,7 +1106,9 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 			if (this.stopping) return;
 			const raw = error instanceof Error ? error.message : String(error);
 			const formatted = formatAntigravityError(raw, client.stderrTail(), this.platform);
-			this.fail(formatted);
+			this.fail(formatted, error instanceof AcpRpcError ? { detail: error.data } : undefined);
+		} finally {
+			this.promptErrorExplanation = null;
 		}
 	}
 
@@ -1130,6 +1194,7 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 		this.toolCallIds = [];
 		this.conversation = structuredClone(conversationForReuse(messages));
 		this.turn = turn;
+		this.turn.explainError = this.promptErrorExplanation;
 		this.turn.setContextWindow(this.contextWindow);
 		this.setSignal(signal);
 		if (this.stopping) return;
@@ -1191,14 +1256,14 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 		}
 	}
 
-	fail(message: string): void {
+	fail(message: string, quotaEvidence?: AcpQuotaEvidence): void {
 		if (this.stopping) return;
 		if (this.sessionId && this.turn.finished && this.toolCallIds.length > 0) {
 			// Drop dead/errored parked workers immediately so the next turn cold-replays cleanly.
 			void this.cleanup();
 			return;
 		}
-		this.turn.fail(message, "error");
+		this.turn.fail(message, "error", quotaEvidence);
 		void this.cleanup();
 	}
 
@@ -1224,6 +1289,9 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 		if (this.closed) return;
 		this.closed = true;
 		this.stopping = true;
+		this.lifecycle.abort();
+		this.profileLease?.release();
+		this.profileLease = null;
 		unregisterActiveAntigravityProcess(this);
 		this.signal?.removeEventListener("abort", this.onAbort);
 		if (this.bridge) {
@@ -1306,6 +1374,7 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 	private cleanup(forceGrace = false, keepRegistered = false): Promise<void> {
 		if (this.cleanupPromise) return this.cleanupPromise;
 		this.stopping = true;
+		this.lifecycle.abort();
 		unparkAntigravityProcess(this);
 		this.setSignal(undefined);
 		this.cleanupPromise = this.cleanupResources(forceGrace).finally(() => {
@@ -1338,6 +1407,8 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 			);
 		}
 		await Promise.allSettled(tasks);
+		this.profileLease?.release();
+		this.profileLease = null;
 		if (this.ephemeralProfileDir) {
 			const ephemeralDir = this.ephemeralProfileDir;
 			this.ephemeralProfileDir = null;

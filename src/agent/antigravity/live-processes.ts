@@ -1,8 +1,10 @@
+import { AntigravityProfileBusyError } from "./process-gate.ts";
 import { ANTIGRAVITY_PARK_IDLE_TIMEOUT_MS } from "./constants.ts";
 
 export interface LiveAntigravityProcess {
 	readonly owner: symbol;
 	readonly sessionId: string | undefined;
+	readonly nativeProfileKey?: string;
 	toolCallIds: string[];
 	kill(): Promise<void>;
 	forceCleanupSync(): void;
@@ -24,6 +26,7 @@ export const antigravityMaxParkedProcesses = { current: ANTIGRAVITY_MAX_PARKED_P
 const ACTIVE_KEY = Symbol.for("lh.antigravityActiveProcesses");
 const PARKED_KEY = Symbol.for("lh.antigravityParkedProcesses");
 const HOOKS_KEY = Symbol.for("lh.antigravityShutdownHooksState");
+const DURABLE_PARKED_KEY = Symbol.for("lh.antigravityDurableParkedProcesses");
 
 type HookState = {
 	attached: boolean;
@@ -42,6 +45,11 @@ function parkedRegistry(): Map<LiveAntigravityProcess, NodeJS.Timeout | null> {
 	const g = globalThis as Record<symbol, Map<LiveAntigravityProcess, NodeJS.Timeout | null> | undefined>;
 	if (!g[PARKED_KEY]) g[PARKED_KEY] = new Map();
 	return g[PARKED_KEY];
+}
+
+function durableParkedRegistry(): WeakSet<LiveAntigravityProcess> {
+	const g = globalThis as Record<symbol, WeakSet<LiveAntigravityProcess> | undefined>;
+	return g[DURABLE_PARKED_KEY] ??= new WeakSet();
 }
 
 function hookState(): HookState {
@@ -136,6 +144,7 @@ export function unparkAntigravityProcess(proc: LiveAntigravityProcess): void {
 	const timer = parked.get(proc);
 	if (timer) clearTimeout(timer);
 	parked.delete(proc);
+	durableParkedRegistry().delete(proc);
 	syncShutdownHooks();
 }
 
@@ -151,6 +160,28 @@ export function findParkedAntigravityProcess(
 		}
 	}
 	return null;
+}
+
+/** Called only after the actual tool-use assistant message was persisted. */
+export function markAntigravityToolBatchDurable(sessionId: string, toolCallIds: readonly string[]): void {
+	if (toolCallIds.length === 0) return;
+	for (const proc of parkedRegistry().keys()) {
+		if (proc.sessionId === sessionId && hasSameIds(proc.toolCallIds, toolCallIds)) {
+			durableParkedRegistry().add(proc);
+		}
+	}
+}
+
+/** A new foreground turn may retire a replayable parked worker, never an
+ * active generator or a tool batch whose host has not committed its transcript. */
+export function yieldParkedAntigravityProfile(profileKey: string, allowReplay: boolean): void {
+	for (const proc of parkedRegistry().keys()) {
+		if (proc.nativeProfileKey !== profileKey) continue;
+		if (!allowReplay || !durableParkedRegistry().has(proc)) throw new AntigravityProfileBusyError();
+		// kill() un-parks synchronously, while the lease remains live until exit.
+		void proc.kill();
+		return;
+	}
 }
 
 export function getParkedAntigravityProcessCount(): number {
