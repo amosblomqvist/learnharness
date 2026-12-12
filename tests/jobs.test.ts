@@ -48,6 +48,8 @@ import { composeInstructions, createTeacherAgent } from "../src/agent/teacher-ag
 import { createTeacherTools } from "../src/agent/tools.ts";
 import { webTools } from "../src/agent/tools/web.ts";
 import { safeFetchOverride } from "../src/agent/tools/safe-fetch.ts";
+import { GET as getJobs } from "../app/api/jobs/route.ts";
+import { POST as postFollowUps } from "../app/api/chats/[id]/follow-ups/route.ts";
 import { handleChatRequest } from "../src/server/chat-handler.ts";
 import { runningTurn } from "../src/server/turn-runs.ts";
 import {
@@ -2026,6 +2028,94 @@ describe("Antigravity without background use: results wait for the learner", () 
 		endTurn(chatId);
 		await delivery;
 		assert.equal(fired, 0);
+	});
+
+	async function waiting(chatId: string) {
+		const response = await getJobs(new Request(`http://test/api/jobs?chatId=${chatId}`));
+		assert.equal(response.status, 200);
+		return (await response.json()).followUps;
+	}
+
+	function click(chatId: string) {
+		return postFollowUps(new Request(`http://test/api/chats/${chatId}/follow-ups`, { method: "POST" }), {
+			params: Promise.resolve({ id: chatId }),
+		});
+	}
+
+	function pausedQuiz(pause: "dismissal" | "question recovery", id = "r1") {
+		const messages = nativeToolMessages("hello", "quiz", "quiz-call", { question: "q" });
+		const result = messages.at(-1)!;
+		assert.equal(result.role, "toolResult");
+		result.id = id;
+		result.details = pause === "dismissal" ? { dismissed: true } : { questionRecovery: true };
+		result.isError = pause === "question recovery";
+		return messages;
+	}
+
+	for (const pause of ["dismissal", "question recovery"] as const) it(`Continue after ${pause} needs an explicit click and delivers once`, async () => {
+		const { chatId, steer } = resultChat();
+		const seen: string[][] = [];
+		setTurnRunner(async (cid, input) => {
+			assert.ok(followUpsReleased(cid));
+			seen.push((input as SteerInput).steers.map((s) => s.id));
+			return 200;
+		});
+
+		const learner = agyAgent();
+		assert.ok(beginTurn(chatId));
+		registerLiveAgent(chatId, learner.agent as never);
+		const delivery = deliverJobResult(steer);
+		const messages = pausedQuiz(pause);
+		chatStore.saveMessages(chatId, messages);
+		unregisterLiveAgent(chatId);
+		endTurn(chatId);
+		settleSteers(chatId, messages, false, learner.agent as never);
+		assert.equal(followUpsReleased(chatId), false, "no automatic chain from a paused run");
+		assert.deepEqual(await waiting(chatId), { results: 1, handoff: false });
+		assert.deepEqual(seen, []);
+		assert.equal((await click(chatId)).status, 200);
+		assert.equal((await click(chatId)).status, 409, "one release only");
+		await waitFor(() => !followUpsReleased(chatId));
+		assert.deepEqual(seen, [[steer.id]]);
+		await delivery;
+		assert.equal(await waiting(chatId), null);
+		assert.equal(jobStore.listJobs(chatId)[0]?.delivery?.status, "delivered");
+	});
+
+	it("Continue never releases an unanswered quiz or a newer dismissal during the grace period", async () => {
+		const { chatId, steer } = resultChat();
+		let fired = 0;
+		setTurnRunner(async () => { fired++; return 200; });
+		chatStore.saveMessages(chatId, pausedQuiz("dismissal").slice(0, -1));
+		void deliverJobResult(steer);
+		assert.equal(await waiting(chatId), null);
+		assert.equal((await click(chatId)).status, 409);
+		chatStore.saveMessages(chatId, pausedQuiz("dismissal"));
+		assert.equal((await click(chatId)).status, 200);
+		chatStore.saveMessages(chatId, pausedQuiz("dismissal", "newer"));
+		await waitFor(() => !followUpsReleased(chatId));
+		assert.equal(fired, 0);
+		assert.deepEqual(await waiting(chatId), { results: 1, handoff: false });
+	});
+
+	it("a failed Continue start announces the pending result again without automatic retry", async (t) => {
+		const { chatId, steer } = resultChat();
+		let attempts = 0;
+		setTurnRunner(async () => ++attempts === 1 ? 503 : 200);
+		const delivery = deliverJobResult(steer);
+		let notified = false;
+		t.after(subscribe((event) => {
+			if (event.type === "jobs-changed" && event.chatId === chatId) notified = true;
+		}));
+		assert.equal((await click(chatId)).status, 200);
+		await waitFor(() => !followUpsReleased(chatId));
+		assert.equal(notified, true, "the dock can refetch even though no turn started");
+		assert.equal(attempts, 1);
+		assert.deepEqual(await waiting(chatId), { results: 1, handoff: false });
+		assert.equal((await click(chatId)).status, 200);
+		await delivery;
+		assert.equal(attempts, 2);
+		assert.equal(await waiting(chatId), null);
 	});
 
 	it("one click runs the waiting results as a single learner-released wake", async () => {

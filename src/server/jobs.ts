@@ -67,8 +67,9 @@ import {
 	type JobRecord,
 	type SteerMessage,
 } from "../core/contracts.ts";
+import { emit } from "../core/events.ts";
 import type { TurnInput, UserSteerInput } from "../core/input-events.ts";
-import { hasUnresolvedQuestion, endsInDismissal, endsInQuestionRecovery, newUserSteer, probeHandoffOwed, type LhMessage } from "../core/native-messages.ts";
+import { hasUnresolvedQuestion, endsInDismissal, endsInQuestionRecovery, isSideQuestionMarker, newUserSteer, probeHandoffOwed, type LhMessage } from "../core/native-messages.ts";
 import { prepareSubmissionImages, submissionImagePolicyKey } from "./submission-images.ts";
 import { fireJobAbort, isJobLive } from "../agent/subagents/aborts.ts";
 import { stores, effectiveSettings } from "./stores.ts";
@@ -137,9 +138,9 @@ interface WakeState {
 	automaticDeferred: WeakSet<Agent>;
 	/** Chats whose probe-handoff wake failed; suppressed on poll until a foreground run, delivery, or restart. */
 	failedHandoffs: Set<string>;
-	/** Antigravity chats without background use released for one foreground wake:
-	 *  the learner's click, or the chain right after the learner's own run. */
-	released: Set<string>;
+	/** One foreground wake per chat. Only an explicit click may release a
+	 *  pause, and only the exact resolution the learner clicked through. */
+	foregroundReleases: Map<string, string | null>;
 	/** Agents of learner-initiated runs (registerLiveAgent with allowDeferred). */
 	learnerRuns: WeakSet<Agent>;
 }
@@ -150,9 +151,9 @@ interface LhWakeGlobal {
 
 function state(): WakeState {
 	const g = globalThis as typeof globalThis & LhWakeGlobal;
-	const s = (g.__lhWakePipeline ??= { queues: new Map(), liveAgents: new Map(), userSteers: new Map(), pumping: new Set(), lastSweepAt: 0, automaticDeferred: new WeakSet(), failedHandoffs: new Set(), released: new Set(), learnerRuns: new WeakSet() });
+	const s = (g.__lhWakePipeline ??= { queues: new Map(), liveAgents: new Map(), userSteers: new Map(), pumping: new Set(), lastSweepAt: 0, automaticDeferred: new WeakSet(), failedHandoffs: new Set(), foregroundReleases: new Map(), learnerRuns: new WeakSet() });
 	s.failedHandoffs ??= new Set();
-	s.released ??= new Set();
+	s.foregroundReleases ??= new Map();
 	s.learnerRuns ??= new WeakSet();
 	return s;
 }
@@ -231,6 +232,7 @@ export function discardChatDeliveries(chatId: string): void {
 	const queue = s.queues.get(chatId) ?? [];
 	s.queues.delete(chatId);
 	s.userSteers.delete(chatId);
+	s.foregroundReleases.delete(chatId);
 	s.failedHandoffs.delete(chatId);
 	for (const entry of queue) entry.resolve();
 }
@@ -279,7 +281,7 @@ function queueSteer(chatId: string, steer: SteerMessage, first = false): QueuedS
  *  coalescing). */
 export function automaticFollowUpAllowed(chatId: string, agent?: Agent): boolean {
 	if (agent && state().automaticDeferred.has(agent)) return false;
-	if (state().released.has(chatId)) return true;
+	if (state().foregroundReleases.has(chatId)) return true;
 	const provider = agent?.state?.model?.provider ?? resolveConversationSpec(stores.chatStore.getChat(chatId)?.settings, effectiveSettings().models.strong)?.provider;
 	if (provider === ANTIGRAVITY_PROVIDER) return antigravityBackgroundAllowed();
 	return connectionBackgroundAllowed(provider);
@@ -337,15 +339,23 @@ export function registerLiveAgent(chatId: string, agent: Agent, allowDeferred = 
 	handOffEligible(chatId, agent, allowDeferred);
 }
 
+function pausedAt(messages: readonly LhMessage[]): string | null {
+	if (!endsInDismissal(messages) && !endsInQuestionRecovery(messages)) return null;
+	// Both predicates ignore trailing side-question markers.
+	return messages.findLast((message) => !isSideQuestionMarker(message))!.id;
+}
+
 /** Results (and a pending lesson start) that wait for the learner because
  *  Antigravity background use is off. Null when nothing waits on a click. */
 export function gatedFollowUps(chatId: string): { results: number; handoff: boolean } | null {
 	if (isTurnRunning(chatId) || automaticFollowUpAllowed(chatId)) return null;
-	const provider = resolveConversationSpec(stores.chatStore.getChat(chatId)?.settings, effectiveSettings().models.strong)?.provider;
+	const record = stores.chatStore.getChat(chatId);
+	if (!record || hasUnresolvedQuestion(record.messages)) return null;
+	const provider = resolveConversationSpec(record.settings, effectiveSettings().models.strong)?.provider;
 	if (provider !== ANTIGRAVITY_PROVIDER) return null;
 	restorePendingDeliveries(chatId);
 	// The learner already started the lesson by writing: the handoff is no longer owed.
-	const messages = stores.chatStore.getChat(chatId)?.messages ?? [];
+	const { messages } = record;
 	for (const entry of state().queues.get(chatId) ?? []) {
 		if (entry.steer.customType === "probe-handoff" && !entry.waking && !probeHandoffOwed(messages)) completeEntry(chatId, entry);
 	}
@@ -362,14 +372,14 @@ export function releaseFollowUps(chatId: string): boolean {
 	if (!gatedFollowUps(chatId)) return false;
 	const s = state();
 	for (const entry of s.queues.get(chatId) ?? []) entry.deferred = false;
-	s.released.add(chatId);
+	s.foregroundReleases.set(chatId, pausedAt(stores.chatStore.getChat(chatId)?.messages ?? []));
 	void pump(chatId);
 	return true;
 }
 
 /** chat-handler: a steers turn the learner released runs in the foreground. */
 export function followUpsReleased(chatId: string): boolean {
-	return state().released.has(chatId);
+	return state().foregroundReleases.has(chatId);
 }
 
 /** A parked user steer: the message plus the agent it was last handed to
@@ -486,7 +496,7 @@ export function settleSteers(chatId: string, persisted: { id?: string }[], faile
 	if (remaining.length === 0) state().queues.delete(chatId);
 	else {
 		state().queues.set(chatId, remaining);
-		if (!failed && settledAgent && chainsAfterLearnerRun(chatId, settledAgent, persisted)) state().released.add(chatId);
+		if (!failed && settledAgent && chainsAfterLearnerRun(chatId, settledAgent, persisted)) state().foregroundReleases.set(chatId, null);
 		void pump(chatId);
 	}
 }
@@ -501,8 +511,8 @@ function chainsAfterLearnerRun(chatId: string, agent: Agent, persisted: readonly
 	const last = (persisted as readonly { role?: string; stopReason?: string }[]).findLast((message) => message.role === "assistant");
 	if (last?.stopReason === "aborted" || last?.stopReason === "error") return false;
 	const record = stores.chatStore.getChat(chatId);
-	// An open question waits for the learner; their answer run carries the results.
-	if (!record || hasUnresolvedQuestion(record.messages)) return false;
+	// Neither a pending question nor a manual-only pause authorizes a chain.
+	if (!record || hasUnresolvedQuestion(record.messages) || pausedAt(record.messages) !== null) return false;
 	return (s.queues.get(chatId) ?? []).some((entry) => !entry.waking && !entry.deferred && !entry.handedTo);
 }
 
@@ -575,6 +585,7 @@ async function pump(chatId: string): Promise<void> {
 	if (s.pumping.has(chatId)) return;
 	s.pumping.add(chatId);
 	let parked = false;
+	let releasedWake = false;
 	try {
 		for (let attempt = 0; ; ) {
 			const queue = s.queues.get(chatId);
@@ -660,16 +671,11 @@ async function pump(chatId: string): Promise<void> {
 			const fire = (s.queues.get(chatId) ?? []).filter((entry) => !entry.waking && !entry.deferred && !entry.handedTo);
 			if (fire.length === 0) return;
 
-			// THE DISMISSAL PAUSE (owner design 2026-10-03, "A2"): the record
-			// ends in a user dismissal — the session waits for the USER. Hold
-			// every marker in the queue (no wake fires) and return; the user's
-			// next send is the wake that carries them (the in-run vehicle below
-			// hands them to that turn once the text-claim lands — until then,
-			// settlement re-pumps and lands them right after it). The pause is
-			// derived from the tail, so any user message un-holds by construction.
-			// An interrupted question-recovery request also waits for explicit
-			// input; a queued job must not restart its replacement turn.
-			if (endsInDismissal(fresh.messages) || endsInQuestionRecovery(fresh.messages) || !automaticFollowUpAllowed(chatId)) {
+			// A dismissal or interrupted recovery blocks automatic wakes. Continue
+			// is explicit input, but must not authorize a newer pause that landed
+			// during the grace period or a 409 retry.
+			const pause = pausedAt(fresh.messages);
+			if ((pause !== null && s.foregroundReleases.get(chatId) !== pause) || !automaticFollowUpAllowed(chatId)) {
 				parked = true;
 				return;
 			}
@@ -691,7 +697,7 @@ async function pump(chatId: string): Promise<void> {
 				console.error(`[steer ${steers.map((x) => x.id).join(",")}] wake turn crashed:`, err);
 				return -1;
 			});
-			if (status !== 409) s.released.delete(chatId);
+			if (status !== 409) releasedWake = s.foregroundReleases.delete(chatId);
 			const saved = stores.chatStore.getChat(chatId);
 			if (saved) noteSteersDurable(chatId, saved.messages);
 			const owned = fire.filter((entry) => s.queues.get(chatId)?.includes(entry));
@@ -715,12 +721,15 @@ async function pump(chatId: string): Promise<void> {
 		}
 	} finally {
 		s.pumping.delete(chatId);
-		s.released.delete(chatId);
+		releasedWake = s.foregroundReleases.delete(chatId) || releasedWake;
 		// A steer may have arrived between the last check and the finally —
 		// restart the pump rather than strand it. Entries already handed to
 		// a live run are NOT stragglers (settleSteers owns their resurrection)
 		// — restarting for them would just park in waitForIdle forever.
 		const q = state().queues.get(chatId) ?? [];
+		// The click hides the notice immediately. A refused start or a new
+		// pause leaves no turn-settled event to bring waiting results back.
+		if (releasedWake && q.some((entry) => !entry.handedTo && !entry.waking)) emit("jobs-changed", { chatId });
 		if (!parked && automaticFollowUpAllowed(chatId, state().liveAgents.get(chatId)) && q.some((e) => e.handedTo === undefined && !e.waking && !e.deferred)) void pump(chatId);
 	}
 }

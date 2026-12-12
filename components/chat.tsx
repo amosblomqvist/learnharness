@@ -1688,6 +1688,8 @@ export function Chat({
 		// and the write is 409-guarded against exactly that anyway.
 		if (p.chatId !== chatId) return;
 		if (localStreamRef.current || turnInFlightRef.current) return;
+		// A silent dismissal can make Continue available without a turn or a job write.
+		if (jobs.some((job) => job.delivery?.status === "pending")) fetchJobsRef.current();
 		void syncFromServer();
 	});
 
