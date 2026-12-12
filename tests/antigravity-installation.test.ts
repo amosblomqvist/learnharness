@@ -5,6 +5,7 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
+	renameSync,
 	rmSync,
 	symlinkSync,
 	writeFileSync,
@@ -16,6 +17,7 @@ import { fileURLToPath } from "node:url";
 import { antigravityRuntimeArgs } from "../src/agent/antigravity/acp-client.ts";
 import {
 	compareSemver,
+	createAntigravityInstallerManager,
 	installOfficialAntigravityCli,
 	officialAntigravityCliPath,
 	managedRuntimeRoot,
@@ -656,9 +658,57 @@ test("installOfficialAntigravityCli cleans up partial/corrupt binaries on failur
 	}
 });
 
+test("Settings and discovery share scrubbed version probes until the executable changes", {
+	skip: process.platform === "win32" && "Executes POSIX shebang fixtures",
+}, async (t) => {
+	const root = makeTempDir(t);
+	const original = process.env;
+	t.after(() => { process.env = original; });
+	process.env = {
+		HOME: root, PATH: root, NODE_ENV: "test", LH_DATA_DIR: root,
+		GEMINI_API_KEY: "fixture", GOOGLE_API_KEY: "fixture", GOOGLE_APPLICATION_CREDENTIALS: "fixture",
+		GOOGLE_GENAI_USE_VERTEXAI: "fixture", GCLOUD_PROJECT: "fixture", LH_DESKTOP_API_SECRET: "fixture",
+	};
+	const runs = join(root, "runs.log");
+	const script = (version: string) => [
+		"#!/bin/sh",
+		'test "$1" = "--version" || exit 1',
+		'if [ -n "$GEMINI_API_KEY$GOOGLE_API_KEY$GOOGLE_APPLICATION_CREDENTIALS$GOOGLE_GENAI_USE_VERTEXAI$GCLOUD_PROJECT$LH_DESKTOP_API_SECRET" ]; then',
+		`  echo inherited >> "${runs}"`,
+		"fi",
+		`echo "$AGY_CLI_DISABLE_AUTO_UPDATE" >> "${runs}"`,
+		`echo "agy ${version}"`,
+	].join("\n");
+	const binaryPath = makeExecutable(join(root, "agy"), script("1.5.20"));
+	const installer = createAntigravityInstallerManager();
+	const status = () => installer.getStatus({ enabled: true, binaryPath });
+
+	assert.equal(resolveAntigravityRuntimeSync({ binaryPath })?.version, "1.5.20");
+	assert.equal((await status()).version, "1.5.20");
+	assert.equal((await status()).version, "1.5.20");
+	assert.equal((await resolveAntigravityRuntime()).runtime?.version, "1.5.20");
+	assert.equal(readFileSync(runs, "utf8"), "true\n", "sync probe scrubs credentials and warms Settings and PATH");
+
+	renameSync(makeExecutable(join(root, "replacement"), script("1.5.21")), binaryPath);
+	const statuses = await Promise.all([status(), status(), status()]);
+	assert.deepEqual(statuses.map((s) => s.version), ["1.5.21", "1.5.21", "1.5.21"]);
+	assert.equal(readAntigravityCliVersionSyncCached(binaryPath), "1.5.21");
+	assert.equal(readFileSync(runs, "utf8"), "true\ntrue\n", "one scrubbed async probe for the replacement");
+});
+
+test("a replacement during --version never inherits the previous binary's cached result", {
+	skip: process.platform === "win32" && "Executes POSIX shebang fixtures",
+}, async (t) => {
+	const root = makeTempDir(t);
+	const next = makeExecutable(join(root, "next"), "#!/bin/sh\necho 'agy 1.5.21'\n");
+	const binaryPath = makeExecutable(join(root, "agy"), `#!/bin/sh\nmv "${next}" "$0" || exit 1\necho 'agy 1.5.20'\n`);
+	await resolveAntigravityRuntime({ env: {}, binaryPath });
+	assert.equal(readAntigravityCliVersionSyncCached(binaryPath), "1.5.21");
+});
+
 test("readAntigravityCliVersionSyncCached caches unparseable output until the binary changes", {
 	skip: process.platform === "win32" && "Executes POSIX shebang fixtures",
-}, (t) => {
+}, async (t) => {
 	const root = makeTempDir(t);
 	const runs = join(root, "runs.log");
 	const binary = makeExecutable(join(root, "agy"), `#!/bin/sh\necho run >> "${runs}"\necho "not a version"\n`);
@@ -666,13 +716,14 @@ test("readAntigravityCliVersionSyncCached caches unparseable output until the bi
 
 	assert.equal(readAntigravityCliVersionSyncCached(binary), null);
 	t.mock.timers.tick(10 * 60_000);
+	assert.equal((await resolveAntigravityRuntime({ env: {}, binaryPath: binary })).runtime?.version, null);
 	assert.equal(readAntigravityCliVersionSyncCached(binary), null);
 	assert.equal(readFileSync(runs, "utf8").trim().split("\n").length, 1);
 });
 
 test("readAntigravityCliVersionSyncCached retries a failed version run after 60 seconds", {
 	skip: process.platform === "win32" && "Executes POSIX shebang fixtures",
-}, (t) => {
+}, async (t) => {
 	const root = makeTempDir(t);
 	const runs = join(root, "runs.log");
 	const binary = makeExecutable(join(root, "agy"), `#!/bin/sh\necho run >> "${runs}"\nexit 1\n`);
@@ -680,9 +731,11 @@ test("readAntigravityCliVersionSyncCached retries a failed version run after 60 
 
 	assert.equal(readAntigravityCliVersionSyncCached(binary), null);
 	t.mock.timers.tick(59_000);
+	assert.equal((await resolveAntigravityRuntime({ env: {}, binaryPath: binary })).runtime?.version, null);
 	assert.equal(readAntigravityCliVersionSyncCached(binary), null);
 	assert.equal(readFileSync(runs, "utf8").trim().split("\n").length, 1);
 	t.mock.timers.tick(2_000);
+	assert.equal((await resolveAntigravityRuntime({ env: {}, binaryPath: binary })).runtime?.version, null);
 	assert.equal(readAntigravityCliVersionSyncCached(binary), null);
 	assert.equal(readFileSync(runs, "utf8").trim().split("\n").length, 2);
 });

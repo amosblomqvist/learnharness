@@ -108,7 +108,17 @@ function defaultStatSize(filePath: string): number | null {
 	}
 }
 
-const cliVersionCache = new Map<string, string | null>();
+interface CliVersionProbe {
+	identity: string;
+	version?: string | null;
+	retryAfter?: number;
+	pending?: Promise<string | null>;
+}
+
+// Next can load the Settings and catalog routes in separate module instances.
+const cliVersionCache = (globalThis as typeof globalThis & {
+	__lhAntigravityVersions?: Map<string, CliVersionProbe>;
+}).__lhAntigravityVersions ??= new Map<string, CliVersionProbe>();
 const installingCliPaths = new Set<string>();
 const failedCliInstalls = new Map<string, string>();
 
@@ -119,57 +129,67 @@ function cliPathKey(binary: string, platform: NodeJS.Platform): string {
 
 function cliCacheKey(binary: string): string | null {
 	try {
-		const stat = fs.statSync(binary);
-		return stat.isFile() ? `${cliPathKey(binary, process.platform)}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}` : null;
+		const stat = fs.statSync(binary, { bigint: true });
+		return stat.isFile() ? `${stat.dev}:${stat.ino}:${stat.mtimeNs}:${stat.ctimeNs}:${stat.size}` : null;
 	} catch {
 		return null;
 	}
 }
 
-function recordCliVersionCache(binary: string, parsed: string | null): void {
-	const key = cliCacheKey(binary);
-	if (key) cliVersionCache.set(key, parsed);
+/** Capture the identity BEFORE spawning. A late reply can only populate its
+ *  own entry, never the entry of a replacement installed at the same path. */
+function cliVersionProbe(binary: string): CliVersionProbe | undefined {
+	const identity = cliCacheKey(binary);
+	if (!identity) return;
+	const pathKey = cliPathKey(binary, process.platform);
+	const cached = cliVersionCache.get(pathKey);
+	if (cached?.identity === identity) return cached;
+	const probe = { identity };
+	cliVersionCache.set(pathKey, probe);
+	return probe;
 }
 
-/** Unparseable `--version` output stays cached until the file changes; timeouts and
- *  start failures may be transient, so they only suppress retries for this long. */
+/** Unparseable output (null) stays cached until the file changes; timeouts
+ *  and start failures suppress retries for only a minute. */
 const CLI_VERSION_FAILURE_RETRY_MS = 60_000;
-const cliVersionRetryAfter = new Map<string, number>();
+
+function cachedCliVersion(probe: CliVersionProbe | undefined): string | null | undefined {
+	if (probe?.version !== undefined) return probe.version;
+	return Date.now() < (probe?.retryAfter ?? 0) ? null : undefined;
+}
+
+function cliProbeEnv(baseEnv: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
+	const env = externalCliEnv(baseEnv, platform);
+	deleteEnvKeys(env, ANTIGRAVITY_ENV_STRIP_KEYS, platform);
+	setEnvKey(env, ANTIGRAVITY_DISABLE_NATIVE_AUTO_UPDATE, "true", platform);
+	return env;
+}
 
 export function readAntigravityCliVersionSyncCached(binary: string): string | null {
-	const key = cliCacheKey(binary);
-	if (key && cliVersionCache.has(key)) {
-		return cliVersionCache.get(key) ?? null;
-	}
-	if (key && Date.now() < (cliVersionRetryAfter.get(key) ?? 0)) return null;
-	let parsed: string | null = null;
+	const probe = cliVersionProbe(binary);
+	const cached = cachedCliVersion(probe);
+	if (cached !== undefined) return cached;
 	let lease: AntigravityProcessLease | undefined;
 	try {
 		lease = acquireAntigravityProcessLease(binary);
-		const env: Record<string, string | undefined> = { ...externalCliEnv() };
-		setEnvKey(env, ANTIGRAVITY_DISABLE_NATIVE_AUTO_UPDATE, "true");
 		const stdout = execFileSync(binary, ["--version"], {
 			cwd: os.tmpdir(),
-			env: env as NodeJS.ProcessEnv,
+			env: cliProbeEnv(),
 			windowsHide: true,
 			timeout: 1_500,
 			killSignal: "SIGKILL",
 			maxBuffer: 4_096,
 			encoding: "utf8",
 		});
-		parsed = parseAntigravityCliVersion(stdout);
-		if (key) {
-			cliVersionCache.set(key, parsed);
-			cliVersionRetryAfter.delete(key);
-		}
+		const parsed = parseAntigravityCliVersion(stdout);
+		if (probe) probe.version = parsed;
+		return parsed;
 	} catch (error) {
-		if (error instanceof AntigravityUpdateInProgressError) return null;
-		parsed = null;
-		if (key) cliVersionRetryAfter.set(key, Date.now() + CLI_VERSION_FAILURE_RETRY_MS);
+		if (probe && !(error instanceof AntigravityUpdateInProgressError)) probe.retryAfter = Date.now() + CLI_VERSION_FAILURE_RETRY_MS;
+		return null;
 	} finally {
 		lease?.release();
 	}
-	return parsed;
 }
 
 export const readAntigravityCliVersion: ReadAntigravityVersion = (binary, options) =>
@@ -177,14 +197,12 @@ export const readAntigravityCliVersion: ReadAntigravityVersion = (binary, option
 		const externalLease = options?.lease;
 		const lease = externalLease ?? acquireAntigravityProcessLease(binary);
 		try {
-			const env: Record<string, string | undefined> = { ...externalCliEnv() };
-			setEnvKey(env, ANTIGRAVITY_DISABLE_NATIVE_AUTO_UPDATE, "true");
 			const child = execFile(
 				binary,
 				["--version"],
 				{
 					cwd: os.tmpdir(),
-					env: env as NodeJS.ProcessEnv,
+					env: cliProbeEnv(),
 					windowsHide: true,
 					timeout: ANTIGRAVITY_VERSION_TIMEOUT_MS,
 					killSignal: "SIGKILL",
@@ -463,17 +481,34 @@ function getCliCandidates(
 	return found;
 }
 
+/** Install/validation and injected readers intentionally bypass discovery's
+ *  cache. Concurrent status requests share one bounded child per executable. */
+async function resolveCliVersion(binary: string, readVersion?: ReadAntigravityVersion): Promise<string | null> {
+	if (readVersion) return parseAntigravityCliVersion(await readVersion(binary));
+	const probe = cliVersionProbe(binary);
+	if (!probe) return parseAntigravityCliVersion(await readAntigravityCliVersion(binary));
+	const cached = cachedCliVersion(probe);
+	if (cached !== undefined) return cached;
+	if (probe.pending) return probe.pending;
+	probe.pending = readAntigravityCliVersion(binary).then(parseAntigravityCliVersion);
+	try {
+		probe.version = await probe.pending;
+		return probe.version;
+	} catch (error) {
+		if (!(error instanceof AntigravityUpdateInProgressError)) probe.retryAfter = Date.now() + CLI_VERSION_FAILURE_RETRY_MS;
+		throw error;
+	} finally {
+		probe.pending = undefined;
+	}
+}
+
 async function resolveCustomCliVersion(
 	runtime: ResolvedAntigravityRuntime,
-	readVersion: ReadAntigravityVersion,
-	cacheResult: boolean,
+	readVersion?: ReadAntigravityVersion,
 ): Promise<ResolvedAntigravityRuntime> {
 	if (runtime.kind !== "cli") return runtime;
 	try {
-		const output = await readVersion(runtime.executablePath);
-		const parsed = parseAntigravityCliVersion(output);
-		if (cacheResult && parsed !== null) recordCliVersionCache(runtime.executablePath, parsed);
-		return { ...runtime, version: parsed };
+		return { ...runtime, version: await resolveCliVersion(runtime.executablePath, readVersion) };
 	} catch {
 		return runtime;
 	}
@@ -497,7 +532,6 @@ export async function resolveAntigravityRuntime(
 	const fileExists = options.fileExists ?? defaultFileExists;
 	const readFileText = options.readFileText ?? defaultReadFileText;
 	const statSize = options.statSize ?? defaultStatSize;
-	const readVersion = options.readVersion ?? readAntigravityCliVersion;
 	const paths = pathModuleFor(platform);
 
 	const managedRoot = managedRuntimeRoot(options.dataDir, platform, arch, env);
@@ -525,7 +559,7 @@ export async function resolveAntigravityRuntime(
 		}
 		const baseRuntime = buildCustomRuntime(resolved, "env", platform, isExecutable);
 		return {
-			runtime: await resolveCustomCliVersion(baseRuntime, readVersion, !options.readVersion),
+			runtime: await resolveCustomCliVersion(baseRuntime, options.readVersion),
 			managedInstalled,
 			updateRequiredVersion: null,
 			error: null,
@@ -546,7 +580,7 @@ export async function resolveAntigravityRuntime(
 		}
 		const baseRuntime = buildCustomRuntime(resolved, "custom", platform, isExecutable);
 		return {
-			runtime: await resolveCustomCliVersion(baseRuntime, readVersion, !options.readVersion),
+			runtime: await resolveCustomCliVersion(baseRuntime, options.readVersion),
 			managedInstalled,
 			updateRequiredVersion: null,
 			error: null,
@@ -557,13 +591,10 @@ export async function resolveAntigravityRuntime(
 	for (const candidate of getCliCandidates(env, platform, homeDir, cwd, isExecutable)) {
 		let parsed: string | null;
 		try {
-			const output = await readVersion(candidate);
-			parsed = parseAntigravityCliVersion(output);
-			if (!options.readVersion && parsed !== null) recordCliVersionCache(candidate, parsed);
+			parsed = await resolveCliVersion(candidate, options.readVersion);
 		} catch (error) {
 			if (error instanceof AntigravityUpdateInProgressError) {
-				const key = cliCacheKey(candidate);
-				parsed = (key && cliVersionCache.get(key)) || null;
+				parsed = cliVersionProbe(candidate)?.version ?? null;
 				if (!parsed || compareSemver(parsed, ANTIGRAVITY_MINIMUM_CLI_VERSION) < 0) {
 					return { runtime: null, managedInstalled, updateRequiredVersion: null, error: error.message };
 				}
@@ -895,9 +926,7 @@ export async function installOfficialAntigravityCli(
 			if (!response.ok) throw new Error(`Could not download Google's Antigravity CLI installer (HTTP ${response.status}).`);
 			const script = await readBoundedInstallerScript(response);
 
-			const installerEnv = externalCliEnv(env, platform);
-			deleteEnvKeys(installerEnv, ANTIGRAVITY_ENV_STRIP_KEYS, platform);
-			setEnvKey(installerEnv, ANTIGRAVITY_DISABLE_NATIVE_AUTO_UPDATE, "true", platform);
+			const installerEnv = cliProbeEnv(env, platform);
 			if (platform === "win32") {
 				const resolvedLocalAppData =
 					getEnvValue(env, "LOCALAPPDATA", platform) || path.win32.join(homeDir, "AppData", "Local");
@@ -917,6 +946,7 @@ export async function installOfficialAntigravityCli(
 		if (!defaultIsExecutable(executablePath)) {
 			throw new Error("Google's Antigravity CLI installer did not produce an executable.");
 		}
+		const probe = cliVersionProbe(executablePath);
 		const output = await readVersion(executablePath, { lease });
 		const version = parseAntigravityCliVersion(output);
 		if (!version || compareSemver(version, ANTIGRAVITY_MINIMUM_CLI_VERSION) < 0) {
@@ -941,7 +971,7 @@ export async function installOfficialAntigravityCli(
 		signal.throwIfAborted();
 
 		failedCliInstalls.delete(key);
-		recordCliVersionCache(executablePath, version);
+		if (probe) probe.version = version;
 		options.onProgress?.({ phase: "installed" });
 		return { runtime, version };
 	} catch (error) {
