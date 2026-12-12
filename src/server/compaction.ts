@@ -27,17 +27,22 @@
  * marker's id.
  */
 
+import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { Usage } from "@earendil-works/pi-ai";
 import {
 	activeCompactionOf,
+	activeProblemOccurrenceOf,
 	nativeInputCause,
 	pluginQuestionCallsOf,
 	questionCallsOf,
 	buildCompactionPrompt,
 	compactionCutIndex,
 	COMPACTION_RESERVE_TOKENS,
+	CONTEXT_ESTIMATE_CHARS_PER_TOKEN,
 	estimateContextTokens,
+	estimateMessageTokens,
 	estimateTokens,
 	newCompactionMarker,
 	planTreeToText,
@@ -208,6 +213,22 @@ export function projectedContextTokens(
 
 const ANTIGRAVITY_MAX_SUMMARY_BYTES = 32_000;
 
+/** In-memory guard against paying again for a known oversized draft on
+ * the same history, landing budget and summarizer. Transient errors retry. */
+const oversizedTargetSummary = new Map<string, string>();
+
+class TargetSummaryTooLarge extends Error {}
+
+function isAntigravityModelSwitch(messages: readonly LhMessage[], target: ContextUsageModel): boolean {
+	if (target.provider !== ANTIGRAVITY_PROVIDER) return false;
+	// A compaction marker invalidates the usage, not the identity of the
+	// last conversation turn. Synthetic acknowledgements are not model turns.
+	const last = messages.findLast((message) => message.role === "assistant" &&
+		message.provider !== "synthetic" && message.stopReason !== "error" && message.stopReason !== "aborted");
+	return last?.role === "assistant" && !!last.provider && !!last.model &&
+		(last.provider !== target.provider || last.model !== target.id || last.api !== target.api);
+}
+
 /** Preserve the latest learner input and the calls needed for an open task. */
 function latestInputStart(messages: readonly LhMessage[]): number {
 	const learner = messages.findLastIndex((message, index) => nativeInputCause(message, messages.slice(0, index)) === "learner");
@@ -222,6 +243,52 @@ function latestInputStart(messages: readonly LhMessage[]): number {
 		(input.role === "toolResult" && index < learner && message.role === "assistant" &&
 			message.content.some((block) => block.type === "toolCall" && block.id === input.toolCallId)));
 	return earliest < 0 ? learner : Math.min(learner, earliest);
+}
+
+/** Valid starts of whole learner turns, excluding cuts through an older
+ * call/result pair, the latest learner input, or unresolved work. */
+function switchCutCandidates(messages: readonly LhMessage[], preferred: number, prevKept: number, latestInput: number): number[] {
+	const activeProblem = activeProblemOccurrenceOf(messages);
+	const problemStart = activeProblem ? messages.findIndex((message) => message.id === activeProblem.messageId) : -1;
+	const last = Math.min(latestInput, problemStart < 0 ? messages.length : problemStart);
+	const calls = new Map<string, number>();
+	const crossing = new Int32Array(messages.length + 1);
+	for (const [index, message] of messages.entries()) {
+		if (message.role === "assistant") {
+			for (const block of message.content) {
+				if (block.type === "toolCall") calls.set(block.id, index);
+			}
+		} else if (message.role === "toolResult") {
+			const start = calls.get(message.toolCallId);
+			if (start !== undefined) {
+				crossing[start + 1]!++;
+				crossing[index + 1]!--;
+			}
+		}
+	}
+	const candidates: number[] = [];
+	let crossed = 0;
+	for (let index = 0; index <= last; index++) {
+		crossed += crossing[index]!;
+		const message = messages[index];
+		if (crossed !== 0 || !message || index <= Math.max(0, prevKept)) continue;
+		if (message.role === "user" || (message.role === "custom" && nativeInputCause(message, []) === "learner")) {
+			candidates.push(index);
+		}
+	}
+	// Start at the normal keep-recent target (rounded to a whole turn),
+	// then drop more whole history only if the new model needs it.
+	const preferredIndex = candidates.findLastIndex((index) => index <= preferred);
+	return candidates.slice(Math.max(0, preferredIndex));
+}
+
+function constrainSummaryCharacters(text: string, limit: number | undefined): string {
+	return limit === undefined ? text : `Keep the summary within ${limit} characters, including the required sections and verbatim plan tree.\n\n${text}`;
+}
+
+function shortenSummaryDraft(summary: string, limit: number, unit: "characters" | "UTF-8 bytes"): string {
+	const length = unit === "characters" ? summary.length : Buffer.byteLength(summary, "utf8");
+	return `Revise the draft summary below. It is ${length} ${unit} and must fit within ${limit} ${unit}. Preserve every required section and reproduce the plan tree verbatim. Use concise wording and remove repetition while preserving learning evidence, exact identifiers, and pending work.\n\n[DRAFT SUMMARY]\n${summary}`;
 }
 
 function antigravitySummaryInput(message: LhMessage): LhMessage {
@@ -242,10 +309,14 @@ async function summarizeAntigravity(
 	spanText: string,
 	buildPrompt: (span: string) => string,
 	summarize: (prompt: string) => ReturnType<Summarizer>,
+	maxSummaryCharacters?: number,
 ): Promise<string> {
 	const source = Buffer.from(spanText, "utf8");
 	const maxSummaryBytes = ANTIGRAVITY_MAX_SUMMARY_BYTES;
-	const instruction = `Merge this transcript section with the prior summary when present. Keep the cumulative summary within ${maxSummaryBytes} UTF-8 bytes.`;
+	const instruction = constrainSummaryCharacters(`Merge this transcript section with the prior summary when present. Keep the cumulative summary within ${maxSummaryBytes} UTF-8 bytes.`, maxSummaryCharacters);
+	const fits = (draft: string) => Buffer.byteLength(draft, "utf8") <= maxSummaryBytes &&
+		(maxSummaryCharacters === undefined || draft.length <= maxSummaryCharacters);
+	let revised = false;
 	let summary = "";
 	let start = 0;
 	do {
@@ -261,15 +332,18 @@ async function summarizeAntigravity(
 		const prompt = promptStart + source.toString("utf8", start, end);
 		assertAntigravityPromptFits([{ type: "text", text: prompt }]);
 		summary = (await summarize(prompt)).summary.trim();
-		const summaryBytes = Buffer.byteLength(summary, "utf8");
-		if (summaryBytes > maxSummaryBytes) {
-			const revision = buildPrompt(
-				`Revise the draft summary below. It is ${summaryBytes} UTF-8 bytes and must fit within ${maxSummaryBytes} UTF-8 bytes. Preserve every required section and reproduce the plan tree verbatim. Use concise wording and remove repetition while preserving learning evidence, exact identifiers, and pending work.\n\n[DRAFT SUMMARY]\n${summary}`,
-			);
-			assertAntigravityPromptFits([{ type: "text", text: revision }]);
+		if (!fits(summary) && (maxSummaryCharacters === undefined || !revised)) {
+			const revision = buildPrompt(constrainSummaryCharacters(shortenSummaryDraft(summary, maxSummaryBytes, "UTF-8 bytes"), maxSummaryCharacters));
+			const revisionBlocks = [{ type: "text" as const, text: revision }];
+			if (maxSummaryCharacters !== undefined && antigravityPromptBytes(revisionBlocks) > ANTIGRAVITY_MAX_PROMPT_BYTES) {
+				throw new TargetSummaryTooLarge("The oversized summary cannot be sent back for revision");
+			}
+			assertAntigravityPromptFits(revisionBlocks);
 			summary = (await summarize(revision)).summary.trim();
+			revised = true;
 		}
-		if (!summary || Buffer.byteLength(summary, "utf8") > maxSummaryBytes) {
+		if (!fits(summary) && maxSummaryCharacters !== undefined) throw new TargetSummaryTooLarge("Revised Antigravity summary exceeds the target budget");
+		if (!summary || !fits(summary)) {
 			throw new Error("Antigravity returned an empty or oversized compaction summary.");
 		}
 		start = end;
@@ -314,21 +388,55 @@ async function compact(deps: CompactionDeps, chatId: string): Promise<void> {
 	const record = deps.chatStore.getChat(chatId);
 	if (!record) return;
 	const messages = record.messages;
-	const model = deps.includeReasoning ? deps.engine.model : undefined;
-	const tokensBefore = projectedContextTokens(deps.projectMessages?.(record) ?? messages, deps.systemPromptTokens, model, deps.engine.model);
+	const target = deps.engine.model;
+	const model = deps.includeReasoning ? target : undefined;
+	const projection = deps.projectMessages?.(record) ?? messages;
+	const tokensBefore = projectedContextTokens(projection, deps.systemPromptTokens, model, target);
 	if (tokensBefore <= deps.thresholdTokens) return; // settled beneath while we waited
 
 	const antigravity = deps.engine.model.provider === ANTIGRAVITY_PROVIDER;
 	const summaryEngine = deps.summaryEngine ?? deps.engine;
 	const antigravitySummary = summaryEngine.model.provider === ANTIGRAVITY_PROVIDER;
 	const requestedCut = compactionCutIndex(messages, undefined, model);
-	const cut = antigravity && requestedCut > 0 ? Math.min(requestedCut, latestInputStart(messages)) : requestedCut;
-	if (cut <= 0 || cut >= messages.length) return; // no history can be dropped
 
 	// The previous compaction's kept boundary (chained compactions
 	// summarize the old summary + what rode after it).
 	const previous = activeCompactionOf(messages);
 	const prevKept = previous ? messages.findIndex((m) => m.id === previous.details.firstKeptMessageId) : -1;
+	const planTreeText = planTreeToText(record.tree, messages);
+	const switched = isAntigravityModelSwitch(messages, target);
+	const latestInput = antigravity ? latestInputStart(messages) : messages.length;
+	let cut = Math.min(requestedCut, latestInput);
+	let maxSummaryCharacters: number | undefined;
+	const detailsAt = (boundary: number): CompactionDetails => ({
+		firstKeptMessageId: messages[boundary]!.id,
+		tokensBefore,
+		model: deps.modelId,
+		at: new Date().toISOString(),
+	});
+	const withSummaryTokens = (base: readonly LhMessage[], marker: LhMarkerMessage): number =>
+		projectedContextTokens([...base, marker], deps.systemPromptTokens, model, target);
+	if (switched) {
+		for (const boundary of switchCutCandidates(messages, cut, prevKept, latestInput)) {
+			// Project the real compaction header and retained whole turns plus
+			// the prospective input. The trigger already reserves capacity;
+			// do not impose a second, independent reserve on a small model.
+			const blank = newCompactionMarker("", detailsAt(boundary));
+			const overhead = withSummaryTokens(projection, blank) - estimateMessageTokens(blank);
+			// Match the existing text estimate (one token per four chars).
+			const available = (deps.thresholdTokens - overhead) * CONTEXT_ESTIMATE_CHARS_PER_TOKEN - blank.content.length;
+			if (available > (planTreeText?.length ?? 0)) {
+				cut = boundary;
+				maxSummaryCharacters = available;
+				break;
+			}
+		}
+		if (maxSummaryCharacters === undefined) {
+			console.info(`[chat ${chatId}] compaction skipped — protected learner input and tool work leave no summary room under the new model's threshold`);
+			return;
+		}
+	}
+	if (cut <= 0 || cut >= messages.length) return; // no history can be dropped
 	// ANTI-CHURN GUARD: when the cut cannot advance past the previous
 	// kept boundary, the span is empty (or repeats it) — the kept tail
 	// alone carries the projection and re-summarizing the same span
@@ -356,12 +464,23 @@ async function compact(deps: CompactionDeps, chatId: string): Promise<void> {
 	const summaryMessages = priorSummary
 		? span.filter((m) => m.role !== "custom" || m.customType !== "compaction")
 		: span;
-	emit("compaction-changed", { chatId, running: true });
+	let attempt: string | undefined;
+	let announced = false;
 	try {
 		const spanText = serializeForSummary(antigravitySummary ? summaryMessages.map(antigravitySummaryInput) : summaryMessages);
 		const fullSpan = priorSummary ? `[SYSTEM NOTE — prior compaction summary, still authoritative where not superseded]\n${priorSummary}\n\n${spanText}` : spanText;
-		const planTreeText = planTreeToText(record.tree, messages);
 		const buildPrompt = (text: string) => buildCompactionPrompt({ spanText: text, planTreeText, kind: deps.kind });
+		attempt = switched ? createHash("sha256")
+			.update(JSON.stringify([target.provider, target.id, target.api, deps.modelId, messages[cut]!.id, maxSummaryCharacters]))
+			.update(buildPrompt(fullSpan))
+			.digest("hex") : undefined;
+		if (attempt !== undefined && oversizedTargetSummary.get(chatId) === attempt) {
+			console.info(`[chat ${chatId}] compaction skipped — this summary already exceeded the unchanged target budget`);
+			return;
+		}
+		oversizedTargetSummary.delete(chatId);
+		emit("compaction-changed", { chatId, running: true });
+		announced = true;
 		const summarize = deps.summarize ?? subagentSummarizer;
 		const usages: Usage[] = [];
 		const summarizeChunk = async (prompt: string) => {
@@ -369,24 +488,30 @@ async function compact(deps: CompactionDeps, chatId: string): Promise<void> {
 			usages.push(result.usage);
 			return result;
 		};
-		const trimmed = antigravitySummary
-			? await summarizeAntigravity(fullSpan, buildPrompt, summarizeChunk)
-			: (await summarizeChunk(buildPrompt(fullSpan))).summary.trim();
-		if (!trimmed) return;
+		let trimmed = antigravitySummary
+			? await summarizeAntigravity(fullSpan, buildPrompt, summarizeChunk, maxSummaryCharacters)
+			: (await summarizeChunk(constrainSummaryCharacters(buildPrompt(fullSpan), maxSummaryCharacters))).summary.trim();
+		if (!antigravitySummary && maxSummaryCharacters !== undefined && trimmed.length > maxSummaryCharacters) {
+			trimmed = (await summarizeChunk(buildPrompt(shortenSummaryDraft(trimmed, maxSummaryCharacters, "characters")))).summary.trim();
+			if (trimmed.length > maxSummaryCharacters) throw new TargetSummaryTooLarge("Revised compaction summary exceeds the target budget");
+		}
+		if (!trimmed) {
+			if (switched) console.info(`[chat ${chatId}] compaction skipped — the model-switch summary was empty`);
+			return;
+		}
 
-		const firstKept = messages[cut]!;
-		const details: CompactionDetails = {
-			firstKeptMessageId: firstKept.id,
-			tokensBefore,
-			model: deps.modelId,
-			at: new Date().toISOString(),
-		};
+		const details = detailsAt(cut);
 		const marker = newCompactionMarker(trimmed, details);
 		// Re-read: the learner may skip or toggle while the summary runs.
 		// The marker goes where the summarized chat ended, so the result
 		// matches compacting first and acting after (#518).
 		const current = deps.chatStore.getChat(chatId);
 		if (!current) throw new Error(`Chat not found: ${chatId}`);
+		if (switched && (!isDeepStrictEqual(current.messages.slice(0, messages.length), messages) ||
+			withSummaryTokens(deps.projectMessages?.(current) ?? current.messages, marker) > deps.thresholdTokens)) {
+			console.info(`[chat ${chatId}] compaction skipped — the updated transcript and summary no longer fit the new model's threshold`);
+			return;
+		}
 		const end = messages.length;
 		const next = [...current.messages.slice(0, end), marker, ...current.messages.slice(end)];
 		const turnUsage: TurnUsage = {
@@ -415,9 +540,10 @@ async function compact(deps: CompactionDeps, chatId: string): Promise<void> {
 		// A failed compaction leaves the record untouched — the next
 		// turn-start gate retries (the same self-healing law as the
 		// extraction trigger).
+		if (err instanceof TargetSummaryTooLarge && attempt !== undefined) oversizedTargetSummary.set(chatId, attempt);
 		console.error(`[chat ${chatId}] compaction failed:`, err);
 	} finally {
-		emit("compaction-changed", { chatId, running: false });
+		if (announced) emit("compaction-changed", { chatId, running: false });
 	}
 }
 

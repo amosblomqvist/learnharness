@@ -63,6 +63,8 @@ const SUMMARY_TOOL_RESULT_TRUNCATE = 2_000;
 
 // ─── token estimation (pi's law: usage-anchored, chars/4 only for the tail) ─
 
+export const CONTEXT_ESTIMATE_CHARS_PER_TOKEN = 4;
+
 /** Context tokens from a provider-reported usage block — the most honest
  * measure of "what the last request actually carried." Mirrors pi's
  * calculateContextTokens. */
@@ -114,7 +116,7 @@ export function estimateMessageTokens(message: LhMessage | AgentMessage, model?:
 			assistant.provider === model.provider && assistant.model === model.id && hasSignedThinking &&
 			assistant.stopReason !== "error" && assistant.stopReason !== "aborted" &&
 			typeof output === "number" && Number.isSafeInteger(output) && output > 0) {
-			return Math.max(Math.ceil(chars / 4), output);
+			return Math.max(Math.ceil(chars / CONTEXT_ESTIMATE_CHARS_PER_TOKEN), output);
 		}
 	} else {
 		chars += textCharsOfContent(content);
@@ -124,7 +126,7 @@ export function estimateMessageTokens(message: LhMessage | AgentMessage, model?:
 			if (system.toolsAdded) chars += JSON.stringify(system.toolsAdded).length;
 		}
 	}
-	return Math.ceil(chars / 4);
+	return Math.ceil(chars / CONTEXT_ESTIMATE_CHARS_PER_TOKEN);
 }
 
 // Pi coding-agent 1.4.0 estimateTokens: fixed image allowance, NOT a
