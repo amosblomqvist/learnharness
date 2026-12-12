@@ -11,7 +11,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, sep } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import test, { type TestContext } from "node:test";
@@ -67,6 +67,7 @@ type RunCall = {
 	mcpConfig: string;
 	mcpConfigMode: number;
 	child: ChildProcessWithoutNullStreams;
+	terminationSignals: Array<NodeJS.Signals | number>;
 };
 
 type ScenarioRun = { events: AssistantMessageEvent[]; calls: RunCall[] };
@@ -117,7 +118,17 @@ function createFakeRun(
 			env: { ...options.env, FAKE_CLAUDE_SCENARIO: scenarioFile, ...extraEnv },
 			stdio: ["pipe", "pipe", "pipe", "ipc"],
 		}) as ChildProcessWithoutNullStreams;
-		t.after(() => child.kill("SIGKILL"));
+		const terminationSignals: Array<NodeJS.Signals | number> = [];
+		const kill = child.kill.bind(child);
+		const ignoreTerm = scenario.includes(JSON.stringify({ fake: "ignore-term" }));
+		child.kill = (signal = "SIGTERM") => {
+			terminationSignals.push(signal);
+			// Windows terminates immediately on SIGTERM. Model the fixture's ignored signal
+			// here so the worker still exercises its real shutdown timer and final kill.
+			if (process.platform === "win32" && ignoreTerm && signal === "SIGTERM") return true;
+			return kill(signal);
+		};
+		t.after(() => kill("SIGKILL"));
 		calls.push({
 			args,
 			cwd: options.cwd,
@@ -126,6 +137,7 @@ function createFakeRun(
 			systemPrompt: readFileSync(getFlagValue(args, "--system-prompt-file"), "utf8"),
 			mcpConfig: readFileSync(mcpConfigFile, "utf8"),
 			mcpConfigMode: statSync(mcpConfigFile).mode & 0o777,
+			terminationSignals,
 			child,
 		});
 		return child;
@@ -975,7 +987,7 @@ test("cwd is an empty temp dir; prompt and mcp config live in a separate private
 	const call = getOnlyCall(calls);
 
 	assert.deepEqual(call.cwdEntries, []);
-	assert.ok(call.cwd.startsWith(tmpdir()));
+	assert.equal(relative(tmpdir(), dirname(call.cwd)), "");
 
 	const privateDir = dirname(getFlagValue(call.args, "--system-prompt-file"));
 	assert.notEqual(privateDir, call.cwd);
@@ -1606,7 +1618,7 @@ test("a late MCP compatibility error cannot restore a cancelled worker continuat
 	retired.child.stderr.on("data", chunk => { stderr += String(chunk); });
 	controller.abort();
 	worker.close();
-	assert.equal(retired.child.killed, true, "retirement has signalled the child");
+	assert.ok(retired.terminationSignals.includes("SIGTERM"), "retirement has signalled the child");
 	retired.child.send("send late incompatible call");
 	await assertCleanedUp(retired);
 	assert.match(stderr, /compatibility error: MCP calls must include a unique claudecode\/toolUseId/,
