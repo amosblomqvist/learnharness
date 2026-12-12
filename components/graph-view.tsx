@@ -383,7 +383,7 @@ function GraphCostPanel({ costs }: { costs: GraphCostSummary }) {
 	// the pill and this panel must agree).
 	const { unpricedRuns } = displayCostTotals(costs);
 	return (
-		<div className="w-80 max-w-[calc(100vw-1.5rem)] rounded-xl border bg-card/95 p-3 text-xs shadow-lg backdrop-blur">
+		<div className="w-80 max-w-[calc(100vw-1.5rem)] rounded-xl border lh-surface-raised p-3 text-xs shadow-lg">
 			<div className="mb-2 flex items-baseline justify-between">
 				<span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
 					Graph pipeline costs
@@ -473,7 +473,7 @@ function GraphSettingsControl({
 				aria-expanded={open}
 				onClick={() => setOpen((o) => !o)}
 				aria-label={filterActive ? "Graph display settings (filter active)" : undefined}
-				className={`relative flex size-9 items-center justify-center rounded-xl border bg-card/85 shadow-lg backdrop-blur transition-colors hover:bg-accent ${
+				className={`relative flex size-9 items-center justify-center rounded-xl border lh-surface-floating transition-colors hover:bg-accent ${
 					open ? "text-foreground" : "text-muted-foreground hover:text-foreground"
 				}`}
 			>
@@ -500,7 +500,7 @@ function GraphSettingsControl({
 				// (pr-2.5) -> scrollbar -> 10px (p-2.5) -> panel edge. The
 				// scrollbar itself does NOT move: it stays pinned at the same
 				// distance from the panel's right border.
-				<div ref={panelRef} style={{ zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }} className="absolute right-0 top-full mt-2 flex max-h-[60vh] w-72 flex-col rounded-xl border bg-card/85 p-2.5 shadow-lg backdrop-blur">
+				<div ref={panelRef} style={{ zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }} className="absolute right-0 top-full mt-2 flex max-h-[60vh] w-72 flex-col rounded-xl border lh-surface-raised p-2.5 shadow-lg">
 					<div className="flex flex-col gap-2 overflow-y-auto pr-2.5">
 							{filterControls && (
 								<>
@@ -901,7 +901,7 @@ export function GraphChromeRow({
 	return (
 		<>
 			{!isEmpty && (
-				<div className="graph-chrome-fade-in w-56 min-w-0 shrink rounded-xl border bg-card/85 px-2 py-1 shadow-lg backdrop-blur focus-within:border-ring transition-colors">
+				<div className="graph-chrome-fade-in w-56 min-w-0 shrink rounded-xl border lh-surface-floating px-2 py-1 focus-within:border-ring transition-colors">
 					<Hint
 						// ⌘F focuses node search (surface-scoped registry action).
 						label="Search nodes"
@@ -928,7 +928,7 @@ export function GraphChromeRow({
 			)}
 			{/* The chain table (chains overlay, owner plan 2026-09-29). Own
 			    container (36px band), between the search and Import. */}
-			<div className="graph-chrome-fade-in shrink-0 rounded-xl border bg-card/85 px-1 py-1 shadow-lg backdrop-blur">
+			<div className="graph-chrome-fade-in shrink-0 rounded-xl border lh-surface-floating px-1 py-1">
 					<Hint label="Every reasoning chain" side="bottom">
 						<button
 							type="button"
@@ -1613,7 +1613,7 @@ export function GraphView({
 					onClose={() => { setCtxNode(null); return "closed"; }}
 					testid="node-context-menu"
 					preferredSide="down"
-					menuClass="flex w-fit flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
+					menuClass="flex w-fit flex-col gap-0.5 rounded-xl border lh-surface-raised p-2 text-xs"
 				>
 					<button
 						type="button"

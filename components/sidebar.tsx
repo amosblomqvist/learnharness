@@ -1650,7 +1650,7 @@ export function SessionsSidebar({
 
 						{/* Compact Filters: All / Teaching / Practice */}
 						<div
-							className="flex h-7 items-center gap-0.5 rounded-full border border-border bg-card/70 p-0.5 shadow-xs backdrop-blur"
+							className="flex h-7 items-center gap-0.5 rounded-full border border-border lh-surface-floating p-0.5 shadow-xs"
 							data-testid="session-kind-filter"
 							role="radiogroup"
 							aria-label="Filter sessions by kind"
@@ -1861,7 +1861,7 @@ export function SessionsSidebar({
 							data-testid="new-unified-menu"
 							preferredSide="up"
 							align="left"
-							menuClass="flex w-64 flex-col rounded-xl border border-border bg-card text-xs shadow-2xl overflow-hidden"
+							menuClass="flex w-64 flex-col rounded-xl border border-border lh-surface-raised text-xs shadow-2xl overflow-hidden"
 							onClose={(reason) => {
 								setIsNewMenuOpen(false);
 								if (reason === "escape") newMenuAnchorRef.current?.focus();
@@ -1975,7 +1975,7 @@ export function SessionsSidebar({
 					anchorRef={ctxAnchorRef}
 					testid="session-context-menu"
 					preferredSide="down"
-					menuClass="flex w-52 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
+					menuClass="flex w-52 flex-col gap-0.5 rounded-xl border lh-surface-raised p-2 text-xs"
 				>
 					<button
 						type="button"
@@ -2109,7 +2109,7 @@ export function SessionsSidebar({
 					anchorRef={ctxWorkspaceAnchorRef}
 					testid={ctxWorkspaceTarget?.kind === "plugin-page" ? "plugin-page-context-menu" : "workspace-context-menu"}
 					preferredSide="down"
-					menuClass="flex w-52 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
+					menuClass="flex w-52 flex-col gap-0.5 rounded-xl border lh-surface-raised p-2 text-xs"
 				>
 					<button
 						type="button"
@@ -2233,7 +2233,7 @@ export function SessionsSidebar({
 					anchorRef={ctxFolderAnchorRef}
 					testid="folder-context-menu"
 					preferredSide="down"
-					menuClass="flex w-52 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
+					menuClass="flex w-52 flex-col gap-0.5 rounded-xl border lh-surface-raised p-2 text-xs"
 				>
 					{(() => {
 						const targetFolder =

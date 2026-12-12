@@ -63,7 +63,7 @@ for (const kind of ["chains", "diagram", "plan"] as const) {
 		assert.equal(layer.kind, "view"); assert.equal(controller.getActiveModal(), null);
 		const frame = layer.rootRef.current!;
 		assert.match(frame.className, /absolute inset-0 z-40/);
-		assert.match(frame.className, /bg-background\/80/); assert.match(frame.className, /backdrop-blur-sm/);
+		assert.ok(frame.classList.contains("lh-scrim"));
 		assert.equal(frame.hasAttribute("aria-modal"), false);
 		assert.equal(frame.getAttribute("role"), kind === "chains" ? null : "region");
 		const sidebar = document.querySelector<HTMLElement>('[data-testid="sidebar"]')!;

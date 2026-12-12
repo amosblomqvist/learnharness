@@ -159,7 +159,7 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 			    Shift+Enter makes a newline — less to decide about. */}
 			<div
 				data-testid="practice-thinking-field"
-				className="m-1.5 rounded-(--lh-radius-2xl-in6) border border-border bg-background/60 transition-colors focus-within:border-primary/50"
+				className="m-1.5 rounded-(--lh-radius-2xl-in6) border border-border lh-field transition-colors focus-within:border-primary/50"
 			>
 				<div className="px-2.5 pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
 					YOUR THINKING

@@ -144,7 +144,7 @@ export function TeachingStylePicker({ styles, hiddenBuiltins = [], loaded = true
 				type="button"
 				data-testid="teaching-style-new"
 				onClick={() => setEditor({ mode: "create" })}
-				className="flex h-10 min-w-36 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed border-border bg-card/60 font-ui text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-foreground/40 focus-visible:outline-none"
+				className="flex h-10 min-w-36 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed border-border lh-surface-subtle font-ui text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-foreground/40 focus-visible:outline-none"
 			>
 				<Plus aria-hidden="true" className="size-4" />New style
 			</button>
@@ -248,7 +248,7 @@ function StyleCard({ style, selected, onSelect, onEdit, onDuplicate, onDelete }:
 					testid={menuTestid}
 					preferredSide="up"
 					align="right"
-					menuClass="flex w-36 flex-col rounded-xl border border-border bg-card p-1 shadow-md"
+					menuClass="flex w-36 flex-col rounded-xl border border-border lh-surface-raised p-1 shadow-md"
 					onClose={(reason) => { setMenuOpen(false); if (reason === "escape") triggerRef.current?.focus(); return "closed"; }}
 				>
 					<button type="button" role="menuitem" data-testid="teaching-style-edit" className={item} onClick={act(onEdit)}>Edit</button>
@@ -289,8 +289,8 @@ function DeleteStyleDialog({ style, onClose, onDeleted }: {
 			open
 			aria-label="Delete style"
 			onClose={() => { if (busy) return "blocked"; onClose(); return "closed"; }}
-			backdropProps={{ className: "fixed inset-0 z-50 flex items-center justify-center bg-background/80" }}
-			frame={<div data-testid="teaching-style-delete-dialog" onClick={(e) => e.stopPropagation()} className="w-[28rem] max-w-[calc(100vw-2rem)] rounded-xl border bg-card p-5 shadow-md" />}
+			backdropProps={{ className: "fixed inset-0 z-50 flex items-center justify-center lh-scrim" }}
+			frame={<div data-testid="teaching-style-delete-dialog" onClick={(e) => e.stopPropagation()} className="w-[28rem] max-w-[calc(100vw-2rem)] rounded-xl border lh-surface-raised p-5 shadow-md" />}
 		>
 			<h2 className="text-sm font-medium text-destructive">Delete style?</h2>
 			<p className="mt-1.5 font-ui text-sm font-medium text-foreground">{style.name}</p>
@@ -322,8 +322,8 @@ function ConfirmDialog({ label, title, message, confirmLabel, cancelLabel, onCon
 			open
 			aria-label={label}
 			onClose={() => { onCancel(); return "closed"; }}
-			backdropProps={{ className: "fixed inset-0 z-[60] flex items-center justify-center bg-background/80" }}
-			frame={<div data-testid="teaching-style-confirm-dialog" onClick={(e) => e.stopPropagation()} className="w-[28rem] max-w-[calc(100vw-2rem)] rounded-xl border bg-card p-5 shadow-md" />}
+			backdropProps={{ className: "fixed inset-0 z-[60] flex items-center justify-center lh-scrim" }}
+			frame={<div data-testid="teaching-style-confirm-dialog" onClick={(e) => e.stopPropagation()} className="w-[28rem] max-w-[calc(100vw-2rem)] rounded-xl border lh-surface-raised p-5 shadow-md" />}
 		>
 			<h2 className="text-sm font-medium text-foreground">{title}</h2>
 			<p className="mt-2 text-sm text-muted-foreground">{message}</p>
@@ -455,8 +455,8 @@ function StyleEditorDialog({ editor, styles, onClose, onSaved }: {
 			open
 			aria-label={title}
 			onClose={requestClose}
-			backdropProps={{ className: "fixed inset-0 z-50 flex items-center justify-center bg-background/80" }}
-			frame={<div data-testid="teaching-style-dialog" onClick={(e) => e.stopPropagation()} className="flex max-h-[calc(100dvh-2rem)] w-[40rem] max-w-[calc(100vw-2rem)] flex-col overflow-y-auto rounded-xl border bg-card p-5 shadow-md" />}
+			backdropProps={{ className: "fixed inset-0 z-50 flex items-center justify-center lh-scrim" }}
+			frame={<div data-testid="teaching-style-dialog" onClick={(e) => e.stopPropagation()} className="flex max-h-[calc(100dvh-2rem)] w-[40rem] max-w-[calc(100vw-2rem)] flex-col overflow-y-auto rounded-xl border lh-surface-raised p-5 shadow-md" />}
 		>
 			<h2 className="text-sm font-medium text-foreground">{title}</h2>
 			<div className="mt-4 grid gap-3">

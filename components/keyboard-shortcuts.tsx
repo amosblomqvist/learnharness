@@ -182,10 +182,10 @@ function CheatSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
 		<HostDialog open={open} onClose={() => { onClose(); return "closed"; }} aria-labelledby={headingId}
 			backdropProps={{
 				"data-testid": "cheat-sheet",
-				className: "fixed inset-0 z-50 flex items-center justify-center bg-black/50",
+				className: "fixed inset-0 z-50 flex items-center justify-center lh-scrim",
 			}}
 			frame={<div
-				className="max-h-[80vh] supports-[height:1dvh]:max-h-[80dvh] w-full max-w-[36rem] overflow-y-auto overscroll-contain rounded-xl border bg-card p-5 shadow-lg"
+				className="max-h-[80vh] supports-[height:1dvh]:max-h-[80dvh] w-full max-w-[36rem] overflow-y-auto overscroll-contain rounded-xl border lh-surface-raised p-5 shadow-lg"
 				onClick={(e) => e.stopPropagation()}
 			/>}
 		>

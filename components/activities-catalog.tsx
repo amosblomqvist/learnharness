@@ -122,7 +122,7 @@ export function DefaultModeBanner({
 				<rect width="100%" height="100%" fill={`url(#quiet-grid-${mode.pluginId}-${mode.id})`} />
 			</svg>
 
-			<div className="relative z-10 flex size-11 items-center justify-center rounded-xl border border-border bg-card/80 text-foreground/80 shadow-xs backdrop-blur-xs">
+			<div className="relative z-10 flex size-11 items-center justify-center rounded-xl border border-border lh-surface-floating text-foreground/80 shadow-xs">
 				{iconNode ?? <Icon className="size-5 stroke-[1.5]" />}
 			</div>
 		</div>
@@ -238,13 +238,13 @@ function ActivitiesModeCard({
 					? "border-border bg-card cursor-default"
 					: isLaunching
 						? "border-foreground/30 bg-card shadow-xs cursor-wait"
-						: "border-border bg-card hover:shadow-xs hover:bg-card/95 cursor-pointer transition-colors duration-(--lh-duration)",
+						: "border-border bg-card hover:shadow-xs cursor-pointer transition-colors duration-(--lh-duration)",
 			)}
 		>
 			{isUnavailable && (
 				<div
 					data-testid="activities-card-unavailable-overlay"
-					className="absolute inset-0 z-20 flex flex-col items-center justify-center p-4 bg-background/85 backdrop-blur-[2px] text-center select-none"
+					className="absolute inset-0 z-20 flex flex-col items-center justify-center p-4 lh-scrim text-center select-none"
 				>
 					<div className="flex size-9 items-center justify-center rounded-xl border border-border bg-muted/40 mb-2">
 						{isPluginError ? (
@@ -462,7 +462,7 @@ function ActivitiesPluginCard({
 				"group relative rounded-xl border flex flex-col justify-between text-left overflow-hidden h-full activities-card-enter",
 				busy
 					? "border-foreground/30 bg-card shadow-xs cursor-wait"
-					: "border-border bg-card hover:shadow-xs hover:bg-card/95 cursor-pointer transition-colors duration-(--lh-duration)",
+					: "border-border bg-card hover:shadow-xs cursor-pointer transition-colors duration-(--lh-duration)",
 			)}
 		>
 			{busy && <div className="absolute top-0 inset-x-0 h-0.5 z-20 bg-foreground/30" />}
@@ -1442,7 +1442,7 @@ export function ActivitiesCatalog({
 												"lh-pill flex cursor-pointer items-center gap-1.5 font-ui text-xs transition-colors shadow-2xs select-none",
 												selectedCategory !== "all"
 													? "border border-border bg-card text-foreground hover:bg-accent"
-													: "border border-dashed border-border bg-card/60 text-muted-foreground hover:bg-card hover:text-foreground"
+													: "border border-dashed border-border lh-surface-subtle text-muted-foreground hover:bg-card hover:text-foreground"
 											)}
 										>
 											<SlidersHorizontalIcon aria-hidden="true" className="text-muted-foreground" />
@@ -1469,7 +1469,7 @@ export function ActivitiesCatalog({
 
 										<div
 											className={cn(
-												"absolute bottom-full mb-2 left-0 z-30 min-w-[220px] max-w-[300px] w-max rounded-xl border border-border bg-card/95 p-1.5 shadow-xl backdrop-blur-md",
+												"absolute bottom-full mb-2 left-0 z-30 min-w-[220px] max-w-[300px] w-max rounded-xl border border-border lh-surface-raised p-1.5",
 												isTopicOpen ? "activities-popover-enter" : "hidden"
 											)}
 										>
@@ -1572,7 +1572,7 @@ export function ActivitiesCatalog({
 												"lh-pill flex cursor-pointer items-center gap-1.5 font-ui text-xs transition-colors shadow-2xs select-none",
 												selectedDifficulty !== "all"
 													? "border border-border bg-card text-foreground hover:bg-accent"
-													: "border border-dashed border-border bg-card/60 text-muted-foreground hover:bg-card hover:text-foreground"
+													: "border border-dashed border-border lh-surface-subtle text-muted-foreground hover:bg-card hover:text-foreground"
 											)}
 										>
 											<GaugeIcon aria-hidden="true" className="text-muted-foreground" />
@@ -1597,7 +1597,7 @@ export function ActivitiesCatalog({
 
 										<div
 											className={cn(
-												"absolute bottom-full mb-2 left-0 z-30 min-w-[192px] rounded-xl border border-border bg-card/95 p-1.5 shadow-xl backdrop-blur-md",
+												"absolute bottom-full mb-2 left-0 z-30 min-w-[192px] rounded-xl border border-border lh-surface-raised p-1.5",
 												isDiffOpen ? "activities-popover-enter" : "hidden"
 											)}
 										>
@@ -1649,7 +1649,7 @@ export function ActivitiesCatalog({
 						<div
 							onClick={() => searchInputRef.current?.focus()}
 							className={cn(
-								"group relative flex items-center rounded-2xl border bg-card/90 p-2 shadow-lg backdrop-blur transition-[border-color,box-shadow,background-color] duration-(--lh-duration-200) cursor-text",
+								"group relative flex items-center rounded-2xl border lh-surface-floating p-2 transition-[border-color,box-shadow,background-color] duration-(--lh-duration-200) cursor-text",
 								isSearchFocused
 									? "border-foreground/30 ring-1 ring-foreground/20 shadow-xl bg-card"
 									: "border-border hover:shadow-xl"
@@ -1711,12 +1711,12 @@ export function ActivitiesCatalog({
 						aria-label={`Documentation for ${card.pluginName}`}
 						backdropProps={{
 							"data-testid": "activities-readme-dialog-backdrop",
-							className: "fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 sm:p-6",
+							className: "fixed inset-0 z-50 flex items-center justify-center lh-scrim p-4 sm:p-6",
 						}}
 						frame={
 							<div
 								data-testid="activities-plugin-readme-dialog"
-								className="relative max-h-[88vh] supports-[height:1dvh]:max-h-[88dvh] w-full max-w-3xl flex flex-col rounded-2xl border border-border bg-card shadow-2xl overflow-hidden"
+								className="relative max-h-[88vh] supports-[height:1dvh]:max-h-[88dvh] w-full max-w-3xl flex flex-col rounded-2xl border border-border lh-surface-raised shadow-2xl overflow-hidden"
 								onClick={(e) => e.stopPropagation()}
 							/>
 						}
@@ -1726,7 +1726,7 @@ export function ActivitiesCatalog({
 							onClick={() => setSelectedPluginRef(null)}
 							aria-label="Close documentation"
 							data-testid="activities-close-readme"
-							className="absolute top-3.5 right-3.5 z-30 size-8 sm:size-9 rounded-full flex items-center justify-center bg-background/80 hover:bg-background text-muted-foreground hover:text-foreground backdrop-blur-md border border-border shadow-xs transition-colors cursor-pointer"
+							className="absolute top-3.5 right-3.5 z-30 size-8 sm:size-9 rounded-full flex items-center justify-center lh-surface-floating hover:bg-background text-muted-foreground hover:text-foreground border border-border shadow-xs transition-colors cursor-pointer"
 						>
 							<XIcon className="size-4" />
 						</button>
@@ -1816,12 +1816,12 @@ export function ActivitiesCatalog({
 						aria-label={`Documentation for ${selectedReadmeMode.name}`}
 						backdropProps={{
 							"data-testid": "activities-readme-dialog-backdrop",
-							className: "fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 sm:p-6",
+							className: "fixed inset-0 z-50 flex items-center justify-center lh-scrim p-4 sm:p-6",
 						}}
 						frame={
 							<div
 								data-testid="activities-readme-dialog"
-								className="relative max-h-[88vh] supports-[height:1dvh]:max-h-[88dvh] w-full max-w-3xl flex flex-col rounded-2xl border border-border bg-card shadow-2xl overflow-hidden"
+								className="relative max-h-[88vh] supports-[height:1dvh]:max-h-[88dvh] w-full max-w-3xl flex flex-col rounded-2xl border border-border lh-surface-raised shadow-2xl overflow-hidden"
 								onClick={(e) => e.stopPropagation()}
 							/>
 						}
@@ -1831,7 +1831,7 @@ export function ActivitiesCatalog({
 							onClick={() => setSelectedReadmeMode(null)}
 							aria-label="Close documentation"
 							data-testid="activities-close-readme"
-							className="absolute top-3.5 right-3.5 z-30 size-8 sm:size-9 rounded-full flex items-center justify-center bg-background/80 hover:bg-background text-muted-foreground hover:text-foreground backdrop-blur-md border border-border shadow-xs transition-colors cursor-pointer"
+							className="absolute top-3.5 right-3.5 z-30 size-8 sm:size-9 rounded-full flex items-center justify-center lh-surface-floating hover:bg-background text-muted-foreground hover:text-foreground border border-border shadow-xs transition-colors cursor-pointer"
 						>
 							<XIcon className="size-4" />
 						</button>

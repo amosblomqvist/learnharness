@@ -294,11 +294,11 @@ it("surface background rejects unsupported open/update values without publishing
 	let handle!: Handle;
 	await act(async () => { handle = f.ui.openSurface(f.target(), { title: "Opaque", content: document.createElement("div"), background: "opaque" }, options); });
 	const snapshot = f.store.getSnapshot();
-	assert.doesNotMatch(frame(surface("Opaque")).className, /backdrop-blur/);
+	assert.doesNotMatch(frame(surface("Opaque")).className, /lh-scrim/);
 	assert.throws(() => handle.update({ background: "invalid" } as unknown as Partial<PluginSurfaceProps>), /Surface background must be/);
 	assert.equal(f.store.getSnapshot(), snapshot);
 	await act(async () => handle.update({ title: "Still opaque" }));
-	assert.doesNotMatch(frame(surface("Still opaque")).className, /backdrop-blur/);
+	assert.doesNotMatch(frame(surface("Still opaque")).className, /lh-scrim/);
 	await act(async () => handle.dispose());
 	handle.update({ background: "ignored" } as unknown as Partial<PluginSurfaceProps>);
 	const aborted = new AbortController(); aborted.abort();

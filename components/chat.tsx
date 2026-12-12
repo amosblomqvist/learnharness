@@ -2984,9 +2984,14 @@ export function DockOverlay({
 	useIsoLayoutEffect(() => {
 		if (prevExpandedForFadeRef.current === expanded) return;
 		prevExpandedForFadeRef.current = expanded;
-		contentRef.current?.animate(
+		const el = contentRef.current;
+		if (!el) return;
+		// 160ms at the Default style's 150ms --lh-duration; other styles scale it.
+		const token = getComputedStyle(el).getPropertyValue("--lh-duration").trim();
+		const tokenMs = token.endsWith("ms") ? parseFloat(token) : parseFloat(token) * 1000;
+		el.animate(
 			[{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "translateY(0)" }],
-			{ duration: 160, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+			{ duration: Number.isFinite(tokenMs) ? (160 * tokenMs) / 150 : 160, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
 		);
 	}, [expanded]);
 	// The height-morph key (components/dock-state-key.ts): the expanded

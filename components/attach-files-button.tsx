@@ -206,7 +206,7 @@ export function AttachFilesButton({ editorRef, sourceDocuments }: { editorRef: R
 				aria-label={open ? (hasDocsOption ? "Attach documents, files, or a folder" : "Attach files or a folder") : undefined}
 				data-testid="attachment-popup"
 				style={{ position: "fixed", zIndex: 60, ...(placement ?? { left: 0, top: 0, visibility: "hidden" }), overflowY: "auto" }}
-				className={open ? "w-max rounded-lg border bg-card p-1 shadow-lg" : "w-64 rounded-lg border bg-card p-2 text-xs text-muted-foreground shadow-lg"}
+				className={open ? "w-max rounded-lg border lh-surface-raised p-1 shadow-lg" : "w-64 rounded-lg border lh-surface-raised p-2 text-xs text-muted-foreground shadow-lg"}
 				onKeyDown={(event) => {
 					const buttons = Array.from(popupRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? []);
 					if (buttons.length === 0) return;

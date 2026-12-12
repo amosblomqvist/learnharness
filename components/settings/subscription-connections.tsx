@@ -185,7 +185,7 @@ export function NativeSubscriptionUIProvider({ children }: { children: React.Rea
 								Add account
 							</Button>
 						</div>
-						<div className="divide-y divide-border rounded-md border border-border bg-background/50 overflow-hidden">
+						<div className="divide-y divide-border rounded-md border border-border lh-field overflow-hidden">
 							{status.accounts!.map((a) => {
 								const isActive = a.id === (status.activeAccountId ?? status.activeId) || (!status.activeAccountId && !status.activeId && a.active);
 								return <div key={a.id} className="flex items-center justify-between px-3 py-2.5 hover:bg-muted/30 transition-colors">

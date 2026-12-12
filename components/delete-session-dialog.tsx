@@ -106,7 +106,7 @@ export function DeleteSessionDialog({
 				renderFrame={(frame) => <HostDialog open frame={frame} onClose={() => {
 					if (busy) return "blocked";
 					onClose(); return "closed";
-				}} backdropProps={{ className: "fixed inset-0 z-50 flex items-center justify-center bg-background/80" }}>{frame.props.children}</HostDialog>}
+				}} backdropProps={{ className: "fixed inset-0 z-50 flex items-center justify-center lh-scrim" }}>{frame.props.children}</HostDialog>}
 			/>;
 }
 
@@ -139,7 +139,7 @@ export function DeleteSessionBody({
 			aria-label="Delete session"
 			data-testid="delete-session-dialog"
 			onClick={(e) => e.stopPropagation()}
-			className="w-[32rem] max-w-[calc(100vw-2rem)] rounded-xl border bg-card p-5 shadow-xl"
+			className="w-[32rem] max-w-[calc(100vw-2rem)] rounded-xl border lh-surface-raised p-5"
 		>
 			<h2 className="text-sm font-semibold text-destructive">Delete session?</h2>
 			{/* The session name below the title in JetBrains Mono (owner,
@@ -278,7 +278,7 @@ function ConfirmDeleteDialog({
 				onClose();
 				return "closed";
 			}}
-			backdropProps={{ className: "fixed inset-0 z-50 flex items-center justify-center bg-background/80" }}
+			backdropProps={{ className: "fixed inset-0 z-50 flex items-center justify-center lh-scrim" }}
 		>
 			{renderBody({ busy, failure, onClose, onRun: () => void onRun() })}
 		</HostDialog>
@@ -306,7 +306,7 @@ function ConfirmDeleteBody({
 	onRun: () => void;
 }) {
 	return (
-		<div data-testid={testId} className="w-[420px] max-w-[calc(100vw-2rem)] select-none p-5 rounded-xl border bg-card shadow-2xl">
+		<div data-testid={testId} className="w-[420px] max-w-[calc(100vw-2rem)] select-none p-5 rounded-xl border lh-surface-raised shadow-2xl">
 			<h2 className="text-sm font-semibold text-destructive">{heading}</h2>
 			<p className="mt-1 truncate font-mono text-sm text-muted-foreground">{name}</p>
 			<p className="mt-2 text-xs text-muted-foreground">{description}</p>

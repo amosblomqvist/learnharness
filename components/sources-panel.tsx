@@ -197,7 +197,7 @@ export function SourcesChip({
 					testid="sources-panel"
 					preferredSide="down"
 					align="right"
-					menuClass="flex w-[420px] sm:w-[450px] max-w-[calc(100vw-24px)] flex-col rounded-xl border border-border bg-card text-xs shadow-lg"
+					menuClass="flex w-[420px] sm:w-[450px] max-w-[calc(100vw-24px)] flex-col rounded-xl border border-border lh-surface-raised text-xs shadow-lg"
 				>
 					{/* Dual testid container so legacy references-panel assertions resolve */}
 					<div data-testid="references-panel" className="flex min-h-[264px] flex-1 min-w-0 flex-col overflow-hidden">
@@ -341,7 +341,7 @@ export function SourcesChip({
 									<PlusIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
 									<span>Add file…</span>
 								</button>
-								<div className="flex h-8 min-w-0 flex-1 items-center rounded-md border border-border bg-background/50 transition-colors focus-within:border-ring focus-within:bg-background">
+								<div className="flex h-8 min-w-0 flex-1 items-center rounded-md border border-border lh-field transition-colors focus-within:border-ring focus-within:bg-background">
 									<input
 										data-testid="references-url-input"
 										value={urlDraft}

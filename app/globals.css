@@ -1117,3 +1117,47 @@ body {
 	.lh-pill:is([data-icon="start"], [data-icon="both"]) { padding-inline-start: calc((var(--pill) - 1lh) / 2 - var(--bw)); }
 	.lh-pill:is([data-icon="end"], [data-icon="both"]) { padding-inline-end: calc((var(--pill) - 1lh) / 2 - var(--bw)); }
 }
+
+/* Surface roles (docs/themes.md): what kind of surface an element is, so a
+   theme style restyles every surface of one kind at once. A role owns the
+   background (with its translucency) and backdrop-filter, and for raised
+   and floating surfaces the elevation (--tw-shadow, so rings and a shadow-*
+   utility on the element still compose). Radius, border width, padding and
+   layout stay utilities on the element and win over the role.
+     .lh-surface-floating  chrome over content: toolbars, docks, floating pills
+     .lh-surface-raised    popovers, menus, dialog and modal shells
+     .lh-surface-subtle    tinted in-flow cards and rows
+     .lh-field             inset wells and input fields
+     .lh-scrim             dims the page behind a modal or an overlay pane
+   A style changes a role by setting its --lh-<role>-* variables (for
+   example under :root[data-style="…"]). Unset, each falls back to the
+   Default look, computed on the element so scoped color overrides apply.
+   lh/surface-roles keeps translucent card/popover/background fills and
+   backdrop-blur out of class lists. */
+@layer components {
+	.lh-surface-floating {
+		background-color: var(--lh-surface-floating-bg, color-mix(in oklab, var(--card) 85%, transparent));
+		-webkit-backdrop-filter: var(--lh-surface-floating-backdrop, blur(var(--lh-blur-sm)));
+		backdrop-filter: var(--lh-surface-floating-backdrop, blur(var(--lh-blur-sm)));
+		--tw-shadow: var(--lh-surface-floating-shadow, var(--lh-shadow-lg));
+		box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
+	}
+	.lh-surface-raised {
+		background-color: var(--lh-surface-raised-bg, var(--card));
+		-webkit-backdrop-filter: var(--lh-surface-raised-backdrop, none);
+		backdrop-filter: var(--lh-surface-raised-backdrop, none);
+		--tw-shadow: var(--lh-surface-raised-shadow, var(--lh-shadow-xl));
+		box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
+	}
+	.lh-surface-subtle {
+		background-color: var(--lh-surface-subtle-bg, color-mix(in oklab, var(--card) 60%, transparent));
+	}
+	.lh-field {
+		background-color: var(--lh-field-bg, color-mix(in oklab, var(--background) 60%, transparent));
+	}
+	.lh-scrim {
+		background-color: var(--lh-scrim-bg, color-mix(in oklab, var(--background) 80%, transparent));
+		-webkit-backdrop-filter: var(--lh-scrim-backdrop, none);
+		backdrop-filter: var(--lh-scrim-backdrop, none);
+	}
+}

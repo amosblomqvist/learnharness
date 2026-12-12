@@ -32,7 +32,7 @@ function StaticMarkdownImage({ className, src, alt, node, onLoad, onError, ...pr
 				{...props}
 			/>
 			{fallback && <span className="text-muted-foreground text-xs italic" data-streamdown="image-fallback">Image not available</span>}
-			<div className="pointer-events-none absolute inset-0 hidden rounded-lg bg-black/10 group-hover:block" />
+			<div className="pointer-events-none absolute inset-0 hidden rounded-lg bg-foreground/10 group-hover:block" />
 		</div>
 	);
 }

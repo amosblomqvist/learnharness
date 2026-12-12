@@ -119,7 +119,7 @@ export function TopicsControl({
 	return (
 		<div
 			ref={rootRef}
-			className="relative shrink-0 rounded-xl border bg-card/85 px-1 py-1 shadow-lg backdrop-blur"
+			className="relative shrink-0 rounded-xl border lh-surface-floating px-1 py-1"
 			onBlur={(event) => {
 				if (
 					interactions.isElementEligible(panelRef.current) &&
@@ -150,7 +150,7 @@ export function TopicsControl({
 					role="menu"
 					aria-label="Topic Organization"
 					style={{ zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }}
-					className="absolute right-0 top-full mt-1.5 w-80 rounded-xl border border-border bg-card/95 p-3.5 shadow-xl backdrop-blur-md flex flex-col gap-3 select-none"
+					className="absolute right-0 top-full mt-1.5 w-80 rounded-xl border border-border lh-surface-raised p-3.5 flex flex-col gap-3 select-none"
 				>
 					{/* Header: Title + count + settings gear + quiet auto-organize button */}
 					<div className="flex items-center justify-between pb-2 border-b border-border">
@@ -177,7 +177,7 @@ export function TopicsControl({
 							data-testid="btn-auto-assign-topics"
 							disabled={refreshing}
 							onClick={() => void runAutoAssign()}
-							className="flex h-6.5 items-center gap-1.5 rounded-md border border-border bg-background/60 px-2 font-ui text-xs font-medium text-foreground transition-[background-color,border-color,scale] duration-(--lh-duration) hover:bg-muted/40 active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 disabled:opacity-40 cursor-pointer"
+							className="flex h-6.5 items-center gap-1.5 rounded-md border border-border lh-field px-2 font-ui text-xs font-medium text-foreground transition-[background-color,border-color,scale] duration-(--lh-duration) hover:bg-muted/40 active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 disabled:opacity-40 cursor-pointer"
 							title="Re-run AI topic assignment on graph nodes"
 						>
 							<RefreshCwIcon className={cn("size-3 text-muted-foreground", refreshing && "animate-spin text-foreground")} />
@@ -300,13 +300,13 @@ export function TopicsControl({
 							onKeyDown={(e) => {
 								if (e.key === "Enter") handleCreate();
 							}}
-							className="h-7 flex-1 rounded-md border border-border bg-background/60 px-2.5 font-ui text-xs outline-none placeholder:text-muted-foreground/50 focus:border-foreground/40 transition-colors"
+							className="h-7 flex-1 rounded-md border border-border lh-field px-2.5 font-ui text-xs outline-none placeholder:text-muted-foreground/50 focus:border-foreground/40 transition-colors"
 						/>
 						<button
 							type="button"
 							disabled={!newTopicLabel.trim()}
 							onClick={handleCreate}
-							className="flex h-7 items-center gap-1 rounded-md border border-border bg-background/80 px-2.5 font-ui text-xs font-medium text-foreground transition-[background-color,border-color,scale] hover:bg-muted/40 active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 disabled:opacity-40 cursor-pointer"
+							className="flex h-7 items-center gap-1 rounded-md border border-border lh-field px-2.5 font-ui text-xs font-medium text-foreground transition-[background-color,border-color,scale] hover:bg-muted/40 active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 disabled:opacity-40 cursor-pointer"
 						>
 							<PlusIcon className="size-3" />
 							Add

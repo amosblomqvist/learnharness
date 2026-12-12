@@ -1307,7 +1307,7 @@ describe("Activities Phase 5: Catalog and Mode Launcher", () => {
 
 		const overlay = errorCard.querySelector('[data-testid="activities-card-unavailable-overlay"]') as HTMLDivElement;
 		assert.ok(overlay, "Whole-card unavailable overlay rendered");
-		assert.ok(overlay.className.includes("bg-background/85"), "Overlay has dark semi-transparent glass style");
+		assert.ok(overlay.classList.contains("lh-scrim"), "Overlay dims the card with the scrim role");
 
 		const errorPill = dom.document.querySelector('[data-testid="mode-plugin-error"]');
 		assert.ok(errorPill, "Plugin error message rendered in central overlay");

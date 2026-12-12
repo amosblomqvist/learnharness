@@ -443,7 +443,7 @@ export function TopicUnificationSelector({
 							"group relative flex flex-col justify-between rounded-lg border p-2.5 text-left transition-[border-color,background-color,box-shadow,scale] duration-(--lh-duration-200) ease-out cursor-pointer active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-foreground/40",
 							active
 								? "border-foreground/40 bg-accent/30 dark:bg-accent/20 shadow-xs"
-								: "border-border bg-background/50 hover:bg-muted/20"
+								: "border-border lh-field hover:bg-muted/20"
 						)}
 					>
 						{/* Schematic visual box */}
@@ -451,7 +451,7 @@ export function TopicUnificationSelector({
 							className={cn(
 								"mb-2 flex h-14 w-full items-center justify-center rounded-md border px-1 transition-[border-color,background-color,box-shadow] duration-(--lh-duration-200) ease-out",
 								active
-									? "border-foreground/20 bg-background/60 shadow-2xs"
+									? "border-foreground/20 lh-field shadow-2xs"
 									: "border-border bg-muted/10 group-hover:bg-muted/25"
 							)}
 						>

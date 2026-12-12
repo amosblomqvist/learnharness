@@ -41,7 +41,7 @@ function DictationChoiceMenu({ label, selected, choices, placeholder, testid, di
 			aria-label={label} aria-expanded={open && !disabled} data-testid={testid} disabled={disabled}
 			className="min-w-20 max-w-[65%]" onClick={() => setOpen(value => !value)} />
 		{open && !disabled && <MenuShell anchorRef={triggerRef} testid={`${testid}-menu`} preferredSide="down"
-			menuClass="flex w-64 max-w-[calc(100vw-1rem)] flex-col gap-0.5 rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
+			menuClass="flex w-64 max-w-[calc(100vw-1rem)] flex-col gap-0.5 rounded-xl border border-border lh-surface-raised p-2 text-xs"
 			onClose={reason => { setOpen(false); if (reason === "escape") triggerRef.current?.focus(); return "closed"; }}>
 			{choices.map(choice => <button type="button" key={choice.id} data-testid={`${testid}-${choice.id}`}
 				className={`flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-card-foreground ${selected === choice.id ? "bg-muted/60" : ""}`}

@@ -81,3 +81,19 @@ Removing the active custom theme switches back to Default and keeps your overrid
 If the selected file is removed or becomes invalid outside the app, the UI falls
 back to Default; the next appearance save also repairs the saved selection, so
 font and other appearance edits remain available.
+
+## Surface roles
+
+A theme style (`src/core/theme-styles.ts`) restyles surfaces by role, so components name the kind of surface instead of hand-rolling its fill and blur. The role classes live in `app/globals.css` (`@layer components`):
+
+| Class | Use | Default look |
+| --- | --- | --- |
+| `lh-surface-floating` | Chrome over content: toolbars, docks, floating pills and buttons | card at 85%, `blur(--lh-blur-sm)`, `--lh-shadow-lg` |
+| `lh-surface-raised` | Popovers, menus, dialog and modal shells | opaque card, no backdrop, `--lh-shadow-xl` |
+| `lh-surface-subtle` | Tinted in-flow cards and rows | card at 60% |
+| `lh-field` | Inset wells and input fields | background at 60% |
+| `lh-scrim` | Dims the page behind a modal or an overlay pane | background at 80%, no backdrop |
+
+A role owns the background, the backdrop filter and, for floating and raised, the elevation. Radius, border width, padding and layout stay utilities on the element, and a utility there (`shadow-xs`, `hover:bg-accent`) wins over the role. A style changes a role by setting its variables, for example under `:root[data-style="…"]`: `--lh-surface-floating-{bg,backdrop,shadow}`, `--lh-surface-raised-{bg,backdrop,shadow}`, `--lh-surface-subtle-bg`, `--lh-field-bg`, `--lh-scrim-{bg,backdrop}`.
+
+`lh/surface-roles` forbids `backdrop-*` utilities, `[backdrop-filter:…]`, translucent `bg-card/NN`, `bg-popover/NN`, `bg-background/NN` and `bg-black/NN` in class lists, and `backdropFilter` in JSX style objects.
