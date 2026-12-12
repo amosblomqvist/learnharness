@@ -58,8 +58,8 @@ describe("stats bar", () => {
 		// catalog join lands with the UI chunk), so the meter renders
 		// USAGE-ONLY (owner amendment: never a fallback window).
 		assert.match(html, /data-testid="stats-context">11k</);
-		// Pi 1.10 prices GLM at $0.105/$0.34 per million in/out:
-		// $0.00139 per turn, so two turns round to $0.0028.
+		// pi catalog price 0.105/0.34 per 1M (pi-ai 1.10.0):
+		// each turn 10k×0.105 + 1k×0.34 = $0.00139 → two = $0.00278 → $0.0028
 		assert.match(html, /data-testid="stats-cost">\$0\.0028</);
 		// model button label: SSR (record fetch not run yet) reads "—" —
 		// the strong slot arrives client-side via GET /api/settings; the

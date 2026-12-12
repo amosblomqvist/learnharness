@@ -90,7 +90,9 @@ for (const p of NATIVE_SUBSCRIPTIONS) test(`${p.providerId}: every SDK transport
 		const payload = record.request.payload;
 		assert.equal(payload.model, native.id, "capture sees the enforced selection, not the caller replacement");
 		if (api === "anthropic-messages") {
-			// Capture records the adapter payload; the Anthropic SDK serializes its betas as a header.
+			// pi-ai 1.10.0 puts Anthropic beta flags on params (observed by onPayload) when
+			// compat.supportsMidConvoEffort is true; @anthropic-ai/sdk lifts `betas` out of
+			// the HTTP JSON body into the `anthropic-beta` header.
 			const { betas, ...body } = payload;
 			assert.deepEqual(betas, ["mid-conversation-output-config-2026-07-01", "thinking-binding-controls-2026-08-01"]);
 			assert.deepEqual(wire.request.headers.get("anthropic-beta")?.split(",").map((beta) => beta.trim()), betas);
