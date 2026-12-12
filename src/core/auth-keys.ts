@@ -247,3 +247,23 @@ export interface AuthKeyStatus {
 	 *  settings page explains why a saved key is not the live one. */
 	shadowedByEnv: boolean;
 }
+
+/** A single named key within a provider's key set (multi-key wave). */
+export interface NamedKey {
+	/** Stable unique id. */
+	id: string;
+	/** User-visible name, e.g. "OpenRouter 8" or "Work key". */
+	name: string;
+	/** The actual API key value. */
+	value: string;
+	/** Is this the active key for its provider? */
+	active: boolean;
+}
+
+/** The complete key set for one provider env var (multi-key wave). */
+export interface ProviderKeySet {
+	envVar: string;
+	keys: NamedKey[];
+	/** id of the active key, or null if none. */
+	activeId: string | null;
+}

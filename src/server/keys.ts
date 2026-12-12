@@ -247,3 +247,121 @@ export function deleteKey(id: string): AuthKeyStatus {
 // imported by every route/handler path that touches keys).
 initAuthEnv();
 installCustomProviderSource();
+
+/** ========================================================================
+ *  MULTI-KEY SUPPORT (multi-key wave)
+ *  ========================================================================
+ *  Providers can have multiple named keys. The flat env var
+ *  (OPENROUTER_API_KEY, …) always holds the ACTIVE key's value for
+ *  backward compatibility with every consumer (openRouterApiKey(),
+ *  keyValue(), providerKeyPresent(), models.ts, …). The named-key sets
+ *  live in auth.json under __lh_provider_keys__.
+ */
+
+import { getNamedKeys, setNamedKeys } from "../store/auth.ts";
+import type { NamedKey } from "../core/auth-keys.ts";
+
+/** List all named keys for a provider env var. */
+export function listNamedKeys(envVar: string): NamedKey[] {
+	return getNamedKeys(envVar);
+}
+
+/** Save or update a named key within a provider's set. The first key
+ *  created is active by default; only one key may be active at a time.
+ *  Setting a key active updates the flat env var so all existing
+ *  consumers see it immediately (no restart). */
+export function saveNamedKey(
+	envVar: string,
+	key: Omit<NamedKey, "active"> & { active?: boolean },
+): { ok: true; key: NamedKey } | { ok: false; error: string } {
+	const shape = genericProviderKeyGuard(envVar, key.value);
+	if (!shape.ok) return { ok: false, error: shape.error };
+
+	const keys = getNamedKeys(envVar);
+	const trimmed = key.value.trim();
+	const newKey: NamedKey = {
+		id: key.id || `key_${Date.now()}`,
+		name: key.name.trim() || envVar,
+		value: trimmed,
+		active: key.active ?? keys.length === 0,
+	};
+
+	const existingIndex = keys.findIndex((k) => k.id === newKey.id);
+	if (existingIndex >= 0) {
+		keys[existingIndex] = newKey;
+	} else {
+		keys.push(newKey);
+	}
+
+	if (newKey.active) {
+		for (const k of keys) {
+			if (k.id !== newKey.id) k.active = false;
+		}
+	}
+
+	const activeCount = keys.filter((k) => k.active).length;
+	if (activeCount === 0 && keys.length > 0) {
+		keys[0]!.active = true;
+	}
+
+	setNamedKeys(envVar, keys);
+
+	const activeKey = keys.find((k) => k.active);
+	if (activeKey) {
+		process.env[envVar] = activeKey.value;
+		authStore.setAuthVar(envVar, activeKey.value);
+	}
+
+	return { ok: true, key: newKey };
+}
+
+/** Delete a named key. If it was active, promote another (or clear). */
+export function deleteNamedKey(
+	envVar: string,
+	keyId: string,
+): { ok: true } | { ok: false; error: string } {
+	const keys = getNamedKeys(envVar);
+	const index = keys.findIndex((k) => k.id === keyId);
+	if (index < 0) return { ok: false, error: "key not found" };
+
+	const wasActive = keys[index]!.active;
+	keys.splice(index, 1);
+
+	if (wasActive) {
+		if (keys.length > 0) {
+			keys[0]!.active = true;
+			process.env[envVar] = keys[0]!.value;
+			authStore.setAuthVar(envVar, keys[0]!.value);
+		} else {
+			delete process.env[envVar];
+			authStore.deleteAuthVar(envVar);
+		}
+	}
+
+	setNamedKeys(envVar, keys);
+	return { ok: true };
+}
+
+/** Set which key is active for a provider. Updates the flat env var. */
+export function setActiveNamedKey(
+	envVar: string,
+	keyId: string,
+): { ok: true } | { ok: false; error: string } {
+	const keys = getNamedKeys(envVar);
+	const key = keys.find((k) => k.id === keyId);
+	if (!key) return { ok: false, error: "key not found" };
+
+	for (const k of keys) k.active = k.id === keyId;
+	setNamedKeys(envVar, keys);
+
+	process.env[envVar] = key.value;
+	authStore.setAuthVar(envVar, key.value);
+	return { ok: true };
+}
+
+/** Get the active key value for a provider env var (backward-compat). */
+export function getActiveProviderKey(envVar: string): string | undefined {
+	const keys = getNamedKeys(envVar);
+	const active = keys.find((k) => k.active);
+	return active?.value;
+}

@@ -21,7 +21,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { AUTH_FILE } from "../../config.ts";
 import type { AuthStore } from "../core/ports.ts";
-import { CUSTOM_PROVIDER } from "../core/auth-keys.ts";
+import { CUSTOM_PROVIDER, type NamedKey } from "../core/auth-keys.ts";
 import { CUSTOM_AUTH_BINDING, parseCustomAuthBinding, type CustomAuthBinding } from "../core/custom-provider-auth.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
 
@@ -172,3 +172,49 @@ export function writeCustomSttAuth(credential: CustomSttAuth | undefined): void 
 	}
 	writeMap(map);
 }
+
+/** Reserved storage key for the multi-key provider map (multi-key wave). */
+const MULTI_KEYS_STORE = "__lh_provider_keys__";
+
+/** Read all named key sets from storage. Pure. */
+export function readMultiKeys(): Record<string, NamedKey[]> {
+	const raw = readStoredMap()[MULTI_KEYS_STORE];
+	if (!raw || typeof raw !== "string") return {};
+	try {
+		const parsed = JSON.parse(raw);
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+		return parsed as Record<string, NamedKey[]>;
+	} catch {
+		return {};
+	}
+}
+
+/** Write all named key sets to storage (atomic, preserves other vars). */
+export function writeMultiKeys(sets: Record<string, NamedKey[]>): void {
+	const map = readStoredMap();
+	Object.defineProperty(map, MULTI_KEYS_STORE, { value: JSON.stringify(sets), enumerable: true, configurable: true, writable: true });
+	writeMap(map);
+}
+
+/** Get all named keys for one provider env var. */
+export function getNamedKeys(envVar: string): NamedKey[] {
+	return readMultiKeys()[envVar] ?? [];
+}
+
+/** Save/replace all named keys for one provider env var. */
+export function setNamedKeys(envVar: string, keys: NamedKey[]): void {
+	const sets = readMultiKeys();
+	if (keys.length === 0) {
+		delete sets[envVar];
+	} else {
+		sets[envVar] = keys;
+	}
+	writeMultiKeys(sets);
+}
+
+/** Add multi-key methods to the authStore object (standalone, not part of
+ *  the AuthStore interface type — keys.ts imports them directly). */
+Object.assign(authStore, {
+	getNamedKeys,
+	setNamedKeys,
+});
