@@ -177,7 +177,7 @@ export function TopicsControl({
 							data-testid="btn-auto-assign-topics"
 							disabled={refreshing}
 							onClick={() => void runAutoAssign()}
-							className="flex h-6.5 items-center gap-1.5 rounded-md border border-border bg-background/60 px-2 font-ui text-xs font-medium text-foreground transition-[background-color,border-color,scale] duration-150 hover:bg-muted/40 active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 disabled:opacity-40 cursor-pointer"
+							className="flex h-6.5 items-center gap-1.5 rounded-md border border-border bg-background/60 px-2 font-ui text-xs font-medium text-foreground transition-[background-color,border-color,scale] duration-(--lh-duration) hover:bg-muted/40 active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 disabled:opacity-40 cursor-pointer"
 							title="Re-run AI topic assignment on graph nodes"
 						>
 							<RefreshCwIcon className={cn("size-3 text-muted-foreground", refreshing && "animate-spin text-foreground")} />

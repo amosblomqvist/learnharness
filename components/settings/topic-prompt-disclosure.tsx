@@ -39,7 +39,7 @@ export function TopicPromptDisclosure({
 		<div
 			data-testid="disclosure-topic-custom-prompt"
 			className={cn(
-				"rounded-lg border transition-colors duration-200 ease-out",
+				"rounded-lg border transition-colors duration-(--lh-duration-200) ease-out",
 				isOpen
 					? "border-border bg-card/40"
 					: "border-border bg-background/30 hover:bg-muted/15"
@@ -59,7 +59,7 @@ export function TopicPromptDisclosure({
 						stroke="currentColor"
 						strokeWidth="1.5"
 						className={cn(
-							"size-3.5 text-muted-foreground transition-transform duration-200 ease-out",
+							"size-3.5 text-muted-foreground transition-transform duration-(--lh-duration-200) ease-out",
 							isOpen ? "rotate-90 text-foreground" : "text-muted-foreground/60"
 						)}
 						aria-hidden="true"

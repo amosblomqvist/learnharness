@@ -117,7 +117,7 @@ export function SettingsSegmentedControl<T extends string>({ label, options, val
 		{options.map(option => <button key={option.value} type="button" role="radio" aria-checked={option.value === value}
 			data-testid={testidPrefix ? `${testidPrefix}-${option.value}` : undefined} data-option-value={option.value}
 			disabled={disabled || option.disabled} onClick={() => onChange(option.value)}
-			className={cn("h-8 rounded-[10px] px-3 text-sm font-medium transition-colors",
+			className={cn("h-8 rounded-(--lh-radius-lg-in2) px-3 text-sm font-medium transition-colors",
 				option.value === value ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
 			{option.label}
 		</button>)}

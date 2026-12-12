@@ -221,7 +221,7 @@ function StyleCard({ style, selected, onSelect, onEdit, onDuplicate, onDelete }:
 				title={style.description}
 				onClick={onSelect}
 				className={cn(
-					"flex h-10 w-full cursor-pointer flex-col justify-center rounded-xl border bg-card pr-8 pl-3 text-left transition-[background-color,border-color,box-shadow] duration-150 ease-out motion-reduce:transition-none focus-visible:ring-1 focus-visible:ring-foreground/40 focus-visible:outline-none",
+					"flex h-10 w-full cursor-pointer flex-col justify-center rounded-xl border bg-card pr-8 pl-3 text-left transition-[background-color,border-color,box-shadow] duration-(--lh-duration) ease-out motion-reduce:transition-none focus-visible:ring-1 focus-visible:ring-foreground/40 focus-visible:outline-none",
 					selected ? "border-primary bg-accent" : "border-border hover:bg-accent/60",
 				)}
 			>

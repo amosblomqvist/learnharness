@@ -37,7 +37,7 @@ export function NotesPanel() {
 			aria-hidden={!visible}
 			inert={!visible}
 			style={{ width: visible ? width : 0 }}
-			className={`relative shrink-0 overflow-hidden ${mounted ? "transition-[width] duration-200" : ""}`}
+			className={`relative shrink-0 overflow-hidden ${mounted ? "transition-[width] duration-(--lh-duration-200)" : ""}`}
 		>
 			<div
 				role="separator"
@@ -109,7 +109,7 @@ export function NotesChip() {
 	return (
 		<div
 			className={cn(
-				"flex items-center shrink-0 overflow-hidden transition-[max-width,opacity,margin] duration-200 ease-in-out",
+				"flex items-center shrink-0 overflow-hidden transition-[max-width,opacity,margin] duration-(--lh-duration-200) ease-in-out",
 				visible ? "max-w-0 opacity-0 pointer-events-none -mr-1" : "max-w-36 opacity-100 mr-0",
 			)}
 		>

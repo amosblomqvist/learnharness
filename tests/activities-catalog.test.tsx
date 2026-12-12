@@ -1018,8 +1018,8 @@ describe("Activities Phase 5: Catalog and Mode Launcher", () => {
 			const dialogLaunchBtn = dom.document.querySelector('[data-testid="activities-readme-launch-button"]') as HTMLButtonElement;
 			assert.ok(dialogLaunchBtn, "Dialog launch button present");
 			assert.ok(dialogLaunchBtn.className.includes("translate-y-0"), "Launch pill is visible on open");
-			assert.ok(dialogLaunchBtn.className.includes("delay-[50ms]"), "Launch pill has delay-[50ms] for natural movement");
-			assert.ok(dialogLaunchBtn.className.includes("duration-300"), "Launch pill has duration-300 for smooth transition");
+			assert.ok(dialogLaunchBtn.className.includes("delay-[calc(var(--lh-duration)/3)]"), "Launch pill has a 50ms delay for natural movement");
+			assert.ok(dialogLaunchBtn.className.includes("duration-(--lh-duration-300)"), "Launch pill has a 300ms duration for smooth transition");
 
 			// Scroll down into middle hides pill
 			const scrollArea = dialog.querySelector(".overflow-y-auto") as HTMLDivElement;

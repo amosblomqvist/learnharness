@@ -708,7 +708,7 @@ export function ChainTableBody({
 						data-testid="chains-group-by-sources"
 						onClick={() => setGroupBy("sources")}
 						className={cn(
-							"flex items-center gap-1.5 rounded-[6px] px-2 py-1 transition-colors cursor-pointer",
+							"flex items-center gap-1.5 rounded-(--lh-radius-md-in2) px-2 py-1 transition-colors cursor-pointer",
 							groupBy === "sources"
 								? "bg-background text-foreground shadow-xs font-semibold"
 								: "text-muted-foreground hover:text-foreground"
@@ -723,7 +723,7 @@ export function ChainTableBody({
 						data-testid="chains-group-by-topics"
 						onClick={() => setGroupBy("topics")}
 						className={cn(
-							"flex items-center gap-1.5 rounded-[6px] px-2 py-1 transition-colors cursor-pointer",
+							"flex items-center gap-1.5 rounded-(--lh-radius-md-in2) px-2 py-1 transition-colors cursor-pointer",
 							groupBy === "topics"
 								? "bg-background text-foreground shadow-xs font-semibold"
 								: "text-muted-foreground hover:text-foreground"

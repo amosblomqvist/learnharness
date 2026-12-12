@@ -263,7 +263,7 @@ export function SidebarToggle() {
 	return (
 		<span
 			className={cn(
-				"sidebar-motion lh-no-drag relative flex h-9 shrink-0 overflow-hidden duration-200",
+				"sidebar-motion lh-no-drag relative flex h-9 shrink-0 overflow-hidden duration-(--lh-duration-200)",
 				open ? "w-0 -mr-3" : "w-9 mr-0 lh-closed-toggle",
 			)}
 		>
@@ -275,7 +275,7 @@ export function SidebarToggle() {
 				aria-hidden={open}
 				tabIndex={open ? -1 : 0}
 				onClick={toggle}
-				className={cn("sidebar-motion duration-200", open ? "pointer-events-none opacity-0" : "opacity-100")}
+				className={cn("sidebar-motion duration-(--lh-duration-200)", open ? "pointer-events-none opacity-0" : "opacity-100")}
 			>
 				{/* Owner, round 6: size-4, SAME as the close glyph — the toggle
 				    must not grow when the sidebar is closed (it did: size-5 here).
@@ -1462,10 +1462,10 @@ export function SessionsSidebar({
 								e.stopPropagation();
 								toggleFolder(folder.id);
 							}}
-							className="flex size-4 shrink-0 items-center justify-center rounded-[6px] text-muted-foreground/70 hover:text-foreground"
+							className="flex size-4 shrink-0 items-center justify-center rounded-(--lh-radius-md-in2) text-muted-foreground/70 hover:text-foreground"
 						>
 							<ChevronRightIcon
-								className={cn("size-3.5 transition-transform duration-150", open && "rotate-90")}
+								className={cn("size-3.5 transition-transform duration-(--lh-duration)", open && "rotate-90")}
 							/>
 						</button>
 					) : (
@@ -1486,7 +1486,7 @@ export function SessionsSidebar({
 
 					<span
 						aria-label={`${count} ${count === 1 ? "item" : "items"}`}
-						className="text-[10px] tabular-nums font-mono text-muted-foreground/60 px-1 py-0.2 rounded-[6px] bg-muted/30 shrink-0 select-none"
+						className="text-[10px] tabular-nums font-mono text-muted-foreground/60 px-1 py-0.2 rounded-(--lh-radius-md-in2) bg-muted/30 shrink-0 select-none"
 					>
 						{count}
 					</span>
@@ -1499,7 +1499,7 @@ export function SessionsSidebar({
 							e.stopPropagation();
 							openFolderContext(e, folder);
 						}}
-						className="hidden group-hover:flex group-focus-within:flex size-5 shrink-0 items-center justify-center rounded-[6px] text-muted-foreground transition-colors hover:bg-accent/80 hover:text-foreground cursor-pointer ml-1"
+						className="hidden group-hover:flex group-focus-within:flex size-5 shrink-0 items-center justify-center rounded-(--lh-radius-md-in2) text-muted-foreground transition-colors hover:bg-accent/80 hover:text-foreground cursor-pointer ml-1"
 					>
 						<MoreVerticalIcon className="size-3" />
 					</button>
@@ -1516,7 +1516,7 @@ export function SessionsSidebar({
 
 	return (
 		<aside
-			className={cn("sidebar-motion shrink-0 overflow-hidden duration-200", open ? "w-72" : "w-0")}
+			className={cn("sidebar-motion shrink-0 overflow-hidden duration-(--lh-duration-200)", open ? "w-72" : "w-0")}
 			aria-hidden={!open}
 		>
 			<div className="flex h-full w-72 flex-col border-r bg-background">
@@ -1664,7 +1664,7 @@ export function SessionsSidebar({
 									data-testid={`kind-filter-${f}`}
 									onClick={() => setFilter(f)}
 									className={cn(
-										"lh-pill flex-1 [--bw:0px] [--pill:1.375rem] text-xs font-medium transition-[color,background-color,box-shadow,scale] duration-150 ease-out active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100 cursor-pointer flex items-center justify-center focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+										"lh-pill flex-1 [--bw:0px] [--pill:1.375rem] text-xs font-medium transition-[color,background-color,box-shadow,scale] duration-(--lh-duration) ease-out active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100 cursor-pointer flex items-center justify-center focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
 										kindFilter === f
 											? "bg-accent text-foreground font-semibold shadow-xs"
 											: "text-muted-foreground hover:text-foreground hover:bg-muted/30",
@@ -1696,7 +1696,7 @@ export function SessionsSidebar({
 									<span className="min-w-0 flex-1 truncate">All Archived</span>
 									<span
 										aria-label={`${archivedChats.length} ${archivedChats.length === 1 ? "item" : "items"}`}
-										className="text-xs tabular-nums text-muted-foreground/70 px-1.5 py-0.5 rounded-[6px] bg-muted/30"
+										className="text-xs tabular-nums text-muted-foreground/70 px-1.5 py-0.5 rounded-(--lh-radius-md-in2) bg-muted/30"
 									>
 										{archivedChats.length}
 									</span>
@@ -1716,7 +1716,7 @@ export function SessionsSidebar({
 									<span className="min-w-0 flex-1 truncate">Unorganized</span>
 									<span
 										aria-label={`${unorganizedArchivedChatsCount} ${unorganizedArchivedChatsCount === 1 ? "item" : "items"}`}
-										className="text-xs tabular-nums text-muted-foreground/70 px-1.5 py-0.5 rounded-[6px] bg-muted/30"
+										className="text-xs tabular-nums text-muted-foreground/70 px-1.5 py-0.5 rounded-(--lh-radius-md-in2) bg-muted/30"
 									>
 										{unorganizedArchivedChatsCount}
 									</span>
@@ -1877,7 +1877,7 @@ export function SessionsSidebar({
 										setIsNewMenuOpen(false);
 										void newSession();
 									}}
-									className="lh-new-session-option group flex items-start gap-2.5 rounded-lg p-2 text-left transition-[background-color,color,scale] duration-150 hover:bg-accent cursor-pointer active:scale-[0.99] motion-reduce:transition-none motion-reduce:active:scale-100"
+									className="lh-new-session-option group flex items-start gap-2.5 rounded-lg p-2 text-left transition-[background-color,color,scale] duration-(--lh-duration) hover:bg-accent cursor-pointer active:scale-[0.99] motion-reduce:transition-none motion-reduce:active:scale-100"
 								>
 									<div className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-muted/40 group-hover:bg-accent-foreground/10 transition-colors">
 										<GraduationCapIcon className="size-3.5 text-foreground/80" />
@@ -1895,7 +1895,7 @@ export function SessionsSidebar({
 										setIsNewMenuOpen(false);
 										router.push("/chat/new?mode=practice");
 									}}
-									className="lh-new-session-option group flex items-start gap-2.5 rounded-lg p-2 text-left transition-[background-color,color,scale] duration-150 hover:bg-accent cursor-pointer active:scale-[0.99] motion-reduce:transition-none motion-reduce:active:scale-100"
+									className="lh-new-session-option group flex items-start gap-2.5 rounded-lg p-2 text-left transition-[background-color,color,scale] duration-(--lh-duration) hover:bg-accent cursor-pointer active:scale-[0.99] motion-reduce:transition-none motion-reduce:active:scale-100"
 								>
 									<div className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-muted/40 group-hover:bg-accent-foreground/10 transition-colors">
 										<DumbbellIcon className="size-3.5 text-foreground/80" />

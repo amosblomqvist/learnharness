@@ -197,7 +197,7 @@ export function AttachFilesButton({ editorRef, sourceDocuments }: { editorRef: R
 					aria-expanded={open}
 					data-testid="attach-files"
 					onClick={() => { if (canOpenMenu) { setNotice(""); setOpen(!open); } }}
-					className="flex size-10 shrink-0 items-center justify-center rounded-[10px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-disabled:cursor-default aria-disabled:opacity-40 aria-disabled:hover:bg-transparent aria-disabled:hover:text-muted-foreground"
+					className="flex size-10 shrink-0 items-center justify-center rounded-(--lh-radius-2xl-in6) text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-disabled:cursor-default aria-disabled:opacity-40 aria-disabled:hover:bg-transparent aria-disabled:hover:text-muted-foreground"
 				>
 					<PaperclipIcon className="size-4" />
 				</button>
