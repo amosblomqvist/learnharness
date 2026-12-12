@@ -4,11 +4,11 @@
  * graph, the entry point itself; search + settings render only when the
  * snapshot has nodes (dead controls are lies — the honesty principle).
  * GraphChromeRow is the pure seam (the DeleteNodeBody pattern): SSR of
- * both states pins the ruling. Fetches don't run under renderToStaticMarkup
- * (effects never fire), so these pins exercise the component directly.
+ * both states pins the ruling. A mounted GraphView additionally checks the
+ * transition from an unknown graph to a failed or genuinely empty one.
  */
 
-import React from "react";
+import React, { act } from "react";
 (globalThis as Record<string, unknown>).React = React;
 
 import assert from "node:assert/strict";
@@ -16,9 +16,11 @@ import { describe, it } from "node:test";
 import { createElement } from "react";
 import { parseHTML } from "linkedom";
 import { renderWithInteractionLayers as renderToStaticMarkup } from "./interaction-layer-render.tsx";
-import { GraphChromeRow, GraphView, NodeCardText, observeNodeCardPosition } from "../components/graph-view.tsx";
+import { GraphChromeRow, GraphEmptyState, GraphView, NodeCardText, observeNodeCardPosition } from "../components/graph-view.tsx";
 import type { GraphRenderSettings } from "../components/graph-canvas.ts";
 import { ServerEventsProvider } from "../components/server-events.tsx";
+import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
+import type { GraphSnapshot } from "../src/core/index.ts";
 
 /** Ref doubles — the SSR harness never attaches them. */
 const ref = { current: null };
@@ -50,11 +52,89 @@ describe("GraphChromeRow — the empty-graph ruling (owner, 2026-09-25)", () => 
 		assert.equal(html.split("graph-chrome-fade-in").length - 1, 1, "only the inventory button has the appearance animation");
 	});
 
-	it("empty graph uses the same session-first lead and secondary material guidance as home", () => {
+	it("before the first graph answer, no empty-graph prompt shows (it would flash over a populated graph)", () => {
 		const html = renderToStaticMarkup(createElement(ServerEventsProvider, { children: createElement(GraphView, {}) }));
+		assert.ok(!html.includes("Start a session to begin learning."));
+		assert.ok(html.includes('aria-busy="true"'));
+	});
+
+	it("empty graph uses the same session-first lead and secondary material guidance as home", () => {
+		const html = renderToStaticMarkup(createElement(GraphEmptyState));
 		assert.ok(html.includes("<p>Start a session to begin learning.</p>"));
 		assert.ok(html.includes("Attach your material with the paperclip or drag and drop.</p>"));
 		assert.ok(!html.includes("import notes to build"));
+	});
+
+	it("only a successful empty snapshot shows the empty-graph prompt", async (t) => {
+		const dom = parseHTML("<html><body><div id='root'></div></body></html>");
+		const empty: GraphSnapshot = {
+			nodes: [], propositions: [], edges: [], logicalEdges: [], impLinks: [], chains: [],
+			sessions: {}, fileSources: {}, nodeSessions: {}, clusters: [],
+		};
+		const requests: Array<{ resolve: (response: Response) => void; reject: (error: Error) => void }> = [];
+		const globals = {
+			window: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement,
+			Element: dom.window.Element, Node: dom.window.Node, IS_REACT_ACT_ENVIRONMENT: true,
+			fetch: async (input: unknown) => {
+				switch (String(input)) {
+					case "/api/graph": return new Promise<Response>((resolve, reject) => requests.push({ resolve, reject }));
+					case "/api/graph/render-settings": return Response.json({});
+					case "/api/graph/status": return Response.json({ runs: [] });
+					case "/api/graph/costs": return Response.json(null);
+					case "/api/graph/sources": return new Response(null, { status: 503 });
+					default: throw new Error(`Unexpected fixture fetch: ${input}`);
+				}
+			},
+		};
+		const saved = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+		for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+		t.mock.method(console, "error", () => {});
+		const { createRoot } = await import("react-dom/client");
+		const host = document.getElementById("root")!;
+		const root = createRoot(host);
+		const prompt = "Start a session to begin learning.";
+		const failure = "Unable to load knowledge graph.";
+		const refresh = async () => {
+			await act(async () => window.dispatchEvent(new dom.window.Event("lh:graph-revision")));
+			return requests.at(-1)!;
+		};
+		try {
+			await act(async () => root.render(
+				<InteractionLayersProvider><ServerEventsProvider connect={() => ({ close() {}, onOpen() {}, onEvent() {} })}>
+					<GraphView />
+				</ServerEventsProvider></InteractionLayersProvider>,
+			));
+			assert.equal(requests.length, 1);
+			assert.ok(host.querySelector('[aria-busy="true"]'));
+			assert.ok(!host.textContent?.includes(prompt));
+			await act(async () => requests[0]!.resolve(Response.json({ error: "Unavailable" }, { status: 503 })));
+			assert.ok(host.textContent?.includes(failure));
+			assert.ok(!host.textContent?.includes(prompt));
+			assert.equal(host.querySelector('[aria-busy="true"]'), null);
+
+			const rejected = await refresh();
+			await act(async () => rejected.reject(new Error("Offline")));
+			assert.ok(host.textContent?.includes(failure));
+			assert.ok(!host.textContent?.includes(prompt));
+
+			const recovered = await refresh();
+			await act(async () => recovered.resolve(Response.json(empty)));
+			assert.ok(host.textContent?.includes(prompt));
+			assert.ok(!host.textContent?.includes(failure));
+			assert.equal(host.querySelector('[aria-busy="true"]'), null);
+
+			const refetch = await refresh();
+			assert.ok(host.textContent?.includes(prompt), "keep the known empty snapshot while refreshing");
+			await act(async () => refetch.resolve(Response.json({ error: "Unavailable" }, { status: 503 })));
+			assert.ok(host.textContent?.includes(prompt), "a failed refresh does not discard the last snapshot");
+			assert.ok(!host.textContent?.includes(failure));
+		} finally {
+			await act(async () => root.unmount());
+			t.mock.restoreAll();
+			for (const [key, descriptor] of saved) {
+				if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
+			}
+		}
 	});
 
 	it("POPULATED graph: all four render, the gated trio carries the fade", () => {

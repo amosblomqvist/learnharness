@@ -21,6 +21,7 @@ import type {
 	BackgroundModelRole,
 	CompactionSettings,
 	CustomModelOverride,
+	DisclosureKind,
 	GeneralSettings,
 	DictationSettings,
 	GraphSettings,
@@ -28,10 +29,11 @@ import type {
 	ModelSlot,
 	RoleModelOverride,
 } from "../core/settings.ts";
-import { BACKGROUND_MODEL_ROLES, CACHE_RETENTIONS, COMPACTION_THRESHOLD_FLOOR, CUSTOM_MODEL_PIN_FLOOR, EXTRACTION_CHUNK_TOKENS_FLOOR, isTranscriptMaxWidth, MODEL_SLOTS, TRANSCRIPT_WIDTH_MAX_REM, TRANSCRIPT_WIDTH_MIN_REM } from "../core/settings.ts";
+import { BACKGROUND_MODEL_ROLES, CACHE_RETENTIONS, COMPACTION_THRESHOLD_FLOOR, CUSTOM_MODEL_PIN_FLOOR, DISCLOSURE_KINDS, EXTRACTION_CHUNK_TOKENS_FLOOR, isTranscriptMaxWidth, MODEL_SLOTS, TRANSCRIPT_WIDTH_MAX_REM, TRANSCRIPT_WIDTH_MIN_REM } from "../core/settings.ts";
 import { WRITABLE_TOOL_KEYS } from "../core/pending.ts";
 import { isSearchEngineId, SEARCH_ENGINES } from "../core/search.ts";
-import { isDictationLanguage } from "../core/dictation.ts";
+import { isDictationLanguage, isDictationEngineId, isGroqDictationModel } from "../core/dictation.ts";
+import { normalizeBaseUrl, sanitizeDictationSettings } from "../core/settings.ts";
 import { parseFileAccessSettings } from "../core/file-access.ts";
 
 /** Parsed-or-rejected — `ok: false` carries the 400's error message. */
@@ -104,6 +106,11 @@ export function parseClaudeCodeSettingsBody(body: unknown): SettingsBodyResult<{
 	if (raw.enabled === undefined) return { ok: true, settings: {} };
 	if (typeof raw.enabled !== "boolean") return { ok: false, error: "enabled must be a boolean" };
 	return { ok: true, settings: { enabled: raw.enabled } };
+}
+
+/** antigravity: explicit app-wide opt-in. Empty section resets to off. */
+export function parseAntigravitySettingsBody(body: unknown): SettingsBodyResult<{ enabled?: boolean }> {
+	return parseClaudeCodeSettingsBody(body);
 }
 
 /** agent.models: only the six known background roles; each override's
@@ -239,7 +246,8 @@ function parseHexOrNull(value: unknown, field: string): { color?: string | null;
 }
 
 /** appearance: { theme?, background?, colors?, fontFamily?,
- *  proseFontSize?, codeLigatures?, sessionNameSerif?, compactSessionList?, mdRendering? } —
+ *  proseFontSize?, codeLigatures?, sessionNameSerif?, compactSessionList?, mdRendering?,
+ *  expandByDefault? } —
  *  `theme` is shape-checked here (slug); whether it EXISTS is the route's check. */
 export function parseAppearanceSettingsBody(body: unknown): SettingsBodyResult<AppearanceSettings> {
 	const raw = asRecord(body);
@@ -344,6 +352,19 @@ export function parseAppearanceSettingsBody(body: unknown): SettingsBodyResult<A
 			rendering.italicColor = parsed.color ?? null;
 		}
 		if (Object.keys(rendering).length) settings.mdRendering = rendering;
+	}
+	if (raw.expandByDefault !== undefined) {
+		const stored = asRecord(raw.expandByDefault);
+		if (!stored) return { ok: false, error: "expandByDefault must be an object" };
+		const expandByDefault: NonNullable<AppearanceSettings["expandByDefault"]> = {};
+		for (const [kind, open] of Object.entries(stored)) {
+			if (!(DISCLOSURE_KINDS as readonly string[]).includes(kind)) {
+				return { ok: false, error: `unknown expandByDefault kind "${kind}" (supported: ${DISCLOSURE_KINDS.join(", ")})` };
+			}
+			if (typeof open !== "boolean") return { ok: false, error: `expandByDefault.${kind} must be a boolean` };
+			expandByDefault[kind as DisclosureKind] = open;
+		}
+		settings.expandByDefault = expandByDefault;
 	}
 	return { ok: true, settings };
 }
@@ -460,13 +481,16 @@ export function parseCompactionSettingsBody(body: unknown): SettingsBodyResult<C
 	return { ok: true, settings };
 }
 
-/** dictation: { language?: one of Nova-3's supported language codes } */
+/** Dictation preferences replace the whole section, like other settings. */
 export function parseDictationSettingsBody(body: unknown): SettingsBodyResult<DictationSettings> {
 	const raw = asRecord(body);
 	if (!raw) return { ok: false, error: "Invalid JSON body" };
-	if (raw.language === undefined) return { ok: true, settings: {} };
-	if (!isDictationLanguage(raw.language)) return { ok: false, error: "Unsupported dictation language" };
-	return { ok: true, settings: { language: raw.language } };
+	if (raw.language !== undefined && !isDictationLanguage(raw.language)) return { ok: false, error: "Unsupported dictation language" };
+	if (raw.engine !== undefined && !isDictationEngineId(raw.engine)) return { ok: false, error: "Unsupported dictation engine" };
+	if (raw.groqModel !== undefined && !isGroqDictationModel(raw.groqModel)) return { ok: false, error: "Unsupported Groq dictation model" };
+	if (raw.customBaseUrl !== undefined && (typeof raw.customBaseUrl !== "string" || raw.customBaseUrl.length > 2048 || (raw.customBaseUrl.trim() && !normalizeBaseUrl(raw.customBaseUrl)))) return { ok: false, error: "Invalid transcription server base URL" };
+	if (raw.customModel !== undefined && (typeof raw.customModel !== "string" || raw.customModel.length > 256)) return { ok: false, error: "Invalid transcription model name" };
+	return { ok: true, settings: sanitizeDictationSettings(raw) };
 }
 
 /** The custom endpoint's per-model pins (PATCH /api/custom-provider): the
@@ -520,6 +544,7 @@ export const SETTINGS_SECTIONS = {
 	models: parseModelsSettingsBody,
 	dictation: parseDictationSettingsBody,
 	claudeCode: parseClaudeCodeSettingsBody,
+	antigravity: parseAntigravitySettingsBody,
 } as const;
 
 export type SettingsSectionName = keyof typeof SETTINGS_SECTIONS;

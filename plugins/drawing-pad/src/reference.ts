@@ -45,7 +45,7 @@ export function mountReference(root: HTMLElement, ctx: PluginFrontendContext, re
     const row = document.createElement("div"); row.className = "drawing-pad-reference-option";
     const mark = document.createElement("span"); mark.className = "drawing-pad-reference-mark";
     mark.dataset.multiple = String(reference.multiple);
-    const body = document.createElement("div");
+    const body = document.createElement("div"); body.className = "drawing-pad-reference-option-body";
     row.append(mark, body); root.append(row);
     markdown(body, option.label, "drawing-pad-reference-option-label");
     if (option.description) markdown(body, option.description, "drawing-pad-reference-description");
