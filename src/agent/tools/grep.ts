@@ -130,6 +130,7 @@ export const grepTool: AgentTool<typeof grepInput> = {
 			const rel = multiRoot ? filePath : isDirectory
 				? path.relative(searchPath, filePath).split(path.sep).join("/")
 				: path.basename(filePath);
+			const outputIndexByLine = new Map<number, number>();
 
 			for (let i = 0; i < lines.length; i++) {
 				if (regex.test(lines[i]!)) {
@@ -141,10 +142,17 @@ export const grepTool: AgentTool<typeof grepInput> = {
 					const start = contextValue > 0 ? Math.max(1, i + 1 - contextValue) : i + 1;
 					const end = contextValue > 0 ? Math.min(lines.length, i + 1 + contextValue) : i + 1;
 					for (let current = start; current <= end; current++) {
+						const existing = outputIndexByLine.get(current);
+						if (existing !== undefined && current !== i + 1) continue;
 						const { text, wasTruncated } = truncateGrepLine(lines[current - 1] ?? "");
 						if (wasTruncated) linesTruncated = true;
 						// pi's format: ':' for match lines, '-' for context lines.
-						outLines.push(current === i + 1 ? `${rel}:${current}: ${text}` : `${rel}-${current}- ${text}`);
+						const rendered = current === i + 1 ? `${rel}:${current}: ${text}` : `${rel}-${current}- ${text}`;
+						if (existing !== undefined) outLines[existing] = rendered;
+						else {
+							outputIndexByLine.set(current, outLines.length);
+							outLines.push(rendered);
+						}
 					}
 				}
 			}
