@@ -20,10 +20,24 @@ function toImageBlock(image: ImageContent): ClaudeContentBlock {
 function getLabelledParts(label: string, content: string | (TextContent | ImageContent)[]): ReplayPart[] {
 	if (typeof content === "string") return [`${label}\n${content}`];
 
-	const text = content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n");
-	const images = content.filter((block) => block.type === "image");
-
-	return [text ? `${label}\n${text}` : label, ...images];
+	const parts: ReplayPart[] = [];
+	let prefix = label;
+	let pendingText: string[] = [];
+	const flush = () => {
+		const text = pendingText.join("\n");
+		if (prefix || text) parts.push(text ? (prefix ? `${prefix}\n${text}` : text) : prefix);
+		prefix = "";
+		pendingText = [];
+	};
+	for (const block of content) {
+		if (block.type === "text") pendingText.push(block.text);
+		else {
+			flush();
+			parts.push(block);
+		}
+	}
+	flush();
+	return parts;
 }
 
 function getReplayParts(message: Message): ReplayPart[] {

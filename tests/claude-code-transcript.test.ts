@@ -131,6 +131,32 @@ test("images in user and tool-result content become base64 image blocks", () => 
 	]);
 });
 
+for (const role of ["user", "toolResult"] as const) {
+	test(`CLI replay preserves interleaved page labels and images in ${role} content`, () => {
+		const content: UserMessage["content"] = [
+			{ type: "text", text: "Page 1" },
+			{ type: "text", text: "First-page hint" },
+			{ type: "image", data: "AAAA", mimeType: "image/png" },
+			{ type: "text", text: "Page 2" },
+			{ type: "image", data: "BBBB", mimeType: "image/jpeg" },
+			{ type: "text", text: "End of pages" },
+		];
+		const messages: Message[] = [
+			user("Read the pages"),
+			role === "user" ? user(content) : toolResult("pdf_render", content),
+			user("Compare them"),
+		];
+		const emitted: ReturnType<typeof toClaudeInput>["userContent"] = JSON.parse(toStreamJsonLine(toClaudeInput(messages).userContent)).message.content;
+		const labels = new Set(["Page 1", "First-page hint", "Page 2", "End of pages"]);
+		// Cache segmentation can change text-block boundaries. The page labels,
+		// hints and images must retain their order across those boundaries.
+		const sequence = emitted.flatMap((block) => block.type === "image"
+			? [`image:${block.source.media_type}:${block.source.data}`]
+			: block.text.split("\n").filter((text) => labels.has(text)));
+		assert.deepEqual(sequence, ["Page 1", "First-page hint", "image:image/png:AAAA", "Page 2", "image:image/jpeg:BBBB", "End of pages"]);
+	});
+}
+
 test("transcript ending on a tool result renders as history with no trailing user turn", () => {
 	const messages: Message[] = [
 		user("open notes.md"),
