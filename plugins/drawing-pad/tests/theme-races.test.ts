@@ -128,7 +128,7 @@ it("a genuine reopen preserves unfinished original work and newer edits protecte
   try {
     const captured = f.sheets.capture(f.state)!;
     f.sheets.update(f.state, [...captured.draft.strokes, ...captured.draft.strokes]);
-    f.sheets.setPan(f.state, { x: 17, y: -23 });
+    f.sheets.setCamera(f.state, { x: 17, y: -23 });
     const latest = f.state.draft!;
     await f.toggle(); f.sheets.accepted(captured);
     await f.toggle({ type: "text" });
@@ -159,11 +159,11 @@ it("DP-IR-2: a fresh new-problem sheet pairs its current background and ink desp
   try {
     await f.theme("light", "light"); assert.equal(f.probe.renders.length, 1); const oldId = f.state.draft!.id;
     f.sheets.observePoses(f.state, ["new-problem"]); f.create("light", "#ffffff", "NEW PROBLEM");
-    f.sheets.setPan(f.state, { x: 17, y: -23 });
+    f.sheets.setCamera(f.state, { x: 17, y: -23 });
     const fresh = f.sheets.capture(f.state)!; assert.notEqual(fresh.draft.id, oldId);
     assert.equal(fresh.draft.backgroundColor, "#ffffff"); assert.equal(fresh.color, "#000000", "new light paper must never be published with old dark-mode white ink");
     f.probe.renders[0]!.reject(new Error("Obsolete old-reference render failed")); await settle();
-    f.sheets.setPan(f.state, { x: 18, y: -24 }); await settle();
+    f.sheets.setCamera(f.state, { x: 18, y: -24 }); await settle();
     const retained = f.sheets.capture(f.state)!;
     assert.equal(retained.draft.id, fresh.draft.id); assert.equal(retained.draft.background, "reference-light"); assert.equal(retained.color, "#000000");
     assert.equal(retained.draft.reference!.question, "NEW PROBLEM"); assert.equal(retained.draft.strokes.length, 1);
@@ -176,7 +176,7 @@ it("DP-IR-3: accepted active-mode ink immediately recolors a current draft despi
   try {
     await f.theme("light", "light"); assert.equal(f.probe.renders.length, 1);
     f.sheets.observePoses(f.state, ["new-problem"]); f.create("light", "#ffffff", "NEW PROBLEM");
-    f.sheets.setPan(f.state, { x: 17, y: -23 });
+    f.sheets.setCamera(f.state, { x: 17, y: -23 });
     const before = f.sheets.capture(f.state)!;
     assert.equal(before.color, "#000000");
     f.notify({ revision: 1, darkInkColor: "#ffffff", lightInkColor: "#7654ab", imageScale: 50 });
@@ -186,7 +186,7 @@ it("DP-IR-3: accepted active-mode ink immediately recolors a current draft despi
     assert.equal(accepted.draft.color, "#7654ab"); assert.equal(accepted.draft.revision, before.draft.revision + 1);
     assert.equal(before.color, "#000000"); assert.equal(before.draft.color, "#000000", "existing attempts remain immutable");
     f.probe.renders[0]!.reject(new Error("Obsolete old-reference render failed")); await settle();
-    f.sheets.setPan(f.state, { x: 18, y: -24 }); await settle();
+    f.sheets.setCamera(f.state, { x: 18, y: -24 }); await settle();
     const retained = f.sheets.capture(f.state)!;
     assert.equal(retained.color, "#7654ab"); assert.equal(retained.draft.backgroundColor, "#ffffff");
     assert.equal(retained.draft.id, before.draft.id); assert.equal(retained.draft.reference!.question, "NEW PROBLEM");
