@@ -150,15 +150,17 @@ export function accumulateJobUsage(
 
 /**
  * THE ASYNC PROTOCOL — "ack now, steer later" (the pi sub-agents model,
- * vision §2.5):
+ * vision §2.5), with `pdf` running inline-awaited (#1315):
  *
- *  1. Job tools (research / demo / visual / pdf) are SERVER-EXECUTED. The model
- *     calls one MID-TURN; execute creates the job record, fires the
- *     background runner, and resolves IMMEDIATELY with an acknowledgement
- *     ("dispatched — continue your turn"). The teacher's turn does NOT end
- *     at the call: it keeps teaching, may dispatch other independent jobs
- *     (full parallelism), and ends whenever it ends. The tool part's output
- *     is the ack, forever.
+ *  1. Job tools (research / demo / visual / pdf) are SERVER-EXECUTED.
+ *     research / demo / visual resolve IMMEDIATELY with an acknowledgement
+ *     ("dispatched — continue your turn"): the teacher's turn does NOT end
+ *     at the call and the result arrives later as a steer message.
+ *     pdf creates a tracked job record too (live progress + abort), but
+ *     awaits the PDF-reading sub-agent inline and returns its brief (or
+ *     failure / abort notice) directly as the tool result before the turn
+ *     continues — parallel pdf calls in one turn run concurrently and all
+ *     finish before teaching resumes.
  *
  *  2. The background runner (src/agent/subagents/runner.ts) runs the kind's
  *     sub-agent loop — isolated context, modelFor(role), the
@@ -402,6 +404,16 @@ function steerText(kind: JobKind, result: JobResult): string {
 	return `The figure is drawn, verified by inspection, and rendered in the lesson. Maker notes: ${
 		(result as VisualResult).notes ?? "(none)"
 	}.\nReference its elements as you teach.`;
+}
+
+/** Format an inline-awaited PDF tool result (success or failure brief) for the model. */
+export function formatPdfToolResult(result: PdfResult): string {
+	return steerText("pdf", result);
+}
+
+/** Format an inline-awaited PDF abort notice for the model. */
+export function formatPdfAbortText(): string {
+	return abortText("pdf");
 }
 
 /**

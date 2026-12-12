@@ -70,7 +70,7 @@ import {
 import type { TurnInput, UserSteerInput } from "../core/input-events.ts";
 import { hasUnresolvedQuestion, endsInDismissal, endsInQuestionRecovery, newUserSteer, probeHandoffOwed, type LhMessage } from "../core/native-messages.ts";
 import { prepareSubmissionImages, submissionImagePolicyKey } from "./submission-images.ts";
-import { fireJobAbort, isJobLive } from "../agent/subagents/aborts.ts";
+import { fireJobAbort, isJobInline, isJobLive } from "../agent/subagents/aborts.ts";
 import { stores, effectiveSettings } from "./stores.ts";
 import { resolveConversationSpec } from "../core/settings-resolution.ts";
 import { connectionBackgroundAllowed, isSubscriptionProvider, onSubscriptionChange } from "../agent/subscription-connections.ts";
@@ -466,14 +466,17 @@ export function abortJob(jobId: string): AbortOutcome {
 		return { ok: false, reason: "not_running" };
 	}
 
+	const inline = isJobInline(jobId);
 	stores.jobStore.updateJob(jobId, {
 		status: "error", error: "Aborted by learner", activity: "aborted",
-		delivery: { kind: "abort", status: "pending" },
+		delivery: { kind: "abort", status: inline ? "delivered" : "pending" },
 	});
 	fireJobAbort(jobId);
-	void deliverJobResult(buildAbortSteer(job)).catch(() => {
-		/* The saved pending abort notice remains owned by the session. */
-	});
+	if (!inline) {
+		void deliverJobResult(buildAbortSteer(job)).catch(() => {
+			/* The saved pending abort notice remains owned by the session. */
+		});
+	}
 	return { ok: true };
 }
 
