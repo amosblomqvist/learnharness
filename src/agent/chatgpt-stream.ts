@@ -20,6 +20,7 @@ export function chatGPTStreamError(message: string): string {
 	if (/cancel|abort|closed|disconnect/i.test(message)) return "ChatGPT request cancelled or connection closed. No API-key fallback was used.";
 	if (/catalog|model/.test(message)) return "The selected model is unavailable for this ChatGPT account. Refresh Providers and explicitly choose an available model. No API-key fallback was used.";
 	if (/incomplete|terminal|interrupted|stop reason/.test(message)) return "ChatGPT returned an incomplete response. Retry when ready; no API-key fallback was used.";
+	if (/\b400\b|invalid_request|bad request|invalid_value|orphan/i.test(message)) return "ChatGPT rejected the request as invalid (HTTP 400). Retry or start a new session if history is corrupted. No API-key fallback was used.";
 	return "ChatGPT request failed. Check your connection and ChatGPT usage, then retry. No API-key fallback was used.";
 }
 
