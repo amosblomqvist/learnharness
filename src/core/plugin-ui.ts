@@ -239,6 +239,15 @@ export interface PluginSurfaceProps {
 	content: PluginUiContent;
 	onClose?: () => void | Promise<void>;
 }
+/** Nonmodal right-panel content. The host owns the shared split, active tab,
+ * width and close affordance. No native/session state or sizing authority. */
+export interface PluginSidePanelProps {
+	/** Accessible name and tab label. */
+	title: string;
+	content: PluginUiContent;
+	/** User close only, not an asynchronous veto. */
+	onClose?: () => void | Promise<void>;
+}
 /** Modal content with host close/focus handling and no visible host title row.
  * User close notifies onClose, not an async veto; disposal/abort only cleans up. */
 export interface PluginDialogProps {
@@ -257,6 +266,18 @@ export interface PluginMenuProps {
 	items: PluginMenuItem[];
 	label?: string;
 	preferredSide?: "up" | "down";
+	onClose?: () => void | Promise<void>;
+}
+/** An anchored, nonmodal card with arbitrary interactive content. */
+export interface PluginPopoverProps {
+	/** Accessible name only; no visible heading or close button is inserted. */
+	title: string;
+	content: PluginUiContent;
+	/** Preferred side when the content fits; defaults to down. */
+	preferredSide?: "up" | "down";
+	/** Preferred horizontal alignment; defaults to right. */
+	align?: "left" | "right";
+	/** User dismissal only; not a veto. Disposal and expiry only clean up. */
 	onClose?: () => void | Promise<void>;
 }
 interface PluginSettingsRowBase<T> {
@@ -354,6 +375,10 @@ export interface PluginUi {
 	 * an inert handle. Other owners/anchors are independent. Abort/dispose does not
 	 * call onClose; detached anchors/expired scopes return inert handles. */
 	openMenu(anchor: HTMLElement, props: PluginMenuProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginMenuProps>;
+	/** Open a viewport-bounded content popover owned by this live anchor.
+	 * Same UI owner + exact anchor toggles this popover (independent of menus).
+	 * The host owns focus, Escape and outside dismissal, not content key behavior. */
+	openPopover(anchor: HTMLElement, props: PluginPopoverProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginPopoverProps>;
 	/** Open a modal with accessible title and plugin-owned content; returns its
 	 * handle. Content gets a mount signal and sync/async cleanup. Host owns close,
 	 * Escape and focus; title does not create a visible heading. */
@@ -367,4 +392,10 @@ export interface PluginUi {
 	 * not revive on re-entry. Missing/expired targets throw unless already aborted;
 	 * covered bodies stay mounted, with host-owned stacking/interaction/focus. */
 	openSurface(target: PluginSurfaceTarget, props: PluginSurfaceProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginSurfaceProps>;
+	/** Open a nonmodal entry in the current page's shared right panel. Its body
+	 * reflows beside the page; inactive tabs retain mounted content. Page departure,
+	 * abort and disposal remove this entry without a user-close callback. */
+	openSidePanel(props: PluginSidePanelProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginSidePanelProps>;
+	/** Bind to an exact live page target; stale targets never retarget on return. */
+	openSidePanel(target: PluginSurfaceTarget, props: PluginSidePanelProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginSidePanelProps>;
 }

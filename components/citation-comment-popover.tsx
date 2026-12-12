@@ -2,9 +2,8 @@
 
 import { useEffect, useRef } from "react";
 import { serializeCitation, withCitationComment } from "@/src/core";
-import { MenuShell } from "./menu-shell";
-import { useInteractionLayers, type CloseOutcome } from "./interaction-layers";
-import { isInteractionScopeEligible } from "./plugin-input-focus";
+import { AnchoredPopover } from "./anchored-popover";
+import type { CloseOutcome } from "./interaction-layers";
 import { CitationCommentEditor, commentDismissalOutcome, type CommentDismissal } from "./citation-comment-editor";
 import type { CitationEditTarget } from "./citation-actions";
 import { highlightRange } from "./citation-source";
@@ -22,9 +21,7 @@ export function CitationCommentPopover({ target, transcript, composer, onClose, 
 	/** Save-and-send: the composer's own send, run after the link updates. */
 	onSend: () => void;
 }) {
-	const rootRef = useRef<HTMLDivElement>(null);
 	const anchorRef = useRef<HTMLElement | null>(null);
-	const controller = useInteractionLayers();
 	const draftRef = useRef<string | null>(null);
 	const { citation } = target;
 
@@ -64,28 +61,11 @@ export function CitationCommentPopover({ target, transcript, composer, onClose, 
 		else onClose();
 		return "closed";
 	};
-	const dismissRef = useRef(dismiss);
-	dismissRef.current = dismiss;
-
 	// The cited words stay highlighted while the comment is being written.
 	useEffect(() => {
 		const range = sourceRange();
 		return range ? highlightRange("lh-citation-comment", range) : undefined;
 	}, [transcript, target]);
-
-	useEffect(() => {
-		const inside = (node: EventTarget | null) => node instanceof Node && !!rootRef.current?.contains(node);
-		const eligible = () => isInteractionScopeEligible(rootRef.current, controller);
-		const onPointerDown = (event: PointerEvent) => { if (eligible() && !inside(event.target)) dismissRef.current("outside"); };
-		const onFocusOut = (event: FocusEvent) => { if (eligible() && event.relatedTarget && !inside(event.relatedTarget)) dismissRef.current("focus-out"); };
-		const root = rootRef.current;
-		document.addEventListener("pointerdown", onPointerDown);
-		root?.addEventListener("focusout", onFocusOut);
-		return () => {
-			document.removeEventListener("pointerdown", onPointerDown);
-			root?.removeEventListener("focusout", onFocusOut);
-		};
-	}, [controller]);
 
 	const getAnchorRect = () => {
 		const lines = sourceRange()?.getClientRects();
@@ -94,16 +74,15 @@ export function CitationCommentPopover({ target, transcript, composer, onClose, 
 	};
 
 	return (
-		<MenuShell highlightOptions={false} testid="citation-comment-popover" anchorRef={anchorRef} getAnchorRect={getAnchorRect} preferredSide="down" align="right" menuClass="w-80 rounded-xl border bg-popover p-2 text-sm shadow-xl"
-			onClose={(reason) => dismissRef.current(reason === "escape" ? "escape" : "outside")}>
-			<div ref={rootRef} role="dialog" aria-label="Edit citation comment">
-				<CitationCommentEditor
-					initial={citation.comment}
-					onDraftChange={(draft) => { draftRef.current = draft; }}
-					onSave={save}
-					onCancel={cancel}
-				/>
-			</div>
-		</MenuShell>
+		<AnchoredPopover testid="citation-comment-popover" title="Edit citation comment" anchorRef={anchorRef}
+			getAnchorRect={getAnchorRect} legacyPlacement outsideAnchor className="w-80 rounded-xl border bg-popover p-2 text-sm shadow-xl"
+			onFocusOut={() => dismiss("focus-out")} onClose={reason => dismiss(reason === "escape" ? "escape" : "outside")}>
+			<CitationCommentEditor
+				initial={citation.comment}
+				onDraftChange={(draft) => { draftRef.current = draft; }}
+				onSave={save}
+				onCancel={cancel}
+			/>
+		</AnchoredPopover>
 	);
 }

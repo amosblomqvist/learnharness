@@ -1,9 +1,11 @@
 "use client";
 
-import { Children, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Children, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { EllipsisIcon, PuzzleIcon } from "lucide-react";
-import type { PluginAction, PluginActionContext } from "@/src/core";
-import type { FrontendPlugin } from "@/components/plugin-manager";
+import type { PluginAction, PluginActionContext, PluginSurfaceTarget } from "@/src/core";
+import type { FrontendPlugin, RegisteredTopBarItem } from "@/components/plugin-manager";
+import { AnchoredPopover } from "./anchored-popover";
+import { findCurrentSurfaceBoundary, findSurfaceBoundary, type SurfaceBoundary } from "./plugin-surface-targets";
 import { usePlugins } from "@/components/plugins";
 import { useSidebar } from "@/components/sidebar";
 import { useInteractionLayers } from "@/components/interaction-layers";
@@ -32,6 +34,14 @@ export function placedPluginActions(plugins: readonly FrontendPlugin[], context:
 			return action ? [{ key: `${plugin.info.id}/${placement.id}`, pluginId: plugin.info.id, action, busy: plugin.actionBusy.includes(action.id) }] : [];
 		});
 	});
+}
+
+type TopBarContext = Extract<PluginActionContext, { placement: "top-bar" }>;
+
+export function placedPluginTopBarItems(plugins: readonly FrontendPlugin[], context: TopBarContext): RegisteredTopBarItem[] {
+	return plugins.flatMap(plugin => !plugin.info.enabled || plugin.phase !== "active" ? [] :
+		(plugin.topBarItems ?? []).filter(item => context.surface === "session" ? item.sessions.includes(context.kind) :
+			context.pluginId === plugin.info.id && item.views.includes(context.viewId)));
 }
 
 export function pluginActionDisabled(action: PluginAction, context: PluginActionContext): boolean {
@@ -129,30 +139,92 @@ export function PluginSessionTopBarActions({ readContext, captureContext, refres
 	return context ? <PluginTopBarActions context={context} captureContext={captureContext} /> : null;
 }
 
-export function PluginTopBarActions({ context, captureContext }: { context: Extract<PluginActionContext, { placement: "top-bar" }>; captureContext?: () => PluginActionContext | undefined }) {
+const OVERFLOW_ACTION = "flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-2 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground";
+const LOCAL_CONTROL_KEYS = /^(?:[0-9 ]|Arrow(?:Up|Down|Left|Right)|Home|End)$/;
+
+function TopBarMount({ item, page, readContext }: { item: RegisteredTopBarItem; page: SurfaceBoundary; readContext: () => TopBarContext | undefined }) {
+	const container = useRef<HTMLDivElement>(null);
+	const latest = useRef(readContext);
+	latest.current = readContext;
+	const [error, setError] = useState<string>();
+	useLayoutEffect(() => {
+		const root = container.current!;
+		setError(undefined);
+		const off = item.mount(root, page, () => latest.current(), setError);
+		// The native bubble path identifies the original custom-control origin,
+		// even if a leaf handler already blurred. Preserve leaf handlers and
+		// browser defaults without sending the key on to a native question.
+		const local = (event: KeyboardEvent) => {
+			if (event.altKey || event.ctrlKey || event.metaKey) return;
+			if (event.key === "Enter" || LOCAL_CONTROL_KEYS.test(event.key)) event.stopPropagation();
+		};
+		root.addEventListener("keydown", local);
+		return () => { root.removeEventListener("keydown", local); off(); };
+	}, [item, page]);
+	return <div data-plugin-top-bar-item={item.key} role="group" aria-label={item.label} className="relative flex max-w-full shrink-0 items-center overflow-hidden"
+		style={{ width: item.width, height: 36 }}>
+		<div ref={container} className="flex min-w-0 flex-1 items-center" />
+		{error && <span role="status" title={error} className="truncate text-xs text-destructive">{item.label}: unavailable</span>}
+	</div>;
+}
+
+/** A mixed panel is not a menu. Maintain row navigation only on the
+ * standard actions themselves; nothing walks or intercepts custom controls. */
+function walkOverflowActions(event: ReactKeyboardEvent<HTMLDivElement>) {
+	if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+	const key = event.key;
+	if (key !== "ArrowDown" && key !== "ArrowUp" && key !== "Home" && key !== "End") return;
+	const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button[data-plugin-action]:not([disabled])")];
+	const index = buttons.indexOf(event.target as HTMLButtonElement);
+	if (index < 0) return;
+	const next = key === "Home" ? 0 : key === "End" ? buttons.length - 1 : (index + (key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
+	event.preventDefault();
+	buttons[next]?.focus();
+}
+
+export function PluginTopBarActions({ context, captureContext, surfaceTarget }: { context: TopBarContext; captureContext?: () => PluginActionContext | undefined; surfaceTarget?: PluginSurfaceTarget }) {
 	const { snapshot } = usePlugins();
 	const actions = placedPluginActions(snapshot.plugins, context);
+	const page = findSurfaceBoundary(context.surface === "session" ? context.surfaceTarget : surfaceTarget);
+	const items = page ? placedPluginTopBarItems(snapshot.plugins, context) : [];
+	const readContext = () => {
+		if (!page || findCurrentSurfaceBoundary(page.frame.ownerDocument) !== page) return;
+		const value = captureContext ? captureContext() : context;
+		if (value?.placement !== "top-bar" || (value.surface === "session" && value.surfaceTarget !== page.target)) return;
+		return { ...value }; // Detach the outer context and force any lazy session snapshot now.
+	};
 	const root = useRef<HTMLDivElement>(null);
 	const probes = useRef<HTMLDivElement>(null);
 	const trigger = useRef<HTMLButtonElement>(null);
 	const [visible, setVisible] = useState(0);
 	const [menuOpen, setMenuOpen] = useState(false);
 	const interactions = useInteractionLayers();
-	const count = Math.min(visible, actions.length);
-	const excess = actions.slice(count);
-	const signature = actions.map(item => `${item.key}:${item.action.name}`).join("|");
+	const actionCount = Math.min(visible, actions.length);
+	const itemCount = Math.max(0, visible - actions.length);
+	const excess = actions.slice(actionCount);
+	const extraItems = items.slice(itemCount);
+	const mixed = extraItems.length > 0;
+	const hasOverflow = excess.length > 0 || mixed;
+	const signature = JSON.stringify([actions.map(item => [item.key, item.action.name]), items.map(item => [item.key, item.width])]);
+	const itemWidths = useRef<number[]>([]);
+	itemWidths.current = items.map(item => item.width);
 
 	useLayoutEffect(() => {
 		const host = root.current;
 		const header = host?.closest("header");
 		if (!host || !header || !probes.current) return;
+		const flow = host.parentElement?.hasAttribute("data-top-bar-flow") ? host.parentElement : null;
+		const reveal = header.querySelector<HTMLElement>(":scope > [data-right-panel-reveal]");
 		let active = true;
 		const measure = () => {
 			if (!active || !probes.current) return;
-			const style = getComputedStyle(header);
-			const siblings = Array.from(header.children).filter(child => child !== host) as HTMLElement[];
+			// The companion's visible reveal reserves its own slot outside a
+			// bounded chrome rail. Otherwise that rail is display:contents.
+			const layout = flow && reveal && !reveal.hidden ? flow : header;
+			const style = getComputedStyle(layout);
+			const siblings = Array.from((flow ?? header).children).filter(child => child !== host && !(child as HTMLElement).hidden) as HTMLElement[];
 			const gap = parseFloat(style.columnGap) || 0;
-			let available = header.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0) - gap * siblings.length;
+			let available = layout.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0) - gap * siblings.length;
 			let title: HTMLElement | undefined;
 			for (const sibling of siblings) {
 				if (sibling.hasAttribute("data-plugin-chrome-title")) { title = sibling; continue; }
@@ -163,23 +235,25 @@ export function PluginTopBarActions({ context, captureContext }: { context: Extr
 			// Long titles may truncate, but never take the only overflow trigger's slot.
 			if (title) available -= Math.min(title.scrollWidth, Math.max(0, available - 36));
 			const widths = Array.from(probes.current!.children).map(child => child.getBoundingClientRect().width);
-			setVisible(fitPluginTopBarActions(widths, Math.max(36, available)));
+			setVisible(fitPluginTopBarActions([...widths, ...itemWidths.current], Math.max(36, available)));
 		};
 		measure();
 		const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
 		observer?.observe(header);
-		for (const sibling of Array.from(header.children)) if (sibling !== host) observer?.observe(sibling);
+		if (flow) observer?.observe(flow);
+		if (reveal) observer?.observe(reveal);
+		for (const sibling of Array.from((flow ?? header).children)) if (sibling !== host) observer?.observe(sibling);
 		window.addEventListener("resize", measure);
 		void document.fonts?.ready.then(measure);
 		return () => { active = false; observer?.disconnect(); window.removeEventListener("resize", measure); };
 	}, [signature]);
 
 	useEffect(() => {
-		if (!excess.length) setMenuOpen(false);
-	}, [excess.length]);
+		if (!hasOverflow) setMenuOpen(false);
+	}, [hasOverflow]);
 
 	useEffect(() => {
-		if (!menuOpen) return;
+		if (!menuOpen || mixed) return;
 		const dismiss = (event: PointerEvent) => {
 			const popup = interactions.getTopLayer();
 			if (popup?.kind !== "popup" || popup.anchorRef?.current !== trigger.current || !interactions.isElementEligible(popup.rootRef.current)) return;
@@ -188,23 +262,38 @@ export function PluginTopBarActions({ context, captureContext }: { context: Extr
 		};
 		document.addEventListener("pointerdown", dismiss);
 		return () => { document.removeEventListener("pointerdown", dismiss); };
-	}, [menuOpen, interactions]);
+	}, [menuOpen, mixed, interactions]);
 
-	if (!actions.length) return null;
+	if (!actions.length && !items.length) return null;
 	return <div ref={root} data-testid="plugin-top-bar-actions" className="lh-no-drag relative flex shrink-0 items-center gap-1">
 		{/* Off-flow intrinsic probes never create focus targets or drag-mask holes. */}
 		<div ref={probes} aria-hidden="true" className="pointer-events-none invisible fixed left-0 top-0 flex w-max gap-1">
 			{actions.map(item => <span key={item.key} className={TOP_BUTTON}><ActionIcon action={item.action} /><span className="min-w-0 truncate">{item.action.name}</span></span>)}
 		</div>
-		{actions.slice(0, count).map(item => <ActionButton key={item.key} item={item} context={context} captureContext={captureContext} className={TOP_BUTTON} />)}
-		{excess.length > 0 && <Hint label="More plugin actions" side="bottom"><button ref={trigger} type="button" title="More plugin actions" aria-label="More plugin actions"
-			aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}
+		{actions.slice(0, actionCount).map(item => <ActionButton key={item.key} item={item} context={context} captureContext={captureContext} className={TOP_BUTTON} />)}
+		{page && items.slice(0, itemCount).map(item => <TopBarMount key={item.key} item={item} page={page} readContext={readContext} />)}
+		{hasOverflow && <Hint label="More plugin actions" side="bottom"><button ref={trigger} type="button" title="More plugin actions" aria-label="More plugin actions"
+			aria-haspopup={mixed ? "dialog" : "menu"} aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}
 			className="flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"><EllipsisIcon className="size-4" /></button></Hint>}
-		{menuOpen && excess.length > 0 && <MenuShell anchorRef={trigger} testid="plugin-top-bar-menu" onClose={(reason) => { setMenuOpen(false); if (reason === "escape") trigger.current?.focus(); return "closed"; }} preferredSide="down" align="right"
+		{menuOpen && mixed && page && <AnchoredPopover anchorRef={trigger} title="More plugin actions" testid="plugin-top-bar-popover"
+			onClose={() => { setMenuOpen(false); return "closed"; }} returnFocus
+			initialFocusSelector="[data-plugin-overflow-actions] button[data-plugin-action]"
+			className="w-64 rounded-xl border border-border bg-popover p-1 shadow-lg">
+			{excess.length > 0 && <div data-plugin-overflow-actions="" onKeyDown={event => {
+				if (interactions.isElementEligible(event.currentTarget)) walkOverflowActions(event);
+			}}>
+				{excess.map(item => <ActionButton key={item.key} item={item} context={context} captureContext={captureContext}
+					onRun={() => setMenuOpen(false)} className={OVERFLOW_ACTION} />)}
+			</div>}
+			{extraItems.map(item => <div key={item.key} className="flex flex-wrap items-center justify-between gap-x-2 px-2 py-1 text-xs text-muted-foreground">
+				<span>{item.label}</span><TopBarMount item={item} page={page} readContext={readContext} />
+			</div>)}
+		</AnchoredPopover>}
+		{menuOpen && !mixed && excess.length > 0 && <MenuShell anchorRef={trigger} testid="plugin-top-bar-menu" onClose={(reason) => { setMenuOpen(false); if (reason === "escape") trigger.current?.focus(); return "closed"; }} preferredSide="down" align="right"
 			menuClass="lh-no-drag w-64 rounded-xl border border-border bg-popover p-1 shadow-lg">
 			<div role="menu" aria-label="More plugin actions">
 			{excess.map(item => <ActionButton key={item.key} item={item} context={context} captureContext={captureContext} menuItem onRun={() => setMenuOpen(false)}
-				className="flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-2 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground" />)}
+				className={OVERFLOW_ACTION} />)}
 			</div>
 		</MenuShell>}
 	</div>;

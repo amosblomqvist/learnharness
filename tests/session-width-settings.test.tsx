@@ -89,7 +89,7 @@ it("session inline code, math and glued punctuation share a bounded box, except 
 	assert.match(css, /\.katex:not\(:where\(\[data-question-preview\] \*\)\) \{[^}]*white-space: normal;\s*overflow-wrap: normal;/);
 	assert.match(css, /\.katex-display \{\s*overflow-x: auto;/);
 	const chat = readFileSync(new URL("../components/chat.tsx", import.meta.url), "utf8");
-	assert.match(chat, /<div data-session-surface="" className="flex h-dvh">/);
+	assert.match(chat, /<div\b[^>]*data-session-surface=""[^>]*className="[^"\n]*\bh-dvh\b[^"\n]*">/);
 });
 
 it("labels: px at 16px per rem, or Full", () => {
