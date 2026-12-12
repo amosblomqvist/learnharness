@@ -1213,3 +1213,55 @@ test('settings validate atomically and model resolution fails explicitly without
   assert.equal(h.workers.starts, 0);
   assert.deepEqual(h.state().propositions, []);
 });
+
+test('graph worker result validation rejects mirror cards and whitespace-normalized duplicates while accepting case-distinct symbols and binary answers', async t => {
+  const h = harness(t);
+  await h.generate({
+    propositionId: 'p1',
+    cards: [
+      { question: 'What is ATP?', answer: 'Adenosine triphosphate.' },
+      { question: 'What  is\nAMP?', answer: 'Adenosine monophosphate.' },
+    ],
+  });
+  const [task] = await h.start(['p1']);
+
+  assert.throws(() => h.workers.stage(task.id, result({
+    propositionId: 'p1',
+    cards: [{ question: ' What is ADP? ', answer: 'What  is\nADP?' }],
+  })), /answer must not repeat the question/i);
+  assert.throws(() => h.workers.stage(task.id, result({
+    propositionId: 'p1',
+    cards: [{ question: 'What  is\tATP?', answer: 'Cellular energy carrier.' }],
+  })), /Duplicate question/);
+  assert.throws(() => h.workers.stage(task.id, result({
+    propositionId: 'p1',
+    cards: [{ question: 'What is AMP?', answer: 'Nucleotide.' }],
+  })), /Duplicate question/);
+  assert.throws(() => h.workers.stage(task.id, result({
+    propositionId: 'p1',
+    cards: [
+      { question: 'What  is\tGTP?', answer: 'Guanosine triphosphate.' },
+      { question: 'What is\nGTP?', answer: 'Energy molecule in translation.' },
+    ],
+  })), /Duplicate question/);
+
+  const accepted = result({
+    propositionId: 'p1',
+    cards: [
+      { question: 'What is $p$?', answer: 'Momentum.' },
+      { question: 'What is $P$?', answer: 'Power.' },
+      { question: 'Co', answer: 'Cobalt.' },
+      { question: 'CO', answer: 'Carbon monoxide.' },
+      { question: 'AA', answer: 'Homozygous dominant.' },
+      { question: 'aa', answer: 'Homozygous recessive.' },
+      { question: 'Is ATP a nucleotide?', answer: 'true' },
+      { question: 'Does ATP contain iron?', answer: 'false' },
+      { question: '$p$', answer: '$P$' },
+    ],
+  });
+  const before = JSON.stringify(accepted);
+  await h.complete(task, accepted);
+  assert.equal(JSON.stringify(accepted), before);
+  assert.equal(h.state().batch.status, 'completed');
+  assert.equal(h.state().propositions[0].cues.length, 11);
+});
