@@ -360,4 +360,158 @@ describe("activity section render", () => {
 			for (const [key, descriptor] of saved) { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); }
 		}
 	});
+
+	const retryFailures: { label: string; fail: () => Response }[] = [
+		{ label: "500 response", fail: () => new Response(null, { status: 500 }) },
+		{ label: "network error", fail: () => { throw new TypeError("network down"); } },
+	];
+	for (const { label, fail } of retryFailures) it(`failed abort (${label}) keeps Stop enabled and retries on second click`, async (t) => {
+		const dom = parseHTML("<html><body><div id='root'></div></body></html>");
+		const globals = { window: dom.window, self: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement,
+			Element: dom.window.Element, Node: dom.window.Node, MutationObserver: dom.window.MutationObserver, IS_REACT_ACT_ENVIRONMENT: true };
+		const saved = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+		Object.assign(globalThis, globals);
+		const calls: unknown[] = [];
+		let finishRetry!: (response: Response) => void;
+		const retryPending = new Promise<Response>(resolve => { finishRetry = resolve; });
+		t.mock.method(globalThis, "fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
+			assert.equal(url, "/api/activity/abort");
+			assert.equal(init?.method, "POST");
+			calls.push(JSON.parse(String(init?.body)));
+			return calls.length === 1 ? fail() : retryPending;
+		});
+		const root = createRoot(dom.document.querySelector("#root")!);
+		try {
+			const feed: ActivityFeed = { jobs: [job({ id: "retry-job", kind: "research" })], extractions: [] };
+			await act(async () => { root.render(<ActivitySection feed={feed} />); });
+			const face = dom.document.querySelector("button[aria-expanded]")!;
+			const stop = dom.document.querySelector("[data-testid='activity-abort']") as HTMLButtonElement;
+			await act(async () => { face.dispatchEvent(new dom.window.Event("click", { bubbles: true })); });
+
+			await act(async () => {
+				stop.dispatchEvent(new dom.window.Event("click", { bubbles: true }));
+				await Promise.resolve();
+			});
+			assert.deepEqual(calls, [{ kind: "job", id: "retry-job" }]);
+			assert.equal(stop.disabled, false, "failed abort must leave Stop enabled for retry");
+			assert.equal(stop.hasAttribute("disabled"), false);
+			assert.equal(stop.getAttribute("title"), "Abort failed — try again");
+			assert.match(dom.document.querySelector("[data-testid='activity-blob-detail']")!.textContent!, /Abort failed — try again/);
+
+			await act(async () => {
+				stop.dispatchEvent(new dom.window.Event("click", { bubbles: true }));
+				await Promise.resolve();
+			});
+			assert.deepEqual(calls, [{ kind: "job", id: "retry-job" }, { kind: "job", id: "retry-job" }]);
+			assert.equal(stop.disabled, true, "retry disables Stop while in-flight");
+			assert.equal(stop.getAttribute("title"), "End this background process");
+			const retryDetail = dom.document.querySelector("[data-testid='activity-blob-detail']")!.textContent!;
+			assert.match(retryDetail, /Stopping…/);
+			assert.doesNotMatch(retryDetail, /Abort failed/);
+			await act(async () => { finishRetry(Response.json({ ok: true })); });
+			await act(async () => { root.render(<ActivitySection feed={{ jobs: [], extractions: [] }} />); });
+			assert.equal(dom.document.querySelector("[data-testid='activity-abort']"), null);
+		} finally {
+			finishRetry(Response.json({ ok: true }));
+			await act(async () => root.unmount());
+			for (const [key, descriptor] of saved) { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); }
+		}
+	});
+
+	const reusedExtractions: { label: string; run: (startedAt: number) => FeedExtraction }[] = [
+		{ label: "extraction", run: (startedAt) => ({ id: "chat_1", chatId: "chat_1", title: "Calculus", phase: "extracting", startedAt }) },
+		{ label: "chunked extraction", run: (startedAt) => ({ id: "chat_1#1", chatId: "chat_1", part: { i: 1, n: 2 }, title: "Calculus · 1/2", phase: "extracting", startedAt }) },
+	];
+	for (const { label, run } of reusedExtractions) it(`aborting ${label} does not leak stale state to subsequent runs with the same id`, async (t) => {
+		const dom = parseHTML("<html><body><div id='root'></div></body></html>");
+		const globals = { window: dom.window, self: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement,
+			Element: dom.window.Element, Node: dom.window.Node, MutationObserver: dom.window.MutationObserver, IS_REACT_ACT_ENVIRONMENT: true };
+		const saved = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+		Object.assign(globalThis, globals);
+		const calls: unknown[] = [];
+		t.mock.method(globalThis, "fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
+			assert.equal(url, "/api/activity/abort");
+			assert.equal(init?.method, "POST");
+			calls.push(JSON.parse(String(init?.body)));
+			return Response.json({ ok: true });
+		});
+		const root = createRoot(dom.document.querySelector("#root")!);
+		try {
+			await act(async () => { root.render(<ActivitySection feed={{ jobs: [], extractions: [run(NOW)] }} />); });
+			const face = dom.document.querySelector("button[aria-expanded]")!;
+			const stop1 = dom.document.querySelector("[data-testid='activity-abort']") as HTMLButtonElement;
+			await act(async () => { face.dispatchEvent(new dom.window.Event("click", { bubbles: true })); });
+			await act(async () => { stop1.dispatchEvent(new dom.window.Event("click", { bubbles: true })); });
+			assert.deepEqual(calls, [{ kind: "extraction", id: "chat_1" }]);
+			assert.equal(stop1.disabled, true);
+			assert.match(dom.document.querySelector("[data-testid='activity-blob-detail']")!.textContent!, /Stopping…/);
+
+			// New run with a later startedAt (even without an empty gap) must start clean.
+			await act(async () => { root.render(<ActivitySection feed={{ jobs: [], extractions: [run(NOW + 10_000)] }} />); });
+			const stop2 = dom.document.querySelector("[data-testid='activity-abort']") as HTMLButtonElement;
+			const detail2 = dom.document.querySelector("[data-testid='activity-blob-detail']")!;
+			assert.ok(detail2);
+			assert.equal(stop2.disabled, false, "new extraction run with same id must start enabled");
+			assert.equal(stop2.hasAttribute("disabled"), false);
+			assert.equal(stop2.getAttribute("title"), "End this background process");
+			assert.doesNotMatch(detail2.textContent!, /Stopping…|Abort failed/);
+
+			// Disappearing from the feed prunes abort state even if the same id + startedAt reappears.
+			await act(async () => { stop2.dispatchEvent(new dom.window.Event("click", { bubbles: true })); });
+			assert.equal(calls.length, 2);
+			assert.equal(stop2.disabled, true);
+			await act(async () => { root.render(<ActivitySection feed={{ jobs: [], extractions: [] }} />); });
+			await act(async () => { root.render(<ActivitySection feed={{ jobs: [], extractions: [run(NOW + 10_000)] }} />); });
+			const stop3 = dom.document.querySelector("[data-testid='activity-abort']") as HTMLButtonElement;
+			const detail3 = dom.document.querySelector("[data-testid='activity-blob-detail']")!;
+			assert.ok(detail3);
+			assert.equal(stop3.disabled, false, "pruned run reappearing after disappearance must start enabled");
+			assert.equal(stop3.hasAttribute("disabled"), false);
+			assert.equal(stop3.getAttribute("title"), "End this background process");
+			assert.doesNotMatch(detail3.textContent!, /Stopping…|Abort failed/);
+		} finally {
+			await act(async () => root.unmount());
+			for (const [key, descriptor] of saved) { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); }
+		}
+	});
+
+	it("late abort failure after a process leaves the feed does not strand failed state", async (t) => {
+		const dom = parseHTML("<html><body><div id='root'></div></body></html>");
+		const globals = { window: dom.window, self: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement,
+			Element: dom.window.Element, Node: dom.window.Node, MutationObserver: dom.window.MutationObserver, IS_REACT_ACT_ENVIRONMENT: true };
+		const saved = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+		Object.assign(globalThis, globals);
+		let finishAbort!: (response: Response) => void;
+		const pending = new Promise<Response>(resolve => { finishAbort = resolve; });
+		t.mock.method(globalThis, "fetch", async () => pending);
+		const root = createRoot(dom.document.querySelector("#root")!);
+		const run: FeedExtraction = { id: "chat_1", chatId: "chat_1", title: "Calculus", phase: "extracting", startedAt: NOW };
+		try {
+			await act(async () => { root.render(<ActivitySection feed={{ jobs: [], extractions: [run] }} />); });
+			const face = dom.document.querySelector("button[aria-expanded]")!;
+			const stop = dom.document.querySelector("[data-testid='activity-abort']") as HTMLButtonElement;
+			await act(async () => { face.dispatchEvent(new dom.window.Event("click", { bubbles: true })); });
+			await act(async () => { stop.dispatchEvent(new dom.window.Event("click", { bubbles: true })); });
+			assert.equal(stop.disabled, true);
+
+			await act(async () => { root.render(<ActivitySection feed={{ jobs: [], extractions: [] }} />); });
+			await act(async () => {
+				finishAbort(new Response(null, { status: 500 }));
+				await Promise.resolve();
+			});
+
+			await act(async () => { root.render(<ActivitySection feed={{ jobs: [], extractions: [run] }} />); });
+			const nextStop = dom.document.querySelector("[data-testid='activity-abort']") as HTMLButtonElement;
+			const detail = dom.document.querySelector("[data-testid='activity-blob-detail']")!;
+			assert.ok(detail);
+			assert.equal(nextStop.disabled, false);
+			assert.equal(nextStop.hasAttribute("disabled"), false);
+			assert.equal(nextStop.getAttribute("title"), "End this background process");
+			assert.doesNotMatch(detail.textContent!, /Stopping…|Abort failed/);
+		} finally {
+			finishAbort(Response.json({ ok: true }));
+			await act(async () => root.unmount());
+			for (const [key, descriptor] of saved) { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); }
+		}
+	});
 });
