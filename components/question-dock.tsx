@@ -47,7 +47,7 @@ import type { PrepareBuiltinSubmission } from "./plugin-submission-adapters";
 import { LearnerImageStrip, useLearnerImageClipboard } from "./learner-image-clipboard";
 import type { ClipboardImageDraft } from "./clipboard-images";
 import { ConfidenceControl, QC_CONFIDENCE_ROW, QC_CONFIDENCE_LABEL, QC_CONFIDENCE_TRACK, QC_CONFIDENCE_VALUE } from "@/components/confidence-rail";
-import { QuestionOptionRow, QuestionOptionMark, QC_OPTION_LIST, QC_OPTION_ROW, QC_OPTION_MARK, QC_OPTION_LETTER, QC_NUMBER_HINT } from "@/components/question-option-presentation";
+import { QuestionOptionRow, QuestionOptionMark, QC_OPTION_LIST, QC_OPTION_ROW, QC_OPTION_MARK, QC_OPTION_LABEL, QC_OPTION_LETTER, QC_NUMBER_HINT } from "@/components/question-option-presentation";
 import {
 	ANSWER_COLUMN_FRAME,
 	ANSWER_OPTIONS_PAD,
@@ -126,7 +126,7 @@ export function questionCardStandIn(doc: Document, c: QuestionCardContent): { qu
 		const letter = c.optionLetters?.[i];
 		if (letter) icon.append(el("span", QC_OPTION_LETTER, letter));
 		const numbered = i < 9 ? [hint(i + 1, true)] : [];
-		list.append(el("button", QC_OPTION_ROW, icon, ...numbered, el("span", "", ...contents(option))));
+		list.append(el("button", QC_OPTION_ROW, icon, ...numbered, el("span", QC_OPTION_LABEL, ...contents(option))));
 	}
 	if (c.kind === "quiz") list.append(el("button", cn(QC_OPTION_ROW, "border-dashed"), mark(true), el("span", "", "I don't know"),
 		...(trailingHint ? [hint(c.options.length + 1, false)] : [])));
