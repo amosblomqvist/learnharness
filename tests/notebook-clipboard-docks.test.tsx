@@ -203,6 +203,7 @@ test("only the opted-in session composer treats images as sendable content rathe
 });
 
 for (const busy of [false, true]) test(`production Chat ${busy ? "steers" : "sends"} clipboard images, retaining refusal and newer edits`, async () => {
+	const chatId = busy ? "clipboard-steer" : "clipboard-send";
 	const messages: LhMessage[] = [{ ...fauxAssistantMessage("A synthetic lesson"), id: "lesson" }];
 	const posts: (ChatInput | UserSteerInput)[] = [];
 	let settle!: (response: Response) => void;
@@ -213,13 +214,13 @@ for (const busy of [false, true]) test(`production Chat ${busy ? "steers" : "sen
 	Object.assign(globalThis, { React, FileReader: FixtureFileReader, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
 	let mounted: Awaited<ReturnType<typeof mountPluginChrome>> | undefined;
 	try {
-		mounted = await mountPluginChrome({ activate() {} }, <Chat chatId="one" title="Clipboard fixture" initialMessages={messages} initiallyInFlight={busy} initialConfigured />, {
-			pathname: "/chat/one",
+		mounted = await mountPluginChrome({ activate() {} }, <Chat chatId={chatId} title="Clipboard fixture" initialMessages={messages} initiallyInFlight={busy} initialConfigured />, {
+			pathname: `/chat/${chatId}`,
 			prepareDom(dom) {
 				const prototype = dom.window.HTMLElement.prototype;
 				const changes = [[dom.window, "location"], [dom.window, "localStorage"], [prototype, "getAnimations"], [prototype, "offsetWidth"]].map(([object, key]) => ({ object: object as object, key: key as string, descriptor: Object.getOwnPropertyDescriptor(object, key as string) }));
 				const values = new Map<string, string>();
-				Object.defineProperty(dom.window, "location", { configurable: true, value: new URL("http://fixture/chat/one") });
+				Object.defineProperty(dom.window, "location", { configurable: true, value: new URL(`http://fixture/chat/${chatId}`) });
 				Object.defineProperty(dom.window, "localStorage", { configurable: true, value: { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value), removeItem: (key: string) => values.delete(key) } });
 				Object.defineProperty(prototype, "getAnimations", { configurable: true, value: () => [] });
 				Object.defineProperty(prototype, "offsetWidth", { configurable: true, get() { return this.clientWidth; } });
@@ -229,11 +230,11 @@ for (const busy of [false, true]) test(`production Chat ${busy ? "steers" : "sen
 				const url = String(input);
 				if (url === "/api/models") return Response.json({ providers: [{ id: "fixture", keyPresent: true }], models: [model], slots: Object.fromEntries(["strong", "cheap", "vision"].map(slot => [slot, { model: { provider: model.provider, id: model.id } }])) });
 				if (url === "/api/settings") return Response.json({});
-				if (url === "/api/chats/one") return Response.json({ id: "one", messages, turnInFlight: busy });
-				if (url === "/api/chats/one/side-chats") return Response.json({ threads: [] });
-				if (url === "/api/jobs?chatId=one") return Response.json({ jobs: [], turnInFlight: busy });
-				if (url === "/api/chats/one/stream") return new Response(stream);
-				if (url === (busy ? "/api/chats/one/steer" : "/api/chat") && init?.method === "POST") {
+				if (url === `/api/chats/${chatId}`) return Response.json({ id: chatId, messages, turnInFlight: busy });
+				if (url === `/api/chats/${chatId}/side-chats`) return Response.json({ threads: [] });
+				if (url === `/api/jobs?chatId=${chatId}`) return Response.json({ jobs: [], turnInFlight: busy });
+				if (url === `/api/chats/${chatId}/stream`) return new Response(stream);
+				if (url === (busy ? `/api/chats/${chatId}/steer` : "/api/chat") && init?.method === "POST") {
 					posts.push(JSON.parse(String(init.body)).input);
 					return new Promise<Response>(resolve => { settle = resolve; });
 				}
