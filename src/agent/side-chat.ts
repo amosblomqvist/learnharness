@@ -26,6 +26,7 @@ import { backgroundCaptureStream, createBackgroundCapture } from "./background-c
 import { CLAUDE_CODE_PROVIDER } from "./claude-code/constants.ts";
 import { providerEventObserver } from "./provider-events.ts";
 import { PATHS } from "../../config.ts";
+import { formatAgentLanguageDirective, type UiLanguage } from "../core/i18n/index.ts";
 import type { SideModelTurn } from "../core/side-chat.ts";
 import type { PiEngine } from "./models.ts";
 import { readPromptOverride } from "./prompt-segments.ts";
@@ -46,13 +47,18 @@ function readSource(file: string): string {
 
 /** The side model's system prompt, composed fresh per call (an override
  *  switched on between questions lands on the next one). */
-export function composeSideChatInstructions(switches: Record<string, boolean> = {}): string {
+export function composeSideChatInstructions(
+	switches: Record<string, boolean> = {},
+	responseLanguage?: UiLanguage,
+): string {
 	const segments = [readSource(SIDE_BASE)];
 	for (const key of SIDE_SHARED_FRAGMENTS) {
 		const override = switches[key] === true ? readPromptOverride(key) : null;
 		segments.push(override ?? readSource(path.join(PROMPTS_DIR, ...key.split("/"))));
 	}
 	segments.push(readSource(SIDE_STYLE));
+	const languageDirective = responseLanguage ? formatAgentLanguageDirective(responseLanguage) : null;
+	if (languageDirective) segments.push(languageDirective);
 	return segments
 		.map((s) => s.trim())
 		.filter(Boolean)

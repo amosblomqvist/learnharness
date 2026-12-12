@@ -38,6 +38,7 @@ import { isSearchEngineId, type SearchEngineId } from "./search.ts";
 import { isDictationLanguage, isDictationEngineId, isGroqDictationModel, type DictationEngineId, type DictationLanguage, type GroqDictationModel } from "./dictation.ts";
 import { parseFileAccessSettings, type FileAccessSettings } from "./file-access.ts";
 import { COLOR_OVERRIDE_KEYS, isThemeId, type AppearanceColorOverrides } from "./themes.ts";
+import { DEFAULT_UI_LANGUAGE, isUiLanguage, type UiLanguage } from "./i18n/types.ts";
 import type { KeyAction } from "./keyboard.ts";
 
 /** The schema version this code understands. Bump ONLY for breaking shape
@@ -343,6 +344,10 @@ export const ROLE_SLOT: Readonly<Record<ModelRole, ModelSlotName>> = {
 export interface GeneralSettings {
 	/** Automatic startup/24h update checks (default ON). Manual checks bypass this. */
 	autoUpdate?: boolean;
+	/** UI display language (default "en"). */
+	language?: UiLanguage;
+	/** Whether learner-facing AI agents follow the selected UI language (default ON). */
+	matchAgentLanguage?: boolean;
 }
 
 /** One app-wide dictation preference, shared by every composer. */
@@ -603,7 +608,7 @@ export interface FactorySettings {
 export const FACTORY_SETTINGS: FactorySettings = {
 	version: CURRENT_SETTINGS_VERSION,
 	agent: { workerRequestConcurrency: 8 },
-	general: { autoUpdate: true },
+	general: { autoUpdate: true, language: DEFAULT_UI_LANGUAGE, matchAgentLanguage: true },
 	dictation: { engine: "deepgram", language: "en", customBaseUrl: "", customModel: "", groqModel: "whisper-large-v3-turbo" },
 	appearance: {
 		theme: "default",
@@ -657,6 +662,9 @@ function sanitizeGeneral(raw: Record<string, unknown>): GeneralSettings {
 	const out: GeneralSettings = {};
 	const autoUpdate = boolOrDrop(raw.autoUpdate);
 	if (autoUpdate !== undefined) out.autoUpdate = autoUpdate;
+	if (isUiLanguage(raw.language)) out.language = raw.language;
+	const matchAgentLanguage = boolOrDrop(raw.matchAgentLanguage);
+	if (matchAgentLanguage !== undefined) out.matchAgentLanguage = matchAgentLanguage;
 	return out;
 }
 

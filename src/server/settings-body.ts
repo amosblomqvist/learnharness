@@ -13,7 +13,7 @@
 
 import path from "node:path";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import { isHexColor, type ChatSettings } from "../core";
+import { isHexColor, isUiLanguage, UI_LANGUAGES, type ChatSettings } from "../core";
 import { COLOR_OVERRIDE_KEYS, isThemeId, type AppearanceColorOverrides, type ColorOverrideKey } from "../core/themes.ts";
 import type {
 	AgentSettings,
@@ -85,7 +85,7 @@ function asRecord(body: unknown): Record<string, unknown> | null {
 	return body as Record<string, unknown>;
 }
 
-/** general: { autoUpdate?: boolean } */
+/** general: { autoUpdate?: boolean; language?: UiLanguage; matchAgentLanguage?: boolean } */
 export function parseGeneralSettingsBody(body: unknown): SettingsBodyResult<GeneralSettings> {
 	const raw = asRecord(body);
 	if (!raw) return { ok: false, error: "Invalid JSON body" };
@@ -95,6 +95,21 @@ export function parseGeneralSettingsBody(body: unknown): SettingsBodyResult<Gene
 			return { ok: false, error: "autoUpdate must be a boolean" };
 		}
 		settings.autoUpdate = raw.autoUpdate;
+	}
+	if (raw.language !== undefined) {
+		if (!isUiLanguage(raw.language)) {
+			return {
+				ok: false,
+				error: `language must be one of: ${UI_LANGUAGES.map((l) => l.code).join(", ")}`,
+			};
+		}
+		settings.language = raw.language;
+	}
+	if (raw.matchAgentLanguage !== undefined) {
+		if (typeof raw.matchAgentLanguage !== "boolean") {
+			return { ok: false, error: "matchAgentLanguage must be a boolean" };
+		}
+		settings.matchAgentLanguage = raw.matchAgentLanguage;
 	}
 	return { ok: true, settings };
 }

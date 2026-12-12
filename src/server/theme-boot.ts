@@ -7,7 +7,16 @@
  * first, so this never bakes into a prerender).
  */
 
-import { effectiveColors, isBuiltinThemeId, resolveTheme, themeVars, type AppearanceSettings, type Theme } from "../core";
+import {
+	DEFAULT_UI_LANGUAGE,
+	effectiveColors,
+	isBuiltinThemeId,
+	resolveTheme,
+	themeVars,
+	type AppearanceSettings,
+	type Theme,
+	type UiLanguage,
+} from "../core";
 import { themeStore } from "../store/themes.ts";
 import { readSettings } from "../store/settings.ts";
 
@@ -17,13 +26,17 @@ export interface ThemeBoot {
 	theme: Theme;
 	/** The CSS variables for <html style>. */
 	vars: Record<string, string>;
+	/** The persisted UI language (defaults to "en" when unset). */
+	language: UiLanguage;
 }
 
-/** Read the record and selected custom file; resolve the active theme and its vars. */
+/** Read the record and selected custom file; resolve the active theme, its vars, and UI language. */
 export function readThemeBoot(): ThemeBoot {
-	const appearance = readSettings()?.appearance;
+	const settings = readSettings();
+	const appearance = settings?.appearance;
 	const id = appearance?.theme;
 	const custom = id && !isBuiltinThemeId(id) ? themeStore.readTheme(id) : null;
 	const theme = resolveTheme(id, custom ? [custom] : []);
-	return { appearance, theme, vars: themeVars(effectiveColors(theme, appearance), theme.mode) };
+	const language = settings?.general?.language ?? DEFAULT_UI_LANGUAGE;
+	return { appearance, theme, vars: themeVars(effectiveColors(theme, appearance), theme.mode), language };
 }
