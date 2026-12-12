@@ -1018,6 +1018,13 @@ rl.on("line", (line) => {
 				return;
 			}
 
+			if (streamMode === "rpc-quota-error") {
+				writeOut({ jsonrpc: "2.0", id: msg.id, error: {
+					code: -32020, message: "Request failed upstream", data: { error: { status: "RESOURCE_EXHAUSTED" } },
+				} });
+				return;
+			}
+
 			if (streamMode === "prompt-error") {
 				emitSessionUpdate(sessionId, {
 					sessionUpdate: "error",

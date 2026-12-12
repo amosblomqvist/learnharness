@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { AntigravityProfileBusyError } from "../src/agent/antigravity/process-gate.ts";
 import { test } from "node:test";
 import { createAntigravityInstallerManager } from "../src/agent/antigravity/installation.ts";
 import type { AntigravityStatus } from "../src/core/contracts/antigravity.ts";
@@ -341,6 +342,13 @@ test("antigravityStatus avoids cold CLI probes, caches manual refreshes for 15 m
 		assert.equal(usageCalls, 1);
 		assert.equal(manual.auth.accountEmail, "learner@example.com");
 		assert.deepEqual(manual.usage, sampleUsage);
+
+		const duringTurn = await antigravityStatus(installer, auth, models, {
+			...sharedOpts, forceRefresh: true,
+			readAccountEmail: async () => { throw new AntigravityProfileBusyError(); },
+		});
+		assert.equal(duringTurn.auth.accountEmail, "learner@example.com", "busy probes do not invalidate cached account status");
+		assert.deepEqual(duringTurn.usage, sampleUsage);
 
 		nowMs += 14 * 60_000;
 		const warm = await antigravityStatus(installer, auth, models, { ...sharedOpts, forceRefresh: false });

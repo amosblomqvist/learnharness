@@ -21,10 +21,11 @@ import type { AcpPromptBlock } from "../src/agent/antigravity/acp-client.ts";
 import { createAntigravityAuthManager } from "../src/agent/antigravity/auth.ts";
 import type { ResolvedAntigravityRuntime } from "../src/agent/antigravity/installation.ts";
 import { ensureAntigravityProfile } from "../src/agent/antigravity/profile.ts";
+import { readAntigravityUsage } from "../src/agent/antigravity/account.ts";
 import { ANTIGRAVITY_CONTEXT_READ_TOOL_NAME, ANTIGRAVITY_CONTEXT_SEARCH_TOOL_NAME } from "../src/agent/antigravity/context-overflow.ts";
 import { ANTIGRAVITY_MAX_PROMPT_BYTES, antigravityPromptBytes } from "../src/agent/antigravity/prompt-budget.ts";
 import { planAntigravityPromptTransfer } from "../src/agent/antigravity/prompt-transfer.ts";
-import { antigravityParkedToolMaxWaitMs } from "../src/agent/antigravity/live-processes.ts";
+import { antigravityParkedToolMaxWaitMs, markAntigravityToolBatchDurable } from "../src/agent/antigravity/live-processes.ts";
 import { toPiAntigravityModel } from "../src/agent/antigravity/provider.ts";
 import { configurationForReuse } from "../src/agent/antigravity/reuse-context.ts";
 import { conversationForReuse } from "../src/agent/reuse-context.ts";
@@ -1088,18 +1089,22 @@ test("cold-start replays up to the 190 KB request limit stay verbatim inline, si
 	assert.equal(agy.prompts().length, 1);
 	assert.equal(antigravityPromptBytes(agy.prompts()[0]!.prompt) > 64 * 1024, true);
 
-	// 2. A multi-turn cold start between 64 KB and 190 KB keeps every turn inline without the context store.
-	const sentinel = "OLD_SENTINEL_70KB";
-	const oldMsg: UserMessage = { role: "user", content: `${sentinel} ${"y".repeat(75 * 1024)}`, timestamp: 1 };
+	// 2. A cold start within 16 KiB of the hard cap is still sent verbatim even when a summarizer is installed.
+	let summaryCalls = 0;
+	setAntigravityReplaySummarizer(async () => { summaryCalls++; return "UNNEEDED_SUMMARY"; });
+	t.after(() => setAntigravityReplaySummarizer(undefined));
+	const sentinel = "OLD_SENTINEL_NEAR_CAP";
+	const oldMsg: UserMessage = { role: "user", content: `${sentinel} ${"y".repeat(ANTIGRAVITY_MAX_PROMPT_BYTES - 1_500)}`, timestamp: 1 };
 	const midReply = fauxAssistantMessage([{ type: "text", text: "Middle reply." }]);
 	const smallLatest: UserMessage = { role: "user", content: `Find ${sentinel}`, timestamp: 3 };
 	const multiContext = context([oldMsg, midReply, smallLatest]);
 	const fullBytes = antigravityPromptBytes(toAntigravityPromptBlocks(multiContext.messages));
-	assert.ok(fullBytes > 64 * 1024 && fullBytes < ANTIGRAVITY_MAX_PROMPT_BYTES);
+	assert.ok(fullBytes > ANTIGRAVITY_MAX_PROMPT_BYTES - 16 * 1024 && fullBytes < ANTIGRAVITY_MAX_PROMPT_BYTES);
 
 	stopped(await collect(agy.stream({ FAKE_ACP_FORK: "1" })(model, multiContext, conversationOptions)));
 	const replayText = agy.prompts().at(-1)!.prompt.map((block) => block.type === "text" ? block.text : "").join("");
 	assert.ok(replayText.includes(oldMsg.content as string), "the oldest turn travels verbatim");
+	assert.equal(summaryCalls, 0, "a fitting replay does not run the compaction model");
 	assert.equal(replayText.includes("[LearnHarness session context store]"), false);
 	assert.notEqual(readAntigravityCheckpoint(agy.profileDir, conversationOptions.sessionId!)?.hasContextStore, true);
 	void singleReply;
@@ -1207,6 +1212,99 @@ test("side-chat threads continue via isolated session/fork deltas across thinkin
 	assert.ok(lastPromptText.includes(q4Text));
 });
 
+
+test("CLI turns sharing the native profile wait behind active generation, and a cancelled waiter never starts", { timeout: 10_000 }, async (t) => {
+	const cliRuntime: ResolvedAntigravityRuntime = { ...runtime, kind: "cli", version: "1.5.26", args: [...runtime.args, "acp"] };
+	const agy = harness(t, cliRuntime);
+	const mainAbort = new AbortController();
+	const waitingAbort = new AbortController();
+	const mainStarted = Promise.withResolvers<void>();
+	const first = collect(agy.stream({ FAKE_ACP_STREAM_MODE: "hang-for-cancel", FAKE_ACP_FORK: "1" })(model, context([initialUser]), {
+		...conversationOptions, signal: mainAbort.signal,
+	}), (event) => {
+		if (event.type === "thinking_delta") mainStarted.resolve();
+	});
+	await mainStarted.promise;
+	const mainPid = agy.prompts()[0]!.pid;
+	const sideContext = normalizeContext({ messages: [nextUser], tools: [] });
+	const sideOptions = { ...conversationOptions, sessionId: "side-concurrent", metadata: { lhConversation: true, lhSideChat: true } };
+	const abortedWaiter = collect(agy.stream()(model, sideContext, { ...sideOptions, signal: waitingAbort.signal }));
+	await delay(100);
+	assert.equal(agy.prompts().length, 1, "side did not start while the main worker was active");
+	await assert.rejects(() => readAntigravityUsage(cliRuntime, { profileDir: agy.profileDir }), /another Antigravity operation/i);
+	waitingAbort.abort();
+	const aborted = (await abortedWaiter).at(-1);
+	assert.ok(aborted?.type === "error" && aborted.reason === "aborted");
+	assert.equal(agy.prompts().length, 1, "the cancelled side turn never dispatches");
+
+	const next = collect(agy.stream()(model, sideContext, sideOptions));
+	await delay(100);
+	assert.equal(agy.prompts().length, 1, "the active main turn is not evicted");
+	mainAbort.abort();
+	await first;
+	stopped(await next);
+	assert.equal(agy.prompts().length, 2);
+	assert.notEqual(agy.prompts()[1]?.pid, mainPid);
+	assert.throws(() => process.kill(mainPid, 0), { code: "ESRCH" }, "the first child exited before the second used its native store");
+});
+
+test("only a durable parked CLI tool batch can give way; its submitted result replays", { timeout: 10_000 }, async (t) => {
+	const cliRuntime: ResolvedAntigravityRuntime = { ...runtime, kind: "cli", version: "1.5.26", args: [...runtime.args, "acp"] };
+	const agy = harness(t, cliRuntime);
+	const main = agy.stream({ FAKE_ACP_STREAM_MODE: "mcp-tool", FAKE_ACP_TOOL_NAME: "check_answer", FAKE_ACP_TOOL_ARGS_JSON: '{"answer":"x"}' });
+	const first = (await collect(main(model, context([initialUser]), conversationOptions))).at(-1);
+	assert.ok(first?.type === "done" && first.reason === "toolUse");
+	const call = first.message.content.find((block) => block.type === "toolCall");
+	assert.ok(call);
+	const parkedPid = agy.prompts()[0]!.pid;
+
+	const sideContext = normalizeContext({ messages: [nextUser], tools: [] });
+	const sideOptions = { ...conversationOptions, sessionId: "side-while-parked", metadata: { lhConversation: true, lhSideChat: true } };
+	const denied = (await collect(agy.stream()(model, sideContext, sideOptions))).at(-1);
+	assert.ok(denied?.type === "error");
+	assert.match(denied.error.errorMessage ?? "", /another Antigravity operation/i);
+	assert.doesNotThrow(() => process.kill(parkedPid, 0), "an uncommitted batch cannot be evicted");
+
+	markAntigravityToolBatchDurable(conversationOptions.sessionId!, [call.id]);
+	await assert.rejects(() => readAntigravityUsage(cliRuntime, { profileDir: agy.profileDir }), /another Antigravity operation/i);
+	const background = (await collect(agy.stream()(model, sideContext, {
+		...sideOptions, metadata: { ...sideOptions.metadata, lhBackground: true },
+	}))).at(-1);
+	assert.ok(background?.type === "error");
+	assert.doesNotThrow(() => process.kill(parkedPid, 0), "probes and automatic work cannot evict a parked learner turn");
+
+	stopped(await collect(agy.stream()(model, sideContext, sideOptions)));
+	assert.throws(() => process.kill(parkedPid, 0), { code: "ESRCH" });
+	const result: Message = {
+		role: "toolResult", toolCallId: call.id, toolName: call.name, content: [{ type: "text", text: "Learner submitted 42" }],
+		isError: false, timestamp: 3,
+	};
+	stopped(await collect(agy.stream()(model, context([initialUser, first.message, result]), conversationOptions)));
+	const replay = agy.prompts().at(-1)?.prompt.map((block) => block.type === "text" ? block.text : "").join("");
+	assert.match(replay ?? "", /Learner submitted 42/);
+	assert.notEqual(agy.prompts().at(-1)?.pid, parkedPid);
+});
+
+test("a stale checkpoint closes its worker before an over-budget replay uses a same-profile summarizer", { timeout: 10_000 }, async (t) => {
+	const cliRuntime: ResolvedAntigravityRuntime = { ...runtime, kind: "cli", version: "1.5.26", args: [...runtime.args, "acp"] };
+	const agy = harness(t, cliRuntime);
+	const initial = { ...initialUser, content: "OLD " + "x".repeat(ANTIGRAVITY_MAX_PROMPT_BYTES - 1_000) };
+	const first = stopped(await collect(agy.stream({ FAKE_ACP_FORK: "1" })(model, context([initial]), conversationOptions)));
+	setAntigravityReplaySummarizer(async () => {
+		const fakeSummary = stopped(await collect(agy.stream({ FAKE_ACP_TEXT: "SAME_PROFILE_SUMMARY" })(
+			model, normalizeContext({ messages: [nextUser], tools: [] }),
+		)));
+		return fakeSummary.content.filter((block) => block.type === "text").map((block) => block.text).join("");
+	});
+	t.after(() => setAntigravityReplaySummarizer(undefined));
+	const longer = { ...nextUser, content: "newer " + "y".repeat(2_000) };
+	stopped(await collect(agy.stream({ FAKE_ACP_FORK: "1", FAKE_ACP_FORK_MODE: "reject" })(
+		model, context([initial, first, longer]), conversationOptions,
+	)));
+	assert.deepEqual(agy.sessions().map((entry) => entry.method), ["session/new", "session/fork", "session/new", "session/new"]);
+	assert.match(agy.prompts().at(-1)!.prompt.map((block) => block.type === "text" ? block.text : "").join(""), /SAME_PROFILE_SUMMARY/);
+});
+
 test("a main-chat cold replay over the request limit carries one cached summary of the offloaded turns", async (t) => {
 	const cliRuntime: ResolvedAntigravityRuntime = { ...runtime, kind: "cli", args: [...runtime.args, "acp"] };
 	const calls: { chatId: string; messages: number }[] = [];
@@ -1270,23 +1368,30 @@ test("a cold replay of a compacted chat keeps the compaction summary inline and 
 	assert.ok(summarized[0]![0]!.includes("OLD"));
 });
 
-test("a failed prompt explains a used-up quota of the selected model's group", async (t) => {
+test("a quota prompt failure appends a confirmed quota hint without hiding the original error", async (t) => {
 	const cliRuntime: ResolvedAntigravityRuntime = { ...runtime, kind: "cli", args: [...runtime.args, "acp"] };
 	const agy = harness(t, cliRuntime);
 	const reads: string[] = [];
 	const usage = (fraction: number) => async () => {
+		const failedPid = agy.prompts().at(-1)?.pid;
+		assert.ok(failedPid);
+		assert.throws(() => process.kill(failedPid, 0), { code: "ESRCH" }, "usage probe starts only after the failed worker exits");
 		reads.push("usage");
 		return [{ name: "Gemini Models", models: ["Gemini 3 Flash"], buckets: [{ id: "g-5h", name: "5h Limit", window: "5h", remainingFraction: fraction, resetAt: "2026-12-14T14:41:26Z" }] }];
 	};
-	const failedWith = async (fraction: number) => {
-		const events = await collect(agy.stream({ FAKE_ACP_STREAM_MODE: "prompt-error" }, undefined, { readUsage: usage(fraction) })(model, context([initialUser]), conversationOptions));
+	const failedWith = async (fraction: number, mode = "prompt-error") => {
+		const events = await collect(agy.stream({ FAKE_ACP_STREAM_MODE: mode }, undefined, { readUsage: usage(fraction) })(model, context([initialUser]), conversationOptions));
 		const last = events.at(-1);
 		assert.equal(last?.type, "error");
 		return last.type === "error" ? last.error.errorMessage ?? "" : "";
 	};
-	assert.match(await failedWith(0), /^Your Antigravity quota for Gemini Models is used up and resets .+\. Choose another model to continue\.$/);
-	assert.doesNotMatch(await failedWith(0.4), /used up/, "a quota with room keeps the original error");
-	assert.equal(reads.length, 2, "one usage read per failed prompt");
+	assert.match(await failedWith(0), /^Upstream model quota exhausted\n\nYour Antigravity quota for Gemini Models is used up and resets .+\. Choose another model to continue\.$/);
+	assert.equal(await failedWith(0.4), "Upstream model quota exhausted", "a quota with room keeps the original error");
+	assert.match(await failedWith(0, "rpc-quota-error"), /^Request failed upstream\n\nYour Antigravity quota for Gemini Models is used up/);
+	assert.equal(reads.length, 3, "one usage read for each quota-classified prompt failure");
+	assert.match(await failedWith(0, "ipv6-error"), /enable kernel IPv6/i);
+	assert.match(await failedWith(0, "refusal"), /refused to complete/);
+	assert.equal(reads.length, 3, "IPv6 failure and provider refusal launch no quota probe");
 
 	reads.length = 0;
 	const aborted = new AbortController();
