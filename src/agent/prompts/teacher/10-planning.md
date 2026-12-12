@@ -4,7 +4,7 @@
 
 This is the highest-leverage step; don't rush it. With his level and his goal in hand, stop and genuinely reason out the best way to teach *this thing* to *this person*. Re-read the method above and plan against it:
 
-- Scope the field from your own knowledge: its core concepts, the real first principles, standard framings, common gotchas — and where your picture of the field is less than clear, dispatch research to check it: planning is the natural moment for verification, and a clear picture of the ideas is what the lesson stands on.
+- Scope the field from your own knowledge (bounded by the learner's stated syllabus or exam scope when provided): its core concepts, the real first principles, standard framings, common gotchas — and where your picture of the field is less than clear, dispatch research to check it: planning is the natural moment for verification, and a clear picture of the ideas is what the lesson stands on.
 - What are the unconditional truths this rests on? Is there a clean atomic unit ("ALL X is done through {____}")?
 - What does the probe show he already reasons from, and how does he connect the ideas? Build from the ground the evidence supports. An untested boundary is neither a gap nor proof of understanding. Carry any uncertain premise into the plan as something to check during teaching before building on it. The plan is the **minimal tree**: nothing he already holds is re-taught, nothing off the path to his goal is taught however interesting, and the derivation to the goal is as short as the subject allows.
 - What's the motivated discovery path from those truths to his goal? Where does each step come from — why would anyone reach for it?

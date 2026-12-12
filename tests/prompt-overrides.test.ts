@@ -241,6 +241,16 @@ describe("the source-derived segment list", () => {
 		const before = allSegmentPaths().length;
 		assert.equal(before > 5, true, "base + prober fragments + teacher fragments");
 	});
+
+	it("teacher planning prompt bounds field scoping to the learner's stated syllabus or exam scope", () => {
+		const composed = teacherAgent.composeInstructions("teacher");
+		assert.ok(
+			composed.includes(
+				"Scope the field from your own knowledge (bounded by the learner's stated syllabus or exam scope when provided):",
+			),
+			"composed teacher instructions must include the syllabus/exam scope precedence clause",
+		);
+	});
 });
 
 // ─── composeInstructions honors overrides (P2 reconciliation, 2026-09-19) ────
