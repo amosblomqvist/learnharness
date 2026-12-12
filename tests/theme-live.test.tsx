@@ -121,9 +121,11 @@ it("a server palette refresh cannot overwrite newer live colors or mode; typogra
 		assert.equal(document.documentElement.style.getPropertyValue("--foreground"), "#123456");
 		// Simulate <html> rewritten by a refreshed layout before provider effects.
 		document.documentElement.className = "dark";
+		document.documentElement.removeAttribute("data-style");
 		document.documentElement.style.setProperty("--foreground", "#111111");
 		await act(async () => render({ colors: { text: "#111111" } }, { ...DEFAULT_THEME, mode: "light" }));
 		assert.equal(document.documentElement.classList.contains("light"), true);
+		assert.equal(document.documentElement.getAttribute("data-style"), "default");
 		assert.equal(document.documentElement.style.getPropertyValue("--foreground"), "#123456");
 		assert.match(document.documentElement.style.getPropertyValue("--font-prose"), /Georgia/);
 		await act(async () => live.onAppearanceChange({ theme: dawn.id }));

@@ -174,6 +174,11 @@ describe("sanitizeUserSettings", () => {
 		assert.deepEqual(junk.appearance?.colors, { error: null });
 	});
 
+	it("appearance: a known style survives; an unknown one drops", () => {
+		assert.equal(sanitizeUserSettings({ appearance: { style: "default" } })?.appearance?.style, "default");
+		assert.deepEqual(sanitizeUserSettings({ appearance: { style: "neon" } })?.appearance, {});
+	});
+
 	it("appearance: the light-mode wave's mode/lightBackground are no longer read", () => {
 		const out = sanitizeUserSettings({ appearance: { mode: "light", lightBackground: "#eeeeee", background: "#101010" } });
 		assert.ok(out);

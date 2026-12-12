@@ -7,7 +7,7 @@
  * first, so this never bakes into a prerender).
  */
 
-import { effectiveColors, isBuiltinThemeId, resolveTheme, themeVars, type AppearanceSettings, type Theme } from "../core";
+import { isBuiltinThemeId, resolveStyle, resolveTheme, styledThemeVars, type AppearanceSettings, type Theme, type ThemeStyle } from "../core";
 import { themeStore } from "../store/themes.ts";
 import { readSettings } from "../store/settings.ts";
 
@@ -15,6 +15,8 @@ import { readSettings } from "../store/settings.ts";
 export interface ThemeBoot {
 	appearance: AppearanceSettings | undefined;
 	theme: Theme;
+	/** The style id for <html data-style>. */
+	style: ThemeStyle;
 	/** The CSS variables for <html style>. */
 	vars: Record<string, string>;
 }
@@ -25,5 +27,5 @@ export function readThemeBoot(): ThemeBoot {
 	const id = appearance?.theme;
 	const custom = id && !isBuiltinThemeId(id) ? themeStore.readTheme(id) : null;
 	const theme = resolveTheme(id, custom ? [custom] : []);
-	return { appearance, theme, vars: themeVars(effectiveColors(theme, appearance), theme.mode) };
+	return { appearance, theme, style: resolveStyle(appearance?.style).id, vars: styledThemeVars(theme, appearance) };
 }

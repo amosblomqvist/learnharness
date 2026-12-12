@@ -2,8 +2,9 @@
 /**
  * THE APPEARANCE APPLICATION (thin settings wave, 2026-09-19; theme wave,
  * 2026-11-04): the settings record's appearance section — the active
- * theme, the color overrides, the type knobs — applied as RUNTIME CSS
- * variables on <html>, plus the `dark`/`light` class the theme declares.
+ * theme, the style, the color overrides, the type knobs — applied as RUNTIME CSS
+ * variables on <html>, plus the `dark`/`light` class the theme declares
+ * and the `data-style` attribute.
  *
  * Why variables and not className swaps: every seam the settings touch was
  * built token-first (--background, --font-prose, --lh-ink-strong, …), so
@@ -38,8 +39,9 @@ import {
 	effectiveColors,
 	FACTORY_SETTINGS,
 	resolveExpandByDefault,
+	resolveStyle,
 	resolveTheme,
-	themeVars,
+	styledThemeVars,
 	type AppearanceSettings,
 	type RenderedMode,
 	type Theme,
@@ -52,6 +54,7 @@ export function resolveAppearance(delta: AppearanceSettings | undefined) {
 	const f = FACTORY_SETTINGS.appearance;
 	return {
 		theme: delta?.theme ?? f.theme,
+		style: delta?.style ?? f.style,
 		background: delta?.background ?? f.background,
 		colors: delta?.colors ?? f.colors,
 		fontFamily: delta?.fontFamily ?? f.fontFamily,
@@ -79,14 +82,14 @@ export const BUNDLED_READING_FONTS: Readonly<Record<string, string>> = {
 };
 
 /** THE mapping: resolved appearance + active theme → the CSS variables to
- *  set on <html>. Colors: the theme with every override applied
- *  (core/themes.ts effectiveColors → themeVars). Type knobs: absent
+ *  set on <html>. Colors and style: core/theme-styles.ts
+ *  styledThemeVars. Type knobs: absent
  *  entries leave the stylesheet value in place. Pure — exported for tests. */
 export function appearanceVars(
 	a: ReturnType<typeof resolveAppearance>,
 	theme: Theme,
 ): Record<string, string> {
-	const vars: Record<string, string> = themeVars(effectiveColors(theme, a), theme.mode);
+	const vars = styledThemeVars(theme, a);
 	if (a.fontFamily !== null) {
 		const bundled = BUNDLED_READING_FONTS[a.fontFamily];
 		vars["--font-prose"] = `"${a.fontFamily}", ${bundled ? `${bundled}, ` : ""}var(--font-sans3), ui-sans-serif, system-ui, sans-serif`;
@@ -181,22 +184,25 @@ export function AppearanceProvider({
 	const mode = activeTheme.mode;
 	const colors = useMemo(() => effectiveColors(activeTheme, appearance), [activeTheme, appearance]);
 
+	const styleId = resolveStyle(appearance.style).id;
+
 	// The mode lives on <html> as a class, for every `.dark`/`.light` rule
-	// and variant. A LAYOUT effect (the vars below apply earlier): descendants'
+	// and variant (the style as `data-style`). A LAYOUT effect (the vars below apply earlier): descendants'
 	// passive effects run after it, so anything reading computed tokens
 	// (the graph canvas) sees the new mode, and the swap lands before paint.
 	useLayoutEffect(() => {
 		const root = document.documentElement;
 		root.classList.toggle("dark", mode === "dark");
 		root.classList.toggle("light", mode === "light");
-	}, [mode, initialTheme.mode]);
+		root.dataset.style = styleId;
+	}, [mode, initialTheme.mode, styleId, initialAppearance?.style]);
 
 	// The vars apply on every change — stringified as the change signal.
 	const vars = useMemo(() => appearanceVars(appearance, activeTheme), [appearance, activeTheme]);
 	// A refreshed server layout can rewrite <html>'s class/style while the
 	// mounted provider retains a newer local save. Reapply that live state
 	// when the server-rendered palette changes, even within the same mode.
-	const serverKey = JSON.stringify(themeVars(effectiveColors(initialTheme, initialAppearance), initialTheme.mode));
+	const serverKey = JSON.stringify(styledThemeVars(initialTheme, initialAppearance));
 	const key = useMemo(() => JSON.stringify([vars, serverKey]), [vars, serverKey]);
 	// REMOVAL is half the job (owner repro, fix wave): a later write that
 	// OMITS a var (empty font = factory, serif toggle back on) must clear

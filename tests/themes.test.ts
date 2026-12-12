@@ -14,8 +14,13 @@ import {
 	effectiveColors,
 	exportThemeFile,
 	parseThemeFile,
+	resolveStyle,
 	resolveTheme,
 	sanitizeThemeFile,
+	STYLE_TOKEN_KEYS,
+	styledThemeVars,
+	THEME_STYLE_IDS,
+	THEME_STYLES,
 	THEME_COLOR_KEYS,
 	themeIdFromName,
 	themeVars,
@@ -148,5 +153,40 @@ describe("exportThemeFile", () => {
 		assert.deepEqual(out, { name: "Catppuccin Mocha", mode: "dark", colors: { ...mocha.colors, warning: "#fab387" } });
 		assert.deepEqual(Object.keys(out.colors).sort(), [...THEME_COLOR_KEYS].sort());
 		assert.ok(sanitizeThemeFile(out), "an export is always importable");
+	});
+});
+
+describe("theme styles", () => {
+	it("the default style adds only --lh-* style vars to the palette's", () => {
+		for (const theme of BUILTIN_THEMES) {
+			const palette = themeVars(effectiveColors(theme, undefined), theme.mode);
+			const styled = styledThemeVars(theme, undefined);
+			for (const [name, value] of Object.entries(palette)) assert.equal(styled[name], value, name);
+			assert.deepEqual(
+				Object.keys(styled).filter((name) => !(name in palette)),
+				STYLE_TOKEN_KEYS.map((key) => `--lh-${key}`),
+			);
+		}
+	});
+
+	it("every style defines every token, under its own id", () => {
+		for (const id of THEME_STYLE_IDS) {
+			assert.equal(THEME_STYLES[id].id, id);
+			for (const key of STYLE_TOKEN_KEYS) assert.ok(THEME_STYLES[id].tokens[key], `${id}: ${key}`);
+		}
+		assert.equal(resolveStyle("gone").id, "default");
+	});
+
+	it("a style's fonts and derived colors apply; the user's reading font wins", () => {
+		const style = {
+			...THEME_STYLES.default,
+			fonts: { ui: "Inter", prose: "Lora" },
+			deriveColors: () => ({ "--border": "#000000" }),
+		};
+		const plain = styledThemeVars(mocha, undefined, style);
+		assert.equal(plain["--font-ui"], "Inter");
+		assert.equal(plain["--font-prose"], "Lora");
+		assert.equal(plain["--border"], "#000000");
+		assert.ok(!("--font-prose" in styledThemeVars(mocha, { fontFamily: "Georgia" }, style)));
 	});
 });
