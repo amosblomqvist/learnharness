@@ -177,8 +177,10 @@ describe("writeFileAtomicSync", () => {
 	it("folders in the way fail at once", (t) => {
 		const file = target("record.json");
 		fs.mkdirSync(file);
+		const rename = t.mock.method(fs, "renameSync");
 		const wait = watchRetryWait(t);
 		assert.throws(() => writeFileAtomicSync(file, "new"));
+		assert.equal(rename.mock.callCount(), 1, "folder errors are not retried");
 		assert.equal(wait.mock.callCount(), 0, "no waiting on folders");
 		assert.ok(fs.statSync(file).isDirectory());
 		assert.deepEqual(temps(file), []);
