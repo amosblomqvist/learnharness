@@ -22,7 +22,7 @@ function rewriteEntry(text, oldPath, newPath) {
 		const cr = raw.endsWith("\r") ? "\r" : "";
 		const line = cr ? raw.slice(0, -1) : raw;
 		if (line.trimStart().startsWith("[")) {
-			group = line === "[Desktop Entry]" ? "entry" : /^\[Desktop Action [^\[\]]+\]$/.test(line) ? "action" : "";
+			group = line === "[Desktop Entry]" ? "entry" : /^\[Desktop Action [^[\]]+\]$/.test(line) ? "action" : "";
 			return raw;
 		}
 		const match = /^(Exec|TryExec)([ \t]*=[ \t]*)(.*)$/.exec(line);
