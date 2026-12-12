@@ -11,6 +11,7 @@ export interface SelectionAction {
 	name: string;
 	ariaLabel?: string;
 	icon?: LucideIcon | string;
+	pluginIcon?: string;
 	availability(capture: CapturedSelection): SelectionActionAvailability | null;
 	/** Synchronous admission. True dismisses the matching selection. */
 	invoke(capture: CapturedSelection): boolean;
@@ -57,7 +58,7 @@ export function selectionActionsFor(core: readonly SelectionAction[], plugins: r
 		return plugin.selectionActions.map(registration => {
 			const { action, key } = registration;
 			return {
-				key, name: action.name, ariaLabel: action.ariaLabel, icon: action.icon,
+				key, name: action.name, ariaLabel: action.ariaLabel, icon: action.icon, pluginIcon: plugin.info.manifest?.icon,
 				availability(capture: CapturedSelection) {
 					const selection = pageSelection(capture, page);
 					return selection ? manager.selectionActionAvailability(plugin.info.id, registration, selection) : null;

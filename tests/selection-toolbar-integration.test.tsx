@@ -8,7 +8,8 @@ import { nativeSelectionAction, selectionActionsFor } from "../components/select
 import { usePageSurfaceBoundary } from "../components/plugin-surfaces.tsx";
 import { useInteractionLayers, type InteractionLayersController } from "../components/interaction-layers.tsx";
 import { usePlugins } from "../components/plugins.tsx";
-import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
+import { mountPluginChrome, pluginInfo } from "./helpers/plugin-chrome.tsx";
+import { waitForPluginIcon } from "./helpers/plugin-icon.ts";
 import type { PluginFrontendContext, PluginSelection } from "../src/core/plugins.ts";
 import type { parseHTML } from "linkedom";
 
@@ -62,8 +63,9 @@ it("the real shared toolbar admits only current selection/page/action, owns loca
 		ctx = value;
 		ctx.registerSelectionAction({ id: "read", name: "Read aloud", visible: () => readVisible, disabledLabel: () => readDisabled ? "Shorten selection" : null,
 			run(selection) { runs.push(selection); return new Promise<void>(resolve => { resolveRun = resolve; }); } });
-		ctx.registerSelectionAction({ id: "never", name: "Disabled", disabledLabel: () => "Unavailable", run() { assert.fail("disabled"); } });
-	}}, <Page />, { pathname: "/chat/lesson", prepareDom: value => { dom = selectionDom(value); } });
+		ctx.registerSelectionAction({ id: "never", name: "Disabled", icon: '<svg data-selection-icon="true" />', disabledLabel: () => "Unavailable", run() { assert.fail("disabled"); } });
+	}}, <Page />, { pathname: "/chat/lesson", prepareDom: value => { dom = selectionDom(value); },
+		catalogFetch: async () => { const info = pluginInfo(); return Response.json({ plugins: [{ ...info, manifest: { ...info.manifest!, icon: "book-open" } }], directory: "/in-memory-plugins" }); } });
 	const toolbar = () => f.document.querySelector<HTMLElement>('[data-testid="selection-toolbar"]');
 	const buttons = () => [...(toolbar()?.querySelectorAll("button") ?? [])] as HTMLButtonElement[];
 	const text = (id = "m1") => f.document.querySelector(`[data-source-message-id="${id}"]`)!.firstChild!;
@@ -82,6 +84,9 @@ it("the real shared toolbar admits only current selection/page/action, owns loca
 	try {
 		await show();
 		assert.deepEqual(buttons().map(button => button.textContent), ["Cite", "Ask", "Read aloud", "Unavailable"]);
+		assert.ok(await waitForPluginIcon(() => buttons()[2]?.querySelector(".lucide-book-open")), "selection actions inherit the owner's manifest icon");
+		assert.ok(buttons()[0]?.querySelector(".lucide-quote"), "native icon is unchanged");
+		assert.ok(buttons()[3]?.querySelector("[data-selection-icon]"), "explicit selection SVG wins over the manifest icon");
 		const transcript = f.document.querySelector<HTMLElement>('[data-testid="transcript"]')!;
 		const tab = await key(transcript, "Tab");
 		assert.ok(tab.defaultPrevented, "provider prevents native Tab");

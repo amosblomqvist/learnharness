@@ -80,7 +80,7 @@ name: string;
 
 ### PluginAction icon
 
-Trusted plugin SVG markup. The host still renders the surrounding button.
+Trusted plugin SVG markup. If absent, the host uses the manifest icon or Puzzle.
 
 ```ts
 icon?: string;
@@ -2082,7 +2082,7 @@ ariaLabel?: string;
 
 ### PluginSelectionAction icon
 
-Trusted plugin SVG markup; defaults to the puzzle icon.
+Trusted plugin SVG markup. If absent, the host uses the manifest icon or Puzzle.
 
 ```ts
 icon?: string;

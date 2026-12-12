@@ -2,11 +2,11 @@ import React, { act } from "react";
 (globalThis as Record<string, unknown>).React = React;
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { setTimeout as pause } from "node:timers/promises";
 import { parseHTML } from "linkedom";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { PluginIcon } from "../components/plugin-icon.tsx";
+import { waitForPluginIcon } from "./helpers/plugin-icon.ts";
 
 test("plugin icons render a decorative Puzzle in the same slot before resolving", () => {
 	for (const name of [undefined, "puzzle", "unknown-next-pack-icon", "book-open"]) {
@@ -31,8 +31,7 @@ test("plugin icons load a packaged Lucide name and never show a previous name af
 	const render = (name: string) => act(async () => { root.render(<PluginIcon name={name} />); });
 	try {
 		await render("axis-3d");
-		for (let i = 0; i < 100 && !container.querySelector(".lucide-axis-3d"); i++) await act(() => pause(10));
-		assert.ok(container.querySelector(".lucide-axis-3d"), "an ordinary packaged name resolves from the installed registry");
+		assert.ok(await waitForPluginIcon(() => container.querySelector(".lucide-axis-3d")), "an ordinary packaged name resolves from the installed registry");
 		await render("constructor");
 		assert.ok(container.querySelector(".lucide-puzzle"));
 		assert.equal(container.querySelector(".lucide-axis-3d"), null);
