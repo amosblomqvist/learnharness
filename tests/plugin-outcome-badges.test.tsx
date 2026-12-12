@@ -46,12 +46,14 @@ async function fixture() {
 	const { createRoot } = await import("react-dom/client");
 	const root = createRoot(dom.document.getElementById("root")!);
 	const info: PluginInfo = { id: plugin, origin: "community", enabled: true, status: "active", revision: "1", manifest: { apiVersion: 1, id: plugin, name: plugin, version: "1.0.0", minAppVersion: "0.3.7", main: "index.js" } };
-	let context!: PluginFrontendContext, unreg: (() => void)[] = [];
+	let context!: PluginFrontendContext;
+	const unreg: (() => void)[] = [];
 	const manager = new PluginFrontendManager({ fetch: async () => Response.json({}), pathname: () => "/", navigate() {}, async importModule() { return { activate(ctx) { context = ctx; } }; } });
 	manager.reconcile([info]); for (let i = 0; i < 10; i++) await Promise.resolve();
 	const calls: string[] = [], seen: unknown[] = [];
 	const clear = () => { for (const off of unreg.splice(0)) off(); };
-	const set = (formatter?: BadgeFormatter, rich?: (where: string, body: HTMLElement, header?: HTMLElement) => void | (() => void) | Promise<() => void>, badgeOnly = false) => {
+	const set = (formatter?: BadgeFormatter, rich?: (where: string, body: HTMLElement, header?: HTMLElement) => void | (() => void) | Promise<() => void>, badgeOnly = false,
+		configure?: (question: PluginQuestionRenderer, practice: PluginProblemRenderer) => void) => {
 		clear();
 		const mount = (where: string, body: HTMLElement, outcome: unknown, header?: HTMLElement, footer?: HTMLElement) => {
 			calls.push(`mount:${where}`); seen.push(outcome);
@@ -75,7 +77,9 @@ async function fixture() {
 			...(formatter ? { formatProcessingBadge(outcome) { assert.equal(this, p); return format("practice", outcome); } } : {}),
 			...(!badgeOnly ? { mountSubmitted(body, props) { return mount("practice", body, props.processing, props.headerContainer, props.footerContainer); } } : {}),
 		};
-		unreg = [context.registerQuestionRenderer(q), context.registerProblemRenderer(p)];
+		configure?.(q, p);
+		unreg.push(context.registerQuestionRenderer(q));
+		unreg.push(context.registerProblemRenderer(p));
 		return { q, p };
 	};
 	const draw = async ({ q = question, p = problem, answer = answerRecord, submission = submissionRecord, native = false }: { q?: PluginQuestionSnapshot; p?: PluginProblemSnapshot; answer?: unknown; submission?: unknown; native?: boolean } = {}) => {
@@ -128,6 +132,11 @@ test("answer and practice format the same detached frozen outcome before mountin
 for (const [name, formatter, error] of [
 	["legacy absent", undefined, undefined], ["explicit opt out", () => undefined, undefined],
 	["throwing", () => { throw Error("could not format"); }, "could not format"],
+	["throwing printable string", () => { throw "a useful explanation"; }, "a useful explanation"],
+	["throwing empty Error", () => { throw Error(); }, "Badge formatter failed"],
+	["throwing whitespace Error", () => { throw Error("  \t"); }, "Badge formatter failed"],
+	["throwing null-prototype object", () => { throw Object.create(null); }, "Badge formatter failed"],
+	["throwing Error with hostile message getter", () => { throw Object.defineProperty(Error(), "message", { get() { throw Error("not the saved throw"); } }); }, "Badge formatter failed"],
 	["invalid text", () => ({ text: 4 }), "Badge text"], ["invalid color", () => ({ text: "bad", color: "impossible-color" }), "Badge color"],
 	["asynchronous", async () => { throw Error("not an unhandled rejection"); }, "synchronously"],
 ] as const) test(`${name} formatter keeps the legacy header and rich content for question and practice`, () => withFixture(async ({ set, draw, document, manager, calls }) => {
@@ -156,6 +165,26 @@ test("no formatter access to ungraded history, mismatched renderer owner/version
 	assert.deepEqual(calls, ["mount:question", "mount:practice"]);
 }));
 
+for (const kind of ["question", "practice"] as const) for (const phase of ["lookup", "bind"] as const) {
+	test(`throwing optional ${kind} formatter ${phase} preserves valid legacy mounts`, () => withFixture(async ({ set, draw, document, manager, calls }) => {
+		const detail = `${kind} badge ${phase} failed`;
+		const fail = () => { throw Error(detail); };
+		set(undefined, undefined, false, (q, p) => {
+			const [renderer, key] = kind === "question" ? [q, "formatGradingBadge"] : [p, "formatProcessingBadge"];
+			Object.defineProperty(renderer, key, phase === "lookup" ? { get: fail } : { value: new Proxy(() => ({ text: "Not safe to bind" }), {
+				get(target, prop, receiver) { if (prop === "length") fail(); return Reflect.get(target, prop, receiver); },
+			}) });
+		});
+		await draw();
+		assert.equal(typeof manager.getSnapshot().questionRenderers?.[0]?.renderer.mountAnswerEditor, "function");
+		assert.equal(typeof manager.getSnapshot().problemRenderers?.[0]?.renderer.mountSubmissionEditor, "function");
+		assert.match(manager.getSnapshot().plugins[0]?.error ?? "", new RegExp(detail));
+		assert.deepEqual(calls, ["mount:question", "mount:practice"]);
+		assert.deepEqual(each(document, card => card.firstElementChild?.querySelector("b")?.textContent), ["Legacy badge", "Legacy badge"]);
+		assert.ok(each(document, card => /Plugin rich body.*Plugin rich footer/.test(card.textContent ?? "")).every(Boolean));
+	}));
+}
+
 test("badge-only registrations keep the default saved body and need no plugin mount", () => withFixture(async ({ set, clear, draw, document, calls }) => {
 	set(() => ({ text: "Observations available" }), undefined, true);
 	await draw();
@@ -172,6 +201,14 @@ test("formatter self-unregistration cannot publish a badge or invoke an obsolete
 	set(() => { clear(); return { text: "Stale badge" }; });
 	await draw();
 	assert.deepEqual(calls, ["format:question"]);
+	assert.equal(document.querySelector(badgeSelector), null);
+	assert.match(document.body.textContent ?? "", /Saved answer.*Saved submission/);
+}));
+
+test("error conversion cannot publish a formatter failure to a retired renderer generation", () => withFixture(async ({ set, clear, draw, document, manager }) => {
+	set(() => { throw { toString() { clear(); return "obsolete formatter error"; } }; });
+	await draw();
+	assert.equal(manager.getSnapshot().plugins[0]?.error, undefined);
 	assert.equal(document.querySelector(badgeSelector), null);
 	assert.match(document.body.textContent ?? "", /Saved answer.*Saved submission/);
 }));

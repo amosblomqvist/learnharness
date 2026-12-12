@@ -133,7 +133,23 @@ export function pluginViewPath(pluginId: string, viewId: string): string {
 export function pluginAssetUrl(info: PluginInfo, path: string): string {
 	return `/api/plugins/${encodeURIComponent(info.id)}/assets/${encodeURIComponent(path)}?revision=${encodeURIComponent(info.revision)}`;
 }
-const message = (error: unknown) => error instanceof Error ? error.message : String(error);
+function message(error: unknown, fallback = "Unknown plugin error"): string {
+	try {
+		const detail = error instanceof Error ? error.message : String(error);
+		return typeof detail === "string" ? detail : fallback;
+	} catch { return fallback; }
+}
+
+function bindBadgeFormatter<T extends (...args: never[]) => unknown>(renderer: object, read: () => T | undefined, name: string): { format?: T; failure?: { error: unknown } } {
+	try {
+		const format = read();
+		if (format === undefined) return {};
+		if (typeof format !== "function") throw new TypeError(`${name} must be a function`);
+		const bound = format.bind(renderer) as T;
+		if (typeof bound !== "function") throw new TypeError(`${name} could not be bound`);
+		return { format: bound };
+	} catch (error) { return { failure: { error } }; }
+}
 
 function validateSettingsSchema(value: unknown): asserts value is import("@/src/core/plugin-ui").PluginSettingsSchema {
 	const invalid = (detail: string): never => { throw new Error(`Plugin settings mount must be a function or a valid row schema: ${detail}`); };
@@ -222,12 +238,20 @@ export class PluginFrontendManager {
 		life.error = message(error);
 		this.publish();
 	}
-	private savedRendererRegistration<T extends { id: string }>(life: Lifecycle, entries: Map<string, SavedRendererRegistration<T>>, renderer: T): SavedRendererRegistration<T> {
+	private registerSavedRenderer<T extends { id: string }>(life: Lifecycle, entries: Map<string, SavedRendererRegistration<T>>, renderer: T, failure?: { error: unknown }): () => void {
+		// Optional lookup/binding can run plugin code before we publish the registration.
+		if (!this.current(life) || entries.has(renderer.id)) return () => {};
 		const isCurrent = () => this.current(life) && entries.get(renderer.id) === registration;
-		const registration: SavedRendererRegistration<T> = Object.freeze({ pluginId: life.id, renderer, isCurrent,
-			report: (error: unknown) => { if (isCurrent()) this.report(life, error); },
-		});
-		return registration;
+		const report = (error: unknown) => {
+			if (!isCurrent()) return;
+			const detail = message(error, "");
+			// Error coercion can itself unregister this renderer.
+			if (isCurrent()) this.report(life, detail.trim() ? `Badge formatter failed: ${detail}` : "Badge formatter failed.");
+		};
+		const registration: SavedRendererRegistration<T> = Object.freeze({ pluginId: life.id, renderer, isCurrent, report });
+		entries.set(renderer.id, registration);
+		if (failure) report(failure.error); else this.publish();
+		return () => { if (entries.get(renderer.id) === registration) { entries.delete(renderer.id); this.publish(); } };
 	}
 	private disposeCallback(life: Lifecycle, cleanup: PluginCleanup) {
 		const failed = (error: unknown) => {
@@ -578,12 +602,10 @@ export class PluginFrontendManager {
 				if (!Array.isArray(renderer.supportedContractVersions) || !renderer.supportedContractVersions.length || renderer.supportedContractVersions.some(v => !Number.isSafeInteger(v) || v < 1) || new Set(renderer.supportedContractVersions).size !== renderer.supportedContractVersions.length) rejectRenderer("Invalid question renderer contract versions");
 				if (typeof renderer.mountAnswerEditor !== "function" || (renderer.mountQuestion !== undefined && typeof renderer.mountQuestion !== "function") || (renderer.mountAnswered !== undefined && typeof renderer.mountAnswered !== "function")) rejectRenderer("Invalid question renderer mount");
 				if (life.questionRenderers.has(renderer.id)) rejectRenderer(`Duplicate question renderer: ${renderer.id}`);
-				const format = renderer.formatGradingBadge;
-				if (format !== undefined && typeof format !== "function") this.report(life, new TypeError("formatGradingBadge must be a function"));
-				const owned = Object.freeze({ id: renderer.id, supportedContractVersions: Object.freeze([...renderer.supportedContractVersions]) as unknown as number[], mountAnswerEditor: renderer.mountAnswerEditor.bind(renderer), ...(renderer.mountQuestion ? { mountQuestion: renderer.mountQuestion.bind(renderer) } : {}), ...(renderer.mountAnswered ? { mountAnswered: renderer.mountAnswered.bind(renderer) } : {}), ...(typeof format === "function" ? { formatGradingBadge: format.bind(renderer) } : {}) });
-				const registration = this.savedRendererRegistration(life, life.questionRenderers, owned);
-				life.questionRenderers.set(owned.id, registration); this.publish();
-				return () => { if (life.questionRenderers.get(owned.id) === registration) { life.questionRenderers.delete(owned.id); this.publish(); } };
+				const legacy = { id: renderer.id, supportedContractVersions: Object.freeze([...renderer.supportedContractVersions]) as unknown as number[], mountAnswerEditor: renderer.mountAnswerEditor.bind(renderer), ...(renderer.mountQuestion ? { mountQuestion: renderer.mountQuestion.bind(renderer) } : {}), ...(renderer.mountAnswered ? { mountAnswered: renderer.mountAnswered.bind(renderer) } : {}) };
+				const { format, failure } = bindBadgeFormatter(renderer, () => renderer.formatGradingBadge, "formatGradingBadge");
+				const owned = Object.freeze({ ...legacy, ...(format ? { formatGradingBadge: format } : {}) });
+				return this.registerSavedRenderer(life, life.questionRenderers, owned, failure);
 			},
 			registerProblemRenderer: renderer => {
 				if (!this.current(life)) return () => {};
@@ -591,12 +613,10 @@ export class PluginFrontendManager {
 				if (!Array.isArray(renderer.supportedContractVersions) || !renderer.supportedContractVersions.length || renderer.supportedContractVersions.some(v => !Number.isSafeInteger(v) || v < 1) || new Set(renderer.supportedContractVersions).size !== renderer.supportedContractVersions.length) rejectRenderer("Invalid problem renderer contract versions");
 				if (typeof renderer.mountSubmissionEditor !== "function" || (renderer.mountSubmitted !== undefined && typeof renderer.mountSubmitted !== "function")) rejectRenderer("Invalid problem renderer mount");
 				if (life.problemRenderers.has(renderer.id)) rejectRenderer(`Duplicate problem renderer: ${renderer.id}`);
-				const format = renderer.formatProcessingBadge;
-				if (format !== undefined && typeof format !== "function") this.report(life, new TypeError("formatProcessingBadge must be a function"));
-				const owned = Object.freeze({ id: renderer.id, supportedContractVersions: Object.freeze([...renderer.supportedContractVersions]) as unknown as number[], mountSubmissionEditor: renderer.mountSubmissionEditor.bind(renderer), ...(renderer.mountSubmitted ? { mountSubmitted: renderer.mountSubmitted.bind(renderer) } : {}), ...(typeof format === "function" ? { formatProcessingBadge: format.bind(renderer) } : {}) });
-				const registration = this.savedRendererRegistration(life, life.problemRenderers, owned);
-				life.problemRenderers.set(owned.id, registration); this.publish();
-				return () => { if (life.problemRenderers.get(owned.id) === registration) { life.problemRenderers.delete(owned.id); this.publish(); } };
+				const legacy = { id: renderer.id, supportedContractVersions: Object.freeze([...renderer.supportedContractVersions]) as unknown as number[], mountSubmissionEditor: renderer.mountSubmissionEditor.bind(renderer), ...(renderer.mountSubmitted ? { mountSubmitted: renderer.mountSubmitted.bind(renderer) } : {}) };
+				const { format, failure } = bindBadgeFormatter(renderer, () => renderer.formatProcessingBadge, "formatProcessingBadge");
+				const owned = Object.freeze({ ...legacy, ...(format ? { formatProcessingBadge: format } : {}) });
+				return this.registerSavedRenderer(life, life.problemRenderers, owned, failure);
 			},
 			registerSettings,
 			call: async <T>(operation: string, input?: unknown) => {
