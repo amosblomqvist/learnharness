@@ -4,7 +4,8 @@ import { paintInk } from "./strokes.ts";
 import { referenceFontCSS } from "./fonts.ts";
 import { cloneStyleProperties } from "./clone-styles.ts";
 import { exportBounds, exportRaster, referenceBounds } from "./geometry.ts";
-import type { Capture, Draft } from "./state.ts";
+import type { Captured } from "./recent.ts";
+import type { Capture } from "./state.ts";
 
 export function hasVisibleInk(canvas: HTMLCanvasElement): boolean {
   const context = canvas.getContext("2d", { willReadFrequently: true });
@@ -55,10 +56,13 @@ function loadEmbeddedFonts(css: string): Promise<unknown> {
   return Promise.allSettled([...sheet.cssRules].flatMap(rule =>
     rule instanceof CSSFontFaceRule ? [new FontFace("drawing-pad-reference-font", rule.style.getPropertyValue("src")).load()] : []));
 }
-export async function captureBackground(root: HTMLElement | undefined, slots: readonly HTMLElement[], width: number, height: number,
-  background: string, signal: AbortSignal, frozenSize?: { width: number; height: number; pixelRatio: number }): Promise<Omit<Draft, "id" | "revision" | "strokes" | "hasInk" | "color">> {
-  signal.throwIfAborted();
+export function assertVisible(width: number, height: number): void {
   if (width <= 0 || height <= 0) throw new Error("The drawing sheet is not visible.");
+}
+export async function captureBackground(root: HTMLElement | undefined, slots: readonly HTMLElement[], width: number, height: number,
+  background: string, signal: AbortSignal, frozenSize?: { width: number; height: number; pixelRatio: number }): Promise<Captured> {
+  signal.throwIfAborted();
+  assertVisible(width, height);
   const pixelRatio = frozenSize?.pixelRatio ?? Math.min(window.devicePixelRatio || 1, 2);
   if (!root) return { background: "", backgroundColor: background, width: 0, height: 0, pixelRatio };
   const canvas = document.createElement("canvas");

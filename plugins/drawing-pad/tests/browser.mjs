@@ -31,7 +31,7 @@ try {
   const html = `<!doctype html><html class="dark"><head><meta charset="utf-8"><link rel="stylesheet" href="/plugin.css"><link rel="stylesheet" href="/katex/katex.min.css"><link rel="stylesheet" href="/styles/capture-parent.css"><style>
     html.dark{color-scheme:dark}html.light{color-scheme:light}
     *{box-sizing:border-box} body{margin:0;background:var(--background);color:var(--foreground);font-family:monospace} #bar{height:48px;display:flex;gap:12px;padding:8px 240px;background:var(--card)} button{font:inherit;font-size:12px;padding:6px 10px;background:var(--card);color:var(--foreground);border:1px solid var(--border);border-radius:6px;cursor:pointer} button[data-variant=secondary]{background:var(--border)}button:disabled{opacity:.4}button svg{display:block;width:16px;height:16px}input{background:var(--background);color:var(--foreground);border:1px solid var(--border)}
-    #sidebar{position:fixed;left:0;top:48px;width:220px;bottom:0;background:var(--card)}#pad{position:fixed;left:220px;top:48px;right:0;bottom:0;background:var(--background)}#close-pad{position:absolute;right:12px;top:10px;z-index:10}#settings{position:fixed;inset:150px 300px;background:var(--card);z-index:50;padding:24px}.lh-prose{font-family:serif;font-size:16px;line-height:1.5}.lh-prose p{margin:0 0 8px}#settings[hidden]{display:none}
+    #sidebar{position:fixed;left:0;top:48px;width:220px;bottom:0;background:var(--card)}#pad{position:fixed;left:220px;top:48px;right:0;bottom:0;background:var(--background)}#close-pad{position:absolute;right:12px;top:10px;z-index:10}#settings{position:fixed;inset:150px 300px;background:var(--card);z-index:50;padding:24px}.lh-prose{font-family:serif;font-size:var(--lh-prose-size,16px);line-height:1.5}.lh-prose p{margin:0 0 8px}#settings[hidden]{display:none}
     /* Match Streamdown's code line layout without loading the host Tailwind stylesheet. */
     [data-streamdown="code-block-body"] code > span { display: block; }
     /* The session page's inline math rule from app/globals.css, and its prose font split into unicode-range subsets as next/font serves it. */
@@ -1080,9 +1080,12 @@ try {
   await run(() => document.querySelector("[data-session-surface-region]").setAttribute("data-session-surface", ""));
   const sentences = { ...question, question: { ...question.question, id: "sentences", question: "What changes in the second sentence?",
     options: [{ value: "a", label: "The word order changes; Bharata now sees Rāma." }, { value: "b", label: "The word order changes; Rāma still sees Bharata." }] } };
-  await call("navigate", "cold-fonts", "teaching", sentences);
-  await open(); await close(); await open(); const cachedReference = await bg(); await close();
-  await run(() => { window.fixture.coldFonts = true; }); await open(); const coldReference = await bg(); await close();
+  // The second open uses fonts the renderer has loaded. A reopen in the same
+  // session recalls its picture, so each capture compared here has its own session.
+  await call("navigate", "warm-fonts", "teaching", sentences);
+  await open(); await close(); await call("navigate", "cached-fonts", "teaching", sentences); await open(); const cachedReference = await bg(); await close();
+  await run(() => { window.fixture.coldFonts = true; }); await call("navigate", "cold-fonts", "teaching", sentences);
+  await open(); const coldReference = await bg(); await close();
   await run(() => { window.fixture.coldFonts = false; });
   assert.ok(await run(() => window.fixture.coldFontFetches) > 0, "the uncached-font reference fetched its font under a fresh URL");
   assert.equal(await rasterDiff(coldReference, cachedReference), 0, "pixels differing between the uncached-font and cached-font references");
@@ -1151,6 +1154,42 @@ try {
   await close(); await run(() => document.querySelector("[data-session-surface-region]").removeAttribute("data-session-surface"));
   assert.ok(unmatchedRows <= 2, `${unmatchedRows} rows hold ink in only one of the dark (${darkRows.size} rows) and light (${lightRows.size} rows) references`);
   group("a theme change re-renders the reference under the session page's reading rules, so the recolored reference keeps the original layout");
+
+  // Each open counts the question pictures it serialized; a recalled picture serializes none.
+  const openCounting = async () => {
+    const before = await run(() => window.fixture.captures); await open();
+    return { captured: await run(() => window.fixture.captures) - before, picture: await bg() };
+  };
+  const reopened = { ...question, question: { ...question.question, id: "reopen", question: "Reopen $\\frac{a}{b}$ quickly." } };
+  // A fresh page: dark theme, and no inked sheet repainting in the background.
+  await page.reload({ waitUntil: "networkidle0" }); await page.waitForFunction(() => window.fixtureReady);
+  await call("navigate", "reopen-first", "teaching", reopened);
+  const first = await openCounting(); await close();
+  assert.equal(first.captured, 1, "the first open serializes the question");
+  const again = await openCounting(); await close();
+  assert.equal(again.captured, 0, "a reopen in the same session serializes nothing"); assert.equal(again.picture, first.picture);
+  await call("navigate", "reopen-other", "teaching", reopened);
+  assert.equal((await openCounting()).captured, 1, "another session serializes its own picture"); await close();
+  await call("navigate", "reopen-first", "teaching", { ...reopened, question: { ...reopened.question, question: "Reopen $\\frac{b}{a}$ quickly." } });
+  assert.equal((await openCounting()).captured, 1, "another question in the session serializes again"); await close();
+  await call("navigate", "reopen-first", "teaching", reopened); await call("setTheme", "light");
+  const light = await openCounting(); await close();
+  assert.equal(light.captured, 1, "a theme change serializes again"); assert.notEqual(light.picture, first.picture);
+  await call("setTheme", "dark");
+  const dark = await openCounting(); await close();
+  assert.equal(dark.captured, 0, "returning to the earlier theme recalls its picture"); assert.equal(dark.picture, first.picture);
+  await run(() => document.documentElement.style.setProperty("--lh-prose-size", "20px"));
+  const larger = await openCounting(); await close();
+  await run(() => document.documentElement.style.removeProperty("--lh-prose-size"));
+  assert.equal(larger.captured, 1, "a reading size change serializes again"); assert.notEqual(larger.picture, first.picture);
+  // The dark picture is still recent, yet a sheet that cannot be seen fails as it did before the cache.
+  await run(() => { const style = document.createElement("style"); style.id = "hidden-viewport";
+    style.textContent = ".drawing-pad-viewport{inset:auto;width:0;height:0}"; document.head.append(style); });
+  await page.click("#draw"); await page.waitForFunction(() => document.querySelector('.drawing-pad-status[role="alert"]'));
+  assert.match(await run(() => document.querySelector(".drawing-pad-status").textContent), /The drawing sheet is not visible/);
+  await close(); await run(() => document.getElementById("hidden-viewport").remove());
+  assert.equal((await openCounting()).captured, 0, "once visible, the sheet recalls its picture"); await close();
+  group("reopening an unchanged question in the same session reuses its picture; another session, question, theme or reading size serializes again, and a hidden sheet still fails");
   assert.deepEqual(await run(() => window.fixture.errors), []); assert.deepEqual(denied, []); assert.deepEqual(errors, []);
   await call("dispose"); assert.equal(await page.$("#pad"), null);
   await page.reload({ waitUntil: "networkidle0" }); await page.waitForFunction(() => window.fixtureReady); await open(); assert.equal(await ink(), 0);

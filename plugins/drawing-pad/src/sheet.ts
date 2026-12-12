@@ -1,5 +1,6 @@
 import type { PluginButtonProps, PluginFrontendContext, PluginSessionViewInput, PluginWidgetHandle } from "learnharness-plugin-api";
-import { captureBackground } from "./capture.ts";
+import { assertVisible, captureBackground } from "./capture.ts";
+import { captureKey, recallCapture, rememberCapture, type Captured } from "./recent.ts";
 import { frame } from "./abort.ts";
 import { PEN, ERASER, HAND, UNDO } from "./icons.ts";
 import { referenceFor, mountReference } from "./reference.ts";
@@ -301,21 +302,32 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
       await frame(signal);
       signal.throwIfAborted();
       const width = viewport.clientWidth, height = viewport.clientHeight;
+      // A recalled picture skips the capture, so check here that the sheet can be seen.
+      assertVisible(width, height);
       const content = referenceFor(input);
       let slots: HTMLElement[] = [];
-      if (content) {
+      // A recalled picture needs no reference: mount it only for a capture.
+      const mount = () => {
+        if (!content || reference) return;
         reference = document.createElement("div"); reference.className = "drawing-pad-reference";
         // CSS mirrors the native composer's normal question-content width,
         // independent of the viewport. Freeze that wrapping once for this sheet.
         reference.setAttribute("aria-hidden", "true");
         root.append(reference);
         referenceMount = mountReference(reference, ctx, content, signal); slots = referenceMount.slots;
-      }
-      let palette: string, sheet: Awaited<ReturnType<typeof captureBackground>>;
-      do {
+      };
+      let palette: string, sheet: Captured;
+      for (;;) {
         palette = appPalette().key;
-        sheet = await captureBackground(reference, slots, width, height, getComputedStyle(root).backgroundColor, signal);
-      } while (palette !== appPalette().key);
+        const backgroundColor = getComputedStyle(root).backgroundColor;
+        const key = content ? captureKey(state.id, content, palette, backgroundColor) : undefined;
+        const recalled = key ? recallCapture(key) : undefined;
+        if (recalled) sheet = recalled;
+        else { mount(); sheet = await captureBackground(reference, slots, width, height, backgroundColor, signal); }
+        if (palette !== appPalette().key || backgroundColor !== getComputedStyle(root).backgroundColor) continue;
+        if (key && !recalled) rememberCapture(key, sheet);
+        break;
+      }
       if (disposed || signal.aborted) return;
       preparing = false;
       sheets.create(state, { ...sheet, reference: content, palette });
