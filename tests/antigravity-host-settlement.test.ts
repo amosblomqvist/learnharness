@@ -110,6 +110,40 @@ for (const [text, kind] of [["Silent empty", undefined], ["Silent thinking", und
  } finally { await closeLiveAcpSession(chat.id); }
 });
 
+test("a silent native answer turn keeps the submitted answer but clears continuation authority", { timeout: 20_000 }, async () => {
+ const chat = newSession();
+ try {
+   await pose(chat.id);
+   const prior = chatStore.getChat(chat.id)!;
+   const question = danglingQuestionOf(prior.messages);
+   assert(question);
+   assert(prior.antigravityResume);
+   const beforeAnswer = readFileSync(log, "utf8").length;
+   const text = "Silent thinking";
+   const accepted = await handleChatInput(chat.id, {
+     type: "answer", toolCallId: question.toolCallId,
+     answer: { kind: "ask", questionText: "What next?", dontKnow: false, answers: [], text, answeredAt: new Date().toISOString() },
+   });
+   assert.equal(accepted.status, 200, await accepted.text());
+   const handle = runningTurn(chat.id);
+   assert(handle);
+   const wire = await new Response(handle.subscribe()).text();
+   assert.match(wire, /Antigravity ended the turn without a reply or question/);
+   const sessionCalls = readFileSync(log, "utf8").slice(beforeAnswer).split("\n")
+     .filter(method => method === "session/new" || method === "session/resume" || method === "session/prompt");
+   assert.deepEqual(sessionCalls, ["session/resume", "session/prompt"]);
+   const saved = chatStore.getChat(chat.id)!;
+   const latest = saved.messages.at(-1);
+   assert(latest?.role === "assistant" && latest.stopReason === "error");
+   assert.equal(latest.errorMessage, "Antigravity ended the turn without a reply or question");
+   assert.equal(saved.antigravityResume, undefined);
+   assert.equal(danglingQuestionOf(saved.messages), null);
+   const results = saved.messages.filter(message => message.role === "toolResult" && message.toolCallId === question.toolCallId);
+   assert.equal(results.length, 1);
+   assert.match(JSON.stringify(results[0]), /Silent thinking/);
+ } finally { await closeLiveAcpSession(chat.id); }
+});
+
 test("main native visible question and ordinary text still settle successfully", { timeout: 20_000 }, async () => {
  for (const text of ["Start", "Plain answer"]) {
    const chat = newSession();
