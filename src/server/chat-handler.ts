@@ -28,6 +28,7 @@ import {
 	unregisterLiveAgent,
 } from "./jobs.ts";
 import { runPiTurn } from "./pi/ui-stream.ts";
+import { NativeConfirmedInputs } from "./pi/native-confirmed-inputs.ts";
 import { setFileAccessPolicy } from "../agent/tools/file-access.ts";
 import { fileAccessPolicy } from "./file-access.ts";
 import { collectToolCallIds } from "./pi/call-ids.ts";
@@ -40,6 +41,9 @@ import { prepareSubmissionImages, prepareSubmissionImageChannels, prepareProblem
 import { preparePluginProblemSubmission, requirePluginProblemTarget, type ProblemTypeResolver } from "./plugin-problems.ts";
 import { providerKeyPresent } from "./keys.ts";
 import { CLAUDE_CODE_PROVIDER } from "../core/contracts/claude-code.ts";
+import { ANTIGRAVITY_PROVIDER, ANTIGRAVITY_POSE_METADATA_UNAVAILABLE } from "../core/contracts/antigravity.ts";
+import { closeLiveAcpSession } from "../agent/antigravity/acp-agent.ts";
+import { currentNativePoseSelection, markUnsynchronizedNativePose, nativePoseError, NativePoseSettlementError, settleNativeResume } from "./antigravity-pose.ts";
 import {
 	extractionEnabled,
 	graphToolsEnabled,
@@ -52,7 +56,7 @@ import { claimPreparingTurn, type TurnPreparation } from "./turn-preparation.ts"
 import { applyParkedDismissal } from "./dismissal-park.ts";
 import { sideConversationEntries } from "../core/side-chat.ts";
 import { sideChats, type SideChatService } from "./side-chat.ts";
-import { SIDE_CONTEXT_BUDGET_ERROR, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
+import { ANTIGRAVITY_SIDE_CONTEXT_BUDGET_ERROR, SIDE_CONTEXT_BUDGET_ERROR, nativeSideBudget, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
 import { registerTurn, rememberTurnFailure, unregisterTurn } from "./turn-runs.ts";
 import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
 import { hasProbeDone, hasUnresolvedQuestion, pendingPluginQuestionOf, pluginQuestionCallsOf, questionCallsOf } from "../core/native-messages.ts";
@@ -100,11 +104,11 @@ import type {CallUsage} from "../core/contracts.ts";
 /** Fresh check only at new background-run admission; never cancel a run
  * already in progress when the opt-in is switched off. */
 function connectionBackgroundAllowed(provider: string): boolean {
-	return subscriptionBackgroundAllowed(provider) && (provider !== CLAUDE_CODE_PROVIDER || providerKeyPresent(provider));
+	return subscriptionBackgroundAllowed(provider) && ((provider !== CLAUDE_CODE_PROVIDER && provider !== ANTIGRAVITY_PROVIDER) || providerKeyPresent(provider));
 }
 
 function settlementErrorText(error: unknown): string {
-	return error instanceof TurnPersistenceError ? error.message : "An error occurred.";
+	return error instanceof TurnPersistenceError || error instanceof NativePoseSettlementError ? error.message : "An error occurred.";
 }
 
 const jobRunner = createJobRunner({
@@ -117,6 +121,8 @@ const jobRunner = createJobRunner({
 	// undefined and the runner refuses the spawn honestly.
 	engineFor: (role) =>
 		resolveEngine(role),
+	prepareEngine: (role) => resolveStageProvider(role) === ANTIGRAVITY_PROVIDER
+		? refreshConnectionCatalog(ANTIGRAVITY_PROVIDER) : undefined,
 	// Key-presence gate (provider-key interlude, 2026-09-25): the runner
 	// reads the resolved engine's provider and asks THIS check (the agent
 	// layer may not read the key store); a missing key refuses the spawn
@@ -142,10 +148,15 @@ export const extraction = createExtractionPipeline({
 		if (providers.some((provider) => !provider)) return undefined;
 		const chatGPT = providers.includes("chatgpt");
 		const native = providers.find((provider) => provider !== "chatgpt" && isSubscriptionProvider(provider));
-		if (!chatGPT && !native) return undefined;
-		// The native provider IDs share one snapshot transport. Refresh each
-		// needed transport once, through the existing catalog owner.
-		return refreshConnectionCatalog(chatGPT && native ? undefined : chatGPT ? "chatgpt" : native);
+		const antigravity = providers.includes(ANTIGRAVITY_PROVIDER);
+		if (!chatGPT && !native && !antigravity) return undefined;
+		// Native subscription IDs share one snapshot transport. Refresh only
+		// the selected transports; AGY has its own on-demand local discovery.
+		return Promise.all([
+			...(chatGPT ? [refreshConnectionCatalog("chatgpt")] : []),
+			...(native ? [refreshConnectionCatalog(native)] : []),
+			...(antigravity ? [refreshConnectionCatalog(ANTIGRAVITY_PROVIDER)] : []),
+		]).then(() => undefined);
 	},
 	// BYOK (owner, 2026-09-22): the extraction stages resolve the chain —
 	// role override → slot → NOTHING — read FRESH per stage call; an empty
@@ -244,6 +255,15 @@ export async function handleChatInput(
 
 	const capturedSession = { createdAt: record.createdAt, kind: record.kind };
 	const freshSubmission = input.type === "text" || input.type === "thinking" || input.type === "answer" || input.type === "plugin-question-answer" || input.type === "plugin-problem-submission";
+	const nativePoseAdmission = (candidate: typeof record) => {
+		if (!freshSubmission) return;
+		return nativePoseError(candidate);
+	};
+	const preliminaryPoseError = nativePoseAdmission(record);
+	// Do not contact a plugin grader or resolve an incompatible authority.
+	// Cold metadata is the sole provisional outcome: refresh below and prove
+	// the real effective model/effort before accepting any learner mutation.
+	if (preliminaryPoseError && preliminaryPoseError !== ANTIGRAVITY_POSE_METADATA_UNAVAILABLE) return Response.json({ error: preliminaryPoseError }, { status: 409 });
 	try {
 		assertPluginQuestionInputAllowed(record.messages, input);
 		if (input.type !== "steers") assertNativeSubmissionTarget(record.messages, input);
@@ -319,8 +339,12 @@ export async function handleChatInput(
 	// persist (nothing durable changes); wake-pipeline turns ride the same
 	// path. The affected tier is strong — the conversation chain's own tier
 	// (a chat.model override still resolves through it).
+	if (isSubscriptionProvider(conversation.provider) || conversation.provider === ANTIGRAVITY_PROVIDER) await refreshConnectionCatalog(conversation.provider);
+	const refreshed = stores.chatStore.getChat(chatId);
+	if (!refreshed) return Response.json({ error: "Unknown chat" }, { status: 404 });
+	const poseError = nativePoseAdmission(refreshed);
+	if (poseError) return Response.json({ error: poseError }, { status: 409 });
 	if (isSubscriptionProvider(conversation.provider)) {
-		await refreshConnectionCatalog(conversation.provider);
 		if (input.type === "steers" && !connectionBackgroundAllowed(conversation.provider)) {
 			return Response.json({ error: "Background use is off for this connection. Automatic follow-up remains deferred in its queue." }, { status: 403 });
 		}
@@ -355,7 +379,7 @@ export async function handleChatInput(
 	let compactionEngine: PiEngine;
 	try {
 		conversationEngine = piEngineForSpec(conversation, () => callPurpose.background, lifecycle, retentionForSlot("strong"));
-		compactionEngine = piEngineForSpec(conversation, true, undefined, retentionForSlot("strong"));
+		compactionEngine = conversation.provider === ANTIGRAVITY_PROVIDER ? conversationEngine : piEngineForSpec(conversation, true, undefined, retentionForSlot("strong"));
 	}
 	catch { return Response.json({ error: conversation.provider === "chatgpt" ? chatGPTStreamError("model catalog") : isSubscriptionProvider(conversation.provider) ? nativeSubscriptionError(conversation.provider, "model catalog") : "The selected model is unavailable." }, { status: 503 }); }
 	const capturedPolicy = submissionImagePolicyKey(conversationEngine);
@@ -384,7 +408,11 @@ export async function handleChatInput(
 	const thresholdTokens = effectiveThresholdTokens(effective.compaction?.thresholdTokens, contextWindow);
 	const systemPromptTokens = Math.ceil(composeInstructions(record.kind === "practice" ? "practice" : "teacher").length / 4);
 	const estimateModel = effective.compaction.includeReasoning ? conversationEngine.model : undefined;
+	const nativeConversation = !buildAgent && conversation.provider === ANTIGRAVITY_PROVIDER;
+	let nativePromptAdmitted = false;
+	const nativeBudget = (messages: readonly LhMessage[]) => nativeSideBudget(messages.filter(message => (message as { role: string }).role !== "system"), conversationEngine.model.id, record.antigravityResume?.messageCount ?? 0, nativePromptAdmitted);
 	const fitsSideContext = (messages: readonly LhMessage[]) => {
+		if (nativeConversation) return nativeBudget(messages) === "fits";
 		const live = messages.filter((message) => (message as { role: string }).role !== "system");
 		// Hard admission is not the compaction trigger. CLI capacity comes from
 		// this request's latest matching session report, never catalog placeholders.
@@ -392,14 +420,14 @@ export async function handleChatInput(
 		// Retry's transient SDK prefix omits ALL tail failures. Keep the saved
 		// history in the metadata-only view so omission cannot revive a report
 		// invalidated by a genuine provider failure. New live responses win.
-		const saved = conversation.provider === CLAUDE_CODE_PROVIDER ? stores.chatStore.getChat(chatId)?.messages ?? [] : [];
+		const saved = (conversation.provider === CLAUDE_CODE_PROVIDER || conversation.provider === ANTIGRAVITY_PROVIDER) ? stores.chatStore.getChat(chatId)?.messages ?? [] : [];
 		const savedIds = new Set(saved.map((message) => message.id));
 		const reportHistory = saved.length ? [...saved, ...live.filter((message) => !savedIds.has(message.id))] : live;
 		const window = sideContextWindow(reportHistory, conversationEngine.model, contextWindow, input.type === "retry");
 		const budget = window === undefined ? thresholdTokens : Math.max(1, window - Math.min(COMPACTION_RESERVE_TOKENS, conversationEngine.model.maxTokens));
 		return projectedContextTokens(live, systemPromptTokens, estimateModel) <= budget;
 	};
-	const sideBudgetError = () => new Error(SIDE_CONTEXT_BUDGET_ERROR);
+	const sideBudgetError = () => new Error(nativeConversation ? ANTIGRAVITY_SIDE_CONTEXT_BUDGET_ERROR : SIDE_CONTEXT_BUDGET_ERROR);
 	const beforeCompaction = record.messages;
 	await ensureCompacted(
 		{
@@ -462,7 +490,7 @@ export async function handleChatInput(
 	const staleSubmission = () => Response.json({ code: "submission-stale", error: "The submission target or selected model changed. Your input has been kept." }, { status: 412 });
 	const submissionIsCurrent = (checkModel = true) => {
 		if (!freshSubmission) return true;
-		if (record.createdAt !== capturedSession.createdAt || record.kind !== capturedSession.kind) return false;
+		if (record.createdAt !== capturedSession.createdAt || record.kind !== capturedSession.kind || nativePoseAdmission(record)) return false;
 		try {
 			if (checkModel) {
 				const spec = resolveConversationSpec(record.settings, effectiveSettings().models.strong);
@@ -619,6 +647,13 @@ export async function handleChatInput(
 	const stagedAutomatic = isSubscriptionProvider(conversation.provider) && input.type === "steers";
 	let persistBaseCount = stagedAutomatic ? record.messages.length : agentMessages.length;
 	try {
+		// A non-AGY turn retires the native reference. Native Retry instead
+		// lets the runtime verify the synchronized prefix after dropping only
+		// the unsent failure tail; an incompatible reference is refused.
+		if (!buildAgent && conversation.provider !== ANTIGRAVITY_PROVIDER) {
+			stores.chatStore.saveAntigravityResume(chatId);
+			void closeLiveAcpSession(chatId);
+		}
 		if (!stagedAutomatic) {
 			stores.chatStore.saveMessages(chatId, merged);
 			inputSaved = true;
@@ -690,11 +725,30 @@ export async function handleChatInput(
 		restoreAutomatic: (automaticIds, retainedIds) => restoreUncommittedAutomatic(chatId, constructed, automaticIds, retainedIds),
 	});
 	let pendingSideBudgetError: Error | undefined;
+	const nativeAcp = nativeConversation;
+	const nativeInputs = nativeAcp ? new NativeConfirmedInputs(agentMessages) : undefined;
 	const agentOpts: AgentBuildOptions = {
 		pluginContributions,
 		engine,
 		callPurpose,
 		requestCycle,
+		...(nativeAcp ? {
+			acpResume: {
+				resume: stores.chatStore.getChat(chatId)?.antigravityResume,
+				invalidateResume: () => stores.chatStore.saveAntigravityResume(chatId),
+			},
+			onNativePromptDispatched: (messages) => {
+				// Each actual ACP prompt admits its own snapshot, including
+				// overlapping native steering prompts. A failed setup or local
+				// context refusal must leave undelivered references pending.
+				nativePromptAdmitted = true;
+				nativeInputs?.notePrompt(messages);
+				for (const message of messages) {
+					const id = (message as LhMessage).id;
+					if (tentativeSideIds.has(id)) admittedSideIds.add(id);
+				}
+			},
+		} : {}),
 		messages: asAgentMessages(agentMessages),
 		validateContext: (messages) => {
 			// This is the SDK's ACTUAL request, after both prepared references
@@ -710,7 +764,9 @@ export async function handleChatInput(
 				requestCycle?.rejectLocalRequest(rejected);
 				throw pendingSideBudgetError;
 			}
-			if (!requestCycle) admitSideContext(); // BYOK has no subscription admission gate
+			// Native ACP confirms actual prompt dispatch separately. The
+			// ordinary BYOK paths have no subscription admission gate.
+			if (!requestCycle && !nativeAcp) admitSideContext();
 		},
 		contextUpdates: (messages) => {
 			pendingSideBudgetError = undefined;
@@ -727,6 +783,10 @@ export async function handleChatInput(
 			const pending = live.filter((message) => message.role === "custom" && message.customType === "side-question" && !saved.has(message.id));
 			const history = [...current.messages, ...pending];
 			const updates = sideConversationEntries({ messages: history, sideChats: sideContext.snapshot(chatId) });
+			// No genuine matching native report yet: defer optional exchanges,
+			// without blocking the learner's own native task or inventing a
+			// catalogue capacity/host compaction target.
+			if (updates.length && nativeAcp && nativeBudget([...live, ...updates]) === "unknown") return [];
 			if (updates.length && !fitsSideContext([...live, ...updates])) {
 				pendingSideBudgetError = sideBudgetError();
 				return []; // no delivery watermark for exchanges the model cannot receive
@@ -862,6 +922,12 @@ export async function handleChatInput(
 			onSettleError: settlementErrorText,
 			onSettleFailure: (error, reportedErrorText) => {
 				if (preparation && !preparation.isCurrent()) return;
+				if (conversation.provider === ANTIGRAVITY_PROVIDER) {
+					void closeLiveAcpSession(chatId);
+					try { stores.chatStore.saveAntigravityResume(chatId); }
+					catch (cacheError) { console.error("Could not invalidate Antigravity resume cache", cacheError); }
+					markUnsynchronizedNativePose(stores.chatStore, chatId, null);
+				}
 				// POST only acknowledges acceptance; the submitter may attach
 				// after this turn has already failed and left the registry.
 				rememberTurnFailure(chatId, reportedErrorText ?? settlementErrorText(error));
@@ -881,7 +947,13 @@ export async function handleChatInput(
 				// Retry's saved record still includes its earlier failed attempts.
 				// Unadmitted reference entries cannot become delivery watermarks
 				// merely because a local/provider refusal settled the running turn.
-				const admittedMessages = turnMessages.filter((message) => !tentativeSideIds.has((message as LhMessage).id) || admittedSideIds.has((message as LhMessage).id));
+				const admittedMessages = turnMessages.filter((message) => {
+					const id = (message as LhMessage).id;
+					if (tentativeSideIds.has(id) && !admittedSideIds.has(id)) return false;
+					// If native steering never dispatched, leave its live registry
+					// entry pending rather than stamping it into the saved record.
+					return nativeInputs?.retain(message) ?? true;
+				});
 				const stamped = persistTurn(stores.chatStore, chatId, persistBaseCount, admittedMessages, isAborted);
 				noteSteersDurable(chatId, stores.chatStore.getChat(chatId)?.messages ?? stamped);
 				// usage log append (idempotent per turn id) — the stats bar
@@ -915,6 +987,13 @@ export async function handleChatInput(
 				// subsequent fetch reads the dismissal already in the record
 				// (the same ordering law as persistTurn itself).
 				applyParkedDismissal(stores.chatStore, chatId);
+				// A warm ACP session is only a cache of the canonical transcript.
+				// Publish its verified identity after every durable settlement write
+				// and before relinquishing turn ownership.
+				if (!buildAgent && conversation.provider === ANTIGRAVITY_PROVIDER) {
+					const saved = stores.chatStore.getChat(chatId);
+					settleNativeResume(stores.chatStore, chatId, saved ? currentNativePoseSelection(saved) : null, isAborted, stamped);
+				}
 				// Any helper activity after the last model call stays pending;
 				// settlement never injects it behind the agent's context.
 				// LAST: a poller that sees not-in-flight must read an already-persisted
@@ -944,7 +1023,7 @@ export async function handleChatInput(
 					kickCompaction(() => {
 						const fresh = effectiveSettings();
 						const spec = resolveConversationSpec(stores.chatStore.getChat(chatId)?.settings, fresh.models.strong);
-						if (!spec || !connectionBackgroundAllowed(spec.provider)) return null;
+						if (!spec || spec.provider === ANTIGRAVITY_PROVIDER || !connectionBackgroundAllowed(spec.provider)) return null;
 						let kickEngine: PiEngine;
 						try { kickEngine = piEngineForSpec(spec, true, undefined, retentionForSlot("strong")); } catch { return null; }
 						const kickModelId = `${kickEngine.model.provider}:${kickEngine.model.id}`;

@@ -132,6 +132,12 @@ export interface PluginQuestionCancellation {
 	occurrence: PluginQuestionOccurrence;
 	reason: "dismissed" | "incompatible" | "unreadable-protocol";
 }
+/** A cancellation is a host disposition, never a learner answer. */
+export function pluginQuestionCancellationText(reason: PluginQuestionCancellation["reason"]): string {
+	return reason === "dismissed" ? "The learner dismissed this question without submitting an answer."
+		: reason === "incompatible" ? "The host cancelled this question because its plugin explicitly declared the saved contract incompatible."
+		: "The host cancelled this question because its saved host protocol is unreadable.";
+}
 
 export function preparePluginQuestionType<Q extends TSchema, A extends TSchema>(definition: PluginQuestionTypeDefinition<Q, A>): PluginQuestionTypeDefinition<Q, A> {
 	return prepareDefinition(definition);
