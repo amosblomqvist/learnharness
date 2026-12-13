@@ -1,6 +1,8 @@
-import { useMemo, useEffect, useRef, useState } from "react";
+import { type PointerEvent, useMemo, useEffect, useRef, useState } from "react";
 import { Pause, Play, RotateCcw, Undo2 } from "lucide-react";
 import {
+	fits,
+	type Control,
 	migrateSimulation,
 	type SimulationOutput,
 	type SimulationSnapshot,
@@ -61,7 +63,7 @@ function Drawing({ frames, frame }: { frames: Mark[][]; frame: number }) {
 	const bounds = useMemo(() => drawingBounds(frames), [frames]);
 	const marks = frames[frame]!;
 	return (
-		<svg viewBox={bounds} aria-label="Simulation frame" className="mx-auto max-h-52 w-full">
+		<svg viewBox={bounds} aria-label="Simulation frame" className="sim-drawing">
 			{marks.map((m, i) => {
 				switch (m[0]) {
 					case "line":
@@ -98,7 +100,19 @@ function axisLabel(value: number) {
 	return label.length <= 7 ? label : value.toExponential(1);
 }
 
-function LineChart({ rows, columns, frame }: { rows: number[][]; columns: string[]; frame: number }) {
+function LineChart({
+	rows,
+	columns,
+	frame,
+	scrub,
+}: {
+	rows: number[][];
+	columns: string[];
+	frame: number;
+	scrub: (i: number) => void;
+}) {
+	const [hover, inspect] = useState<number>();
+	const dragging = useRef<number | undefined>(undefined);
 	const [series, select] = useState(1);
 	const index = series < columns.length ? series : 1;
 	const values = rows.map((r) => r[index]!);
@@ -108,6 +122,16 @@ function LineChart({ rows, columns, frame }: { rows: number[][]; columns: string
 	const first = rows[0]![0]!,
 		last = rows.at(-1)![0]!;
 	const x = (i: number) => 60 + (326 * (rows[i]![0]! - first)) / (last - first);
+	function point(e: PointerEvent<SVGSVGElement>) {
+		if (!e.isPrimary) return;
+		const matrix = e.currentTarget.getScreenCTM();
+		if (!matrix) return;
+		const local = new DOMPoint(e.clientX, e.clientY).matrixTransform(matrix.inverse());
+		let nearest = 0;
+		for (let i = 1; i < rows.length; i++) if (Math.abs(x(i) - local.x) < Math.abs(x(nearest) - local.x)) nearest = i;
+		inspect(nearest);
+		if (dragging.current === e.pointerId) scrub(nearest);
+	}
 	const y = (v: number) => (min === max ? 62 : 106 - (88 * (v - min)) / (max - min));
 	return (
 		<div>
@@ -125,7 +149,23 @@ function LineChart({ rows, columns, frame }: { rows: number[][]; columns: string
 				)}
 				<strong className="text-base tabular-nums">{format(values[frame]!)}</strong>
 			</div>
-			<svg viewBox="0 0 400 140" className="mx-auto max-h-52 w-full" aria-label={columns[index] + " over " + columns[0]}>
+			<svg
+				viewBox="0 0 400 140"
+				className="sim-chart"
+				onPointerDown={(e) => {
+					if (!e.isPrimary || e.button !== 0) return;
+					e.currentTarget.setPointerCapture(e.pointerId);
+					dragging.current = e.pointerId;
+					point(e);
+				}}
+				onPointerMove={point}
+				onPointerLeave={() => inspect(undefined)}
+				onLostPointerCapture={() => {
+					dragging.current = undefined;
+					inspect(undefined);
+				}}
+				aria-label={columns[index] + " over " + columns[0]}
+			>
 				{(min === max ? [min] : [min, middle, max]).map((v, i) => (
 					<g key={i}>
 						<line x1="60" x2="386" y1={y(v)} y2={y(v)} stroke="var(--border)" strokeDasharray="3 3" />
@@ -143,6 +183,17 @@ function LineChart({ rows, columns, frame }: { rows: number[][]; columns: string
 				/>
 				<line x1={x(frame)} x2={x(frame)} y1="13" y2="110" stroke="currentColor" opacity=".45" />
 				<circle cx={x(frame)} cy={y(values[frame]!)} r="4" fill={palette[1]} stroke="var(--background)" />
+				{hover !== undefined && (
+					<g pointerEvents="none">
+						<circle cx={x(hover)} cy={y(values[hover]!)} r={4} fill={palette[1]} stroke="var(--card)" />
+						<g transform={`translate(${Math.min(264, Math.max(4, x(hover) - 66))},${y(values[hover]!) > 58 ? 4 : 80})`}>
+							<rect width="132" height="25" rx="6" fill="var(--foreground)" />
+							<text x="66" y="16" textAnchor="middle" fill="var(--background)" fontSize="11">
+								{axisLabel(rows[hover]![0]!)} · {axisLabel(values[hover]!)}
+							</text>
+						</g>
+					</g>
+				)}
 				<text x="60" y="130">
 					{axisLabel(first)}
 				</text>
@@ -201,6 +252,7 @@ function Playback({ run, auto }: { run: Run; auto: boolean }) {
 				</button>
 				<input
 					aria-label="Playback position"
+					style={track(frame, 0, last)}
 					type="range"
 					min={0}
 					max={last}
@@ -214,7 +266,13 @@ function Playback({ run, auto }: { run: Run; auto: boolean }) {
 					{columns[0]} · {format(rows[frame]![0]!)}
 				</span>
 			</div>
-			<LineChart {...{ rows, columns, frame }} />
+			<LineChart
+				{...{ rows, columns, frame }}
+				scrub={(i) => {
+					play(false);
+					seek(i);
+				}}
+			/>
 			<details>
 				<summary>Results · {rows.length} samples</summary>
 				<div className="max-h-56 overflow-auto">
@@ -242,8 +300,15 @@ function Playback({ run, auto }: { run: Run; auto: boolean }) {
 	);
 }
 
-function useSimulation(snapshot: SimulationSnapshot | undefined) {
-	const [result, set] = useState<{ key: string; output?: SimulationOutput; error?: string }>();
+function useSimulation(
+	snapshot: SimulationSnapshot | undefined,
+): { key: string; output?: SimulationOutput; previous?: SimulationOutput; error?: string } | undefined {
+	const [result, set] = useState<{
+		model?: SimulationSnapshot["model"];
+		key: string;
+		output?: SimulationOutput;
+		error?: string;
+	}>();
 	const key = snapshot ? JSON.stringify([snapshot.model, snapshot.values]) : "";
 	useEffect(() => {
 		if (!snapshot) return;
@@ -261,7 +326,7 @@ function useSimulation(snapshot: SimulationSnapshot | undefined) {
 				worker.onmessage = (e) => {
 					window.clearTimeout(timeout);
 					worker?.terminate();
-					set({ key, ...e.data });
+					set({ key, model: snapshot.model, ...e.data });
 				};
 				worker.postMessage(snapshot);
 			} catch (e) {
@@ -274,7 +339,45 @@ function useSimulation(snapshot: SimulationSnapshot | undefined) {
 			worker?.terminate();
 		};
 	}, [key]);
-	return result?.key === key ? result : undefined;
+	return result?.key === key
+		? result
+		: result?.output && result.model === snapshot?.model
+			? { key: result.key, previous: result.output }
+			: undefined;
+}
+
+function track(value: number, min: number, max: number) {
+	return {
+		backgroundImage: `linear-gradient(to right, var(--sim-one) ${(100 * (value - min)) / (max - min)}%, var(--border) 0)`,
+	};
+}
+
+function NumericValue({ control, value, commit }: { control: Control; value: number; commit: (n: number) => void }) {
+	const [draft, set] = useState<string>();
+	return (
+		<input
+			className="sim-value"
+			aria-label={control.label + " value"}
+			type="number"
+			min={control.min}
+			max={control.max}
+			step={control.step}
+			value={draft ?? value}
+			onFocus={(e) => e.target.select()}
+			onChange={(e) => set(e.target.value)}
+			onKeyDown={(e) => {
+				if (e.key === "Escape") {
+					e.currentTarget.value = String(value);
+					e.currentTarget.blur();
+				} else if (e.key === "Enter") e.currentTarget.blur();
+			}}
+			onBlur={(e) => {
+				const n = e.target.valueAsNumber;
+				if (n !== value && fits(control, n)) commit(n);
+				set(undefined);
+			}}
+		/>
+	);
 }
 
 function Inputs({
@@ -286,19 +389,34 @@ function Inputs({
 }) {
 	const editing = useRef(false);
 	return (
-		<div className="grid gap-3">
+		<div className="sim-inputs">
 			{snapshot.model.controls.map((c, i) => (
-				<label key={c.id}>
+				<div className="sim-control" key={c.id}>
 					<span className="mb-1 flex justify-between gap-2">
-						{c.label}
-						<strong className="tabular-nums">
-							{format(snapshot.values[i]!)} {c.unit}
-						</strong>
+						<span>{c.unit && c.label.endsWith(" (" + c.unit + ")") ? c.label.slice(0, -c.unit.length - 3) : c.label}</span>
+						<span className="sim-reading">
+							{change ? (
+								<NumericValue
+									control={c}
+									value={snapshot.values[i]!}
+									commit={(n) =>
+										change(
+											snapshot.values.map((v, j) => (j === i ? n : v)),
+											false,
+										)
+									}
+								/>
+							) : (
+								format(snapshot.values[i]!)
+							)}{" "}
+							{c.unit}
+						</span>
 					</span>
 					{change && (
 						<input
 							type="range"
 							aria-label={c.label}
+							style={track(snapshot.values[i]!, c.min, c.max)}
 							min={c.min}
 							max={c.max}
 							step={c.step}
@@ -315,7 +433,7 @@ function Inputs({
 							}}
 						/>
 					)}
-				</label>
+				</div>
 			))}
 		</div>
 	);
@@ -379,8 +497,8 @@ export function SimulationView({
 			save(false);
 		}
 	}
-	const playback =
-		saved && !proposed ? saved.run : shown && output?.output ? { setup: shown, output: output.output } : undefined;
+	const data = output?.output ?? output?.previous;
+	const playback = saved && !proposed ? saved.run : shown && data ? { setup: shown, output: data } : undefined;
 	const title =
 		saved && !proposed
 			? "Run " + saved.id + " · " + saved.run.setup.model.title
@@ -462,9 +580,9 @@ export function SimulationView({
 			)}
 			{playback ? (
 				<Playback
-					key={JSON.stringify([playback.setup.revision, title, replay])}
+					key={JSON.stringify([output?.key, title, replay, runs.length])}
 					run={playback}
-					auto={!title && !!replay && replay === output?.key}
+					auto={!title && !!replay && replay === output?.key && !!output?.output}
 				/>
 			) : output?.error ? (
 				<div role="alert">Simulation error · {output.error}</div>
@@ -511,53 +629,50 @@ export function SimulationView({
 				</select>
 			)}
 			{!proposed && runs.length > 0 && (
-				<section>
-					<h3 className="mb-2 font-semibold">Saved runs</h3>
-					<table>
-						<thead>
-							<tr>
-								<th>Experiment</th>
-								<th>Settings</th>
-								<th>Final values</th>
-							</tr>
-						</thead>
-						<tbody>
-							{runs
-								.slice()
-								.reverse()
-								.map((r) => (
-									<tr key={r.run}>
-										<td>
-											<button
-												className="text-left underline underline-offset-2"
-												onClick={() =>
-													loadRun(chatId, r.run).then((run) => {
-														inspect(undefined);
-														view({ id: r.run, run });
-													}, storageError)
-												}
-											>
-												#{r.run} {r.title}
-											</button>
-										</td>
-										<td>
-											{r.values.map((v, i) => (
+				<section className="sim-runs">
+					<h3>
+						Saved runs <span>{runs.length}</span>
+					</h3>
+					{runs
+						.slice()
+						.reverse()
+						.map((r) => (
+							<details key={r.run}>
+								<summary>
+									<span>
+										#{r.run} {r.title}
+									</span>
+									<strong>
+										{r.columns[1]} · {format(r.last[1]!)}
+									</strong>
+								</summary>
+								<div className="sim-comparison">
+									{[r.controls, r.columns].map((labels, j) => (
+										<div key={j}>
+											<h4>{j ? "Final values" : "Settings"}</h4>
+											{labels.map((label, i) => (
 												<div key={i}>
-													{r.controls[i]} · {format(v)}
+													<span>{label}</span>
+													<b>{format((j ? r.last : r.values)[i]!)}</b>
 												</div>
 											))}
-										</td>
-										<td>
-											{r.last.map((v, i) => (
-												<div key={i}>
-													{r.columns[i]} · {format(v)}
-												</div>
-											))}
-										</td>
-									</tr>
-								))}
-						</tbody>
-					</table>
+										</div>
+									))}
+								</div>
+								<button
+									className="sim-replay"
+									onClick={() =>
+										loadRun(chatId, r.run).then((run) => {
+											inspect(undefined);
+											view({ id: r.run, run });
+										}, storageError)
+									}
+								>
+									<RotateCcw size={13} />
+									Replay run {r.run}
+								</button>
+							</details>
+						))}
 				</section>
 			)}
 		</div>
