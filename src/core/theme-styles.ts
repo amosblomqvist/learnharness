@@ -124,6 +124,42 @@ export const THEME_STYLES: Record<ThemeStyle, StyleDef> = {
 		},
 		fonts: { ui: MONO, prose: MONO },
 	},
+	// Apple "Liquid Glass": larger radii, soft diffuse shadows, wide blur
+	// rungs and a spring-like ease. The translucent surfaces, specular rim
+	// and wallpaper live in app/glass.css.
+	glass: {
+		id: "glass",
+		name: "Glass",
+		tokens: {
+			"radius-xs": "4px",
+			"radius-sm": "8px",
+			"radius-md": "12px",
+			"radius-lg": "16px",
+			"radius-xl": "22px",
+			"radius-2xl": "24px",
+			"radius-3xl": "28px",
+			"radius-4xl": "32px",
+			"radius-pill": "9999px",
+			"border-width": "1px",
+			"shadow-2xs": "0 1px 2px rgb(0 0 0 / 0.04)",
+			"shadow-xs": "0 1px 4px rgb(0 0 0 / 0.06)",
+			"shadow-sm": "0 2px 8px rgb(0 0 0 / 0.08)",
+			"shadow-md": "0 4px 16px rgb(0 0 0 / 0.1)",
+			"shadow-lg": "0 8px 32px rgb(0 0 0 / 0.12)",
+			"shadow-xl": "0 16px 48px rgb(0 0 0 / 0.14)",
+			"shadow-2xl": "0 24px 64px rgb(0 0 0 / 0.18)",
+			"blur-xs": "8px",
+			"blur-sm": "16px",
+			"blur-md": "24px",
+			"blur-lg": "32px",
+			"blur-xl": "40px",
+			"blur-2xl": "56px",
+			"blur-3xl": "80px",
+			duration: "250ms",
+			ease: "cubic-bezier(0.32, 0.72, 0, 1)",
+		},
+		fonts: { ui: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro", "Inter", system-ui, sans-serif', prose: null },
+	},
 };
 
 export function resolveStyle(id: string | null | undefined): StyleDef {

@@ -48,7 +48,7 @@ export type ThemeColors = Record<Exclude<ThemeColorKey, "border">, Hex> & { bord
 
 /** The style ids a theme can name; THEME_STYLES (theme-styles.ts) holds
  *  each one's tokens. */
-export const THEME_STYLE_IDS = ["default", "brutalist"] as const;
+export const THEME_STYLE_IDS = ["default", "brutalist", "glass"] as const;
 export type ThemeStyle = (typeof THEME_STYLE_IDS)[number];
 
 export function isThemeStyle(value: unknown): value is ThemeStyle {
@@ -256,7 +256,9 @@ function builtin(name: string, mode: ThemeMode, c: Record<Exclude<ThemeColorKey,
  *  page with soft green, purple and orange inks. NvChad Onedark: base46's
  *  onedark. Brutalist / Brutalist Light: pure black or white page, gray
  *  surface, text-colored accent, desaturated status colors, on the
- *  `brutalist` style (square, mono, hard shadows). */
+ *  `brutalist` style (square, mono, flat). Liquid Glass / Liquid Glass
+ *  Dark: Apple system colors on the `glass` style, bold headings, sans
+ *  session names. */
 export const BUILTIN_THEMES: readonly Theme[] = [
 	builtin("Default", "dark", {
 		background: "#141414", surface: "#1c1c1c", text: "#e6e6e6", textMuted: "#8d8d8d",
@@ -323,6 +325,16 @@ export const BUILTIN_THEMES: readonly Theme[] = [
 		accent: "#000000", bold: "#000000", italic: "#333333", code: "#1a1a1a",
 		error: "#a8322b", success: "#2f6b3a", warning: "#8a6212",
 	}, undefined, { style: "brutalist", headingWeight: 800, sessionNameSerif: false }),
+	builtin("Liquid Glass", "light", {
+		background: "#f2f2f7", surface: "#ffffff", text: "#1d1d1f", textMuted: "#6e6e73",
+		accent: "#007aff", bold: "#1d1d1f", italic: "#5856d6", code: "#af52de",
+		error: "#ff3b30", success: "#248a3d", warning: "#c93400",
+	}, undefined, { style: "glass", headingWeight: 700, sessionNameSerif: false }),
+	builtin("Liquid Glass Dark", "dark", {
+		background: "#1c1c1e", surface: "#2c2c2e", text: "#f5f5f7", textMuted: "#98989d",
+		accent: "#0a84ff", bold: "#f5f5f7", italic: "#7d7aff", code: "#bf5af2",
+		error: "#ff453a", success: "#30d158", warning: "#ff9f0a",
+	}, undefined, { style: "glass", headingWeight: 700, sessionNameSerif: false }),
 ];
 
 /** The app's original dark palette, and the fallback for a missing id. */
