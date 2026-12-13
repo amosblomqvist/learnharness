@@ -1,6 +1,7 @@
 import { deleteSourcesTraces, type ChatDeleteMode } from "../core/graph-deletion.ts";
 import { folderIsEmpty, type SourceDirectory } from "../core/source-organization.ts";
 import { folderDeletionScope, type FolderDeletionScope } from "../core/session-folders.ts";
+import type { JobStore } from "../core/ports.ts";
 import { extractionStatuses } from "../agent/subagents/extraction.ts";
 import { stores } from "./stores.ts";
 import { sourceDirectory } from "./source-organization.ts";
@@ -129,18 +130,24 @@ export async function deleteFolderWithSessions(folderId: string, mode: ChatDelet
 	// write, so a refusal still touches nothing.
 	const directory = sourceDirectory.read();
 	const targets = requireFolderDeletionScope(directory, folderId, expected);
+	return stores.jobStore.withDeletionJobs(targets.chatIds, (jobs) =>
+		deleteReviewedFolder(directory, targets, mode, jobs));
+}
+
+function deleteReviewedFolder(directory: SourceDirectory, targets: FolderDeletionScope, mode: ChatDeleteMode,
+	jobs: Pick<JobStore, "listJobs" | "deleteJobsForChat">): SourceDirectory & { graphRevision: number; deletedChatIds: string[] } {
 	const running = new Set(extractionStatuses().map((run) => run.chatId));
 	const labels = new Map(directory.sources.map((source) => [source.id, source.label]));
 	for (const id of targets.chatIds) {
 		const title = labels.get(id) ?? null;
-		const blocker = runningWorkBlocker(id);
+		const blocker = runningWorkBlocker(id, jobs);
 		if (blocker) throw blockedIn(title, blocker.code, blocker.error);
 		if (running.has(id)) throw blockedIn(title, "extraction_winding_down", "");
 	}
 	const chatIds = new Set(targets.chatIds);
 	deleteSourcesTraces(stores.graphStore, chatIds, mode);
 	for (const id of chatIds) {
-		const outcome = deleteIdleChatRecord(id);
+		const outcome = deleteIdleChatRecord(id, jobs);
 		if (!outcome.ok) throw new SourceDeletionError(outcome.error, outcome.status, outcome.code);
 	}
 	const state = structuredClone(directory.organization);
