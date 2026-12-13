@@ -17,7 +17,7 @@ const { SETTINGS_FILE, THEMES_DIR } = await import("../config.ts");
 const { readSettings, writeSettings } = await import("../src/store/settings.ts");
 const { themeStore, setPendingMigrationTheme } = await import("../src/store/themes.ts");
 const {
-	BUILTIN_THEMES, CURRENT_SETTINGS_VERSION, migrateAppearanceV1, resolveTheme, sanitizeUserSettings, setRestoreBlocked,
+	BUILTIN_THEMES, CURRENT_SETTINGS_VERSION, migrateAppearanceV1, resolveTheme, sanitizeUserSettings,
 	styledThemeVars, themeStyleId,
 } = await import("../src/core/index.ts");
 const { appearanceVars, resolveAppearance } = await import("../components/settings/appearance.tsx");
@@ -30,12 +30,13 @@ beforeEach(() => {
 	fs.rmSync(THEMES_DIR, { recursive: true, force: true });
 	fs.rmSync(SETTINGS_FILE, { force: true });
 	setPendingMigrationTheme(null);
-	setRestoreBlocked(false);
 });
 
 const gruvbox = BUILTIN_THEMES.find((t) => t.id === "gruvbox-dark")!;
 const writeRaw = (record: unknown) => fs.writeFileSync(SETTINGS_FILE, JSON.stringify(record));
 const disk = () => JSON.parse(fs.readFileSync(SETTINGS_FILE, "utf-8")) as { version: number; appearance?: Record<string, unknown> };
+/** A normal save: what every writer does with the record it read. */
+const save = () => writeSettings(readSettings()!);
 const themeFiles = () => (fs.existsSync(THEMES_DIR) ? fs.readdirSync(THEMES_DIR).sort() : []);
 
 /** Everything the app puts on <html> for a record: first paint and the
@@ -63,25 +64,40 @@ const LEGACY = {
 };
 
 describe("settings v1 → v2", () => {
-	it("a record without look overrides reads as version 2 without a write; the next save stamps it", () => {
+	it("a read never writes: the v2 view and its copy are served from memory", () => {
+		const record = { version: 1, appearance: LEGACY };
+		const was = before(record);
+		writeRaw(record);
+		const original = fs.readFileSync(SETTINGS_FILE, "utf-8");
+		const settings = readSettings()!;
+		assert.equal(settings.version, CURRENT_SETTINGS_VERSION);
+		assert.deepEqual(settings.appearance, { theme: "gruvbox-dark-custom", proseFontSize: 18, codeLigatures: true });
+		readSettings();
+		assert.equal(fs.readFileSync(SETTINGS_FILE, "utf-8"), original, "reading writes nothing");
+		assert.deepEqual(themeFiles(), []);
+		assert.ok(themeStore.listThemes().some((t) => t.id === "gruvbox-dark-custom"), "the catalog lists the copy");
+		assert.deepEqual(rendered(settings.appearance), was, "the in-memory copy renders the same look");
+	});
+
+	it("a record without look overrides reads as v2; the first save stamps it, no theme", () => {
 		const record = { version: 1, appearance: { theme: "gruvbox-dark", proseFontSize: 18, background: null, colors: {}, sessionNameSerif: true }, extra: { kept: 1 } };
 		writeRaw(record);
 		const settings = readSettings()!;
 		assert.equal(settings.version, CURRENT_SETTINGS_VERSION);
 		assert.deepEqual(settings.appearance, { theme: "gruvbox-dark", proseFontSize: 18 });
 		assert.deepEqual(disk(), record, "reading writes nothing");
-		assert.deepEqual(themeFiles(), []);
-		writeSettings(settings);
+		save();
 		assert.deepEqual(disk(), { version: 2, appearance: { theme: "gruvbox-dark", proseFontSize: 18 }, extra: { kept: 1 } });
+		assert.deepEqual(themeFiles(), []);
 	});
 
-	it("overrides become a selected copy named after the preset, and the screen is identical", () => {
+	it("the first save writes the copy named after the preset, then the v2 record; the screen is identical", () => {
 		const record = { version: 1, appearance: LEGACY };
 		const was = before(record);
 		writeRaw(record);
-		const settings = readSettings()!;
-		assert.deepEqual(settings.appearance, { theme: "gruvbox-dark-custom", proseFontSize: 18, codeLigatures: true });
+		save();
 		assert.equal(disk().version, 2);
+		assert.deepEqual(disk().appearance, { theme: "gruvbox-dark-custom", proseFontSize: 18, codeLigatures: true });
 		assert.deepEqual(themeFiles(), ["gruvbox-dark-custom.json"]);
 		const copy = themeStore.readTheme("gruvbox-dark-custom")!;
 		assert.equal(copy.name, "Gruvbox Dark (custom)");
@@ -91,26 +107,28 @@ describe("settings v1 → v2", () => {
 		});
 		assert.deepEqual({ fonts: copy.fonts, headingWeight: copy.headingWeight, sessionNameSerif: copy.sessionNameSerif },
 			{ fonts: { ui: null, reading: "Iowan Old Style" }, headingWeight: 600, sessionNameSerif: false });
-		assert.deepEqual(rendered(settings.appearance), was);
+		assert.deepEqual(rendered(readSettings()!.appearance), was);
 	});
 
-	it("running again is a no-op: same file, same record, no second theme", () => {
+	it("migrating twice is a no-op: same files, no second theme", () => {
 		writeRaw({ version: 1, appearance: LEGACY });
-		readSettings();
+		save();
 		const once = { settings: fs.readFileSync(SETTINGS_FILE, "utf-8"), theme: fs.readFileSync(path.join(THEMES_DIR, "gruvbox-dark-custom.json"), "utf-8") };
-		const again = readSettings();
+		save();
 		assert.deepEqual(themeFiles(), ["gruvbox-dark-custom.json"]);
 		assert.equal(fs.readFileSync(SETTINGS_FILE, "utf-8"), once.settings);
 		assert.equal(fs.readFileSync(path.join(THEMES_DIR, "gruvbox-dark-custom.json"), "utf-8"), once.theme);
-		assert.equal(again?.appearance?.theme, "gruvbox-dark-custom");
+		assert.equal(readSettings()!.appearance!.theme, "gruvbox-dark-custom");
 	});
 
 	it("a crash between the theme write and the record write reuses the identical file", () => {
-		const record = { version: 1, appearance: LEGACY };
 		const { copy } = migrateAppearanceV1(LEGACY, gruvbox, []);
 		themeStore.writeTheme(copy!.id, copy!.theme);
-		writeRaw(record); // the record never reached v2
+		writeRaw({ version: 1, appearance: LEGACY }); // the record never reached v2
 		assert.equal(readSettings()!.appearance!.theme, "gruvbox-dark-custom");
+		save();
+		assert.equal(disk().version, 2);
+		assert.equal(disk().appearance!.theme, "gruvbox-dark-custom");
 		assert.deepEqual(themeFiles(), ["gruvbox-dark-custom.json"]);
 	});
 
@@ -119,6 +137,7 @@ describe("settings v1 → v2", () => {
 		const record = { version: 1, appearance: LEGACY };
 		const was = before(record);
 		writeRaw(record);
+		save();
 		const settings = readSettings()!;
 		assert.equal(settings.appearance!.theme, "gruvbox-dark-custom-2");
 		assert.equal(themeStore.readTheme("gruvbox-dark-custom-2")!.name, "Gruvbox Dark (custom) 2");
@@ -132,6 +151,7 @@ describe("settings v1 → v2", () => {
 		const record = { version: 1, appearance: { theme: "my-gruvbox", colors: { accent: "#123456" } } };
 		const was = before(record);
 		writeRaw(record);
+		save();
 		const settings = readSettings()!;
 		assert.equal(settings.appearance!.theme, "my-gruvbox-custom");
 		const copy = themeStore.readTheme("my-gruvbox-custom")!;
@@ -141,26 +161,7 @@ describe("settings v1 → v2", () => {
 		assert.deepEqual(rendered(settings.appearance), was);
 	});
 
-	it("an unwritable theme dir writes nothing, serves the migrated look from memory, and retries", () => {
-		fs.writeFileSync(THEMES_DIR, "not a directory");
-		const record = { version: 1, appearance: LEGACY };
-		const was = before(record);
-		writeRaw(record);
-		const original = fs.readFileSync(SETTINGS_FILE, "utf-8");
-		const settings = readSettings()!;
-		assert.equal(settings.appearance!.theme, "gruvbox-dark-custom");
-		assert.equal(fs.readFileSync(SETTINGS_FILE, "utf-8"), original, "legacy keys stay on disk");
-		assert.deepEqual(rendered(settings.appearance), was, "the in-memory copy renders the same look");
-
-		fs.rmSync(THEMES_DIR);
-		const retried = readSettings()!;
-		assert.equal(retried.appearance!.theme, "gruvbox-dark-custom");
-		assert.equal(disk().version, 2);
-		assert.deepEqual(themeFiles(), ["gruvbox-dark-custom.json"]);
-		assert.deepEqual(rendered(retried.appearance), was);
-	});
-
-	it("an appearance save while the migration is pending keeps the legacy keys on disk", async () => {
+	it("a save whose theme write fails keeps the v1 look on disk; a later save migrates", async () => {
 		fs.writeFileSync(THEMES_DIR, "not a directory");
 		writeRaw({ version: 1, appearance: LEGACY });
 		const view = readSettings()!.appearance!;
@@ -174,29 +175,22 @@ describe("settings v1 → v2", () => {
 		assert.equal(saved.appearance!.theme, "gruvbox-dark");
 		assert.equal(saved.appearance!.background, "#101010");
 		assert.equal(saved.appearance!.proseFontSize, 20);
+		const was = before({ version: 1, appearance: { ...LEGACY, proseFontSize: 20 } });
+		assert.deepEqual(rendered(readSettings()!.appearance), was, "still the same look from memory");
 
 		fs.rmSync(THEMES_DIR);
-		const migrated = readSettings()!;
-		assert.deepEqual(migrated.appearance, { theme: "gruvbox-dark-custom", proseFontSize: 20, codeLigatures: true });
-		assert.deepEqual(rendered(migrated.appearance), before({ version: 1, appearance: { ...LEGACY, proseFontSize: 20 } }));
-	});
-
-	it("a restore in progress blocks the writes; the next read after it migrates", () => {
-		writeRaw({ version: 1, appearance: LEGACY });
-		setRestoreBlocked(true);
-		assert.equal(readSettings()!.appearance!.theme, "gruvbox-dark-custom");
-		assert.equal(disk().version, 1);
-		assert.deepEqual(themeFiles(), []);
-		assert.equal(themeStore.listThemes().map((t) => t.id).includes("gruvbox-dark-custom"), true);
-		setRestoreBlocked(false);
-		readSettings();
+		save();
 		assert.equal(disk().version, 2);
 		assert.deepEqual(themeFiles(), ["gruvbox-dark-custom.json"]);
+		const migrated = readSettings()!;
+		assert.deepEqual(migrated.appearance, { theme: "gruvbox-dark-custom", proseFontSize: 20, codeLigatures: true });
+		assert.deepEqual(rendered(migrated.appearance), was);
 	});
 
 	it("a v2 record is never migrated again, even with look keys", () => {
 		writeSettings({ version: 2, appearance: { theme: "default", background: "#101010" } });
 		assert.deepEqual(readSettings()!.appearance, { theme: "default", background: "#101010" });
+		save();
 		assert.deepEqual(themeFiles(), []);
 	});
 });

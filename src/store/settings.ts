@@ -9,14 +9,13 @@
  *     JSON before sanitizing; pure additions never bump, so an up-to-date
  *     file is always a no-op pass-through.
  *     v1 → v2 (theme wave, phase 2): the appearance look overrides fold
- *     into a "<Active> (custom)" theme (core/theme-migration.ts). A record
- *     with none reads as v2 without a write. Otherwise the theme file is
- *     written first, then the record with version 2; a
- *     crash in between leaves an identical file the next run reuses.
- *     When either write cannot happen (restore in progress, unwritable
- *     dir), nothing is written: the migrated record and its theme are
- *     served from memory and the next read retries. A save in that state
- *     keeps the v1 look keys on disk (keepPendingLook).
+ *     into a "<Active> (custom)" theme (core/theme-migration.ts). Readers
+ *     never write: a read serves the v2 view, with the copy served from
+ *     memory until its file exists. The next save persists it (persistV2):
+ *     theme file first, then the record with version 2; a crash in between
+ *     leaves an identical file the next run reuses. If the theme cannot be
+ *     written, that save keeps the v1 look keys and theme id on disk so
+ *     the next read folds them again.
  *    (The legacy default-settings.json fold died with the chat section —
  *     per-session models, owner 2026-09-28.)
  *
@@ -36,7 +35,6 @@ import {
 } from "../core/settings.ts";
 import { isThemeId, resolveTheme } from "../core/themes.ts";
 import { LEGACY_LOOK_KEYS, migrateAppearanceV1, type MigratedTheme } from "../core/theme-migration.ts";
-import { tryEnterAdmittedWrite } from "../core/restore-gate.ts";
 import { listThemesOnDisk, setPendingMigrationTheme, themeStore } from "./themes.ts";
 import type { SettingsStore } from "../core/ports.ts";
 import { isDictationEngineId } from "../core/dictation.ts";
@@ -134,49 +132,22 @@ function writeRecordFile(record: unknown): void {
 	writeFileAtomicSync(SETTINGS_FILE, JSON.stringify(record, null, "\t"), { allowInPlaceFallback: true });
 }
 
-/** Warn once per distinct failure, not on every read. */
-let lastMigrationFailure: string | null = null;
-
-/** Bring a raw record to CURRENT_SETTINGS_VERSION, persisting the result
- *  when it can (see the header). Returns the raw record to sanitize. */
+/** The v2 view of a raw record, computed in memory only; a copy without a
+ *  file is served from the theme store's pending slot. */
 function migrate(parsed: unknown): unknown {
 	if (!isRecord(parsed) || rawVersion(parsed) >= CURRENT_SETTINGS_VERSION) {
 		setPendingMigrationTheme(null);
 		return parsed;
 	}
 	const { record, copy } = planV2(parsed);
-	// Nothing to fold: the v2 view needs no write (readers stay read-only);
-	// the next save stamps version 2.
-	if (!copy) {
-		setPendingMigrationTheme(null);
-		return record;
-	}
-	const release = tryEnterAdmittedWrite();
-	let error: unknown = release ? null : new Error("restore in progress");
-	if (release) {
-		try {
-			if (!copy.onDisk) themeStore.writeTheme(copy.id, copy.theme);
-			// The raw record, not a sanitized one: only `version` and the
-			// look keys change, so a malformed policy stays malformed.
-			writeRecordFile(record);
-		} catch (e) {
-			error = e;
-		} finally {
-			release();
-		}
-	}
-	const pending = !listThemesOnDisk().some((t) => t.id === copy.id) ? { ...copy.theme, id: copy.id, builtin: false } : null;
-	const reason = error ? (error instanceof Error ? error.message : String(error)) : null;
-	if (reason && reason !== lastMigrationFailure) console.warn(`[settings] v2 migration not saved yet, will retry: ${reason}`);
-	lastMigrationFailure = reason;
-	setPendingMigrationTheme(pending);
+	setPendingMigrationTheme(copy && !copy.onDisk ? { ...copy.theme, id: copy.id, builtin: false } : null);
 	return record;
 }
 
-/** A save while the disk record is still v1 (its migration could not be
- *  written): write the copy now, or else keep the v1 look keys and theme
- *  id so the next read folds them again and nothing is lost. */
-function keepPendingLook(settings: UserSettings): UserSettings {
+/** A save over a v1 record on disk: write its theme copy first, then the
+ *  record goes out as given (v2). If the copy cannot be written, keep the
+ *  v1 look keys and theme id so the next read folds them again. */
+function persistV2(settings: UserSettings): UserSettings {
 	let disk: unknown;
 	try {
 		disk = JSON.parse(fs.readFileSync(SETTINGS_FILE, "utf-8"));
@@ -188,8 +159,10 @@ function keepPendingLook(settings: UserSettings): UserSettings {
 	if (!copy || copy.onDisk) return settings;
 	try {
 		themeStore.writeTheme(copy.id, copy.theme);
+		setPendingMigrationTheme(null);
 		return settings;
-	} catch {
+	} catch (error) {
+		console.warn(`[settings] v2 migration theme not saved, keeping the v1 look: ${error instanceof Error ? error.message : String(error)}`);
 		const old = isRecord(disk.appearance) ? disk.appearance : {};
 		const appearance: Record<string, unknown> = { ...settings.appearance };
 		for (const key of LEGACY_LOOK_KEYS) {
@@ -239,7 +212,7 @@ export function readSettings(): UserSettings | null {
 export function writeSettings(raw: unknown): UserSettings {
 	const sanitized = sanitizeUserSettings(raw);
 	if (!sanitized) throw new Error("settings record must be a JSON object");
-	const settings = keepPendingLook(sanitized);
+	const settings = persistV2(sanitized);
 	if (!readFileAccessSettings().ok && settings.agent?.fileAccess === undefined) {
 		// A whole-file corruption cannot be carried by readSettings (null).
 		// Saving another preference repairs it into a BLOCKED policy unless
