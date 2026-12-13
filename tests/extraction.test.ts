@@ -463,6 +463,25 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 		assert.deepEqual(await pipeline.runExtraction(chatId), { nodes: 2, chains: 1 });
 	});
 
+	it("prepares the audit from one fresh node read after extraction, without rereading chains", async () => {
+		const { chatId } = fixtureChat();
+		const ledgers = memoryLedgers();
+		const reads: string[] = [];
+		let auditReads: string[] | undefined;
+		const pipeline = createExtractionPipeline({
+			chatStore,
+			graphStore: {
+				...ledgers,
+				readNodes: () => { reads.push("nodes"); return ledgers.readNodes(); },
+				readChains: () => { reads.push("chains"); return ledgers.readChains(); },
+			},
+			extractor: submitModel("submit_findings", FINDINGS, () => { reads.length = 0; }),
+			auditor: submitModel("submit_review", { links: [] }, () => { auditReads = [...reads]; }),
+		});
+		assert.deepEqual(await pipeline.runExtraction(chatId), { nodes: 2, chains: 1 });
+		assert.deepEqual(auditReads, ["nodes"]);
+	});
+
 	it("runs end to end: findings → audit verdict (identity) → deterministic merge + checkpoint", async () => {
 		const { chatId } = fixtureChat();
 		const ledgers = memoryLedgers();
