@@ -42,9 +42,12 @@ function serverDataDir({ devUrl, env, packagedDataDir, repoRoot }) {
 }
 
 function readAppearance(dataDir) {
-	let a;
-	try { a = JSON.parse(fs.readFileSync(path.join(dataDir, "settings.json"), "utf8"))?.appearance; }
-	catch { /* absent/corrupt record = factory */ }
+	let a, version;
+	try {
+		const record = JSON.parse(fs.readFileSync(path.join(dataDir, "settings.json"), "utf8"));
+		a = record?.appearance;
+		version = record?.version;
+	} catch { /* absent/corrupt record = factory */ }
 	const id = typeof a?.theme === "string" ? a.theme : undefined;
 	let theme = Object.hasOwn(PRESET_APPEARANCE, id) ? PRESET_APPEARANCE[id] : PRESET_APPEARANCE.default;
 	if (typeof id === "string" && id.length <= 64 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id) && !Object.hasOwn(PRESET_APPEARANCE, id)) {
@@ -52,14 +55,19 @@ function readAppearance(dataDir) {
 			const custom = JSON.parse(fs.readFileSync(path.join(dataDir, "themes", `${id}.json`), "utf8"));
 			// Match the data-only core parser: malformed files render Default,
 			// including files with a valid background but an invalid other ink.
-			if (typeof custom?.name === "string" && custom.name.trim() && /[a-z0-9]/i.test(custom.name.normalize("NFD")) &&
+			// Format 1 (no `format`) and 2 are readable; anything else renders Default.
+			const format = custom?.format === undefined ? 1 : custom.format;
+			if ((format === 1 || format === 2) && typeof custom?.name === "string" && custom.name.trim() && /[a-z0-9]/i.test(custom.name.normalize("NFD")) &&
 				(custom.mode === "dark" || custom.mode === "light") && custom.colors && !Array.isArray(custom.colors) &&
-				COLOR_KEYS.every(key => typeof custom.colors[key] === "string" && (HEX.test(custom.colors[key]) || (key === "border" && custom.format === 2 && custom.colors[key] === "auto")))) {
+				COLOR_KEYS.every(key => typeof custom.colors[key] === "string" && (HEX.test(custom.colors[key]) || (key === "border" && format === 2 && custom.colors[key] === "auto")))) {
 				theme = { mode: custom.mode, background: custom.colors.background };
 			}
 		} catch { /* missing/invalid selected file = Default */ }
 	}
-	return { mode: theme.mode, background: normalizeAppearance(a).background ?? theme.background };
+	// Only a pre-migration (v1) record may carry a legacy background override;
+	// from v2 on the theme file is the single source.
+	const legacy = typeof version === "number" && version >= 2 ? null : normalizeAppearance(a).background;
+	return { mode: theme.mode, background: legacy ?? theme.background };
 }
 
 function luminance(hex) {
