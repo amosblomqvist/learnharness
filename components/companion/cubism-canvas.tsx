@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type RefObject } from "react";
 import { FolderOpenIcon, RefreshCwIcon, SparklesIcon } from "lucide-react";
 import type { CompanionExpression } from "@/src/core";
 
@@ -8,6 +8,8 @@ export interface CubismCompanionCanvasProps {
 	modelUrl: string;
 	expression: CompanionExpression;
 	speaking: boolean;
+	/** Optional 60fps audio envelope (0..1) mapped to Cubism ParamMouthOpenY once loaded. */
+	audioLevelRef?: RefObject<number>;
 	onSwitchToLayered: () => void;
 	onChangeModelUrl: (url: string) => void;
 	className?: string;
@@ -31,6 +33,7 @@ export function CubismCompanionCanvas({
 	modelUrl,
 	expression,
 	speaking,
+	audioLevelRef,
 	onSwitchToLayered,
 	onChangeModelUrl,
 	className = "",
@@ -111,7 +114,7 @@ export function CubismCompanionCanvas({
 				)}
 				{probe.status === "ready" && (
 					<p className="text-[11px] leading-relaxed text-emerald-600 dark:text-emerald-400">
-						已就绪：{probe.modelName}（当前状态：{expression}{speaking ? " · 说话中" : ""}）
+						已就绪：{probe.modelName}（当前状态：{expression}{speaking || (audioLevelRef?.current ?? 0) > 0.02 ? " · 说话中" : ""}）
 					</p>
 				)}
 			</div>

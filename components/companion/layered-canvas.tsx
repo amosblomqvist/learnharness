@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import {
 	EXPRESSION_BY_ID,
 	type CompanionEffect,
 	type CompanionExpression,
+	type CompanionMotionSnapshot,
 } from "@/src/core";
 
 interface ManifestLayer {
@@ -59,6 +60,12 @@ export interface LayeredCompanionCanvasProps {
 	effect: CompanionEffect;
 	/** Monotonically increasing tick whenever a new reaction effect triggers. */
 	effectTick: number;
+	/** Optional 60fps real audio RMS envelope (0..1) from Web Audio AnalyserNode for true lip-sync. */
+	audioLevelRef?: RefObject<number>;
+	/** Optional 60fps roaming locomotion ref (walk velocity, gait phase, turn scale). */
+	motionRef?: RefObject<CompanionMotionSnapshot | null>;
+	/** Frameless transparent podium mode (soft ground shadow, clean hover/drag cursor). */
+	frameless?: boolean;
 	onTap?: () => void;
 	className?: string;
 }
@@ -112,6 +119,9 @@ export function LayeredCompanionCanvas({
 	speechPulse,
 	effect,
 	effectTick,
+	audioLevelRef,
+	motionRef,
+	frameless = false,
 	onTap,
 	className = "",
 }: LayeredCompanionCanvasProps) {
@@ -120,8 +130,8 @@ export function LayeredCompanionCanvas({
 	const [loadError, setLoadError] = useState<string | null>(null);
 
 	// Live reactive props kept in refs so the 60fps RAF loop never restarts on state updates
-	const propsRef = useRef({ expression, speaking, speechPulse, effect, effectTick });
-	propsRef.current = { expression, speaking, speechPulse, effect, effectTick };
+	const propsRef = useRef({ expression, speaking, speechPulse, effect, effectTick, audioLevelRef, motionRef, frameless });
+	propsRef.current = { expression, speaking, speechPulse, effect, effectTick, audioLevelRef, motionRef, frameless };
 
 	const assetsRef = useRef<{
 		manifest: CompanionManifest;
@@ -221,6 +231,9 @@ export function LayeredCompanionCanvas({
 			hairLagZ: 0,
 			hairVelX: 0,
 			hairVelZ: 0,
+			walkHairX: 0,
+			walkHairVelX: 0,
+			prevTurnSign: 1,
 			bounceY: 0,
 			bounceVel: 0,
 			blinkPhase: 0, // 0 = open, 1 = fully closed
@@ -229,6 +242,7 @@ export function LayeredCompanionCanvas({
 			doubleBlinkQueued: false,
 			mouthPhase: 0,
 			mouthEnergy: 0,
+			audioLipLevel: 0,
 			lastSpeechPulse: propsRef.current.speechPulse,
 			lastEffectTick: propsRef.current.effectTick,
 			warmGlow: 0,
@@ -376,7 +390,38 @@ export function LayeredCompanionCanvas({
 				return;
 			}
 
-			const { expression: expr, speaking: isSpeaking, speechPulse: pulse, effect: eff, effectTick: eTick } = propsRef.current;
+			const {
+				expression: expr,
+				speaking: isSpeaking,
+				speechPulse: pulse,
+				effect: eff,
+				effectTick: eTick,
+				audioLevelRef: liveAudioRef,
+				motionRef: activeMotionRef,
+				frameless: isFrameless,
+			} = propsRef.current;
+
+			const motion = activeMotionRef?.current ?? null;
+			const walkVelNorm = motion?.walkVelNorm ?? 0;
+			const gaitPhase = motion?.gaitPhase ?? 0;
+			const gaitStrength = motion?.gaitStrength ?? 0;
+			const dragImpulse = motion?.dragImpulse ?? 0;
+			// Default unflipped artwork leads/points left; mirror horizontally when facing right (+1).
+			const rawMirror = motion ? -motion.facingScale : 1;
+			const turnSign = rawMirror >= 0 ? 1 : -1;
+			const mirrorScaleX = turnSign * Math.max(0.18, Math.abs(rawMirror));
+			const turnLiftY = (1 - Math.min(1, Math.abs(rawMirror))) * -8.5;
+
+			// Give hair a subtle whip impulse whenever the teacher flips direction
+			if (turnSign !== anim.prevTurnSign) {
+				anim.prevTurnSign = turnSign;
+				anim.walkHairVelX += 6.5;
+			}
+
+			// Map screen-space pointer & horizontal velocity into local (possibly mirrored) sprite space
+			const localPtrX = pointerRef.current.tx * turnSign;
+			const localWalkVel = walkVelNorm * turnSign;
+			const localDragImpulse = dragImpulse * turnSign;
 
 			// Trigger particles & hop on new effect tick
 			if (eTick !== anim.lastEffectTick) {
@@ -384,12 +429,18 @@ export function LayeredCompanionCanvas({
 				spawnEffect(eff);
 			}
 
-			// Feed lip-sync energy when new streamed text arrives
+			// Track real audio RMS envelope when TTS is speaking (fast attack, smooth release)
+			const rawAudioLevel = clamp(liveAudioRef?.current ?? 0, 0, 1);
+			const audioRate = rawAudioLevel > anim.audioLipLevel ? 1 - Math.exp(-dt * 28.0) : 1 - Math.exp(-dt * 16.0);
+			anim.audioLipLevel = lerp(anim.audioLipLevel, rawAudioLevel, audioRate);
+			if (anim.audioLipLevel < 0.005) anim.audioLipLevel = 0;
+
+			// Feed fallback text-pulse lip-sync energy when new streamed text arrives
 			if (pulse !== anim.lastSpeechPulse) {
 				anim.lastSpeechPulse = pulse;
 				anim.mouthEnergy = 1.0;
 			}
-			if (isSpeaking) {
+			if (isSpeaking && anim.audioLipLevel <= 0.02) {
 				anim.mouthEnergy = Math.max(anim.mouthEnergy, 0.65);
 				anim.mouthPhase += dt * 15.5;
 			} else {
@@ -412,9 +463,11 @@ export function LayeredCompanionCanvas({
 
 			const idleSwayX = Math.sin(t * 0.72) * 0.14;
 			const idleSwayY = Math.cos(t * 0.55) * 0.08;
-			const targetHeadX = clamp(pointerRef.current.tx * 0.85 + idleSwayX + exprBiasX, -1, 1);
-			const targetHeadY = clamp(pointerRef.current.ty * 0.75 + idleSwayY + exprBiasY, -1, 1);
-			const targetHeadZ = targetHeadX * 0.045 + exprTilt;
+			// While walking, look softly ahead in stride direction; blend back to cursor when pausing
+			const gazeX = lerp(localPtrX * 0.85, localWalkVel * 0.58, gaitStrength * 0.6);
+			const targetHeadX = clamp(gazeX + idleSwayX + exprBiasX, -1, 1);
+			const targetHeadY = clamp(pointerRef.current.ty * 0.75 + idleSwayY + exprBiasY - gaitStrength * 0.06, -1, 1);
+			const targetHeadZ = targetHeadX * 0.045 + exprTilt + Math.cos(gaitPhase) * 0.018 * gaitStrength;
 
 			const followRate = 1 - Math.exp(-dt * 6.5);
 			anim.headX = lerp(anim.headX, targetHeadX, followRate);
@@ -422,16 +475,21 @@ export function LayeredCompanionCanvas({
 			anim.headZ = lerp(anim.headZ, targetHeadZ, followRate);
 
 			const eyeRate = 1 - Math.exp(-dt * 12.0);
-			anim.eyeX = lerp(anim.eyeX, clamp(pointerRef.current.tx + exprBiasX * 0.6, -1, 1), eyeRate);
+			const eyeTargetX = lerp(localPtrX, localWalkVel * 0.62, gaitStrength * 0.55);
+			anim.eyeX = lerp(anim.eyeX, clamp(eyeTargetX + exprBiasX * 0.6, -1, 1), eyeRate);
 			anim.eyeY = lerp(anim.eyeY, clamp(pointerRef.current.ty + exprBiasY * 0.6, -1, 1), eyeRate);
 
-			// Damped harmonic spring for secondary hair sway
+			// Damped harmonic spring for secondary hair sway (head sway + horizontal walk/drag inertia)
 			const hairStiff = 48;
 			const hairDamp = 7.2;
 			anim.hairVelX += ((anim.headX - anim.hairLagX) * hairStiff - anim.hairVelX * hairDamp) * dt;
 			anim.hairLagX += anim.hairVelX * dt;
 			anim.hairVelZ += ((anim.headZ - anim.hairLagZ) * hairStiff - anim.hairVelZ * hairDamp) * dt;
 			anim.hairLagZ += anim.hairVelZ * dt;
+
+			const targetWalkTrail = clamp(-(localWalkVel * 1.15 + localDragImpulse * 0.9), -1.6, 1.6);
+			anim.walkHairVelX += ((targetWalkTrail - anim.walkHairX) * 52 - anim.walkHairVelX * 6.8) * dt;
+			anim.walkHairX += anim.walkHairVelX * dt;
 
 			// Damped vertical bounce spring
 			anim.bounceVel += (-anim.bounceY * 140 - anim.bounceVel * 12) * dt;
@@ -470,35 +528,53 @@ export function LayeredCompanionCanvas({
 
 			// Compute target layer opacities for active expression + live lip-sync + blink
 			const overrides = EXPRESSION_BY_ID[expr].layerOverrides;
-			const lipOpen = anim.mouthEnergy > 0.05
-				? clamp(
-					(0.5 + 0.5 * Math.sin(anim.mouthPhase) * 0.7 + 0.3 * Math.sin(anim.mouthPhase * 1.73)) * anim.mouthEnergy,
-					0,
-					1,
-				)
-				: 0;
+			const usingRealAudio = anim.audioLipLevel > 0.02;
+			const lipOpen = usingRealAudio
+				? anim.audioLipLevel
+				: anim.mouthEnergy > 0.05
+					? clamp(
+						(0.5 + 0.5 * Math.sin(anim.mouthPhase) * 0.7 + 0.3 * Math.sin(anim.mouthPhase * 1.73)) * anim.mouthEnergy,
+						0,
+						1,
+					)
+					: 0;
+			const lipActive = usingRealAudio || lipOpen > 0.08;
 
 			const blendRate = 1 - Math.exp(-dt * 14.0);
 			for (const lyr of assets.layers) {
 				let target = overrides[lyr.id] !== undefined ? overrides[lyr.id]! : lyr.defaultVisible ? 1 : 0;
 
-				// Override mouth layers dynamically while AI is actively streaming speech
-				if (lipOpen > 0.08 && MOUTH_IDS.has(lyr.id)) {
-					if (lyr.id === "Mouth_Smile") {
-						target = lipOpen < 0.25 ? 1 - lipOpen * 4 : 0;
-					} else if (lyr.id === "Mouth_Open_O") {
-						target = lipOpen >= 0.18 && lipOpen < 0.72 ? 1 : 0;
-					} else if (lyr.id === "Mouth_Open_Happy") {
-						target = lipOpen >= 0.62 ? 1 : 0;
+				// Override mouth layers dynamically from real audio RMS (preferred) or text-stream cadence
+				if (lipActive && MOUTH_IDS.has(lyr.id)) {
+					if (usingRealAudio) {
+						if (lyr.id === "Mouth_Smile") {
+							target = lipOpen < 0.18 ? 1 - lipOpen / 0.18 : 0;
+						} else if (lyr.id === "Mouth_Open_O") {
+							target = lipOpen >= 0.12 && lipOpen < 0.62 ? 1 : 0;
+						} else if (lyr.id === "Mouth_Open_Happy") {
+							target = lipOpen >= 0.52 ? 1 : 0;
+						} else {
+							target = 0;
+						}
 					} else {
-						target = 0;
+						if (lyr.id === "Mouth_Smile") {
+							target = lipOpen < 0.25 ? 1 - lipOpen * 4 : 0;
+						} else if (lyr.id === "Mouth_Open_O") {
+							target = lipOpen >= 0.18 && lipOpen < 0.72 ? 1 : 0;
+						} else if (lyr.id === "Mouth_Open_Happy") {
+							target = lipOpen >= 0.62 ? 1 : 0;
+						} else {
+							target = 0;
+						}
 					}
 				}
 
 				const prevOp = anim.opacities.get(lyr.id) ?? (lyr.defaultVisible ? 1 : 0);
 				const isArmPose = lyr.id === "Arm_R" || GESTURE_IDS.has(lyr.id);
-				const rate = MOUTH_IDS.has(lyr.id) && lipOpen > 0.08
-					? 0.55
+				const rate = MOUTH_IDS.has(lyr.id) && lipActive
+					? usingRealAudio
+						? 0.72
+						: 0.55
 					: isArmPose
 						? 1 - Math.exp(-dt * 32.0)
 						: blendRate;
@@ -536,21 +612,49 @@ export function LayeredCompanionCanvas({
 			const breath = Math.sin(t * 1.85);
 			const breathY = breath * 2.8;
 			const breathScaleY = 1 + breath * 0.0055;
-			const bodySwayX = anim.headX * 3.8;
-			const bodyTilt = anim.headX * 0.012;
 
-			// Root body transform (breathing + subtle follow + reaction bounce)
+			// Classroom walking gait: double-frequency vertical footstep bob, gentle weight sway, forward lean
+			const strideSin = Math.sin(gaitPhase);
+			const strideCos = Math.cos(gaitPhase);
+			const stepBobY = -Math.abs(strideSin) * 12.0 * gaitStrength + turnLiftY;
+			const stepSwayX = strideCos * 5.5 * gaitStrength;
+			const stepRoll = strideCos * 0.016 * gaitStrength;
+			const walkForwardLean = localWalkVel * 0.038 * (0.4 + 0.6 * gaitStrength);
+
+			const bodySwayX = anim.headX * 3.8 + stepSwayX;
+			const bodyTilt = anim.headX * 0.012 + walkForwardLean + stepRoll;
+
+			// Soft podium floor shadow in frameless roaming mode so the teacher feels grounded
+			if (isFrameless) {
+				const shadowW = 240 - Math.abs(stepBobY) * 2.2;
+				const shadowGrad = ctx.createRadialGradient(512, VIEW_Y + VIEW_H - 6, 12, 512, VIEW_Y + VIEW_H - 6, shadowW);
+				shadowGrad.addColorStop(0, "rgba(15, 23, 42, 0.22)");
+				shadowGrad.addColorStop(0.55, "rgba(15, 23, 42, 0.08)");
+				shadowGrad.addColorStop(1, "rgba(15, 23, 42, 0)");
+				ctx.fillStyle = shadowGrad;
+				ctx.fillRect(VIEW_X, VIEW_Y + VIEW_H - 44, VIEW_W, 44);
+			}
+
+			// Horizontal facing mirror around canvas centerline (x = 512) with smooth turn transition
 			ctx.save();
-			ctx.translate(pivots.body.x + bodySwayX, pivots.body.y + anim.bounceY * 0.35);
+			ctx.translate(512, 0);
+			ctx.scale(mirrorScaleX, 1);
+			ctx.translate(-512, 0);
+
+			// Root body transform (breathing + subtle follow + reaction bounce + walking gait)
+			ctx.save();
+			ctx.translate(pivots.body.x + bodySwayX, pivots.body.y + anim.bounceY * 0.35 + stepBobY);
 			ctx.rotate(bodyTilt);
 			ctx.scale(1, breathScaleY);
 			ctx.translate(-pivots.body.x, -pivots.body.y);
 
 			const headTx = anim.headX * 9.5;
-			const headTy = anim.headY * 6.5 + breathY * 0.65;
+			const headTy = anim.headY * 6.5 + breathY * 0.65 + stepBobY * 0.14;
 			const headRot = anim.headZ;
 			const hairLagTx = (anim.hairLagX - anim.headX) * 7.5;
 			const hairLagRot = (anim.hairLagZ - anim.headZ) * 0.75;
+			const walkHairShift = anim.walkHairX * 14.5;
+			const walkHairRot = -anim.walkHairX * 0.055;
 
 			const eyeOpenScale = 1 - anim.blinkPhase * 0.92;
 			const blinkSmileBoost = anim.blinkPhase > 0.68 ? (anim.blinkPhase - 0.68) / 0.32 : 0;
@@ -574,22 +678,27 @@ export function LayeredCompanionCanvas({
 
 				const op = anim.opacities.get(lyr.id) ?? 0;
 
-				// 1. Back hair (behind body, follows head with secondary pendulum lag!)
+				// 1. Back hair (behind body, follows head with secondary pendulum + walking inertia lag!)
 				if (lyr.id === "Hair_Back") {
 					ctx.save();
-					ctx.translate(pivots.head.x + headTx * 0.55 - hairLagTx * 0.9, pivots.head.y + headTy * 0.55);
-					ctx.rotate(headRot * 0.65 - hairLagRot * 1.15);
+					ctx.translate(
+						pivots.head.x + headTx * 0.55 - hairLagTx * 0.9 + walkHairShift * 1.1,
+						pivots.head.y + headTy * 0.55 + Math.abs(anim.walkHairX) * 2.5,
+					);
+					ctx.rotate(headRot * 0.65 - hairLagRot * 1.15 + walkHairRot * 1.35);
 					ctx.translate(-pivots.head.x, -pivots.head.y);
 					drawSimple(lyr, op);
 					ctx.restore();
 					continue;
 				}
 
-				// 2. Body group (torso, cardigan, shirt, skirt, neck, hanging arms)
+				// 2. Body group (torso, cardigan, shirt, skirt, neck, counter-swinging walking arms)
 				if (lyr.group === "06_Body") {
 					if (lyr.id === "Arm_R" || lyr.id === "Arm_L") {
 						const armPivot = lyr.id === "Arm_R" ? pivots.armR : pivots.armL;
-						const armSwing = (lyr.id === "Arm_R" ? 1 : -1) * (breath * 0.012 + anim.headX * 0.01);
+						const armSign = lyr.id === "Arm_R" ? 1 : -1;
+						const armWalkSwing = armSign * strideSin * 0.095 * gaitStrength;
+						const armSwing = armSign * (breath * 0.012 + anim.headX * 0.01) + armWalkSwing;
 						ctx.save();
 						ctx.translate(armPivot.x, armPivot.y);
 						ctx.rotate(armSwing);
@@ -652,13 +761,13 @@ export function LayeredCompanionCanvas({
 						ctx.translate(anim.headX * 2.4, anim.headY * 1.6 + liftY);
 						drawSimple(lyr, op);
 					} else if (FRONT_HAIR_IDS.has(lyr.id)) {
-						ctx.translate(pivots.head.x - hairLagTx * 0.45, pivots.head.y - 110);
-						ctx.rotate(-hairLagRot * 0.65);
+						ctx.translate(pivots.head.x - hairLagTx * 0.45 + walkHairShift * 0.45, pivots.head.y - 110);
+						ctx.rotate(-hairLagRot * 0.65 + walkHairRot * 0.55);
 						ctx.translate(-pivots.head.x, -(pivots.head.y - 110));
 						drawSimple(lyr, op);
 					} else if (SIDE_HAIR_IDS.has(lyr.id)) {
-						ctx.translate(pivots.head.x - hairLagTx * 0.65, pivots.head.y - 80);
-						ctx.rotate(-hairLagRot * 0.9);
+						ctx.translate(pivots.head.x - hairLagTx * 0.65 + walkHairShift * 0.78, pivots.head.y - 80);
+						ctx.rotate(-hairLagRot * 0.9 + walkHairRot * 0.9);
 						ctx.translate(-pivots.head.x, -(pivots.head.y - 80));
 						drawSimple(lyr, op);
 					} else if (lyr.id === "Brow_L" || lyr.id === "Brow_R") {
@@ -682,13 +791,14 @@ export function LayeredCompanionCanvas({
 				// 4. Raised Gesture Overlays (01_Gesture_Overlays — gently follows shoulder + hand gesture accent!)
 				if (GESTURE_IDS.has(lyr.id)) {
 					if (op > 0.01) {
+						const voiceAccent = anim.audioLipLevel > 0.02 ? anim.audioLipLevel * 3.0 : 0;
 						const gestureBob =
 							lyr.id === "Hand_Point"
-								? Math.sin(t * 3.6) * (isSpeaking ? 3.5 : 1.4)
-								: Math.sin(t * 2.0) * 1.2;
+								? Math.sin(t * 3.6) * (isSpeaking || anim.audioLipLevel > 0.02 ? 3.5 : 1.4) - voiceAccent + stepBobY * 0.25
+								: Math.sin(t * 2.0) * 1.2 + stepBobY * 0.2;
 						ctx.save();
 						ctx.translate(pivots.armR.x + headTx * 0.35, pivots.armR.y + gestureBob);
-						ctx.rotate(headRot * 0.25);
+						ctx.rotate(headRot * 0.25 + strideSin * 0.025 * gaitStrength);
 						ctx.translate(-pivots.armR.x, -pivots.armR.y);
 						drawSimple(lyr, op);
 						ctx.restore();
@@ -700,6 +810,7 @@ export function LayeredCompanionCanvas({
 			}
 
 			ctx.restore(); // End root body transform
+			ctx.restore(); // End horizontal facing mirror transform
 
 			// 5. Render celebration / encouragement particles cleanly in virtual space
 			for (let i = anim.particles.length - 1; i >= 0; i--) {
@@ -744,12 +855,12 @@ export function LayeredCompanionCanvas({
 				onClick={onTap}
 				role="img"
 				aria-label="LearnHarness AI 伴学老师"
-				className="h-full w-full cursor-pointer"
+				className={`h-full w-full ${frameless ? "drop-shadow-[0_6px_16px_rgba(15,23,42,0.18)]" : "cursor-pointer"}`}
 			/>
 			{!ready && !loadError && (
 				<div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1.5 text-xs text-muted-foreground">
 					<span className="inline-block size-4 animate-spin rounded-full border-2 border-primary/30 border-t-primary" />
-					<span>加载伴学立绘 ({loadedCount}/36)</span>
+					{!frameless && <span>加载伴学立绘 ({loadedCount}/36)</span>}
 				</div>
 			)}
 			{loadError && (

@@ -30,7 +30,65 @@ export type CompanionEffect =
 export type CompanionSfxCue = "none" | "correct" | "streak" | "encourage" | "tap";
 
 export type CompanionRenderEngine = "layered" | "cubism";
-export type CompanionDockMode = "panel" | "floating";
+export type CompanionDockMode = "roam" | "panel" | "floating";
+
+export type CompanionRoamActivity = "explaining" | "thinking" | "reacting" | "idle";
+export type CompanionRoamPhase = "walking" | "pausing" | "dragging" | "pinned";
+
+export interface CompanionAvoidZone {
+	left: number;
+	right: number;
+}
+
+export interface CompanionMotionSnapshot {
+	/** Signed normalized walking velocity in [-1, 1] (negative = left, positive = right). */
+	walkVelNorm: number;
+	/** Continuous gait phase in radians driven by actual horizontal distance traveled. */
+	gaitPhase: number;
+	/** Smooth 0..1 walking gait envelope for graceful start/stop easing. */
+	gaitStrength: number;
+	/** Logical facing direction: 1 = right, -1 = left. */
+	facing: 1 | -1;
+	/** Smoothly interpolated horizontal turn value in [-1, 1] approaching `facing`. */
+	facingScale: number;
+	/** Transient horizontal drag velocity impulse in [-1.5, 1.5] for secondary hair lag. */
+	dragImpulse: number;
+}
+
+export interface CompanionRoamState {
+	/** Character horizontal center X in viewport px. */
+	x: number;
+	/** Current destination horizontal center X in viewport px. */
+	targetX: number;
+	/** Current horizontal velocity in px/s. */
+	vx: number;
+	/** Logical facing direction: 1 = right, -1 = left. */
+	facing: 1 | -1;
+	/** Smoothly interpolated facing value in [-1, 1]. */
+	facingScale: number;
+	phase: CompanionRoamPhase;
+	/** Seconds remaining before picking the next waypoint while pausing. */
+	pauseRemaining: number;
+	/** Continuous stride cycle phase in radians. */
+	gaitPhase: number;
+	/** Smooth 0..1 gait envelope. */
+	gaitStrength: number;
+	activity: CompanionRoamActivity;
+	/** Monotonic waypoint counter for deterministic pseudo-random target selection. */
+	stepCount: number;
+}
+
+export interface CompanionRoamStepInput {
+	minX: number;
+	maxX: number;
+	activity: CompanionRoamActivity;
+	paused: boolean;
+	hovered: boolean;
+	dragging: boolean;
+	avoidZone: CompanionAvoidZone | null;
+	/** Half-width of the character hit area in px for avoidZone overlap detection. */
+	halfWidth: number;
+}
 
 export interface CompanionStats {
 	streak: number;
@@ -194,6 +252,46 @@ const TAP_LINES = [
 	"保持好奇心，你今天的专注度很棒！",
 ];
 
+const PRACTICE_SOLVED_LINE = "这道实战练习完整拿下！思路非常清晰！";
+const PRACTICE_PARTIAL_LINE = "已经攻克一大半啦！把最后这一步记牢就彻底稳了～";
+const PRACTICE_MISSED_LINE = "这题确实有挑战性，对照参考解法复盘一遍收获最大！";
+
+export interface CompanionFixedVoiceLine {
+	id: string;
+	text: string;
+	audioUrl: string;
+}
+
+const FIXED_VOICE_ENTRIES: ReadonlyArray<readonly [string, string]> = [
+	...PRAISE_LINES.map((text, i) => [`praise_${i}`, text] as const),
+	...LOW_CONFIDENCE_CORRECT_LINES.map((text, i) => [`lowconf_${i}`, text] as const),
+	...ENCOURAGE_WRONG_LINES.map((text, i) => [`wrong_${i}`, text] as const),
+	...DONT_KNOW_LINES.map((text, i) => [`dontknow_${i}`, text] as const),
+	...EXPLAIN_SUBMIT_LINES.map((text, i) => [`submit_${i}`, text] as const),
+	...TAP_LINES.map((text, i) => [`tap_${i}`, text] as const),
+	["practice_solved", PRACTICE_SOLVED_LINE] as const,
+	["practice_partial", PRACTICE_PARTIAL_LINE] as const,
+	["practice_missed", PRACTICE_MISSED_LINE] as const,
+];
+
+/** All fixed companion lines backed by pre-rendered static MP3 assets in `public/companion/teacher/voices/`. */
+export const COMPANION_FIXED_VOICE_LINES: readonly CompanionFixedVoiceLine[] = FIXED_VOICE_ENTRIES.map(
+	([id, text]) => ({
+		id,
+		text,
+		audioUrl: `/companion/teacher/voices/${id}.mp3`,
+	}),
+);
+
+const VOICE_URL_BY_TEXT: ReadonlyMap<string, string> = new Map(
+	COMPANION_FIXED_VOICE_LINES.map((line) => [line.text, line.audioUrl]),
+);
+
+/** Look up the pre-rendered static audio URL for a fixed companion bubble line, or null for dynamic lines. */
+export function getCompanionBubbleVoiceUrl(bubbleText: string): string | null {
+	return VOICE_URL_BY_TEXT.get(bubbleText.trim()) ?? null;
+}
+
 function pick<T>(items: readonly T[], seed: number): T {
 	const idx = Math.abs(Math.floor(seed)) % items.length;
 	return items[idx]!;
@@ -345,7 +443,7 @@ export function reactToPracticeOutcome(
 				bubble:
 					nextStreak >= 3
 						? pick(STREAK_LINES, seed + nextStreak)(nextStreak)
-						: "这道实战练习完整拿下！思路非常清晰！",
+						: PRACTICE_SOLVED_LINE,
 				durationMs: 6000,
 			},
 		};
@@ -363,7 +461,7 @@ export function reactToPracticeOutcome(
 				expression: "confident",
 				effect: "idea_ping",
 				sfx: "tap",
-				bubble: "已经攻克一大半啦！把最后这一步记牢就彻底稳了～",
+				bubble: PRACTICE_PARTIAL_LINE,
 				durationMs: 5500,
 			},
 		};
@@ -381,7 +479,7 @@ export function reactToPracticeOutcome(
 			expression: "encourage",
 			effect: "warm_glow",
 			sfx: "encourage",
-			bubble: "这题确实有挑战性，对照参考解法复盘一遍收获最大！",
+			bubble: PRACTICE_MISSED_LINE,
 			durationMs: 6000,
 		},
 	};
@@ -512,5 +610,346 @@ export function companionLevelProgress(xp: number): {
 		currentInLevel,
 		nextLevelCost: step,
 		percent: Math.round((currentInLevel / step) * 100),
+	};
+}
+
+// ─── Classroom Podium Roaming State Machine ──────────────────────────────
+
+function clampNum(v: number, lo: number, hi: number): number {
+	return Math.max(lo, Math.min(hi, v));
+}
+
+/** Deterministic pseudo-random float in [0, 1) from an integer seed. */
+function seededUnit(seed: number): number {
+	const x = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
+	return x - Math.floor(x);
+}
+
+/** Derive the teacher's classroom pacing activity from live companion state. */
+export function deriveRoamActivity(args: {
+	speaking: boolean;
+	expression: CompanionExpression;
+	hasReactionOverride: boolean;
+}): CompanionRoamActivity {
+	if (args.hasReactionOverride) return "reacting";
+	if (args.speaking) return "explaining";
+	if (args.expression === "thinking") return "thinking";
+	return "idle";
+}
+
+export function createInitialRoamState(initialX: number): CompanionRoamState {
+	return {
+		x: initialX,
+		targetX: initialX,
+		vx: 0,
+		facing: -1,
+		facingScale: -1,
+		phase: "pausing",
+		pauseRemaining: 1.6,
+		gaitPhase: 0,
+		gaitStrength: 0,
+		activity: "idle",
+		stepCount: 0,
+	};
+}
+
+export function isOverlappingAvoidZone(
+	x: number,
+	halfWidth: number,
+	avoidZone: CompanionAvoidZone | null,
+): boolean {
+	if (!avoidZone) return false;
+	const pad = halfWidth * 0.65;
+	return x + pad > avoidZone.left && x - pad < avoidZone.right;
+}
+
+/** Compute the nearest clear horizontal spot outside `avoidZone` within [minX, maxX]. */
+export function resolveAvoidTarget(args: {
+	currentX: number;
+	minX: number;
+	maxX: number;
+	halfWidth: number;
+	avoidZone: CompanionAvoidZone;
+}): number {
+	const { currentX, minX, maxX, halfWidth, avoidZone } = args;
+	const margin = halfWidth * 0.85 + 14;
+	const leftSpot = avoidZone.left - margin;
+	const rightSpot = avoidZone.right + margin;
+	const canLeft = leftSpot >= minX;
+	const canRight = rightSpot <= maxX;
+
+	if (canLeft && canRight) {
+		return Math.abs(currentX - leftSpot) <= Math.abs(currentX - rightSpot) ? leftSpot : rightSpot;
+	}
+	if (canLeft) return leftSpot;
+	if (canRight) return rightSpot;
+	// Fallback on narrow screens: pick whichever edge is further from the avoid zone center
+	const zoneMid = (avoidZone.left + avoidZone.right) * 0.5;
+	return currentX <= zoneMid ? minX : maxX;
+}
+
+/** Choose a natural next classroom waypoint along [minX, maxX]. */
+export function pickNextRoamTarget(args: {
+	currentX: number;
+	minX: number;
+	maxX: number;
+	activity: CompanionRoamActivity;
+	avoidZone: CompanionAvoidZone | null;
+	halfWidth: number;
+	seed: number;
+}): number {
+	const { currentX, minX, maxX, activity, avoidZone, halfWidth, seed } = args;
+	const span = Math.max(0, maxX - minX);
+	if (span < 32) return (minX + maxX) * 0.5;
+
+	if (avoidZone && isOverlappingAvoidZone(currentX, halfWidth, avoidZone)) {
+		return resolveAvoidTarget({ currentX, minX, maxX, halfWidth, avoidZone });
+	}
+
+	const r1 = seededUnit(seed * 3 + 1);
+	const r2 = seededUnit(seed * 3 + 2);
+	const mid = (minX + maxX) * 0.5;
+
+	let minStride = 110;
+	let maxStride = 300;
+	if (activity === "explaining") {
+		minStride = 140;
+		maxStride = Math.min(400, span * 0.62);
+	} else if (activity === "thinking") {
+		minStride = 75;
+		maxStride = Math.min(200, span * 0.34);
+	} else {
+		minStride = 110;
+		maxStride = Math.min(340, span * 0.52);
+	}
+	maxStride = Math.max(minStride, maxStride);
+
+	// Prefer walking back toward the opposite side if near an edge
+	let dir: 1 | -1;
+	if (currentX - minX < Math.min(120, span * 0.22)) {
+		dir = 1;
+	} else if (maxX - currentX < Math.min(120, span * 0.22)) {
+		dir = -1;
+	} else if (activity === "thinking") {
+		dir = seed % 2 === 0 ? 1 : -1;
+	} else {
+		// Slight bias toward crossing center so she paces naturally across the podium
+		const biasRight = currentX < mid ? 0.65 : 0.35;
+		dir = r1 < biasRight ? 1 : -1;
+	}
+
+	const dist = minStride + r2 * (maxStride - minStride);
+	let candidate = clampNum(currentX + dir * dist, minX, maxX);
+
+	if (Math.abs(candidate - currentX) < 40) {
+		candidate = clampNum(currentX - dir * dist, minX, maxX);
+	}
+
+	if (avoidZone && isOverlappingAvoidZone(candidate, halfWidth, avoidZone)) {
+		return resolveAvoidTarget({ currentX: candidate, minX, maxX, halfWidth, avoidZone });
+	}
+
+	return candidate;
+}
+
+function pauseDurationForActivity(activity: CompanionRoamActivity, seed: number): number {
+	const r = seededUnit(seed * 7 + 5);
+	switch (activity) {
+		case "explaining":
+			return 2.2 + r * 2.0; // Pause periodically to gesture & explain
+		case "thinking":
+			return 1.0 + r * 1.1; // Gentle contemplative pacing
+		case "idle":
+			return 4.5 + r * 4.0; // Relaxed occasional stroll
+		case "reacting":
+			return 1.2;
+	}
+}
+
+function maxSpeedForActivity(activity: CompanionRoamActivity, dodging: boolean): number {
+	if (dodging) return 145;
+	switch (activity) {
+		case "explaining":
+			return 64;
+		case "thinking":
+			return 42;
+		case "idle":
+			return 52;
+		case "reacting":
+			return 0;
+	}
+}
+
+/** Advance the classroom podium roaming controller by `dt` seconds (pure, deterministic). */
+export function stepCompanionRoam(
+	prev: CompanionRoamState,
+	input: CompanionRoamStepInput,
+	dtRaw: number,
+): CompanionRoamState {
+	const dt = clampNum(dtRaw, 0, 0.08);
+	const minX = Math.min(input.minX, input.maxX);
+	const maxX = Math.max(input.minX, input.maxX);
+	const center = (minX + maxX) * 0.5;
+	const clampedX = clampNum(prev.x, minX, maxX);
+
+	// 1. User drag overrides autonomous locomotion cleanly
+	if (input.dragging) {
+		const nextFacingScale =
+			prev.facingScale + clampNum(prev.facing - prev.facingScale, -dt * 11, dt * 11);
+		return {
+			...prev,
+			x: clampedX,
+			targetX: clampedX,
+			vx: 0,
+			facingScale: nextFacingScale,
+			phase: "dragging",
+			gaitStrength: Math.max(0, prev.gaitStrength - dt * 6),
+			activity: input.activity,
+		};
+	}
+
+	const overlappingAvoid = isOverlappingAvoidZone(clampedX, input.halfWidth, input.avoidZone);
+
+	// 2. User-pinned freeze (still allows smooth deceleration & facing toward center)
+	if (input.paused) {
+		const decelVx = prev.vx * Math.exp(-dt * 10);
+		const vx = Math.abs(decelVx) < 1 ? 0 : decelVx;
+		const x = clampNum(clampedX + vx * dt, minX, maxX);
+		const facingScale =
+			prev.facingScale + clampNum(prev.facing - prev.facingScale, -dt * 11, dt * 11);
+		return {
+			...prev,
+			x,
+			targetX: x,
+			vx,
+			facingScale,
+			phase: "pinned",
+			gaitStrength: Math.max(0, prev.gaitStrength - dt * 5),
+			activity: input.activity,
+		};
+	}
+
+	let targetX = clampNum(prev.targetX, minX, maxX);
+	let phase: CompanionRoamPhase = prev.phase === "dragging" || prev.phase === "pinned" ? "pausing" : prev.phase;
+	let pauseRemaining = prev.pauseRemaining;
+	let stepCount = prev.stepCount;
+	let facing: 1 | -1 = prev.facing;
+
+	// 3. Typing dodge takes priority when user is typing in an overlapping input/quiz box
+	if (overlappingAvoid && input.avoidZone) {
+		const safeTarget = resolveAvoidTarget({
+			currentX: clampedX,
+			minX,
+			maxX,
+			halfWidth: input.halfWidth,
+			avoidZone: input.avoidZone,
+		});
+		if (Math.abs(safeTarget - clampedX) > 10) {
+			targetX = safeTarget;
+			phase = "walking";
+			pauseRemaining = 0;
+		}
+	} else if (input.activity === "reacting" || input.hovered) {
+		// Stop immediately on quiz/tap reactions or direct hover so user can interact comfortably
+		phase = "pausing";
+		targetX = clampedX;
+		pauseRemaining = Math.max(pauseRemaining, input.activity === "reacting" ? 0.9 : 0.5);
+		// Politely face toward the center of the classroom while reacting
+		if (input.activity === "reacting") {
+			facing = clampedX >= center ? -1 : 1;
+		}
+	} else {
+		// Normal classroom pacing state transitions
+		if (prev.activity !== input.activity && (input.activity === "explaining" || input.activity === "thinking")) {
+			// When transitioning into explaining/thinking, shorten long idle waits so she comes alive promptly
+			pauseRemaining = Math.min(pauseRemaining, 0.9);
+		}
+
+		if (phase === "pausing") {
+			pauseRemaining -= dt;
+			if (pauseRemaining <= 0) {
+				stepCount += 1;
+				targetX = pickNextRoamTarget({
+					currentX: clampedX,
+					minX,
+					maxX,
+					activity: input.activity,
+					avoidZone: input.avoidZone,
+					halfWidth: input.halfWidth,
+					seed: stepCount,
+				});
+				if (Math.abs(targetX - clampedX) > 16) {
+					phase = "walking";
+				} else {
+					pauseRemaining = pauseDurationForActivity(input.activity, stepCount);
+				}
+			}
+		}
+	}
+
+	// 4. Integrate velocity & position smoothly
+	let vx = prev.vx;
+	let x = clampedX;
+
+	if (phase === "walking") {
+		const dx = targetX - x;
+		const absDx = Math.abs(dx);
+		if (absDx <= 4 && Math.abs(vx) < 16) {
+			x = targetX;
+			vx = 0;
+			phase = "pausing";
+			stepCount += 1;
+			pauseRemaining = pauseDurationForActivity(input.activity, stepCount);
+			// Face gently toward the center of the viewport when stopping to talk
+			facing = x >= center ? -1 : 1;
+		} else {
+			const maxSpeed = maxSpeedForActivity(input.activity, overlappingAvoid);
+			// Smooth arrival ramp over the final ~55px so stops feel weighted and natural
+			const desiredSpeed = Math.min(maxSpeed, Math.max(18, absDx * 1.9));
+			const desiredVx = Math.sign(dx) * desiredSpeed;
+			const accelRate = overlappingAvoid ? 9.5 : 5.5;
+			vx = vx + (desiredVx - vx) * (1 - Math.exp(-dt * accelRate));
+			x = clampNum(x + vx * dt, minX, maxX);
+			if (Math.abs(vx) > 6) {
+				facing = vx > 0 ? 1 : -1;
+			}
+			// If clamped at viewport boundary while pushing into it, settle cleanly
+			if ((x <= minX + 0.5 && dx < 0) || (x >= maxX - 0.5 && dx > 0)) {
+				vx = 0;
+				phase = "pausing";
+				stepCount += 1;
+				pauseRemaining = pauseDurationForActivity(input.activity, stepCount);
+				facing = x >= center ? -1 : 1;
+			}
+		}
+	} else {
+		vx = vx * Math.exp(-dt * 11);
+		if (Math.abs(vx) < 0.8) vx = 0;
+		x = clampNum(x + vx * dt, minX, maxX);
+	}
+
+	// 5. Advance gait cycle strictly proportional to real distance traveled (zero foot-sliding)
+	const speed = Math.abs(vx);
+	const gaitPhase = (prev.gaitPhase + speed * dt * 0.095) % (Math.PI * 2);
+	const targetGaitStrength = clampNum(speed / 44, 0, 1);
+	const gaitStrength =
+		prev.gaitStrength + (targetGaitStrength - prev.gaitStrength) * (1 - Math.exp(-dt * 10));
+
+	// 6. Smooth crisp horizontal turn (~0.18s)
+	const facingScale =
+		prev.facingScale + clampNum(facing - prev.facingScale, -dt * 11, dt * 11);
+
+	return {
+		x,
+		targetX,
+		vx,
+		facing,
+		facingScale,
+		phase,
+		pauseRemaining,
+		gaitPhase,
+		gaitStrength,
+		activity: input.activity,
+		stepCount,
 	};
 }

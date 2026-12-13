@@ -4,10 +4,16 @@ import {
 	INITIAL_COMPANION_STATS,
 	analyzeStreamingText,
 	companionLevelProgress,
+	createInitialRoamState,
+	deriveRoamActivity,
 	extractAssistantStreamSnapshot,
+	isOverlappingAvoidZone,
+	pickNextRoamTarget,
 	reactToPracticeOutcome,
 	reactToQuizAnswer,
 	reactToTap,
+	stepCompanionRoam,
+	type CompanionRoamState,
 	type LhViewMessage,
 } from "../src/core/index.ts";
 
@@ -131,5 +137,146 @@ describe("companion core reaction engine", () => {
 		});
 		const tap = reactToTap(INITIAL_COMPANION_STATS, 2);
 		assert.ok(tap.bubble && tap.bubble.length > 0);
+	});
+});
+
+describe("companion classroom podium roaming engine", () => {
+	it("derives classroom activity priority (reacting > explaining > thinking > idle)", () => {
+		assert.equal(
+			deriveRoamActivity({ speaking: true, expression: "happy", hasReactionOverride: true }),
+			"reacting",
+		);
+		assert.equal(
+			deriveRoamActivity({ speaking: true, expression: "explain", hasReactionOverride: false }),
+			"explaining",
+		);
+		assert.equal(
+			deriveRoamActivity({ speaking: false, expression: "thinking", hasReactionOverride: false }),
+			"thinking",
+		);
+		assert.equal(
+			deriveRoamActivity({ speaking: false, expression: "neutral", hasReactionOverride: false }),
+			"idle",
+		);
+	});
+
+	it("walks smoothly across the podium, advances gait phase, and faces travel direction", () => {
+		let state = createInitialRoamState(900);
+		state = { ...state, pauseRemaining: 0.05 };
+		const input = {
+			minX: 120,
+			maxX: 1100,
+			activity: "explaining" as const,
+			paused: false,
+			hovered: false,
+			dragging: false,
+			avoidZone: null,
+			halfWidth: 106,
+		};
+
+		let sawWalking = false;
+		let maxGait = 0;
+		for (let i = 0; i < 120; i++) {
+			state = stepCompanionRoam(state, input, 1 / 60);
+			if (state.phase === "walking") sawWalking = true;
+			if (state.gaitStrength > maxGait) maxGait = state.gaitStrength;
+		}
+
+		assert.ok(sawWalking, "teacher should enter walking phase after pause expires");
+		assert.ok(maxGait > 0.5, "walking gait envelope should ramp up smoothly");
+		assert.ok(state.gaitPhase > 0, "gait phase should advance with real horizontal travel");
+		assert.ok(state.x >= input.minX && state.x <= input.maxX, "position stays clamped inside podium bounds");
+		assert.notEqual(Math.round(state.x), 900, "teacher should move away from initial spawn spot");
+	});
+
+	it("immediately halts and faces center on quiz/tap reaction or when user pins her", () => {
+		let state: CompanionRoamState = {
+			...createInitialRoamState(820),
+			phase: "walking",
+			targetX: 250,
+			vx: -62,
+			gaitStrength: 0.9,
+		};
+
+		// Reaction override decelerates to a halt
+		for (let i = 0; i < 45; i++) {
+			state = stepCompanionRoam(
+				state,
+				{
+					minX: 120,
+					maxX: 1100,
+					activity: "reacting",
+					paused: false,
+					hovered: false,
+					dragging: false,
+					avoidZone: null,
+					halfWidth: 106,
+				},
+				1 / 60,
+			);
+		}
+		assert.equal(state.phase, "pausing");
+		assert.equal(state.vx, 0);
+		assert.equal(state.facing, -1); // Right side of center -> faces left toward learner
+
+		// Pinned pause keeps her stationary
+		const pinnedStartX = state.x;
+		for (let i = 0; i < 60; i++) {
+			state = stepCompanionRoam(
+				state,
+				{
+					minX: 120,
+					maxX: 1100,
+					activity: "explaining",
+					paused: true,
+					hovered: false,
+					dragging: false,
+					avoidZone: null,
+					halfWidth: 106,
+				},
+				1 / 60,
+			);
+		}
+		assert.equal(state.phase, "pinned");
+		assert.equal(state.x, pinnedStartX);
+	});
+
+	it("steps aside smoothly when overlapping an actively typed input avoidZone", () => {
+		const avoidZone = { left: 380, right: 860 };
+		let state = createInitialRoamState(620); // Right in the middle of the composer
+		assert.ok(isOverlappingAvoidZone(state.x, 106, avoidZone));
+
+		const picked = pickNextRoamTarget({
+			currentX: 620,
+			minX: 120,
+			maxX: 1160,
+			activity: "idle",
+			avoidZone,
+			halfWidth: 106,
+			seed: 1,
+		});
+		assert.ok(!isOverlappingAvoidZone(picked, 106, avoidZone), "resolved target should sit clear of avoidZone");
+
+		// Simulate 3.5 seconds of typing dodge
+		for (let i = 0; i < 210; i++) {
+			state = stepCompanionRoam(
+				state,
+				{
+					minX: 120,
+					maxX: 1160,
+					activity: "idle",
+					paused: false,
+					hovered: false,
+					dragging: false,
+					avoidZone,
+					halfWidth: 106,
+				},
+				1 / 60,
+			);
+		}
+		assert.ok(
+			!isOverlappingAvoidZone(state.x, 106, avoidZone),
+			`teacher should walk clear of typing avoidZone (ended at x=${state.x})`,
+		);
 	});
 });
