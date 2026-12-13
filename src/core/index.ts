@@ -112,3 +112,4 @@ export type * from "./plugin-tree.ts";
 export * from "./plugin-agents.ts";
 export * from "./exercise-board.ts";
 export * from "./simulation.ts";
+export * from "./experience.ts";

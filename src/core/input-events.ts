@@ -28,6 +28,7 @@
  * turn rides one composition.
  */
 
+import { isExperienceSnapshot } from "./experience.ts";
 import { isSimulationSnapshot } from "./simulation.ts";
 import { isBoardSnapshot, type ExerciseSnapshot } from "./exercise-board.ts";
 import type { QuestionAnswerData } from "./question-core.ts";
@@ -134,7 +135,7 @@ export function parseDismissInput(input: unknown): DismissInput {
 
 function boardContext(value: unknown) {
 	if (value === undefined) return {};
-	if (!isBoardSnapshot(value) && !isSimulationSnapshot(value)) throw new ChatInputError("Invalid exercise board");
+	if (!isBoardSnapshot(value) && !isSimulationSnapshot(value) && !isExperienceSnapshot(value)) throw new ChatInputError("Invalid exercise board");
 	return { board: value };
 }
 

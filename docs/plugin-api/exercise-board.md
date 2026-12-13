@@ -23,10 +23,10 @@ export type BoardSnapshot = Static<typeof snapshot>;
 Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
 
 ```ts
-export type ExerciseSnapshot = BoardSnapshot | import("./simulation.ts").SimulationSnapshot;
+export type ExerciseSnapshot = BoardSnapshot | import("./simulation.ts").SimulationSnapshot | import("./experience.ts").ExperienceSnapshot;
 ```
 
-**Related types:** [BoardSnapshot](exercise-board.md#boardsnapshot), [SimulationSnapshot](simulation.md#simulationsnapshot).
+**Related types:** [BoardSnapshot](exercise-board.md#boardsnapshot), [ExperienceSnapshot](experience.md#experiencesnapshot), [SimulationSnapshot](simulation.md#simulationsnapshot).
 
 ## snapshot
 

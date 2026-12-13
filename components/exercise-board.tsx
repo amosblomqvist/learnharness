@@ -1,3 +1,4 @@
+import { ExperienceView } from "./experience-view";
 import { useId, useRef, useState, type PointerEvent } from "react";
 import { Check, ChevronDown, ChevronLeft, Maximize2, Minimize2, Network, Plus, Trash2, Undo2, X } from "lucide-react";
 import { boardChecks, boardExamples, type BoardGraph, type BoardMode, type BoardSnapshot } from "@/src/core";
@@ -20,6 +21,24 @@ export function BoardButton({ board }: { board: ExerciseWorkspace }) {
 }
 
 export function BoardOffer({ board }: { board: ExerciseWorkspace }) {
+	const offerHTML = board.state.studio?.pending;
+	if (offerHTML?.action === "suggest" && (!board.state.custom || !board.state.open))
+		return (
+			<div className="board-row border-b">
+				<strong>{offerHTML.definition?.title}</strong>
+				<span>{offerHTML.summary}</span>
+				<button onClick={() => board.act({ type: "studio", action: { type: "decline" } })}>Decline</button>
+				<button
+					className="primary"
+					onClick={() => {
+						board.act({ type: "surface", simulation: false, custom: true });
+						if (!board.state.open) board.act({ type: "toggle" });
+					}}
+				>
+					Preview exercise
+				</button>
+			</div>
+		);
 	const suggestion = board.state.lab?.pending;
 	if (suggestion?.action === "suggest" && (!board.state.simulating || !board.state.open))
 		return (
@@ -334,7 +353,8 @@ export function ExercisePanel({
 	const { act, state, full, setFull } = board;
 	const { current, proposal, attempts } = state;
 	const sim = state.simulating && (state.lab?.current || state.lab?.pending) ? state.lab : undefined;
-	const active = sim ?? current;
+	const studio = state.custom && (state.studio?.current || state.studio?.pending) ? state.studio : undefined;
+	const active = studio ?? sim ?? current;
 	const [picking, setPicker] = useState<typeof active>();
 	const picker = !!picking && picking === active;
 	const [attempt, view] = useState<BoardSnapshot>();
@@ -397,10 +417,25 @@ export function ExercisePanel({
 					<strong className="truncate">
 						{choose
 							? "Exercise board"
-							: (sim?.current?.model.title ?? sim?.pending?.model?.title ?? current?.scenario.title)}
+							: (studio?.current?.definition.title ??
+								studio?.pending?.definition?.title ??
+								sim?.current?.model.title ??
+								sim?.pending?.model?.title ??
+								current?.scenario.title)}
 					</strong>
 					{active && <ChevronDown size={14} />}
 				</button>
+				{studio?.current && !choose && !studio.pending && (
+					<select
+						aria-label="Board mode"
+						value={studio.current.mode}
+						onChange={(e) => act({ type: "studio", action: { type: "mode", mode: e.target.value as BoardMode } })}
+					>
+						{["Explain", "Practice", "Test"].map((m) => (
+							<option key={m}>{m}</option>
+						))}
+					</select>
+				)}
 				{sim?.current && !choose && !sim.pending && (
 					<select
 						aria-label="Board mode"
@@ -412,7 +447,7 @@ export function ExercisePanel({
 						))}
 					</select>
 				)}
-				{!sim && current && !choose && !attempt && (
+				{!studio && !sim && current && !choose && !attempt && (
 					<select
 						aria-label="Board mode"
 						value={current.mode}
@@ -444,6 +479,17 @@ export function ExercisePanel({
 			)}
 			{choose ? (
 				<div className="grid gap-3 p-5">
+					{state.studio?.current && (
+						<button
+							className="rounded-lg border p-3 text-left"
+							onClick={() => {
+								act({ type: "surface", simulation: false, custom: true });
+								setPicker(undefined);
+							}}
+						>
+							Resume {state.studio.current.definition.title}
+						</button>
+					)}
 					{state.lab?.current && (
 						<button
 							className="rounded-lg border p-3 text-left"
@@ -487,6 +533,8 @@ export function ExercisePanel({
 						</button>
 					))}
 				</div>
+			) : studio ? (
+				<ExperienceView key={board.chatId} board={board} review={review} disabled={disabled} />
 			) : sim ? (
 				<SimulationView key={board.chatId} board={board} review={review} disabled={disabled} />
 			) : !current ? null : attempt ? (

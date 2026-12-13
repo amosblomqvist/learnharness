@@ -290,8 +290,11 @@ async function withBrowserPage<T>(fn: (page: import("puppeteer-core").Page) => P
 	helperPageChain = next.catch(() => {});
 	const result = await next;
 	if (result) return result.value;
+	return withSystemBrowserPage(fn, ["--no-sandbox"]);
+}
 
-	// Chrome fallback: per-job launch, close on the way out (old semantics).
+/** A fresh browser per exercise. Only the legacy fallback passes extra flags. */
+export async function withSystemBrowserPage<T>(fn: (page: import("puppeteer-core").Page) => Promise<T>, extraArgs: string[] = []): Promise<T> {
 	const puppeteer = (await import("puppeteer-core")).default;
 	const executablePath = resolveChromeExecutablePath();
 	const browser = await puppeteer.launch({
@@ -299,7 +302,7 @@ async function withBrowserPage<T>(fn: (page: import("puppeteer-core").Page) => P
 		// Explicit path when we found one; otherwise let puppeteer resolve the
 		// system Chrome install itself via the "chrome" channel.
 		...(executablePath ? { executablePath } : { channel: "chrome" as const }),
-		args: ["--disable-gpu", "--no-sandbox", "--disable-dev-shm-usage"],
+		args: ["--disable-gpu", ...extraArgs, "--disable-dev-shm-usage"],
 	});
 	try {
 		const page = await browser.newPage();
@@ -337,9 +340,10 @@ class IsolatedPageCleanupError extends Error {}
 /** Load untrusted markup in memory with the request filter on. Cleanup first
  * retires the document under that same guard, then disables interception.
  * If retirement fails, leave the guard installed and discard the helper. */
-export async function loadIsolatedPage(page: IsolatedPage, html: string): Promise<() => Promise<void>> {
+export async function loadIsolatedPage(page: IsolatedPage, html: string, offline = false): Promise<() => Promise<void>> {
 	const onRequest = (request: import("puppeteer-core").HTTPRequest) => {
-		const decision = isIsolatedPageRequestAllowed(request.url()) ? request.continue() : request.abort("accessdenied");
+		const allowed = offline ? /^(about|data|blob):/.test(request.url()) : isIsolatedPageRequestAllowed(request.url());
+		const decision = allowed ? request.continue() : request.abort("accessdenied");
 		void decision.catch(() => {});
 	};
 	let retirement: Promise<void> | undefined;
