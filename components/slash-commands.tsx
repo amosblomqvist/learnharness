@@ -13,8 +13,13 @@ export type SlashCommand = {
 	description: string;
 	disabled?: boolean;
 	disabledReason?: string;
-	run: () => void;
-};
+	/** Read only for a matching command while the menu can be used. */
+	disabledWhen?: () => boolean;
+} & ({ run: () => void; invoke?: never } | {
+	run?: never;
+	/** Validate the live action before consuming the current editor token. */
+	invoke: (consume: () => boolean) => void;
+});
 
 const CommandsContext = createContext<readonly SlashCommand[]>([]);
 
@@ -50,7 +55,8 @@ export function useSlashCommands({ editorRef, value, singleLine, composing, repl
 	// An overlay can cover a focused editor without an immediate blur.
 	const eligible = useSyncExternalStore(wantsMenu && controller ? controller.subscribe : noSubscribe, wantsMenu ? canInteract : closed, closed);
 	const prefix = token?.slice(1).toLowerCase();
-	const matches = eligible && prefix !== undefined ? commands.filter(command => command.id.startsWith(prefix)) : [];
+	const matches = eligible && prefix !== undefined ? commands.filter(command => command.id.startsWith(prefix))
+		.map(command => command.disabledWhen && !command.disabled ? { ...command, disabled: command.disabledWhen() } : command) : [];
 	const open = matches.length > 0;
 	const enabled = matches.filter(command => !command.disabled);
 	const first = enabled[0];
@@ -63,7 +69,10 @@ export function useSlashCommands({ editorRef, value, singleLine, composing, repl
 		return replace(value, start, start + token.length, text);
 	};
 	const execute = (command: SlashCommand) => {
-		if (!command.disabled && replaceToken("")) command.run();
+		if (command.disabled || !canInteract()) return;
+		const consume = () => replaceToken("");
+		if (command.invoke) command.invoke(consume);
+		else if (consume()) command.run();
 	};
 	const keyHandler = useRef<(event: KeyboardEvent) => boolean>(() => false);
 	useLayoutEffect(() => {

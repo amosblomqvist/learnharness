@@ -7,9 +7,11 @@ matching type-only SDK.
 
 ## Public entry point
 
-A session top-bar action, or a shortcut action invoked on a session, receives readonly
-`context.view: PluginSessionViewContext`. Keyboard invocations use `placement: "keyboard"`;
-see [action shortcuts](plugin-authoring.md#action-shortcuts) for opt-in and scope rules:
+A session top-bar action, shortcut, or slash alias invoked on a session receives readonly
+`context.view: PluginSessionViewContext`. Shortcut invocations use `placement: "keyboard"`;
+slash aliases use `placement: "slash-command"` and capture before the command token is removed.
+See [action shortcuts](plugin-authoring.md#action-shortcuts) and
+[session slash aliases](plugin-authoring.md#session-slash-aliases) for opt-in and scope rules:
 
 ```ts
 ctx.registerAction({

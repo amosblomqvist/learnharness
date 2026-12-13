@@ -286,6 +286,37 @@ test("slash listbox stays anchored to the focused editor and consumes arrows, co
 	assert.equal(f.value, " \t/side ", "the same editor history can restore the consumed query");
 });
 
+test("plugin aliases use the existing menu and leave the token untouched when live admission fails", async () => {
+	let admitted = false;
+	let invocations = 0;
+	let predicates = 0;
+	const commands: SlashCommand[] = [{
+		id: "preview", description: "<Open preview>",
+		disabledWhen: () => { predicates++; return false; },
+		invoke(consume) { if (admitted && consume()) invocations++; },
+	}];
+	const f = await fixture("/preview", false, commands);
+	const list = f.doc.getElementById(f.root.getAttribute("aria-controls")!)!;
+	assert.equal(list.querySelector("open"), null, "plugin labels are rendered as ordinary text");
+	assert.match(list.textContent ?? "", /<Open preview>/);
+	assert.equal((await f.event("keydown", { key: "Enter" })).defaultPrevented, true);
+	assert.equal(f.value, "/preview");
+	assert.equal(invocations, 0);
+	admitted = true;
+	assert.equal((await f.event("keydown", { key: "Enter" })).defaultPrevented, true);
+	assert.equal(f.value, "");
+	assert.equal(invocations, 1);
+	for (const text of ["Please open /preview", "\\/preview", "/preview the next topic", "/somethingunknown"]) {
+		const checked = predicates;
+		await f.nativeText(text);
+		assert.equal(f.doc.querySelector('[role="listbox"]'), null);
+		assert.equal(predicates, checked, "predicates are not evaluated for ordinary input");
+		assert.equal((await f.event("keydown", { key: "Enter" })).defaultPrevented, false);
+		assert.equal(f.value, text);
+	}
+	assert.equal(invocations, 1);
+});
+
 test("the slash list reopens after Backspace leaves a browser placeholder beside empty text", async () => {
 	const f = await fixture("", false, testCommands([]));
 	const slash = f.doc.createTextNode("/");

@@ -246,8 +246,17 @@ export interface PluginSidePanelRegistration {
 export type PluginActionContext =
 	| ({ placement: "top-bar" } & Exclude<PluginPageActionContext, { surface: "app" }>)
 	| ({ placement: "keyboard" } & PluginPageActionContext)
+	| ({ placement: "slash-command" } & Extract<PluginPageActionContext, { surface: "session" }>)
 	| { placement: "sidebar"; surface: "sidebar" }
 	| { placement: "graph"; surface: "graph" };
+/** An alias for an action registered by this plugin, in the native session composer. */
+export interface PluginSlashCommand {
+	/** 1–32 lowercase ASCII letters, without a leading slash. Built-ins are reserved. */
+	readonly name: string;
+	readonly actionId: string;
+	/** Explicit session targets. Home, side input, answer editors and plugin views are excluded. */
+	readonly sessions: readonly ("teaching" | "practice")[];
+}
 export interface PluginAction {
 	id: string;
 	name: string;
@@ -383,6 +392,9 @@ export interface PluginFrontendContext {
 	 * Invalid/duplicate registrations throw. Returns unregister; shortcut scope and
 	 * default are captured here, not changed by refreshActions. */
 	registerAction(action: PluginAction): () => void;
+	/** Add a user-invoked slash alias for this plugin's already registered action.
+	 * Invalid or duplicate local registrations throw. Unregister removes only the alias. */
+	registerSlashCommand(command: PluginSlashCommand): () => void;
 	/** Place an already registered action in explicit host chrome. Invalid targets
 	 * or duplicate placement IDs throw. Returns unregister for this placement only. */
 	placeAction(placement: PluginActionPlacement): () => void;

@@ -66,9 +66,12 @@ export function capturePluginSessionView(source: SessionViewSource): PluginSessi
   const copy = freeze(structuredClone({ ...rest, input: data }));
   return Object.freeze({ ...copy, input: Object.freeze({ ...copy.input, surfaceTarget }) }) as PluginSessionViewContext;
 }
-/** Lazy for render-time disabled predicates; the chrome forces a fresh capture on click. */
-export function createPluginSessionActionContext(base: Omit<Extract<PluginActionContext, { surface: "session"; placement: "top-bar" }>, "view">,
-  read: () => SessionViewSource): Extract<PluginActionContext, { surface: "session"; placement: "top-bar" }> {
+type SessionActionContext<Placement extends "top-bar" | "slash-command"> =
+  Omit<Extract<PluginActionContext, { surface: "session"; placement: "top-bar" }>, "placement"> & { placement: Placement };
+/** Lazy for render-time disabled predicates; the host forces a fresh capture on invocation. */
+export function createPluginSessionActionContext<Placement extends "top-bar" | "slash-command">(
+  base: Omit<SessionActionContext<"top-bar">, "view" | "placement"> & { placement: Placement },
+  read: () => SessionViewSource): SessionActionContext<Placement> {
   let snapshot: PluginSessionViewContext | undefined;
   return { ...base, get view() { return snapshot ??= capturePluginSessionView(read()); } };
 }
