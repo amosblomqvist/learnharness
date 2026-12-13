@@ -8,7 +8,7 @@ import { AttachFilesButton } from "@/components/attach-files-button";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { useShiftEnterSubmits } from "./multiline-submit";
-import { isMultilineSubmit, multilineSubmitShortcuts } from "@/src/core";
+import { isMultilineSubmit, multilineSubmitDescription, multilineSubmitKeys, multilineSubmitShortcuts } from "@/src/core";
 import { LearnerImageStrip, type LearnerImageClipboard } from "./learner-image-clipboard";
 
 /**
@@ -165,7 +165,9 @@ export function Composer({
 	const action = enterAction({ busy, canSend, nextProblem });
 	const shiftEnterSubmits = useShiftEnterSubmits();
 	// Empty Next/Stop are commands, not text submission. Keep their Enter.
-	const swap = useSubmitPreference && shiftEnterSubmits && action !== "next" && action !== "stop";
+	const useTextKeys = useSubmitPreference && action !== "next" && action !== "stop";
+	const swap = useTextKeys && shiftEnterSubmits;
+	const sendKey = useTextKeys ? multilineSubmitKeys(swap).submit : undefined;
 	const act = () => {
 		if (action === "stop") onStop();
 		else if (action === "send") onSend();
@@ -187,6 +189,7 @@ export function Composer({
 			<PathInput
 				ref={editorRef}
 				aria-keyshortcuts={useSubmitPreference && action !== "none" ? multilineSubmitShortcuts(swap) : undefined}
+				aria-description={useTextKeys ? multilineSubmitDescription(swap) : undefined}
 				value={value}
 				onValueChange={onChange}
 				onPasteImages={clipboard?.onPasteImages}
@@ -220,8 +223,7 @@ export function Composer({
 				 (click = steer — steering must be clickable, not Enter-only);
 				 only an empty composer morphs it to Stop. ESC keeps its
 				 confirm-popup abort in every state, so stop is never
-				 unreachable. No tooltip — the ↵ glyph is the affordance
-				 (owner, subtlety round 2026-09-25).
+				 unreachable. The Send key symbol follows the active text shortcut.
 
 				 THE NEXT MORPH (owner round 16 refinement, 2026-10-06): an
 				 empty composer in the practice pause morphs the button into
@@ -243,6 +245,7 @@ export function Composer({
 					<button
 						type="submit"
 						aria-label={busy && !canSend ? "Stop" : "Send"}
+						title={sendKey && action === "send" ? `Send (${sendKey.name})` : undefined}
 						disabled={!busy && !canSend}
 						className={cn(
 							"flex size-10 shrink-0 items-center justify-center rounded-[10px] transition-colors",
@@ -251,7 +254,9 @@ export function Composer({
 								: "bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-40",
 						)}
 					>
-						{busy && !canSend ? <SquareIcon className="size-4" /> : <CornerDownLeftIcon className="size-5" />}
+						{busy && !canSend ? <SquareIcon className="size-4" />
+							: swap && sendKey ? <span aria-hidden="true" className="font-ui text-base leading-none">{sendKey.symbol}</span>
+							: <CornerDownLeftIcon className="size-5" />}
 					</button>
 				)}
 			</div>

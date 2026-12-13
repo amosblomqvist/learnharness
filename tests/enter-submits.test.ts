@@ -15,7 +15,7 @@ import { parseHTML } from "linkedom";
 import { describe, it } from "node:test";
 import { buttonKeepsNativeEnter } from "../components/enter-submits.ts";
 import { blurAfterPointerClick } from "../components/focus-hygiene.ts";
-import { isMultilineSubmit, multilineSubmitHint, multilineSubmitShortcuts, shiftEnterSubmits, SHIFT_ENTER_SUBMIT } from "../src/core/keyboard.ts";
+import { isMultilineSubmit, multilineSubmitDescription, multilineSubmitHint, multilineSubmitKeys, multilineSubmitShortcuts, shiftEnterSubmits, SHIFT_ENTER_SUBMIT } from "../src/core/keyboard.ts";
 
 const { document } = parseHTML("<html><body></body></html>");
 
@@ -110,5 +110,9 @@ describe("host multiline submit keys", () => {
 		assert.equal(multilineSubmitHint(true), "⇧↵ submits · ↵ newline");
 		assert.equal(multilineSubmitShortcuts(false), "Enter Control+Enter Meta+Enter");
 		assert.equal(multilineSubmitShortcuts(true), "Shift+Enter Control+Enter Meta+Enter");
+		assert.deepEqual(multilineSubmitKeys(false), { submit: { name: "Enter", symbol: "↵" }, newline: { name: "Shift+Enter", symbol: "⇧↵" } });
+		assert.deepEqual(multilineSubmitKeys(true), { submit: { name: "Shift+Enter", symbol: "⇧↵" }, newline: { name: "Enter", symbol: "↵" } });
+		assert.equal(multilineSubmitDescription(false), "Enter submits. Shift+Enter inserts a newline. Ctrl/Cmd+Enter also submits.");
+		assert.equal(multilineSubmitDescription(true), "Shift+Enter submits. Enter inserts a newline. Ctrl/Cmd+Enter also submits.");
 	});
 });

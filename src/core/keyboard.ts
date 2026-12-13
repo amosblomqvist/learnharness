@@ -181,12 +181,28 @@ export function isMultilineSubmit(
 	return Boolean(e.shiftKey) === (shiftSubmits && !e.altKey);
 }
 
+const ENTER_KEY = { name: "Enter", symbol: "↵" } as const;
+const SHIFT_ENTER_KEY = { name: "Shift+Enter", symbol: "⇧↵" } as const;
+
+/** Keep the displayed chord and the newline hint in the same order. */
+export function multilineSubmitKeys(shiftSubmits: boolean) {
+	return shiftSubmits
+		? { submit: SHIFT_ENTER_KEY, newline: ENTER_KEY }
+		: { submit: ENTER_KEY, newline: SHIFT_ENTER_KEY };
+}
+
 export function multilineSubmitHint(shiftSubmits: boolean): string {
-	return shiftSubmits ? "⇧↵ submits · ↵ newline" : "↵ submits · ⇧↵ newline";
+	const { submit, newline } = multilineSubmitKeys(shiftSubmits);
+	return `${submit.symbol} submits · ${newline.symbol} newline`;
+}
+
+export function multilineSubmitDescription(shiftSubmits: boolean): string {
+	const { submit, newline } = multilineSubmitKeys(shiftSubmits);
+	return `${submit.name} submits. ${newline.name} inserts a newline. Ctrl/Cmd+Enter also submits.`;
 }
 
 export function multilineSubmitShortcuts(shiftSubmits: boolean): string {
-	return `${shiftSubmits ? "Shift+Enter" : "Enter"} Control+Enter Meta+Enter`;
+	return `${multilineSubmitKeys(shiftSubmits).submit.name} Control+Enter Meta+Enter`;
 }
 
 /**
