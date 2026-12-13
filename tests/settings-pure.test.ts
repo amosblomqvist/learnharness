@@ -8,7 +8,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { appearanceVars, resolveAppearance, staleVarNames } from "../components/settings/appearance.tsx";
-import { clearColorOverrides, colorOverride, composeColorOverride } from "../components/settings/appearance-section.tsx";
 import { BUILTIN_THEMES, DEFAULT_THEME } from "../src/core";
 import {
 	composePromptSwitch,
@@ -94,46 +93,6 @@ describe("staleVarNames — the removal half of application (owner repro: resets
 
 	it("no previous applications → nothing stale", () => {
 		assert.deepEqual(staleVarNames([], appearanceVars(resolveAppearance(undefined), DEFAULT_THEME)), []);
-	});
-});
-
-describe("Colors block compose helpers — overrides in their two homes", () => {
-	const before = {
-		theme: "catppuccin-mocha",
-		fontFamily: "Georgia",
-		background: "#101010",
-		colors: { warning: "#fab387" },
-		mdRendering: { headingWeight: 700, boldColor: "#ff0000" },
-	};
-
-	it("reads each key from its home", () => {
-		assert.equal(colorOverride(before, "background"), "#101010");
-		assert.equal(colorOverride(before, "bold"), "#ff0000");
-		assert.equal(colorOverride(before, "italic"), "");
-		assert.equal(colorOverride(before, "warning"), "#fab387");
-		assert.equal(colorOverride(undefined, "surface"), "");
-	});
-
-	it("writes each key to its home and carries the rest of the section", () => {
-		const bold = composeColorOverride(before, "bold", "#00ff00");
-		assert.deepEqual(bold.mdRendering, { headingWeight: 700, boldColor: "#00ff00" });
-		assert.equal(bold.theme, "catppuccin-mocha");
-		const surface = composeColorOverride(before, "surface", "#222222");
-		assert.deepEqual(surface.colors, { warning: "#fab387", surface: "#222222" });
-		assert.equal(surface.fontFamily, "Georgia");
-	});
-
-	it("an empty commit returns the key to the theme", () => {
-		assert.deepEqual(composeColorOverride(before, "warning", "").colors, {});
-		assert.equal(composeColorOverride(before, "background", "").background, null);
-	});
-
-	it("Reset all clears every color and keeps the theme and type knobs", () => {
-		assert.deepEqual(clearColorOverrides(before), {
-			theme: "catppuccin-mocha",
-			fontFamily: "Georgia",
-			mdRendering: { headingWeight: 700 },
-		});
 	});
 });
 

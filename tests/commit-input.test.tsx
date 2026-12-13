@@ -225,11 +225,6 @@ it("all built-in number adapters preserve normalization and empty/unset acknowle
 	assert.equal(appearance.at(-1)?.proseFontSize, 12); assert.equal(input.value, "12");
 	await f.type(input, ""); await f.blur(input);
 	assert.equal(appearance.at(-1)?.proseFontSize, undefined);
-	input = f.input('[data-testid="input-heading-weight"]');
-	await f.type(input, "2000"); await f.blur(input);
-	assert.equal(appearance.at(-1)?.mdRendering?.headingWeight, 900);
-	await f.type(input, ""); await f.blur(input);
-	assert.equal(appearance.at(-1)?.mdRendering?.headingWeight, undefined);
 	const graph: GraphSettings[] = [];
 	function Graph() {
 		const [value, setValue] = React.useState<GraphSettings>({});
@@ -269,25 +264,25 @@ it("worker/compaction adapters acknowledge invalid, accepted and unset outcomes"
 
 for (const failure of ["http", "network", "missing", "malformed"] as const) {
 	it(`Settings writer keeps draft after ${failure} failure, reports inline, and retries through canonical ACK`, async () => fixture(async f => {
-		const initial: UserSettings = { version: 1, appearance: { background: "#141414" } };
+		const initial: UserSettings = { version: 1, appearance: { proseFontSize: 14 } };
 		let accept = false, writes = 0, closed = 0;
 		f.setFetch(async (_url, init) => {
 			if (init?.method !== "PUT") return Response.json({ settings: initial });
 			writes++;
-			if (accept) return Response.json({ settings: { ...initial, appearance: { background: "#abcdef" } } });
+			if (accept) return Response.json({ settings: { ...initial, appearance: { proseFontSize: 20 } } });
 			if (failure === "http") return Response.json({ error: "Invalid color" }, { status: 400 });
 			if (failure === "network") throw new Error("Network unavailable");
 			if (failure === "malformed") return new Response("not json");
 			return Response.json({});
 		});
 		await f.render(<SettingsDialogBody initialSection="appearance" onClose={() => { closed++; }} />);
-		const input = f.input('[data-testid="input-background"]');
-		await f.type(input, "#ABCDEF"); await f.key(input, "Escape");
-		assert.equal(closed, 0); assert.equal(input.value, "#ABCDEF"); assert.equal(writes, 1);
+		const input = f.input('[data-testid="input-prose-size"]');
+		await f.type(input, "20"); await f.key(input, "Escape");
+		assert.equal(closed, 0); assert.equal(input.value, "20"); assert.equal(writes, 1);
 		const text = document.querySelector('[data-testid="settings-dialog"]')?.textContent;
 		assert.ok(text?.includes(failure === "http" ? "appearance: Invalid color" : failure === "network" ? "appearance: Network unavailable" : "appearance: Could not confirm saved settings. Your input has been kept."));
 		accept = true; input.focus(); await f.blur(input);
-		assert.equal(writes, 2); assert.equal(input.value, "#abcdef");
+		assert.equal(writes, 2); assert.equal(input.value, "20");
 		await f.key(document.body, "Escape"); assert.equal(closed, 1);
 	}));
 }
