@@ -1,17 +1,27 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+	COMPANION_EXPRESSIONS,
+	COMPANION_FIXED_VOICE_LINES,
 	INITIAL_COMPANION_STATS,
 	analyzeStreamingText,
+	companionBondProgress,
 	companionLevelProgress,
 	createInitialRoamState,
 	deriveRoamActivity,
 	extractAssistantStreamSnapshot,
+	getCompanionBubbleVoiceUrl,
+	hitTestCompanionZone,
+	isInteractiveTouchZone,
 	isOverlappingAvoidZone,
+	normalizeCompanionStats,
 	pickNextRoamTarget,
+	reactToGlassesToggle,
+	reactToHeadPatComplete,
 	reactToPracticeOutcome,
 	reactToQuizAnswer,
 	reactToTap,
+	reactToZoneTap,
 	stepCompanionRoam,
 	type CompanionRoamState,
 	type LhViewMessage,
@@ -278,5 +288,85 @@ describe("companion classroom podium roaming engine", () => {
 			!isOverlappingAvoidZone(state.x, 106, avoidZone),
 			`teacher should walk clear of typing avoidZone (ended at x=${state.x})`,
 		);
+	});
+});
+
+describe("Girl Cafe Gun Live2D multi-zone touch, bond & glasses system", () => {
+	it("resolves accurate anatomical hit zones and honors glasses-off state", () => {
+		assert.equal(hitTestCompanionZone(512, 130, true), "head");
+		assert.equal(hitTestCompanionZone(512, 228, true), "glasses");
+		assert.equal(hitTestCompanionZone(512, 228, false), "head");
+		assert.equal(hitTestCompanionZone(452, 265, true), "cheek_r");
+		assert.equal(hitTestCompanionZone(572, 265, true), "cheek_l");
+		assert.equal(hitTestCompanionZone(360, 410, true), "shoulder");
+		assert.equal(hitTestCompanionZone(290, 820, true), "hand");
+		assert.equal(hitTestCompanionZone(512, 520, true), "body");
+		assert.equal(hitTestCompanionZone(40, 40, true), null);
+
+		assert.equal(isInteractiveTouchZone("head"), true);
+		assert.equal(isInteractiveTouchZone("cheek_l"), true);
+		assert.equal(isInteractiveTouchZone("glasses"), true);
+		assert.equal(isInteractiveTouchZone("body"), false);
+		assert.equal(isInteractiveTouchZone("shoulder"), false);
+	});
+
+	it("awards bond XP on continuous head-pat completion with bliss expression and pre-rendered voice", () => {
+		const res = reactToHeadPatComplete(INITIAL_COMPANION_STATS, 100_000, 1);
+		assert.equal(res.reaction.expression, "bliss");
+		assert.equal(res.reaction.effect, "heart_burst");
+		assert.equal(res.stats.headPats, 1);
+		assert.ok((res.stats.bondXp ?? 0) >= 10);
+		assert.ok(res.reaction.bubble && getCompanionBubbleVoiceUrl(res.reaction.bubble));
+
+		// Cooldown prevents bond XP spamming within 20s while still awarding small joy increment
+		const spam = reactToHeadPatComplete(res.stats, 105_000, 2);
+		assert.equal((spam.stats.bondXp ?? 0) - (res.stats.bondXp ?? 0), 2);
+	});
+
+	it("escalates rapid cheek pokes from surprised -> shy -> playful pout", () => {
+		const p1 = reactToZoneTap("cheek_l", INITIAL_COMPANION_STATS, { seed: 0, consecutiveCheekPokes: 1 });
+		const p2 = reactToZoneTap("cheek_l", p1.stats, { seed: 1, consecutiveCheekPokes: 2 });
+		const p3 = reactToZoneTap("cheek_l", p2.stats, { seed: 2, consecutiveCheekPokes: 3 });
+
+		assert.equal(p1.reaction.expression, "surprised");
+		assert.equal(p2.reaction.expression, "shy");
+		assert.equal(p3.reaction.expression, "pout");
+		assert.ok(p3.reaction.bubble && getCompanionBubbleVoiceUrl(p3.reaction.bubble));
+	});
+
+	it("triggers glasses glint and playful reactions on glasses tap & toggle", () => {
+		const tap = reactToZoneTap("glasses", INITIAL_COMPANION_STATS, { seed: 0 });
+		assert.equal(tap.reaction.effect, "glasses_glint");
+		assert.equal(tap.reaction.sfx, "glint");
+
+		const off = reactToGlassesToggle(false, 0);
+		assert.equal(off.expression, "shy");
+		assert.ok(off.bubble && getCompanionBubbleVoiceUrl(off.bubble));
+
+		const on = reactToGlassesToggle(true, 1);
+		assert.equal(on.expression, "confident");
+		assert.equal(on.effect, "glasses_glint");
+		assert.ok(on.bubble && getCompanionBubbleVoiceUrl(on.bubble));
+	});
+
+	it("tracks 5-tier learning bond progression and normalizes legacy stats safely", () => {
+		const legacy = normalizeCompanionStats({ streak: 2, bestStreak: 4, answered: 5, correct: 4, xp: 80 });
+		assert.equal(legacy.bondXp, 0);
+		assert.equal(legacy.headPats, 0);
+
+		const b1 = companionBondProgress(0);
+		assert.equal(b1.level, 1);
+		assert.equal(b1.isMax, false);
+
+		const b3 = companionBondProgress(200);
+		assert.equal(b3.level, 3);
+
+		const bMax = companionBondProgress(999);
+		assert.equal(bMax.level, 5);
+		assert.equal(bMax.isMax, true);
+		assert.equal(bMax.percent, 100);
+
+		assert.equal(COMPANION_EXPRESSIONS.length, 10);
+		assert.ok(COMPANION_FIXED_VOICE_LINES.length >= 40);
 	});
 });

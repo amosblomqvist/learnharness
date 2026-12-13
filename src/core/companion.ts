@@ -18,16 +18,53 @@ export type CompanionExpression =
 	| "encourage"
 	| "confident"
 	| "surprised"
-	| "explain";
+	| "explain"
+	| "shy"
+	| "bliss"
+	| "pout";
 
 export type CompanionEffect =
 	| "none"
 	| "sparkle"
 	| "streak_burst"
 	| "warm_glow"
-	| "idea_ping";
+	| "idea_ping"
+	| "heart_burst"
+	| "glasses_glint";
 
-export type CompanionSfxCue = "none" | "correct" | "streak" | "encourage" | "tap";
+export type CompanionSfxCue =
+	| "none"
+	| "correct"
+	| "streak"
+	| "encourage"
+	| "tap"
+	| "pat"
+	| "bond_up"
+	| "glint";
+
+export type CompanionHitZone =
+	| "head"
+	| "cheek_l"
+	| "cheek_r"
+	| "glasses"
+	| "shoulder"
+	| "hand"
+	| "body";
+
+export interface CompanionLiveTouchState {
+	/** Currently active hit zone under pointer, if any. */
+	zone: CompanionHitZone | null;
+	/** Continuous head-pat progress in [0, 1] while rubbing head. */
+	headPatProgress: number;
+	/** Signed rubbing velocity in [-1, 1] for hair & head sway under fingers. */
+	headPatVelocity: number;
+	/** Active cheek squish/pinch deformation vector in virtual px. */
+	cheekPinchSide: "l" | "r" | null;
+	cheekPinchDx: number;
+	cheekPinchDy: number;
+	/** Instantaneous press depth [0, 1] for soft-body spring response. */
+	pressStrength: number;
+}
 
 export type CompanionRenderEngine = "layered" | "cubism";
 export type CompanionDockMode = "roam" | "panel" | "floating";
@@ -96,6 +133,89 @@ export interface CompanionStats {
 	answered: number;
 	correct: number;
 	xp: number;
+	/** Accumulated learning + interaction bond XP (Girl Cafe Gun affinity system). */
+	bondXp?: number;
+	/** Total completed head-pat sessions. */
+	headPats?: number;
+	/** Total cheek poke/pinch interactions. */
+	cheekPokes?: number;
+	/** Timestamp (ms) of last head-pat bond XP award (gentle anti-spam cooldown). */
+	lastPatRewardAt?: number;
+}
+
+export interface CompanionBondTier {
+	level: number;
+	minXp: number;
+	title: string;
+	unlockSummary: string;
+}
+
+export const COMPANION_BOND_TIERS: readonly CompanionBondTier[] = [
+	{ level: 1, minXp: 0, title: "初识同桌", unlockSummary: "基础分区触碰与伴学陪伴" },
+	{ level: 2, minXp: 60, title: "默契学伴", unlockSummary: "解锁「害羞微笑」表情与亲近摸头语音" },
+	{ level: 3, minXp: 160, title: "信赖导师", unlockSummary: "解锁「俏皮轻嗔」表情与摘戴眼镜彩蛋" },
+	{ level: 4, minXp: 320, title: "心有灵犀", unlockSummary: "解锁「摸头满足」高甜语音与专属鼓励" },
+	{ level: 5, minXp: 550, title: "专属领航员", unlockSummary: "满级羁绊光环与全套亲密互动语音" },
+] as const;
+
+export function normalizeCompanionStats(raw: Partial<CompanionStats> | null | undefined): CompanionStats {
+	return {
+		streak: Math.max(0, Math.floor(raw?.streak ?? 0)),
+		bestStreak: Math.max(0, Math.floor(raw?.bestStreak ?? 0)),
+		answered: Math.max(0, Math.floor(raw?.answered ?? 0)),
+		correct: Math.max(0, Math.floor(raw?.correct ?? 0)),
+		xp: Math.max(0, Math.floor(raw?.xp ?? 0)),
+		bondXp: Math.max(0, Math.floor(raw?.bondXp ?? 0)),
+		headPats: Math.max(0, Math.floor(raw?.headPats ?? 0)),
+		cheekPokes: Math.max(0, Math.floor(raw?.cheekPokes ?? 0)),
+		lastPatRewardAt: Math.max(0, Math.floor(raw?.lastPatRewardAt ?? 0)),
+	};
+}
+
+export function companionBondProgress(bondXpRaw = 0): {
+	level: number;
+	title: string;
+	unlockSummary: string;
+	nextUnlockSummary: string | null;
+	currentInLevel: number;
+	nextLevelCost: number;
+	percent: number;
+	isMax: boolean;
+} {
+	const xp = Math.max(0, Math.floor(bondXpRaw));
+	let tierIdx = 0;
+	for (let i = COMPANION_BOND_TIERS.length - 1; i >= 0; i--) {
+		if (xp >= COMPANION_BOND_TIERS[i]!.minXp) {
+			tierIdx = i;
+			break;
+		}
+	}
+	const cur = COMPANION_BOND_TIERS[tierIdx]!;
+	const next = COMPANION_BOND_TIERS[tierIdx + 1] ?? null;
+	if (!next) {
+		return {
+			level: cur.level,
+			title: cur.title,
+			unlockSummary: cur.unlockSummary,
+			nextUnlockSummary: null,
+			currentInLevel: xp - cur.minXp,
+			nextLevelCost: 0,
+			percent: 100,
+			isMax: true,
+		};
+	}
+	const span = Math.max(1, next.minXp - cur.minXp);
+	const currentInLevel = xp - cur.minXp;
+	return {
+		level: cur.level,
+		title: cur.title,
+		unlockSummary: cur.unlockSummary,
+		nextUnlockSummary: next.unlockSummary,
+		currentInLevel,
+		nextLevelCost: span,
+		percent: Math.min(100, Math.round((currentInLevel / span) * 100)),
+		isMax: false,
+	};
 }
 
 export interface CompanionReaction {
@@ -120,6 +240,10 @@ export const INITIAL_COMPANION_STATS: CompanionStats = {
 	answered: 0,
 	correct: 0,
 	xp: 0,
+	bondXp: 0,
+	headPats: 0,
+	cheekPokes: 0,
+	lastPatRewardAt: 0,
 };
 
 export const COMPANION_EXPRESSIONS: readonly CompanionExpressionMeta[] = [
@@ -200,6 +324,51 @@ export const COMPANION_EXPRESSIONS: readonly CompanionExpressionMeta[] = [
 			Mouth_Open_O: 1,
 		},
 	},
+	{
+		id: "shy",
+		label: "害羞微笑",
+		shortLabel: "害羞",
+		layerOverrides: {
+			Arm_R: 0,
+			Hand_Cheek: 1,
+			Blush: 0.95,
+			Blush_Deep: 0.72,
+		},
+	},
+	{
+		id: "bliss",
+		label: "摸头满足",
+		shortLabel: "享受",
+		layerOverrides: {
+			Eye_White_L: 0,
+			Eye_Iris_L: 0,
+			Eye_Highlight_L: 0,
+			Eye_Lash_L: 0,
+			Eye_White_R: 0,
+			Eye_Iris_R: 0,
+			Eye_Highlight_R: 0,
+			Eye_Lash_R: 0,
+			Eye_Bliss_L: 1,
+			Eye_Bliss_R: 1,
+			Eye_Smile_L: 0.85,
+			Eye_Smile_R: 0.85,
+			Blush: 1,
+			Blush_Deep: 0.88,
+		},
+	},
+	{
+		id: "pout",
+		label: "俏皮轻嗔",
+		shortLabel: "轻嗔",
+		layerOverrides: {
+			Arm_R: 0,
+			Hand_Chin: 1,
+			Mouth_Smile: 0,
+			Mouth_Pout: 1,
+			Mouth_Flat_Think: 0.65,
+			Blush: 0.7,
+		},
+	},
 ] as const;
 
 export const EXPRESSION_BY_ID: Readonly<Record<CompanionExpression, CompanionExpressionMeta>> =
@@ -252,6 +421,56 @@ const TAP_LINES = [
 	"保持好奇心，你今天的专注度很棒！",
 ];
 
+const HEAD_TAP_LINES = [
+	"呀～怎么突然摸我的头呀？是不是想讨奖励啦？",
+	"嘿嘿，头顶的发夹可别被你弄歪了哦～",
+	"嗯哼～摸完头就要打起精神继续看下一题啦！",
+];
+
+const HEAD_PAT_BLISS_LINES = [
+	"唔……你这样温柔地摸着，我都要被你哄开心啦～",
+	"嘿嘿，感觉今天陪你学习的动力也翻倍了呢！",
+	"好舒服呀……作为回礼，待会儿讲题我会讲得更仔细哦～",
+	"真是拿你没办法～被你这么夸着，老师都要脸红啦！",
+];
+
+const CHEEK_POKE_LINES = [
+	"呀！戳我的脸干嘛呀，软软的也不能一直捏哦～",
+	"诶嘿，偷袭脸颊犯规啦！快老实交代这道题看懂没？",
+	"唔……再捏的话，我可要给你加一道思考题咯～",
+];
+
+const CHEEK_POUT_LINES = [
+	"好啦好啦不许再戳啦！脸都要被你捏红了，专心看题嘛～",
+	"哼～再欺负老师，等下答错了可不给提示哦！",
+];
+
+const GLASSES_TAP_LINES = [
+	"叮～推一下眼镜，重点已经帮你锁定啦！",
+	"别碰镜片呀，留下指纹就看不清你的解题步骤啦～",
+];
+
+const GLASSES_OFF_LINES = [
+	"摘掉眼镜换个轻松心情～是不是看起来更亲近一点呀？",
+	"偶尔不戴眼镜陪你聊聊天也不错呢～",
+];
+
+const GLASSES_ON_LINES = [
+	"戴回眼镜，立刻切回严谨认真的金牌导师模式！",
+	"镜片就位～准备好一起攻克下一个难点了吗？",
+];
+
+const SHOULDER_HAND_LINES = [
+	"击个掌！这一节我们一起稳稳拿下！",
+	"我一直都在旁边陪着你呢，有卡壳随时拍拍我～",
+	"肩并肩一起刷题的感觉真不错，继续加油呀！",
+];
+
+const BOND_LEVEL_UP_LINES = [
+	"和你的学习默契又升级啦！以后也请多多指教哦～",
+	"羁绊等级提升！感觉我们越来越心有灵犀了呢～",
+];
+
 const PRACTICE_SOLVED_LINE = "这道实战练习完整拿下！思路非常清晰！";
 const PRACTICE_PARTIAL_LINE = "已经攻克一大半啦！把最后这一步记牢就彻底稳了～";
 const PRACTICE_MISSED_LINE = "这题确实有挑战性，对照参考解法复盘一遍收获最大！";
@@ -269,6 +488,15 @@ const FIXED_VOICE_ENTRIES: ReadonlyArray<readonly [string, string]> = [
 	...DONT_KNOW_LINES.map((text, i) => [`dontknow_${i}`, text] as const),
 	...EXPLAIN_SUBMIT_LINES.map((text, i) => [`submit_${i}`, text] as const),
 	...TAP_LINES.map((text, i) => [`tap_${i}`, text] as const),
+	...HEAD_TAP_LINES.map((text, i) => [`head_tap_${i}`, text] as const),
+	...HEAD_PAT_BLISS_LINES.map((text, i) => [`head_bliss_${i}`, text] as const),
+	...CHEEK_POKE_LINES.map((text, i) => [`cheek_poke_${i}`, text] as const),
+	...CHEEK_POUT_LINES.map((text, i) => [`cheek_pout_${i}`, text] as const),
+	...GLASSES_TAP_LINES.map((text, i) => [`glasses_tap_${i}`, text] as const),
+	...GLASSES_OFF_LINES.map((text, i) => [`glasses_off_${i}`, text] as const),
+	...GLASSES_ON_LINES.map((text, i) => [`glasses_on_${i}`, text] as const),
+	...SHOULDER_HAND_LINES.map((text, i) => [`shoulder_hand_${i}`, text] as const),
+	...BOND_LEVEL_UP_LINES.map((text, i) => [`bond_up_${i}`, text] as const),
 	["practice_solved", PRACTICE_SOLVED_LINE] as const,
 	["practice_partial", PRACTICE_PARTIAL_LINE] as const,
 	["practice_missed", PRACTICE_MISSED_LINE] as const,
@@ -322,6 +550,7 @@ export function reactToQuizAnswer(
 			streak: 0,
 			answered: prev.answered + 1,
 			xp: prev.xp + 5,
+			bondXp: (prev.bondXp ?? 0) + 3,
 		};
 		return {
 			stats,
@@ -338,12 +567,15 @@ export function reactToQuizAnswer(
 	if (answer.correct === true) {
 		const nextStreak = prev.streak + 1;
 		const bonus = Math.min(nextStreak * 5, 25);
+		const bondGain = nextStreak >= 3 ? 14 : 8;
 		const stats: CompanionStats = {
+			...prev,
 			streak: nextStreak,
 			bestStreak: Math.max(prev.bestStreak, nextStreak),
 			answered: prev.answered + 1,
 			correct: prev.correct + 1,
 			xp: prev.xp + 15 + bonus,
+			bondXp: (prev.bondXp ?? 0) + bondGain,
 		};
 		if (nextStreak >= 3) {
 			return {
@@ -387,6 +619,7 @@ export function reactToQuizAnswer(
 			streak: 0,
 			answered: prev.answered + 1,
 			xp: prev.xp + 5,
+			bondXp: (prev.bondXp ?? 0) + 3,
 		};
 		return {
 			stats,
@@ -405,6 +638,7 @@ export function reactToQuizAnswer(
 		...prev,
 		answered: prev.answered + 1,
 		xp: prev.xp + 10,
+		bondXp: (prev.bondXp ?? 0) + 5,
 	};
 	return {
 		stats,
@@ -428,11 +662,13 @@ export function reactToPracticeOutcome(
 	if (norm === "solved" || norm === "correct" || norm === "mastered" || norm === "pass") {
 		const nextStreak = prev.streak + 1;
 		const stats: CompanionStats = {
+			...prev,
 			streak: nextStreak,
 			bestStreak: Math.max(prev.bestStreak, nextStreak),
 			answered: prev.answered + 1,
 			correct: prev.correct + 1,
 			xp: prev.xp + 25 + Math.min(nextStreak * 5, 25),
+			bondXp: (prev.bondXp ?? 0) + 12,
 		};
 		return {
 			stats,
@@ -495,6 +731,231 @@ export function reactToTap(stats: CompanionStats, seed = 0): CompanionReaction {
 		sfx: "tap",
 		bubble: pick(TAP_LINES, seed),
 		durationMs: 4200,
+	};
+}
+
+// ─── Multi-Zone Hit Testing & Girl Cafe Gun Touch Interactions ──────────
+
+/**
+ * Resolve which anatomical HitArea in virtual 1024x1024 character space contains (vx, vy).
+ * Coordinates correspond to the centered v5 standing portrait (head ~y 75..320, torso ~y 340..660).
+ */
+export function hitTestCompanionZone(
+	vx: number,
+	vy: number,
+	glassesOn = true,
+): CompanionHitZone | null {
+	if (vx < 220 || vx > 804 || vy < 48 || vy > 990) return null;
+
+	// Head crown / bangs (head-pat zone)
+	if (vx >= 390 && vx <= 634 && vy >= 64 && vy <= 195) {
+		return "head";
+	}
+	// Glasses band over eyes (when worn)
+	if (glassesOn && vx >= 425 && vx <= 599 && vy >= 195 && vy <= 258) {
+		return "glasses";
+	}
+	// Left & right cheeks (pinch / poke zones)
+	if (vx >= 412 && vx <= 486 && vy >= 225 && vy <= 305) {
+		return "cheek_r"; // Character's right cheek (viewer left)
+	}
+	if (vx >= 538 && vx <= 612 && vy >= 225 && vy <= 305) {
+		return "cheek_l"; // Character's left cheek (viewer right)
+	}
+	// Upper face / forehead fallback -> head
+	if (vx >= 410 && vx <= 614 && vy >= 195 && vy <= 318) {
+		return "head";
+	}
+	// Hands (lower sides)
+	if ((vx >= 235 && vx <= 345 && vy >= 720 && vy <= 920) || (vx >= 679 && vx <= 789 && vy >= 720 && vy <= 920)) {
+		return "hand";
+	}
+	// Shoulders / upper arms
+	if (((vx >= 325 && vx <= 425) || (vx >= 599 && vx <= 699)) && vy >= 340 && vy <= 470) {
+		return "shoulder";
+	}
+	// Torso / outfit silhouette
+	if (vx >= 320 && vx <= 704 && vy >= 320 && vy <= 985) {
+		return "body";
+	}
+	return null;
+}
+
+/** True for zones that should capture continuous touch gestures (rubbing/pinching) rather than podium dragging. */
+export function isInteractiveTouchZone(zone: CompanionHitZone | null): boolean {
+	return zone === "head" || zone === "cheek_l" || zone === "cheek_r" || zone === "glasses";
+}
+
+const HEAD_PAT_COOLDOWN_MS = 20_000;
+
+/** Handle a tap/click or cheek-pinch release on a specific anatomical hit zone. */
+export function reactToZoneTap(
+	zone: CompanionHitZone,
+	prevRaw: CompanionStats,
+	opts: {
+		seed?: number;
+		consecutiveCheekPokes?: number;
+		nowMs?: number;
+	} = {},
+): { stats: CompanionStats; reaction: CompanionReaction; bondLeveledUp: boolean } {
+	const prev = normalizeCompanionStats(prevRaw);
+	const seed = opts.seed ?? 0;
+	const nowMs = opts.nowMs ?? 0;
+	const prevBondLevel = companionBondProgress(prev.bondXp).level;
+
+	if (zone === "head") {
+		const canReward = nowMs === 0 || nowMs - (prev.lastPatRewardAt ?? 0) >= HEAD_PAT_COOLDOWN_MS;
+		const next: CompanionStats = {
+			...prev,
+			headPats: (prev.headPats ?? 0) + 1,
+			bondXp: (prev.bondXp ?? 0) + (canReward ? 4 : 0),
+			lastPatRewardAt: canReward && nowMs > 0 ? nowMs : prev.lastPatRewardAt,
+		};
+		const leveled = companionBondProgress(next.bondXp).level > prevBondLevel;
+		return {
+			stats: next,
+			bondLeveledUp: leveled,
+			reaction: leveled
+				? {
+						expression: "happy",
+						effect: "heart_burst",
+						sfx: "bond_up",
+						bubble: pick(BOND_LEVEL_UP_LINES, seed),
+						durationMs: 5600,
+					}
+				: {
+						expression: prevBondLevel >= 2 ? "shy" : "happy",
+						effect: "heart_burst",
+						sfx: "pat",
+						bubble: pick(HEAD_TAP_LINES, seed),
+						durationMs: 4400,
+					},
+		};
+	}
+
+	if (zone === "cheek_l" || zone === "cheek_r") {
+		const pokes = opts.consecutiveCheekPokes ?? 1;
+		const next: CompanionStats = {
+			...prev,
+			cheekPokes: (prev.cheekPokes ?? 0) + 1,
+			bondXp: (prev.bondXp ?? 0) + (pokes === 1 ? 2 : 0),
+		};
+		const leveled = companionBondProgress(next.bondXp).level > prevBondLevel;
+		if (pokes >= 3) {
+			return {
+				stats: next,
+				bondLeveledUp: leveled,
+				reaction: {
+					expression: "pout",
+					effect: "warm_glow",
+					sfx: "tap",
+					bubble: pick(CHEEK_POUT_LINES, seed),
+					durationMs: 4800,
+				},
+			};
+		}
+		return {
+			stats: next,
+			bondLeveledUp: leveled,
+			reaction: {
+				expression: pokes === 2 ? "shy" : "surprised",
+				effect: "warm_glow",
+				sfx: "tap",
+				bubble: pick(CHEEK_POKE_LINES, seed),
+				durationMs: 4400,
+			},
+		};
+	}
+
+	if (zone === "glasses") {
+		return {
+			stats: prev,
+			bondLeveledUp: false,
+			reaction: {
+				expression: "confident",
+				effect: "glasses_glint",
+				sfx: "glint",
+				bubble: pick(GLASSES_TAP_LINES, seed),
+				durationMs: 4400,
+			},
+		};
+	}
+
+	if (zone === "shoulder" || zone === "hand") {
+		const next: CompanionStats = {
+			...prev,
+			bondXp: (prev.bondXp ?? 0) + 2,
+		};
+		const leveled = companionBondProgress(next.bondXp).level > prevBondLevel;
+		return {
+			stats: next,
+			bondLeveledUp: leveled,
+			reaction: {
+				expression: zone === "hand" ? "happy" : "encourage",
+				effect: "sparkle",
+				sfx: leveled ? "bond_up" : "tap",
+				bubble: leveled ? pick(BOND_LEVEL_UP_LINES, seed) : pick(SHOULDER_HAND_LINES, seed),
+				durationMs: 4500,
+			},
+		};
+	}
+
+	return {
+		stats: prev,
+		bondLeveledUp: false,
+		reaction: reactToTap(prev, seed),
+	};
+}
+
+/** Triggered when a continuous head-pat rub fills the affection gauge to 100%. */
+export function reactToHeadPatComplete(
+	prevRaw: CompanionStats,
+	nowMs = 0,
+	seed = 0,
+): { stats: CompanionStats; reaction: CompanionReaction; bondLeveledUp: boolean } {
+	const prev = normalizeCompanionStats(prevRaw);
+	const prevBondLevel = companionBondProgress(prev.bondXp).level;
+	const canReward = nowMs === 0 || nowMs - (prev.lastPatRewardAt ?? 0) >= HEAD_PAT_COOLDOWN_MS;
+	const next: CompanionStats = {
+		...prev,
+		headPats: (prev.headPats ?? 0) + 1,
+		bondXp: (prev.bondXp ?? 0) + (canReward ? 10 : 2),
+		lastPatRewardAt: nowMs > 0 ? nowMs : prev.lastPatRewardAt,
+	};
+	const leveled = companionBondProgress(next.bondXp).level > prevBondLevel;
+	return {
+		stats: next,
+		bondLeveledUp: leveled,
+		reaction: {
+			expression: "bliss",
+			effect: "heart_burst",
+			sfx: leveled ? "bond_up" : "pat",
+			bubble: leveled ? pick(BOND_LEVEL_UP_LINES, seed) : pick(HEAD_PAT_BLISS_LINES, seed),
+			durationMs: 5600,
+		},
+	};
+}
+
+/** Playful reaction when toggling glasses on or off. */
+export function reactToGlassesToggle(
+	glassesOn: boolean,
+	seed = 0,
+): CompanionReaction {
+	if (!glassesOn) {
+		return {
+			expression: "shy",
+			effect: "sparkle",
+			sfx: "pat",
+			bubble: pick(GLASSES_OFF_LINES, seed),
+			durationMs: 4600,
+		};
+	}
+	return {
+		expression: "confident",
+		effect: "glasses_glint",
+		sfx: "glint",
+		bubble: pick(GLASSES_ON_LINES, seed),
+		durationMs: 4600,
 	};
 }
 

@@ -74,6 +74,23 @@ export function playCompanionSfx(cue: CompanionSfxCue, muted: boolean): void {
 			case "tap":
 				playTone(ctx, 660.0, 0.0, 0.1, 0.032, "sine");
 				break;
+			case "pat":
+				// Soft warm affectionate two-tone bell (E5 -> A5)
+				playTone(ctx, 659.25, 0.0, 0.18, 0.042, "sine");
+				playTone(ctx, 880.0, 0.075, 0.28, 0.048, "triangle");
+				break;
+			case "glint":
+				// Crisp anime glasses sparkle ding (B5 -> E6)
+				playTone(ctx, 987.77, 0.0, 0.12, 0.035, "sine");
+				playTone(ctx, 1318.5, 0.045, 0.22, 0.042, "sine");
+				break;
+			case "bond_up":
+				// Radiant romantic/warm ascending arpeggio (F5 -> A5 -> C6 -> F6)
+				playTone(ctx, 698.46, 0.0, 0.22, 0.05, "triangle");
+				playTone(ctx, 880.0, 0.07, 0.24, 0.055, "triangle");
+				playTone(ctx, 1046.5, 0.14, 0.28, 0.058, "triangle");
+				playTone(ctx, 1396.9, 0.22, 0.48, 0.06, "sine");
+				break;
 		}
 	} catch {
 		/* Ignore audio context restrictions */
