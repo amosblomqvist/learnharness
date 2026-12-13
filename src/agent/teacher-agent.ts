@@ -43,7 +43,7 @@ import { QUERY_SESSIONS_TOOL, QUESTION_TOOLS, TOGGLEABLE_TOOLS, type EnabledTool
 import type { PluginSessionKindPrompt, PluginToolContext } from "../core/plugins.ts";
 import type { ChatKind } from "../core/contracts/chat.ts";
 import { applySessionKindToolDelta, type PreparedPluginSessionKind, type SessionKindPhase } from "../core/plugin-session-kinds.ts";
-import { toLlmMessages, nativeInputCause, PRACTICE_PROBLEM_TOOL, PRACTICE_CONCLUDE_TOOL } from "../core/native-messages.ts";
+import { toLlmMessages, nativeInputCause, PRACTICE_PROBLEM_TOOL, PRACTICE_CONCLUDE_TOOL, PRACTICE_AMEND_CONCLUDE_TOOL } from "../core/native-messages.ts";
 import type { ChatGPTRequestCycle } from "./chatgpt-request-cycle.ts";
 import { usageWasAdmitted } from "./subscription-request-cycle.ts";
 import { PluginQuestionLedger, type NativePluginQuestionContribution } from "./plugin-question-tools.ts";
@@ -80,7 +80,7 @@ export type AgentKind = SessionKindPhase;
  * New builtin names must join this catalog; actual turn tools are reserved too. */
 export const CONVERSATION_TOOL_NAMES = Object.freeze([
 	...QUESTION_TOOLS, ...TOGGLEABLE_TOOLS, QUERY_SESSIONS_TOOL, GREP_SESSIONS_TOOL, "probe_done", "read", "ls", "find", "grep",
-	"plan_init", "list_sessions", "list_propositions", "problem", "conclude", sendToUserTool.name,
+	"plan_init", "list_sessions", "list_propositions", "problem", "conclude", "amend_conclude", sendToUserTool.name,
 ] as const);
 
 const SESSION_EVIDENCE_DEFAULTS = [
@@ -388,7 +388,9 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const kindTools = opts.tools === undefined ? opts.sessionKind?.tools?.[kind] : undefined;
 	const selectedPractice = kind === "practice" && opts.sessionKind?.selected?.shape === "practice" && practice;
 	const pendingPose = selectedPractice && practice.gate.selected;
-	const allowed = pendingPose ? tools.filter(tool => tool.name !== PRACTICE_PROBLEM_TOOL && tool.name !== PRACTICE_CONCLUDE_TOOL) : tools;
+	const allowed = pendingPose
+		? tools.filter(tool => tool.name !== PRACTICE_PROBLEM_TOOL && tool.name !== PRACTICE_CONCLUDE_TOOL && tool.name !== PRACTICE_AMEND_CONCLUDE_TOOL)
+		: tools;
 	const phaseTools = kindTools || selectedPractice ? applySessionKindToolDelta(allowed, kindTools ?? {}, kind, !!selectedPractice) : allowed;
 	// Bind native read and preserve the kind/model-aware Claude output gate
 	// before resolving additive plugins. Explicit registries remain caller-owned.

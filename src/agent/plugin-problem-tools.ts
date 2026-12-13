@@ -125,7 +125,7 @@ export function pluginConcludeTools(contributions: readonly NativePluginConclude
         };
         const ack = { ...concludeResult(), details: {} };
         if (!ledger.stage(args as object, toolCallId, name, ack, { type: "close", pose, input }, authority)) return invalidInputResult(name, ["Conclusion occurrence unavailable."]);
-        gate.problemActive = false; gate.selected = undefined;
+        gate.problemActive = false; gate.selected = undefined; gate.lastConcludeCallId = null;
         return ack;
       },
     };
