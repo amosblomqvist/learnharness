@@ -70,6 +70,7 @@ import { beginTurn, endTurn, isTurnRunning } from "../src/server/turn-liveness.t
 import { persistTurn } from "../src/server/turn-service.ts";
 import { chatStore } from "../src/store/chats.ts";
 import { jobStore } from "../src/store/jobs.ts";
+import { stores } from "../src/server/stores.ts";
 import { createJobRunner, pdfModelOverride, researchModelOverride } from "../src/agent/subagents/runner.ts";
 import { providerKeyMissing, type ModelSlotName } from "../src/core/settings.ts";
 import type { PiEngine } from "../src/agent/models.ts";
@@ -1830,6 +1831,58 @@ describe("stale-job recovery sweep (liveness-gated)", () => {
 		await waitFor(() => fired > 0, 8000, "recovery wake fired");
 		await waitFor(() => jobStore.getJob(jobId)!.status !== "running", 8000, "orphan settled after re-delivery");
 		assert.equal(jobStore.getJob(jobId)!.status, "done");
+	});
+
+	it("S2: skips getChat() for terminal jobs without pending delivery and for chats with a running turn", async () => {
+		const terminalChat = chatStore.createChat("Test: terminal jobs skip getChat");
+		trackChat(terminalChat.id);
+		for (const [i, status] of (["done", "error"] as const).entries()) {
+			const job = jobStore.createJob({ kind: "research", chatId: terminalChat.id, toolCallId: `call-term-${i}` });
+			trackJob(job.id);
+			jobStore.updateJob(job.id, { status, activity: status });
+		}
+
+		const runningTurnChat = chatStore.createChat("Test: running turn skips getChat");
+		trackChat(runningTurnChat.id);
+		const runningTurnJob = jobStore.createJob({ kind: "research", chatId: runningTurnChat.id, toolCallId: "call-running-turn" });
+		trackJob(runningTurnJob.id);
+
+		const pendingChat = chatStore.createChat("Test: pending delivery still recovers");
+		trackChat(pendingChat.id);
+		chatStore.saveMessages(pendingChat.id, [{ id: "u1", role: "user", content: "hello", timestamp: 1 } as never]);
+		const pendingJob = jobStore.createJob({ kind: "research", chatId: pendingChat.id, toolCallId: "call-pending-deliv" });
+		trackJob(pendingJob.id);
+		jobStore.updateJob(pendingJob.id, {
+			status: "done",
+			result: { brief: "Pending result.", sources: [] },
+			delivery: { kind: "result", status: "pending" },
+		});
+
+		const readIds: string[] = [];
+		const origGetChat = stores.chatStore.getChat;
+		let fired = 0;
+		setTurnRunner(async () => {
+			fired++;
+			return 200;
+		});
+		beginTurn(runningTurnChat.id);
+		try {
+			stores.chatStore.getChat = (id) => {
+				readIds.push(id);
+				return origGetChat(id);
+			};
+			resetSweepThrottle();
+			recoverStaleJobs();
+			assert.equal(readIds.includes(terminalChat.id), false, "terminal jobs without pending delivery must not call getChat()");
+			assert.equal(readIds.includes(runningTurnChat.id), false, "chats with a running turn must skip getChat() at the outer loop");
+			assert.equal(readIds.includes(pendingChat.id), true, "terminal job with pending delivery still reads chat and recovers");
+			await waitFor(() => fired > 0, 8000, "pending delivery wake fired");
+		} finally {
+			stores.chatStore.getChat = origGetChat;
+			endTurn(runningTurnChat.id);
+			jobStore.updateJob(runningTurnJob.id, { status: "done", activity: "settled (test)" });
+			discardChatDeliveries(pendingChat.id);
+		}
 	});
 });
 
