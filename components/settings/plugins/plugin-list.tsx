@@ -112,7 +112,7 @@ function RowShell({ testid, dimmed, name, meta, badge, description, extra, statu
 }) {
 	const id = useId();
 	const describedBy = [meta && `${id}-meta`, description && `${id}-description`, extra && `${id}-extra`].filter(Boolean).join(" ");
-	return <div data-testid={testid} data-dimmed={dimmed ? "" : undefined} className={cn("border-t border-border/60", dimmed && "opacity-60")}>
+	return <div data-testid={testid} data-dimmed={dimmed ? "" : undefined} className={cn("border-t border-border", dimmed && "opacity-60")}>
 		<div className="flex items-center gap-3">
 			<button type="button" data-row-key={rowKey} aria-label={name} aria-describedby={describedBy || undefined} onClick={onOpen}
 				className="flex min-w-0 flex-1 items-center py-2.5 text-left transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">

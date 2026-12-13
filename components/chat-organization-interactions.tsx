@@ -349,7 +349,7 @@ export function setChatDragGhost(
 	const preview = document.createElement("div");
 	preview.dataset.chatDragPreview = "";
 	preview.className =
-		"pointer-events-none fixed z-50 flex w-max max-w-72 items-center gap-1.5 rounded-md border border-border/70 bg-card px-2.5 py-1.5 text-xs font-medium text-foreground shadow-lg";
+		"pointer-events-none fixed z-50 flex w-max max-w-72 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs font-medium text-foreground shadow-lg";
 	preview.style.left = `${event.clientX - 12}px`;
 	preview.style.top = `${event.clientY - 12}px`;
 	if (iconSvg) {
@@ -430,7 +430,7 @@ export function MoveDestinationBody({
 
 			<div
 				data-testid="move-destination-list"
-				className="mt-4 max-h-60 overflow-y-auto rounded-lg border border-border/60 p-1 flex flex-col gap-0.5"
+				className="mt-4 max-h-60 overflow-y-auto rounded-lg border border-border p-1 flex flex-col gap-0.5"
 			>
 				<button
 					type="button"
@@ -694,7 +694,7 @@ export function OrganizationFeedbackToast({
 				"mx-3 mb-2 flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs shadow-md transition-all",
 				feedback.type === "error"
 					? "border-destructive/50 bg-destructive/10 text-destructive"
-					: "border-border/70 bg-card text-foreground",
+					: "border-border bg-card text-foreground",
 			)}
 		>
 			<div className="flex items-center gap-1.5 min-w-0 flex-1">

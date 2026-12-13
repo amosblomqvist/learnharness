@@ -103,7 +103,7 @@ Structure:
 Theme — the host defines these CSS variables from the app theme (light or dark). Use ONLY them for colour
 and font, each with a dark fallback, e.g. color: var(--text, #e6e6e6):
   --bg (#16161a) --surface (#1f1f24) --text (#e6e6e6) --text-muted (#9a9aa5) --accent (#7aa2f7)
-  --border (#33333b) --success (#4ec9a0) --error (#f07178) --warning (#e5c07b)
+  --border (a CSS colour, e.g. #33333b) --success (#4ec9a0) --error (#f07178) --warning (#e5c07b)
   --font-sans (system-ui, sans-serif) --font-mono (ui-monospace, monospace)
 - The page background is transparent or var(--bg). No hard-coded colours, no filter:invert or other
   colour-inversion tricks. Text must stay legible on --bg and --surface in both light and dark themes.

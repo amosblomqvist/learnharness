@@ -10,7 +10,8 @@
  * changes `appearance.theme`; overrides ride along untouched. Imports POST
  * the file's JSON to /api/themes (the server validates; its error shows in
  * the import card). Export downloads the ACTIVE theme with every override
- * applied — re-importing it reproduces what is on screen.
+ * applied — re-importing it reproduces what is on screen, including the
+ * user's border override.
  */
 
 import { useRef, useState } from "react";

@@ -303,7 +303,7 @@ function CriterionSection({
 	const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
 	const panelId = useId();
 	return (
-		<div data-testid={`graph-filter-${title.toLowerCase().replace(/\s+/g, "-")}`} className="border-t border-border/60 pt-1.5 first:border-t-0 first:pt-0">
+		<div data-testid={`graph-filter-${title.toLowerCase().replace(/\s+/g, "-")}`} className="border-t border-border pt-1.5 first:border-t-0 first:pt-0">
 			<button
 				type="button"
 				aria-expanded={open}
@@ -517,7 +517,7 @@ export function GraphFilterSection({
 						<button
 							type="button"
 							onClick={() => onRetry?.(n.list)}
-							className="rounded-md border px-1.5 py-0.5 text-foreground hover:bg-accent"
+							className="rounded-sm border px-1.5 py-0.5 text-foreground hover:bg-accent"
 						>
 							Retry
 						</button>

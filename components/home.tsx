@@ -325,7 +325,7 @@ export function Home({
 						dictationSlot={<DictationBar dictation={dictation} />}
 						turns={[] as TurnUsage[]}
 						leadingSlot={
-							<div className="flex h-7 items-center rounded-full border border-border/80 bg-card/85 p-0.5 shadow-xs backdrop-blur" role="radiogroup" aria-label="Session type" data-testid="home-mode-switch">
+							<div className="flex h-7 items-center rounded-full border border-border bg-card/85 p-0.5 shadow-xs backdrop-blur" role="radiogroup" aria-label="Session type" data-testid="home-mode-switch">
 								{(["teach", "practice"] as const).map((m) => {
 									const selected = mode === m;
 									return <button key={m} type="button" role="radio" aria-checked={selected} data-testid={`home-mode-${m}`} data-icon={m === "practice" ? "start" : undefined} onClick={() => { setMode(m); if (m === "practice") applyDocuments([]); }} className={cn("lh-pill flex [--bw:0px] [--pill:1.375rem] items-center justify-center gap-1.5 text-xs font-medium transition-[background-color,color,box-shadow,scale] duration-150 ease-out active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100 cursor-pointer focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none", selected ? "bg-accent text-foreground font-semibold shadow-xs" : "text-muted-foreground hover:text-foreground hover:bg-muted/30")}>

@@ -180,8 +180,8 @@ export function SourcesChip({
 					className={
 						"lh-no-drag lh-pill flex shrink-0 cursor-pointer items-center gap-1.5 border text-xs font-medium transition-colors focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none " +
 						(open
-							? "border-border/90 bg-accent text-foreground shadow-xs font-medium"
-							: "border-border/80 text-muted-foreground hover:border-border hover:text-foreground hover:bg-muted/30")
+							? "border-border bg-accent text-foreground shadow-xs font-medium"
+							: "border-border text-muted-foreground hover:text-foreground hover:bg-muted/30")
 					}
 				>
 					<BookOpenIcon className="text-muted-foreground" aria-hidden="true" />
@@ -210,7 +210,7 @@ export function SourcesChip({
 									aria-label="No sources attached"
 									className="flex flex-1 flex-col items-center justify-center gap-2 py-6 text-center"
 								>
-									<div className="flex size-10 items-center justify-center rounded-full border border-border/60 bg-muted/40 text-muted-foreground">
+									<div className="flex size-10 items-center justify-center rounded-full border border-border bg-muted/40 text-muted-foreground">
 										<BookOpenIcon className="size-4" aria-hidden="true" />
 									</div>
 									<p className="text-xs text-muted-foreground">Add files or links below</p>
@@ -266,7 +266,7 @@ export function SourcesChip({
 
 							{/* Separator if session documents exist */}
 							{sourceDocuments.length > 0 && (
-								<div className="border-t border-border/40" aria-hidden="true" />
+								<div className="border-t border-border" aria-hidden="true" />
 							)}
 
 							{/* Section B: Additional References (Mutable session grounding shelf) */}
@@ -327,7 +327,7 @@ export function SourcesChip({
 						</div>
 
 						{/* Fixed Footer: Add reference actions */}
-						<div className="flex shrink-0 flex-col gap-2 border-t border-border/40 bg-card px-4 py-3">
+						<div className="flex shrink-0 flex-col gap-2 border-t border-border bg-card px-4 py-3">
 							<div className="flex items-center justify-between text-xs font-medium text-muted-foreground">
 								<span>Add reference</span>
 							</div>
@@ -336,12 +336,12 @@ export function SourcesChip({
 									type="button"
 									data-testid="references-add-file"
 									onClick={() => pickerRef.current?.click()}
-									className="flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-border/70 bg-card px-3 text-xs font-medium text-foreground transition-colors hover:bg-accent/60"
+									className="flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-card px-3 text-xs font-medium text-foreground transition-colors hover:bg-accent/60"
 								>
 									<PlusIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
 									<span>Add file…</span>
 								</button>
-								<div className="flex h-8 min-w-0 flex-1 items-center rounded-md border border-border/70 bg-background/50 transition-colors focus-within:border-border focus-within:bg-background">
+								<div className="flex h-8 min-w-0 flex-1 items-center rounded-md border border-border bg-background/50 transition-colors focus-within:border-ring focus-within:bg-background">
 									<input
 										data-testid="references-url-input"
 										value={urlDraft}
@@ -361,7 +361,7 @@ export function SourcesChip({
 										data-testid="references-add-url"
 										disabled={urlDraft.trim() === ""}
 										onClick={addUrl}
-										className="flex h-full shrink-0 cursor-pointer items-center rounded-r-md border-l border-border/50 px-3 text-xs font-medium text-foreground transition-colors hover:bg-accent/60 disabled:cursor-default disabled:opacity-30"
+										className="flex h-full shrink-0 cursor-pointer items-center rounded-r-md border-l border-border px-3 text-xs font-medium text-foreground transition-colors hover:bg-accent/60 disabled:cursor-default disabled:opacity-30"
 									>
 										Add URL
 									</button>

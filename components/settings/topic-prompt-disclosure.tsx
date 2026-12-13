@@ -42,7 +42,7 @@ export function TopicPromptDisclosure({
 				"rounded-lg border transition-colors duration-200 ease-out",
 				isOpen
 					? "border-border bg-card/40"
-					: "border-border/50 bg-background/30 hover:border-border hover:bg-muted/15"
+					: "border-border bg-background/30 hover:bg-muted/15"
 			)}
 		>
 			{/* Collapsible Trigger Row */}
@@ -82,7 +82,7 @@ export function TopicPromptDisclosure({
 							"rounded-sm border px-1.5 py-0.5 font-ui text-xs tracking-wide transition-colors",
 							hasContent
 								? "border-accent/40 bg-accent/15 text-foreground"
-								: "border-border/60 text-muted-foreground/70"
+								: "border-border text-muted-foreground/70"
 						)}
 					>
 						{hasContent ? "Configured" : "Optional"}
@@ -92,7 +92,7 @@ export function TopicPromptDisclosure({
 
 			{/* Collapsible Content Area */}
 			{isOpen && (
-				<div className="flex flex-col gap-2 px-3 pb-3 pt-1 border-t border-border/40">
+				<div className="flex flex-col gap-2 px-3 pb-3 pt-1 border-t border-border">
 					<p className="text-[11px] leading-relaxed text-muted-foreground/80">
 						Optional directives appended to the AI topic classification prompt to enforce custom categorization criteria.
 					</p>
@@ -104,7 +104,7 @@ export function TopicPromptDisclosure({
 						onChange={(e) => setDraft(e.target.value)}
 						onBlur={handleBlur}
 						data-testid="textarea-topic-custom-prompt"
-						className="w-full rounded-md border border-border/70 bg-background/80 p-2 font-mono text-xs text-foreground placeholder:text-muted-foreground/45 transition-colors focus:border-foreground/40 focus:outline-none focus:ring-1 focus:ring-foreground/20"
+						className="w-full rounded-md border border-border bg-background/80 p-2 font-mono text-xs text-foreground placeholder:text-muted-foreground/45 transition-colors focus:border-foreground/40 focus:outline-none focus:ring-1 focus:ring-foreground/20"
 					/>
 
 					<div className="flex items-center justify-between text-xs text-muted-foreground/60">

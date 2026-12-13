@@ -350,7 +350,13 @@ export function AppearanceSection({
 				active={activeTheme}
 				appearance={appearance}
 				onSelect={(id) => onSectionChange({ ...appearance, theme: id })}
-				onImported={() => void refreshThemes()}
+				onImported={(imported) => {
+					void refreshThemes();
+					// An import never replaces a border color the user already set.
+					if (imported.borderOverride && !colorOverride(appearance, "border")) {
+						onSectionChange(composeColorOverride(appearance, "border", imported.colors.border));
+					}
+				}}
 				onRemoved={(removed) => {
 					void refreshThemes();
 					// The server already fell back to Default; the write keeps the

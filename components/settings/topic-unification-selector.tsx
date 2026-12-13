@@ -43,7 +43,7 @@ function FolderSchematic({ active }: { active: boolean }) {
 					"transition-[stroke,fill] duration-300 ease-out",
 					active
 						? "stroke-foreground/70 fill-foreground/[0.03]"
-						: "stroke-border/70 fill-transparent"
+						: "stroke-border fill-transparent"
 				)}
 				strokeWidth={1.25}
 				strokeLinejoin="round"
@@ -280,7 +280,7 @@ function StrictSchematic({ active }: { active: boolean }) {
 				rx="4"
 				className={cn(
 					"transition-[stroke,fill] duration-300 ease-out",
-					active ? "stroke-foreground/60 fill-foreground/[0.02]" : "stroke-border/70 fill-transparent"
+					active ? "stroke-foreground/60 fill-foreground/[0.02]" : "stroke-border fill-transparent"
 				)}
 				strokeWidth={1.2}
 			/>
@@ -292,7 +292,7 @@ function StrictSchematic({ active }: { active: boolean }) {
 				rx="4"
 				className={cn(
 					"transition-[stroke,fill] duration-300 ease-out",
-					active ? "stroke-foreground/60 fill-foreground/[0.02]" : "stroke-border/70 fill-transparent"
+					active ? "stroke-foreground/60 fill-foreground/[0.02]" : "stroke-border fill-transparent"
 				)}
 				strokeWidth={1.2}
 			/>
@@ -443,7 +443,7 @@ export function TopicUnificationSelector({
 							"group relative flex flex-col justify-between rounded-lg border p-2.5 text-left transition-[border-color,background-color,box-shadow,scale] duration-200 ease-out cursor-pointer active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-foreground/40",
 							active
 								? "border-foreground/40 bg-accent/30 dark:bg-accent/20 shadow-xs"
-								: "border-border/60 bg-background/50 hover:border-border hover:bg-muted/20"
+								: "border-border bg-background/50 hover:bg-muted/20"
 						)}
 					>
 						{/* Schematic visual box */}
@@ -452,7 +452,7 @@ export function TopicUnificationSelector({
 								"mb-2 flex h-14 w-full items-center justify-center rounded-md border px-1 transition-[border-color,background-color,box-shadow] duration-200 ease-out",
 								active
 									? "border-foreground/20 bg-background/60 shadow-2xs"
-									: "border-border/40 bg-muted/10 group-hover:bg-muted/25"
+									: "border-border bg-muted/10 group-hover:bg-muted/25"
 							)}
 						>
 							<Schematic active={active} />
@@ -475,7 +475,7 @@ export function TopicUnificationSelector({
 										? opt.isRecommended
 											? "border-accent/40 bg-accent/20 text-foreground"
 											: "border-border bg-foreground/[0.04] text-foreground"
-										: "border-border/60 text-muted-foreground/80"
+										: "border-border text-muted-foreground/80"
 								)}
 							>
 								{opt.badge}

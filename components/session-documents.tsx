@@ -64,7 +64,7 @@ export function SourceDocumentsChips({ documents }: { documents: readonly Source
 					key={doc.sourceId}
 					title={`Source document: ${doc.name} (converted copy: ${doc.path})`}
 					data-icon="start"
-					className="lh-pill flex max-w-40 shrink-0 [--pill:1.25rem] items-center gap-1 border border-border/80 text-xs font-medium tracking-wide text-muted-foreground"
+					className="lh-pill flex max-w-40 shrink-0 [--pill:1.25rem] items-center gap-1 border border-border text-xs font-medium tracking-wide text-muted-foreground"
 				>
 					<FileTextIcon aria-hidden="true" />
 					<span className="min-w-0 truncate">{doc.name}</span>
