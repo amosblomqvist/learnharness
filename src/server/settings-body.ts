@@ -531,6 +531,24 @@ export function parseCustomModelOverridesBody(
 	return { ok: true, settings: out };
 }
 
+export function parseProviderBaseUrlsSettingsBody(body: unknown): SettingsBodyResult<Record<string, string>> {
+	const raw = asRecord(body);
+	if (!raw) return { ok: false, error: "Invalid JSON body" };
+	const settings: Record<string, string> = {};
+	for (const [providerId, value] of Object.entries(raw)) {
+		if (typeof value !== "string") {
+			return { ok: false, error: `${providerId} Base URL must be a string` };
+		}
+		if (!value.trim()) continue;
+		const normalized = normalizeBaseUrl(value);
+		if (!normalized) {
+			return { ok: false, error: `${providerId} Base URL must be a valid http(s) URL` };
+		}
+		settings[providerId] = normalized;
+	}
+	return { ok: true, settings };
+}
+
 /** The section→parser map for PUT /api/settings/[section]. The custom endpoint
  *  is NOT a section — it connects via POST /api/custom-provider. */
 export const SETTINGS_SECTIONS = {
@@ -544,6 +562,7 @@ export const SETTINGS_SECTIONS = {
 	dictation: parseDictationSettingsBody,
 	claudeCode: parseClaudeCodeSettingsBody,
 	antigravity: parseAntigravitySettingsBody,
+	providerBaseUrls: parseProviderBaseUrlsSettingsBody,
 } as const;
 
 export type SettingsSectionName = keyof typeof SETTINGS_SECTIONS;

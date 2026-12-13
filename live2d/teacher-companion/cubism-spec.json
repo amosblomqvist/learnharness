@@ -1,0 +1,148 @@
+{
+  "format": "live2d-cubism-5-rigging-spec",
+  "modelId": "teacher_companion",
+  "sourcePsd": "teacher_companion.psd",
+  "canvas": {
+    "width": 2048,
+    "height": 2048,
+    "colorMode": "RGB",
+    "bitDepth": 8
+  },
+  "namingConvention": {
+    "L": "角色自身左侧（画面右侧）",
+    "R": "角色自身右侧（画面左侧）"
+  },
+  "groups": [
+    {
+      "id": "01_Gesture_Overlays",
+      "role": "特色手势切换组（替换自然垂放右臂 Arm_R）",
+      "layers": ["Hand_Point", "Hand_Glasses", "Hand_Chin", "Hand_Cheek"]
+    },
+    {
+      "id": "02_Hair_Front",
+      "role": "前发、侧鬓角与金色发夹（支持一级物理摇摆）",
+      "layers": ["Hairpin", "Hair_Bangs", "Hair_Side_L", "Hair_Side_R"]
+    },
+    {
+      "id": "03_Glasses",
+      "role": "独立眼镜镜框与半透明反光镜片",
+      "layers": ["Glasses_Frame", "Glasses_Lens"]
+    },
+    {
+      "id": "04_Face_Expressions",
+      "role": "眉、眼三件套、眯眼笑、鼻子、腮红与 4 种嘴型",
+      "layers": [
+        "Brow_L", "Brow_R",
+        "Eye_Smile_L", "Eye_Smile_R",
+        "Eye_Lash_L", "Eye_Iris_L", "Eye_White_L",
+        "Eye_Lash_R", "Eye_Iris_R", "Eye_White_R",
+        "Nose", "Blush",
+        "Mouth_Smile", "Mouth_Open_Happy", "Mouth_Open_O", "Mouth_Flat_Think"
+      ]
+    },
+    {
+      "id": "05_Head_Base",
+      "role": "补全遮挡的无五官脸底与独立双耳",
+      "layers": ["Face_Base", "Ear_L", "Ear_R"]
+    },
+    {
+      "id": "06_Body",
+      "role": "上半身开衫/衬衫/裙缘分层、双臂与补全脖颈",
+      "layers": ["Cardigan_Front", "Shirt_Torso", "Skirt_Top", "Arm_L", "Arm_R", "Neck_Shadow"]
+    },
+    {
+      "id": "07_Hair_Back",
+      "role": "完整补全的后背披肩中长发（支持二级物理摇摆）",
+      "layers": ["Hair_Back"]
+    }
+  ],
+  "clippingMasks": [
+    { "target": "Eye_Iris_L", "clipTo": ["Eye_White_L"], "note": "左眼瞳孔剪贴蒙版，用于 ParamEyeBallX/Y 视线追踪不越界" },
+    { "target": "Eye_Iris_R", "clipTo": ["Eye_White_R"], "note": "右眼瞳孔剪贴蒙版，用于 ParamEyeBallX/Y 视线追踪不越界" },
+    { "target": "Blush", "clipTo": ["Face_Base"], "note": "腮红剪贴在脸底上，大角度转头时不溢出脸颊轮廓" }
+  ],
+  "deformerHierarchy": {
+    "Root_Body_XYZ": {
+      "parameters": ["ParamBodyAngleX", "ParamBodyAngleY", "ParamBodyAngleZ", "ParamBreath"],
+      "pivotPx": [1024, 1520],
+      "children": {
+        "Deformer_Torso": {
+          "parts": ["Cardigan_Front", "Shirt_Torso", "Skirt_Top"]
+        },
+        "Deformer_Arm_L": {
+          "pivotPx": [1335, 790],
+          "parts": ["Arm_L"]
+        },
+        "Deformer_Arm_R": {
+          "pivotPx": [715, 790],
+          "parts": ["Arm_R", "Hand_Point", "Hand_Glasses", "Hand_Chin", "Hand_Cheek"],
+          "exclusivePoseSwitch": true
+        },
+        "Deformer_Neck": {
+          "pivotPx": [1024, 740],
+          "parts": ["Neck_Shadow"],
+          "children": {
+            "Deformer_Head_XYZ": {
+              "parameters": ["ParamAngleX", "ParamAngleY", "ParamAngleZ"],
+              "pivotPx": [1024, 650],
+              "children": {
+                "Deformer_Face": {
+                  "parts": [
+                    "Face_Base", "Ear_L", "Ear_R",
+                    "Brow_L", "Brow_R", "Nose", "Blush",
+                    "Eye_White_L", "Eye_Iris_L", "Eye_Lash_L", "Eye_Smile_L",
+                    "Eye_White_R", "Eye_Iris_R", "Eye_Lash_R", "Eye_Smile_R",
+                    "Mouth_Smile", "Mouth_Open_Happy", "Mouth_Open_O", "Mouth_Flat_Think"
+                  ]
+                },
+                "Deformer_Glasses": {
+                  "parameters": ["ParamAngleX", "ParamAngleY", "ParamGlassesY"],
+                  "parts": ["Glasses_Frame", "Glasses_Lens"]
+                },
+                "Deformer_Hair_Front": {
+                  "parameters": ["ParamHairFront"],
+                  "parts": ["Hair_Bangs", "Hairpin"]
+                },
+                "Deformer_Hair_Side": {
+                  "parameters": ["ParamHairSide"],
+                  "parts": ["Hair_Side_L", "Hair_Side_R"]
+                },
+                "Deformer_Hair_Back": {
+                  "parameters": ["ParamHairBack"],
+                  "parts": ["Hair_Back"]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "physicsGroups": [
+    {
+      "name": "HairFrontPhysics",
+      "input": ["ParamAngleX", "ParamAngleZ", "ParamBodyAngleX"],
+      "output": ["ParamHairFront"],
+      "pendulum": { "length": 12, "shakingInfluence": 0.85, "reactionTime": 0.9 }
+    },
+    {
+      "name": "HairSidePhysics",
+      "input": ["ParamAngleX", "ParamAngleZ", "ParamBodyAngleX"],
+      "output": ["ParamHairSide"],
+      "pendulum": { "length": 18, "shakingInfluence": 0.95, "reactionTime": 0.88 }
+    },
+    {
+      "name": "HairBackPhysics",
+      "input": ["ParamAngleX", "ParamAngleY", "ParamAngleZ", "ParamBodyAngleX"],
+      "output": ["ParamHairBack"],
+      "pendulum": { "length": 24, "shakingInfluence": 1.0, "reactionTime": 0.82 }
+    }
+  ],
+  "lipSync": {
+    "parameter": "ParamMouthOpenY",
+    "fallbackSprites": ["Mouth_Smile", "Mouth_Open_O", "Mouth_Open_Happy"]
+  },
+  "autoBlink": {
+    "parameters": ["ParamEyeLOpen", "ParamEyeROpen"]
+  }
+}

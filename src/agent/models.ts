@@ -68,6 +68,25 @@ export function setModelCatalogOverlay(models: ReadonlyMap<string, readonly Mode
 	catalogGlobal[CATALOG_KEY] = models;
 }
 
+/** Override (or restore when baseUrl is absent) a built-in provider's baseUrl
+ *  on all of its models while preserving its native catalog and API. */
+export function applyBuiltinProviderBaseUrl(models: MutableModels, providerId: string, baseUrl?: string): void {
+	const baseProvider = builtinProviders().find((p) => p.id === providerId);
+	if (!baseProvider) return;
+	const resolved = baseProvider.id === "amazon-bedrock"
+		? { ...baseProvider, ...lazyApi(() => import("@earendil-works/pi-ai/api/bedrock-converse-stream")) }
+		: baseProvider;
+	const withOverlay = withCatalogOverlay(resolved);
+	models.setProvider(baseUrl
+		? {
+			...withOverlay,
+			baseUrl,
+			getModels: () => withOverlay.getModels().map((m) => ({ ...m, baseUrl })),
+			getAllModels: () => (withOverlay.getAllModels?.() ?? withOverlay.getModels()).map((m) => ({ ...m, baseUrl })),
+		}
+		: withOverlay);
+}
+
 function withCatalogOverlay(provider: Provider): Provider {
 	return {
 		...provider,
