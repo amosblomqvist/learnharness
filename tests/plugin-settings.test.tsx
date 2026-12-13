@@ -187,11 +187,29 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		const byDownload = ["Popular", "Synthetic", "One download", "ZZ Backend", "ZZ Backend", "Alpha unknown", "ZZZ Managed"];
 		assert.equal(document.querySelector<HTMLSelectElement>(sort)?.value, "downloads");
 		assert.deepEqual(cardOrder(), byDownload);
-		assert.equal(document.querySelector(`${dialog} [aria-label="Open Alpha unknown"]`)?.hasAttribute("aria-describedby"), false);
-		const countLabel = (label: string) => document.getElementById(document.querySelector(`${dialog} [aria-label="Open ${label}"]`)!.getAttribute("aria-describedby")!)?.textContent;
-		assert.equal(countLabel("Synthetic"), `${(1234).toLocaleString()} ZIP downloads`);
-		assert.equal(countLabel("One download"), "1 ZIP download");
-		assert.equal(countLabel("ZZ Backend"), "0 ZIP downloads");
+		const unknownCard = `${dialog} [aria-label="Open Alpha unknown"]`;
+		assert.equal(document.querySelector(unknownCard)?.hasAttribute("aria-describedby"), false);
+		assert.equal(document.querySelector(`${unknownCard} svg.lucide-download`), null);
+		const assertDownloadCount = (container: Element, count: number) => {
+			const number = count.toLocaleString();
+			const label = `${number} ${count === 1 ? "download" : "downloads"}`;
+			const icon = container.querySelector("svg.lucide-download");
+			assert.ok(icon, "the download tray marks each measured count");
+			assert.equal(icon.getAttribute("aria-hidden"), "true");
+			const row = icon.parentElement!;
+			assert.equal(row.getAttribute("title"), label);
+			assert.equal(row.querySelector("span[aria-hidden=true]")?.textContent, number, "only the localized number is visible next to the icon");
+			const spoken = row.querySelector(".sr-only");
+			assert.equal(spoken?.textContent, label);
+			return { row, spoken };
+		};
+		for (const [name, count] of [["Synthetic", 1234], ["One download", 1], ["ZZ Backend", 0]] as const) {
+			const offerCard = document.querySelector(`${dialog} [aria-label="Open ${name}"]`)!;
+			const { row, spoken } = assertDownloadCount(offerCard, count);
+			assert.equal(document.getElementById(offerCard.getAttribute("aria-describedby")!), spoken);
+			assert.ok(row.previousElementSibling?.textContent?.includes(name), "count is below the name and author");
+			assert.equal(row.nextElementSibling?.textContent, listing.description, "count is above the description");
+		}
 		await key("Tab"); assert.equal(document.activeElement, document.querySelector(sort));
 		await setSort("name");
 		assert.deepEqual(cardOrder(), ["Alpha unknown", "One download", "Popular", "Synthetic", "ZZ Backend", "ZZ Backend", "ZZZ Managed"]);
@@ -212,6 +230,9 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		assert.match(document.querySelector(detail)!.textContent!, /No compatible packaged release/);
 		assert.deepEqual(readmeReads, []);
 		await click(`${dialog} [aria-label="Back to catalog"]`);
+		await click(unknownCard);
+		assert.equal(document.querySelector(`${detail} svg.lucide-download`), null, "unknown count stays absent in details");
+		await click(`${dialog} [aria-label="Back to catalog"]`);
 		await click(card);
 		const cardIcon = `${card} svg.lucide-book-open[aria-hidden="true"]`;
 		const detailIcon = `${detailHeader} h3 svg.lucide-book-open[aria-hidden="true"]`;
@@ -227,7 +248,8 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		assert.ok(document.querySelector(`${detail} time[datetime="2026-10-01T00:00:00Z"]`));
 		assert.equal(document.querySelector(card)?.getAttribute("aria-current"), "true");
 		assert.ok(document.querySelector(search), "search remains available with details open");
-		assert.ok(document.querySelector(detail)!.textContent?.includes(`${(1234).toLocaleString()} ZIP downloads`));
+		const reported = assertDownloadCount(document.querySelector(detail)!, 1234);
+		assert.ok(reported.row.parentElement?.querySelector("time"), "the download count is release-adjacent metadata, not heading text");
 		(document.querySelector(search) as HTMLElement).focus();
 		await key("Tab"); assert.equal(document.activeElement, document.querySelector(sort));
 		await setSort("name");
@@ -285,6 +307,7 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		assert.doesNotMatch(document.querySelector(dialog)!.textContent!, /was uninstalled/);
 		await click(`${dialog} [aria-label="Open ZZ Backend"]`);
 		assert.ok(document.querySelector(`${detailHeader} h3 svg.lucide-puzzle[aria-hidden="true"]`), "a name absent from this Lucide pack falls back");
+		assertDownloadCount(document.querySelector(detail)!, 0);
 		assert.equal(document.querySelector(`${detail} [role="switch"]`)?.getAttribute("aria-checked"), "true");
 		assert.match(document.querySelector(detail)!.textContent!, /Installed v1\.0\.0 \(not from this catalog source\)/);
 		await click(`${detail} [aria-label="Settings for Plugin backend"]`);
