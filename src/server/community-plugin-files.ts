@@ -28,7 +28,7 @@ export function catalogTreeDigest(root: string): string | undefined {
 
 /** Staged publication is synchronous under the host's lifecycle queue. Only
  * dist is replaced. If rollback itself fails, keep the old build for recovery. */
-export function publishCatalogFiles(directory: string, id: string, files: ReadonlyMap<string, Buffer>, mode: "new" | "update" | "reinstall", save: (digest: string) => void) {
+export function publishCatalogFiles(directory: string, id: string, files: ReadonlyMap<string, Buffer>, mode: "new" | "update" | "reinstall", save: (digest: string) => void, expectedTree?: string) {
 	const root = path.join(directory, id), dist = path.join(root, "dist");
 	const stage = fs.mkdtempSync(path.join(directory, COMMUNITY_STAGE_PREFIX));
 	const incoming = path.join(stage, id), built = path.join(incoming, "dist"), backup = path.join(stage, "old-dist");
@@ -44,7 +44,9 @@ export function publishCatalogFiles(directory: string, id: string, files: Readon
 		const digest = catalogTreeDigest(built);
 		if (!digest) throw new Error("Could not verify staged build");
 		if (mode === "update") {
+			if (expectedTree !== undefined && !fs.lstatSync(root).isDirectory()) throw new Error("Unsafe plugin directory");
 			fs.renameSync(dist, backup); backedUp = true;
+			if (expectedTree !== undefined && catalogTreeDigest(backup) !== expectedTree) throw new Error("The installed build changed");
 		} else if (mode === "reinstall") {
 			const stat = fs.lstatSync(root);
 			if (!stat.isDirectory() || stat.isSymbolicLink() || fs.lstatSync(dist, { throwIfNoEntry: false })) throw new Error("Retained plugin directory changed");
@@ -67,7 +69,7 @@ export function publishCatalogFiles(directory: string, id: string, files: Readon
 
 /** Remove only the attested build. Move it out of discovery first; recheck
  * the staged tree before deletion and restore it if the evidence changed. */
-export function removeCatalogFiles(directory: string, id: string, expectedTree: string) {
+export function removeCatalogFiles(directory: string, id: string, expectedTree: string, beforeCommit?: () => void) {
 	const root = path.join(directory, id), dist = path.join(root, "dist");
 	const stat = fs.lstatSync(root);
 	if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error("Unsafe plugin directory");
@@ -77,6 +79,7 @@ export function removeCatalogFiles(directory: string, id: string, expectedTree: 
 	try {
 		fs.renameSync(dist, backup); moved = true;
 		if (catalogTreeDigest(backup) !== expectedTree) throw new Error("The installed build changed");
+		beforeCommit?.();
 	} catch (error) {
 		if (moved) {
 			try { fs.renameSync(backup, dist); }

@@ -1,0 +1,16 @@
+/** Internal Settings transport, not part of the plugin API or PluginInfo. */
+export type PluginUpdateSettings = { version: string | null } & (
+	| { source: "core" | "manual" | "modified" }
+	| {
+		source: "catalog";
+		repository: string;
+		pending?: { version: string; sha256: string; waiting?: string };
+		checking?: boolean;
+		staging?: boolean;
+		failure?: string;
+		catalog?: "unavailable" | "up-to-date" | "no-compatible-release";
+		offer?: { version: string; sha256: string };
+	}
+);
+
+export const pluginVersionLabel = (version: string | null | undefined) => version ? `Version ${version}` : "Version unknown";

@@ -3,7 +3,7 @@ import * as path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
-import { COMMUNITY_STAGE_PREFIX, PLUGIN_ID_PATTERN, parsePluginManifest } from "../core/plugins.ts";
+import { COMMUNITY_STAGE_PREFIX, PLUGIN_API_VERSION, PLUGIN_ID_PATTERN, parsePluginManifest } from "../core/plugins.ts";
 import { validatePluginSchema } from "../core/plugin-validation.ts";
 import { createPluginQuestionParameters, preparePluginQuestionType } from "../core/plugin-questions.ts";
 import type { PluginQuestionVariant } from "../core/plugin-questions.ts";
@@ -15,8 +15,10 @@ import type { PluginAgentService } from "../core/plugin-agents.ts";
 import type { PluginWorkerService } from "../core/plugin-workers.ts";
 import type { ServerEvent } from "../core/events.ts";
 import { safePluginDataDirectory } from "../store/plugin-data-paths.ts";
-import { compareCommunityVersions, REPOSITORY_PATTERN, SHA256_PATTERN, type CommunityListing, type CommunityRelease } from "../core/community-catalog.ts";
+import { compareCommunityVersions, REPOSITORY_PATTERN, SHA256_PATTERN, type CommunityFeed, type CommunityListing, type CommunityRelease } from "../core/community-catalog.ts";
+import type { PluginUpdateSettings } from "../core/plugin-update-settings.ts";
 import { catalogTreeDigest, publishCatalogFiles, removeCatalogFiles } from "./community-plugin-files.ts";
+import { catalogUpdateId, createCommunityUpdateStore, verifyCommunityUpdate, type StagedCommunityUpdate } from "./community-plugin-updates.ts";
 
 /** Expected host/transport failure. Exceptions thrown by plugin handlers stay ordinary 500 errors. */
 export class PluginHostError extends Error {
@@ -52,6 +54,8 @@ export interface PluginHostDependencies {
 	subscribeEvents?: (listener: (event: ServerEvent) => void) => () => void;
 	/** Startup installation/recovery failures, including failures before a package directory exists. */
 	installationErrors?: Record<string, string>;
+	/** Same bounded, credential-free catalog reader used by the HTTP adapter. */
+	readCommunityCatalog?: (signal: AbortSignal) => Promise<CommunityFeed>;
 }
 interface Instructions { agents: Set<PluginAgentKind>; text: string }
 interface Tools { agents: Set<PluginAgentKind>; create: PluginTools["create"] }
@@ -199,6 +203,12 @@ export function createPluginHost(deps: PluginHostDependencies) {
 	// Installed packages/state are runtime inputs, not build-time dependencies.
 	const directory = path.resolve(/* turbopackIgnore: true */ deps.directory);
 	const stateFile = path.resolve(/* turbopackIgnore: true */ directory, "..", "plugins-state.json");
+	const updates = createCommunityUpdateStore(directory);
+	const bootUpdateHolds = new Set<string>();
+	const updatesInFlight = new Map<string, AbortSignal>();
+	const updateFailures = new Map<string, string>();
+	const waitingUpdates = new Map<string, { identity: string; reason: string }>();
+	let communityStartup: Promise<void> | undefined;
 	const core = deps.core ? { ...deps.core, ids: Object.freeze([...deps.core.ids]) } : undefined;
 	const coreIds = new Set(core?.ids ?? []);
 	if (core && (coreIds.size !== core.ids.length || core.ids.some(id => typeof id !== "string" || !PLUGIN_ID_PATTERN.test(id)))) throw new Error("Invalid core plugin catalog");
@@ -296,7 +306,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 	async function activate(pkg: Package): Promise<void> {
 		assertOpen();
 		const gate = pkg.info.origin === "community" ? communityGeneration.signal : undefined;
-		if ((gate && !communityEnabled) || pkg.retiring) return;
+		if ((gate && (!communityEnabled || bootUpdateHolds.has(pkg.info.id))) || pkg.retiring) return;
 		if (!pkg.info.manifest || pkg.blocked || pkg.restart) {
 			pkg.info.status = "error";
 			return;
@@ -520,11 +530,11 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			pkg.info.error = [pkg.restart, pkg.contributionWarning].filter(Boolean).join("; ");
 		}
 	}
-	async function resumeCommunity(state: State) {
+	async function resumeCommunity(state: State, only?: ReadonlyMap<string, string>) {
 		const gate = communityGeneration.signal;
 		for (const pkg of packages.values()) {
 			if (gate.aborted || !communityEnabled || disposed) break;
-			if (pkg.info.origin !== "community" || state.enabled[pkg.info.id] !== true || pkg.activation || pkg.blocked || pkg.restart) continue;
+			if (pkg.info.origin !== "community" || (only && !only.has(pkg.info.id)) || bootUpdateHolds.has(pkg.info.id) || state.enabled[pkg.info.id] !== true || pkg.activation || pkg.blocked || pkg.restart) continue;
 			pkg.info.enabled = true;
 			if (!pkg.retiring) await activate(pkg);
 			if (!gate.aborted) change();
@@ -533,7 +543,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 	function background(task: Promise<void>) {
 		void task.catch(error => { if (!disposed) console.error("Community plugin lifecycle failed:", errorText(error)); });
 	}
-	async function initializeInternal(backgroundCommunity = false): Promise<void> {
+	async function initializeInternal(): Promise<void> {
 		assertOpen();
 		if (initialized) return;
 		const state = readState(stateFile); // Never hide corrupt/future state or execute code first.
@@ -541,17 +551,17 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		pluginRoot(directory);
 		communityEnabled = state.communityEnabled;
 		await discover(state, false);
-		initialized = true; change();
-		if (!communityEnabled) return;
-		if (backgroundCommunity) {
-			const gate = communityGeneration.signal;
-			background(enqueue(async () => { if (!gate.aborted) await resumeCommunity(readState(stateFile)); }));
-		} else await resumeCommunity(state);
+		initialized = true;
+		if (communityEnabled) {
+			communityStartup = startCommunity(communityGeneration.signal);
+			background(communityStartup);
+		}
+		change();
 	}
 
 	function disableCommunity(backgroundCleanup = false): Promise<void> {
 		assertOpen();
-		if (!initialized) return enqueue(async () => { await initializeInternal(true); }).then(() => disableCommunity(backgroundCleanup));
+		if (!initialized) return enqueue(initializeInternal).then(() => disableCommunity(backgroundCleanup));
 		communityOffEpoch++;
 		communityEnabled = false; // Fence admission before even attempting persistence.
 		const community = [...packages.values()].filter(pkg => pkg.info.origin === "community");
@@ -560,6 +570,8 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			if (!pkg.blocked) pkg.info.status = "disabled";
 		}
 		communityGeneration.abort();
+		bootUpdateHolds.clear();
+		updatesInFlight.clear();
 		// Abort every generation before invoking any registered cleanup. Each
 		// package owns its retirement; a stuck cleanup cannot hold the queue.
 		for (const pkg of community) pkg.activation?.controller.abort();
@@ -576,6 +588,102 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		change();
 		if (backgroundCleanup) { background(stopped); return Promise.resolve(); }
 		return stopped;
+	}
+
+	function attestedUpdate(pkg: Package, state: State): CatalogInstall | undefined {
+		const { id, origin, manifest, revision } = pkg.info;
+		const install = state.catalog[id];
+		if (origin !== "community" || !manifest || pkg.blocked || !catalogUpdateId(id) || !install || install.revision !== revision) return;
+		try { pluginRoot(directory); pluginRoot(pkg.rootDirectory); } catch { return; }
+		return catalogTreeDigest(pkg.directory) === install.tree ? install : undefined;
+	}
+	const matchesInstalled = (pending: StagedCommunityUpdate, installed: CatalogInstall, version: string) =>
+		pending.repository === installed.repository && pending.installedRevision === installed.revision && pending.installedTree === installed.tree && compareCommunityVersions(pending.version, version) > 0;
+	const compatibleUpdate = (release: CommunityRelease) => release.apiVersion === PLUGIN_API_VERSION && compareCommunityVersions(deps.appVersion, release.minAppVersion) >= 0;
+	function updateGeneration(): AbortSignal {
+		assertOpen();
+		if (!communityEnabled || !readState(stateFile).communityEnabled) throw new PluginHostError(409, "Community plugins are off.");
+		return communityGeneration.signal;
+	}
+	function catalogUpdateSettings(id: string): PluginUpdateSettings {
+		const pkg = get(id), version = pkg.info.manifest?.version ?? null;
+		if (pkg.info.origin === "core") return { source: "core", version };
+		updateGeneration();
+		const state = readState(stateFile);
+		if (!state.catalog[id]) return { source: "manual", version };
+		const install = attestedUpdate(pkg, state);
+		if (!install || !version) return { source: "modified", version };
+		const view: PluginUpdateSettings = { source: "catalog", version, repository: install.repository, checking: bootUpdateHolds.has(id), staging: updatesInFlight.has(id), failure: updateFailures.get(id) };
+		try {
+			const metadata = updates.read(id)?.metadata;
+			if (metadata && matchesInstalled(metadata, install, version)) {
+				const waiting = waitingUpdates.get(id);
+				view.pending = { version: metadata.version, sha256: metadata.sha256, waiting: waiting && updates.identity(id) === waiting.identity ? waiting.reason : undefined };
+			}
+		} catch { view.failure ??= "Could not read the pending plugin update."; }
+		return view;
+	}
+	function applyPendingUpdate(id: string, identity: string, catalog: CommunityFeed) {
+		let consumed = false;
+		try {
+			if (updates.identity(id) !== identity) return;
+			const pending = updates.read(id, true);
+			if (!pending?.zip) throw new Error("Pending update is missing or incomplete");
+			const { metadata, zip } = pending;
+			const state = readState(stateFile), pkg = packages.get(id);
+			if (!state.communityEnabled) return;
+			const install = pkg && attestedUpdate(pkg, state);
+			if (!pkg || !install || !matchesInstalled(metadata, install, pkg.info.manifest!.version) || pkg.everActivated) throw new Error("The installed catalog build changed");
+			const listing = catalog.plugins.find(listing => listing.id === id && listing.repository === metadata.repository);
+			const release = listing?.releases.find(release => release.version === metadata.version && release.sha256 === metadata.sha256 && compatibleUpdate(release));
+			if (!release) throw new Error("The catalog no longer offers this exact compatible release");
+			const files = verifyCommunityUpdate(zip, id, release, deps.appVersion);
+			// Consume the exact boot artifact before any dist swap. A failed
+			// publication (or an interrupted startup) must not replay the update.
+			if (!(consumed = updates.discard(id, identity))) return;
+			let candidate: Package | undefined;
+			publishCatalogFiles(directory, id, files, "update", tree => {
+				candidate = snapshot(pkg.rootDirectory, id, deps.appVersion, "community");
+				candidate.info.repository = install.repository;
+				candidate.info.enabled = state.enabled[id] === true;
+				state.catalog[id] = { repository: install.repository, revision: candidate.info.revision, tree };
+				writeState(stateFile, state);
+			}, install.tree);
+			packages.set(id, candidate!);
+			updateFailures.delete(id);
+		} catch (error) {
+			let note = errorText(error);
+			if (!consumed) {
+				try { if (!updates.discard(id, identity)) return; }
+				catch { note += "; the pending file could not be removed"; }
+			}
+			updateFailures.set(id, `Could not finish the plugin update: ${note}.`);
+		}
+	}
+	async function startCommunity(gate: AbortSignal) {
+		let pending: Map<string, string>;
+		try { pending = updates.entries(); }
+		catch { pending = new Map(); /* Never follow or mutate an unsafe staging folder. */ }
+		for (const id of coreIds) pending.delete(id);
+		for (const id of pending.keys()) bootUpdateHolds.add(id);
+		// The feed request is outside the management queue. Off stays immediate,
+		// and packages without a staged artifact can start normally.
+		const resume = enqueue(async () => { if (!gate.aborted && !disposed) await resumeCommunity(readState(stateFile)); });
+		if (!pending.size) return resume;
+		background(resume);
+		let catalog: CommunityFeed | undefined;
+		try { catalog = await deps.readCommunityCatalog?.(gate); } catch { /* No catalog decision; preserve pending intent. */ }
+		if (gate.aborted || disposed) return;
+		await enqueue(async () => {
+			if (gate.aborted || disposed || !communityEnabled) return;
+			for (const [id, identity] of pending) {
+				if (catalog) applyPendingUpdate(id, identity, catalog);
+				else waitingUpdates.set(id, { identity, reason: "The catalog was unavailable at startup. The update will wait for another restart." });
+			}
+			bootUpdateHolds.clear();
+			change();
+			await resumeCommunity(readState(stateFile), pending);
+		});
 	}
 
 	function catalogAction(listing: CommunityListing, release: CommunityRelease): "Install" | "Update" | null {
@@ -712,7 +820,8 @@ export function createPluginHost(deps: PluginHostDependencies) {
 	}
 
 	return {
-		initialize: (options?: { backgroundCommunity: boolean }) => enqueue(() => initializeInternal(options?.backgroundCommunity)),
+		initialize: (options?: { backgroundCommunity: boolean }) => enqueue(initializeInternal)
+			.then(() => options?.backgroundCommunity ? undefined : communityStartup),
 		agentContributions,
 		resolveQuestionType(pluginId: string, typeId: string, contractVersion: number): PluginQuestionResolution {
 			assertOpen();
@@ -751,6 +860,48 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		communityModeError: () => communityModeError,
 		catalogAction,
 		catalogUninstallable,
+		catalogUpdateSettings,
+		updateGeneration,
+		async stageCatalogUpdate(id: string, sha256: string, requestSignal: AbortSignal, load: (installed: { repository: string; version: string }, signal: AbortSignal) => Promise<{ listing: CommunityListing; release: CommunityRelease; zip: Buffer }>): Promise<void> {
+			const admitted = await enqueue(async () => {
+				assertOpen(); await initializeInternal();
+				const signal = AbortSignal.any([updateGeneration(), requestSignal]);
+				if (signal.aborted) throw new PluginHostError(409, "The plugin update was cancelled.");
+				const pkg = get(id), install = attestedUpdate(pkg, readState(stateFile));
+				if (!install) throw new PluginHostError(409, "Only unchanged catalog builds can be updated here.");
+				if (updatesInFlight.has(id)) throw new PluginHostError(409, "An update is already downloading for this plugin.");
+				updatesInFlight.set(id, signal);
+				updateFailures.delete(id);
+				change();
+				return { pkg, install, version: pkg.info.manifest!.version, signal };
+			});
+			const { pkg, install, version, signal } = admitted;
+			const requireInstalled = () => {
+				if (signal.aborted || !communityEnabled || disposed) throw new PluginHostError(409, "The plugin update was cancelled.");
+				const state = readState(stateFile), current = packages.get(id);
+				const live = state.communityEnabled && current === pkg && attestedUpdate(pkg, state);
+				if (!live || live.repository !== install.repository || live.revision !== install.revision || live.tree !== install.tree) throw new PluginHostError(409, "The installed plugin changed while checking for updates.");
+			};
+			try {
+				const { listing, release, zip } = await load({ repository: install.repository, version }, signal);
+				if (signal.aborted) throw new PluginHostError(409, "The plugin update was cancelled.");
+				if (listing.id !== id || listing.repository !== install.repository || release.sha256 !== sha256 || !compatibleUpdate(release) || compareCommunityVersions(release.version, version) <= 0) throw new PluginHostError(409, "This exact update is no longer available.");
+				try { verifyCommunityUpdate(zip, id, release, deps.appVersion); }
+				catch (error) { throw new PluginHostError(409, `Cannot stage this update: ${errorText(error)}.`); }
+				await enqueue(async () => {
+					requireInstalled();
+					updates.write({ id, repository: install.repository, version: release.version, sha256, installedRevision: install.revision, installedTree: install.tree }, zip, requireInstalled);
+					waitingUpdates.delete(id);
+				});
+			} catch (error) {
+				if (signal.aborted || disposed) throw new PluginHostError(409, "The plugin update was cancelled.");
+				const failure = isPluginHostError(error) ? error.message : "Could not save the pending plugin update. No build changed.";
+				if (packages.get(id) === pkg) updateFailures.set(id, failure);
+				throw isPluginHostError(error) ? error : new PluginHostError(500, failure);
+			} finally {
+				if (updatesInFlight.get(id) === signal) { updatesInFlight.delete(id); change(); }
+			}
+		},
 		catalogUninstallableIds(): string[] {
 			try {
 				const state = readState(stateFile);
@@ -778,6 +929,8 @@ export function createPluginHost(deps: PluginHostDependencies) {
 				candidate!.info.repository = listing.repository;
 				if (update || retiredCatalogIds.has(listing.id)) requireCatalogRestart(candidate!, `Restart required before enabling this ${update ? "updated" : "reinstalled"} version`);
 				packages.set(listing.id, candidate!);
+				updateFailures.delete(listing.id);
+				waitingUpdates.delete(listing.id);
 				change(); // Deliberately no discovery or activation here.
 				return candidate!.info.restartRequired === true;
 			});
@@ -789,12 +942,14 @@ export function createPluginHost(deps: PluginHostDependencies) {
 				const pkg = packages.get(id);
 				if (signal.aborted || !pkg || pkg.info.revision !== revision || !catalogUninstallable(id, repository, state)) throw new PluginHostError(409, "This catalog build cannot be uninstalled in its current state. Refresh Browse.");
 				if (!canUninstall(pkg, state)) throw new PluginHostError(409, "Disable the plugin and let it finish stopping before uninstalling.");
-				// Keep the existing disabled choice/provenance for its retained data.
-				// No persisted file other than the build needs to be changed.
-				try { removeCatalogFiles(directory, id, state.catalog[id]!.tree); }
+				// Keep the disabled choice/provenance and data; discard only a
+				// pending artifact when the build removal commits.
+				try { removeCatalogFiles(directory, id, state.catalog[id]!.tree, () => { if (catalogUpdateId(id)) updates.discard(id); }); }
 				catch (error) { throw new PluginHostError(500, `Could not uninstall the plugin build: ${errorText(error)}`); }
 				if (pkg.everActivated || pkg.restart) retiredCatalogIds.add(id);
 				packages.delete(id);
+				updateFailures.delete(id);
+				waitingUpdates.delete(id);
 				change();
 			});
 		},
@@ -803,7 +958,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			const offEpoch = communityOffEpoch;
 			let resume: Promise<void> | undefined;
 			await enqueue(async () => {
-				assertOpen(); await initializeInternal(true);
+				assertOpen(); await initializeInternal();
 				if (communityEnabled || offEpoch !== communityOffEpoch) return;
 				const state = readState(stateFile);
 				state.communityEnabled = true;
@@ -908,6 +1063,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		dispose(): Promise<void> {
 			if (disposing) return disposing;
 			disposed = true; // Immediately fence callers, including queued work.
+			communityGeneration.abort();
 			for (const pkg of packages.values()) pkg.activation?.controller.abort();
 			const stopped = [...packages.values()].filter(pkg => pkg.info.origin === "community").map(pkg => stopCommunity(pkg));
 			disposing = enqueue(async () => {

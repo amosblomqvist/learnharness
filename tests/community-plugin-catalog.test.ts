@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import fsDefault, * as fs from "node:fs";
-import { syncBuiltinESMExports } from "node:module";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import * as path from "node:path";
 import { tmpdir } from "node:os";
 import { test, type TestContext } from "node:test";
@@ -66,24 +66,35 @@ function fixture(t: TestContext) {
 	t.after(async () => { await Promise.all([...hosts].map(h => h.dispose())); fs.rmSync(root, { recursive: true, force: true }); });
 	let bytes: Buffer = build();
 	let current: CommunityRelease = release(bytes), delisted = false;
+	let repository = repo, moreReleases: CommunityRelease[] = [];
+	const network: { feed?: (normal: Response, signal: AbortSignal) => Promise<Response>; asset?: (normal: Response, signal: AbortSignal) => Promise<Response> } = {};
 	let downloadCount: unknown, releaseIcon: unknown;
 	let assetResponse: Response | undefined, readmeResponse: Response | undefined, imageResponse: Response | undefined;
 	const snapshot = { repository: repo, commit: "a".repeat(40), path: "README.md", markdown: "# Fixture README\n\n![Screenshot](screenshot.png)" };
 	const fetched: string[] = [];
-	const catalog = createCommunityPluginCatalog({ appVersion: deps.appVersion, coreIds: ["official"], getHost: async () => { await host.initialize(); return host; }, fetch: async (input, options) => {
+	const catalog = createCommunityPluginCatalog({ appVersion: deps.appVersion, coreIds: ["official"], getHost: async () => { await host.initialize({ backgroundCommunity: true }); return host; }, fetch: async (input, options) => {
 		const url = String(input); fetched.push(url);
 		assert.equal(options?.credentials, "omit");
 		assert.equal(options?.redirect, "manual");
-		if (url === COMMUNITY_FEED_URL) return Response.json({ schemaVersion: 1, plugins: delisted ? [] : [{ id, name: "Fixture plugin", author: "Example", description: "A test fixture", repository: repo, downloadCount, releases: [{ ...current, icon: releaseIcon }] }] });
+		if (url === COMMUNITY_FEED_URL) {
+			const normal = Response.json({ schemaVersion: 1, plugins: delisted ? [] : [{ id, name: "Fixture plugin", author: "Example", description: "A test fixture", repository, downloadCount, releases: [{ ...current, icon: releaseIcon }, ...moreReleases] }] });
+			return network.feed?.(normal, options!.signal!) ?? normal;
+		}
 		if (url === communityReadmeAsset(id, current.sha256)) return readmeResponse ?? Response.json(snapshot);
 		if (current.readme && url === communityRepositoryFile(repo, current.readme.commit, current.readme.path)) return readmeResponse ?? new Response(snapshot.markdown);
 		if (current.readme && url === communityRepositoryFile(repo, current.readme.commit, "docs/screenshot.png")) return imageResponse ?? new Response(Uint8Array.from(png));
-		assert.equal(url, `https://github.com/${repo}/releases/download/${current.tag}/${current.asset}`);
-		return assetResponse ?? new Response(Uint8Array.from(bytes));
+		assert.equal(url, `https://github.com/${repository}/releases/download/${current.tag}/${current.asset}`);
+		const normal = assetResponse ?? new Response(Uint8Array.from(bytes));
+		return network.asset?.(normal, options!.signal!) ?? normal;
 	} });
+	deps.readCommunityCatalog = catalog.readFeed;
 	const request = () => new Request("http://localhost/api/plugin-catalog");
-	return { directory, core, state, history, hooks, fetched, modeEvents, installationErrors, get host() { return host; },
-		async restart() { await host.dispose(); host = newHost(); await host.initialize(); },
+	return { directory, core, state, history, hooks, fetched, modeEvents, installationErrors, network, get host() { return host; },
+		pending: path.join(root, "plugin-updates", `${id}.pending`),
+		async restart(backgroundCommunity = false) { await host.dispose(); host = newHost(); await host.initialize({ backgroundCommunity }); },
+		updateSettings(pluginId = id) { return catalog.updateSettings(pluginId, request()); },
+		stage(sha256 = current.sha256, pluginId = id) { return catalog.stageUpdate(pluginId, new Request(request(), { method: "POST", body: JSON.stringify({ sha256 }) })); },
+		setFeed(repositoryName = repo, extra: CommunityRelease[] = []) { repository = repositoryName; moreReleases = extra; delisted = false; },
 		async browse() { const response = await catalog.list(request()); return { status: response.status, body: await response.json() }; },
 		install(action = "Install", sha256 = current.sha256) { return catalog.install(id, new Request(request(), { method: "POST", body: JSON.stringify({ action, sha256 }) })); },
 		uninstall(revision = host.list().find(p => p.id === id)?.revision ?? "a".repeat(64), repository = repo) { return catalog.uninstall(id, new Request(request(), { method: "DELETE", body: JSON.stringify({ revision, repository }) })); },
@@ -626,4 +637,262 @@ test("staged publication rolls back the old build if state commit fails", t => {
 	assert.throws(() => publishCatalogFiles(f.directory, id, new Map([["new.txt", Buffer.from("new")]]), "reinstall", () => { throw new Error("state failure"); }), /state failure/);
 	assert.equal(fs.existsSync(path.join(dir, "dist")), false);
 	assert.equal(fs.readFileSync(path.join(dir, "data", "kept.txt"), "utf8"), "kept");
+});
+
+async function readyToStage(t: TestContext, enabled = false) {
+	const f = fixture(t);
+	await f.host.setCommunityEnabled(true);
+	assert.equal((await f.install()).status, 200);
+	if (enabled) await f.host.setEnabled(id, true);
+	const dist = path.join(f.directory, id, "dist"), data = path.join(f.directory, id, "data", "keep.txt");
+	fs.mkdirSync(path.dirname(data), { recursive: true }); fs.writeFileSync(data, "keep this");
+	const bytes = build("2.0.0"), pin = release(bytes, "2.0.0");
+	f.setBuild(bytes, pin.version);
+	return { ...f, get host() { return f.host; }, dist, data, bytes, pin, version: () => f.host.list().find(plugin => plugin.id === id)?.manifest?.version };
+}
+function holdResponse() {
+	let enter!: (signal: AbortSignal) => void, finish!: () => void;
+	const began = new Promise<AbortSignal>(resolve => { enter = resolve; });
+	const released = new Promise<void>(resolve => { finish = resolve; });
+	return { began, finish, handle: async (response: Response, signal: AbortSignal) => { enter(signal); await released; return response; } };
+}
+
+for (const enabled of [true, false]) test(`Update now stages ${enabled ? "enabled" : "disabled"} plugins and applies the exact ZIP before cold activation`, async t => {
+	const f = await readyToStage(t, enabled);
+	const saved = fs.readFileSync(f.state), oldBuild = fs.readFileSync(path.join(f.dist, "backend.cjs"));
+	const liveSettings = await (await f.updateSettings()).json();
+	assert.equal(liveSettings.source, "catalog"); assert.equal(liveSettings.version, "1.0.0"); assert.equal(liveSettings.repository, repo);
+	assert.deepEqual(liveSettings.offer, { version: f.pin.version, sha256: f.pin.sha256 });
+	assert.equal((await f.stage()).status, 200);
+	assert.deepEqual(fs.readFileSync(path.join(f.dist, "backend.cjs")), oldBuild);
+	assert.deepEqual(fs.readFileSync(f.state), saved, "staging changes only its own host artifact");
+	assert.deepEqual((await (await f.updateSettings()).json()).pending, { version: f.pin.version, sha256: f.pin.sha256 });
+	if (enabled) assert.equal(await f.host.call(id, "proof"), "1.0.0");
+	else assert.deepEqual(f.history, []);
+	await f.host.refresh(); assert.equal(f.version(), "1.0.0");
+
+	f.setBuild(build("3.0.0"), "3.0.0"); f.setFeed(repo, [f.pin]);
+	const requests = f.fetched.length;
+	// Emulate the native loader's fresh Node process as well as a fresh host.
+	const backendPath = fs.realpathSync(path.join(f.dist, "backend.cjs"));
+	delete createRequire(import.meta.url).cache[backendPath];
+	await f.restart();
+	assert.deepEqual(f.fetched.slice(requests), [COMMUNITY_FEED_URL], "no ZIP download at startup");
+	assert.equal(f.version(), "2.0.0");
+	assert.equal(f.host.list().find(plugin => plugin.id === id)?.enabled, enabled);
+	if (enabled) assert.equal(await f.host.call(id, "proof"), "2.0.0", "first backend activation uses the newly published package");
+	else assert.deepEqual(f.history, [], "a disabled update does not execute at boot");
+	assert.equal(JSON.parse(fs.readFileSync(f.state, "utf8")).enabled[id], enabled);
+	assert.equal(fs.existsSync(f.pending), false); assert.equal(fs.readFileSync(f.data, "utf8"), "keep this");
+	assert.equal((await (await f.updateSettings()).json()).offer.version, "3.0.0");
+});
+
+test("Update now uses host attestation and rejects local edits, manual/core builds, and same-version repins", async t => {
+	const f = await readyToStage(t);
+	const manual = path.join(f.directory, "manual", "dist");
+	fs.mkdirSync(manual, { recursive: true });
+	fs.writeFileSync(path.join(manual, "manifest.json"), manifest("1.0.0", { id: "manual", main: undefined }));
+	fs.writeFileSync(path.join(manual, "backend.cjs"), backend("manual"));
+	await f.host.refresh();
+	const requests = f.fetched.length;
+	assert.deepEqual(await (await f.updateSettings("official")).json(), { source: "core", version: null });
+	assert.deepEqual(await (await f.updateSettings("manual")).json(), { source: "manual", version: "1.0.0" });
+	assert.equal((await f.stage(undefined, "official")).status, 409);
+	assert.equal((await f.stage(undefined, "manual")).status, 409);
+	assert.equal((await f.stage(undefined, "../fixture-plugin")).status, 400);
+	const local = path.join(f.dist, "extra-tree"); fs.mkdirSync(local);
+	assert.deepEqual(await (await f.updateSettings()).json(), { source: "modified", version: "1.0.0" });
+	assert.equal((await f.stage()).status, 409);
+	assert.equal(f.fetched.length, requests, "unattested packages never reach the catalog");
+	fs.rmdirSync(local);
+	f.setBuild(build("1.0.0", "", [["assets/different.txt", "repin"]]), "1.0.0");
+	assert.equal((await (await f.updateSettings()).json()).catalog, "up-to-date");
+	assert.equal((await f.stage()).status, 409);
+	f.setBuild(build("0.9.0"), "0.9.0"); assert.equal((await f.stage()).status, 409);
+	f.setFeed("elsewhere/plugin");
+	assert.equal((await (await f.updateSettings()).json()).catalog, "no-compatible-release");
+	assert.equal((await f.stage()).status, 409);
+	assert.deepEqual(f.fetched.slice(requests), Array(5).fill(COMMUNITY_FEED_URL));
+	assert.equal(fs.existsSync(f.pending), false);
+});
+
+test("one stage is reserved across windows; failed replacement keeps the previous verified ZIP", async t => {
+	const f = await readyToStage(t), asset = holdResponse();
+	f.network.asset = asset.handle;
+	const first = f.stage(); await asset.began;
+	const count = f.fetched.length;
+	assert.equal((await f.stage()).status, 409);
+	assert.equal((await (await f.updateSettings()).json()).staging, true);
+	assert.equal(f.fetched.length, count);
+	asset.finish(); assert.equal((await first).status, 200);
+	f.network.asset = undefined;
+	const prior = fs.readFileSync(f.pending);
+	const v3 = build("3.0.0"); f.setBuild(v3, "3.0.0");
+	const start = f.fetched.length;
+	assert.equal((await f.stage(f.pin.sha256)).status, 409, "stale pin never silently selects a different release");
+	assert.deepEqual(f.fetched.slice(start), [COMMUNITY_FEED_URL]);
+	f.setResponse(new Response("bad checksum"));
+	assert.match((await (await f.stage()).json()).error, /checksum/);
+	assert.deepEqual(fs.readFileSync(f.pending), prior);
+	f.setResponse(); f.setBuild(build("3.0.0", "", [["assets/unverified.txt", "unsafe archive member", 0xa1ff]]), "3.0.0");
+	assert.equal((await f.stage()).status, 409, "even a matching SHA needs a valid archive structure");
+	assert.deepEqual(fs.readFileSync(f.pending), prior);
+	assert.equal((await (await f.updateSettings()).json()).pending.sha256, f.pin.sha256);
+	f.setBuild(v3, "3.0.0"); assert.equal((await f.stage()).status, 200);
+	assert.notDeepEqual(fs.readFileSync(f.pending), prior);
+	assert.deepEqual(fs.readdirSync(path.dirname(f.pending)), [path.basename(f.pending)]);
+	await f.restart(); assert.equal(f.version(), "3.0.0");
+});
+
+for (const denied of ["withdrawn", "changed SHA", "different repository", "incompatible"]) test(`startup discards a pending exact pin when catalog says no: ${denied}`, async t => {
+	const f = await readyToStage(t); assert.equal((await f.stage()).status, 200);
+	if (denied === "withdrawn") f.delist();
+	else if (denied === "changed SHA") f.setBuild(build("2.0.0", "", [["assets/repin.txt", "not the approved build"]]), "2.0.0");
+	else if (denied === "different repository") f.setFeed("other/plugin");
+	else { f.setBuild(build("3.0.0"), "3.0.0"); f.setFeed(repo, [{ ...f.pin, minAppVersion: "900.0.0" }]); }
+	const requests = f.fetched.length;
+	await f.restart();
+	assert.deepEqual(f.fetched.slice(requests), [COMMUNITY_FEED_URL]);
+	assert.equal(f.version(), "1.0.0"); assert.equal(fs.existsSync(f.pending), false);
+	assert.match((await (await f.updateSettings()).json()).failure, /no longer offers this exact compatible release/);
+	f.setFeed(); f.setBuild(f.bytes, f.pin.version);
+	const restored = f.fetched.length;
+	await f.restart(); assert.equal(f.version(), "1.0.0"); assert.equal(f.fetched.length, restored, "no retry after an explicit negative answer");
+	assert.equal((await f.stage()).status, 200); await f.restart(); assert.equal(f.version(), "2.0.0");
+});
+
+for (const unavailable of ["offline", "unreadable feed"]) test(`${unavailable} keeps a verified ZIP pending without an attempted apply, retry or re-download`, async t => {
+	const f = await readyToStage(t); assert.equal((await f.stage()).status, 200);
+	const saved = fs.readFileSync(f.pending), state = fs.readFileSync(f.state);
+	f.network.feed = async () => {
+		if (unavailable === "offline") throw new Error("offline fixture");
+		return Response.json({ schemaVersion: "unreadable" });
+	};
+	const reads = f.fetched.length;
+	await f.restart(); await f.host.refresh();
+	assert.deepEqual(f.fetched.slice(reads), [COMMUNITY_FEED_URL], "only one check at a cold start");
+	assert.deepEqual(fs.readFileSync(f.pending), saved); assert.deepEqual(fs.readFileSync(f.state), state); assert.equal(f.version(), "1.0.0");
+	const waiting = await (await f.updateSettings()).json();
+	assert.match(waiting.pending.waiting, /catalog was unavailable at startup/); assert.equal(waiting.failure, undefined);
+	f.network.feed = undefined;
+	const later = f.fetched.length;
+	await f.restart(); assert.deepEqual(f.fetched.slice(later), [COMMUNITY_FEED_URL]);
+	assert.equal(f.version(), "2.0.0");
+});
+
+for (const failure of ["checksum", "state commit", "old tree race"]) test(`startup ${failure} failure keeps or restores the previous build and consumes the pending update`, async t => {
+	const f = await readyToStage(t); assert.equal((await f.stage()).status, 200);
+	const state = fs.readFileSync(f.state), previous = fs.readFileSync(path.join(f.dist, "backend.cjs"));
+	if (failure === "checksum") {
+		const envelope = fs.readFileSync(f.pending); envelope[envelope.length - 1]! ^= 0x80; fs.writeFileSync(f.pending, envelope);
+	}
+	const rename = fsDefault.renameSync;
+	fsDefault.renameSync = (source, destination) => {
+		if (failure === "state commit" && destination === f.state) throw new Error("fixture state commit failed");
+		if (failure === "old tree race" && source === f.dist) fs.writeFileSync(path.join(f.dist, "last-second.txt"), "local");
+		return rename(source, destination);
+	};
+	syncBuiltinESMExports();
+	try { await f.restart(); } finally { fsDefault.renameSync = rename; syncBuiltinESMExports(); }
+	assert.deepEqual(fs.readFileSync(f.state), state);
+	assert.deepEqual(fs.readFileSync(path.join(f.dist, "backend.cjs")), previous);
+	assert.equal(fs.readFileSync(f.data, "utf8"), "keep this"); assert.equal(fs.existsSync(f.pending), false);
+	assert.equal(f.version(), "1.0.0");
+	if (failure === "old tree race") assert.equal(fs.readFileSync(path.join(f.dist, "last-second.txt"), "utf8"), "local");
+	else assert.match((await (await f.updateSettings()).json()).failure, /Could not finish.*(checksum|fixture state commit failed)/);
+	const subsequent = f.fetched.length;
+	await f.restart(); assert.equal(f.version(), "1.0.0"); assert.equal(f.fetched.length, subsequent);
+});
+
+test("Restricted cold start makes no attempt, and Off→On cancels an already held startup decision", async t => {
+	const f = await readyToStage(t, true); assert.equal((await f.stage()).status, 200);
+	const saved = fs.readFileSync(f.pending);
+	await f.host.setCommunityEnabled(false);
+	const reads = f.fetched.length;
+	await f.restart(); assert.equal(f.fetched.length, reads);
+	assert.equal((await f.updateSettings()).status, 409); assert.equal((await f.stage()).status, 409);
+	assert.equal(f.fetched.length, reads);
+	await f.host.setCommunityEnabled(true); assert.equal(f.version(), "1.0.0");
+	assert.deepEqual(fs.readFileSync(f.pending), saved);
+	const feed = holdResponse(); f.network.feed = feed.handle;
+	await f.restart(true);
+	const signal = await feed.began;
+	assert.equal((await (await f.updateSettings()).json()).checking, true);
+	await f.host.setCommunityEnabled(false); assert.equal(signal.aborted, true);
+	await f.host.setCommunityEnabled(true); assert.equal(await f.host.call(id, "proof"), "1.0.0");
+	feed.finish(); await f.host.initialize();
+	assert.deepEqual(fs.readFileSync(f.pending), saved);
+	assert.equal(f.version(), "1.0.0");
+	f.network.feed = undefined; await f.restart(); assert.equal(f.version(), "2.0.0");
+});
+
+test("Off aborts an in-flight download and prevents publication even if that download ignores abort", async t => {
+	const f = await readyToStage(t), asset = holdResponse();
+	f.network.asset = asset.handle;
+	const pending = f.stage(), signal = await asset.began;
+	await f.host.setCommunityEnabled(false); assert.equal(signal.aborted, true);
+	await f.host.setCommunityEnabled(true);
+	asset.finish(); assert.equal((await pending).status, 409);
+	assert.equal(fs.existsSync(f.pending), false); assert.equal(f.version(), "1.0.0");
+});
+
+test("a held startup checks only the captured artifact; Enable and Refresh cannot bypass its activation hold", async t => {
+	const f = await readyToStage(t), feed = holdResponse();
+	const dist = path.join(f.directory, "unrelated", "dist"); fs.mkdirSync(dist, { recursive: true });
+	fs.writeFileSync(path.join(dist, "manifest.json"), manifest("1.0.0", { id: "unrelated", main: undefined }));
+	fs.writeFileSync(path.join(dist, "backend.cjs"), backend("unrelated"));
+	await f.host.refresh(); await f.host.setEnabled("unrelated", true);
+	assert.equal((await f.stage()).status, 200);
+	f.network.feed = feed.handle;
+	await f.restart(true); await feed.began; f.network.feed = undefined;
+	await f.host.setEnabled(id, true); await f.host.refresh();
+	await assert.rejects(f.host.call(id, "proof"), /disabled or unavailable/);
+	assert.throws(() => f.host.asset(id, ["main.js"]), /disabled or unavailable/);
+	assert.equal(await f.host.call("unrelated", "proof"), "unrelated");
+	const original = fs.lstatSync(f.pending).ino;
+	assert.equal((await f.stage()).status, 200, "even restaging exactly the same bytes creates a new intent");
+	assert.notEqual(fs.lstatSync(f.pending).ino, original);
+	feed.finish(); await f.host.initialize();
+	assert.equal(await f.host.call(id, "proof"), "1.0.0");
+	assert.equal(fs.existsSync(f.pending), true, "the replacement must survive this cold-start decision");
+	await f.restart(); assert.equal(f.version(), "2.0.0");
+});
+
+for (const intervening of ["edit", "Browse update", "uninstall and reinstall"]) test(`a slow staging request cannot publish after ${intervening}`, async t => {
+	const f = await readyToStage(t), asset = holdResponse();
+	f.network.asset = asset.handle;
+	const staged = f.stage(); await asset.began; f.network.asset = undefined;
+	if (intervening === "edit") fs.writeFileSync(path.join(f.dist, "edited.txt"), "local");
+	else if (intervening === "Browse update") assert.equal((await f.install("Update")).status, 200);
+	else {
+		assert.equal((await f.uninstall()).status, 200);
+		f.setBuild(build()); assert.equal((await f.install()).status, 200);
+	}
+	asset.finish(); assert.equal((await staged).status, 409);
+	assert.equal(fs.existsSync(f.pending), false); assert.equal(fs.readFileSync(f.data, "utf8"), "keep this");
+});
+
+test("uninstall clears a pending update without touching data or using the feed", async t => {
+	const f = await readyToStage(t); assert.equal((await f.stage()).status, 200);
+	const requests = f.fetched.length;
+	assert.equal((await f.uninstall()).status, 200);
+	assert.equal(fs.existsSync(f.pending), false); assert.equal(fs.existsSync(f.dist), false);
+	await f.restart(); assert.equal(f.fetched.length, requests); assert.equal(fs.readFileSync(f.data, "utf8"), "keep this");
+});
+
+test("pending storage does not read or write through symlinks or admit partial publications", async t => {
+	const f = await readyToStage(t);
+	const location = path.dirname(f.pending), target = path.join(path.dirname(location), "other-folder");
+	fs.mkdirSync(target); fs.symlinkSync(target, location, "dir");
+	assert.equal((await f.stage()).status, 500); assert.deepEqual(fs.readdirSync(target), []);
+	fs.unlinkSync(location); fs.mkdirSync(location);
+	fs.writeFileSync(`${f.pending}.tmp`, "partial");
+	const requests = f.fetched.length; await f.restart(); assert.equal(f.fetched.length, requests);
+	assert.equal(f.version(), "1.0.0");
+	assert.equal((await f.stage()).status, 200);
+	const storedElsewhere = path.join(target, "archive"); fs.renameSync(f.pending, storedElsewhere); fs.symlinkSync(storedElsewhere, f.pending);
+	await f.restart();
+	assert.equal(f.version(), "1.0.0"); assert.equal(fs.existsSync(f.pending), false);
+	assert.ok(fs.statSync(storedElsewhere).size > 0);
+	assert.match((await (await f.updateSettings()).json()).failure, /Unsafe pending update file/);
 });

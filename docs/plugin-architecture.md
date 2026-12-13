@@ -70,6 +70,7 @@ Code/data locations are explicit:
 | Core writable records | `<learning data>/core-plugin-data/<id>/` |
 | Community code | `<learning data>/plugins/<id>/dist/manifest.json` and built assets |
 | Community writable records | `<learning data>/plugins/<id>/data/` |
+| Pending Settings update, host-owned | `<learning data>/plugin-updates/<id>.pending` (bounded metadata and verified ZIP) |
 
 `core-plugins.json` selects Flashcards, Coding Questions, Drawing Pad and Rich Code Blocks.
 `plugins:build-core` builds/stages those packages, assets and licenses before supported
@@ -119,6 +120,21 @@ requires a disabled, unchanged catalog build from the same repository, and requi
 restart before explicit Enable. Delisting affects later catalog installs, not existing
 local builds. There is no offline install fallback.
 
+In a plugin’s own Settings, **Update now** is available for enabled or disabled
+community plugins whose installed `dist/` still matches the host’s catalog
+attestation. The host checks a fresh compatible release, downloads and verifies the
+requested SHA, and atomically stages one ZIP per plugin without replacing or loading
+code. A newer manual request may replace the staged ZIP after it verifies. The app
+never restarts itself. A subsequent permitted cold start compares a single fresh
+catalog against the exact staged repository, ID, version and SHA (even if a newer
+release is also listed). The host holds only those packages’ activations, rechecks
+the installed attestation and ZIP, and uses the existing transactional replacement
+of `dist/`, retaining the saved enable choice and `data/`. The startup check never
+downloads a ZIP. Restricted mode or an unavailable catalog leaves the pending update
+intact for another start. A catalog refusal or failed verification/publication leaves
+the old build in place, consumes the pending update and reports the failure for the
+current process; another update requires a new manual request.
+
 Listings can include an advisory `downloadCount`: a nonnegative safe integer
 counting release ZIP downloads, not unique installs. Missing or malformed counts
 stay unknown; zero is a measured count. Browse shows known counts on cards and
@@ -153,7 +169,8 @@ these snapshots do not enable image fetching. Documentation failure never blocks
 
 Catalog Uninstall removes only the verified, unchanged build of a disabled community
 plugin. The host retains its catalog provenance and disabled choice; a directory left
-with saved data but no build is not an installed plugin. Installing the same catalog
+with saved data but no build is not an installed plugin. Successful Uninstall clears
+any pending update. Installing the same catalog
 source again publishes a new `dist/` alongside retained data, never overwriting sibling
 files. If code from the removed build was admitted in the current process, restart
 before enabling a reinstallation. Manual or locally modified builds are not removed
@@ -183,10 +200,13 @@ a separate bounded multipart path, not that JSON bridge.
 The host owns view shells, titles, top-bar overflow and settings gear. Views mount only
 feature bodies. Registering actions/views creates no implicit navigation: placements
 explicitly target sidebar, graph or selected session/plugin-view top bars. Async action
-busy/repeat/error handling is host-owned. Each enabled plugin has its own Settings page;
-package management is split between Settings → Core plugins and Community plugins.
-Core management omits installation/trust preambles, directory, refresh and routine
-versions; community management retains them and shows reserved-ID conflicts.
+busy/repeat/error handling is host-owned. Each installed plugin has its own Settings
+page, accessible from its installed-row gear regardless of enablement. Only enabled
+plugins are in the Settings navigation or can mount author settings. The host shows
+version and, where applicable, the catalog source and update controls above author
+settings. Core and community package management remain separate. Core management
+omits installation/trust preambles, directory, refresh and routine versions;
+community management retains them and shows reserved-ID conflicts.
 
 Explicit selection-action registration is an additive placement in the native
 Cite/Ask toolbar, not a general action placement or shortcut. `selection-text.ts`
