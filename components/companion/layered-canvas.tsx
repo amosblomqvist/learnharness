@@ -2,55 +2,34 @@
 
 import { useEffect, useRef, useState, type RefObject } from "react";
 import {
-	EXPRESSION_BY_ID,
+	hitTestCompanionZone,
+	isInteractiveTouchZone,
 	type CompanionEffect,
 	type CompanionExpression,
+	type CompanionHitZone,
+	type CompanionLiveTouchState,
 	type CompanionMotionSnapshot,
 } from "@/src/core";
+import {
+	clamp,
+	createInitialRigState,
+	resolveLayerSpec,
+	stepRigPhysics,
+} from "./webgl-live2d/physics";
+import { WebGLLive2DRenderer } from "./webgl-live2d/renderer";
+import type {
+	CompanionManifest,
+	CompanionViewport,
+	Particle,
+	ResolvedLayerSpec,
+} from "./webgl-live2d/types";
 
-interface ManifestLayer {
-	id: string;
-	group: string;
-	src: string;
-	x: number;
-	y: number;
-	w: number;
-	h: number;
-	defaultVisible: boolean;
-}
-
-interface CompanionManifest {
-	version: number;
-	character: string;
-	canvas: { width: number; height: number };
-	pivots: {
-		body: { x: number; y: number };
-		neck: { x: number; y: number };
-		head: { x: number; y: number };
-		armR: { x: number; y: number };
-		armL: { x: number; y: number };
-		eyeR: { x: number; y: number };
-		eyeL: { x: number; y: number };
-	};
-	layers: ManifestLayer[];
-}
-
-interface LoadedLayer extends ManifestLayer {
-	img: HTMLImageElement;
-}
-
-interface Particle {
-	x: number;
-	y: number;
-	vx: number;
-	vy: number;
-	size: number;
-	alpha: number;
-	life: number;
-	maxLife: number;
-	color: string;
-	kind: "star" | "dot" | "heart";
-}
+export const DEFAULT_COMPANION_VIEWPORT: CompanionViewport = {
+	x: 158,
+	y: 36,
+	w: 708,
+	h: 948,
+};
 
 export interface LayeredCompanionCanvasProps {
 	expression: CompanionExpression;
@@ -60,57 +39,175 @@ export interface LayeredCompanionCanvasProps {
 	effect: CompanionEffect;
 	/** Monotonically increasing tick whenever a new reaction effect triggers. */
 	effectTick: number;
+	/** Whether the teacher is currently wearing glasses (smooth slide & fade). */
+	glassesOn?: boolean;
+	/** True inside the dedicated close-up Focus interaction stage. */
+	focusMode?: boolean;
 	/** Optional 60fps real audio RMS envelope (0..1) from Web Audio AnalyserNode for true lip-sync. */
 	audioLevelRef?: RefObject<number>;
 	/** Optional 60fps roaming locomotion ref (walk velocity, gait phase, turn scale). */
 	motionRef?: RefObject<CompanionMotionSnapshot | null>;
 	/** Frameless transparent podium mode (soft ground shadow, clean hover/drag cursor). */
 	frameless?: boolean;
+	/**
+	 * When true, this canvas handles pointer-down/move/up directly for head-pat rubbing,
+	 * cheek pinching, and zone tapping. When false (e.g. managed by CompanionRoamStage),
+	 * pass `externalTouchRef` to drive live touch deformations.
+	 */
+	interactiveZones?: boolean;
+	/** Optional externally driven 60fps touch state ref (used by CompanionRoamStage gesture splitter). */
+	externalTouchRef?: RefObject<CompanionLiveTouchState | null>;
 	onTap?: () => void;
+	onTapZone?: (zone: CompanionHitZone) => void;
+	onHeadPatComplete?: () => void;
+	onHoverZoneChange?: (zone: CompanionHitZone | null) => void;
 	className?: string;
 }
 
-const HEAD_GROUPS = new Set([
-	"02_Hair_Front",
-	"03_Glasses",
-	"04_Face_Expressions",
-	"05_Head_Base",
-]);
-
-const FRONT_HAIR_IDS = new Set(["Hair_Bangs", "Hairpin"]);
-const SIDE_HAIR_IDS = new Set(["Hair_Side_L", "Hair_Side_R"]);
-const GLASSES_IDS = new Set(["Glasses_Frame", "Glasses_Lens"]);
-const EYE_L_IDS = new Set(["Eye_White_L", "Eye_Iris_L", "Eye_Lash_L"]);
-const EYE_R_IDS = new Set(["Eye_White_R", "Eye_Iris_R", "Eye_Lash_R"]);
-const MOUTH_IDS = new Set(["Mouth_Smile", "Mouth_Open_O", "Mouth_Open_Happy", "Mouth_Flat_Think"]);
-const GESTURE_IDS = new Set(["Hand_Point", "Hand_Glasses", "Hand_Chin", "Hand_Cheek"]);
-
-// Viewport crop inside 1024x1024 virtual space (focuses crisply on head + bust + gestures)
-const VIEW_X = 165;
-const VIEW_Y = 26;
-const VIEW_W = 694;
-const VIEW_H = 850;
-
-function lerp(a: number, b: number, t: number): number {
-	return a + (b - a) * t;
+/** Convert screen-space client coordinates to virtual 1024x1024 character coordinates. */
+export function clientPointToVirtual(
+	el: HTMLElement,
+	clientX: number,
+	clientY: number,
+	viewport: CompanionViewport = DEFAULT_COMPANION_VIEWPORT,
+	mirrorSign: 1 | -1 = 1,
+): { vx: number; vy: number } {
+	const rect = el.getBoundingClientRect();
+	if (rect.width <= 0 || rect.height <= 0) return { vx: 512, vy: 512 };
+	const lx = clientX - rect.left;
+	const ly = clientY - rect.top;
+	const scale = Math.min(rect.width / viewport.w, rect.height / viewport.h);
+	const drawW = viewport.w * scale;
+	const drawH = viewport.h * scale;
+	const offsetX = (rect.width - drawW) * 0.5;
+	const offsetY = rect.height - drawH;
+	const rawVx = viewport.x + (lx - offsetX) / Math.max(scale, 0.001);
+	const vy = viewport.y + (ly - offsetY) / Math.max(scale, 0.001);
+	const vx = mirrorSign < 0 ? 1024 - rawVx : rawVx;
+	return { vx, vy };
 }
 
-function clamp(v: number, lo: number, hi: number): number {
-	return Math.max(lo, Math.min(hi, v));
-}
-
-function drawStar(ctx: CanvasRenderingContext2D, x: number, y: number, r: number): void {
+function drawStar(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, rot: number): void {
+	ctx.save();
+	ctx.translate(x, y);
+	ctx.rotate(rot);
 	ctx.beginPath();
 	for (let i = 0; i < 8; i++) {
 		const angle = (i * Math.PI) / 4;
-		const rad = i % 2 === 0 ? r : r * 0.38;
-		const px = x + Math.cos(angle) * rad;
-		const py = y + Math.sin(angle) * rad;
+		const rad = i % 2 === 0 ? r : r * 0.36;
+		const px = Math.cos(angle) * rad;
+		const py = Math.sin(angle) * rad;
 		if (i === 0) ctx.moveTo(px, py);
 		else ctx.lineTo(px, py);
 	}
 	ctx.closePath();
 	ctx.fill();
+	ctx.restore();
+}
+
+function drawHeart(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, rot: number): void {
+	ctx.save();
+	ctx.translate(x, y);
+	ctx.rotate(rot);
+	ctx.beginPath();
+	ctx.moveTo(0, r * 0.35);
+	ctx.bezierCurveTo(-r * 0.9, -r * 0.35, -r * 0.6, -r * 1.05, 0, -r * 0.42);
+	ctx.bezierCurveTo(r * 0.6, -r * 1.05, r * 0.9, -r * 0.35, 0, r * 0.35);
+	ctx.closePath();
+	ctx.fill();
+	ctx.restore();
+}
+
+function paintOverlay(
+	ctx: CanvasRenderingContext2D,
+	targetW: number,
+	targetH: number,
+	viewport: CompanionViewport,
+	opts: {
+		frameless: boolean;
+		stepBobY: number;
+		warmGlow: number;
+		headPatProgress: number;
+		particles: readonly Particle[];
+	},
+): void {
+	ctx.setTransform(1, 0, 0, 1, 0, 0);
+	ctx.clearRect(0, 0, targetW, targetH);
+
+	const scale = Math.min(targetW / viewport.w, targetH / viewport.h);
+	const drawW = viewport.w * scale;
+	const drawH = viewport.h * scale;
+	const offsetX = (targetW - drawW) * 0.5;
+	const offsetY = targetH - drawH;
+
+	ctx.save();
+	ctx.translate(offsetX, offsetY);
+	ctx.scale(scale, scale);
+	ctx.translate(-viewport.x, -viewport.y);
+
+	// Soft warm ambient halo on encouragement / head-pat bliss
+	if (opts.warmGlow > 0.01 || opts.headPatProgress > 0.05) {
+		const intensity = Math.max(opts.warmGlow, opts.headPatProgress * 0.72);
+		const grad = ctx.createRadialGradient(512, 310, 40, 512, 310, 340);
+		grad.addColorStop(0, `rgba(251, 182, 206, ${0.2 * intensity})`);
+		grad.addColorStop(0.55, `rgba(253, 224, 71, ${0.1 * intensity})`);
+		grad.addColorStop(1, "rgba(253, 164, 175, 0)");
+		ctx.fillStyle = grad;
+		ctx.fillRect(viewport.x, viewport.y, viewport.w, viewport.h);
+	}
+
+	// Soft podium floor shadow in frameless roaming mode
+	if (opts.frameless) {
+		const shadowW = 240 - Math.abs(opts.stepBobY) * 2.2;
+		const sy = viewport.y + viewport.h - 6;
+		const shadowGrad = ctx.createRadialGradient(512, sy, 12, 512, sy, shadowW);
+		shadowGrad.addColorStop(0, "rgba(15, 23, 42, 0.24)");
+		shadowGrad.addColorStop(0.55, "rgba(15, 23, 42, 0.08)");
+		shadowGrad.addColorStop(1, "rgba(15, 23, 42, 0)");
+		ctx.fillStyle = shadowGrad;
+		ctx.fillRect(viewport.x, sy - 38, viewport.w, 44);
+	}
+
+	// Live head-pat progress arc above her crown while rubbing
+	if (opts.headPatProgress > 0.03) {
+		const p = clamp(opts.headPatProgress, 0, 1);
+		const cx = 512;
+		const cy = 58;
+		const barW = 136;
+		const barH = 11;
+		ctx.save();
+		ctx.fillStyle = "rgba(15, 23, 42, 0.45)";
+		ctx.beginPath();
+		ctx.roundRect(cx - barW * 0.5, cy - barH * 0.5, barW, barH, 6);
+		ctx.fill();
+		const fillGrad = ctx.createLinearGradient(cx - barW * 0.5, 0, cx + barW * 0.5, 0);
+		fillGrad.addColorStop(0, "#fb7185");
+		fillGrad.addColorStop(1, "#f472b6");
+		ctx.fillStyle = fillGrad;
+		ctx.beginPath();
+		ctx.roundRect(cx - barW * 0.5 + 2, cy - barH * 0.5 + 2, Math.max(6, (barW - 4) * p), barH - 4, 4);
+		ctx.fill();
+		ctx.restore();
+	}
+
+	// Floating sparkles, dots, and affection hearts
+	for (const p of opts.particles) {
+		ctx.save();
+		ctx.globalAlpha = clamp(p.alpha, 0, 1);
+		ctx.fillStyle = p.color;
+		if (p.kind === "heart") {
+			drawHeart(ctx, p.x, p.y, p.size, p.rot);
+		} else if (p.kind === "star") {
+			drawStar(ctx, p.x, p.y, p.size, p.rot);
+		} else {
+			ctx.beginPath();
+			ctx.arc(p.x, p.y, p.size * 0.52, 0, Math.PI * 2);
+			ctx.fill();
+		}
+		ctx.restore();
+	}
+
+	ctx.restore();
 }
 
 export function LayeredCompanionCanvas({
@@ -119,85 +216,166 @@ export function LayeredCompanionCanvas({
 	speechPulse,
 	effect,
 	effectTick,
+	glassesOn = true,
+	focusMode = false,
 	audioLevelRef,
 	motionRef,
 	frameless = false,
+	interactiveZones = true,
+	externalTouchRef,
 	onTap,
+	onTapZone,
+	onHeadPatComplete,
+	onHoverZoneChange,
 	className = "",
 }: LayeredCompanionCanvasProps) {
-	const canvasRef = useRef<HTMLCanvasElement | null>(null);
-	const [loadedCount, setLoadedCount] = useState(0);
-	const [loadError, setLoadError] = useState<string | null>(null);
+	const containerRef = useRef<HTMLDivElement | null>(null);
+	const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
+	const fxCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
-	// Live reactive props kept in refs so the 60fps RAF loop never restarts on state updates
-	const propsRef = useRef({ expression, speaking, speechPulse, effect, effectTick, audioLevelRef, motionRef, frameless });
-	propsRef.current = { expression, speaking, speechPulse, effect, effectTick, audioLevelRef, motionRef, frameless };
+	const [loadedCount, setLoadedCount] = useState(0);
+	const [totalLayers, setTotalLayers] = useState(0);
+	const [loadError, setLoadError] = useState<string | null>(null);
+	const [hoverZone, setHoverZone] = useState<CompanionHitZone | null>(null);
+
+	const propsRef = useRef({
+		expression,
+		speaking,
+		speechPulse,
+		effect,
+		effectTick,
+		glassesOn,
+		focusMode,
+		audioLevelRef,
+		motionRef,
+		frameless,
+		externalTouchRef,
+		onTap,
+		onTapZone,
+		onHeadPatComplete,
+		onHoverZoneChange,
+	});
+	propsRef.current = {
+		expression,
+		speaking,
+		speechPulse,
+		effect,
+		effectTick,
+		glassesOn,
+		focusMode,
+		audioLevelRef,
+		motionRef,
+		frameless,
+		externalTouchRef,
+		onTap,
+		onTapZone,
+		onHeadPatComplete,
+		onHoverZoneChange,
+	};
 
 	const assetsRef = useRef<{
 		manifest: CompanionManifest;
-		layers: LoadedLayer[];
-		byId: Map<string, LoadedLayer>;
-		eyeMaskCanvas: HTMLCanvasElement;
+		viewport: CompanionViewport;
+		layers: ResolvedLayerSpec[];
+		renderer: WebGLLive2DRenderer | null;
 	} | null>(null);
 
-	// Pointer target in normalized [-1, 1] relative to the canvas center
 	const pointerRef = useRef({ tx: 0, ty: 0, inside: false });
 
-	// Load manifest & 36 tight-cropped WebP sprites once
+	// Internal touch state (used when interactiveZones=true, e.g. panel/floating/focus)
+	const internalTouchRef = useRef<CompanionLiveTouchState>({
+		zone: null,
+		headPatProgress: 0,
+		headPatVelocity: 0,
+		cheekPinchSide: null,
+		cheekPinchDx: 0,
+		cheekPinchDy: 0,
+		pressStrength: 0,
+	});
+
+	const gestureRef = useRef<{
+		pointerId: number;
+		zone: CompanionHitZone;
+		startX: number;
+		startY: number;
+		lastX: number;
+		lastTime: number;
+		rubDistance: number;
+		patCompleted: boolean;
+		moved: boolean;
+	} | null>(null);
+
+	// Load manifest + WebP sprites & upload to GPU WebGL ArtMesh renderer once
 	useEffect(() => {
 		let cancelled = false;
+		let renderer: WebGLLive2DRenderer | null = null;
+
 		async function load() {
 			try {
-				const res = await fetch("/companion/teacher/manifest.json");
+				const ASSET_REV = "v5.7";
+				const res = await fetch(`/companion/teacher/manifest.json?v=${ASSET_REV}`, { cache: "no-store" });
 				if (!res.ok) throw new Error(`HTTP ${res.status}`);
 				const manifest = (await res.json()) as CompanionManifest;
+				if (cancelled) return;
+				setTotalLayers(manifest.layers.length);
 
 				let done = 0;
-				const loaded: LoadedLayer[] = await Promise.all(
+				const loaded = await Promise.all(
 					manifest.layers.map(
 						(spec) =>
-							new Promise<LoadedLayer>((resolve, reject) => {
+							new Promise<{ spec: ResolvedLayerSpec; img: HTMLImageElement }>((resolve, reject) => {
 								const img = new Image();
 								img.decoding = "async";
 								img.onload = () => {
 									done += 1;
 									if (!cancelled) setLoadedCount(done);
-									resolve({ ...spec, img });
+									resolve({ spec: resolveLayerSpec(spec), img });
 								};
 								img.onerror = () => reject(new Error(`Failed to load ${spec.src}`));
-								img.src = spec.src;
+								img.src = `${spec.src}?v=${ASSET_REV}`;
 							}),
 					),
 				);
 				if (cancelled) return;
-				const byId = new Map(loaded.map((l) => [l.id, l]));
-				const eyeMaskCanvas = document.createElement("canvas");
-				eyeMaskCanvas.width = 160;
-				eyeMaskCanvas.height = 160;
-				assetsRef.current = { manifest, layers: loaded, byId, eyeMaskCanvas };
+
+				const glCanvas = glCanvasRef.current;
+				if (!glCanvas) return;
+				renderer = new WebGLLive2DRenderer(glCanvas);
+				renderer.uploadLayers(loaded);
+
+				const viewport = manifest.viewport ?? DEFAULT_COMPANION_VIEWPORT;
+				assetsRef.current = {
+					manifest,
+					viewport,
+					layers: loaded.map((x) => x.spec),
+					renderer,
+				};
 			} catch (err) {
 				if (!cancelled) {
-					setLoadError(err instanceof Error ? err.message : "Failed to load companion assets");
+					setLoadError(err instanceof Error ? err.message : "Failed to load WebGL Live2D assets");
 				}
 			}
 		}
+
 		void load();
 		return () => {
 			cancelled = true;
+			renderer?.dispose();
+			assetsRef.current = null;
 		};
 	}, []);
 
-	// Track window pointer smoothly for natural eye & head gaze following
+	// Smooth window-wide gaze tracking
 	useEffect(() => {
 		const onMove = (e: PointerEvent) => {
-			const canvas = canvasRef.current;
-			if (!canvas) return;
-			const rect = canvas.getBoundingClientRect();
+			const container = containerRef.current;
+			if (!container) return;
+			const rect = container.getBoundingClientRect();
 			if (rect.width <= 0 || rect.height <= 0) return;
 			const cx = rect.left + rect.width * 0.5;
-			const cy = rect.top + rect.height * 0.32; // Eye level
-			const dx = (e.clientX - cx) / Math.max(window.innerWidth * 0.45, 280);
-			const dy = (e.clientY - cy) / Math.max(window.innerHeight * 0.45, 260);
+			const cy = rect.top + rect.height * 0.28;
+			const dx = (e.clientX - cx) / Math.max(window.innerWidth * 0.42, 260);
+			const dy = (e.clientY - cy) / Math.max(window.innerHeight * 0.42, 240);
 			pointerRef.current.tx = clamp(dx, -1, 1);
 			pointerRef.current.ty = clamp(dy, -1, 1);
 			pointerRef.current.inside = true;
@@ -215,629 +393,111 @@ export function LayeredCompanionCanvas({
 		};
 	}, []);
 
-	// Main 60fps spring-physics & compositing loop
+	// Main 60fps WebGL 2.5D mesh deformation & soft-body physics loop
 	useEffect(() => {
 		let rafId = 0;
 		let lastTime = performance.now();
-
-		// Physics & animation state (pure mutable loop state — zero React allocations)
-		const anim = {
-			headX: 0,
-			headY: 0,
-			headZ: 0,
-			eyeX: 0,
-			eyeY: 0,
-			hairLagX: 0,
-			hairLagZ: 0,
-			hairVelX: 0,
-			hairVelZ: 0,
-			walkHairX: 0,
-			walkHairVelX: 0,
-			prevTurnSign: 1,
-			bounceY: 0,
-			bounceVel: 0,
-			blinkPhase: 0, // 0 = open, 1 = fully closed
-			blinkTimer: 2.2,
-			blinkState: "idle" as "idle" | "closing" | "opening",
-			doubleBlinkQueued: false,
-			mouthPhase: 0,
-			mouthEnergy: 0,
-			audioLipLevel: 0,
-			lastSpeechPulse: propsRef.current.speechPulse,
-			lastEffectTick: propsRef.current.effectTick,
-			warmGlow: 0,
-			opacities: new Map<string, number>(),
-			particles: [] as Particle[],
-		};
-
-		const spawnEffect = (kind: CompanionEffect) => {
-			if (kind === "sparkle" || kind === "streak_burst") {
-				anim.bounceVel = kind === "streak_burst" ? -145 : -95;
-				const count = kind === "streak_burst" ? 22 : 11;
-				const palette = kind === "streak_burst"
-					? ["#f59e0b", "#fbbf24", "#fde68a", "#fb7185", "#38bdf8"]
-					: ["#f59e0b", "#fbbf24", "#fde68a", "#ffffff"];
-				for (let i = 0; i < count; i++) {
-					const angle = -Math.PI * 0.85 + Math.random() * Math.PI * 0.7;
-					const speed = 55 + Math.random() * 145;
-					anim.particles.push({
-						x: 512 + (Math.random() - 0.5) * 260,
-						y: 250 + (Math.random() - 0.5) * 140,
-						vx: Math.cos(angle) * speed,
-						vy: Math.sin(angle) * speed - 40,
-						size: 8 + Math.random() * 12,
-						alpha: 1,
-						life: 0,
-						maxLife: 0.9 + Math.random() * 0.75,
-						color: palette[i % palette.length]!,
-						kind: i % 3 === 0 ? "dot" : "star",
-					});
-				}
-			} else if (kind === "warm_glow") {
-				anim.warmGlow = 1.0;
-				for (let i = 0; i < 6; i++) {
-					anim.particles.push({
-						x: 512 + (Math.random() - 0.5) * 240,
-						y: 340 + (Math.random() - 0.5) * 100,
-						vx: (Math.random() - 0.5) * 24,
-						vy: -32 - Math.random() * 35,
-						size: 7 + Math.random() * 7,
-						alpha: 0.85,
-						life: 0,
-						maxLife: 1.2 + Math.random() * 0.5,
-						color: "#fda4af",
-						kind: "dot",
-					});
-				}
-			} else if (kind === "idea_ping") {
-				anim.bounceVel = -60;
-				for (let i = 0; i < 5; i++) {
-					anim.particles.push({
-						x: 560 + (Math.random() - 0.5) * 90,
-						y: 165 + (Math.random() - 0.5) * 50,
-						vx: (Math.random() - 0.5) * 45,
-						vy: -45 - Math.random() * 45,
-						size: 7 + Math.random() * 7,
-						alpha: 0.95,
-						life: 0,
-						maxLife: 0.75 + Math.random() * 0.35,
-						color: "#60a5fa",
-						kind: "star",
-					});
-				}
-			}
-		};
-
-		const drawEyeWithClippedIris = (
-			ctx: CanvasRenderingContext2D,
-			eyeMaskCanvas: HTMLCanvasElement,
-			whiteLyr: LoadedLayer,
-			irisLyr: LoadedLayer,
-			lashLyr: LoadedLayer,
-			eyeOffsetX: number,
-			eyeOffsetY: number,
-			openScaleY: number,
-			pivot: { x: number; y: number },
-			opacity: number,
-		) => {
-			if (opacity <= 0.01) return;
-			const mctx = eyeMaskCanvas.getContext("2d");
-			if (!mctx) return;
-
-			// Clip iris strictly inside Eye_White using an offscreen buffer (real Live2D Clipping ID!)
-			const pad = 24;
-			const ox = whiteLyr.x - pad;
-			const oy = whiteLyr.y - pad;
-			const bw = whiteLyr.w + pad * 2;
-			const bh = whiteLyr.h + pad * 2;
-			if (eyeMaskCanvas.width < bw || eyeMaskCanvas.height < bh) {
-				eyeMaskCanvas.width = Math.max(eyeMaskCanvas.width, bw);
-				eyeMaskCanvas.height = Math.max(eyeMaskCanvas.height, bh);
-			}
-			mctx.clearRect(0, 0, bw, bh);
-			mctx.globalCompositeOperation = "source-over";
-			mctx.drawImage(whiteLyr.img, whiteLyr.x - ox, whiteLyr.y - oy, whiteLyr.w, whiteLyr.h);
-			mctx.globalCompositeOperation = "source-atop";
-			mctx.drawImage(
-				irisLyr.img,
-				irisLyr.x - ox + eyeOffsetX,
-				irisLyr.y - oy + eyeOffsetY,
-				irisLyr.w,
-				irisLyr.h,
-			);
-			mctx.globalCompositeOperation = "source-over";
-
-			ctx.save();
-			ctx.globalAlpha *= opacity;
-			ctx.translate(pivot.x, pivot.y);
-			ctx.scale(1, Math.max(0.06, openScaleY));
-			ctx.translate(-pivot.x, -pivot.y);
-			ctx.drawImage(eyeMaskCanvas, 0, 0, bw, bh, ox, oy, bw, bh);
-			ctx.drawImage(lashLyr.img, lashLyr.x, lashLyr.y, lashLyr.w, lashLyr.h);
-			ctx.restore();
-		};
+		const rig = createInitialRigState(
+			propsRef.current.speechPulse,
+			propsRef.current.effectTick,
+			propsRef.current.glassesOn,
+		);
 
 		const frame = (now: number) => {
 			const dt = Math.min((now - lastTime) / 1000, 0.05);
 			lastTime = now;
 			const t = now / 1000;
 
-			const canvas = canvasRef.current;
+			const glCanvas = glCanvasRef.current;
+			const fxCanvas = fxCanvasRef.current;
 			const assets = assetsRef.current;
-			if (!canvas || !assets) {
+			if (!glCanvas || !fxCanvas || !assets || !assets.renderer) {
 				rafId = requestAnimationFrame(frame);
 				return;
 			}
 
-			// Keep backing canvas matched to CSS size * DPR
 			const dpr = Math.min(window.devicePixelRatio || 1, 2);
-			const cssW = canvas.clientWidth;
-			const cssH = canvas.clientHeight;
+			const cssW = glCanvas.clientWidth;
+			const cssH = glCanvas.clientHeight;
 			if (cssW <= 0 || cssH <= 0) {
 				rafId = requestAnimationFrame(frame);
 				return;
 			}
 			const targetW = Math.round(cssW * dpr);
 			const targetH = Math.round(cssH * dpr);
-			if (canvas.width !== targetW || canvas.height !== targetH) {
-				canvas.width = targetW;
-				canvas.height = targetH;
+			if (glCanvas.width !== targetW || glCanvas.height !== targetH) {
+				glCanvas.width = targetW;
+				glCanvas.height = targetH;
+			}
+			if (fxCanvas.width !== targetW || fxCanvas.height !== targetH) {
+				fxCanvas.width = targetW;
+				fxCanvas.height = targetH;
 			}
 
-			const ctx = canvas.getContext("2d");
-			if (!ctx) {
-				rafId = requestAnimationFrame(frame);
-				return;
+			const p = propsRef.current;
+			const activeTouch = p.externalTouchRef?.current ?? internalTouchRef.current;
+
+			// Gently decay head-pat progress when user lifts finger
+			if (!gestureRef.current && internalTouchRef.current.headPatProgress > 0) {
+				internalTouchRef.current.headPatProgress = Math.max(
+					0,
+					internalTouchRef.current.headPatProgress - dt * 0.9,
+				);
+				internalTouchRef.current.headPatVelocity *= Math.exp(-dt * 12);
+				internalTouchRef.current.pressStrength = Math.max(0, internalTouchRef.current.pressStrength - dt * 5);
 			}
 
-			const {
-				expression: expr,
-				speaking: isSpeaking,
-				speechPulse: pulse,
-				effect: eff,
-				effectTick: eTick,
-				audioLevelRef: liveAudioRef,
-				motionRef: activeMotionRef,
-				frameless: isFrameless,
-			} = propsRef.current;
+			const step = stepRigPhysics(rig, assets.layers, {
+				dt,
+				time: t,
+				expression: p.expression,
+				speaking: p.speaking,
+				speechPulse: p.speechPulse,
+				effect: p.effect,
+				effectTick: p.effectTick,
+				glassesOn: p.glassesOn,
+				audioLevel: p.audioLevelRef?.current ?? 0,
+				pointerX: pointerRef.current.tx,
+				pointerY: pointerRef.current.ty,
+				pointerInside: pointerRef.current.inside,
+				motion: p.motionRef?.current ?? null,
+				touch: activeTouch,
+				focusMode: p.focusMode,
+			});
 
-			const motion = activeMotionRef?.current ?? null;
-			const walkVelNorm = motion?.walkVelNorm ?? 0;
-			const gaitPhase = motion?.gaitPhase ?? 0;
-			const gaitStrength = motion?.gaitStrength ?? 0;
-			const dragImpulse = motion?.dragImpulse ?? 0;
-			// Default unflipped artwork leads/points left; mirror horizontally when facing right (+1).
-			const rawMirror = motion ? -motion.facingScale : 1;
-			const turnSign = rawMirror >= 0 ? 1 : -1;
-			const mirrorScaleX = turnSign * Math.max(0.18, Math.abs(rawMirror));
-			const turnLiftY = (1 - Math.min(1, Math.abs(rawMirror))) * -8.5;
+			assets.renderer.render(
+				targetW,
+				targetH,
+				assets.viewport,
+				{
+					pivots: assets.manifest.pivots,
+					rig,
+					time: t,
+					breath: step.breath,
+					stepBobY: step.stepBobY,
+					stepSwayX: step.stepSwayX,
+					stepRoll: step.stepRoll,
+					walkForwardLean: step.walkForwardLean,
+					strideSin: step.strideSin,
+					gaitStrength: step.gaitStrength,
+					mirrorScaleX: step.mirrorScaleX,
+					eyeOpenScale: step.eyeOpenScale,
+					speaking: p.speaking,
+					expression: p.expression,
+				},
+				step.blinkSmileBoost,
+			);
 
-			// Give hair a subtle whip impulse whenever the teacher flips direction
-			if (turnSign !== anim.prevTurnSign) {
-				anim.prevTurnSign = turnSign;
-				anim.walkHairVelX += 6.5;
+			const fxCtx = fxCanvas.getContext("2d");
+			if (fxCtx) {
+				paintOverlay(fxCtx, targetW, targetH, assets.viewport, {
+					frameless: p.frameless,
+					stepBobY: step.stepBobY,
+					warmGlow: rig.warmGlow,
+					headPatProgress: activeTouch?.headPatProgress ?? 0,
+					particles: rig.particles,
+				});
 			}
-
-			// Map screen-space pointer & horizontal velocity into local (possibly mirrored) sprite space
-			const localPtrX = pointerRef.current.tx * turnSign;
-			const localWalkVel = walkVelNorm * turnSign;
-			const localDragImpulse = dragImpulse * turnSign;
-
-			// Trigger particles & hop on new effect tick
-			if (eTick !== anim.lastEffectTick) {
-				anim.lastEffectTick = eTick;
-				spawnEffect(eff);
-			}
-
-			// Track real audio RMS envelope when TTS is speaking (fast attack, smooth release)
-			const rawAudioLevel = clamp(liveAudioRef?.current ?? 0, 0, 1);
-			const audioRate = rawAudioLevel > anim.audioLipLevel ? 1 - Math.exp(-dt * 28.0) : 1 - Math.exp(-dt * 16.0);
-			anim.audioLipLevel = lerp(anim.audioLipLevel, rawAudioLevel, audioRate);
-			if (anim.audioLipLevel < 0.005) anim.audioLipLevel = 0;
-
-			// Feed fallback text-pulse lip-sync energy when new streamed text arrives
-			if (pulse !== anim.lastSpeechPulse) {
-				anim.lastSpeechPulse = pulse;
-				anim.mouthEnergy = 1.0;
-			}
-			if (isSpeaking && anim.audioLipLevel <= 0.02) {
-				anim.mouthEnergy = Math.max(anim.mouthEnergy, 0.65);
-				anim.mouthPhase += dt * 15.5;
-			} else {
-				anim.mouthEnergy = Math.max(0, anim.mouthEnergy - dt * 4.5);
-			}
-
-			// Expression-aware head pose bias
-			const exprBiasX = expr === "thinking" ? 0.25 : expr === "explain" ? -0.15 : 0;
-			const exprBiasY = expr === "thinking" ? -0.2 : expr === "encourage" ? 0.12 : 0;
-			const exprTilt =
-				expr === "thinking"
-					? 0.055
-					: expr === "encourage"
-						? -0.055
-						: expr === "happy"
-							? Math.sin(t * 5.0) * 0.025
-							: expr === "confident"
-								? -0.02
-								: 0;
-
-			const idleSwayX = Math.sin(t * 0.72) * 0.14;
-			const idleSwayY = Math.cos(t * 0.55) * 0.08;
-			// While walking, look softly ahead in stride direction; blend back to cursor when pausing
-			const gazeX = lerp(localPtrX * 0.85, localWalkVel * 0.58, gaitStrength * 0.6);
-			const targetHeadX = clamp(gazeX + idleSwayX + exprBiasX, -1, 1);
-			const targetHeadY = clamp(pointerRef.current.ty * 0.75 + idleSwayY + exprBiasY - gaitStrength * 0.06, -1, 1);
-			const targetHeadZ = targetHeadX * 0.045 + exprTilt + Math.cos(gaitPhase) * 0.018 * gaitStrength;
-
-			const followRate = 1 - Math.exp(-dt * 6.5);
-			anim.headX = lerp(anim.headX, targetHeadX, followRate);
-			anim.headY = lerp(anim.headY, targetHeadY, followRate);
-			anim.headZ = lerp(anim.headZ, targetHeadZ, followRate);
-
-			const eyeRate = 1 - Math.exp(-dt * 12.0);
-			const eyeTargetX = lerp(localPtrX, localWalkVel * 0.62, gaitStrength * 0.55);
-			anim.eyeX = lerp(anim.eyeX, clamp(eyeTargetX + exprBiasX * 0.6, -1, 1), eyeRate);
-			anim.eyeY = lerp(anim.eyeY, clamp(pointerRef.current.ty + exprBiasY * 0.6, -1, 1), eyeRate);
-
-			// Damped harmonic spring for secondary hair sway (head sway + horizontal walk/drag inertia)
-			const hairStiff = 48;
-			const hairDamp = 7.2;
-			anim.hairVelX += ((anim.headX - anim.hairLagX) * hairStiff - anim.hairVelX * hairDamp) * dt;
-			anim.hairLagX += anim.hairVelX * dt;
-			anim.hairVelZ += ((anim.headZ - anim.hairLagZ) * hairStiff - anim.hairVelZ * hairDamp) * dt;
-			anim.hairLagZ += anim.hairVelZ * dt;
-
-			const targetWalkTrail = clamp(-(localWalkVel * 1.15 + localDragImpulse * 0.9), -1.6, 1.6);
-			anim.walkHairVelX += ((targetWalkTrail - anim.walkHairX) * 52 - anim.walkHairVelX * 6.8) * dt;
-			anim.walkHairX += anim.walkHairVelX * dt;
-
-			// Damped vertical bounce spring
-			anim.bounceVel += (-anim.bounceY * 140 - anim.bounceVel * 12) * dt;
-			anim.bounceY += anim.bounceVel * dt;
-			if (Math.abs(anim.bounceY) < 0.05 && Math.abs(anim.bounceVel) < 0.5) {
-				anim.bounceY = 0;
-				anim.bounceVel = 0;
-			}
-			anim.warmGlow = Math.max(0, anim.warmGlow - dt * 0.55);
-
-			// Natural organic blinking state machine
-			if (expr === "happy") {
-				anim.blinkPhase = 0;
-				anim.blinkState = "idle";
-			} else if (anim.blinkState === "idle") {
-				anim.blinkTimer -= dt;
-				if (anim.blinkTimer <= 0) {
-					anim.blinkState = "closing";
-					anim.doubleBlinkQueued = Math.random() < 0.18;
-				}
-			} else if (anim.blinkState === "closing") {
-				anim.blinkPhase = Math.min(1, anim.blinkPhase + dt * 14.0);
-				if (anim.blinkPhase >= 1) anim.blinkState = "opening";
-			} else {
-				anim.blinkPhase = Math.max(0, anim.blinkPhase - dt * 10.5);
-				if (anim.blinkPhase <= 0) {
-					if (anim.doubleBlinkQueued) {
-						anim.doubleBlinkQueued = false;
-						anim.blinkState = "closing";
-					} else {
-						anim.blinkState = "idle";
-						anim.blinkTimer = 2.6 + Math.random() * 3.4;
-					}
-				}
-			}
-
-			// Compute target layer opacities for active expression + live lip-sync + blink
-			const overrides = EXPRESSION_BY_ID[expr].layerOverrides;
-			const usingRealAudio = anim.audioLipLevel > 0.02;
-			const lipOpen = usingRealAudio
-				? anim.audioLipLevel
-				: anim.mouthEnergy > 0.05
-					? clamp(
-						(0.5 + 0.5 * Math.sin(anim.mouthPhase) * 0.7 + 0.3 * Math.sin(anim.mouthPhase * 1.73)) * anim.mouthEnergy,
-						0,
-						1,
-					)
-					: 0;
-			const lipActive = usingRealAudio || lipOpen > 0.08;
-
-			const blendRate = 1 - Math.exp(-dt * 14.0);
-			for (const lyr of assets.layers) {
-				let target = overrides[lyr.id] !== undefined ? overrides[lyr.id]! : lyr.defaultVisible ? 1 : 0;
-
-				// Override mouth layers dynamically from real audio RMS (preferred) or text-stream cadence
-				if (lipActive && MOUTH_IDS.has(lyr.id)) {
-					if (usingRealAudio) {
-						if (lyr.id === "Mouth_Smile") {
-							target = lipOpen < 0.18 ? 1 - lipOpen / 0.18 : 0;
-						} else if (lyr.id === "Mouth_Open_O") {
-							target = lipOpen >= 0.12 && lipOpen < 0.62 ? 1 : 0;
-						} else if (lyr.id === "Mouth_Open_Happy") {
-							target = lipOpen >= 0.52 ? 1 : 0;
-						} else {
-							target = 0;
-						}
-					} else {
-						if (lyr.id === "Mouth_Smile") {
-							target = lipOpen < 0.25 ? 1 - lipOpen * 4 : 0;
-						} else if (lyr.id === "Mouth_Open_O") {
-							target = lipOpen >= 0.18 && lipOpen < 0.72 ? 1 : 0;
-						} else if (lyr.id === "Mouth_Open_Happy") {
-							target = lipOpen >= 0.62 ? 1 : 0;
-						} else {
-							target = 0;
-						}
-					}
-				}
-
-				const prevOp = anim.opacities.get(lyr.id) ?? (lyr.defaultVisible ? 1 : 0);
-				const isArmPose = lyr.id === "Arm_R" || GESTURE_IDS.has(lyr.id);
-				const rate = MOUTH_IDS.has(lyr.id) && lipActive
-					? usingRealAudio
-						? 0.72
-						: 0.55
-					: isArmPose
-						? 1 - Math.exp(-dt * 32.0)
-						: blendRate;
-				const nextOp = lerp(prevOp, target, rate);
-				anim.opacities.set(lyr.id, nextOp < 0.004 ? 0 : nextOp > 0.996 ? 1 : nextOp);
-			}
-
-			// ── Render to Canvas ─────────────────────────────────────────────
-			ctx.setTransform(1, 0, 0, 1, 0, 0);
-			ctx.clearRect(0, 0, targetW, targetH);
-
-			// Fit VIEW_W x VIEW_H cleanly inside canvas, bottom-anchored so character never floats awkwardly
-			const scale = Math.min(targetW / VIEW_W, targetH / VIEW_H);
-			const drawW = VIEW_W * scale;
-			const drawH = VIEW_H * scale;
-			const offsetX = (targetW - drawW) * 0.5;
-			const offsetY = targetH - drawH;
-
-			ctx.save();
-			ctx.translate(offsetX, offsetY);
-			ctx.scale(scale, scale);
-			ctx.translate(-VIEW_X, -VIEW_Y);
-
-			// Subtle warm radial glow behind teacher on encouragement reactions
-			if (anim.warmGlow > 0.01) {
-				const grad = ctx.createRadialGradient(512, 340, 40, 512, 340, 340);
-				grad.addColorStop(0, `rgba(251, 191, 36, ${0.18 * anim.warmGlow})`);
-				grad.addColorStop(0.55, `rgba(253, 164, 175, ${0.12 * anim.warmGlow})`);
-				grad.addColorStop(1, "rgba(253, 164, 175, 0)");
-				ctx.fillStyle = grad;
-				ctx.fillRect(VIEW_X, VIEW_Y, VIEW_W, VIEW_H);
-			}
-
-			const { pivots } = assets.manifest;
-			const breath = Math.sin(t * 1.85);
-			const breathY = breath * 2.8;
-			const breathScaleY = 1 + breath * 0.0055;
-
-			// Classroom walking gait: double-frequency vertical footstep bob, gentle weight sway, forward lean
-			const strideSin = Math.sin(gaitPhase);
-			const strideCos = Math.cos(gaitPhase);
-			const stepBobY = -Math.abs(strideSin) * 12.0 * gaitStrength + turnLiftY;
-			const stepSwayX = strideCos * 5.5 * gaitStrength;
-			const stepRoll = strideCos * 0.016 * gaitStrength;
-			const walkForwardLean = localWalkVel * 0.038 * (0.4 + 0.6 * gaitStrength);
-
-			const bodySwayX = anim.headX * 3.8 + stepSwayX;
-			const bodyTilt = anim.headX * 0.012 + walkForwardLean + stepRoll;
-
-			// Soft podium floor shadow in frameless roaming mode so the teacher feels grounded
-			if (isFrameless) {
-				const shadowW = 240 - Math.abs(stepBobY) * 2.2;
-				const shadowGrad = ctx.createRadialGradient(512, VIEW_Y + VIEW_H - 6, 12, 512, VIEW_Y + VIEW_H - 6, shadowW);
-				shadowGrad.addColorStop(0, "rgba(15, 23, 42, 0.22)");
-				shadowGrad.addColorStop(0.55, "rgba(15, 23, 42, 0.08)");
-				shadowGrad.addColorStop(1, "rgba(15, 23, 42, 0)");
-				ctx.fillStyle = shadowGrad;
-				ctx.fillRect(VIEW_X, VIEW_Y + VIEW_H - 44, VIEW_W, 44);
-			}
-
-			// Horizontal facing mirror around canvas centerline (x = 512) with smooth turn transition
-			ctx.save();
-			ctx.translate(512, 0);
-			ctx.scale(mirrorScaleX, 1);
-			ctx.translate(-512, 0);
-
-			// Root body transform (breathing + subtle follow + reaction bounce + walking gait)
-			ctx.save();
-			ctx.translate(pivots.body.x + bodySwayX, pivots.body.y + anim.bounceY * 0.35 + stepBobY);
-			ctx.rotate(bodyTilt);
-			ctx.scale(1, breathScaleY);
-			ctx.translate(-pivots.body.x, -pivots.body.y);
-
-			const headTx = anim.headX * 9.5;
-			const headTy = anim.headY * 6.5 + breathY * 0.65 + stepBobY * 0.14;
-			const headRot = anim.headZ;
-			const hairLagTx = (anim.hairLagX - anim.headX) * 7.5;
-			const hairLagRot = (anim.hairLagZ - anim.headZ) * 0.75;
-			const walkHairShift = anim.walkHairX * 14.5;
-			const walkHairRot = -anim.walkHairX * 0.055;
-
-			const eyeOpenScale = 1 - anim.blinkPhase * 0.92;
-			const blinkSmileBoost = anim.blinkPhase > 0.68 ? (anim.blinkPhase - 0.68) / 0.32 : 0;
-			const eyeOffX = anim.eyeX * 5.2;
-			const eyeOffY = anim.eyeY * 3.2;
-
-			const drawSimple = (lyr: LoadedLayer, alpha: number) => {
-				if (alpha <= 0.01) return;
-				ctx.save();
-				ctx.globalAlpha *= alpha;
-				ctx.drawImage(lyr.img, lyr.x, lyr.y, lyr.w, lyr.h);
-				ctx.restore();
-			};
-
-			// Paint all 36 layers in exact bottom-to-top Z order with hierarchical Live2D-style transforms!
-			for (const lyr of assets.layers) {
-				// Eye white/iris/lash are composited together as a clipped group when we reach Eye_Lash_R / Eye_Lash_L
-				if (lyr.id === "Eye_White_R" || lyr.id === "Eye_Iris_R" || lyr.id === "Eye_White_L" || lyr.id === "Eye_Iris_L") {
-					continue;
-				}
-
-				const op = anim.opacities.get(lyr.id) ?? 0;
-
-				// 1. Back hair (behind body, follows head with secondary pendulum + walking inertia lag!)
-				if (lyr.id === "Hair_Back") {
-					ctx.save();
-					ctx.translate(
-						pivots.head.x + headTx * 0.55 - hairLagTx * 0.9 + walkHairShift * 1.1,
-						pivots.head.y + headTy * 0.55 + Math.abs(anim.walkHairX) * 2.5,
-					);
-					ctx.rotate(headRot * 0.65 - hairLagRot * 1.15 + walkHairRot * 1.35);
-					ctx.translate(-pivots.head.x, -pivots.head.y);
-					drawSimple(lyr, op);
-					ctx.restore();
-					continue;
-				}
-
-				// 2. Body group (torso, cardigan, shirt, skirt, neck, counter-swinging walking arms)
-				if (lyr.group === "06_Body") {
-					if (lyr.id === "Arm_R" || lyr.id === "Arm_L") {
-						const armPivot = lyr.id === "Arm_R" ? pivots.armR : pivots.armL;
-						const armSign = lyr.id === "Arm_R" ? 1 : -1;
-						const armWalkSwing = armSign * strideSin * 0.095 * gaitStrength;
-						const armSwing = armSign * (breath * 0.012 + anim.headX * 0.01) + armWalkSwing;
-						ctx.save();
-						ctx.translate(armPivot.x, armPivot.y);
-						ctx.rotate(armSwing);
-						ctx.translate(-armPivot.x, -armPivot.y);
-						drawSimple(lyr, op);
-						ctx.restore();
-					} else {
-						drawSimple(lyr, op);
-					}
-					continue;
-				}
-
-				// 3. Head hierarchy (Head_Base, Face_Expressions, Glasses, Hair_Front)
-				if (HEAD_GROUPS.has(lyr.group)) {
-					ctx.save();
-					ctx.translate(pivots.head.x + headTx, pivots.head.y + headTy);
-					ctx.rotate(headRot);
-					ctx.translate(-pivots.head.x, -pivots.head.y);
-
-					if (lyr.id === "Eye_Lash_R") {
-						const w = assets.byId.get("Eye_White_R");
-						const ir = assets.byId.get("Eye_Iris_R");
-						if (w && ir) {
-							drawEyeWithClippedIris(
-								ctx,
-								assets.eyeMaskCanvas,
-								w,
-								ir,
-								lyr,
-								eyeOffX,
-								eyeOffY,
-								eyeOpenScale,
-								pivots.eyeR,
-								op,
-							);
-						}
-					} else if (lyr.id === "Eye_Lash_L") {
-						const w = assets.byId.get("Eye_White_L");
-						const ir = assets.byId.get("Eye_Iris_L");
-						if (w && ir) {
-							drawEyeWithClippedIris(
-								ctx,
-								assets.eyeMaskCanvas,
-								w,
-								ir,
-								lyr,
-								eyeOffX,
-								eyeOffY,
-								eyeOpenScale,
-								pivots.eyeL,
-								op,
-							);
-						}
-					} else if (lyr.id === "Eye_Smile_R" || lyr.id === "Eye_Smile_L") {
-						const blinkAlpha = Math.max(op, blinkSmileBoost * (1 - (anim.opacities.get("Eye_Smile_L") ?? 0)));
-						drawSimple(lyr, blinkAlpha);
-					} else if (GLASSES_IDS.has(lyr.id)) {
-						// Subtle forward parallax for glasses + slight lift during confident glasses-adjust
-						const liftY = expr === "confident" ? -2.0 + Math.sin(t * 2.2) * 1.2 : 0;
-						ctx.translate(anim.headX * 2.4, anim.headY * 1.6 + liftY);
-						drawSimple(lyr, op);
-					} else if (FRONT_HAIR_IDS.has(lyr.id)) {
-						ctx.translate(pivots.head.x - hairLagTx * 0.45 + walkHairShift * 0.45, pivots.head.y - 110);
-						ctx.rotate(-hairLagRot * 0.65 + walkHairRot * 0.55);
-						ctx.translate(-pivots.head.x, -(pivots.head.y - 110));
-						drawSimple(lyr, op);
-					} else if (SIDE_HAIR_IDS.has(lyr.id)) {
-						ctx.translate(pivots.head.x - hairLagTx * 0.65 + walkHairShift * 0.78, pivots.head.y - 80);
-						ctx.rotate(-hairLagRot * 0.9 + walkHairRot * 0.9);
-						ctx.translate(-pivots.head.x, -(pivots.head.y - 80));
-						drawSimple(lyr, op);
-					} else if (lyr.id === "Brow_L" || lyr.id === "Brow_R") {
-						const browLift =
-							expr === "surprised"
-								? -4.5
-								: expr === "happy"
-									? -2.2
-									: expr === "thinking" && lyr.id === "Brow_R"
-										? -2.5
-										: 0;
-						ctx.translate(0, browLift);
-						drawSimple(lyr, op);
-					} else {
-						drawSimple(lyr, op);
-					}
-					ctx.restore();
-					continue;
-				}
-
-				// 4. Raised Gesture Overlays (01_Gesture_Overlays — gently follows shoulder + hand gesture accent!)
-				if (GESTURE_IDS.has(lyr.id)) {
-					if (op > 0.01) {
-						const voiceAccent = anim.audioLipLevel > 0.02 ? anim.audioLipLevel * 3.0 : 0;
-						const gestureBob =
-							lyr.id === "Hand_Point"
-								? Math.sin(t * 3.6) * (isSpeaking || anim.audioLipLevel > 0.02 ? 3.5 : 1.4) - voiceAccent + stepBobY * 0.25
-								: Math.sin(t * 2.0) * 1.2 + stepBobY * 0.2;
-						ctx.save();
-						ctx.translate(pivots.armR.x + headTx * 0.35, pivots.armR.y + gestureBob);
-						ctx.rotate(headRot * 0.25 + strideSin * 0.025 * gaitStrength);
-						ctx.translate(-pivots.armR.x, -pivots.armR.y);
-						drawSimple(lyr, op);
-						ctx.restore();
-					}
-					continue;
-				}
-
-				drawSimple(lyr, op);
-			}
-
-			ctx.restore(); // End root body transform
-			ctx.restore(); // End horizontal facing mirror transform
-
-			// 5. Render celebration / encouragement particles cleanly in virtual space
-			for (let i = anim.particles.length - 1; i >= 0; i--) {
-				const p = anim.particles[i]!;
-				p.life += dt;
-				if (p.life >= p.maxLife) {
-					anim.particles.splice(i, 1);
-					continue;
-				}
-				p.x += p.vx * dt;
-				p.y += p.vy * dt;
-				p.vy += 90 * dt; // gentle gravity
-				const fade = 1 - p.life / p.maxLife;
-				ctx.save();
-				ctx.globalAlpha = clamp(fade * 1.15, 0, 1) * p.alpha;
-				ctx.fillStyle = p.color;
-				if (p.kind === "star") {
-					drawStar(ctx, p.x, p.y, p.size * (0.65 + 0.35 * fade));
-				} else {
-					ctx.beginPath();
-					ctx.arc(p.x, p.y, p.size * 0.45, 0, Math.PI * 2);
-					ctx.fill();
-				}
-				ctx.restore();
-			}
-
-			ctx.restore(); // End virtual viewport transform
 
 			rafId = requestAnimationFrame(frame);
 		};
@@ -846,26 +506,187 @@ export function LayeredCompanionCanvas({
 		return () => cancelAnimationFrame(rafId);
 	}, []);
 
-	const ready = loadedCount >= 36 && !loadError;
+	// Interactive pointer handlers (when interactiveZones=true)
+	const resolveZoneAt = (clientX: number, clientY: number): CompanionHitZone | null => {
+		const el = containerRef.current;
+		if (!el) return null;
+		const viewport = assetsRef.current?.viewport ?? DEFAULT_COMPANION_VIEWPORT;
+		const motion = propsRef.current.motionRef?.current;
+		const mirrorSign: 1 | -1 = motion && motion.facingScale > 0 ? -1 : 1;
+		const { vx, vy } = clientPointToVirtual(el, clientX, clientY, viewport, mirrorSign);
+		return hitTestCompanionZone(vx, vy, propsRef.current.glassesOn);
+	};
+
+	const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+		if (!interactiveZones) return;
+		const g = gestureRef.current;
+		if (!g || g.pointerId !== e.pointerId) {
+			const z = resolveZoneAt(e.clientX, e.clientY);
+			if (z !== hoverZone) {
+				setHoverZone(z);
+				propsRef.current.onHoverZoneChange?.(z);
+			}
+			return;
+		}
+
+		const now = performance.now();
+		const stepDt = Math.max(0.008, (now - g.lastTime) / 1000);
+		const stepDx = e.clientX - g.lastX;
+		const totalDx = e.clientX - g.startX;
+		const totalDy = e.clientY - g.startY;
+		g.lastX = e.clientX;
+		g.lastTime = now;
+
+		if (Math.hypot(totalDx, totalDy) > 6) {
+			g.moved = true;
+		}
+
+		if (g.zone === "head") {
+			g.rubDistance += Math.abs(stepDx);
+			const progress = clamp(g.rubDistance / 210, 0, 1);
+			internalTouchRef.current = {
+				zone: "head",
+				headPatProgress: progress,
+				headPatVelocity: clamp(stepDx / (stepDt * 340), -1, 1),
+				cheekPinchSide: null,
+				cheekPinchDx: 0,
+				cheekPinchDy: 0,
+				pressStrength: 1,
+			};
+			if (progress >= 1 && !g.patCompleted) {
+				g.patCompleted = true;
+				propsRef.current.onHeadPatComplete?.();
+			}
+		} else if (g.zone === "cheek_l" || g.zone === "cheek_r") {
+			const rect = containerRef.current?.getBoundingClientRect();
+			const viewport = assetsRef.current?.viewport ?? DEFAULT_COMPANION_VIEWPORT;
+			const scale = rect ? Math.min(rect.width / viewport.w, rect.height / viewport.h) : 0.4;
+			const vdx = totalDx / Math.max(scale, 0.15);
+			const vdy = totalDy / Math.max(scale, 0.15);
+			internalTouchRef.current = {
+				zone: g.zone,
+				headPatProgress: 0,
+				headPatVelocity: 0,
+				cheekPinchSide: g.zone === "cheek_l" ? "l" : "r",
+				cheekPinchDx: clamp(vdx * 0.65, -28, 28),
+				cheekPinchDy: clamp(vdy * 0.65, -22, 22),
+				pressStrength: 1,
+			};
+		}
+	};
+
+	const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+		if (!interactiveZones || e.button !== 0) return;
+		const zone = resolveZoneAt(e.clientX, e.clientY) ?? "body";
+		e.currentTarget.setPointerCapture(e.pointerId);
+		gestureRef.current = {
+			pointerId: e.pointerId,
+			zone,
+			startX: e.clientX,
+			startY: e.clientY,
+			lastX: e.clientX,
+			lastTime: performance.now(),
+			rubDistance: 0,
+			patCompleted: false,
+			moved: false,
+		};
+		if (zone === "head") {
+			internalTouchRef.current = {
+				zone: "head",
+				headPatProgress: 0.08,
+				headPatVelocity: 0,
+				cheekPinchSide: null,
+				cheekPinchDx: 0,
+				cheekPinchDy: 0,
+				pressStrength: 0.85,
+			};
+		} else if (zone === "cheek_l" || zone === "cheek_r") {
+			internalTouchRef.current = {
+				zone,
+				headPatProgress: 0,
+				headPatVelocity: 0,
+				cheekPinchSide: zone === "cheek_l" ? "l" : "r",
+				cheekPinchDx: zone === "cheek_l" ? 8 : -8,
+				cheekPinchDy: 4,
+				pressStrength: 0.9,
+			};
+		}
+	};
+
+	const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>, cancelled = false) => {
+		if (!interactiveZones) return;
+		const g = gestureRef.current;
+		if (!g || g.pointerId !== e.pointerId) return;
+		gestureRef.current = null;
+		if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+			e.currentTarget.releasePointerCapture(e.pointerId);
+		}
+		internalTouchRef.current = {
+			zone: null,
+			headPatProgress: 0,
+			headPatVelocity: 0,
+			cheekPinchSide: null,
+			cheekPinchDx: 0,
+			cheekPinchDy: 0,
+			pressStrength: 0,
+		};
+
+		if (cancelled) return;
+		if (g.zone === "head" && g.patCompleted) {
+			return; // Already fired onHeadPatComplete!
+		}
+		if (propsRef.current.onTapZone) {
+			propsRef.current.onTapZone(g.zone);
+		} else {
+			propsRef.current.onTap?.();
+		}
+	};
+
+	const isReady = totalLayers > 0 && loadedCount >= totalLayers;
+	const interactiveCursor = interactiveZones
+		? hoverZone === "head"
+			? "cursor-grab"
+			: isInteractiveTouchZone(hoverZone)
+				? "cursor-pointer"
+				: "cursor-pointer"
+		: "";
 
 	return (
-		<div className={`relative select-none ${className}`}>
+		<div
+			ref={containerRef}
+			onPointerDown={interactiveZones ? handlePointerDown : undefined}
+			onPointerMove={interactiveZones ? handlePointerMove : undefined}
+			onPointerUp={interactiveZones ? (e) => handlePointerUp(e, false) : undefined}
+			onPointerCancel={interactiveZones ? (e) => handlePointerUp(e, true) : undefined}
+			onPointerLeave={() => {
+				if (hoverZone !== null) {
+					setHoverZone(null);
+					propsRef.current.onHoverZoneChange?.(null);
+				}
+			}}
+			className={`relative h-full w-full select-none overflow-hidden ${interactiveCursor} ${className}`}
+			data-testid="companion-layered-canvas"
+			data-renderer="webgl-2.5d"
+		>
 			<canvas
-				ref={canvasRef}
-				onClick={onTap}
-				role="img"
-				aria-label="LearnHarness AI 伴学老师"
-				className={`h-full w-full ${frameless ? "drop-shadow-[0_6px_16px_rgba(15,23,42,0.18)]" : "cursor-pointer"}`}
+				ref={glCanvasRef}
+				className="block h-full w-full"
+				aria-label="AI 伴学老师 2.5D WebGL Live2D 动态立绘"
 			/>
-			{!ready && !loadError && (
+			<canvas
+				ref={fxCanvasRef}
+				className="pointer-events-none absolute inset-0 block h-full w-full"
+				aria-hidden
+			/>
+			{!isReady && !loadError && !frameless && (
 				<div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1.5 text-xs text-muted-foreground">
-					<span className="inline-block size-4 animate-spin rounded-full border-2 border-primary/30 border-t-primary" />
-					{!frameless && <span>加载伴学立绘 ({loadedCount}/36)</span>}
+					<div className="h-5 w-5 animate-spin rounded-full border-2 border-primary/30 border-t-primary" />
+					<span>加载 2.5D 立绘网格 ({loadedCount}/{totalLayers || "…"})</span>
 				</div>
 			)}
 			{loadError && (
 				<div className="absolute inset-0 flex items-center justify-center p-4 text-center text-xs text-destructive">
-					伴学素材加载失败：{loadError}
+					Live2D 资源加载失败：{loadError}
 				</div>
 			)}
 		</div>

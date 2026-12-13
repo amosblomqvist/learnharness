@@ -1,400 +1,553 @@
 {
-  "version": 1,
-  "character": "teacher-companion",
+  "version": 2,
+  "character": "teacher-companion-v5-sweet",
+  "outfit": {
+    "id": "academy-bow-tights",
+    "label": "学院蝴蝶结衬衫 + 黑丝",
+    "swappable": true
+  },
   "canvas": {
     "width": 1024,
     "height": 1024
   },
+  "viewport": {
+    "x": 158,
+    "y": 36,
+    "w": 708,
+    "h": 988
+  },
   "pivots": {
     "body": {
       "x": 512,
-      "y": 820
+      "y": 740
     },
     "neck": {
       "x": 512,
-      "y": 365
+      "y": 354
     },
     "head": {
       "x": 512,
-      "y": 320
+      "y": 324
+    },
+    "chest": {
+      "x": 512,
+      "y": 484
+    },
+    "ribbon": {
+      "x": 512,
+      "y": 386
     },
     "armR": {
-      "x": 360,
-      "y": 400
+      "x": 388,
+      "y": 378
     },
     "armL": {
-      "x": 664,
-      "y": 400
+      "x": 636,
+      "y": 378
     },
     "eyeR": {
       "x": 463,
-      "y": 230
+      "y": 229
     },
     "eyeL": {
-      "x": 561,
-      "y": 230
+      "x": 560,
+      "y": 229
+    },
+    "mouth": {
+      "x": 512,
+      "y": 286
     }
   },
   "layers": [
     {
-      "id": "Hair_Back",
+      "id": "Hair_Back_Center",
       "group": "07_Hair_Back",
-      "src": "/companion/teacher/sprites/Hair_Back.webp",
-      "x": 372,
-      "y": 58,
-      "w": 280,
-      "h": 401,
-      "defaultVisible": true
+      "src": "/companion/teacher/sprites/Hair_Back_Center.webp",
+      "x": 386,
+      "y": 168,
+      "w": 253,
+      "h": 269,
+      "defaultVisible": true,
+      "outfitPart": false
+    },
+    {
+      "id": "Hair_Back_R",
+      "group": "07_Hair_Back",
+      "src": "/companion/teacher/sprites/Hair_Back_R.webp",
+      "x": 286,
+      "y": 107,
+      "w": 181,
+      "h": 464,
+      "defaultVisible": true,
+      "outfitPart": false
+    },
+    {
+      "id": "Hair_Back_L",
+      "group": "07_Hair_Back",
+      "src": "/companion/teacher/sprites/Hair_Back_L.webp",
+      "x": 557,
+      "y": 107,
+      "w": 180,
+      "h": 463,
+      "defaultVisible": true,
+      "outfitPart": false
     },
     {
       "id": "Neck_Shadow",
       "group": "06_Body",
       "src": "/companion/teacher/sprites/Neck_Shadow.webp",
-      "x": 461,
-      "y": 303,
-      "w": 102,
-      "h": 136,
-      "defaultVisible": true
+      "x": 454,
+      "y": 286,
+      "w": 116,
+      "h": 110,
+      "defaultVisible": true,
+      "outfitPart": true
     },
     {
       "id": "Arm_R",
       "group": "06_Body",
       "src": "/companion/teacher/sprites/Arm_R.webp",
-      "x": 266,
-      "y": 385,
-      "w": 128,
-      "h": 590,
-      "defaultVisible": true
+      "x": 248,
+      "y": 360,
+      "w": 187,
+      "h": 573,
+      "defaultVisible": true,
+      "outfitPart": true
     },
     {
       "id": "Arm_L",
       "group": "06_Body",
       "src": "/companion/teacher/sprites/Arm_L.webp",
-      "x": 630,
-      "y": 385,
-      "w": 128,
-      "h": 590,
-      "defaultVisible": true
-    },
-    {
-      "id": "Skirt_Top",
-      "group": "06_Body",
-      "src": "/companion/teacher/sprites/Skirt_Top.webp",
-      "x": 354,
-      "y": 677,
-      "w": 316,
-      "h": 347,
-      "defaultVisible": true
+      "x": 570,
+      "y": 353,
+      "w": 206,
+      "h": 580,
+      "defaultVisible": true,
+      "outfitPart": true
     },
     {
       "id": "Shirt_Torso",
       "group": "06_Body",
       "src": "/companion/teacher/sprites/Shirt_Torso.webp",
-      "x": 389,
-      "y": 333,
-      "w": 246,
-      "h": 367,
-      "defaultVisible": true
+      "x": 373,
+      "y": 323,
+      "w": 278,
+      "h": 328,
+      "defaultVisible": true,
+      "outfitPart": true
     },
     {
-      "id": "Cardigan_Front",
+      "id": "Bow_Ribbon",
       "group": "06_Body",
-      "src": "/companion/teacher/sprites/Cardigan_Front.webp",
-      "x": 347,
-      "y": 360,
-      "w": 339,
-      "h": 502,
-      "defaultVisible": true
+      "src": "/companion/teacher/sprites/Bow_Ribbon.webp",
+      "x": 445,
+      "y": 365,
+      "w": 134,
+      "h": 124,
+      "defaultVisible": true,
+      "outfitPart": true
+    },
+    {
+      "id": "Skirt_Top",
+      "group": "06_Body",
+      "src": "/companion/teacher/sprites/Skirt_Top.webp",
+      "x": 358,
+      "y": 595,
+      "w": 308,
+      "h": 429,
+      "defaultVisible": true,
+      "outfitPart": true
     },
     {
       "id": "Ear_R",
       "group": "05_Head_Base",
       "src": "/companion/teacher/sprites/Ear_R.webp",
-      "x": 409,
-      "y": 213,
-      "w": 33,
-      "h": 64,
-      "defaultVisible": true
+      "x": 407,
+      "y": 214,
+      "w": 37,
+      "h": 53,
+      "defaultVisible": true,
+      "outfitPart": false
     },
     {
       "id": "Ear_L",
       "group": "05_Head_Base",
       "src": "/companion/teacher/sprites/Ear_L.webp",
-      "x": 582,
-      "y": 213,
-      "w": 33,
-      "h": 64,
-      "defaultVisible": true
+      "x": 581,
+      "y": 214,
+      "w": 37,
+      "h": 53,
+      "defaultVisible": true,
+      "outfitPart": false
     },
     {
       "id": "Face_Base",
       "group": "05_Head_Base",
       "src": "/companion/teacher/sprites/Face_Base.webp",
-      "x": 416,
-      "y": 81,
-      "w": 192,
-      "h": 260,
-      "defaultVisible": true
+      "x": 420,
+      "y": 144,
+      "w": 184,
+      "h": 186,
+      "defaultVisible": true,
+      "outfitPart": false
+    },
+    {
+      "id": "Mouth_Pout",
+      "group": "04_Face_Expressions",
+      "src": "/companion/teacher/sprites/Mouth_Pout.webp",
+      "x": 468,
+      "y": 262,
+      "w": 88,
+      "h": 57,
+      "defaultVisible": false,
+      "outfitPart": false
     },
     {
       "id": "Mouth_Flat_Think",
       "group": "04_Face_Expressions",
       "src": "/companion/teacher/sprites/Mouth_Flat_Think.webp",
-      "x": 496,
-      "y": 293,
-      "w": 32,
-      "h": 21,
-      "defaultVisible": false
+      "x": 468,
+      "y": 262,
+      "w": 88,
+      "h": 57,
+      "defaultVisible": false,
+      "outfitPart": false
     },
     {
       "id": "Mouth_Open_O",
       "group": "04_Face_Expressions",
       "src": "/companion/teacher/sprites/Mouth_Open_O.webp",
-      "x": 493,
-      "y": 286,
-      "w": 38,
-      "h": 34,
-      "defaultVisible": false
+      "x": 468,
+      "y": 262,
+      "w": 89,
+      "h": 57,
+      "defaultVisible": false,
+      "outfitPart": false
     },
     {
       "id": "Mouth_Open_Happy",
       "group": "04_Face_Expressions",
       "src": "/companion/teacher/sprites/Mouth_Open_Happy.webp",
-      "x": 486,
-      "y": 282,
-      "w": 52,
-      "h": 35,
-      "defaultVisible": false
+      "x": 468,
+      "y": 262,
+      "w": 89,
+      "h": 57,
+      "defaultVisible": false,
+      "outfitPart": false
     },
     {
       "id": "Mouth_Smile",
       "group": "04_Face_Expressions",
       "src": "/companion/teacher/sprites/Mouth_Smile.webp",
-      "x": 489,
-      "y": 289,
-      "w": 49,
-      "h": 26,
-      "defaultVisible": true
+      "x": 468,
+      "y": 262,
+      "w": 88,
+      "h": 49,
+      "defaultVisible": true,
+      "outfitPart": false
     },
     {
       "id": "Blush",
       "group": "04_Face_Expressions",
       "src": "/companion/teacher/sprites/Blush.webp",
-      "x": 433,
-      "y": 235,
-      "w": 159,
-      "h": 45,
-      "defaultVisible": false
+      "x": 413,
+      "y": 238,
+      "w": 198,
+      "h": 51,
+      "defaultVisible": true,
+      "outfitPart": false,
+      "clipTo": "Face_Base"
+    },
+    {
+      "id": "Blush_Deep",
+      "group": "04_Face_Expressions",
+      "src": "/companion/teacher/sprites/Blush_Deep.webp",
+      "x": 413,
+      "y": 237,
+      "w": 199,
+      "h": 52,
+      "defaultVisible": false,
+      "outfitPart": false,
+      "clipTo": "Face_Base"
     },
     {
       "id": "Nose",
       "group": "04_Face_Expressions",
       "src": "/companion/teacher/sprites/Nose.webp",
       "x": 501,
-      "y": 255,
-      "w": 16,
+      "y": 249,
+      "w": 23,
       "h": 25,
-      "defaultVisible": true
+      "defaultVisible": true,
+      "outfitPart": false
     },
     {
       "id": "Eye_White_R",
       "group": "04_Face_Expressions",
       "src": "/companion/teacher/sprites/Eye_White_R.webp",
-      "x": 447,
-      "y": 213,
-      "w": 42,
-      "h": 35,
-      "defaultVisible": true
+      "x": 425,
+      "y": 210,
+      "w": 72,
+      "h": 39,
+      "defaultVisible": true,
+      "outfitPart": false
     },
     {
       "id": "Eye_Iris_R",
       "group": "04_Face_Expressions",
       "src": "/companion/teacher/sprites/Eye_Iris_R.webp",
-      "x": 447,
+      "x": 442,
+      "y": 210,
+      "w": 43,
+      "h": 42,
+      "defaultVisible": true,
+      "outfitPart": false,
+      "clipTo": "Eye_White_R"
+    },
+    {
+      "id": "Eye_Highlight_R",
+      "group": "04_Face_Expressions",
+      "src": "/companion/teacher/sprites/Eye_Highlight_R.webp",
+      "x": 445,
       "y": 212,
-      "w": 41,
-      "h": 34,
-      "defaultVisible": true
+      "w": 37,
+      "h": 40,
+      "defaultVisible": true,
+      "outfitPart": false,
+      "clipTo": "Eye_White_R"
     },
     {
       "id": "Eye_Lash_R",
       "group": "04_Face_Expressions",
       "src": "/companion/teacher/sprites/Eye_Lash_R.webp",
-      "x": 436,
-      "y": 201,
-      "w": 56,
-      "h": 49,
-      "defaultVisible": true
+      "x": 425,
+      "y": 196,
+      "w": 71,
+      "h": 62,
+      "defaultVisible": true,
+      "outfitPart": false
     },
     {
       "id": "Eye_White_L",
       "group": "04_Face_Expressions",
       "src": "/companion/teacher/sprites/Eye_White_L.webp",
-      "x": 534,
-      "y": 213,
-      "w": 47,
-      "h": 35,
-      "defaultVisible": true
+      "x": 524,
+      "y": 210,
+      "w": 77,
+      "h": 39,
+      "defaultVisible": true,
+      "outfitPart": false
     },
     {
       "id": "Eye_Iris_L",
       "group": "04_Face_Expressions",
       "src": "/companion/teacher/sprites/Eye_Iris_L.webp",
-      "x": 538,
+      "x": 539,
       "y": 212,
-      "w": 39,
-      "h": 34,
-      "defaultVisible": true
+      "w": 43,
+      "h": 40,
+      "defaultVisible": true,
+      "outfitPart": false,
+      "clipTo": "Eye_White_L"
+    },
+    {
+      "id": "Eye_Highlight_L",
+      "group": "04_Face_Expressions",
+      "src": "/companion/teacher/sprites/Eye_Highlight_L.webp",
+      "x": 540,
+      "y": 212,
+      "w": 38,
+      "h": 39,
+      "defaultVisible": true,
+      "outfitPart": false,
+      "clipTo": "Eye_White_L"
     },
     {
       "id": "Eye_Lash_L",
       "group": "04_Face_Expressions",
       "src": "/companion/teacher/sprites/Eye_Lash_L.webp",
-      "x": 531,
-      "y": 202,
-      "w": 61,
-      "h": 48,
-      "defaultVisible": true
+      "x": 525,
+      "y": 196,
+      "w": 75,
+      "h": 63,
+      "defaultVisible": true,
+      "outfitPart": false
     },
     {
       "id": "Eye_Smile_R",
       "group": "04_Face_Expressions",
       "src": "/companion/teacher/sprites/Eye_Smile_R.webp",
-      "x": 433,
-      "y": 207,
-      "w": 62,
-      "h": 41,
-      "defaultVisible": false
+      "x": 424,
+      "y": 196,
+      "w": 77,
+      "h": 64,
+      "defaultVisible": false,
+      "outfitPart": false
     },
     {
       "id": "Eye_Smile_L",
       "group": "04_Face_Expressions",
       "src": "/companion/teacher/sprites/Eye_Smile_L.webp",
-      "x": 533,
-      "y": 207,
-      "w": 60,
-      "h": 41,
-      "defaultVisible": false
+      "x": 523,
+      "y": 196,
+      "w": 74,
+      "h": 64,
+      "defaultVisible": false,
+      "outfitPart": false
+    },
+    {
+      "id": "Eye_Bliss_R",
+      "group": "04_Face_Expressions",
+      "src": "/companion/teacher/sprites/Eye_Bliss_R.webp",
+      "x": 422,
+      "y": 196,
+      "w": 80,
+      "h": 64,
+      "defaultVisible": false,
+      "outfitPart": false
+    },
+    {
+      "id": "Eye_Bliss_L",
+      "group": "04_Face_Expressions",
+      "src": "/companion/teacher/sprites/Eye_Bliss_L.webp",
+      "x": 523,
+      "y": 196,
+      "w": 78,
+      "h": 64,
+      "defaultVisible": false,
+      "outfitPart": false
     },
     {
       "id": "Brow_R",
       "group": "04_Face_Expressions",
       "src": "/companion/teacher/sprites/Brow_R.webp",
-      "x": 443,
-      "y": 182,
-      "w": 58,
-      "h": 26,
-      "defaultVisible": true
+      "x": 430,
+      "y": 177,
+      "w": 65,
+      "h": 33,
+      "defaultVisible": true,
+      "outfitPart": false
     },
     {
       "id": "Brow_L",
       "group": "04_Face_Expressions",
       "src": "/companion/teacher/sprites/Brow_L.webp",
-      "x": 523,
+      "x": 524,
       "y": 182,
-      "w": 58,
-      "h": 26,
-      "defaultVisible": true
+      "w": 65,
+      "h": 28,
+      "defaultVisible": true,
+      "outfitPart": false
     },
     {
       "id": "Glasses_Lens",
       "group": "03_Glasses",
       "src": "/companion/teacher/sprites/Glasses_Lens.webp",
-      "x": 435,
-      "y": 211,
-      "w": 153,
-      "h": 50,
-      "defaultVisible": true
+      "x": 426,
+      "y": 208,
+      "w": 172,
+      "h": 48,
+      "defaultVisible": true,
+      "outfitPart": false
     },
     {
       "id": "Glasses_Frame",
       "group": "03_Glasses",
       "src": "/companion/teacher/sprites/Glasses_Frame.webp",
-      "x": 424,
-      "y": 204,
-      "w": 179,
-      "h": 61,
-      "defaultVisible": true
+      "x": 426,
+      "y": 210,
+      "w": 173,
+      "h": 60,
+      "defaultVisible": true,
+      "outfitPart": false
     },
     {
       "id": "Hair_Side_R",
       "group": "02_Hair_Front",
       "src": "/companion/teacher/sprites/Hair_Side_R.webp",
-      "x": 383,
-      "y": 168,
-      "w": 76,
-      "h": 283,
-      "defaultVisible": true
+      "x": 368,
+      "y": 148,
+      "w": 100,
+      "h": 321,
+      "defaultVisible": true,
+      "outfitPart": false
     },
     {
       "id": "Hair_Side_L",
       "group": "02_Hair_Front",
       "src": "/companion/teacher/sprites/Hair_Side_L.webp",
-      "x": 562,
-      "y": 168,
-      "w": 70,
-      "h": 280,
-      "defaultVisible": true
+      "x": 556,
+      "y": 149,
+      "w": 100,
+      "h": 319,
+      "defaultVisible": true,
+      "outfitPart": false
     },
     {
       "id": "Hair_Bangs",
       "group": "02_Hair_Front",
       "src": "/companion/teacher/sprites/Hair_Bangs.webp",
-      "x": 383,
-      "y": 58,
-      "w": 249,
-      "h": 188,
-      "defaultVisible": true
+      "x": 395,
+      "y": 66,
+      "w": 233,
+      "h": 158,
+      "defaultVisible": true,
+      "outfitPart": false
     },
     {
       "id": "Hairpin",
       "group": "02_Hair_Front",
       "src": "/companion/teacher/sprites/Hairpin.webp",
-      "x": 601,
-      "y": 182,
-      "w": 21,
-      "h": 39,
-      "defaultVisible": true
+      "x": 580,
+      "y": 162,
+      "w": 33,
+      "h": 40,
+      "defaultVisible": true,
+      "outfitPart": false
     },
     {
       "id": "Hand_Cheek",
       "group": "01_Gesture_Overlays",
       "src": "/companion/teacher/sprites/Hand_Cheek.webp",
-      "x": 316,
-      "y": 252,
-      "w": 171,
-      "h": 386,
-      "defaultVisible": false
+      "x": 330,
+      "y": 243,
+      "w": 137,
+      "h": 364,
+      "defaultVisible": false,
+      "outfitPart": true
     },
     {
       "id": "Hand_Chin",
       "group": "01_Gesture_Overlays",
       "src": "/companion/teacher/sprites/Hand_Chin.webp",
-      "x": 328,
-      "y": 281,
-      "w": 193,
-      "h": 372,
-      "defaultVisible": false
+      "x": 329,
+      "y": 286,
+      "w": 171,
+      "h": 340,
+      "defaultVisible": false,
+      "outfitPart": true
     },
     {
       "id": "Hand_Glasses",
       "group": "01_Gesture_Overlays",
       "src": "/companion/teacher/sprites/Hand_Glasses.webp",
-      "x": 316,
-      "y": 200,
-      "w": 122,
-      "h": 440,
-      "defaultVisible": false
+      "x": 325,
+      "y": 239,
+      "w": 137,
+      "h": 364,
+      "defaultVisible": false,
+      "outfitPart": true
     },
     {
       "id": "Hand_Point",
       "group": "01_Gesture_Overlays",
       "src": "/companion/teacher/sprites/Hand_Point.webp",
-      "x": 220,
-      "y": 314,
-      "w": 165,
-      "h": 357,
-      "defaultVisible": false
+      "x": 224,
+      "y": 312,
+      "w": 196,
+      "h": 336,
+      "defaultVisible": false,
+      "outfitPart": true
     }
   ]
 }

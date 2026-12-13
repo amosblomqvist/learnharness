@@ -6,8 +6,11 @@ import {
 	DownloadIcon,
 	FlameIcon,
 	FootprintsIcon,
+	GlassesIcon,
 	GripHorizontalIcon,
+	HeartIcon,
 	LayersIcon,
+	Maximize2Icon,
 	PictureInPicture2Icon,
 	PlayIcon,
 	Settings2Icon,
@@ -22,10 +25,12 @@ import {
 	EDGE_NEURAL_VOICES,
 	EXPRESSION_BY_ID,
 	KOKORO_CURATED_VOICES,
+	companionBondProgress,
 	companionLevelProgress,
 	type CompanionDockMode,
 	type CompanionEffect,
 	type CompanionExpression,
+	type CompanionHitZone,
 	type CompanionRenderEngine,
 	type CompanionStats,
 	type LocalTtsEngine,
@@ -33,6 +38,7 @@ import {
 import { LayeredCompanionCanvas } from "./layered-canvas";
 import { CubismCompanionCanvas } from "./cubism-canvas";
 import { CompanionRoamStage } from "./companion-roam-stage";
+import { CompanionFocusStage } from "./companion-focus-stage";
 import type { LocalTtsController } from "./use-local-tts";
 
 export interface CompanionPanelProps {
@@ -41,6 +47,8 @@ export interface CompanionPanelProps {
 	engine: CompanionRenderEngine;
 	muted: boolean;
 	cubismUrl: string;
+	glassesOn?: boolean;
+	focusOpen?: boolean;
 	stats: CompanionStats;
 	expression: CompanionExpression;
 	speaking: boolean;
@@ -58,9 +66,14 @@ export interface CompanionPanelProps {
 	onCycleRoamSize?: () => void;
 	onSetEngine: (engine: CompanionRenderEngine) => void;
 	onToggleMuted: () => void;
+	onToggleGlasses?: () => void;
+	onOpenFocus?: () => void;
+	onCloseFocus?: () => void;
 	onSetCubismUrl: (url: string) => void;
 	onDismissBubble: () => void;
 	onTap: () => void;
+	onTapZone?: (zone: CompanionHitZone) => void;
+	onHeadPatComplete?: () => void;
 	onPreviewExpression: (expr: CompanionExpression) => void;
 }
 
@@ -83,6 +96,8 @@ export function CompanionPanel({
 	engine,
 	muted,
 	cubismUrl,
+	glassesOn = true,
+	focusOpen = false,
 	stats,
 	expression,
 	speaking,
@@ -100,9 +115,14 @@ export function CompanionPanel({
 	onCycleRoamSize,
 	onSetEngine,
 	onToggleMuted,
+	onToggleGlasses,
+	onOpenFocus,
+	onCloseFocus,
 	onSetCubismUrl,
 	onDismissBubble,
 	onTap,
+	onTapZone,
+	onHeadPatComplete,
 	onPreviewExpression,
 }: CompanionPanelProps) {
 	// Floating window drag offset (bottom-right anchored delta in px)
@@ -159,38 +179,80 @@ export function CompanionPanel({
 
 	if (!open) return null;
 
+	const handleZoneTap = (zone: CompanionHitZone) => {
+		if (onTapZone) onTapZone(zone);
+		else onTap();
+	};
+
+	const focusModal = focusOpen && (
+		<CompanionFocusStage
+			engine={engine}
+			muted={muted}
+			cubismUrl={cubismUrl}
+			glassesOn={glassesOn}
+			stats={stats}
+			expression={expression}
+			speaking={speaking}
+			speechPulse={speechPulse}
+			bubble={bubble}
+			effect={effect}
+			effectTick={effectTick}
+			tts={tts}
+			onClose={() => onCloseFocus?.()}
+			onSetEngine={onSetEngine}
+			onToggleMuted={onToggleMuted}
+			onToggleGlasses={() => onToggleGlasses?.()}
+			onSetCubismUrl={onSetCubismUrl}
+			onDismissBubble={onDismissBubble}
+			onTapZone={handleZoneTap}
+			onHeadPatComplete={() => onHeadPatComplete?.()}
+			onPreviewExpression={onPreviewExpression}
+		/>
+	);
+
 	if (dockMode === "roam") {
 		return (
-			<CompanionRoamStage
-				engine={engine}
-				muted={muted}
-				cubismUrl={cubismUrl}
-				roamPaused={roamPaused}
-				roamSizeIdx={roamSizeIdx}
-				stats={stats}
-				expression={expression}
-				speaking={speaking}
-				hasReactionOverride={hasReactionOverride}
-				speechPulse={speechPulse}
-				bubble={bubble}
-				effect={effect}
-				effectTick={effectTick}
-				tts={tts}
-				onClose={onClose}
-				onCycleDockMode={onToggleDockMode}
-				onToggleRoamPaused={() => onToggleRoamPaused?.()}
-				onCycleRoamSize={() => onCycleRoamSize?.()}
-				onSetEngine={onSetEngine}
-				onToggleMuted={onToggleMuted}
-				onSetCubismUrl={onSetCubismUrl}
-				onDismissBubble={onDismissBubble}
-				onTap={onTap}
-			/>
+			<>
+				{!focusOpen && (
+					<CompanionRoamStage
+						engine={engine}
+						muted={muted}
+						cubismUrl={cubismUrl}
+						glassesOn={glassesOn}
+						roamPaused={roamPaused}
+						roamSizeIdx={roamSizeIdx}
+						stats={stats}
+						expression={expression}
+						speaking={speaking}
+						hasReactionOverride={hasReactionOverride}
+						speechPulse={speechPulse}
+						bubble={bubble}
+						effect={effect}
+						effectTick={effectTick}
+						tts={tts}
+						onClose={onClose}
+						onCycleDockMode={onToggleDockMode}
+						onToggleRoamPaused={() => onToggleRoamPaused?.()}
+						onCycleRoamSize={() => onCycleRoamSize?.()}
+						onSetEngine={onSetEngine}
+						onToggleMuted={onToggleMuted}
+						onToggleGlasses={() => onToggleGlasses?.()}
+						onOpenFocus={() => onOpenFocus?.()}
+						onSetCubismUrl={onSetCubismUrl}
+						onDismissBubble={onDismissBubble}
+						onTap={onTap}
+						onTapZone={handleZoneTap}
+						onHeadPatComplete={() => onHeadPatComplete?.()}
+					/>
+				)}
+				{focusModal}
+			</>
 		);
 	}
 
 	const exprMeta = EXPRESSION_BY_ID[expression];
 	const levelInfo = companionLevelProgress(stats.xp);
+	const bondInfo = companionBondProgress(stats.bondXp ?? 0);
 	const accuracy = stats.answered > 0 ? Math.round((stats.correct / stats.answered) * 100) : null;
 	const isFloating = dockMode === "floating";
 	const floatPreset = FLOAT_SIZE_PRESETS[sizeIdx]!;
@@ -315,8 +377,28 @@ export function CompanionPanel({
 				)}
 				<button
 					type="button"
+					onClick={() => onOpenFocus?.()}
+					title="进入近景特写互动（摸头杀 / 捏脸 / 羁绊 / 装扮）"
+					data-testid="companion-focus-open"
+					className="flex size-6 items-center justify-center rounded text-rose-500 transition-colors hover:bg-rose-500/15 hover:text-rose-400"
+				>
+					<Maximize2Icon className="size-3.5" />
+				</button>
+				<button
+					type="button"
+					onClick={() => onToggleGlasses?.()}
+					title={glassesOn ? "摘下眼镜" : "戴上眼镜"}
+					data-testid="companion-glasses-toggle"
+					className={`flex size-6 items-center justify-center rounded transition-colors hover:bg-accent ${
+						glassesOn ? "text-primary" : "text-muted-foreground hover:text-foreground"
+					}`}
+				>
+					<GlassesIcon className="size-3.5" />
+				</button>
+				<button
+					type="button"
 					onClick={() => onSetEngine(engine === "layered" ? "cubism" : "layered")}
-					title={engine === "layered" ? "当前：36 层活体立绘（点击切换到 Live2D Cubism .moc3）" : "当前：Live2D Cubism（点击切回 36 层活体立绘）"}
+					title={engine === "layered" ? "当前：WebGL 2.5D 柔体引擎（点击切换 Live2D Cubism .moc3）" : "当前：Live2D Cubism（点击切回 WebGL 2.5D 柔体引擎）"}
 					data-testid="companion-engine-toggle"
 					className={`flex size-6 items-center justify-center rounded transition-colors hover:bg-accent ${
 						engine === "cubism" ? "text-primary" : "text-muted-foreground hover:text-foreground"
@@ -573,8 +655,11 @@ export function CompanionPanel({
 					speechPulse={speechPulse}
 					effect={effect}
 					effectTick={effectTick}
+					glassesOn={glassesOn}
 					audioLevelRef={tts?.audioLevelRef}
 					onTap={onTap}
+					onTapZone={handleZoneTap}
+					onHeadPatComplete={() => onHeadPatComplete?.()}
 					className="min-h-0 flex-1"
 				/>
 			) : (
@@ -583,6 +668,8 @@ export function CompanionPanel({
 					expression={expression}
 					speaking={effectiveSpeaking}
 					audioLevelRef={tts?.audioLevelRef}
+					onTapZone={handleZoneTap}
+					onHeadPatComplete={() => onHeadPatComplete?.()}
 					onSwitchToLayered={() => onSetEngine("layered")}
 					onChangeModelUrl={onSetCubismUrl}
 					className="min-h-0 flex-1"
@@ -614,10 +701,22 @@ export function CompanionPanel({
 						</span>
 					)}
 				</div>
-				<span className="inline-flex items-center gap-1 font-mono text-[10px] text-muted-foreground">
-					<SparklesIcon className="size-3 text-primary" />
-					Lv.{levelInfo.level}
-				</span>
+				<div className="flex items-center gap-2">
+					<button
+						type="button"
+						onClick={() => onOpenFocus?.()}
+						title={`羁绊 ${bondInfo.title}（点击进入特写互动）`}
+						data-testid="companion-bond-badge"
+						className="inline-flex items-center gap-1 rounded-full bg-rose-500/12 px-1.5 py-0.5 text-[10px] font-medium text-rose-500 transition-colors hover:bg-rose-500/20"
+					>
+						<HeartIcon className="size-2.5 fill-current" />
+						{bondInfo.title}
+					</button>
+					<span className="inline-flex items-center gap-1 font-mono text-[10px] text-muted-foreground">
+						<SparklesIcon className="size-3 text-primary" />
+						Lv.{levelInfo.level}
+					</span>
+				</div>
 			</div>
 
 			{/* Subtle XP progress bar */}
@@ -656,33 +755,41 @@ export function CompanionPanel({
 
 	if (isFloating) {
 		return (
+			<>
+				{!focusOpen && (
+					<aside
+						data-testid="companion-floating"
+						aria-label="AI 伴学老师悬浮窗"
+						style={{
+							right: `${floatPos.right}px`,
+							bottom: `${floatPos.bottom}px`,
+							width: `${floatPreset.w}px`,
+							height: `${floatPreset.h}px`,
+						}}
+						className="fixed z-30 flex flex-col overflow-hidden rounded-2xl border border-border/80 bg-card/85 shadow-xl backdrop-blur-md"
+					>
+						{headerBar}
+						{stageBody}
+						{motivationFooter}
+					</aside>
+				)}
+				{focusModal}
+			</>
+		);
+	}
+
+	return (
+		<>
 			<aside
-				data-testid="companion-floating"
-				aria-label="AI 伴学老师悬浮窗"
-				style={{
-					right: `${floatPos.right}px`,
-					bottom: `${floatPos.bottom}px`,
-					width: `${floatPreset.w}px`,
-					height: `${floatPreset.h}px`,
-				}}
-				className="fixed z-30 flex flex-col overflow-hidden rounded-2xl border border-border/80 bg-card/85 shadow-xl backdrop-blur-md"
+				data-testid="companion-docked-panel"
+				aria-label="AI 伴学老师侧栏"
+				className="flex h-full w-[264px] shrink-0 flex-col border-l border-border bg-background/95 xl:w-[300px]"
 			>
 				{headerBar}
 				{stageBody}
 				{motivationFooter}
 			</aside>
-		);
-	}
-
-	return (
-		<aside
-			data-testid="companion-docked-panel"
-			aria-label="AI 伴学老师侧栏"
-			className="flex h-full w-[264px] shrink-0 flex-col border-l border-border bg-background/95 xl:w-[300px]"
-		>
-			{headerBar}
-			{stageBody}
-			{motivationFooter}
-		</aside>
+			{focusModal}
+		</>
 	);
 }

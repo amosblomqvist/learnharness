@@ -5,6 +5,8 @@ import {
 	AudioLinesIcon,
 	FlameIcon,
 	FootprintsIcon,
+	GlassesIcon,
+	Maximize2Icon,
 	PanelRightIcon,
 	PauseIcon,
 	SquareIcon,
@@ -16,29 +18,37 @@ import {
 	EXPRESSION_BY_ID,
 	createInitialRoamState,
 	deriveRoamActivity,
+	hitTestCompanionZone,
 	isOverlappingAvoidZone,
 	stepCompanionRoam,
 	type CompanionAvoidZone,
 	type CompanionEffect,
 	type CompanionExpression,
+	type CompanionHitZone,
+	type CompanionLiveTouchState,
 	type CompanionMotionSnapshot,
 	type CompanionRenderEngine,
 	type CompanionStats,
 } from "@/src/core";
-import { LayeredCompanionCanvas } from "./layered-canvas";
+import {
+	DEFAULT_COMPANION_VIEWPORT,
+	LayeredCompanionCanvas,
+	clientPointToVirtual,
+} from "./layered-canvas";
 import { CubismCompanionCanvas } from "./cubism-canvas";
 import type { LocalTtsController } from "./use-local-tts";
 
 export const ROAM_SIZE_PRESETS = [
-	{ id: "sm", label: "小", w: 164, h: 202 },
-	{ id: "md", label: "中", w: 212, h: 260 },
-	{ id: "lg", label: "大", w: 264, h: 324 },
+	{ id: "sm", label: "小", w: 172, h: 240 },
+	{ id: "md", label: "中", w: 220, h: 306 },
+	{ id: "lg", label: "大", w: 274, h: 382 },
 ] as const;
 
 export interface CompanionRoamStageProps {
 	engine: CompanionRenderEngine;
 	muted: boolean;
 	cubismUrl: string;
+	glassesOn: boolean;
 	roamPaused: boolean;
 	roamSizeIdx: number;
 	stats: CompanionStats;
@@ -56,9 +66,13 @@ export interface CompanionRoamStageProps {
 	onCycleRoamSize: () => void;
 	onSetEngine: (engine: CompanionRenderEngine) => void;
 	onToggleMuted: () => void;
+	onToggleGlasses: () => void;
+	onOpenFocus: () => void;
 	onSetCubismUrl: (url: string) => void;
 	onDismissBubble: () => void;
 	onTap: () => void;
+	onTapZone: (zone: CompanionHitZone) => void;
+	onHeadPatComplete: () => void;
 }
 
 function isEditableElement(el: Element | null): el is HTMLElement {
@@ -89,6 +103,7 @@ export function CompanionRoamStage({
 	engine,
 	muted,
 	cubismUrl,
+	glassesOn,
 	roamPaused,
 	roamSizeIdx,
 	stats,
@@ -106,9 +121,12 @@ export function CompanionRoamStage({
 	onCycleRoamSize,
 	onSetEngine,
 	onToggleMuted,
+	onToggleGlasses,
+	onOpenFocus,
 	onSetCubismUrl,
 	onDismissBubble,
-	onTap,
+	onTapZone,
+	onHeadPatComplete,
 }: CompanionRoamStageProps) {
 	const safeSizeIdx = Math.max(0, Math.min(ROAM_SIZE_PRESETS.length - 1, roamSizeIdx));
 	const preset = ROAM_SIZE_PRESETS[safeSizeIdx]!;
@@ -139,6 +157,15 @@ export function CompanionRoamStage({
 		facing: -1,
 		facingScale: -1,
 		dragImpulse: 0,
+	});
+	const touchRef = useRef<CompanionLiveTouchState>({
+		zone: null,
+		headPatProgress: 0,
+		headPatVelocity: 0,
+		cheekPinchSide: null,
+		cheekPinchDx: 0,
+		cheekPinchDy: 0,
+		pressStrength: 0,
 	});
 
 	const livePropsRef = useRef({
@@ -317,46 +344,141 @@ export function CompanionRoamStage({
 		return () => cancelAnimationFrame(rafId);
 	}, []);
 
-	// Direct horizontal drag on the teacher figure (click without drag triggers tap reaction)
+	// Smart gesture splitter: head/cheek touch = head-pat rubbing / cheek squish; body drag = move along podium
 	const dragMetaRef = useRef<{
 		pointerId: number;
+		mode: "move" | "head_pat" | "cheek_pinch" | "glasses_tap";
+		zone: CompanionHitZone;
 		startClientX: number;
+		startClientY: number;
 		startActorX: number;
 		lastClientX: number;
 		lastTime: number;
+		rubDistance: number;
+		patCompleted: boolean;
 		moved: boolean;
 	} | null>(null);
 
 	const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
 		if (e.button !== 0) return;
 		if ((e.target as HTMLElement).closest("button")) return;
+		const actor = actorRef.current;
+		const mirrorSign: 1 | -1 = motionRef.current.facingScale > 0 ? -1 : 1;
+		const zone: CompanionHitZone =
+			(actor
+				? hitTestCompanionZone(
+						clientPointToVirtual(actor, e.clientX, e.clientY, DEFAULT_COMPANION_VIEWPORT, mirrorSign).vx,
+						clientPointToVirtual(actor, e.clientX, e.clientY, DEFAULT_COMPANION_VIEWPORT, mirrorSign).vy,
+						glassesOn,
+					)
+				: null) ?? "body";
+
+		const mode: "move" | "head_pat" | "cheek_pinch" | "glasses_tap" =
+			zone === "head"
+				? "head_pat"
+				: zone === "cheek_l" || zone === "cheek_r"
+					? "cheek_pinch"
+					: zone === "glasses"
+						? "glasses_tap"
+						: "move";
+
 		e.currentTarget.setPointerCapture(e.pointerId);
 		dragMetaRef.current = {
 			pointerId: e.pointerId,
+			mode,
+			zone,
 			startClientX: e.clientX,
+			startClientY: e.clientY,
 			startActorX: roamStateRef.current.x,
 			lastClientX: e.clientX,
 			lastTime: performance.now(),
+			rubDistance: 0,
+			patCompleted: false,
 			moved: false,
 		};
+
+		if (mode === "head_pat") {
+			touchRef.current = {
+				zone: "head",
+				headPatProgress: 0.08,
+				headPatVelocity: 0,
+				cheekPinchSide: null,
+				cheekPinchDx: 0,
+				cheekPinchDy: 0,
+				pressStrength: 0.85,
+			};
+		} else if (mode === "cheek_pinch") {
+			touchRef.current = {
+				zone,
+				headPatProgress: 0,
+				headPatVelocity: 0,
+				cheekPinchSide: zone === "cheek_l" ? "l" : "r",
+				cheekPinchDx: zone === "cheek_l" ? 8 : -8,
+				cheekPinchDy: 4,
+				pressStrength: 0.9,
+			};
+		}
 	};
 
 	const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
 		const meta = dragMetaRef.current;
 		if (!meta || meta.pointerId !== e.pointerId) return;
-		const totalDx = e.clientX - meta.startClientX;
-		if (!meta.moved && Math.abs(totalDx) > 6) {
-			meta.moved = true;
-			draggingRef.current = true;
-			setDragging(true);
-		}
-		if (!meta.moved) return;
 
 		const now = performance.now();
 		const stepDt = Math.max(0.008, (now - meta.lastTime) / 1000);
 		const stepDx = e.clientX - meta.lastClientX;
+		const totalDx = e.clientX - meta.startClientX;
+		const totalDy = e.clientY - meta.startClientY;
 		meta.lastClientX = e.clientX;
 		meta.lastTime = now;
+
+		if (!meta.moved && Math.hypot(totalDx, totalDy) > 6) {
+			meta.moved = true;
+			if (meta.mode === "move") {
+				draggingRef.current = true;
+				setDragging(true);
+			}
+		}
+
+		if (meta.mode === "head_pat") {
+			meta.rubDistance += Math.abs(stepDx);
+			const progress = Math.max(0, Math.min(1, meta.rubDistance / 185));
+			touchRef.current = {
+				zone: "head",
+				headPatProgress: progress,
+				headPatVelocity: Math.max(-1, Math.min(1, stepDx / (stepDt * 300))),
+				cheekPinchSide: null,
+				cheekPinchDx: 0,
+				cheekPinchDy: 0,
+				pressStrength: 1,
+			};
+			if (progress >= 1 && !meta.patCompleted) {
+				meta.patCompleted = true;
+				onHeadPatComplete();
+			}
+			return;
+		}
+
+		if (meta.mode === "cheek_pinch") {
+			const rect = actorRef.current?.getBoundingClientRect();
+			const scale = rect
+				? Math.min(rect.width / DEFAULT_COMPANION_VIEWPORT.w, rect.height / DEFAULT_COMPANION_VIEWPORT.h)
+				: 0.3;
+			const vdx = totalDx / Math.max(scale, 0.15);
+			const vdy = totalDy / Math.max(scale, 0.15);
+			touchRef.current = {
+				zone: meta.zone,
+				headPatProgress: 0,
+				headPatVelocity: 0,
+				cheekPinchSide: meta.zone === "cheek_l" ? "l" : "r",
+				cheekPinchDx: Math.max(-28, Math.min(28, vdx * 0.65)),
+				cheekPinchDy: Math.max(-22, Math.min(22, vdy * 0.65)),
+				pressStrength: 1,
+			};
+			return;
+		}
+
+		if (meta.mode !== "move" || !meta.moved) return;
 
 		const vw = window.innerWidth;
 		const pad = 16;
@@ -381,14 +503,26 @@ export function CompanionRoamStage({
 		if (e.currentTarget.hasPointerCapture(e.pointerId)) {
 			e.currentTarget.releasePointerCapture(e.pointerId);
 		}
-		if (meta.moved) {
+		touchRef.current = {
+			zone: null,
+			headPatProgress: 0,
+			headPatVelocity: 0,
+			cheekPinchSide: null,
+			cheekPinchDx: 0,
+			cheekPinchDy: 0,
+			pressStrength: 0,
+		};
+
+		if (meta.mode === "move" && meta.moved) {
 			draggingRef.current = false;
 			setDragging(false);
-			// Let her rest where the user dropped her for ~6s before resuming strolls
 			roamStateRef.current.pauseRemaining = 6.0;
 			roamStateRef.current.phase = "pausing";
 		} else if (!cancelled) {
-			onTap();
+			if (meta.mode === "head_pat" && meta.patCompleted) {
+				return;
+			}
+			onTapZone(meta.zone);
 		}
 	};
 
@@ -562,6 +696,28 @@ export function CompanionRoamStage({
 
 					<button
 						type="button"
+						onClick={onOpenFocus}
+						title="进入近景特写互动（摸头 / 捏脸 / 羁绊 / 装扮）"
+						data-testid="companion-roam-focus-toggle"
+						className="flex size-6 items-center justify-center rounded-full text-rose-500 transition-colors hover:bg-rose-500/15 hover:text-rose-400"
+					>
+						<Maximize2Icon className="size-3.5" />
+					</button>
+
+					<button
+						type="button"
+						onClick={onToggleGlasses}
+						title={glassesOn ? "摘下眼镜" : "戴上眼镜"}
+						data-testid="companion-roam-glasses-toggle"
+						className={`flex size-6 items-center justify-center rounded-full transition-colors hover:bg-accent ${
+							glassesOn ? "text-primary" : "text-muted-foreground hover:text-foreground"
+						}`}
+					>
+						<GlassesIcon className="size-3.5" />
+					</button>
+
+					<button
+						type="button"
 						onClick={onCycleDockMode}
 						title="切换到右侧伴学栏（漫步讲台 → 右侧栏 → 悬浮窗）"
 						data-testid="companion-dock-toggle"
@@ -581,7 +737,7 @@ export function CompanionRoamStage({
 					</button>
 				</div>
 
-				{/* Character renderer (transparent frameless 36-layer live sprite or Cubism fallback) */}
+				{/* Character renderer (transparent frameless WebGL 2.5D engine or real Cubism runtime) */}
 				{engine === "layered" ? (
 					<LayeredCompanionCanvas
 						expression={expression}
@@ -589,8 +745,11 @@ export function CompanionRoamStage({
 						speechPulse={speechPulse}
 						effect={effect}
 						effectTick={effectTick}
+						glassesOn={glassesOn}
 						audioLevelRef={tts?.audioLevelRef}
 						motionRef={motionRef}
+						externalTouchRef={touchRef}
+						interactiveZones={false}
 						frameless
 						className="h-full w-full"
 					/>
@@ -601,6 +760,8 @@ export function CompanionRoamStage({
 							expression={expression}
 							speaking={effectiveSpeaking}
 							audioLevelRef={tts?.audioLevelRef}
+							onTapZone={onTapZone}
+							onHeadPatComplete={onHeadPatComplete}
 							onSwitchToLayered={() => onSetEngine("layered")}
 							onChangeModelUrl={onSetCubismUrl}
 							className="h-full w-full"

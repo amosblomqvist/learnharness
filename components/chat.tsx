@@ -2567,6 +2567,8 @@ export function Chat({
 					engine={companion.engine}
 					muted={companion.muted}
 					cubismUrl={companion.cubismUrl}
+					glassesOn={companion.glassesOn}
+					focusOpen={companion.focusOpen}
 					stats={companion.stats}
 					expression={companion.expression}
 					speaking={companion.speaking}
@@ -2584,9 +2586,14 @@ export function Chat({
 					onCycleRoamSize={companion.cycleRoamSize}
 					onSetEngine={companion.setEngine}
 					onToggleMuted={companion.toggleMuted}
+					onToggleGlasses={companion.toggleGlasses}
+					onOpenFocus={companion.openFocus}
+					onCloseFocus={companion.closeFocus}
 					onSetCubismUrl={companion.setCubismUrl}
 					onDismissBubble={companion.dismissBubble}
 					onTap={companion.handleTap}
+					onTapZone={companion.handleTapZone}
+					onHeadPatComplete={companion.handleHeadPatComplete}
 					onPreviewExpression={companion.triggerPreviewExpression}
 				/>
 

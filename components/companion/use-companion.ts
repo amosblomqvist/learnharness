@@ -5,12 +5,17 @@ import {
 	INITIAL_COMPANION_STATS,
 	analyzeStreamingText,
 	extractAssistantStreamSnapshot,
+	normalizeCompanionStats,
+	reactToGlassesToggle,
+	reactToHeadPatComplete,
 	reactToPracticeOutcome,
 	reactToQuizAnswer,
 	reactToTap,
+	reactToZoneTap,
 	type CompanionDockMode,
 	type CompanionEffect,
 	type CompanionExpression,
+	type CompanionHitZone,
 	type CompanionReaction,
 	type CompanionRenderEngine,
 	type CompanionStats,
@@ -31,6 +36,7 @@ interface CompanionPrefs {
 	cubismUrl: string;
 	roamPaused: boolean;
 	roamSizeIdx: number;
+	glassesOn: boolean;
 }
 
 const DEFAULT_PREFS: CompanionPrefs = {
@@ -41,6 +47,7 @@ const DEFAULT_PREFS: CompanionPrefs = {
 	cubismUrl: "/companion/cubism/model.model3.json",
 	roamPaused: false,
 	roamSizeIdx: 1,
+	glassesOn: true,
 };
 
 function isValidDockMode(v: unknown): v is CompanionDockMode {
@@ -67,9 +74,9 @@ function readCompanionPrefs(): CompanionPrefs {
 					typeof parsed.roamSizeIdx === "number" && Number.isFinite(parsed.roamSizeIdx)
 						? Math.max(0, Math.min(2, Math.floor(parsed.roamSizeIdx)))
 						: DEFAULT_PREFS.roamSizeIdx,
+				glassesOn: typeof parsed.glassesOn === "boolean" ? parsed.glassesOn : DEFAULT_PREFS.glassesOn,
 			};
 		}
-		// Migrate v1 user preferences (engine, muted, cubismUrl, open) while upgrading default mode to "roam"
 		const rawV1 = window.localStorage.getItem(LEGACY_PREFS_KEY);
 		if (rawV1) {
 			const legacy = JSON.parse(rawV1) as Partial<CompanionPrefs>;
@@ -78,7 +85,8 @@ function readCompanionPrefs(): CompanionPrefs {
 				open: typeof legacy.open === "boolean" ? legacy.open : DEFAULT_PREFS.open,
 				engine: legacy.engine === "cubism" ? "cubism" : "layered",
 				muted: typeof legacy.muted === "boolean" ? legacy.muted : DEFAULT_PREFS.muted,
-				cubismUrl: typeof legacy.cubismUrl === "string" && legacy.cubismUrl ? legacy.cubismUrl : DEFAULT_PREFS.cubismUrl,
+				cubismUrl:
+					typeof legacy.cubismUrl === "string" && legacy.cubismUrl ? legacy.cubismUrl : DEFAULT_PREFS.cubismUrl,
 				dockMode: "roam",
 			};
 		}
@@ -88,14 +96,14 @@ function readCompanionPrefs(): CompanionPrefs {
 	}
 }
 
-function readJsonStorage<T>(key: string, fallback: T): T {
-	if (typeof window === "undefined") return fallback;
+function readStatsStorage(): CompanionStats {
+	if (typeof window === "undefined") return INITIAL_COMPANION_STATS;
 	try {
-		const raw = window.localStorage.getItem(key);
-		if (!raw) return fallback;
-		return { ...fallback, ...(JSON.parse(raw) as Partial<T>) };
+		const raw = window.localStorage.getItem(STATS_KEY);
+		if (!raw) return INITIAL_COMPANION_STATS;
+		return normalizeCompanionStats(JSON.parse(raw) as Partial<CompanionStats>);
 	} catch {
-		return fallback;
+		return INITIAL_COMPANION_STATS;
 	}
 }
 
@@ -114,8 +122,9 @@ export function useCompanion({ chatId, messages, status, busy, audioSpeaking = f
 	const [prefs, setPrefs] = useState<CompanionPrefs>(DEFAULT_PREFS);
 	const [stats, setStats] = useState<CompanionStats>(INITIAL_COMPANION_STATS);
 	const [hydrated, setHydrated] = useState(false);
+	const [focusOpen, setFocusOpen] = useState(false);
 
-	// Reaction override (quiz right/wrong, practice conclude, manual preview, tap)
+	// Reaction override (quiz right/wrong, practice conclude, manual preview, touch zones)
 	const [overrideExpr, setOverrideExpr] = useState<CompanionExpression | null>(null);
 	const [bubble, setBubble] = useState<string | null>(null);
 	const [effect, setEffect] = useState<CompanionEffect>("none");
@@ -127,6 +136,7 @@ export function useCompanion({ chatId, messages, status, busy, audioSpeaking = f
 	const lastTextLenRef = useRef(0);
 	const seenConcludeIdRef = useRef<string | null>(null);
 	const tapCountRef = useRef(0);
+	const cheekBurstRef = useRef<{ count: number; lastTs: number }>({ count: 0, lastTs: 0 });
 	const mutedRef = useRef(prefs.muted);
 	mutedRef.current = prefs.muted;
 	const onBubbleRef = useRef(onBubble);
@@ -135,7 +145,7 @@ export function useCompanion({ chatId, messages, status, busy, audioSpeaking = f
 	// Hydrate prefs & stats on mount (hydration-safe)
 	useEffect(() => {
 		setPrefs(readCompanionPrefs());
-		setStats(readJsonStorage(STATS_KEY, INITIAL_COMPANION_STATS));
+		setStats(readStatsStorage());
 		setHydrated(true);
 	}, []);
 
@@ -161,7 +171,7 @@ export function useCompanion({ chatId, messages, status, busy, audioSpeaking = f
 	const latestMessagesRef = useRef(messages);
 	latestMessagesRef.current = messages;
 
-	// Reset stream tracking when switching sessions (avoid replaying old conclude reactions)
+	// Reset stream tracking when switching sessions
 	useEffect(() => {
 		const snap = extractAssistantStreamSnapshot(latestMessagesRef.current);
 		lastTextLenRef.current = snap.textLength;
@@ -190,7 +200,6 @@ export function useCompanion({ chatId, messages, status, busy, audioSpeaking = f
 		}, reaction.durationMs);
 	}, []);
 
-	// Cleanup timers
 	useEffect(() => {
 		return () => {
 			if (overrideTimerRef.current) clearTimeout(overrideTimerRef.current);
@@ -236,14 +245,71 @@ export function useCompanion({ chatId, messages, status, busy, audioSpeaking = f
 		applyReaction(reaction);
 	}, [stats, applyReaction]);
 
+	const handleTapZone = useCallback(
+		(zone: CompanionHitZone) => {
+			tapCountRef.current += 1;
+			const now = Date.now();
+			let consecutiveCheekPokes = 0;
+			if (zone === "cheek_l" || zone === "cheek_r") {
+				if (now - cheekBurstRef.current.lastTs < 6500) {
+					cheekBurstRef.current.count += 1;
+				} else {
+					cheekBurstRef.current.count = 1;
+				}
+				cheekBurstRef.current.lastTs = now;
+				consecutiveCheekPokes = cheekBurstRef.current.count;
+			}
+			setStats((prev) => {
+				const { stats: next, reaction } = reactToZoneTap(zone, prev, {
+					seed: tapCountRef.current,
+					consecutiveCheekPokes,
+					nowMs: now,
+				});
+				applyReaction(reaction);
+				return next;
+			});
+		},
+		[applyReaction],
+	);
+
+	const handleHeadPatComplete = useCallback(() => {
+		tapCountRef.current += 1;
+		const now = Date.now();
+		setStats((prev) => {
+			const { stats: next, reaction } = reactToHeadPatComplete(prev, now, tapCountRef.current);
+			applyReaction(reaction);
+			return next;
+		});
+	}, [applyReaction]);
+
+	const toggleGlasses = useCallback(() => {
+		tapCountRef.current += 1;
+		setPrefs((prev) => {
+			const nextOn = !prev.glassesOn;
+			const reaction = reactToGlassesToggle(nextOn, tapCountRef.current);
+			applyReaction(reaction);
+			return { ...prev, glassesOn: nextOn };
+		});
+	}, [applyReaction]);
+
 	const triggerPreviewExpression = useCallback(
 		(expr: CompanionExpression) => {
+			const eff: CompanionEffect =
+				expr === "happy"
+					? "sparkle"
+					: expr === "bliss" || expr === "shy"
+						? "heart_burst"
+						: expr === "confident"
+							? "glasses_glint"
+							: expr === "encourage" || expr === "pout"
+								? "warm_glow"
+								: "none";
 			applyReaction({
 				expression: expr,
-				effect: expr === "happy" ? "sparkle" : expr === "encourage" ? "warm_glow" : "none",
-				sfx: expr === "happy" ? "correct" : "tap",
+				effect: eff,
+				sfx: expr === "happy" ? "correct" : expr === "bliss" ? "pat" : expr === "confident" ? "glint" : "tap",
 				bubble: null,
-				durationMs: 4000,
+				durationMs: 4200,
 			});
 		},
 		[applyReaction],
@@ -271,6 +337,8 @@ export function useCompanion({ chatId, messages, status, busy, audioSpeaking = f
 		cubismUrl: prefs.cubismUrl,
 		roamPaused: prefs.roamPaused,
 		roamSizeIdx: prefs.roamSizeIdx,
+		glassesOn: prefs.glassesOn,
+		focusOpen,
 		stats,
 		expression,
 		speaking,
@@ -282,16 +350,20 @@ export function useCompanion({ chatId, messages, status, busy, audioSpeaking = f
 		setOpen: (open: boolean) => setPrefs((p) => ({ ...p, open })),
 		toggleOpen: () => setPrefs((p) => ({ ...p, open: !p.open })),
 		setDockMode: (dockMode: CompanionDockMode) => setPrefs((p) => ({ ...p, dockMode })),
-		toggleDockMode: () =>
-			setPrefs((p) => ({ ...p, dockMode: nextDockMode(p.dockMode) })),
+		toggleDockMode: () => setPrefs((p) => ({ ...p, dockMode: nextDockMode(p.dockMode) })),
 		toggleRoamPaused: () => setPrefs((p) => ({ ...p, roamPaused: !p.roamPaused })),
 		cycleRoamSize: () => setPrefs((p) => ({ ...p, roamSizeIdx: (p.roamSizeIdx + 1) % 3 })),
 		setEngine: (engine: CompanionRenderEngine) => setPrefs((p) => ({ ...p, engine })),
 		toggleMuted: () => setPrefs((p) => ({ ...p, muted: !p.muted })),
 		setCubismUrl: (cubismUrl: string) => setPrefs((p) => ({ ...p, cubismUrl })),
+		toggleGlasses,
+		openFocus: () => setFocusOpen(true),
+		closeFocus: () => setFocusOpen(false),
 		dismissBubble: () => setBubble(null),
 		notifyQuizAnswer,
 		handleTap,
+		handleTapZone,
+		handleHeadPatComplete,
 		triggerPreviewExpression,
 	};
 }
