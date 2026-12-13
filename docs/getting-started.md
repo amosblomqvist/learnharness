@@ -67,6 +67,16 @@ In **Chains**, use a folder row's **New subfolder** button to name a child folde
 
 The graph stores propositions and reasoning chains with source provenance, **not mastery scores**. A proposition's presence is not proof that you understood or retained it. Automatic session extraction can be disabled independently of graph rendering.
 
+### Session extraction coverage
+
+**Uncovered tokens** estimate how much of the teacher's visible text in a session is still waiting to be processed for the graph. Your messages and answers, quiz blocks, the teacher's private reasoning, and tool results are excluded from the count. Practice sessions are excluded from extraction.
+
+With **Extraction** enabled, LearnHarness checks that session's uncovered tokens at the end of each turn. If the count reaches the **Extraction chunk budget**, LearnHarness attempts to start extraction in the background. The default is **4,096 tokens**, adjustable under **Settings → Graph**. Each session has its own count, and time spent studying has no effect on it.
+
+The coverage ring shows the amount of pending text relative to that limit. With the default budget, 2,000 uncovered tokens fill about half the ring. A full ring means the pending text reached the threshold. The ring can be full before any nodes are created.
+
+To process pending text below the threshold, right-click the session in the sidebar and choose **Extract**.
+
 ## Data, privacy, and usage
 
 Chats, graph records, settings, and credentials live on your machine. Packaged desktop data normally lives under:
