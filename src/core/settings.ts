@@ -13,7 +13,10 @@
  * records simply lack the new keys. `version` is a PRIVATE schema counter
  * for BREAKING shape changes only (field renamed / meaning changed) —
  * unrelated to the app release version. Migrations live in the adapter
- * (src/store/settings.ts), not here.
+ * (src/store/settings.ts), not here. v2 (theme wave, phase 2): the v1
+ * appearance look overrides fold into a "<Active> (custom)" theme
+ * (core/theme-migration.ts); reads never write, the first save persists,
+ * and a failed theme write keeps the v1 keys for the next read.
  *
  * Sanitizer contract (mirrors render-settings.ts discipline): whatever
  * arrives from disk or the network passes through sanitizeUserSettings

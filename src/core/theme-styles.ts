@@ -41,8 +41,8 @@ export interface StyleDef {
 	id: ThemeStyle;
 	name: string;
 	tokens: StyleTokens;
-	/** CSS font-family values; null keeps the stylesheet's. The user's
-	 *  The theme's reading font wins over `prose`. */
+	/** CSS font-family values; null keeps the stylesheet's. The theme's
+	 *  `fonts.ui` / `fonts.reading` win when set. */
 	fonts: { ui: string | null; prose: string | null };
 	/** Color variables this style changes, computed from the palette's. */
 	deriveColors?: (vars: Record<string, string>, mode: ThemeMode) => Record<string, string>;

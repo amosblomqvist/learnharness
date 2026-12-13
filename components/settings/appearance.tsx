@@ -1,10 +1,11 @@
 "use client";
 /**
  * THE APPEARANCE APPLICATION (thin settings wave, 2026-09-19; theme wave,
- * 2026-11-04): the settings record's appearance section — the active
- * theme, the style, the color overrides, the type knobs — applied as RUNTIME CSS
- * variables on <html>, plus the `dark`/`light` class the theme declares
- * and the `data-style` attribute.
+ * 2026-11-04): the active theme (colors, style, fonts, heading weight,
+ * title face) and the record's personal appearance knobs, applied as
+ * RUNTIME CSS variables on <html>, plus the `dark`/`light` class the
+ * theme declares and the `data-style` attribute. Theme edits go through
+ * saveTheme (PATCH /api/themes/[id]) and apply without a catalog refetch.
  *
  * Why variables and not className swaps: every seam the settings touch was
  * built token-first (--background, --font-prose, --lh-ink-strong, …), so

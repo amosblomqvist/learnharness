@@ -1,10 +1,24 @@
 # Themes
 
-**Settings → Appearance → Theme** sets the app's UI palette.
+A theme owns the whole look of the app. **Settings → Appearance** picks it and edits it.
 LearnHarness ships eleven presets: Default (the original dark palette), Catppuccin
 Latte, Frappé, Macchiato and Mocha, Rosé Pine and Rosé Pine Dawn, Gruvbox Dark, Ivory, Pastel, and NvChad Onedark.
-Each theme declares whether it is dark or light. The native window background
-follows the effective background, including your override; native control symbols
+
+A theme holds:
+
+- a name, and whether it is dark or light (`mode`)
+- twelve colors (see the [table](#colors))
+- a style (see [Styles](#styles))
+- a reading font and an interface font
+- the heading weight, and whether session names use the serif face
+- `basedOn`, the preset it was copied from, or `null`
+
+The settings record keeps only personal choices in `appearance`: the active theme id
+(`theme`), reading font size, code ligatures, transcript width, adaptive questions,
+the compact session list and which blocks start expanded. Switching themes changes
+the whole look and leaves these alone.
+
+The native window background follows the theme's background; native control symbols
 choose a contrasting ink. Mermaid diagrams follow the theme's light/dark mode.
 Inline widgets take the active theme's colors and fonts as fixed tokens and are
 never color-inverted; see [inline widgets](architecture.md#inline-widgets). Demo
@@ -13,31 +27,45 @@ Generated figures keep their own colors and existing inversion controls. Plugins
 that use the app's CSS tokens inherit them; plugin-specific palettes and artwork
 are not rewritten.
 
-## Overriding single colors
+## Editing a theme
 
-The **Colors** block under the theme grid has one field per theme color. A filled
-field wins over the active theme; an empty field uses the theme's value, shown in
-its hint. Overrides are kept when you switch themes, so a background you like
-survives a change of palette. **Reset all** clears every override.
+Every field under the theme grid edits the active theme: the twelve colors, dark
+mode, the reading and interface fonts, the heading weight (100 to 900) and serif
+session names. Each change saves at once; hex fields save on blur or Enter.
 
-`background`, `bold` and `italic` keep their pre-theme settings keys
-(`appearance.background`, `mdRendering.boldColor`, `mdRendering.italicColor`), so
-values set in older versions keep working.
+Presets never change. The first edit of a preset saves a copy named
+"<Preset> (custom)" with the edit applied and selects it. If that name is taken, the
+copy becomes "<Preset> (custom) 2", then 3 and so on. Further edits go to the copy.
+Editing the preset again later makes another copy.
+
+A custom theme is edited in place. It shows a **Name** field; renaming changes the
+name only, the id (and file name) stays.
+
+When a custom theme has a `basedOn` preset, each color that differs from the
+preset shows a reset button, and **Reset all** restores every field that differs.
+Themes without `basedOn` (imported files) have no reset.
+
+Deleting a custom theme (the trash button on its card) removes its file. If it was
+the active theme, the app selects its `basedOn` preset, or Default when it has none.
+
+The `line` color (`border`) accepts a hex or `auto`. Empty or `auto` means the text
+color at 12%, the look every preset uses.
 
 ## Theme files
 
-**Export JSON** downloads the active theme with your overrides applied. Importing
-that file back reproduces what is on screen. **Import JSON** accepts a file in this
-shape:
+**Export JSON** downloads the active theme as a format 2 file, without `id` and `builtin`.
+Importing it back reproduces what is on screen. **Import JSON** saves the file as a
+new custom theme and leaves the active theme alone. A format 2 file:
 
 ```json
 {
+	"format": 2,
 	"name": "My Theme",
 	"mode": "dark",
 	"colors": {
 		"background": "#1e1e2e",
 		"surface": "#313244",
-		"border": "#45475a",
+		"border": "auto",
 		"text": "#cdd6f4",
 		"textMuted": "#a6adc8",
 		"accent": "#cba6f7",
@@ -47,19 +75,35 @@ shape:
 		"error": "#f38ba8",
 		"success": "#a6e3a1",
 		"warning": "#f9e2af"
-	}
+	},
+	"style": "default",
+	"fonts": { "ui": null, "reading": "Iowan Old Style" },
+	"headingWeight": 700,
+	"sessionNameSerif": true,
+	"basedOn": "catppuccin-mocha"
 }
 ```
 
-All twelve colors are required, as `#rgb` or `#rrggbb` hex. `mode` is `"dark"` or
-`"light"`. A file with a missing or invalid key is refused, and the error names
-the key.
+Every key is required. Colors are `#rgb` or `#rrggbb` hex; `border` may also be
+`"auto"`. A font is a family name, or `null` for the style's default.
+`headingWeight` is an integer from 100 to 900. `basedOn` is a theme id or `null`.
+Unknown keys are dropped. A file with a missing or invalid key is refused, and the
+error names the key. A file with a `format` newer than 2 is refused with a message
+to update the app.
+
+A file without `format` is format 1 (older exports: `name`, `mode` and the twelve
+colors). It still imports and reads, upgraded on the way in: style `default`, both
+fonts `null`, heading weight 900, serif session names, `basedOn: null`. Its `border`
+becomes `"auto"`, because format 1 painted lines only from a user override. A
+format 1 file with `"borderOverride": true` keeps its border hex as the line color.
+
+### Colors
 
 | Key | Where it shows |
 |---|---|
 | `background` | Page background |
 | `surface` | Cards, popovers, inputs; hover states derive from it |
-| `border` | Borders and input outlines |
+| `border` | Borders and input outlines; `"auto"` = the text color at 12% |
 | `text` | Body text |
 | `textMuted` | Secondary text and hints |
 | `accent` | Focus rings, toggles, the selected theme card |
@@ -72,19 +116,65 @@ the key.
 
 ## Where custom themes live
 
-Imported themes are saved as `<id>.json` in the `themes/` folder of the app data
+Custom themes are saved as `<id>.json` in the `themes/` folder of the app data
 directory (`data/themes/` in a development checkout, or under Electron `userData`
 in the desktop app). The id is a slug of the name; a name that collides with an
 existing theme gets a `-2`, `-3`… suffix. Preset ids are reserved.
 
-Removing the active custom theme switches back to Default and keeps your overrides.
 If the selected file is removed or becomes invalid outside the app, the UI falls
 back to Default; the next appearance save also repairs the saved selection, so
-font and other appearance edits remain available.
+other appearance edits keep working.
+
+## Theme API
+
+`GET /api/themes` lists the presets, then the custom themes. `POST /api/themes`
+imports a file and returns `201 { theme }`. `PATCH /api/themes/[id]` edits a theme
+and `DELETE /api/themes/[id]` removes a custom one, returning `{ theme, active }`.
+Route headers in `app/api/themes/` have the details.
+
+A PATCH body sets each key it carries: `name`, `mode`, `style`, `colors` (any subset
+of the twelve), `fonts` (`ui`, `reading`), `headingWeight`, `sessionNameSerif`. A
+`reset` list names fields to restore from the `basedOn` preset, for example
+`{ "reset": ["colors.accent", "fonts.ui"] }`. A field cannot be set and reset in
+one body. `null` only ever means "the style's font", never "reset". The merged
+theme goes through the import validator, so an edit cannot store what an import
+would refuse (400 naming the field, nothing written).
+
+A custom id is edited in place: `200 { theme, created: false }`. A preset id makes
+a new copy, selects it in the settings record and returns
+`201 { theme, created: true }`; later edits must target the copy's id.
+[`src/core/theme-patch.ts`](../src/core/theme-patch.ts) has the full encoding.
+
+## Settings v2 migration
+
+Before settings version 2, `appearance` held look overrides on top of the active
+theme: `background`, `colors.*`, `mdRendering` bold/italic colors and heading
+weight, `fontFamily`, `sessionNameSerif` and `style`. Version 2 removes them. A v1
+record whose overrides change what renders gets a copy of its active theme with the
+overrides applied, named "<Active> (custom)", and that copy becomes the active theme. What
+renders does not change. Any other record only loses the keys.
+
+The copy's `basedOn` is the active preset, so Reset restores the preset the user
+started from. When the active theme was already custom, the copy keeps that theme's
+`basedOn`.
+
+Reading the record never writes. A read returns the v2 view, and serves the copy
+from memory until its file exists. The first settings save (or theme edit) writes
+the theme file, then the record with version 2. A crash between the two leaves an
+identical file, which the next run reuses instead of making a duplicate. If the
+theme file cannot be written, that save keeps the v1 look keys and theme id on
+disk, and the next read tries again. The code is in
+[`src/core/theme-migration.ts`](../src/core/theme-migration.ts) and
+`src/store/settings.ts`.
+
+The desktop shell reads the window background from disk before it creates a window. It reads
+format 1 and 2 theme files (including `"auto"` borders), and for a v1 record still
+honours the legacy `appearance.background` override
+([`electron/appearance-chrome.cjs`](../electron/appearance-chrome.cjs)).
 
 ## Styles
 
-A style sets the shape of the UI: radii, border width, shadows, blur, motion and fonts. A palette (the theme above) sets its colors. The two are independent: the user picks both (the style picker appears once a second style exists). The choice is saved as `appearance.style` in the settings record, never in theme files; an absent or unknown id resolves to `default`. Styles live in [`src/core/theme-styles.ts`](../src/core/theme-styles.ts) (`THEME_STYLE_IDS`, `THEME_STYLES`). Today only Default exists.
+A style sets the shape of the UI: radii, border width, shadows, blur, motion and default fonts. A theme names its style in the `style` field, next to its colors. An absent or unknown id resolves to `default`. Styles live in [`src/core/theme-styles.ts`](../src/core/theme-styles.ts) (`THEME_STYLE_IDS`, `THEME_STYLES`). Today only Default exists, so Settings hides the style picker; it appears once a second style exists.
 
 ### Tokens
 
@@ -106,13 +196,20 @@ Derived tokens in `:root` follow the base ones, so a square or instant style rea
 
 ### Pipeline
 
-`styledThemeVars(theme, appearance)` is the one source of the CSS variables on `<html>`: the palette's colors with overrides, then the style's `deriveColors` output, then every `--lh-<key>` token, then the style fonts. The server's first paint (`readThemeBoot` in `src/server/theme-boot.ts`, used by `app/layout.tsx`) and the live `AppearanceProvider` (`appearanceVars` in `components/settings/appearance.tsx`) both call it, so they cannot disagree. Both also set `data-style="<id>"` on `<html>`.
+The CSS variables on `<html>` come from four functions:
+
+- `themeVars(colors, mode)` (`src/core/themes.ts`) maps the twelve colors to the shadcn and `--lh-*` color variables. A `border` of `"auto"` paints lines as `AUTO_LINE`, the text color at 12%.
+- `styledThemeVars(theme)` (`src/core/theme-styles.ts`) is the whole theme: `themeVars`, then the style's `deriveColors` output, then every `--lh-<key>` token, then `--font-ui`, `--font-prose`, `--font-title` and `--lh-heading-weight` (see [Fonts](#fonts)).
+- `appearanceVars(personal, theme)` (`components/settings/appearance.tsx`) is `styledThemeVars(theme)` plus the personal variables: `--lh-prose-size`, `--lh-code-ligatures` and `--lh-transcript-max`.
+- `readThemeBoot()` (`src/server/theme-boot.ts`) reads the record and the selected theme file and returns `{ appearance, theme, style, vars }`, with `vars = styledThemeVars(theme)`. `app/layout.tsx` puts them on `<html>` for the first paint.
+
+The first paint and the live `AppearanceProvider` call the same `styledThemeVars`, so they cannot disagree, and the first paint already has the theme's fonts and heading weight. The personal variables arrive when the provider mounts. Both set `data-style="<id>"` on `<html>`.
 
 The vars are inline on `<html>`, and an inline declaration beats every stylesheet rule for the same variable. A token value therefore belongs in the registry: a `:root[data-style=…]` rule that sets `--lh-radius-md` is silently ignored. Stylesheet rules under `data-style` are for what is not a token: selectors, `@supports`, and the surface role variables below. The `:root` values in `app/globals.css` are only fallbacks and must equal the Default style's (`tests/themes.test.ts` pins them).
 
 ### Fonts
 
-`fonts.ui` sets `--font-ui` (the chrome); `fonts.prose` sets `--font-prose` (lessons, inputs). `null` keeps the stylesheet's (JetBrains Mono for UI, Source Sans 3 for prose). The user's reading font (`appearance.fontFamily`) wins over `fonts.prose`. Code stays JetBrains Mono in every style.
+The theme's `fonts.ui` sets `--font-ui` (the chrome) and `fonts.reading` sets `--font-prose` (lessons, inputs), each with the bundled face as fallback. A `null` theme font falls back to the style's `fonts.ui` / `fonts.prose`, and a `null` there keeps the stylesheet's (JetBrains Mono for UI, Source Sans 3 for prose). `sessionNameSerif: false` sets `--font-title` to the reading font; `true` keeps CMU Serif. `headingWeight` lands as `--lh-heading-weight`. Code stays JetBrains Mono in every style.
 
 ### Surface roles
 
@@ -132,9 +229,9 @@ A role owns the background, the backdrop filter and, for floating and raised, th
 
 ### Adding a style
 
-1. Add the id to `THEME_STYLE_IDS` and an entry to `THEME_STYLES` with `id`, `name`, every token and `fonts`. The style picker is added to Settings once a second style exists.
+1. Add the id to `THEME_STYLE_IDS` and an entry to `THEME_STYLES` with `id`, `name`, every token and `fonts`. Settings shows the style picker once a second style exists.
 2. Optional: `deriveColors(vars, mode)` returns only the color variables the style changes, computed from the palette's (for example a translucent `--card`). Never hard-code a palette color.
 3. Optional: structural rules go in a stylesheet scoped to `:root[data-style="<id>"]`, imported from `app/globals.css`: role variables, a glass backdrop filter with an `@supports` fallback, a brutalist hover invert. Tokens never go there (see [Pipeline](#pipeline)).
 4. Pills: a style that squares pills sets `radius-pill`; components do not change. See [pill buttons, In the app](pill-buttons.md#in-the-app).
-5. Tests: `tests/themes.test.ts` checks every style defines every token; add a case for its fonts or `deriveColors`. `tests/settings-store.test.ts` and `tests/settings.test.ts` cover the setting; extend them if the new id needs a case.
+5. Tests: `tests/themes.test.ts` checks every style defines every token; add a case for its fonts or `deriveColors`. `tests/themes.test.ts` and `tests/themes-api.test.tsx` cover the `style` field of theme files; extend them if the new id needs a case.
 6. Check it in the running app (the `run` skill) in a dark and a light palette: settings, chat, a dialog, a popover, the sidebar. Take screenshots.

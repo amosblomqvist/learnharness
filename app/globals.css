@@ -192,7 +192,7 @@
 	   --lh-prose-size.) */
 	/* --font-prose and --font-title live in the NON-inline @theme below:
 	   their utilities must read the runtime variables, not bake in the
-	   defaults and bypass the Appearance reading-font/serif overrides. */
+	   defaults and bypass the theme's reading font and title face. */
 	--text-xs: 11px;
 	--text-xs--line-height: 1.4;
 	--text-sm: 12.5px;
@@ -920,9 +920,9 @@ body {
 	display: none;
 }
 
-/* Runtime font contracts: the style may set the UI family; Appearance
-   overrides the reading family and, independently, whether titles use serif
-   or the reading family. Non-inline utilities read these vars; JetBrains
+/* Runtime font contracts: the theme (or its style) may set the UI and
+   reading families and, independently, whether titles use serif or the
+   reading family (docs/themes.md, Fonts). Non-inline utilities read these vars; JetBrains
    Mono and Source Sans 3 remain the default/loading faces. */
 @theme {
 	--font-ui: var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace;

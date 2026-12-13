@@ -8,10 +8,13 @@
  * style, fonts, heading weight and session-name face (file format 2;
  * format-1 files, colors and mode only, upgrade on read). Built-in
  * presets live here; custom ones are JSON files under
- * config.THEMES_DIR (the ThemeStore port). The settings record names the
- * active theme by id and carries per-color OVERRIDES that survive every
- * theme switch (owner ruling: losing user config is worse than an odd
- * combination).
+ * config.THEMES_DIR (the ThemeStore port).
+ *
+ * A theme owns the whole look (phase 2): the settings record names the
+ * active theme by id and keeps only personal settings (reading size,
+ * ligatures, transcript width, …). Customising a preset saves a copy,
+ * "<Preset> (custom)" with `basedOn` = the preset; presets never change.
+ * See docs/themes.md.
  */
 
 
