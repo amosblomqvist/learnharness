@@ -108,7 +108,9 @@ export function nativeSideLessonHandoff(messages: readonly LhMessage[], thread: 
 		const end = starts[index + 1] ?? retained.length;
 		const parts: string[] = [];
 		while (archive[cursor] && archive[cursor]!.index < start + end) parts.push(archive[cursor++]!.text);
-		return parts.length ? [{ timestamp: retained[end - 1]!.timestamp, text: parts.join("\n\n") }] : [];
+		// Use the last visible archive entry, not a trailing private summary
+		// or assessment already reserved separately from this turn.
+		return parts.length ? [{ timestamp: messages[archive[cursor - 1]!.index]!.timestamp, text: parts.join("\n\n") }] : [];
 	});
 	return { lessonContext: [assessment, anchor].filter(Boolean).join("\n\n"), lessonTurns };
 }

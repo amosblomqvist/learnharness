@@ -197,6 +197,21 @@ test("the shared budget reserves exact calls and results, lesson state and summa
 	assert.deepEqual(withoutQuote, projected.filter(entry => entry.kind !== "lesson turn"));
 });
 
+test("records with no handoff contribution do not move an ordinary turn ahead of a newer quoted lesson", () => {
+	const old = [input("old input"), reply("old response " + "p".repeat(4096))];
+	const options = { maxBytes: 1024, lessonTurns: [{ timestamp: 4, text: "newer quoted lesson" }] };
+	const expected = selectAcpHistoryHandoff(old, options);
+	assert.deepEqual(entries(expected), [{ role: "host context", kind: "lesson turn", content: "newer quoted lesson" }]);
+	const invisible = [
+		{ ...summary, customType: "plan-block" as const, content: "UI only" },
+		{ ...assistant, stopReason: "stop" as const, content: [{ type: "thinking" as const, thinking: "private thinking only" }] },
+	];
+	for (const record of invisible) {
+		assert.deepEqual(selectAcpHistoryHandoff([...old, { ...record, timestamp: 3 }], options), expected);
+		assert.deepEqual(selectAcpHistoryHandoff([...old, { ...record, timestamp: 5 }], options), expected);
+	}
+});
+
 test("bounded resume keeps the exact historical answer for a restored call, without duplication", () => {
 	const newest = [input("newest"), reply("newest answer")];
 	const history = [answer, reply("large intervening reply " + "p".repeat(4096)), pending, ...newest];

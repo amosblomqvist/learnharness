@@ -178,6 +178,15 @@ export function acpHistoryTurnStarts(messages: readonly AgentMessage[]): number[
 	return starts;
 }
 
+function projectedTurnTimestamp(messages: readonly AgentMessage[], start: number, end: number, prepared?: PreparedInput): number | undefined {
+	for (let i = end - 1; i >= start; i--) {
+		const message = messages[i]!;
+		// A summary can be rendered as context, but does not date a turn.
+		if (message.role === "custom" && message.customType === "compaction") continue;
+		if (historyEntry(message, prepared)) return message.timestamp;
+	}
+}
+
 /** Select from the split canonical prefix, never from the current input.
  * Follow the ordinary provider's compaction cut and marker projection, but
  * give the renderer only real tool occurrences, not wire-only pair repairs.
@@ -226,11 +235,18 @@ export function selectAcpHistoryHandoff(history: readonly AgentMessage[], option
 	const lessonTurns = options.lessonTurns ?? [];
 	let latestLessonTurn = lessonTurns.length - 1;
 	let kept = messages.length;
+	let datedThrough = -1;
+	let timestamp: number | undefined;
 	while (starts.length || latestLessonTurn >= 0) {
-		// The helper's own conversation and the quoted lesson keep their
-		// internal order. Compare their newest remaining turns by time.
+		// Preserve each conversation's order. Only compare its last visible
+		// contribution with the newest remaining quote, never a raw tail.
 		const quoted = lessonTurns[latestLessonTurn];
-		if (quoted && (!starts.length || quoted.timestamp > messages[kept - 1]!.timestamp)) {
+		const start = starts.at(-1);
+		if (quoted && start !== undefined && datedThrough !== kept) {
+			timestamp = projectedTurnTimestamp(messages, start, kept, options.preparedInput);
+			datedThrough = kept;
+		}
+		if (quoted && (start === undefined || (timestamp !== undefined && quoted.timestamp > timestamp))) {
 			const line = historyLine({ role: "host context", kind: "lesson turn", content: quoted.text });
 			if (line.bytes > remaining) break;
 			turns.push([line]);
@@ -238,7 +254,8 @@ export function selectAcpHistoryHandoff(history: readonly AgentMessage[], option
 			latestLessonTurn--;
 			continue;
 		}
-		const start = starts.pop()!;
+		if (start === undefined) break;
+		starts.pop();
 		const turn: Line[] = [];
 		let cost = 0;
 		for (let i = start; i < kept && cost <= remaining; i++) {

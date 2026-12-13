@@ -198,6 +198,34 @@ test("a switched side thread gets the safe open problem across compaction, not i
 	assert.doesNotMatch(wire, /Private solution witness|Private handoff summary|Teach me|A public lesson/);
 });
 
+test("a late private compaction marker cannot evict newer side history from the handoff", { timeout: 10_000 }, async () => {
+	async function prompt(lateMarker: boolean) {
+		const { id, anchor } = newSideChat();
+		const [preCut, lesson] = chatStore.getChat(id)!.messages;
+		const kept = { ...newUserMessage("A large prior chapter"), timestamp: 1 };
+		const old = { ...createAssistantSnapshot(earlierEngine("Unused").model), id: "old-answer", timestamp: 3, stopReason: "stop" as const,
+			content: [{ type: "text" as const, text: "Old chapter 👋 ".repeat(24_000) }] };
+		const history = [{ ...preCut!, timestamp: 0 }, kept, { ...lesson!, timestamp: 2 }, old];
+		chatStore.saveMessages(id, history);
+		const prior = await sideDone(await sideService(earlierEngine("Earlier side answer")).ask(id, { anchor, text: "Earlier side question", quotes: [] }));
+		const marker = newCompactionMarker("Private handoff summary", { firstKeptMessageId: kept.id, tokensBefore: 1, at: new Date().toISOString() });
+		chatStore.saveMessages(id, [...history, { ...marker, timestamp: lateMarker ? Date.parse(prior.messages.at(-1)!.at) + 1 : 4 }]);
+
+		const next = fixture(selected, "Current side answer");
+		const input = "Current side follow-up";
+		const done = await sideDone(await sideService(selected, next.run).ask(id, { threadId: prior.id, text: input, quotes: [], requestId: "side-follow-up" }));
+		assert.equal(done.messages.at(-1)?.error, undefined);
+		assertCurrentInput(next.requests(), input);
+		return next.requests().find(request => request.method === "session/prompt")!.prompt;
+	}
+
+	const early = await prompt(false);
+	const late = await prompt(true);
+	assert.match(JSON.stringify(early), /Earlier side answer/);
+	assert.doesNotMatch(JSON.stringify(early), /Old chapter|Private handoff summary/);
+	assert.deepEqual(late, early);
+});
+
 test("a large main lesson evicts whole old turns without blocking a native side handoff", { timeout: 10_000 }, async () => {
 	const { id, anchor } = newSideChat();
 	const prior = await sideDone(await sideService(earlierEngine("Earlier side answer")).ask(id, { anchor, text: "Earlier side question", quotes: [] }));
