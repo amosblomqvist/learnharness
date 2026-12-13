@@ -175,6 +175,28 @@ test("whole-turn selection does not cut between a call and a later historical re
 	assert.deepEqual(selectAcpHistoryHandoff([...first, ...second, ...newest], { maxBytes: 1024 }), renderAcpHistoryHandoff(newest));
 });
 
+test("the shared budget reserves exact calls and results, lesson state and summary before optional lesson turns", () => {
+	const owner = { ...assistant, id: "answered-owner", content: [...assistant.content, { type: "text" as const, text: "optional prose " + "p".repeat(4096) }] };
+	const history = [input("before cut"), input("kept"), owner, answer, compaction("safe summary", "kept")];
+	const quoted = { text: "recent quoted lesson turn", timestamp: 6 };
+	const options = {
+		requiredToolCallOccurrences: [{ messageId: owner.id, contentIndex: 2, toolCallId: answer.toolCallId, toolName: answer.toolName }],
+		requiredResults: new Set([answer]), lessonContext: "redacted live lesson state",
+		lessonTurns: [{ text: "older quoted lesson " + "z".repeat(4096), timestamp: 4 }, quoted],
+	};
+	const cargo = selectAcpHistoryHandoff(history, { ...options, maxBytes: 1024 });
+	const projected = entries(cargo);
+	assert(projected.some(entry => entry.kind === "lesson turn" && entry.content === quoted.text));
+	const encoded = JSON.stringify(cargo);
+	assert.match(encoded, /redacted live lesson state/);
+	assert.match(encoded, /safe summary/);
+	assert.match(encoded, /Because x - 0 = x\./);
+	assert.doesNotMatch(encoded, /optional prose|older quoted lesson/);
+	const exact = Buffer.byteLength(encoded);
+	const withoutQuote = entries(selectAcpHistoryHandoff(history, { ...options, maxBytes: exact - 1 }));
+	assert.deepEqual(withoutQuote, projected.filter(entry => entry.kind !== "lesson turn"));
+});
+
 test("bounded resume keeps the exact historical answer for a restored call, without duplication", () => {
 	const newest = [input("newest"), reply("newest answer")];
 	const history = [answer, reply("large intervening reply " + "p".repeat(4096)), pending, ...newest];

@@ -27,10 +27,12 @@ import { CLAUDE_CODE_PROVIDER } from "./claude-code/constants.ts";
 import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
 import { createAppAgent } from "./app-agent.ts";
 import type { AcpFrontendOptions, RunAcpBinary } from "./antigravity/acp-agent.ts";
-import type { SideChatMessage } from "../core/contracts/chat.ts";
+import { acpHistoryTurnStarts, type AcpHistoryHandoffOptions } from "./antigravity/handoff.ts";
+import type { SideChatMessage, SideChatThread } from "../core/contracts/chat.ts";
+import type { LhMessage } from "../core/native-messages.ts";
 import { providerEventObserver } from "./provider-events.ts";
 import { PATHS } from "../../config.ts";
-import { sideQuestionText, type SideModelTurn } from "../core/side-chat.ts";
+import { sideAnchorContext, sideChatLessonHandoff, sideQuestionText, type SideModelTurn } from "../core/side-chat.ts";
 import type { PiEngine } from "./models.ts";
 import { readPromptOverride } from "./prompt-segments.ts";
 
@@ -91,6 +93,24 @@ export function sideNativeMessages(messages: readonly SideChatMessage[], engine:
 			stopReason: message.error !== undefined ? "error" : message.stopped ? "aborted" : "stop",
 		} satisfies AssistantMessage & { sideMessageId: string; sideAt: string; sideModel?: string };
 	});
+}
+
+/** Reuse the ordinary side model's safe view before applying any budget.
+ * Reserve the visible live assessment (never the key), plus the explicit
+ * anchor if new or still retained. Ordinary lesson turns are quoted context. */
+export function nativeSideLessonHandoff(messages: readonly LhMessage[], thread: SideChatThread, first: boolean): Pick<AcpHistoryHandoffOptions, "lessonContext" | "lessonTurns"> {
+	const { start, assessment, archive } = sideChatLessonHandoff(messages);
+	const retained = messages.slice(start);
+	const anchor = first || retained.some(message => message.id === thread.anchor.messageId) ? sideAnchorContext(thread) : "";
+	const starts = acpHistoryTurnStarts(retained);
+	let cursor = 0;
+	const lessonTurns = starts.flatMap((_, index) => {
+		const end = starts[index + 1] ?? retained.length;
+		const parts: string[] = [];
+		while (archive[cursor] && archive[cursor]!.index < start + end) parts.push(archive[cursor++]!.text);
+		return parts.length ? [{ timestamp: retained[end - 1]!.timestamp, text: parts.join("\n\n") }] : [];
+	});
+	return { lessonContext: [assessment, anchor].filter(Boolean).join("\n\n"), lessonTurns };
 }
 
 function textOf(message: AssistantMessage): string {

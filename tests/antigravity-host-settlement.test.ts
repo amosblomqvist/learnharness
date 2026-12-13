@@ -250,6 +250,33 @@ test("no automatic fresh fallback after a native prompt is dispatched; an explic
  } finally { await closeLiveAcpSession(chat.id); }
 });
 
+test("fresh handoff keeps the entire answered sibling batch even if its assistant prose does not fit", { timeout: 20_000 }, async () => {
+ const chat = newSession();
+ const firstCall = fauxToolCall("ask_user_question", { question: "First sibling question" }, { id: "sibling-first" });
+ const secondCall = fauxToolCall("ask_user_question", { question: "Second sibling question" }, { id: "sibling-second" });
+ const firstResult = newAnswerResult(firstCall.id, firstCall.name, { kind: "ask", questionText: "First sibling question", dontKnow: false, answers: [], text: "Already saved sibling answer", answeredAt: new Date().toISOString() });
+ const read = fauxToolCall("read", { path: "fixture.txt" }, { id: "sibling-read" });
+ const readResult = { id: "read-result", role: "toolResult" as const, toolName: read.name, toolCallId: read.id, isError: false, content: [{ type: "text" as const, text: "Completed work from the same batch" }], timestamp: 0 };
+ const unrelated = { ...readResult, id: "wrong-result", toolName: "different_tool", content: [{ type: "text" as const, text: "Unrelated result with the same ID" }] };
+ const owner = { ...fauxAssistantMessage([read, firstCall, secondCall], { stopReason: "toolUse" }), id: "sibling-batch" };
+ owner.content.unshift({ type: "text", text: "Oversized optional assistant prose ".repeat(9000) });
+ try {
+   const prior = [newUserMessage("Open two sibling questions"), owner, readResult, unrelated, firstResult];
+   chatStore.saveMessages(chat.id, prior);
+   const before = readFileSync(promptLog, "utf8").length;
+   const continued = await continueWithNative(chat.id, questionAnswer(secondCall.id));
+   const wire = readFileSync(promptLog, "utf8").slice(before);
+   assert.match(wire, /Second sibling question/);
+   assert.match(wire, /First sibling question/);
+   assert.match(wire, /Already saved sibling answer/);
+   assert.match(wire, /Completed work from the same batch/);
+   assert.doesNotMatch(wire, /Oversized optional assistant prose|Unrelated result with the same ID/);
+   assert.equal(wire.split(continueText).length - 1, 1);
+   assert.deepEqual(continued.messages.slice(0, prior.length), prior);
+   assert.equal(continued.messages.filter(message => message.role === "toolResult" && message.toolCallId === secondCall.id).length, 1);
+ } finally { await closeLiveAcpSession(chat.id); }
+});
+
 test("a cold saved Antigravity question can be answered after losing its native reference", { timeout: 20_000 }, async () => {
  const chat = newSession();
  try {

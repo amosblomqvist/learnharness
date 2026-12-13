@@ -5,14 +5,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { Agent, AgentContext, AgentEvent, AgentMessage, AgentState, ThinkingLevel } from "@earendil-works/pi-agent-core";
-import type { Api, AssistantMessage, ImageContent, Model, StopReason, ToolCall, ToolResultMessage } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, ImageContent, JsonValue, Model, StopReason, ToolCall, ToolResultMessage } from "@earendil-works/pi-ai";
 
 import packageMetadata from "../../../package.json" with { type: "json" };
 import { PATHS } from "../../../config.ts";
 import { externalCliEnv } from "../../core/auth-env.ts";
 import { validAntigravityResume, type AntigravityResumeReference } from "../../core/antigravity-resume.ts";
 import { danglingQuestionOf, nativeAnswerContent, pluginQuestionResultMatches, pluginQuestionCallsOf, toLlmMessages, type LhMessage } from "../../core/native-messages.ts";
-import { readPluginQuestionMessageAnnotation, readPluginQuestionAnswer, readPluginQuestionCancellation, samePluginQuestionOccurrence, pluginQuestionCancellationText, type PluginQuestionAnswer, type PluginQuestionSnapshot } from "../../core/plugin-questions.ts";
+import { readPluginQuestionMessageAnnotation, readPluginQuestionAnswer, readPluginQuestionCancellation, samePluginQuestionOccurrence, pluginQuestionCancellationText, type PluginQuestionAnswer, type PluginQuestionOccurrence, type PluginQuestionSnapshot } from "../../core/plugin-questions.ts";
 import type { NativeAnnotatedQuestionAck } from "../plugin-question-tools.ts";
 import { QUESTION_TOOLS } from "../../core/pending.ts";
 import { markUnadmittedUsage } from "../subscription-request-cycle.ts";
@@ -416,6 +416,8 @@ export interface AcpFrontendOptions {
 	attestAnnotatedQuestionAck?: (assistant: AssistantMessage, call: ToolCall, result: unknown) => NativeAnnotatedQuestionAck | undefined;
 	/** Supplied only by the host's explicit answer operation. */
 	pendingExternalInput?: AcpPendingExternalInput;
+	/** Saved prepared arguments for that occurrence, not newly executed preparation. */
+	preparedExternalInput?: JsonValue;
 	/** Synchronous host acceptance of a staged, locally verified external answer.
 	 * Atomically accept the answer and invalidate the exact observed reference
 	 * (possibly missing on a fresh handoff). A thrown refusal leaves both unchanged. */
@@ -424,10 +426,15 @@ export interface AcpFrontendOptions {
 	 * excluding the SDK system message. Archived context is never appended
 	 * to the host transcript as a synthetic message. A durable host may omit
 	 * historical indices its ordinary model projection already excludes. */
-	historyHandoff?: { inputStart: number; lessonContext?: string; omitHistoryIndices?: ReadonlySet<number> };
+	historyHandoff?: {
+		inputStart: number;
+		omitHistoryIndices?: ReadonlySet<number>;
+		/** Main host's already validated sibling calls and real saved results. */
+		requiredBatch?: { calls: readonly PluginQuestionOccurrence[]; resultMessageIds: readonly string[] };
+	};
 	/** Side-thread host only: quote the lesson/anchor on first dispatch and
 	 * current working context on each dispatch, without inventing saved turns. */
-	sidePromptContext?: { before?: string; after?: string };
+	sidePromptContext?: { before?: string; after?: string; freshLesson?: () => Pick<AcpHistoryHandoffOptions, "lessonContext" | "lessonTurns"> };
 }
 
 type Listener = (event: AgentEvent, signal: AbortSignal) => void | Promise<void>;
@@ -657,13 +664,26 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			const handoffBlocks = (history: readonly AgentMessage[], input: readonly AgentMessage[], options: AcpHistoryHandoffOptions = {}): AcpContentBlock[] | undefined => {
 				const results = input.filter(message => message.role === "toolResult");
 				const pastCalls = new Set(history.flatMap(message => message.role === "assistant" ? message.content.flatMap(block => block.type === "toolCall" ? [block.id] : []) : []));
+				const batch = handoff?.requiredBatch;
+				const resultIds = new Set(batch?.resultMessageIds);
+				const requiredResults = new Set(options.requiredResults);
+				const foundResults = new Set<string>();
+				if (resultIds.size) for (const message of history) {
+					const id = (message as LhMessage).id;
+					if (message.role !== "toolResult" || !resultIds.has(id)) continue;
+					if (foundResults.has(id)) return;
+					foundResults.add(id);
+					requiredResults.add(message);
+				}
+				if (foundResults.size !== resultIds.size) return;
 				return selectAcpHistoryHandoff(history, {
 					...options,
+					requiredResults,
 					requiredToolCallIds: new Set(results.filter(message => pastCalls.has(message.toolCallId)).map(message => message.toolCallId)),
-					requiredToolCallOccurrences: results.flatMap(message => {
+					requiredToolCallOccurrences: [...(batch?.calls ?? []), ...results.flatMap(message => {
 						const occurrence = (message as LhMessage).lhQuestionOccurrence;
 						return occurrence && pastCalls.has(occurrence.toolCallId) ? [occurrence] : [];
-					}),
+					})],
 				});
 			};
 			let resumeBlocks: AcpContentBlock[] | undefined;
@@ -711,11 +731,15 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				const currentTail = canonical.slice(handoff.inputStart);
 				const currentInput = withoutFailedAssistants(currentTail).filter(message => !isCompaction(message));
 				if (currentInput.some(message => message.role === "assistant")) throw new Error("Antigravity could not separate the current input from its conversation history");
+				let preparedInput: AcpHistoryHandoffOptions["preparedInput"];
 				if (opts.pendingExternalInput) {
 					const answer = currentInput[0];
-					if (!opts.beforeExternalInputMutation || !sameExternalInput(finalExternalCall(history, externalNames), opts.pendingExternalInput) || currentInput.length !== 1 || answer?.role !== "toolResult" || !sameExternalInput(answer, opts.pendingExternalInput) || answer.isError || !answer.content.some(block => block.type === "image" ? block.data.length > 0 : block.type === "text" && block.text.trim().length > 0)) throw new Error("Antigravity external input authority is no longer current");
+					const owner = withoutFailedAssistants(history).at(-1);
+					if (owner?.role !== "assistant" || opts.preparedExternalInput === undefined || !opts.beforeExternalInputMutation || !sameExternalInput(finalExternalCall(history, externalNames), opts.pendingExternalInput) || currentInput.length !== 1 || answer?.role !== "toolResult" || !sameExternalInput(answer, opts.pendingExternalInput) || answer.isError || !answer.content.some(block => block.type === "image" ? block.data.length > 0 : block.type === "text" && block.text.trim().length > 0)) throw new Error("Antigravity external input authority is no longer current");
+					const contentIndex = owner.content.findIndex(block => block.type === "toolCall" && block.id === answer.toolCallId && block.name === answer.toolName);
+					preparedInput = { message: owner, contentIndex, arguments: opts.preparedExternalInput };
 				}
-				const cargo = handoffBlocks(history, currentInput, { compactionTail: currentTail, lessonContext: handoff.lessonContext ?? opts.sidePromptContext?.before });
+				const cargo = handoffBlocks(history, currentInput, { compactionTail: currentTail, lessonContext: opts.sidePromptContext?.before, ...opts.sidePromptContext?.freshLesson?.(), preparedInput });
 				if (!cargo) throw new Error("The required Antigravity handoff context does not fit or its pending input is no longer available");
 				return prompt(currentInput, cargo);
 			};

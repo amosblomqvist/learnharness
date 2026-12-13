@@ -59,8 +59,8 @@ import { sideChats, type SideChatService } from "./side-chat.ts";
 import { ANTIGRAVITY_SIDE_CONTEXT_BUDGET_ERROR, SIDE_CONTEXT_BUDGET_ERROR, nativeSideBudget, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
 import { registerTurn, rememberTurnFailure, unregisterTurn } from "./turn-runs.ts";
 import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
-import { hasProbeDone, hasUnresolvedQuestion, pendingPluginQuestionOf, pluginQuestionCallsOf, questionCallsOf } from "../core/native-messages.ts";
-import { samePluginQuestionOccurrence } from "../core/plugin-questions.ts";
+import { hasProbeDone, hasUnresolvedQuestion, isNeutralTailMarker, pendingPluginQuestionOf, pluginQuestionCallsOf, pluginQuestionResultMatches, questionCallsOf } from "../core/native-messages.ts";
+import { readPluginQuestionMessageAnnotation, samePluginQuestionOccurrence, type PluginQuestionOccurrence } from "../core/plugin-questions.ts";
 import { composeInstructions } from "../agent/teacher-agent.ts";
 import { ensureCompacted, kickCompaction, effectiveThresholdTokens, projectedContextTokens, compactionInFlight } from "./compaction.ts";
 import { COMPACTION_RESERVE_TOKENS } from "../core/compaction.ts";
@@ -109,6 +109,53 @@ function connectionBackgroundAllowed(provider: string): boolean {
 
 function settlementErrorText(error: unknown): string {
 	return error instanceof TurnPersistenceError || error instanceof NativePoseSettlementError ? error.message : "An error occurred.";
+}
+
+/** A final learner result can wake a whole tool batch, not just its call.
+ * Supply exact source occurrences and already-saved results to ACP; the new
+ * result stays in current input, outside the bounded historical handoff. */
+function nativeAnswerBatch(messages: readonly LhMessage[], input: TurnInput, appends: readonly LhMessage[]) {
+	const submitted = appends[0];
+	if (appends.length !== 1 || submitted?.role !== "toolResult") return;
+	let target: PluginQuestionOccurrence | undefined;
+	if (input.type === "answer") {
+		const pending = questionCallsOf(messages).find(call => call.status === "answerable");
+		if (pending?.toolCallId === submitted.toolCallId && pending.tool === submitted.toolName) {
+			target = { messageId: pending.messageId, contentIndex: pending.contentIndex, toolCallId: pending.toolCallId, toolName: pending.tool };
+		}
+	} else if (input.type === "plugin-question-answer") {
+		target = pendingPluginQuestionOf(messages)?.occurrence;
+		if (!target || !submitted.lhQuestionOccurrence || !samePluginQuestionOccurrence(target, submitted.lhQuestionOccurrence)) return;
+	}
+	if (!target) return;
+	const ownerAt = messages.findIndex(message => message.id === target.messageId);
+	const owner = messages[ownerAt];
+	if (owner?.role !== "assistant") return;
+
+	const tail = messages.slice(ownerAt + 1);
+	// Legacy results have no occurrence annotation. Bind them only within
+	// the adjacent batch, modulo the same neutral markers as continuation.
+	const end = tail.findIndex(message => message.role !== "toolResult" && !isNeutralTailMarker(message));
+	const adjacent = end < 0 ? tail : tail.slice(0, end);
+	const calls: PluginQuestionOccurrence[] = [];
+	const resultMessageIds: string[] = [];
+	for (const [contentIndex, call] of owner.content.entries()) {
+		if (call.type !== "toolCall") continue;
+		const occurrence = { messageId: owner.id, contentIndex, toolCallId: call.id, toolName: call.name };
+		if (samePluginQuestionOccurrence(occurrence, target)) {
+			calls.push(occurrence);
+			continue;
+		}
+		const annotation = readPluginQuestionMessageAnnotation(owner, contentIndex);
+		const bound = annotation.status === "posed" || annotation.status === "unreadable";
+		const results = bound ? tail.filter(result => pluginQuestionResultMatches(result, occurrence, annotation))
+			: adjacent.filter(result => result.role === "toolResult" && result.toolCallId === call.id && result.toolName === call.name &&
+				!result.lhQuestionOccurrence && (result.isError || (annotation.status === "absent" && (!(QUESTION_TOOLS as readonly string[]).includes(call.name) || result.details != null))));
+		if (results.length !== 1 || (!bound && owner.content.some((other, index) => index !== contentIndex && other.type === "toolCall" && other.id === call.id && other.name === call.name))) continue;
+		calls.push(occurrence);
+		resultMessageIds.push(results[0]!.id);
+	}
+	return { calls, resultMessageIds };
 }
 
 const jobRunner = createJobRunner({
@@ -744,6 +791,7 @@ export async function handleChatInput(
 			: savedCount;
 		return agentMessages.slice(0, boundary).filter(message => (message as { role: string }).role !== "system").length;
 	};
+	const requiredBatch = nativeAcp ? nativeAnswerBatch(record.messages, input, appends) : undefined;
 	const agentOpts: AgentBuildOptions = {
 		pluginContributions,
 		engine,
@@ -753,7 +801,7 @@ export async function handleChatInput(
 			acpResume: {
 				resume: stores.chatStore.getChat(chatId)?.antigravityResume,
 				invalidateResume: () => stores.chatStore.saveAntigravityResume(chatId),
-				historyHandoff: { inputStart: nativeInputStart() },
+				historyHandoff: { inputStart: nativeInputStart(), requiredBatch },
 			},
 			onNativePromptDispatched: (messages) => {
 				// Each actual ACP prompt admits its own snapshot, including

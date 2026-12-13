@@ -1,5 +1,5 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { AssistantMessage, ImageContent, TextContent } from "@earendil-works/pi-ai";
+import type { AssistantMessage, ImageContent, JsonValue, TextContent } from "@earendil-works/pi-ai";
 import { activeCompactionOf, keptIndexFor } from "../../core/compaction.ts";
 import { toLlmMessages, type LhMarkerMessage, type LhMessage } from "../../core/native-messages.ts";
 import { pluginQuestionOccurrenceKey, type PluginQuestionOccurrence } from "../../core/plugin-questions.ts";
@@ -16,17 +16,19 @@ function historyContent(content: Content): string | string[] {
 	return typeof content === "string" ? content : content.map(part => part.type === "image" ? IMAGE_OMITTED : part.text);
 }
 
-function assistantEntry(message: AssistantMessage, onlyCalls?: ReadonlySet<number>): object | undefined {
+type PreparedInput = { message: AssistantMessage; contentIndex: number; arguments: JsonValue };
+
+function assistantEntry(message: AssistantMessage, onlyCalls?: ReadonlySet<number>, prepared?: PreparedInput): object | undefined {
 	const content = message.content.flatMap((part, index): object[] => {
 		if (onlyCalls && !onlyCalls.has(index)) return [];
 		if (part.type === "text") return part.text ? [{ type: "text", text: part.text }] : [];
-		if (part.type === "toolCall") return [{ type: "tool call", id: part.id, name: part.name, arguments: part.arguments }];
+		if (part.type === "toolCall") return [{ type: "tool call", id: part.id, name: part.name, arguments: prepared?.message === message && prepared.contentIndex === index ? prepared.arguments : part.arguments }];
 		return []; // No hidden thinking or provider signatures.
 	});
 	return content.length ? { role: "assistant", stopReason: message.stopReason, content } : undefined;
 }
 
-function historyEntry(message: AgentMessage): object | undefined {
+function historyEntry(message: AgentMessage, prepared?: PreparedInput): object | undefined {
 	switch (message.role) {
 		case "user":
 		case "custom": {
@@ -40,7 +42,7 @@ function historyEntry(message: AgentMessage): object | undefined {
 				: { role: "host context", kind: (message as LhMarkerMessage).customType, content };
 		}
 		case "assistant":
-			return assistantEntry(message);
+			return assistantEntry(message, undefined, prepared);
 		case "toolResult":
 			// Preserve actual occurrences, including learner answers and
 			// cancellations, but never invent a result for a pending call.
@@ -108,6 +110,10 @@ export interface AcpHistoryHandoffOptions {
 	requiredResults?: ReadonlySet<AgentMessage>;
 	/** Required model-facing lesson state, projected by the caller (e.g. side lesson). */
 	lessonContext?: string;
+	/** Optional spoiler-safe side lesson, already grouped by canonical turns. */
+	lessonTurns?: readonly { timestamp: number; text: string }[];
+	/** Exact fresh managed input occurrence; use its already-saved prepared arguments. */
+	preparedInput?: PreparedInput;
 }
 
 function occurrenceKey(message: AssistantMessage, index: number, call: { id: string; name: string }): string {
@@ -136,7 +142,7 @@ function requiredLines(messages: readonly AgentMessage[], options: AcpHistoryHan
 				calls.add(contentIndex);
 			}
 		}
-		if (calls.size) lines.set(index, historyLine(assistantEntry(message, calls)!));
+		if (calls.size) lines.set(index, historyLine(assistantEntry(message, calls, options.preparedInput)!));
 	}
 	if (foundIds.size === ids.size && !occurrences.size && !results.size) return lines;
 }
@@ -144,7 +150,7 @@ function requiredLines(messages: readonly AgentMessage[], options: AcpHistoryHan
 /** Cut at a learner input after the preceding response, keeping queued
  * inputs, custom context and tool traffic together. Do not cut between a
  * call and its result even when a parked question was answered later. */
-function turnStarts(messages: readonly AgentMessage[]): number[] {
+export function acpHistoryTurnStarts(messages: readonly AgentMessage[]): number[] {
 	const starts = [0];
 	const callStarts = new Map<string, number>();
 	const occurrences = new Map<string, number>();
@@ -191,12 +197,18 @@ export function selectAcpHistoryHandoff(history: readonly AgentMessage[], option
 		(message.role !== "assistant" || (message.stopReason !== "aborted" && message.stopReason !== "error")) &&
 		(!summaryMarker || message.role !== "custom" || message.customType !== "compaction"));
 
+	// Every host uses the same priority: exact pending call/validated batch
+	// first, necessary lesson state second, then any safe summary, then turns.
 	const required = requiredLines(messages, options);
 	if (!required) return; // Never recover a required entry from before the active cut.
-	const lesson = options.lessonContext && historyLine({ role: "host context", kind: "lesson", content: options.lessonContext });
-	let remaining = cap - HEADER_BYTES - (lesson ? lesson.bytes : 0);
+	let remaining = cap - HEADER_BYTES;
 	for (const line of required.values()) remaining -= line.bytes;
-	if (remaining < 0 && (lesson || required.size)) return;
+	if (remaining < 0 && required.size) return;
+	const lesson = options.lessonContext && historyLine({ role: "host context", kind: "lesson", content: options.lessonContext });
+	if (lesson) {
+		if (lesson.bytes > remaining) return;
+		remaining -= lesson.bytes;
+	}
 
 	const summaryEntry = summaryMarker ? historyEntry(summaryMarker) : undefined;
 	const summary = summaryEntry ? historyLine(summaryEntry) : undefined;
@@ -210,12 +222,27 @@ export function selectAcpHistoryHandoff(history: readonly AgentMessage[], option
 	// Reserve only the exact calls/results. If their full turns also fit,
 	// replace the reserved lines with the full entries rather than duplicating.
 	const turns: Line[][] = [];
+	const starts = messages.length ? acpHistoryTurnStarts(messages) : [];
+	const lessonTurns = options.lessonTurns ?? [];
+	let latestLessonTurn = lessonTurns.length - 1;
 	let kept = messages.length;
-	for (const start of turnStarts(messages).reverse()) {
+	while (starts.length || latestLessonTurn >= 0) {
+		// The helper's own conversation and the quoted lesson keep their
+		// internal order. Compare their newest remaining turns by time.
+		const quoted = lessonTurns[latestLessonTurn];
+		if (quoted && (!starts.length || quoted.timestamp > messages[kept - 1]!.timestamp)) {
+			const line = historyLine({ role: "host context", kind: "lesson turn", content: quoted.text });
+			if (line.bytes > remaining) break;
+			turns.push([line]);
+			remaining -= line.bytes;
+			latestLessonTurn--;
+			continue;
+		}
+		const start = starts.pop()!;
 		const turn: Line[] = [];
 		let cost = 0;
 		for (let i = start; i < kept && cost <= remaining; i++) {
-			const entry = historyEntry(messages[i]!);
+			const entry = historyEntry(messages[i]!, options.preparedInput);
 			if (!entry) continue;
 			const line = historyLine(entry);
 			cost += line.bytes - (required.get(i)?.bytes ?? 0);

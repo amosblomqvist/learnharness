@@ -80,6 +80,7 @@ function nativeRunInputStart(messages: readonly AgentMessage[]): number {
 
 interface StagedNativeAnswer {
 	proof: AcpPendingExternalInput;
+	preparedInput: JsonValue;
 	messages: AgentMessage[];
 	accept: (reference: AntigravityResumeReference | undefined) => void;
 	reject: (error: unknown) => void;
@@ -321,6 +322,7 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 					historyHandoff: { inputStart, ...(omitHistoryIndices.size ? { omitHistoryIndices } : {}) },
 					externalInputToolNames: inputToolNames(d),
 					pendingExternalInput: staged?.proof,
+					preparedExternalInput: staged?.preparedInput,
 					beforeExternalInputMutation: staged && (verified => {
 						active();
 						staged.accept(verified);
@@ -518,6 +520,9 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 				if (!accept(s, options)) return snapshot(s);
 				if (definition(s) !== d || !s.record.pending.includes(pending)) throw new Error("External input changed before admission");
 				requirePendingAuthority(s, d);
+				// Use the prepared arguments saved for this exact occurrence, not
+				// the raw call in canonical history or a new preparation callback.
+				const preparedInput = clone(pending.input) as JsonValue;
 				modelHistory(messages); // No unpaired earlier tool batch can ride a new native task.
 				const inputStart = canonicalHistory(s.record.messages).length;
 				// Snapshot plugin-authored formatter data and input identity before
@@ -528,7 +533,7 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 				const baseRecord = s.record;
 				return new Promise<PluginAgentSnapshot>((resolve, reject) => {
 					launch(s, d, stagedOptions.purpose ?? "user", inputStart, {
-						proof: nativeInput, messages: stagedMessages, committed: false, reject,
+						proof: nativeInput, preparedInput, messages: stagedMessages, committed: false, reject,
 						accept: observed => {
 							if (s.record !== baseRecord || !sameAntigravityResume(s.record.antigravityResume, observed)) throw new Error("External input changed before admission");
 							requirePendingAuthority(s, d);

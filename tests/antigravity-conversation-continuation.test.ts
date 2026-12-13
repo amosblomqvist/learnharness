@@ -170,6 +170,57 @@ for (const existingThread of [false, true]) {
 	});
 }
 
+test("a switched side thread gets the safe open problem across compaction, not its key or pre-cut prose", { timeout: 10_000 }, async () => {
+	const { id, anchor } = newSideChat();
+	const prior = await sideDone(await sideService(earlierEngine("Earlier side answer")).ask(id, { anchor, text: "Earlier side question", quotes: [] }));
+	const before = chatStore.getChat(id)!.messages;
+	const problem = { ...createAssistantSnapshot(earlierEngine("Unused").model), id: "open-problem", stopReason: "toolUse" as const,
+		content: [{ type: "toolCall" as const, id: "p1", name: "problem", arguments: { statement: "Open problem witness", modelSolution: "Private solution witness" } }] };
+	const kept = newUserMessage("Retained note for the open problem");
+	const history = [...before, problem, { id: "problem-ack", role: "toolResult" as const, content: [], toolCallId: "p1", toolName: "problem", isError: false, details: null, timestamp: Date.now() }, kept,
+		newCompactionMarker("Private handoff summary", { firstKeptMessageId: kept.id, tokensBefore: 1, at: new Date().toISOString() })];
+	chatStore.saveMessages(id, history);
+	const { sideChatLessonDocument } = await import("../src/core/side-chat.ts");
+	const visible = "### OPEN problem — the learner is working on it now (its solution is hidden from you)\n\nOpen problem witness";
+	assert.ok(sideChatLessonDocument(history).includes(visible));
+
+	const next = fixture(selected, "Current side answer");
+	const input = "What about the open problem?";
+	const done = await sideDone(await sideService(selected, next.run).ask(id, { threadId: prior.id, text: input, quotes: [] }));
+	assert.equal(done.messages.at(-1)?.error, undefined);
+	assertCurrentInput(next.requests(), input);
+	const prompt = next.requests().find(request => request.method === "session/prompt")?.prompt as { text: string }[];
+	const historyLines = prompt[0]!.text.split("\n").slice(1).map(line => JSON.parse(line));
+	assert.equal(historyLines.find(line => line.kind === "lesson")?.content, visible);
+	const wire = JSON.stringify(prompt);
+	assert.match(wire, /Retained note for the open problem/);
+	assert.equal(wire.match(/Open problem witness/g)?.length, 1);
+	assert.doesNotMatch(wire, /Private solution witness|Private handoff summary|Teach me|A public lesson/);
+});
+
+test("a large main lesson evicts whole old turns without blocking a native side handoff", { timeout: 10_000 }, async () => {
+	const { id, anchor } = newSideChat();
+	const prior = await sideDone(await sideService(earlierEngine("Earlier side answer")).ask(id, { anchor, text: "Earlier side question", quotes: [] }));
+	const record = chatStore.getChat(id)!;
+	const old = { ...createAssistantSnapshot(earlierEngine("Unused").model), id: "large-old-answer", stopReason: "stop" as const,
+		content: [{ type: "text" as const, text: 'Old chapter 👋 "\\'.repeat(24_000) }] };
+	const recent = { ...old, id: "recent-answer", content: [{ type: "text" as const, text: "Most recent lesson topic" }] };
+	chatStore.saveMessages(id, [newUserMessage("Unique start of the old turn"), old, ...record.messages, newUserMessage("What now?"), recent]);
+
+	const next = fixture(selected, "Current side answer");
+	const input = "Current side follow-up";
+	const done = await sideDone(await sideService(selected, next.run).ask(id, { threadId: prior.id, text: input, quotes: [] }));
+	assert.equal(done.messages.at(-1)?.error, undefined);
+	assertCurrentInput(next.requests(), input);
+	const prompt = next.requests().find(request => request.method === "session/prompt")?.prompt as { type: "text"; text: string }[];
+	assert.deepEqual(prompt.at(-1), { type: "text", text: `Side question: ${input}` });
+	const archive = JSON.stringify(prompt.slice(0, -1));
+	assert.ok(Buffer.byteLength(archive) <= 256 * 1024);
+	assert.match(archive, /Most recent lesson topic/);
+	assert.match(archive, /Earlier side answer/);
+	assert.doesNotMatch(archive, /Old chapter|Unique start of the old turn/);
+});
+
 test("side question admission does not load a native reference copied from another chat", { timeout: 10_000 }, async () => {
 	const source = newSideChat();
 	const first = fixture(original, "Source answer");
@@ -191,12 +242,12 @@ test("side question admission does not load a native reference copied from anoth
 
 type PluginService = ReturnType<typeof createPluginAgentService>;
 const definitionId = "fixture-managed";
-function pluginService(store: ReturnType<typeof createPluginAgentRecordStore>, engine: PiEngine, runAcp?: RunAcpBinary, inputTool = false, engineFor: () => PiEngine | Promise<PiEngine> = () => engine) {
+function pluginService(store: ReturnType<typeof createPluginAgentRecordStore>, engine: PiEngine, runAcp?: RunAcpBinary, inputTool = false, engineFor: () => PiEngine | Promise<PiEngine> = () => engine, prepareArguments?: () => { label: string }) {
 	const service = createPluginAgentService({ store, engineFor, runAcp });
 	service.register({
 		id: definitionId, instructions: "Help with this managed conversation.", model: { provider: engine.model.provider, id: engine.model.id },
 		...(inputTool ? { tools: [{ name: INPUT_TOOL, kind: "input", description: "Ask the learner to choose a value",
-			parameters: Type.Object({ label: Type.String() }), resultSchema: Type.String() }] } : {}),
+			parameters: Type.Object({ label: Type.String() }), resultSchema: Type.String(), prepareArguments }] } : {}),
 	});
 	return service;
 }
@@ -270,12 +321,12 @@ test("an explicit managed send leaves an old incomplete tool batch on disk but o
 	assert.deepEqual(store.get(id)!.messages.slice(0, -2), before.messages);
 });
 
-async function waitForInput(store: ReturnType<typeof createPluginAgentRecordStore>, existingNative: boolean) {
+async function waitForInput(store: ReturnType<typeof createPluginAgentRecordStore>, existingNative: boolean, prepareArguments?: () => { label: string }) {
 	const faux = createFauxCore({});
 	faux.appendResponses([fauxAssistantMessage(fauxToolCall(INPUT_TOOL, { label: "Choose a value" }), { stopReason: "toolUse" })]);
 	const nonNative = { model: faux.getModel(), level: "off" as const, streamFn: faux.streamSimple };
 	const pose = existingNative ? fixture(original, "unused", true) : undefined;
-	const prior = pluginService(store, existingNative ? original : nonNative, pose?.run, true);
+	const prior = pluginService(store, existingNative ? original : nonNative, pose?.run, true, undefined, prepareArguments);
 	try {
 		const { id } = prior.create(definitionId);
 		await prior.send(id, "Ask the learner to choose", { requestId: "pose" });
@@ -316,6 +367,56 @@ for (const existingNative of [false, true]) test(`a settled pending managed inpu
 	assert.equal(results[0]!.isError, false);
 	assert.equal(results[0]!.details, value);
 	assert.deepEqual(saved.messages, JSON.parse(JSON.stringify(done.messages)));
+});
+
+test("a fresh native handoff pairs the learner's answer with the saved prepared question, not the raw call", { timeout: 10_000 }, async (t) => {
+	const store = createPluginAgentRecordStore(join(scratch, randomUUID()));
+	const prepared = { label: "Choose a color for the background" };
+	let preparedCalls = 0;
+	const before = await waitForInput(store, false, () => { preparedCalls++; return prepared; });
+	assert.equal(preparedCalls, 1);
+	const pending = before.pending[0]!;
+	assert.deepEqual(pending.input, prepared);
+	const pose = before.messages.at(-1);
+	const rawCall = pose?.role === "assistant" ? pose.content.find(block => block.type === "toolCall") : undefined;
+	assert.deepEqual(rawCall?.arguments, { label: "Choose a value" });
+
+	const continuation = fixture(selected, "Current learner answer received");
+	const service = pluginService(store, selected, continuation.run, true, undefined, () => {
+		assert.fail("the settled question must not rerun argument preparation");
+	});
+	t.after(() => service.dispose());
+	const answer = "Learner selected blue";
+	await service.answer(before.id, pending.toolCallId, answer, { requestId: "answer" });
+	assertPluginReply(await settled(service, before.id), selected, "Current learner answer received");
+	assertCurrentInput(continuation.requests(), answer);
+	const wire = JSON.stringify(continuation.requests().filter(request => request.method === "session/prompt"));
+	assert.match(wire, /Choose a color for the background/);
+	assert.doesNotMatch(wire, /Choose a value/);
+	assert.deepEqual(store.get(before.id)!.messages.slice(0, -2), before.messages);
+});
+
+test("a saved prepared input outside the active schema is refused even for the exact pending occurrence", { timeout: 10_000 }, async (t) => {
+	const store = createPluginAgentRecordStore(join(scratch, randomUUID()));
+	const waiting = await waitForInput(store, false, () => ({ label: "Choose a color for the background" }));
+	const pending = waiting.pending[0]!;
+	store.save({ ...waiting, pending: [{ ...pending, input: { label: 17 } }] });
+	const before = store.get(waiting.id)!;
+	assert.deepEqual(before.messages, waiting.messages, "the canonical call is unchanged");
+	assert.equal(before.pending[0]!.toolCallId, pending.toolCallId);
+	assert.equal(before.pending[0]!.toolName, pending.toolName);
+
+	const continuation = fixture(selected, "Must not dispatch");
+	let spawns = 0;
+	const run: RunAcpBinary = (...args) => { spawns++; return continuation.run(...args); };
+	const service = pluginService(store, selected, run, true);
+	t.after(() => service.dispose());
+	await assert.rejects(service.answer(waiting.id, pending.toolCallId, "Learner selected blue", { requestId: "refused-answer" }), /not a settled, verifiable occurrence/);
+	assert.equal(spawns, 0);
+	assert.deepEqual(continuation.requests(), []);
+	const saved = store.get(waiting.id)!;
+	assert.deepEqual(saved.acceptedInputs, waiting.acceptedInputs);
+	assert.deepEqual(saved, before);
 });
 
 test("stopping or failing the atomic save before a switched pending answer can dispatch leaves it answerable", { timeout: 10_000 }, async (t) => {
