@@ -204,16 +204,17 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 			const row = tooltip.parentElement!;
 			assert.equal(row.hasAttribute("title"), false);
 			assert.equal(row.hasAttribute("aria-hidden"), false);
-			const spoken = tooltip.nextElementSibling;
-			assert.ok(spoken && spoken.matches(".sr-only:not([aria-hidden]):not([title])"));
-			assert.equal(spoken.textContent, label);
-			assert.deepEqual([...row.children], [tooltip, spoken], "the count has exactly one exposed label");
-			return { row, spoken };
+			const labelNode = tooltip.nextElementSibling;
+			assert.ok(labelNode && labelNode.matches(".sr-only:not([title])"));
+			assert.equal(labelNode.textContent, label);
+			assert.deepEqual([...row.children], [tooltip, labelNode]);
+			return { row, labelNode };
 		};
 		for (const [name, count] of [["Synthetic", 1234], ["One download", 1], ["ZZ Backend", 0]] as const) {
 			const offerCard = document.querySelector(`${dialog} [aria-label="Open ${name}"]`)!;
-			const { row, spoken } = assertDownloadCount(offerCard, count);
-			assert.equal(document.getElementById(offerCard.getAttribute("aria-describedby")!), spoken);
+			const { row, labelNode } = assertDownloadCount(offerCard, count);
+			assert.equal(document.getElementById(offerCard.getAttribute("aria-describedby")!), labelNode);
+			assert.equal(labelNode.getAttribute("aria-hidden"), "true", "the card label is exposed only through aria-describedby");
 			assert.ok(row.previousElementSibling?.textContent?.includes(name), "count is below the name and author");
 			assert.equal(row.nextElementSibling?.textContent, listing.description, "count is above the description");
 		}
@@ -256,7 +257,8 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		assert.equal(document.querySelector(card)?.getAttribute("aria-current"), "true");
 		assert.ok(document.querySelector(search), "search remains available with details open");
 		const reported = assertDownloadCount(document.querySelector(detail)!, 1234);
-		assert.equal(reported.spoken.hasAttribute("id"), false, "the details label is standalone, unlike the card description");
+		assert.equal(reported.labelNode.hasAttribute("id"), false, "the details label is standalone, unlike the card description");
+		assert.equal(reported.labelNode.hasAttribute("aria-hidden"), false, "the standalone details label is exposed directly");
 		assert.ok(reported.row.parentElement?.querySelector("time"), "the download count is release-adjacent metadata, not heading text");
 		(document.querySelector(search) as HTMLElement).focus();
 		await key("Tab"); assert.equal(document.activeElement, document.querySelector(sort));

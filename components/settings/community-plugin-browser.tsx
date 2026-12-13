@@ -26,7 +26,7 @@ function CatalogDownloads({ count, descriptionId }: { count: number | undefined;
 			<Download aria-hidden="true" focusable="false" className="size-[1em] shrink-0" />
 			<span>{formattedCount}</span>
 		</span>
-		<span id={descriptionId} className="sr-only">{label}</span>
+		<span id={descriptionId} aria-hidden={descriptionId ? true : undefined} className="sr-only">{label}</span>
 	</span>;
 }
 
