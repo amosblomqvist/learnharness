@@ -136,14 +136,21 @@ An unavailable catalog leaves eligible updates pending. A catalog refusal or fai
 verification/publication consumes the pending update and reports the failure for the
 current process; another update requires a new manual request.
 
-If the host exits during publication (including disabled-only Browse Update), the
-next launch keeps the state-attested build or restores it from the ignored staging
-folder before task recovery and plugin discovery. It never adopts an uncommitted
-build. An interrupted staged update that was rolled back is discarded with an error
-once permitted; an already committed update is cleaned up without an error. In
-Restricted mode the host may restore an attested old build, but preserves the
-interruption evidence and pending file, never fetches, and never applies an update.
-Leaving Restricted can settle a prior interruption without applying any update.
+Before task recovery and plugin discovery, the host checks for an interrupted
+Settings or disabled-only Browse update. It keeps a live build that matches saved
+attestation, or restores a proved old build if publication left no live `dist/`.
+If the old backup matches saved attestation and the live build exactly matches the
+verified pending ZIP (Settings) or the retained candidate (Browse), a permitted cold
+start finishes the original state commit locally, without another download or catalog
+request. In Restricted mode the host can roll back a proved swap but never finishes
+an update, contacts the catalog or changes pending bytes. If the host can prove it
+rolled back the staged Settings update, it discards that stage and reports the
+interruption once permitted. A committed update is cleaned up without an error.
+Leaving Restricted can settle a prior rollback without applying an update.
+
+If the live build or the necessary evidence cannot be verified, the host leaves the
+build and staging files untouched, does not activate an unverified build, and blocks
+catalog updates for that plugin. Settings reports what happened when accessible.
 
 Listings can include an advisory `downloadCount`: a nonnegative safe integer
 counting release ZIP downloads, not unique installs. Missing or malformed counts
@@ -190,9 +197,9 @@ unavailable. Restricted mode hides Installed and Browse for this release.
 Uninstall does not remotely revoke any code and cannot undo prior
 plugin effects; these are local, single-host lifecycle operations, not filesystem
 transactions. Publication is serialized within one host, not across processes or
-editors sharing a profile. Ambiguous crash leftovers are not moved or adopted; close
-all hosts before inspecting them and preserve staging contents and plugin data until
-the installed build and state are understood.
+editors sharing a profile. If an interrupted update cannot be verified, close all
+hosts before inspecting the live build and `.catalog-stage-*` folders. Keep the saved
+staging evidence and the plugin's `data/` while diagnosing the failure.
 
 Backend activation is server-owned, frontend activation window-owned, view mounts
 independently scoped. Abort and returned/registered cleanup revoke owned registrations,

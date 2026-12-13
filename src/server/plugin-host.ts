@@ -213,6 +213,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 	const waitingUpdates = new Map<string, { identity: string; reason: string }>();
 	let communityStartup: Promise<void> | undefined;
 	let catalogRecoveries = new Map<string, CatalogRecovery>();
+	let catalogRecoveryErrors: Record<string, string> = Object.create(null);
 	let bootstrapErrors: Record<string, string> = Object.create(null);
 	const core = deps.core ? { ...deps.core, ids: Object.freeze([...deps.core.ids]) } : undefined;
 	const coreIds = new Set(core?.ids ?? []);
@@ -554,9 +555,26 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		const state = readState(stateFile); // Never hide corrupt/future state or execute code first.
 		fs.mkdirSync(directory, { recursive: true });
 		pluginRoot(directory);
-		const recovery = recoverCatalogPublications(directory, state.catalog, coreIds);
+		const recovery = recoverCatalogPublications(directory, state.catalog, coreIds, {
+			allowCompletion: state.communityEnabled,
+			proveSettingsCandidate(id, live) {
+				const install = state.catalog[id], pending = updates.read(id, true);
+				return !!install && !!pending?.zip && pending.metadata.repository === install.repository &&
+					pending.metadata.installedRevision === install.revision && pending.metadata.installedTree === install.tree &&
+					pendingMatchesTree(id, pending.metadata, pending.zip, live);
+			},
+			commit(id, live, tree) {
+				const installed = state.catalog[id]!;
+				const candidate = snapshot(path.dirname(live), id, deps.appVersion, "community");
+				if (catalogTreeDigest(live) !== tree) throw new Error("The live candidate changed before recovery committed");
+				const install = { repository: installed.repository, revision: candidate.info.revision, tree };
+				writeState(stateFile, { ...state, catalog: { ...state.catalog, [id]: install } });
+				state.catalog[id] = install;
+			},
+		});
 		catalogRecoveries = recovery.publications;
-		bootstrapErrors = { ...deps.recoverTaskRecords?.(), ...recovery.errors };
+		catalogRecoveryErrors = recovery.errors;
+		bootstrapErrors = { ...deps.recoverTaskRecords?.(), ...catalogRecoveryErrors };
 		communityEnabled = state.communityEnabled;
 		await discover(state, false);
 		initialized = true;
@@ -613,10 +631,15 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		if (!communityEnabled || !readState(stateFile).communityEnabled) throw new PluginHostError(409, "Community plugins are off.");
 		return communityGeneration.signal;
 	}
+	function catalogRecoveryIssue(id: string): string | undefined {
+		return catalogRecoveryErrors[id] ?? (catalogRecoveries.has(id) ? updateFailures.get(id) ?? "An interrupted catalog update still needs recovery." : undefined);
+	}
 	function catalogUpdateSettings(id: string): PluginUpdateSettings {
 		const pkg = get(id), version = pkg.info.manifest?.version ?? null;
 		if (pkg.info.origin === "core") return { source: "core", version };
 		updateGeneration();
+		const recoveryFailure = catalogRecoveryIssue(id);
+		if (recoveryFailure) return { source: "unverified", version, failure: recoveryFailure };
 		const state = readState(stateFile);
 		if (!state.catalog[id]) return { source: "manual", version, failure: updateFailures.get(id) };
 		const install = attestedUpdate(pkg, state);
@@ -660,18 +683,18 @@ export function createPluginHost(deps: PluginHostDependencies) {
 					if (rolledBack || committed) {
 						const zip = updates.read(id, true)?.zip;
 						verified = !!zip && pendingMatchesTree(id, metadata, zip, rolledBack ? recovery.incoming : recovery.live);
-						if (verified) {
-							if (!updates.discard(id, identity)) continue;
-							if (rolledBack) updateFailures.set(id, "The plugin update was interrupted. The previous build was restored. Use Update now to try again.");
-						}
+						if (!verified) throw new Error("The pending ZIP could not be matched to the recovered build; the pending file was not changed");
+						if (!updates.discard(id, identity)) throw new Error("The pending file changed during recovery");
+						if (rolledBack) updateFailures.set(id, "The plugin update was interrupted. The previous build was restored. Use Update now to try again.");
 					}
 				}
-				retireCatalogRecovery(recovery, install.tree, verified);
+				const provedCommittedCopy = recovery.outcome === "committed" && recovery.candidateTree === install.tree;
+				retireCatalogRecovery(recovery, install.tree, verified || provedCommittedCopy);
 				catalogRecoveries.delete(id);
 			} catch (error) {
 				// If proof or cleanup failed, don't attempt a publication with
 				// unresolved evidence. Leave the storage intact for inspection.
-				updateFailures.set(id, `Could not settle the interrupted plugin update: ${errorText(error)}.`);
+				updateFailures.set(id, `Could not settle the interrupted plugin update: ${errorText(error)}. Close all hosts before inspecting the retained staging folders and plugin build.`);
 			}
 		}
 	}
@@ -940,6 +963,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		communityModeError: () => communityModeError,
 		catalogAction,
 		catalogUninstallable,
+		catalogRecoveryIssue,
 		catalogUpdateSettings,
 		updateGeneration,
 		async stageCatalogUpdate(id: string, sha256: string, requestSignal: AbortSignal, load: (installed: { repository: string; version: string }, signal: AbortSignal) => Promise<{ listing: CommunityListing; release: CommunityRelease; zip: Buffer }>): Promise<void> {
@@ -947,9 +971,10 @@ export function createPluginHost(deps: PluginHostDependencies) {
 				assertOpen(); await initializeInternal();
 				const signal = AbortSignal.any([updateGeneration(), requestSignal]);
 				if (signal.aborted) throw new PluginHostError(409, "The plugin update was cancelled.");
+				const recoveryFailure = catalogRecoveryIssue(id);
+				if (recoveryFailure) throw new PluginHostError(409, recoveryFailure);
 				const pkg = get(id), install = attestedUpdate(pkg, readState(stateFile));
 				if (!install) throw new PluginHostError(409, "Only unchanged catalog builds can be updated here.");
-				if (catalogRecoveries.has(id)) throw new PluginHostError(409, "An interrupted plugin update could not be settled. No build changed.");
 				if (updatesInFlight.has(id)) throw new PluginHostError(409, "An update is already downloading for this plugin.");
 				updatesInFlight.set(id, signal);
 				updateFailures.delete(id);
@@ -1081,7 +1106,8 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			return enqueue(async () => {
 				assertOpen(); await initializeInternal();
 				if (!PLUGIN_ID_PATTERN.test(id) || typeof enabled !== "boolean") throw new PluginHostError(400, "Invalid plugin enable request");
-				const pkg = get(id);
+				const pkg = get(id), recoveryFailure = catalogRecoveryErrors[id];
+				if (enabled && recoveryFailure) throw new PluginHostError(409, recoveryFailure);
 				if (enabled && pkg.info.origin === "community" && (!communityEnabled || pkg.retiring)) throw new PluginHostError(409, pkg.retiring ? "A previous plugin activation is still stopping." : "Community plugins are off.");
 				if (enabled && pkg.info.restartRequired) throw new PluginHostError(409, pkg.restart ?? "Restart required before enabling this build");
 				const state = readState(stateFile); // Recheck before overwriting externally changed state.

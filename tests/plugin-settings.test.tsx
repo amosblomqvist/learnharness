@@ -45,7 +45,7 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 	popular.listing.releases = [{ ...offer.release!, version: "2.0.0", minAppVersion: "1.0.0", tag: "v2.0.0", icon: "telescope" }];
 	const otherOffers = [unavailable("tie", "ZZ Backend", 0), unavailable("unknown", "Alpha unknown"), popular, unavailable("single", "One download", 1)];
 	let communityEnabled = true, catalogReads = 0, managedInstalled = true, catalogUnavailable = false;
-	let updateFailure = false, updateStaged = false;
+	let updateFailure = false, updateStaged = false, recoveryUnverified = false;
 	const updatePosts: unknown[] = [];
 	const pin = { version: "2.0.0", sha256: "c".repeat(64) };
 	const readmeReads: string[] = [];
@@ -63,6 +63,7 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 						if (updateFailure) return Response.json({ error: "Fixture package did not verify" }, { status: 409 });
 						updateStaged = true; return Response.json({ ok: true });
 					}
+					if (recoveryUnverified) return Response.json({ source: "unverified", version: null, failure: "Close all hosts before inspecting the retained staging folders and plugin build." });
 					return Response.json({ source: "catalog", version: "1.0.0", repository: "attested/managed", offer: pin, pending: updateStaged ? pin : undefined });
 				}
 				return Response.json({ source: url.includes("/backend/") ? "modified" : "manual", version: "1.0.0" });
@@ -328,6 +329,12 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		assert.match(updateBlock()!.textContent!, /Ready — restart to finish/);
 		assert.equal(updateBlock()?.querySelector("button")?.hasAttribute("disabled"), true);
 		assert.doesNotMatch(updateBlock()!.textContent!, /Automatic updates/);
+		await click('[data-testid="settings-nav-plugins"]');
+		recoveryUnverified = true;
+		await click('[data-testid="plugin-managed"] [aria-label="Settings for Plugin managed"]');
+		assert.match(updateBlock()!.textContent!, /Update recovery needs attention/);
+		assert.match(updateBlock()!.querySelector('[role="alert"]')!.textContent!, /Close all hosts before inspecting/);
+		assert.equal(updateBlock()?.querySelector("button, a"), null);
 		await click('[data-testid="settings-nav-plugins"]');
 		const localUninstall = '[data-testid="plugin-managed"] [aria-label="Uninstall Plugin managed"]';
 		assert.equal(document.querySelector(localUninstall)?.hasAttribute("disabled"), false);

@@ -190,6 +190,8 @@ export function createCommunityPluginCatalog(deps: { fetch?: typeof fetch; getHo
 			if (id.length > 80 || !PLUGIN_ID_PATTERN.test(id) || typeof sha256 !== "string" || !SHA256_PATTERN.test(sha256) || (action !== "Install" && action !== "Update")) throw new PluginHostError(400, "Invalid install request");
 			const host = await deps.getHost();
 			if (!host.communityEnabled()) throw new PluginHostError(409, "Community plugins are off.");
+			const recoveryFailure = host.catalogRecoveryIssue(id);
+			if (recoveryFailure) throw new PluginHostError(409, recoveryFailure);
 			const listing = (await feed(request.signal)).plugins.find(plugin => plugin.id === id);
 			const release = listing ? releaseFor(listing) : null;
 			if (!listing || !release || release.sha256 !== sha256) throw new PluginHostError(409, "This release is no longer available. Refresh Browse and choose again.");

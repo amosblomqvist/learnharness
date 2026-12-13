@@ -922,7 +922,8 @@ for (const boundary of ["old-dist", "new-dist", "pre-commit", "post-commit"]) te
 	delete createRequire(import.meta.url).cache[backendPath];
 	interruptedPublication(f, boundary);
 	assert.deepEqual(fs.readFileSync(f.pending), pending, "pending survives until publication and state commit can be settled");
-	const committed = boundary === "post-commit", version = committed ? "2.0.0" : "1.0.0";
+	const committed = boundary !== "old-dist", version = committed ? "2.0.0" : "1.0.0";
+	if (boundary !== "post-commit") assert.deepEqual(fs.readFileSync(f.state), oldState, "the process exited before saving attestation");
 	let swept = false;
 	f.hooks.recover = () => {
 		swept = true;
@@ -949,22 +950,30 @@ for (const boundary of ["old-dist", "new-dist", "pre-commit", "post-commit"]) te
 	await f.restart(); assert.equal(f.version(), version); assert.equal(f.fetched.length, started);
 });
 
-for (const boundary of ["old-dist", "new-dist", "pre-commit"]) test(`disabled Browse Update shares cold rollback at ${boundary}`, async t => {
+function interruptedStage(f: Awaited<ReturnType<typeof readyToStage>>) {
+	const [retained] = fs.readdirSync(f.directory).filter(name => name.startsWith(".catalog-stage-") && fs.existsSync(path.join(f.directory, name, "old-dist")));
+	assert(retained);
+	return path.join(f.directory, retained);
+}
+
+for (const boundary of ["old-dist", "new-dist", "pre-commit", "post-commit"]) test(`disabled Browse Update locally recovers at ${boundary}`, async t => {
 	const f = await readyToStage(t), state = fs.readFileSync(f.state);
 	await f.host.dispose();
 	interruptedPublication(f, boundary, "browse");
-	const started = f.fetched.length;
+	const retained = interruptedStage(f), witness = path.join(retained, id, "dist", "backend.cjs");
+	assert.equal(fs.readFileSync(witness, "utf8"), backend("2.0.0"), "Browse must leave the exact candidate as an independent witness");
+	const started = f.fetched.length, committed = boundary !== "old-dist";
 	await f.restart();
-	assert.equal(f.version(), "1.0.0");
-	assert.deepEqual(fs.readFileSync(f.state), state);
+	assert.equal(f.version(), committed ? "2.0.0" : "1.0.0");
+	if (!committed) assert.deepEqual(fs.readFileSync(f.state), state);
 	assert.deepEqual(f.fetched.slice(started), []);
 	assert.equal(f.host.list().find(plugin => plugin.id === id)?.status, "disabled");
 	assert.equal(fs.readFileSync(f.data, "utf8"), "keep this");
 	assert.deepEqual(f.history, []);
 	assert.equal(f.host.catalogUpdateSettings(id).source, "catalog");
-	const [retained] = fs.readdirSync(f.directory).filter(name => name.startsWith(".catalog-stage-"));
-	assert(retained);
-	assert.equal(fs.readFileSync(path.join(f.directory, retained, id, "dist", "backend.cjs"), "utf8"), backend("2.0.0"), "unattested candidate stays parked, never deleted");
+	assert.equal(f.host.catalogUpdateSettings(id).failure, undefined);
+	if (committed) assert.equal(fs.existsSync(retained), false);
+	else assert.equal(fs.readFileSync(witness, "utf8"), backend("2.0.0"), "uncommitted candidate remains untouched");
 });
 
 for (const leaveRestricted of [false, true]) test(`Restricted restores only the old build and retains retry evidence until ${leaveRestricted ? "leaving Restricted" : "a permitted cold start"}`, async t => {
@@ -1054,8 +1063,79 @@ test("a failed rollback does not activate the uncommitted build or consume evide
 	assert.deepEqual(fs.readFileSync(f.pending), pending);
 	const started = f.fetched.length;
 	await f.restart();
-	assert.equal(f.version(), "1.0.0"); assert.equal(fs.existsSync(f.pending), false);
+	assert.equal(f.version(), "2.0.0", "the next boot can prove and locally commit the published candidate");
+	assert.equal(fs.existsSync(f.pending), false); assert.equal(f.fetched.length, started);
+});
+
+// Port of the independent reviewer probes. The Browse witness may occupy
+// <id>/dist, so check the parked contents rather than only path presence.
+for (const mode of ["ordinary", "Restricted"]) for (const via of ["settings", "browse"]) test(`review: ${mode} recovery does not move a modified live root after ${via} publication`, async t => {
+	const f = await readyToStage(t), staged = via === "settings";
+	if (staged) assert.equal((await f.stage()).status, 200);
+	const pending = staged ? fs.readFileSync(f.pending) : undefined;
+	await f.host.dispose(); interruptedPublication(f, "new-dist", via);
+	if (mode === "Restricted") {
+		const state = JSON.parse(fs.readFileSync(f.state, "utf8"));
+		fs.writeFileSync(f.state, JSON.stringify({ ...state, communityEnabled: false }));
+	}
+	const state = fs.readFileSync(f.state), stage = interruptedStage(f);
+	const edited = path.join(f.dist, "backend.cjs"), editedBytes = backend("locally edited after interruption");
+	const witness = path.join(stage, id, "dist", "backend.cjs"), backup = path.join(stage, "old-dist", "backend.cjs");
+	fs.writeFileSync(edited, editedBytes);
+	const started = f.fetched.length;
+	await f.restart();
+	assert.deepEqual({
+		liveContents: fs.readFileSync(edited, "utf8"),
+		parkedEdit: fs.existsSync(witness) && fs.readFileSync(witness, "utf8") === editedBytes,
+		feed: f.fetched.slice(started),
+		pendingPreserved: !staged || (fs.existsSync(f.pending) && fs.readFileSync(f.pending).equals(pending!)),
+		data: fs.readFileSync(f.data, "utf8"),
+	}, { liveContents: editedBytes, parkedEdit: false, feed: [], pendingPreserved: true, data: "keep this" });
+	assert.equal(fs.readFileSync(backup, "utf8"), backend("1.0.0"));
+	if (!staged) assert.equal(fs.readFileSync(witness, "utf8"), backend("2.0.0"));
+	assert.deepEqual(fs.readFileSync(f.state), state);
+	const error = f.host.list().find(plugin => plugin.id === id)?.error;
+	assert.match(error ?? "", /could not verify an interrupted catalog update.*Close all hosts/);
+	if (mode === "Restricted") await f.host.setCommunityEnabled(true);
+	const response = await f.updateSettings();
+	const view = await response.json();
+	assert.equal(view.source, "unverified"); assert.match(view.failure, /Close all hosts/);
+	assert.equal((await f.stage()).status, 409);
+	assert.equal((await f.install("Update")).status, 409);
 	assert.equal(f.fetched.length, started);
+	await assert.rejects(f.host.setEnabled(id, true));
+	assert.deepEqual(f.history, []);
+});
+
+for (const missing of ["pending ZIP", "old attestation witness"]) test(`recovery fences an exact-looking live Settings build missing its ${missing}`, async t => {
+	const f = await readyToStage(t, true);
+	assert.equal((await f.stage()).status, 200);
+	await f.host.dispose(); interruptedPublication(f, "new-dist");
+	const stage = interruptedStage(f), pending = fs.readFileSync(f.pending), state = fs.readFileSync(f.state);
+	if (missing === "pending ZIP") fs.unlinkSync(f.pending);
+	else fs.rmSync(path.join(stage, "old-dist"), { recursive: true });
+	const started = f.fetched.length, history = [...f.history];
+	await f.restart();
+	assert.equal(f.host.catalogUpdateSettings(id).source, "unverified");
+	assert.deepEqual(f.fetched.slice(started), []); assert.deepEqual(f.history, history);
+	assert.deepEqual(fs.readFileSync(f.state), state);
+	assert.equal(fs.readFileSync(path.join(f.dist, "backend.cjs"), "utf8"), backend("2.0.0"));
+	if (missing === "old attestation witness") assert.deepEqual(fs.readFileSync(f.pending), pending);
+});
+
+test("Restricted rolls back a positively identified live Browse candidate without fetching or committing", async t => {
+	const f = await readyToStage(t);
+	await f.host.dispose(); interruptedPublication(f, "new-dist", "browse");
+	const stage = interruptedStage(f);
+	assert.equal(fs.readFileSync(path.join(stage, id, "dist", "backend.cjs"), "utf8"), backend("2.0.0"));
+	const state = JSON.parse(fs.readFileSync(f.state, "utf8")), started = f.fetched.length;
+	state.communityEnabled = false; fs.writeFileSync(f.state, JSON.stringify(state));
+	await f.restart();
+	assert.equal(f.version(), "1.0.0"); assert.equal(f.fetched.length, started);
+	assert.deepEqual(JSON.parse(fs.readFileSync(f.state, "utf8")), state);
+	assert.equal(fs.readFileSync(path.join(stage, id, "dist", "backend.cjs"), "utf8"), backend("2.0.0"));
+	await f.host.setCommunityEnabled(true);
+	await f.restart(); assert.equal(f.version(), "1.0.0"); assert.equal(f.fetched.length, started);
 });
 
 test("pending storage does not read or write through symlinks or admit partial publications", async t => {

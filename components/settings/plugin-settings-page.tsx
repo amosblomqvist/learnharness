@@ -17,7 +17,7 @@ export function PluginSettingsPage({ plugin }: { plugin: FrontendPlugin }) {
 	return <SettingsSection title={name} testid={`section-plugin-${info.id}`}>
 		<div className="space-y-2" data-testid="plugin-update-settings">
 			<p className="font-prose text-sm text-muted-foreground">{pluginVersionLabel(info.manifest?.version)}</p>
-			{info.origin === "community" && <CommunityUpdateSettings id={info.id} />}
+			{info.origin === "community" && <CommunityUpdateSettings id={info.id} reportedError={plugin.error} />}
 		</div>
 		{plugin.error && <p role="alert" className="break-words text-xs text-destructive">{plugin.error}</p>}
 		{info.enabled && (plugin.phase === "loading" ? <p role="status" className="text-xs text-muted-foreground">Loading plugin settings…</p>
@@ -28,7 +28,7 @@ export function PluginSettingsPage({ plugin }: { plugin: FrontendPlugin }) {
 	</SettingsSection>;
 }
 
-function CommunityUpdateSettings({ id }: { id: string }) {
+function CommunityUpdateSettings({ id, reportedError }: { id: string; reportedError?: string }) {
 	const hub = useNotifyHub();
 	const [settings, setSettings] = useState<PluginUpdateSettings>();
 	const [readError, setReadError] = useState(false);
@@ -63,8 +63,8 @@ function CommunityUpdateSettings({ id }: { id: string }) {
 		: <p role="status" className="text-xs text-muted-foreground">Checking plugin update status…</p>;
 	if (settings.source === "core") return null;
 	if (settings.source !== "catalog") return <>
-		<p className="text-xs text-muted-foreground">{settings.source === "manual" ? "Installed manually" : "Modified locally"}</p>
-		{settings.failure && <p role="alert" className="break-words text-xs text-destructive">{settings.failure}</p>}
+		<p className="text-xs text-muted-foreground">{settings.source === "unverified" ? "Update recovery needs attention" : settings.source === "manual" ? "Installed manually" : "Modified locally"}</p>
+		{settings.failure && !reportedError?.includes(settings.failure) && <p role="alert" className="break-words text-xs text-destructive">{settings.failure}</p>}
 	</>;
 
 	const { repository, pending, offer } = settings;
@@ -93,7 +93,7 @@ function CommunityUpdateSettings({ id }: { id: string }) {
 			{repository}<ExternalLink className="size-3 shrink-0" aria-hidden="true" />
 		</a>
 		<div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-1">
-			<div className="min-w-0 flex-[1_1_13rem]">
+			<div className="min-w-0 flex-[1_1_5.5rem]">
 				{status && <span role="status" className="block break-words font-prose text-(length:--lh-prose-size)">{status}</span>}
 				{hint && <span className="block break-words text-xs text-muted-foreground/70">{hint}</span>}
 			</div>

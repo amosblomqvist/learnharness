@@ -1,6 +1,6 @@
 /** Internal Settings transport, not part of the plugin API or PluginInfo. */
 export type PluginUpdateSettings = { version: string | null; failure?: string } & (
-	| { source: "core" | "manual" | "modified" }
+	| { source: "core" | "manual" | "modified" | "unverified" }
 	| {
 		source: "catalog";
 		repository: string;
