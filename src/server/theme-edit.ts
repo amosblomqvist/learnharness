@@ -18,7 +18,7 @@
  * apply the returned theme (see components/settings/appearance.tsx).
  */
 
-import { BUILTIN_THEMES, applyThemePatch, isBuiltinThemeId, isThemeId, parseThemePatch, resolveTheme, themeIdFromName, type Theme } from "../core/index.ts";
+import { BUILTIN_THEMES, CURRENT_SETTINGS_VERSION, applyThemePatch, isBuiltinThemeId, isThemeId, parseThemePatch, resolveTheme, themeIdFromName, type Theme } from "../core/index.ts";
 import { readSettings, writeSettings } from "../store/settings.ts";
 import { hasPendingMigrationTheme, themeStore } from "../store/themes.ts";
 
@@ -29,7 +29,7 @@ export type ThemeEditResult =
 const fail = (status: 400 | 404 | 500, error: string): ThemeEditResult => ({ status, body: { error } });
 
 function selectTheme(id: string): void {
-	const record = readSettings() ?? { version: 1 };
+	const record = readSettings() ?? { version: CURRENT_SETTINGS_VERSION };
 	writeSettings({ ...record, appearance: { ...record.appearance, theme: id } });
 }
 

@@ -343,6 +343,12 @@ describe("PATCH /api/themes/[id] edits a theme, copying presets first", () => {
 		assert.deepEqual((await list()).find((t) => t.id === "catppuccin-mocha"), mocha);
 	});
 
+	it("with no settings file, a builtin edit creates the record at the current settings version", async () => {
+		fs.rmSync(SETTINGS_FILE, { force: true });
+		assert.equal((await patch("catppuccin-mocha", { headingWeight: 600 })).status, 201);
+		assert.equal((JSON.parse(fs.readFileSync(SETTINGS_FILE, "utf8")) as { version: number }).version, 2);
+	});
+
 	it("a second builtin patch makes another copy with a numbered name and id", async () => {
 		const first = ((await (await patch("catppuccin-mocha", { headingWeight: 600 })).json()) as { theme: Theme }).theme;
 		const second = ((await (await patch("catppuccin-mocha", { headingWeight: 700 })).json()) as { theme: Theme }).theme;
