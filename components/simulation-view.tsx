@@ -55,12 +55,18 @@ function Drawing({ marks }: { marks: Mark[] }) {
 	);
 }
 
+function axisLabel(value: number) {
+	const label = format(value);
+	return label.length <= 7 ? label : value.toExponential(1);
+}
+
 function LineChart({ rows, columns, frame }: { rows: number[][]; columns: string[]; frame: number }) {
 	const [series, select] = useState(1);
 	const index = series < columns.length ? series : 1;
 	const values = rows.map((r) => r[index]!);
 	const min = Math.min(...values),
 		max = Math.max(...values);
+	const middle = Math.abs(max + min) < (max - min) * 0.01 ? 0 : (max + min) / 2;
 	const first = rows[0]![0]!,
 		last = rows.at(-1)![0]!;
 	const x = (i: number) => 60 + (326 * (rows[i]![0]! - first)) / (last - first);
@@ -82,11 +88,11 @@ function LineChart({ rows, columns, frame }: { rows: number[][]; columns: string
 				<strong className="text-base tabular-nums">{format(values[frame]!)}</strong>
 			</div>
 			<svg viewBox="0 0 400 140" className="mx-auto max-h-52 w-full" aria-label={columns[index] + " over " + columns[0]}>
-				{(min === max ? [min] : [min, (max + min) / 2, max]).map((v, i) => (
+				{(min === max ? [min] : [min, middle, max]).map((v, i) => (
 					<g key={i}>
 						<line x1="60" x2="386" y1={y(v)} y2={y(v)} stroke="var(--border)" strokeDasharray="3 3" />
 						<text x="54" y={y(v) + 4} textAnchor="end">
-							{format(v)}
+							{axisLabel(v)}
 						</text>
 					</g>
 				))}
@@ -100,13 +106,13 @@ function LineChart({ rows, columns, frame }: { rows: number[][]; columns: string
 				<line x1={x(frame)} x2={x(frame)} y1="13" y2="110" stroke="currentColor" opacity=".45" />
 				<circle cx={x(frame)} cy={y(values[frame]!)} r="4" fill={palette[1]} stroke="var(--background)" />
 				<text x="60" y="130">
-					{format(first)}
+					{axisLabel(first)}
 				</text>
 				<text x="220" y="130" textAnchor="middle">
 					{columns[0]}
 				</text>
 				<text x="386" y="130" textAnchor="end">
-					{format(last)}
+					{axisLabel(last)}
 				</text>
 			</svg>
 		</div>
@@ -289,12 +295,16 @@ export function SimulationView({
 	const { chatId, state } = board;
 	const act = (action: LabAction) => board.act({ type: "lab", action });
 	const { current, pending, history, attempts, notice } = state.lab!;
+	const panel = useRef<HTMLDivElement>(null);
 	const [runs, setRuns] = useState<SimulationResult[]>([]);
 	const [saved, view] = useState<{ id: number; run: Run }>();
 	const [attempt, inspect] = useState<SimulationSnapshot>();
 	const [problem, report] = useState("");
 	const [saving, save] = useState(false);
 	const [replay, setReplay] = useState("");
+	useEffect(() => {
+		panel.current?.scrollTo(0, 0);
+	}, [pending, saved, attempt, current?.model]);
 	const preview = pending?.model ? migrateSimulation(current, pending.model) : undefined;
 	const proposed =
 		pending?.model && preview
@@ -340,7 +350,7 @@ export function SimulationView({
 				? "Unaided attempt"
 				: undefined;
 	return (
-		<div className="simulation">
+		<div ref={panel} className="simulation">
 			{notice && <p role="status">{notice}</p>}
 			{problem && <p role="alert">{problem}</p>}
 			{proposed && (
