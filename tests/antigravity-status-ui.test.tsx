@@ -87,3 +87,89 @@ test("failed opt-in stays off and never probes", async () => {
 test("installation status does not claim model access merely from the minimum version", () => {
 	assert.equal(antigravityStatusLabel({ state: "meets-minimum", version: "1.5.28", minimumVersion: ANTIGRAVITY_MINIMUM_VERSION, catalogError: "Discovery failed" }), "Version 1.5.28 · meets minimum");
 });
+
+const usageButton = () => document.querySelector<HTMLButtonElement>('[data-testid="antigravity-usage"] button');
+const usageText = () => document.querySelector('[data-testid="antigravity-usage"]')?.textContent ?? "";
+
+test("settings only refreshes usage on its own click and displays measured, missing and info-only groups", async () => {
+	const calls: string[] = [];
+	let completeUsage!: (response: Response) => void;
+	const response = new Promise<Response>(resolve => { completeUsage = resolve; });
+	globalThis.fetch = (async (url, init) => {
+		calls.push(String(url));
+		if (url === "/api/settings") return Response.json({ settings: { antigravity: { enabled: true } } });
+		if (url === "/api/antigravity/usage") {
+			assert.equal(init?.method, "POST");
+			assert.equal(init?.cache, "no-store");
+			assert.equal(new Headers(init?.headers).get("x-learnharness-antigravity"), "1");
+			return response;
+		}
+		assert(String(url).startsWith("/api/antigravity"));
+		return Response.json({ state: "meets-minimum", version: "1.5.30", minimumVersion: ANTIGRAVITY_MINIMUM_VERSION, modelCount: 2 });
+	}) as typeof fetch;
+	await mount();
+	assert.deepEqual(calls, ["/api/settings", "/api/antigravity?refresh=cached"]);
+	assert.equal(usageButton()?.disabled, false);
+	await act(async () => button()!.click());
+	assert(!calls.includes("/api/antigravity/usage"), "ordinary installation checks are not usage checks");
+	await act(async () => { usageButton()!.click(); usageButton()!.click(); });
+	assert.match(usageText(), /Checking…/);
+	assert.equal(usageButton()?.disabled, true);
+	assert.equal(calls.filter(call => call === "/api/antigravity/usage").length, 1);
+	await act(async () => completeUsage(Response.json({ state: "available", checkedAt: "2026-12-13T10:17:00.000Z", groups: [
+		{ name: "Reported models", buckets: [{ name: "Empty", window: "hour", remainingFraction: 0 }, { name: "Tiny", remainingFraction: 0.00001 }, { name: "Nearly full", remainingFraction: 0.99999 }, { name: "Unknown" }, { name: "Count", remainingAmount: 14 }] },
+		{ name: "Organization workspace", buckets: [] },
+	] })));
+	assert.equal(usageButton()?.disabled, false);
+	assert.match(usageText(), /Last checked:.*Reported models.*Organization workspace.*Quota details unavailable/);
+	const percent = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 });
+	const buckets = document.querySelectorAll('[data-testid="antigravity-usage"] ul > li > ul > li');
+	assert.deepEqual(Array.from(buckets, bucket => bucket.textContent), [
+		`Empty (hour): ${percent.format(0)} remaining`,
+		`Tiny: <${percent.format(0.001)} remaining`,
+		`Nearly full: >${percent.format(0.999)} remaining`,
+		"Unknown: Unavailable",
+		`Count: ${(14).toLocaleString()} remaining`,
+	]);
+	assert.match(document.querySelector('[data-testid="antigravity-usage"] time')?.outerHTML ?? "", /datetime="2026-12-13T10:17:00\.000Z"/i);
+	assert(!/Gemini|Claude|GPT/.test(usageText()), "model groups are never invented");
+});
+
+test("usage busy and unavailable are manual; turning off aborts and drops even an uncancellable late reply", async () => {
+	let enabled = true, calls = 0;
+	let pendingSignal: AbortSignal | undefined;
+	let release!: (response: Response) => void;
+	const pending = new Promise<Response>(done => { release = done; });
+	globalThis.fetch = (async (url, init) => {
+		if (url === "/api/settings/antigravity") {
+			enabled = JSON.parse(String(init?.body)).enabled;
+			return Response.json({ settings: { antigravity: { enabled } } });
+		}
+		if (url === "/api/settings") return Response.json({ settings: { antigravity: { enabled } } });
+		if (url === "/api/antigravity/usage") {
+			calls++;
+			if (calls === 1) return Response.json({ state: "busy" }, { status: 409 });
+			if (calls === 2) return Response.json({ state: "unavailable", checkedAt: "2026-12-13T10:17:00.000Z" });
+			pendingSignal = init?.signal ?? undefined;
+			return pending;
+		}
+		return Response.json({ state: "meets-minimum", version: "1.5.30", minimumVersion: ANTIGRAVITY_MINIMUM_VERSION });
+	}) as typeof fetch;
+	await mount();
+	await act(async () => usageButton()!.click());
+	assert.match(usageText(), /busy.*Try again/);
+	assert.equal(calls, 1);
+	await act(async () => usageButton()!.click());
+	assert.match(usageText(), /Usage unavailable.*Last checked/);
+	assert.equal(calls, 2);
+	await act(async () => usageButton()!.click());
+	assert.match(usageText(), /Checking/);
+	await act(async () => toggle().click());
+	assert(!usageButton());
+	assert.equal(pendingSignal?.aborted, true);
+	await act(async () => release(Response.json({ state: "available", checkedAt: "2026-12-13T10:17:00.000Z", groups: [{ name: "Stale quota", buckets: [] }] })));
+	await act(async () => toggle().click());
+	assert(usageButton());
+	assert(!/Stale quota|Last checked/.test(usageText()));
+	assert.equal(calls, 3);
+});

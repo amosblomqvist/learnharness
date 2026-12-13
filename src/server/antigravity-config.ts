@@ -1,4 +1,5 @@
 import { getAntigravityBinary } from "../agent/antigravity/binary.ts";
+import { awaitAntigravityUsage, beginAntigravityOperation } from "../agent/antigravity/activity.ts";
 import { AntigravityCatalogRetirementError, antigravityModels, probeAntigravityModels, setAntigravityModels, setAntigravityRuntimeAdmission } from "../agent/antigravity/catalog.ts";
 import { inspectAntigravityInstallation } from "../agent/antigravity/installation.ts";
 import { ANTIGRAVITY_MINIMUM_VERSION, type AntigravityStatus } from "../core/contracts/antigravity.ts";
@@ -33,6 +34,13 @@ export function antigravityAvailable(): boolean {
 		&& cache.status?.state === "meets-minimum" && cache.status.minimumVersion === ANTIGRAVITY_MINIMUM_VERSION && antigravityModels().length > 0;
 }
 setAntigravityRuntimeAdmission(antigravityAvailable);
+
+/** A usage click never probes the installation or launches model discovery. */
+export function antigravityUsageBinary(): string | null {
+	const cache = stateGlobal[STATE_KEY];
+	return antigravityEnabled() && !!cache?.binary && cache.binary === getAntigravityBinary()
+		&& cache.status?.state === "meets-minimum" && cache.status.minimumVersion === ANTIGRAVITY_MINIMUM_VERSION ? cache.binary : null;
+}
 
 /** Cold start only. Clients may request the dedicated status route without
  * delaying or repeatedly probing through the shared catalog GET. */
@@ -77,8 +85,17 @@ export async function refreshAntigravityCatalog({ force = false }: { force?: boo
 	if (!force && cache.status?.minimumVersion === ANTIGRAVITY_MINIMUM_VERSION && Date.now() - cache.checkedAt < (cache.status.modelCount ? SUCCESS_TTL_MS : FAILURE_TTL_MS)) return cache.status;
 	const target = cache;
 	const controller = new AbortController();
+	const operation = beginAntigravityOperation();
 	target.controller = controller;
 	target.inflight = (async (): Promise<AntigravityStatus> => {
+		if (operation.wait) {
+			try { await awaitAntigravityUsage(operation.wait, controller.signal); }
+			catch { return { ...(target.status ?? { ...base, state: "version-unchecked" }), catalogError: "Antigravity is still finishing a usage check. Try again when it is idle." }; }
+			if (controller.signal.aborted || !antigravityEnabled() || binary !== getAntigravityBinary()) {
+				if (stateGlobal[STATE_KEY] === target) clearCache();
+				return { ...base, state: "version-unchecked" };
+			}
+		}
 		initAuthEnv();
 		let status = await inspectAntigravityInstallation(() => binary);
 		let models: Awaited<ReturnType<typeof probeAntigravityModels>> = [];
@@ -102,6 +119,7 @@ export async function refreshAntigravityCatalog({ force = false }: { force?: boo
 		}
 		return status;
 	})().finally(() => {
+		operation.release();
 		delete target.inflight;
 		delete target.controller;
 	});

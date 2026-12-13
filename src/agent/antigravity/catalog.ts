@@ -6,6 +6,7 @@ import type { Api, Model } from "@earendil-works/pi-ai";
 import packageMetadata from "../../../package.json" with { type: "json" };
 import { externalCliEnv } from "../../core/auth-env.ts";
 import { AcpClient } from "./acp-client.ts";
+import { trackAntigravityChild } from "./activity.ts";
 import { ANTIGRAVITY_API, ANTIGRAVITY_PROVIDER } from "./constants.ts";
 import { assertAntigravityRuntime } from "./installation.ts";
 import { acpEffortOption, acpModelOption, acpSessionId, effortLevelMap, setAdvertisedModel, type AcpOffer, type AcpSelect, type AcpSelectionClient } from "./model-selection.ts";
@@ -85,9 +86,9 @@ export async function surveyAntigravityModels(client: AcpSelectionClient, sessio
 }
 
 export type RunCatalogCli = (binary: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }) => ChildProcessWithoutNullStreams;
-const runCatalogCli: RunCatalogCli = (binary, args, options) => spawn(binary, args, {
+const runCatalogCli: RunCatalogCli = (binary, args, options) => trackAntigravityChild(spawn(binary, args, {
 	...options, detached: process.platform !== "win32", stdio: ["pipe", "pipe", "pipe"], windowsHide: true,
-});
+}), true);
 
 export class AntigravityCatalogRetirementError extends Error {
 	constructor() { super("Could not confirm that the Antigravity metadata process stopped."); }

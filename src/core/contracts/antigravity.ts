@@ -26,3 +26,20 @@ export interface AntigravityStatus {
 
 // Minimum supported native default-agent ACP build with HTTP MCP and native resume.
 export const ANTIGRAVITY_MINIMUM_VERSION = "1.5.28";
+
+/** Display-only quota observations, with no account, tool or model metadata. */
+export interface AntigravityQuotaBucket {
+	name: string;
+	window?: string;
+	remainingFraction?: number;
+	remainingAmount?: number;
+	resetAt?: string;
+}
+export interface AntigravityQuotaGroup {
+	name: string;
+	buckets: AntigravityQuotaBucket[];
+}
+export type AntigravityUsageResult =
+	| { state: "available"; groups: AntigravityQuotaGroup[]; checkedAt: string }
+	| { state: "unavailable"; checkedAt?: string }
+	| { state: "busy" };

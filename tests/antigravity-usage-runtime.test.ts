@@ -1,0 +1,130 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, unlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { setTimeout as sleep } from "node:timers/promises";
+import { test } from "node:test";
+import { Agent } from "@earendil-works/pi-agent-core";
+
+test("the real usage route, installation discovery, and native prompt cannot overlap a usage child", { skip: process.platform === "win32", timeout: 15_000 }, async t => {
+	const dir = await mkdtemp(join(tmpdir(), "lh-agy-usage-test-"));
+	const log = join(dir, "calls.jsonl");
+	const releaseUsage = join(dir, "usage-may-finish");
+	const resumePrompt = join(dir, "prompt-may-finish");
+	const former = { ...process.env };
+	try {
+		const fixture = fileURLToPath(new URL("./fixtures/antigravity-usage-cli.cjs", import.meta.url));
+		await writeFile(join(dir, "agy"), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(fixture)} "$@"\n`, { mode: 0o700 });
+		Object.assign(process.env, {
+			PATH: `${dir}:${former.PATH}`, LH_DATA_DIR: join(dir, "data"), LH_AUTH_FILE: join(dir, "auth.json"),
+			LH_USAGE_FIXTURE_LOG: log, LH_USAGE_FIXTURE_RELEASE: releaseUsage, LH_USAGE_FIXTURE_RESUME_PROMPT: resumePrompt,
+			OPENROUTER_API_KEY: "synthetic-offline-do-not-send",
+		});
+		await writeFile(process.env.LH_AUTH_FILE!, "{}");
+		const { settingsStore } = await import("../src/store/settings.ts");
+		const { refreshAntigravityCatalog } = await import("../src/server/antigravity-config.ts");
+		const { antigravityModel } = await import("../src/agent/antigravity/catalog.ts");
+		const { createAcpFrontendAgent } = await import("../src/agent/antigravity/acp-agent.ts");
+		const { rejectAntigravityStream } = await import("../src/agent/antigravity/provider.ts");
+		const { POST } = await import("../app/api/antigravity/usage/route.ts");
+		const check = () => POST(new Request("http://localhost:3000/api/antigravity/usage", {
+			method: "POST", headers: { origin: "http://localhost:3000", "x-learnharness-antigravity": "1" },
+		}));
+		const events = async () => (await readFile(log, "utf8")).trim().split("\n").map(line => JSON.parse(line) as { args?: string[]; method?: string });
+		const waitFor = async (condition: (event: Awaited<ReturnType<typeof events>>) => boolean) => {
+			const deadline = Date.now() + 3000;
+			while (Date.now() < deadline) { if (condition(await events())) return; await sleep(15); }
+			assert.fail("Synthetic CLI did not reach the expected operation");
+		};
+
+		settingsStore.writeSettings({ version: 1, antigravity: { enabled: true } });
+		assert.equal((await (await check()).json()).state, "unavailable");
+		await assert.rejects(readFile(log), "quota never performs installation discovery");
+		assert.equal((await refreshAntigravityCatalog()).modelCount, 1);
+		const callsBefore = (await events()).length;
+		const usage = check();
+		await waitFor(calls => calls.length > callsBefore);
+		const refresh = refreshAntigravityCatalog({ force: true });
+		await sleep(35);
+		assert.deepEqual((await events()).slice(callsBefore), [{ args: ["usage", "--json"] }], "version/ACP catalogue waits for the admitted usage child");
+		await writeFile(releaseUsage, "");
+		assert.equal((await (await usage).json()).state, "available");
+		assert.equal((await refresh).modelCount, 1);
+
+		await unlink(releaseUsage);
+		const nextCalls = (await events()).length;
+		const nextUsage = check();
+		await waitFor(calls => calls.length > nextCalls);
+		const model = antigravityModel("fixture-model");
+		assert.ok(model);
+		const agent = createAcpFrontendAgent(new Agent({ initialState: { model, tools: [], thinkingLevel: "off" }, streamFn: rejectAntigravityStream }));
+		const tutoring = agent.prompt("Explain parity.");
+		await sleep(35);
+		assert.deepEqual((await events()).slice(nextCalls), [{ args: ["usage", "--json"] }], "native prompt prepares without launching during a usage check");
+		await writeFile(releaseUsage, "");
+		assert.equal((await (await nextUsage).json()).state, "available");
+		await waitFor(calls => calls.some(call => call.method === "session/prompt"));
+		assert.equal((await check()).status, 409);
+		await writeFile(resumePrompt, "");
+		await tutoring;
+		assert.equal(agent.state.messages.findLast(message => message.role === "assistant")?.stopReason, "stop");
+		assert.match(JSON.stringify(agent.state.messages), /Synthetic answer/);
+		const all = await events();
+		assert.equal(all.filter(call => call.args?.[0] === "usage").length, 2);
+		assert.equal(all.filter(call => call.method === "session/prompt").length, 1);
+
+		const { reserveAntigravityUsage } = await import("../src/agent/antigravity/activity.ts");
+		const hold = reserveAntigravityUsage();
+		assert.ok(hold);
+		try {
+			const deadline = AbortSignal.timeout;
+			let boundedWait = false;
+			t.mock.method(AbortSignal, "timeout", (milliseconds: number) => {
+				if (milliseconds === 10_000) { boundedWait = true; return deadline(35); }
+				return deadline(milliseconds);
+			});
+			const { handleChatInput } = await import("../src/server/chat-handler.ts");
+			const { runningTurn } = await import("../src/server/turn-runs.ts");
+			const { chatStore } = await import("../src/store/chats.ts");
+			const { userFacingTextOf } = await import("../src/core/native-messages.ts");
+			const { endsInFailedTurn } = await import("../src/core/input-events.ts");
+			const chat = chatStore.createChat("Quota wait fixture");
+			chatStore.saveSettings(chat.id, { model: { provider: "antigravity", id: "fixture-model" } });
+			const submitted = "Keep this learner text for retry.";
+			const accepted = await handleChatInput(chat.id, { type: "text", text: submitted });
+			assert.equal(accepted.status, 200);
+			const task = runningTurn(chat.id);
+			assert.ok(task, "the native host owns the turn before the bounded wait ends");
+			const wire = await new Response(task.subscribe()).text();
+			assert(boundedWait, "used the production 10-second host wait");
+			assert.match(wire, /Antigravity is still finishing a usage check/);
+			const saved = chatStore.getChat(chat.id)!.messages;
+			assert.equal(saved.filter(message => message.role === "user" && userFacingTextOf(message.content).join("") === submitted).length, 1);
+			assert(endsInFailedTurn(saved), "the usual learner Retry remains available");
+			assert.deepEqual(await events(), all, "No extra CLI launched or native prompt dispatched");
+
+			const { createFauxCore, fauxAssistantMessage } = await import("@earendil-works/pi-ai");
+			const { createProberAgent } = await import("../src/agent/teacher-agent.ts");
+			const faux = createFauxCore({ provider: "openrouter" });
+			faux.setResponses([fauxAssistantMessage("A plain provider answered normally.")]);
+			// A regular default model remains independent of the AGY reservation.
+			settingsStore.writeSettings({ version: 1, antigravity: { enabled: true }, models: { strong: { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } } } });
+			const ordinary = chatStore.createChat("Ordinary default fixture");
+			const ordinaryAccepted = await handleChatInput(ordinary.id, { type: "text", text: "Ordinary provider input" }, opts => createProberAgent({ chatId: ordinary.id } as never, {
+				...opts, engine: { model: faux.getModel(), streamFn: faux.streamSimple },
+			}));
+			assert.equal(ordinaryAccepted.status, 200, await ordinaryAccepted.text());
+			const ordinaryTurn = runningTurn(ordinary.id);
+			if (ordinaryTurn) await new Response(ordinaryTurn.subscribe()).text();
+			assert.match(JSON.stringify(chatStore.getChat(ordinary.id)!.messages), /A plain provider answered normally/);
+			assert.deepEqual(await events(), all, "A non-native turn doesn't launch Antigravity");
+		} finally { hold(); }
+	} finally {
+		// If setup aborts unexpectedly, unblock only the synthetic children.
+		await Promise.allSettled([writeFile(releaseUsage, ""), writeFile(resumePrompt, "")]);
+		for (const key of Object.keys(process.env)) if (!(key in former)) delete process.env[key];
+		Object.assign(process.env, former);
+		await rm(dir, { recursive: true, force: true });
+	}
+});
