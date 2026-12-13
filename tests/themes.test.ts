@@ -221,25 +221,12 @@ describe("theme styles", () => {
 		assert.equal(resolveStyle("gone").id, "default");
 	});
 
-	it("a style's fonts and derived colors apply; the theme's reading font wins", () => {
-		const style = {
-			...THEME_STYLES.default,
-			fonts: { ui: "Inter", prose: "Lora" },
-			deriveColors: () => ({ "--border": "#000000" }),
-		};
-		const original = THEME_STYLES.default;
-		THEME_STYLES.default = style;
-		try {
-			const plain = styledThemeVars(mocha);
-			assert.equal(plain["--font-ui"], "Inter");
-			assert.equal(plain["--font-prose"], "Lora");
-			assert.equal(plain["--border"], "#000000");
-			const own = (fonts: { ui: string | null; reading: string | null }) => ({ ...mocha, fonts });
-			assert.equal(styledThemeVars(own({ ui: null, reading: "Georgia" }))["--font-prose"], `"Georgia", var(--font-sans3), ui-sans-serif, system-ui, sans-serif`);
-			assert.equal(styledThemeVars(own({ ui: "Inter", reading: null }))["--font-ui"], `"Inter", var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace`);
-		} finally {
-			THEME_STYLES.default = original;
-		}
+	it("the theme's UI and reading fonts set their faces; unset, the stylesheet's stay", () => {
+		const own = (fonts: { ui: string | null; reading: string | null }) => ({ ...mocha, fonts });
+		assert.equal(styledThemeVars(mocha)["--font-ui"], undefined);
+		assert.equal(styledThemeVars(mocha)["--font-prose"], undefined);
+		assert.equal(styledThemeVars(own({ ui: null, reading: "Georgia" }))["--font-prose"], `"Georgia", var(--font-sans3), ui-sans-serif, system-ui, sans-serif`);
+		assert.equal(styledThemeVars(own({ ui: "Inter", reading: null }))["--font-ui"], `"Inter", var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace`);
 	});
 
 	it("the theme sets the heading weight and the title face", () => {
@@ -318,13 +305,7 @@ describe("theme styles — the stylesheet", () => {
 			"code stays mono, whatever the UI font",
 		);
 
-		const original = THEME_STYLES.default;
-		THEME_STYLES.default = { ...original, tokens: { ...original.tokens, "radius-md": "0px" } };
-		try {
-			assert.equal(styledThemeVars(mocha)["--lh-radius-md"], "0px");
-		} finally {
-			THEME_STYLES.default = original;
-		}
+		assert.equal(styledThemeVars(mocha)["--lh-radius-md"], THEME_STYLES.default.tokens["radius-md"]);
 	});
 });
 

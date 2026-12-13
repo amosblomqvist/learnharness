@@ -101,26 +101,6 @@ export const BUNDLED_READING_FONTS: Readonly<Record<string, string>> = {
 	"JetBrains Mono": "var(--font-jetbrains)",
 };
 
-/** What the theme decides about the look. THE one resolution point:
- *  first paint, the provider and every font reader go through it. */
-export interface ResolvedLook {
-	style: ThemeStyle;
-	readingFont: string | null;
-	uiFont: string | null;
-	sessionNameSerif: boolean;
-	headingWeight: number;
-}
-
-export function resolveLook(theme: ThemeFile): ResolvedLook {
-	return {
-		style: resolveStyle(theme.style).id,
-		readingFont: theme.fonts.reading,
-		uiFont: theme.fonts.ui,
-		sessionNameSerif: theme.sessionNameSerif,
-		headingWeight: theme.headingWeight,
-	};
-}
-
 function quoteFamily(name: string): string {
 	return `"${name.replace(/["\\\r\n]/g, "")}"`;
 }
@@ -129,23 +109,22 @@ function quoteFamily(name: string): string {
  *  source for both the server's first paint and the live provider. */
 export function styledThemeVars(theme: ThemeFile): Record<string, string> {
 	const style = THEME_STYLES[resolveStyle(theme.style).id];
-	const look = resolveLook(theme);
 	const colors = themeVars(theme.colors, theme.mode);
 	const vars = { ...colors, ...style.deriveColors?.(colors, theme.mode) };
 	for (const key of STYLE_TOKEN_KEYS) vars[`--lh-${key}`] = style.tokens[key];
-	if (look.uiFont) {
-		vars["--font-ui"] = `${quoteFamily(look.uiFont)}, var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace`;
+	if (theme.fonts.ui) {
+		vars["--font-ui"] = `${quoteFamily(theme.fonts.ui)}, var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace`;
 	} else if (style.fonts.ui !== null) {
 		vars["--font-ui"] = style.fonts.ui;
 	}
-	if (look.readingFont) {
-		const bundled = BUNDLED_READING_FONTS[look.readingFont];
-		vars["--font-prose"] = `${quoteFamily(look.readingFont)}, ${bundled ? `${bundled}, ` : ""}var(--font-sans3), ui-sans-serif, system-ui, sans-serif`;
+	if (theme.fonts.reading) {
+		const bundled = BUNDLED_READING_FONTS[theme.fonts.reading];
+		vars["--font-prose"] = `${quoteFamily(theme.fonts.reading)}, ${bundled ? `${bundled}, ` : ""}var(--font-sans3), ui-sans-serif, system-ui, sans-serif`;
 	} else if (style.fonts.prose !== null) {
 		vars["--font-prose"] = style.fonts.prose;
 	}
 	// Serif titles keep the stylesheet's CMU Serif; off, they use the reading font.
-	if (!look.sessionNameSerif) vars["--font-title"] = "var(--font-prose)";
-	vars["--lh-heading-weight"] = String(look.headingWeight);
+	if (!theme.sessionNameSerif) vars["--font-title"] = "var(--font-prose)";
+	vars["--lh-heading-weight"] = String(theme.headingWeight);
 	return vars;
 }
