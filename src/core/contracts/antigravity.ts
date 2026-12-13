@@ -42,4 +42,5 @@ export interface AntigravityQuotaGroup {
 export type AntigravityUsageResult =
 	| { state: "available"; groups: AntigravityQuotaGroup[]; checkedAt: string }
 	| { state: "unavailable"; checkedAt?: string }
+	| { state: "timeout"; checkedAt: string }
 	| { state: "busy" };

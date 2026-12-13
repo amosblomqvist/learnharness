@@ -1,7 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 
 type Tracked = () => boolean;
-interface UsageOperation { retired: boolean; waiters: Set<() => void> }
+interface UsageOperation { retired: boolean; waiters: Set<() => void>; controller: AbortController }
 interface Activity {
 	operations: number;
 	processes: Set<Tracked>;
@@ -14,7 +14,8 @@ const BUSY = "Antigravity is still finishing a usage check. Try again when it is
 
 /** An explicit usage read is exclusive against known LearnHarness AGY work,
  * including its preparation. Ordinary AGY operations are not serialized
- * against each other; one that arrives later waits for the usage child. */
+ * against each other; one that arrives later still waits for the usage
+ * child to close, even when a foreground action cancels it. */
 export function beginAntigravityOperation() {
 	const state = activity();
 	state.operations++;
@@ -25,6 +26,12 @@ export function beginAntigravityOperation() {
 			if (!released) { released = true; state.operations--; }
 		},
 	};
+}
+
+/** A foreground native action may interrupt only the optional usage reader.
+ * The wait and exclusive reservation remain in force until its real close. */
+export function interruptAntigravityUsage({ wait = activity().usage, when }: { wait?: UsageOperation; when?: () => boolean } = {}): void {
+	if (wait && !wait.retired && (!when || when())) wait.controller.abort();
 }
 
 export async function awaitAntigravityUsage(wait: UsageOperation, signal?: AbortSignal): Promise<void> {
@@ -64,19 +71,22 @@ export function trackAntigravityChild<T extends ChildProcess>(child: T, ownsGrou
 	return child;
 }
 
-export function reserveAntigravityUsage(): (() => void) | undefined {
+export function reserveAntigravityUsage(): { signal: AbortSignal; release: () => void } | undefined {
 	const state = activity();
 	if (state.operations || state.usage) return;
 	for (const retired of state.processes) {
 		if (!retired()) return;
 		state.processes.delete(retired);
 	}
-	const wait: UsageOperation = { retired: false, waiters: new Set() };
+	const wait: UsageOperation = { retired: false, waiters: new Set(), controller: new AbortController() };
 	state.usage = wait;
-	return () => {
-		if (state.usage !== wait) return;
-		delete state.usage;
-		wait.retired = true;
-		for (const finish of wait.waiters) finish();
+	return {
+		signal: wait.controller.signal,
+		release() {
+			if (state.usage !== wait) return;
+			delete state.usage;
+			wait.retired = true;
+			for (const finish of wait.waiters) finish();
+		},
 	};
 }

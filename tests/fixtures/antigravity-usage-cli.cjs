@@ -28,12 +28,25 @@ if (args.length === 1 && args[0] === "--version") {
 	}));
 } else if (args[0] === "acp") {
 	const session = { sessionId: "fixture-usage-session", configOptions: [{ id: "model", type: "select", currentValue: "fixture-model", options: [{ value: "fixture-model", name: "Fixture model" }] }] };
-	rl.createInterface({ input: process.stdin }).on("line", (line) => {
-		const { id, method } = JSON.parse(line);
+	rl.createInterface({ input: process.stdin }).on("line", async (line) => {
+		const { id, method, params } = JSON.parse(line);
 		log({ method });
 		const reply = (result) => send({ jsonrpc: "2.0", id, result });
-		if (method === "initialize") reply({ protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.30" }, agentCapabilities: { promptCapabilities: { image: true }, sessionCapabilities: { resume: {}, close: {} } } });
-		else if (method === "session/new" || method === "session/resume") reply(session);
+		if (method === "initialize") reply({ protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.30" }, agentCapabilities: { promptCapabilities: { image: true }, mcpCapabilities: { http: true }, sessionCapabilities: { resume: {}, close: {} } } });
+		else if (method === "session/new" || method === "session/resume") {
+			const server = params.mcpServers?.[0];
+			if (server) {
+				const url = new URL(server.url);
+				if (url.protocol !== "http:" || url.hostname !== "127.0.0.1") throw new Error("Fixture only supports its local HTTP MCP server");
+				const response = await fetch(url, {
+					method: "POST",
+					headers: { "content-type": "application/json", ...Object.fromEntries(server.headers.map(({ name, value }) => [name, value])) },
+					body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+				});
+				if (!(response.ok && Array.isArray((await response.json()).result?.tools))) throw new Error("Fixture could not list its local tools");
+			}
+			reply(session);
+		}
 		else if (method === "session/prompt") gate("LH_USAGE_FIXTURE_RESUME_PROMPT", () => {
 			send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: session.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Synthetic answer" } } } });
 			reply({ stopReason: "end_turn" });

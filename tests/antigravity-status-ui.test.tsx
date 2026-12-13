@@ -6,6 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
 import { AntigravityInstallationStatus, antigravityStatusLabel } from "../components/settings/antigravity-status.tsx";
+import { AntigravityUsage } from "../components/settings/antigravity-usage.tsx";
 import { ANTIGRAVITY_MINIMUM_VERSION } from "../src/core/contracts/antigravity.ts";
 
 const dom = parseHTML("<html><body></body></html>");
@@ -135,7 +136,50 @@ test("settings only refreshes usage on its own click and displays measured, miss
 	assert(!/Gemini|Claude|GPT/.test(usageText()), "model groups are never invented");
 });
 
-test("usage busy and unavailable are manual; turning off aborts and drops even an uncancellable late reply", async () => {
+test("Last checked ages locally and keeps the ISO time without requesting usage again", async t => {
+	const checkedAt = "2026-12-13T10:17:00.000Z";
+	const resetAt = "2026-12-13T13:00:00.000Z";
+	const base = Date.parse(checkedAt);
+	let now = base;
+	t.mock.method(Date, "now", () => now);
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	const calls: string[] = [];
+	globalThis.fetch = (async (url, init) => {
+		calls.push(String(url));
+		assert.equal(init?.method, "POST");
+		return Response.json({ state: "available", checkedAt, groups: [
+			{ name: "Reported pool", buckets: [{ name: "Current limit", remainingFraction: 0.5, resetAt }] },
+		] });
+	}) as typeof fetch;
+	host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+	await act(async () => root!.render(<AntigravityUsage ready />));
+	assert.equal(calls.length, 0);
+	await act(async () => usageButton()!.click());
+	const time = host.querySelector("time")!;
+	const reset = host.querySelectorAll("time")[1]!;
+	const relative = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+	const stamp = (element: Element) => element.getAttribute(element.getAttributeNames().find(name => name.toLowerCase() === "datetime") ?? "datetime");
+	assert.equal(stamp(time), checkedAt);
+	assert.equal(time.getAttribute("title"), null);
+	assert.equal(time.textContent, relative.format(0, "second"));
+	for (const [amount, unit, milliseconds] of [
+		[1, "minute", 60_000],
+		[2, "hour", 7_200_000],
+		[3, "day", 259_200_000],
+	] as const) {
+		now = base + milliseconds;
+		await act(async () => t.mock.timers.tick(60_000));
+		assert.equal(time.textContent, relative.format(-amount, unit));
+		assert.equal(stamp(time), checkedAt);
+		assert.equal(stamp(reset), resetAt);
+		assert.equal(reset.textContent, new Date(resetAt).toLocaleString());
+	}
+	assert.deepEqual(calls, ["/api/antigravity/usage"]);
+	await act(async () => root!.unmount());
+	root = undefined;
+});
+
+test("usage busy, unavailable and timeout are manual; disabling drops a late reply", async () => {
 	let enabled = true, calls = 0;
 	let pendingSignal: AbortSignal | undefined;
 	let release!: (response: Response) => void;
@@ -150,6 +194,7 @@ test("usage busy and unavailable are manual; turning off aborts and drops even a
 			calls++;
 			if (calls === 1) return Response.json({ state: "busy" }, { status: 409 });
 			if (calls === 2) return Response.json({ state: "unavailable", checkedAt: "2026-12-13T10:17:00.000Z" });
+			if (calls === 3) return Response.json({ state: "timeout", checkedAt: "2026-12-13T10:17:25.000Z" });
 			pendingSignal = init?.signal ?? undefined;
 			return pending;
 		}
@@ -163,6 +208,10 @@ test("usage busy and unavailable are manual; turning off aborts and drops even a
 	assert.match(usageText(), /Usage unavailable.*Last checked/);
 	assert.equal(calls, 2);
 	await act(async () => usageButton()!.click());
+	assert.match(usageText(), /Usage check timed out.*Refresh usage again.*Last checked/);
+	assert.doesNotMatch(usageText(), /Usage unavailable/);
+	assert.equal(calls, 3);
+	await act(async () => usageButton()!.click());
 	assert.match(usageText(), /Checking/);
 	await act(async () => toggle().click());
 	assert(!usageButton());
@@ -171,5 +220,5 @@ test("usage busy and unavailable are manual; turning off aborts and drops even a
 	await act(async () => toggle().click());
 	assert(usageButton());
 	assert(!/Stale quota|Last checked/.test(usageText()));
-	assert.equal(calls, 3);
+	assert.equal(calls, 4);
 });

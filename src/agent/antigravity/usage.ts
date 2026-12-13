@@ -3,7 +3,7 @@ import type { Readable } from "node:stream";
 import { externalCliEnv } from "../../core/auth-env.ts";
 import type { AntigravityQuotaGroup } from "../../core/contracts/antigravity.ts";
 
-const TIMEOUT_MS = 8_000;
+const TIMEOUT_MS = 25_000;
 const MAX_OUTPUT = 64 * 1024;
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 
@@ -63,55 +63,61 @@ const runUsageCli: RunUsageCli = (binary, args, options) => spawn(binary, args, 
 	...options, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], shell: false,
 });
 
-/** A single short-lived, official CLI call. Return a bounded result even if
- * stopping it fails; only child retirement can release the exclusive slot. */
-export function readAntigravityUsage(binary: string, cwd: string, signal: AbortSignal, retired: () => void, run: RunUsageCli = runUsageCli, timeoutMs = TIMEOUT_MS): Promise<AntigravityQuotaGroup[] | null> {
+type UsageReadResult = { state: "available"; groups: AntigravityQuotaGroup[] } | { state: "unavailable" } | { state: "timeout" };
+const unavailable = { state: "unavailable" } as const;
+
+/** A bounded official CLI call, including cold startup and its quota fetch.
+ * Only child retirement can release the exclusive slot if stopping fails. */
+export function readAntigravityUsage(binary: string, cwd: string, signal: AbortSignal, retired: () => void, run: RunUsageCli = runUsageCli, timeoutMs = TIMEOUT_MS): Promise<UsageReadResult> {
 	return new Promise(resolve => {
-		if (signal.aborted) { retired(); resolve(null); return; }
+		if (signal.aborted) { retired(); resolve(unavailable); return; }
 		let child: ReturnType<RunUsageCli>;
 		try {
 			child = run(binary, ["usage", "--json"], { cwd, env: { ...externalCliEnv(), AGY_CLI_DISABLE_AUTO_UPDATE: "true" } });
-		} catch { retired(); resolve(null); return; }
+		} catch { retired(); resolve(unavailable); return; }
 
 		let done = false;
 		let size = 0;
 		const chunks: Buffer[] = [];
-		const finish = (result: AntigravityQuotaGroup[] | null) => {
+		const finish = (result: UsageReadResult) => {
 			if (done) return;
 			done = true;
 			clearTimeout(timer);
-			signal.removeEventListener("abort", stop);
+			signal.removeEventListener("abort", abort);
 			chunks.length = 0;
 			resolve(result);
 		};
-		const stop = () => {
+		const stop = (state: "unavailable" | "timeout") => {
 			if (done) return;
-			finish(null);
+			finish({ state });
 			try { child.kill("SIGKILL"); } catch { /* do not release an unconfirmed process */ }
 		};
-		const timer = setTimeout(stop, timeoutMs);
+		const abort = () => stop("unavailable");
+		const timer = setTimeout(() => stop("timeout"), timeoutMs);
 		const read = (collect: boolean) => (chunk: Buffer) => {
 			if (done) return;
 			size += chunk.byteLength;
-			if (size > MAX_OUTPUT) stop();
+			if (size > MAX_OUTPUT) abort();
 			else if (collect) chunks.push(chunk);
 		};
 		child.stdout.on("data", read(true));
 		child.stderr.on("data", read(false));
-		child.stdout.on("error", stop);
-		child.stderr.on("error", stop);
+		child.stdout.on("error", abort);
+		child.stderr.on("error", abort);
 		child.once("error", () => {
-			if (child.pid === undefined) { retired(); finish(null); }
-			else stop();
+			if (child.pid === undefined) { retired(); finish(unavailable); }
+			else abort();
 		});
 		child.once("close", code => {
 			retired();
 			if (done) return;
-			if (code !== 0 || signal.aborted) { finish(null); return; }
-			try { finish(parseAntigravityUsage(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)))); }
-			catch { finish(null); }
+			if (code !== 0 || signal.aborted) { finish(unavailable); return; }
+			try {
+				const groups = parseAntigravityUsage(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
+				finish(groups ? { state: "available", groups } : unavailable);
+			} catch { finish(unavailable); }
 		});
-		signal.addEventListener("abort", stop, { once: true });
-		if (signal.aborted) stop();
+		signal.addEventListener("abort", abort, { once: true });
+		if (signal.aborted) abort();
 	});
 }

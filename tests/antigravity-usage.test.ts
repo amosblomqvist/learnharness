@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 import { test, type TestContext } from "node:test";
-import { awaitAntigravityUsage, beginAntigravityOperation, reserveAntigravityUsage, trackAntigravityChild } from "../src/agent/antigravity/activity.ts";
+import { awaitAntigravityUsage, beginAntigravityOperation, interruptAntigravityUsage, trackAntigravityChild } from "../src/agent/antigravity/activity.ts";
 import { parseAntigravityUsage, type RunUsageCli } from "../src/agent/antigravity/usage.ts";
 import { antigravityUsageResponse } from "../src/server/antigravity-usage.ts";
 
@@ -131,6 +131,72 @@ test("one command per manual click; competing clicks and operations never start 
 	assert.equal(f.launches.length, 2);
 });
 
+test("a slow manual result after the old eight-second deadline can still succeed", async t => {
+	const f = fixture(t);
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	let completed = false;
+	const check = antigravityUsageResponse(post(), f.deps).then(response => { completed = true; return response; });
+	await f.started(1);
+	t.mock.timers.tick(12_000);
+	await setImmediate();
+	assert.equal(completed, false);
+	assert.deepEqual(f.pending[0]!.kills, []);
+	assert.equal((await antigravityUsageResponse(post(), f.deps)).status, 409);
+	f.pending[0]!.done();
+	assert.deepEqual((await (await check).json()).groups, expected);
+	assert.equal(f.launches.length, 1);
+});
+
+test("the default quota timeout is finite and distinguishable from generic failure", async t => {
+	const f = fixture(t);
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const check = antigravityUsageResponse(post(), f.deps);
+	await f.started(1);
+	t.mock.timers.tick(24_999);
+	assert.deepEqual(f.pending[0]!.kills, []);
+	t.mock.timers.tick(1);
+	const decoded = await (await check).json();
+	assert.equal(decoded.state, "timeout");
+	assert.ok(Number.isFinite(Date.parse(decoded.checkedAt)));
+	assert.deepEqual(Object.keys(decoded).sort(), ["checkedAt", "state"]);
+	assert.equal(f.launches.length, 1);
+	assert.deepEqual(f.pending[0]!.kills, ["SIGKILL"]);
+	assert.equal((await antigravityUsageResponse(post(), f.deps)).status, 409);
+	f.pending[0]!.done();
+});
+
+test("foreground skips unlaunched usage and can cancel a running check only until its child closes", async t => {
+	const f = fixture(t);
+	const skipped = antigravityUsageResponse(post(), f.deps);
+	interruptAntigravityUsage();
+	assert.equal((await skipped).status, 409);
+	assert.equal(f.launches.length, 0, "preemption before scratch setup never starts the CLI");
+
+	const started = antigravityUsageResponse(post(), f.deps);
+	await f.started(1);
+	const later = beginAntigravityOperation();
+	assert.ok(later.wait);
+	try {
+		interruptAntigravityUsage({ when: () => false });
+		assert.deepEqual(f.pending[0]!.kills, [], "a denied/no-op attempt keeps the explicit check alive");
+		interruptAntigravityUsage({ wait: later.wait });
+		interruptAntigravityUsage({ wait: later.wait });
+		let admitted = false;
+		const wait = awaitAntigravityUsage(later.wait).then(() => { admitted = true; });
+		const preempted = await started;
+		assert.equal(preempted.status, 409);
+		assert.deepEqual(await preempted.json(), { state: "busy" });
+		assert.deepEqual(f.pending[0]!.kills, ["SIGKILL"]);
+		assert.equal(f.launches.length, 1);
+		await setImmediate();
+		assert.equal(admitted, false, "kill alone cannot admit another child");
+		assert.equal((await antigravityUsageResponse(post(), f.deps)).status, 409);
+		f.pending[0]!.done();
+		await wait;
+		assert.equal(admitted, true);
+	} finally { later.release(); }
+});
+
 test("tracked version/catalogue/native process prevents a check through its actual close", async t => {
 	const f = fixture(t);
 	const child = f.deps.run("fixture-only", ["unused"], { cwd: "fixture", env: { NODE_ENV: "test", AGY_CLI_DISABLE_AUTO_UPDATE: "true" } });
@@ -157,7 +223,7 @@ for (const mode of ["timeout", "stdout cap", "stderr cap", "cancel", "disable", 
 		if (mode === "disable") { f.setEnabled(false); done(); }
 		if (mode === "changed binary") { f.setBinary("other"); done(); }
 		const outcome = await (await check).json();
-		assert.equal(outcome.state, "unavailable");
+		assert.equal(outcome.state, mode === "timeout" ? "timeout" : "unavailable");
 		assert(!Object.hasOwn(outcome, "groups"));
 		assert.equal(f.launches.length, 1);
 		if (mode !== "disable" && mode !== "changed binary") {

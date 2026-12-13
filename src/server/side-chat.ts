@@ -18,6 +18,7 @@ import { modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope }
 import { piEngineForSpec, type PiEngine } from "../agent/models.ts";
 import { isSubscriptionProvider } from "../agent/subscription-connections.ts";
 import { ANTIGRAVITY_PROVIDER } from "../core/contracts/antigravity.ts";
+import { interruptAntigravityUsage } from "../agent/antigravity/activity.ts";
 import { usageWasAdmitted } from "../agent/subscription-request-cycle.ts";
 import { composeSideChatInstructions, nativeSideLessonHandoff, sideNativeMessages, streamSideAnswer } from "../agent/side-chat.ts";
 import { closeLiveAcpSession, commitLiveAcpSession, verifyAcpResumePrefix, type RunAcpBinary } from "../agent/antigravity/acp-agent.ts";
@@ -37,7 +38,7 @@ type CachedSideEngine = SideEngine | "metadata-unavailable" | null;
 
 export interface SideChatDeps {
 	chatStore: ChatStore;
-	engineFor: (record: ChatRecord) => Promise<SideEngine | Response>;
+	engineFor: (record: ChatRecord, newInput?: SideAskInput) => Promise<SideEngine | Response>;
 	/** Pure cached resolution for read projections; never probes a provider. */
 	cachedEngineFor?: (record: ChatRecord) => CachedSideEngine;
 	instructions: () => string;
@@ -190,7 +191,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 		await deps.beforeAsk?.(chatId);
 		const initial = read(chatId);
 		if (!initial) return Response.json({ error: "Unknown chat" }, { status: 404 });
-		const engine = await deps.engineFor(initial);
+		const engine = await deps.engineFor(initial, input);
 		if (engine instanceof Response) return engine;
 		// No awaits between reading, deduplicating, saving and registration.
 		const record = read(chatId);
@@ -412,9 +413,16 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 		settled: (chatId, threadId) => runs.get(runKey(chatId, threadId))?.settled ?? Promise.resolve() };
 }
 
-async function productionEngineFor(record: ChatRecord): Promise<SideEngine | Response> {
+async function productionEngineFor(record: ChatRecord, newInput?: SideAskInput): Promise<SideEngine | Response> {
 	const spec = resolveSideQuestionSpec(record.settings, stores.settingsStore.readSettings());
 	if (!spec) return Response.json(modelsNotConfigured(["strong"]), { status: 503 });
+	// Only a new learner ask with a current target can preempt quota, not
+	// the follow-on model recheck, an invalid reference, or a cache read.
+	if (spec.provider === ANTIGRAVITY_PROVIDER && newInput) interruptAntigravityUsage({ when: () =>
+		newInput.threadId
+			? (record.sideChats ?? []).some(thread => thread.id === newInput.threadId)
+			: !!newInput.anchor && !!sideSegmentId(record.messages, newInput.anchor.messageId),
+	});
 	if (isSubscriptionProvider(spec.provider) || spec.provider === ANTIGRAVITY_PROVIDER) await refreshConnectionCatalog(spec.provider);
 	if (!providerKeyPresent(spec.provider)) return Response.json(providerKeyMissingEnvelope(spec.provider, ["strong"]), { status: 503 });
 	try {

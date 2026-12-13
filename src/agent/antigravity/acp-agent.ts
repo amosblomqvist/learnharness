@@ -18,7 +18,7 @@ import { QUESTION_TOOLS } from "../../core/pending.ts";
 import { markUnadmittedUsage } from "../subscription-request-cycle.ts";
 import { AcpClient, type AcpContentBlock, type AcpPromptResult, type AcpUsage } from "./acp-client.ts";
 import { getAntigravityBinary } from "./binary.ts";
-import { awaitAntigravityUsage, beginAntigravityOperation, trackAntigravityChild } from "./activity.ts";
+import { awaitAntigravityUsage, beginAntigravityOperation, interruptAntigravityUsage, trackAntigravityChild } from "./activity.ts";
 import { selectAcpHistoryHandoff, type AcpHistoryHandoffOptions } from "./handoff.ts";
 import { antigravityRuntimeAllowed } from "./catalog.ts";
 import { AntigravityError } from "./constants.ts";
@@ -401,6 +401,8 @@ export interface AcpFrontendOptions {
 	resumeOwner?: string;
 	onUsage?: (usage: AssistantMessage["usage"], model: string) => void;
 	runAcp?: RunAcpBinary;
+	/** Host-confirmed foreground lesson/side turn; optional quota yields to it. */
+	interruptUsageCheck?: boolean;
 	/** Permit for each native inference span. Local MCP execution does not hold it. */
 	acquireRequest?: (signal: AbortSignal) => Promise<() => void>;
 	resume?: AntigravityResumeReference;
@@ -624,7 +626,10 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			for (const message of [...input, ...drain(steering, base.steeringMode)]) await append(message);
 			// Keep the submitted input even when a preceding usage process
 			// never retires. Do not start native preparation/mutation yet.
-			if (precedingUsage) await awaitAntigravityUsage(precedingUsage, signal);
+			if (precedingUsage) {
+				if (opts.interruptUsageCheck && !signal.aborted) interruptAntigravityUsage({ wait: precedingUsage });
+				await awaitAntigravityUsage(precedingUsage, signal);
+			}
 			const resumeRef = resumeReference ?? (chatId && !opts.invalidateResume ? ephemeralReferences.get(chatId) : undefined);
 			const invalidate = (durableAlreadyInvalidated = false) => {
 				// Durable invalidation must succeed before any native mutation.

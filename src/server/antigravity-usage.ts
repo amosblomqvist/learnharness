@@ -25,25 +25,28 @@ export async function antigravityUsageResponse(request: Request, {
 	if (!enabled()) return result({ state: "unavailable" }, 403);
 	const binary = binaryForUsage();
 	if (!binary || request.signal.aborted) return result({ state: "unavailable" });
-	const release = reserveAntigravityUsage();
-	if (!release) return result({ state: "busy" }, 409);
+	const usage = reserveAntigravityUsage();
+	if (!usage) return result({ state: "busy" }, 409);
+	const signal = AbortSignal.any([request.signal, usage.signal]);
+	const blocked = () => request.signal.aborted || !enabled() || binaryForUsage() !== binary;
 
 	let cwd: string;
 	try { cwd = await mkdtemp(join(tmpdir(), "lh-agy-usage-")); }
-	catch { release(); return result({ state: "unavailable" }); }
+	catch { usage.release(); return result({ state: "unavailable" }); }
 	let cleaned = false;
 	const retire = () => {
 		if (cleaned) return;
 		cleaned = true;
-		release();
+		usage.release();
 		void rm(cwd, { recursive: true, force: true }).catch(() => {});
 	};
-	if (request.signal.aborted || !enabled() || binaryForUsage() !== binary) {
+	const invalid = blocked();
+	if (invalid || usage.signal.aborted) {
 		retire();
-		return result({ state: "unavailable" });
+		return invalid ? result({ state: "unavailable" }) : result({ state: "busy" }, 409);
 	}
-	const groups = await readAntigravityUsage(binary, cwd, request.signal, retire, run, timeoutMs);
-	if (request.signal.aborted || !enabled() || binaryForUsage() !== binary) return result({ state: "unavailable" });
-	const checkedAt = new Date().toISOString();
-	return result(groups ? { state: "available", checkedAt, groups } : { state: "unavailable", checkedAt });
+	const outcome = await readAntigravityUsage(binary, cwd, signal, retire, run, timeoutMs);
+	if (blocked()) return result({ state: "unavailable" });
+	if (usage.signal.aborted) return result({ state: "busy" }, 409);
+	return result({ ...outcome, checkedAt: new Date().toISOString() });
 }
