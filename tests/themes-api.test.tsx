@@ -357,6 +357,21 @@ describe("PATCH /api/themes/[id] edits a theme, copying presets first", () => {
 		assert.equal(active(), second.id);
 	});
 
+	it("length caps guard writes only: an over-long file already on disk loads, an 81-char rename is 400", async () => {
+		const mocha = BUILTIN_THEMES.find((t) => t.id === "catppuccin-mocha")!;
+		const { id: _id, builtin: _builtin, ...file } = mocha;
+		const name = `Long ${"n".repeat(76)}`;
+		const font = "f".repeat(201);
+		fs.mkdirSync(THEMES_DIR, { recursive: true });
+		fs.writeFileSync(path.join(THEMES_DIR, "long.json"), JSON.stringify({ ...file, name, fonts: { ui: font, reading: null } }));
+		const loaded = (await list()).find((t) => t.id === "long");
+		assert.equal(loaded?.name, name);
+		assert.equal(loaded?.fonts.ui, font);
+		const res = await patch("long", { name: `${name}x` });
+		assert.equal(res.status, 400);
+		assert.equal(themeStore.readTheme("long")!.name, name);
+	});
+
 	it("a rename to a taken name (any case or padding, builtin or custom) is 400 and writes nothing", async () => {
 		const mine = (await (await post(ayu)).json()) as { theme: Theme };
 		const other = ((await (await patch("catppuccin-mocha", { colors: { accent: "#123456" } })).json()) as { theme: Theme }).theme;

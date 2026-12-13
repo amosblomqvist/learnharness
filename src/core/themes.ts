@@ -142,7 +142,7 @@ function fontOrNull(value: unknown): value is string | null {
  *  error }` names the first bad field so the import card can say what is
  *  wrong. Unknown keys drop. A format-1 border becomes "auto" unless the
  *  file carried `borderOverride: true`, which keeps its hex. */
-export function parseThemeFile(raw: unknown): { ok: true; theme: ThemeFile } | { ok: false, error: string } {
+export function parseThemeFile(raw: unknown, enforceCaps = true): { ok: true; theme: ThemeFile } | { ok: false, error: string } {
 	if (!isObject(raw)) return { ok: false, error: "theme must be a JSON object" };
 	const r = raw;
 	if (r.format !== undefined && r.format !== 1 && r.format !== THEME_FILE_FORMAT) {
@@ -152,7 +152,7 @@ export function parseThemeFile(raw: unknown): { ok: true; theme: ThemeFile } | {
 	}
 	const v1 = r.format !== THEME_FILE_FORMAT;
 	if (typeof r.name !== "string" || !r.name.trim()) return { ok: false, error: "name must be a non-empty string" };
-	if (r.name.trim().length > THEME_NAME_MAX) return { ok: false, error: `name must be at most ${THEME_NAME_MAX} characters` };
+	if (enforceCaps && r.name.trim().length > THEME_NAME_MAX) return { ok: false, error: `name must be at most ${THEME_NAME_MAX} characters` };
 	if (!themeIdFromName(r.name)) return { ok: false, error: "name must contain a letter or digit" };
 	if (r.mode !== "dark" && r.mode !== "light") return { ok: false, error: 'mode must be "dark" or "light"' };
 	if (!isObject(r.colors)) return { ok: false, error: "colors must be an object" };
@@ -178,8 +178,8 @@ export function parseThemeFile(raw: unknown): { ok: true; theme: ThemeFile } | {
 	const { ui, reading } = r.fonts;
 	if (!fontOrNull(ui)) return { ok: false, error: "fonts.ui must be a font name or null" };
 	if (!fontOrNull(reading)) return { ok: false, error: "fonts.reading must be a font name or null" };
-	if (ui !== null && ui.length > FONT_NAME_MAX) return { ok: false, error: `fonts.ui must be at most ${FONT_NAME_MAX} characters` };
-	if (reading !== null && reading.length > FONT_NAME_MAX) return { ok: false, error: `fonts.reading must be at most ${FONT_NAME_MAX} characters` };
+	if (enforceCaps && ui !== null && ui.length > FONT_NAME_MAX) return { ok: false, error: `fonts.ui must be at most ${FONT_NAME_MAX} characters` };
+	if (enforceCaps && reading !== null && reading.length > FONT_NAME_MAX) return { ok: false, error: `fonts.reading must be at most ${FONT_NAME_MAX} characters` };
 	const w = r.headingWeight;
 	if (typeof w !== "number" || !Number.isInteger(w) || w < 100 || w > 900) {
 		return { ok: false, error: "headingWeight must be an integer from 100 to 900" };
@@ -192,9 +192,10 @@ export function parseThemeFile(raw: unknown): { ok: true; theme: ThemeFile } | {
 	};
 }
 
-/** The sanitizer form: the theme, or null when anything is off. */
+/** The sanitizer form for files already on disk: the theme, or null when
+ *  anything is off. Length caps apply only where a user writes. */
 export function sanitizeThemeFile(raw: unknown): ThemeFile | null {
-	const parsed = parseThemeFile(raw);
+	const parsed = parseThemeFile(raw, false);
 	return parsed.ok ? parsed.theme : null;
 }
 
