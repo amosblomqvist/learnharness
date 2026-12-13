@@ -49,23 +49,26 @@ import {
 } from "@/src/core";
 import { applyExpandByDefault } from "@/components/disclosure-store";
 
-/** The resolved, fully-concrete appearance view (delta + factory merged). */
-export function resolveAppearance(delta: AppearanceSettings | undefined) {
+/** The resolved, fully-concrete appearance view (delta + factory merged).
+ *  The reading font, session-name face and heading weight come from the
+ *  active `theme` when the delta does not set them (a v1 record's keys
+ *  still win; v2 records have none). */
+export function resolveAppearance(delta: AppearanceSettings | undefined, theme?: Theme) {
 	const f = FACTORY_SETTINGS.appearance;
 	return {
 		theme: delta?.theme ?? f.theme,
 		style: delta?.style ?? f.style,
 		background: delta?.background ?? f.background,
 		colors: delta?.colors ?? f.colors,
-		fontFamily: delta?.fontFamily ?? f.fontFamily,
+		fontFamily: delta?.fontFamily ?? theme?.fonts.reading ?? f.fontFamily,
 		proseFontSize: delta?.proseFontSize ?? f.proseFontSize,
 		codeLigatures: delta?.codeLigatures ?? f.codeLigatures,
-		sessionNameSerif: delta?.sessionNameSerif ?? f.sessionNameSerif,
+		sessionNameSerif: delta?.sessionNameSerif ?? theme?.sessionNameSerif ?? f.sessionNameSerif,
 		transcriptMaxWidth: delta?.transcriptMaxWidth ?? f.transcriptMaxWidth,
 		adaptiveQuestions: delta?.adaptiveQuestions ?? f.adaptiveQuestions,
 		compactSessionList: delta?.compactSessionList ?? f.compactSessionList,
 		mdRendering: {
-			headingWeight: delta?.mdRendering?.headingWeight ?? f.mdRendering.headingWeight,
+			headingWeight: delta?.mdRendering?.headingWeight ?? theme?.headingWeight ?? f.mdRendering.headingWeight,
 			boldColor: delta?.mdRendering?.boldColor ?? f.mdRendering.boldColor,
 			italicColor: delta?.mdRendering?.italicColor ?? f.mdRendering.italicColor,
 		},
@@ -176,11 +179,11 @@ export function AppearanceProvider({
 		initialTheme.builtin ? [...BUILTIN_THEMES] : [...BUILTIN_THEMES, initialTheme],
 	);
 	const appliedRef = useRef<string>("");
-	const appearance = useMemo(() => resolveAppearance(delta), [delta]);
 	const activeTheme = useMemo(
-		() => resolveTheme(appearance.theme, themes.filter((t) => !t.builtin)),
-		[appearance.theme, themes],
+		() => resolveTheme(delta?.theme ?? FACTORY_SETTINGS.appearance.theme, themes.filter((t) => !t.builtin)),
+		[delta?.theme, themes],
 	);
+	const appearance = useMemo(() => resolveAppearance(delta, activeTheme), [delta, activeTheme]);
 	const mode = activeTheme.mode;
 	const colors = useMemo(() => effectiveColors(activeTheme, appearance), [activeTheme, appearance]);
 

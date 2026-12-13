@@ -72,15 +72,17 @@ const ayu = {
 	},
 };
 
-describe("picking a preset recolors the app and keeps my overrides", () => {
-	it("the background override survives the switch and paints over Latte", async () => {
+describe("picking a preset recolors the app", () => {
+	it("a v1 background override lives in the Default copy; picking Latte paints Latte", async () => {
 		writeSettingsRecord({ version: 1, appearance: { background: "#101010" } });
+		assert.equal(readSettingsRecord()!.appearance!.theme, "default-custom");
+		assert.equal(readThemeBoot().theme.colors.background, "#101010");
 		// The theme grid composes the whole section with the new id.
 		const res = await put("appearance", { ...readSettingsRecord()!.appearance, theme: "catppuccin-latte" });
 		assert.equal(res.status, 200);
 		const stored = readSettingsRecord()!.appearance!;
 		assert.equal(stored.theme, "catppuccin-latte");
-		assert.equal(stored.background, "#101010");
+		assert.equal(stored.background, undefined);
 
 		const html = renderSection();
 		assert.ok(pressed(html, "catppuccin-latte"));
@@ -88,8 +90,8 @@ describe("picking a preset recolors the app and keeps my overrides", () => {
 
 		const { theme } = readThemeBoot();
 		assert.equal(theme.mode, "light");
-		const vars = appearanceVars(resolveAppearance(stored), theme);
-		assert.equal(vars["--background"], "#101010");
+		const vars = appearanceVars(resolveAppearance(stored, theme), theme);
+		assert.equal(vars["--background"], latte.colors.background);
 		assert.equal(vars["--card"], latte.colors.surface);
 		assert.equal(vars["--foreground"], latte.colors.text);
 		assert.equal(vars["--lh-success"], latte.colors.success);

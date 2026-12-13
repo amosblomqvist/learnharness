@@ -90,6 +90,7 @@ export * from "./file-access.ts";
 // the provider, Settings and the themes API.
 export * from "./themes.ts";
 export * from "./theme-styles.ts";
+export * from "./theme-migration.ts";
 export * from "./dictation.ts";
 export * from "./local-stt.ts";
 // graph-deletion.ts (wave 6): the whole module is PURE but storage-port

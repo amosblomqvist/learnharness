@@ -5,9 +5,18 @@
  * preferences only; secrets stay in auth.json / .env.local.
  *
  * This adapter OWNS the lazy migrations:
- *  1. schema-version bumps (CURRENT_SETTINGS_VERSION) slot in here — the
- *     chain is empty today (v1 is the first shape); pure additions never
- *     bump, so an up-to-date file is always a no-op pass-through.
+ *  1. schema-version bumps (CURRENT_SETTINGS_VERSION) run here, on the raw
+ *     JSON before sanitizing; pure additions never bump, so an up-to-date
+ *     file is always a no-op pass-through.
+ *     v1 → v2 (theme wave, phase 2): the appearance look overrides fold
+ *     into a "<Active> (custom)" theme (core/theme-migration.ts). A record
+ *     with none reads as v2 without a write. Otherwise the theme file is
+ *     written first, then the record with version 2; a
+ *     crash in between leaves an identical file the next run reuses.
+ *     When either write cannot happen (restore in progress, unwritable
+ *     dir), nothing is written: the migrated record and its theme are
+ *     served from memory and the next read retries. A save in that state
+ *     keeps the v1 look keys on disk (keepPendingLook).
  *    (The legacy default-settings.json fold died with the chat section —
  *     per-session models, owner 2026-09-28.)
  *
@@ -21,9 +30,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { SETTINGS_FILE } from "../../config.ts";
 import {
+	CURRENT_SETTINGS_VERSION,
 	sanitizeUserSettings,
 	type UserSettings,
 } from "../core/settings.ts";
+import { isThemeId, resolveTheme } from "../core/themes.ts";
+import { LEGACY_LOOK_KEYS, migrateAppearanceV1, type MigratedTheme } from "../core/theme-migration.ts";
+import { tryEnterAdmittedWrite } from "../core/restore-gate.ts";
+import { listThemesOnDisk, setPendingMigrationTheme, themeStore } from "./themes.ts";
 import type { SettingsStore } from "../core/ports.ts";
 import { isDictationEngineId } from "../core/dictation.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
@@ -94,6 +108,101 @@ function dictationRoutingValid(raw: unknown): boolean {
 	return engine === undefined || isDictationEngineId(engine);
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+/** The raw schema version; a record without a valid one is v1. */
+function rawVersion(record: Record<string, unknown>): number {
+	const v = record.version;
+	return typeof v === "number" && Number.isInteger(v) && v >= 1 ? v : 1;
+}
+
+/** The v2 form of a raw v1 record and the theme copy it selects. */
+function planV2(record: Record<string, unknown>): { record: Record<string, unknown>; copy: MigratedTheme | null } {
+	const customs = listThemesOnDisk();
+	const raw = record.appearance;
+	const active = resolveTheme(isRecord(raw) && isThemeId(raw.theme) ? raw.theme : undefined, customs);
+	const { appearance, copy } = migrateAppearanceV1(raw, active, customs);
+	const next: Record<string, unknown> = { ...record, version: CURRENT_SETTINGS_VERSION };
+	if (raw !== undefined) next.appearance = appearance;
+	return { record: next, copy };
+}
+
+function writeRecordFile(record: unknown): void {
+	fs.mkdirSync(path.dirname(SETTINGS_FILE), { recursive: true });
+	writeFileAtomicSync(SETTINGS_FILE, JSON.stringify(record, null, "\t"), { allowInPlaceFallback: true });
+}
+
+/** Warn once per distinct failure, not on every read. */
+let lastMigrationFailure: string | null = null;
+
+/** Bring a raw record to CURRENT_SETTINGS_VERSION, persisting the result
+ *  when it can (see the header). Returns the raw record to sanitize. */
+function migrate(parsed: unknown): unknown {
+	if (!isRecord(parsed) || rawVersion(parsed) >= CURRENT_SETTINGS_VERSION) {
+		setPendingMigrationTheme(null);
+		return parsed;
+	}
+	const { record, copy } = planV2(parsed);
+	// Nothing to fold: the v2 view needs no write (readers stay read-only);
+	// the next save stamps version 2.
+	if (!copy) {
+		setPendingMigrationTheme(null);
+		return record;
+	}
+	const release = tryEnterAdmittedWrite();
+	let error: unknown = release ? null : new Error("restore in progress");
+	if (release) {
+		try {
+			if (!copy.onDisk) themeStore.writeTheme(copy.id, copy.theme);
+			// The raw record, not a sanitized one: only `version` and the
+			// look keys change, so a malformed policy stays malformed.
+			writeRecordFile(record);
+		} catch (e) {
+			error = e;
+		} finally {
+			release();
+		}
+	}
+	const pending = !listThemesOnDisk().some((t) => t.id === copy.id) ? { ...copy.theme, id: copy.id, builtin: false } : null;
+	const reason = error ? (error instanceof Error ? error.message : String(error)) : null;
+	if (reason && reason !== lastMigrationFailure) console.warn(`[settings] v2 migration not saved yet, will retry: ${reason}`);
+	lastMigrationFailure = reason;
+	setPendingMigrationTheme(pending);
+	return record;
+}
+
+/** A save while the disk record is still v1 (its migration could not be
+ *  written): write the copy now, or else keep the v1 look keys and theme
+ *  id so the next read folds them again and nothing is lost. */
+function keepPendingLook(settings: UserSettings): UserSettings {
+	let disk: unknown;
+	try {
+		disk = JSON.parse(fs.readFileSync(SETTINGS_FILE, "utf-8"));
+	} catch {
+		return settings;
+	}
+	if (!isRecord(disk) || rawVersion(disk) >= CURRENT_SETTINGS_VERSION) return settings;
+	const { copy } = planV2(disk);
+	if (!copy || copy.onDisk) return settings;
+	try {
+		themeStore.writeTheme(copy.id, copy.theme);
+		return settings;
+	} catch {
+		const old = isRecord(disk.appearance) ? disk.appearance : {};
+		const appearance: Record<string, unknown> = { ...settings.appearance };
+		for (const key of LEGACY_LOOK_KEYS) {
+			if (old[key] !== undefined && appearance[key] === undefined) appearance[key] = old[key];
+		}
+		if (appearance.theme === copy.id) {
+			if (old.theme === undefined) delete appearance.theme;
+			else appearance.theme = old.theme;
+		}
+		return sanitizeUserSettings({ ...settings, version: rawVersion(disk), appearance }) ?? settings;
+	}
+}
+
 /** One disk snapshot. Keep the ordinary settings API's sanitized defaults,
  * but report whether the raw engine choice can safely determine audio routing. */
 export function readSettingsSnapshot(): { settings: UserSettings | null; dictationRoutingValid: boolean } {
@@ -109,16 +218,15 @@ export function readSettingsSnapshot(): { settings: UserSettings | null; dictati
 	} catch {
 		return { settings: null, dictationRoutingValid: false };
 	}
-	const record = sanitizeUserSettings(parsed);
+	const record = sanitizeUserSettings(migrate(parsed));
 	if (!record) return { settings: null, dictationRoutingValid: false };
 	if (!fileAccessFromRecord(parsed).ok) {
 		// Unrelated section writes carry this safe placeholder, not a dropped
 		// malformed policy that would silently restore unrestricted reads.
 		record.agent = { ...record.agent, fileAccess: { restricted: true, folders: [] } };
 	}
-	// Version chain (empty today): a future v2 migration slots in here —
-	// `if (record.version > CURRENT_SETTINGS_VERSION) …`. Unknown NEWER
-	// versions pass through untouched (the sanitizer preserved unknowns).
+	// Unknown NEWER versions pass through untouched (migrate skips them,
+	// the sanitizer preserves unknowns).
 	return { settings: record, dictationRoutingValid: dictationRoutingValid(parsed) };
 }
 
@@ -129,16 +237,16 @@ export function readSettings(): UserSettings | null {
 
 /** Persist the record (sanitized). Returns what was written. */
 export function writeSettings(raw: unknown): UserSettings {
-	const settings = sanitizeUserSettings(raw);
-	if (!settings) throw new Error("settings record must be a JSON object");
+	const sanitized = sanitizeUserSettings(raw);
+	if (!sanitized) throw new Error("settings record must be a JSON object");
+	const settings = keepPendingLook(sanitized);
 	if (!readFileAccessSettings().ok && settings.agent?.fileAccess === undefined) {
 		// A whole-file corruption cannot be carried by readSettings (null).
 		// Saving another preference repairs it into a BLOCKED policy unless
 		// the write explicitly supplies a valid file-access preference.
 		settings.agent = { ...settings.agent, fileAccess: { restricted: true, folders: [] } };
 	}
-	fs.mkdirSync(path.dirname(SETTINGS_FILE), { recursive: true });
-	writeFileAtomicSync(SETTINGS_FILE, JSON.stringify(settings, null, "\t"), { allowInPlaceFallback: true });
+	writeRecordFile(settings);
 	return settings;
 }
 

@@ -215,7 +215,7 @@ test("jobs: the kind × status matrix parses through the job store", () => {
 test("settings: the stamped record parses", () => {
 	const s = settingsStore.readSettings();
 	assert.ok(s, "settings record reads");
-	assert.equal(s!.version, 1, "settings carry their version stamp");
+	assert.equal(s!.version, 2, "a v1 record without look overrides reads as v2 (no write)");
 	assert.ok(s!.models && typeof s!.models === "object", "model slots present");
 });
 

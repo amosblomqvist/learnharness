@@ -69,7 +69,7 @@ describe("the settings store", () => {
 			const appearance = { compactSessionList, fontFamily: "Georgia" };
 			const parsed = parseAppearanceSettingsBody(appearance);
 			assert.ok(parsed.ok);
-			writeSettings({ version: 1, appearance: parsed.settings });
+			writeSettings({ version: 2, appearance: parsed.settings });
 			assert.deepEqual(readSettings()?.appearance, appearance);
 			assert.equal(resolveSettings(readSettings()).appearance.compactSessionList, compactSessionList);
 		}
@@ -82,7 +82,7 @@ describe("the settings store", () => {
 		assert.equal(resolveSettings(null).appearance.style, "default");
 		const parsed = parseAppearanceSettingsBody({ style: "default" });
 		assert.ok(parsed.ok);
-		writeSettings({ version: 1, appearance: parsed.settings });
+		writeSettings({ version: 2, appearance: parsed.settings });
 		assert.deepEqual(readSettings()?.appearance, { style: "default" });
 		assert.equal(parseAppearanceSettingsBody({ style: "neon" }).ok, false);
 	});

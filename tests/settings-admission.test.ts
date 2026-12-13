@@ -17,7 +17,7 @@ fs.mkdirSync(process.env.LH_DATA_DIR, { recursive: true });
 fs.writeFileSync(process.env.LH_AUTH_FILE, "{}");
 const settingsFile = path.join(process.env.LH_DATA_DIR, "settings.json");
 const initial = {
-	version: 1,
+	version: 2,
 	agent: { workerRequestConcurrency: 1, tools: { research: false }, graphTools: { enabled: false } },
 	general: { autoUpdate: false },
 	futureSection: { preserved: true },
