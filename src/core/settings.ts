@@ -569,6 +569,8 @@ export interface UserSettings {
 	models?: ModelsSettings;
 	/** The custom OpenAI-compatible endpoint (non-secret config only). */
 	customProvider?: CustomProviderSettings;
+	/** Optional base URL overrides for built-in providers (e.g. google). */
+	providerBaseUrls?: Record<string, string>;
 	appearance?: AppearanceSettings;
 	graph?: GraphSettings;
 	compaction?: CompactionSettings;
@@ -944,6 +946,16 @@ function sanitizeCompaction(raw: Record<string, unknown>): CompactionSettings {
 	return out;
 }
 
+function sanitizeProviderBaseUrls(raw: Record<string, unknown>): Record<string, string> {
+	const out: Record<string, string> = {};
+	for (const [providerId, value] of Object.entries(raw)) {
+		if (typeof value !== "string") continue;
+		const normalized = normalizeBaseUrl(value);
+		if (normalized) out[providerId] = normalized;
+	}
+	return out;
+}
+
 /**
  * Coerce arbitrary JSON (disk file, network body) into a valid delta record:
  * known fields validated strictly (invalid ones drop/clamp per module doc),
@@ -989,6 +1001,10 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	}
 	if (r.customProvider !== null && typeof r.customProvider === "object" && !Array.isArray(r.customProvider)) {
 		out.customProvider = sanitizeCustomProvider(r.customProvider as Record<string, unknown>);
+	}
+	if (r.providerBaseUrls !== null && typeof r.providerBaseUrls === "object" && !Array.isArray(r.providerBaseUrls)) {
+		const baseUrls = sanitizeProviderBaseUrls(r.providerBaseUrls as Record<string, unknown>);
+		if (Object.keys(baseUrls).length) out.providerBaseUrls = baseUrls;
 	}
 	if (r.graph !== null && typeof r.graph === "object" && !Array.isArray(r.graph)) {
 		out.graph = sanitizeGraph(r.graph as Record<string, unknown>);
