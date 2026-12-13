@@ -3,9 +3,13 @@ import { emit } from "@/src/core";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
-	try { return Response.json(sourceDirectory.read()); }
-	catch { return Response.json({ error: "Could not read source organization." }, { status: 500 }); }
+export async function GET(request: Request) {
+	try {
+		if (new URL(request.url).searchParams.get("view") === "organization") {
+			return Response.json({ organization: sourceDirectory.readOrganization() });
+		}
+		return Response.json(sourceDirectory.read());
+	} catch { return Response.json({ error: "Could not read source organization." }, { status: 500 }); }
 }
 
 export async function DELETE(request: Request) {

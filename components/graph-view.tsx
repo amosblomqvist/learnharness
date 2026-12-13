@@ -66,7 +66,7 @@
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { GraphFolderFilterControl, useGraphFolderSelection } from "@/components/graph-folder-filter";
-import { useSourceDirectory } from "@/components/source-directory";
+import { useSourceOrganization } from "@/components/source-directory";
 import { NotesImportControl, NotesImportErrors, NotesImportNotices, useNotesImport } from "@/components/notes-import.tsx";
 import { PluginGraphActions } from "@/components/plugin-chrome";
 import { SettingsSlider as SettingSlider } from "@/components/settings/controls";
@@ -1088,8 +1088,7 @@ export function GraphView({
 	// placements map sources to folders; a proposition shows when ANY of its
 	// surviving sources sits in a ticked folder (subfolders included when
 	// ticked). Search and folder filter both apply.
-	const { directory: sourceDirectoryState } = useSourceDirectory(true);
-	const organization = sourceDirectoryState?.organization;
+	const organization = useSourceOrganization();
 	const { selected: folderSelection, setSelected: setFolderSelection } = useGraphFolderSelection(organization);
 	const listedFolders = useMemo(() => {
 		if (!organization || !snapshot) return new Set<string>();

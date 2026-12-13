@@ -71,17 +71,19 @@ describe("GraphChromeRow — the empty-graph ruling (owner, 2026-09-25)", () => 
 			nodes: [], propositions: [], edges: [], logicalEdges: [], impLinks: [], chains: [],
 			sessions: {}, fileSources: {}, nodeSessions: {}, clusters: [],
 		};
+		const folderReads: string[] = [];
 		const requests: Array<{ resolve: (response: Response) => void; reject: (error: Error) => void }> = [];
 		const globals = {
 			window: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement,
 			Element: dom.window.Element, Node: dom.window.Node, IS_REACT_ACT_ENVIRONMENT: true,
 			fetch: async (input: unknown) => {
+				if (String(input).startsWith("/api/graph/sources")) folderReads.push(String(input));
 				switch (String(input)) {
 					case "/api/graph": return new Promise<Response>((resolve, reject) => requests.push({ resolve, reject }));
 					case "/api/graph/render-settings": return Response.json({});
 					case "/api/graph/status": return Response.json({ runs: [] });
 					case "/api/graph/costs": return Response.json(null);
-					case "/api/graph/sources": return new Response(null, { status: 503 });
+					case "/api/graph/sources?view=organization": return new Response(null, { status: 503 });
 					default: throw new Error(`Unexpected fixture fetch: ${input}`);
 				}
 			},
@@ -105,6 +107,7 @@ describe("GraphChromeRow — the empty-graph ruling (owner, 2026-09-25)", () => 
 				</ServerEventsProvider></InteractionLayersProvider>,
 			));
 			assert.equal(requests.length, 1);
+			assert.deepEqual(folderReads, ["/api/graph/sources?view=organization"]);
 			assert.ok(host.querySelector('[aria-busy="true"]'));
 			assert.ok(!host.textContent?.includes(prompt));
 			await act(async () => requests[0]!.resolve(Response.json({ error: "Unavailable" }, { status: 503 })));

@@ -13,12 +13,10 @@ import { useServerEvent, useServerResync } from "@/components/server-events";
  * A failed read leaves `directory` undefined: callers fall back to their
  * folder-less presentation instead of failing.
  */
-export function useSourceDirectory(enabled: boolean) {
-	const [directory, setDirectory] = useState<SourceDirectory>();
-	const [failure, setFailure] = useState("");
+function useDirectoryRead<T>(enabled: boolean, url: string) {
+	const [directory, setDirectory] = useState<T>();
 	const version = useRef(0);
 	const request = useRef<AbortController | null>(null);
-	const tail = useRef<Promise<unknown>>(Promise.resolve());
 
 	const read = useCallback(async () => {
 		const current = ++version.current;
@@ -26,15 +24,15 @@ export function useSourceDirectory(enabled: boolean) {
 		const controller = new AbortController();
 		request.current = controller;
 		try {
-			const response = await fetch("/api/graph/sources", { cache: "no-store", signal: controller.signal });
+			const response = await fetch(url, { cache: "no-store", signal: controller.signal });
 			if (!response.ok) throw new Error("Could not read folders.");
-			const body = await response.json() as SourceDirectory;
+			const body = await response.json() as T;
 			if (!controller.signal.aborted && current === version.current) setDirectory(body);
 		} catch {
 			// Keep the last good organization; a transient failure must not
 			// collapse the list into a different shape.
 		}
-	}, []);
+	}, [url]);
 
 	useEffect(() => {
 		if (!enabled) return;
@@ -44,6 +42,21 @@ export function useSourceDirectory(enabled: boolean) {
 	useServerEvent("sources-changed", () => { if (enabled) void read(); });
 	useServerEvent("chats-changed", () => { if (enabled) void read(); });
 	useServerResync(() => { if (enabled) void read(); });
+
+	return { directory, read };
+}
+
+/** The graph already knows its sources from the snapshot. Its folder filter
+ * only needs placement metadata, not a second inventory of every session. */
+export function useSourceOrganization() {
+	const { directory } = useDirectoryRead<Pick<SourceDirectory, "organization">>(true, "/api/graph/sources?view=organization");
+	return directory?.organization;
+}
+
+export function useSourceDirectory(enabled: boolean) {
+	const { directory, read } = useDirectoryRead<SourceDirectory>(enabled, "/api/graph/sources");
+	const [failure, setFailure] = useState("");
+	const tail = useRef<Promise<unknown>>(Promise.resolve());
 
 	const change = useCallback((action: OrganizationAction): Promise<string | undefined> => {
 		const operation = tail.current.catch(() => {}).then(async () => {
