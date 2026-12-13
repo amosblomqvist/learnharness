@@ -130,9 +130,15 @@ Community packages use this writable installation layout:
 
 A manifest has `apiVersion: 1`, lowercase-hyphen `id` matching the workspace folder,
 `name`, numeric `x.y.z` `version` and `minAppVersion`; optional fields are `description`,
-`author`, `main`, `backend` and `styles`. At least one of `main` or `backend` is required.
+`author`, `icon`, `main`, `backend` and `styles`. At least one of `main` or `backend` is required.
 Entry filenames name files at the root of `dist/` with their required extensions, not
 paths into source or data. Malformed/incompatible packages are reported without evaluation.
+
+Use `"icon": "book-open"` to choose a [Lucide](https://lucide.dev/icons/) icon for a
+Core or community plugin. Use a lowercase kebab-case name (ASCII letters and digits,
+up to 64 characters), not SVG, an image path or a URL. LearnHarness uses the icon pack
+bundled with the app. A missing, malformed or unsupported name displays Puzzle and
+never stops the plugin from loading.
 
 - Build directly into the project's `dist/`, not `dist/<id>/`. Bundle JavaScript
   dependencies; leave Node built-ins external in the CommonJS backend. The host does
@@ -277,7 +283,7 @@ or graph-selection internals.
 ### Actions
 
 Register an action **before** placing it. An action has `id`, `name`, optional trusted
-SVG `icon`, optional declarative `shortcut`, optional `disabled` boolean/context predicate, and `run(context)` (sync or
+SVG `icon` (otherwise the manifest icon or Puzzle), optional declarative `shortcut`, optional `disabled` boolean/context predicate, and `run(context)` (sync or
 async). The host supplies button/tooltip, busy/repeat prevention and error reporting.
 Use `ctx.refreshActions()` when plugin state changes a dynamic predicate.
 
@@ -339,7 +345,7 @@ or `Selection.toString()`. No DOM, live Range, native record or hidden transcrip
 is supplied. Text/source/selector metadata is detached and frozen.
 
 An action has `id`, `name`, optional `ariaLabel` (defaults to name), optional trusted
-SVG `icon` (puzzle fallback), `visible` (sync boolean, defaults to true),
+SVG `icon` (otherwise the manifest icon or Puzzle), `visible` (sync boolean, defaults to true),
 `disabledLabel` (sync string or null; a nonblank reason replaces the button label
 and accessible name) and sync/async `run`. IDs are route-safe like ordinary actions,
 unique within this plugin's selection registrations. Definitions are captured on

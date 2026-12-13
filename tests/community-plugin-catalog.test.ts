@@ -499,22 +499,24 @@ test("generated website verifier shares package acceptance, metadata, errors and
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 	};
 	sync(); sync("--check");
-	const verifierPath = path.join(site, "plugins/catalog/package-verifier.js");
-	const originalVerifier = fs.readFileSync(verifierPath, "utf8");
-	const driftedVerifier = `${originalVerifier}\n// Local drift\n`;
-	fs.writeFileSync(verifierPath, driftedVerifier);
-	const assertDrift = () => {
-		const result = runSync("--check");
-		assert.notEqual(result.status, 0);
-		assert.match(result.stderr, /Website catalog artifact is out of sync: plugins\/catalog\/package-verifier\.js/);
-	};
-	assertDrift();
-	assert.equal(fs.readFileSync(verifierPath, "utf8"), driftedVerifier, "check never repairs an artifact");
-	fs.rmSync(verifierPath);
-	assertDrift();
-	assert.equal(fs.existsSync(verifierPath), false, "check never creates a missing artifact");
-	sync(); sync("--check");
-	assert.equal(fs.readFileSync(verifierPath, "utf8"), originalVerifier);
+	for (const name of ["plugins/catalog/package-verifier.js", "plugins/catalog/plugin-icon.js"]) {
+		const artifact = path.join(site, name);
+		const original = fs.readFileSync(artifact, "utf8");
+		const drifted = `${original}\n// Local drift\n`;
+		const assertDrift = () => {
+			const result = runSync("--check");
+			assert.notEqual(result.status, 0);
+			assert.ok(result.stderr.includes(`Website catalog artifact is out of sync: ${name}`));
+		};
+		fs.writeFileSync(artifact, drifted);
+		assertDrift();
+		assert.equal(fs.readFileSync(artifact, "utf8"), drifted, "check never repairs an artifact");
+		fs.rmSync(artifact);
+		assertDrift();
+		assert.equal(fs.existsSync(artifact), false, "check never creates a missing artifact");
+		sync(); sync("--check");
+		assert.equal(fs.readFileSync(artifact, "utf8"), original);
+	}
 	assert.equal(fs.readFileSync(path.join(site, "community-plugins.json"), "utf8"), publicFeed);
 	const generated: { verifyCommunityPluginPackage: typeof verifyCommunityPluginPackage } = await import(pathToFileURL(path.join(site, "plugins/catalog/package-verifier.js")).href);
 	const valid = (prefix = "", fields = {}) => zip([[`${prefix}manifest.json`, manifest("1.0.0", { backend: undefined, ...fields })], [`${prefix}main.js`, "// inert fixture"], [`${prefix}assets/example.txt`, "asset"], [`${prefix}docs/example.txt`, "documentation"]]);
@@ -529,6 +531,8 @@ test("generated website verifier shares package acceptance, metadata, errors and
 			assert.deepEqual([...candidate.files.keys()], ["manifest.json", "main.js", "assets/example.txt"]);
 			assert.deepEqual(verify(bytes, { expectedId: id, expectedVersion: "1.0.0", expectedApiVersion: 1, expectedMinAppVersion: "0.7.0", expectedSha256: candidate.sha256, appVersion: "0.7.0" }), candidate);
 		}
+		assert.equal(verify(valid("", { icon: "unknown-next-pack-icon" }), {}).manifest.icon, "unknown-next-pack-icon");
+		assert.equal(verify(valid("", { icon: "book-open\n" }), {}).manifest.icon, undefined);
 		const future = valid("", { minAppVersion: "2.0.0" });
 		assert.equal(verify(future, {}).manifest.minAppVersion, "2.0.0");
 		assert.throws(() => verify(future, { appVersion: "0.7.0" }), /Requires LearnHarness 2.0.0/);

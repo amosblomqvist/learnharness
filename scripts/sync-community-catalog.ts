@@ -51,7 +51,8 @@ const contract = generated(`${source}\nexport const parseWebsiteCommunityFeed = 
 const sourceFile = (path: string) => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
 const artifacts = [
 	["plugins/catalog-contract.js", contract],
-	["plugins/catalog/package-manifest.js", generated(sourceFile("core/plugins.ts"), "plugins.ts")],
+	["plugins/catalog/plugin-icon.js", generated(sourceFile("core/plugin-icon.ts"), "plugin-icon.ts")],
+	["plugins/catalog/package-manifest.js", generated(sourceFile("core/plugins.ts"), "plugins.ts", { "./plugin-icon.ts": "./plugin-icon.js" })],
 	["plugins/catalog/package-zip.js", generated(sourceFile("server/community-plugin-zip.ts"), "community-plugin-zip.ts", { "node:zlib": "node:zlib", "../core/community-catalog.ts": "../catalog-contract.js", "../core/plugins.ts": "./package-manifest.js" })],
 	["plugins/catalog/package-verifier.js", generated(sourceFile("server/community-plugin-package.ts"), "community-plugin-package.ts", { "node:crypto": "node:crypto", "../core/plugins.ts": "./package-manifest.js", "./community-plugin-zip.ts": "./package-zip.js" })],
 ] as const;
