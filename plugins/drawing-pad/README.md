@@ -51,9 +51,11 @@ fence names. Do not install this build into a Community `plugins/drawing-pad/` f
   input through. Actual controls remain clickable above the ink. A held stylus eraser
   button temporarily selects Eraser while using Pen/Eraser; Hand gestures pan rather
   than drawing.
-- Clear removes ink/undo history but keeps the displayed background. Closing/reopening
-  an untouched or explicitly cleared sheet captures a fresh reference. An erased sheet
-  with undo history retains its original background until cleared/reset.
+- Clear hides all ink but keeps the displayed background, and Undo brings the ink back
+  while the pad stays open. Clear is unavailable right after a Clear. Closing/reopening
+  an untouched or explicitly cleared sheet captures a fresh reference and drops its
+  history. An erased sheet with undo history retains its original background until
+  cleared/reset.
 - Existing work retains its original reference content and geometry when reopened/resized.
   Live app theme/palette changes re-rasterize that same saved learner-visible reference,
   never substitute later question/input content, and recolor ink for the active app mode.

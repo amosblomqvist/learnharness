@@ -15,7 +15,7 @@ const directory = fs.mkdtempSync(path.join(os.tmpdir(), "lh-subscription-backgro
 process.env.LH_DATA_DIR = path.join(directory, "data"); process.env.LH_AUTH_FILE = path.join(directory, "auth.json"); fs.writeFileSync(process.env.LH_AUTH_FILE, "{}");
 const { stores } = await import("../src/server/stores.ts");
 const { beginTurn, endTurn } = await import("../src/server/turn-liveness.ts");
-const { deliverJobResult, discardChatDeliveries, registerLiveAgent, unregisterLiveAgent, setTurnRunner, settleSteers, steerLiveChat, automaticFollowUpAllowed } = await import("../src/server/jobs.ts");
+const { deliverJobResult, discardChatDeliveries, listJobs, registerLiveAgent, unregisterLiveAgent, setTurnRunner, settleSteers, steerLiveChat, automaticFollowUpAllowed } = await import("../src/server/jobs.ts");
 const { persistTurn } = await import("../src/server/turn-service.ts");
 const { createProberAgent } = await import("../src/agent/teacher-agent.ts");
 const originalSend = Object.getOwnPropertyDescriptor(process, "send"), originalConnected = Object.getOwnPropertyDescriptor(process, "connected");
@@ -64,7 +64,7 @@ for (const p of NATIVE_SUBSCRIPTIONS) for (const revokeAfterQueue of [false, tru
 	connection(p.providerId, true); await delivered; assert.equal(wakes, 1); assert.equal(stores.jobStore.getJob(job.id)!.status, "done");
 });
 
-test("a concluded probe keeps its handoff queued while subscription automatic follow-up is off", { timeout: 10_000 }, async () => {
+for (const restarted of [false, true]) test(`a concluded probe keeps its ${restarted ? "recovered" : "live"} handoff queued while subscription automatic follow-up is off`, { timeout: 10_000 }, async () => {
 	const p = NATIVE_SUBSCRIPTIONS[0]!;
 	connection(p.providerId, false);
 	const chat = stores.chatStore.createChat("Probe handoff with background off");
@@ -85,14 +85,14 @@ test("a concluded probe keeps its handoff queued while subscription automatic fo
 		spawn: () => assert.fail("unexpected background job"),
 		deliver: (steer) => {
 			queued.push(steer);
-			delivery = deliverJobResult(steer).then(() => { delivered = true; });
+			if (!restarted) delivery = deliverJobResult(steer).then(() => { delivered = true; });
 		},
 	}, { engine: { model: faux.getModel(), streamFn: faux.streamSimple } });
 	let wakes = 0;
 	setTurnRunner(async (chatId, input) => {
 		assert.equal(chatId, chat.id);
 		assert.equal(input.type, "steers");
-		assert.deepEqual(input.steers, queued);
+		assert.deepEqual(input.steers.map(steer => steer.id), queued.map(steer => steer.id));
 		wakes++;
 		stores.chatStore.saveMessages(chatId, [...stores.chatStore.getChat(chatId)!.messages, ...input.steers]);
 		return 200;
@@ -110,6 +110,8 @@ test("a concluded probe keeps its handoff queued while subscription automatic fo
 		unregisterLiveAgent(chat.id);
 		endTurn(chat.id);
 		settleSteers(chat.id, persisted);
+		listJobs(chat.id);
+		listJobs(chat.id);
 		assert.equal(automaticFollowUpAllowed(chat.id), false);
 		await delay(1600);
 		assert.equal(wakes, 0);
@@ -117,8 +119,8 @@ test("a concluded probe keeps its handoff queued while subscription automatic fo
 		assert.ok(!stores.chatStore.getChat(chat.id)!.messages.some((m) => m.id === queued[0]!.id));
 
 		connection(p.providerId, true);
-		assert.ok(delivery);
-		await delivery;
+		if (delivery) await delivery;
+		else for (let i = 0; i < 100 && wakes === 0; i++) await delay(25);
 		assert.equal(wakes, 1, "the same handoff fires when consent returns");
 		assert.equal(stores.chatStore.getChat(chat.id)!.messages.filter((m) => m.id === queued[0]!.id).length, 1);
 	} finally {
