@@ -743,78 +743,40 @@ def tight_bbox(rgba: np.ndarray) -> tuple[int, int, int, int]:
 
 
 def write_psd(out_path: Path, groups_top_to_bottom: list[PsdGroupSpec], composite_rgb: np.ndarray) -> None:
-    h, w = CANVAS, CANVAS
-    records = []
+    """
+    Write a standards-compliant Adobe Photoshop PSD (RGB 8-bit) using psd-tools so
+    Live2D Cubism Editor 5.x parses all ImageResources (VersionInfo + 72dpi ResolutionInfo),
+    Blending Ranges, lsct folder groups, and UTF-16 layer names cleanly.
+    """
+    from psd_tools import PSDImage
+    from psd_tools.api.layers import PixelLayer
+    from psd_tools.constants import Compression, Resource
+    from psd_tools.psd.image_resources import ImageResource
+
+    psd = PSDImage.new("RGB", (CANVAS, CANVAS), depth=8)
+    res_data = struct.pack(">IHHIHH", 72 << 16, 1, 1, 72 << 16, 1, 1)
+    psd.image_resources[Resource.RESOLUTION_INFO] = ImageResource(key=Resource.RESOLUTION_INFO, data=res_data)
 
     for grp in reversed(groups_top_to_bottom):
-        records.append((
-            "</Layer group>", 0, 0, 0, 0, b"norm", 255, 0x02,
-            make_luni_block("</Layer group>") + make_lsct_block(3),
-            {-1: np.zeros((0, 0), np.uint8), 0: np.zeros((0, 0), np.uint8), 1: np.zeros((0, 0), np.uint8), 2: np.zeros((0, 0), np.uint8)},
-        ))
+        psd_grp = psd.create_group(name=grp.name, open_folder=grp.opened)
+        psd_grp.visible = grp.visible
         for lyr in reversed(grp.layers):
             top, left, bottom, right = tight_bbox(lyr.rgba)
-            crop = lyr.rgba[top:bottom, left:right]
-            flags = 0x00 if lyr.visible else 0x02
-            records.append((
-                lyr.name, top, left, bottom, right, b"norm", lyr.opacity, flags,
-                make_luni_block(lyr.name),
-                {-1: crop[:, :, 3], 0: crop[:, :, 0], 1: crop[:, :, 1], 2: crop[:, :, 2]},
-            ))
-        grp_flags = 0x00 if grp.visible else 0x02
-        lsct_type = 1 if grp.opened else 2
-        records.append((
-            grp.name, 0, 0, 0, 0, b"pass", 255, grp_flags,
-            make_luni_block(grp.name) + make_lsct_block(lsct_type, b"pass"),
-            {-1: np.zeros((0, 0), np.uint8), 0: np.zeros((0, 0), np.uint8), 1: np.zeros((0, 0), np.uint8), 2: np.zeros((0, 0), np.uint8)},
-        ))
+            if bottom > top and right > left:
+                crop_im = Image.fromarray(lyr.rgba[top:bottom, left:right], mode="RGBA")
+            else:
+                crop_im = Image.new("RGBA", (1, 1), (0, 0, 0, 0))
+                top, left = 0, 0
+            pl = PixelLayer.frompil(
+                crop_im, psd, name=lyr.name, top=top, left=left, compression=Compression.RLE
+            )
+            pl.visible = lyr.visible
+            pl.opacity = lyr.opacity
+            psd_grp.append(pl)
 
-    layer_records_buf = bytearray()
-    channel_image_data_buf = bytearray()
-
-    for name, top, left, bottom, right, blend, opacity, flags, extra_blocks, planes in records:
-        encoded_channels = []
-        for ch_id in (-1, 0, 1, 2):
-            enc = encode_channel_rle(planes[ch_id])
-            encoded_channels.append((ch_id, enc))
-            channel_image_data_buf.extend(enc)
-
-        layer_records_buf.extend(struct.pack(">iiii", top, left, bottom, right))
-        layer_records_buf.extend(struct.pack(">H", len(encoded_channels)))
-        for ch_id, enc in encoded_channels:
-            layer_records_buf.extend(struct.pack(">hI", ch_id, len(enc)))
-        layer_records_buf.extend(b"8BIM")
-        layer_records_buf.extend(blend)
-        layer_records_buf.extend(struct.pack(">BBBB", opacity, 0, flags, 0))
-
-        extra = bytearray()
-        extra.extend(struct.pack(">I", 0))
-        extra.extend(struct.pack(">I", 0))
-        extra.extend(make_pascal_string_padded4(name))
-        extra.extend(extra_blocks)
-        layer_records_buf.extend(struct.pack(">I", len(extra)))
-        layer_records_buf.extend(extra)
-
-    layer_info = struct.pack(">h", len(records)) + bytes(layer_records_buf) + bytes(channel_image_data_buf)
-    if len(layer_info) % 2 == 1:
-        layer_info += b"\x00"
-
-    layer_and_mask_body = struct.pack(">I", len(layer_info)) + layer_info + struct.pack(">I", 0)
-
-    r_rows = [packbits_encode_row(composite_rgb[y, :, 0].tobytes()) for y in range(h)]
-    g_rows = [packbits_encode_row(composite_rgb[y, :, 1].tobytes()) for y in range(h)]
-    b_rows = [packbits_encode_row(composite_rgb[y, :, 2].tobytes()) for y in range(h)]
-    all_rows = r_rows + g_rows + b_rows
-    merged_counts = b"".join(struct.pack(">H", len(r)) for r in all_rows)
-    merged_image = struct.pack(">H", 1) + merged_counts + b"".join(all_rows)
-
-    with open(out_path, "wb") as f:
-        f.write(struct.pack(">4sH6sHIIHH", b"8BPS", 1, b"\x00" * 6, 3, h, w, 8, 3))
-        f.write(struct.pack(">I", 0))
-        f.write(struct.pack(">I", 0))
-        f.write(struct.pack(">I", len(layer_and_mask_body)))
-        f.write(layer_and_mask_body)
-        f.write(merged_image)
+    merged_im = Image.fromarray(composite_rgb, mode="RGB")
+    psd._record.image_data.set_data([c.tobytes() for c in merged_im.split()], psd._record.header)
+    psd.save(str(out_path))
 
 
 # ---------------------------------------------------------------------------
