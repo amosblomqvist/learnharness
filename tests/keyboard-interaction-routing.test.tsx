@@ -231,10 +231,21 @@ it("a walked native question coexists with focused plugin controls without steal
 			assert.equal((await f.key(control, " ")).defaultPrevented, false, id);
 			if (id !== "checkbox") await act(async () => control.click());
 		}
-		for (const id of ["range", "select"]) {
-			const control = get(`plugin-${id}`).querySelector<HTMLElement>("input,select")!; control.focus();
-			for (const command of ["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"]) assert.equal((await f.key(control, command)).defaultPrevented, false, `${id}: ${command}`);
-		}
+		const range = get("plugin-range").querySelector("input")!; range.focus();
+		for (const command of ["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"]) assert.equal((await f.key(range, command)).defaultPrevented, false, command);
+		const select = get("plugin-select").querySelector<HTMLButtonElement>("button[data-thin-select]")!;
+		select.focus();
+		for (const command of [" ", "ArrowLeft", "ArrowRight"]) assert.equal((await f.key(select, command)).defaultPrevented, false, command);
+		assert.equal((await f.key(select, "ArrowDown")).defaultPrevented, true);
+		const popup = document.getElementById(select.getAttribute("aria-controls")!)!;
+		assert.equal(document.activeElement, popup);
+		await f.key(popup, "End");
+		const option = document.activeElement as HTMLButtonElement;
+		assert.equal(option.getAttribute("role"), "menuitemradio");
+		await f.key(option, " "); // Linkedom does not synthesize the native button click.
+		await act(async () => option.click());
+		assert.equal(document.activeElement, select);
+		assert.equal(select.getAttribute("aria-expanded"), "false");
 		const confidence = get("plugin-confidence").querySelector<HTMLElement>("input")!; confidence.focus();
 		await f.key(confidence, "ArrowRight"); assert.equal(changes.at(-1), 70);
 		const segment = get("plugin-segments").querySelector<HTMLElement>("button")!; segment.focus();
@@ -263,6 +274,43 @@ it("a walked native question coexists with focused plugin controls without steal
 		assert.equal((await f.key(arbitrary, "ArrowDown")).defaultPrevented, true);
 	} finally { await act(async () => scope.abort()); }
 });
+
+for (const [source, command] of [["SDK", "Enter"], ["schema", " "], ["schema", "1"]] as const) {
+	it(`the ${source} dropdown keeps ${JSON.stringify(command)} out of a live native question`, async () => {
+		const f = fixture(true), store = createPluginUiStore(), scope = new AbortController();
+		const ui = store.createUi({ signal: scope.signal }), options = { signal: scope.signal };
+		let submits = 0;
+		await f.render(<><QuestionDock toolName="quiz" toolCallId="q" input={{ question: "Pick", options: [{ label: "Yes", value: "yes" }, { label: "No", value: "no" }], correctAnswer: "yes", explanation: "Yes" }} expanded onExpand={() => {}} onSubmit={() => { submits++; }} dictationClaim={false} />
+			<div data-testid="dropdown-target" /><PluginUiHost store={store} /></>);
+		try {
+			const props = { label: "Choice", value: "a", options: [{ value: "a", label: "Alpha" }, { value: "b", label: "Beta" }], onChange() {} };
+			const target = get("dropdown-target"), nativeRow = get("question-dock").querySelector('[data-kbdrow="0"]')!;
+			await act(async () => {
+				if (source === "SDK") ui.mountSelect(target, props, options);
+				else ui.mountSettingsRows(target, { rows: [{ ...props, type: "dropdown", key: "choice" }] }, options);
+			});
+			await f.key(document.body, "ArrowDown");
+			if (command === "Enter") await f.key(document.body, " "); // selected and submittable
+			const selection = command === "Enter" ? "true" : "false";
+			assert.equal(nativeRow.getAttribute("aria-checked"), selection);
+			const trigger = target.querySelector<HTMLButtonElement>("button[data-thin-select]")!;
+			trigger.focus();
+			const event = await f.key(trigger, command);
+			assert.equal(submits, 0, "the dock must not submit its draft");
+			assert.equal(nativeRow.getAttribute("aria-checked"), selection, "the dock must not select a walked row");
+			assert.equal(event.defaultPrevented, false, "the dock must not swallow native button activation");
+			if (command !== "1") {
+				await act(async () => trigger.click()); // native activation is covered in Chromium
+				const menu = document.getElementById(trigger.getAttribute("aria-controls")!)!;
+				assert.equal(document.activeElement, menu);
+				await f.key(menu, "ArrowDown");
+				for (const key of ["Enter", " ", "1", "ArrowRight"]) await f.key(document.activeElement!, key);
+				assert.equal(submits, 0);
+				assert.equal(nativeRow.getAttribute("aria-checked"), selection);
+			} else assert.equal(trigger.getAttribute("aria-expanded"), "false");
+		} finally { await act(async () => scope.abort()); }
+	});
+}
 
 it("ReadingThinking intentionally claims Escape even with no callback, without closing its containing modal", async () => {
 	const f = fixture();

@@ -70,7 +70,11 @@ Explicit application bindings still apply within their eligible scope:
 Modal focus scopes do not add boundary looping. Covered fields and thinking controls
 cannot receive these actions. Native-default prevention does not suppress target handlers.
 Browse community plugins has its own Tab/Shift+Tab cycle over eligible local controls,
-including Search, the sort select, and visible actions in the list and details.
+including Search, the sort dropdown trigger, and visible actions in the list and details.
+When the sort dropdown is open, arrows navigate the menu and Escape returns focus to
+its trigger without closing Browse. Tab and Shift+Tab close the sort menu and continue
+the cycle from the trigger. Other shared settings dropdowns close on Tab or Shift+Tab
+and return focus to their trigger; they do not enable browser traversal.
 
 A focused nonmodal right panel is the explicit local exception: its host controls and
 active entry's eligible same-document controls form a wrapping Tab/Shift+Tab cycle,

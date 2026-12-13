@@ -78,6 +78,7 @@ export function CommunityPluginBrowser({ onClose, onInstall, onUninstall, onOpen
 	const [attempt, retry] = useState(0);
 	const title = useId();
 	const detailId = useId();
+	const frameRef = useRef<HTMLDivElement>(null);
 	const searchRef = useRef<HTMLInputElement>(null);
 	const selectedCardRef = useRef<HTMLButtonElement>(null);
 	const [listRef] = useScrollbarPadding<HTMLDivElement>();
@@ -96,17 +97,21 @@ export function CommunityPluginBrowser({ onClose, onInstall, onUninstall, onOpen
 		}).catch(error => { if (!load.signal.aborted) setProblem(error.message); });
 		return () => load.abort();
 	}, [attempt, completed, revision]);
-	function moveFocus(event: KeyboardEvent<HTMLDivElement>) {
-		// The host suppresses native Tab. Cycle only inside this dialog, without
-		// changing the app's shortcut policy or trapping other modal layers.
-		if (event.key !== "Tab" || event.metaKey || event.ctrlKey || event.altKey || !interactions.isElementEligible(event.currentTarget)) return;
-		const stops = [...event.currentTarget.querySelectorAll<HTMLElement>("button, input, select, a[href]")]
+	function cycleFocus(from: Element | null, backwards: boolean) {
+		const frame = frameRef.current;
+		if (!frame || !interactions.isElementEligible(frame)) return false;
+		const stops = [...frame.querySelectorAll<HTMLElement>("button, input, a[href]")]
 			.filter(element => (!element.hasAttribute("tabindex") || element.tabIndex >= 0) && !element.matches(":disabled") && interactions.isElementEligible(element));
-		if (!stops.length) return;
-		const index = stops.indexOf(document.activeElement as HTMLElement);
-		const next = index < 0 ? (event.shiftKey ? stops.length - 1 : 0) : (index + (event.shiftKey ? -1 : 1) + stops.length) % stops.length;
-		event.preventDefault(); event.stopPropagation();
+		if (!stops.length) return false;
+		const index = stops.findIndex(element => element === from);
+		const next = index < 0 ? (backwards ? stops.length - 1 : 0) : (index + (backwards ? -1 : 1) + stops.length) % stops.length;
 		stops[next]?.focus();
+		return true;
+	}
+	function moveFocus(event: KeyboardEvent<HTMLDivElement>) {
+		// The host suppresses native Tab. Cycle only inside the eligible dialog.
+		if (event.key !== "Tab" || event.metaKey || event.ctrlKey || event.altKey || !cycleFocus(document.activeElement, event.shiftKey)) return;
+		event.preventDefault(); event.stopPropagation();
 	}
 	const match = query.trim().toLocaleLowerCase();
 	const visible = catalog?.offers.filter(({ listing }) => [listing.name, listing.author, listing.description, listing.id].some(value => value.toLocaleLowerCase().includes(match)))
@@ -119,7 +124,7 @@ export function CommunityPluginBrowser({ onClose, onInstall, onUninstall, onOpen
 	}
 	return <HostDialog open aria-labelledby={title} onClose={() => { onClose(); return "closed"; }}
 		backdropProps={{ className: "fixed inset-0 flex items-center justify-center bg-background/80" }}
-		frame={<div data-testid="community-plugin-browser" onKeyDown={moveFocus} className="settings-dialog-pop relative mx-4 flex h-[768px] max-h-[85vh] w-[1280px] max-w-[95vw] flex-col overflow-hidden rounded-md border border-border bg-card shadow-xl md:flex-row" />}>
+		frame={<div ref={frameRef} data-testid="community-plugin-browser" onKeyDown={moveFocus} className="settings-dialog-pop relative mx-4 flex h-[768px] max-h-[85vh] w-[1280px] max-w-[95vw] flex-col overflow-hidden rounded-md border border-border bg-card shadow-xl md:flex-row" />}>
 		<h2 id={title} className="sr-only">Browse community plugins</h2>
 		<div className={cn("@container/catalog-list flex min-h-0 min-w-0 flex-col", selected ? "max-h-[40%] md:max-h-none md:w-1/4 md:min-w-52 md:shrink-0 md:border-r border-border" : "flex-1")}>
 			<div className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 border-b border-border px-5 py-3 @xs/catalog-list:h-14 @xs/catalog-list:grid-cols-[minmax(0,1fr)_auto_auto] @xs/catalog-list:py-0" data-testid="community-plugin-list-header">
@@ -128,10 +133,7 @@ export function CommunityPluginBrowser({ onClose, onInstall, onUninstall, onOpen
 					<input ref={searchRef} type="search" aria-label="Search plugins" placeholder="Search plugins…" spellCheck={false} value={query} onChange={event => setQuery(event.target.value)}
 						className="h-8 w-full rounded-lg border border-border bg-background pr-2 pl-8 text-xs outline-none placeholder:text-muted-foreground focus:border-ring" />
 				</div>
-				<ThinSelect ariaLabel="Sort plugins" value={sort} className="w-fit max-w-full focus-visible:border-ring" onChange={value => { if (value === "name" || value === "downloads") setSort(value); }}>
-					<option value="name">A–Z</option>
-					<option value="downloads">Most downloaded</option>
-				</ThinSelect>
+				<ThinSelect ariaLabel="Sort plugins" value={sort} options={[{ value: "name", label: "A–Z" }, { value: "downloads", label: "Most downloaded" }]} onChange={setSort} onMenuTab={cycleFocus} />
 				{selected ? <Button type="button" variant="ghost" size="icon-xs" aria-label="Back to catalog" title="Back to catalog" className="size-7 shrink-0 rounded-sm text-muted-foreground hover:text-foreground" onClick={back}><PanelRightClose aria-hidden="true" className="size-4" /></Button> : <CloseBrowse onClose={onClose} />}
 			</div>
 			<div ref={listRef} style={scrollPadding} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 py-4" data-testid="community-plugin-list">
