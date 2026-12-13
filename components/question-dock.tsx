@@ -932,7 +932,6 @@ function QuestionDockForm({
 				)}
 
 				{kind === "ask" && (
-					<>
 					<div
 						role={qd.mode === "multi-select" ? "checkbox" : "radio"}
 						aria-checked={sel.otherSelected}
@@ -994,8 +993,6 @@ function QuestionDockForm({
 							onClick={(e) => e.stopPropagation()}
 						/>
 					</div>
-					<LearnerImageStrip clipboard={clipboard} />
-					</>
 				)}
 			</div>
 		</div>
