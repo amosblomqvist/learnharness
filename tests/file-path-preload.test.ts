@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { runInNewContext } from "node:vm";
+import { clipboardFilePaste } from "../components/pasted-files.ts";
 
 interface PathBridge {
 	platform: string;
@@ -60,6 +61,20 @@ describe("path-only preload bridge", () => {
 		const f = fixture(() => "");
 		assert.equal(f.bridge.getPathForFile(virtual), "");
 		assert.equal(f.supplied[0], virtual);
+		assert.deepEqual(f.sent, []);
+		assert.deepEqual(f.invoked, []);
+	});
+
+	it("resolves a pasted non-image File through the existing preload without IPC or blob reads", () => {
+		const file = new File(["synthetic fixture"], "display-name.pdf", { type: "application/pdf" });
+		const image = new File(["synthetic fixture"], "image.png", { type: "image/png" });
+		const f = fixture(supplied => {
+			assert.ok(supplied === file, "the native value is passed unchanged; the image is not resolved");
+			return "/actual/course/copied file.pdf";
+		});
+		const clipboard = { files: [image, file], getData: (type: string) => type === "text/plain" ? "caption" : "" };
+		assert.deepEqual(clipboardFilePaste(clipboard, f.bridge), { paths: ["/actual/course/copied file.pdf"], text: "caption" });
+		assert.deepEqual(f.supplied, [file]);
 		assert.deepEqual(f.sent, []);
 		assert.deepEqual(f.invoked, []);
 	});
