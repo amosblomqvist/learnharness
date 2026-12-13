@@ -207,14 +207,14 @@ function AnsweredQuestion({ answer: savedAnswer, input, toolCallId }: AnsweredCa
 							data-testid="answered-other"
 							className="flex items-center gap-2 rounded-lg border border-primary bg-accent px-3 py-1.5"
 						>
-							<span className="whitespace-pre-wrap">“<PathText text={answer.other} />”</span>
+							<span dir="auto" className="whitespace-pre-wrap">“<PathText text={answer.other} />”</span>
 						</div>
 					)}
 				</div>
 			)}
 
 			{freeForm ? <LearnerAnswer text={answer.text} images={answer.images?.answer} /> : <>
-				{answer.text && <div className="lh-prose mt-2 whitespace-pre-wrap">“<PathText text={answer.text} />”</div>}
+				{answer.text && <div dir="auto" className="lh-prose mt-2 whitespace-pre-wrap">“<PathText text={answer.text} />”</div>}
 				<SubmittedImages images={answer.images?.answer} />
 			</>}
 
