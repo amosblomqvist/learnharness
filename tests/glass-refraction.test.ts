@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { GLASS_BEZEL_PX, GLASS_REFRACT_SCALE, glassLensFor, glassLensKey, glassLensPixels, lensMagnitude, refractionProfile } from "../src/core/glass-refraction.ts";
+import { GLASS_BEZEL_PX, GLASS_REFRACT_SCALE, glassHighlightPixels, glassLensFor, glassLensKey, glassLensPixels, lensMagnitude, refractionProfile } from "../src/core/glass-refraction.ts";
 
 function px(lens: ReturnType<typeof glassLensFor>, data: Uint8ClampedArray, x: number, y: number): [number, number] {
 	const o = (y * lens.width + x) * 4;
@@ -46,5 +46,19 @@ describe("glass refraction map", () => {
 		assert.deepEqual(px(lens, data, 0, 0), [128, 128]);
 		const [r, g] = px(lens, data, 10, 10);
 		assert.ok(r > 128 && g > 128 && Math.abs(r - g) <= 1, "corner pixel samples along the diagonal");
+	});
+});
+
+describe("glass specular highlight", () => {
+	it("lights only the edge stretch that faces the top-left light", () => {
+		const lens = glassLensFor(200, 40, 20);
+		const data = glassHighlightPixels(lens);
+		const alpha = (x: number, y: number) => data[(y * lens.width + x) * 4 + 3] ?? -1;
+		assert.ok(alpha(100, 0) > 100, "top edge is lit");
+		assert.ok(alpha(0, 20) > 100, "left edge is lit");
+		assert.equal(alpha(100, 39), 0, "bottom edge is dark");
+		assert.equal(alpha(199, 20), 0, "right edge is dark");
+		assert.equal(alpha(100, 20), 0, "centre is clear");
+		assert.ok(alpha(100, 0) > alpha(100, 3), "the highlight is a thin band");
 	});
 });

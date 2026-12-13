@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { GLASS_LENS_ID_PREFIX, type GlassLens, glassLensFor, glassLensKey, glassLensPixels } from "@/src/core";
+import { GLASS_LENS_ID_PREFIX, type GlassLens, glassLensFor, glassHighlightPixels, glassLensKey, glassLensPixels } from "@/src/core";
 
 // Only Chromium (and so Electron) accepts an SVG filter in backdrop-filter;
 // Firefox and Safari drop the whole declaration. app/glass.css applies the
@@ -19,16 +19,21 @@ const LENS_SURFACES =
 interface LensFilter {
 	readonly lens: GlassLens;
 	readonly href: string;
+	readonly highlight: string;
 }
 
-function lensHref(lens: GlassLens): string {
+function pixelsHref(lens: GlassLens, pixels: Uint8ClampedArray): string {
 	const canvas = document.createElement("canvas");
 	canvas.width = lens.width;
 	canvas.height = lens.height;
 	const ctx = canvas.getContext("2d");
 	if (!ctx) return "";
-	ctx.putImageData(new ImageData(new Uint8ClampedArray(glassLensPixels(lens)), lens.width, lens.height), 0, 0);
+	ctx.putImageData(new ImageData(new Uint8ClampedArray(pixels), lens.width, lens.height), 0, 0);
 	return canvas.toDataURL();
+}
+
+function lensFilter(lens: GlassLens): LensFilter {
+	return { lens, href: pixelsHref(lens, glassLensPixels(lens)), highlight: pixelsHref(lens, glassHighlightPixels(lens)) };
 }
 
 function lensOf(el: HTMLElement): GlassLens | null {
@@ -75,7 +80,7 @@ export default function GlassRefraction() {
 			setFilters((prev) => {
 				const next = new Map<string, LensFilter>();
 				for (const [, lens, key] of snapshot) {
-					if (!next.has(key)) next.set(key, prev.get(key) ?? { lens, href: lensHref(lens) });
+					if (!next.has(key)) next.set(key, prev.get(key) ?? lensFilter(lens));
 				}
 				return next;
 			});
@@ -122,10 +127,17 @@ export default function GlassRefraction() {
 
 	return (
 		<svg aria-hidden width="0" height="0" style={{ position: "absolute" }} colorInterpolationFilters="sRGB">
-			{[...filters].map(([key, { lens, href }]) => (
+			{[...filters].map(([key, { lens, href, highlight }]) => (
 				<filter key={key} id={`${GLASS_LENS_ID_PREFIX}${key}`} filterUnits="objectBoundingBox" x="0" y="0" width="1" height="1">
 					<feImage href={href} preserveAspectRatio="none" result="map" />
-					<feDisplacementMap in="SourceGraphic" in2="map" scale={lens.scale} xChannelSelector="R" yChannelSelector="G" />
+					<feDisplacementMap in="SourceGraphic" in2="map" scale={lens.scale} xChannelSelector="R" yChannelSelector="G" result="bent" />
+					{/* The highlight arc, scaled by the theme's strength
+					    (flood-opacity, set in app/glass.css), laid over the
+					    bent backdrop. */}
+					<feImage href={highlight} preserveAspectRatio="none" result="arc" />
+					<feFlood className="lh-glass-specular" floodColor="white" result="light" />
+					<feComposite in="light" in2="arc" operator="in" result="lit" />
+					<feComposite in="lit" in2="bent" operator="over" />
 				</filter>
 			))}
 		</svg>

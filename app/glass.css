@@ -249,3 +249,13 @@
 	-webkit-backdrop-filter: none;
 	backdrop-filter: none;
 }
+
+/* Specular highlight of the lens (components/glass-refraction.tsx): a
+   thin arc only where the edge faces the top-left light, never an
+   outline. Its strength per theme. */
+:root[data-style="glass"] .lh-glass-specular {
+	flood-opacity: 0.85;
+}
+:root.dark[data-style="glass"] .lh-glass-specular {
+	flood-opacity: 0.35;
+}
