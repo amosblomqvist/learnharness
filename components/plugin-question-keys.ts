@@ -30,7 +30,10 @@ export function capturePluginQuestionKey(event: KeyboardEvent): void {
 	if (!current?.eligible(event.key)) return;
 	const claim = () => { claimed.add(event); event.preventDefault(); };
 	// Reserved host submit works even in an arbitrary plugin editor subtree.
-	if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.altKey) { claim(); current.submit(); return; }
+	if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.altKey) {
+		if (typeof HTMLElement !== "undefined" && event.target instanceof HTMLElement && event.target.closest("[data-reading-submit]")) return;
+		claim(); current.submit(); return;
+	}
 	if (!current.contains(event.target)) {
 		if (event.key === "Tab" && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) { claim(); current.cycle("Tab"); }
 		return;

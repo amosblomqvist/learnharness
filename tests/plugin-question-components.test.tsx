@@ -32,7 +32,7 @@ let cleanup: (() => Promise<void>) | undefined;
 let restore: (() => void) | undefined;
 afterEach(async () => { await cleanup?.(); restore?.(); cleanup = undefined; restore = undefined; });
 
-async function fixture(options: { prepareSubmission?: PreparePluginQuestionSubmission; keyboard?: boolean; thinking?: boolean; check?: boolean; missing?: boolean; available?: boolean; append?: boolean; asyncMount?: boolean; deferPublication?: boolean; ready?: boolean; reconciliation?: "ready" | "syncing" | "failed"; editorFails?: boolean; handleKeyDown?: PluginQuestionEditorHandle["handleKeyDown"]; question?: PluginQuestionRenderer["mountQuestion"] } = {}) {
+async function fixture(options: { prepareSubmission?: PreparePluginQuestionSubmission; keyboard?: boolean; thinking?: boolean; check?: boolean; sendReading?: () => void; missing?: boolean; available?: boolean; append?: boolean; asyncMount?: boolean; deferPublication?: boolean; ready?: boolean; reconciliation?: "ready" | "syncing" | "failed"; editorFails?: boolean; handleKeyDown?: PluginQuestionEditorHandle["handleKeyDown"]; question?: PluginQuestionRenderer["mountQuestion"] } = {}) {
 	const dom = parseHTML("<html><body><div id='root'></div></body></html>");
 	let active: Element = dom.document.body;
 	Object.defineProperty(dom.document, "activeElement", { get: () => active });
@@ -64,7 +64,7 @@ async function fixture(options: { prepareSubmission?: PreparePluginQuestionSubmi
 		const [mic, setMic] = useState(false); state.mic = mic;
 		dictation = useDictation({ append: text => { state.fallback.push(text); }, disabled: !mic });
 		return <>
-			{options.check && <ReadingThinkingField inputRef={reading} value={draft.readingThinking} revision={0} onChange={value => { draft.readingThinking = value; }} claim={state.reveal} />}
+			{options.check && <ReadingThinkingField inputRef={reading} value={draft.readingThinking} revision={0} onChange={value => { draft.readingThinking = value; }} claim={state.reveal} onSend={options.sendReading} />}
 			<PluginQuestionDockContent snapshot={state.snapshot} chatId="chat" draft={draft} expanded={state.expanded} reveal={state.reveal} ready={state.ready} reconciliation={state.reconciliation} available={state.available} registration={registration} readingRef={reading} onMicAvailable={setMic}
 				prepareSubmission={options.prepareSubmission} onExpand={() => { state.reveal = false; state.expanded = true; }} send={async input => { state.sent.push(input); return true; }} dismiss={async () => { state.dismissed++; }} />
 			<DictationBar dictation={dictation} disabled={!mic} />
@@ -204,6 +204,20 @@ async function pressQuestionKey(key: string, extra = {}) {
 	await act(async () => { capturePluginQuestionKey(event as unknown as KeyboardEvent); target.dispatchEvent(event); });
 	return event;
 }
+
+test("a reading thought keeps Mod+Enter even with an expanded plugin check", async () => {
+	let sent = 0;
+	const f = await fixture({ check: true, sendReading: () => { sent++; } });
+	f.state.reveal = false;
+	f.state.expanded = true;
+	f.draft.readingThinking = "Can you clarify this?";
+	await f.render();
+	document.querySelector<HTMLElement>('[data-testid="reading-thinking-field"] [data-file-path-input]')!.focus();
+	const event = await pressQuestionKey("Enter", { ctrlKey: true });
+	assert.equal(event.defaultPrevented, true);
+	assert.equal(sent, 1);
+	assert.deepEqual(f.state.sent, []);
+});
 
 for (const hook of ["absent", "pass"] as const) for (const field of ["thinking", "reading", "none"] as const) test(`${hook} editor Escape moves directly to ${field}, claims that event and preserves the following host Enter`, async () => {
 	const calls: string[] = [];

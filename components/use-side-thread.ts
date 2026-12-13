@@ -31,7 +31,7 @@ export type SideThreadAction =
 	| { type: "open"; segmentId: string; anchor: SideThreadAnchor; passage?: SidePassage; thread?: SideChatThread }
 	| { type: "snapshot"; thread: SideChatThread; answering?: boolean; text?: string }
 	| { type: "start"; threadId: string }
-	| { type: "accepted"; threadId: string }
+	| { type: "accepted"; threadId: string; keepPassage?: boolean }
 	| { type: "text"; threadId: string; text: string }
 	| { type: "error"; threadId: string; error: string; question?: string }
 	| { type: "done"; thread: SideChatThread }
@@ -58,7 +58,7 @@ export function sideThreadReducer(state: SideThreadState | null, action: SideThr
 		}),
 	};
 	if (action.type === "start") return { ...state, answering: true, streamText: "", error: undefined, failedQuestion: undefined };
-	if (action.type === "accepted") return { ...state, pendingPassage: undefined };
+	if (action.type === "accepted") return action.keepPassage ? state : { ...state, pendingPassage: undefined };
 	if (action.type === "text") return { ...state, answering: true, streamText: action.text };
 	return { ...state, answering: false, error: action.error, failedQuestion: action.question };
 }
@@ -123,7 +123,8 @@ export function useSideThread(chatId: string, messages: readonly LhMessage[], ge
 			if (event.thread) {
 				adopt(event.thread);
 				dispatch({ type: event.type === "done" ? "done" : "snapshot", thread: event.thread });
-				uncertain.current = null;
+				const request = uncertain.current;
+				if (request && event.thread.messages.some(message => message.id === request.requestId)) uncertain.current = null;
 			} else if (event.type === "text") {
 				revision.current++; // an older GET must not rewind a newer stream tail
 				dispatch({ type: "text", threadId, text: event.text ?? "" });
@@ -165,10 +166,20 @@ export function useSideThread(chatId: string, messages: readonly LhMessage[], ge
 		connection.current?.controller.abort(); connection.current = null;
 		dispatch({ type: "close" });
 	}, []);
-	const ask = useCallback(async (text: string, retry = false, expectedThreadId?: string): Promise<boolean> => {
-		const current = stateRef.current;
-		if (!current || (expectedThreadId && expectedThreadId !== current.threadId) || current.answering || (!text.trim() && !retry)) return false;
-		const passage = current.pendingPassage;
+	const ask = useCallback(async (text: string, retry = false, expectedThreadId?: string,
+		reading?: { sourceMessageId: string; anchor: SideThreadAnchor }): Promise<boolean> => {
+		if (!text.trim() && !retry) return false;
+		let current = stateRef.current;
+		if (reading) {
+			const segmentId = sideSegmentId(messagesRef.current, reading.sourceMessageId);
+			if (!segmentId) return false;
+			const thread = threadsRef.current.find(entry => entry.anchor.messageId === segmentId);
+			const opening: SideThreadAction = { type: "open", segmentId, anchor: reading.anchor, thread };
+			current = sideThreadReducer(current, opening);
+			dispatch(opening);
+		}
+		if (!current || (expectedThreadId && expectedThreadId !== current.threadId) || current.answering) return false;
+		const passage = reading ? undefined : current.pendingPassage;
 		const quote = passage ? serializeCitation({ version: 1, chatId, messageId: passage.sourceMessageId, text: passage.text,
 			...(passage.selector ?? { start: 0, end: passage.text.length, prefix: "", suffix: "" }) }) : undefined;
 		const previous = uncertain.current;
@@ -182,16 +193,19 @@ export function useSideThread(chatId: string, messages: readonly LhMessage[], ge
 		dispatch({ type: "start", threadId: current.threadId });
 		try {
 			const existing = threadsRef.current.some((thread) => thread.id === current.threadId);
-			const working = current.segmentId === sideSegmentId(messagesRef.current) ? workingRef.current?.() : undefined;
+			const working = !reading && current.segmentId === sideSegmentId(messagesRef.current) ? workingRef.current?.() : undefined;
 			const response = await fetch(`/api/chats/${chatId}/side-chats`, {
-				method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
+				// Closing the view can detach the stream, but must not hide whether
+				// the separate reading field's draft was accepted.
+				method: "POST", headers: { "Content-Type": "application/json" }, ...(!reading ? { signal: controller.signal } : {}),
 				body: JSON.stringify({ ...(existing ? { threadId: current.threadId } : { anchor: {
 					messageId: current.segmentId, partId: `${current.segmentId}-t0`, blockIndex: 0, blockText: "This teaching segment and its question.",
 				} }), text, quotes: passage ? [passage.text] : [], ...(quote ? { quoteCitations: [quote] } : {}), requestId, ...(retry ? { retry: true, threadId: current.threadId } : {}), ...(working ? { working } : {}) }),
 			});
 			if (!response.ok) { await consume(response, current.threadId, token); return false; }
 			// Accepted and durable before streaming: the UI can clear its draft.
-			dispatch({ type: "accepted", threadId: current.threadId });
+			if (uncertain.current?.requestId === requestId) uncertain.current = null;
+			if (token === connection.current?.token) dispatch({ type: "accepted", threadId: current.threadId, keepPassage: !!reading });
 			void consume(response, current.threadId, token).catch((error) => {
 				if (!controller.signal.aborted && token === connection.current?.token) {
 					dispatch({ type: "error", threadId: current.threadId, error: String(error.message ?? error) }); void refresh();
@@ -208,6 +222,7 @@ export function useSideThread(chatId: string, messages: readonly LhMessage[], ge
 		if (current) void fetch(`/api/chats/${chatId}/side-chats/${current.threadId}/stop`, { method: "POST" }).catch(() => {});
 	}, [chatId]);
 	return { state, threads, open, close, ask, stop, draftFor, saveDraft, currentSegmentId: sideSegmentId(messages),
+		askReading: (text: string, sourceMessageId: string, anchor: SideThreadAnchor) => ask(text, false, undefined, { sourceMessageId, anchor }),
 		expand: () => dispatch({ type: "mode", mode: "panel" }),
 		float: () => dispatch({ type: "mode", mode: "popover" }),
 		hasHistory: (sourceMessageId: string) => {
