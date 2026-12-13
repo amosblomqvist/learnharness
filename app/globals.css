@@ -208,7 +208,10 @@
 	--text-3xl: 32px;
 	--text-3xl--line-height: 1.25;
 	/* Shape, depth and motion read the style tokens (:root above), so the
-	   utilities follow the active style, also inside a scoped override.
+	   utilities follow the active style. The derived tokens (--lh-radius-*-in*,
+	   --lh-duration-75…300, hallmark's --hm-duration-*) are computed once at
+	   :root and only inherited, so a scoped override of --lh-radius-* or
+	   --lh-duration below :root does not reach them.
 	   Bare `rounded`, `shadow` and `backdrop-blur` are the md/sm rungs;
 	   rounded-full stays a circle (Tailwind hard-codes it). */
 	--radius-xs: var(--lh-radius-xs);

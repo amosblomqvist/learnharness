@@ -167,18 +167,12 @@ describe("AppearanceSection (thin SSR)", () => {
 		assert.ok(!html.includes("theme-remove-"), "presets cannot be removed");
 	});
 
-	it("the style row lists every style above the palette grid; the active one is pressed and checked", () => {
+	it("the style row is hidden while only one style exists", () => {
+		assert.ok(THEME_STYLE_IDS.length < 2, "this test assumes the single-style registry");
 		const html = renderAppearance({ theme: "catppuccin-latte" });
-		const styleRow = html.slice(html.indexOf('data-testid="row-style"'), html.indexOf('data-testid="row-theme"'));
-		for (const id of THEME_STYLE_IDS) assert.ok(styleRow.includes(`data-testid="style-card-${id}"`), id);
-		assert.ok(tagOf(styleRow, "style-card-default").includes('aria-pressed="true"'));
-		assert.equal((styleRow.match(/lucide-check/g) ?? []).length, 1, "one check, on the active style");
-		assert.match(styleRow, />Style</);
-	});
-
-	it("absent style = the Default style card pressed", () => {
-		const html = renderAppearance({ theme: "catppuccin-latte", style: undefined });
-		assert.ok(tagOf(html, "style-card-default").includes('aria-pressed="true"'));
+		assert.ok(!html.includes('data-testid="row-style"'));
+		assert.ok(!html.includes("style-card-"));
+		assert.ok(html.includes('data-testid="row-theme"'));
 	});
 
 	it("absent theme = the Default card pressed", () => {

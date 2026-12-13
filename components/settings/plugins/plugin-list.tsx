@@ -76,7 +76,7 @@ export function PluginList({ filter, onFilterChange, query, onQueryChange, openD
 					<MoreHorizontal aria-hidden="true" />
 				</Button>
 				{menuOpen && <MenuShell anchorRef={menuButton} testid="plugins-menu" preferredSide="down" align="right"
-					menuClass="flex w-48 flex-col rounded-xl border border-border bg-card p-1 shadow-md"
+					menuClass="flex w-48 flex-col rounded-xl border border-border lh-surface-raised p-1"
 					onClose={reason => { setMenuOpen(false); if (reason === "escape") menuButton.current?.focus(); return "closed"; }}>
 					<div role="menu" aria-label="More plugin actions">
 						<button type="button" role="menuitem" data-testid="plugins-menu-refresh" disabled={refreshDisabled} className={menuItem} onClick={act(() => void manager?.refresh(), true)}>Refresh plugins</button>

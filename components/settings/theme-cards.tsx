@@ -223,8 +223,10 @@ export function ThemeCards({
 }
 
 /** The Style row (core/theme-styles.ts): one card per style, the active
- *  one framed and checked like the selected theme card. */
+ *  one framed and checked like the selected theme card. Hidden until a
+ *  second style exists. */
 export function StyleCards({ active, onSelect }: { active: ThemeStyle; onSelect: (id: ThemeStyle) => void }) {
+	if (THEME_STYLE_IDS.length < 2) return null;
 	return (
 		<div data-testid="row-style" className="mb-5 flex flex-col gap-2">
 			<p className="text-xs text-muted-foreground">Style</p>
