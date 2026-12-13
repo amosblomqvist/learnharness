@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFauxCore, createProvider, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
-import type { LhMessage } from "../src/core/native-messages.ts";
+import { messageFingerprint } from "../src/core/coverage.ts";
+import { newUserMessage, type LhMessage } from "../src/core/native-messages.ts";
 import type { EmissionStats } from "../src/core/graph.ts";
 
 // Real route and app composition, with an isolated synthetic data store and
@@ -23,11 +24,12 @@ after(() => {
 	rmSync(root, { recursive: true, force: true });
 });
 const { POST } = await import("../app/api/graph/coverage/extract/route.ts");
+const { GET } = await import("../app/api/chats/[id]/route.ts");
 const { extraction, sessionCoverage, stores } = await import("../src/server/index.ts");
 const { piModels } = await import("../src/agent/models.ts");
 const { chatGPTModels } = await import("../src/agent/chatgpt-bridge.ts");
 
-function assistant(id: string, text: string): LhMessage {
+function assistant(id: string, text: string): Extract<LhMessage, { role: "assistant" }> {
 	return {
 		id, role: "assistant", api: "anthropic-messages", provider: "anthropic", model: "fixture",
 		content: [{ type: "text", text }], stopReason: "stop", timestamp: 1,
@@ -48,6 +50,56 @@ function post(rawBody: string) {
 	}));
 }
 const extract = (chatId: string) => post(JSON.stringify({ chatId }));
+const readChat = (id: string, query = "") =>
+	GET(new Request(`http://localhost/api/chats/${id}${query}`), { params: Promise.resolve({ id }) });
+
+it("coverage-only GET preserves coverage without transferring or caching the transcript", async () => {
+	const image = { type: "image" as const, mimeType: "image/png", data: Buffer.alloc(512 * 1024, 3).toString("base64") };
+	const prose = assistant("covered", "A concept worth extracting.");
+	const messages: LhMessage[] = [
+		newUserMessage("Synthetic private prompt", [image]), prose,
+		{ ...assistant("subscription", "Another idea."), provider: "chatgpt", api: "openai-responses" },
+		{ ...assistant("cli", "A CLI explanation."), provider: "claude-code" },
+		{ ...assistant("native", "A native explanation."), provider: "antigravity" },
+	];
+	const id = chat(messages);
+	stores.chatStore.saveSettings(id, { model: { provider: "antigravity", id: "fixture-not-offered" } });
+	const resume = { sessionId: "private-native-resume-fixture", messageCount: messages.length, fingerprint: "a".repeat(64) };
+	stores.chatStore.saveAntigravityResume(id, resume);
+	assert.deepEqual(stores.chatStore.getChat(id)?.antigravityResume, resume);
+	const response = await readChat(id, "?view=coverage");
+	assert.equal(response.status, 200);
+	assert.equal(response.headers.get("cache-control"), "no-store");
+	const wire = await response.text();
+	assert.ok(Buffer.byteLength(wire) < 1024, "coverage wire size is independent of the stored attachment");
+	const full = await readChat(id);
+	assert.equal(full.status, 200);
+	const fullWire = await full.text();
+	assert.ok(fullWire.includes(image.data), "the ordinary session GET still returns its full transcript");
+	assert.ok(!fullWire.includes(resume.sessionId), "the ordinary session GET still redacts the native reference");
+	const fullRecord = JSON.parse(fullWire);
+	assert.equal(fullRecord.messages.length, messages.length + 1, "the ordinary GET still projects an unavailable native continuation");
+	assert.match(fullRecord.messages.at(-1).errorMessage, /Antigravity model metadata is not available/);
+	const { coverage } = fullRecord;
+	assert.equal(coverage.totalMessages, messages.length, "coverage does not count read-time projection errors");
+	assert.deepEqual(JSON.parse(wire), { coverage }, "no transcript, settings, resume reference or other chat data");
+	assert.equal(coverage.uncoveredCount, 4);
+
+	// A fold changes the derived coverage on the next read, without a chat write.
+	const foldedAt = "2026-09-24T11:30:00Z";
+	stores.graphStore.appendCoverage({ chatId: id, fp: messageFingerprint(prose), foldedAt, tokens: 10 });
+	const updated = await (await readChat(id, "?view=coverage")).json();
+	assert.equal(updated.coverage.coveredCount, 1);
+	assert.equal(updated.coverage.uncoveredCount, 3);
+	assert.equal(updated.coverage.lastFoldedAt, foldedAt);
+	assert.deepEqual(updated, { coverage: (await (await readChat(id)).json()).coverage });
+});
+
+it("coverage-only GET preserves the missing-session contract", async () => {
+	const response = await readChat("chat_missing_route_test", "?view=coverage");
+	assert.equal(response.status, 404);
+	assert.deepEqual(await response.json(), { error: "Not found" });
+});
 
 it("validates JSON body, chat existence, and practice kind (400 / 404)", async () => {
 	for (const body of ["{bad json", "null", "[]", '{"chatId":""}']) assert.equal((await post(body)).status, 400);

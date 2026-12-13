@@ -257,10 +257,17 @@ test("chat-handler saves the genuine native answer before teacher construction, 
 		assert(pendingPluginQuestionOf(stores.chatStore.getChat(compatChat.id)!.messages));
 		resolutionStatus = "incompatible";
 		assert(beginTurn(compatChat.id));
+		const runningCoverage = await (await recordRoute.GET(new Request("http://fixture/chat?view=coverage"), { params: Promise.resolve({ id: compatChat.id }) })).json();
+		assert.equal(runningCoverage.coverage.totalMessages, canonical.length, "an active turn cannot be reconciled by a coverage read");
 		await recordRoute.GET(new Request("http://fixture/chat"), { params: Promise.resolve({ id: compatChat.id }) });
 		assert(pendingPluginQuestionOf(stores.chatStore.getChat(compatChat.id)!.messages), "compatibility reads cannot race an active turn's host write");
 		endTurn(compatChat.id);
-		await recordRoute.GET(new Request("http://fixture/chat"), { params: Promise.resolve({ id: compatChat.id }) });
+		const coverageResponse = await recordRoute.GET(new Request("http://fixture/chat?view=coverage"), { params: Promise.resolve({ id: compatChat.id }) });
+		const coverage = await coverageResponse.json();
+		assert.equal(coverageResponse.status, 200);
+		assert.equal(coverage.coverage.totalMessages, canonical.length + 1, "coverage counts the same compatibility marker as the ordinary read");
+		const full = await (await recordRoute.GET(new Request("http://fixture/chat"), { params: Promise.resolve({ id: compatChat.id }) })).json();
+		assert.deepEqual(coverage, { coverage: full.coverage }, "no plugin question payload or availability fields in the coverage view");
 		assert.equal(pendingPluginQuestionOf(stores.chatStore.getChat(compatChat.id)!.messages), undefined);
 		assert.equal((stores.chatStore.getChat(compatChat.id)!.messages.at(-1) as any).details.reason, "incompatible");
 		assert.equal(isTurnRunning(compatChat.id), false, "compatibility cancellation never runs the teacher");
