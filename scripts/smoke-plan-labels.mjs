@@ -9,14 +9,18 @@
  *   whose 14-node plan carries hard titles (CJK, Korean, Arabic, emoji, long
  *   words, wide capitals). Stops only the server it started.
  * - Drives headless Chrome (CHROME_PATH overrides the installed channel).
- * - For every label line in every plan diagram: rendered width ≤ box width
- *   minus 16px padding on each side, and the line's ink stays inside the box
- *   vertically. Per node, the browser's line breaks keep the whole title,
- *   split no word, and start no line with closing punctuation. Runs those
- *   checks for 8 fonts × 4 label sizes on both chats,
- *   in the popup, after a live font switch through Settings (no reload), and
- *   after a cold reload in that font — which must also log no hydration
- *   error.
+ * - For every label line in every plan diagram (pele flowcharts since the
+ *   pele migration: .pele-node[data-id] boxes, .pele-label lines): the line's
+ *   rendered ink and advance stay inside its box. Per node, the renderer's
+ *   line breaks keep the whole title, split no word, and start no line with
+ *   closing punctuation. Runs those checks for 8 reading fonts on both
+ *   chats, in the popup, after a live font switch through Settings (no
+ *   reload), and after a cold reload in that font — which must also log no
+ *   hydration error.
+ * - The label size is pele's fixed layout size (11px): the old matrix
+ *   injected CSS sizes into the drawing AND its measuring probe; with pele
+ *   the layout size is a render option, so the displayed size knob is the
+ *   wrapper cap and the geometry is checked at the one real size.
  * - Evidence (screenshots + results.json) stays in the out dir.
  *
  * Fonts the OS lacks fall back to another font; the check still runs on what
@@ -35,7 +39,6 @@ const root = path.resolve(import.meta.dirname, "..");
 const outArg = process.argv.indexOf("--out");
 const out = outArg > 0 ? path.resolve(process.argv[outArg + 1]) : fs.mkdtempSync(path.join(os.tmpdir(), "lh-plan-labels-"));
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "lh-plan-labels-home-"));
-const PAD_X = 16; // components/plan-layout.ts
 const SLACK = 0.5; // px: sub-pixel rounding between measure and render
 const FIXTURE_CHAT = "chat_mv27rrra_feff23b6";
 const HARD_CHAT = "chat_smoke671_hardtitles";
@@ -69,11 +72,8 @@ const FONTS = [
 	["Impact", '"Impact"'],
 	["missing font", '"No Such Font 671"'],
 ];
-// Label sizes. text-xs is 11px and the build bakes it into the CSS (setting
-// --text-xs at runtime changes nothing), so other sizes come from one injected
-// rule on .text-xs in both the drawing and its hidden measuring SVG.
-// check() asserts the size really applied.
-const SIZES = [null, "7px", "16px", "24px"];
+// The one label size pele lays out at (plan-layout.ts's chartMeasure).
+const LABEL_SIZE = "11px";
 
 const results = [];
 const failures = [];
@@ -167,18 +167,23 @@ async function settle(page) {
 	await new Promise((r) => setTimeout(r, 150));
 }
 
-/** Every label line of every plan diagram under `scope`: width + vertical ink vs its box. */
+/** Every label line of every plan diagram under `scope`: advance + ink vs its box. */
 async function measureLabels(page, scope) {
 	return page.evaluate((scopeSel) => {
 		const rows = [];
 		document.querySelectorAll(`${scopeSel} svg[aria-label="Plan diagram"]`).forEach((svg, diagram) => {
-			for (const g of svg.querySelectorAll("[data-testid^=plan-node-]")) {
+			for (const g of svg.querySelectorAll(".pele-node[data-id]")) {
 				const rect = g.querySelector("rect");
+				const X = Number(rect.getAttribute("x"));
+				const Y = Number(rect.getAttribute("y"));
 				const W = Number(rect.getAttribute("width"));
 				const H = Number(rect.getAttribute("height"));
 				for (const t of g.querySelectorAll("text")) {
-					const box = t.getBBox();
-					rows.push({ diagram, node: g.dataset.testid, text: t.textContent, font: getComputedStyle(t).fontFamily.slice(0, 40), size: getComputedStyle(t).fontSize, W, H, width: t.getComputedTextLength(), top: box.y, bottom: box.y + box.height });
+					const tspans = [...t.querySelectorAll("tspan")];
+					for (const line of tspans.length ? tspans : [t]) {
+						const box = line.getBBox();
+						rows.push({ diagram, node: g.dataset.id, text: line.textContent, font: getComputedStyle(t).fontFamily.slice(0, 40), size: getComputedStyle(t).fontSize, X, Y, W, H, width: line.getComputedTextLength(), left: box.x, right: box.x + box.width, top: box.y, bottom: box.y + box.height });
+					}
 				}
 			}
 		});
@@ -186,15 +191,16 @@ async function measureLabels(page, scope) {
 	}, scope);
 }
 
-function check(label, rows, size = null) {
+function check(label, rows) {
 	assert.ok(rows.length > 0, `${label}: no plan labels found`);
-	const wrongSize = rows.filter((r) => r.size !== (size ?? "11px"));
+	const wrongSize = rows.filter((r) => r.size !== LABEL_SIZE);
 	if (wrongSize.length) {
-		failures.push({ label, bad: [`label size ${wrongSize[0].size}, expected ${size ?? "11px"}: the size override did not apply`] });
-		console.log(`FAIL ${label}: labels render at ${wrongSize[0].size}, not ${size ?? "11px"}`);
+		failures.push({ label, bad: [`label size ${wrongSize[0].size}, expected ${LABEL_SIZE}`] });
+		console.log(`FAIL ${label}: labels render at ${wrongSize[0].size}, not ${LABEL_SIZE}`);
 		return;
 	}
-	const bad = rows.filter((r) => r.width > r.W - 2 * PAD_X + SLACK || r.top < -SLACK || r.bottom > r.H + SLACK);
+	// Ink and advance stay inside the box pele sized for them (#671).
+	const bad = rows.filter((r) => r.width > r.W + SLACK || r.left < r.X - SLACK || r.right > r.X + r.W + SLACK || r.top < r.Y - SLACK || r.bottom > r.Y + r.H + SLACK);
 	bad.push(...lineBreakProblems(rows));
 	results.push({ label, labels: rows.length, failing: bad.length, worst: bad.slice(0, 5) });
 	if (bad.length) failures.push({ label, bad: bad.slice(0, 5) });
@@ -230,29 +236,25 @@ function lineBreakProblems(rows) {
 	return problems;
 }
 
-async function setFont(page, stack, size) {
+async function setFont(page, stack) {
 	await page.evaluate(
-		(s, z) => {
+		(s) => {
 			const style = document.documentElement.style;
 			if (s) style.setProperty("--font-prose", `${s}, var(--font-sans3), ui-sans-serif, system-ui, sans-serif`);
 			else style.removeProperty("--font-prose");
-			let rule = document.getElementById("smoke-label-size");
+			let rule = document.getElementById("smoke-visible-rows");
 			if (!rule) {
 				rule = document.createElement("style");
-				rule.id = "smoke-label-size";
+				rule.id = "smoke-visible-rows";
 				document.head.appendChild(rule);
 			}
 			// The matrix reads every plan block, including offscreen ones. Keep
-			// those older rows laid out for every font and size: a skipped row
-			// keeps its last layout until it is shown, so its probe must observe
-			// the new metrics before we compare the labels with their boxes.
-			rule.textContent = `
-				[data-older-transcript-row]:has([data-testid="plan-block-full"]) { content-visibility: visible; }
-				${z ? `:is(svg[aria-label="Plan diagram"], svg[data-plan-probe]) .text-xs { font-size: ${z} !important; }` : ""}
-			`;
+			// those older rows laid out for every font: a skipped row keeps its
+			// last layout until it is shown, so it must observe the new font
+			// metrics before we compare the labels with their boxes.
+			rule.textContent = `[data-older-transcript-row]:has([data-testid="plan-block-full"]) { content-visibility: visible; }`;
 		},
 		stack,
-		size,
 	);
 	await settle(page);
 }
@@ -275,7 +277,7 @@ async function pickReadingFont(page, family) {
 }
 
 /** Deterministic fonts made from the app's own bundled faces, not optional
- * OS fonts. All share the sentinel's exact glyphs; only W changes advance. */
+ * OS fonts. All share the same base face; only the W glyph's advance changes. */
 async function installRegressionFonts(page) {
 	return page.evaluate(async () => {
 		const source = (variable) => {
@@ -312,13 +314,11 @@ async function installRegressionFonts(page) {
 
 async function planSnapshot(page) {
 	return page.$eval("[data-testid=plan-block-full]", (block) => {
-		const svg = block.querySelector(':scope > svg[aria-label="Plan diagram"]');
-		const sample = block.querySelector(":scope > svg[data-plan-probe] > text:first-of-type").getBBox();
+		const svg = block.querySelector('svg[aria-label="Plan diagram"]');
 		return {
-			sentinel: [sample.width, sample.height],
 			font: getComputedStyle(svg).fontFamily,
-			lines: [...svg.querySelectorAll("[data-testid^=plan-node-] text")].map((t) => t.textContent),
-			boxes: [...svg.querySelectorAll("[data-testid^=plan-node-] > rect:first-child")].map((r) => r.getAttribute("width")),
+			lines: [...svg.querySelectorAll(".pele-node .pele-label")].map((t) => t.textContent),
+			boxes: [...svg.querySelectorAll(".pele-node rect")].map((r) => r.getAttribute("width")),
 		};
 	});
 }
@@ -345,11 +345,10 @@ async function checkFontInvalidation(page, origin) {
 	await pickReadingFont(page, "PlanRegressionWide");
 	await settle(page);
 	const wide = await planSnapshot(page);
-	assert.deepEqual(wide.sentinel, mono.sentinel, "font switch leaves the sentinel unchanged");
-	expectLayout("font switch rewraps titles with an unchanged sentinel", JSON.stringify(wide.lines) !== JSON.stringify(mono.lines), true);
-	check("unchanged sentinel · Settings font switch", await measureLabels(page, "[data-testid=plan-block-full]"));
+	expectLayout("font switch rewraps titles", JSON.stringify(wide.lines) !== JSON.stringify(mono.lines), true);
+	check("Settings font switch", await measureLabels(page, "[data-testid=plan-block-full]"));
 
-	// Start from a different sentinel so this case isolates the subsequent
+	// Reset to the app default font so this case isolates the subsequent
 	// load notification, rather than depending on the settings regression.
 	await pickReadingFont(page, "Source Sans 3");
 	await settle(page);
@@ -367,7 +366,6 @@ async function checkFontInvalidation(page, origin) {
 		await pickReadingFont(page, "PlanRegressionDelayed");
 		await settle(page); // the hook's initial document.fonts.ready has resolved
 		const fallback = await planSnapshot(page);
-		assert.deepEqual(fallback.sentinel, mono.sentinel, "fallback leaves the sentinel unchanged");
 		assert.notDeepEqual(fallback.lines, mono.lines, "delayed W is still using the wider fallback");
 		const requested = page.waitForRequest((r) => r.url() === delayedUrl);
 		await page.evaluate((url) => {
@@ -379,10 +377,9 @@ async function checkFontInvalidation(page, origin) {
 		release();
 		await settle(page);
 		const loaded = await planSnapshot(page);
-		assert.deepEqual(loaded.sentinel, fallback.sentinel, "font load leaves the sentinel unchanged");
 		expectLayout("font load restores monospace line breaks without another setting change", loaded.lines, mono.lines);
 		expectLayout("font load restores the measured monospace boxes", loaded.boxes, mono.boxes);
-		check("unchanged sentinel · delayed font load", await measureLabels(page, "[data-testid=plan-block-full]"));
+		check("delayed font load", await measureLabels(page, "[data-testid=plan-block-full]"));
 	} finally {
 		release();
 		await page.setRequestInterception(false);
@@ -407,7 +404,10 @@ async function openChat(page, origin, id, font) {
 	await page.waitForFunction(
 		(fontPattern) => {
 			const svg = document.querySelector("[data-testid=plan-block-full] svg[aria-label='Plan diagram']");
-			const hydrated = svg && Object.keys(svg).some((k) => k.startsWith("__reactFiber"));
+			// The svg comes from dangerouslySetInnerHTML and has no fiber; the
+			// React-owned holder around it does.
+			const holder = document.querySelector("[data-testid=plan-block-full] [data-testid=plan-diagram]");
+			const hydrated = svg && holder && Object.keys(holder).some((k) => k.startsWith("__reactFiber"));
 			return hydrated && (!fontPattern || new RegExp(fontPattern).test(getComputedStyle(svg).fontFamily));
 		},
 		{ timeout: 30_000 },
@@ -416,7 +416,7 @@ async function openChat(page, origin, id, font) {
 	let last = "";
 	for (let same = 0, tries = 0; same < 3 && tries < 40; tries++) {
 		await settle(page);
-		const now = await page.$$eval("[data-testid^=plan-node-] rect", (rects) => rects.map((r) => r.getAttribute("width")).join());
+		const now = await page.$$eval("[data-testid=plan-block-full] .pele-node rect", (rects) => rects.map((r) => r.getAttribute("width")).join());
 		same = now === last ? same + 1 : 0;
 		last = now;
 	}
@@ -448,37 +448,34 @@ async function main() {
 		for (const chat of [FIXTURE_CHAT, HARD_CHAT]) {
 			await openChat(page, origin, chat);
 			for (const [name, stack] of FONTS) {
-				for (const size of SIZES) {
-					await setFont(page, stack, size);
-					check(`${chat === HARD_CHAT ? "hard titles" : "fixture plan"} · ${name} · ${size ?? "11px"}`, await measureLabels(page, "[data-testid=plan-block-full]"), size);
-				}
-				await setFont(page, stack, null);
+				await setFont(page, stack);
+				check(`${chat === HARD_CHAT ? "hard titles" : "fixture plan"} · ${name}`, await measureLabels(page, "[data-testid=plan-block-full]"));
 				await shoot(page, "[data-testid=plan-block-full]", `${chat === HARD_CHAT ? "hard" : "fixture"}-${name.replace(/\W+/g, "_")}.png`);
 			}
-			await setFont(page, null, null);
+			await setFont(page, null);
 		}
 
-		// 2. Popup (the live plan) on the hard titles, default + mono + big.
+		// 2. Popup (the live plan) on the hard titles, default + mono.
 		await openChat(page, origin, HARD_CHAT);
 		await page.click("[data-testid=plan-chip]");
 		await page.waitForSelector("[data-testid=plan-popup] svg[aria-label='Plan diagram']");
-		for (const [name, stack, size] of [["default", null, null], ["JetBrains Mono", FONTS[1][1], null], ["JetBrains Mono", FONTS[1][1], "24px"]]) {
-			await setFont(page, stack, size);
-			check(`popup · hard titles · ${name} · ${size ?? "11px"}`, await measureLabels(page, "[data-testid=plan-popup]"), size);
+		for (const [name, stack] of [["default", null], ["JetBrains Mono", FONTS[1][1]]]) {
+			await setFont(page, stack);
+			check(`popup · hard titles · ${name}`, await measureLabels(page, "[data-testid=plan-popup]"));
 		}
-		await (await page.$("[data-testid=plan-popup]")).screenshot({ path: path.join(out, "popup-hard-mono-24px.png") });
-		await setFont(page, null, null);
+		await (await page.$("[data-testid=plan-popup]")).screenshot({ path: path.join(out, "popup-hard-mono.png") });
+		await setFont(page, null);
 		await page.click("[data-testid=plan-popup-close]");
 
 		// 2b. Dock band marginalia beside a pending question.
 		await openChat(page, origin, PENDING_CHAT);
 		await page.waitForSelector("[data-testid=plan-marginalia] svg[aria-label='Plan diagram']", { visible: true, timeout: 30_000 });
-		for (const [name, stack, size] of [["default", null, null], ["JetBrains Mono", FONTS[1][1], null], ["JetBrains Mono", FONTS[1][1], "16px"]]) {
-			await setFont(page, stack, size);
-			check(`dock marginalia · hard titles · ${name} · ${size ?? "11px"}`, await measureLabels(page, "[data-testid=plan-marginalia]"), size);
+		for (const [name, stack] of [["default", null], ["JetBrains Mono", FONTS[1][1]]]) {
+			await setFont(page, stack);
+			check(`dock marginalia · hard titles · ${name}`, await measureLabels(page, "[data-testid=plan-marginalia]"));
 		}
-		await (await page.$("[data-testid=plan-marginalia]")).screenshot({ path: path.join(out, "marginalia-hard-mono-16px.png") });
-		await setFont(page, null, null);
+		await (await page.$("[data-testid=plan-marginalia]")).screenshot({ path: path.join(out, "marginalia-hard-mono.png") });
+		await setFont(page, null);
 
 		// 3. The real user path: pick JetBrains Mono in Settings, no reload.
 		await openChat(page, origin, FIXTURE_CHAT);
