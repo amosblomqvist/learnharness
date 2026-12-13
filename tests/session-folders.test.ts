@@ -71,6 +71,27 @@ describe("buildSessionTree", () => {
 		assert.deepEqual(shape(tree2), [], "folder names are not searched — titles only, as before");
 	});
 
+	it("keeps all ancestors of title matches, and no title-free branches, while searching", () => {
+		const nested = org([
+			folder("child-b", "Unmatched", "root"),
+			folder("grandchild", "Unit 3", "child-a"),
+			folder("root", "Semester"),
+			folder("child-a", "Unit 2", "root"),
+			folder("other", "Wave optics", null),
+		], { a: "grandchild", b: "child-b", c: "other", d: "missing" });
+		const list = [s("a", "Wave optics", 5), { ...s("b", "Wave optics", 6), kind: "practice" as const },
+			s("c", "Unrelated", 8), s("d", "Wave optics", 9)];
+		assert.deepEqual(shape(buildSessionTree(list, nested, { query: "WAVE   optics", include: (entry) => entry.kind !== "practice" })),
+			[{ root: [{ "child-a": [{ grandchild: ["a"] }] }] }, "d"]);
+	});
+
+	it("does not prune either ancestor when legacy folders repeat an id", () => {
+		const nested = org([folder("parent-a", "A"), folder("parent-b", "B"),
+			folder("shared", "One", "parent-a"), folder("shared", "Two", "parent-b")], { a: "shared" });
+		assert.deepEqual(shape(buildSessionTree([s("a", "Matching", 1)], nested, { query: "matching" })),
+			[{ "parent-a": [{ shared: ["a"] }] }, { "parent-b": [{ shared: ["a"] }] }]);
+	});
+
 	it("without an organization the list is the flat activity order", () => {
 		assert.deepEqual(shape(buildSessionTree(sessions, undefined, { query: "" })), ["s3", "s2", "s1", "s4"]);
 	});
