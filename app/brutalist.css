@@ -13,3 +13,9 @@
 	--lh-scrim-bg: color-mix(in oklab, var(--background) 85%, var(--foreground) 15%);
 	--lh-scrim-backdrop: none;
 }
+
+/* rounded-full is hard-coded by Tailwind (no token), so toggles, segmented
+   tracks, avatars and dots stay round under every style. Square them here. */
+:root[data-style="brutalist"] .rounded-full {
+	border-radius: 0;
+}
