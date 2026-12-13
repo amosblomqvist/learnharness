@@ -10,6 +10,9 @@
  *   triggerExtraction  — the graph write channel: fires the extraction
  *                        pipeline (the sole graph writer) once a chat
  *                        crosses the token-budget threshold.
+ *   autoSyncGraphAfterTeaching — forces extraction after teaching turns so
+ *                        concepts enter the graph even when the model doesn't
+ *                        call plan_init proactively.
  *
  * Logs are the minimal-observability baseline: one line per failure, tagged
  * [chat <id>] — structured logging lands behind these seams later.
@@ -135,5 +138,38 @@ export function triggerExtraction(
 		});
 	} catch (err) {
 		console.error(`[chat ${chatId}] extraction trigger failed:`, err);
+	}
+}
+
+/**
+ * Auto-sync the graph after teaching ends — forces the extraction pipeline
+ * (extractor → auditor → merger, the sole graph writer) to run regardless of
+ * token budget, so concepts from the teaching transcript are merged into
+ * nodes.jsonl + chains.jsonl without needing the AI model to call plan_init
+ * proactively. Safe to call every turn: the pipeline is single-flight per
+ * chat and only processes uncovered (not-yet-extracted) messages.
+ */
+export function autoSyncGraphAfterTeaching(
+	deps: { chatStore: ChatStore; graphStore: GraphStore },
+	extraction: ExtractionPipeline,
+	chatId: string,
+): void {
+	if (process.env.NODE_ENV === "test") return;
+	try {
+		const record = deps.chatStore.getChat(chatId);
+		if (!record) return;
+		void extraction.runExtraction(chatId).catch((err) => {
+			if (err instanceof ModelsNotConfiguredError) {
+				console.info(`[chat ${chatId}] auto-sync skipped — ${err.envelope.error} (missing: ${err.envelope.missing.join(", ")})`);
+				return;
+			}
+			if (err instanceof ProviderKeyMissingError) {
+				console.info(`[chat ${chatId}] auto-sync skipped — ${err.envelope.error} (provider: ${err.envelope.provider})`);
+				return;
+			}
+			console.error(`[chat ${chatId}] auto-sync graph after teaching failed:`, err);
+		});
+	} catch (err) {
+		console.error(`[chat ${chatId}] auto-sync trigger failed:`, err);
 	}
 }
