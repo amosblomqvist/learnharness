@@ -242,7 +242,7 @@ export function Home({
 									<NodePickerControl count={practiceProps.length} onOpen={() => setChainSelectOpen(true)} onClear={() => setPracticeProps([])} />
 								)}
 								{mode === "teach" && <ChosenDocumentsList documents={documents} onRemove={(file) => applyDocuments(documents.filter((f) => f !== file))} />}
-								<button type="button" data-testid="study-time-button" data-icon="start" onClick={() => setStudyTimeOpen(true)} className="lh-pill flex cursor-pointer items-center gap-1.5 border border-border bg-card font-ui text-xs text-foreground transition-colors hover:bg-accent">
+								<button type="button" data-testid="study-time-button" data-icon="start" data-glass="control" onClick={() => setStudyTimeOpen(true)} className="lh-pill flex cursor-pointer items-center gap-1.5 border border-border bg-card font-ui text-xs text-foreground transition-colors hover:bg-accent">
 									<Clock3Icon aria-hidden="true" className="text-muted-foreground" />Study time
 								</button>
 							</div>

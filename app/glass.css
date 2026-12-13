@@ -10,18 +10,24 @@
 	--lh-glass-rim: rgb(255 255 255 / 0.35);
 	--lh-glass-blur: blur(var(--lh-blur-md)) saturate(180%);
 	--lh-glass-raised-blur: var(--lh-glass-blur);
-	/* Thin, clear glass lit from the top left: a bright specular line on
-	   the upper-left edge, a much weaker one opposite and a faint rim. No
-	   inner glow or sheen (they read as a bubble), no flat border. */
+	/* Thin, clear glass lit from the top left: a bright specular edge on
+	   the upper left, a much weaker one opposite, a faint rim all round and
+	   an outer hairline that separates the glass from the page. The 1px
+	   blur softens the edges into a glow rather than a drawn line. No inner
+	   glow or sheen (they read as a bubble), no flat border. */
 	--lh-glass-spec:
-		inset 1px 1px 0 0 rgb(255 255 255 / 0.9),
-		inset -1px -1px 0 0 rgb(255 255 255 / 0.3),
-		inset 0 0 0 1px rgb(255 255 255 / 0.25),
-		0 0 0 1px rgb(0 0 0 / 0.07);
+		inset 1px 1px 1px 0 rgb(255 255 255 / 0.95),
+		inset -1px -1px 1px 0 rgb(255 255 255 / 0.35),
+		inset 0 0 0 1px rgb(255 255 255 / 0.3),
+		0 0 0 1px rgb(0 0 0 / 0.08);
+	/* Neutral page light: a soft lift at the top left, a soft shade at the
+	   bottom right. */
+	--lh-glass-light: color-mix(in oklab, white 70%, transparent);
+	--lh-glass-shade: color-mix(in oklab, var(--foreground) 10%, transparent);
 
 	--lh-surface-floating-bg: color-mix(in oklab, var(--card) var(--lh-glass-fill), transparent);
 	--lh-surface-floating-backdrop: var(--lh-glass-blur);
-	--lh-surface-floating-shadow: var(--lh-shadow-lg), var(--lh-glass-spec);
+	--lh-surface-floating-shadow: var(--lh-shadow-sm), var(--lh-glass-spec);
 
 	--lh-surface-raised-bg: color-mix(in oklab, var(--card) calc(var(--lh-glass-fill) + 10%), transparent);
 	--lh-surface-raised-backdrop: var(--lh-glass-raised-blur);
@@ -54,21 +60,13 @@
 
 :root[data-style="glass"] {
 	background-color: var(--background);
-	/* Reeded glass: fine vertical ribs in the page neutral, so the lens
-	   always has sharp detail to bend, even on an empty page. Each 6px rib
-	   is a light line and a dark line at very low contrast; no hue. Under
-	   it, a quiet tone shift, lighter at the top. */
+	/* Neutral gradients only, no hue and no texture: light falls from the
+	   top left and fades to a shade at the bottom right, so the glass has
+	   tone changes to bend. */
 	background-image:
-		repeating-linear-gradient(
-			to right,
-			transparent 0,
-			color-mix(in oklab, var(--foreground) 5%, transparent) 1px,
-			transparent 2.5px,
-			transparent 4px,
-			color-mix(in oklab, black 6%, transparent) 5px,
-			transparent 6px
-		),
-		linear-gradient(to bottom, color-mix(in oklab, var(--foreground) 5%, var(--background)), var(--background) 70%);
+		radial-gradient(90rem 60rem at 0% 0%, var(--lh-glass-light), transparent 65%),
+		radial-gradient(80rem 55rem at 100% 100%, var(--lh-glass-shade), transparent 65%),
+		linear-gradient(160deg, color-mix(in oklab, var(--foreground) 4%, var(--background)), var(--background) 60%);
 	background-attachment: fixed;
 	/* The page never scrolls; a reserved gutter paints as an opaque strip
 	   over the page background. */
@@ -80,9 +78,12 @@
 	--lh-glass-hi: rgb(255 255 255 / 0.12);
 	--lh-glass-rim: rgb(255 255 255 / 0.08);
 	--lh-glass-spec:
-		inset 1px 1px 0 0 rgb(255 255 255 / 0.4),
-		inset -1px -1px 0 0 rgb(255 255 255 / 0.08),
-		inset 0 0 0 1px rgb(255 255 255 / 0.07);
+		inset 1px 1px 1px 0 rgb(255 255 255 / 0.45),
+		inset -1px -1px 1px 0 rgb(255 255 255 / 0.12),
+		inset 0 0 0 1px rgb(255 255 255 / 0.1),
+		0 0 0 1px rgb(0 0 0 / 0.35);
+	--lh-glass-light: color-mix(in oklab, white 7%, transparent);
+	--lh-glass-shade: color-mix(in oklab, black 35%, transparent);
 	--lh-glass-panel-bg: color-mix(in oklab, var(--card) 55%, transparent);
 	--lh-glass-ctl-bg: color-mix(in oklab, var(--card) 22%, transparent);
 	--lh-glass-ctl-hover: color-mix(in oklab, white 10%, var(--lh-glass-ctl-bg));
@@ -121,6 +122,20 @@
 	backdrop-filter: var(--lh-glass-blur);
 	border-color: transparent;
 	border-style: solid;
+}
+
+/* Floating and raised roles under glass: shadow and border utilities on
+   the element (shadow-xs, border-border) would hide the specular edge, so
+   the role's own shadow wins here and the flat border goes (it comes back
+   while a field inside has focus). Unlayered, so it beats the utilities. */
+:root[data-style="glass"] .lh-surface-floating {
+	box-shadow: var(--lh-surface-floating-shadow);
+}
+:root[data-style="glass"] .lh-surface-raised {
+	box-shadow: var(--lh-surface-raised-shadow);
+}
+:root[data-style="glass"] :is(.lh-surface-floating, .lh-surface-raised):not(:focus-within) {
+	border-color: transparent;
 }
 
 :root[data-style="glass"] [data-glass="panel"] {

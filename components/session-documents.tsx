@@ -19,6 +19,7 @@ export function ChosenDocumentChip({ name, onRemove }: { name: string; onRemove?
 	return (
 		<span
 			data-testid="chosen-document-chip"
+			data-glass="control"
 			data-icon="start"
 			className={cn("lh-pill flex max-w-56 [--pill:1.5rem] items-center gap-1 border border-border bg-card font-ui text-xs text-foreground", onRemove && "pr-[calc((var(--pill)-1rem)/2-var(--bw))]")}
 		>
