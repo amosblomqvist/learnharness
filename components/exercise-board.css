@@ -1,0 +1,110 @@
+.exercise-board {
+	position: relative;
+	display: flex;
+	flex: none;
+	flex-direction: column;
+	background: var(--background);
+	border-left: 1px solid var(--border);
+	font-family: var(--font-sans);
+}
+.exercise-board :is(button, input, select):focus-visible,
+.board-divider:focus-visible {
+	outline: 2px solid var(--foreground);
+	outline-offset: -2px;
+}
+.board-divider {
+	position: absolute;
+	left: -4px;
+	width: 8px;
+	height: 100%;
+	cursor: col-resize;
+	touch-action: none;
+	z-index: 3;
+}
+.board-divider:hover {
+	background: var(--border);
+}
+.board-row {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 10px 12px;
+	flex-wrap: wrap;
+	font-size: 13px;
+}
+.board-row.pt-0 {
+	padding-top: 0;
+}
+.board-row :is(input, select, button) {
+	border-radius: 7px;
+	padding: 6px 8px;
+	min-height: 30px;
+}
+.board-row button {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	cursor: pointer;
+}
+.board-row button:disabled {
+	opacity: 0.4;
+	cursor: default;
+}
+.board-row button:enabled:hover {
+	background: var(--accent);
+}
+.board-row .primary {
+	background: var(--primary);
+	color: var(--primary-foreground);
+}
+.board-row .primary:enabled:hover {
+	opacity: 0.85;
+	background: var(--primary);
+}
+.board-row :is(input, select) {
+	border: 1px solid var(--border);
+	background: var(--card);
+	max-width: 100%;
+}
+.board-row input {
+	min-width: 80px;
+	flex: 1;
+}
+.board-inspector {
+	max-height: 30%;
+	overflow: auto;
+}
+.board-scroll {
+	flex: 1;
+	overflow: auto;
+	overscroll-behavior: contain;
+}
+.board-grid {
+	position: relative;
+	min-width: 100%;
+	min-height: 100%;
+	background-image: radial-gradient(var(--border) 0.8px, transparent 1px);
+	background-size: 18px 18px;
+}
+.board-node {
+	position: absolute;
+	width: 180px;
+	height: 88px;
+	background: var(--card);
+	border: 1px solid var(--border);
+	border-radius: 12px;
+	padding: 10px 14px;
+	text-align: left;
+	overflow-wrap: anywhere;
+	cursor: grab;
+	touch-action: none;
+	user-select: none;
+	box-shadow: 0 2px 6px #0001;
+}
+.board-node[aria-pressed="true"],
+.board-node:hover {
+	border-color: var(--foreground);
+}
+.board-node[aria-pressed="true"] {
+	box-shadow: 0 0 0 1px var(--foreground);
+}
