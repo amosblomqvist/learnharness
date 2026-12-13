@@ -66,8 +66,11 @@ export function MenuShell({
 	anchorTestid,
 	getAnchorRect,
 	testid,
+	menuId,
+	menuLabel,
 	preferredSide,
 	align = "right",
+	fitViewport = false,
 	menuClass,
 	children,
 	onClose,
@@ -79,10 +82,15 @@ export function MenuShell({
 	getAnchorRect?: Parameters<typeof popupAnchorRect>[0]["getAnchorRect"];
 	/** The menu body's own testid (sites assert it). */
 	testid: string;
+	/** Optional semantic menu identity/name for a menu-button trigger. */
+	menuId?: string;
+	menuLabel?: string;
 	/** Which way the menu opens from the anchor when both sides fit. */
 	preferredSide: MenuSide;
 	/** Which anchor edge the menu's horizontal position keys off. */
 	align?: MenuAlign;
+	/** Keep a menu near either viewport edge in bounds regardless of anchor width. */
+	fitViewport?: boolean;
 	/** The menu body classes: width, border, bg, padding, text — the
 	 *  shell adds position, z-index, the height cap, and scrolling. */
 	menuClass: string;
@@ -94,7 +102,7 @@ export function MenuShell({
 	highlightOptions?: boolean;
 }) {
 	const menuRef = useRef<HTMLDivElement>(null);
-	const placed = useAnchoredPlacement({ root: menuRef, anchorRef, anchorTestid, getAnchorRect, preferredSide, align });
+	const placed = useAnchoredPlacement({ root: menuRef, content: fitViewport ? menuRef : undefined, anchorRef, anchorTestid, getAnchorRect, preferredSide, align });
 	const focusedOnceRef = useRef(false);
 	const controller = useInteractionLayers();
 	const anchor = () => {
@@ -174,6 +182,7 @@ export function MenuShell({
 		return createPortal(
 			<InteractionLayerOwner.Provider value={layer.id}><div
 				ref={menuRef}
+				id={menuId} role={menuLabel === undefined ? undefined : "menu"} aria-label={menuLabel}
 				data-testid={testid}
 				data-lh-menu=""
 				data-lh-menu-options={highlightOptions ? "" : undefined}
@@ -188,6 +197,7 @@ export function MenuShell({
 	return createPortal(
 		<InteractionLayerOwner.Provider value={layer.id}><div
 			ref={menuRef}
+			id={menuId} role={menuLabel === undefined ? undefined : "menu"} aria-label={menuLabel}
 			data-testid={testid}
 			data-lh-menu=""
 			data-lh-menu-options={highlightOptions ? "" : undefined}

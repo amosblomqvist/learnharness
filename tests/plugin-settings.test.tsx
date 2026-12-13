@@ -13,6 +13,7 @@ import { CatalogOperationStatus } from "../components/settings/community-plugin-
 import type { CommunityOffer, PluginFrontendModule, PluginInfo } from "../src/core/index.ts";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { installModalDom } from "./modal-dom.ts";
+import { chooseDropdown, dropdownMenu } from "./helpers/dropdown.ts";
 import { waitForPluginIcon } from "./helpers/plugin-icon.ts";
 
 function info(id: string, enabled = true): PluginInfo {
@@ -139,16 +140,15 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		const browse = '[data-testid="section-plugins"] button[aria-haspopup="dialog"]';
 		const dialog = '[data-testid="community-plugin-browser"]';
 		const search = `${dialog} input[type="search"]`;
-		const sort = `${dialog} select[aria-label="Sort plugins"]`;
+		const sort = `${dialog} button[aria-label="Sort plugins"]`;
 		const cards = `${dialog} button[aria-label^="Open "]`;
 		const cardOrder = () => [...document.querySelectorAll(cards)].map(button => button.getAttribute("aria-label")!.slice(5));
-		const setSort = async (value: string) => {
-			const select = document.querySelector<HTMLSelectElement>(sort)!;
-			await act(async () => {
-				select.querySelector<HTMLOptionElement>(`option[value="${value}"]`)!.selected = true;
-				select.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
-			});
+		const sortTrigger = () => {
+			const trigger = document.querySelector<HTMLButtonElement>(sort);
+			assert.ok(trigger, "Browse sort uses the app menu button instead of an OS select");
+			return trigger;
 		};
+		const setSort = (value: string) => chooseDropdown(sortTrigger(), value);
 		const setSearch = async (value: string) => {
 			const input = document.querySelector<HTMLInputElement>(search)!;
 			await act(async () => {
@@ -185,14 +185,26 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		assert.ok(document.querySelector(`${listHeader} [aria-label="Close Browse"]`));
 		assert.ok(document.querySelector(credit)?.classList.contains("mt-auto"));
 		const byDownload = ["Popular", "Synthetic", "One download", "ZZ Backend", "ZZ Backend", "Alpha unknown", "ZZZ Managed"];
-		assert.equal(document.querySelector<HTMLSelectElement>(sort)?.value, "downloads");
+		assert.equal(sortTrigger().getAttribute("aria-description"), "Most downloaded");
 		assert.deepEqual(cardOrder(), byDownload);
 		assert.equal(document.querySelector(`${dialog} [aria-label="Open Alpha unknown"]`)?.hasAttribute("aria-describedby"), false);
 		const countLabel = (label: string) => document.getElementById(document.querySelector(`${dialog} [aria-label="Open ${label}"]`)!.getAttribute("aria-describedby")!)?.textContent;
 		assert.equal(countLabel("Synthetic"), `${(1234).toLocaleString()} ZIP downloads`);
 		assert.equal(countLabel("One download"), "1 ZIP download");
 		assert.equal(countLabel("ZZ Backend"), "0 ZIP downloads");
-		await key("Tab"); assert.equal(document.activeElement, document.querySelector(sort));
+		await key("Tab"); assert.equal(document.activeElement, sortTrigger());
+		await key("ArrowDown");
+		const sortMenu = dropdownMenu(sortTrigger());
+		assert.equal(sortMenu.closest('[role="dialog"]'), sortTrigger().closest('[role="dialog"]'));
+		assert(!document.querySelector(dialog)!.contains(sortMenu), "menu is portaled out of the clipped frame");
+		assert.equal(sortMenu.querySelector('[aria-checked="true"]')?.getAttribute("value"), "downloads");
+		await key("ArrowDown"); assert.equal(document.activeElement?.getAttribute("value"), "name");
+		await key("ArrowUp"); assert.equal(document.activeElement?.getAttribute("value"), "downloads");
+		await key("Escape"); assert.equal(sortMenu.isConnected, false);
+		assert.equal(document.activeElement, sortTrigger());
+		assert(document.querySelector(dialog), "Escape closes the menu, not Browse");
+		await key("Tab", true); assert.equal(document.activeElement, document.querySelector(search));
+		await key("Tab"); assert.equal(document.activeElement, sortTrigger());
 		await setSort("name");
 		assert.deepEqual(cardOrder(), ["Alpha unknown", "One download", "Popular", "Synthetic", "ZZ Backend", "ZZ Backend", "ZZZ Managed"]);
 		await setSort("downloads");
@@ -266,7 +278,7 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		assert.match(page()!.textContent!, /Could not install Synthetic: Community plugins are off/);
 		await toggleMode(); await click(browse);
 		assert.equal(catalogReads, 2);
-		assert.equal(document.querySelector<HTMLSelectElement>(sort)?.value, "downloads", "sort resets when Browse reopens");
+		assert.equal(sortTrigger().getAttribute("aria-description"), "Most downloaded", "sort resets when Browse reopens");
 		assert.deepEqual(cardOrder(), byDownload);
 		communityEnabled = false;
 		await act(async () => { await owner.manager.reload(); });

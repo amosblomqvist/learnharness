@@ -231,10 +231,21 @@ it("a walked native question coexists with focused plugin controls without steal
 			assert.equal((await f.key(control, " ")).defaultPrevented, false, id);
 			if (id !== "checkbox") await act(async () => control.click());
 		}
-		for (const id of ["range", "select"]) {
-			const control = get(`plugin-${id}`).querySelector<HTMLElement>("input,select")!; control.focus();
-			for (const command of ["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"]) assert.equal((await f.key(control, command)).defaultPrevented, false, `${id}: ${command}`);
-		}
+		const range = get("plugin-range").querySelector("input")!; range.focus();
+		for (const command of ["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"]) assert.equal((await f.key(range, command)).defaultPrevented, false, command);
+		const select = get("plugin-select").querySelector<HTMLButtonElement>("button[data-thin-select]")!;
+		select.focus();
+		for (const command of [" ", "ArrowLeft", "ArrowRight"]) assert.equal((await f.key(select, command)).defaultPrevented, false, command);
+		assert.equal((await f.key(select, "ArrowDown")).defaultPrevented, true);
+		const popup = document.getElementById(select.getAttribute("aria-controls")!)!;
+		assert.equal(document.activeElement, popup);
+		await f.key(popup, "End");
+		const option = document.activeElement as HTMLButtonElement;
+		assert.equal(option.getAttribute("role"), "menuitemradio");
+		await f.key(option, " "); // Linkedom does not synthesize the native button click.
+		await act(async () => option.click());
+		assert.equal(document.activeElement, select);
+		assert.equal(select.getAttribute("aria-expanded"), "false");
 		const confidence = get("plugin-confidence").querySelector<HTMLElement>("input")!; confidence.focus();
 		await f.key(confidence, "ArrowRight"); assert.equal(changes.at(-1), 70);
 		const segment = get("plugin-segments").querySelector<HTMLElement>("button")!; segment.focus();

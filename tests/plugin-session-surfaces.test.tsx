@@ -1209,7 +1209,7 @@ it("shared control focus handles compose with active, hidden and expired compani
 	await open();
 	const entry = state.getSnapshot().entries.find(entry => entry.title === "Shared controls")!;
 	const native = state.getSnapshot().entries.find(entry => entry.title === "Side question")!;
-	select.focus(); assert.equal(document.activeElement, entry.root.querySelector("select"));
+	select.focus(); assert.equal(document.activeElement, entry.root.querySelector("button[data-thin-select]"));
 	toggle.focus(); assert.equal(document.activeElement, entry.root.querySelector('[role="switch"]'));
 	options.focus(); assert.equal(document.activeElement, entry.root.querySelector('[data-plugin-choice="a"]'));
 	await act(async () => state.select(native.id));
@@ -1218,7 +1218,12 @@ it("shared control focus handles compose with active, hidden and expired compani
 	assert.equal(document.activeElement, main, "hidden widget focus is inert");
 	assert.equal(nestedSignal.aborted, false, "inactive content remains mounted");
 	await act(async () => state.select(entry.id));
-	select.focus(); const anchor = entry.root.querySelector<HTMLElement>("select")!; assert.equal(document.activeElement, anchor);
+	select.focus(); const anchor = entry.root.querySelector<HTMLElement>("button[data-thin-select]")!; assert.equal(document.activeElement, anchor);
+	await act(async () => anchor.click());
+	assert(document.querySelector('[role="menu"][aria-label="Example select"]'));
+	await act(async () => state.select(native.id));
+	assert.equal(document.querySelector('[role="menu"][aria-label="Example select"]'), null, "portaled dropdown retires with its panel entry");
+	await act(async () => state.select(entry.id)); select.focus();
 	await act(async () => { f.ui.openMenu(anchor, { items: [{ key: "one", label: "One", onSelect() { changes++; } }] }, { signal: f.lifetime.signal }); });
 	document.querySelector<HTMLElement>('[role="menuitem"]')!.focus();
 	await act(async () => state.select(native.id));

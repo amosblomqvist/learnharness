@@ -552,7 +552,7 @@ text and a `color-mix(in oklab, color 15%, transparent)` background; omission is
 Invalid types/color syntax (including CSS-wide keywords) reject atomically. No scoring,
 persistence, click behavior or live announcement is implied.
 
-**Standalone controls.** Use the native switches, thin select, segmented radios,
+**Standalone controls.** Use the native switches, app dropdown, segmented radios,
 range, checkbox, text/number input, textarea and disclosure directly in views, dialogs,
 or editor bodies. They are not settings rows: no validation callback, automatic save,
 commit-on-blur, normalization, pending lock or inline error message is implied. Supply

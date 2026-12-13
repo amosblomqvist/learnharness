@@ -88,7 +88,7 @@ export function CommunityPluginBrowser({ onClose, onInstall, onUninstall, onOpen
 		// The host suppresses native Tab. Cycle only inside this dialog, without
 		// changing the app's shortcut policy or trapping other modal layers.
 		if (event.key !== "Tab" || event.metaKey || event.ctrlKey || event.altKey || !interactions.isElementEligible(event.currentTarget)) return;
-		const stops = [...event.currentTarget.querySelectorAll<HTMLElement>("button, input, select, a[href]")]
+		const stops = [...event.currentTarget.querySelectorAll<HTMLElement>("button, input, a[href]")]
 			.filter(element => (!element.hasAttribute("tabindex") || element.tabIndex >= 0) && !element.matches(":disabled") && interactions.isElementEligible(element));
 		if (!stops.length) return;
 		const index = stops.indexOf(document.activeElement as HTMLElement);
@@ -116,10 +116,7 @@ export function CommunityPluginBrowser({ onClose, onInstall, onUninstall, onOpen
 					<input ref={searchRef} type="search" aria-label="Search plugins" placeholder="Search plugins…" spellCheck={false} value={query} onChange={event => setQuery(event.target.value)}
 						className="h-8 w-full rounded-lg border border-border bg-background pr-2 pl-8 text-xs outline-none placeholder:text-muted-foreground focus:border-ring" />
 				</div>
-				<ThinSelect ariaLabel="Sort plugins" value={sort} className="w-fit max-w-full focus-visible:border-ring" onChange={value => { if (value === "name" || value === "downloads") setSort(value); }}>
-					<option value="name">A–Z</option>
-					<option value="downloads">Most downloaded</option>
-				</ThinSelect>
+				<ThinSelect ariaLabel="Sort plugins" value={sort} options={[{ value: "name", label: "A–Z" }, { value: "downloads", label: "Most downloaded" }]} onChange={setSort} />
 				{selected ? <Button type="button" variant="ghost" size="icon-xs" aria-label="Back to catalog" title="Back to catalog" className="size-7 shrink-0 rounded-sm text-muted-foreground hover:text-foreground" onClick={back}><PanelRightClose aria-hidden="true" className="size-4" /></Button> : <CloseBrowse onClose={onClose} />}
 			</div>
 			<div ref={listRef} style={scrollPadding} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 py-4" data-testid="community-plugin-list">
