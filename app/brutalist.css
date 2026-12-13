@@ -1,0 +1,15 @@
+/* Brutalist style (docs/themes.md, Adding a style): structural rules only.
+   Tokens live in src/core/theme-styles.ts; inline vars win over this file.
+   Surfaces are opaque, unblurred, and lifted by the hard offset shadow. */
+:root[data-style="brutalist"] {
+	--lh-surface-floating-bg: var(--card);
+	--lh-surface-floating-backdrop: none;
+	--lh-surface-floating-shadow: var(--lh-shadow-lg);
+	--lh-surface-raised-bg: var(--card);
+	--lh-surface-raised-backdrop: none;
+	--lh-surface-raised-shadow: var(--lh-shadow-xl);
+	--lh-surface-subtle-bg: var(--card);
+	--lh-field-bg: var(--background);
+	--lh-scrim-bg: color-mix(in oklab, var(--background) 85%, var(--foreground) 15%);
+	--lh-scrim-backdrop: none;
+}

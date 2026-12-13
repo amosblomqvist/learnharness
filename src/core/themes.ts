@@ -48,7 +48,7 @@ export type ThemeColors = Record<Exclude<ThemeColorKey, "border">, Hex> & { bord
 
 /** The style ids a theme can name; THEME_STYLES (theme-styles.ts) holds
  *  each one's tokens. */
-export const THEME_STYLE_IDS = ["default"] as const;
+export const THEME_STYLE_IDS = ["default", "brutalist"] as const;
 export type ThemeStyle = (typeof THEME_STYLE_IDS)[number];
 
 export function isThemeStyle(value: unknown): value is ThemeStyle {
@@ -231,15 +231,15 @@ export function isThemeId(value: unknown): value is string {
 
 /** A preset: the given palette with "auto" lines (presets never paint
  *  their `border` hex as lines) and the format-2 defaults. */
-function builtin(name: string, mode: ThemeMode, c: Record<Exclude<ThemeColorKey, "border">, string>, id = themeIdFromName(name)): Theme {
+function builtin(name: string, mode: ThemeMode, c: Record<Exclude<ThemeColorKey, "border">, string>, id = themeIdFromName(name), look: Partial<Pick<ThemeFile, "style" | "fonts" | "headingWeight" | "sessionNameSerif">> = {}): Theme {
 	const colors: ThemeColors = {
 		background: parseHex(c.background), accent: parseHex(c.accent), surface: parseHex(c.surface), bold: parseHex(c.bold),
 		border: "auto", italic: parseHex(c.italic), text: parseHex(c.text), code: parseHex(c.code), textMuted: parseHex(c.textMuted),
 		error: parseHex(c.error), success: parseHex(c.success), warning: parseHex(c.warning),
 	};
 	return {
-		id, builtin: true, format: THEME_FILE_FORMAT, name, mode, colors, style: "default", fonts: { ui: null, reading: null },
-		headingWeight: DEFAULT_HEADING_WEIGHT, sessionNameSerif: DEFAULT_SESSION_NAME_SERIF, basedOn: null,
+		id, builtin: true, format: THEME_FILE_FORMAT, name, mode, colors, style: look.style ?? "default", fonts: look.fonts ?? { ui: null, reading: null },
+		headingWeight: look.headingWeight ?? DEFAULT_HEADING_WEIGHT, sessionNameSerif: look.sessionNameSerif ?? DEFAULT_SESSION_NAME_SERIF, basedOn: null,
 	};
 }
 
@@ -254,7 +254,9 @@ function builtin(name: string, mode: ThemeMode, c: Record<Exclude<ThemeColorKey,
  *  accents; orange accent, blue/purple/aqua emphasis. Ivory: warm ivory
  *  page, terracotta accent, blue/green/clay emphasis. Pastel: a gray-cream
  *  page with soft green, purple and orange inks. NvChad Onedark: base46's
- *  onedark. */
+ *  onedark. Brutalist / Brutalist Light: pure black or white page, gray
+ *  surface, text-colored accent, desaturated status colors, on the
+ *  `brutalist` style (square, mono, hard shadows). */
 export const BUILTIN_THEMES: readonly Theme[] = [
 	builtin("Default", "dark", {
 		background: "#141414", surface: "#1c1c1c", text: "#e6e6e6", textMuted: "#8d8d8d",
@@ -311,6 +313,16 @@ export const BUILTIN_THEMES: readonly Theme[] = [
 		accent: "#61afef", bold: "#c882e7", italic: "#a3b8ef", code: "#e7c787",
 		error: "#e06c75", success: "#98c379", warning: "#e7c787",
 	}),
+	builtin("Brutalist", "dark", {
+		background: "#000000", surface: "#111111", text: "#ffffff", textMuted: "#9a9a9a",
+		accent: "#ffffff", bold: "#ffffff", italic: "#d4d4d4", code: "#e5e5e5",
+		error: "#e0736b", success: "#7fbf8a", warning: "#d9b25c",
+	}, undefined, { style: "brutalist", headingWeight: 800, sessionNameSerif: false }),
+	builtin("Brutalist Light", "light", {
+		background: "#ffffff", surface: "#f2f2f2", text: "#000000", textMuted: "#666666",
+		accent: "#000000", bold: "#000000", italic: "#333333", code: "#1a1a1a",
+		error: "#a8322b", success: "#2f6b3a", warning: "#8a6212",
+	}, undefined, { style: "brutalist", headingWeight: 800, sessionNameSerif: false }),
 ];
 
 /** The app's original dark palette, and the fallback for a missing id. */
