@@ -13,7 +13,7 @@ import React from "react";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { MessageResponse } from "../components/ai-elements/message.tsx";
+import { MessageResponse, streamdownRemend } from "../components/ai-elements/message.tsx";
 import { MermaidError } from "../components/mermaid-error.tsx";
 import { transformMathDelimiters, healOverescapedCommands } from "../src/core/math-delims.ts";
 
@@ -454,3 +454,142 @@ describe("over-escaped command heal — doubled backslashes in tool args (owner 
 	});
 });
 
+
+// ─── a gap written as underscores ─────
+//
+// Remend, Streamdown's repair for markdown cut off mid-stream, reads a gap such
+// as `茶 ___ 水` as an unclosed `__` and appends `__` to the text, which then
+// showed as a stray "__" at the end of a finished drill statement.
+describe("render — a gap written as underscores", () => {
+	const live = (md: string) => renderToStaticMarkup(<MessageResponse streaming>{md}</MessageResponse>);
+	// Main before the underscore fix: same renderer and plugins, with only
+	// the incomplete-HTML repair disabled.
+	const mainLive = (md: string) => renderToStaticMarkup(<MessageResponse streaming remend={{ htmlTags: false }}>{md}</MessageResponse>);
+	const mainStatic = (md: string) => renderToStaticMarkup(<MessageResponse remend={{ htmlTags: false }}>{md}</MessageResponse>);
+	const gaps = [
+		"Complete: 茶 ___ 水？\n\nWrite the whole question.", "Fill the gap: ___ .", "Fill the gap: ___ .\r\n\r\nNext.",
+		"Fill the gap: ___.", "Fill the gap: _____.", "Fill the gap: ___.\n\nNext.",
+		"> Complete: 茶 ___ 水？\n\nNext.", "- Complete: 茶 ___ 水？\n\nNext.", "$$x$$ and ___ y",
+		"one ___ two ___ three ___ four", "Complete: 茶 ___ 水？",
+	];
+	it("adds no closing underscores after a gap", () => {
+		for (const md of gaps) {
+			// Escaping just the blank in the fixture gives the intended literal
+			// render with main's other streaming repairs left enabled.
+			const expected = mainLive(md.replace(/_{3,}/g, run => "\\_".repeat(run.length)));
+			assert.equal(live(md), expected, JSON.stringify(md));
+		}
+	});
+	it("shows exactly the underscores received at each partial run while streaming", () => {
+		for (let count = 1; count <= 6; count++) {
+			const md = `Fill: ${"_".repeat(count)}`;
+			assert.ok(live(md).includes(`<p>${md}</p>`), JSON.stringify(md));
+		}
+	});
+	it("keeps a partial table row's next cell empty rather than injecting underscores", () => {
+		const row = "| a ___ text |";
+		assert.ok(live(row).includes(`<p>${row}</p>`));
+		const md = `| A | B |\n| --- | --- |\n${row}`;
+		const cells = [...live(md).matchAll(/<td\b[^>]*>(.*?)<\/td>/g)].map(match => match[1]);
+		assert.deepEqual(cells, ["a ___ text", ""]);
+	});
+	it("limitation: a later matched underscore delimiter hides an earlier gap from the repair guard", () => {
+		const md = "One ___ and __bold__ text";
+		const html = live(md);
+		assert.equal(html, mainLive(md));
+		assert.match(html, /One ___ and <strong[^>]*>bold<\/strong> text__<\/p>/);
+	});
+	it("limitation: currency before a gap is conservatively treated as possible unclosed math", () => {
+		const md = "It costs $5; fill ___ now";
+		const html = live(md);
+		assert.equal(html, mainLive(md));
+		assert.ok(html.includes(`<p>${md}__</p>`));
+	});
+	for (const suffix of [", please", "? Then answer."]) {
+		it(`limitation: punctuation opener in "Fill: ___${suffix}" keeps main's emphasis repair`, () => {
+			const md = `Fill: ___${suffix}`;
+			const html = live(md);
+			assert.equal(html, mainLive(md));
+			assert.ok(html.includes("<p>Fill: _<strong") && html.includes(`>${suffix}</strong></p>`), html);
+		});
+	}
+	it("still closes bold cut off mid-stream, and leaves underscores in code alone", () => {
+		assert.ok(live("plain **bold").includes("<strong"), "the repair still runs");
+		assert.ok(live("a `x ___ y` b").includes("x ___ y"), "inline code is untouched");
+		assert.ok(live("snake___case").includes("snake___case"), "underscores inside a word are untouched");
+	});
+	const unchanged = [
+		"___(both)___", '___"quoted"___', "___$2___", "say ___x___ now", "say ___(both", "say ___! important",
+		"__bold __more ___ text", "a __bold then ___ gap ___ text",
+		"> ___", "a\r\n\r\n___\r\n\r\nb", "a\n\n___\n\nb", "a\n\n _ _ _ \n\nb",
+		"a\n\n_ _ _\n\nb", "a\n\n   _____\n\nb", "> ___\n\nNext.", "- ___\n\nNext.",
+		"https://example.test/___/file", "<https://example.test/___/file>", "https://example.test/___ next",
+		"$$x_{___}$$", "$$\nx_{___}\n$$\n\nNext.", "$x_{ ___ }$ next", "a $$x_{ ___ y", "a $$x **y** ___ z", "a $x_{ ___ y", "before \\(x_{ ___ y",
+		"a `x ___ y` b", "a ``x ___ y`` b", "a `x\n___ y` b", "intro\n\n    x ___ y\n\nNext.",
+		"~~~\nx ___ y\n~~~\n", "```\nx ___ y", "snake___case", "a___b",
+		"| A | B |\n| --- | --- |\n| ___ | x |", "a **bold", "a _italic", "a __bold",
+	];
+	it("preserves main's streaming rendering of emphasis, rules, URLs, math, code and ordinary syntax", () => {
+		for (const md of unchanged) assert.equal(live(md), mainLive(md), JSON.stringify(md));
+	});
+	it("keeps completed/static rendering byte-identical to main", () => {
+		for (const md of [...unchanged, ...gaps]) {
+			assert.equal(renderToStaticMarkup(<MessageResponse>{md}</MessageResponse>), mainStatic(md), JSON.stringify(md));
+			assert.equal(render(md), mainStatic(md), JSON.stringify(md));
+		}
+	});
+	it("pins remend's double-underscore repair between custom priorities 39 and 40, built-in first on ties", () => {
+		const md = "Complete: 茶 ___ 水？";
+		const seen: string[] = [];
+		const probe = (name: string, priority: number) => ({ name, priority, handle(text: string) { seen.push(text); return text; } });
+		renderToStaticMarkup(<MessageResponse streaming remend={{ htmlTags: false, handlers: [probe("before", 39), probe("after", 40)] }}>{md}</MessageResponse>);
+		assert.deepEqual(seen, [md, md + "__"], "remend changed its repair order; revisit the bracket");
+	});
+	it("allocates independent snapshots and clears them after the repair", () => {
+		const [beforeA, afterA] = streamdownRemend.handlers;
+		const [beforeB, afterB] = streamdownRemend.handlers;
+		const a = "茶 ___ 水", b = "stay __bold";
+		beforeA!.handle(a);
+		beforeB!.handle(b);
+		assert.equal(afterA!.handle(a + "__"), a);
+		assert.equal(afterB!.handle(b + "__"), b + "__");
+		assert.equal(afterA!.handle(a + "__"), a + "__", "snapshot is cleared even when the getter's handlers are reused");
+	});
+	it("takes four leading spaces as indented code, never as a rule line", () => {
+		const html = live("a\n\n    ___\n\nb");
+		assert.ok(!html.includes("<hr"), html);
+		assert.ok(html.includes("___") && !html.includes("\\_"), html);
+	});
+	const noEscape = (md: string, kept: string) => {
+		const html = live(md);
+		assert.ok(html.includes(kept), `${JSON.stringify(md)}: ${html}`);
+		assert.ok(!html.includes("\\_"), `${JSON.stringify(md)}: no escape shows: ${html}`);
+		return html;
+	};
+	it("adds nothing after a gap that follows a fenced block with no blank line after it", () => {
+		const html = noEscape("```\nlet a = `b\n```\nFill: 茶 ___ 水。\n\nNext.", "茶 ___ 水");
+		assert.ok(!html.includes("Next.__"), html);
+	});
+	it("keeps ___ inside a double-backtick code span, an indented code block, a tilde fence and a fence still streaming", () => {
+		noEscape("a ``x ___ y`` b", "x ___ y");
+		noEscape("intro\n\n    x ___ y\n", "x ___ y");
+		noEscape("intro\n\n\tx ___ y\n", "x ___ y");
+		noEscape("~~~\nx ___ y\n~~~\n", "x ___ y");
+		noEscape("```\nx ___ y", "x ___ y");
+		noEscape("````\nx ___ y\n```\nstill ___ code\n````\n", "still ___ code");
+	});
+	it("keeps a gap after a closed code span and in a line indented inside a paragraph literal", () => {
+		assert.ok(!live("a `code` then 茶 ___ 水.\n\nNext.").includes("Next.__"));
+		assert.ok(!live("a ``x`` b `y` c ___ d.\n\nNext.").includes("Next.__"));
+		assert.ok(!live("first line\n    茶 ___ 水.\n\nNext.").includes("Next.__"), "a paragraph's continuation line is no code block");
+	});
+	it("keeps emphasis around a word: ___x___ is still bold italic", () => {
+		const html = live("say ___x___ now");
+		assert.ok(html.includes("<em>") && html.includes("<strong"), html);
+	});
+	it("keeps ___ inside a code span that runs across lines", () => {
+		const html = live("a `x\n___ y` b");
+		assert.ok(html.includes("___ y"), html);
+		assert.ok(!html.includes("\\_"), "no escape shows in the code span");
+	});
+});

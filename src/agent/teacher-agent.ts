@@ -1,4 +1,6 @@
-import { Agent } from "@earendil-works/pi-agent-core";
+import { createAppAgent } from "./app-agent.ts";
+import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
+import type { AcpFrontendOptions } from "./antigravity/acp-agent.ts";
 import type { AgentEvent, AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
 import { invalidInputResult, questionResult } from "./tool-execute.ts";
 import { providerEventObserver } from "./provider-events.ts";
@@ -122,6 +124,12 @@ export interface AgentBuildOptions {
 	engine?: PiEngine;
 	callPurpose?: { background: boolean };
 	requestCycle?: ChatGPTRequestCycle;
+	/** Native session cache authority remains with the server-owned record. */
+	acpResume?: Pick<AcpFrontendOptions, "resume" | "invalidateResume">;
+	/** Tentative context is consumed only when the native prompt was sent. */
+	onNativePromptDispatched?: (messages: readonly AgentMessage[]) => void;
+	/** Offline ACP transport fixture, analogous to an injected Pi stream. */
+	runAcp?: AcpFrontendOptions["runAcp"];
 	/** The initial transcript, as pi messages (the record IS agent state). */
 	messages?: AgentMessage[];
 	/** Money channel: one call per model request. */
@@ -356,7 +364,8 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	// the normal no-observer path (tests, env-off).
 	const providerEvents = opts.chatId ? providerEventObserver(opts.chatId, kind) : undefined;
 	const seenInputs = new Set((opts.messages ?? []).map((m) => (m as { id?: string }).id).filter(Boolean));
-	const agent = new Agent({
+	const nativeAcp = engine.model.provider === ANTIGRAVITY_PROVIDER;
+	const agent = createAppAgent({
 		identity: APP_IDENTITY,
 		sessionId: opts.chatId,
 		initialState: {
@@ -427,9 +436,22 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 				throw error;
 			}
 		},
+	}, {
+		chatId: opts.chatId, onUsage: opts.onUsage, runAcp: opts.runAcp, ...opts.acpResume,
+		// Main tutoring/practice turns must actually reply or call a LearnHarness
+		// tool. Background and worker adapters have independent completion rules.
+		requireVisibleReply: nativeAcp && !!opts.chatId,
+		onPromptDispatched: opts.onNativePromptDispatched,
+		...(questionLedger ? {
+			annotatedQuestionToolNames: questionLedger.tools.map(tool => tool.name),
+			attestAnnotatedQuestionAck: (assistant, call, result) => questionLedger.attestNativeAck(assistant, call, result),
+		} : {}),
+		normalizeAssistant: (message) => normalizeEmptyLengthResponse(message, engine.model),
 	});
 	questionLedger?.bind(agent);
-	if (opts.onUsage) {
+	// ACP reports aggregate prompt usage after streamed tool-call snapshots
+	// have settled; its dedicated callback, not each snapshot, owns billing.
+	if (opts.onUsage && !nativeAcp) {
 		agent.subscribe((event: AgentEvent) => {
 			if (event.type === "message_end" && event.message.role === "assistant" && "usage" in event.message) {
 				// A cancelled call is not a billed step (partial/estimated
@@ -506,9 +528,10 @@ export function bareQuestionTools(): Record<string, AgentTool<any>> {
 /**
  * The PRACTITIONER (practice sessions, owner design 2026-10-04): built
  * from turn 1 of a kind:"practice" session — no prober→teacher split,
- * no plan tools, no question tools. Its ENTIRE registry is
- * problem + conclude (tools/practice.ts); the doctrine prompt
- * (prompts/practice/) carries the method. A successful problem pose ends
+ * no plan tools, no question tools. Its registry is problem + conclude
+ * alongside file, image-display, research/PDF and gated graph-reader tools
+ * (tools/practice.ts); the doctrine prompt (prompts/practice/) carries the
+ * method. A successful problem pose ends
  * the run, natively for a problem-only batch and via the shared stop hook
  * for a mixed batch (including caller-injected legacy output tools).
  * Practice uses ordinary final prose, not the explicit output tool.
