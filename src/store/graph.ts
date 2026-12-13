@@ -32,7 +32,7 @@
  * sync fs, no framework.
  */
 
-import * as fs from "node:fs";
+import fs from "node:fs"; // default import so tests can inject I/O failures on fs.readFileSync
 import * as path from "node:path";
 import { LEDGER_FILES, POSITIONS_FILE, SOURCES_FILE } from "../../config.ts";
 import { assertGraphFormat, ensureGraphFormat } from "./graph-format.ts";
@@ -47,7 +47,7 @@ import type {
 	CoverageEntry,
 	SessionCheckpoint,
 } from "../core/contracts.ts";
-import type { GraphStore } from "../core/ports.ts";
+import type { GraphStore, LedgerReadOptions } from "../core/ports.ts";
 
 // ─── JSONL primitives ────────────────────────────────────────────────────────
 
@@ -57,12 +57,19 @@ function appendLine<T>(file: string, record: T): void {
 	fs.appendFileSync(file, `${JSON.stringify(record)}\n`, "utf-8");
 }
 
-function readRawLines(file: string): unknown[] {
+type RawLinesRead =
+	| { kind: "enoent" }
+	| { kind: "io_error" }
+	| { kind: "ok"; rows: unknown[] };
+
+function readRawLines(file: string, strict: boolean): RawLinesRead {
 	let raw: string;
 	try {
 		raw = fs.readFileSync(file, "utf-8");
-	} catch {
-		return []; // no ledger yet — nothing has ever been emitted
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return { kind: "enoent" };
+		if (strict) throw error;
+		return { kind: "io_error" };
 	}
 	const out: unknown[] = [];
 	for (const line of raw.split("\n")) {
@@ -70,12 +77,15 @@ function readRawLines(file: string): unknown[] {
 		if (trimmed.length === 0) continue;
 		try {
 			out.push(JSON.parse(trimmed));
-		} catch {
-			// Corrupt line: skip rather than fail the whole read — a torn
-			// append must never take the home graph down with it.
+		} catch (error) {
+			if (strict) {
+				throw new Error(`Corrupt JSONL line in ${path.basename(file)}`, { cause: error });
+			}
+			// Corrupt line: skip in tolerant mode so a torn append never takes
+			// the home graph read down with it.
 		}
 	}
-	return out;
+	return { kind: "ok", rows: out };
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -84,10 +94,22 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 
 const isString = (v: unknown): v is string => typeof v === "string";
 
-/** Strict shape guards — anything not matching a W4 ledger shape is skipped. */
-function readValid<T>(file: string, isValid: (v: unknown) => v is T): T[] {
+/** Strict shape guards — tolerant reads skip corrupt/invalid rows;
+ *  strict reads throw on I/O errors, malformed JSON, or invalid records
+ *  before any destructive rewrite. */
+function readValid<T>(file: string, isValid: (v: unknown) => v is T, strict = false): T[] {
 	assertGraphFormat(); // honest refusal on a newer-stamped data dir
-	return readRawLines(file).filter(isValid);
+	const raw = readRawLines(file, strict);
+	if (raw.kind !== "ok") return [];
+	const rows: T[] = [];
+	for (const row of raw.rows) {
+		if (isValid(row)) {
+			rows.push(row);
+		} else if (strict) {
+			throw new Error(`Invalid record in ${path.basename(file)}`);
+		}
+	}
+	return rows;
 }
 
 /** Provenance points are (chatId, messageId) pairs — message-granular. */
@@ -136,8 +158,8 @@ export const graphStore: GraphStore = {
 	/** Raw node lines in append order. A node id may appear on more than
 	 *  one line (a later session's LINK-append: phrasings + provenance); the
 	 *  derivation (core/graph.ts getGraph) merges lines by id. */
-	readNodes(): GraphNode[] {
-		return readValid(LEDGER_FILES.nodes, isGraphNode);
+	readNodes(options?: LedgerReadOptions): GraphNode[] {
+		return readValid(LEDGER_FILES.nodes, isGraphNode, options?.strict === true);
 	},
 
 	/** Append one chain ASSERTION; readers merge lines by (premises,
@@ -145,22 +167,22 @@ export const graphStore: GraphStore = {
 	appendChain(assertion: GraphChain): void {
 		appendLine(LEDGER_FILES.chains, assertion);
 	},
-	readChains(): GraphChain[] {
-		return readValid(LEDGER_FILES.chains, isGraphChain);
+	readChains(options?: LedgerReadOptions): GraphChain[] {
+		return readValid(LEDGER_FILES.chains, isGraphChain, options?.strict === true);
 	},
 
 	appendCheckpoint(checkpoint: SessionCheckpoint): void {
 		appendLine(LEDGER_FILES.sessions, checkpoint);
 	},
-	readCheckpoints(): SessionCheckpoint[] {
-		return readValid(LEDGER_FILES.sessions, isCheckpoint);
+	readCheckpoints(options?: LedgerReadOptions): SessionCheckpoint[] {
+		return readValid(LEDGER_FILES.sessions, isCheckpoint, options?.strict === true);
 	},
 
 	appendCoverage(entry: CoverageEntry): void {
 		appendLine(LEDGER_FILES.coverage, entry);
 	},
-	readCoverage(): CoverageEntry[] {
-		return readValid(LEDGER_FILES.coverage, isCoverageEntry);
+	readCoverage(options?: LedgerReadOptions): CoverageEntry[] {
+		return readValid(LEDGER_FILES.coverage, isCoverageEntry, options?.strict === true);
 	},
 
 	// ── imported-notes bookkeeping (config.SOURCES_FILE — a JSON map) ──

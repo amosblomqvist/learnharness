@@ -78,6 +78,7 @@ export function graphRevision(): number {
 export type NodeDeleteOutcome =
 	| { ok: false; status: 404; code: "not_found"; error: string }
 	| { ok: false; status: 409; code: "extraction_running"; error: string }
+	| { ok: false; status: 500; code: "delete_failed"; error: string }
 	| { ok: true; stats: NodeDeletionStats; graphRevision: number };
 
 /**
@@ -114,7 +115,17 @@ export function deleteGraphNode(nodeId: string): NodeDeleteOutcome {
 	}
 	// THE SYNC BLOCK — no awaits below (the doc above): the gate and the
 	// rewrite are one atomic stretch of the event loop.
-	const stats = deleteNodeTraces(stores.graphStore, nodeId);
+	let stats: NodeDeletionStats | null;
+	try {
+		stats = deleteNodeTraces(stores.graphStore, nodeId);
+	} catch {
+		return {
+			ok: false,
+			status: 500,
+			code: "delete_failed",
+			error: "Could not update the knowledge graph — try again in a moment",
+		};
+	}
 	if (stats === null) {
 		return { ok: false, status: 404, code: "not_found", error: "No such node" };
 	}

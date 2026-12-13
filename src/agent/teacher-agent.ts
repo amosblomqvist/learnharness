@@ -186,12 +186,16 @@ export interface AgentBuildOptions {
  * questionResult), so single-question batches stop natively at the pi
  * loop's own batch check; this finishTurn hook (0.87.1 rename of
  * shouldStopAfterTurn) is the
- * belt-and-suspenders HALF for the mixed batch (a question + other calls
- * in one message) that terminate-only semantics would let run on — the
- * learner cannot answer while a turn is in flight (per-chat 409), so a
- * cleanly-posed question MUST always end the turn. Practice's problem pose
- * has the same wait-for-the-learner contract, including mixed output/problem
- * batches; failed poses must still retry. Prober's `probe_done` has the same
+ * belt-and-suspenders HALF for mixed batches — including a cleanly-posed
+ * question paired with other calls or with a rejected sibling question in
+ * the same message — that terminate-only semantics would let run on: the
+ * learner cannot answer while a turn is in flight (per-chat 409) and a
+ * follow-up turn would strand the valid question behind a newer assistant
+ * message, so ANY cleanly-posed question MUST immediately end the turn
+ * (while a batch where every question call errored still retries). Practice's
+ * problem pose has the same wait-for-the-learner contract, including mixed
+ * output/problem or mixed-validity batches; failed poses must still retry
+ * when none succeeded. Prober's `probe_done` has the same
  * clean-stop contract: once `probe_done` concludes cleanly (`!isError` and
  * `details.ok !== false`), the turn ends immediately so the queued handoff
  * steer wakes the teacher without a redundant closing turn. A batch with
@@ -217,7 +221,7 @@ function makeQuestionStopper(kind: AgentKind) {
 		}
 		if (questionCalled.size === 0 && probeDoneCalled.size === 0) return false;
 		const resultsById = new Map(context.toolResults.map((result) => [result.toolCallId, result]));
-		const allQuestionsClean = questionCalled.size > 0 && [...questionCalled].every((id) => {
+		const anyQuestionClean = [...questionCalled].some((id) => {
 			const result = resultsById.get(id);
 			return result !== undefined && !result.isError;
 		});
@@ -225,7 +229,7 @@ function makeQuestionStopper(kind: AgentKind) {
 			const result = resultsById.get(id);
 			return result !== undefined && !result.isError && (result.details as { ok?: unknown } | null | undefined)?.ok !== false;
 		});
-		return allQuestionsClean || anyProbeDoneClean;
+		return anyQuestionClean || anyProbeDoneClean;
 	};
 }
 

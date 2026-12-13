@@ -83,6 +83,51 @@ describe("POST /api/chats/:id/artifact-ui", () => {
 		saved = getChat(chat.id)!.messages as [{ details: { ui?: { inverted?: boolean } } }];
 		assert.equal(saved[0]!.details.ui?.inverted, false, "and toggles back off");
 	});
+
+	it("preserves messages appended concurrently while the request body is being parsed", async () => {
+		const chat = createChat("Artifact UI concurrent append");
+		const steer = buildSubagentSteerFn(
+			{ id: "jc", kind: "demo", toolCallId: "cc" },
+			{ title: "Concurrent", html: "<p>c</p>", tested: true },
+		);
+		saveMessages(chat.id, [steer as never]);
+
+		const concurrentReply = { id: "m-concurrent", role: "user", content: "Settled mid-request", timestamp: 2 };
+		const slowRequest = {
+			json: async () => {
+				// Simulate a concurrent turn settling while req.json() is suspended
+				// (after ctx.params resolved and the initial chat lookup completed).
+				saveMessages(chat.id, [steer as never, concurrentReply]);
+				return { input: { messageId: steer.id, inverted: true } };
+			},
+		} as unknown as Request;
+
+		const res = await POST(slowRequest, { params: Promise.resolve({ id: chat.id }) });
+		assert.equal(res.status, 200);
+		const saved = getChat(chat.id)!.messages as Array<{ id?: string; details?: { ui?: { inverted?: boolean } } }>;
+		assert.equal(saved.length, 2, "concurrently appended message must not be rolled back");
+		assert.equal(saved[0]!.details?.ui?.inverted, true);
+		assert.equal(saved[1]!.id, "m-concurrent");
+	});
+
+	it("404s cleanly if the chat is deleted while the request body is being parsed", async () => {
+		const chat = createChat("Artifact UI deleted mid-body");
+		const steer = buildSubagentSteerFn(
+			{ id: "jd", kind: "demo", toolCallId: "cd" },
+			{ title: "Deleted", html: "<p>d</p>", tested: true },
+		);
+		saveMessages(chat.id, [steer as never]);
+		const { chatStore } = await import("../src/store/chats.ts");
+		const deletingRequest = {
+			json: async () => {
+				chatStore.deleteChat(chat.id);
+				return { input: { messageId: steer.id, inverted: true } };
+			},
+		} as unknown as Request;
+
+		const res = await POST(deletingRequest, { params: Promise.resolve({ id: chat.id }) });
+		assert.equal(res.status, 404);
+	});
 });
 
 after(() => {

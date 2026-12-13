@@ -163,6 +163,16 @@ export const CUSTOM_PROVIDER = {
 export const AUTH_PROVIDER_ENV_VARS: ReadonlySet<string> = new Set(AUTH_PROVIDER_KEYS.flatMap(({ envVar, legacyEnvVar }) =>
 	legacyEnvVar ? [envVar, legacyEnvVar] : [envVar]));
 
+/** Higher-precedence env-only provider credentials accepted by pi-ai that stay
+ *  read-only (never writable through Settings and never reflected from auth.json). */
+export const ENV_ONLY_PROVIDER_VARS: Readonly<Record<string, readonly string[]>> = {
+	anthropic: ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_OAUTH_TOKEN"],
+};
+
+export const ALL_ENV_ONLY_PROVIDER_VARS: ReadonlySet<string> = new Set(
+	Object.values(ENV_ONLY_PROVIDER_VARS).flat(),
+);
+
 /** Is this env-var name the key of SOME pi-ai model provider? */
 export function isProviderEnvVar(envVar: string): boolean {
 	return AUTH_PROVIDER_ENV_VARS.has(envVar);

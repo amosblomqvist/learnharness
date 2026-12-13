@@ -268,11 +268,15 @@ export function mergeFindings(
 	//       plus [X,C]⟹Y makes [A,B,C]⟹Y redundant.
 	//     Dropped keys take every provenance line with them (the rewrite is
 	//     atomic); stats count APPENDS only — simplification is maintenance.
-	const allChains = ledgers.readChains();
-	const keptChains = simplifyChains(allChains);
-	if (keptChains.length !== allChains.length) {
-		ledgers.rewriteLedgers({ chains: keptChains });
-		stats.droppedChains = allChains.length - keptChains.length;
+	try {
+		const allChains = ledgers.readChains({ strict: true });
+		const keptChains = simplifyChains(allChains);
+		if (keptChains.length !== allChains.length) {
+			ledgers.rewriteLedgers({ chains: keptChains });
+			stats.droppedChains = allChains.length - keptChains.length;
+		}
+	} catch (error) {
+		console.warn("[graph] skipping chain simplification due to unreadable or corrupt chains ledger:", error);
 	}
 
 	// 3. Checkpoint — THE COVERAGE DISCIPLINE (vision-extraction-coverage.md):
