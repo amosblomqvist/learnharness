@@ -199,9 +199,12 @@ export type ReasoningContentProps = ComponentProps<typeof CollapsibleContent>;
 
 // Shares message.tsx's Streamdown config (math delimiters, dark mermaid,
 // remark-breaks) — reasoning renders the same contract as message text.
-export function ReasoningText({ children }: { children: string }) {
+/** Repairs unfinished Markdown only while the thinking streams (see MessageResponse). */
+export function ReasoningText({ children, streaming }: { children: string; streaming?: boolean }) {
+  const { isStreaming: groupStreaming } = useReasoning();
+  const isStreaming = streaming ?? groupStreaming;
   return (
-    <Streamdown components={mdComponents} plugins={streamdownPlugins} rehypePlugins={streamdownRehypePlugins} remend={streamdownRemend}>
+    <Streamdown components={mdComponents} plugins={streamdownPlugins} rehypePlugins={streamdownRehypePlugins} remend={streamdownRemend} mode={isStreaming ? "streaming" : "static"} parseIncompleteMarkdown={isStreaming}>
       {transformMathDelimiters(children)}
     </Streamdown>
   );

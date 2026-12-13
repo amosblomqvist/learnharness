@@ -19,13 +19,13 @@ afterEach(async () => {
 	restoreDom?.();
 });
 
-async function render(parts: LhViewPart[], isStreaming = false, boundary?: number) {
+async function render(parts: LhViewPart[], activeMarkdownPartId?: string, boundary?: number) {
 	if (!root) {
 		restoreDom = installModalDom(dom);
 		root = createRoot(document.body);
 	}
 	await act(async () => {
-		root!.render(<AssistantTranscriptParts parts={parts} isStreaming={isStreaming}
+		root!.render(<AssistantTranscriptParts parts={parts} activeMarkdownPartId={activeMarkdownPartId}
 			hasStepBoundary={index => index === boundary}
 			renderPart={(part, index) => <div key={index} data-part={index}>{part.text ?? part.type}</div>}
 		/>);
@@ -66,7 +66,7 @@ test("one initially closed section contains thoughts and expandable tool details
 
 test("learner content and visible step boundaries retain their original order", async () => {
 	await render([step, reasoning("Before"), { type: "tool-quiz" }, step, reasoning("After question"),
-		step, reasoning("After teaching divider")], false, 5);
+		step, reasoning("After teaching divider")], undefined, 5);
 	assert.equal(triggers().length, 3);
 	assert.deepEqual([...document.body.children].map(element => element.getAttribute("data-part")),
 		["0", null, "2", "3", null, "5", null]);
@@ -76,19 +76,41 @@ test("learner content and visible step boundaries retain their original order", 
 
 test("a tool-only streamed run keeps one collapsed trigger as later thoughts arrive", async () => {
 	const read: LhViewPart = { type: "tool-read", state: "input-streaming", input: { path: "lecture.md" } };
-	await render([step, read], true);
+	await render([step, read]);
 	const [trigger] = triggers();
 	assert.equal(triggers().length, 1);
 	assert.equal(trigger!.getAttribute("aria-expanded"), "false");
 	assert.ok(trigger!.querySelector('[aria-label="Thinking"]'));
-	await render([step, { ...read, state: "output-available" }, step, reasoning("Next thought")], true);
+	await render([step, { ...read, state: "output-available" }, step, { ...reasoning("Next thought"), id: "next" }], "next");
 	assert.deepEqual(triggers(), [trigger]);
 	assert.equal(trigger!.getAttribute("aria-expanded"), "false");
 	assert.ok(trigger!.querySelector('[aria-label="Thinking"]'));
 
 	await render([step, { ...read, state: "output-available" }, step, reasoning("Next thought"),
-		{ type: "text", text: "Visible lesson" }], false);
+		{ type: "text", text: "Visible lesson" }]);
 	assert.deepEqual(triggers(), [trigger]);
 	assert.equal(trigger!.textContent, "AGENT’S THINKING");
 	assert.equal(document.querySelector('[data-part="4"]')?.textContent, "Visible lesson");
+});
+
+test("only the active thought in a group repairs unfinished Markdown, even above earlier prose", async () => {
+	const parts = [step, { ...reasoning("prior **literal"), id: "first" }, { ...reasoning("live **bold"), id: "last" },
+		{ type: "text", text: "Visible prose" }];
+	await render(parts, "last");
+	const [trigger] = triggers();
+	assert.ok(trigger!.querySelector('[aria-label="Thinking"]'));
+	await act(async () => { trigger!.click(); });
+	assert.match(document.body.textContent ?? "", /prior \*\*literal/);
+	assert.deepEqual([...document.querySelectorAll("strong")].map(node => node.textContent), ["bold"]);
+	await render(parts);
+	assert.equal(trigger!.textContent, "AGENT’S THINKING");
+	assert.equal(document.querySelector("strong"), null);
+	assert.match(document.body.textContent ?? "", /live \*\*bold/);
+});
+
+test("consecutive empty streaming summaries share one active indicator (#233)", async () => {
+	const parts = [step, ...["first", "second", "third"].map(id => ({ ...reasoning(""), id }))];
+	await render(parts, "third");
+	assert.equal(triggers().length, 1);
+	assert.equal(document.querySelectorAll('[aria-label="Thinking"]').length, 1);
 });

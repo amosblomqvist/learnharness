@@ -12,9 +12,9 @@ function isThinkingPart(part: LhViewPart): boolean {
 	);
 }
 
-export function AssistantTranscriptParts({ parts, isStreaming, hasStepBoundary, renderPart }: {
+export function AssistantTranscriptParts({ parts, activeMarkdownPartId, hasStepBoundary, renderPart }: {
 	parts: readonly LhViewPart[];
-	isStreaming: boolean;
+	activeMarkdownPartId?: string;
 	hasStepBoundary: (index: number) => boolean;
 	renderPart: (part: LhViewPart, index: number) => ReactNode;
 }) {
@@ -26,18 +26,25 @@ export function AssistantTranscriptParts({ parts, isStreaming, hasStepBoundary, 
 		// Provider step markers can sit between a tool call and the next
 		// thought. Phase dividers and side questions keep their own positions.
 		const steps: ReactNode[] = [];
+		let isStreaming = false;
 		for (let nextIndex = index; nextIndex < parts.length; nextIndex++) {
 			const next = parts[nextIndex]!;
 			if (next.type === "step-start" && !hasStepBoundary(nextIndex)) continue;
 			if (!isThinkingPart(next)) break;
 			lastThinkingIndex = nextIndex;
+			// A group may contain settled Markdown alongside an active block.
+			// Only the active one gets incomplete-Markdown repair.
+			const streaming = next.type === "reasoning"
+				? next.id !== undefined && next.id === activeMarkdownPartId
+				: next.state === "input-streaming";
+			isStreaming ||= streaming;
 			steps.push(next.type === "reasoning"
-				? <ReasoningText key={nextIndex}>{next.text ?? ""}</ReasoningText>
+				? <ReasoningText key={nextIndex} streaming={streaming}>{next.text ?? ""}</ReasoningText>
 				: <ToolPartRenderer key={nextIndex} part={next} />);
 		}
 
 		return (
-			<Reasoning key={`thinking-${index}`} isStreaming={isStreaming && lastThinkingIndex === parts.length - 1} className="mb-2">
+			<Reasoning key={`thinking-${index}`} isStreaming={isStreaming} className="mb-2">
 				<ReasoningTrigger />
 				<ReasoningContent>{steps}</ReasoningContent>
 			</Reasoning>
