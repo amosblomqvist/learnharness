@@ -62,6 +62,19 @@ describe("theme files — the import validator", () => {
 		assert.match(!parsed.ok ? parsed.error : "", /format 3 is newer than this app supports \(2\)/);
 	});
 
+	it("caps the name at 80 characters after trim and each font name at 200", () => {
+		const long = (n: number) => "x".repeat(n);
+		assert.equal(parseThemeFile({ ...validFile, name: `  ${long(80)}  ` }).ok, true);
+		const name = parseThemeFile({ ...validFile, name: long(81) });
+		assert.equal(name.ok, false);
+		assert.match(!name.ok ? name.error : "", /name must be at most 80 characters/);
+		assert.equal(parseThemeFile({ ...validFile, fonts: { ui: long(200), reading: null } }).ok, true);
+		const ui = parseThemeFile({ ...validFile, fonts: { ui: long(201), reading: null } });
+		assert.match(!ui.ok ? ui.error : "", /fonts\.ui must be at most 200 characters/);
+		const reading = parseThemeFile({ ...validFile, fonts: { ui: null, reading: long(201) } });
+		assert.match(!reading.ok ? reading.error : "", /fonts\.reading must be at most 200 characters/);
+	});
+
 	it("names the first bad field", () => {
 		const { error: _drop, ...noError } = validFile.colors;
 		const cases: Array<[unknown, RegExp]> = [
@@ -214,13 +227,19 @@ describe("theme styles", () => {
 			fonts: { ui: "Inter", prose: "Lora" },
 			deriveColors: () => ({ "--border": "#000000" }),
 		};
-		const plain = styledThemeVars(mocha, style);
-		assert.equal(plain["--font-ui"], "Inter");
-		assert.equal(plain["--font-prose"], "Lora");
-		assert.equal(plain["--border"], "#000000");
-		const own = (fonts: { ui: string | null; reading: string | null }) => ({ ...mocha, fonts });
-		assert.equal(styledThemeVars(own({ ui: null, reading: "Georgia" }), style)["--font-prose"], `"Georgia", var(--font-sans3), ui-sans-serif, system-ui, sans-serif`);
-		assert.equal(styledThemeVars(own({ ui: "Inter", reading: null }), style)["--font-ui"], `"Inter", var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace`);
+		const original = THEME_STYLES.default;
+		THEME_STYLES.default = style;
+		try {
+			const plain = styledThemeVars(mocha);
+			assert.equal(plain["--font-ui"], "Inter");
+			assert.equal(plain["--font-prose"], "Lora");
+			assert.equal(plain["--border"], "#000000");
+			const own = (fonts: { ui: string | null; reading: string | null }) => ({ ...mocha, fonts });
+			assert.equal(styledThemeVars(own({ ui: null, reading: "Georgia" }))["--font-prose"], `"Georgia", var(--font-sans3), ui-sans-serif, system-ui, sans-serif`);
+			assert.equal(styledThemeVars(own({ ui: "Inter", reading: null }))["--font-ui"], `"Inter", var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace`);
+		} finally {
+			THEME_STYLES.default = original;
+		}
 	});
 
 	it("the theme sets the heading weight and the title face", () => {
@@ -299,8 +318,13 @@ describe("theme styles — the stylesheet", () => {
 			"code stays mono, whatever the UI font",
 		);
 
-		const square = { ...THEME_STYLES.default, tokens: { ...THEME_STYLES.default.tokens, "radius-md": "0px" } };
-		assert.equal(styledThemeVars(mocha, square)["--lh-radius-md"], "0px");
+		const original = THEME_STYLES.default;
+		THEME_STYLES.default = { ...original, tokens: { ...original.tokens, "radius-md": "0px" } };
+		try {
+			assert.equal(styledThemeVars(mocha)["--lh-radius-md"], "0px");
+		} finally {
+			THEME_STYLES.default = original;
+		}
 	});
 });
 

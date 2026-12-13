@@ -55,7 +55,7 @@ import { select } from "d3-selection";
 import { zoom, zoomIdentity, type ZoomBehavior, type ZoomTransform } from "d3-zoom";
 import type { Simulation, SimulationLinkDatum } from "d3-force";
 import { clusterHue, type Pt } from "./cluster-geometry.ts";
-import type { RenderedMode } from "@/src/core";
+import type { ThemeMode } from "@/src/core";
 import {
 	CHARGE_STRENGTH,
 	CLUSTER_PULL_STRENGTH,
@@ -120,7 +120,7 @@ export interface ClusterLightness {
 
 /** Dark keeps the original 60% regions / 78% labels; light darkens both so
  *  the pastel regions and their labels read on the paper background. */
-export const CLUSTER_LIGHTNESS: Record<RenderedMode, ClusterLightness> = {
+export const CLUSTER_LIGHTNESS: Record<ThemeMode, ClusterLightness> = {
 	dark: { ring: 60, label: 78 },
 	light: { ring: 42, label: 30 },
 };

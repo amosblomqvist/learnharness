@@ -97,6 +97,10 @@ fonts `null`, heading weight 900, serif session names, `basedOn: null`. Its `bor
 becomes `"auto"`, because format 1 painted lines only from a user override. A
 format 1 file with `"borderOverride": true` keeps its border hex as the line color.
 
+Older app versions cannot read format 2 files (a border `"auto"`, a style, a font
+or a heading weight they do not know). They show Default for such a theme. The file
+is not lost: it stays on disk, and a newer app reads it again.
+
 ### Colors
 
 | Key | Where it shows |
@@ -176,6 +180,10 @@ theme file cannot be written, that save keeps the v1 look keys and theme id on
 disk, and the next read tries again. The code is in
 [`src/core/theme-migration.ts`](../src/core/theme-migration.ts) and
 `src/store/settings.ts`.
+
+A settings PUT that carries the legacy look keys (an old client still sending
+`background`, `colors` or the other v1 look keys) ignores them. The active theme and
+its look do not change; only the personal settings in the PUT are saved.
 
 The desktop shell reads the window background from disk before it creates a window. It reads
 format 1 and 2 theme files (including `"auto"` borders), and for a v1 record still

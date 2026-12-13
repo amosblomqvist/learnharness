@@ -152,7 +152,7 @@ describe("importing a theme file makes it a selectable card; a bad file leaves n
 	});
 
 	it("long names, truncation at a separator, and collisions always save valid selectable ids", async () => {
-		for (const name of ["a".repeat(100), `${"b".repeat(63)} c`, "Default"]) {
+		for (const name of ["a".repeat(80), `${"b".repeat(63)} c`, "Default"]) {
 			for (let n = 0; n < 3; n++) {
 				const res = await post({ ...ayu, name });
 				assert.equal(res.status, 201);
@@ -349,6 +349,24 @@ describe("PATCH /api/themes/[id] edits a theme, copying presets first", () => {
 		assert.notEqual(first.id, second.id);
 		assert.equal(second.name, "Catppuccin Mocha (custom) 2");
 		assert.equal(active(), second.id);
+	});
+
+	it("a rename to a taken name (any case or padding, builtin or custom) is 400 and writes nothing", async () => {
+		const mine = (await (await post(ayu)).json()) as { theme: Theme };
+		const other = ((await (await patch("catppuccin-mocha", { colors: { accent: "#123456" } })).json()) as { theme: Theme }).theme;
+		const before = fs.readFileSync(path.join(THEMES_DIR, "my-ayu.json"), "utf-8");
+		for (const name of [other.name.toUpperCase(), `  ${other.name}  `, "Default", "catppuccin latte"]) {
+			const res = await patch(mine.theme.id, { name });
+			assert.equal(res.status, 400, name);
+			assert.match(((await res.json()) as { error: string }).error, /already exists/);
+		}
+		assert.equal(fs.readFileSync(path.join(THEMES_DIR, "my-ayu.json"), "utf-8"), before);
+		assert.equal(active(), other.id);
+	});
+
+	it("keeping a custom's own name (in another case) is not a collision", async () => {
+		const { theme } = (await (await post(ayu)).json()) as { theme: Theme };
+		assert.equal((await patch(theme.id, { name: "MY AYU" })).status, 200);
 	});
 
 	it("a custom theme is edited in place; rename keeps the id; mode and fonts apply", async () => {

@@ -313,13 +313,6 @@ const COLOR_LABELS: Record<ThemeColorKey, { label: string; note?: string }> = {
 	warning: { label: "Warning" },
 };
 
-/** The test ids of the three rows that predate themes (kept stable). */
-const LEGACY_TESTIDS: Partial<Record<ThemeColorKey, string>> = {
-	background: "input-background",
-	bold: "input-bold-color",
-	italic: "input-italic-color",
-};
-
 /** The fields where `theme` differs from the preset it was copied from,
  *  as reset paths (empty = nothing to reset). Pure. */
 function differingPaths(theme: Theme, base: Theme): ThemeResetPath[] {
@@ -359,7 +352,7 @@ function ColorRow({
 				<CommitInput
 					value={value}
 					ariaLabel={`${label.toLowerCase()} hex`}
-					testid={LEGACY_TESTIDS[colorKey] ?? `input-color-${colorKey}`}
+					testid={`input-color-${colorKey}`}
 					onCommit={onCommit}
 				/>
 				{onReset && (
@@ -422,9 +415,8 @@ export function AppearanceSection({
 
 	const removeTheme = async (theme: Theme) => {
 		try {
-			const activeId = await deleteTheme(theme.id);
+			await deleteTheme(theme.id);
 			setThemeError(null);
-			if (theme.id === activeTheme.id) await write({ theme: activeId });
 		} catch (error) {
 			setThemeError(error instanceof Error ? error.message : "could not remove the theme");
 		}

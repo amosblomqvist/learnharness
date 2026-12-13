@@ -127,10 +127,8 @@ function quoteFamily(name: string): string {
 
 /** The palette's variables plus the style's and the theme's type: the one
  *  source for both the server's first paint and the live provider. */
-export function styledThemeVars(
-	theme: ThemeFile,
-	style: StyleDef = THEME_STYLES[resolveStyle(theme.style).id],
-): Record<string, string> {
+export function styledThemeVars(theme: ThemeFile): Record<string, string> {
+	const style = THEME_STYLES[resolveStyle(theme.style).id];
 	const look = resolveLook(theme);
 	const colors = themeVars(theme.colors, theme.mode);
 	const vars = { ...colors, ...style.deriveColors?.(colors, theme.mode) };

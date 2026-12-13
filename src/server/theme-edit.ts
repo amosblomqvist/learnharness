@@ -58,6 +58,11 @@ export function patchTheme(id: string, rawBody: unknown): ThemeEditResult {
 	const baseExists = base !== null && (base.id === basedOn);
 	const edited = applyThemePatch(builtin ? { ...source, basedOn: builtin.id } : source, parsed.patch, baseExists ? base : null);
 	if (!edited.ok) return fail(400, edited.error);
+	if (parsed.patch.name !== undefined) {
+		const wanted = edited.theme.name.toLowerCase();
+		const taken = [...BUILTIN_THEMES, ...customs.filter((t) => t.id !== id)].some((t) => t.name.toLowerCase() === wanted);
+		if (taken) return fail(400, `a theme named "${edited.theme.name}" already exists`);
+	}
 
 	try {
 		if (!builtin) {

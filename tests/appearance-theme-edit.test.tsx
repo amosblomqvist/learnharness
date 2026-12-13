@@ -181,8 +181,8 @@ describe("editing a preset's colour", () => {
 	it("an edit never writes a legacy appearance key", async () => {
 		writeSettingsRecord({ version: 1, appearance: { theme: mocha.id } });
 		await withPage(async (page) => {
-			await page.type("input-background", "#101010");
-			await page.type("input-bold-color", "#ff0000");
+			await page.type("input-color-background", "#101010");
+			await page.type("input-color-bold", "#ff0000");
 			await page.type("input-heading-weight", "600");
 			await page.toggle("session names serif");
 			assert.deepEqual(page.puts, []);
@@ -314,7 +314,6 @@ describe("removing and exporting", () => {
 			await page.click("theme-remove-catppuccin-latte-custom");
 			assert.equal(page.activeId(), "catppuccin-latte");
 			assert.ok(page.pressed("catppuccin-latte"));
-			assert.equal(page.puts.at(-1)?.theme, "catppuccin-latte");
 		});
 		assert.equal(readSettingsRecord()!.appearance!.theme, "catppuccin-latte");
 		assert.deepEqual(stored(), []);

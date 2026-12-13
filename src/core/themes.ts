@@ -20,8 +20,6 @@
 
 /** The variant on screen: the `dark`/`light` class on <html>. */
 export type ThemeMode = "dark" | "light";
-/** Kept for the mode-aware renderers (graph canvas, mermaid). */
-export type RenderedMode = ThemeMode;
 
 /** The 12 theme colors, in the order the Settings grid shows them. */
 export const THEME_COLOR_KEYS = [
@@ -56,6 +54,10 @@ export type ThemeStyle = (typeof THEME_STYLE_IDS)[number];
 export function isThemeStyle(value: unknown): value is ThemeStyle {
 	return (THEME_STYLE_IDS as readonly unknown[]).includes(value);
 }
+
+/** Length caps: a name shows in a card and a font name in a CSS value. */
+export const THEME_NAME_MAX = 80;
+export const FONT_NAME_MAX = 200;
 
 /** The theme file format this build writes; newer files are refused. */
 export const THEME_FILE_FORMAT = 2;
@@ -150,6 +152,7 @@ export function parseThemeFile(raw: unknown): { ok: true; theme: ThemeFile } | {
 	}
 	const v1 = r.format !== THEME_FILE_FORMAT;
 	if (typeof r.name !== "string" || !r.name.trim()) return { ok: false, error: "name must be a non-empty string" };
+	if (r.name.trim().length > THEME_NAME_MAX) return { ok: false, error: `name must be at most ${THEME_NAME_MAX} characters` };
 	if (!themeIdFromName(r.name)) return { ok: false, error: "name must contain a letter or digit" };
 	if (r.mode !== "dark" && r.mode !== "light") return { ok: false, error: 'mode must be "dark" or "light"' };
 	if (!isObject(r.colors)) return { ok: false, error: "colors must be an object" };
@@ -175,6 +178,8 @@ export function parseThemeFile(raw: unknown): { ok: true; theme: ThemeFile } | {
 	const { ui, reading } = r.fonts;
 	if (!fontOrNull(ui)) return { ok: false, error: "fonts.ui must be a font name or null" };
 	if (!fontOrNull(reading)) return { ok: false, error: "fonts.reading must be a font name or null" };
+	if (ui !== null && ui.length > FONT_NAME_MAX) return { ok: false, error: `fonts.ui must be at most ${FONT_NAME_MAX} characters` };
+	if (reading !== null && reading.length > FONT_NAME_MAX) return { ok: false, error: `fonts.reading must be at most ${FONT_NAME_MAX} characters` };
 	const w = r.headingWeight;
 	if (typeof w !== "number" || !Number.isInteger(w) || w < 100 || w > 900) {
 		return { ok: false, error: "headingWeight must be an integer from 100 to 900" };

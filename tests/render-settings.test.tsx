@@ -187,7 +187,7 @@ describe("AppearanceSection (thin SSR)", () => {
 			colors: { ...mocha.colors, background: "#101010", warning: "#fab387" },
 		};
 		const html = renderAppearance({ theme: "mocha-custom" }, [custom]);
-		assert.ok(tagOf(html, "input-background").includes('value="#101010"'));
+		assert.ok(tagOf(html, "input-color-background").includes('value="#101010"'));
 		assert.ok(tagOf(html, "input-color-warning").includes('value="#fab387"'));
 		assert.ok(tagOf(html, "swatch-warning").includes("#fab387"));
 		assert.ok(html.includes('data-testid="reset-color-background"'));

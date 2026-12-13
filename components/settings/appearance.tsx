@@ -43,10 +43,10 @@ import {
 	resolveTheme,
 	styledThemeVars,
 	type AppearanceSettings,
-	type RenderedMode,
 	type Theme,
 	type ThemeColorKey,
 	type ThemeColors,
+	type ThemeMode,
 	type ThemeResetPath,
 	type ThemeStyle,
 } from "@/src/core";
@@ -103,7 +103,7 @@ export function staleVarNames(
 /** The body of PATCH /api/themes/[id] (core/theme-patch.ts). */
 export interface ThemeEdit {
 	name?: string;
-	mode?: RenderedMode;
+	mode?: ThemeMode;
 	style?: ThemeStyle;
 	colors?: Partial<Record<ThemeColorKey, string>>;
 	fonts?: { ui?: string | null; reading?: string | null };
@@ -133,7 +133,7 @@ interface AppearanceContextValue {
 	/** The raw record delta — what a section write composes onto. */
 	delta: AppearanceSettings | undefined;
 	/** The active theme's variant (the class on <html>). */
-	resolvedMode: RenderedMode;
+	resolvedMode: ThemeMode;
 	/** The active theme (Default when the record's id is gone). */
 	activeTheme: Theme;
 	/** The active theme's colors — what is on screen. */
