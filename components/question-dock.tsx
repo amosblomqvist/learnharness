@@ -8,6 +8,7 @@ import { finishDictation, isDictationActive, joinDictation, useDictationTarget }
 import { useEnterSubmits } from "@/components/enter-submits";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible, isPluginWidgetLocalKey } from "./plugin-input-focus";
+import { isFocusedThinSelectKey } from "./thin-select-keys";
 import { composingQuestionKey, pluginQuestionKeySuppressed } from "./plugin-question-keys";
 import { rightPanelOrigin } from "./right-panel-state";
 import { PathInput, pathInputClassName } from "@/components/path-input";
@@ -707,7 +708,7 @@ function QuestionDockForm({
 			}
 			// Keys from a typing surface keep their meaning (arrows move
 			// the caret, space types).
-			if (typing || modded || e.isComposing || isPluginWidgetLocalKey(e)) return;
+			if (typing || modded || e.isComposing || isFocusedThinSelectKey(e, controller) || isPluginWidgetLocalKey(e)) return;
 			if (/^[1-9]$/.test(e.key)) {
 				// Number keys pick the row at that on-screen position; Enter still submits.
 				// Respect leaf claims and the shared IME fallback, just like global shortcuts.

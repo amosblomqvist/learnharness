@@ -94,7 +94,7 @@ function typeField(element: HTMLInputElement, next: string) {
 }
 
 const selectMode = (value: string) => chooseDropdown(byTestid("custom-auth-mode"), value);
-const modeLabel = () => byTestid("custom-auth-mode").getAttribute("aria-description");
+const modeLabel = () => byTestid("custom-auth-mode").firstElementChild?.textContent;
 
 async function waitFor(condition: () => boolean, description: string) {
 	for (let i = 0; i < 100; i++) {

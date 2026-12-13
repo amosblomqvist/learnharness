@@ -13,6 +13,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProp
 import { cn } from "@/lib/utils";
 import { MenuShell } from "@/components/menu-shell";
 import { useOptionalInteractionLayers } from "@/components/interaction-layers";
+import { registerThinSelectTrigger } from "@/components/thin-select-keys";
 
 /** A section block: pronounced mono heading + content. */
 export function SettingsSection({
@@ -192,7 +193,7 @@ export function Toggle({
 }
 
 /** Controlled dropdown in the app's settings-menu chrome, not an OS select. */
-export function ThinSelect<T extends string>({ value, options, onChange, ariaLabel, id, testid, disabled, className }: {
+export function ThinSelect<T extends string>({ value, options, onChange, ariaLabel, id, testid, disabled, className, onMenuTab }: {
 	value: T;
 	options: readonly { value: T; label: string; disabled?: boolean }[];
 	onChange: (next: T) => void;
@@ -201,13 +202,30 @@ export function ThinSelect<T extends string>({ value, options, onChange, ariaLab
 	testid?: string;
 	disabled?: boolean;
 	className?: string;
+	/** Browse advances its bounded focus cycle from this trigger after closing. */
+	onMenuTab?: (trigger: HTMLButtonElement, backwards: boolean) => void;
 }) {
 	const [open, setOpen] = useState(false);
 	const triggerRef = useRef<HTMLButtonElement>(null);
+	const tabDirection = useRef<boolean | null>(null);
 	const menuId = useId();
 	const controller = useOptionalInteractionLayers();
 	const shown = open && !disabled;
 	const current = options.find(option => option.value === value) ?? options.find(option => !option.disabled);
+	useLayoutEffect(() => {
+		const trigger = triggerRef.current;
+		if (trigger) return registerThinSelectTrigger(trigger);
+	}, []);
+	useLayoutEffect(() => {
+		if (shown || tabDirection.current === null) return;
+		const backwards = tabDirection.current, trigger = triggerRef.current;
+		tabDirection.current = null;
+		// The popup no longer covers the origin, so the caller can see the
+		// actual eligible stops. Elsewhere, Tab simply returns to the trigger.
+		if (!trigger || !controller?.isElementEligible(trigger)) return;
+		if (onMenuTab) onMenuTab(trigger, backwards);
+		else trigger.focus();
+	}, [shown, controller, onMenuTab]);
 	useEffect(() => { if (disabled) setOpen(false); }, [disabled]);
 	useEffect(() => {
 		if (!shown || !controller) return;
@@ -219,8 +237,9 @@ export function ThinSelect<T extends string>({ value, options, onChange, ariaLab
 		document.addEventListener("pointerdown", dismiss);
 		return () => document.removeEventListener("pointerdown", dismiss);
 	}, [shown, controller]);
+	const closeForTab = (backwards: boolean) => { tabDirection.current = backwards; setOpen(false); };
 	return <>
-		<SettingsMenuTrigger ref={triggerRef} id={id} value={current?.label ?? ""} aria-label={ariaLabel} aria-description={current?.label}
+		<SettingsMenuTrigger ref={triggerRef} id={id} value={current?.label ?? ""} aria-label={ariaLabel}
 			aria-haspopup="menu" aria-expanded={shown} aria-controls={shown ? menuId : undefined}
 			data-thin-select="" data-testid={testid} disabled={disabled} className={cn("min-w-0", className)}
 			onClick={() => {
@@ -228,13 +247,19 @@ export function ThinSelect<T extends string>({ value, options, onChange, ariaLab
 				else if (controller?.isElementEligible(triggerRef.current)) setOpen(true);
 			}}
 			onKeyDown={event => {
-				if (shown || event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+				if (event.nativeEvent.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey) return;
+				if (shown && event.key === "Tab" && controller?.getTopLayer()?.anchorRef?.current === triggerRef.current) {
+					event.preventDefault(); event.stopPropagation(); closeForTab(event.shiftKey);
+					return;
+				}
+				if (shown || event.defaultPrevented || event.shiftKey) return;
 				if ((event.key === "ArrowDown" || event.key === "ArrowUp") && controller?.isElementEligible(triggerRef.current)) {
 					event.preventDefault(); setOpen(true);
 				}
 			}} />
 		{shown && <MenuShell anchorRef={triggerRef} menuId={menuId} menuLabel={ariaLabel} testid={testid ? `${testid}-menu` : "thin-select-menu"} preferredSide="down" fitViewport
 			menuClass="flex w-64 max-w-[calc(100vw-1rem)] flex-col gap-0.5 rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
+			onTab={closeForTab}
 			onClose={reason => { setOpen(false); if (reason === "escape") triggerRef.current?.focus(); return "closed"; }}>
 			{options.map(option => <button type="button" key={option.value} value={option.value} role="menuitemradio" aria-checked={option === current} disabled={option.disabled}
 				className={cn("flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-card-foreground disabled:cursor-not-allowed disabled:opacity-40", option === current && "bg-muted/60")}

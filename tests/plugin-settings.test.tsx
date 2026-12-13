@@ -185,7 +185,7 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		assert.ok(document.querySelector(`${listHeader} [aria-label="Close Browse"]`));
 		assert.ok(document.querySelector(credit)?.classList.contains("mt-auto"));
 		const byDownload = ["Popular", "Synthetic", "One download", "ZZ Backend", "ZZ Backend", "Alpha unknown", "ZZZ Managed"];
-		assert.equal(sortTrigger().getAttribute("aria-description"), "Most downloaded");
+		assert.equal(sortTrigger().firstElementChild?.textContent, "Most downloaded");
 		assert.deepEqual(cardOrder(), byDownload);
 		assert.equal(document.querySelector(`${dialog} [aria-label="Open Alpha unknown"]`)?.hasAttribute("aria-describedby"), false);
 		const countLabel = (label: string) => document.getElementById(document.querySelector(`${dialog} [aria-label="Open ${label}"]`)!.getAttribute("aria-describedby")!)?.textContent;
@@ -203,8 +203,17 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		await key("Escape"); assert.equal(sortMenu.isConnected, false);
 		assert.equal(document.activeElement, sortTrigger());
 		assert(document.querySelector(dialog), "Escape closes the menu, not Browse");
-		await key("Tab", true); assert.equal(document.activeElement, document.querySelector(search));
-		await key("Tab"); assert.equal(document.activeElement, sortTrigger());
+		for (const backwards of [false, true]) {
+			await key("ArrowDown");
+			const openMenu = dropdownMenu(sortTrigger());
+			await key("End"); assert.equal(document.activeElement?.getAttribute("role"), "menuitemradio");
+			await key("Tab", backwards); assert.equal(openMenu.isConnected, false);
+			assert.equal(document.activeElement, document.querySelector(backwards ? search : `${listHeader} [aria-label="Close Browse"]`));
+			await key("Tab", !backwards); assert.equal(document.activeElement, sortTrigger());
+		}
+		assert.equal(sortTrigger().getAttribute("aria-label"), "Sort plugins");
+		assert.equal(sortTrigger().getAttribute("aria-description"), null, "the visible choice is not also an accessible description");
+		assert.equal(sortTrigger().getAttribute("aria-describedby"), null);
 		await setSort("name");
 		assert.deepEqual(cardOrder(), ["Alpha unknown", "One download", "Popular", "Synthetic", "ZZ Backend", "ZZ Backend", "ZZZ Managed"]);
 		await setSort("downloads");
@@ -278,7 +287,7 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		assert.match(page()!.textContent!, /Could not install Synthetic: Community plugins are off/);
 		await toggleMode(); await click(browse);
 		assert.equal(catalogReads, 2);
-		assert.equal(sortTrigger().getAttribute("aria-description"), "Most downloaded", "sort resets when Browse reopens");
+		assert.equal(sortTrigger().firstElementChild?.textContent, "Most downloaded", "sort resets when Browse reopens");
 		assert.deepEqual(cardOrder(), byDownload);
 		communityEnabled = false;
 		await act(async () => { await owner.manager.reload(); });

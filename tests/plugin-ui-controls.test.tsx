@@ -75,8 +75,8 @@ test("all standalone mounts render shared native semantics, explicit acknowledge
 	await act(async () => segment.update({ value: "c" })); assert.equal(radios[2]!.getAttribute("aria-checked"), "true");
 	await act(async () => select.update({ onChange: value => { values.push(`next:${value}`); } }));
 	await chooseDropdown(dropdown, "c"); assert.deepEqual(values, [true, "c", "next:c"]);
-	assert.equal(dropdown.getAttribute("aria-description"), "Alpha", "a proposal does not accept itself");
-	await act(async () => select.update({ value: "c" })); assert.equal(dropdown.getAttribute("aria-description"), "Gamma");
+	assert.equal(dropdown.firstElementChild?.textContent, "Alpha", "a proposal does not accept itself");
+	await act(async () => select.update({ value: "c" })); assert.equal(dropdown.firstElementChild?.textContent, "Gamma");
 	await chooseDropdown(dropdown, "c"); assert.deepEqual(values, [true, "c", "next:c"], "selecting the current value is a no-op");
 	for (const [handle, node] of [[toggle, button], [select, selectSlot.querySelector("button[data-thin-select]")], [slider, sliderSlot.querySelector("input")], [checkbox, check], [input, textSlot.querySelector("input")], [number, numberSlot.querySelector("input")], [textarea, textareaSlot.querySelector("textarea")]] as const) {
 		await act(async () => handle.focus()); assert.equal(document.activeElement, node);
@@ -89,6 +89,24 @@ test("all standalone mounts render shared native semantics, explicit acknowledge
 		input.update({ disabled: true }); input.focus(); assert.ok(document.activeElement === outside);
 	});
 	await act(async () => input.dispose()); input.focus(); assert.equal(document.activeElement, outside); assert.equal(textSlot.children.length, 0);
+}));
+
+test("schema dropdowns ignore extra option metadata and return focus from the open menu on Tab", () => fixture(async ({ ui, target, options }) => {
+	const choices = [{ value: "a", label: "Alpha" }, { value: "b", label: "Beta", disabled: true }];
+	const changes: string[] = [];
+	await mounted(() => ui.mountSettingsRows(target, { rows: [{ type: "dropdown", key: "schema", label: "Schema", value: "a", options: choices, onChange: value => { changes.push(value); } }] }, options));
+	const trigger = target.querySelector<HTMLButtonElement>("button[data-thin-select]")!;
+	await chooseDropdown(trigger, "b");
+	assert.deepEqual(changes, ["b"], "the schema only interprets value and label");
+	for (const shiftKey of [false, true]) {
+		await act(async () => trigger.click());
+		const menu = dropdownMenu(trigger);
+		await act(async () => { key(menu, "ArrowDown"); });
+		assert.equal(document.activeElement?.getAttribute("role"), "menuitemradio");
+		await act(async () => { assert.equal(key(document.activeElement!, "Tab", { shiftKey }).defaultPrevented, true); });
+		assert.equal(menu.isConnected, false);
+		assert.equal(document.activeElement, trigger);
+	}
 }));
 
 test("option selection stays controlled by stable keys, uses local walking, and paints explicit answer states", () => fixture(async ({ ui, target, options }) => {
