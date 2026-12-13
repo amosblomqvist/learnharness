@@ -28,7 +28,7 @@ import {
 	ConversationEmptyState,
 	ConversationScrollButton,
 } from "@/components/ai-elements/conversation";
-import { Message, MessageContent, MessageResponse } from "@/components/ai-elements/message";
+import { Message as UiMessage, MessageContent as UiMessageContent, MessageResponse, type MessageProps, type MessageContentProps } from "@/components/ai-elements/message";
 import { PathText } from "@/components/file-path-chip";
 import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/ai-elements/reasoning";
 import { Shimmer } from "@/components/ai-elements/shimmer";
@@ -86,7 +86,7 @@ import { pendingPluginQuestionOf, pluginQuestionCallsOf } from "@/src/core";
 import { pluginQuestionOccurrenceKey, type PluginQuestionSnapshot } from "@/src/core";
 import type { PluginQuestionDraft } from "./session-core";
 import { SessionFind } from "@/components/session-find";
-import { useHistoryViewport, useProgressiveHistory } from "@/components/progressive-history";
+import { renderHistoryWindow, useHistoryViewport, useProgressiveHistory } from "@/components/progressive-history";
 import { SessionMessageNavigation } from "@/components/session-navigation";
 import { SelectionToolbar } from "@/components/selection-toolbar";
 import { selectionActionsFor } from "@/components/selection-action-registry";
@@ -134,6 +134,10 @@ import {
 } from "@/src/core";
 import { ReadingThinkingField } from "@/components/reading-thinking";
 import { toggleAllDisclosures } from "@/components/disclosure-store";
+
+// Keep Find markers on the existing transcript containers.
+const Message = (props: MessageProps) => <UiMessage {...props} data-session-find-group="" />;
+const MessageContent = (props: MessageContentProps) => <UiMessageContent {...props} data-session-find-group="" />;
 
 /**
  * Width tokens (wave-5 reskin, owner decision): the teaching PROSE spans the
@@ -1873,6 +1877,7 @@ export function Chat({
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
 					<SessionMessageNavigation onMissingTarget={revealSourceMessage} onJumpScroll={ignoreScrollEventAt} />
 					<TranscriptElementReporter onElement={setTranscriptElement} />
+					{renderHistoryWindow(messages, renderFrom, (messages) =>
 					<ConversationContent className="min-h-full gap-0 p-0">
 						<div data-session-find-root="" data-session-find-transcript="" className={`${COLUMN} flex flex-1 flex-col gap-4 pt-4`}>
 							{renderFrom > 0 && (
@@ -1888,9 +1893,8 @@ export function Chat({
 								/>
 							)}
 
-							{messages.slice(renderFrom).map((m, index) => {
-								const mi = renderFrom + index;
-								return m.role === "user" && isSubagentSteer(m) ? (
+							{messages.map((m, mi) =>
+								m.role === "user" && isSubagentSteer(m) ? (
 									// Sub-agent delivery (wake-pipeline steer): NO message bubble — the
 									// artifact card sits in the transcript column directly, full width
 									// and centered like the teacher's artifacts (contracts.ts "THE ASYNC
@@ -2007,8 +2011,8 @@ export function Chat({
 												<SubmittedImages images={m.parts.filter((part) => part.type === "image").map(part => ({ type: "image" as const, data: part.data as string, mimeType: part.mimeType as string }))} />
 											</div>
 									) : (
-									<Message from="assistant" className="max-w-full" data-older-transcript-row={mi < newestTurnFrom ? "" : undefined} data-session-find-group="">
-									<MessageContent className="w-full" data-session-find-group="">
+									<Message from="assistant" className="max-w-full" data-older-transcript-row={mi < newestTurnFrom ? "" : undefined}>
+									<MessageContent className="w-full">
 											{m.parts.map((part, pi) => {
 												if (part.pluginProblem) return <ProblemCard key={pi} part={{ ...part, state: part.state ?? "input-available", toolCallId: part.toolCallId ?? "" }} />;
 												if (part.pluginQuestion) return <PluginQuestionPart key={pi} part={part} chatId={chatId} shownInDock={part.pluginQuestion.status === "posed" && part.pluginQuestion.snapshot.questionId === pendingPlugin?.questionId} />;
@@ -2106,8 +2110,7 @@ export function Chat({
 									</Message>
 									)}
 								</Fragment>
-								);
-							})}
+							))}
 
 							{/* THE placeholder, ACTION-gated (owner, optimistic round
 							    3, 2026-10-02): spinner + shimmered Thinking… from the
@@ -2161,6 +2164,7 @@ export function Chat({
 						    effect reports before paint). */}
 						<div aria-hidden data-testid="dock-spacer" style={{ height: dockReserve }} />
 				</ConversationContent>
+					)}
 				{/* The dock: an overlay sibling of the scroller (the
 				    use-stick-to-bottom pattern). The scroll-down button lives
 				    INSIDE the overlay now (owner refinement round, 2026-09-24):

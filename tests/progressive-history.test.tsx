@@ -8,7 +8,7 @@ import { afterEach, describe, it } from "node:test";
 import { parseHTML } from "linkedom";
 import type { Root } from "react-dom/client";
 import type { StickToBottomContext } from "use-stick-to-bottom";
-import { FILL_BATCH_PARTS, INITIAL_RECENT_PARTS, initialRenderFrom, nextRenderFrom, useHistoryViewport, useProgressiveHistory } from "../components/progressive-history.ts";
+import { FILL_BATCH_PARTS, INITIAL_RECENT_PARTS, initialRenderFrom, nextRenderFrom, renderHistoryWindow, useHistoryViewport, useProgressiveHistory } from "../components/progressive-history.ts";
 
 const { window, document } = parseHTML("<html><body></body></html>");
 Object.assign(globalThis, { window, document, Element: window.Element, HTMLElement: window.HTMLElement });
@@ -16,6 +16,16 @@ Object.assign(globalThis, { window, document, Element: window.Element, HTMLEleme
 type Row = { id: string; parts: unknown[] };
 const row = (id: string, parts = 1): Row => ({ id, parts: Array.from({ length: parts }) });
 const sampleHistory = () => Array.from({ length: 12 }, (_, i) => row("m" + i, 5));
+
+it("renders only the window and hands row renderers absolute transcript indexes", () => {
+	const messages = sampleHistory();
+	const rendered = renderHistoryWindow(messages, 9, visible => {
+		assert.equal(visible.length, messages.length);
+		return visible.map((message, index) => [message.id, index]);
+	});
+	assert.deepEqual(rendered, [["m9", 9], ["m10", 10], ["m11", 11]]);
+});
+
 let state: ReturnType<typeof useProgressiveHistory>;
 let viewport: ReturnType<typeof useHistoryViewport>;
 let root: Root | null = null;
