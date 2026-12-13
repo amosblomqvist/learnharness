@@ -250,11 +250,12 @@ export const THINKING_LABEL = "Your thinking";
  *  the dismissal-synthesized pair (input-events), so a concluded problem
  *  reads identically to the model however it concluded. Owner round 16:
  *  the turn ENDS after concluding (a system-prompt law, no tool-level
- *  terminate — the model may speak its closing words first, then must
- *  stop calling tools); the next problem waits for the learner's
- *  explicit go-ahead. */
+ *  terminate — the model may finish lightweight post-conclude plugin
+ *  bookkeeping and speak its closing words first, then must end the turn
+ *  without posing another problem); the next problem waits for the
+ *  learner's explicit go-ahead. */
 export const CONCLUDE_ACK_TEXT =
-	"Problem concluded. Say your closing words about the learner's work if useful, then END YOUR TURN — no further tool calls. The next problem is NEVER posed here: it waits for the learner's explicit go-ahead (a *Next problem* message, or their own words asking for the next one). Between problems, answer their questions about the concluded one.";
+	"Problem concluded. If any lightweight post-conclude plugin bookkeeping applies (such as logging a mistake proposal or proposing progress), you may call those bookkeeping tools now; say your closing words about the learner's work if useful, then END YOUR TURN. The next problem is NEVER posed here (no `problem` or plugin question tool call): it waits for the learner's explicit go-ahead (a *Next problem* message, or their own words asking for the next one). Between problems, answer their questions about the concluded one.";
 
 /** The learner's explicit move-on signal (owner round 16, 2026-10-06):
  *  the model-facing text of the practice-next marker — single-sourced
