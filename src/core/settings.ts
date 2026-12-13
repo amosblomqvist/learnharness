@@ -39,7 +39,7 @@ import { isSearchEngineId, type SearchEngineId } from "./search.ts";
 import { isDictationLanguage, isDictationEngineId, isGroqDictationModel, type DictationEngineId, type DictationLanguage, type GroqDictationModel } from "./dictation.ts";
 import { parseFileAccessSettings, type FileAccessSettings } from "./file-access.ts";
 import { COLOR_OVERRIDE_KEYS, isThemeId, type AppearanceColorOverrides } from "./themes.ts";
-import { isThemeStyle, type ThemeStyle } from "./theme-styles.ts";
+import { isThemeStyle, type ThemeStyle } from "./themes.ts";
 import type { KeyAction } from "./keyboard.ts";
 
 /** The schema version this code understands. Bump ONLY for breaking shape

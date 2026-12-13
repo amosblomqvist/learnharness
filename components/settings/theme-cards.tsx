@@ -36,17 +36,18 @@ function Dot({ color, edge }: { color: string; edge?: string }) {
 /** The literal-color miniature: never reads the page tokens. */
 function Preview({ theme }: { theme: Theme }) {
 	const c = theme.colors;
+	const edge = c.border === "auto" ? `color-mix(in oklab, ${c.text} 12%, transparent)` : c.border;
 	return (
 		<span
 			aria-hidden
 			className="flex h-11 items-center justify-between rounded-md border px-3"
-			style={{ background: c.background, borderColor: c.border }}
+			style={{ background: c.background, borderColor: edge }}
 		>
 			<span className="font-prose text-xl font-semibold" style={{ color: c.text }}>
 				Aa <i className="font-normal" style={{ color: c.accent }}>ai</i>
 			</span>
 			<span className="flex gap-1.5">
-				<Dot color={c.surface} edge={c.border} />
+				<Dot color={c.surface} edge={edge} />
 				<Dot color={c.accent} />
 				<Dot color={c.error} />
 				<Dot color={c.success} />

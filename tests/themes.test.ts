@@ -17,6 +17,7 @@ import {
 	DEFAULT_THEME,
 	effectiveColors,
 	exportThemeFile,
+	parseHex,
 	parseThemeFile,
 	resolveStyle,
 	resolveTheme,
@@ -27,28 +28,63 @@ import {
 	THEME_STYLES,
 	THEME_COLOR_KEYS,
 	themeIdFromName,
+	themeStyleId,
 	themeVars,
 	type Theme,
 } from "../src/core/index.ts";
 
 const mocha = BUILTIN_THEMES.find((t) => t.id === "catppuccin-mocha")!;
-const validFile = { name: "My Ayu", mode: "dark", colors: { ...mocha.colors } };
+const validFile = {
+	format: 2, name: "My Ayu", mode: "dark", colors: { ...mocha.colors, border: "#45475a" },
+	style: "default", fonts: { ui: null, reading: null }, headingWeight: 900, sessionNameSerif: true, basedOn: null,
+};
+/** A format-1 file: colors and mode only. */
+const v1File = { name: "My Ayu", mode: "dark", colors: { ...mocha.colors, border: "#45475a" } };
+const AUTO = "color-mix(in oklab, var(--foreground) 12%, transparent)";
 
 describe("theme files — the import validator", () => {
-	it("accepts the documented shape and drops unknown keys", () => {
+	it("accepts format 2 and drops unknown keys", () => {
 		const out = sanitizeThemeFile({ ...validFile, author: "me", colors: { ...validFile.colors, extra: "#000" } });
 		assert.deepEqual(out, validFile);
+		assert.deepEqual(sanitizeThemeFile({ ...validFile, colors: { ...validFile.colors, border: "auto" } })?.colors.border, "auto");
+	});
+
+	it("upgrades a format-1 file: auto lines, default style and fonts, factory weight and serif, no basedOn", () => {
+		assert.deepEqual(sanitizeThemeFile(v1File), { ...validFile, colors: { ...validFile.colors, border: "auto" } });
+		assert.deepEqual(sanitizeThemeFile({ ...v1File, format: 1 }), sanitizeThemeFile(v1File));
+	});
+
+	it("a format-1 borderOverride keeps its hex as the theme's line color; only a literal true counts", () => {
+		assert.deepEqual(sanitizeThemeFile({ ...v1File, borderOverride: true }), validFile);
+		assert.equal(sanitizeThemeFile({ ...v1File, borderOverride: "yes" })?.colors.border, "auto");
+		assert.ok(!("borderOverride" in validFile));
+	});
+
+	it("refuses a newer format with a clear message", () => {
+		const parsed = parseThemeFile({ ...validFile, format: 3 });
+		assert.equal(parsed.ok, false);
+		assert.match(!parsed.ok ? parsed.error : "", /format 3 is newer than this app supports \(2\)/);
 	});
 
 	it("names the first bad field", () => {
 		const { error: _drop, ...noError } = validFile.colors;
 		const cases: Array<[unknown, RegExp]> = [
 			[[1], /JSON object/],
+			[{ ...validFile, format: "2" }, /format must be 2/],
 			[{ ...validFile, name: "  " }, /name/],
 			[{ ...validFile, mode: "sepia" }, /mode/],
 			[{ ...validFile, colors: "red" }, /colors must be an object/],
 			[{ ...validFile, colors: noError }, /colors\.error/],
 			[{ ...validFile, colors: { ...validFile.colors, text: "white" } }, /colors\.text/],
+			[{ ...validFile, colors: { ...validFile.colors, border: "none" } }, /colors\.border must be "auto" or a #hex/],
+			[{ ...v1File, colors: { ...v1File.colors, border: "auto" } }, /colors\.border must be a #hex/],
+			[{ ...validFile, style: "glass" }, /style must be one of: default/],
+			[{ ...validFile, fonts: null }, /fonts must be an object/],
+			[{ ...validFile, fonts: { ui: "", reading: null } }, /fonts\.ui/],
+			[{ ...validFile, fonts: { ui: null, reading: 3 } }, /fonts\.reading/],
+			[{ ...validFile, headingWeight: 950 }, /headingWeight/],
+			[{ ...validFile, sessionNameSerif: "yes" }, /sessionNameSerif/],
+			[{ ...validFile, basedOn: "../x" }, /basedOn/],
 		];
 		for (const [raw, message] of cases) {
 			const parsed = parseThemeFile(raw);
@@ -67,10 +103,17 @@ describe("theme files — the import validator", () => {
 });
 
 describe("presets", () => {
-	it("every preset is a valid theme file with a unique id matching its name", () => {
+	it("every preset is a valid format-2 theme file with auto lines and a unique id matching its name", () => {
 		const ids = new Set<string>();
 		for (const t of BUILTIN_THEMES) {
-			assert.ok(sanitizeThemeFile(t), t.id);
+			const { id: _id, builtin: _builtin, ...file } = t;
+			assert.deepEqual(sanitizeThemeFile(file), file, t.id);
+			assert.equal(t.colors.border, "auto", t.id);
+			assert.deepEqual(
+				[t.format, t.style, t.fonts, t.headingWeight, t.sessionNameSerif, t.basedOn],
+				[2, "default", { ui: null, reading: null }, 900, true, null],
+				t.id,
+			);
 			assert.ok(!ids.has(t.id), `duplicate ${t.id}`);
 			ids.add(t.id);
 			assert.equal(t.id, themeIdFromName(t.name));
@@ -85,38 +128,31 @@ describe("presets", () => {
 	it("an unknown or removed id resolves to Default", () => {
 		assert.equal(resolveTheme(undefined), DEFAULT_THEME);
 		assert.equal(resolveTheme("gone"), DEFAULT_THEME);
-		const custom: Theme = { ...validFile, mode: "dark", id: "my-ayu", builtin: false };
+		const custom: Theme = { ...sanitizeThemeFile(validFile)!, id: "my-ayu", builtin: false };
 		assert.equal(resolveTheme("my-ayu", [custom]), custom);
 	});
 });
 
 describe("themeVars — the adapter", () => {
-	it("lines are the text color at 12% in every theme, the same as the globals.css first paint", () => {
-		const line = "color-mix(in oklab, var(--foreground) 12%, transparent)";
+	it("auto lines are the text color at 12%, the same as the globals.css first paint; a hex border paints the lines", () => {
 		const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
 		for (const token of ["--border", "--input"]) {
-			assert.equal(themeVars({ ...mocha.colors, border: "#ff0000" }, "dark")[token], line);
-			assert.ok(css.includes(`\t${token}: ${line};`), token);
+			assert.equal(themeVars(mocha.colors, "dark")[token], AUTO);
+			assert.equal(themeVars({ ...mocha.colors, border: parseHex("#ff0000") }, "dark")[token], "#ff0000");
+			assert.ok(css.includes(`\t${token}: ${AUTO};`), token);
 		}
 	});
 
-	it("a border color set by the user replaces the 12% lines; an unset one does not", () => {
-		const lines = (border: string | null) => {
-			const vars = themeVars(effectiveColors(mocha, { colors: { border } }), mocha.mode);
+	it("a border color set by the user replaces the theme's lines; an unset one does not", () => {
+		const hexTheme = { ...mocha, colors: { ...mocha.colors, border: parseHex("#00ff00") } };
+		const lines = (theme: Theme, border: string | null) => {
+			const vars = themeVars(effectiveColors(theme, { colors: { border } }), theme.mode);
 			return [vars["--border"], vars["--input"]];
 		};
-		assert.deepEqual(lines("#ff0000"), ["#ff0000", "#ff0000"]);
-		assert.deepEqual(lines(mocha.colors.border), [mocha.colors.border, mocha.colors.border], "same hex as the theme is still the user's choice");
-		const line = "color-mix(in oklab, var(--foreground) 12%, transparent)";
-		assert.deepEqual(lines(null), [line, line]);
-	});
-
-	it("export flags a border override; the parser keeps only a literal true", () => {
-		const out = exportThemeFile(mocha, { colors: { border: "#ff0000" } });
-		assert.deepEqual(out.colors, { ...mocha.colors, border: "#ff0000" });
-		assert.equal(out.borderOverride, true);
-		assert.deepEqual(sanitizeThemeFile(out), out);
-		assert.deepEqual(sanitizeThemeFile({ ...validFile, borderOverride: "yes" }), validFile);
+		assert.deepEqual(lines(mocha, "#ff0000"), ["#ff0000", "#ff0000"]);
+		assert.deepEqual(lines(hexTheme, "#ff0000"), ["#ff0000", "#ff0000"]);
+		assert.deepEqual(lines(mocha, null), [AUTO, AUTO]);
+		assert.deepEqual(lines(hexTheme, null), ["#00ff00", "#00ff00"]);
 	});
 
 	it("the hover surface derives from surface; the theme accent goes to --lh-accent", () => {
@@ -152,11 +188,25 @@ describe("effectiveColors — overrides over the theme", () => {
 });
 
 describe("exportThemeFile", () => {
-	it("is the theme with every override applied, all 12 keys", () => {
+	it("is the theme as format 2 with every override applied, all 12 keys", () => {
 		const out = exportThemeFile(mocha, { colors: { warning: "#fab387" } });
-		assert.deepEqual(out, { name: "Catppuccin Mocha", mode: "dark", colors: { ...mocha.colors, warning: "#fab387" } });
+		const { id: _id, builtin: _builtin, ...file } = mocha;
+		assert.deepEqual(out, { ...file, colors: { ...mocha.colors, warning: "#fab387" } });
 		assert.deepEqual(Object.keys(out.colors).sort(), [...THEME_COLOR_KEYS].sort());
-		assert.ok(sanitizeThemeFile(out), "an export is always importable");
+	});
+
+	it("the border is the user's override hex if set, else the theme's own value", () => {
+		assert.equal(exportThemeFile(mocha, undefined).colors.border, "auto");
+		assert.equal(exportThemeFile(mocha, { colors: { border: "#ff0000" } }).colors.border, "#ff0000");
+	});
+
+	it("export → import reproduces the same vars", () => {
+		for (const appearance of [undefined, { colors: { border: "#ff0000", warning: "#fab387" } }]) {
+			const out = exportThemeFile(mocha, appearance);
+			const back = sanitizeThemeFile(JSON.parse(JSON.stringify(out)));
+			assert.deepEqual(back, out);
+			assert.deepEqual(themeVars(back!.colors, back!.mode), themeVars(effectiveColors(mocha, appearance), mocha.mode));
+		}
 	});
 });
 
@@ -179,6 +229,8 @@ describe("theme styles", () => {
 			for (const key of STYLE_TOKEN_KEYS) assert.ok(THEME_STYLES[id].tokens[key], `${id}: ${key}`);
 		}
 		assert.equal(resolveStyle("gone").id, "default");
+		assert.equal(themeStyleId(mocha, undefined), mocha.style, "the theme's style, absent a legacy record style");
+		assert.equal(themeStyleId(mocha, { style: "default" }), "default");
 	});
 
 	it("a style's fonts and derived colors apply; the user's reading font wins", () => {

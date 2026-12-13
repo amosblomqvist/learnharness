@@ -203,7 +203,8 @@ describe("export reflects what I see", () => {
 		const appearance: AppearanceSettings = { theme: "catppuccin-mocha", colors: { warning: "#fab387" } };
 		await put("appearance", appearance);
 		const exported = exportThemeFile(readThemeBoot().theme, readSettingsRecord()!.appearance);
-		assert.deepEqual(exported, { name: "Catppuccin Mocha", mode: "dark", colors: { ...mocha.colors, warning: "#fab387" } });
+		const { id: _id, builtin: _builtin, ...file } = mocha;
+		assert.deepEqual(exported, { ...file, colors: { ...mocha.colors, warning: "#fab387" } });
 
 		const res = await post(exported);
 		assert.equal(res.status, 201);
@@ -213,7 +214,7 @@ describe("export reflects what I see", () => {
 	});
 });
 
-describe("a border override survives export and import", () => {
+describe("a border colour survives export and import", () => {
 	/** Pick `body` in the real Import JSON card; every section write the
 	 *  component asks for goes through the settings route. */
 	async function importThroughSettings(body: unknown): Promise<void> {
@@ -259,34 +260,46 @@ describe("a border override survives export and import", () => {
 		assert.equal(theme.mode, "dark");
 		return vars["--border"];
 	};
+	const importAndPick = async (body: unknown): Promise<Theme> => {
+		await importThroughSettings(body);
+		const imported = (await list()).find((t) => !t.builtin)!;
+		assert.equal((await put("appearance", { theme: imported.id })).status, 200);
+		return imported;
+	};
 
-	it("with an override, importing restores it as the user's override", async () => {
+	it("with an override, the export carries its hex and the imported theme paints it with no override of mine", async () => {
 		await put("appearance", { theme: "catppuccin-mocha", colors: { border: "#ff0000" } });
 		const exported = exportNow();
-		assert.equal(exported.borderOverride, true);
+		assert.equal(exported.colors.border, "#ff0000");
 
 		writeSettingsRecord({ version: 1, appearance: { theme: "catppuccin-mocha" } });
-		await importThroughSettings(exported);
-		assert.deepEqual(readSettingsRecord()!.appearance!.colors, { border: "#ff0000" });
+		const imported = await importAndPick(exported);
+		assert.equal(imported.colors.border, "#ff0000");
+		assert.equal(readSettingsRecord()!.appearance!.colors, undefined, "import never writes an override");
 		assert.equal(borderVar(), "#ff0000");
 	});
 
-	for (const flagged of [true, false]) {
-		it(`importing a file ${flagged ? "with" : "without"} the flag keeps the override I already have`, async () => {
-			await put("appearance", { theme: "catppuccin-mocha", colors: { border: "#00ff00" } });
-			await importThroughSettings(flagged ? { ...ayu, borderOverride: true } : ayu);
-			assert.deepEqual(readSettingsRecord()!.appearance!.colors, { border: "#00ff00" });
-			assert.equal(borderVar(), "#00ff00");
-		});
-	}
+	it("a format-1 file flagged borderOverride imports with that hex as its line color", async () => {
+		writeSettingsRecord({ version: 1, appearance: { theme: "catppuccin-mocha" } });
+		const imported = await importAndPick({ ...ayu, borderOverride: true });
+		assert.equal(imported.colors.border, ayu.colors.border);
+		assert.equal(borderVar(), ayu.colors.border);
+	});
+
+	it("importing keeps the border override I already have", async () => {
+		await put("appearance", { theme: "catppuccin-mocha", colors: { border: "#00ff00" } });
+		await importThroughSettings({ ...ayu, borderOverride: true });
+		assert.deepEqual(readSettingsRecord()!.appearance!.colors, { border: "#00ff00" });
+		assert.equal(borderVar(), "#00ff00");
+	});
 
 	it("without one, the imported theme keeps the 12% lines", async () => {
 		await put("appearance", { theme: "catppuccin-mocha" });
 		const exported = exportNow();
-		assert.ok(!("borderOverride" in exported));
+		assert.equal(exported.colors.border, "auto");
 
-		await importThroughSettings(exported);
-		assert.equal((await put("appearance", { theme: "catppuccin-mocha-2" })).status, 200);
+		await importAndPick(exported);
 		assert.equal(borderVar(), "color-mix(in oklab, var(--foreground) 12%, transparent)");
 	});
 });
+

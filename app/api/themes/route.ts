@@ -3,7 +3,8 @@
  *
  *   GET  → 200 { themes: Theme[] }: the built-in presets, then the
  *          imported customs (config.THEMES_DIR) sorted by id.
- *   POST → body = a ThemeFile { name, mode, colors: {…12 hex}, borderOverride? }. Invalid
+ *   POST → body = a ThemeFile (format 2, or a format-1 file that upgrades;
+ *          core/themes.ts parseThemeFile). Invalid
  *          → 400 naming the first bad field, nothing written. Valid → the
  *          id is the name's slug (builtin ids reserved, collisions get
  *          -2, -3, …), the file lands at <id>.json → 201 { theme }.

@@ -15,7 +15,7 @@ import path from "node:path";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { isHexColor, type ChatSettings } from "../core";
 import { COLOR_OVERRIDE_KEYS, isThemeId, type AppearanceColorOverrides, type ColorOverrideKey } from "../core/themes.ts";
-import { isThemeStyle, THEME_STYLE_IDS } from "../core/theme-styles.ts";
+import { isThemeStyle, THEME_STYLE_IDS } from "../core/themes.ts";
 import type {
 	AgentSettings,
 	AppearanceSettings,

@@ -19,6 +19,7 @@ const TMP_DATA = fs.mkdtempSync(path.join(os.tmpdir(), "lh-layout-theme-"));
 process.env.LH_DATA_DIR = TMP_DATA;
 
 const { readThemeBoot, writeSettingsRecord, themeStore } = await import("../src/server/index.ts");
+const { sanitizeThemeFile } = await import("../src/core/index.ts");
 
 after(() => fs.rmSync(TMP_DATA, { recursive: true, force: true }));
 
@@ -42,7 +43,7 @@ describe("first paint follows the theme", () => {
 	});
 
 	it("an imported theme paints from its file; overrides paint over it", () => {
-		themeStore.writeTheme("my-paper", {
+		themeStore.writeTheme("my-paper", sanitizeThemeFile({
 			name: "My Paper",
 			mode: "light",
 			colors: {
@@ -50,7 +51,7 @@ describe("first paint follows the theme", () => {
 				accent: "#3366ff", bold: "#222222", italic: "#222222", code: "#aa5500",
 				error: "#cc0000", success: "#008800", warning: "#aa7700",
 			},
-		});
+		})!);
 		writeSettingsRecord({ version: 1, appearance: { theme: "my-paper", colors: { warning: "#123456" } } });
 		const out = html();
 		assert.match(out, /<html class="light"/);

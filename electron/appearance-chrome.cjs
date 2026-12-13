@@ -54,7 +54,7 @@ function readAppearance(dataDir) {
 			// including files with a valid background but an invalid other ink.
 			if (typeof custom?.name === "string" && custom.name.trim() && /[a-z0-9]/i.test(custom.name.normalize("NFD")) &&
 				(custom.mode === "dark" || custom.mode === "light") && custom.colors && !Array.isArray(custom.colors) &&
-				COLOR_KEYS.every(key => typeof custom.colors[key] === "string" && HEX.test(custom.colors[key]))) {
+				COLOR_KEYS.every(key => typeof custom.colors[key] === "string" && (HEX.test(custom.colors[key]) || (key === "border" && custom.format === 2 && custom.colors[key] === "auto")))) {
 				theme = { mode: custom.mode, background: custom.colors.background };
 			}
 		} catch { /* missing/invalid selected file = Default */ }

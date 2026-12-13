@@ -39,9 +39,9 @@ import {
 	effectiveColors,
 	FACTORY_SETTINGS,
 	resolveExpandByDefault,
-	resolveStyle,
 	resolveTheme,
 	styledThemeVars,
+	themeStyleId,
 	type AppearanceSettings,
 	type RenderedMode,
 	type Theme,
@@ -184,7 +184,7 @@ export function AppearanceProvider({
 	const mode = activeTheme.mode;
 	const colors = useMemo(() => effectiveColors(activeTheme, appearance), [activeTheme, appearance]);
 
-	const styleId = resolveStyle(appearance.style).id;
+	const styleId = themeStyleId(activeTheme, appearance);
 
 	// The mode lives on <html> as a class, for every `.dark`/`.light` rule
 	// and variant (the style as `data-style`). A LAYOUT effect (the vars below apply earlier): descendants'

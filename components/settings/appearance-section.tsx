@@ -33,6 +33,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
+	AUTO_LINE,
 	DISCLOSURE_KINDS,
 	DISCLOSURES,
 	EXTRACTION_CHUNK_TOKENS_FLOOR,
@@ -237,7 +238,7 @@ function ColorOverrideRow({
 					aria-hidden
 					data-testid={`swatch-${colorKey}`}
 					className="size-4 shrink-0 rounded-sm border border-border"
-					style={{ background: effective }}
+					style={{ background: effective === "auto" ? AUTO_LINE : effective }}
 				/>
 				<CommitInput
 					value={value}
@@ -350,12 +351,8 @@ export function AppearanceSection({
 				active={activeTheme}
 				appearance={appearance}
 				onSelect={(id) => onSectionChange({ ...appearance, theme: id })}
-				onImported={(imported) => {
+				onImported={() => {
 					void refreshThemes();
-					// An import never replaces a border color the user already set.
-					if (imported.borderOverride && !colorOverride(appearance, "border")) {
-						onSectionChange(composeColorOverride(appearance, "border", imported.colors.border));
-					}
 				}}
 				onRemoved={(removed) => {
 					void refreshThemes();
