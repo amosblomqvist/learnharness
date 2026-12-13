@@ -6,6 +6,8 @@
  *   - a JSX `className` / `class` attribute;
  *   - an assignment to `<expr>.className` (plain-DOM plugin views);
  *   - `<expr>.classList.add|remove|toggle|replace(...)`;
+ *   - a `className` / `class` property of an object literal
+ *     (`backdropProps={{ className: "…" }}`);
  *   - a call to a class helper (cn, clsx, cx, cva, tv, twMerge, twJoin)
  *     that is not already inside one of the contexts above.
  */
@@ -24,6 +26,13 @@ function calleeName(callee) {
 
 function isClassHelperCall(node) {
 	return node.type === "CallExpression" && CLASS_HELPERS.has(calleeName(node.callee) ?? "");
+}
+
+function isClassNameProperty(node) {
+	if (node.type !== "Property" || node.computed || node.parent?.type !== "ObjectExpression") return false;
+	const { key } = node;
+	const name = key.type === "Identifier" ? key.name : key.type === "Literal" ? key.value : null;
+	return CLASS_ATTRS.has(name);
 }
 
 function isClassListCall(node) {
@@ -141,6 +150,7 @@ function isInsideClassContext(node) {
 		if (FUNCTION_TYPES.has(p.type)) return false;
 		if (p.type === "JSXAttribute" && p.name.type === "JSXIdentifier" && CLASS_ATTRS.has(p.name.name)) return true;
 		if (p.type === "AssignmentExpression" && isClassNameAssignment(p)) return true;
+		if (isClassNameProperty(p)) return true;
 		if (p.type === "CallExpression" && (isClassHelperCall(p) || isClassListCall(p))) return true;
 	}
 	return false;
@@ -160,6 +170,10 @@ export function classContextVisitor(onContext) {
 		AssignmentExpression(node) {
 			if (!isClassNameAssignment(node) || isInsideClassContext(node)) return;
 			onContext(node, collectClassStrings(node.right));
+		},
+		Property(node) {
+			if (!isClassNameProperty(node) || isInsideClassContext(node)) return;
+			onContext(node, collectClassStrings(node.value));
 		},
 		CallExpression(node) {
 			if (isInsideClassContext(node)) return;

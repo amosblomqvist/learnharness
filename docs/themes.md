@@ -100,6 +100,8 @@ Each key of `STYLE_TOKEN_KEYS` lands on `<html>` as `--lh-<key>`. Tailwind's uti
 | `duration` | default transition duration | `150ms` |
 | `ease` | default transition timing function | `cubic-bezier(0.4, 0, 0.2, 1)` |
 
+Shadow colour modifiers (`shadow-black/20`, `shadow-primary`, `shadow-[#000]`) are not supported: each `--lh-shadow-*` value carries its own colour, so the modifier is ignored. `lh/surface-roles` reports them.
+
 Derived tokens in `:root` follow the base ones, so a square or instant style reaches literal values too: `--lh-radius-<rung>-in<N>` is N px tighter than the rung, never below 0 (nested corners), and `--lh-duration-<ms>` is named by its Default value (`--lh-duration-75` … `--lh-duration-300`). Use them instead of a literal radius or duration.
 
 ### Pipeline

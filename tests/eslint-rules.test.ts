@@ -188,10 +188,26 @@ tester.run("lh/surface-roles", surfaceRoles, {
 		`<div className="lh-surface-raised hover:bg-background" />`,
 		// Not a class context.
 		`const label = "bg-card/85 backdrop-blur";`,
+		// Shadow sizes and arbitrary shadow values.
+		`<div className="shadow shadow-md hover:shadow-xl dark:shadow-none shadow-inner shadow-[0_1px_2px_rgba(0,0,0,0.2)]" />`,
+		`<Dialog backdropProps={{ className: "lh-scrim" }} />`,
+		`const props = { className: "rounded-xl bg-card shadow-lg" };`,
+		`const props = { title: "bg-card/85" };`,
 		// Other style keys.
 		`<div style={{ filter: "blur(2px)", background: "var(--card)" }} />`,
 	],
 	invalid: [
+		{
+			code: `<Dialog backdropProps={{ className: "bg-background/80" }} />`,
+			errors: [{ messageId: "surfaceClass", data: { utility: "bg-background/80" } }],
+		},
+		{
+			code: `const props = { "className": cn("fixed", "backdrop-blur") };`,
+			errors: [{ messageId: "surfaceClass", data: { utility: "backdrop-blur" } }],
+		},
+		{ code: `<div className="shadow-black/20" />`, errors: [{ messageId: "shadowColor", data: { utility: "shadow-black/20" } }] },
+		{ code: `<div className="hover:!shadow-primary/30" />`, errors: [{ messageId: "shadowColor", data: { utility: "shadow-primary/30" } }] },
+		{ code: `<div className="dark:shadow-[#000]" />`, errors: [{ messageId: "shadowColor", data: { utility: "shadow-[#000]" } }] },
 		{
 			code: `<div className="rounded-xl border bg-card/85 shadow-lg backdrop-blur" />`,
 			errors: [
