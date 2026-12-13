@@ -32,11 +32,12 @@ const pt = (chatId: string, messageId = "m1") => ({ chatId, messageId });
 /** attachImpToCommunities takes a structural Pick; full chains are
  *  assignable but literals need the widening. */
 const attachable = (c: GraphChain): Pick<GraphChain, "id" | "premises" | "conclusion" | "provenance"> => c;
-const node = (id: string, name: string, provenance: Array<{ chatId: string; messageId: string }>): GraphNode => ({
+const node = (id: string, name: string, provenance: Array<{ chatId: string; messageId: string }>, area?: string): GraphNode => ({
 	id,
 	name,
 	statement: `${name} statement`,
 	aliases: [],
+	...(area ? { area } : {}),
 	createdAt: "2026-09-23T00:00:00.000Z",
 	provenance,
 });
@@ -147,46 +148,32 @@ describe("notes files as birth sessions", () => {
 
 // ─── the snapshot join ──────────────────────────────────────────────────────
 
-describe("graphSnapshot birth-session clusters", () => {
-	it("labels clusters with session names (chat title / file path), keeps the ≥3 hull rule", () => {
+describe("graphSnapshot area clusters", () => {
+	it("clusters are KNOWLEDGE AREAS, labeled with the area name, keeping the ≥3 hull rule", () => {
 		const nodes = [
-			node("a", "A", [pt("chat1")]),
-			node("b", "B", [pt("chat1")]),
-			node("c", "C", [pt("chat1")]),
-			node("d", "D", [pt("src_notes")]),
-			node("e", "E", [pt("src_notes")]),
-			node("f", "F", [pt("src_notes")]),
+			node("a", "A", [pt("chat1")], "Grafos"),
+			node("b", "B", [pt("chat1")], "Grafos"),
+			node("c", "C", [pt("chat2")], "Grafos"),
+			node("d", "D", [pt("src_notes")], "Genética"),
+			node("e", "E", [pt("src_notes")], "Genética"),
+			node("f", "F", [pt("src_notes")], "Genética"),
 		];
-		const deps = fakeStores(nodes, {
-			chats: [{ id: "chat1", title: "Learning session", createdAt: "2026-09-20T00:00:00.000Z", updatedAt: "2026-09-21T00:00:00.000Z" }],
-			sources: [{ id: "src_notes", filePath: "/vault/notes.md", importedAt: "2026-09-22T00:00:00.000Z" }],
-		});
-		const snap = graphSnapshot(deps);
+		const snap = graphSnapshot(fakeStores(nodes));
 		assert.equal(snap.clusters.length, 2);
 		const byLabel = new Map(snap.clusters.map((c) => [c.label, c]));
-		assert.deepEqual(byLabel.get("Learning session"), {
-			id: "chat1",
-			label: "Learning session",
-			members: ["a", "b", "c"],
-		});
-		assert.deepEqual(byLabel.get("notes"), {
-			id: "src_notes",
-			label: "notes",
-			members: ["d", "e", "f"],
-		}, "a notes file is a birth-session too (owner ruling)");
-		// A 2-proposition session renders no hull (the presentation rule).
-		const two = fakeStores([node("x", "X", [pt("chat1")]), node("y", "Y", [pt("chat1")])], {
-			chats: [{ id: "chat1", title: "tiny", createdAt: "", updatedAt: "" }],
-		});
+		assert.deepEqual(byLabel.get("Grafos"), { id: "area:Grafos", label: "Grafos", members: ["a", "b", "c"] }, "an area spans sessions");
+		assert.deepEqual(byLabel.get("Genética"), { id: "area:Genética", label: "Genética", members: ["d", "e", "f"] });
+		// A 2-proposition area renders no hull (the presentation rule).
+		const two = fakeStores([node("x", "X", [pt("chat1")], "Tiny"), node("y", "Y", [pt("chat1")], "Tiny")]);
 		assert.equal(graphSnapshot(two).clusters.length, 0);
 	});
 
-	it("a birth session whose record is gone keeps its members but renders unlabeled", () => {
-		const nodes = [node("a", "A", [pt("gone")]), node("b", "B", [pt("gone")]), node("c", "C", [pt("gone")])];
+	it("nodes without an area share the \"Sem área\" cluster", () => {
+		const nodes = [node("a", "A", [pt("gone")]), node("b", "B", [pt("other")]), node("c", "C", [pt("gone")])];
 		const snap = graphSnapshot(fakeStores(nodes));
 		assert.equal(snap.clusters.length, 1);
-		assert.equal(snap.clusters[0]!.label, null);
-		assert.equal(snap.clusters[0]!.id, "gone");
+		assert.equal(snap.clusters[0]!.label, "Sem área");
+		assert.equal(snap.clusters[0]!.id, "area:Sem área");
 	});
 });
 
@@ -332,7 +319,7 @@ describe("graphSnapshot imp-node cluster assignment (physics arc, 2026-09-30)", 
 	it("a live multi-premise chain's imp id JOINS the cluster's members (pull + hull read this list)", () => {
 		const snap = graphSnapshot(
 			fakeStores(
-				[node("p1", "P1", [pt("chatA")]), node("p2", "P2", [pt("chatA")]), node("p3", "P3", [pt("chatA")])],
+				[node("p1", "P1", [pt("chatA")], "X"), node("p2", "P2", [pt("chatA")], "X"), node("p3", "P3", [pt("chatA")], "X")],
 				{ chats, chains: [multi("arg_t", ["p1", "p2"], "p3")] },
 			),
 		);
@@ -341,12 +328,12 @@ describe("graphSnapshot imp-node cluster assignment (physics arc, 2026-09-30)", 
 	});
 
 	it("the hull filter counts PROPOSITIONS — attaching an imp never resurrects a 2-member hull", () => {
-		// p1,p2 born chatA; the conclusion born chatB. The chain is fully
-		// live, its premises-majority home is chatA — a 2-proposition
+		// p1,p2 in area X; the conclusion in area Y. The chain is fully
+		// live, its premises-majority home is X — a 2-proposition
 		// community the hull filter drops; the imp id must NOT tip it to 3.
 		const snap = graphSnapshot(
 			fakeStores(
-				[node("p1", "P1", [pt("chatA")]), node("p2", "P2", [pt("chatA")]), node("p3b", "P3b", [pt("chatB")])],
+				[node("p1", "P1", [pt("chatA")], "X"), node("p2", "P2", [pt("chatA")], "X"), node("p3b", "P3b", [pt("chatB")], "Y")],
 				{ chats, chains: [multi("arg_t", ["p1", "p2"], "p3b")] },
 			),
 		);

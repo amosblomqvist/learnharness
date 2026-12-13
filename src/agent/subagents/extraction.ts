@@ -162,6 +162,14 @@ const propositionProps = {
 			description: "Verbatim phrasings the source used for the same proposition, if any.",
 		}),
 	),
+	area: Type.Optional(
+		Type.String({
+			description:
+				"The knowledge area this idea belongs to, as a short discipline/topic name (\"Grafos\", \"Genética\", " +
+				"\"Microbiologia\"). REUSE an area from AREAS ALREADY IN THE GRAPH when one fits; coin a new name only " +
+				"when none does. Same wording and capitalisation every time — never variants of one area.",
+		}),
+	),
 };
 
 // The extractor redesign (owner, 2026-09-30): the extractor submits
@@ -354,7 +362,7 @@ function validateSessionAnchors(value: SessionFindingsSubmit, batchIds: Readonly
  *  anchor, 2026-10-13 — both doors lift through here). */
 const asSessionFindings = (
 	raw: {
-		propositions: Array<{ id: string; name: string; statement: string; aliases?: string[]; messageId?: string }>;
+		propositions: Array<{ id: string; name: string; statement: string; aliases?: string[]; area?: string; messageId?: string }>;
 		chains: Array<{ premises: string[]; conclusion: string }>;
 	},
 ): SessionFindings => ({
@@ -418,8 +426,8 @@ document is organized is not knowledge — drop it.`,
 on it. Reference an existing idea by its id ("n_…") instead of restating it, and prefer chains that
 lean on established conclusions as premises — derive new material from what is already derived. Do
 not re-derive a conclusion the graph already holds unless the route is genuinely different.`,
-	submission: `SUBMIT with one submit_findings call: every NEW core idea with a short name and a precise statement,
-and every chain as premises + conclusion. A chain's premises and conclusion may be ids from this
+	submission: `SUBMIT with one submit_findings call: every NEW core idea with a short name, a precise statement and its knowledge
+area (reuse AREAS ALREADY IN THE GRAPH when present), and every chain as premises + conclusion. A chain's premises and conclusion may be ids from this
 submission OR existing ids from THE GRAPH SO FAR, verbatim. Premises within one chain are used
 TOGETHER — independent arguments for the same conclusion are separate chains. A conclusion may
 reappear, by id, as a premise of later chains. A bare idea that no argument uses rides the
@@ -471,8 +479,11 @@ export function sourceDigest(graph: DerivedGraph, sourceId: string): string {
 	const nameOf = new Map(graph.nodes.map((n) => [n.id, n.name]));
 	const ours = graph.nodes.filter((n) => n.provenance.some((pt) => pt.chatId === sourceId));
 	const ourChains = graph.chains.filter((c) => c.provenance.some((pt) => pt.chatId === sourceId));
-	if (ours.length === 0 && ourChains.length === 0) return "";
+	const areas = [...new Set(graph.nodes.map((n) => n.area).filter((a): a is string => !!a))].sort();
+	const areasLine = areas.length > 0 ? `AREAS ALREADY IN THE GRAPH (reuse these names for \`area\`): ${areas.join(" | ")}` : "";
+	if (ours.length === 0 && ourChains.length === 0) return areasLine;
 	const lines: string[] = [];
+	if (areasLine !== "") lines.push(areasLine);
 	lines.push("THE GRAPH SO FAR — everything already extracted from this source (reference these ids verbatim):");
 	for (const n of ours) lines.push(`  ${n.id} | ${n.name} | ${n.statement.replace(/\s+/g, " ")}`);
 	if (ourChains.length > 0) {
@@ -984,6 +995,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 							name: p.name,
 							statement: p.statement,
 							aliases: p.aliases,
+							...(p.area ? { area: p.area } : {}),
 						})),
 						...review.initialCandidates,
 					},

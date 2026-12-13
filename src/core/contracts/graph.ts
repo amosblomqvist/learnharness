@@ -128,6 +128,11 @@ export interface GraphNode {
 	/** Verbatim phrasings sessions used for this proposition (the identity
 	 *  audit trail — how the world said what the node says). */
 	aliases: string[];
+	/** Knowledge area the proposition belongs to ("Grafos", "Genética"…) —
+	 *  free text named by the extractor, reusing existing names. Drives the
+	 *  area clusters (islands + colour). Absent on legacy nodes: they group
+	 *  under "Sem área". First line that carries one defines it. */
+	area?: string;
 	createdAt: string;
 	/** Every (chat, message) point where this proposition came up. */
 	provenance: ProvenancePoint[];
@@ -211,6 +216,8 @@ export interface ExtractedProposition {
 	statement: string;
 	/** Verbatim phrasings the session used. */
 	aliases: string[];
+	/** Knowledge area (free text, reuse names already in the graph). */
+	area?: string;
 	/* Submit-schema slim (owner, 2026-09-28): `messages` and `evidence`
 	 * are GONE. The verbatim-quote fields were never persisted and weak
 	 * models burned their retries on them ("propositions.0: must be

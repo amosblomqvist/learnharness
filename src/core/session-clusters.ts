@@ -85,13 +85,14 @@ export function birthSessionPartition(nodes: readonly GraphNode[]): BirthSession
 export function impClusterKey(
 	chain: Pick<GraphChain, "premises" | "provenance">,
 	birthOf: (nodeId: string) => string | null,
+	ownFallback = true,
 ): string | null {
 	const counts = new Map<string, number>();
 	for (const premise of chain.premises) {
 		const birth = birthOf(premise);
 		if (birth !== null) counts.set(birth, (counts.get(birth) ?? 0) + 1);
 	}
-	const own = chain.provenance[0]?.chatId ?? null;
+	const own = ownFallback ? (chain.provenance[0]?.chatId ?? null) : null;
 	if (counts.size === 0) return own;
 	let max = 0;
 	for (const n of counts.values()) if (n > max) max = n;
@@ -113,18 +114,55 @@ export function impClusterKey(
  *  premises when the hull filter drops them. */
 export function attachImpToCommunities(
 	communities: Array<{ id: string; members: string[] }>,
-	propositions: ReadonlyArray<Pick<GraphNode, "id" | "provenance">>,
+	propositions: ReadonlyArray<Pick<GraphNode, "id" | "provenance" | "area">>,
 	chains: ReadonlyArray<Pick<GraphChain, "id" | "premises" | "conclusion" | "provenance">>,
+	/** Cluster key of a proposition; default = its birth session. Pass
+	 *  `areaKeyOf` when the communities are AREA clusters. */
+	keyOf: (node: Pick<GraphNode, "id" | "provenance" | "area">) => string | null = birthSessionOf,
 ): void {
-	const birthById = new Map(propositions.map((node) => [node.id, birthSessionOf(node)]));
+	const birthById = new Map(propositions.map((node) => [node.id, keyOf(node)]));
+	const ownFallback = keyOf === birthSessionOf;
 	const live = new Set(propositions.map((node) => node.id));
 	for (const chain of chains) {
 		if (chain.premises.length < 2) continue;
 		if (!live.has(chain.conclusion) || !chain.premises.every((p) => live.has(p))) continue;
-		const key = impClusterKey(chain, (id) => birthById.get(id) ?? null);
+		const key = impClusterKey(chain, (id) => birthById.get(id) ?? null, ownFallback);
 		const community = key === null ? undefined : communities.find((c) => c.id === key);
 		if (!community) continue;
 		community.members.push(chain.id);
 	}
 	for (const community of communities) community.members.sort();
+}
+
+/** Label of the group for nodes that carry no `area` (legacy data). */
+export const NO_AREA_LABEL = "Sem área";
+
+/** Id prefix of an area cluster (never collides with chat_/src_ ids). */
+export const AREA_CLUSTER_PREFIX = "area:";
+
+/**
+ * The AREA partition over node lines: dedupes by id (first line defines),
+ * groups by `area` (nodes without one share "Sem área"), size-desc with
+ * members sorted, ties by id. Same shape as the birth-session partition,
+ * so layout pull, hulls and imp attachment consume it unchanged.
+ */
+export function areaPartition(nodes: readonly GraphNode[]): BirthSessionCluster[] {
+	const members = new Map<string, string[]>();
+	const seen = new Set<string>();
+	for (const node of nodes) {
+		if (seen.has(node.id)) continue;
+		seen.add(node.id);
+		const key = AREA_CLUSTER_PREFIX + (node.area?.trim() || NO_AREA_LABEL);
+		const bucket = members.get(key);
+		if (bucket) bucket.push(node.id);
+		else members.set(key, [node.id]);
+	}
+	return [...members.entries()]
+		.map(([id, list]) => ({ id, members: [...list].sort() }))
+		.sort((a, b) => b.members.length - a.members.length || (a.id < b.id ? -1 : 1));
+}
+
+/** Cluster key of a proposition under the area partition. */
+export function areaKeyOf(node: Pick<GraphNode, "area">): string {
+	return AREA_CLUSTER_PREFIX + (node.area?.trim() || NO_AREA_LABEL);
 }

@@ -1499,7 +1499,7 @@ describe("the extractor redesign (owner, 2026-09-30): chains are the deliverable
 		// session-only anchor rule. Notes-only changes must not alter it.
 		assert.equal(
 			createHash("sha256").update(EXTRACTOR_INSTRUCTIONS, "utf8").digest("hex"),
-			"a8bddd7d47130ed5e39ffe7d8d0ed6efdd6b30407d52cd9838e7be2e465089a6",
+			"fd3788a48760bed863683cee1b40f3b9e49171ad7cdc1d511e6e529af44e066d",
 		);
 	});
 

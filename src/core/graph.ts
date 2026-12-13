@@ -66,8 +66,14 @@ import type {
 } from "./contracts.ts";
 import { MIN_CLUSTER_SIZE } from "./clusters.ts";
 import { formatChainLine } from "./chains.ts";
-import { attachImpToCommunities, birthSessionOf, birthSessionPartition } from "./session-clusters.ts";
-import { sourceFileLabel } from "./source-label.ts";
+import {
+	AREA_CLUSTER_PREFIX,
+	areaKeyOf,
+	areaPartition,
+	attachImpToCommunities,
+	birthSessionOf,
+	birthSessionPartition,
+} from "./session-clusters.ts";
 import type { ChatStore, GraphStore } from "./ports.ts";
 
 /** The storage ports every graph operation needs, passed explicitly. */
@@ -191,6 +197,7 @@ export function mergeFindings(
 				name: p.name,
 				statement: p.statement,
 				aliases: [...p.aliases],
+				...(p.area ? { area: p.area } : {}),
 				createdAt: now,
 				provenance: points,
 			});
@@ -200,6 +207,7 @@ export function mergeFindings(
 				name: p.name,
 				statement: p.statement,
 				aliases: [...p.aliases],
+				...(p.area ? { area: p.area } : {}),
 				createdAt: now,
 				provenance: points,
 			};
@@ -412,6 +420,7 @@ export function getGraph(graphStore: Pick<GraphStore, "readNodes" | "readChains"
 			byId.set(line.id, { ...line, aliases: [...line.aliases], provenance: [...line.provenance] });
 			continue;
 		}
+		if (existing.area === undefined && line.area !== undefined) existing.area = line.area;
 		// A later line's statement is a phrasing, not a replacement.
 		for (const phrasing of [line.statement, ...line.aliases]) {
 			if (phrasing.length > 0 && !existing.aliases.includes(phrasing)) existing.aliases.push(phrasing);
@@ -566,15 +575,15 @@ export function graphSnapshot(deps: GraphDeps, sourceNames: Readonly<Record<stri
 	// but renders unlabeled — honest, never guessed.
 	// PROPOSITIONS ONLY (owner, 2026-09-30): derived implication nodes
 	// never partition — the stored world clusters, its image follows.
-	const communities = birthSessionPartition(graph.nodes);
+	const communities = areaPartition(graph.nodes);
 	const clusters: Cluster[] = communities
 		.filter((community) => community.members.length >= MIN_CLUSTER_SIZE)
 		.map((community) => {
-			// Display names never replace the original provenance path.
-			const file = fileSources[community.id];
+			// AREA clusters (owner, 2026-12-13): the island is the node's
+			// knowledge area; the label is the area name itself.
 			return {
 				id: community.id,
-				label: sessions[community.id] ?? (file === undefined ? null : sourceNames[community.id] ?? sourceFileLabel(file)),
+				label: community.id.slice(AREA_CLUSTER_PREFIX.length),
 				members: community.members,
 			};
 		});
@@ -584,7 +593,7 @@ export function graphSnapshot(deps: GraphDeps, sourceNames: Readonly<Record<stri
 	// never resurrects a hull (the filter counts propositions). Both
 	// cluster-membership consumers — the sim's centroid pull and the
 	// canvas's region rasterization — read it through this one list.
-	attachImpToCommunities(clusters, graph.nodes, graph.chains);
+	attachImpToCommunities(clusters, graph.nodes, graph.chains, areaKeyOf);
 
 	// Resting layout (Option A): the positions ledger, when the settle has
 	// ever run. Absent on a fresh graph — the view falls back to its own

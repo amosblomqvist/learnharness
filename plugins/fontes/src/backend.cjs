@@ -5,7 +5,8 @@ const path = require("node:path");
 const os = require("node:os");
 const { execFile, spawn } = require("node:child_process");
 
-const DEFAULT_ROOT = path.join(os.homedir(), "Desktop", "PAA1");
+// Padrão: a pasta "fontes" dentro da pasta de dados (sincronizada entre PCs); sem LH_DATA_DIR, ~/Desktop/PAA1.
+const DEFAULT_ROOT = process.env.LH_DATA_DIR ? path.join(process.env.LH_DATA_DIR, "fontes") : path.join(os.homedir(), "Desktop", "PAA1");
 const EXTENSIONS = new Set([".pdf", ".md", ".txt"]);
 const MAX_TEXT = 512 * 1024;
 

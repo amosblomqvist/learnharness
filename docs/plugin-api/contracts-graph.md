@@ -278,6 +278,7 @@ export interface GraphNode {
     name: string;
     statement: string;
     aliases: string[];
+    area?: string;
     createdAt: string;
     provenance: ProvenancePoint[];
 }
@@ -291,6 +292,7 @@ export interface GraphNode {
 - [name](#graphnode-name)
 - [statement](#graphnode-statement)
 - [aliases](#graphnode-aliases)
+- [area](#graphnode-area)
 - [createdAt](#graphnode-createdat)
 - [provenance](#graphnode-provenance)
 
@@ -333,6 +335,17 @@ audit trail — how the world said what the node says).
 
 ```ts
 aliases: string[];
+```
+
+### GraphNode area
+
+Knowledge area the proposition belongs to ("Grafos", "Genética"…) —
+free text named by the extractor, reusing existing names. Drives the
+area clusters (islands + colour). Absent on legacy nodes: they group
+under "Sem área". First line that carries one defines it.
+
+```ts
+area?: string;
 ```
 
 ### GraphNode createdAt
