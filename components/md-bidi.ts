@@ -33,9 +33,8 @@ const LETTER = /\p{L}/u;
 
 function isSkipped(node: Element): boolean {
 	if (node.tagName === "pre" || node.tagName === "code" || node.tagName === "svg") return true;
-	const cls = node.properties?.className;
-	const names = Array.isArray(cls) ? cls : typeof cls === "string" ? cls.split(/\s+/) : [];
-	return names.some((c) => typeof c === "string" && /^(math|katex|language-math)/.test(c));
+	const names = (node.properties?.className ?? []) as readonly (string | number)[];
+	return names.some((c) => /^(math|katex|language-math)/.test(String(c)));
 }
 
 type Tally = { rtl: number; ltr: number; first?: "rtl" | "ltr" };
