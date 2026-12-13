@@ -66,8 +66,8 @@ export interface ChatStore {
 	/** All sessions, newest activity first (the sidebar's list view). */
 	listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMessage[]): ChatSummary[];
 	/** Persist the full native message list (the record IS the agent
-	 * state — Wave B, owner-approved 2026-09-26).
-	 * Optional usage for the same change is committed atomically with it. */
+	 * state — Wave B, owner-approved 2026-09-26). */
+	// Supplying usage persists it atomically with the message list.
 	saveMessages(id: string, messages: LhMessage[], usage?: TurnUsage): void;
 	/** Save a processed picture once, without changing conversation activity/order. */
 	saveImageSnapshot(id: string, snapshotId: string, image: ImageSnapshot): void;
