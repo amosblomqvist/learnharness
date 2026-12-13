@@ -40,7 +40,7 @@
 
 	--lh-glass-panel-bg: color-mix(in oklab, var(--card) 62%, transparent);
 	--lh-glass-side-bg: color-mix(in oklab, white 45%, transparent);
-	--lh-glass-side-edge: inset -1px 0 0 0 rgb(255 255 255 / 0.9), inset -10px 0 10px -10px rgb(0 0 0 / 0.1);
+	--lh-glass-side-edge: inset -1px 0 1px 0 rgb(255 255 255 / 0.9), inset -32px 0 32px -32px rgb(0 0 0 / 0.08);
 	/* The accent stays on the one primary action (send and start). */
 	--lh-glass-primary: color-mix(in oklab, var(--lh-accent) 76%, black);
 }
@@ -80,7 +80,7 @@
 	--lh-glass-pill-hover: color-mix(in oklab, white 6%, var(--lh-glass-pill-bg));
 	--lh-glass-selected: color-mix(in oklab, white 12%, var(--lh-glass-pill-bg));
 	--lh-glass-side-bg: color-mix(in oklab, white 4%, transparent);
-	--lh-glass-side-edge: inset -1px 0 0 0 rgb(255 255 255 / 0.12), inset -10px 0 10px -10px rgb(0 0 0 / 0.45);
+	--lh-glass-side-edge: inset -1px 0 1px 0 rgb(255 255 255 / 0.12), inset -32px 0 32px -32px rgb(0 0 0 / 0.4);
 	--lh-glass-primary: color-mix(in oklab, var(--lh-accent) 62%, black);
 }
 
