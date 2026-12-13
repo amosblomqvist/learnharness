@@ -54,7 +54,7 @@ export function dispatchPluginActionShortcut(event: KeyboardEvent, manager: Plug
 	if (!rows.length) return false;
 	// The event's original foreground and current foreground must agree. A leaf
 	// closing/opening UI cannot make this same physical key reach another owner.
-	const original = controller.getEventOwner(event), foreground = controller.getTopLayer();
+	const original = controller.getEventOwner(event), foreground = controller.getTopLayerFor(event.target);
 	if (original !== foreground) return false;
 	let page: PluginPageActionContext | undefined;
 	try { page = manager.shortcutPageContext(); } catch { return false; }

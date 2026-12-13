@@ -11,7 +11,7 @@ function attachChatGPTChild(child, connection) {
 		try {
 			let value;
 			if (message.op === "status") value = { status: await connection.status(), ...connection.stamp() };
-			else if (message.op === "models") value = await connection.models();
+			else if (message.op === "models") value = await connection.models(message.notifyCatalogReaders !== false);
 			else if (message.op === "lease" && typeof message.background === "boolean") value = await connection.lease(message.background, message);
 			else throw new Error("Invalid private operation");
 			send({ id: message.id, op: message.op, ok: true, value });

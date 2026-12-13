@@ -57,7 +57,7 @@ test("Chat sends a reading thought before resolving its teaching check", async (
 			async fetch(input, options) {
 				switch (String(input)) {
 					case "/api/models": return Response.json({ providers: [], models: [], slots: {} });
-					case "/api/settings": return Response.json({ settings: { version: 1, dictation: { language: "en" } } });
+					case "/api/settings": return Response.json({ settings: { version: 1, dictation: { language: "en" } }, dictationEngine: "deepgram" });
 					case "/api/stt/token": return Response.json({ token: "fixture" });
 					case "/api/chats/one": return Response.json({ id: "one", messages });
 					case "/api/jobs?chatId=one": return Response.json({ jobs: [], turnInFlight: false });

@@ -34,6 +34,11 @@ try {
     #sidebar{position:fixed;left:0;top:48px;width:220px;bottom:0;background:var(--card)}#pad{position:fixed;left:220px;top:48px;right:0;bottom:0;background:var(--background)}#close-pad{position:absolute;right:12px;top:10px;z-index:10}#settings{position:fixed;inset:150px 300px;background:var(--card);z-index:50;padding:24px}.lh-prose{font-family:serif;font-size:16px;line-height:1.5}.lh-prose p{margin:0 0 8px}#settings[hidden]{display:none}
     /* Match Streamdown's code line layout without loading the host Tailwind stylesheet. */
     [data-streamdown="code-block-body"] code > span { display: block; }
+    /* The session page's inline math rule from app/globals.css, and its prose font split into unicode-range subsets as next/font serves it. */
+    [data-session-surface] :not(.katex-display) > .katex { display: inline-block; max-width: 100%; overflow-x: auto; overflow-y: hidden; white-space: nowrap; vertical-align: baseline; baseline-source: first; }
+    @font-face { font-family: "Fixture Prose"; src: url("/fonts/cmunbx.ttf") format("truetype"); unicode-range: U+0000-00FF; }
+    @font-face { font-family: "Fixture Prose"; src: url("/fonts/cmunbx.ttf?subset=latin-ext") format("truetype"); unicode-range: U+0100-024F; }
+    [data-session-surface] .lh-prose { font-family: "Fixture Prose", serif; }
     </style></head><body><div id="bar"><button id="draw">Loading</button><button id="settings-open">Settings</button></div><aside id="sidebar">Fixture sidebar</aside><div id="settings" hidden><label>Dark mode ink color <input id="dark-ink"></label><label>Light mode ink color <input id="light-ink"></label><label>Image scale (%) <input id="image-scale" type="number"></label><p id="setting-error"></p><button id="blur-target">Done editing</button></div><script type="module" src="/fixture.js"></script></body></html>`;
   server = http.createServer((request, response) => {
     const url = new URL(request.url, "http://fixture");
@@ -281,6 +286,10 @@ try {
   await call("navigate", "practice", "practice", problem); await open(); await stroke(); const practiceInk = await ink();
   let result = await call("submit"); assert.equal(images(result).length, 1); assert.equal(await ink(), practiceInk); assert.equal(await label(), "Draw");
   result = await call("submit"); assert.equal(images(result).length, 0); assert.equal(await ink(), practiceInk);
+  await button("Clear"); assert.equal(await ink(), 0); assert.equal(await label(), "Draw");
+  assert.equal(images(await call("submit")).length, 0, "a cleared board has no image");
+  await button("Undo"); assert.equal(await ink(), practiceInk); assert.equal(await label(), "Draw");
+  assert.equal(images(await call("submit")).length, 0, "Undo restores the acknowledged board without resending");
   await stroke(-.2); result = await call("submit"); assert.equal(images(result).length, 1); assert.ok(await ink() > practiceInk);
   result = await call("submit"); assert.equal(images(result).length, 0);
   group("practice retains board/undo across submissions and sends only changed images");
@@ -349,7 +358,9 @@ try {
   await open(); assert.equal((await run(() => window.fixture.markdownLog)).length, logBefore); await stroke();
   const blankBackground = await bg(); await close(); await call("setInput", question); await open(); assert.equal(await bg(), blankBackground);
   await button("Clear"); await close(); await open(); assert.ok((await run(() => window.fixture.markdownLog)).length > logBefore);
-  group("unrevealed checks start blank; existing ink freezes the original blank reference");
+  assert.notEqual(await bg(), blankBackground, "closing after Clear captures the newly revealed reference");
+  assert.equal(await ink(), 0); assert.deepEqual(await editButtons(), [[true, "0.4"], [true, "0.4"]], "a fresh sheet cannot Undo the old Clear");
+  group("unrevealed checks start blank; existing ink freezes the original blank reference until close after Clear");
 
   await call("navigate", "custom", "teaching", { type: "plugin-question-answer", question: { occurrence: occurrence("q-custom"), questionId: "custom" } });
   await open(); await stroke(); result = await call("submit"); assert.equal(result.answer, false); assert.equal(result.answerImages.length, 1); assert.equal(await ink(), 0);
@@ -447,7 +458,11 @@ try {
   assert.ok(await ink() > committedInk, "the held stroke still commits");
   await button("Undo"); assert.equal(await ink(), committedInk, "neither blocked command removed the earlier stroke");
   await button("Clear"); assert.equal(await ink(), 0);
-  assert.deepEqual(await editButtons(), [[true, "0.4"], [true, "0.4"]], "clearing restores the normal disabled appearance");
+  assert.deepEqual(await editButtons(), [[false, "1"], [true, "0.4"]], "Clear disables itself; Undo stays available");
+  await button("Undo"); assert.equal(await ink(), committedInk, "Undo brings the cleared ink back");
+  assert.deepEqual(await editButtons(), available, "both commands are available again after undoing Clear");
+  await button("Undo"); assert.equal(await ink(), 0);
+  assert.deepEqual(await editButtons(), [[true, "0.4"], [true, "0.4"]], "an empty history restores the normal disabled appearance");
   group("Undo and Clear stay visually steady but disabled during a stroke");
 
   const firstPen = await page.createCDPSession();
@@ -468,6 +483,17 @@ try {
   group("a pressure gap during the first pen gesture keeps editing controls dim until release");
 
   const activeBox = await (await page.$(".drawing-pad-ink")).boundingBox();
+  const clearedButtons = [[false, "1"], [true, "0.4"]], lockedClearedButtons = [[true, "1"], [true, "0.4"]];
+  await page.mouse.move(activeBox.x + activeBox.width * .3, activeBox.y + activeBox.height * .7);
+  await page.mouse.down({ button: "right" });
+  assert.deepEqual(await editButtons(), lockedClearedButtons, "panning after Clear must not brighten Clear");
+  await page.mouse.up({ button: "right" }); assert.deepEqual(await editButtons(), clearedButtons);
+  await page.mouse.down();
+  await page.mouse.move(activeBox.x + activeBox.width * .5, activeBox.y + activeBox.height * .75, { steps: 8 });
+  assert.deepEqual(await editButtons(), lockedClearedButtons, "drawing after Clear must not brighten Clear before release");
+  await page.mouse.up(); assert.deepEqual(await editButtons(), available);
+  await button("Undo"); assert.equal(await ink(), 0); assert.deepEqual(await editButtons(), clearedButtons);
+  group("a cleared sheet maintains each button's pre-gesture opacity during pan and drawing");
   await page.mouse.move(activeBox.x + activeBox.width * .3, activeBox.y + activeBox.height * .7); await page.mouse.down();
   await page.mouse.move(activeBox.x + activeBox.width * .5, activeBox.y + activeBox.height * .75, { steps: 8 });
   await call("replayContent"); await page.mouse.up(); await waitForSheet(); assert.ok(await ink() > 100);
@@ -527,6 +553,23 @@ try {
   assert.equal(images(await call("submit", { accept: false }))[0].data, dotImage);
   await call("ack"); assert.equal(await ink(), 0); assert.equal(await label(), "Draw");
   group("blank sheets export only ink bounds; panning cannot invalidate a pending teaching acceptance");
+
+  await call("navigate", "focus-after-empty", "teaching", question); await open();
+  const clickTool = async label => {
+    const handle = await page.evaluateHandle(label => [...document.querySelectorAll(".drawing-pad-tools button")]
+      .find(button => (button.getAttribute("aria-label") ?? button.textContent) === label), label);
+    await handle.asElement().click();
+  };
+  const focused = () => run(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.className);
+  await stroke(); await stroke(.05); await page.focus('.drawing-pad-tools button[aria-label="Undo"]'); await page.keyboard.press("Enter");
+  assert.equal(await focused(), "Undo", "an Undo that leaves ink keeps keyboard focus on Undo");
+  await clickTool("Undo"); assert.equal(await focused(), "Drawing sheet");
+  await chord("h", true); assert.equal(await selectedTool(), "Hand"); await button("Pen");
+  await stroke(); const beforeClear = await ink(); await clickTool("Clear"); assert.equal(await focused(), "Drawing sheet");
+  await chord("z"); assert.equal(await ink(), beforeClear, "Mod+Z immediately after Clear brings the ink back without refocusing");
+  await clickTool("Clear"); assert.equal(await focused(), "Drawing sheet");
+  await chord("e", true); assert.equal(await selectedTool(), "Eraser"); await button("Pen");
+  group("Undo/Clear keep focus while enabled and hand it to the sheet once they disable themselves, so shortcuts keep working");
 
   await page.setViewport({ width: 1200, height: 800, deviceScaleFactor: 2 });
   await call("navigate", "retina-world", "teaching", question); await open();
@@ -1018,6 +1061,96 @@ try {
   const replacementPNG = images(await call("submit", { accept: false }))[0]; assert.ok(replacementPNG);
   await assertPalettePNG(replacementPNG.data, [239, 241, 245], [0, 0, 0], [76, 79, 105]);
   group("DP-IR-2: a new problem's fresh light raster/black ink are atomic even while an obsolete original-reference repaint remains pending");
+
+  const raster = src => page.evaluate(async src => {
+    const image = new Image(); image.src = src; await image.decode();
+    const canvas = Object.assign(document.createElement("canvas"), { width: image.naturalWidth, height: image.naturalHeight });
+    const context = canvas.getContext("2d"); context.drawImage(image, 0, 0);
+    const { data, width, height } = context.getImageData(0, 0, canvas.width, canvas.height);
+    return { width, height, data: [...data] };
+  }, src);
+  const rasterDiff = async (a, b) => {
+    const [x, y] = [await raster(a), await raster(b)];
+    if (x.width !== y.width || x.height !== y.height) return `${x.width}x${x.height} vs ${y.width}x${y.height}`;
+    let differing = 0;
+    for (let i = 0; i < x.data.length; i += 4) if (x.data[i] !== y.data[i] || x.data[i + 1] !== y.data[i + 1] || x.data[i + 2] !== y.data[i + 2]) differing++;
+    return differing;
+  };
+  await page.reload({ waitUntil: "networkidle0" }); await page.waitForFunction(() => window.fixtureReady);
+  await run(() => document.querySelector("[data-session-surface-region]").setAttribute("data-session-surface", ""));
+  const sentences = { ...question, question: { ...question.question, id: "sentences", question: "What changes in the second sentence?",
+    options: [{ value: "a", label: "The word order changes; Bharata now sees Rāma." }, { value: "b", label: "The word order changes; Rāma still sees Bharata." }] } };
+  await call("navigate", "cold-fonts", "teaching", sentences);
+  await open(); await close(); await open(); const cachedReference = await bg(); await close();
+  await run(() => { window.fixture.coldFonts = true; }); await open(); const coldReference = await bg(); await close();
+  await run(() => { window.fixture.coldFonts = false; });
+  assert.ok(await run(() => window.fixture.coldFontFetches) > 0, "the uncached-font reference fetched its font under a fresh URL");
+  assert.equal(await rasterDiff(coldReference, cachedReference), 0, "pixels differing between the uncached-font and cached-font references");
+  group("reference fonts the renderer has never loaded draw the same reference as cached ones, so option labels keep their lines");
+
+  const inlineMath = { ...question, question: { ...question.question, id: "inline-math", question: "Where does the formula sit?",
+    options: [{ value: "a", label: "HH $\\color{red}{\\mathrm{HH}}$ HH" }, { value: "b", label: "Plain text." }] } };
+  await call("navigate", "inline-math", "teaching", inlineMath); await open();
+  const { width, height, data } = await raster(await bg()); await close();
+  await run(() => document.querySelector("[data-session-surface-region]").removeAttribute("data-session-surface"));
+  const rgb = (x, y) => data.slice((y * width + x) * 4, (y * width + x) * 4 + 3);
+  let left = width, right = -1, top = height, formulaBottom = -1, textBottom = -1;
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const [r, g, b] = rgb(x, y);
+    if (r > 150 && g < 90 && b < 90) { left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); formulaBottom = Math.max(formulaBottom, y); }
+  }
+  assert.ok(formulaBottom > 0, "the red formula is in the reference");
+  for (let y = Math.max(0, top - 12); y < Math.min(height, formulaBottom + 12); y++)
+    for (let x = Math.max(0, left - 40); x < Math.min(width, right + 40); x++) {
+      if (x >= left - 2 && x <= right + 2) continue;
+      const [r, g, b] = rgb(x, y); if (r > 150 && g > 150 && b > 150) textBottom = Math.max(textBottom, y);
+    }
+  assert.ok(textBottom > 0, "the text beside the formula is in the reference");
+  assert.ok(Math.abs(formulaBottom - textBottom) <= 1, `inline math ends at row ${formulaBottom}, the text beside it at row ${textBottom}`);
+  group("inline math in the reference sits on the text baseline under the host's baseline-source rule");
+
+  await call("navigate", "grown-reference", "teaching", question);
+  await run(() => { window.fixture.holdDecode = true; }); await page.click("#draw");
+  await page.waitForFunction(() => window.fixture.pendingDecodes() > 0);
+  const optionRightGaps = await run(() => [...document.querySelectorAll(".drawing-pad-reference-option-label")].map(label => {
+    const body = label.parentElement, row = body.parentElement, style = getComputedStyle(row);
+    const contentRight = row.getBoundingClientRect().right - parseFloat(style.borderRightWidth) - parseFloat(style.paddingRight);
+    return contentRight - body.getBoundingClientRect().right;
+  }));
+  assert.equal(optionRightGaps.length, question.question.options.length);
+  assert.ok(optionRightGaps.every(gap => Math.abs(gap) <= 1), `option bodies must fill the row, remaining gaps: ${optionRightGaps}`);
+  group("short option labels have room to reflow within the full option body");
+  const serializedHeight = await run(() => {
+    const reference = document.querySelector(".drawing-pad-reference"), height = reference.scrollHeight;
+    reference.append(Object.assign(document.createElement("div"), { style: "height:120px" }));
+    return height;
+  });
+  await run(() => { window.fixture.holdDecode = false; window.fixture.releaseDecodes(); }); await waitForSheet();
+  assert.equal((await raster(await bg())).height, serializedHeight, "reference height after it grew past its serialized size");
+  await close();
+  group("a reference that grows after it was serialized keeps the serialized size instead of stretching");
+
+  await run(() => document.querySelector("[data-session-surface-region]").setAttribute("data-session-surface", ""));
+  const longFormula = { ...question, question: { ...question.question, id: "recolor-scope", question: "Does the formula keep its line?",
+    options: [{ value: "a", label: `$${"x = ".repeat(40)}x$` }, { value: "b", label: "Plain text." }] } };
+  await call("navigate", "recolor-scope", "teaching", longFormula); await open(); await stroke();
+  const darkReference = await bg(); await call("setTheme", "light");
+  await page.waitForFunction(previous => document.querySelector(".drawing-pad-background")?.src !== previous, { timeout: 30000 }, darkReference); await waitForSheet();
+  const inkRows = ({ width, height, data }) => {
+    const counts = new Map();
+    for (let i = 0; i < data.length; i += 4) { const key = `${data[i]},${data[i + 1]},${data[i + 2]}`; counts.set(key, (counts.get(key) ?? 0) + 1); }
+    const paper = [...counts].sort((a, b) => b[1] - a[1])[0][0].split(",").map(Number), rows = new Set();
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      if (Math.abs(data[i] - paper[0]) + Math.abs(data[i + 1] - paper[1]) + Math.abs(data[i + 2] - paper[2]) > 160) { rows.add(y); break; }
+    }
+    return rows;
+  };
+  const [darkRows, lightRows] = [inkRows(await raster(darkReference)), inkRows(await raster(await bg()))];
+  const unmatchedRows = [...darkRows].filter(y => !lightRows.has(y)).length + [...lightRows].filter(y => !darkRows.has(y)).length;
+  await close(); await run(() => document.querySelector("[data-session-surface-region]").removeAttribute("data-session-surface"));
+  assert.ok(unmatchedRows <= 2, `${unmatchedRows} rows hold ink in only one of the dark (${darkRows.size} rows) and light (${lightRows.size} rows) references`);
+  group("a theme change re-renders the reference under the session page's reading rules, so the recolored reference keeps the original layout");
   assert.deepEqual(await run(() => window.fixture.errors), []); assert.deepEqual(denied, []); assert.deepEqual(errors, []);
   await call("dispose"); assert.equal(await page.$("#pad"), null);
   await page.reload({ waitUntil: "networkidle0" }); await page.waitForFunction(() => window.fixtureReady); await open(); assert.equal(await ink(), 0);

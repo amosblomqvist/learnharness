@@ -1,15 +1,15 @@
 "use client";
 
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { MaximizeIcon, MinusIcon, PlusIcon, XIcon } from "lucide-react";
+import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
+import { MaximizeIcon, MinusIcon, PlusIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { fitGraphView, fitZoomFor, zoomedGraphView, type Viewport } from "@/components/pan-zoom";
-import { renderMermaid } from "@/components/mermaid-render";
-import { useAppearance } from "@/components/settings/appearance";
+import { renderMermaid, resolvedChartFont } from "@/components/mermaid-render";
 import { MermaidError } from "@/components/mermaid-error";
 import { Hint } from "@/components/ui/hint";
 import { SvgImage } from "@/components/artifacts/svg-image";
-import { InteractionLayerOwner, useInteractionLayer } from "./interaction-layers";
+import { InteractionLayerOwner } from "./interaction-layers";
+import { PageSurfaceFrame, usePageSurfaceLayer } from "./page-surface-frame";
 
 /**
  * SESSION-SCOPED OVERLAYS (owner wave, 2026-09-19): the "fullscreen"
@@ -74,14 +74,48 @@ export function chartSize(svg: string): { w: number; h: number } {
 	return { w: 600, h: 400 };
 }
 
+/** Resolved reading font stack after mount plus a font-load epoch counter, so
+ *  Pele measures the chart's own container font and re-measures when webfonts
+ *  finish loading even if the CSS font-family string did not change. */
+export function useChartFont(targetRef?: RefObject<Element | null>): { fontFamily: string | undefined; fontEpoch: number } {
+	const [state, setState] = useState<{ fontFamily: string | undefined; fontEpoch: number }>({
+		fontFamily: undefined,
+		fontEpoch: 0,
+	});
+	useEffect(() => {
+		const refresh = (bumpEpoch = false) => {
+			const next = resolvedChartFont(targetRef?.current);
+			setState((prev) => {
+				const epoch = bumpEpoch ? prev.fontEpoch + 1 : prev.fontEpoch;
+				return prev.fontFamily === next && prev.fontEpoch === epoch ? prev : { fontFamily: next, fontEpoch: epoch };
+			});
+		};
+		refresh(false);
+		let cancelled = false;
+		const onFontsLoaded = () => {
+			if (!cancelled) refresh(true);
+		};
+		void document.fonts?.ready.then(onFontsLoaded);
+		document.fonts?.addEventListener?.("loadingdone", onFontsLoaded);
+		const observer = typeof MutationObserver !== "undefined" ? new MutationObserver(() => refresh(false)) : null;
+		observer?.observe(document.documentElement, { attributes: true, attributeFilter: ["style", "class"] });
+		return () => {
+			cancelled = true;
+			document.fonts?.removeEventListener?.("loadingdone", onFontsLoaded);
+			observer?.disconnect();
+		};
+	}, [targetRef]);
+	return state;
+}
+
 /** The diagram focus: the chart at natural size inside a pan/zoom viewport
  *  (the plan popup's fit-floor semantics — fitGraphView/zoomedGraphView in
- *  pan-zoom.ts), Esc/X close. Renders its own copy of the chart (mermaid
- *  ids are per-render), not the injected inline svg. FIGURE MODE
- *  (2026-10-07): pass a raw `svg` instead of a mermaid `chart` — the same
- *  shell then focuses a figure card's svg on a white stage, with the
- *  caller's invert state carried over (the filter rides the white stage,
- *  exactly like the in-card holder). */
+ *  pan-zoom.ts), Esc/X close. Renders its own copy of the chart synchronously
+ *  via pele (with a per-instance idPrefix to avoid SVG ID collisions), not the
+ *  injected inline svg. FIGURE MODE (2026-10-07): pass a raw `svg` instead of
+ *  a mermaid `chart` — the same shell then focuses a figure card's svg on a
+ *  white stage, with the caller's invert state carried over (the filter rides
+ *  the white stage, exactly like the in-card holder). */
 export function MermaidOverlay({
 	chart,
 	svg: rawSvg,
@@ -95,41 +129,22 @@ export function MermaidOverlay({
 	inverted?: boolean;
 	onClose: () => void;
 }) {
-	// ── chart render (own instance, own ids); figure mode uses the raw svg ──
-	const [svg, setSvg] = useState<string | null>(rawSvg ?? null);
-	const [error, setError] = useState<string | null>(null);
-	const [attempt, setAttempt] = useState(0);
-	const { resolvedMode } = useAppearance();
-	useEffect(() => {
-		if (image) {
-			setSvg(null);
-			setError(null);
-			return;
-		}
-		if (rawSvg !== undefined) {
-			setSvg(rawSvg);
-			setError(null);
-			return;
-		}
-		if (chart === undefined) return;
-		let cancelled = false;
-		setSvg(null);
-		setError(null);
-		renderMermaid(chart, resolvedMode)
-			.then((s) => {
-				if (!cancelled) setSvg(s);
-			})
-			.catch((e) => {
-				if (!cancelled) setError(e instanceof Error ? e.message : String(e));
-			});
-		return () => {
-			cancelled = true;
-		};
-	}, [rawSvg, chart, image, attempt, resolvedMode]);
-
+	// ── chart render (synchronous via pele); figure mode uses the raw svg ──
 	const rootRef = useRef<HTMLDivElement>(null);
-	const layer = useInteractionLayer({
-		kind: "view", enabled: true, rootRef,
+	const chartId = useId();
+	const [attempt, setAttempt] = useState(0);
+	const { fontFamily: chartFont, fontEpoch } = useChartFont(rootRef);
+	const diagram = useMemo(() => {
+		if (image || rawSvg !== undefined || chart === undefined) return null;
+		void attempt;
+		void fontEpoch;
+		return renderMermaid(chart, chartFont, `ov-${chartId}`);
+	}, [image, rawSvg, chart, chartFont, fontEpoch, chartId, attempt]);
+	const svg = image ? null : rawSvg !== undefined ? rawSvg : (diagram?.svg ?? null);
+	const error = image || rawSvg !== undefined ? null : (diagram?.error ?? null);
+
+	const layer = usePageSurfaceLayer({
+		enabled: true, rootRef,
 		onClose: () => { onClose(); return "closed"; },
 	});
 
@@ -221,33 +236,12 @@ export function MermaidOverlay({
 
 	return (
 		<InteractionLayerOwner.Provider value={layer.id}>
-		<div
-			ref={rootRef}
-			data-testid="mermaid-overlay"
-			// SESSION-SCOPED (not fixed): mounts absolute inside the chat
-			// page's session-area div — below the drag bar, right of the
-			// sidebar. 80% + blur: the transcript ghosts through (owner
-			// decision, 2026-09-19).
-			className="pointer-events-auto absolute inset-0 z-40 flex flex-col bg-background/80 p-4 backdrop-blur-sm"
-			// Ranked inside the session's bounded view stack, below app modals.
-			style={{ zIndex: 100 + layer.order }}
-			role="region"
-			aria-label={`${mediaName} focus`}
-		>
-			<div className="mb-2 flex items-center gap-2">
+		<PageSurfaceFrame ref={rootRef} data-testid="mermaid-overlay" className="p-4" zIndex={layer.zIndex}
+			role="region" aria-label={`${mediaName} focus`}
+			cornerClose={{ onClose, testId: "mermaid-overlay-close", wrap: button => <Hint label="Close" binding="escape" side="left">{button}</Hint> }}>
+			<div className="mb-2 flex min-h-7 items-center gap-2 pr-6">
 				<span className="text-sm font-medium">{mediaName}</span>
 				<span className="text-xs text-muted-foreground">from this lesson</span>
-				<Hint label="Close" binding="escape" side="left">
-<button
-					type="button"
-					onClick={onClose}
-					aria-label="Close"
-					data-testid="mermaid-overlay-close"
-					className="ml-auto rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-				>
-					<XIcon className="size-4" />
-				</button>
-</Hint>
 			</div>
 			<div
 				ref={viewportRef}
@@ -349,7 +343,7 @@ export function MermaidOverlay({
 					</div>
 				)}
 			</div>
-		</div>
+		</PageSurfaceFrame>
 		</InteractionLayerOwner.Provider>
 	);
 }
