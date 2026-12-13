@@ -14,6 +14,7 @@ import { compile } from "tailwindcss";
 import {
 	BUILTIN_THEMES,
 	DEFAULT_THEME,
+	nextThemeSlot,
 	parseHex,
 	parseThemeFile,
 	resolveStyle,
@@ -108,6 +109,15 @@ describe("theme files — the import validator", () => {
 		assert.equal(themeIdFromName("!!!"), "");
 		assert.equal(themeIdFromName(`${"a".repeat(63)} b`), "a".repeat(63), "trim after truncation");
 		assert.equal(themeIdFromName("a".repeat(100)), "a".repeat(64));
+	});
+
+	it("a numbered slot keeps its id within 64 chars and strips a hyphen the cut leaves", () => {
+		const taken = (id: string) => (slot: { id: string }) => slot.id === id;
+		const long = nextThemeSlot("a".repeat(63) + " b", taken("a".repeat(63)));
+		assert.equal(long.id, `${"a".repeat(62)}-2`);
+		assert.equal(long.id.length, 64);
+		const hyphen = nextThemeSlot("a".repeat(61) + " b", taken("a".repeat(61) + "-b"));
+		assert.equal(hyphen.id, `${"a".repeat(61)}-2`);
 	});
 });
 

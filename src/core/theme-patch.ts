@@ -19,7 +19,7 @@
  * an edit can never store what an import would refuse. Pure.
  */
 
-import { parseThemeFile, THEME_COLOR_KEYS, type ThemeFile } from "./themes.ts";
+import { FONT_NAME_MAX, parseThemeFile, THEME_COLOR_KEYS, THEME_NAME_MAX, type ThemeFile } from "./themes.ts";
 
 export type ThemeResetPath =
 	| "mode"
@@ -90,6 +90,16 @@ export function parseThemePatch(raw: unknown): { ok: true; patch: ThemePatch } |
  *  (the basedOn theme; null = none, which makes any reset an error). */
 export function applyThemePatch(theme: ThemeFile, patch: ThemePatch, base: ThemeFile | null): { ok: true; theme: ThemeFile } | { ok: false; error: string } {
 	if (patch.reset.length > 0 && !base) return { ok: false, error: "reset needs a theme based on a preset that still exists" };
+	// Length caps guard what this edit writes; an over-long value already on disk still loads.
+	if (typeof patch.name === "string" && patch.name.trim().length > THEME_NAME_MAX) {
+		return { ok: false, error: `name must be at most ${THEME_NAME_MAX} characters` };
+	}
+	if (typeof patch.fonts?.ui === "string" && patch.fonts.ui.length > FONT_NAME_MAX) {
+		return { ok: false, error: `fonts.ui must be at most ${FONT_NAME_MAX} characters` };
+	}
+	if (typeof patch.fonts?.reading === "string" && patch.fonts.reading.length > FONT_NAME_MAX) {
+		return { ok: false, error: `fonts.reading must be at most ${FONT_NAME_MAX} characters` };
+	}
 	const draft = {
 		...theme,
 		colors: { ...theme.colors, ...patch.colors },
@@ -103,5 +113,5 @@ export function applyThemePatch(theme: ThemeFile, patch: ThemePatch, base: Theme
 		if (key) draft[group!] = { ...(draft[group!] as Record<string, unknown>), [key]: (base![group as "colors" | "fonts"] as Record<string, unknown>)[key] };
 		else draft[path] = base![path as "mode"];
 	}
-	return parseThemeFile(draft);
+	return parseThemeFile(draft, false);
 }

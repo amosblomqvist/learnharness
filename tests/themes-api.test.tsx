@@ -368,19 +368,40 @@ describe("PATCH /api/themes/[id] edits a theme, copying presets first", () => {
 		assert.equal(active(), second.id);
 	});
 
-	it("length caps guard writes only: an over-long file already on disk loads, an 81-char rename is 400", async () => {
+	const LONG_NAME = `Long ${"n".repeat(76)}`;
+	/** An 81-char name and a 201-char font, written straight to disk as "long". */
+	const writeOverCapTheme = () => {
 		const mocha = BUILTIN_THEMES.find((t) => t.id === "catppuccin-mocha")!;
 		const { id: _id, builtin: _builtin, ...file } = mocha;
-		const name = `Long ${"n".repeat(76)}`;
-		const font = "f".repeat(201);
 		fs.mkdirSync(THEMES_DIR, { recursive: true });
-		fs.writeFileSync(path.join(THEMES_DIR, "long.json"), JSON.stringify({ ...file, name, fonts: { ui: font, reading: null } }));
+		fs.writeFileSync(path.join(THEMES_DIR, "long.json"), JSON.stringify({ ...file, name: LONG_NAME, fonts: { ui: "f".repeat(201), reading: null } }));
+	};
+
+	it("length caps guard writes only: an over-long file already on disk loads, an 81-char rename is 400", async () => {
+		writeOverCapTheme();
 		const loaded = (await list()).find((t) => t.id === "long");
-		assert.equal(loaded?.name, name);
-		assert.equal(loaded?.fonts.ui, font);
-		const res = await patch("long", { name: `${name}x` });
+		assert.equal(loaded?.name, LONG_NAME);
+		assert.equal(loaded?.fonts.ui, "f".repeat(201));
+		const res = await patch("long", { name: `${LONG_NAME}x` });
 		assert.equal(res.status, 400);
-		assert.equal(themeStore.readTheme("long")!.name, name);
+		assert.equal(themeStore.readTheme("long")!.name, LONG_NAME);
+	});
+
+	it("an edit that leaves an over-long name and font on disk alone is 200 and keeps them", async () => {
+		writeOverCapTheme();
+		const res = await patch("long", { colors: { background: "#000000" } });
+		assert.equal(res.status, 200);
+		const saved = themeStore.readTheme("long")!;
+		assert.equal(saved.colors.background, "#000000");
+		assert.equal(saved.name.length, 81);
+		assert.equal(saved.fonts.ui?.length, 201);
+	});
+
+	it("an edit that sets a 201-char font is 400 and writes nothing", async () => {
+		writeOverCapTheme();
+		const res = await patch("long", { fonts: { ui: "g".repeat(201) } });
+		assert.equal(res.status, 400);
+		assert.equal(themeStore.readTheme("long")!.fonts.ui?.length, 201);
 	});
 
 	it("a rename to a taken name (any case or padding, builtin or custom) is 400 and writes nothing", async () => {
