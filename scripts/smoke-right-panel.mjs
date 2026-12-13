@@ -484,8 +484,7 @@ try {
 	await click(`${dock} [data-kbdrow="0"]`);
 	const nativeQuestionState = () => page.$eval(dock, root => ({ checked: [...root.querySelectorAll('[role="radio"]')].map(node => node.getAttribute('aria-checked')), rail: root.querySelector('[data-testid="confidence-slider"]')?.getAttribute('aria-valuetext') }));
 	const nativeBefore = await nativeQuestionState();
-	assert.equal(await page.$eval(`${dock} [data-kbdrow="0"] kbd`, e => e.textContent), "1", "native numeric hint preserved");
-	assert.equal(await page.$eval(`${dock} [data-kbdrow="1"] kbd`, e => e.textContent), "2");
+	assert.equal(await page.$eval(dock, root => root.querySelectorAll('[data-kbdrow] kbd').length), 0, "no visible number hints on native question rows");
 	await visible(calculator);
 	const blurOnKey = key => page.$eval(calculator, (button, key) => {
 		button.focus();
