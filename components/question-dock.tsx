@@ -1134,9 +1134,19 @@ function QuestionDockForm({
 								{compactionRunning ? "compacting session…" : "↵ submits · ⇧↵ newline"}
 						</span>
 						<Button
+							type="button"
+							variant="ghost"
+							data-testid="question-skip"
+							disabled={compactionRunning}
+							onClick={() => window.dispatchEvent(new CustomEvent("lh:kbd-abort-turn"))}
+							className="ml-auto h-9 rounded-[6px] px-3 text-sm font-medium text-muted-foreground"
+						>
+							Skip
+						</Button>
+						<Button
 							type="submit"
 							disabled={!canSubmit || compactionRunning || preparing}
-							className="ml-auto h-9 rounded-[6px] px-3.5 text-sm font-medium"
+							className="h-9 rounded-[6px] px-3.5 text-sm font-medium"
 						>
 							Submit answer
 						</Button>
