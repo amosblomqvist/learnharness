@@ -175,7 +175,7 @@ describe("learner image source safety", () => {
 		let job: JobRecord | undefined;
 		let spawned = 0;
 		const store = { findJobByToolCallId: () => job, createJob: (input: object) => job = { ...input, id: "job_same" } as JobRecord } as unknown as JobStore;
-		const tools = jobTools({ chatId: "x", jobStore: store, spawn: () => spawned++ });
+		const tools = jobTools({ chatId: "x", jobStore: store, spawn: () => { spawned++; } });
 		const p = await file("idempotent.png", picture());
 		const a = await tools.visual!.execute("same", { brief: "mark it", image: p });
 		assert.deepEqual(job?.input, { brief: "mark it", image: p });
@@ -194,7 +194,7 @@ describe("learner image source safety", () => {
 				return { ...record, id: `job_${saved.length}` } as JobRecord;
 			},
 		} as unknown as JobStore;
-		const tools = jobTools({ chatId: "x", jobStore: store, spawn: (_job, input) => inputs.push(input) });
+		const tools = jobTools({ chatId: "x", jobStore: store, spawn: (_job, input) => { inputs.push(input); } });
 		for (const [id, image] of [["empty", ""], ["spaces", " \t\n"]] as const) {
 			const args = { brief: "draw it", image };
 			await tools.visual!.execute(id, args);

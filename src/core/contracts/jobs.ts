@@ -39,6 +39,10 @@ export interface JobRecord {
 	toolCallId: string;
 	/** Dispatch-time arguments, saved before spawn. Older jobs resolve from history. */
 	input?: unknown;
+	/** True when an inline-awaited tool call (pdf) delivers the outcome in the
+	 * active turn instead of queueing a separate background steer. Cleared if
+	 * crash recovery respawns an orphaned job in the background. */
+	inline?: boolean;
 	/** Session-owned delivery, independent of the worker's terminal outcome.
 	 * A failure notice uses error text, never an invented result or learner abort.
 	 * Absent on legacy records: old terminal jobs must never be replayed. */
@@ -173,18 +177,23 @@ export function accumulateJobUsage(
  *
  *  3. Dispatch saves input on the job before spawn. On completion the
  *     runner saves result + terminal worker status + pending delivery in
- *     one job update, then queues buildSubagentSteer WITHOUT waiting for
- *     delivery. The native custom marker's content is model-facing text;
- *     details carry the full artifact payload for the UI. Worker resources
- *     are released even if a question keeps the result pending indefinitely.
- *     Only computing workers appear in Background agents or accept abort.
+ *     one job update. Background kinds (research / demo / visual) then
+ *     queue buildSubagentSteer WITHOUT waiting for delivery; inline-awaited
+ *     pdf skips the immediate steer and keeps delivery "pending" until the
+ *     active turn durably persists the toolResult (so a crash before turn
+ *     save still recovers the brief). The native custom marker's content is
+ *     model-facing text; details carry the full artifact payload for the UI.
+ *     Worker resources are released even if a question keeps the result
+ *     pending indefinitely. Only computing workers appear in Background
+ *     agents or accept abort.
  *
  *  4. Session delivery owns one registry entry per deterministic steer ID,
  *     including while a wake is in flight or a 409/403 returns its cargo.
  *     A live agent takes it via pi steering; registration restores saved
  *     pending jobs before the answer run's first poll. Otherwise the idle
  *     wake uses the normal turn composition and respects pending questions,
- *     dismissal, and background consent. A saved transcript marker completes
+ *     dismissal, and background consent. A saved transcript marker (or, for
+ *     inline pdf, a saved toolResult carrying that jobId) completes
  *     delivery; HTTP 200 or streamed visibility alone does not.
  *
  *     Failed starts remain quietly pending until a learner run or restart
@@ -195,10 +204,12 @@ export function accumulateJobUsage(
  *     delivery metadata remain untouched. Session deletion discards pending
  *     deliveries rather than treating them as running work.
  *
- *  5. No pending job parts ever exist, so the composer never gates on jobs
- *     (the learner can interject mid-job; the steer queues behind their
- *     turn) and job tool outputs never trigger the client-side
- *     sendAutomatically continuation — that mechanism stays quiz/ask-only.
+ *  5. Background job calls (research / demo / visual) resolve immediately
+ *     so the composer never gates on them (the learner can interject
+ *     mid-job; the steer queues behind their turn) and job tool outputs
+ *     never trigger client-side sendAutomatically continuation — that
+ *     mechanism stays quiz/ask-only. Inline pdf calls run within the active
+ *     turn and can be cancelled via Stop or the job's abort control.
  */
 
 export interface ResearchToolInput {

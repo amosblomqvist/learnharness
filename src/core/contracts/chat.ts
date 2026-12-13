@@ -361,6 +361,7 @@ export interface ArtifactPartProps {
 		toolCallId: string;
 		input?: unknown;
 		output?: unknown;
+		errorText?: string;
 		/** The pose-side fold (owner round 17): the whole problem-call
 		 * arguments joined onto the conclude part by projectView — the
 		 * observability drawer's data. */

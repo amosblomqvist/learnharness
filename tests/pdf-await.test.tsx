@@ -738,6 +738,24 @@ describe("issue #1315: awaited PDF reading agents", () => {
 		assert.match(abortedHtml, /job-aborted-badge/);
 		assert.match(abortedHtml, /aborted by the learner/);
 
+		// Pressing Stop mid-read settles the part as output-error ("Operation aborted");
+		// PdfJobCard still renders AbortedBadge both live and after reload.
+		const stopErrorHtml = renderToStaticMarkup(
+			<JobsContext.Provider value={[{ ...runningJob, status: "error", error: "Aborted by learner", delivery: { kind: "abort", status: "delivered" } }]}>
+				<PdfJobCard part={{ type: "tool-pdf", state: "output-error", toolCallId: "call-ui-1", input: {}, errorText: "Operation aborted" }} />
+			</JobsContext.Provider>,
+		);
+		assert.match(stopErrorHtml, /job-aborted-badge/);
+		assert.match(stopErrorHtml, /aborted by the learner/);
+
+		// Admission path error (not an abort) does not falsely render AbortedBadge.
+		const admissionErrorHtml = renderToStaticMarkup(
+			<JobsContext.Provider value={[]}>
+				<PdfJobCard part={{ type: "tool-pdf", state: "output-error", toolCallId: "call-ui-missing", input: {}, errorText: "Cannot open PDF /gone.pdf: no such file" }} />
+			</JobsContext.Provider>,
+		);
+		assert.equal(admissionErrorHtml, "");
+
 		const byokResult: PdfResult = {
 			path: "/tmp/doc.pdf",
 			question: "q",
@@ -777,5 +795,92 @@ describe("issue #1315: awaited PDF reading agents", () => {
 		const result = await tools.pdf!.execute!("call-no-timeout", { path: PDF_FIXTURE, question: "q" });
 		assert.equal(result.isError, undefined);
 		assert.match((result.content[0] as { text: string }).text, /Completed past toolTimeoutMs \(p\. 1\)\./);
+	});
+
+	it("reused tool-call ids never return an earlier PDF or research brief", async () => {
+		const chatId = createChat("lesson", true);
+		const runner = createJobRunner({ chatStore, jobStore, deliver: async () => {} });
+		// Seed a prior research job using the same raw provider id "call_0".
+		const researchJob = jobStore.createJob({
+			kind: "research",
+			chatId,
+			toolCallId: "call_0",
+			input: { question: "unrelated research" },
+		});
+		createdJobs.push(researchJob.id);
+		jobStore.updateJob(researchJob.id, {
+			status: "done",
+			activity: "finished",
+			result: { brief: "RESEARCH-BRIEF: unrelated", sources: [] },
+			delivery: { kind: "result", status: "delivered" },
+		});
+
+		const tools = createTeacherTools({
+			chatId,
+			chatStore,
+			jobStore,
+			spawn: (job, input, opts) => {
+				createdJobs.push(job.id);
+				return runner.runJob(job.id, input, opts);
+			},
+		});
+		let seen = "";
+		const ask = async (question: string, brief: string) => {
+			pdfModelOverride.current = fauxEngine([
+				fauxAssistantMessage([fauxToolCall("pdf_extract", { pages: "1" }, { id: "pe" })], { stopReason: "toolUse" }),
+				fauxAssistantMessage([fauxText(brief)]),
+			]);
+			// Some providers restart ids every response, so both turns send call_0.
+			const teacher = fauxEngine([
+				fauxAssistantMessage([fauxToolCall("pdf", { path: PDF_FIXTURE, question }, { id: "call_0" })], { stopReason: "toolUse" }),
+				((context: { messages: Array<{ role: string; content: unknown }> }) => {
+					seen = JSON.stringify([...context.messages].reverse().find((m) => m.role === "toolResult")?.content);
+					return fauxAssistantMessage([fauxText("ok")]);
+				}) as unknown as FauxResponseStep,
+			]);
+			await drainTurn(post(chatId, { type: "text", text: question }), (opts) =>
+				createTeacherAgent(undefined, { engine: teacher, tools, messages: opts.messages }));
+		};
+		await ask("What is chapter 1 about?", "BRIEF-A: limits (p. 1).");
+		assert.ok(seen.includes("BRIEF-A"), `first question should see BRIEF-A, got: ${seen.slice(0, 200)}`);
+		assert.ok(!seen.includes("RESEARCH-BRIEF"), `first question leaked research brief: ${seen.slice(0, 200)}`);
+
+		await ask("What is chapter 3 about?", "BRIEF-B: integrals (p. 3).");
+		assert.ok(seen.includes("BRIEF-B"), `second question should see BRIEF-B, got: ${seen.slice(0, 200)}`);
+		assert.ok(!seen.includes("BRIEF-A"), `second question got the first brief: ${seen.slice(0, 200)}`);
+	});
+
+	it("finished briefs stay owed when the turn dies unsaved", async () => {
+		const chatId = createChat("lesson", true);
+		const runner = createJobRunner({ chatStore, jobStore, deliver: async () => {} });
+		const tools = createTeacherTools({
+			chatId,
+			chatStore,
+			jobStore,
+			spawn: (job, input, opts) => {
+				createdJobs.push(job.id);
+				return runner.runJob(job.id, input, opts);
+			},
+		});
+		pdfModelOverride.current = fauxEngine([
+			fauxAssistantMessage([fauxToolCall("pdf_extract", { pages: "1" }, { id: "pe" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxText("BRIEF-F1: integral of x is x^2/2 (p. 1).")]),
+		]);
+		// The turn that made this call dies before it saves its messages.
+		await tools.pdf!.execute!("call-f1", { path: PDF_FIXTURE, question: "integral" }, undefined);
+		const job = jobStore.findJobByToolCallId(chatId, "call-f1")!;
+		await waitFor(() => jobStore.getJob(job.id)!.status !== "running" && !isJobLive(job.id), 8000, "reader settled");
+		// Restart: in-memory queues are gone, then the chat mounts again.
+		discardChatDeliveries(chatId);
+		const g = globalThis as { __lhWakePipeline?: { lastSweepAt: number } };
+		if (g.__lhWakePipeline) g.__lhWakePipeline.lastSweepAt = 0;
+		recoverStaleJobs();
+		const handed: SteerMessage[] = [];
+		registerLiveAgent(chatId, { steer: (m: SteerMessage) => handed.push(m) } as never);
+		await delay(20);
+		assert.ok(
+			handed.some((m) => JSON.stringify(m).includes("BRIEF-F1")),
+			`brief lost; delivery=${JSON.stringify(jobStore.getJob(job.id)?.delivery)}`,
+		);
 	});
 });

@@ -70,7 +70,7 @@ import {
 import type { TurnInput, UserSteerInput } from "../core/input-events.ts";
 import { hasUnresolvedQuestion, endsInDismissal, endsInQuestionRecovery, newUserSteer, probeHandoffOwed, type LhMessage } from "../core/native-messages.ts";
 import { prepareSubmissionImages, submissionImagePolicyKey } from "./submission-images.ts";
-import { fireJobAbort, isJobInline, isJobLive } from "../agent/subagents/aborts.ts";
+import { fireJobAbort, isJobLive } from "../agent/subagents/aborts.ts";
 import { stores, effectiveSettings } from "./stores.ts";
 import { resolveConversationSpec } from "../core/settings-resolution.ts";
 import { connectionBackgroundAllowed, isSubscriptionProvider, onSubscriptionChange } from "../agent/subscription-connections.ts";
@@ -196,6 +196,9 @@ export function noteSteersDurable(chatId: string, persisted: readonly LhMessage[
 		if (message.role === "custom") {
 			if (message.customType === "probe-handoff") state().failedHandoffs.delete(chatId);
 			finalizeSteer(message);
+		} else if (message.role === "toolResult") {
+			const jobId = (message as { details?: { jobId?: unknown } }).details?.jobId;
+			if (typeof jobId === "string") finalizeJob(jobId);
 		}
 	}
 	for (const entry of [...(state().queues.get(chatId) ?? [])]) {
@@ -466,10 +469,10 @@ export function abortJob(jobId: string): AbortOutcome {
 		return { ok: false, reason: "not_running" };
 	}
 
-	const inline = isJobInline(jobId);
+	const inline = job.inline === true;
 	stores.jobStore.updateJob(jobId, {
 		status: "error", error: "Aborted by learner", activity: "aborted",
-		delivery: { kind: "abort", status: inline ? "delivered" : "pending" },
+		delivery: { kind: "abort", status: "pending" },
 	});
 	fireJobAbort(jobId);
 	if (!inline) {

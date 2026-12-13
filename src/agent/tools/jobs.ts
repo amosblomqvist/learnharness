@@ -4,7 +4,6 @@ import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { serverExecute } from "../tool-execute.ts";
 import { formatPdfAbortText, formatPdfToolResult, type JobRecord, type PdfResult } from "../../core/contracts.ts";
 import type { JobStore } from "../../core/ports.ts";
-import { fireJobAbort } from "../subagents/aborts.ts";
 import { checkLearnerImage } from "./learner-image.ts";
 import { checkPdfPage } from "./pdf-figure.ts";
 import { resolveSourcePath } from "./fs-shared.ts";
@@ -41,7 +40,7 @@ export interface JobToolContext {
 		job: JobRecord,
 		input: ResearchInput | DemoInput | VisualInput | PdfInput,
 		options?: JobSpawnOptions,
-	) => unknown;
+	) => Promise<void> | void;
 	/** Search-provider availability, retained for existing composition seams.
 	 *  Research dispatch does not depend on it: web_fetch is keyless and
 	 *  web_search reports a missing provider as a recoverable tool result. */
@@ -161,12 +160,31 @@ const PDF_DESCRIPTION =
 	"pdf calls in one turn run concurrently) so you have the full brief before teaching or checking. For quick looks at plain " +
 	"text or image files, use the read tool directly. Local PDF paths follow File access settings; use ls to discover allowed folders.";
 
-function isPromiseLike(value: unknown): value is PromiseLike<void> {
-	return (typeof value === "object" || typeof value === "function") && value !== null && "then" in value && typeof (value as PromiseLike<void>).then === "function";
-}
+/** Bounded wait for inline-awaited PDF reading (10 minutes). Long enough for
+ *  multi-page extraction/visual reads while ensuring a stuck reader cannot hold
+ *  the turn open forever. */
+const PDF_TOOL_TIMEOUT_MS = 10 * 60_000;
 
 function isPdfResult(value: unknown): value is PdfResult {
-	return typeof value === "object" && value !== null && typeof (value as PdfResult).brief === "string";
+	if (typeof value !== "object" || value === null) return false;
+	const candidate = value as Partial<PdfResult>;
+	return (
+		typeof candidate.brief === "string" &&
+		typeof candidate.path === "string" &&
+		typeof candidate.question === "string" &&
+		Array.isArray(candidate.pagesConsulted)
+	);
+}
+
+/** Only reuse a prior job record for the exact same PDF call (kind + input).
+ *  Providers that reset tool-call IDs per turn (e.g. `call_0`) must never match
+ *  an earlier turn's PDF or research job. Legacy records without saved input
+ *  still match on kind + toolCallId. */
+function matchesPdfCall(job: JobRecord, input: PdfInput): boolean {
+	if (job.kind !== "pdf") return false;
+	if (job.input === undefined) return true;
+	const saved = job.input as Partial<PdfInput>;
+	return saved.path === input.path && saved.question === input.question;
 }
 
 async function runInlinePdf(
@@ -180,40 +198,22 @@ async function runInlinePdf(
 	// A missing file or a folder fails the CALL, like visual's PDF
 	// check, so the teacher corrects the path in the same turn. The
 	// path is trimmed as the job runner trims it.
-	const existing = ctx.jobStore.findJobByToolCallId(ctx.chatId, toolCallId);
+	const found = ctx.jobStore.findJobByToolCallId(ctx.chatId, toolCallId);
+	const existing = found && matchesPdfCall(found, input) ? found : null;
 	if (!existing) await checkPdfPath(resolveSourcePath(input.path.trim()));
 	signal?.throwIfAborted();
-	const job = existing ?? ctx.jobStore.createJob({ kind: "pdf", chatId: ctx.chatId, toolCallId, input });
+	const job = existing ?? ctx.jobStore.createJob({ kind: "pdf", chatId: ctx.chatId, toolCallId, input, inline: true });
 	if (!existing) {
-		const spawned = ctx.spawn(job, input, { inline: true, signal });
-		if (isPromiseLike(spawned)) {
-			const onAbort = () => {
-				fireJobAbort(job.id);
-				if (ctx.jobStore.getJob?.(job.id)?.status === "running") {
-					ctx.jobStore.updateJob?.(job.id, {
-						status: "error",
-						error: "Aborted by learner",
-						activity: "aborted",
-						delivery: { kind: "abort", status: "delivered" },
-					});
-				}
-			};
-			signal?.addEventListener("abort", onAbort, { once: true });
-			try {
-				await spawned;
-			} finally {
-				signal?.removeEventListener("abort", onAbort);
-			}
-			if (signal?.aborted) throw new Error("Operation aborted");
-		}
+		await ctx.spawn(job, input, { inline: true, signal });
+		if (signal?.aborted) throw new Error("Operation aborted");
 	}
 	const settled = ctx.jobStore.getJob?.(job.id) ?? job;
-	if (isPdfResult(settled.result)) {
-		return { text: formatPdfToolResult(settled.result), details: settled.result };
+	if (settled.kind === "pdf" && isPdfResult(settled.result)) {
+		return { text: formatPdfToolResult(settled.result), details: { ...settled.result, jobId: job.id } };
 	}
 	if (settled.status === "error") {
 		if (settled.error === "Aborted by learner" || settled.delivery?.kind === "abort") {
-			return { text: formatPdfAbortText(), details: { aborted: true } };
+			return { text: formatPdfAbortText(), details: { aborted: true, jobId: job.id } };
 		}
 		const failure: PdfResult = {
 			path: input.path,
@@ -222,7 +222,7 @@ async function runInlinePdf(
 			pagesRead: [],
 			pagesConsulted: [],
 		};
-		return { text: formatPdfToolResult(failure), details: failure };
+		return { text: formatPdfToolResult(failure), details: { ...failure, jobId: job.id } };
 	}
 	// Sync unit-test spawn stubs return void immediately without running a worker.
 	return `Dispatched (job ${job.id}).`;
@@ -292,7 +292,7 @@ export function jobTools(ctx: JobToolContext): Record<string, AgentTool<any>> {
 				"pdf",
 				pdfInputSchema,
 				(input, { toolCallId, signal }) => runInlinePdf(ctx, toolCallId, input, signal),
-				{ timeoutMs: null },
+				{ timeoutMs: PDF_TOOL_TIMEOUT_MS },
 			),
 		},
 	};

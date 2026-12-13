@@ -21,7 +21,7 @@ import {
 	type VisualResult,
 	type VisualToolInput,
 } from "../../core/contracts.ts";
-import { isJobInline, isJobLive, markJobInline, registerJobAbort, unmarkJobInline, unregisterJobAbort } from "./aborts.ts";
+import { isJobLive, registerJobAbort, unregisterJobAbort } from "./aborts.ts";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -101,9 +101,10 @@ export interface JobRunnerDeps {
 }
 
 export interface RunJobOptions {
-	/** When true (used by the inline-awaited `pdf` tool), skip background
-	 *  steer delivery and mark delivery status as already delivered because the
-	 *  awaiting tool call returns the result directly in the active turn. */
+	/** When true (used by the inline-awaited `pdf` tool), skip queueing a
+	 *  separate background steer because the awaiting tool call returns the
+	 *  result directly in the active turn. Delivery still stays "pending"
+	 *  until the turn durably persists that toolResult. */
 	inline?: boolean;
 	/** External cancellation signal (e.g., foreground turn AbortSignal). */
 	signal?: AbortSignal;
@@ -225,97 +226,117 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			jobStore.updateJob(jobId, { status: "error", error: `unknown kind ${job.kind}`, activity: "failed" });
 			return;
 		}
-		if (inline) markJobInline(jobId);
+		if (inline !== Boolean(job.inline)) {
+			jobStore.updateJob(jobId, { inline });
+		}
+		// The per-need refusal guards (BYOK 2026-09-22 / provider-key
+		// interlude 2026-09-25): no engine for the kind's tier, or the
+		// resolved engine's provider key gone — both refuse through the SAME
+		// convention as every other failed job: record the honest error (no
+		// status flip: finalizeJob owns the terminal flip after delivery),
+		// then steer the kind's failure shape through finishJob so the wake
+		// pipeline resumes the lesson and the teacher reads the refusal
+		// instead of waiting forever on a job it already dispatched.
+		const refuse = async (reason: string): Promise<void> => {
+			if (stillRunning(jobId)) jobStore.updateJob(jobId, { error: reason });
+			const resolved = resolveInput(job, input) as
+				| ResearchToolInput
+				| DemoToolInput
+				| VisualToolInput
+				| PdfToolInput
+				| undefined;
+			const pdf = resolved as PdfToolInput | undefined;
+			const failure: ResearchResult | DemoResult | VisualResult | PdfResult =
+				job.kind === "research"
+					? { brief: `Research failed: ${reason}`, sources: [] }
+					: job.kind === "demo"
+						? {
+								title: typeof (resolved as DemoToolInput | undefined)?.title === "string" && (resolved as DemoToolInput).title.trim() ? (resolved as DemoToolInput).title : "Interactive demo",
+								html: "",
+								tested: true,
+								notes: `FAILED: ${reason}`,
+							}
+						: job.kind === "visual"
+							? { svg: "", notes: `FAILED: ${reason}` }
+							: {
+									path: typeof pdf?.path === "string" ? pdf.path : "",
+									question: typeof pdf?.question === "string" ? pdf.question : "",
+									brief: `PDF failed: ${reason}`,
+									pagesRead: [],
+									pagesConsulted: [],
+								};
+			await finishJob(jobId, failure, inline);
+		};
+		const recordExternalAbort = (): void => {
+			if (options?.signal?.aborted && stillRunning(jobId)) {
+				jobStore.updateJob(jobId, {
+					status: "error",
+					error: "Aborted by learner",
+					activity: "aborted",
+					delivery: { kind: "abort", status: "delivered" },
+				});
+			}
+		};
+		let engine: PiEngine | undefined;
 		try {
-			// The per-need refusal guards (BYOK 2026-09-22 / provider-key
-			// interlude 2026-09-25): no engine for the kind's tier, or the
-			// resolved engine's provider key gone — both refuse through the SAME
-			// convention as every other failed job: record the honest error (no
-			// status flip: finalizeJob owns the terminal flip after delivery),
-			// then steer the kind's failure shape through finishJob so the wake
-			// pipeline resumes the lesson and the teacher reads the refusal
-			// instead of waiting forever on a job it already dispatched.
-			const refuse = async (reason: string): Promise<void> => {
-				if (stillRunning(jobId)) jobStore.updateJob(jobId, { error: reason });
-				const resolved = resolveInput(job, input) as
-					| ResearchToolInput
-					| DemoToolInput
-					| VisualToolInput
-					| PdfToolInput
-					| undefined;
-				const pdf = resolved as PdfToolInput | undefined;
-				const failure: ResearchResult | DemoResult | VisualResult | PdfResult =
-					job.kind === "research"
-						? { brief: `Research failed: ${reason}`, sources: [] }
-						: job.kind === "demo"
-							? {
-									title: typeof (resolved as DemoToolInput | undefined)?.title === "string" && (resolved as DemoToolInput).title.trim() ? (resolved as DemoToolInput).title : "Interactive demo",
-									html: "",
-									tested: true,
-									notes: `FAILED: ${reason}`,
-								}
-							: job.kind === "visual"
-								? { svg: "", notes: `FAILED: ${reason}` }
-								: {
-										path: typeof pdf?.path === "string" ? pdf.path : "",
-										question: typeof pdf?.question === "string" ? pdf.question : "",
-										brief: `PDF failed: ${reason}`,
-										pagesRead: [],
-										pagesConsulted: [],
-									};
-				await finishJob(jobId, failure, inline);
-			};
-			let engine: PiEngine | undefined;
-			try {
-				if (isJobLive(jobId)) return;
-				const preparation = deps.prepareEngine?.(KIND_ROLE[job.kind]);
-				if (preparation) {
-					// Catalog preparation can await; claim liveness so recovery does
-					// not respawn beside it, and abort cannot admit the eventual job.
-					const controller = new AbortController();
-					registerJobAbort(jobId, controller);
-					try { await preparation; }
-					finally { unregisterJobAbort(jobId); }
-					if (controller.signal.aborted || !stillRunning(jobId)) return;
+			if (isJobLive(jobId)) return;
+			const preparation = deps.prepareEngine?.(KIND_ROLE[job.kind]);
+			if (preparation) {
+				// Catalog preparation can await; claim liveness so recovery does
+				// not respawn beside it, and abort cannot admit the eventual job.
+				const controller = new AbortController();
+				const forwardAbort = () => controller.abort();
+				if (options?.signal) {
+					if (options.signal.aborted) controller.abort();
+					else options.signal.addEventListener("abort", forwardAbort, { once: true });
 				}
-				engine = pickEngine(job.kind);
-			} catch (error) {
-				await refuse(error instanceof Error ? error.message : "Model preparation failed");
-				return;
+				registerJobAbort(jobId, controller);
+				try { await preparation; }
+				finally {
+					options?.signal?.removeEventListener("abort", forwardAbort);
+					unregisterJobAbort(jobId);
+				}
+				if (controller.signal.aborted || !stillRunning(jobId)) {
+					recordExternalAbort();
+					return;
+				}
 			}
-			if (!engine) {
-				const tier = ROLE_SLOT[KIND_ROLE[job.kind]];
-				const envelope = modelsNotConfigured([tier]);
-				console.info(`[job ${jobId}] refused — ${JSON.stringify(envelope)}`);
-				await refuse(`${envelope.error} (missing: ${tier})`);
-				return;
-			}
-			// Key presence (2026-09-25): the engine exists, but its provider's
-			// key may be gone — refuse the spawn BEFORE the loop, same
-			// convention (the injected check reads the key store; absent in
-			// engine-injecting tests).
-			const keyRefusal =
-				deps.providerKeyMissing?.(engine.model.provider, ROLE_SLOT[KIND_ROLE[job.kind]]) ?? null;
-			if (keyRefusal) {
-				console.info(`[job ${jobId}] refused — ${JSON.stringify(keyRefusal)}`);
-				await refuse(keyRefusal.error);
-				return;
-			}
-			const { loop, cleanupSignal } = makeLoopContext(jobId, engine, options?.signal);
-			try {
-				await run(jobId, engine, input, loop, inline);
-			} finally {
-				cleanupSignal();
-				unregisterJobAbort(jobId);
-				// The last usage write may have been mid-flight when the loop died;
-				// persist what was folded (the abort path patches only status, so
-				// this never resurrects an aborted job — merge patch).
-				const usage = usageTotals.get(jobId);
-				if (usage) jobStore.updateJob(jobId, { usage });
-				usageTotals.delete(jobId);
-			}
+			engine = pickEngine(job.kind);
+		} catch (error) {
+			await refuse(error instanceof Error ? error.message : "Model preparation failed");
+			return;
+		}
+		if (!engine) {
+			const tier = ROLE_SLOT[KIND_ROLE[job.kind]];
+			const envelope = modelsNotConfigured([tier]);
+			console.info(`[job ${jobId}] refused — ${JSON.stringify(envelope)}`);
+			await refuse(`${envelope.error} (missing: ${tier})`);
+			return;
+		}
+		// Key presence (2026-09-25): the engine exists, but its provider's
+		// key may be gone — refuse the spawn BEFORE the loop, same
+		// convention (the injected check reads the key store; absent in
+		// engine-injecting tests).
+		const keyRefusal =
+			deps.providerKeyMissing?.(engine.model.provider, ROLE_SLOT[KIND_ROLE[job.kind]]) ?? null;
+		if (keyRefusal) {
+			console.info(`[job ${jobId}] refused — ${JSON.stringify(keyRefusal)}`);
+			await refuse(keyRefusal.error);
+			return;
+		}
+		const { loop, cleanupSignal } = makeLoopContext(jobId, engine, options?.signal);
+		try {
+			await run(jobId, engine, input, loop, inline);
 		} finally {
-			if (inline && isJobInline(jobId)) unmarkJobInline(jobId);
+			cleanupSignal();
+			unregisterJobAbort(jobId);
+			recordExternalAbort();
+			// The last usage write may have been mid-flight when the loop died;
+			// persist what was folded (the abort path patches only status, so
+			// this never resurrects an aborted job — merge patch).
+			const usage = usageTotals.get(jobId);
+			if (usage) jobStore.updateJob(jobId, { usage });
+			usageTotals.delete(jobId);
 		}
 	}
 
@@ -364,10 +385,12 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			result,
 			status: failed ? "error" : "done",
 			activity: failed ? "failed" : "finished",
-			delivery: { kind: "result", status: inline ? "delivered" : "pending" },
+			delivery: { kind: "result", status: "pending" },
 		});
 		// Inline-awaited jobs (pdf) return directly through the active tool result
-		// rather than queueing a separate subagent-steer / idle wake.
+		// rather than queueing a separate subagent-steer / idle wake. Delivery stays
+		// "pending" until the turn durably persists that toolResult (noteSteersDurable)
+		// so a crash before turn persistence still recovers the brief.
 		if (inline) return;
 		// The saved result now belongs to the session. Do not keep the worker,
 		// abort registration, or temporary resources alive behind a question.
@@ -588,6 +611,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 				onActivity: (line) => jobStore.updateJob(jobId, { activity: line }),
 			},
 			);
+			if (loop.abortSignal.aborted) return;
 			if (isPdfFailure(result) && stillRunning(jobId))
 				jobStore.updateJob(jobId, { error: result.brief.replace(/^PDF failed:\s*/i, "") });
 			await finishJob(jobId, result, inline);

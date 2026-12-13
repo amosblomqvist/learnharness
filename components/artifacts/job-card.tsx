@@ -33,6 +33,18 @@ export function JobCard({ part }: ArtifactPartProps) {
  */
 export function PdfJobCard({ part }: ArtifactPartProps) {
 	const jobs = useContext(JobsContext);
+	if (part.state === "output-error") {
+		const job = jobs.find((j) => j.toolCallId === part.toolCallId);
+		const errorText = part.errorText ?? (typeof part.output === "string" ? part.output : "");
+		if (
+			job?.delivery?.kind === "abort" ||
+			job?.error === "Aborted by learner" ||
+			/abort/i.test(errorText)
+		) {
+			return <AbortedBadge kind="pdf" />;
+		}
+		return null;
+	}
 	if (part.state !== "output-available") return null;
 	const output = part.output as (PdfResult & { aborted?: boolean }) | { aborted?: boolean } | undefined;
 	if (output && typeof output === "object" && output.aborted === true) {
