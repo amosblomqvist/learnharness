@@ -239,6 +239,17 @@ describe("theme styles", () => {
 		assert.equal(styledThemeVars(own({ ui: "Inter", reading: null }))["--font-ui"], `"Inter", var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace`);
 	});
 
+	it("the default style's declared fonts and deriveColors reach styledThemeVars", () => {
+		const style = THEME_STYLES.default;
+		for (const theme of BUILTIN_THEMES) {
+			const styled = styledThemeVars(theme);
+			const derived = style.deriveColors?.(themeVars(theme.colors, theme.mode), theme.mode) ?? {};
+			for (const [name, value] of Object.entries(derived)) assert.equal(styled[name], value, `${theme.id}: ${name}`);
+			assert.equal(styled["--font-ui"], style.fonts.ui ?? undefined, `${theme.id}: --font-ui`);
+			assert.equal(styled["--font-prose"], style.fonts.prose ?? undefined, `${theme.id}: --font-prose`);
+		}
+	});
+
 	it("the theme sets the heading weight and the title face", () => {
 		assert.equal(styledThemeVars(mocha)["--lh-heading-weight"], "900");
 		assert.ok(!("--font-title" in styledThemeVars(mocha)));
