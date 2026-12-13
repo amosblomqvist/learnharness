@@ -17,6 +17,8 @@ const PRESET_APPEARANCE = {
 	ivory: { mode: "light", background: "#faf9f5" },
 	pastel: { mode: "light", background: "#f2f0e8" },
 	"nvchad-onedark": { mode: "dark", background: "#1e222a" },
+	"liquid-glass": { mode: "light", background: "#f2f2f7" },
+	"liquid-glass-dark": { mode: "dark", background: "#1c1c1e" },
 };
 const HEX = /^#[0-9a-f]{3}([0-9a-f]{3})?$/i;
 const COLOR_KEYS = ["background", "surface", "border", "text", "textMuted", "accent", "bold", "italic", "code", "error", "success", "warning"];
