@@ -10,17 +10,14 @@
 	--lh-glass-rim: rgb(255 255 255 / 0.35);
 	--lh-glass-blur: blur(var(--lh-blur-md)) saturate(180%);
 	--lh-glass-raised-blur: var(--lh-glass-blur);
-	/* Clear glass (macOS Tahoe): the edge catches light. A bright specular
-	   line on the top-left, a dimmer one on the bottom-right, a faint rim
-	   all round and a soft inner glow; the sheen is the light falling
-	   across the face. No flat border. */
+	/* Thin, clear glass lit from the top left: a bright specular line on
+	   the upper-left edge, a much weaker one opposite and a faint rim. No
+	   inner glow or sheen (they read as a bubble), no flat border. */
 	--lh-glass-spec:
-		inset 1.5px 1.5px 0 -0.5px rgb(255 255 255 / 0.95),
-		inset -1.5px -1.5px 0 -0.5px rgb(255 255 255 / 0.6),
-		inset 0 0 0 1px rgb(255 255 255 / 0.35),
-		inset 0 0 18px 0 rgb(255 255 255 / 0.25),
-		0 0 0 1px rgb(0 0 0 / 0.06);
-	--lh-glass-sheen: linear-gradient(165deg, rgb(255 255 255 / 0.45), rgb(255 255 255 / 0.1) 35%, transparent 60%, rgb(255 255 255 / 0.15));
+		inset 1px 1px 0 0 rgb(255 255 255 / 0.9),
+		inset -1px -1px 0 0 rgb(255 255 255 / 0.3),
+		inset 0 0 0 1px rgb(255 255 255 / 0.25),
+		0 0 0 1px rgb(0 0 0 / 0.07);
 
 	--lh-surface-floating-bg: color-mix(in oklab, var(--card) var(--lh-glass-fill), transparent);
 	--lh-surface-floating-backdrop: var(--lh-glass-blur);
@@ -57,9 +54,21 @@
 
 :root[data-style="glass"] {
 	background-color: var(--background);
-	/* A quiet tone shift inside the page neutral, lighter at the top: no
-	   hue, no color washes. */
-	background-image: linear-gradient(to bottom, color-mix(in oklab, var(--foreground) 5%, var(--background)), var(--background) 70%);
+	/* Reeded glass: fine vertical ribs in the page neutral, so the lens
+	   always has sharp detail to bend, even on an empty page. Each 6px rib
+	   is a light line and a dark line at very low contrast; no hue. Under
+	   it, a quiet tone shift, lighter at the top. */
+	background-image:
+		repeating-linear-gradient(
+			to right,
+			transparent 0,
+			color-mix(in oklab, var(--foreground) 5%, transparent) 1px,
+			transparent 2.5px,
+			transparent 4px,
+			color-mix(in oklab, black 6%, transparent) 5px,
+			transparent 6px
+		),
+		linear-gradient(to bottom, color-mix(in oklab, var(--foreground) 5%, var(--background)), var(--background) 70%);
 	background-attachment: fixed;
 	/* The page never scrolls; a reserved gutter paints as an opaque strip
 	   over the page background. */
@@ -71,11 +80,9 @@
 	--lh-glass-hi: rgb(255 255 255 / 0.12);
 	--lh-glass-rim: rgb(255 255 255 / 0.08);
 	--lh-glass-spec:
-		inset 1.5px 1.5px 0 -0.5px rgb(255 255 255 / 0.55),
-		inset -1.5px -1.5px 0 -0.5px rgb(255 255 255 / 0.3),
-		inset 0 0 0 1px rgb(255 255 255 / 0.1),
-		inset 0 0 18px 0 rgb(255 255 255 / 0.06);
-	--lh-glass-sheen: linear-gradient(165deg, rgb(255 255 255 / 0.14), rgb(255 255 255 / 0.03) 35%, transparent 60%, rgb(255 255 255 / 0.05));
+		inset 1px 1px 0 0 rgb(255 255 255 / 0.4),
+		inset -1px -1px 0 0 rgb(255 255 255 / 0.08),
+		inset 0 0 0 1px rgb(255 255 255 / 0.07);
 	--lh-glass-panel-bg: color-mix(in oklab, var(--card) 55%, transparent);
 	--lh-glass-ctl-bg: color-mix(in oklab, var(--card) 22%, transparent);
 	--lh-glass-ctl-hover: color-mix(in oklab, white 10%, var(--lh-glass-ctl-bg));
@@ -87,11 +94,22 @@
 /* Lens refraction: Chromium only (components/glass-refraction.tsx sets
    data-refract). Elsewhere the plain blur above stays. */
 @media (prefers-reduced-transparency: no-preference) {
+	/* Refraction instead of frost: the backdrop stays sharp in the
+	   centre and bends and magnifies at the edge, so the blur is only
+	   enough to smooth the displaced pixels and the fills are thin. */
 	:root[data-style="glass"][data-refract] {
-		--lh-glass-fill: 45%;
-		--lh-glass-blur: url(#lh-glass-refract) blur(calc(var(--lh-blur-xs) * 0.75)) saturate(170%) brightness(1.05);
-		/* Menus and popovers carry lists of text: same lens, more blur. */
-		--lh-glass-raised-blur: url(#lh-glass-refract) blur(var(--lh-blur-md)) saturate(170%) brightness(1.05);
+		--lh-glass-fill: 25%;
+		--lh-glass-blur: url(#lh-glass-refract) blur(calc(var(--lh-blur-xs) / 8)) saturate(150%);
+		/* Menus and popovers carry lists of text over other text: same
+		   lens, a medium blur and a fuller fill. */
+		--lh-glass-raised-blur: url(#lh-glass-refract) blur(var(--lh-blur-xs)) saturate(150%);
+		--lh-surface-raised-bg: color-mix(in oklab, var(--card) 65%, transparent);
+		--lh-glass-panel-bg: color-mix(in oklab, var(--card) 35%, transparent);
+		--lh-glass-ctl-bg: color-mix(in oklab, var(--card) 12%, transparent);
+		--lh-glass-side-bg: color-mix(in oklab, var(--background) 15%, transparent);
+	}
+	:root.dark[data-style="glass"][data-refract] {
+		--lh-glass-ctl-bg: color-mix(in oklab, var(--card) 10%, transparent);
 	}
 }
 
@@ -103,11 +121,6 @@
 	backdrop-filter: var(--lh-glass-blur);
 	border-color: transparent;
 	border-style: solid;
-}
-
-/* The light across the face of every glass surface. */
-:root[data-style="glass"] :is([data-glass="panel"], [data-glass="control"], [data-glass="field"], [data-glass="sidebar"], .lh-surface-floating, .lh-surface-raised) {
-	background-image: var(--lh-glass-sheen);
 }
 
 :root[data-style="glass"] [data-glass="panel"] {
@@ -220,7 +233,8 @@
    and draw a seam where they meet. The fade reaches 100vh further down
    with a matching negative margin, so the layout is unchanged; the dock
    is positioned so it paints above that layer. The mask fades the blur
-   in over the fade's height. */
+   in over the fade's height. The blur is light (2px), so the glass
+   over the dock still has sharp detail to refract. */
 :root[data-style="glass"] [data-glass="dock"] {
 	position: relative;
 	background: none;
@@ -230,8 +244,8 @@
 	height: calc(6rem + 100vh);
 	margin-bottom: -100vh;
 	pointer-events: none;
-	-webkit-backdrop-filter: blur(var(--lh-blur-xs));
-	backdrop-filter: blur(var(--lh-blur-xs));
+	-webkit-backdrop-filter: blur(calc(var(--lh-blur-xs) / 4));
+	backdrop-filter: blur(calc(var(--lh-blur-xs) / 4));
 	-webkit-mask-image: linear-gradient(to bottom, transparent, #000 6rem);
 	mask-image: linear-gradient(to bottom, transparent, #000 6rem);
 }

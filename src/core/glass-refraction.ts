@@ -12,6 +12,17 @@ export const GLASS_REFRACT_FILTER_ID = "lh-glass-refract";
 /** feDisplacementMap scale: peak shift is about half of it, in px. */
 export const GLASS_REFRACT_SCALE = 56;
 export const GLASS_BEZEL_PX = 36;
+/**
+ * Chromatic dispersion: red bends a little less than green, blue a little
+ * more, so a faint colour fringe appears where the glass refracts (the
+ * bezel) and nowhere in the neutral centre.
+ */
+export const GLASS_DISPERSION = 4;
+
+/** feDisplacementMap scale per channel, red then green then blue. */
+export function glassChannelScales(scale: number = GLASS_REFRACT_SCALE, dispersion: number = GLASS_DISPERSION): readonly [number, number, number] {
+	return [scale - dispersion, scale, scale + dispersion];
+}
 
 const GLASS_INDEX = 1.5;
 const STOPS = 16;

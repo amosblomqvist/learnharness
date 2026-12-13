@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { GLASS_BEZEL_PX, glassDisplacementMapHref, glassDisplacementMapSvg, refractionProfile } from "../src/core/glass-refraction.ts";
+import { GLASS_BEZEL_PX, GLASS_REFRACT_SCALE, glassChannelScales, glassDisplacementMapHref, glassDisplacementMapSvg, refractionProfile } from "../src/core/glass-refraction.ts";
 
 describe("glass refraction map", () => {
 	it("bends rays most at the edge and not at all in the flat centre", () => {
@@ -20,5 +20,12 @@ describe("glass refraction map", () => {
 		assert.ok(glassDisplacementMapSvg(10).includes('width="10"'));
 		assert.ok(glassDisplacementMapSvg().includes(`width="${GLASS_BEZEL_PX}"`));
 		assert.ok(glassDisplacementMapHref().startsWith("data:image/svg+xml,%3Csvg"));
+	});
+
+	it("bends red least and blue most, green at the base scale", () => {
+		const [r, g, b] = glassChannelScales();
+		assert.equal(g, GLASS_REFRACT_SCALE);
+		assert.ok(r < g && g < b);
+		assert.deepEqual(glassChannelScales(10, 0), [10, 10, 10]);
 	});
 });
