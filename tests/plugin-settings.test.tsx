@@ -30,7 +30,7 @@ it("catalog completion is reflected in plugin controls instead of a success bann
 	assert.match(renderToStaticMarkup(<CatalogOperationStatus operation={{ id: "fixture", phase: "error", message: "Failed" }} />), /role="alert"[^>]*>Failed/);
 });
 
-it("dedicated plugin settings pages cover schema/custom/empty/loading/error, deep links, and removal", async () => {
+it("dedicated plugin settings pages cover schema/custom/empty/loading/error, deep links, and removal", async t => {
 	const dom = parseHTML("<html><head></head><body><div id='root'></div></body></html>");
 	const keys = ["window", "self", "document", "HTMLElement", "Element", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
 	const saved = new Map(keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
@@ -254,8 +254,9 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		await key("Tab"); assert.equal(document.activeElement?.getAttribute("aria-label"), "Open Popular");
 		const popularCard = `${dialog} [aria-label="Open Popular"]`;
 		await click(popularCard);
-		assert.ok(document.querySelector(`${popularCard} svg.lucide-puzzle[aria-hidden="true"]`));
-		assert.ok(document.querySelector(`${detailHeader} h3 svg.lucide-puzzle[aria-hidden="true"]`), "no compatible release uses Puzzle in both slots");
+		const fallbackIcon = document.querySelector(`${popularCard} svg.lucide-puzzle[aria-hidden="true"]`);
+		assert.ok(fallbackIcon, "no compatible release uses Puzzle on the card");
+		const fallbackHeading = document.querySelector(`${detailHeader} h3`)!;
 		assert.match(document.querySelector(detail)!.textContent!, /No compatible packaged release/);
 		assert.deepEqual(readmeReads, []);
 		await click(`${dialog} [aria-label="Back to catalog"]`);
@@ -263,10 +264,26 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		assert.equal(document.querySelector(`${detail} svg.lucide-download`), null, "unknown count stays absent in details");
 		await click(`${dialog} [aria-label="Back to catalog"]`);
 		await click(card);
-		const cardIcon = `${card} svg.lucide-book-open[aria-hidden="true"]`;
-		const detailIcon = `${detailHeader} h3 svg.lucide-book-open[aria-hidden="true"]`;
-		assert.ok(await waitForPluginIcon(() => document.querySelector(cardIcon)), "the compatible release supplies the card icon");
-		assert.ok(await waitForPluginIcon(() => document.querySelector(detailIcon)), "the compatible release supplies the detail icon");
+		const cardIcon = await waitForPluginIcon(() => document.querySelector(`${card} svg.lucide-book-open[aria-hidden="true"]`));
+		assert.ok(cardIcon, "the compatible release supplies the card icon");
+		await t.test("Browse card icons match Installed and center on both name and author", () => {
+			const installedIcon = page()!.querySelector('[data-testid="plugin-managed"] svg.lucide-book-open')!;
+			assert.ok(installedIcon.classList.contains("size-4"));
+			for (const [icon, name] of [[cardIcon, "Synthetic"], [fallbackIcon, "Popular"]] as const) {
+				assert.ok(icon.classList.contains("size-4"), `${name} uses the Installed icon size`);
+				assert.equal(icon.getAttribute("focusable"), "false");
+				assert.ok(icon.parentElement?.matches(".flex.items-center"), "icon is centered against the whole text block");
+				assert.deepEqual([...icon.nextElementSibling!.children].map(node => node.textContent), [name, listing.author]);
+			}
+		});
+		await t.test("Browse details headings show only the full, truncatable plugin name", () => {
+			for (const [heading, name] of [[document.querySelector(`${detailHeader} h3`)!, "Synthetic"], [fallbackHeading, "Popular"]] as const) {
+				assert.equal(heading.textContent, name);
+				assert.equal(heading.getAttribute("title"), name);
+				assert.ok(!heading.querySelector("svg"), "even a decorative icon must stay out of the heading");
+				assert.ok(heading.matches(".truncate") || heading.querySelector(".truncate"));
+			}
+		});
 		assert.equal(document.querySelector(listHeader)?.lastElementChild?.getAttribute("aria-label"), "Back to catalog", "Back sits at the pane divider after Search");
 		assert.ok(document.querySelector(`${detailHeader} [aria-label="Close Browse"]`));
 		assert.equal(document.querySelector(`${detailHeader} h3`)?.textContent, "Synthetic");
@@ -337,7 +354,7 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		assert.ok(document.querySelector(`${detail} [aria-label="Install ZZZ Managed"]`));
 		assert.doesNotMatch(document.querySelector(dialog)!.textContent!, /was uninstalled/);
 		await click(`${dialog} [aria-label="Open ZZ Backend"]`);
-		assert.ok(document.querySelector(`${detailHeader} h3 svg.lucide-puzzle[aria-hidden="true"]`), "a name absent from this Lucide pack falls back");
+		assert.ok(document.querySelector(`${dialog} [aria-label="Open ZZ Backend"][aria-current="true"] svg.lucide-puzzle[aria-hidden="true"]`), "a name absent from this Lucide pack falls back on the card");
 		assertDownloadCount(document.querySelector(detail)!, 0);
 		assert.equal(document.querySelector(`${detail} [role="switch"]`)?.getAttribute("aria-checked"), "true");
 		assert.match(document.querySelector(detail)!.textContent!, /Installed v1\.0\.0 \(not from this catalog source\)/);

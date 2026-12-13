@@ -127,10 +127,12 @@ across openings. Most downloaded sorts measured counts highest first (including
 zero), unknown counts last, and uses A–Z for ties. Download counts do not affect
 compatibility or installation.
 
-Browse uses the selected compatible release's optional `icon` name on its card
-and in details. It uses the same bounded Lucide name format as the plugin
-manifest. Missing, invalid or unavailable names and listings without a compatible
-release use the Puzzle fallback. This metadata never affects package verification.
+Browse uses the selected compatible release's optional `icon` name on its card,
+centered beside the name and author at the same size as Installed plugin icons.
+The details heading shows only the plugin name. Icons use the same bounded Lucide
+name format as the plugin manifest. Missing, invalid or unavailable names and
+listings without a compatible release use the Puzzle fallback. This metadata
+never affects package verification.
 
 A release may declare `readme: { commit, path }`, where the commit is the 40-character
 Git SHA resolved from the release tag and path is a canonical repository-relative README
