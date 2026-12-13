@@ -186,6 +186,8 @@ export function ChainTableBody({
 		});
 	};
 	const byId = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
+	// Expanded rows (including search results) share the same proposition names.
+	const propositions = useMemo(() => Object.fromEntries(byId), [byId]);
 	const directory = useMemo(() => fullDirectory && chainSourceDirectory(fullDirectory), [fullDirectory]);
 	const hiddenSourceIds = useMemo(() => new Set(fullDirectory?.sources.filter((s) => s.chatKind === "practice").map((s) => s.id)), [fullDirectory]);
 	const sourceRecords = useMemo(() => new Map(directory?.sources.map((s) => [s.id, s])), [directory]);
@@ -475,7 +477,7 @@ export function ChainTableBody({
 											<div
 												{...chainRow(["chain", group.key, chain.id], depth + 1, chainOpen)}
 												data-testid={`chain-row-${chain.id}`}
-												aria-label={formatChainLine(chain, Object.fromEntries([...byId.entries()].map(([id, n]) => [id, { name: n.name }])))}
+												aria-label={formatChainLine(chain, propositions)}
 												{...treeRowLayout({ depth: 1, variant: "compact" })}
 											>
 												{selectMode ? <RowCheckbox
