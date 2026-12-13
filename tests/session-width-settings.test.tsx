@@ -6,13 +6,15 @@ import { parseHTML } from "linkedom";
 import {
 	DEFAULT_THEME,
 	FACTORY_SETTINGS,
+	appearanceVars,
 	isTranscriptMaxWidth,
+	resolveAppearance,
 	resolveSettings,
 	sanitizeUserSettings,
 	type AppearanceSettings,
 } from "../src/core/index.ts";
 import { parseAppearanceSettingsBody } from "../src/server/settings-body.ts";
-import { AppearanceProvider, appearanceVars, resolveAppearance, useAppearance } from "../components/settings/appearance.tsx";
+import { AppearanceProvider, useAppearance } from "../components/settings/appearance.tsx";
 import { AppearanceSection, transcriptWidthLabel } from "../components/settings/appearance-section.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 

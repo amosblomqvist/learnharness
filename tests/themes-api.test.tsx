@@ -25,8 +25,8 @@ const { PUT: putSection } = await import("../app/api/settings/[section]/route.ts
 const { GET: getThemes, POST: postTheme } = await import("../app/api/themes/route.ts");
 const { DELETE: deleteTheme, PATCH: patchRoute } = await import("../app/api/themes/[id]/route.ts");
 const { readSettingsRecord, writeSettingsRecord, readThemeBoot, themeStore } = await import("../src/server/index.ts");
-const { BUILTIN_THEMES, styledThemeVars } = await import("../src/core/index.ts");
-const { AppearanceProvider, appearanceVars, resolveAppearance } = await import("../components/settings/appearance.tsx");
+const { BUILTIN_THEMES, appearanceVars, resolveAppearance } = await import("../src/core/index.ts");
+const { AppearanceProvider } = await import("../components/settings/appearance.tsx");
 const { AppearanceSection } = await import("../components/settings/appearance-section.tsx");
 type Theme = import("../src/core/index.ts").Theme;
 type AppearanceSettings = import("../src/core/index.ts").AppearanceSettings;
@@ -213,7 +213,8 @@ describe("export reflects what I see", () => {
 		assert.equal(res.status, 201);
 		const { theme } = (await res.json()) as { theme: Theme };
 		assert.notEqual(theme.id, edited.theme.id, "the import never overwrites the edited copy");
-		assert.deepEqual(styledThemeVars(theme), readThemeBoot().vars);
+		const boot = readThemeBoot();
+		assert.deepEqual(appearanceVars(resolveAppearance(boot.appearance), theme), boot.vars);
 	});
 });
 
@@ -230,9 +231,19 @@ describe("first paint matches the live provider", () => {
 		await put("appearance", { theme: saved.id } satisfies AppearanceSettings);
 		const boot = readThemeBoot();
 		const live = appearanceVars(resolveAppearance({ theme: saved.id }), saved);
-		assert.deepEqual(Object.fromEntries(Object.entries(live).filter(([name]) => name in boot.vars)), boot.vars);
+		assert.deepEqual(live, boot.vars);
 		for (const name of ["--font-ui", "--font-prose", "--font-title", "--lh-heading-weight"]) assert.ok(name in boot.vars, name);
 		assert.equal(boot.vars["--lh-heading-weight"], "600");
+	});
+});
+
+describe("first paint carries the personal appearance vars", () => {
+	it("boot vars include prose size, ligatures and transcript width from the record", async () => {
+		assert.equal((await put("appearance", { proseFontSize: 20, codeLigatures: true, transcriptMaxWidth: 64 } satisfies AppearanceSettings)).status, 200);
+		const { vars } = readThemeBoot();
+		assert.equal(vars["--lh-prose-size"], "20px");
+		assert.equal(vars["--lh-code-ligatures"], "normal");
+		assert.equal(vars["--lh-transcript-max"], "64rem");
 	});
 });
 

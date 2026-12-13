@@ -38,7 +38,8 @@ import {
 	BUILTIN_THEMES,
 	DISCLOSURE_KINDS,
 	FACTORY_SETTINGS,
-	resolveExpandByDefault,
+	appearanceVars,
+	resolveAppearance,
 	resolveStyle,
 	resolveTheme,
 	styledThemeVars,
@@ -51,42 +52,6 @@ import {
 	type ThemeStyle,
 } from "@/src/core";
 import { applyExpandByDefault } from "@/components/disclosure-store";
-
-/** The resolved, fully-concrete personal appearance (delta + factory
- *  merged). The look (colors, style, fonts, heading weight) is the active
- *  theme's alone. */
-export function resolveAppearance(delta: AppearanceSettings | undefined) {
-	const f = FACTORY_SETTINGS.appearance;
-	return {
-		theme: delta?.theme ?? f.theme,
-		proseFontSize: delta?.proseFontSize ?? f.proseFontSize,
-		codeLigatures: delta?.codeLigatures ?? f.codeLigatures,
-		transcriptMaxWidth: delta?.transcriptMaxWidth ?? f.transcriptMaxWidth,
-		adaptiveQuestions: delta?.adaptiveQuestions ?? f.adaptiveQuestions,
-		compactSessionList: delta?.compactSessionList ?? f.compactSessionList,
-		expandByDefault: resolveExpandByDefault(delta?.expandByDefault),
-	};
-}
-
-/** THE mapping: resolved appearance + active theme → the CSS variables to
- *  set on <html>. Look (colors, style, fonts, heading weight, title face):
- *  core/theme-styles.ts styledThemeVars. Personal knobs: here. Pure. */
-export function appearanceVars(
-	a: ReturnType<typeof resolveAppearance>,
-	theme: Theme,
-): Record<string, string> {
-	const vars = styledThemeVars(theme);
-	// The ONE documented reading-size variable (typography round 4): prose,
-	// inputs, and session titles all read it, so one setProperty moves them.
-	vars["--lh-prose-size"] = `${a.proseFontSize}px`;
-	// Code surfaces opt in to this token; never change prose or UI shaping.
-	// "normal" permits the font's behavior rather than forcing glyph joining.
-	vars["--lh-code-ligatures"] = a.codeLigatures ? "normal" : "none";
-	// The session transcript's maximum width (rem). Absent = Full: the
-	// stylesheet's `none` returns, exactly today's full-width column.
-	if (a.transcriptMaxWidth !== null) vars["--lh-transcript-max"] = `${a.transcriptMaxWidth}rem`;
-	return vars;
-}
 
 /** Pure: the previously-applied names ABSENT from the next var set —
  *  these get removeProperty so the factory stylesheet value returns.

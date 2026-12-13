@@ -18,9 +18,8 @@ const { readSettings, writeSettings } = await import("../src/store/settings.ts")
 const { themeStore, setPendingMigrationTheme } = await import("../src/store/themes.ts");
 const {
 	BUILTIN_THEMES, CURRENT_SETTINGS_VERSION, migrateAppearanceV1, resolveTheme, sanitizeUserSettings,
-	parseHex, resolveStyle, styledThemeVars,
+	parseHex, resolveStyle, styledThemeVars, appearanceVars, resolveAppearance,
 } = await import("../src/core/index.ts");
-const { appearanceVars, resolveAppearance } = await import("../components/settings/appearance.tsx");
 const { PUT: putSection } = await import("../app/api/settings/[section]/route.ts");
 type AppearanceSettings = import("../src/core/index.ts").AppearanceSettings;
 type Theme = import("../src/core/index.ts").Theme;

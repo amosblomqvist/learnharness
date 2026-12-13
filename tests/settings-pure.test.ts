@@ -7,8 +7,8 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { appearanceVars, resolveAppearance, staleVarNames } from "../components/settings/appearance.tsx";
-import { BUILTIN_THEMES, DEFAULT_THEME, parseHex, type Theme } from "../src/core";
+import { staleVarNames } from "../components/settings/appearance.tsx";
+import { BUILTIN_THEMES, DEFAULT_THEME, appearanceVars, parseHex, resolveAppearance, type Theme } from "../src/core";
 import {
 	composePromptSwitch,
 	composeSearchEngine,
