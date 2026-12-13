@@ -16,7 +16,7 @@ import { InteractionLayersProvider } from "../components/interaction-layers.tsx"
 import { TOGGLE_TOOLS, AgentSection } from "../components/settings/agent-section.tsx";
 import { AppearanceSection, GraphSection } from "../components/settings/appearance-section.tsx";
 import { AppearanceProvider } from "../components/settings/appearance.tsx";
-import { BUILTIN_THEMES, THEME_STYLE_IDS, resolveTheme, type AppearanceSettings, type Theme } from "../src/core/index.ts";
+import { BUILTIN_THEMES, resolveTheme, type AppearanceSettings, type Theme } from "../src/core/index.ts";
 import { KeyboardSection } from "../components/settings/keyboard-section.tsx";
 import { KEYBOARD_ACTIONS } from "../src/core/index.ts";
 
@@ -165,14 +165,6 @@ describe("AppearanceSection (thin SSR)", () => {
 		assert.ok(html.includes('data-testid="theme-import"'));
 		assert.ok(html.includes('data-testid="theme-export"'));
 		assert.ok(!html.includes("theme-remove-"), "presets cannot be removed");
-	});
-
-	it("the style row is hidden while only one style exists", () => {
-		assert.ok(THEME_STYLE_IDS.length < 2, "this test assumes the single-style registry");
-		const html = renderAppearance({ theme: "catppuccin-latte" });
-		assert.ok(!html.includes('data-testid="row-style"'));
-		assert.ok(!html.includes("style-card-"));
-		assert.ok(html.includes('data-testid="row-theme"'));
 	});
 
 	it("absent theme = the Default card pressed", () => {

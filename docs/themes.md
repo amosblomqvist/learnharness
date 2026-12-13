@@ -84,7 +84,7 @@ font and other appearance edits remain available.
 
 ## Styles
 
-A style sets the shape of the UI: radii, border width, shadows, blur, motion and fonts. A palette (the theme above) sets its colors. The two are independent: the user picks both, a style on the **Style** cards above the theme grid. The choice is saved as `appearance.style` in the settings record, never in theme files; an absent or unknown id resolves to `default`. Styles live in [`src/core/theme-styles.ts`](../src/core/theme-styles.ts) (`THEME_STYLE_IDS`, `THEME_STYLES`). Today only Default exists.
+A style sets the shape of the UI: radii, border width, shadows, blur, motion and fonts. A palette (the theme above) sets its colors. The two are independent: the user picks both (the style picker appears once a second style exists). The choice is saved as `appearance.style` in the settings record, never in theme files; an absent or unknown id resolves to `default`. Styles live in [`src/core/theme-styles.ts`](../src/core/theme-styles.ts) (`THEME_STYLE_IDS`, `THEME_STYLES`). Today only Default exists.
 
 ### Tokens
 
@@ -132,9 +132,9 @@ A role owns the background, the backdrop filter and, for floating and raised, th
 
 ### Adding a style
 
-1. Add the id to `THEME_STYLE_IDS` and an entry to `THEME_STYLES` with `id`, `name`, every token and `fonts`. The Style card appears on its own.
+1. Add the id to `THEME_STYLE_IDS` and an entry to `THEME_STYLES` with `id`, `name`, every token and `fonts`. The style picker is added to Settings once a second style exists.
 2. Optional: `deriveColors(vars, mode)` returns only the color variables the style changes, computed from the palette's (for example a translucent `--card`). Never hard-code a palette color.
 3. Optional: structural rules go in a stylesheet scoped to `:root[data-style="<id>"]`, imported from `app/globals.css`: role variables, a glass backdrop filter with an `@supports` fallback, a brutalist hover invert. Tokens never go there (see [Pipeline](#pipeline)).
 4. Pills: a style that squares pills sets `radius-pill`; components do not change. See [pill buttons, In the app](pill-buttons.md#in-the-app).
-5. Tests: `tests/themes.test.ts` checks every style defines every token; add a case for its fonts or `deriveColors`. `tests/settings-store.test.ts`, `tests/settings.test.ts` and `tests/settings-style-cards.test.tsx` cover the setting and the cards; extend them if the new id needs a case.
+5. Tests: `tests/themes.test.ts` checks every style defines every token; add a case for its fonts or `deriveColors`. `tests/settings-store.test.ts` and `tests/settings.test.ts` cover the setting; extend them if the new id needs a case.
 6. Check it in the running app (the `run` skill) in a dark and a light palette: settings, chat, a dialog, a popover, the sidebar. Take screenshots.

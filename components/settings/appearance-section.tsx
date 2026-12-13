@@ -40,7 +40,6 @@ import {
 	TRANSCRIPT_WIDTH_MIN_REM,
 	TRANSCRIPT_WIDTH_STEP_REM,
 	resolveSettings,
-	resolveStyle,
 	THEME_COLOR_KEYS,
 	type AppearanceSettings,
 	type DisclosureKind,
@@ -54,7 +53,7 @@ import { useInteractionLayers } from "@/components/interaction-layers";
 import { Hint } from "@/components/ui/hint";
 import { BUNDLED_READING_FONTS, useAppearance } from "./appearance.tsx";
 import { FontMenuList } from "./model-menu";
-import { StyleCards, ThemeCards } from "./theme-cards.tsx";
+import { ThemeCards } from "./theme-cards.tsx";
 import { TopicGranularitySlider } from "./topic-granularity-slider.tsx";
 import { TopicPromptDisclosure } from "./topic-prompt-disclosure.tsx";
 import { TopicUnificationSelector } from "./topic-unification-selector.tsx";
@@ -346,10 +345,6 @@ export function AppearanceSection({
 
 	return (
 		<>
-			<StyleCards
-				active={resolveStyle(appearance?.style).id}
-				onSelect={(id) => onSectionChange({ ...appearance, style: id })}
-			/>
 			<ThemeCards
 				themes={themes}
 				active={activeTheme}
