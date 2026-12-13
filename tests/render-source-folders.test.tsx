@@ -184,3 +184,40 @@ it("folder rows offer child creation only when organization writes are available
 	assert.match(editable, /data-testid="folder-new-subfolder-f2"[^>]*aria-label="New subfolder in Week"/);
 	assert.doesNotMatch(render({ onOrganizationChange: undefined }), /folder-new-subfolder-/);
 });
+
+it("counts a shared premise once per folder, even when search hides a sibling source", () => {
+	const tree: SourceDirectory = {
+		...directory,
+		organization: { ...directory.organization, placements: {
+			notes: { folderId: "f2" }, chat: { folderId: "f1" },
+		} },
+	};
+	const other = { ...nodes[1]!, id: "c", name: "Away", provenance: [{ chatId: "chat", messageId: "m" }] };
+	const chains = [nodes[1]!, other].map((node) => ({
+		id: "e-" + node.id, premises: ["a"], conclusion: node.id, provenance: node.provenance, createdAt: node.createdAt,
+	}));
+	const { document } = parseHTML(render({
+		directory: tree, nodes: [...nodes, other], chains, query: "Named book",
+		selectMode: true, selection: new Set(["a", "b"]), sort: { col: "props", dir: -1 },
+	}));
+	assert.ok(document.querySelector('[data-testid="cluster-group-notes"]'));
+	assert.equal(document.querySelector('[data-testid="cluster-group-chat"]'), null);
+	const folder = (id: string) => document.querySelector(`[data-testid="folder-row-${id}"]`)!;
+	assert.equal(folder("f2").querySelector(".w-14")?.textContent, "2");
+	assert.equal(folder("f1").querySelector(".w-14")?.textContent, "3");
+	assert.ok(folder("f2").querySelector("input")!.hasAttribute("checked"));
+	assert.ok(!folder("f1").querySelector("input")!.hasAttribute("checked"));
+});
+it("a matching empty subfolder reveals only its own ancestor path", () => {
+	const tree = {
+		...directory,
+		organization: { ...directory.organization, folders: [
+			...directory.organization.folders,
+			{ id: "deep", name: "Spectroscopy", parentId: "f2", createdAt: "now" },
+		] },
+	};
+	const { document } = parseHTML(render({ directory: tree, query: "Spectroscopy" }));
+	assert.deepEqual([...document.querySelectorAll('[data-testid^="folder-row-"]')].map((row) => row.getAttribute("data-testid")),
+		["folder-row-f1", "folder-row-f2", "folder-row-deep"]);
+	assert.equal(document.querySelector('[data-testid^="cluster-group-"]'), null);
+});

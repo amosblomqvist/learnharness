@@ -37,3 +37,45 @@ it("a folder containing only another empty folder is fully selectable", () => {
 	assert.equal(folderEntryCheck(emptyTree, "outer", selected).checked, true);
 	assert.equal(selected.folders.size, 3);
 });
+
+it("rolls up out-of-order branches in directory order without changing a previous selection", () => {
+	const tree: SourceDirectory = {
+		organization: { version: 1, folders: [
+			{ id: "leaf", name: "Leaf", parentId: "unit", createdAt: "now" },
+			{ id: "other", name: "Other", parentId: "course", createdAt: "now" },
+			{ id: "course", name: "Course", parentId: null, createdAt: "now" },
+			{ id: "unit", name: "Unit", parentId: "course", createdAt: "now" },
+			{ id: "empty", name: "Empty", parentId: "unit", createdAt: "now" },
+		], placements: { a: { folderId: "leaf" }, b: { folderId: "other" } } },
+		sources: directory.sources,
+	};
+	const selected = toggleSourceEntries(tree, none(), "folder", "course", true);
+	assert.deepEqual([...selected.sources], ["a", "b"]);
+	assert.deepEqual([...selected.folders], ["course", "leaf", "other", "unit", "empty"]);
+	const next = toggleSourceEntries(tree, selected, "source", "a", false);
+	assert.deepEqual([...next.folders], ["other", "empty"]);
+	assert.deepEqual([...selected.sources], ["a", "b"]);
+	assert.equal(folderEntryCheck(tree, "course", next).indeterminate, true);
+
+	// Reconcile the current inventory, including changes outside the clicked branch.
+	tree.organization.placements.b = { folderId: "leaf" };
+	const moved = toggleSourceEntries(tree, next, "source", "a", true);
+	assert.deepEqual([...moved.folders], ["other", "empty", "leaf", "unit", "course"]);
+	assert.deepEqual(folderEntries(tree, "leaf").sources, ["a", "b"]);
+	assert.deepEqual(folderEntryCheck(tree, "course", moved), { checked: true, indeterminate: false });
+});
+
+it("reads each placed source once when toggling one source, regardless of folder count", () => {
+	let reads = 0;
+	const folders = Array.from({ length: 16 }, (_, i) => ({ id: "folder-" + i, parentId: null, name: "Unit " + i, createdAt: "now" }));
+	const tree: SourceDirectory = {
+		organization: { version: 1, folders, placements: {
+			get a() { reads++; return { folderId: "folder-1" }; },
+			get b() { reads++; return { folderId: "folder-2" }; },
+		} },
+		sources: directory.sources,
+	};
+	const selected = toggleSourceEntries(tree, none(), "source", "a", true);
+	assert.deepEqual([...selected.folders], ["folder-1"]);
+	assert.equal(reads, 2);
+});

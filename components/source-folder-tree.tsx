@@ -3,7 +3,7 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, type DragEvent, type HTMLAttributes, type ReactNode } from "react";
 import { FolderIcon, FolderOpenIcon, FolderPlusIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { canMoveFolder, folderIsEmpty, fuzzyScore, placementOf, folderEntryCheck, type SourceEntrySelection, type OrganizationAction, type SourceDirectory } from "@/src/core";
+import { canMoveFolder, folderIsEmpty, fuzzyScore, placementOf, folderEntryCheck, sourceFolderParents, type SourceEntrySelection, type OrganizationAction, type SourceDirectory } from "@/src/core";
 import type { ChainSort } from "./chain-table";
 import { chainRow } from "./chain-navigation";
 import { TreeCell, TreeCheckbox, TreeDisclosure, TreeGuide, TreeSeparator, treeBranchLayout, treeRowLayout } from "./tree-presentation";
@@ -122,20 +122,50 @@ export function SourceFolderTree<T extends TreeSource>({ groups, directory, quer
 	const search = query.trim() !== "";
 	const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
 	const parentOf = (g: Pick<T, "birth">) => g.birth === null ? null : placementOf(state, g.birth)?.folderId ?? null;
-	const isDescendant = (g: Pick<T, "birth">, folderId: string): boolean => {
-		let parent = parentOf(g);
-		while (parent !== null) {
-			if (parent === folderId) return true;
-			parent = state.folders.find((f) => f.id === parent)?.parentId ?? null;
+	const parents = sourceFolderParents(directory);
+	const groupParents = new Set(groups.map(parentOf));
+	// Index references in source order, not a copy of every graph node at every
+	// depth. Search may hide a row but must not remove it from a folder pick.
+	const sourcesByFolder = new Map<string, Iterable<string>[]>();
+	const collect = (birth: string | null, nodes: Iterable<string>) => {
+		let parent = parentOf({ birth });
+		const seen = new Set<string>();
+		while (parent !== null && !seen.has(parent)) {
+			seen.add(parent);
+			const sources = sourcesByFolder.get(parent) ?? [];
+			sources.push(nodes);
+			sourcesByFolder.set(parent, sources);
+			parent = parents.get(parent) ?? null;
 		}
-		return false;
 	};
-	const nodeIds = (folderId: string) => [...new Set(allSourceNodes
-		? [...allSourceNodes].filter(([birth]) => isDescendant({ birth }, folderId)).flatMap(([, nodes]) => [...nodes])
-		: groups.filter((g) => isDescendant(g, folderId)).flatMap((g) => g.nodeIds))];
-	const visibleFolder = (id: string): boolean => !search || groups.some((g) => isDescendant(g, id))
-		|| state.folders.some((f) => f.id === id && fuzzyScore(query, f.name) !== null)
-		|| state.folders.some((f) => f.parentId === id && visibleFolder(f.id));
+	if (state.folders.length) {
+		if (allSourceNodes) {
+			for (const [birth, nodes] of allSourceNodes) collect(birth, nodes);
+		} else {
+			for (const group of groups) collect(group.birth, group.nodeIds);
+		}
+	}
+	const nodeIds = (folderId: string) => {
+		const members = new Set<string>();
+		for (const nodes of sourcesByFolder.get(folderId) ?? []) {
+			for (const id of nodes) members.add(id);
+		}
+		return [...members];
+	};
+	// Only matching groups and folder names reveal a search path; membership
+	// uses the full inventory above even when one of those groups is hidden.
+	const visible = new Set<string>();
+	if (search) {
+		const reveal = (id: string | null) => {
+			while (id !== null && !visible.has(id)) {
+				visible.add(id);
+				id = parents.get(id) ?? null;
+			}
+		};
+		for (const id of groupParents) reveal(id);
+		for (const folder of state.folders) if (fuzzyScore(query, folder.name) !== null) reveal(folder.id);
+	}
+	const visibleFolder = (id: string): boolean => !search || visible.has(id);
 	const dropProps = (parentId: string | null) => onAction ? {
 		onDragOver(event: DragEvent) {
 			if (!Array.from(event.dataTransfer.types).includes(DRAG_TYPE)) return;
@@ -165,7 +195,10 @@ export function SourceFolderTree<T extends TreeSource>({ groups, directory, quer
 	const renderLevel = (parentId: string | null, depth: number): ReactNode => {
 		const items = [
 			...groups.filter((g) => parentOf(g) === parentId).map((g) => ({ kind: "source" as const, source: g, id: g.key, name: g.label ?? "\uffff", count: g.nodeIds.length, date: g.newestCreatedAt })),
-			...state.folders.filter((f) => f.parentId === parentId && visibleFolder(f.id)).map((f) => ({ kind: "folder" as const, folder: f, id: f.id, name: f.name, count: nodeIds(f.id).length, date: f.createdAt })),
+			...state.folders.filter((f) => f.parentId === parentId && visibleFolder(f.id)).map((f) => {
+				const members = nodeIds(f.id);
+				return { kind: "folder" as const, folder: f, id: f.id, name: f.name, count: members.length, date: f.createdAt, members };
+			}),
 		];
 		items.sort((a, b) => {
 			const byName = collator.compare(a.name, b.name);
@@ -176,11 +209,11 @@ export function SourceFolderTree<T extends TreeSource>({ groups, directory, quer
 			const folder = item.folder;
 			const creatingHere = creatingIn === folder.id;
 			const open = creatingHere || (search ? !collapsedForSearch?.has(folder.id) : expanded.has(folder.id));
-			const members = nodeIds(folder.id);
+			const members = item.members;
 			const empty = folderIsEmpty(state, folder.id, ids);
 			const selectedCount = members.filter((id) => selection.has(id)).length;
 			const entryCheck = sourceSelection ? folderEntryCheck(directory, folder.id, sourceSelection) : undefined;
-			const hasChildren = creatingHere || state.folders.some((f) => f.parentId === folder.id && visibleFolder(f.id)) || groups.some((g) => parentOf(g) === folder.id);
+			const hasChildren = creatingHere || state.folders.some((f) => f.parentId === folder.id && visibleFolder(f.id)) || groupParents.has(folder.id);
 			return <div key={folder.id} data-testid={`source-folder-${folder.id}`} {...treeBranchLayout()} {...dropProps(folder.id)}>
 				<SourceDragRow {...chainRow(["folder", folder.id], depth, open)} kind="folder" id={folder.id} name={folder.name} enabled={Boolean(onAction)} data-testid={`folder-row-${folder.id}`}
 					data-drop-active={dropTarget === folder.id}
