@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { renderToString } from "react-dom/server";
 import { parseHTML } from "linkedom";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
 import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime.js";
 import { Chat } from "../components/chat.tsx";
@@ -48,6 +49,21 @@ function renderChat(initialMessages: LhMessage[] = []) {
 describe("chat server render (React development build)", () => {
 	it("renders an empty teaching chat without throwing", () => {
 		assert.match(renderChat(), /Dev render/);
+	});
+
+	it("keeps file read retries visible outside thinking without announcing aborted reads as retries", () => {
+		const call = fauxToolCall("read", { path: "fixture-notes.md" }, { id: "read-fixture" });
+		const renderFailure = (text: string) => renderChat([
+			{ ...fauxAssistantMessage([{ type: "thinking", thinking: "Looking up notes" }, call], { stopReason: "toolUse" }), id: "first" },
+			{ id: "read-result", role: "toolResult", toolCallId: call.id, toolName: "read",
+				content: [{ type: "text", text }], details: null, isError: true, timestamp: 2 },
+		]);
+		const html = renderFailure("Fixture failure");
+		const { document } = parseHTML(html);
+		assert.equal(document.querySelector('[data-testid="tool-retry"]')?.textContent, "Retrying…");
+		assert.doesNotMatch(html, /Fixture failure/);
+		const aborted = parseHTML(renderFailure("Operation aborted"));
+		assert.equal(aborted.document.querySelector('[data-testid="tool-retry"]'), null);
 	});
 
 	it("keeps tool work in one collapsed thinking block until visible tutor text", () => {

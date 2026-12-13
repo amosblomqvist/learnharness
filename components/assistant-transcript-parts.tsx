@@ -7,7 +7,9 @@ import { ToolPartRenderer } from "@/components/plugin-renderers";
 
 function isThinkingPart(part: LhViewPart): boolean {
 	return part.type === "reasoning" || (
-		part.type.startsWith("tool-") && !part.pluginQuestion && !part.pluginProblem &&
+		// Failed tools must reach the transcript's existing retry/abort renderer.
+		part.type.startsWith("tool-") && part.state !== "output-error" &&
+		!part.pluginQuestion && !part.pluginProblem &&
 		artifactRenderers[part.type.slice("tool-".length)] === ToolCallCard
 	);
 }

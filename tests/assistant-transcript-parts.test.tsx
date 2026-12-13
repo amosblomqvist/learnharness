@@ -37,14 +37,14 @@ const reasoning = (text: string): LhViewPart => ({ type: "reasoning", text });
 
 test("one initially closed section contains thoughts and expandable tool details across provider steps", async () => {
 	const read: LhViewPart = { type: "tool-read", state: "output-available", input: { path: "lecture.md" }, output: "Lecture excerpt" };
-	const ls: LhViewPart = { type: "tool-ls", state: "output-error", input: { path: "missing" }, errorText: "Folder missing" };
+	const ls: LhViewPart = { type: "tool-ls", state: "output-available", input: { path: "notes" }, output: "Folder contents" };
 	await render([step, reasoning("First thought"), ls, step, reasoning("Next thought"), read,
 		step, { type: "text", text: "Visible lesson" }, { type: "tool-quiz" }, { type: "tool-demo" }]);
 
 	assert.equal(triggers().length, 1);
 	const [trigger] = triggers();
 	assert.equal(trigger!.getAttribute("aria-expanded"), "false");
-	assert.doesNotMatch(document.body.textContent ?? "", /First thought|Lecture excerpt|Folder missing/);
+	assert.doesNotMatch(document.body.textContent ?? "", /First thought|Lecture excerpt|Folder contents/);
 	assert.equal(document.querySelector('[data-part="3"]'), null, "internal step divider is folded away");
 	for (const text of ["Visible lesson", "tool-quiz", "tool-demo"]) {
 		assert.ok(document.body.textContent?.includes(text));
@@ -56,7 +56,7 @@ test("one initially closed section contains thoughts and expandable tool details
 	assert.equal(trigger!.getAttribute("aria-expanded"), "true");
 	assert.deepEqual(details.map(card => card.getAttribute("data-tool")), ["ls", "read"]);
 	assert.ok(details.every(card => !card.hasAttribute("open")));
-	assert.match(section.textContent ?? "", /First thought.*Folder missing.*Next thought.*Lecture excerpt/s);
+	assert.match(section.textContent ?? "", /First thought.*Folder contents.*Next thought.*Lecture excerpt/s);
 	assert.equal(section.textContent?.includes("Visible lesson"), false);
 
 	await act(async () => { trigger!.click(); });
