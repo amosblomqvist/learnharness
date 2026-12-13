@@ -27,10 +27,15 @@
  * marker's id.
  */
 
+import { isDeepStrictEqual } from "node:util";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { Usage } from "@earendil-works/pi-ai";
 import {
 	activeCompactionOf,
+	activeProblemOccurrenceOf,
+	nativeInputCause,
+	pluginQuestionCallsOf,
+	questionCallsOf,
 	buildCompactionPrompt,
 	compactionCutIndex,
 	COMPACTION_RESERVE_TOKENS,
@@ -62,8 +67,10 @@ const SUMMARIZER_SYSTEM_PROMPT =
  *  model writes its own summary). Injectable for tests. */
 export type Summarizer = (prompt: string, engine: PiEngine) => Promise<{ summary: string; usage: Usage }>;
 
+class ManualCompactionChanged extends Error {}
+
 /** The production summarizer over the sub-agent seam. */
-async function subagentSummarizer(prompt: string, engine: PiEngine): Promise<{ summary: string; usage: Usage }> {
+async function subagentSummarizer(prompt: string, engine: PiEngine, canRunManually?: () => boolean): Promise<{ summary: string; usage: Usage }> {
 	let usage: Usage = {
 		input: 0,
 		output: 0,
@@ -83,6 +90,9 @@ async function subagentSummarizer(prompt: string, engine: PiEngine): Promise<{ s
 		systemPrompt: SUMMARIZER_SYSTEM_PROMPT,
 		// Operational work for the foreground conversation, not a worker task.
 		bypassWorkerRequestAdmission: true,
+		...(canRunManually ? { maxTurns: 1, beforeRequest: () => {
+			if (!canRunManually()) throw new ManualCompactionChanged();
+		} } : {}),
 		onUsage: (u) => {
 			usage = u;
 		},
@@ -92,6 +102,9 @@ async function subagentSummarizer(prompt: string, engine: PiEngine): Promise<{ s
 	// semantics: leave the existing history and prior summary untouched.
 	if (newMessages.some((message) => message.role === "assistant" && message.stopReason === "length")) {
 		throw new Error("Compaction summary hit the output limit and is incomplete");
+	}
+	if (canRunManually && newMessages.some((message) => message.role === "assistant" && message.content.some((block) => block.type === "toolCall"))) {
+		throw new Error("Compaction must return a text-only summary");
 	}
 	return { summary: text, usage };
 }
@@ -128,7 +141,7 @@ export interface CompactionDeps {
 // ─── the registry (module-global on globalThis, jobs.ts's pattern) ─────────
 
 interface CompactionState {
-	inFlight: Map<string, Promise<void>>;
+	inFlight: Map<string, Promise<CompactionResult>>;
 }
 const g = globalThis as typeof globalThis & { __lhCompaction?: CompactionState };
 function state(): CompactionState {
@@ -179,31 +192,91 @@ export function projectedContextTokens(messages: readonly LhMessage[], systemPro
 
 // ─── the compaction run ─────────────────────────────────────────────────────
 
+type CompactionResult = "compacted" | "insufficient-history" | "insufficient-context" | "busy" | "not-found" | "failed";
+
+/** Retain learner rounds without splitting preceding calls from their
+ * results or cutting after an open question or exercise. */
+function manualCutCandidates(messages: readonly LhMessage[], previousKept: number): number[] {
+	const open = new Set(questionCallsOf(messages).map((question) => question.messageId));
+	for (const question of pluginQuestionCallsOf(messages)) {
+		if (question.status === "answerable" || question.status === "unreadable") open.add(question.occurrence.messageId);
+	}
+	const problem = activeProblemOccurrenceOf(messages);
+	if (problem) open.add(problem.messageId);
+	const firstOpen = messages.findIndex((message) => open.has(message.id));
+	const calls = new Map<string, number>();
+	const crossing = new Int32Array(messages.length + 1);
+	const rounds = new Set<number>();
+	for (const [index, message] of messages.entries()) {
+		if (message.role === "assistant") {
+			for (const block of message.content) if (block.type === "toolCall") calls.set(block.id, index);
+		} else if (message.role === "toolResult") {
+			const call = calls.get(message.toolCallId);
+			if (call === undefined) continue;
+			crossing[call + 1]!++;
+			crossing[index + 1]!--;
+			if (nativeInputCause(message, messages.slice(0, index)) === "learner") rounds.add(call);
+		} else if (nativeInputCause(message, []) === "learner") {
+			rounds.add(index);
+		}
+	}
+	const candidates: number[] = [];
+	let crossed = 0;
+	for (let index = 0; index < (firstOpen < 0 ? messages.length : firstOpen + 1); index++) {
+		crossed += crossing[index]!;
+		if (index > Math.max(0, previousKept) && crossed === 0 && rounds.has(index)) candidates.push(index);
+	}
+	return candidates;
+}
+
 /** Run one compaction for the chat (the registry mutex is HELD by the
  *  caller — ensureCompacted). Reads the record fresh, cuts, summarizes,
  *  inserts the marker after the summarized messages, records usage,
  *  notifies. Never throws upward past the registry cleanup. */
-async function compact(deps: CompactionDeps, chatId: string): Promise<void> {
+async function compact(deps: CompactionDeps, chatId: string, announce: () => void, manual?: { inputBudget?: number }): Promise<CompactionResult> {
 	// The actual start seam, shared by preflight, background, and manual
 	// callers. An earlier request check is insufficient: a competing answer
 	// may claim ownership while ensureCompacted awaits the structural gate.
 	// There is no await between this check and starting the summary; an
 	// already-running compaction is still awaited by every preflight.
-	if (isTurnRunning(chatId)) return;
+	if (isTurnRunning(chatId) || deps.canStart?.() === false) return "busy";
 	const record = deps.chatStore.getChat(chatId);
-	if (!record) return;
+	if (!record) return "not-found";
 	const messages = record.messages;
 	const model = deps.includeReasoning ? deps.engine.model : undefined;
-	const tokensBefore = projectedContextTokens(deps.projectMessages?.(record) ?? messages, deps.systemPromptTokens, model);
-	if (tokensBefore <= deps.thresholdTokens) return; // settled beneath while we waited
-
-	const cut = compactionCutIndex(messages, undefined, model);
-	if (cut <= 0 || cut >= messages.length) return; // no history can be dropped
+	// Manual compaction measures the selected model projection, not the
+	// last provider usage (which can belong to a larger, previous model).
+	const tokensBefore = manual
+		? estimateTokens(toLlmMessages(messages) as unknown as readonly LhMessage[], model) + deps.systemPromptTokens
+		: projectedContextTokens(deps.projectMessages?.(record) ?? messages, deps.systemPromptTokens, model);
+	if (!manual && tokensBefore <= deps.thresholdTokens) return "insufficient-history";
+	let cut = compactionCutIndex(messages, undefined, model);
+	let maxSummaryCharacters: number | undefined;
 
 	// The previous compaction's kept boundary (chained compactions
 	// summarize the old summary + what rode after it).
 	const previous = activeCompactionOf(messages);
 	const prevKept = previous ? messages.findIndex((m) => m.id === previous.details.firstKeptMessageId) : -1;
+	const detailsFor = (index: number): CompactionDetails => ({
+		firstKeptMessageId: messages[index]!.id, tokensBefore, model: deps.modelId, at: new Date().toISOString(),
+	});
+	const manualLimit = Math.min(deps.thresholdTokens, tokensBefore - 1);
+	if (manual) {
+		const candidates = manualCutCandidates(messages, prevKept);
+		const preferred = candidates.findLastIndex((index) => index <= cut);
+		if (preferred < 0 && tokensBefore <= deps.thresholdTokens) return "insufficient-history";
+		for (const index of candidates.slice(Math.max(0, preferred))) {
+			const baseline = newCompactionMarker("", detailsFor(index));
+			const spare = manualLimit - projectedContextTokens([...messages, baseline], deps.systemPromptTokens, model);
+			if (spare > 0) {
+				cut = index;
+				maxSummaryCharacters = spare * 4;
+				break;
+			}
+		}
+		if (maxSummaryCharacters === undefined) return tokensBefore > deps.thresholdTokens ? "insufficient-context" : "insufficient-history";
+	}
+	if (cut <= 0 || cut >= messages.length) return "insufficient-history";
 	// ANTI-CHURN GUARD: when the cut cannot advance past the previous
 	// kept boundary, the span is empty (or repeats it) — the kept tail
 	// alone carries the projection and re-summarizing the same span
@@ -214,7 +287,7 @@ async function compact(deps: CompactionDeps, chatId: string): Promise<void> {
 		console.info(
 			`[chat ${chatId}] compaction skipped — the kept tail alone exceeds the threshold (raise it or shrink the tail)`,
 		);
-		return;
+		return "insufficient-history";
 	}
 
 	// The span: from the PREVIOUS kept boundary through the cut.
@@ -241,37 +314,38 @@ async function compact(deps: CompactionDeps, chatId: string): Promise<void> {
 			planTreeText: planTreeToText(record.tree, messages),
 			kind: deps.kind,
 		});
+		if (maxSummaryCharacters !== undefined) prompt = "Keep the complete summary within " + maxSummaryCharacters + " characters.\n\n" + prompt;
 	} catch (err) {
 		console.error(`[chat ${chatId}] compaction failed:`, err);
-		return;
+		return "failed";
 	}
 
-	emit("compaction-changed", { chatId, running: true });
+	if (manual?.inputBudget !== undefined && Math.ceil((SUMMARIZER_SYSTEM_PROMPT.length + prompt.length) / 4) > manual.inputBudget) {
+		return "insufficient-context";
+	}
+	announce();
 	try {
-		const summarize = deps.summarize ?? subagentSummarizer;
-		const { summary, usage } = await summarize(prompt, deps.engine);
+		const { summary, usage } = deps.summarize
+			? await deps.summarize(prompt, deps.engine)
+			: await subagentSummarizer(prompt, deps.engine, manual ? () => !isTurnRunning(chatId) && deps.canStart?.() !== false : undefined);
 		const trimmed = summary.trim();
-		if (!trimmed) return; // an empty summary is a refusal artifact — leave the record honest
-
-		const firstKept = messages[cut]!;
-		const details: CompactionDetails = {
-			firstKeptMessageId: firstKept.id,
-			tokensBefore,
-			model: deps.modelId,
-			at: new Date().toISOString(),
-		};
+		if (!trimmed) return "failed";
+		const details = detailsFor(cut);
 		const marker = newCompactionMarker(trimmed, details);
 		// Re-read: the learner may skip or toggle while the summary runs.
 		// The marker goes where the summarized chat ended, so the result
 		// matches compacting first and acting after (#518).
 		const current = deps.chatStore.getChat(chatId);
-		if (!current) throw new Error(`Chat not found: ${chatId}`);
+		if (!current) return "not-found";
+		if (manual && (isTurnRunning(chatId) || deps.canStart?.() === false ||
+			!isDeepStrictEqual(current.messages, messages) || !isDeepStrictEqual(current.tree, record.tree))) return "busy";
 		const end = messages.length;
-		deps.chatStore.saveMessages(chatId, [...current.messages.slice(0, end), marker, ...current.messages.slice(end)]);
+		const next = [...current.messages.slice(0, end), marker, ...current.messages.slice(end)];
+		if (manual && projectedContextTokens(next, deps.systemPromptTokens, model) > manualLimit) return "insufficient-context";
 		// The money channel: the summary is a real model call on the
 		// session's own engine — its usage keys to the marker (provenance:
 		// the transcript shows the compaction divider at the marker).
-		deps.chatStore.appendTurnUsage(chatId, {
+		const turn = {
 			id: crypto.randomUUID(),
 			messageId: marker.id,
 			at: details.at,
@@ -286,18 +360,47 @@ async function compact(deps: CompactionDeps, chatId: string): Promise<void> {
 					reasoningTokens: usage.reasoning ?? 0,
 				},
 			],
-		});
+		};
+		if (manual) deps.chatStore.saveMessages(chatId, next, turn);
+		else {
+			deps.chatStore.saveMessages(chatId, next);
+			deps.chatStore.appendTurnUsage(chatId, turn);
+		}
 		// Notify-then-fetch: the record gained the marker (the client's
 		// dividers appear) and the status event ends the send gate.
 		emit("record-changed", { chatId });
+		return "compacted";
 	} catch (err) {
-		// A failed compaction leaves the record untouched — the next
-		// turn-start gate retries (the same self-healing law as the
-		// extraction trigger).
-		console.error(`[chat ${chatId}] compaction failed:`, err);
-	} finally {
-		emit("compaction-changed", { chatId, running: false });
+		if (err instanceof ManualCompactionChanged) return "busy";
+		console.error("[chat " + chatId + "] compaction failed:", err);
+		return "failed";
 	}
+}
+
+/** Install the claim before dispatching or notifying listeners. */
+function startCompaction(deps: CompactionDeps, chatId: string, manual?: { inputBudget?: number }): Promise<CompactionResult> {
+	const inFlight = state().inFlight;
+	let announced = false;
+	const run = Promise.resolve().then(() => compact(deps, chatId, () => {
+		announced = true;
+		emit("compaction-changed", { chatId, running: true });
+	}, manual)).catch((error) => {
+		console.error("[chat " + chatId + "] compaction failed:", error);
+		return "failed" as const;
+	}).finally(() => {
+		if (inFlight.get(chatId) === run) {
+			inFlight.delete(chatId);
+			if (announced) emit("compaction-changed", { chatId, running: false });
+		}
+	});
+	inFlight.set(chatId, run);
+	return run;
+}
+
+export async function compactManually(deps: CompactionDeps, chatId: string, inputBudget?: number): Promise<CompactionResult> {
+	if (deps.engine.model.provider === ANTIGRAVITY_PROVIDER) return "failed";
+	if (compactionInFlight(chatId) || isTurnRunning(chatId) || deps.canStart?.() === false) return "busy";
+	return startCompaction(deps, chatId, { inputBudget });
 }
 
 /**
@@ -332,13 +435,7 @@ export async function ensureCompacted(deps: CompactionDeps, chatId: string): Pro
 		await admitted;
 		return;
 	}
-	const run = compact(deps, chatId);
-	state().inFlight.set(chatId, run);
-	try {
-		await run;
-	} finally {
-		if (state().inFlight.get(chatId) === run) state().inFlight.delete(chatId);
-	}
+	await startCompaction(deps, chatId);
 }
 
 /**
@@ -356,9 +453,5 @@ export function kickCompaction(buildDeps: () => CompactionDeps | null, chatId: s
 	const record = deps.chatStore.getChat(chatId);
 	if (!record) return;
 	if (projectedContextTokens(record.messages, deps.systemPromptTokens, deps.includeReasoning ? deps.engine.model : undefined) <= deps.thresholdTokens) return;
-	const run = compact(deps, chatId);
-	state().inFlight.set(chatId, run);
-	void run.finally(() => {
-		if (state().inFlight.get(chatId) === run) state().inFlight.delete(chatId);
-	});
+	void startCompaction(deps, chatId);
 }

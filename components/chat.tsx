@@ -1196,7 +1196,11 @@ export function Chat({
 	// flips it; the send paths, canSend, and the docks gate on it (the
 	// server's registry mutex is the structural gate; this is the
 	// affordance).
-	const [compacting, setCompacting] = useState(initiallyCompacting);
+	const [serverCompacting, setCompacting] = useState(initiallyCompacting);
+	const [manualCompacting, setManualCompacting] = useState(false);
+	const manualCompactionPending = useRef(false);
+	const [compactionNotice, setCompactionNotice] = useState<{ text: string; error?: boolean }>();
+	const compacting = serverCompacting || manualCompacting;
 	submissionLive.current.ready = !compacting && reconciliation === "ready";
 	// A failed model response (issue #110): Retry keeps the saved input
 	// and completed work, without another learner message. Offered from
@@ -1654,7 +1658,49 @@ export function Chat({
 	});
 
 	const onSend = () => {
-		if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller) || submissionRunner.occupied) return;
+		if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller) || submissionRunner.occupied || manualCompactionPending.current) return;
+		if (textRef.current.trim() === "/compact") {
+			if (composerClipboard.images.length) {
+				setCompactionNotice({ text: "Remove the attached images before running /compact.", error: true });
+				return;
+			}
+			if (busyRef.current || compacting) {
+				setCompactionNotice({ text: "Wait for the current turn or compaction to finish.", error: true });
+				return;
+			}
+			const revision = composerEditRevision.current;
+			manualCompactionPending.current = true;
+			setManualCompacting(true);
+			setCompactionNotice(undefined);
+			void (async () => {
+				try {
+					const response = await fetch(`/api/chats/${encodeURIComponent(chatId)}/compact`, { method: "POST" });
+					const result = await response.json() as { status?: string; error?: string };
+					if (!response.ok || (result.status !== "compacted" && result.status !== "insufficient-history")) {
+						throw new Error(result.error ?? "Context compaction failed. Try again.");
+					}
+					if (!submissionMounted.current) return;
+					if (composerEditRevision.current === revision && textRef.current.trim() === "/compact") applyText("");
+					if (result.status === "insufficient-history") setCompactionNotice({ text: "There is no older context to compact yet." });
+					else {
+						// The SSE event also refreshes this record. This read covers
+						// a disconnected event stream without starting a lesson turn.
+						const record = await readRecord({ isCurrent: () => submissionMounted.current }).catch(() => undefined);
+						if (record && submissionMounted.current) {
+							if (Array.isArray(record.turns)) setTurns(record.turns);
+							setPricing(record.pricing);
+						}
+					}
+				} catch (error) {
+					if (submissionMounted.current) setCompactionNotice({ text: error instanceof Error ? error.message : "Context compaction failed. Try again.", error: true });
+				} finally {
+					manualCompactionPending.current = false;
+					if (submissionMounted.current) setManualCompacting(false);
+				}
+			})();
+			return;
+		}
+		setCompactionNotice(undefined);
 		if (openingDraftRef.current !== null) { deliverOpeningPrompt(textRef.current.trim(), true); return; }
 		void prepareText(undefined, undefined, undefined, composerClipboard.capture);
 	};
@@ -2162,6 +2208,7 @@ export function Chat({
 					preparing={submissionRunner.occupied}
 					preparationStatus={<>
 						{preparationError && <p role="alert" className="px-4 py-2 text-sm text-destructive">{preparationError}</p>}
+						{compactionNotice && <p role={compactionNotice.error ? "alert" : "status"} className={`px-4 py-2 text-sm ${compactionNotice.error ? "text-destructive" : "text-muted-foreground"}`}>{compactionNotice.text}</p>}
 					</>}
 					pluginQuestion={pendingPlugin}
 					pluginDraft={pendingPlugin ? pluginQuestionDraft(pendingPlugin) : undefined}
