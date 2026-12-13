@@ -70,7 +70,8 @@
 
 :root.dark[data-style="glass"] {
 	--lh-glass-fill: 70%;
-	--lh-glass-edge: 0 0 0 1px rgb(0 0 0 / 0.4);
+	/* No hairline on dark: the fill step and the shadow carry the edge. */
+	--lh-glass-edge: 0 0 0 0 transparent;
 	--lh-glass-light: color-mix(in oklab, white 7%, transparent);
 	--lh-glass-shade: color-mix(in oklab, black 35%, transparent);
 	--lh-glass-panel-bg: color-mix(in oklab, var(--card) 55%, transparent);
@@ -96,7 +97,8 @@
 		--lh-glass-side-bg: color-mix(in oklab, var(--background) 15%, transparent);
 	}
 	:root.dark[data-style="glass"][data-refract] {
-		--lh-glass-pill-bg: color-mix(in oklab, var(--card) 12%, transparent);
+		/* Without a hairline the pill is a light step above the page. */
+		--lh-glass-pill-bg: color-mix(in oklab, white 6%, transparent);
 	}
 	/* The lens var is set on the element, so the chain is written here and
 	   not in a :root variable (which would resolve it on <html>). */
