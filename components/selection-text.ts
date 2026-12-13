@@ -143,6 +143,13 @@ export interface CapturedSelection {
 	selector: TextSelector;
 }
 
+/** Compare detached identity, not the live Range object (which the browser
+ * can adjust when nodes change). A later selection must never retarget a click. */
+export function sameSelection(a: CapturedSelection, b: CapturedSelection): boolean {
+	return a.messageId === b.messageId && a.selector.text === b.selector.text && a.selector.start === b.selector.start &&
+		a.selector.end === b.selector.end && a.selector.prefix === b.selector.prefix && a.selector.suffix === b.selector.suffix;
+}
+
 function selectableSlice(chunk: TextChunk, range: Range): boolean {
 	if (!range.intersectsNode(chunk.node)) return false;
 	const element = chunk.node.nodeType === 1 ? (chunk.node as Element) : chunk.node.parentElement;
@@ -158,6 +165,7 @@ function selectableSlice(chunk: TextChunk, range: Range): boolean {
 export function captureSelection(viewport: Element, selection: Selection | null): CapturedSelection | null {
 	if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
 	const range = selection.getRangeAt(0).cloneRange();
+	if (!viewport.contains(range.startContainer) || !viewport.contains(range.endContainer)) return null;
 	const startElement = range.startContainer.nodeType === 1 ? (range.startContainer as Element) : range.startContainer.parentElement;
 	// The start decides the source, like T3; a selection that begins outside
 	// any message (e.g. a triple-click from the row above) resolves via its
@@ -179,6 +187,12 @@ export function captureSelection(viewport: Element, selection: Selection | null)
 	const endElement = range.endContainer.nodeType === 1 ? (range.endContainer as Element) : range.endContainer.parentElement;
 	const endSource = endElement?.closest(`[${SOURCE_ATTRIBUTE}]`);
 	if (endSource && endSource.getAttribute(SOURCE_ATTRIBUTE) !== messageId) return null;
+	// Ending in whitespace after another message must not silently truncate
+	// a cross-message selection to the first message.
+	for (const other of viewport.querySelectorAll(`[${SOURCE_ATTRIBUTE}], [data-learner-passage]`)) {
+		if (other.getAttribute(SOURCE_ATTRIBUTE) !== messageId && range.intersectsNode(other) &&
+			readSourceText([other]).chunks.some(chunk => selectableSlice(chunk, range))) return null;
+	}
 	const start: BoundaryPoint = first.node === range.startContainer ? { node: first.node, offset: range.startOffset } : { node: first.node, offset: 0 };
 	const end: BoundaryPoint = last.node === range.endContainer ? { node: last.node, offset: range.endOffset } : { node: last.node, offset: last.end - last.start };
 	const selector = selectorFromBoundaries(text, chunks, start, end);

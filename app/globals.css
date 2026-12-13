@@ -476,65 +476,71 @@ body {
 	overflow-y: hidden;
 }
 
-/* Inline code and inline math never wrap on the session page (owner,
- * session-appearance-layout): a split box or formula reads badly. A span
- * moves to the next line whole; one wider than its column scrolls sideways
- * as the last resort (the adaptive question layout widens the card first).
- * inline-block + baseline-source:first keeps the text on the line's
- * baseline; a scroller's baseline would otherwise drop to its bottom edge.
- * (KaTeX's glyph room: below.) */
-[data-session-surface] [data-streamdown="inline-code"],
-[data-session-surface] :not(.katex-display) > .katex {
+/* Amos, 2026-12-11: move session inline code/math to the next line whole
+ * when it fits a full line. When wider, wrap inside the same inline box
+ * instead of scrolling. The first internal line shares the prose baseline.
+ * The collapsed question preview remains a clipped, single-line teaser. */
+[data-session-surface] :is([data-streamdown="inline-code"], :not(.katex-display) > .katex, .lh-nobreak):not(:where([data-question-preview] *)) {
 	display: inline-block;
 	max-width: 100%;
-	overflow-x: auto;
-	overflow-y: hidden;
-	white-space: nowrap;
 	vertical-align: baseline;
 	baseline-source: first;
 }
-/* A table's wrapper scrolls sideways only. Inline formulas' glyph room
- * (the padding above) may reach past the last row by a fraction of a pixel,
- * which would otherwise make the wrapper scroll vertically. */
-[data-session-surface] [data-testid="md-table"] > .overflow-x-auto {
-	overflow-y: hidden;
+[data-session-surface] [data-streamdown="inline-code"]:not(:where([data-question-preview] *)) {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
 }
-
-/* Punctuation touching a span stays on its line (components/md-nobreak.ts):
- * a line may otherwise break between an inline-block and a comma. The glued
- * GROUP is then the unit that moves and, when wider than its column,
- * scrolls — the punctuation included, never clipped outside it. Inside a
- * group the spans themselves neither scroll nor cap their width. */
-[data-session-surface] .lh-nobreak {
-	display: inline-block;
-	max-width: 100%;
+[data-session-surface] :not(.katex-display) > .katex:not(:where([data-question-preview] *)) {
+	/* KaTeX's base spans stay unbreakable; only its own breaks between bases
+	 * (e.g. after + or =) are available. */
+	white-space: normal;
+	overflow-wrap: normal;
+}
+/* Touching punctuation travels with the group (components/md-nobreak.ts).
+ * In an overwide group, lay out the contents inline so the punctuation
+ * participates in the same line breaking instead of following a full-width
+ * inner box. Display formulas are never part of a group. */
+[data-session-surface] .lh-nobreak :is([data-streamdown="inline-code"], .katex) {
+	display: inline;
+}
+/* Amos, 2026-12-11: a single KaTeX base has no native line break. Let only
+ * that inline formula (or its sole-formula punctuation group, possibly
+ * with emphasis/link markup) scroll when it actually exceeds the line.
+ * Padding protects overhanging glyphs at the scrollport; negative margins
+ * keep the normal line spacing and let the padded box hug its content. */
+[data-session-surface] :is(
+	:not(.katex-display) > .katex:not(.lh-nobreak *):has(> .katex-html > .katex-base:only-child),
+	.lh-nobreak:has(> .katex:only-child > .katex-html > .katex-base:only-child, > :only-child .katex > .katex-html > .katex-base:only-child)
+):not(:where([data-question-preview] *)) {
 	overflow-x: auto;
 	overflow-y: hidden;
 	white-space: nowrap;
-	vertical-align: baseline;
-	baseline-source: first;
-}
-[data-session-surface] .lh-nobreak [data-streamdown="inline-code"],
-[data-session-surface] .lh-nobreak .katex {
-	max-width: none;
-	overflow: visible;
-}
-/* KaTeX glyphs overhang their boxes: the padding (cancelled by the negative
- * margin, so lines keep their height) keeps the clip and the scroller off
- * them — on the formula's own scroller, or on its group's. */
-[data-session-surface] :not(.katex-display) > .katex,
-[data-session-surface] .lh-nobreak:has(.katex) {
 	padding: 0.5em 0.2em;
 	margin: -0.5em -0.2em;
-	/* The side margins shrink a shrink-to-fit parent (an option label) by
-	   0.4em; the cap gives that back so a formula never scrolls in its own
-	   label. The margin box still never exceeds the column. */
 	max-width: calc(100% + 0.4em);
+
+	/* The usual inner math rule restores wrapping. Keep it off here too,
+	 * or the closing punctuation can fall onto a separate line. */
+	&.lh-nobreak .katex {
+		white-space: nowrap;
+	}
 }
-/* (Display math is a block, never glued: every formula in a group is inline.) */
-[data-session-surface] .lh-nobreak .katex {
-	padding: 0;
-	margin: 0;
+/* The adaptive question probe still prefers enough width to keep spans whole.
+ * For its hidden width scan only, collect each atom's full overflow locally:
+ * looking at the whole probe would miss overflow absorbed by row padding,
+ * gaps and number hints. Heights and live content always use the rules above. */
+[data-session-surface] [data-question-measure-unwrapped] :is([data-streamdown="inline-code"], :not(.katex-display) > .katex, .lh-nobreak) {
+	overflow-x: auto;
+}
+[data-session-surface] [data-question-measure-unwrapped] :is(.lh-nobreak, :not(.katex-display) > .katex) {
+	white-space: nowrap;
+}
+[data-session-surface] [data-question-measure-unwrapped] [data-streamdown="inline-code"] {
+	white-space: pre;
+}
+/* Tables keep their own sideways scroll when cells cannot fit the column. */
+[data-session-surface] [data-testid="md-table"] > .overflow-x-auto {
+	overflow-y: hidden;
 }
 
 /* ============================================================
@@ -808,17 +814,125 @@ body {
 	--lh-wco-right: max(0px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)));
 }
 .lh-electron .lh-wco-gutter {
+	/* Only the bar's actual overlap with the native controls, never more
+	   than the overlay's width. A transient overflow must not inflate the
+	   padding and feed back into the measured header width. */
+	padding-right: calc(0.75rem + min(var(--lh-wco-right, 0px), max(0px, calc(var(--lh-header-right, 100vw) - 100vw + var(--lh-wco-right, 0px)))));
+}
+/* Panel intent/eligibility changes synchronously. Only explicit Hide/Show
+   enables the sidebar's 200ms width/margin/opacity transition; X, initial
+   opens, resizing, view expiration and desktop suppression never animate.
+   The inner pane stays at its real width, right-anchored and clipped only
+   during motion, so text does not reflow and WCO chrome stays at the edge. */
+.lh-right-panel {
+	width: var(--lh-panel-width);
+}
+/* Tailwind's base [hidden] rule is important. Override it in the same
+   layer for collapsed, retained DOM only; inert/aria-hidden still apply. */
+@layer base {
+	.lh-right-panel[hidden][data-right-panel-retained] { display: flex !important; }
+	[data-right-panel-reveal][hidden][data-right-panel-retained] { display: inline-flex !important; }
+}
+.lh-right-panel[data-right-panel-motion] {
+	overflow: hidden;
+	transition-property: width, margin, opacity;
+	transition-duration: 200ms;
+	transition-timing-function: var(--default-transition-timing-function);
+}
+.lh-right-panel[hidden]:not([data-right-panel-motion]), [data-right-panel-reveal][hidden]:not([data-right-panel-motion]) {
+	visibility: hidden;
+}
+.lh-right-panel[hidden] {
+	overflow: hidden;
+	width: 0;
+	margin-left: -1px;
+	opacity: 0;
+	pointer-events: none;
+}
+[data-right-panel-reveal][data-right-panel-motion] {
+	display: inline-flex;
+	overflow: hidden;
+	transition-property: width, margin, opacity, color, background-color;
+	transition-duration: 200ms;
+	transition-timing-function: var(--default-transition-timing-function);
+}
+[data-right-panel-reveal][hidden] {
+	width: 0;
+	margin-left: -0.75rem;
+	margin-right: 0;
+	padding-inline: 0;
+	opacity: 0;
+	pointer-events: none;
+}
+[data-right-panel-reveal].lh-wco-reveal[hidden] {
+	margin-left: auto;
+	margin-right: -0.5rem;
+}
+.lh-electron [data-right-panel-header] > header {
 	padding-right: calc(0.75rem + var(--lh-wco-right, 0px));
 }
-.lh-electron .lh-wco-floating {
-	right: calc(0.5rem + var(--lh-wco-right, 0px));
-	max-width: max(0px, calc(100% - 5.5rem - var(--lh-wco-right, 0px)));
+/* A visible main-column reveal means the companion is absent and the
+   header reaches the window edge. Reserve the full overlay immediately,
+   including the commit before the ResizeObserver updates a former split. */
+.lh-electron header.lh-wco-gutter:has(> [data-right-panel-reveal]:not([hidden])) {
+	padding-right: calc(0.75rem + var(--lh-wco-right, 0px));
+}
+/* Normally the top-bar contents participate directly in the standard flex
+   row. When the companion reveal is shown, give the rest of the chrome a
+   bounded horizontal rail so its fixed controls cannot push the reveal
+   outside the window. Overflow remains scrollable, rather than losing
+   access to the plan, rename or top-bar actions. */
+header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
+	display: flex;
+	flex: 1 1 0%;
+	min-width: 0;
+	align-items: center;
+	gap: 0.75rem;
+	height: 100%;
+	overflow-x: auto;
+	overscroll-behavior-x: contain;
+	scrollbar-width: thin;
+}
+/* Scrollbar and nonbutton portions of the genuinely overflowing rail are
+   interactive in Electron too; the ordinary blank drag strip is unchanged. */
+.lh-electron .lh-drag:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow][data-top-bar-overflow] {
+	-webkit-app-region: no-drag;
+}
+.lh-wco-floating {
+	right: calc(0.5rem + var(--lh-wco-right, 0px) + var(--lh-panel-reveal-offset, 0px));
+	max-width: max(0px, calc(100% - 5.5rem - var(--lh-wco-right, 0px) - var(--lh-panel-reveal-offset, 0px)));
+}
+/* The reveal control is a flex child, not an absolutely positioned rail.
+   Its own opaque positioned hitbox paints above the Home chrome rail: the
+   graph's deliberately non-wrapping row can overflow its cap at high zoom. */
+.lh-wco-reveal {
+	margin-right: var(--lh-wco-right, 0px);
 }
 
 /* A closed graph rail starts below the floating toggle/native lights band.
    Like the existing light gutter, its physical clearance survives desktop zoom. */
 .lh-electron[data-lh-platform="darwin"] .lh-plugin-graph-closed {
 	top: max(2.75rem, calc(44px / var(--lh-zoom)));
+}
+
+/* The chrome-less Home keeps its existing graph/chain controls beside the
+   main header's reveal button, not underneath it. Reserve nothing when empty. */
+[data-page-frame]:has([data-right-panel-reveal]:not([hidden])) [data-graph-right-chrome] {
+	--lh-panel-reveal-offset: 3rem;
+}
+
+/* A chrome-less Home/Draft cover reaches the window drag band. Its pinned
+   close must clear the native overlay when the companion is absent, and
+   leave the floating reveal its own hit target. During explicit Show the
+   companion becomes eligible before its width expands from zero. Keep
+   both reservations through the motion (including the collapsing reveal)
+   to avoid jumping the X into native controls at the start. Ordinary session
+   covers start below the titlebar; a settled companion owns the right edge. */
+[data-page-frame]:has(> [data-right-panel]:is([hidden], [data-right-panel-motion])):has(.lh-wco-reveal) [data-page-surface-corner-close] {
+	right: calc(0.5rem + var(--lh-wco-right, 0px) + var(--lh-panel-reveal-offset, 0px));
+}
+[data-page-frame]:has(.lh-wco-reveal:is(:not([hidden]), [data-right-panel-motion])) [data-page-surface-corner-close] {
+	--lh-panel-reveal-offset: 3rem;
 }
 
 /* Plugin action lists scroll without adding visible chrome to the graph rail. */
