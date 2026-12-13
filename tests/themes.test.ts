@@ -88,7 +88,7 @@ describe("theme files — the import validator", () => {
 			[{ ...validFile, colors: { ...validFile.colors, text: "white" } }, /colors\.text/],
 			[{ ...validFile, colors: { ...validFile.colors, border: "none" } }, /colors\.border must be "auto" or a #hex/],
 			[{ ...v1File, colors: { ...v1File.colors, border: "auto" } }, /colors\.border must be a #hex/],
-			[{ ...validFile, style: "glass" }, /style must be one of: default/],
+			[{ ...validFile, style: "gone" }, /style must be one of: default, glass/],
 			[{ ...validFile, fonts: null }, /fonts must be an object/],
 			[{ ...validFile, fonts: { ui: "", reading: null } }, /fonts\.ui/],
 			[{ ...validFile, fonts: { ui: null, reading: 3 } }, /fonts\.reading/],
@@ -130,7 +130,7 @@ describe("presets", () => {
 			assert.equal(t.colors.border, "auto", t.id);
 			assert.deepEqual(
 				[t.format, t.style, t.fonts, t.headingWeight, t.sessionNameSerif, t.basedOn],
-				[2, "default", { ui: null, reading: null }, 900, true, null],
+				t.style === "glass" ? [2, "glass", { ui: null, reading: null }, 700, false, null] : [2, "default", { ui: null, reading: null }, 900, true, null],
 				t.id,
 			);
 			assert.ok(!ids.has(t.id), `duplicate ${t.id}`);
@@ -140,7 +140,7 @@ describe("presets", () => {
 		}
 		assert.deepEqual([...ids], [
 			"default", "catppuccin-latte", "catppuccin-frappe", "catppuccin-macchiato", "catppuccin-mocha",
-			"rose-pine", "rose-pine-dawn", "gruvbox-dark", "ivory", "pastel", "nvchad-onedark",
+			"rose-pine", "rose-pine-dawn", "gruvbox-dark", "ivory", "pastel", "nvchad-onedark", "liquid-glass", "liquid-glass-dark",
 		]);
 	});
 
@@ -212,7 +212,7 @@ describe("theme file serialization (what Export downloads)", () => {
 
 describe("theme styles", () => {
 	it("the default style adds only --lh-* style vars to the palette's", () => {
-		for (const theme of BUILTIN_THEMES) {
+		for (const theme of BUILTIN_THEMES.filter((t) => t.style === "default")) {
 			const palette = themeVars(theme.colors, theme.mode);
 			const styled = styledThemeVars(theme);
 			for (const [name, value] of Object.entries(palette)) assert.equal(styled[name], value, name);
@@ -241,13 +241,26 @@ describe("theme styles", () => {
 
 	it("the default style's declared fonts and deriveColors reach styledThemeVars", () => {
 		const style = THEME_STYLES.default;
-		for (const theme of BUILTIN_THEMES) {
+		for (const theme of BUILTIN_THEMES.filter((t) => t.style === "default")) {
 			const styled = styledThemeVars(theme);
 			const derived = style.deriveColors?.(themeVars(theme.colors, theme.mode), theme.mode) ?? {};
 			for (const [name, value] of Object.entries(derived)) assert.equal(styled[name], value, `${theme.id}: ${name}`);
 			assert.equal(styled["--font-ui"], style.fonts.ui ?? undefined, `${theme.id}: --font-ui`);
 			assert.equal(styled["--font-prose"], style.fonts.prose ?? undefined, `${theme.id}: --font-prose`);
 		}
+	});
+
+	it("the Liquid Glass presets use the glass style with Apple's UI stack", () => {
+		for (const id of ["liquid-glass", "liquid-glass-dark"]) {
+			const theme = BUILTIN_THEMES.find((t) => t.id === id)!;
+			assert.equal(theme.style, "glass");
+			assert.equal(theme.headingWeight, 700);
+			assert.equal(theme.sessionNameSerif, false);
+			assert.equal(styledThemeVars(theme)["--font-ui"], THEME_STYLES.glass.fonts.ui);
+			assert.match(styledThemeVars(theme)["--font-ui"]!, /^-apple-system, BlinkMacSystemFont, "SF Pro Text"/);
+		}
+		assert.equal(BUILTIN_THEMES.find((t) => t.id === "liquid-glass")!.mode, "light");
+		assert.equal(BUILTIN_THEMES.find((t) => t.id === "liquid-glass-dark")!.mode, "dark");
 	});
 
 	it("the theme sets the heading weight and the title face", () => {
