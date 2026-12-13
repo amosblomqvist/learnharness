@@ -126,15 +126,6 @@ export function KeyboardSection() {
 	return (
 		<>
 			{rebindError && rebinding && <p role="alert" className="text-xs text-destructive">{rebindError}</p>}
-			<SettingsRow
-				label={<span aria-hidden="true">Swap <kbd className="font-ui">{enterKey.symbol}</kbd> and <kbd className="font-ui">{shiftEnterKey.symbol}</kbd></span>}
-				testid="row-shift-enter-submits"
-			>
-				<Toggle checked={shiftEnterSubmits(overrides)} label={SWAP_ENTER_LABEL} onChange={(on) => {
-					saveOverrides(nextOverrides(loadOverrides(), "question-submit", on ? SHIFT_ENTER_SUBMIT : null));
-					setNonce((n) => n + 1);
-				}} />
-			</SettingsRow>
 			{SCOPES.map(({ scope, label }) => {
 				const actions = KEYBOARD_ACTIONS.filter((a) => a.scope === scope);
 				if (!actions.length) return null;
@@ -142,6 +133,17 @@ export function KeyboardSection() {
 					<div key={scope} ref={scope === "global" ? rootRef : undefined} data-testid={`kbd-scope-${scope}`}>
 						<p className="mb-1 text-xs uppercase tracking-widest text-muted-foreground/70">{label}</p>
 						<div className="flex flex-col gap-2">
+							{scope === "chat" && (
+								<SettingsRow
+									label={<span aria-hidden="true">Swap <kbd className="font-ui">{enterKey.symbol}</kbd> and <kbd className="font-ui">{shiftEnterKey.symbol}</kbd></span>}
+									testid="row-shift-enter-submits"
+								>
+									<Toggle checked={shiftEnterSubmits(overrides)} label={SWAP_ENTER_LABEL} onChange={(on) => {
+										saveOverrides(nextOverrides(loadOverrides(), "question-submit", on ? SHIFT_ENTER_SUBMIT : null));
+										setNonce((n) => n + 1);
+									}} />
+								</SettingsRow>
+							)}
 							{actions.map((def) => {
 								const effective = displayKeyBinding(def, overrides);
 								return (

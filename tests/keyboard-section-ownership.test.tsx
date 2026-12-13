@@ -120,13 +120,17 @@ it("an active Settings recorder consumes Escape without dismissing Settings and 
 	assert.equal(isArmed(), false); assert.equal(closes, 0);
 });
 
-it("the multiline toggle preserves other overrides and never rebinds Enter outside text fields", async () => {
+it("the Chat multiline toggle preserves other overrides and never rebinds Enter outside text fields", async () => {
 	const f = fixture();
 	saveOverrides({ "toggle-sidebar": "mod+shift+b" });
 	await f.render(<KeyboardSection />);
 	const toggle = byTest("toggle-swap-enter-and-shift-enter");
 	assert.equal(toggle.getAttribute("aria-label"), "Swap Enter and Shift+Enter");
 	const row = byTest("row-shift-enter-submits");
+	const chat = byTest("kbd-scope-chat");
+	assert.equal(chat.firstElementChild?.textContent, "Chat");
+	assert.equal(chat.children[1]?.firstElementChild, row);
+	assert.equal(document.querySelectorAll('[data-testid="row-shift-enter-submits"]').length, 1);
 	assert.equal(row.textContent, "Swap ↵ and ⇧↵");
 	assert.equal(row.querySelector('[aria-hidden="true"]')?.textContent, "Swap ↵ and ⇧↵");
 	assert.equal(toggle.hasAttribute("aria-describedby"), false);
