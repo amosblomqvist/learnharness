@@ -196,8 +196,8 @@ export function DraftShell({
 								/>
 							</ConversationContent>
 						</Conversation>
-						<div className="h-24 bg-linear-to-t/oklch from-background via-background/85 to-transparent" />
-						<div className="bg-background pb-4">
+						<div data-glass="edge" className="h-24 bg-linear-to-t/oklch from-background via-background/85 to-transparent" />
+						<div data-glass="dock" className="bg-background pb-4">
 							<div className={DOCK}>
 								<ComposerActions
 									picker={(picks.length > 0 || mode === "practice") && (

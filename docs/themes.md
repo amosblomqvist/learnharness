@@ -259,6 +259,8 @@ Some surfaces are opaque in Default (`bg-card`, `bg-background`), so a surface r
 | `segment` | Items of a segmented control (sidebar All/Teaching/Practice, model and thinking pickers): transparent, tinted when selected, lighter on hover |
 | `sidebar` | The sidebar shell: an inset translucent panel with a large radius that lets the page gradient through |
 | `primary` | The send button: an accent-tinted capsule with white icon |
+| `dock` | The band under the composer (`new-session.tsx`, `chat.tsx`): transparent and blurred, so the wallpaper runs to the bottom edge |
+| `edge` | The fade above the composer: instead of fading to the page color, a blur that fades in toward the dock (Apple's scroll edge effect), so messages soften as they scroll under the glass |
 
 Use a hook only when a role would change Default. Fills are the `--lh-glass-{panel,ctl,side}-bg` variables, chosen so text keeps at least 4.5:1 over the page backdrop and over dark text scrolling behind.
 

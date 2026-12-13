@@ -183,3 +183,18 @@
 		backdrop-filter: none;
 	}
 }
+
+/* The composer dock: Default fades messages into an opaque page-colored band,
+   which cut the wallpaper with a hard seam. Under glass the band is clear and
+   blurred, and the fade above it is a blur that fades in toward it (Apple's
+   scroll edge effect), so the wallpaper runs to the bottom edge. */
+:root[data-style="glass"] [data-glass="dock"],
+:root[data-style="glass"] [data-glass="edge"] {
+	background: none;
+	-webkit-backdrop-filter: blur(var(--lh-blur-xs));
+	backdrop-filter: blur(var(--lh-blur-xs));
+}
+:root[data-style="glass"] [data-glass="edge"] {
+	-webkit-mask-image: linear-gradient(to top, #000, transparent);
+	mask-image: linear-gradient(to top, #000, transparent);
+}
