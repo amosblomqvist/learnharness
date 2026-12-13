@@ -41,13 +41,15 @@ describe("AgentBuildOptions.toolToggles (the P2 bridge)", () => {
 		const opts = { engine: fauxEngine(), chatId, exerciseBoard: true };
 		for (const agent of [createProberAgent(ctx, opts), createTeacherAgent(undefined, opts)]) {
 			assert.match(agent.state.systemPrompt, /Design the exercise before choosing a tool/);
+			assert.match(agent.state.systemPrompt, /Interaction patterns/);
+			assert.match(agent.state.systemPrompt, /invent another interaction/);
 			for (const name of ["experience_preview", "experience", "simulation", "exercise_board"]) {
 				assert.ok(toolNames(agent).includes(name));
 			}
 		}
 		for (const override of [{ exerciseBoard: false }, { chatId: undefined }, { tools: {} }]) {
 			const agent = createTeacherAgent(undefined, { ...opts, ...override });
-			assert.doesNotMatch(agent.state.systemPrompt, /Design the exercise before choosing a tool/);
+			assert.doesNotMatch(agent.state.systemPrompt, /Design the exercise before choosing a tool|Interaction patterns/);
 			assert.ok(!toolNames(agent).includes("experience_preview"));
 		}
 	});
