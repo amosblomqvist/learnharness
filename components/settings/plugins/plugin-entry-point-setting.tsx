@@ -25,10 +25,10 @@ export function PluginEntryPointSetting({ plugin, onEntryPointChange }: { plugin
 	return <SettingsRow label="Entry point" hint="Where the plugin's entry point appears">
 		<div className="flex flex-col items-end gap-1">
 			<div role="radiogroup" aria-label={`Entry point for ${name}`} aria-describedby={off ? noteId : undefined} data-testid={`plugin-entry-point-${id}`}
-				className="flex gap-1 rounded-lg border border-border/60 bg-muted/30 p-0.5">
+				className="flex gap-1 rounded-lg border border-border bg-muted/30 p-0.5">
 				{ENTRY_POINT_OPTIONS.map(option => <button key={option.value} type="button" role="radio" aria-checked={option.value === value}
 					data-option-value={option.value} disabled={disabled} onClick={() => choose(option.value)}
-					className={`lh-pill border text-xs font-medium transition-colors disabled:opacity-60 ${option.value === value ? "border-border/60 bg-background text-foreground shadow-sm" : "border-transparent text-muted-foreground hover:text-foreground"}`}>
+					className={`lh-pill border text-xs font-medium transition-colors disabled:opacity-60 ${option.value === value ? "border-border bg-background text-foreground shadow-sm" : "border-transparent text-muted-foreground hover:text-foreground"}`}>
 					{option.label}
 				</button>)}
 			</div>

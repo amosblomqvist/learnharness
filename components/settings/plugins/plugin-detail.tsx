@@ -41,13 +41,13 @@ export function PluginDetail({ plugin, onEntryPointChange }: {
 				<PluginEnableControls plugin={plugin} disabled={locked} />
 			</SettingsRow>
 			{isActivitiesEligible(plugin) && <div data-testid={`plugin-entry-point-setting-${info.id}`}><PluginEntryPointSetting plugin={plugin} onEntryPointChange={onEntryPointChange} /></div>}
-			<div className="mt-2 flex flex-col gap-3 border-t border-border/60 pt-4">
+			<div className="mt-2 flex flex-col gap-3 border-t border-border pt-4">
 				<h3 className="text-sm font-medium text-foreground">Settings</h3>
 				{info.enabled
 					? <PluginOwnSettings key={`${info.id}/${info.revision}`} plugin={plugin} />
 					: <p className="text-xs text-muted-foreground">Turn on {name} to change its settings.</p>}
 			</div>
-			{community && <div className="flex flex-col gap-3 border-t border-border/60 pt-4">
+			{community && <div className="flex flex-col gap-3 border-t border-border pt-4">
 				{info.repository && <p className="text-xs text-muted-foreground"><a className={pluginLinkClass} href={communitySource(info.repository)} target="_blank" rel="noreferrer">Source</a></p>}
 				{snapshot.communityEnabled === true && <UpdateAction plugin={plugin} />}
 				{(info.repository || info.storeSource) && <UninstallAction plugin={plugin} disabled={locked} />}
