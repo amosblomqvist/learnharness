@@ -1,6 +1,7 @@
 /** Keyless browser proof of real sibling layout and native/plugin coexistence.
  * First run plugins:build-core and build plugins/ui-showcase. No model calls,
- * real profile, external browser traffic, or microphone capture. */
+ * real profile, external browser traffic, or microphone capture.
+ * Set LH_PLAN_SCREENSHOTS_DIR to capture optional Plan screenshots. */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -223,18 +224,21 @@ try {
 			const outer = frame.getBoundingClientRect();
 			const hint = [...frame.querySelectorAll('span')].find(span => span.textContent === 'Drag to pan · scroll to zoom');
 			const buttons = [...frame.querySelectorAll('button')];
-			const separates = r => r.bottom <= area.top + 0.5 || r.top >= area.bottom - 0.5;
-			const fit = ink.left >= area.left - 0.5 && ink.right <= area.right + 0.5 && ink.top >= area.top - 0.5 && ink.bottom <= area.bottom + 0.5;
+			const inside = r => r.left >= area.left && r.right <= area.right && r.top >= area.top && r.bottom <= area.bottom;
+			const fit = inside(ink) && ink.left > area.left && ink.right < area.right && ink.top > area.top && ink.bottom < area.bottom;
+			const hintRect = hint?.getBoundingClientRect();
+			const hintHit = hintRect && document.elementFromPoint(hintRect.x + hintRect.width / 2, hintRect.y + hintRect.height / 2);
 			return { fit, ink: ink.toJSON(), canvas: area.toJSON(), frame: outer.toJSON(),
 				unboxed: style.borderWidth === '0px' && style.borderRadius === '0px',
-				fullWidth: area.width >= outer.width - 17, named: frame.getAttribute('role') === 'region' && frame.getAttribute('aria-label') === 'The full plan',
+				edgeToEdge: ['left', 'top', 'right', 'bottom'].every(edge => Math.abs(area[edge] - outer[edge]) < 0.5),
+				named: frame.getAttribute('role') === 'region' && frame.getAttribute('aria-label') === 'The full plan',
 				headerless: !frame.textContent.includes('live — statuses derive from your check outcomes') && ![...frame.querySelectorAll('span,h1,h2,h3')].some(node => node.textContent === 'The plan'),
-				controlsClear: buttons.length === 4 && buttons.every(button => {
+				controlsHit: buttons.length === 4 && buttons.every(button => {
 					const r = button.getBoundingClientRect();
-					return r.width > 0 && r.left >= outer.left && r.right <= outer.right && separates(r) && button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
-				}), hintClear: !!hint && separates(hint.getBoundingClientRect()) };
+					return r.width > 0 && inside(r) && button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+				}), hintPassthrough: !!hintRect && inside(hintRect) && canvas.contains(hintHit) && !hint.contains(hintHit) };
 		});
-		assert.ok(result.fit && result.unboxed && result.fullWidth && result.named && result.headerless && result.controlsClear && result.hintClear, `headerless Plan canvas fits clear of its controls: ${JSON.stringify(result)}`);
+		assert.ok(result.fit && result.unboxed && result.edgeToEdge && result.named && result.headerless && result.controlsHit && result.hintPassthrough, `Plan fits its full surface with hittable overlays and a passive hint: ${JSON.stringify(result)}`);
 	};
 	const assertPlanInteraction = async () => {
 		const floor = await planTransform();
@@ -244,8 +248,14 @@ try {
 		});
 		assert.equal(blank.blank, true, 'the fit leaves grabbable blank canvas');
 		await page.mouse.click(blank.x, blank.y); await visible(planFrame);
-		await click(`${planFrame} [aria-label="Zoom in"]`); await delay(250);
-		const zoomed = await planTransform(); assert.ok(zoomed[0] > floor[0]);
+		const zoomIn = `${planFrame} [aria-label="Zoom in"]`, fit = '[data-testid="plan-popup-fit"]';
+		await page.focus(zoomIn); await page.keyboard.press('Space'); await delay(250);
+		const zoomed = await planTransform(); assert.ok(zoomed[0] > floor[0], 'keyboard activation zooms');
+		const fitButton = await page.$(fit);
+		const p = await fitButton.clickablePoint();
+		await page.mouse.move(p.x, p.y); await page.mouse.down();
+		await page.mouse.move(p.x - 40, p.y - 40, { steps: 5 }); await page.mouse.up();
+		assert.deepEqual(await planTransform(), zoomed, 'dragging from a zoom control does not pan');
 		await page.mouse.move(blank.x + 25, blank.y); await page.mouse.down();
 		await page.mouse.move(blank.x + 65, blank.y + 35, { steps: 5 }); await page.mouse.up(); await visible(planFrame);
 		const panned = await planTransform(); assert.ok(panned[1] > zoomed[1] + 20 && panned[2] > zoomed[2] + 20, 'drag pans without dismissing Plan');
@@ -253,9 +263,9 @@ try {
 		assert.ok((await planTransform())[0] > panned[0], 'wheel zoom remains live');
 		await click(`${planFrame} [aria-label="Zoom out"]`); await delay(250);
 		const beforeControlWheel = await planTransform();
-		await page.hover('[data-testid="plan-popup-fit"]'); await page.mouse.wheel({ deltaY: -120 }); await delay(250);
+		await page.hover(fit); await page.mouse.wheel({ deltaY: -120 }); await delay(250);
 		assert.ok((await planTransform())[0] > beforeControlWheel[0], 'wheel zoom is also retained over the controls');
-		await click('[data-testid="plan-popup-fit"]'); await delay(250); await assertPlanFit();
+		await page.focus(fit); await page.keyboard.press('Enter'); await delay(250); await assertPlanFit();
 		const fitted = await planTransform(); assert.ok(fitted.every((value, i) => Math.abs(value - floor[i]) < 0.5), 'Fit returns to the centered floor');
 	};
 	const coverMotionFailures = [];
@@ -903,13 +913,17 @@ try {
 			// The native cover has the same pinned close, below main chrome,
 			// so no floating-header/WCO offset is needed even at high zoom.
 			await click('[data-testid="plan-chip"]'); await visible(planClose); await assertPlanFit();
-			// The rim remains a real, hittable backdrop, not merely a callback
-			// connected to an element entirely covered by its canvas.
-			const rim = await page.$eval(planFrame, frame => {
-				const r = frame.getBoundingClientRect(), x = r.left + 2, y = r.top + 2;
-				return { x, y, backdrop: document.elementFromPoint(x, y) === frame };
+			const corners = await page.$eval(planCanvas, canvas => {
+				const r = canvas.getBoundingClientRect();
+				return [r.left + 2, r.right - 2].flatMap(x => [r.top + 2, r.bottom - 2].map(y =>
+					({ x, y, hitsCanvas: document.elementFromPoint(x, y) === canvas })));
 			});
-			assert.equal(rim.backdrop, true); await page.mouse.click(rim.x, rim.y); await page.waitForSelector(planFrame, { hidden: true });
+			for (const { x, y, hitsCanvas } of corners) {
+				assert.equal(hitsCanvas, true, 'the canvas receives clicks right up to each corner');
+				await page.mouse.click(x, y);
+				assert.ok(await page.$(planFrame), 'edge clicks never dismiss the Plan');
+			}
+			await page.keyboard.press('Escape'); await page.waitForSelector(planFrame, { hidden: true });
 			if (label === 'Teaching') {
 				const ring = '[data-testid="coverage-ring"]', detail = '[data-testid="coverage-ring-popover"]';
 				await click(ring); await visible(detail);
@@ -1088,6 +1102,35 @@ try {
 			: savedSelection);
 	}
 	console.log('Delayed native restore preserves live focus/draft, ignores synthetic input, and keeps Show visibility-only');
+	const screenshotDir = process.env.LH_PLAN_SCREENSHOTS_DIR;
+	if (screenshotDir) {
+		fs.mkdirSync(screenshotDir, { recursive: true });
+		await page.setUserAgent(await browser.userAgent());
+		await syntheticWco(0);
+		for (const [mode, theme] of [['dark', 'default'], ['light', 'ivory']]) {
+			assert.equal(await page.evaluate(async theme => (await fetch('/api/settings/appearance', {
+				method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ theme }),
+			})).status, theme), 200);
+			await page.setViewport({ width: 1440, height: 900 });
+			await goto('/chat/chat_panel_teach_plan'); await visible(`html.${mode}`);
+			await visible('[aria-label="Panel proof"]'); // client activation, not just SSR paint
+			await page.waitForSelector(panel, { hidden: true });
+			await click('[data-testid="plan-chip"]'); await visible(planClose);
+			const screenshot = async (width, height, open) => {
+				await page.setViewport({ width, height }); await settleMotion();
+				assert.equal(!!await page.$(panel), open);
+				await page.mouse.move(0, 0); await assertPlanFit();
+				await page.screenshot({ path: path.join(screenshotDir, `${mode}-${width}x${height}-panel-${open ? 'open' : 'closed'}.png`) });
+			};
+			await screenshot(1440, 900, false);
+			await screenshot(900, 680, false);
+			await page.setViewport({ width: 1440, height: 900 });
+			await click('[aria-label="Panel proof"]'); await visible(panel);
+			await screenshot(1440, 900, true);
+			await screenshot(640, 750, true);
+		}
+		console.log('Plan screenshots:', screenshotDir);
+	}
 	assert.deepEqual(forbidden, []); assert.deepEqual(errors, []);
 	console.log("Right-panel browser proof passed.");
 } catch (error) { console.error(logs.slice(-12_000)); throw error; }
