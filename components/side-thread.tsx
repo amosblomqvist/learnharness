@@ -77,7 +77,6 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 	const controller = useOptionalInteractionLayers();
 	const [question, setQuestion] = useState(draft || state.failedQuestion || "");
 	const draftRef = useRef(question);
-	const pinSwap = useIconSwap(state.mode === "popover");
 	const answerSwap = useIconSwap(state.answering);
 	const draftWriter = useRef(onDraftChange); draftWriter.current = onDraftChange;
 	const changeDraft = (text: string) => { draftRef.current = text; setQuestion(text); draftWriter.current?.(text); };
@@ -128,7 +127,7 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 				<span className="flex-1 font-ui text-xs text-muted-foreground">Side question</span>
 				<Button type="button" size="icon-xs" variant="ghost" aria-label={state.mode === "popover" ? "Dock side conversation" : "Float side conversation"}
 					title={state.mode === "popover" ? "Pin to side" : "Unpin to float"} onClick={state.mode === "popover" ? onExpand : onFloat}>
-					{state.mode === "popover" ? <Pin key="pin" aria-hidden="true" className={pinSwap ? "lh-icon-swap" : undefined} /> : <PinOff key="unpin" aria-hidden="true" className={pinSwap ? "lh-icon-swap" : undefined} />}
+					{state.mode === "popover" ? <Pin aria-hidden="true" /> : <PinOff aria-hidden="true" />}
 				</Button>
 				<Button type="button" size="icon-xs" variant="ghost" aria-label="Close side conversation" title="Close" onClick={onClose}><X aria-hidden="true" /></Button>
 			</div>

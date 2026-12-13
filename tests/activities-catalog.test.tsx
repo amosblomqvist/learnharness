@@ -1298,7 +1298,9 @@ describe("Activities Phase 5: Catalog and Mode Launcher", () => {
 
 		const errorCard = dom.document.querySelector('[data-testid="activities-mode-card-quiz-plugin:interactive-quiz"]') as HTMLDivElement;
 		assert.ok(errorCard, "Error card exists");
-		assert.ok(errorCard.className.includes("border-border"), "Error card has quiet neutral border");
+		const errorCardTokens = errorCard.className.split(/\s+/);
+		assert.ok(errorCardTokens.includes("border-border"), "Error card has quiet neutral border");
+		assert.ok(!errorCardTokens.some((token) => token.startsWith("border-border/")), "Error card border is not a translucent variant");
 		assert.ok(!errorCard.className.includes("border-destructive"), "No AI-slop neon destructive border");
 		assert.ok(!errorCard.className.includes("bg-destructive"), "No AI-slop pink background wash");
 		assert.equal(errorCard.querySelector('.bg-destructive\\/70'), null, "No AI-slop top accent line");
