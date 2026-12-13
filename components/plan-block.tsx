@@ -605,8 +605,8 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 	});
 
 	// ── pan/zoom viewport (harvested semantics: fit floor = the default) ──
-	// The full canvas owns gestures (including wheel over the zoom controls)
-	// and fit. The close and zoom overlays don't take space from it.
+	// The full canvas owns pan and fit. The close and zoom overlays don't
+	// take space from it.
 	const viewportRef = useRef<HTMLDivElement>(null);
 	const [size, setSize] = useState({ w: 0, h: 0 });
 	useEffect(() => {
@@ -653,20 +653,23 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 	}, [fitZoom, size, box]);
 
 	useEffect(() => {
-		const el = viewportRef.current;
-		if (!el) return;
+		// Listen on this frame to include the sibling corner X, without
+		// receiving wheel from other covers or portals.
+		const frame = rootRef.current;
+		const viewport = viewportRef.current;
+		if (!frame || !viewport) return;
 		const onWheel = (e: WheelEvent) => {
 			e.preventDefault();
 			const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
 			const factor = Math.exp(-dy * 0.0015);
-			const rect = el.getBoundingClientRect();
+			const rect = viewport.getBoundingClientRect();
 			setView((v) =>
 				zoomedGraphView(v, factor, fitZoom, { x: e.clientX - rect.left, y: e.clientY - rect.top }, box, size),
 			);
 			userAdjustedRef.current = true;
 		};
-		el.addEventListener("wheel", onWheel, { passive: false });
-		return () => el.removeEventListener("wheel", onWheel);
+		frame.addEventListener("wheel", onWheel, { passive: false });
+		return () => frame.removeEventListener("wheel", onWheel);
 	}, [fitZoom, box, size]);
 
 	// Smooth zoom: the transform eases between states (CSS retargets from the

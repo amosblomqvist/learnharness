@@ -265,6 +265,18 @@ try {
 		const beforeControlWheel = await planTransform();
 		await page.hover(fit); await page.mouse.wheel({ deltaY: -120 }); await delay(250);
 		assert.ok((await planTransform())[0] > beforeControlWheel[0], 'wheel zoom is also retained over the controls');
+		const cursor = await page.$eval(planClose, (button, canvas) => {
+			const r = button.getBoundingClientRect(), v = document.querySelector(canvas).getBoundingClientRect();
+			const x = r.x + r.width / 2, y = r.y + r.height / 2;
+			return { x, y, localX: x - v.left, localY: y - v.top, hitsX: button.contains(document.elementFromPoint(x, y)) };
+		}, planCanvas);
+		assert.ok(cursor.hitsX, 'wheel really targets the floating X');
+		const [k0, x0, y0] = await planTransform();
+		await page.mouse.move(cursor.x, cursor.y); await page.mouse.wheel({ deltaY: -120 }); await delay(250);
+		const [k1, x1, y1] = await planTransform();
+		assert.ok(k1 > k0, 'wheel zoom also works over the floating X');
+		assert.ok(Math.abs(x1 + (cursor.localX - x0) * k1 / k0 - cursor.localX) < 1 &&
+			Math.abs(y1 + (cursor.localY - y0) * k1 / k0 - cursor.localY) < 1, 'wheel over X keeps the viewport point under the cursor fixed');
 		await page.focus(fit); await page.keyboard.press('Enter'); await delay(250); await assertPlanFit();
 		const fitted = await planTransform(); assert.ok(fitted.every((value, i) => Math.abs(value - floor[i]) < 0.5), 'Fit returns to the centered floor');
 	};
