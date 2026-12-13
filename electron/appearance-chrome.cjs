@@ -17,6 +17,8 @@ const PRESET_APPEARANCE = {
 	ivory: { mode: "light", background: "#faf9f5" },
 	pastel: { mode: "light", background: "#f2f0e8" },
 	"nvchad-onedark": { mode: "dark", background: "#1e222a" },
+	brutalist: { mode: "dark", background: "#000000" },
+	"brutalist-light": { mode: "light", background: "#ffffff" },
 	"liquid-glass": { mode: "light", background: "#f2f2f7" },
 	"liquid-glass-dark": { mode: "dark", background: "#1c1c1e" },
 };

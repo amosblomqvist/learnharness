@@ -88,7 +88,7 @@ describe("theme files — the import validator", () => {
 			[{ ...validFile, colors: { ...validFile.colors, text: "white" } }, /colors\.text/],
 			[{ ...validFile, colors: { ...validFile.colors, border: "none" } }, /colors\.border must be "auto" or a #hex/],
 			[{ ...v1File, colors: { ...v1File.colors, border: "auto" } }, /colors\.border must be a #hex/],
-			[{ ...validFile, style: "gone" }, /style must be one of: default, glass/],
+			[{ ...validFile, style: "gone" }, /style must be one of: default, brutalist, glass/],
 			[{ ...validFile, fonts: null }, /fonts must be an object/],
 			[{ ...validFile, fonts: { ui: "", reading: null } }, /fonts\.ui/],
 			[{ ...validFile, fonts: { ui: null, reading: 3 } }, /fonts\.reading/],
@@ -130,7 +130,7 @@ describe("presets", () => {
 			assert.equal(t.colors.border, "auto", t.id);
 			assert.deepEqual(
 				[t.format, t.style, t.fonts, t.headingWeight, t.sessionNameSerif, t.basedOn],
-				t.style === "glass" ? [2, "glass", { ui: null, reading: null }, 700, false, null] : [2, "default", { ui: null, reading: null }, 900, true, null],
+				t.style === "brutalist" ? [2, "brutalist", { ui: null, reading: null }, 800, false, null] : t.style === "glass" ? [2, "glass", { ui: null, reading: null }, 700, false, null] : [2, "default", { ui: null, reading: null }, 900, true, null],
 				t.id,
 			);
 			assert.ok(!ids.has(t.id), `duplicate ${t.id}`);
@@ -140,7 +140,8 @@ describe("presets", () => {
 		}
 		assert.deepEqual([...ids], [
 			"default", "catppuccin-latte", "catppuccin-frappe", "catppuccin-macchiato", "catppuccin-mocha",
-			"rose-pine", "rose-pine-dawn", "gruvbox-dark", "ivory", "pastel", "nvchad-onedark", "liquid-glass", "liquid-glass-dark",
+			"rose-pine", "rose-pine-dawn", "gruvbox-dark", "ivory", "pastel", "nvchad-onedark",
+			"brutalist", "brutalist-light", "liquid-glass", "liquid-glass-dark",
 		]);
 	});
 
@@ -247,6 +248,21 @@ describe("theme styles", () => {
 			for (const [name, value] of Object.entries(derived)) assert.equal(styled[name], value, `${theme.id}: ${name}`);
 			assert.equal(styled["--font-ui"], style.fonts.ui ?? undefined, `${theme.id}: --font-ui`);
 			assert.equal(styled["--font-prose"], style.fonts.prose ?? undefined, `${theme.id}: --font-prose`);
+		}
+	});
+
+	it("the brutalist presets square everything and set mono type", () => {
+		const presets = BUILTIN_THEMES.filter((t) => t.id.startsWith("brutalist"));
+		assert.deepEqual(presets.map((t) => t.id), ["brutalist", "brutalist-light"]);
+		for (const theme of presets) {
+			assert.equal(theme.style, "brutalist");
+			assert.equal(theme.headingWeight, 800);
+			assert.equal(theme.sessionNameSerif, false);
+			const vars = styledThemeVars(theme);
+			const mono = "var(--font-jetbrains), ui-monospace, SFMono-Regular, Menlo, monospace";
+			assert.equal(vars["--font-ui"], mono);
+			assert.equal(vars["--font-prose"], mono);
+			assert.equal(vars["--lh-radius-pill"], "0");
 		}
 	});
 
