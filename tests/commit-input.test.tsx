@@ -6,7 +6,7 @@ import { parseHTML } from "linkedom";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { HostDialog } from "../components/host-dialog.tsx";
 import { installModalDom } from "./modal-dom.ts";
-import { BUILTIN_THEMES, DEFAULT_THEME, type AgentSettings, type AppearanceSettings, type CompactionSettings, type GraphSettings, type PluginSettingsSchema, type UserSettings } from "../src/core/index.ts";
+import { BUILTIN_THEMES, CURRENT_SETTINGS_VERSION, DEFAULT_THEME, type AgentSettings, type AppearanceSettings, type CompactionSettings, type GraphSettings, type PluginSettingsSchema, type UserSettings } from "../src/core/index.ts";
 
 let CommitInput: typeof import("../components/settings/controls.tsx").CommitInput;
 let AppearanceSection: typeof import("../components/settings/appearance-section.tsx").AppearanceSection;
@@ -286,6 +286,21 @@ for (const failure of ["http", "network", "missing", "malformed"] as const) {
 		await f.key(document.body, "Escape"); assert.equal(closed, 1);
 	}));
 }
+
+it("Settings writer confirms a section save acknowledged with a v2 record", async () => fixture(async f => {
+	const initial: UserSettings = { version: CURRENT_SETTINGS_VERSION, appearance: { proseFontSize: 14 } };
+	let writes = 0;
+	f.setFetch(async (_url, init) => {
+		if (init?.method !== "PUT") return Response.json({ settings: initial });
+		writes++;
+		return Response.json({ settings: { ...initial, appearance: { proseFontSize: 20 } } });
+	});
+	await f.render(<SettingsDialogBody initialSection="appearance" onClose={() => {}} />);
+	const input = f.input('[data-testid="input-prose-size"]');
+	await f.type(input, "20"); await f.blur(input);
+	assert.equal(writes, 1);
+	assert.ok(!document.querySelector('[data-testid="settings-dialog"]')?.textContent?.includes("Could not confirm saved settings"));
+}));
 
 it("Settings PUT keeps an unfocused draft until server acknowledgement and does not disable built-in controls", async () => fixture(async f => {
 	const saved = deferred<Response>();

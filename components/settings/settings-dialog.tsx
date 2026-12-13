@@ -333,7 +333,7 @@ export function SettingsDialogBody({
 				// request body, including when normalization leaves the old value.
 				const reply = (await res.json().catch(() => null)) as { settings?: UserSettings; fileAccessError?: string } | null;
 				const stored = reply?.settings;
-				if (!stored || typeof stored !== "object" || Array.isArray(stored) || stored.version !== 1 ||
+				if (!stored || typeof stored !== "object" || Array.isArray(stored) || !Number.isInteger(stored.version) || stored.version < 1 ||
 					!stored[section] || typeof stored[section] !== "object" || Array.isArray(stored[section])) {
 					if (ticket === writeOrder.current.issued) setError(`${section}: Could not confirm saved settings. Your input has been kept.`);
 					return false;
