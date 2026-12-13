@@ -17,7 +17,7 @@ import type { ServerEvent } from "../core/events.ts";
 import { safePluginDataDirectory } from "../store/plugin-data-paths.ts";
 import { compareCommunityVersions, REPOSITORY_PATTERN, SHA256_PATTERN, type CommunityFeed, type CommunityListing, type CommunityRelease } from "../core/community-catalog.ts";
 import type { PluginUpdateSettings } from "../core/plugin-update-settings.ts";
-import { CatalogRollbackError, catalogTreeDigest, publishCatalogFiles, recoverCatalogPublications, removeCatalogFiles, retireCatalogRecovery, type CatalogRecovery } from "./community-plugin-files.ts";
+import { CatalogRollbackError, catalogTreeDigest, publishCatalogFiles, publishCatalogInstall, recoverCatalogPublications, removeCatalogFiles, retireCatalogRecovery, type CatalogRecovery } from "./community-plugin-files.ts";
 import { verifyCommunityPluginPackage } from "./community-plugin-package.ts";
 import { catalogUpdateId, createCommunityUpdateStore, verifyCommunityUpdate, type StagedCommunityUpdate } from "./community-plugin-updates.ts";
 
@@ -121,10 +121,15 @@ function targets(agents: PluginAgentKind[]): Set<PluginAgentKind> {
 }
 const safeSegment = (p: string) => /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(p);
 
-function readState(filename: string): State {
-	if (!exists(filename)) return { version: 1, enabled: Object.create(null), communityEnabled: false, catalog: Object.create(null) };
+function readStateSource(filename: string): Buffer | undefined {
+	if (!exists(filename)) return undefined;
 	if (!fs.lstatSync(filename).isFile() || fs.lstatSync(filename).isSymbolicLink()) throw new Error("Unsafe plugins-state.json");
-	const value: unknown = JSON.parse(fs.readFileSync(/* turbopackIgnore: true */ filename, "utf8"));
+	return fs.readFileSync(/* turbopackIgnore: true */ filename);
+}
+function readState(filename: string): State { return parseState(readStateSource(filename)); }
+function parseState(source: Buffer | undefined): State {
+	if (source === undefined) return { version: 1, enabled: Object.create(null), communityEnabled: false, catalog: Object.create(null) };
+	const value: unknown = JSON.parse(source.toString("utf8"));
 	if (!object(value) || value.version !== 1 || !object(value.enabled)) throw new Error("Invalid or unsupported plugins-state.json");
 	const enabled: Record<string, boolean> = Object.create(null);
 	for (const [id, flag] of Object.entries(value.enabled)) {
@@ -142,13 +147,16 @@ function readState(filename: string): State {
 	}
 	return { version: 1, enabled, communityEnabled: value.communityEnabled === true, catalog };
 }
-function writeState(filename: string, state: State): void {
+function writeState(filename: string, state: State | Buffer): void {
 	const temp = `${filename}.${randomUUID()}.tmp`;
 	try {
 		const fd = fs.openSync(temp, "wx", 0o600);
-		try { fs.writeFileSync(fd, JSON.stringify(state)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+		try { fs.writeFileSync(fd, Buffer.isBuffer(state) ? state : JSON.stringify(state)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
 		fs.renameSync(temp, filename);
-	} finally { if (exists(temp)) fs.unlinkSync(temp); }
+	} catch (error) {
+		if (exists(temp)) fs.unlinkSync(temp);
+		throw error;
+	}
 }
 function regularFile(root: string, relative: string): string {
 	const segments = relative.split("/");
@@ -745,7 +753,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			const files = verifyCommunityUpdate(zip, id, release, deps.appVersion), root = pkg.rootDirectory;
 			if (updates.identity(id) !== identity) return;
 			let candidate: Package | undefined;
-			publishCatalogFiles(directory, id, files, "update", tree => {
+			publishCatalogFiles(directory, id, files, tree => {
 				candidate = snapshot(root, id, deps.appVersion, "community");
 				candidate.info.repository = install.repository;
 				candidate.info.enabled = state.enabled[id] === true;
@@ -1020,19 +1028,33 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			return enqueue(async () => {
 				assertOpen(); await initializeInternal();
 				if (signal.aborted || catalogAction(listing, release) !== action) throw new PluginHostError(409, "Plugin availability changed. Refresh Browse.");
-				const state = readState(stateFile), root = path.join(directory, listing.id), update = action === "Update";
-				const mode = update ? "update" : exists(root) ? "reinstall" : "new";
-				if (!state.communityEnabled) throw new PluginHostError(409, "Community plugins are off.");
-				// catalogAction above rechecks the on-disk build under the host queue.
-				// Clear any orphaned prior enable bit BEFORE the new code can appear on disk.
-				if (state.enabled[listing.id] !== false) { state.enabled[listing.id] = false; writeState(stateFile, state); }
+				const id = listing.id, root = path.join(directory, id), update = action === "Update";
+				const previous = readStateSource(stateFile), state = parseState(previous);
+				if (previous === undefined || !state.communityEnabled) throw new PluginHostError(409, "Community plugins are off.");
+				// Capture the retained directory itself, not just its pathname, at
+				// queued admission. No-live publication rechecks it after attesting.
+				const retained = update ? undefined : fs.lstatSync(root, { bigint: true, throwIfNoEntry: false });
+				if (retained && (!retained.isDirectory() || state.catalog[id]?.repository !== listing.repository || exists(path.join(root, "dist")))) throw new PluginHostError(409, "Plugin availability changed. Refresh Browse.");
+				if (update && state.enabled[id] !== false) { state.enabled[id] = false; writeState(stateFile, state); }
 				let candidate: Package | undefined;
+				const attest = (stagedRoot: string, tree: string) => {
+					candidate = snapshot(stagedRoot, id, deps.appVersion, "community");
+					state.catalog[id] = { repository: listing.repository, revision: candidate.info.revision, tree };
+					writeState(stateFile, state);
+				};
 				try {
-					publishCatalogFiles(directory, listing.id, files, mode, tree => {
-						candidate = snapshot(root, listing.id, deps.appVersion, "community");
-						state.catalog[listing.id] = { repository: listing.repository, revision: candidate.info.revision, tree };
-						writeState(stateFile, state);
-					}, update ? state.catalog[listing.id]?.tree : undefined);
+					if (update) publishCatalogFiles(directory, id, files, tree => attest(root, tree), state.catalog[id]?.tree);
+					else {
+						publishCatalogInstall(directory, id, files, retained, (stagedRoot, tree) => {
+							state.enabled[id] = false;
+							attest(stagedRoot, tree);
+							return () => writeState(stateFile, previous);
+						});
+						// Revision and contents are path-independent; only retarget the
+						// in-memory package after the staged bytes become live.
+						candidate!.rootDirectory = root;
+						candidate!.directory = path.join(root, "dist");
+					}
 				} catch (error) {
 					const pkg = packages.get(listing.id);
 					if (error instanceof CatalogRollbackError && pkg) {

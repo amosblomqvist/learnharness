@@ -54,46 +54,74 @@ function restoreCatalogBackup(directory: string, backup: string, live: string, t
 
 export class CatalogRollbackError extends Error {}
 
-/** Staged publication is synchronous under the host's lifecycle queue. Only
+function stageCatalogBuild(built: string, files: ReadonlyMap<string, Buffer>): string {
+	fs.mkdirSync(built, { recursive: true });
+	for (const [relative, contents] of files) {
+		const filename = path.join(built, relative);
+		if (!filename.startsWith(built + path.sep)) throw new Error("Unsafe package file");
+		fs.mkdirSync(path.dirname(filename), { recursive: true });
+		fs.writeFileSync(filename, contents, { flag: "wx", mode: 0o600 });
+	}
+	const tree = catalogTreeDigest(built, files);
+	if (!tree) throw new Error("Could not verify staged build");
+	return tree;
+}
+
+/** With no live dist, attest first, then expose the build in one rename.
+ * Before the rename an orphan attestation is harmless; after it there is
+ * nothing left to commit. A failed rename restores only the previous state. */
+export function publishCatalogInstall(directory: string, id: string, files: ReadonlyMap<string, Buffer>, retained: Pick<fs.BigIntStats, "dev" | "ino"> | undefined, attest: (stagedRoot: string, tree: string) => () => void) {
+	const root = path.join(directory, id), dist = path.join(root, "dist");
+	const stage = fs.mkdtempSync(path.join(directory, COMMUNITY_STAGE_PREFIX));
+	// Uninterpreted scratch, not an Update's <id> recovery slot. A leftover
+	// here conveys no evidence about live bytes and never fences a retry.
+	const incoming = path.join(stage, ".incoming"), built = path.join(incoming, "dist");
+	try {
+		const tree = stageCatalogBuild(built, files);
+		const restoreState = attest(incoming, tree);
+		try {
+			if (!stat(directory)?.isDirectory()) throw new Error("Unsafe plugin directory");
+			const current = fs.lstatSync(root, { bigint: true, throwIfNoEntry: false });
+			if (retained) {
+				if (!current?.isDirectory() || current.dev !== retained.dev || current.ino !== retained.ino || stat(dist)) throw new Error("Retained plugin directory changed");
+				fs.renameSync(built, dist); // Keep the retained root, data and siblings.
+			} else {
+				if (current) throw new Error("Plugin directory appeared before publication");
+				fs.renameSync(incoming, root);
+			}
+		} catch (error) {
+			try { restoreState(); }
+			catch { throw new CatalogRollbackError("Rollback failed. The previous plugin state could not be restored."); }
+			throw error;
+		}
+	} finally { cleanStage(stage); }
+}
+
+/** Staged replacement is synchronous under the host's lifecycle queue. Only
  * dist is replaced. If rollback itself fails, keep the old build for recovery. */
-export function publishCatalogFiles(directory: string, id: string, files: ReadonlyMap<string, Buffer>, mode: "new" | "update" | "reinstall", save: (digest: string) => void, expectedTree?: string, settle?: () => boolean) {
+export function publishCatalogFiles(directory: string, id: string, files: ReadonlyMap<string, Buffer>, save: (digest: string) => void, expectedTree?: string, settle?: () => boolean) {
 	const root = path.join(directory, id), dist = path.join(root, "dist");
 	const stage = fs.mkdtempSync(path.join(directory, COMMUNITY_STAGE_PREFIX));
 	const incoming = path.join(stage, id), built = path.join(incoming, "dist"), backup = path.join(stage, "old-dist");
 	let backedUp = false, published = false, scratch: string | undefined, source = built;
 	try {
-		fs.mkdirSync(built, { recursive: true });
-		for (const [relative, contents] of files) {
-			const filename = path.join(built, relative);
-			if (!filename.startsWith(built + path.sep)) throw new Error("Unsafe package file");
-			fs.mkdirSync(path.dirname(filename), { recursive: true });
-			fs.writeFileSync(filename, contents, { flag: "wx", mode: 0o600 });
+		const digest = stageCatalogBuild(built, files);
+		// Browse has no pending ZIP. Keep its verified candidate in the
+		// old stage layout as the witness for the copy being published.
+		if (!settle) {
+			scratch = fs.mkdtempSync(path.join(directory, COMMUNITY_STAGE_PREFIX));
+			source = path.join(scratch, "dist");
+			copyCatalogTree(built, source, digest);
 		}
-		const digest = catalogTreeDigest(built, mode === "update" ? files : undefined);
-		if (!digest) throw new Error("Could not verify staged build");
-		if (mode === "update") {
-			// Browse has no pending ZIP. Keep its verified candidate in the
-			// old stage layout as the witness for the copy being published.
-			if (!settle) {
-				scratch = fs.mkdtempSync(path.join(directory, COMMUNITY_STAGE_PREFIX));
-				source = path.join(scratch, "dist");
-				copyCatalogTree(built, source, digest);
-			}
-			if (expectedTree !== undefined && !fs.lstatSync(root).isDirectory()) throw new Error("Unsafe plugin directory");
-			fs.renameSync(dist, backup); backedUp = true;
-			if (expectedTree !== undefined && catalogTreeDigest(backup) !== expectedTree) throw new Error("The installed build changed");
-		} else if (mode === "reinstall") {
-			const stat = fs.lstatSync(root);
-			if (!stat.isDirectory() || stat.isSymbolicLink() || fs.lstatSync(dist, { throwIfNoEntry: false })) throw new Error("Retained plugin directory changed");
-		}
-		// Reinstall into the retained root, never replace its data or siblings.
-		if (mode === "new") fs.renameSync(incoming, root);
-		else fs.renameSync(source, dist);
+		if (expectedTree !== undefined && !fs.lstatSync(root).isDirectory()) throw new Error("Unsafe plugin directory");
+		fs.renameSync(dist, backup); backedUp = true;
+		if (expectedTree !== undefined && catalogTreeDigest(backup) !== expectedTree) throw new Error("The installed build changed");
+		fs.renameSync(source, dist);
 		published = true;
 		save(digest);
 	} catch (error) {
 		try {
-			if (published) fs.renameSync(mode === "new" ? root : dist, mode === "update" ? source : path.join(stage, "uncommitted"));
+			if (published) fs.renameSync(dist, source);
 			if (backedUp) {
 				if (settle && expectedTree && catalogTreeDigest(backup) === expectedTree) restoreCatalogBackup(directory, backup, dist, expectedTree);
 				else fs.renameSync(backup, dist);
@@ -117,9 +145,9 @@ export interface CatalogRecovery {
 	candidateTree?: string;
 }
 
-/** Recognize only the existing Update transaction shape. Uninstall has no
- * <id> slot, and Install/Reinstall have no old-dist. A saved attestation
- * identifies the old build, but only separate evidence identifies new bytes. */
+/** Recognize only the existing Update transaction shape. Uninstall and
+ * Install/Reinstall have no <id> slot. A saved attestation identifies the old
+ * build, but only separate evidence identifies new bytes. */
 export function recoverCatalogPublications(directory: string, catalog: Readonly<Record<string, { tree: string }>>, coreIds: ReadonlySet<string>, policy: {
 	allowCompletion: boolean;
 	proveSettingsCandidate(id: string, live: string): boolean;
