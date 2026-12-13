@@ -12,8 +12,9 @@ edge-aligned scrolling content; plugins own visible headings and bottom actions.
 Surfaces fill their page-body bounds. `background?: "dimmed" | "opaque"` controls the
 surface background; the default `"dimmed"` uses the native translucent/blurred paint.
 Native Plan and expanded diagram/figure/image covers use the same host frame and corner
-close control. Plan uses a headerless, unboxed canvas with space for its corner close and
-zoom controls. Its thin outer backdrop still dismisses it; clicking the canvas does not.
+close control. Plan's headerless canvas fills the cover edge to edge. The corner close,
+pan/zoom hint, and zoom controls float above it without reducing the fit area. Click the
+corner X or press Escape to dismiss Plan; clicking or dragging the canvas does not.
 Expanded diagram/figure/image covers use an edge-to-edge canvas with no visible heading;
 the close, pan/zoom hint, and zoom controls float above it. The X and Escape dismiss
 these covers; clicking or dragging the canvas does not. The corner

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { PanelRightClose, Search, X } from "lucide-react";
+import { Download, PanelRightClose, Search, X } from "lucide-react";
 import { PluginIcon } from "@/components/plugin-icon";
 import { HostDialog } from "@/components/host-dialog";
 import { useInteractionLayers } from "@/components/interaction-layers";
@@ -16,7 +16,19 @@ import { PluginEnableControls } from "./plugin-enable-controls";
 
 type CatalogSort = "name" | "downloads";
 const DEFAULT_CATALOG_SORT: CatalogSort = "downloads";
-const downloadLabel = (count: number) => `${count.toLocaleString()} ZIP ${count === 1 ? "download" : "downloads"}`;
+
+function CatalogDownloads({ count, descriptionId }: { count: number | undefined; descriptionId?: string }) {
+	if (count === undefined) return null;
+	const formattedCount = count.toLocaleString();
+	const label = `${formattedCount} ${count === 1 ? "download" : "downloads"}`;
+	return <span className="inline-flex w-fit items-center text-xs text-muted-foreground">
+		<span aria-hidden="true" className="inline-flex items-center gap-1" title={label}>
+			<Download aria-hidden="true" focusable="false" className="size-[1em] shrink-0" />
+			<span>{formattedCount}</span>
+		</span>
+		<span id={descriptionId} aria-hidden={descriptionId ? true : undefined} className="sr-only">{label}</span>
+	</span>;
+}
 
 function compareOffers({ listing: a }: CommunityOffer, { listing: b }: CommunityOffer, sort: CatalogSort) {
 	if (sort === "downloads" && a.downloadCount !== b.downloadCount) {
@@ -134,9 +146,15 @@ export function CommunityPluginBrowser({ onClose, onInstall, onUninstall, onOpen
 						return <button key={listing.id} type="button" ref={active ? selectedCardRef : undefined} aria-label={`Open ${listing.name}`} aria-describedby={countId} aria-current={active ? "true" : undefined} aria-controls={active ? detailId : undefined}
 							className={cn("flex min-w-0 cursor-pointer flex-col gap-2 rounded-md border p-3 text-left text-sm transition-colors hover:bg-accent/50 focus-visible:outline-2 focus-visible:outline-ring", active ? "border-ring bg-accent/50" : "border-border")}
 							onClick={() => { setSelectedId(listing.id); if (detailRef.current) detailRef.current.scrollTop = 0; }}>
-							<span className="flex gap-2"><PluginIcon name={release?.icon} className="mt-0.5 size-4 shrink-0 text-muted-foreground" /><span className="min-w-0"><span className="block break-words font-semibold">{listing.name}</span><span className="block break-words text-xs text-muted-foreground">{listing.author}</span></span></span>
+							<span className="flex items-center gap-2">
+								<PluginIcon name={release?.icon} className="size-9 shrink-0 text-muted-foreground" />
+								<span className="min-w-0">
+									<span className="block break-words leading-5 font-semibold">{listing.name}</span>
+									<span className="block break-words text-xs leading-4 text-muted-foreground">{listing.author}</span>
+								</span>
+							</span>
+							<CatalogDownloads count={listing.downloadCount} descriptionId={countId} />
 							<span className="line-clamp-3 break-words font-prose text-muted-foreground">{listing.description}</span>
-							{listing.downloadCount !== undefined && <span id={countId} className="text-xs text-muted-foreground">{downloadLabel(listing.downloadCount)}</span>}
 						</button>;
 					})}
 				</div>
@@ -173,7 +191,7 @@ function PluginDetails({ offer, plugin, operation, actionCurrent, onInstall, onU
 				<p className="break-words text-sm text-muted-foreground">{listing.author}</p>
 				<p className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
 					{release ? <><span>v{release.version}</span><time dateTime={release.publishedAt}>{date(release.publishedAt)}</time></> : <span>No compatible packaged release</span>}
-					{listing.downloadCount !== undefined && <span>{downloadLabel(listing.downloadCount)}</span>}
+					<CatalogDownloads count={listing.downloadCount} />
 				</p>
 			</div>
 			<p className="break-words font-prose text-base text-muted-foreground">{listing.description}</p>
