@@ -42,7 +42,10 @@
 
 :root[data-style="glass"] {
 	background-color: var(--background);
+	/* First layer: the band Default draws behind the composer, here across
+	   the whole window (under the sidebar too) so it never ends at a pane. */
 	background-image:
+		linear-gradient(to top, var(--background) 0, var(--background) 8rem, color-mix(in oklab, var(--background) 85%, transparent) 10rem, transparent 15rem),
 		radial-gradient(60rem 40rem at 10% 0%, color-mix(in oklab, var(--lh-accent) var(--lh-glass-tint), transparent), transparent 70%),
 		radial-gradient(50rem 40rem at 95% 25%, color-mix(in oklab, var(--lh-ink-italic) var(--lh-glass-tint), transparent), transparent 70%),
 		radial-gradient(60rem 45rem at 40% 105%, color-mix(in oklab, var(--lh-ink-code) var(--lh-glass-tint), transparent), transparent 70%);
@@ -132,7 +135,9 @@
 	background-color: var(--lh-glass-side-bg);
 	border: 1px solid var(--lh-glass-rim);
 	border-radius: var(--lh-radius-4xl);
-	box-shadow: var(--lh-surface-raised-shadow);
+	/* Rim only: the sidebar column clips overflow, so a drop shadow would
+	   stop dead at its edge and draw a seam beside the panel. */
+	box-shadow: inset 0 1px 0 0 var(--lh-glass-hi), inset 0 0 0 1px var(--lh-glass-rim);
 }
 
 :root[data-style="glass"] [data-glass="primary"] {
@@ -184,10 +189,11 @@
 	}
 }
 
-/* The composer dock: Default fades messages into an opaque page-colored band,
-   which cut the wallpaper with a hard seam. Under glass the band is clear and
-   blurred, and the fade above it is a blur that fades in toward it (Apple's
-   scroll edge effect), so the wallpaper runs to the bottom edge. */
+/* The composer dock: Default fades messages into a page-colored band that
+   stops at the main pane. Under glass that band is part of the wallpaper
+   (first layer above, full width, under the sidebar too); here the dock is
+   clear and blurred and the fade above it is a blur that fades in (Apple's
+   scroll edge effect), so messages soften as they scroll under the glass. */
 :root[data-style="glass"] [data-glass="dock"],
 :root[data-style="glass"] [data-glass="edge"] {
 	background: none;
