@@ -7,15 +7,16 @@ const percent = new Intl.NumberFormat(undefined, { style: "percent", maximumFrac
 const relativeTime = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
 const MINUTE_MS = 60_000;
 
-function checkedAge(checkedAt: string, now: number): string | null {
-	const timestamp = Date.parse(checkedAt);
+function relativeTimestamp(timestamp: number, now: number): string | null {
 	if (!Number.isFinite(timestamp)) return null;
-	const minutes = Math.max(0, Math.floor((now - timestamp) / MINUTE_MS));
-	if (!minutes) return relativeTime.format(0, "second");
-	if (minutes < 60) return relativeTime.format(-minutes, "minute");
+	const delta = timestamp - now;
+	const minutes = Math.floor(Math.abs(delta) / MINUTE_MS);
+	if (!minutes) return delta > 0 ? relativeTime.format(1, "minute") : relativeTime.format(0, "second");
+	const sign = Math.sign(delta);
+	if (minutes < 60) return relativeTime.format(sign * minutes, "minute");
 	const hours = Math.floor(minutes / 60);
-	if (hours < 24) return relativeTime.format(-hours, "hour");
-	return relativeTime.format(-Math.floor(hours / 24), "day");
+	if (hours < 24) return relativeTime.format(sign * hours, "hour");
+	return relativeTime.format(sign * Math.floor(hours / 24), "day");
 }
 
 function remaining(bucket: AntigravityQuotaBucket): string {
@@ -38,10 +39,18 @@ export function AntigravityUsage({ ready }: { ready: boolean }) {
 	useEffect(() => () => request.current?.abort(), []);
 	useEffect(() => {
 		if (!checkedAt) return;
-		// Only the label ages while Settings is open. Quota never refreshes here.
-		const timer = setInterval(() => setNow(Date.now()), MINUTE_MS);
-		return () => clearInterval(timer);
-	}, [checkedAt]);
+		// Both labels age locally. Wake sooner if a scheduled reset crosses
+		// the boundary before the next minute, but never refresh the quota.
+		let delay = MINUTE_MS;
+		const clock = Date.now();
+		if (result?.state === "available") for (const { buckets } of result.groups) for (const { resetAt } of buckets) {
+			if (!resetAt) continue;
+			const reset = Date.parse(resetAt);
+			if (reset > now) delay = Math.min(delay, Math.max(1, reset - clock));
+		}
+		const timer = setTimeout(() => setNow(Date.now()), delay);
+		return () => clearTimeout(timer);
+	}, [checkedAt, now, result]);
 
 	const refresh = async () => {
 		if (!ready || request.current) return;
@@ -72,7 +81,7 @@ export function AntigravityUsage({ ready }: { ready: boolean }) {
 		}
 	};
 
-	const age = checkedAt ? checkedAge(checkedAt, now) : null;
+	const age = checkedAt ? relativeTimestamp(Math.min(Date.parse(checkedAt), now), now) : null;
 	return <div className="space-y-2 text-xs text-muted-foreground" data-testid="antigravity-usage">
 		<div className="flex flex-wrap items-center gap-3">
 			<Button type="button" size="xs" variant="outline" className="cursor-pointer disabled:cursor-not-allowed" disabled={!ready || checking} onClick={() => void refresh()}>Refresh usage</Button>
@@ -86,10 +95,14 @@ export function AntigravityUsage({ ready }: { ready: boolean }) {
 			{result.groups.map((group, index) => <li key={index}>
 				<strong className="font-medium text-foreground">{group.name}</strong>
 				{group.buckets.length === 0 ? <p>Quota details unavailable.</p> : <ul>
-					{group.buckets.map((bucket, bucketIndex) => <li key={bucketIndex}>
-						{bucket.name}{bucket.window && bucket.window !== bucket.name ? ` (${bucket.window})` : ""}: {remaining(bucket)}
-						{bucket.resetAt && <> · Resets <time dateTime={bucket.resetAt}>{new Date(bucket.resetAt).toLocaleString()}</time></>}
-					</li>)}
+					{group.buckets.map((bucket, bucketIndex) => {
+						const reset = bucket.resetAt ? Date.parse(bucket.resetAt) : NaN;
+						const resetLabel = relativeTimestamp(reset, now);
+						return <li key={bucketIndex}>
+							{bucket.name}{bucket.window && bucket.window !== bucket.name ? ` (${bucket.window})` : ""}: {remaining(bucket)}
+							{resetLabel && <> · {now - reset < MINUTE_MS ? "Resets " : "Scheduled reset: "}<time dateTime={bucket.resetAt}>{resetLabel}</time></>}
+						</li>;
+					})}
 				</ul>}
 			</li>)}
 		</ul>}

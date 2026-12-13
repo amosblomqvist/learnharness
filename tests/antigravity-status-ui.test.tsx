@@ -136,19 +136,24 @@ test("settings only refreshes usage on its own click and displays measured, miss
 	assert(!/Gemini|Claude|GPT/.test(usageText()), "model groups are never invented");
 });
 
-test("Last checked ages locally and keeps the ISO time without requesting usage again", async t => {
+test("check and reset times age locally and keep their ISO time without asking for quota again", async t => {
 	const checkedAt = "2026-12-13T10:17:00.000Z";
-	const resetAt = "2026-12-13T13:00:00.000Z";
+	const resetAt = "2026-12-13T12:17:00.000Z";
+	const weeklyReset = "2026-12-16T10:17:00.000Z";
 	const base = Date.parse(checkedAt);
 	let now = base;
 	t.mock.method(Date, "now", () => now);
-	t.mock.timers.enable({ apis: ["setInterval"] });
+	t.mock.timers.enable({ apis: ["setTimeout"] });
 	const calls: string[] = [];
 	globalThis.fetch = (async (url, init) => {
 		calls.push(String(url));
 		assert.equal(init?.method, "POST");
 		return Response.json({ state: "available", checkedAt, groups: [
-			{ name: "Reported pool", buckets: [{ name: "Current limit", remainingFraction: 0.5, resetAt }] },
+			{ name: "Reported pool", buckets: [
+				{ name: "Current limit", remainingFraction: 0.5, resetAt },
+				{ name: "Week", remainingFraction: 0, resetAt: weeklyReset },
+				{ name: "No reset", remainingFraction: 0.2 },
+			] },
 		] });
 	}) as typeof fetch;
 	host = document.createElement("div"); document.body.append(host); root = createRoot(host);
@@ -156,12 +161,19 @@ test("Last checked ages locally and keeps the ISO time without requesting usage 
 	assert.equal(calls.length, 0);
 	await act(async () => usageButton()!.click());
 	const time = host.querySelector("time")!;
-	const reset = host.querySelectorAll("time")[1]!;
+	const [, reset, weekly] = host.querySelectorAll("time");
+	assert.equal(host.querySelectorAll("time").length, 3, "missing reset gets no time or fallback date");
+	assert.ok(reset && weekly);
 	const relative = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
 	const stamp = (element: Element) => element.getAttribute(element.getAttributeNames().find(name => name.toLowerCase() === "datetime") ?? "datetime");
 	assert.equal(stamp(time), checkedAt);
 	assert.equal(time.getAttribute("title"), null);
 	assert.equal(time.textContent, relative.format(0, "second"));
+	assert.equal(reset.getAttribute("title"), null);
+	assert.equal(stamp(reset), resetAt);
+	assert.equal(stamp(weekly), weeklyReset);
+	assert.equal(reset.textContent, relative.format(2, "hour"));
+	assert.equal(weekly.textContent, relative.format(3, "day"));
 	for (const [amount, unit, milliseconds] of [
 		[1, "minute", 60_000],
 		[2, "hour", 7_200_000],
@@ -172,9 +184,50 @@ test("Last checked ages locally and keeps the ISO time without requesting usage 
 		assert.equal(time.textContent, relative.format(-amount, unit));
 		assert.equal(stamp(time), checkedAt);
 		assert.equal(stamp(reset), resetAt);
-		assert.equal(reset.textContent, new Date(resetAt).toLocaleString());
+		assert.equal(reset.textContent, unit === "minute" ? relative.format(1, "hour")
+			: unit === "hour" ? relative.format(0, "second") : relative.format(-2, "day"));
+		assert.match(reset.parentElement!.textContent ?? "", unit === "day" ? /Scheduled reset:/ : /Resets /);
+		assert.equal(weekly.textContent, unit === "day" ? relative.format(0, "second") : relative.format(2, "day"));
 	}
 	assert.deepEqual(calls, ["/api/antigravity/usage"]);
+	await act(async () => root!.unmount());
+	root = undefined;
+});
+
+test("an upcoming reset crosses its exact local boundary without changing the saved quota", async t => {
+	const checkedAt = "2026-12-13T10:17:00.000Z";
+	const resetAt = "2026-12-13T10:17:31.000Z";
+	const base = Date.parse(checkedAt);
+	let now = base;
+	t.mock.method(Date, "now", () => now);
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	let calls = 0;
+	globalThis.fetch = (async () => {
+		calls++;
+		return Response.json({ state: "available", checkedAt, groups: [
+			{ name: "Reported pool", buckets: [{ name: "Current limit", remainingFraction: 0, resetAt }] },
+		] });
+	}) as typeof fetch;
+	host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+	await act(async () => root!.render(<AntigravityUsage ready />));
+	await act(async () => usageButton()!.click());
+	const reset = host.querySelectorAll("time")[1]!;
+	const relative = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+	const quota = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 }).format(0) + " remaining";
+	assert.equal(reset.textContent, relative.format(1, "minute"));
+	now = base + 30_999;
+	await act(async () => t.mock.timers.tick(30_999));
+	assert.equal(reset.textContent, relative.format(1, "minute"));
+	now = base + 31_000;
+	await act(async () => t.mock.timers.tick(1));
+	assert.equal(reset.textContent, relative.format(0, "second"));
+	assert.match(reset.parentElement!.textContent ?? "", /Resets /);
+	now = base + 31_000 + 7_200_000;
+	await act(async () => t.mock.timers.tick(60_000));
+	assert.equal(reset.textContent, relative.format(-2, "hour"));
+	assert.match(reset.parentElement!.textContent ?? "", /Scheduled reset:/);
+	assert.ok(reset.parentElement?.textContent?.includes(quota));
+	assert.equal(calls, 1);
 	await act(async () => root!.unmount());
 	root = undefined;
 });
