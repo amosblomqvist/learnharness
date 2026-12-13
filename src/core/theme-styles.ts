@@ -50,6 +50,8 @@ export interface StyleDef {
 
 export const DEFAULT_THEME_STYLE_ID: ThemeStyle = "default";
 
+const MONO = "var(--font-jetbrains), ui-monospace, SFMono-Regular, Menlo, monospace";
+
 export const THEME_STYLES: Record<ThemeStyle, StyleDef> = {
 	// The app's 4/8/12/16px radii, Tailwind v4's defaults for the other
 	// rungs and for shadows, blur and motion, and a fully round pill. The
@@ -86,6 +88,41 @@ export const THEME_STYLES: Record<ThemeStyle, StyleDef> = {
 			ease: "cubic-bezier(0.4, 0, 0.2, 1)",
 		},
 		fonts: { ui: null, prose: null },
+	},
+	// Square, monochrome, flat (no shadows), 2px borders, no blur, no
+	// motion, mono type. Surface roles: app/brutalist.css.
+	brutalist: {
+		id: "brutalist",
+		name: "Brutalist",
+		tokens: {
+			"radius-xs": "0",
+			"radius-sm": "0",
+			"radius-md": "0",
+			"radius-lg": "0",
+			"radius-xl": "0",
+			"radius-2xl": "0",
+			"radius-3xl": "0",
+			"radius-4xl": "0",
+			"radius-pill": "0",
+			"border-width": "2px",
+			"shadow-2xs": "0 0 #0000",
+			"shadow-xs": "0 0 #0000",
+			"shadow-sm": "0 0 #0000",
+			"shadow-md": "0 0 #0000",
+			"shadow-lg": "0 0 #0000",
+			"shadow-xl": "0 0 #0000",
+			"shadow-2xl": "0 0 #0000",
+			"blur-xs": "0px",
+			"blur-sm": "0px",
+			"blur-md": "0px",
+			"blur-lg": "0px",
+			"blur-xl": "0px",
+			"blur-2xl": "0px",
+			"blur-3xl": "0px",
+			duration: "0ms",
+			ease: "linear",
+		},
+		fonts: { ui: MONO, prose: MONO },
 	},
 };
 

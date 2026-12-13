@@ -1,8 +1,8 @@
 # Themes
 
 A theme owns the whole look of the app. **Settings → Appearance** picks it and edits it.
-LearnHarness ships eleven presets: Default (the original dark palette), Catppuccin
-Latte, Frappé, Macchiato and Mocha, Rosé Pine and Rosé Pine Dawn, Gruvbox Dark, Ivory, Pastel, and NvChad Onedark.
+LearnHarness ships thirteen presets: Default (the original dark palette), Catppuccin
+Latte, Frappé, Macchiato and Mocha, Rosé Pine and Rosé Pine Dawn, Gruvbox Dark, Ivory, Pastel, NvChad Onedark, and Brutalist and Brutalist Light (the `brutalist` style).
 
 A theme holds:
 
@@ -192,7 +192,7 @@ honours the legacy `appearance.background` override
 
 ## Styles
 
-A style sets the shape of the UI: radii, border width, shadows, blur, motion and default fonts. A theme names its style in the `style` field, next to its colors. An absent or unknown id resolves to `default`. Styles live in [`src/core/theme-styles.ts`](../src/core/theme-styles.ts) (`THEME_STYLE_IDS`, `THEME_STYLES`). Today only Default exists, so Settings hides the style picker; it appears once a second style exists.
+A style sets the shape of the UI: radii, border width, shadows, blur, motion and default fonts. A theme names its style in the `style` field, next to its colors. An absent or unknown id resolves to `default`. Styles live in [`src/core/theme-styles.ts`](../src/core/theme-styles.ts) (`THEME_STYLE_IDS`, `THEME_STYLES`). Styles: `default`, and `brutalist` (square, monochrome mono type, 2px borders, no shadows; structural rules in [`app/brutalist.css`](../app/brutalist.css)).
 
 ### Tokens
 

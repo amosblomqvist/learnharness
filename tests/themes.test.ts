@@ -130,7 +130,7 @@ describe("presets", () => {
 			assert.equal(t.colors.border, "auto", t.id);
 			assert.deepEqual(
 				[t.format, t.style, t.fonts, t.headingWeight, t.sessionNameSerif, t.basedOn],
-				[2, "default", { ui: null, reading: null }, 900, true, null],
+				t.style === "brutalist" ? [2, "brutalist", { ui: null, reading: null }, 800, false, null] : [2, "default", { ui: null, reading: null }, 900, true, null],
 				t.id,
 			);
 			assert.ok(!ids.has(t.id), `duplicate ${t.id}`);
@@ -141,6 +141,7 @@ describe("presets", () => {
 		assert.deepEqual([...ids], [
 			"default", "catppuccin-latte", "catppuccin-frappe", "catppuccin-macchiato", "catppuccin-mocha",
 			"rose-pine", "rose-pine-dawn", "gruvbox-dark", "ivory", "pastel", "nvchad-onedark",
+			"brutalist", "brutalist-light",
 		]);
 	});
 
@@ -212,7 +213,7 @@ describe("theme file serialization (what Export downloads)", () => {
 
 describe("theme styles", () => {
 	it("the default style adds only --lh-* style vars to the palette's", () => {
-		for (const theme of BUILTIN_THEMES) {
+		for (const theme of BUILTIN_THEMES.filter((t) => t.style === "default")) {
 			const palette = themeVars(theme.colors, theme.mode);
 			const styled = styledThemeVars(theme);
 			for (const [name, value] of Object.entries(palette)) assert.equal(styled[name], value, name);
@@ -241,12 +242,27 @@ describe("theme styles", () => {
 
 	it("the default style's declared fonts and deriveColors reach styledThemeVars", () => {
 		const style = THEME_STYLES.default;
-		for (const theme of BUILTIN_THEMES) {
+		for (const theme of BUILTIN_THEMES.filter((t) => t.style === "default")) {
 			const styled = styledThemeVars(theme);
 			const derived = style.deriveColors?.(themeVars(theme.colors, theme.mode), theme.mode) ?? {};
 			for (const [name, value] of Object.entries(derived)) assert.equal(styled[name], value, `${theme.id}: ${name}`);
 			assert.equal(styled["--font-ui"], style.fonts.ui ?? undefined, `${theme.id}: --font-ui`);
 			assert.equal(styled["--font-prose"], style.fonts.prose ?? undefined, `${theme.id}: --font-prose`);
+		}
+	});
+
+	it("the brutalist presets square everything and set mono type", () => {
+		const presets = BUILTIN_THEMES.filter((t) => t.id.startsWith("brutalist"));
+		assert.deepEqual(presets.map((t) => t.id), ["brutalist", "brutalist-light"]);
+		for (const theme of presets) {
+			assert.equal(theme.style, "brutalist");
+			assert.equal(theme.headingWeight, 800);
+			assert.equal(theme.sessionNameSerif, false);
+			const vars = styledThemeVars(theme);
+			const mono = "var(--font-jetbrains), ui-monospace, SFMono-Regular, Menlo, monospace";
+			assert.equal(vars["--font-ui"], mono);
+			assert.equal(vars["--font-prose"], mono);
+			assert.equal(vars["--lh-radius-pill"], "0");
 		}
 	});
 
