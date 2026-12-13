@@ -259,9 +259,19 @@ function toMarkdown(blocks: readonly Block[]): string {
 		.replace(/\n\n\n/g, "\n");
 }
 
-/** Convert the given pages (default: all). Formatting is page-local so search and selected reads agree.
- * Cancellation is checked around asynchronous page work, not during synchronous pdfjs/formatting work. */
-export async function documentToMarkdown(doc: PDFDocumentProxy, pageNumbers?: readonly number[], signal?: AbortSignal): Promise<PdfPage[]> {
+/** Convert the given pages (default: all), including image-only page classification for import. */
+export function documentToMarkdown(doc: PDFDocumentProxy, pageNumbers?: readonly number[], signal?: AbortSignal): Promise<PdfPage[]> {
+	return markdownPages(doc, pageNumbers, signal, true);
+}
+
+/** Text tools keep every page number but return empty text for both blank and picture-only pages. */
+export function documentTextToMarkdown(doc: PDFDocumentProxy, pageNumbers?: readonly number[], signal?: AbortSignal): Promise<PdfPage[]> {
+	return markdownPages(doc, pageNumbers, signal, false);
+}
+
+/** Formatting is page-local so search and selected reads agree. Cancellation is checked around
+ * asynchronous page work, not during synchronous pdfjs/formatting work. */
+async function markdownPages(doc: PDFDocumentProxy, pageNumbers: readonly number[] | undefined, signal: AbortSignal | undefined, classifyImages: boolean): Promise<PdfPage[]> {
 	signal?.throwIfAborted();
 	const numbers = pageNumbers ?? Array.from({ length: doc.numPages }, (_, i) => i + 1);
 	const pages: PageScan[] = [];
@@ -276,7 +286,7 @@ export async function documentToMarkdown(doc: PDFDocumentProxy, pageNumbers?: re
 		signal?.throwIfAborted();
 		const number = p.page.pageNumber;
 		if (!p.lines.length) {
-			out.push({ kind: (await drawsImage(p.page, signal)) ? "image-only" : "empty", number });
+			out.push({ kind: classifyImages && (await drawsImage(p.page, signal)) ? "image-only" : "empty", number });
 			continue;
 		}
 		// Judge the body below the page's largest size (often its title), falling

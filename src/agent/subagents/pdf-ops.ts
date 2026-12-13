@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { documentToMarkdown, type PdfPage } from "./pdf-markdown.ts";
+import { documentTextToMarkdown, documentToMarkdown, type PdfPage } from "./pdf-markdown.ts";
 
 /**
  * PDF plumbing for the pdf-reader sub-agent — sources v0 (2026-09): Node
@@ -265,7 +265,7 @@ export async function pdfExtract(filePath: string, pageSpec: string): Promise<st
 	const { doc } = await openDocument(filePath);
 	const pages = parsePageSpec(pageSpec, doc.numPages);
 	if (pages.length === 0) return "No pages selected — page spec matched nothing.";
-	const converted = await documentToMarkdown(doc, pages);
+	const converted = await documentTextToMarkdown(doc, pages);
 	return converted.map((page) => `--- Page ${page.number} ---\n${pageMarkdown(page)}`).join("\n");
 }
 
@@ -298,7 +298,7 @@ export async function pdfSearch(
 	}
 	const hits: PdfSearchHit[] = [];
 	const pageTexts = new Map<number, string>();
-	for (const page of await documentToMarkdown(doc)) {
+	for (const page of await documentTextToMarkdown(doc)) {
 		const i = page.number;
 		const text = pageMarkdown(page);
 		pageTexts.set(i, text);

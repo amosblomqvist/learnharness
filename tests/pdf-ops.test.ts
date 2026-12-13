@@ -5,11 +5,13 @@
  * pdf-reader loop tests via the headlessOverride fake.
  */
 import assert from "node:assert/strict";
+import type { PDFPageProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it } from "node:test";
-import { parsePageSpec, pdfExtract, pdfInfo, pdfProbe, pdfSearch } from "../src/agent/subagents/pdf-ops.ts";
+import { convertPdf, openPdfBytes, parsePageSpec, pdfExtract, pdfInfo, pdfProbe, pdfSearch } from "../src/agent/subagents/pdf-ops.ts";
+import { createPdfReadTools } from "../src/agent/tools/pdf-read.ts";
 import { tinyPdf } from "./helpers/tiny-pdf.ts";
 
 const FIXTURE = path.join(import.meta.dirname, "fixtures", "sample-3page.pdf");
@@ -52,6 +54,46 @@ describe("pdf-ops — the pdfjs text layer", () => {
 		assert.equal(none.hits.length, 0);
 		// invalid regex throws the skill's error shape
 		await assert.rejects(() => pdfSearch(FIXTURE, "([unclosed"), /Invalid regex/);
+	});
+
+	it("searches mixed scans and extracts every page slot without loading image operators", async (t) => {
+		const bytes = tinyPdf([
+			{ runs: [{ text: "Resistance basics", x: 64, y: 680 }] },
+			{ image: "mask" },
+			{},
+			{ image: "inline", runs: [{ text: "Scanned Resistance notes", x: 64, y: 680, invisible: true }] },
+		]);
+		const directory = fs.mkdtempSync(path.join(os.tmpdir(), "pdf-text-only-"));
+		t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+		const file = path.join(directory, "mixed.pdf");
+		fs.writeFileSync(file, bytes);
+		const opened = await openPdfBytes(bytes.slice());
+		const proto: PDFPageProxy = Object.getPrototypeOf(await opened.doc.getPage(1));
+		await opened.task.destroy();
+		const getOperatorList = proto.getOperatorList;
+		const operators = t.mock.method(proto, "getOperatorList", function(this: PDFPageProxy, ...args: Parameters<PDFPageProxy["getOperatorList"]>) {
+			return getOperatorList.apply(this, args);
+		});
+		const tools = createPdfReadTools(directory);
+		const search = await tools.pdf_search!.execute!("search", { path: file, query: "resistance" });
+		assert.deepEqual(search.details, { hits: [
+			{ page: 1, line: 1, context: ">>> Resistance basics" },
+			{ page: 4, line: 1, context: ">>> Scanned Resistance notes" },
+		] });
+		const extract = await tools.pdf_extract!.execute!("extract", { path: file, pages: "all" });
+		assert.equal(extract.details, [
+			"--- Page 1 ---\nResistance basics",
+			"--- Page 2 ---\n",
+			"--- Page 3 ---\n",
+			"--- Page 4 ---\nScanned Resistance notes",
+		].join("\n"));
+		const { pageTexts } = await pdfSearch(file, "resistance", { literal: true });
+		assert.deepEqual([...pageTexts], [[1, "Resistance basics"], [2, ""], [3, ""], [4, "Scanned Resistance notes"]]);
+		assert.equal(operators.mock.callCount(), 0, "text-only tools should never request render operators");
+		const imported = await convertPdf(bytes.slice(), 10);
+		assert.equal(imported.kind, "converted");
+		assert.deepEqual(imported.pages.map(page => page.kind), ["text", "image-only", "empty", "text"]);
+		assert.equal(operators.mock.callCount(), 2, "import still classifies picture-only and blank pages");
 	});
 
 	it("pdfExtract and pdfSearch see lines and separate words, not one glued string per page", async () => {
