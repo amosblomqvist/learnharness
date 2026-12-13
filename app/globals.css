@@ -994,6 +994,12 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 	contain-intrinsic-block-size: auto 800px;
 }
 
+/* Keep Markdown blocks and their own corner controls beside the float
+   as a unit. Ordinary text wraps back to full width below it. */
+.lh-answer-actions + .lh-source-passage .group\/md {
+	display: flow-root;
+}
+
 /* Source-message arrival: a brief, static theme-colored spotlight. */
 .lh-source-passage {
 	scroll-margin-top: 1rem;

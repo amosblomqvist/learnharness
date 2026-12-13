@@ -42,12 +42,12 @@ export function PluginAssistantAnswerActions({ items, manager, sessionId, kind, 
 }) {
 	if (!items.length) return null;
 	// Outside the source passage: controls never change text selection, source
-	// anchors, transcript search or the prose column's layout.
-	return <div role="group" aria-label="Assistant answer actions" data-session-find-exclude="" className="flex flex-wrap justify-end gap-1">
+	// anchors or transcript search.
+	return <div role="group" aria-label="Assistant answer actions" data-session-find-exclude="" className="lh-answer-actions float-right flex max-w-full flex-wrap justify-end gap-1 pl-2">
 		{items.map(item => <button key={item.key} type="button" data-plugin-answer-action={item.key}
 			title={item.action.name} aria-label={item.action.name} aria-busy={item.busy || undefined}
 			disabled={item.busy || item.action.disabled === true}
-			className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
+			className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
 			onClick={event => {
 				const anchor = event.currentTarget;
 				manager.tryRunAssistantAnswerAction(item.pluginId, item.action, item.placement, () => {

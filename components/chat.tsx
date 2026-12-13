@@ -2033,13 +2033,13 @@ export function Chat({
 														const anchor = sourceId && sourceTextParts.get(sourceId) === part.id ? messageAnchorId(sourceId) : undefined;
 														const answer = confirmedAnswerSources && eligibleAssistantAnswer(part, sourceId, confirmedAnswerSources, streamingMarkdown);
 														return (
-															<Fragment key={part.id || pi}>
+															<div key={part.id || pi} className="flow-root">
 																{answer && pluginManager && surfaceTarget && <PluginAssistantAnswerActions items={answerActions}
 																	manager={pluginManager} sessionId={chatId} kind={answerKind} surfaceTarget={surfaceTarget} answer={answer} />}
 																<div id={anchor} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
 																	<MessageResponse streaming={streamingMarkdown}>{part.text}</MessageResponse>
 																</div>
-															</Fragment>
+															</div>
 														);
 													}
 													case "reasoning":
