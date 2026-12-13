@@ -81,15 +81,17 @@ export function patchTheme(id: string, rawBody: unknown): ThemeEditResult {
 
 /** Delete a custom theme; when it was the active one, select its basedOn
  *  (a preset or a custom that still exists), else Default. */
-export function removeTheme(id: string): { status: 200; theme: Theme } | { status: 400 | 404; error: string } {
+export function removeTheme(id: string): { status: 200; theme: Theme; active: string } | { status: 400 | 404; error: string } {
 	if (isBuiltinThemeId(id)) return { status: 400, error: `"${id}" is a built-in theme` };
 	const theme = themeStore.readTheme(id);
 	if (!theme) return { status: 404, error: `unknown theme "${id}"` };
 	themeStore.deleteTheme(id);
 	const record = readSettings();
-	if (record?.appearance?.theme === id) {
+	let active = record?.appearance?.theme ?? "default";
+	if (record && active === id) {
 		const target = theme.basedOn && theme.basedOn !== id && (isBuiltinThemeId(theme.basedOn) || themeStore.readTheme(theme.basedOn)) ? theme.basedOn : "default";
 		writeSettings({ ...record, appearance: { ...record.appearance, theme: target } });
+		active = target;
 	}
-	return { status: 200, theme };
+	return { status: 200, theme, active };
 }

@@ -14,7 +14,8 @@
  *           Every PATCH of a builtin id makes a new copy; a client that
  *           holds the copy patches the copy's id.
  *   DELETE → remove an imported theme. Presets cannot be removed (400);
- *           unknown id 404. When the removed theme was active, the
+ *           unknown id 404. 200 { theme, active } where active is the id selected
+ *           afterwards. When the removed theme was active, the
  *           record selects its `basedOn` if that still exists, else
  *           "default".
  */
@@ -44,7 +45,7 @@ export async function DELETE(_request: Request, ctx: { params: Promise<{ id: str
 	try {
 		const { id } = await ctx.params;
 		const result = removeTheme(id);
-		return result.status === 200 ? Response.json({ theme: result.theme }) : Response.json({ error: result.error }, { status: result.status });
+		return result.status === 200 ? Response.json({ theme: result.theme, active: result.active }) : Response.json({ error: result.error }, { status: result.status });
 	} finally {
 		release();
 	}

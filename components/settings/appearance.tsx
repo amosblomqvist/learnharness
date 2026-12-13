@@ -46,7 +46,10 @@ import {
 	type AppearanceSettings,
 	type RenderedMode,
 	type Theme,
+	type ThemeColorKey,
 	type ThemeColors,
+	type ThemeResetPath,
+	type ThemeStyle,
 } from "@/src/core";
 import { applyExpandByDefault } from "@/components/disclosure-store";
 
@@ -110,6 +113,33 @@ export function staleVarNames(
 	return prevNames.filter((n) => !(n in nextVars));
 }
 
+/** The body of PATCH /api/themes/[id] (core/theme-patch.ts). */
+export interface ThemeEdit {
+	name?: string;
+	mode?: RenderedMode;
+	style?: ThemeStyle;
+	colors?: Partial<Record<ThemeColorKey, string>>;
+	fonts?: { ui?: string | null; reading?: string | null };
+	headingWeight?: number;
+	sessionNameSerif?: boolean;
+	reset?: ThemeResetPath[];
+}
+
+async function requestJson<T>(url: string, method: string, body?: unknown): Promise<T> {
+	let res: Response;
+	try {
+		res = await fetch(url, {
+			method,
+			...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+		});
+	} catch {
+		throw new Error("network error");
+	}
+	const out = (await res.json().catch(() => ({}))) as T & { error?: string };
+	if (!res.ok) throw new Error(out.error ?? `request failed (${res.status})`);
+	return out;
+}
+
 interface AppearanceContextValue {
 	/** Resolved appearance (the record's delta over the factory). */
 	appearance: ReturnType<typeof resolveAppearance>;
@@ -125,6 +155,14 @@ interface AppearanceContextValue {
 	themes: Theme[];
 	/** Re-read the catalog after an import or a removal. */
 	refreshThemes: () => Promise<void>;
+	/** Edit a theme live. Saves are serialized; editing a preset makes the
+	 *  server copy it, and the copy becomes active here without a refetch.
+	 *  Later queued saves aimed at that preset land on the copy. Resolves
+	 *  to the saved theme; rejects with the server's message. */
+	saveTheme: (id: string, edit: ThemeEdit) => Promise<Theme>;
+	/** Remove an imported theme. When it was active the provider switches to
+	 *  the server's fallback. Resolves to the active theme id afterwards. */
+	deleteTheme: (id: string) => Promise<string>;
 	/** Called by the settings page after a successful section PUT. */
 	onAppearanceChange: (delta: AppearanceSettings | undefined) => void;
 }
@@ -139,6 +177,8 @@ const AppearanceContext = createContext<AppearanceContextValue>({
 	colors: DEFAULT_CONTEXT_THEME.colors,
 	themes: [...BUILTIN_THEMES],
 	refreshThemes: async () => {},
+	saveTheme: async () => DEFAULT_CONTEXT_THEME,
+	deleteTheme: async () => DEFAULT_CONTEXT_THEME.id,
 	onAppearanceChange: () => {},
 });
 
@@ -268,9 +308,49 @@ export function AppearanceProvider({
 			});
 	});
 
+	// Saves run one at a time. A save that creates a copy of a preset
+	// records preset → copy so saves queued behind it hit the copy; the
+	// record clears when the queue drains (callers then hold the new id).
+	const queueRef = useRef<Promise<unknown>>(Promise.resolve());
+	const pendingRef = useRef(0);
+	const copiesRef = useRef(new Map<string, string>());
+	const settle = () => {
+		if (--pendingRef.current === 0) copiesRef.current.clear();
+	};
+	const upsertTheme = useCallback((theme: Theme) => {
+		setThemes((prev) => (prev.some((t) => t.id === theme.id) ? prev.map((t) => (t.id === theme.id ? theme : t)) : [...prev, theme]));
+	}, []);
+
+	const saveTheme = useCallback(
+		(id: string, edit: ThemeEdit) => {
+			pendingRef.current++;
+			const run = async () => {
+				const target = copiesRef.current.get(id) ?? id;
+				const out = await requestJson<{ theme: Theme; created: boolean }>(`/api/themes/${encodeURIComponent(target)}`, "PATCH", edit);
+				upsertTheme(out.theme);
+				if (out.created) {
+					copiesRef.current.set(id, out.theme.id);
+					setDelta((d) => ({ ...d, theme: out.theme.id }));
+				}
+				return out.theme;
+			};
+			const result = queueRef.current.then(run, run);
+			queueRef.current = result.then(settle, settle);
+			return result;
+		},
+		[upsertTheme],
+	);
+
+	const deleteTheme = useCallback(async (id: string) => {
+		const out = await requestJson<{ theme: Theme; active: string }>(`/api/themes/${encodeURIComponent(id)}`, "DELETE");
+		setThemes((prev) => prev.filter((t) => t.id !== id));
+		setDelta((d) => (d?.theme === id ? { ...d, theme: out.active } : d));
+		return out.active;
+	}, []);
+
 	const value = useMemo(
-		() => ({ appearance, delta, resolvedMode: mode, activeTheme, colors, themes, refreshThemes, onAppearanceChange }),
-		[appearance, delta, mode, activeTheme, colors, themes, refreshThemes, onAppearanceChange],
+		() => ({ appearance, delta, resolvedMode: mode, activeTheme, colors, themes, refreshThemes, saveTheme, deleteTheme, onAppearanceChange }),
+		[appearance, delta, mode, activeTheme, colors, themes, refreshThemes, saveTheme, deleteTheme, onAppearanceChange],
 	);
 	return <AppearanceContext.Provider value={value}>{children}</AppearanceContext.Provider>;
 }

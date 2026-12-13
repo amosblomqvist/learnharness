@@ -414,7 +414,9 @@ describe("PATCH /api/themes/[id] edits a theme, copying presets first", () => {
 describe("deleting the active theme and importing", () => {
 	it("deleting the active copy selects its basedOn preset", async () => {
 		const { theme } = (await (await patch("catppuccin-mocha", { headingWeight: 600 })).json()) as { theme: Theme };
-		assert.equal((await del(theme.id)).status, 200);
+		const res = await del(theme.id);
+		assert.equal(res.status, 200);
+		assert.equal(((await res.json()) as { active: string }).active, "catppuccin-mocha");
 		assert.equal(active(), "catppuccin-mocha");
 	});
 

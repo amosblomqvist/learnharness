@@ -2,7 +2,7 @@ import React, { act } from "react";
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { parseHTML } from "linkedom";
-import { BUILTIN_THEMES, DEFAULT_THEME, type AppearanceSettings, type GraphSnapshot } from "../src/core/index.ts";
+import { BUILTIN_THEMES, DEFAULT_THEME, type AppearanceSettings, type GraphSnapshot, type Theme } from "../src/core/index.ts";
 import { AppearanceProvider, useAppearance } from "../components/settings/appearance.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { ServerEventsProvider } from "../components/server-events.tsx";
@@ -132,6 +132,77 @@ it("a server palette refresh cannot overwrite newer live colors or mode; typogra
 		assert.equal(document.documentElement.style.getPropertyValue("--foreground"), dawn.colors.text);
 		assert.equal(document.documentElement.style.getPropertyValue("--font-prose"), "");
 		assert.equal(document.documentElement.style.getPropertyValue("--font-title"), "");
+	} finally {
+		await act(async () => root.unmount());
+		for (const [key, descriptor] of saved) {
+			if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
+		}
+	}
+});
+
+it("saveTheme copies a preset once, repaints without refetching the catalog, surfaces failures, and delete falls back", async () => {
+	const dom = parseHTML("<html><body><div id='root'></div></body></html>");
+	const mocha = BUILTIN_THEMES.find(theme => theme.id === "catppuccin-mocha")!;
+	const copyId = "catppuccin-mocha-custom";
+	let copy: Theme | null = null;
+	let catalogReads = 0, copiesMade = 0, failNext = false;
+	const patches: string[] = [];
+	const fetcher = async (input: unknown, init?: RequestInit) => {
+		const url = String(input);
+		if (url === "/api/themes") { catalogReads++; return Response.json({ themes: [...BUILTIN_THEMES, ...(copy ? [copy] : [])] }); }
+		const method = init?.method;
+		if (method === "PATCH") {
+			patches.push(url);
+			await new Promise(resolve => setTimeout(resolve, 10));
+			if (failNext) { failNext = false; return Response.json({ error: "nope" }, { status: 400 }); }
+			const edit = JSON.parse(String(init?.body)) as { colors?: Record<string, string>; headingWeight?: number };
+			const created = url === `/api/themes/${mocha.id}`;
+			if (created) { copiesMade++; copy = { ...mocha, id: copyId, name: "Mocha (custom)", builtin: false, basedOn: mocha.id }; }
+			assert.ok(copy, "a copy exists before the copy id is patched");
+			copy = { ...copy, ...(edit.headingWeight ? { headingWeight: edit.headingWeight } : {}), colors: { ...copy.colors, ...edit.colors } as Theme["colors"] };
+			return Response.json({ theme: copy, created }, { status: created ? 201 : 200 });
+		}
+		if (method === "DELETE") return Response.json({ theme: copy, active: mocha.id });
+		throw new Error(`Unexpected fixture fetch: ${url}`);
+	};
+	const globals = { window: dom.window, document: dom.document, IS_REACT_ACT_ENVIRONMENT: true, fetch: fetcher };
+	const saved = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+	for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+	const { createRoot } = await import("react-dom/client");
+	const root = createRoot(document.getElementById("root")!);
+	let live!: ReturnType<typeof useAppearance>;
+	function Probe() { live = useAppearance(); return null; }
+	const style = () => document.documentElement.style;
+	try {
+		await act(async () => root.render(<AppearanceProvider initialAppearance={{ theme: mocha.id }} initialTheme={mocha}><Probe /></AppearanceProvider>));
+		const mountReads = catalogReads;
+		const before = style().getPropertyValue("--foreground");
+		assert.equal(before, mocha.colors.text);
+
+		await act(async () => {
+			const first = live.saveTheme(mocha.id, { colors: { text: "#123456" } });
+			const second = live.saveTheme(mocha.id, { headingWeight: 700 });
+			await Promise.all([first, second]);
+		});
+		assert.equal(copiesMade, 1, "two rapid saves of a preset make one copy");
+		assert.deepEqual(patches, [`/api/themes/${mocha.id}`, `/api/themes/${copyId}`]);
+		assert.equal(live.activeTheme.id, copyId);
+		assert.equal(copy!.colors.text, "#123456");
+		assert.equal(copy!.headingWeight, 700);
+		assert.equal(style().getPropertyValue("--foreground"), "#123456");
+		assert.equal(catalogReads, mountReads, "no catalog refetch after saving");
+
+		failNext = true;
+		await act(async () => {
+			await assert.rejects(live.saveTheme(copyId, { colors: { text: "#abcdef" } }), /nope/);
+		});
+		assert.equal(style().getPropertyValue("--foreground"), "#123456", "failed save leaves the vars as before");
+		assert.equal(live.activeTheme.id, copyId);
+
+		await act(async () => { assert.equal(await live.deleteTheme(copyId), mocha.id); });
+		assert.equal(live.activeTheme.id, mocha.id);
+		assert.equal(style().getPropertyValue("--foreground"), mocha.colors.text);
+		assert.ok(!live.themes.some(theme => theme.id === copyId));
 	} finally {
 		await act(async () => root.unmount());
 		for (const [key, descriptor] of saved) {
