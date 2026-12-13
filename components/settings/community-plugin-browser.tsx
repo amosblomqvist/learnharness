@@ -15,7 +15,7 @@ import { ThinSelect } from "./controls";
 import { PluginEnableControls } from "./plugin-enable-controls";
 
 type CatalogSort = "name" | "downloads";
-const DEFAULT_CATALOG_SORT: CatalogSort = "name";
+const DEFAULT_CATALOG_SORT: CatalogSort = "downloads";
 const downloadLabel = (count: number) => `${count.toLocaleString()} ZIP ${count === 1 ? "download" : "downloads"}`;
 
 function compareOffers({ listing: a }: CommunityOffer, { listing: b }: CommunityOffer, sort: CatalogSort) {
