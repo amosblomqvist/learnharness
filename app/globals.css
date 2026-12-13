@@ -462,9 +462,9 @@ body {
 	--lh-md-list-inset: 1.5rem;
 	padding-inline-start: var(--lh-md-list-inset);
 }
-/* Nested lists: streamdown's [li_&]:pl-6 is physical (left). In an RTL list
-   the indent must be on the right. :dir() resolves dir="auto" per element. */
-.lh-prose :where(li ul, li ol):dir(rtl) {
+/* Nested lists: streamdown's [li_&]:pl-6 is physical (left). Override with a
+   logical indent so an RTL list (dir="auto") indents from the right. */
+.lh-prose :where(li ul, li ol) {
 	padding-left: 0;
 	padding-inline-start: 1.5rem;
 }
@@ -1495,4 +1495,14 @@ header.lh-wco-gutter div:has(> [data-testid="recording-sign"]) {
 @media (prefers-reduced-motion: reduce) {
 	.lh-source-highlight,
 	.lh-focus-flash { animation-timing-function: step-end; }
+}
+
+/* Quiz option rows: useRtlRowMark (components/question-option-presentation.tsx)
+   sets data-rtl when the label text resolves RTL; mirror the row so the
+   letter/mark sits on the right, next to where the text starts. */
+.qc-opt-row[data-rtl] {
+	flex-direction: row-reverse;
+}
+.qc-opt-row[data-rtl] > .qc-opt-label {
+	flex: 1 1 0%;
 }
