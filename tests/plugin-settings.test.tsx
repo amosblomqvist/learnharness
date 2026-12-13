@@ -37,9 +37,13 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 	let rejectCore!: (error: Error) => void;
 	const coreSettings = new Promise<Response>((_resolve, reject) => { rejectCore = reject; });
 	const listing = { id: "synthetic", name: "Synthetic", author: "Fixture", description: "Test listing", repository: "fixture/synthetic", releases: [] };
-	const offer: CommunityOffer = { listing, action: "Install", uninstallable: false, release: { version: "1.0.0", apiVersion: 1, minAppVersion: "0.7.0", publishedAt: "2026-10-01T00:00:00Z", tag: "v1.0.0", asset: "fixture.zip", sha256: "a".repeat(64), readme: { commit: "b".repeat(40), path: "docs/README.md" } } };
-	const installedOffer: CommunityOffer = { listing: { ...listing, id: "backend", name: "ZZ Backend" }, release: offer.release, action: null, uninstallable: false };
+	const offer: CommunityOffer = { listing: { ...listing, downloadCount: 1234 }, action: "Install", uninstallable: false, release: { version: "1.0.0", apiVersion: 1, minAppVersion: "0.7.0", publishedAt: "2026-10-01T00:00:00Z", tag: "v1.0.0", asset: "fixture.zip", sha256: "a".repeat(64), icon: "book-open", readme: { commit: "b".repeat(40), path: "docs/README.md" } } };
+	const installedOffer: CommunityOffer = { listing: { ...listing, id: "backend", name: "ZZ Backend", downloadCount: 0 }, release: { ...offer.release!, icon: "unknown-next-pack-icon" }, action: null, uninstallable: false };
 	const managedOffer: CommunityOffer = { listing: { ...listing, id: "managed", name: "ZZZ Managed" }, release: offer.release, action: null, uninstallable: true };
+	const unavailable = (id: string, name: string, downloadCount?: number): CommunityOffer => ({ listing: { ...listing, id, name, downloadCount }, release: null, action: null, uninstallable: false });
+	const popular = unavailable("popular", "Popular", 1234);
+	popular.listing.releases = [{ ...offer.release!, version: "2.0.0", minAppVersion: "1.0.0", tag: "v2.0.0", icon: "telescope" }];
+	const otherOffers = [unavailable("tie", "ZZ Backend", 0), unavailable("unknown", "Alpha unknown"), popular, unavailable("single", "One download", 1)];
 	let communityEnabled = true, catalogReads = 0, managedInstalled = true, catalogUnavailable = false;
 	const readmeReads: string[] = [];
 	let finishFirstReadme!: (response: Response) => void;
@@ -49,7 +53,7 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 	const pendingInstall = new Promise<Response>(resolve => { replyToInstall = resolve; });
 	Object.assign(globalThis, { window: dom.window, self: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement, Element: dom.window.Element,
 		fetch: async (url: string) => {
-			if (url === "/api/plugin-catalog") { catalogReads++; if (catalogUnavailable) return Response.json({ error: "Catalog unavailable" }, { status: 503 }); return Response.json({ offers: [offer, installedOffer, { ...managedOffer, action: managedInstalled ? null : "Install", uninstallable: managedInstalled }] }); }
+			if (url === "/api/plugin-catalog") { catalogReads++; if (catalogUnavailable) return Response.json({ error: "Catalog unavailable" }, { status: 503 }); return Response.json({ offers: [offer, ...otherOffers, installedOffer, { ...managedOffer, action: managedInstalled ? null : "Install", uninstallable: managedInstalled }] }); }
 			if (url.startsWith("/api/plugin-catalog/") && url.includes("?sha256=")) {
 				readmeReads.push(url);
 				if (readmeReads.length === 1) return firstReadme;
@@ -135,6 +139,25 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		const browse = '[data-testid="section-plugins"] button[aria-haspopup="dialog"]';
 		const dialog = '[data-testid="community-plugin-browser"]';
 		const search = `${dialog} input[type="search"]`;
+		const sort = `${dialog} select[aria-label="Sort plugins"]`;
+		const cards = `${dialog} button[aria-label^="Open "]`;
+		const cardOrder = () => [...document.querySelectorAll(cards)].map(button => button.getAttribute("aria-label")!.slice(5));
+		const setSort = async (value: string) => {
+			const select = document.querySelector<HTMLSelectElement>(sort)!;
+			await act(async () => {
+				select.querySelector<HTMLOptionElement>(`option[value="${value}"]`)!.selected = true;
+				select.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+			});
+		};
+		const setSearch = async (value: string) => {
+			const input = document.querySelector<HTMLInputElement>(search)!;
+			await act(async () => {
+				input.focus();
+				Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
+				// React was imported before linkedom, so use its legacy change-event path.
+				input.dispatchEvent(new dom.window.Event("keyup", { bubbles: true }));
+			});
+		};
 		const card = `${dialog} [aria-label="Open Synthetic"]`;
 		const detail = `${dialog} [data-testid="community-plugin-details"]`;
 		const install = `${dialog} [aria-label="Install Synthetic"]`;
@@ -161,9 +184,39 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		const credit = `${dialog} [data-testid="community-plugin-credit"]`;
 		assert.ok(document.querySelector(`${listHeader} [aria-label="Close Browse"]`));
 		assert.ok(document.querySelector(credit)?.classList.contains("mt-auto"));
+		const byDownload = ["Popular", "Synthetic", "One download", "ZZ Backend", "ZZ Backend", "Alpha unknown", "ZZZ Managed"];
+		assert.equal(document.querySelector<HTMLSelectElement>(sort)?.value, "downloads");
+		assert.deepEqual(cardOrder(), byDownload);
+		assert.equal(document.querySelector(`${dialog} [aria-label="Open Alpha unknown"]`)?.hasAttribute("aria-describedby"), false);
+		const countLabel = (label: string) => document.getElementById(document.querySelector(`${dialog} [aria-label="Open ${label}"]`)!.getAttribute("aria-describedby")!)?.textContent;
+		assert.equal(countLabel("Synthetic"), `${(1234).toLocaleString()} ZIP downloads`);
+		assert.equal(countLabel("One download"), "1 ZIP download");
+		assert.equal(countLabel("ZZ Backend"), "0 ZIP downloads");
+		await key("Tab"); assert.equal(document.activeElement, document.querySelector(sort));
+		await setSort("name");
+		assert.deepEqual(cardOrder(), ["Alpha unknown", "One download", "Popular", "Synthetic", "ZZ Backend", "ZZ Backend", "ZZZ Managed"]);
+		await setSort("downloads");
+		assert.equal(document.activeElement, document.querySelector(sort));
+		assert.deepEqual(cardOrder(), byDownload);
+		assert.deepEqual([...document.querySelectorAll(`${dialog} [aria-label="Open ZZ Backend"]`)].map(button => button.getAttribute("aria-describedby")?.split("-downloads-").at(-1)), ["backend", "tie"], "identical names and counts sort by ID, not feed order");
+		await setSearch("backend"); assert.deepEqual(cardOrder(), ["ZZ Backend", "ZZ Backend"]);
+		await setSearch(""); assert.deepEqual(cardOrder(), byDownload);
+		assert.equal(catalogReads, 1, "search and sort reuse the fetched offers");
+		await key("Tab"); assert.equal(document.activeElement, document.querySelector(sort));
 		await key("Tab"); assert.equal(document.activeElement, document.querySelector(`${listHeader} [aria-label="Close Browse"]`));
-		await key("Tab"); assert.equal(document.activeElement, document.querySelector(card));
+		await key("Tab"); assert.equal(document.activeElement?.getAttribute("aria-label"), "Open Popular");
+		const popularCard = `${dialog} [aria-label="Open Popular"]`;
+		await click(popularCard);
+		assert.ok(document.querySelector(`${popularCard} svg.lucide-puzzle[aria-hidden="true"]`));
+		assert.ok(document.querySelector(`${detailHeader} h3 svg.lucide-puzzle[aria-hidden="true"]`), "no compatible release uses Puzzle in both slots");
+		assert.match(document.querySelector(detail)!.textContent!, /No compatible packaged release/);
+		assert.deepEqual(readmeReads, []);
+		await click(`${dialog} [aria-label="Back to catalog"]`);
 		await click(card);
+		const cardIcon = `${card} svg.lucide-book-open[aria-hidden="true"]`;
+		const detailIcon = `${detailHeader} h3 svg.lucide-book-open[aria-hidden="true"]`;
+		assert.ok(await waitForPluginIcon(() => document.querySelector(cardIcon)), "the compatible release supplies the card icon");
+		assert.ok(await waitForPluginIcon(() => document.querySelector(detailIcon)), "the compatible release supplies the detail icon");
 		assert.equal(document.querySelector(listHeader)?.lastElementChild?.getAttribute("aria-label"), "Back to catalog", "Back sits at the pane divider after Search");
 		assert.ok(document.querySelector(`${detailHeader} [aria-label="Close Browse"]`));
 		assert.equal(document.querySelector(`${detailHeader} h3`)?.textContent, "Synthetic");
@@ -174,6 +227,16 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		assert.ok(document.querySelector(`${detail} time[datetime="2026-10-01T00:00:00Z"]`));
 		assert.equal(document.querySelector(card)?.getAttribute("aria-current"), "true");
 		assert.ok(document.querySelector(search), "search remains available with details open");
+		assert.ok(document.querySelector(detail)!.textContent?.includes(`${(1234).toLocaleString()} ZIP downloads`));
+		(document.querySelector(search) as HTMLElement).focus();
+		await key("Tab"); assert.equal(document.activeElement, document.querySelector(sort));
+		await setSort("name");
+		assert.equal(document.querySelector(card)?.getAttribute("aria-current"), "true");
+		assert.equal(document.querySelector(`${detailHeader} h3`)?.textContent, "Synthetic");
+		assert.equal(readmeReads.length, 1, "sorting in split Browse does not remount selected details");
+		assert.equal(catalogReads, 1);
+		await key("Tab"); assert.equal(document.activeElement, document.querySelector(`${listHeader} [aria-label="Back to catalog"]`));
+		await key("Tab", true); assert.equal(document.activeElement, document.querySelector(sort));
 		await click(`${dialog} [aria-label="Back to catalog"]`);
 		assert.equal(document.querySelector(detail), null);
 		assert.equal(document.activeElement, document.querySelector(card));
@@ -203,6 +266,8 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		assert.match(page()!.textContent!, /Could not install Synthetic: Community plugins are off/);
 		await toggleMode(); await click(browse);
 		assert.equal(catalogReads, 2);
+		assert.equal(document.querySelector<HTMLSelectElement>(sort)?.value, "downloads", "sort resets when Browse reopens");
+		assert.deepEqual(cardOrder(), byDownload);
 		communityEnabled = false;
 		await act(async () => { await owner.manager.reload(); });
 		assert.equal(document.querySelector(dialog), null);
@@ -219,6 +284,7 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		assert.ok(document.querySelector(`${detail} [aria-label="Install ZZZ Managed"]`));
 		assert.doesNotMatch(document.querySelector(dialog)!.textContent!, /was uninstalled/);
 		await click(`${dialog} [aria-label="Open ZZ Backend"]`);
+		assert.ok(document.querySelector(`${detailHeader} h3 svg.lucide-puzzle[aria-hidden="true"]`), "a name absent from this Lucide pack falls back");
 		assert.equal(document.querySelector(`${detail} [role="switch"]`)?.getAttribute("aria-checked"), "true");
 		assert.match(document.querySelector(detail)!.textContent!, /Installed v1\.0\.0 \(not from this catalog source\)/);
 		await click(`${detail} [aria-label="Settings for Plugin backend"]`);
