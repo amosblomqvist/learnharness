@@ -228,6 +228,7 @@ export function Composer({
 					<button
 						type="submit"
 						aria-label={busy && !canSend ? "Stop" : "Send"}
+						data-glass={busy && !canSend ? undefined : "primary"}
 						disabled={!busy && !canSend}
 						className={cn(
 							"flex size-10 shrink-0 items-center justify-center rounded-(--lh-radius-2xl-in6) transition-colors",

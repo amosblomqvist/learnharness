@@ -24,6 +24,14 @@
 
 	--lh-scrim-bg: color-mix(in oklab, var(--background) 35%, transparent);
 	--lh-scrim-backdrop: blur(var(--lh-blur-sm));
+
+	--lh-glass-panel-bg: color-mix(in oklab, var(--card) 78%, transparent);
+	--lh-glass-ctl-bg: color-mix(in oklab, var(--card) 66%, transparent);
+	--lh-glass-ctl-hover: color-mix(in oklab, white 70%, var(--lh-glass-ctl-bg));
+	--lh-glass-side-bg: color-mix(in oklab, var(--background) 68%, transparent);
+	--lh-glass-selected: color-mix(in oklab, var(--lh-accent) 20%, var(--lh-glass-ctl-bg));
+	--lh-glass-selected-rim: color-mix(in oklab, var(--lh-accent) 45%, var(--lh-glass-rim));
+	--lh-glass-primary: color-mix(in oklab, var(--lh-accent) 76%, black);
 }
 
 /* On body: it paints the page and would hide a wallpaper on <html>. */
@@ -41,6 +49,12 @@
 	--lh-glass-tint: 24%;
 	--lh-glass-hi: rgb(255 255 255 / 0.12);
 	--lh-glass-rim: rgb(255 255 255 / 0.08);
+	--lh-glass-panel-bg: color-mix(in oklab, var(--card) 78%, transparent);
+	--lh-glass-ctl-bg: color-mix(in oklab, var(--card) 72%, transparent);
+	--lh-glass-ctl-hover: color-mix(in oklab, white 14%, var(--lh-glass-ctl-bg));
+	--lh-glass-side-bg: color-mix(in oklab, var(--background) 68%, transparent);
+	--lh-glass-selected: color-mix(in oklab, var(--lh-accent) 30%, var(--lh-glass-ctl-bg));
+	--lh-glass-primary: color-mix(in oklab, var(--lh-accent) 62%, black);
 }
 
 /* Lens refraction: Chromium only (components/glass-refraction.tsx sets
@@ -52,6 +66,82 @@
 	}
 }
 
+/* Hooks for surfaces whose Default look is opaque, so a surface role would
+   change it. data-glass has no styles outside this style (docs/themes.md,
+   Glass hooks). Unlayered, so it beats the utilities on the same element. */
+:root[data-style="glass"] [data-glass] {
+	-webkit-backdrop-filter: var(--lh-glass-blur);
+	backdrop-filter: var(--lh-glass-blur);
+	border-color: var(--lh-glass-rim);
+	border-style: solid;
+}
+
+:root[data-style="glass"] [data-glass="panel"] {
+	background-color: var(--lh-glass-panel-bg);
+	border-radius: var(--lh-radius-3xl);
+	box-shadow: var(--lh-surface-raised-shadow);
+}
+
+:root[data-style="glass"] [data-glass="control"],
+:root[data-style="glass"] [data-glass="field"] {
+	background-color: var(--lh-glass-ctl-bg);
+	border-radius: var(--lh-radius-pill);
+	box-shadow: var(--lh-shadow-sm), inset 0 1px 0 0 var(--lh-glass-hi), inset 0 0 0 1px var(--lh-glass-rim);
+	transition: background-color var(--lh-duration) var(--lh-ease), box-shadow var(--lh-duration) var(--lh-ease);
+}
+
+:root[data-style="glass"] [data-glass="field"] {
+	box-shadow: inset 0 1px 3px rgb(0 0 0 / 0.08), inset 0 0 0 1px var(--lh-glass-rim);
+}
+
+:root[data-style="glass"] [data-glass="control"]:hover,
+:root[data-style="glass"] [data-glass="field"]:hover {
+	background-color: var(--lh-glass-ctl-hover);
+}
+
+:root[data-style="glass"] [data-glass="segment"] {
+	background-color: transparent;
+	-webkit-backdrop-filter: none;
+	backdrop-filter: none;
+	border-color: transparent;
+}
+
+:root[data-style="glass"] [data-glass="segment"]:hover {
+	background-color: var(--lh-glass-ctl-hover);
+}
+
+:root[data-style="glass"] :is([data-glass="control"], [data-glass="segment"]):is([aria-checked="true"], [aria-expanded="true"]) {
+	background-color: var(--lh-glass-selected);
+	border-color: var(--lh-glass-selected-rim);
+	box-shadow: inset 0 1px 0 0 var(--lh-glass-hi), inset 0 0 0 1px var(--lh-glass-selected-rim);
+}
+
+:root[data-style="glass"] [data-glass="sidebar"] {
+	box-sizing: border-box;
+	width: calc(18rem - 12px);
+	height: calc(100% - 16px);
+	margin: 8px 4px 8px 8px;
+	background-color: var(--lh-glass-side-bg);
+	border: 1px solid var(--lh-glass-rim);
+	border-radius: var(--lh-radius-4xl);
+	box-shadow: var(--lh-surface-raised-shadow);
+}
+
+:root[data-style="glass"] [data-glass="primary"] {
+	background-color: var(--lh-glass-primary);
+	color: white;
+	border-radius: var(--lh-radius-pill);
+	-webkit-backdrop-filter: none;
+	backdrop-filter: none;
+	border: 0;
+	box-shadow: var(--lh-shadow-md), inset 0 1px 0 0 rgb(255 255 255 / 0.4);
+}
+
+:root[data-style="glass"] [data-glass="primary"]:hover {
+	background-color: color-mix(in oklab, var(--lh-glass-primary) 88%, white);
+	opacity: 1;
+}
+
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
 	:root[data-style="glass"] {
 		--lh-surface-floating-bg: var(--card);
@@ -59,6 +149,9 @@
 		--lh-surface-subtle-bg: var(--card);
 		--lh-field-bg: var(--background);
 		--lh-scrim-bg: color-mix(in oklab, var(--background) 80%, transparent);
+		--lh-glass-panel-bg: var(--card);
+		--lh-glass-ctl-bg: var(--card);
+		--lh-glass-side-bg: var(--background);
 	}
 }
 
@@ -72,5 +165,13 @@
 		--lh-field-bg: var(--background);
 		--lh-scrim-bg: color-mix(in oklab, var(--background) 80%, transparent);
 		--lh-scrim-backdrop: none;
+		--lh-glass-panel-bg: var(--card);
+		--lh-glass-ctl-bg: var(--card);
+		--lh-glass-side-bg: var(--background);
+	}
+
+	:root[data-style="glass"] [data-glass] {
+		-webkit-backdrop-filter: none;
+		backdrop-filter: none;
 	}
 }

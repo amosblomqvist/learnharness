@@ -247,6 +247,21 @@ A role owns the background, the backdrop filter and, for floating and raised, th
 
 `lh/surface-roles` forbids `backdrop-*` utilities, `[backdrop-filter:…]`, translucent `bg-card/NN`, `bg-popover/NN`, `bg-background/NN` and `bg-black/NN` in class lists, and `backdropFilter` in JSX style objects.
 
+### Glass hooks
+
+Some surfaces are opaque in Default (`bg-card`, `bg-background`), so a surface role class would change their Default look. They carry a neutral `data-glass` attribute instead. It has no styles outside the glass style: `app/glass.css` turns it into translucent glass (blur and refraction chain, specular rim, capsule radius) under `:root[data-style="glass"]`. Other styles ignore it.
+
+| Value | Elements |
+| --- | --- |
+| `panel` | The composer box (`new-session.tsx`, `chat.tsx`) |
+| `control` | Teaching-mode chips and "New style", "Add a provider key", plugin model pills, the Dictate bar. Selected (`aria-checked` or `aria-expanded`) becomes a capsule tinted with `--lh-accent` |
+| `field` | The sidebar search field |
+| `segment` | Items of a segmented control (sidebar All/Teaching/Practice, model and thinking pickers): transparent, tinted when selected, lighter on hover |
+| `sidebar` | The sidebar shell: an inset translucent panel with a large radius that lets the page gradient through |
+| `primary` | The send button: an accent-tinted capsule with white icon |
+
+Use a hook only when a role would change Default. Fills are the `--lh-glass-{panel,ctl,side}-bg` variables, chosen so text keeps at least 4.5:1 over the page backdrop and over dark text scrolling behind.
+
 ### Adding a style
 
 1. Add the id to `THEME_STYLE_IDS` and an entry to `THEME_STYLES` with `id`, `name`, every token and `fonts`. Settings shows the style picker once a second style exists.

@@ -208,7 +208,7 @@ export function DraftShell({
 								{startError && <p role="alert" className="pointer-events-auto mb-2 text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
 								{styleGone && <p role="alert" data-testid="teaching-style-gone" className="pointer-events-auto mb-2 text-sm text-destructive">{STYLE_GONE_MESSAGE}</p>}
 								{stylePicker && <div className="pointer-events-auto">{stylePicker}</div>}
-								<div data-attachment-composer="" className="pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg">
+								<div data-attachment-composer="" data-glass="panel" className="pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg">
 									<Composer
 										busy={busy}
 										value={text}
@@ -398,7 +398,7 @@ export function NewSession({ initialConfigured, mode = "teach", folderId = null 
 								type="button"
 								data-testid="setup-cta"
 								onClick={() => setSetupOpen(true)}
-								className="rounded-sm border border-border bg-card px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent cursor-pointer"
+								data-glass="control" className="rounded-sm border border-border bg-card px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent cursor-pointer"
 							>
 								Set up your models
 							</button>

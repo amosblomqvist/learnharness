@@ -1519,7 +1519,7 @@ export function SessionsSidebar({
 			className={cn("sidebar-motion shrink-0 overflow-hidden duration-(--lh-duration-200)", open ? "w-72" : "w-0")}
 			aria-hidden={!open}
 		>
-			<div className="flex h-full w-72 flex-col border-r bg-background">
+			<div data-glass="sidebar" className="flex h-full w-72 flex-col border-r bg-background">
 				{/* Top bar: LearnHarness mark (leads home) + close toggle */}
 				<div className="lh-drag lh-lights-gutter flex h-11 items-center justify-between px-3">
 					<Hint label="Home" action="jump-graph" side="right">
@@ -1624,6 +1624,7 @@ export function SessionsSidebar({
 									}
 								}}
 								placeholder="Search items…"
+								data-glass="field"
 								aria-label="Search items"
 								className="h-7 w-full rounded-md border-border bg-background pl-7 pr-14 text-xs placeholder:text-muted-foreground/60 focus-visible:ring-1 focus-visible:ring-ring"
 							/>
@@ -1660,6 +1661,7 @@ export function SessionsSidebar({
 									key={f}
 									type="button"
 									role="radio"
+									data-glass="segment"
 									aria-checked={kindFilter === f}
 									data-testid={`kind-filter-${f}`}
 									onClick={() => setFilter(f)}

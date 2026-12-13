@@ -143,6 +143,7 @@ export function TeachingStylePicker({ styles, hiddenBuiltins = [], loaded = true
 			<button
 				type="button"
 				data-testid="teaching-style-new"
+				data-glass="control"
 				onClick={() => setEditor({ mode: "create" })}
 				className="flex h-10 min-w-36 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed border-border lh-surface-subtle font-ui text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-foreground/40 focus-visible:outline-none"
 			>
@@ -218,6 +219,7 @@ function StyleCard({ style, selected, onSelect, onEdit, onDuplicate, onDelete }:
 				aria-checked={selected}
 				tabIndex={selected ? 0 : -1}
 				data-testid={`teaching-style-${style.id}`}
+				data-glass="control"
 				title={style.description}
 				onClick={onSelect}
 				className={cn(

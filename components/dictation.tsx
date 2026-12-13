@@ -357,7 +357,7 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 			<button type="button" onClick={() => {
 				if (row) { clearError(); openSettings("keys", row); } else toggle();
 			}} disabled={disabled || blocked} aria-label={error ? `Dictation failed: ${error}` : "Start dictation"} data-testid="dictation-toggle"
-				className="flex h-7 w-full items-center justify-center gap-1.5 rounded-md border border-border lh-surface-floating text-xs text-muted-foreground/70 transition-colors hover:text-muted-foreground">
+				data-glass="control" className="flex h-7 w-full items-center justify-center gap-1.5 rounded-md border border-border lh-surface-floating text-xs text-muted-foreground/70 transition-colors hover:text-muted-foreground">
 				<MicIcon className="size-3.5" /><span className="max-w-full truncate">{error ?? "Dictate"}</span>
 			</button>
 		</Hint>;
