@@ -982,12 +982,21 @@ body {
 	}
 }
 
-/* Horizontal edge fade, only while content overflows. CSS cannot detect
-   overflow: the component sets data-overflow-x="true" on the scroller when
-   scrollWidth > clientWidth and removes it otherwise. */
-.lh-fade-x[data-overflow-x="true"] {
-	-webkit-mask: linear-gradient(90deg, transparent, black 15% 85%, transparent);
-	mask: linear-gradient(90deg, transparent, black 15% 85%, transparent);
+/* Horizontal edge fade, only on a side that has hidden content. CSS cannot
+   detect scroll position: the component sets data-fade-start / data-fade-end
+   on the scroller and removes them otherwise. */
+.lh-fade-x[data-fade-start="true"],
+.lh-fade-x[data-fade-end="true"] {
+	--lh-fade-start: black;
+	--lh-fade-end: black;
+	-webkit-mask: linear-gradient(90deg, var(--lh-fade-start), black 15% 85%, var(--lh-fade-end));
+	mask: linear-gradient(90deg, var(--lh-fade-start), black 15% 85%, var(--lh-fade-end));
+}
+.lh-fade-x[data-fade-start="true"] {
+	--lh-fade-start: transparent;
+}
+.lh-fade-x[data-fade-end="true"] {
+	--lh-fade-end: transparent;
 }
 
 /* Icon swap for action/state toggles: the incoming icon sharpens into place.
