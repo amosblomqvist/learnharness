@@ -398,6 +398,42 @@ describe("modelSolutionForConclude (the conclusion's hero is the pose's commitme
 		assert.equal(modelSolutionForConclude(messages, "call_conclude_solved"), "first");
 	});
 
+	it("keeps the first call position for reused ids, regardless of tool name", () => {
+		const early = problemPose("p-first", "first");
+		const other = concludeCall("solved")[0] as LhMessage & AssistantMessage;
+		const firstCall = { ...other, id: "ordinary", content: [{ type: "toolCall" as const, id: "call_conclude_solved", name: "read", arguments: {} }] };
+		const refused = problemPose("p-refused", "not accepted");
+		(refused[1]! as LhMessage & ToolResultMessage).isError = true;
+		const messages = [
+			...early,
+			firstCall,
+			...refused,
+			...problemPose("p-later", "later"),
+			...concludeCall("solved"),
+			...concludeCall("movedOn"),
+		];
+		const cards = projectView(messages).flatMap(message => message.parts).filter(part => part.type === "tool-conclude");
+		assert.deepEqual(cards.map(part => part.reveal), ["first", "later"]);
+	});
+
+	it("reads the settled-result ledger once for several conclusions", () => {
+		let reads = 0;
+		const extra: LhMessage & ToolResultMessage = {
+			id: "unpaired", role: "toolResult", toolCallId: "unpaired", toolName: "read", content: [], details: null, timestamp: 0,
+			get isError() { reads++; return false; },
+		};
+		const messages = [
+			extra,
+			...problemPose("p-first", "first"),
+			...concludeCall("solved"),
+			...problemPose("p-next", "second"),
+			...concludeCall("movedOn"),
+		];
+		const cards = projectView(messages).flatMap(message => message.parts).filter(part => part.type === "tool-conclude");
+		assert.deepEqual(cards.map(part => part.reveal), ["first", "second"]);
+		assert.equal(reads, 1, "the native ACK results are not rescanned once per card");
+	});
+
 	it("projectView enriches the conclude part with the reveal", () => {
 		const messages = [...problemPose(), ...concludeCall("solved")];
 		const view = projectView(messages);
