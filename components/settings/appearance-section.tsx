@@ -30,6 +30,7 @@
  */
 
 import { useEffect, useRef, useState } from "react";
+import { RotateCcwIcon } from "lucide-react";
 import {
 	AUTO_LINE,
 	DISCLOSURE_KINDS,
@@ -362,9 +363,10 @@ function ColorRow({
 						aria-label={`Reset ${label.toLowerCase()}`}
 						data-testid={`reset-color-${colorKey}`}
 						onClick={onReset}
-						className="absolute right-1 top-1/2 h-6 -translate-y-1/2 rounded-sm px-2 font-ui text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+						title="Reset to the original theme"
+						className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground transition-colors hover:text-foreground"
 					>
-						Reset
+						<RotateCcwIcon aria-hidden className="size-3.5" />
 					</button>
 				)}
 			</span>
