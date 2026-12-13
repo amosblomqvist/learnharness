@@ -42,9 +42,9 @@ import { prepareSubmissionImages, prepareSubmissionImageChannels, prepareProblem
 import { preparePluginProblemSubmission, requirePluginProblemTarget, type ProblemTypeResolver } from "./plugin-problems.ts";
 import { providerKeyPresent } from "./keys.ts";
 import { CLAUDE_CODE_PROVIDER } from "../core/contracts/claude-code.ts";
-import { ANTIGRAVITY_PROVIDER, ANTIGRAVITY_POSE_METADATA_UNAVAILABLE } from "../core/contracts/antigravity.ts";
-import { closeLiveAcpSession } from "../agent/antigravity/acp-agent.ts";
-import { currentNativePoseSelection, markUnsynchronizedNativePose, nativePoseError, NativePoseSettlementError, settleNativeResume } from "./antigravity-pose.ts";
+import { ANTIGRAVITY_PROVIDER } from "../core/contracts/antigravity.ts";
+import { closeLiveAcpSession, verifyAcpResumePrefix } from "../agent/antigravity/acp-agent.ts";
+import { markUnsynchronizedNativePose, nativePoseError, NativePoseSettlementError, settleNativeResume } from "./antigravity-pose.ts";
 import {
 	extractionEnabled,
 	graphToolsEnabled,
@@ -60,8 +60,8 @@ import { sideChats, type SideChatService } from "./side-chat.ts";
 import { ANTIGRAVITY_SIDE_CONTEXT_BUDGET_ERROR, SIDE_CONTEXT_BUDGET_ERROR, nativeSideBudget, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
 import { registerTurn, rememberTurnFailure, unregisterTurn } from "./turn-runs.ts";
 import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
-import { hasProbeDone, hasUnresolvedQuestion, isSideQuestionMarker, pendingPluginQuestionOf, pluginQuestionCallsOf, questionCallsOf } from "../core/native-messages.ts";
-import { samePluginQuestionOccurrence } from "../core/plugin-questions.ts";
+import { hasProbeDone, hasUnresolvedQuestion, isNeutralTailMarker, isSideQuestionMarker, pendingPluginQuestionOf, pluginQuestionCallsOf, pluginQuestionResultMatches, questionCallsOf } from "../core/native-messages.ts";
+import { readPluginQuestionMessageAnnotation, samePluginQuestionOccurrence, type PluginQuestionOccurrence } from "../core/plugin-questions.ts";
 import { composeInstructions } from "../agent/teacher-agent.ts";
 import { ensureCompacted, kickCompaction, effectiveThresholdTokens, projectedContextTokens, compactionInFlight } from "./compaction.ts";
 import { COMPACTION_RESERVE_TOKENS } from "../core/compaction.ts";
@@ -110,6 +110,53 @@ function connectionBackgroundAllowed(provider: string): boolean {
 
 function settlementErrorText(error: unknown): string {
 	return error instanceof TurnPersistenceError || error instanceof NativePoseSettlementError ? error.message : "An error occurred.";
+}
+
+/** A final learner result can wake a whole tool batch, not just its call.
+ * Supply exact source occurrences and already-saved results to ACP; the new
+ * result stays in current input, outside the bounded historical handoff. */
+function nativeAnswerBatch(messages: readonly LhMessage[], input: TurnInput, appends: readonly LhMessage[]) {
+	const submitted = appends[0];
+	if (appends.length !== 1 || submitted?.role !== "toolResult") return;
+	let target: PluginQuestionOccurrence | undefined;
+	if (input.type === "answer") {
+		const pending = questionCallsOf(messages).find(call => call.status === "answerable");
+		if (pending?.toolCallId === submitted.toolCallId && pending.tool === submitted.toolName) {
+			target = { messageId: pending.messageId, contentIndex: pending.contentIndex, toolCallId: pending.toolCallId, toolName: pending.tool };
+		}
+	} else if (input.type === "plugin-question-answer") {
+		target = pendingPluginQuestionOf(messages)?.occurrence;
+		if (!target || !submitted.lhQuestionOccurrence || !samePluginQuestionOccurrence(target, submitted.lhQuestionOccurrence)) return;
+	}
+	if (!target) return;
+	const ownerAt = messages.findIndex(message => message.id === target.messageId);
+	const owner = messages[ownerAt];
+	if (owner?.role !== "assistant") return;
+
+	const tail = messages.slice(ownerAt + 1);
+	// Legacy results have no occurrence annotation. Bind them only within
+	// the adjacent batch, modulo the same neutral markers as continuation.
+	const end = tail.findIndex(message => message.role !== "toolResult" && !isNeutralTailMarker(message));
+	const adjacent = end < 0 ? tail : tail.slice(0, end);
+	const calls: PluginQuestionOccurrence[] = [];
+	const resultMessageIds: string[] = [];
+	for (const [contentIndex, call] of owner.content.entries()) {
+		if (call.type !== "toolCall") continue;
+		const occurrence = { messageId: owner.id, contentIndex, toolCallId: call.id, toolName: call.name };
+		if (samePluginQuestionOccurrence(occurrence, target)) {
+			calls.push(occurrence);
+			continue;
+		}
+		const annotation = readPluginQuestionMessageAnnotation(owner, contentIndex);
+		const bound = annotation.status === "posed" || annotation.status === "unreadable";
+		const results = bound ? tail.filter(result => pluginQuestionResultMatches(result, occurrence, annotation))
+			: adjacent.filter(result => result.role === "toolResult" && result.toolCallId === call.id && result.toolName === call.name &&
+				!result.lhQuestionOccurrence && (result.isError || (annotation.status === "absent" && (!(QUESTION_TOOLS as readonly string[]).includes(call.name) || result.details != null))));
+		if (results.length !== 1 || (!bound && owner.content.some((other, index) => index !== contentIndex && other.type === "toolCall" && other.id === call.id && other.name === call.name))) continue;
+		calls.push(occurrence);
+		resultMessageIds.push(results[0]!.id);
+	}
+	return { calls, resultMessageIds };
 }
 
 const jobRunner = createJobRunner({
@@ -270,10 +317,9 @@ export async function handleChatInput(
 		return nativePoseError(candidate);
 	};
 	const preliminaryPoseError = nativePoseAdmission(record);
-	// Do not contact a plugin grader or resolve an incompatible authority.
-	// Cold metadata is the sole provisional outcome: refresh below and prove
-	// the real effective model/effort before accepting any learner mutation.
-	if (preliminaryPoseError && preliminaryPoseError !== ANTIGRAVITY_POSE_METADATA_UNAVAILABLE) return Response.json({ error: preliminaryPoseError }, { status: 409 });
+	// A known settlement failure in this process must not reach a grader.
+	// Cached CLI authority is not needed to answer a canonical pending pose.
+	if (preliminaryPoseError) return Response.json({ error: preliminaryPoseError }, { status: 409 });
 	try {
 		assertPluginQuestionInputAllowed(record.messages, input);
 		if (input.type !== "steers") assertNativeSubmissionTarget(record.messages, input);
@@ -420,7 +466,17 @@ export async function handleChatInput(
 	const estimateModel = effective.compaction.includeReasoning ? conversationEngine.model : undefined;
 	const nativeConversation = !buildAgent && conversation.provider === ANTIGRAVITY_PROVIDER;
 	let nativePromptAdmitted = false;
-	const nativeBudget = (messages: readonly LhMessage[]) => nativeSideBudget(messages.filter(message => (message as { role: string }).role !== "system"), conversationEngine.model.id, record.antigravityResume?.messageCount ?? 0, nativePromptAdmitted);
+	const nativeBudget = (messages: readonly LhMessage[]) => {
+		const live = messages.filter(message => (message as { role: string }).role !== "system");
+		const reference = record.antigravityResume;
+		const modelId = conversationEngine.model.id;
+		// A retained ref is only a hint. In particular, the native budget's
+		// delta estimator does not count intervening other-provider responses.
+		if (nativePromptAdmitted || !reference || live.slice(reference.messageCount).some(message => message.role === "assistant" && message.stopReason !== "error" && message.stopReason !== "aborted"))
+			return nativeSideBudget(live, modelId, 0, nativePromptAdmitted);
+		const proved = verifyAcpResumePrefix({ owner: chatId, reference, messages: live.slice(0, reference.messageCount), modelId, thinkingLevel: conversationEngine.level ?? "off" });
+		return nativeSideBudget(live, modelId, proved ? reference.messageCount : 0, false);
+	};
 	const fitsSideContext = (messages: readonly LhMessage[]) => {
 		if (nativeConversation) return nativeBudget(messages) === "fits";
 		const live = messages.filter((message) => (message as { role: string }).role !== "system");
@@ -661,13 +717,9 @@ export async function handleChatInput(
 	const stagedAutomatic = isSubscriptionProvider(conversation.provider) && input.type === "steers";
 	let persistBaseCount = stagedAutomatic ? record.messages.length : agentMessages.length;
 	try {
-		// A non-AGY turn retires the native reference. Native Retry instead
-		// lets the runtime verify the synchronized prefix after dropping only
-		// the unsent failure tail; an incompatible reference is refused.
-		if (!buildAgent && conversation.provider !== ANTIGRAVITY_PROVIDER) {
-			stores.chatStore.saveAntigravityResume(chatId);
-			void closeLiveAcpSession(chatId);
-		}
+		// Other providers append to the canonical record without mutating its
+		// native session. Keep the saved hint; AGY re-proves it before reuse.
+		if (!buildAgent && conversation.provider !== ANTIGRAVITY_PROVIDER) void closeLiveAcpSession(chatId);
 		if (!stagedAutomatic) {
 			stores.chatStore.saveMessages(chatId, merged);
 			inputSaved = true;
@@ -741,6 +793,19 @@ export async function handleChatInput(
 	let pendingSideBudgetError: Error | undefined;
 	const nativeAcp = nativeConversation;
 	const nativeInputs = nativeAcp ? new NativeConfirmedInputs(agentMessages) : undefined;
+	const nativeInputStart = () => {
+		const savedCount = agentMessages.length - appends.length;
+		// A deferred practice dismissal can append a synthetic conclude call.
+		// Render its call in the handoff and keep the result with current input.
+		const generatedCall = appends.findLastIndex(message => message.role === "assistant");
+		// Retry/Continue already have their runnable input on disk. Keep the
+		// restored tail, including its whole tool-result batch, in current input.
+		const boundary = generatedCall >= 0 ? savedCount + generatedCall + 1
+			: input.type === "retry" || input.type === "continue" ? agentMessages.findLastIndex(message => message.role === "assistant") + 1
+			: savedCount;
+		return agentMessages.slice(0, boundary).filter(message => (message as { role: string }).role !== "system").length;
+	};
+	const requiredBatch = nativeAcp ? nativeAnswerBatch(record.messages, input, appends) : undefined;
 	const agentOpts: AgentBuildOptions = {
 		pluginContributions,
 		engine,
@@ -750,6 +815,7 @@ export async function handleChatInput(
 			acpResume: {
 				resume: stores.chatStore.getChat(chatId)?.antigravityResume,
 				invalidateResume: () => stores.chatStore.saveAntigravityResume(chatId),
+				historyHandoff: { inputStart: nativeInputStart(), requiredBatch },
 			},
 			onNativePromptDispatched: (messages) => {
 				// Each actual ACP prompt admits its own snapshot, including
@@ -904,6 +970,7 @@ export async function handleChatInput(
 		// JSONL event stream with the record's turns; no-op unless
 		// LH_PROVIDER_EVENTS=1.
 		providerEventNote(chatId, "turn", `run start (base: ${agentMessages.length} messages)`);
+		let stampedThisTurn: readonly LhMessage[] = [];
 		const handle = runPiTurn({
 			agent: constructed,
 			requestCycle,
@@ -936,15 +1003,16 @@ export async function handleChatInput(
 			onSettleError: settlementErrorText,
 			onSettleFailure: (error, reportedErrorText) => {
 				if (preparation && !preparation.isCurrent()) return;
-				if (conversation.provider === ANTIGRAVITY_PROVIDER) {
+				let nativeFailures;
+				if (nativeAcp) {
 					void closeLiveAcpSession(chatId);
 					try { stores.chatStore.saveAntigravityResume(chatId); }
 					catch (cacheError) { console.error("Could not invalidate Antigravity resume cache", cacheError); }
-					markUnsynchronizedNativePose(stores.chatStore, chatId, null);
+					nativeFailures = error instanceof NativePoseSettlementError ? error.nativeFailures : markUnsynchronizedNativePose(stores.chatStore, chatId, stampedThisTurn).nativeFailures;
 				}
 				// POST only acknowledges acceptance; the submitter may attach
 				// after this turn has already failed and left the registry.
-				rememberTurnFailure(chatId, reportedErrorText ?? settlementErrorText(error));
+				rememberTurnFailure(chatId, reportedErrorText ?? settlementErrorText(error), nativeFailures);
 				try { applyParkedDismissal(stores.chatStore, chatId); }
 				catch (dismissalError) { console.error(`[chat ${chatId}] parked dismissal failed:`, dismissalError); }
 				finally { releaseOwnership(); unregisterLiveAgent(chatId); }
@@ -969,6 +1037,7 @@ export async function handleChatInput(
 					return nativeInputs?.retain(message) ?? true;
 				});
 				const stamped = persistTurn(stores.chatStore, chatId, persistBaseCount, admittedMessages, isAborted);
+				stampedThisTurn = stamped;
 				noteSteersDurable(chatId, stores.chatStore.getChat(chatId)?.messages ?? stamped);
 				// usage log append (idempotent per turn id) — the stats bar
 				// refolds this on the client after the turn settles. The
@@ -1004,9 +1073,8 @@ export async function handleChatInput(
 				// A warm ACP session is only a cache of the canonical transcript.
 				// Publish its verified identity after every durable settlement write
 				// and before relinquishing turn ownership.
-				if (!buildAgent && conversation.provider === ANTIGRAVITY_PROVIDER) {
-					const saved = stores.chatStore.getChat(chatId);
-					settleNativeResume(stores.chatStore, chatId, saved ? currentNativePoseSelection(saved) : null, isAborted, stamped);
+				if (nativeAcp) {
+					settleNativeResume(stores.chatStore, chatId, { modelId: engine.model.id, thinkingLevel: engine.level ?? "off" }, isAborted, stamped);
 				}
 				// Any helper activity after the last model call stays pending;
 				// settlement never injects it behind the agent's context.

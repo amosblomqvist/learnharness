@@ -13,6 +13,7 @@ import type { PluginActionContext, PluginFrontendContext, PluginTopBarMountConte
 import type { PluginSurfaceTarget } from "../src/core/plugin-ui.ts";
 import { createPluginSessionActionContext } from "../src/core/plugin-view-context.ts";
 import { mountPluginChrome, pluginInfo } from "./helpers/plugin-chrome.tsx";
+import { waitForPluginIcon } from "./helpers/plugin-icon.ts";
 
 const sidebar = { placement: "sidebar", surface: "sidebar" } as const;
 // Chrome forwards the opaque target; this fixture never mounts a surface.
@@ -195,7 +196,10 @@ describe("explicit plugin chrome", () => {
 			for (let i = 0; i < 3; i++) ctx.placeAction({ id: `sidebar-${i}`, actionId: "run", location: "sidebar" });
 			ctx.placeAction({ id: "graph", actionId: "run", location: "graph" });
 			ctx.placeAction({ id: "top", actionId: "run", location: "top-bar", sessions: ["teaching"] });
-		} }, <><PluginSidebarActions><button>Teaching</button><button>Practice</button></PluginSidebarActions><PluginGraphActions /><TopBar><h1 data-plugin-chrome-title>Session</h1><div className="min-w-4 flex-1" aria-hidden="true" /><PluginTopBarActions context={session} /></TopBar></>);
+			ctx.registerAction({ id: "fallback", name: "Uses manifest icon", run() {} });
+			ctx.placeAction({ id: "fallback", actionId: "fallback", location: "top-bar", sessions: ["teaching"] });
+		} }, <><PluginSidebarActions><button>Teaching</button><button>Practice</button></PluginSidebarActions><PluginGraphActions /><TopBar><h1 data-plugin-chrome-title>Session</h1><div className="min-w-4 flex-1" aria-hidden="true" /><PluginTopBarActions context={session} /></TopBar></>,
+		{ catalogFetch: async () => { const info = pluginInfo(); return Response.json({ plugins: [{ ...info, manifest: { ...info.manifest!, icon: "layers" } }], directory: "/in-memory-plugins" }); } });
 		try {
 			const grid = () => f.document.querySelector('[data-testid="sidebar-actions"]')!;
 			assert.ok(grid().className.includes("grid-cols-1"), "five total actions is one column");
@@ -215,7 +219,9 @@ describe("explicit plugin chrome", () => {
 			assert.ok(graphButton.classList.contains("pointer-events-auto"), "buttons opt back into hit testing and wheel events bubble to the rail");
 			assert.ok(graphButton.className.includes("size-9") && graphButton.className.includes("bg-card/85"));
 			assert.equal(graphButton.getAttribute("title"), "Fixture action");
+			assert.ok(await waitForPluginIcon(() => f.document.querySelector('[data-plugin-action="fixture/fallback"] .lucide-layers')));
 			assert.ok(graphButton.querySelector("[data-fixture-svg]"));
+			assert.equal(graphButton.querySelector(".lucide-layers"), null, "explicit action SVG wins over the manifest icon");
 			await f.click(graphButton);
 			assert.deepEqual(runs, [{ placement: "graph", surface: "graph" }]);
 			assert.equal(graphButton.disabled, true);
@@ -229,6 +235,7 @@ describe("explicit plugin chrome", () => {
 			await f.click(trigger);
 			assert.ok(f.document.querySelector('[data-testid="plugin-top-bar-menu"] [role="menu"][aria-label="More plugin actions"]'));
 			assert.equal(f.document.querySelector('[data-testid="plugin-top-bar-menu"] [data-plugin-action="fixture/top"]')?.getAttribute("role"), "menuitem");
+			assert.ok(await waitForPluginIcon(() => f.document.querySelector('[data-testid="plugin-top-bar-menu"] [data-plugin-action="fixture/fallback"] .lucide-layers')));
 			await f.click(f.document.querySelector<HTMLButtonElement>('[data-testid="plugin-top-bar-menu"] button')!);
 			assert.deepEqual(runs[1], session);
 			assert.equal(f.document.querySelector('[data-testid="plugin-top-bar-menu"]'), null);

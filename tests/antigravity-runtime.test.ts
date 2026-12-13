@@ -575,14 +575,14 @@ test("native phase handoff changes both append and registered MCP tools via resu
 	});
 	const chatId = "runtime-phase-handoff";
 	const phaseTool = { name: "phase_tool", label: "Phase", description: "Phase", parameters: Type.Object({}), execute: async () => ({ content: [{ type: "text" as const, text: "phase" }], details: {} }) };
-	const build = (options: AcpFrontendOptions, messages: AgentMessage[] = [], changed = false) => createAcpFrontendAgent(new Agent({ initialState: { model, systemPrompt: changed ? "Prober" : "Tutor", messages, tools: changed ? [phaseTool] : [askUserQuestionTool], thinkingLevel: "off" }, streamFn: rejectAntigravityStream }), options);
+	const build = (options: AcpFrontendOptions, messages: AgentMessage[] = [], phase: "Tutor" | "Prober" | "" = "Tutor") => createAcpFrontendAgent(new Agent({ initialState: { model, systemPrompt: phase, messages, tools: phase === "Tutor" ? [askUserQuestionTool] : [phaseTool], thinkingLevel: "off" }, streamFn: rejectAntigravityStream }), options);
 	try {
 		const first = build({ chatId, runAcp: fixture.run });
 		await first.prompt("one");
 		const saved = transcript(first.state.messages);
 		const reference = commitLiveAcpSession(chatId, saved);
 		assert.ok(reference);
-		const phase = build({ chatId, runAcp: fixture.run, resume: reference, invalidateResume() {} }, [...saved, user("two")], true);
+		const phase = build({ chatId, runAcp: fixture.run, resume: reference, invalidateResume() {}, historyHandoff: { inputStart: saved.length } }, [...saved, user("two")], "Prober");
 		await phase.continue();
 		assert.deepEqual(prompts(fixture).at(-1)?.params?.prompt, [{ type: "text", text: "two" }]);
 		const next = commitLiveAcpSession(chatId, phase.state.messages);
@@ -592,6 +592,18 @@ test("native phase handoff changes both append and registered MCP tools via resu
 		assert.equal(fixture.observed.filter(request => request.method === "session/resume").length, 1);
 		assert.deepEqual(fixture.observed.find(request => request.method === "session/new")?.params?._meta, { antigravity: { systemPrompt: { append: "Tutor" }, eagerMcpServers: ["learnharness"] } });
 		assert.deepEqual(fixture.observed.find(request => request.method === "session/resume")?.params?._meta, { antigravity: { systemPrompt: { append: "Prober" }, eagerMcpServers: ["learnharness"] } });
+
+		const phaseHistory = transcript(phase.state.messages);
+		const cleared = build({ chatId, runAcp: fixture.run, resume: next, invalidateResume() {}, historyHandoff: { inputStart: phaseHistory.length } }, [...phaseHistory, user("current input")], "");
+		await cleared.continue();
+		assert.equal(fixture.observed.filter(request => request.method === "session/resume").length, 1, "omission does not clear a prior append on resume");
+		const newSessions = fixture.observed.filter(request => request.method === "session/new");
+		assert.equal(newSessions.length, 2);
+		assert.deepEqual(newSessions[1]?.params?._meta, { antigravity: { eagerMcpServers: ["learnharness"] } });
+		const cargo = prompts(fixture).at(-1)?.params?.prompt as { text: string }[];
+		assert.match(cargo[0]!.text, /"role":"assistant"/);
+		assert.deepEqual(cargo.slice(1), [{ type: "text", text: "current input" }]);
+		assert.ok(commitLiveAcpSession(chatId, cleared.state.messages));
 	} finally { await closeLiveAcpSession(chatId); }
 });
 
@@ -929,6 +941,104 @@ test("failed native resume is surfaced without replaying or issuing a prompt", {
 		assert.equal(prompts(fixture).length, 1);
 		assert.equal(commitLiveAcpSession(chatId, second.state.messages), undefined);
 	} finally { await closeLiveAcpSession(chatId); }
+});
+
+test("expired durable native session falls back only before dispatch, sends current input intact, then resumes from the new cut", { timeout: 5000 }, async () => {
+	let expired = true;
+	const fixture = fakeAgy((message, respond, update) => {
+		if (message.method === "session/resume") {
+			if (expired) { expired = false; throw new Error("Session expired"); }
+			respond(offer);
+		}
+		if (message.method === "session/prompt") { update(text("fixture output")); respond({ stopReason: "end_turn" }); }
+	});
+	const chatId = "runtime-expired-durable-handoff";
+	try {
+		const first = agent({ chatId, runAcp: fixture.run, invalidateResume() {} });
+		await first.prompt("archived learner input");
+		const saved = transcript(first.state.messages);
+		const reference = commitLiveAcpSession(chatId, saved);
+		assert.ok(reference);
+		const current = "current learner input".repeat(16_384);
+		let invalidations = 0;
+		const second = agent({ chatId, runAcp: fixture.run, resume: reference, historyHandoff: { inputStart: saved.length }, invalidateResume() { invalidations++; } }, [...saved, user(current)]);
+		await second.continue();
+		assert.equal(invalidations, 1);
+		assert.deepEqual(fixture.observed.map(request => request.method), [
+			"initialize", "session/new", "session/prompt", "session/close",
+			"initialize", "session/resume", "initialize", "session/new", "session/prompt", "session/close",
+		]);
+		assert.equal(fixture.killed(), 3);
+		const cargo = prompts(fixture)[1]?.params?.prompt as { text: string }[];
+		assert.match(cargo[0]!.text, /archived learner input/);
+		assert.doesNotMatch(cargo[0]!.text, /current learner input/);
+		assert.deepEqual(cargo.slice(1), [{ type: "text", text: current }]);
+		const persisted = transcript(second.state.messages);
+		assert.equal(persisted.length, saved.length + 2, "the handoff is not a new saved message");
+		const next = commitLiveAcpSession(chatId, persisted);
+		assert.equal(next?.messageCount, persisted.length);
+		const third = agent({ chatId, runAcp: fixture.run, resume: next, historyHandoff: { inputStart: persisted.length }, invalidateResume() {} }, [...persisted, user("next input only")]);
+		await third.continue();
+		assert.deepEqual(prompts(fixture).at(-1)?.params?.prompt, [{ type: "text", text: "next input only" }]);
+		assert.equal(fixture.observed.filter(request => request.method === "session/new").length, 2);
+		assert.equal(fixture.observed.filter(request => request.method === "session/resume").length, 2);
+	} finally { await closeLiveAcpSession(chatId); }
+});
+
+test("switch-back keeps the verified native prefix off the wire and caps only intervening turns", { timeout: 5000 }, async () => {
+	const fixture = fakeAgy((message, respond, update) => {
+		if (message.method === "session/resume") respond(offer);
+		if (message.method === "session/prompt") { update(text("native output")); respond({ stopReason: "end_turn" }); }
+	});
+	const chatId = "runtime-bounded-switch-back";
+	try {
+		const first = agent({ chatId, runAcp: fixture.run, invalidateResume() {} });
+		await first.prompt("already in the native prefix");
+		const saved = transcript(first.state.messages);
+		const reference = commitLiveAcpSession(chatId, saved);
+		const template = saved.at(-1);
+		assert.ok(reference && template?.role === "assistant");
+		const foreignReply = (text: string): AgentMessage => ({ ...template, provider: "other-fixture", content: [{ type: "text", text }] });
+		const history = [...saved, user("oversize old question"), foreignReply("old reply".repeat(32_768)), user("newer intervening question"), foreignReply("newer intervening reply")];
+		const next = agent({ chatId, runAcp: fixture.run, resume: reference, invalidateResume() {}, historyHandoff: { inputStart: history.length } }, [...history, user("current input")]);
+		await next.continue();
+		assert.equal(fixture.observed.findLast(request => request.method === "session/resume")?.params?.sessionId, reference.sessionId);
+		assert.equal(fixture.observed.filter(request => request.method === "session/new").length, 1);
+		const cargo = prompts(fixture).at(-1)?.params?.prompt as { text: string }[];
+		assert.match(cargo[0]!.text, /newer intervening question.*\n.*newer intervening reply/);
+		assert.doesNotMatch(cargo[0]!.text, /already in the native prefix|oversize old question|old reply/);
+		assert.deepEqual(cargo.slice(1), [{ type: "text", text: "current input" }]);
+		assert.ok(commitLiveAcpSession(chatId, next.state.messages));
+	} finally { await closeLiveAcpSession(chatId); }
+});
+
+test("durable handoff cannot fall back after an unconfirmed resume process retirement", { timeout: 8000 }, async () => {
+	const fixture = fakeAgy((message, respond, update) => {
+		if (message.method === "session/prompt") { update(text("first output")); respond({ stopReason: "end_turn" }); }
+	});
+	const stubborn = fakeAgy(message => {
+		if (message.method === "session/resume") throw new Error("Session expired");
+	}, "native-session", true, { sessionCapabilities: { resume: {}, close: {} } }, true, "1.5.28", { stubborn: true });
+	const chatId = "runtime-unretired-resume-attempt";
+	try {
+		const first = agent({ chatId, runAcp: fixture.run, invalidateResume() {} });
+		await first.prompt("previous input");
+		const saved = transcript(first.state.messages);
+		const reference = commitLiveAcpSession(chatId, saved);
+		assert.ok(reference);
+		const input = [...saved, user("current input")];
+		const second = agent({ chatId, runAcp: stubborn.run, resume: reference, historyHandoff: { inputStart: saved.length }, invalidateResume() {} }, input);
+		await second.continue();
+		assert.deepEqual(stubborn.observed.map(request => request.method), ["initialize", "session/resume"]);
+		const final = second.state.messages.at(-1);
+		assert.ok(final?.role === "assistant" && final.stopReason === "error");
+		assert.match(final.errorMessage ?? "", /process retirement could not be confirmed/);
+		assert.equal(commitLiveAcpSession(chatId, second.state.messages), undefined);
+	} finally {
+		await closeLiveAcpSession(chatId);
+		// The stubborn process is a PassThrough fixture, not an OS writer.
+		await Promise.all(stubborn.workdirs.map(path => rm(path, { recursive: true, force: true })));
+	}
 });
 
 test("post-tool preparation validates queued context before the native response; local refusal retires the session", { timeout: 5000 }, async () => {
