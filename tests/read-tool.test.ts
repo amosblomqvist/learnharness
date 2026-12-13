@@ -120,6 +120,28 @@ describe("read tool — text semantics", () => {
 		assert.equal((await run({ path: file, offset: 3 })).text, "last line");
 	});
 
+	it("counts UTF-8 bytes and CRLF separators exactly at the byte cap", async () => {
+		const head = `${"é".repeat(12_800)}\r\n${"😀".repeat(6_399)}a\r`;
+		assert.equal(Buffer.byteLength(head, "utf8"), 51_200);
+		const file = write("boundary-crlf.txt", `skip\r\n${head}\nnext`);
+		const truncated = `${head}\n\n[Showing lines 2-3 of 4 (50.0KB limit). Use offset=4 to continue.]`;
+		assert.deepEqual(await run({ path: file, offset: 2 }), { text: truncated, details: truncated });
+		assert.equal((await run({ path: file, offset: 4 })).text, "next");
+	});
+
+	it("keeps a blank line when its separator fits but the next line does not", async () => {
+		const line = "x".repeat(51_199);
+		const file = write("boundary-blank.txt", `${line}\n\nnext`);
+		assert.equal((await run({ path: file })).text, `${line}\n\n\n[Showing lines 1-2 of 3 (50.0KB limit). Use offset=3 to continue.]`);
+	});
+
+	it("reports the byte limit before the line limit when both apply", async () => {
+		const line = "é".repeat(99);
+		const file = write("both-limits.txt", Array(2_100).fill(line).join("\n"));
+		const kept = Array(257).fill(line).join("\n");
+		assert.equal((await run({ path: file })).text, `${kept}\n\n[Showing lines 1-257 of 2100 (50.0KB limit). Use offset=258 to continue.]`);
+	});
+
 	it("an explicit limit that stops short gets a remaining-lines notice", async () => {
 		const body = Array.from({ length: 10 }, (_, i) => `l${i + 1}`).join("\n");
 		const file = write("ten.txt", body);

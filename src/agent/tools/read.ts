@@ -77,11 +77,17 @@ function readTextSlice(text: string, offset: number | undefined, limit: number |
 		selected = selected.slice(0, MAX_LINES);
 		truncatedBy = "lines";
 	}
-	// then the 50KB ceiling
-	if (Buffer.byteLength(selected.join("\n"), "utf-8") > MAX_BYTES) {
-		while (selected.length > 0 && Buffer.byteLength(selected.join("\n"), "utf-8") > MAX_BYTES) {
-			selected.pop();
-		}
+	// Count each line plus its separator once, instead of re-encoding
+	// the whole prefix after discarding each line beyond the byte cap.
+	let bytes = 0;
+	let fitting = 0;
+	for (const line of selected) {
+		bytes += Buffer.byteLength(line, "utf-8") + (fitting > 0 ? 1 : 0);
+		if (bytes > MAX_BYTES) break;
+		fitting++;
+	}
+	if (fitting < selected.length) {
+		selected = selected.slice(0, fitting);
 		if (selected.length === 0) {
 			const head = truncateUtf8Bytes(allLines[startLine]!, MAX_BYTES);
 			const nextOffset = startLine + 2;
