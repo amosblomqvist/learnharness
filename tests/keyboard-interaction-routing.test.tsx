@@ -251,8 +251,8 @@ it("a walked native question coexists with focused plugin controls without steal
 		const segment = get("plugin-segments").querySelector<HTMLElement>("button")!; segment.focus();
 		await f.key(segment, "ArrowRight"); assert.equal(changes.at(-1), "b");
 		assert.equal(nativeRow.getAttribute("aria-checked"), "false"); assert.equal(nativeConfidence.getAttribute("aria-valuetext"), before);
-		// Number hints and shortcuts are exclusively the native dock's feature.
-		assert.equal(nativeRow.querySelector("kbd")?.textContent, "1");
+		// Neither presentation displays number hints; the shortcut still belongs to the native dock.
+		assert.equal(nativeRow.querySelector("kbd"), null);
 		assert.equal(get("plugin-options").querySelector("kbd"), null);
 		const beforeDigits = changes.length;
 		for (const id of ["options", "toggle", "select", "range", "confidence", "segments", "disclosure", "checkbox", "number", "textarea"]) {
