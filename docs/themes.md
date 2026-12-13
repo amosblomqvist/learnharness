@@ -192,7 +192,7 @@ honours the legacy `appearance.background` override
 
 ## Styles
 
-A style sets the shape of the UI: radii, border width, shadows, blur, motion and default fonts. A theme names its style in the `style` field, next to its colors. An absent or unknown id resolves to `default`. Styles live in [`src/core/theme-styles.ts`](../src/core/theme-styles.ts) (`THEME_STYLE_IDS`, `THEME_STYLES`). Styles: `default`, and `brutalist` (square, monochrome mono type, hard offset shadows; structural rules in [`app/brutalist.css`](../app/brutalist.css)).
+A style sets the shape of the UI: radii, border width, shadows, blur, motion and default fonts. A theme names its style in the `style` field, next to its colors. An absent or unknown id resolves to `default`. Styles live in [`src/core/theme-styles.ts`](../src/core/theme-styles.ts) (`THEME_STYLE_IDS`, `THEME_STYLES`). Styles: `default`, and `brutalist` (square, monochrome mono type, 2px borders, no shadows; structural rules in [`app/brutalist.css`](../app/brutalist.css)).
 
 ### Tokens
 

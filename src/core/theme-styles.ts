@@ -89,7 +89,7 @@ export const THEME_STYLES: Record<ThemeStyle, StyleDef> = {
 		},
 		fonts: { ui: null, prose: null },
 	},
-	// Square, monochrome, hard offset shadows in the text color, no blur, no
+	// Square, monochrome, flat (no shadows), 2px borders, no blur, no
 	// motion, mono type. Surface roles: app/brutalist.css.
 	brutalist: {
 		id: "brutalist",
@@ -105,13 +105,13 @@ export const THEME_STYLES: Record<ThemeStyle, StyleDef> = {
 			"radius-4xl": "0",
 			"radius-pill": "0",
 			"border-width": "2px",
-			"shadow-2xs": "1px 1px 0 0 var(--foreground)",
-			"shadow-xs": "1px 1px 0 0 var(--foreground)",
-			"shadow-sm": "2px 2px 0 0 var(--foreground)",
-			"shadow-md": "4px 4px 0 0 var(--foreground)",
-			"shadow-lg": "4px 4px 0 0 var(--foreground)",
-			"shadow-xl": "6px 6px 0 0 var(--foreground)",
-			"shadow-2xl": "6px 6px 0 0 var(--foreground)",
+			"shadow-2xs": "0 0 #0000",
+			"shadow-xs": "0 0 #0000",
+			"shadow-sm": "0 0 #0000",
+			"shadow-md": "0 0 #0000",
+			"shadow-lg": "0 0 #0000",
+			"shadow-xl": "0 0 #0000",
+			"shadow-2xl": "0 0 #0000",
 			"blur-xs": "0px",
 			"blur-sm": "0px",
 			"blur-md": "0px",
