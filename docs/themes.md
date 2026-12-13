@@ -254,15 +254,15 @@ Some surfaces are opaque in Default (`bg-card`, `bg-background`), so a surface r
 | Value | Elements |
 | --- | --- |
 | `panel` | The composer box (`home.tsx`, `new-session.tsx`, `chat.tsx`) |
-| `control` | Teaching-mode chips and "New style", "Add a provider key", plugin model pills, the Dictate bar. Selected (`aria-checked` or `aria-expanded`) becomes a capsule tinted with `--lh-accent` |
+| `control` | Teaching-mode chips and "New style", "Add a provider key", plugin model pills, the Dictate bar. Selected (`aria-checked` or `aria-expanded`) becomes a brighter neutral lens (`--lh-glass-selected`), no colored rim |
 | `field` | The sidebar search field |
-| `segment` | Items of a segmented control (sidebar All/Teaching/Practice, model and thinking pickers): transparent, tinted when selected, lighter on hover |
+| `segment` | Items of a segmented control (sidebar All/Teaching/Practice, model and thinking pickers): transparent, a brighter neutral lens when selected, lighter on hover |
 | `sidebar` | The sidebar shell: an inset translucent panel with a large radius that lets the page gradient through |
 | `primary` | The send and start buttons: an accent-tinted capsule with white icon |
-| `dock` | The band under the composer (`new-session.tsx`, `chat.tsx`): transparent and blurred. The veil behind the composer is the wallpaper's bottom layer instead, so it spans the whole window, sidebar included: the page color at `--lh-glass-veil`, eased out over 20rem with no step |
+| `dock` | The band under the composer (`new-session.tsx`, `chat.tsx`): transparent. The page is one neutral, so no band is needed behind the composer |
 | `edge` | The fade above the composer: instead of fading to the page color, a blur that fades in toward the dock (Apple's scroll edge effect), so messages soften as they scroll under the glass |
 
-Use a hook only when a role would change Default. Fills are the `--lh-glass-{panel,ctl,side}-bg` variables. The look is macOS Tahoe clear glass: low fills on controls and the sidebar, a higher one on the composer you type in, no flat border, and the edge drawn by `--lh-glass-spec` (a bright specular line top-left, a dimmer one bottom-right, a faint rim and an inner glow) plus `--lh-glass-sheen`, a light gradient across the face of every glass surface, floating and raised roles included. Menus and popovers (`--lh-glass-raised-blur`) blur more than controls, since they carry lists of text.
+Use a hook only when a role would change Default. Fills are the `--lh-glass-{panel,ctl,side}-bg` variables. The look is macOS Tahoe clear glass: low fills on controls and the sidebar, a higher one on the composer you type in, no flat border, and the edge drawn by `--lh-glass-spec` (a bright specular line top-left, a dimmer one bottom-right, a faint rim and an inner glow) plus `--lh-glass-sheen`, a light gradient across the face of every glass surface, floating and raised roles included. Menus and popovers (`--lh-glass-raised-blur`) blur more than controls, since they carry lists of text. Color stays out of the chrome: the page is the theme's neutral with a slight tone shift toward the top, selection is a neutral lens, and focus rings are a neutral line (`--ring` is set on `body`, which wins over the theme's inline value). The accent is left on the send and start buttons only.
 
 ### Adding a style
 

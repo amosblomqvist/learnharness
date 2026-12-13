@@ -1,12 +1,11 @@
 /* Style "glass" (Apple Liquid Glass): structure only. Tokens (radii,
    shadows, blur, motion, fonts) live in src/core/theme-styles.ts; an inline
    var would win over anything set here. This file sets the surface role
-   variables (docs/themes.md, Surface roles), the wallpaper and the
+   variables (docs/themes.md, Surface roles), the page background and the
    fallbacks for browsers without backdrop-filter. */
 
 :root[data-style="glass"] {
 	--lh-glass-fill: 60%;
-	--lh-glass-tint: 30%;
 	--lh-glass-hi: rgb(255 255 255 / 0.5);
 	--lh-glass-rim: rgb(255 255 255 / 0.35);
 	--lh-glass-blur: blur(var(--lh-blur-md)) saturate(180%);
@@ -22,9 +21,6 @@
 		inset 0 0 18px 0 rgb(255 255 255 / 0.25),
 		0 0 0 1px rgb(0 0 0 / 0.06);
 	--lh-glass-sheen: linear-gradient(165deg, rgb(255 255 255 / 0.45), rgb(255 255 255 / 0.1) 35%, transparent 60%, rgb(255 255 255 / 0.15));
-	/* The scroll edge veil behind the composer: page color, strongest at
-	   the bottom, eased out to nothing (no step). */
-	--lh-glass-veil: 95%;
 
 	--lh-surface-floating-bg: color-mix(in oklab, var(--card) var(--lh-glass-fill), transparent);
 	--lh-surface-floating-backdrop: var(--lh-glass-blur);
@@ -44,8 +40,9 @@
 	--lh-glass-ctl-bg: color-mix(in oklab, var(--card) 35%, transparent);
 	--lh-glass-ctl-hover: color-mix(in oklab, white 30%, var(--lh-glass-ctl-bg));
 	--lh-glass-side-bg: color-mix(in oklab, var(--background) 35%, transparent);
-	--lh-glass-selected: color-mix(in oklab, var(--lh-accent) 20%, var(--lh-glass-ctl-bg));
-	--lh-glass-selected-rim: color-mix(in oklab, var(--lh-accent) 45%, var(--lh-glass-rim));
+	/* Selected is a brighter, raised lens: neutral, no colored rim. The
+	   accent stays on the one primary action (the send button). */
+	--lh-glass-selected: color-mix(in oklab, var(--foreground) 10%, var(--lh-glass-ctl-bg));
 	--lh-glass-primary: color-mix(in oklab, var(--lh-accent) 76%, black);
 }
 
@@ -53,38 +50,24 @@
    which paints the page elsewhere, turns transparent. */
 :root[data-style="glass"] body {
 	background: transparent;
+	/* Focus rings: a neutral line on the glass, not the accent. On body,
+	   so it wins over the theme's inline --ring on <html>. */
+	--ring: color-mix(in oklab, var(--foreground) 45%, transparent);
 }
 
 :root[data-style="glass"] {
 	background-color: var(--background);
-	/* First layer: the scroll edge veil behind the composer, across the
-	   whole window (under the sidebar too) so it never ends at a pane.
-	   Eased stops, so it fades with no visible step. */
-	background-image:
-		linear-gradient(
-			to top,
-			color-mix(in oklab, var(--background) var(--lh-glass-veil), transparent) 0,
-			color-mix(in oklab, var(--background) calc(var(--lh-glass-veil) * 0.97), transparent) 2.5rem,
-			color-mix(in oklab, var(--background) calc(var(--lh-glass-veil) * 0.89), transparent) 5rem,
-			color-mix(in oklab, var(--background) calc(var(--lh-glass-veil) * 0.76), transparent) 7.5rem,
-			color-mix(in oklab, var(--background) calc(var(--lh-glass-veil) * 0.6), transparent) 10rem,
-			color-mix(in oklab, var(--background) calc(var(--lh-glass-veil) * 0.42), transparent) 12.5rem,
-			color-mix(in oklab, var(--background) calc(var(--lh-glass-veil) * 0.25), transparent) 15rem,
-			color-mix(in oklab, var(--background) calc(var(--lh-glass-veil) * 0.1), transparent) 17.5rem,
-			transparent 20rem
-		),
-		radial-gradient(60rem 40rem at 10% 0%, color-mix(in oklab, var(--lh-accent) var(--lh-glass-tint), transparent), transparent 70%),
-		radial-gradient(50rem 40rem at 95% 25%, color-mix(in oklab, var(--lh-ink-italic) var(--lh-glass-tint), transparent), transparent 70%),
-		radial-gradient(60rem 45rem at 40% 105%, color-mix(in oklab, var(--lh-ink-code) var(--lh-glass-tint), transparent), transparent 70%);
+	/* A quiet tone shift inside the page neutral, lighter at the top: no
+	   hue, no color washes. */
+	background-image: linear-gradient(to bottom, color-mix(in oklab, var(--foreground) 5%, var(--background)), var(--background) 70%);
 	background-attachment: fixed;
 	/* The page never scrolls; a reserved gutter paints as an opaque strip
-	   over the wallpaper. */
+	   over the page background. */
 	scrollbar-gutter: auto;
 }
 
 :root.dark[data-style="glass"] {
 	--lh-glass-fill: 70%;
-	--lh-glass-tint: 24%;
 	--lh-glass-hi: rgb(255 255 255 / 0.12);
 	--lh-glass-rim: rgb(255 255 255 / 0.08);
 	--lh-glass-spec:
@@ -97,7 +80,7 @@
 	--lh-glass-ctl-bg: color-mix(in oklab, var(--card) 22%, transparent);
 	--lh-glass-ctl-hover: color-mix(in oklab, white 10%, var(--lh-glass-ctl-bg));
 	--lh-glass-side-bg: color-mix(in oklab, var(--background) 30%, transparent);
-	--lh-glass-selected: color-mix(in oklab, var(--lh-accent) 30%, var(--lh-glass-ctl-bg));
+	--lh-glass-selected: rgb(255 255 255 / 0.16);
 	--lh-glass-primary: color-mix(in oklab, var(--lh-accent) 62%, black);
 }
 
@@ -163,8 +146,8 @@
 
 :root[data-style="glass"] :is([data-glass="control"], [data-glass="segment"]):is([aria-checked="true"], [aria-expanded="true"]) {
 	background-color: var(--lh-glass-selected);
-	border-color: var(--lh-glass-selected-rim);
-	box-shadow: inset 0 1px 0 0 var(--lh-glass-hi), inset 0 0 0 1px var(--lh-glass-selected-rim);
+	border-color: transparent;
+	box-shadow: var(--lh-shadow-sm), var(--lh-glass-spec);
 }
 
 :root[data-style="glass"] [data-glass="sidebar"] {
@@ -230,14 +213,14 @@
 }
 
 /* The composer dock: Default fades messages into a page-colored band that
-   stops at the main pane. Under glass that band is part of the wallpaper
-   (first layer above, full width, under the sidebar too); here the dock is
-   clear and the scroll edge effect blurs what scrolls under it. One blur
-   layer runs from the top of the fade down under the dock: two stacked
-   backdrop blurs each clamp at their own edge and draw a seam where they
-   meet. The fade reaches 100vh further down with a matching negative
-   margin, so the layout is unchanged; the dock is positioned so it paints
-   above that layer. The mask fades the blur in over the fade's height. */
+   stops at the main pane. Under glass the dock is clear (the page is one
+   neutral, so no band is needed) and the scroll edge effect blurs what
+   scrolls under it. One blur layer runs from the top of the fade down
+   under the dock: two stacked backdrop blurs each clamp at their own edge
+   and draw a seam where they meet. The fade reaches 100vh further down
+   with a matching negative margin, so the layout is unchanged; the dock
+   is positioned so it paints above that layer. The mask fades the blur
+   in over the fade's height. */
 :root[data-style="glass"] [data-glass="dock"] {
 	position: relative;
 	background: none;
