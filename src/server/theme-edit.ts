@@ -18,7 +18,7 @@
  * apply the returned theme (see components/settings/appearance.tsx).
  */
 
-import { BUILTIN_THEMES, CURRENT_SETTINGS_VERSION, applyThemePatch, isBuiltinThemeId, isThemeId, parseThemePatch, resolveTheme, themeIdFromName, type Theme } from "../core/index.ts";
+import { BUILTIN_THEMES, CURRENT_SETTINGS_VERSION, applyThemePatch, isBuiltinThemeId, isThemeId, parseThemePatch, nextThemeSlot, resolveTheme, type Theme } from "../core/index.ts";
 import { readSettings, writeSettings } from "../store/settings.ts";
 import { hasPendingMigrationTheme, themeStore } from "../store/themes.ts";
 
@@ -31,15 +31,6 @@ const fail = (status: 400 | 404 | 500, error: string): ThemeEditResult => ({ sta
 function selectTheme(id: string): void {
 	const record = readSettings() ?? { version: CURRENT_SETTINGS_VERSION };
 	writeSettings({ ...record, appearance: { ...record.appearance, theme: id } });
-}
-
-function copyName(presetName: string, customs: readonly Theme[]): { name: string; id: string } {
-	for (let n = 1; ; n++) {
-		const name = n === 1 ? `${presetName} (custom)` : `${presetName} (custom) ${n}`;
-		const id = themeIdFromName(name);
-		const taken = isBuiltinThemeId(id) || customs.some((t) => t.id === id || t.name === name);
-		if (!taken) return { name, id };
-	}
 }
 
 export function patchTheme(id: string, rawBody: unknown): ThemeEditResult {
@@ -69,7 +60,7 @@ export function patchTheme(id: string, rawBody: unknown): ThemeEditResult {
 			themeStore.writeTheme(id, edited.theme);
 			return { status: 200, body: { theme: { ...edited.theme, id, builtin: false }, created: false } };
 		}
-		const copy = copyName(builtin.name, customs);
+		const copy = nextThemeSlot(`${builtin.name} (custom)`, ({ id, name }) => isBuiltinThemeId(id) || customs.some((t) => t.id === id || t.name === name));
 		const named = parsed.patch.name === undefined ? { ...edited.theme, name: copy.name } : edited.theme;
 		themeStore.writeTheme(copy.id, named);
 		try {

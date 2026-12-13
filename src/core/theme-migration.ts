@@ -25,7 +25,7 @@ import {
 	type Theme,
 	type ThemeColors,
 	type ThemeFile,
-	themeIdFromName,
+	nextThemeSlot,
 } from "./themes.ts";
 
 /** The v1 appearance keys that described the look. v2 records have none. */
@@ -103,15 +103,9 @@ function fold(active: Theme, a: Record<string, unknown>): ThemeFile {
  *  or edits made since, win over the incoming overrides. A file with that
  *  id but another `basedOn` is a different theme: take the next suffix. */
 function place(theme: ThemeFile, customs: readonly Theme[]): MigratedTheme {
-	const baseId = themeIdFromName(theme.name);
-	for (let n = 1; ; n++) {
-		const suffix = n === 1 ? "" : `-${n}`;
-		const id = n === 1 ? baseId : `${baseId.slice(0, 64 - suffix.length).replace(/-+$/g, "")}${suffix}`;
-		if (isBuiltinThemeId(id)) continue;
-		const existing = customs.find((t) => t.id === id);
-		if (!existing) return { id, theme: { ...theme, name: n === 1 ? theme.name : `${theme.name} ${n}` }, onDisk: false };
-		if (existing.basedOn === theme.basedOn) return { id, theme: existing, onDisk: true };
-	}
+	const slot = nextThemeSlot(theme.name, ({ id }) => isBuiltinThemeId(id) || customs.some((t) => t.id === id && t.basedOn !== theme.basedOn));
+	const existing = customs.find((t) => t.id === slot.id);
+	return existing ? { id: slot.id, theme: existing, onDisk: true } : { id: slot.id, theme: { ...theme, name: slot.name }, onDisk: false };
 }
 
 /** Fold a v1 `appearance` into a copy of `active` (the theme the record

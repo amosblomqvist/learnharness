@@ -210,6 +210,20 @@ export function themeIdFromName(name: string): string {
 		.replace(/^-+|-+$/g, "");
 }
 
+/** The first free slot for `name`: "<name>" with its slug id, then
+ *  "<name> 2" with "<id>-2", … `taken` decides which slots are in use. */
+export function nextThemeSlot(name: string, taken: (slot: { id: string; name: string }) => boolean): { id: string; name: string } {
+	const baseId = themeIdFromName(name);
+	for (let n = 1; ; n++) {
+		const suffix = n === 1 ? "" : `-${n}`;
+		const slot = {
+			id: `${baseId.slice(0, 64 - suffix.length).replace(/-+$/g, "")}${suffix}`,
+			name: n === 1 ? name : `${name} ${n}`,
+		};
+		if (!taken(slot)) return slot;
+	}
+}
+
 /** Valid theme ids: the slug grammar themeIdFromName produces. */
 export function isThemeId(value: unknown): value is string {
 	return typeof value === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value) && value.length <= 64;

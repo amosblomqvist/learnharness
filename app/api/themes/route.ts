@@ -10,7 +10,7 @@
  *          -2, -3, …), the file lands at <id>.json → 201 { theme }.
  */
 
-import { BUILTIN_THEMES, isBuiltinThemeId, isThemeId, parseThemeFile, themeIdFromName, tryEnterAdmittedWrite } from "@/src/core";
+import { BUILTIN_THEMES, isBuiltinThemeId, isThemeId, nextThemeSlot, parseThemeFile, tryEnterAdmittedWrite } from "@/src/core";
 import { assertNotRestoring, themeStore } from "@/src/server";
 
 export const dynamic = "force-dynamic";
@@ -27,13 +27,7 @@ export async function POST(request: Request) {
 		if (body === undefined) return Response.json({ error: "body must be JSON" }, { status: 400 });
 		const parsed = parseThemeFile(body);
 		if (!parsed.ok) return Response.json({ error: parsed.error }, { status: 400 });
-		const base = themeIdFromName(parsed.theme.name);
-		const taken = (id: string) => isBuiltinThemeId(id) || themeStore.readTheme(id) !== null;
-		let id = base;
-		for (let n = 2; taken(id); n++) {
-			const suffix = `-${n}`;
-			id = `${base.slice(0, 64 - suffix.length).replace(/-+$/g, "")}${suffix}`;
-		}
+		const { id } = nextThemeSlot(parsed.theme.name, (slot) => isBuiltinThemeId(slot.id) || themeStore.readTheme(slot.id) !== null);
 		if (!isThemeId(id)) return Response.json({ error: "name must produce a valid theme id" }, { status: 400 });
 		themeStore.writeTheme(id, parsed.theme);
 		return Response.json({ theme: { ...parsed.theme, id, builtin: false } }, { status: 201 });
