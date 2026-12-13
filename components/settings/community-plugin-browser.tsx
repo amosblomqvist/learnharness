@@ -21,9 +21,11 @@ function CatalogDownloads({ count, descriptionId }: { count: number | undefined;
 	if (count === undefined) return null;
 	const formattedCount = count.toLocaleString();
 	const label = `${formattedCount} ${count === 1 ? "download" : "downloads"}`;
-	return <span className="inline-flex w-fit items-center gap-1 text-xs text-muted-foreground" title={label}>
-		<Download aria-hidden="true" focusable="false" className="size-[1em] shrink-0" />
-		<span aria-hidden="true">{formattedCount}</span>
+	return <span className="inline-flex w-fit items-center text-xs text-muted-foreground">
+		<span aria-hidden="true" className="inline-flex items-center gap-1" title={label}>
+			<Download aria-hidden="true" focusable="false" className="size-[1em] shrink-0" />
+			<span>{formattedCount}</span>
+		</span>
 		<span id={descriptionId} className="sr-only">{label}</span>
 	</span>;
 }

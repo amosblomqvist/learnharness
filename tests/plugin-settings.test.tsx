@@ -196,11 +196,18 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 			const icon = container.querySelector("svg.lucide-download");
 			assert.ok(icon, "the download tray marks each measured count");
 			assert.equal(icon.getAttribute("aria-hidden"), "true");
-			const row = icon.parentElement!;
-			assert.equal(row.getAttribute("title"), label);
-			assert.equal(row.querySelector("span[aria-hidden=true]")?.textContent, number, "only the localized number is visible next to the icon");
-			const spoken = row.querySelector(".sr-only");
-			assert.equal(spoken?.textContent, label);
+			const tooltip = icon.parentElement!;
+			assert.equal(tooltip.getAttribute("title"), label);
+			assert.equal(tooltip.getAttribute("aria-hidden"), "true", "the tooltip does not expose a second accessible label");
+			assert.equal(icon.nextElementSibling?.textContent, number, "the tooltip covers the tray and localized number");
+			assert.equal(tooltip.textContent, number, "only the localized number is visible next to the icon");
+			const row = tooltip.parentElement!;
+			assert.equal(row.hasAttribute("title"), false);
+			assert.equal(row.hasAttribute("aria-hidden"), false);
+			const spoken = tooltip.nextElementSibling;
+			assert.ok(spoken && spoken.matches(".sr-only:not([aria-hidden]):not([title])"));
+			assert.equal(spoken.textContent, label);
+			assert.deepEqual([...row.children], [tooltip, spoken], "the count has exactly one exposed label");
 			return { row, spoken };
 		};
 		for (const [name, count] of [["Synthetic", 1234], ["One download", 1], ["ZZ Backend", 0]] as const) {
@@ -249,6 +256,7 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		assert.equal(document.querySelector(card)?.getAttribute("aria-current"), "true");
 		assert.ok(document.querySelector(search), "search remains available with details open");
 		const reported = assertDownloadCount(document.querySelector(detail)!, 1234);
+		assert.equal(reported.spoken.hasAttribute("id"), false, "the details label is standalone, unlike the card description");
 		assert.ok(reported.row.parentElement?.querySelector("time"), "the download count is release-adjacent metadata, not heading text");
 		(document.querySelector(search) as HTMLElement).focus();
 		await key("Tab"); assert.equal(document.activeElement, document.querySelector(sort));
