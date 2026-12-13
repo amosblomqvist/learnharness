@@ -246,6 +246,42 @@ export function pluginProblemById(messages: readonly LhMessage[], problemId: str
   return null;
 }
 
+/**
+ * A synchronous projection can ask for many problem IDs from one history.
+ * Visit each call in source order at most once, without trusting a result
+ * that the exact occurrence lookup would reject. Never retain the index
+ * across histories or exports.
+ */
+export function createPluginProblemIdCheck(messages: readonly LhMessage[]): (problemId: string) => boolean {
+  const found = new Set<string>();
+  const ids = boundProblemIds(messages);
+  return problemId => {
+    if (found.has(problemId)) return true;
+    // Keep the iterator open for later IDs. Retain only the IDs, not the
+    // validated copies of contracts or payloads.
+    for (let next = ids.next(); !next.done; next = ids.next()) {
+      found.add(next.value);
+      if (next.value === problemId) return true;
+    }
+    return false;
+  };
+}
+
+function* boundProblemIds(messages: readonly LhMessage[]): Generator<string> {
+  const owners = new Set<string>();
+  for (const [index, owner] of messages.entries()) {
+    // The occurrence lookup always uses the first assistant with this ID.
+    // Later duplicates cannot bind to a different result batch.
+    if (owner.role !== "assistant" || owners.has(owner.id)) continue;
+    owners.add(owner.id);
+    for (const [, call] of owner.content.entries()) {
+      if (call.type !== "toolCall") continue;
+      const snapshot = pluginProblemAfterCall(messages, index, call.id, call.name);
+      if (snapshot) yield snapshot.problemId;
+    }
+  }
+}
+
 /** Associate only the actual result batch belonging to this physical call occurrence.
  * Pose ACKs persist in practice, so no second annotation/stream-ledger protocol is needed.
  */
@@ -255,10 +291,14 @@ export function pluginProblemForCall(messages: readonly LhMessage[], occurrence:
   const owner = messages[mi] as { content: { type: string; id?: string; name?: string }[] };
   const call = owner.content[occurrence.contentIndex];
   if (call?.type !== "toolCall" || call.id !== occurrence.toolCallId || call.name !== occurrence.toolName) return null;
-  for (let index = mi + 1; index < messages.length; index++) {
+  return pluginProblemAfterCall(messages, mi, call.id, call.name);
+}
+
+function pluginProblemAfterCall(messages: readonly LhMessage[], ownerIndex: number, callId: string, toolName: string): PluginProblemSnapshot | null {
+  for (let index = ownerIndex + 1; index < messages.length; index++) {
     const result = messages[index] as LhMessage & { toolCallId?: string; toolName?: string; isError?: boolean; details?: { pluginProblem?: unknown } };
     if (result.role === "assistant") break;
-    if (result.role === "toolResult" && result.toolCallId === call.id && result.toolName === call.name) {
+    if (result.role === "toolResult" && result.toolCallId === callId && result.toolName === toolName) {
       return result.isError ? null : readPluginProblemSnapshot(result.details?.pluginProblem);
     }
   }

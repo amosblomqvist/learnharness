@@ -27,7 +27,7 @@ import {
 	pluginQuestionResultMatches,
 } from "./native-messages.ts";
 import { readPluginQuestionMessageAnnotation, readPluginQuestionAnswer, readPluginQuestionCancellation } from "./plugin-questions.ts";
-import { readPluginProblemSnapshot, readPluginProblemSubmission, pluginProblemById } from "./plugin-problems.ts";
+import { readPluginProblemSnapshot, readPluginProblemSubmission, pluginProblemById, createPluginProblemIdCheck } from "./plugin-problems.ts";
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
 import type { QuestionAnswerData, QuestionKind } from "./question-core.ts";
 import { answeredOptionLetters, answerForPresentation } from "./answer-presentation.ts";
@@ -47,6 +47,8 @@ export interface MarkdownContext {
 	learnerRecord?: boolean;
 	/** The preceding matching call per result, never a later reuse of its id. */
 	answeredInputs?: ReadonlyMap<ToolResultMessage, Record<string, unknown>>;
+	/** Reuse bound plugin poses within this one learner-record export. */
+	hasPluginProblemId?: ReturnType<typeof createPluginProblemIdCheck>;
 }
 
 function markdownContext(messages: ReadonlyArray<LhMessage>, learnerRecord?: boolean): MarkdownContext {
@@ -70,7 +72,7 @@ function markdownContext(messages: ReadonlyArray<LhMessage>, learnerRecord?: boo
 			}
 		}
 	}
-	return { messages, calls, failedOutputCalls: failedOutputCallIds(messages), learnerRecord, answeredInputs };
+	return { messages, calls, failedOutputCalls: failedOutputCallIds(messages), learnerRecord, answeredInputs, ...(learnerRecord ? { hasPluginProblemId: createPluginProblemIdCheck(messages) } : {}) };
 }
 
 /** solvedWithHints → "Solved with hints" — the outcome enum reads as prose. */
@@ -228,7 +230,7 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 	}
 
 	const pluginProblem = readPluginProblemSnapshot((result.details as { pluginProblem?: unknown } | undefined)?.pluginProblem);
-	if (pluginProblem && ctx && pluginProblemById(ctx.messages, pluginProblem.problemId)) {
+	if (pluginProblem && ctx && (ctx.hasPluginProblemId ? ctx.hasPluginProblemId(pluginProblem.problemId) : pluginProblemById(ctx.messages, pluginProblem.problemId))) {
 		return { heading: "Problem", body: [pluginProblem.input.statement] };
 	}
 	if (ctx !== undefined && result.toolName === PRACTICE_PROBLEM_TOOL) {

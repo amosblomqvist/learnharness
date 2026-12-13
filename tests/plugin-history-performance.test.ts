@@ -9,7 +9,7 @@ import { pluginQuestionCallsOf, pendingPluginQuestionOf, type LhMessage } from "
 import { projectView } from "../src/core/view.ts";
 import { posedPluginQuestionOfPart, parseQuizInput } from "../src/core/tool-parts.ts";
 import { preparePluginQuestionSchema, readPluginQuestionSnapshot, readPluginQuestionMessageAnnotation, readPluginQuestionAnswer, validatePluginQuestionAnswer, type PluginQuestionSnapshot } from "../src/core/plugin-questions.ts";
-import { createPluginProblemParameters, preparePluginProblemType, readPluginProblemSnapshot, validatePluginProblemSubmission, type PluginProblemSnapshot } from "../src/core/plugin-problems.ts";
+import { createPluginProblemParameters, pluginProblemById, createPluginProblemIdCheck, preparePluginProblemType, readPluginProblemSnapshot, validatePluginProblemSubmission, type PluginProblemSnapshot } from "../src/core/plugin-problems.ts";
 import { validatePluginSchema } from "../src/core/plugin-validation.ts";
 
 const occurrence = { messageId: "pose", contentIndex: 0, toolCallId: "call", toolName: "code_question" };
@@ -138,6 +138,34 @@ test("practice problem history shares prepared-contract reuse, but each new subm
   const current = { id: "code", label: "Code", contractVersion: 1, showThinking: false, questionSchema: q.questionSchema, answerSchema: q.answerSchema, probe: { toolName: "code_question", description: "Code" }, validateAnswer: () => { answers++; return ["No"]; } };
   for (let i = 0; i < 3; i++) assert.equal(validatePluginQuestionAnswer(q, { chatId: "c", answer: "ok" }, current).ok, false);
   assert.equal(answers, 3);
+});
+
+test("a per-projection plugin problem lookup keeps exact call batches and first saved owners", () => {
+  const assistant = (id: string, callId: string, name = "code_problem") =>
+    ({ id, role: "assistant", content: [{ type: "toolCall", id: callId, name, arguments: {} }], timestamp: 0 }) as LhMessage;
+  const result = (toolCallId: string, problemId: string, options: { toolName?: string; isError?: boolean } = {}) =>
+    ({ id: `result-${problemId}`, role: "toolResult", toolCallId, toolName: options.toolName ?? "code_problem",
+      isError: options.isError ?? false, content: [], details: { pluginProblem: { ...problem(), problemId } }, timestamp: 0 }) as unknown as LhMessage;
+  const messages = [
+    assistant("a", "shared"), result("shared", "__proto__"),
+    assistant("b", "shared"), result("shared", "__proto__"),
+    assistant("a", "different"), result("different", "duplicate-owner"),
+    assistant("c", "broken"), result("broken", "failed", { isError: true }), result("broken", "late-retry"),
+    assistant("d", "abandoned"), assistant("e", "later"), result("abandoned", "other-batch"),
+    result("later", "wrong-name", { toolName: "another_tool" }), result("later", "last"),
+  ];
+  const hasProblem = createPluginProblemIdCheck(messages);
+  // A successful early look-up must not close the unfinished scan.
+  assert.equal(hasProblem("__proto__"), true);
+  assert.equal(hasProblem("last"), true);
+  for (const id of ["last", "__proto__", "duplicate-owner", "failed", "late-retry", "other-batch", "wrong-name", "missing"]) {
+    assert.equal(hasProblem(id), pluginProblemById(messages, id) !== null, id);
+  }
+  assert.equal(hasProblem("late-retry"), false);
+  assert.equal(hasProblem("other-batch"), false);
+  assert.equal(hasProblem("duplicate-owner"), false);
+  const updated = [...messages, assistant("f", "new"), result("new", "new")];
+  assert.equal(createPluginProblemIdCheck(updated)("new"), true, "a fresh projection sees updated history");
 });
 
 test("session ownership reuses unchanged history, adopts changed records and detaches streamed partials", () => {
