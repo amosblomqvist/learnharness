@@ -936,7 +936,7 @@ async function readyToInstall(t: TestContext, mode: "Install" | "Reinstall") {
 	};
 }
 
-function interruptedInstall(f: Awaited<ReturnType<typeof readyToInstall>>, boundary: string) {
+function interruptedInstall(f: Pick<Awaited<ReturnType<typeof readyToInstall>>, "directory" | "state" | "root" | "pin" | "bytes">, boundary: string) {
 	const boot = String.raw`
 		import fs from 'node:fs';
 		import path from 'node:path';
@@ -1182,7 +1182,124 @@ for (const boundary of ["old-dist", "new-dist", "pre-commit", "post-commit"]) te
 	assert.equal(f.host.catalogUpdateSettings(id).source, "catalog");
 	assert.equal(f.host.catalogUpdateSettings(id).failure, undefined);
 	if (committed) assert.equal(fs.existsSync(retained), false);
-	else assert.equal(fs.readFileSync(witness, "utf8"), backend("2.0.0"), "uncommitted candidate remains untouched");
+	else assert.equal(fs.existsSync(retained), false, "the proved rollback stage is retired");
+});
+
+function interruptRollbackSettlement(f: Awaited<ReturnType<typeof readyToStage>>, stage: string, boundary: "pending removed" | "partial cleanup") {
+	const boot = String.raw`
+		import fs from 'node:fs';
+		import path from 'node:path';
+		import { syncBuiltinESMExports } from 'node:module';
+		import { createPluginHost } from './src/server/plugin-host.ts';
+		const [directory, stage, pending, boundary] = process.argv.slice(1);
+		const unlink = fs.unlinkSync, rename = fs.renameSync, rm = fs.rmSync;
+		let parked = stage;
+		fs.unlinkSync = file => {
+			unlink(file);
+			if (boundary === 'pending removed' && file === pending) process.exit(77);
+		};
+		fs.renameSync = (from, to) => { rename(from, to); if (from === stage) parked = to; };
+		fs.rmSync = (target, options) => {
+			const backup = path.join(parked, 'old-dist');
+			if (boundary === 'partial cleanup' && (target === backup || target === parked || (parked !== stage && target === path.dirname(parked)))) {
+				// Simulate a process exit mid-recursion after old-dist is deleted
+				// but the candidate still exists.
+				rm(backup, { recursive: true });
+				process.exit(77);
+			}
+			rm(target, options);
+		};
+		syncBuiltinESMExports();
+		await createPluginHost({ directory, appVersion: '0.7.0' }).initialize();
+	`;
+	const child = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", boot, f.directory, stage, f.pending, boundary], { encoding: "utf8", timeout: 15_000 });
+	assert.equal(child.status, 77, `${child.error ?? ""}\n${child.stdout}${child.stderr}`);
+}
+
+for (const scenario of ["Browse", "Browse then interrupted Reinstall", "Browse with partial cleanup", "Settings", "Settings after pending disposal", "Settings with partial cleanup"] as const) test(`rollback retirement: ${scenario} does not fence Uninstall and Reinstall`, async t => {
+	const f = await readyToStage(t), via = scenario.startsWith("Settings") ? "settings" : "browse";
+	if (via === "settings") assert.equal((await f.stage()).status, 200);
+	const before = fs.readFileSync(f.state), root = path.dirname(f.dist), sibling = path.join(root, "source.txt");
+	fs.writeFileSync(sibling, "keep source");
+	await f.host.dispose(); interruptedPublication(f, "old-dist", via);
+	const stage = interruptedStage(f);
+	assert.equal(fs.readFileSync(path.join(stage, id, "dist", "backend.cjs"), "utf8"), backend("2.0.0"));
+	if (scenario.includes("pending disposal")) {
+		interruptRollbackSettlement(f, stage, "pending removed");
+		assert.equal(fs.existsSync(f.pending), false, "the process exited after consuming the exact pin");
+		assert.equal(fs.existsSync(stage), true, "retirement had not yet run");
+	} else if (scenario.includes("partial cleanup")) interruptRollbackSettlement(f, stage, "partial cleanup");
+	const requests = f.fetched.length;
+	await f.restart();
+	assert.equal(f.version(), "1.0.0");
+	assert.deepEqual(fs.readFileSync(f.state), before);
+	assert.equal(f.host.catalogUpdateSettings(id).source, "catalog");
+	assert.equal(f.host.catalogRecoveryIssue(id), undefined);
+	assert.equal(fs.existsSync(f.pending), false);
+	assert.equal(f.fetched.length, requests);
+	assert.equal((await f.uninstall()).status, 200);
+	assert.equal(fs.existsSync(f.dist), false);
+	if (scenario.includes("interrupted Reinstall")) {
+		await f.host.dispose(); interruptedInstall({ ...f, root }, "before-publish");
+		assert.equal(fs.existsSync(f.dist), false);
+		assert.notDeepEqual(fs.readFileSync(f.state), before, "Reinstall attested before the exit");
+	}
+	const saved = fs.readFileSync(f.state);
+	await f.restart();
+	assert.equal(f.fetched.length, requests);
+	assert.equal(f.host.catalogRecoveryIssue(id), undefined, "a completed rollback must not fence a later Reinstall");
+	assert.equal(f.version(), undefined);
+	assert.deepEqual(fs.readFileSync(f.state), saved);
+	assert.equal((await f.browse()).body.offers[0].action, "Install");
+	assert.equal((await f.install()).status, 200);
+	assert.equal(f.version(), "2.0.0");
+	assert.equal(f.host.catalogUpdateSettings(id).source, "catalog");
+	assert.equal(fs.existsSync(stage), false, "the identified stage no longer exists at its recovery path");
+	assert.equal(fs.readFileSync(f.data, "utf8"), "keep this");
+	assert.equal(fs.readFileSync(sibling, "utf8"), "keep source");
+	assert.deepEqual(f.history, []);
+});
+
+for (const change of ["edited candidate", "replaced stage", "extra sibling"] as const) test(`rollback retirement: do not remove a stage with ${change}`, async t => {
+	const f = await readyToStage(t);
+	await f.host.dispose(); interruptedPublication(f, "old-dist", "browse");
+	const stage = interruptedStage(f), witness = path.join(stage, id, "dist", "backend.cjs");
+	f.hooks.recover = () => {
+		// Task recovery runs after the old build has been restored but before
+		// discovery and settlement. Model a manual change in that interval.
+		if (change === "edited candidate") fs.writeFileSync(witness, backend("edited stage"));
+		else if (change === "replaced stage") {
+			const parked = path.join(f.directory, ".catalog-stage-fixture-parked");
+			fs.renameSync(stage, parked); fs.cpSync(parked, stage, { recursive: true });
+		} else fs.writeFileSync(path.join(stage, "manual.txt"), "not transaction evidence");
+		return {};
+	};
+	await f.restart();
+	assert.equal(f.version(), "1.0.0");
+	assert.equal(fs.readFileSync(witness, "utf8"), backend(change === "edited candidate" ? "edited stage" : "2.0.0"));
+	assert.equal(fs.readFileSync(path.join(stage, "old-dist", "backend.cjs"), "utf8"), backend("1.0.0"));
+	if (change === "extra sibling") assert.equal(fs.readFileSync(path.join(stage, "manual.txt"), "utf8"), "not transaction evidence");
+	assert.equal(fs.readFileSync(f.data, "utf8"), "keep this");
+	assert.match(f.host.catalogRecoveryIssue(id) ?? "", /evidence changed/);
+	assert.equal((await f.uninstall()).status, 409);
+});
+
+test("rollback retirement: preserve the stage and pending ZIP when their bytes do not match", async t => {
+	const f = await readyToStage(t);
+	assert.equal((await f.stage()).status, 200);
+	const pending = fs.readFileSync(f.pending), state = fs.readFileSync(f.state);
+	const bytes = build("2.0.0", "", [["build-choice.txt", "Browse"]]), pin = release(bytes, "2.0.0");
+	await f.host.dispose(); interruptedPublication({ ...f, bytes, pin }, "old-dist", "browse");
+	const stage = interruptedStage(f), started = f.fetched.length;
+	await f.restart();
+	assert.equal(f.version(), "1.0.0");
+	assert.equal(f.fetched.length, started);
+	assert.deepEqual(fs.readFileSync(f.state), state);
+	assert.deepEqual(fs.readFileSync(f.pending), pending);
+	assert.equal(fs.readFileSync(path.join(stage, id, "dist", "build-choice.txt"), "utf8"), "Browse");
+	assert.equal(fs.readFileSync(path.join(stage, "old-dist", "backend.cjs"), "utf8"), backend("1.0.0"));
+	assert.match(f.host.catalogRecoveryIssue(id) ?? "", /pending ZIP could not be matched/);
+	assert.equal((await f.uninstall()).status, 409);
 });
 
 test("a committed interrupted Browse re-pin does not fence the build behind an unrelated Settings pin", async t => {

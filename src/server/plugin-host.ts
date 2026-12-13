@@ -686,6 +686,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 				// unrelated Settings pins for ordinary stale-stage preflight.
 				const identity = provedCommittedCopy ? undefined : updates.identity(id);
 				const saved = identity && updates.read(id);
+				let remainingIdentity = identity;
 				let verified = provedCommittedCopy;
 				if (saved && identity) {
 					const { metadata } = saved;
@@ -696,9 +697,13 @@ export function createPluginHost(deps: PluginHostDependencies) {
 						verified = !!zip && pendingMatchesTree(id, metadata, zip, rolledBack ? recovery.incoming : recovery.live);
 						if (!verified) throw new Error("The pending ZIP could not be matched to the recovered build; the pending file was not changed");
 						if (!updates.discard(id, identity)) throw new Error("The pending file changed during recovery");
-						if (rolledBack) updateFailures.set(id, "The plugin update was interrupted. The previous build was restored. Use Update now to try again.");
+						if (rolledBack) {
+							remainingIdentity = undefined;
+							updateFailures.set(id, "The plugin update was interrupted. The previous build was restored. Use Update now to try again.");
+						}
 					}
 				}
+				if (recovery.outcome === "rolled-back" && updates.identity(id) !== remainingIdentity) throw new Error("The pending file changed during recovery");
 				retireCatalogRecovery(recovery, install.tree, verified);
 				catalogRecoveries.delete(id);
 			} catch (error) {

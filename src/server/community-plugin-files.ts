@@ -135,8 +135,14 @@ export function publishCatalogFiles(directory: string, id: string, files: Readon
 	if (!settle || settle()) cleanStage(stage);
 }
 
+function stageIdentity(filename: string): string | undefined {
+	const info = fs.lstatSync(filename, { bigint: true, throwIfNoEntry: false });
+	return info?.isDirectory() ? `${info.dev}:${info.ino}` : undefined;
+}
+
 export interface CatalogRecovery {
 	stage: string;
+	stageIdentity: string;
 	backup: string;
 	backupTree: string;
 	incoming: string;
@@ -159,8 +165,8 @@ export function recoverCatalogPublications(directory: string, catalog: Readonly<
 	for (const name of fs.readdirSync(/* turbopackIgnore: true */ directory)) {
 		if (!name.startsWith(COMMUNITY_STAGE_PREFIX) || !/^[A-Za-z0-9]{6}$/.test(name.slice(COMMUNITY_STAGE_PREFIX.length))) continue;
 		try {
-			const stage = path.join(/* turbopackIgnore: true */ directory, name);
-			if (!stat(stage)?.isDirectory()) continue;
+			const stage = path.join(/* turbopackIgnore: true */ directory, name), identity = stageIdentity(stage);
+			if (!identity) continue;
 			const children = fs.readdirSync(/* turbopackIgnore: true */ stage);
 			const ids = children.filter(child => child !== "old-dist");
 			const [id] = ids;
@@ -172,7 +178,7 @@ export function recoverCatalogPublications(directory: string, catalog: Readonly<
 			const safeSlot = !!names && (names.length === 0 || (names.length === 1 && names[0] === "dist" && stat(incoming)?.isDirectory() === true));
 			const backupTree = stat(backup)?.isDirectory() ? catalogTreeDigest(backup) : undefined;
 			if (!children.includes("old-dist") && !safeSlot) continue; // An unrelated scratch directory or other staging flow.
-			const choice = { stage, backup, backupTree, incoming, live: path.join(root, "dist"), incomingPresent: !!names?.length, safeSlot };
+			const choice = { stage, stageIdentity: identity, backup, backupTree, incoming, live: path.join(root, "dist"), incomingPresent: !!names?.length, safeSlot };
 			const current = choices.get(id);
 			if (current) current.push(choice);
 			else choices.set(id, [choice]);
@@ -214,7 +220,12 @@ export function recoverCatalogPublications(directory: string, catalog: Readonly<
 					const scratch = fs.mkdtempSync(path.join(directory, COMMUNITY_STAGE_PREFIX));
 					try { fs.renameSync(live, path.join(scratch, "dist")); }
 					finally { cleanStage(scratch); }
-				} else fs.renameSync(live, stage.incoming);
+				} else {
+					fs.renameSync(live, stage.incoming);
+					// Leaving Restricted can settle in this process without scanning
+					// the slot again. Remember the digest of the bytes we just parked.
+					proven.candidateTree = liveTree;
+				}
 			} else if (!candidateTree) {
 				throw new Error("No complete update candidate is available; no files were moved");
 			}
@@ -227,13 +238,29 @@ export function recoverCatalogPublications(directory: string, catalog: Readonly<
 	return { publications, errors };
 }
 
-/** Retire only proved transaction evidence. After a rollback, its backup is
- * redundant; retain an unproven incoming tree for inspection. */
+/** Retire only identified transaction evidence after pending settlement. */
 export function retireCatalogRecovery(recovery: CatalogRecovery, tree: string, verifiedCandidate: boolean) {
-	if (!stat(recovery.stage)?.isDirectory() || !stat(path.dirname(recovery.incoming))?.isDirectory() || !stat(path.dirname(recovery.live))?.isDirectory() ||
-		catalogTreeDigest(recovery.live) !== tree || catalogTreeDigest(recovery.backup) !== recovery.backupTree) throw new Error("Catalog recovery evidence changed");
-	if (verifiedCandidate) fs.rmSync(recovery.stage, { recursive: true, force: true });
-	else if (recovery.outcome === "rolled-back") fs.rmSync(recovery.backup, { recursive: true, force: true });
+	const { stage, incoming, live, backup, backupTree, candidateTree } = recovery;
+	const slot = path.dirname(incoming);
+	const changed = () => new Error("Catalog recovery evidence changed");
+	if (!stat(stage)?.isDirectory() || !stat(slot)?.isDirectory() || !stat(path.dirname(live))?.isDirectory() ||
+		catalogTreeDigest(live) !== tree || catalogTreeDigest(backup) !== backupTree) throw changed();
+	if (recovery.outcome === "rolled-back") {
+		// The live build and old-dist both equal saved state. Do not remove
+		// an altered or replaced stage, including any unexpected siblings.
+		const children = fs.readdirSync(/* turbopackIgnore: true */ stage);
+		const slotChildren = fs.readdirSync(/* turbopackIgnore: true */ slot);
+		if (backupTree !== tree || !candidateTree || children.length !== 2 || !children.includes(path.basename(slot)) || !children.includes("old-dist") ||
+			slotChildren.length !== 1 || slotChildren[0] !== "dist" || catalogTreeDigest(incoming) !== candidateTree) throw changed();
+		// Move the entire stage out of the <id> recovery layout first. A
+		// process exit during recursive removal must not leave a recognized
+		// candidate without its old-dist witness.
+		const scratch = fs.mkdtempSync(path.join(path.dirname(stage), COMMUNITY_STAGE_PREFIX));
+		try {
+			if (stageIdentity(stage) !== recovery.stageIdentity) throw changed();
+			fs.renameSync(stage, path.join(scratch, ".retired"));
+		} finally { cleanStage(scratch); }
+	} else if (verifiedCandidate) fs.rmSync(stage, { recursive: true, force: true });
 }
 
 /** Remove only the attested build. Move it out of discovery first; recheck
