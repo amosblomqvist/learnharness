@@ -404,6 +404,33 @@ export interface DerivedGraph {
  * `store events, derive state` — this is the only reader that matters.
  */
 export function getGraph(graphStore: Pick<GraphStore, "readNodes" | "readChains">): DerivedGraph {
+	// Index only merged provenance large enough to need it. Keep the first
+	// ledger line's order and even its existing duplicates untouched.
+	const indexedPoints = new Map<ProvenancePoint[], Map<string, Set<string>>>();
+	const addPoint = (index: Map<string, Set<string>>, point: ProvenancePoint): boolean => {
+		const seen = index.get(point.chatId);
+		if (!seen) {
+			index.set(point.chatId, new Set([point.messageId]));
+			return true;
+		}
+		if (seen.has(point.messageId)) return false;
+		seen.add(point.messageId);
+		return true;
+	};
+	const joinPoints = (target: ProvenancePoint[], incoming: readonly ProvenancePoint[]): void => {
+		if (incoming.length === 0) return;
+		let index = indexedPoints.get(target);
+		if (!index && target.length + incoming.length <= 16) {
+			for (const point of incoming) if (!target.some((q) => samePoint(q, point))) target.push(point);
+			return;
+		}
+		if (!index) {
+			index = new Map();
+			for (const point of target) addPoint(index, point);
+			indexedPoints.set(target, index);
+		}
+		for (const point of incoming) if (addPoint(index, point)) target.push(point);
+	};
 	// Merge node lines by id (first line defines; later lines add phrasings).
 	const byId = new Map<string, GraphNode>();
 	for (const line of graphStore.readNodes()) {
@@ -416,9 +443,7 @@ export function getGraph(graphStore: Pick<GraphStore, "readNodes" | "readChains"
 		for (const phrasing of [line.statement, ...line.aliases]) {
 			if (phrasing.length > 0 && !existing.aliases.includes(phrasing)) existing.aliases.push(phrasing);
 		}
-		for (const pt of line.provenance) {
-			if (!existing.provenance.some((q) => samePoint(q, pt))) existing.provenance.push(pt);
-		}
+		joinPoints(existing.provenance, line.provenance);
 	}
 
 	// Merge chain assertion lines by (premises, conclusion): the first
@@ -429,9 +454,7 @@ export function getGraph(graphStore: Pick<GraphStore, "readNodes" | "readChains"
 		const key = chainKey(line.premises, line.conclusion);
 		const existing = byKey.get(key);
 		if (existing) {
-			for (const pt of line.provenance) {
-				if (!existing.provenance.some((q) => samePoint(q, pt))) existing.provenance.push(pt);
-			}
+			joinPoints(existing.provenance, line.provenance);
 		} else {
 			const chain: GraphChain = { ...line, premises: [...line.premises], provenance: [...line.provenance] };
 			byKey.set(key, chain);
