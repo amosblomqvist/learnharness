@@ -3,9 +3,10 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { createFauxCore, createProvider, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import type { LhMessage } from "../src/core/native-messages.ts";
+import type { AntigravityResumeReference } from "../src/core/antigravity-resume.ts";
 import type { PluginQuestionSnapshot } from "../src/core/plugin-questions.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "lh-agy-host-settlement-"));
@@ -13,8 +14,11 @@ const oldPath = process.env.PATH;
 const path = join(scratch, "bin");
 mkdirSync(path);
 const log = join(scratch, "calls");
+const promptLog = join(scratch, "prompts");
+const retryFlag = join(scratch, "native-attempt-failed");
 const script = join(scratch, "fixture.cjs");
 writeFileSync(log, "");
+writeFileSync(promptLog, "");
 writeFileSync(script, `
 const fs = require('node:fs');
 const record = s => fs.appendFileSync(${JSON.stringify(log)}, s+'\\n');
@@ -23,7 +27,8 @@ const rl = require('node:readline').createInterface({input:process.stdin});
 let server;
 const send = obj => process.stdout.write(JSON.stringify(obj)+'\\n');
 rl.on('line', async line => {
- const {id,method,params} = JSON.parse(line); record(method);
+ const {id,method,params} = JSON.parse(line);
+ record(method === 'session/new' && !params.mcpServers?.length ? 'catalog session/new' : method);
  const reply = result => send({jsonrpc:'2.0',id,result});
  if (method === 'initialize') reply({protocolVersion:1,agentInfo:{name:'Antigravity ACP Server',version:'1.5.28'},agentCapabilities:{promptCapabilities:{image:true},mcpCapabilities:{http:true},sessionCapabilities:{resume:{},close:{}}}});
  else if (method === 'session/new' || method === 'session/resume') {
@@ -32,6 +37,15 @@ rl.on('line', async line => {
    reply({sessionId:'fixture-session',configOptions:[{id:'model',type:'select',currentValue:'fixture-model',options:[{value:'fixture-model',name:'Fixture model'}]}]});
  } else if (method === 'session/prompt') {
    const prompt = JSON.stringify(params.prompt);
+   fs.appendFileSync(${JSON.stringify(promptLog)}, prompt+'\\n');
+   if (prompt.includes('Retriable fixture input') && !fs.existsSync(${JSON.stringify(retryFlag)})) {
+     fs.writeFileSync(${JSON.stringify(retryFlag)}, '');
+     process.exit(0);
+   }
+   if (prompt.includes('Retriable fixture input') || prompt.includes('Continuation fixture input')) {
+     send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'fixture-session',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Continued native output'}}}});
+     return reply({stopReason:'end_turn',usage:{inputTokens:4,outputTokens:2,totalTokens:6}});
+   }
    if (prompt.includes('Silent empty') || prompt.includes('Silent thinking') || prompt.includes('Silent whitespace')) {
      // Vendor-native tool activity is not an actual authenticated LH call.
      send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'fixture-session',update:{sessionUpdate:'tool_call',toolCallId:'native-read',title:'Native read attempt',kind:'read',status:'failed'}}});
@@ -59,9 +73,9 @@ after(() => { process.env.PATH = oldPath; rmSync(scratch, { recursive: true, for
 const { settingsStore } = await import("../src/store/settings.ts");
 const { chatStore } = await import("../src/store/chats.ts");
 const { handleChatInput } = await import("../src/server/chat-handler.ts");
-const { runningTurn, turnFailure } = await import("../src/server/turn-runs.ts");
-const { danglingQuestionOf, activeProblemOf, newUserMessage, pendingPluginQuestionOf, pluginQuestionCallsOf, PRACTICE_PROBLEM_TOOL } = await import("../src/core/native-messages.ts");
-const { sideChatLessonDocument } = await import("../src/core/side-chat.ts");
+const { clearTurnFailure, runningTurn, turnFailure } = await import("../src/server/turn-runs.ts");
+const { danglingQuestionOf, activeProblemOf, newUserMessage, newAnswerResult, newProblemDismissedMarker, pendingPluginQuestionOf, pluginQuestionCallsOf, PRACTICE_PROBLEM_TOOL } = await import("../src/core/native-messages.ts");
+const { newSideThread, newSideQuestion, sideChatLessonDocument, sideConversationEntries } = await import("../src/core/side-chat.ts");
 const { projectView } = await import("../src/core/view.ts");
 const { createPluginLearningData } = await import("../src/server/plugin-learning.ts");
 const { graphStore } = await import("../src/store/graph.ts");
@@ -71,6 +85,8 @@ const { refreshAntigravityCatalog } = await import("../src/server/antigravity-co
 const { GET: getChat } = await import("../app/api/chats/[id]/route.ts");
 const { GET: listChats } = await import("../app/api/chats/route.ts");
 const { projectNativePoseMessages } = await import("../src/server/antigravity-pose.ts");
+const { newCompactionMarker } = await import("../src/core/compaction.ts");
+const { piModels } = await import("../src/agent/models.ts");
 settingsStore.writeSettings({ version: 1, antigravity: { enabled: true } });
 
 function newSession(kind?: "practice") {
@@ -78,13 +94,317 @@ function newSession(kind?: "practice") {
  chatStore.saveSettings(chat.id, { model: { provider: "antigravity", id: "fixture-model" }, thinkingLevel: "off" });
  return chat;
 }
-async function pose(id: string, text = "Start") {
- const accepted = await handleChatInput(id, { type: "text", text });
+async function runInput(id: string, input: Parameters<typeof handleChatInput>[1]) {
+ const accepted = await handleChatInput(id, input);
  assert.equal(accepted.status, 200, await accepted.text());
  const handle = runningTurn(id);
  assert(handle, "actual server owns the turn");
  return new Response(handle.subscribe()).text();
 }
+function pose(id: string, text = "Start") {
+ return runInput(id, { type: "text", text });
+}
+
+const nativeSettings = { model: { provider: "antigravity", id: "fixture-model" }, thinkingLevel: "off" } as const;
+const continueText = "Continuation fixture input";
+const failedInput = "Retriable fixture input";
+
+async function continueWithNative(id: string, input: Parameters<typeof handleChatInput>[1] = { type: "text", text: continueText }, expectedInput = continueText) {
+ const before = readFileSync(promptLog, "utf8").length;
+ const wire = await runInput(id, input);
+ assert.match(wire, /Continued native output/);
+ const sent = readFileSync(promptLog, "utf8").slice(before).trim().split("\n");
+ assert.equal(sent.length, 1, "exactly one native prompt for this accepted input");
+ assert(sent[0]!.includes(expectedInput));
+ const saved = chatStore.getChat(id)!;
+ const last = saved.messages.at(-1);
+ assert(last?.role === "assistant" && last.stopReason === "stop");
+ assert(last.content.some(block => block.type === "text" && block.text === "Continued native output"));
+ assert(saved.antigravityResume, "settled continuation publishes its private ref");
+ return saved;
+}
+
+async function coldNativeRead(id: string) {
+ // Simulate process restart at the state boundaries the route reads. The
+ // previous ACP child is already disposed, and the chat store reads disk.
+ await closeLiveAcpSession(id);
+ clearTurnFailure(id);
+ settingsStore.writeSettings({ version: 1, antigravity: { enabled: false } });
+ await refreshAntigravityCatalog();
+ settingsStore.writeSettings({ version: 1, antigravity: { enabled: true } });
+}
+
+function questionAnswer(toolCallId: string): Parameters<typeof handleChatInput>[1] {
+ return { type: "answer", toolCallId, answer: { kind: "ask", questionText: "What next?", dontKnow: false, answers: [], text: continueText, answeredAt: new Date().toISOString() } };
+}
+
+async function runOtherModel(id: string, previousRef?: AntigravityResumeReference) {
+ const faux = createFauxCore({});
+ const provider = "continuation-fixture";
+ const model = { ...faux.getModel(), provider, id: "offline" };
+ faux.setResponses([fauxAssistantMessage("Other provider’s real saved output")]);
+ piModels().setProvider(createProvider({ id: provider, models: [model], auth: { apiKey: { name: "offline", resolve: async () => ({ auth: {} }) } }, api: { stream: faux.streamSimple, streamSimple: faux.streamSimple } }));
+ chatStore.saveSettings(id, { model: { provider, id: model.id }, thinkingLevel: "off" });
+ assert.deepEqual(chatStore.getChat(id)!.antigravityResume, previousRef, "switching providers preserves the original reference");
+ await pose(id, "Other provider’s learner input");
+ const saved = chatStore.getChat(id)!;
+ assert.deepEqual(saved.antigravityResume, previousRef, "another provider's append-only turn preserves the original reference");
+ const last = saved.messages.at(-1);
+ assert(last?.role === "assistant" && last.stopReason === "stop");
+ assert(last.content.some(block => block.type === "text" && block.text === "Other provider’s real saved output"));
+}
+
+for (const initialNative of [false, true]) test(initialNative ? "a native chat continues after switching away, taking a turn, and switching back" : "Antigravity continues a chat started by a different provider", { timeout: 20_000 }, async () => {
+ const chat = newSession();
+ try {
+   if (initialNative) assert.match(await pose(chat.id, "Plain answer before switching"), /Plain teacher output/);
+   const originalRef = chatStore.getChat(chat.id)!.antigravityResume;
+   assert.equal(!!originalRef, initialNative);
+   await runOtherModel(chat.id, originalRef);
+   const prior = chatStore.getChat(chat.id)!.messages;
+   chatStore.saveSettings(chat.id, nativeSettings);
+   assert.deepEqual(chatStore.getChat(chat.id)!.antigravityResume, originalRef);
+   const beforeCalls = readFileSync(log, "utf8").length;
+   const beforePrompt = readFileSync(promptLog, "utf8").length;
+   const saved = await continueWithNative(chat.id);
+   const methods = readFileSync(log, "utf8").slice(beforeCalls).split("\n").filter(method => method === "session/new" || method === "session/resume" || method === "session/prompt");
+   assert.deepEqual(methods, [initialNative ? "session/resume" : "session/new", "session/prompt"]);
+   const prompt = readFileSync(promptLog, "utf8").slice(beforePrompt);
+   assert.match(prompt, /Other provider’s learner input/);
+   assert.match(prompt, /Other provider’s real saved output/);
+   assert.doesNotMatch(prompt, /Plain answer before switching|Plain teacher output/, "do not replay the native prefix already loaded by session/resume");
+   assert.equal(prompt.split(continueText).length - 1, 1, "the latest input occurs exactly once");
+   assert.deepEqual(saved.messages.slice(0, prior.length), prior, "previous providers’ record stays untouched");
+ } finally { await closeLiveAcpSession(chat.id); }
+});
+
+for (const change of ["edit", "compaction"] as const) test(`Antigravity continues after saved ${change} invalidates the prior prefix`, { timeout: 20_000 }, async () => {
+ const chat = newSession();
+ try {
+   assert.match(await pose(chat.id, "Plain answer one"), /Plain teacher output/);
+   assert.match(await pose(chat.id, "Plain answer two"), /Plain teacher output/);
+   const saved = chatStore.getChat(chat.id)!;
+   assert(saved.antigravityResume);
+   const prior = [...saved.messages];
+   if (change === "edit") {
+     assert.equal(prior[0]?.role, "user");
+     prior[0] = { ...prior[0], content: "Edited original learner text" };
+   } else {
+     prior.push(newCompactionMarker("Persisted compaction summary", { firstKeptMessageId: prior[2]!.id, tokensBefore: 90000, at: new Date().toISOString() }));
+   }
+   chatStore.saveMessages(chat.id, prior);
+   const continued = await continueWithNative(chat.id);
+   assert.deepEqual(continued.messages.slice(0, prior.length), prior);
+ } finally { await closeLiveAcpSession(chat.id); }
+});
+
+test("fresh main continuation defers unbudgeted optional side exchanges without losing them", { timeout: 20_000 }, async () => {
+ const chat = newSession();
+ try {
+   await pose(chat.id, "Plain answer");
+   const reply = chatStore.getChat(chat.id)!.messages.at(-1)!;
+   const thread = newSideThread({ messageId: reply.id, partId: `${reply.id}-t0`, blockIndex: 0, blockText: "Plain teacher output" });
+   thread.messages.push(newSideQuestion("Deferred side reference", []));
+   chatStore.updateSideChats(chat.id, () => [thread]);
+   chatStore.saveAntigravityResume(chat.id);
+   assert.equal(sideConversationEntries(chatStore.getChat(chat.id)!).length, 1);
+   const beforePrompt = readFileSync(promptLog, "utf8").length;
+   const saved = await continueWithNative(chat.id);
+   assert.doesNotMatch(readFileSync(promptLog, "utf8").slice(beforePrompt), /Deferred side reference/);
+   assert.equal(sideConversationEntries(saved).length, 1, "without a synchronized native capacity report the exchange stays pending");
+ } finally { await closeLiveAcpSession(chat.id); }
+});
+
+test("a main turn settles against its admitted AGY engine even if the picker changes before publication", { timeout: 20_000 }, async () => {
+ const chat = newSession();
+ const save = chatStore.saveMessages;
+ const switchTo = { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" }, thinkingLevel: "off" } as const;
+ chatStore.saveMessages = (id, messages) => {
+   save(id, messages);
+   if (id === chat.id && messages.some(message => message.role === "assistant")) chatStore.saveSettings(id, switchTo);
+ };
+ try {
+   const wire = await pose(chat.id, "Plain answer");
+   assert.match(wire, /Plain teacher output/);
+   assert.doesNotMatch(wire, /cannot be safely resumed/);
+   const saved = chatStore.getChat(chat.id)!;
+   assert.deepEqual(saved.settings, switchTo);
+   assert(saved.antigravityResume);
+   assert.equal(turnFailure(chat.id), undefined);
+ } finally { chatStore.saveMessages = save; await closeLiveAcpSession(chat.id); }
+});
+
+test("no automatic fresh fallback after a native prompt is dispatched; an explicit Retry can continue", { timeout: 20_000 }, async () => {
+ const chat = newSession();
+ try {
+   assert.match(await pose(chat.id, "Plain answer"), /Plain teacher output/);
+   const before = readFileSync(log, "utf8").length;
+   await pose(chat.id, failedInput);
+   const attempts = readFileSync(log, "utf8").slice(before).trim().split("\n");
+   assert.equal(attempts.filter(method => method === "session/prompt").length, 1);
+   assert.equal(attempts.filter(method => method === "session/new" || method === "session/resume").length, 1);
+   const failed = chatStore.getChat(chat.id)!;
+   assert(failed.messages.some(message => message.role === "assistant" && message.stopReason === "error"));
+   const continued = await continueWithNative(chat.id, { type: "retry" }, failedInput);
+   assert.deepEqual(continued.messages.slice(0, failed.messages.length), failed.messages, "the failed attempt remains on disk");
+ } finally { await closeLiveAcpSession(chat.id); }
+});
+
+test("fresh handoff keeps the entire answered sibling batch even if its assistant prose does not fit", { timeout: 20_000 }, async () => {
+ const chat = newSession();
+ const firstCall = fauxToolCall("ask_user_question", { question: "First sibling question" }, { id: "sibling-first" });
+ const secondCall = fauxToolCall("ask_user_question", { question: "Second sibling question" }, { id: "sibling-second" });
+ const firstResult = newAnswerResult(firstCall.id, firstCall.name, { kind: "ask", questionText: "First sibling question", dontKnow: false, answers: [], text: "Already saved sibling answer", answeredAt: new Date().toISOString() });
+ const read = fauxToolCall("read", { path: "fixture.txt" }, { id: "sibling-read" });
+ const readResult = { id: "read-result", role: "toolResult" as const, toolName: read.name, toolCallId: read.id, isError: false, content: [{ type: "text" as const, text: "Completed work from the same batch" }], timestamp: 0 };
+ const unrelated = { ...readResult, id: "wrong-result", toolName: "different_tool", content: [{ type: "text" as const, text: "Unrelated result with the same ID" }] };
+ const owner = { ...fauxAssistantMessage([read, firstCall, secondCall], { stopReason: "toolUse" }), id: "sibling-batch" };
+ owner.content.unshift({ type: "text", text: "Oversized optional assistant prose ".repeat(9000) });
+ try {
+   const prior = [newUserMessage("Open two sibling questions"), owner, readResult, unrelated, firstResult];
+   chatStore.saveMessages(chat.id, prior);
+   const before = readFileSync(promptLog, "utf8").length;
+   const continued = await continueWithNative(chat.id, questionAnswer(secondCall.id));
+   const wire = readFileSync(promptLog, "utf8").slice(before);
+   assert.match(wire, /Second sibling question/);
+   assert.match(wire, /First sibling question/);
+   assert.match(wire, /Already saved sibling answer/);
+   assert.match(wire, /Completed work from the same batch/);
+   assert.doesNotMatch(wire, /Oversized optional assistant prose|Unrelated result with the same ID/);
+   assert.equal(wire.split(continueText).length - 1, 1);
+   assert.deepEqual(continued.messages.slice(0, prior.length), prior);
+   assert.equal(continued.messages.filter(message => message.role === "toolResult" && message.toolCallId === secondCall.id).length, 1);
+ } finally { await closeLiveAcpSession(chat.id); }
+});
+
+test("a cold saved Antigravity question can be answered after losing its native reference", { timeout: 20_000 }, async () => {
+ const chat = newSession();
+ try {
+   await pose(chat.id);
+   const prior = chatStore.getChat(chat.id)!;
+   const question = danglingQuestionOf(prior.messages);
+   assert(question);
+   assert(prior.antigravityResume);
+   chatStore.saveAntigravityResume(chat.id);
+   await coldNativeRead(chat.id);
+   const publicChat = await (await getChat(new Request(`http://localhost/api/chats/${chat.id}`), { params: Promise.resolve({ id: chat.id }) })).json();
+   assert.equal(danglingQuestionOf(publicChat.messages)?.toolCallId, question.toolCallId);
+   const continued = await continueWithNative(chat.id, questionAnswer(question.toolCallId));
+   assert.equal(continued.messages.filter(message => message.role === "toolResult" && message.toolCallId === question.toolCallId).length, 1);
+ } finally { await closeLiveAcpSession(chat.id); }
+});
+
+for (const compacted of [false, true]) test(`explicit Continue sends its saved real learner result once${compacted ? " past a later compaction marker" : ""}`, { timeout: 20_000 }, async () => {
+ const chat = newSession();
+ try {
+   await pose(chat.id);
+   const prior = chatStore.getChat(chat.id)!;
+   const question = danglingQuestionOf(prior.messages);
+   assert(question);
+   const answer = questionAnswer(question.toolCallId);
+   assert(answer.type === "answer");
+   const awaitingReaction = [...prior.messages, newAnswerResult(question.toolCallId, question.tool, answer.answer)];
+   if (compacted) {
+     awaitingReaction.unshift(newUserMessage("Never repeat this compacted source passage"));
+     awaitingReaction.push(newCompactionMarker("Summary retained during explicit Continue", { firstKeptMessageId: prior.messages[0]!.id, tokensBefore: 90000, at: new Date().toISOString() }));
+   }
+   chatStore.saveMessages(chat.id, awaitingReaction);
+   chatStore.saveAntigravityResume(chat.id);
+   const beforePrompt = readFileSync(promptLog, "utf8").length;
+   const saved = await continueWithNative(chat.id, { type: "continue" });
+   const blocks = JSON.parse(readFileSync(promptLog, "utf8").slice(beforePrompt).trim()) as { text?: string }[];
+   const prompt = blocks.map(block => block.text ?? "").join("\n");
+   assert.match(prompt, /"type":"tool call","id":"[^"]+","name":"ask_user_question"/);
+   if (compacted) {
+     assert.equal(prompt.split("Summary retained during explicit Continue").length - 1, 1);
+     assert.doesNotMatch(prompt, /Never repeat this compacted source passage/);
+   }
+   assert.equal(prompt.split(continueText).length - 1, 1);
+   assert.deepEqual(saved.messages.slice(0, awaitingReaction.length), awaitingReaction);
+ } finally { await closeLiveAcpSession(chat.id); }
+});
+
+test("a native question settlement double failure stays visible live but the canonical pose can continue cold", { timeout: 20_000 }, async () => {
+ const chat = newSession();
+ const saveRef = chatStore.saveAntigravityResume;
+ const saveMessages = chatStore.saveMessages;
+ let refusedErrorWrite = false;
+ chatStore.saveAntigravityResume = (id, ref) => {
+   if (id === chat.id && ref) throw new Error("fixture failed reference write");
+   saveRef(id, ref);
+ };
+ chatStore.saveMessages = (id, messages) => {
+   if (id === chat.id && messages.some(m => m.role === "assistant" && m.stopReason === "error")) {
+     refusedErrorWrite = true;
+     throw new Error("fixture failed terminal write");
+   }
+   saveMessages(id, messages);
+ };
+ const read = async () => (await getChat(new Request(`http://localhost/api/chats/${chat.id}`), { params: Promise.resolve({ id: chat.id }) })).json();
+ try {
+   try {
+     assert.match(await pose(chat.id), /native continuation is not synchronized/);
+     assert(refusedErrorWrite);
+     assert.match((await read()).turnError, /native continuation is not synchronized/);
+   } finally {
+     chatStore.saveAntigravityResume = saveRef;
+     chatStore.saveMessages = saveMessages;
+   }
+   const saved = chatStore.getChat(chat.id)!;
+   const question = danglingQuestionOf(saved.messages);
+   assert(question);
+   const live = await read();
+   assert.equal(danglingQuestionOf(live.messages), null, "the known failed occurrence is unavailable while the process still knows of the failure");
+   assert.equal(saved.antigravityResume, undefined);
+   assert.equal(saved.messages.some(m => m.role === "assistant" && m.stopReason === "error"), false);
+   assert.equal(saved.messages.some(m => m.role === "toolResult"), false, "settlement does not fabricate a learner result");
+   await coldNativeRead(chat.id);
+   const cold = await read();
+   assert.equal(danglingQuestionOf(cold.messages)?.toolCallId, question.toolCallId);
+   assert.equal(cold.turnError ?? null, null);
+   const before = readFileSync(log, "utf8").length;
+   const continued = await continueWithNative(chat.id, questionAnswer(question.toolCallId));
+   assert.doesNotMatch(readFileSync(log, "utf8").slice(before), /^session\/resume$/m, "must not load the failed native session");
+   assert.equal(continued.messages.filter(m => m.role === "toolResult" && m.toolCallId === question.toolCallId).length, 1);
+ } finally { await closeLiveAcpSession(chat.id); }
+});
+
+test("losing native authority does not reopen a superseded question", { timeout: 20_000 }, async () => {
+ const chat = newSession();
+ try {
+   await pose(chat.id);
+   const first = danglingQuestionOf(chatStore.getChat(chat.id)!.messages);
+   assert(first);
+   await continueWithNative(chat.id, questionAnswer(first.toolCallId));
+   await pose(chat.id, "Start a different pose");
+   chatStore.saveAntigravityResume(chat.id);
+   const saved = chatStore.getChat(chat.id)!;
+   const current = danglingQuestionOf(saved.messages);
+   assert(current);
+   assert.notEqual(current.toolCallId, first.toolCallId);
+   const publicChat = await (await getChat(new Request(`http://localhost/api/chats/${chat.id}`), { params: Promise.resolve({ id: chat.id }) })).json();
+   assert.equal(danglingQuestionOf(publicChat.messages)?.toolCallId, current.toolCallId);
+   const stale = await handleChatInput(chat.id, questionAnswer(first.toolCallId));
+   assert.equal(stale.ok, false);
+   assert.deepEqual(chatStore.getChat(chat.id), saved);
+ } finally { await closeLiveAcpSession(chat.id); }
+});
+
+test("a copied native ref never loads another main chat’s native session", { timeout: 20_000 }, async () => {
+ const source = newSession();
+ const target = newSession();
+ try {
+   assert.match(await pose(source.id, "Plain answer"), /Plain teacher output/);
+   const prior = chatStore.getChat(source.id)!;
+   assert(prior.antigravityResume);
+   chatStore.saveMessages(target.id, prior.messages);
+   chatStore.saveAntigravityResume(target.id, prior.antigravityResume);
+   const before = readFileSync(log, "utf8").length;
+   try { await continueWithNative(target.id); }
+   finally { assert.doesNotMatch(readFileSync(log, "utf8").slice(before), /^session\/resume$/m); }
+   assert.deepEqual(chatStore.getChat(source.id), prior);
+ } finally { await closeLiveAcpSession(source.id); await closeLiveAcpSession(target.id); }
+});
 
 for (const [text, kind] of [["Silent empty", undefined], ["Silent thinking", undefined], ["Silent whitespace", "practice"]] as const) test(`main native ${kind ?? "prober"} treats ${text} as a terminal reply error without native authority`, { timeout: 20_000 }, async () => {
  const chat = newSession(kind);
@@ -222,10 +542,12 @@ for (const failTerminalWrite of [false, true]) test(`ordinary native response is
    assert(error?.role === "assistant" && error.stopReason === "error");
    assert.match(error.errorMessage ?? "",/cannot be safely resumed/);
    assert.deepEqual(chatStore.getChat(chat.id),saved);
+   await coldNativeRead(chat.id);
+   assert.equal(projectNativePoseMessages(saved), saved.messages, "after restart only durable errors remain");
  } finally { chatStore.saveAntigravityResume = save; chatStore.saveMessages = saveMessages; await closeLiveAcpSession(chat.id); }
 });
 
-test("ordinary native read verifies retained prefix with only a local write-ahead delta, and leaves other providers' history alone", { timeout: 20_000 }, async () => {
+test("ordinary native read preserves canonical completed output even after dropping the reference", { timeout: 20_000 }, async () => {
  const chat = newSession();
  try {
    assert.doesNotMatch(await pose(chat.id,"Plain answer"),/cannot be safely resumed/);
@@ -238,12 +560,11 @@ test("ordinary native read verifies retained prefix with only a local write-ahea
    assert.equal(projectNativePoseMessages(delta),delta.messages);
    chatStore.saveAntigravityResume(chat.id);
    const stale = chatStore.getChat(chat.id)!;
-   assert.notEqual(projectNativePoseMessages(stale),stale.messages);
-   assert.equal(projectNativePoseMessages(stale,null),stale.messages,"another provider does not mask historical completed output");
+   assert.equal(projectNativePoseMessages(stale),stale.messages,"a missing hint does not fail prior completed output");
  } finally { await closeLiveAcpSession(chat.id); }
 });
 
-test("warm valid pose, cold read, and invalidated authority use canonical read-only projection and admission", { timeout: 20_000 }, async () => {
+test("warm, cold, and missing reference reads preserve the same canonical pending pose", { timeout: 20_000 }, async () => {
  const chat = newSession();
  try {
    const wire = await pose(chat.id);
@@ -261,13 +582,13 @@ test("warm valid pose, cold read, and invalidated authority use canonical read-o
    setAntigravityModels([]);
    try {
      const cold = await get();
-     assert.equal(danglingQuestionOf(cold.messages), null);
-     assert.match(cold.messages.at(-1).errorMessage, /model metadata is not available yet/);
-     assert.equal((await list()).pendingQuestion,false);
+     assert.equal(danglingQuestionOf(cold.messages)?.toolCallId, pending.toolCallId);
+     assert.deepEqual(cold.messages, saved.messages);
+     assert.equal((await list()).pendingQuestion,true);
      assert.deepEqual(chatStore.getChat(chat.id),saved);
      assert.equal(readFileSync(log,"utf8"),before,"GET/list must not probe the CLI");
    } finally { setAntigravityModels(catalog); }
-   assert(danglingQuestionOf((await get()).messages),"metadata hydration restores valid pose");
+   assert.equal(danglingQuestionOf((await get()).messages)?.toolCallId,pending.toolCallId);
    // Drop ordinary process metadata without changing the chat's durable
    // reference; answer admission must hydrate the real catalog before proof.
    settingsStore.writeSettings({ version: 1, antigravity: { enabled: false } });
@@ -285,18 +606,14 @@ test("warm valid pose, cold read, and invalidated authority use canonical read-o
    assert(next);
    chatStore.saveAntigravityResume(chat.id);
    const stale = chatStore.getChat(chat.id)!;
-   assert.equal(danglingQuestionOf(projectNativePoseMessages(stale)),null);
-   assert.equal(danglingQuestionOf((await get()).messages),null);
-   assert.equal((await list()).pendingQuestion,false);
+   assert.equal(danglingQuestionOf(projectNativePoseMessages(stale))?.toolCallId,next.toolCallId);
+   assert.equal(danglingQuestionOf((await get()).messages)?.toolCallId,next.toolCallId);
+   assert.equal((await list()).pendingQuestion,true);
    assert.deepEqual(chatStore.getChat(chat.id),stale,"public projection did not persist a fake error");
-   const rejected = await handleChatInput(chat.id,{type:"answer",toolCallId:next.toolCallId,answer:{} as never});
-   assert.equal(rejected.status,409);
-   assert.match(await rejected.text(),/native continuation is not synchronized/);
-   assert.deepEqual(chatStore.getChat(chat.id),stale,"stale answer never reaches write-ahead or native admission");
  } finally { await closeLiveAcpSession(chat.id); }
 });
 
-test("invalid annotated questions and practice poses are historical, not answer authority, in projections", async () => {
+test("a lost native reference does not change plugin availability or a canonical practice pose", async () => {
  const chat = newSession();
  const learning = createPluginLearningData({ directory: scratch, chatStore, graphStore, isBusy: () => false, isCompacting: () => false, readMetadata: () => null });
  const get = () => getChat(new Request(`http://localhost/api/chats/${chat.id}`), {params:Promise.resolve({id:chat.id})}).then(r=>r.json());
@@ -312,16 +629,19 @@ test("invalid annotated questions and practice poses are historical, not answer 
  chatStore.saveMessages(chat.id,[q]);
  const raw = chatStore.getChat(chat.id)!;
  assert(pendingPluginQuestionOf(raw.messages));
- const projected = (await get()).messages;
- assert.equal(pendingPluginQuestionOf(projected),undefined);
- assert.equal(pluginQuestionCallsOf(projected)[0]?.status,"failed");
- assert.equal(projectView(projected).flatMap(message=>message.parts).find(part=>part.pluginQuestion)?.state,"output-error","historical card is unavailable, not still preparing");
- assert.equal(pendingPluginQuestionOf((await learning.getSession(chat.id))!.messages),undefined);
- assert.match(sideChatLessonDocument(projected),/UNAVAILABLE question.*native continuation is unavailable/);
- assert.doesNotMatch(sideChatLessonDocument(projected),/SECRET-PAYLOAD|OPEN question/);
+ const response = await get();
+ const projected = response.messages;
+ assert.equal(pendingPluginQuestionOf(projected)?.questionId,question.questionId);
+ assert.deepEqual(response.pluginQuestionAvailability,{questionId:question.questionId,status:"unavailable"},"missing plugin not native authority is the reason to refuse answer");
+ assert.equal(pluginQuestionCallsOf(projected)[0]?.status,"answerable");
+ assert.equal(projectView(projected).flatMap(message=>message.parts).find(part=>part.pluginQuestion)?.state,"input-available");
+ assert.equal(pendingPluginQuestionOf((await learning.getSession(chat.id))!.messages)?.questionId,question.questionId);
+ assert.match(sideChatLessonDocument(projected),/OPEN question/);
+ assert.doesNotMatch(sideChatLessonDocument(projected),/SECRET-PAYLOAD/);
  assert.deepEqual(chatStore.getChat(chat.id),raw,"GET plugin projection never fabricated cancellation or answer");
  const refused = await handleChatInput(chat.id,{type:"plugin-question-answer",questionId:question.questionId,occurrence,answer:{private:"answer"}});
- assert.equal(refused.status,409);
+ assert.equal(refused.status,400);
+ assert.match(await refused.text(),/Question unavailable/);
  assert.deepEqual(chatStore.getChat(chat.id),raw);
 
  const problem = nativeAssistant("problem-pose",fauxToolCall(PRACTICE_PROBLEM_TOOL,{statement:"Practice statement",mode:"composition",modelSolution:"SECRET-SOLUTION"},{id:"problem-call"}));
@@ -330,13 +650,29 @@ test("invalid annotated questions and practice poses are historical, not answer 
  const rawProblem = chatStore.getChat(chat.id)!;
  assert(activeProblemOf(rawProblem.messages));
  const projectedProblem = (await get()).messages;
- assert.equal(activeProblemOf(projectedProblem),null);
- assert.equal((await list()).pendingProblem,false);
- assert.equal(activeProblemOf((await learning.getSession(chat.id))!.messages),null);
- assert.equal((await learning.listSessions()).find(c=>c.id===chat.id)!.pendingProblem,false);
- assert.match(sideChatLessonDocument(projectedProblem),/UNAVAILABLE problem.*native continuation is unavailable/);
- assert.doesNotMatch(sideChatLessonDocument(projectedProblem),/SECRET-SOLUTION|OPEN problem/);
- const rejected = await handleChatInput(chat.id,{type:"thinking",problemCallId:"problem-call",text:"Learner thinking"});
- assert.equal(rejected.status,409);
+ assert.equal(activeProblemOf(projectedProblem)?.toolCallId,"problem-call");
+ assert.equal((await list()).pendingProblem,true);
+ assert.equal(activeProblemOf((await learning.getSession(chat.id))!.messages)?.toolCallId,"problem-call");
+ assert.equal((await learning.listSessions()).find(c=>c.id===chat.id)!.pendingProblem,true);
+ assert.match(sideChatLessonDocument(projectedProblem),/OPEN problem/);
+ assert.doesNotMatch(sideChatLessonDocument(projectedProblem),/SECRET-SOLUTION/);
  assert.deepEqual(chatStore.getChat(chat.id),rawProblem);
+});
+
+for (const dismissed of [false, true]) test(`practice continues fresh ${dismissed ? "after a silent dismissal" : "on the existing active problem"}`, { timeout: 20_000 }, async () => {
+ const chat = newSession("practice");
+ const statement = "Practice problem retained in canonical history";
+ const problem = { ...fauxAssistantMessage([fauxToolCall(PRACTICE_PROBLEM_TOOL, { statement, mode: "composition", modelSolution: "Committed solution" }, { id: "practice-call" })], { stopReason: "toolUse" }), id: "practice-pose", provider: "antigravity", model: "fixture-model" } as LhMessage;
+ const ack = { id: "practice-ack", role: "toolResult", toolCallId: "practice-call", toolName: PRACTICE_PROBLEM_TOOL, content: [], details: null, isError: false, timestamp: 0 } as LhMessage;
+ try {
+   const prior = [newUserMessage("Practice fixture setup"), problem, ack, ...(dismissed ? [newProblemDismissedMarker("practice-call")] : [])];
+   chatStore.saveMessages(chat.id, prior);
+   const beforePrompt = readFileSync(promptLog, "utf8").length;
+   const saved = await continueWithNative(chat.id, dismissed ? { type: "text", text: continueText } : { type: "thinking", problemCallId: "practice-call", text: continueText });
+   const prompt = readFileSync(promptLog, "utf8").slice(beforePrompt);
+   assert.match(prompt, new RegExp(statement));
+   assert.equal(prompt.split(continueText).length - 1, 1);
+   assert.deepEqual(saved.messages.slice(0, prior.length), prior);
+   assert.equal(activeProblemOf(saved.messages)?.toolCallId, dismissed ? undefined : "practice-call");
+ } finally { await closeLiveAcpSession(chat.id); }
 });

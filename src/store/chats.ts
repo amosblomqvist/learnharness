@@ -232,13 +232,10 @@ function saveSettings(id: string, settings: ChatSettings): void {
 	if (!record) throw new Error(`Chat not found: ${id}`);
 	// Like saveTree: a settings tweak is not conversation activity, so it
 	// deliberately does NOT bump updatedAt (sidebar order must not churn).
-	const hasSideResume = record.sideChats?.some(thread => thread.antigravityResume) ?? false;
-	if (JSON.stringify(record.settings) !== JSON.stringify(settings)) {
-		delete record.antigravityResume;
-		for (const thread of record.sideChats ?? []) delete thread.antigravityResume;
-	}
+	// A picker change does not mutate any native session or canonical prefix.
+	// The next native use must still prove the reference against its selection.
 	record.settings = settings;
-	writeChat(record, hasSideResume);
+	writeChat(record, record.sideChats?.some(thread => thread.antigravityResume) ?? false);
 }
 
 /** Rename a session (the header's click-to-edit title, 2026-09-17). Like

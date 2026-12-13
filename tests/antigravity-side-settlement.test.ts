@@ -57,7 +57,7 @@ function doneFrom(wire: string): SideChatThread {
 	return done.thread;
 }
 
-for (const failTerminalWrite of [false, true]) test(`native side ref publication failure keeps text and visible terminal error${failTerminalWrite ? " even when error save fails" : ""}`, { timeout: 15_000 }, async () => {
+for (const failTerminalWrite of [false, true]) test(`native side ref publication failure keeps text and visible terminal error${failTerminalWrite ? " even when error save fails" : ""}`, { timeout: 15_000 }, async (t) => {
 	const { chat, anchor } = session();
 	let refFault = false;
 	const store = { ...chatStore, saveSideAntigravityResume: (...args: Parameters<typeof chatStore.saveSideAntigravityResume>) => {
@@ -70,7 +70,8 @@ for (const failTerminalWrite of [false, true]) test(`native side ref publication
 		chatStore.saveSideAntigravityResume(...args);
 	} };
 	const first = service(store);
-	const response = await first.ask(chat.id, { anchor, text: "Explain this", quotes: [] });
+	const request = { anchor, text: "Explain this", quotes: [], requestId: "first-side-request" };
+	const response = await first.ask(chat.id, request);
 	const wire = await response.text();
 	assert(refFault);
 	assert.doesNotMatch(wire, /side-fixture-private-session|antigravityResume/);
@@ -82,15 +83,82 @@ for (const failTerminalWrite of [false, true]) test(`native side ref publication
 	assert.equal(!!raw.sideChats![0]!.messages.at(-1)?.error, !failTerminalWrite);
 	assert.equal(chatStore.getSideAntigravityResume(chat.id, completed.id), undefined);
 	assert.equal(raw.turns?.length, 1, "usage survives continuation failure");
+	assert.deepEqual(first.list(chat.id)!.threads, [completed], "same-service list preserves the known failure");
+	assert.deepEqual(doneFrom(await first.watch(chat.id, completed.id).text()), completed, "reattach preserves the known failure");
+	assert.deepEqual(doneFrom(await (await first.ask(chat.id, request)).text()), completed, "idempotent ask preserves the known failure");
+	// Use the route's actual GET with the projection bound to the fixture's live service.
+	t.mock.method(sideChats, "projectThreads", first.projectThreads);
+	const projected = await (await getChat(new Request(`http://localhost/api/chats/${chat.id}`), { params: Promise.resolve({ id: chat.id }) })).json();
+	assert.deepEqual(projected.sideChats, [completed]);
+	assert.deepEqual(first.snapshot(chat.id), raw.sideChats, "the live delivery snapshot stays canonical");
+	assert.deepEqual(chatStore.getChat(chat.id), raw, "public projection does not rewrite the record");
+	if (failTerminalWrite) {
+		assert.deepEqual(first.projectThreads({ ...raw, id: "another-chat" }), raw.sideChats, "a matching thread and answer in another chat cannot inherit the notice");
+		assert.deepEqual(first.setOpen(chat.id, completed.id, false), { ...completed, open: false });
+		assert.deepEqual(first.setOpen(chat.id, completed.id, true), completed, "open state changes preserve the exact attempt");
+		assert.deepEqual(chatStore.getChat(chat.id), raw, "open-state writes never persist the projected error");
+	}
 	const restarted = service();
-	assert.match(restarted.list(chat.id)!.threads[0]!.messages.at(-1)?.error ?? "", /native continuation is not synchronized/);
-	assert.match(doneFrom(await restarted.watch(chat.id, completed.id).text()).messages.at(-1)?.error ?? "", /native continuation is not synchronized/);
-	assert.deepEqual(restarted.snapshot(chat.id), raw.sideChats, "delivery snapshot is canonical; only public reads project availability");
-	assert.equal((await restarted.ask(chat.id, { threadId: completed.id, text: "Do not replay", quotes: [] })).status, 409);
-	assert.deepEqual(chatStore.getChat(chat.id), raw, "restart reads and refused follow-up never modify history");
+	assert.deepEqual(restarted.list(chat.id)!.threads, raw.sideChats, "reads reflect saved failure only; a missing ref alone proves nothing about the old reply");
+	assert.deepEqual(doneFrom(await restarted.watch(chat.id, completed.id).text()).messages, raw.sideChats![0]!.messages);
+	assert.deepEqual(restarted.snapshot(chat.id), raw.sideChats, "delivery snapshot is canonical");
+	assert.deepEqual(chatStore.getChat(chat.id), raw, "restart reads never modify history");
+	const next = doneFrom(await (await restarted.ask(chat.id, { threadId: completed.id, text: "Continue with this question", quotes: [] })).text());
+	assert.deepEqual(next.messages.slice(0, -2), raw.sideChats![0]!.messages);
+	assert.equal(next.messages.at(-1)?.error, undefined);
+	assert.deepEqual(first.list(chat.id)!.threads, [next], "superseding the tail retires the live notice");
+	assert.deepEqual(first.projectThreads(raw), raw.sideChats, "a retired notice cannot be revived by the old occurrence");
 });
 
-test("valid side reference survives restart and read-only cold metadata; selected override and missing authority project in all public records", { timeout: 15_000 }, async () => {
+test("retry of a live-only native side failure waits for the exact terminal status to persist", { timeout: 15_000 }, async () => {
+	const { chat, anchor } = session();
+	let failWrites = true;
+	let launches = 0;
+	const run = fixture();
+	const first = service({ ...chatStore, saveSideAntigravityResume: (...args) => {
+		if (failWrites && (args[3] || args[4])) throw new Error("fixture side settlement failure");
+		chatStore.saveSideAntigravityResume(...args);
+	} }, (...args) => { launches++; return run(...args); });
+	const failed = doneFrom(await (await first.ask(chat.id, { anchor, text: "Explain this", quotes: [] })).text());
+	const raw = chatStore.getChat(chat.id)!;
+	const retry = { threadId: failed.id, text: "", quotes: [], retry: true, requestId: "retry-side-request" };
+	const refused = await first.ask(chat.id, retry);
+	assert.equal(refused.status, 503);
+	assert.match((await refused.json()).error, /could not save/i);
+	assert.equal(launches, 1, "no second CLI run until the old terminal status is canonical");
+	assert.deepEqual(first.list(chat.id)!.threads, [failed], "a refused retry keeps the notice");
+	assert.deepEqual(chatStore.getChat(chat.id), raw);
+	failWrites = false;
+	const retried = doneFrom(await (await first.ask(chat.id, retry)).text());
+	assert.equal(launches, 2);
+	assert.deepEqual(retried.messages.slice(0, -1), failed.messages, "retry keeps the original attempt and reuses the saved question");
+	assert.equal(retried.messages.at(-1)?.error, undefined);
+	assert.deepEqual(first.snapshot(chat.id), [retried]);
+	assert(chatStore.getSideAntigravityResume(chat.id, failed.id), "retry publishes clean continuation authority");
+});
+
+for (const change of ["rewrite", "remove", "delete"] as const) test(`a live-only side failure is retired after ${change}`, { timeout: 15_000 }, async () => {
+	const { chat, anchor } = session();
+	const first = service({ ...chatStore, saveSideAntigravityResume: (...args) => {
+		if (args[3] || args[4]) throw new Error("fixture side settlement failure");
+		chatStore.saveSideAntigravityResume(...args);
+	} });
+	const failed = doneFrom(await (await first.ask(chat.id, { anchor, text: "Explain this", quotes: [] })).text());
+	const raw = chatStore.getChat(chat.id)!;
+	assert.deepEqual(first.list(chat.id)!.threads, [failed]);
+	if (change === "delete") {
+		assert(chatStore.deleteChat(chat.id));
+		first.stopAll(chat.id); // production session deletion uses this cleanup
+	} else {
+		chatStore.updateSideChats(chat.id, threads => change === "remove" ? [] : threads.map(thread => ({
+			...thread, messages: [...thread.messages.slice(0, -1), { ...thread.messages.at(-1)!, text: "Replacement with the same answer ID and timestamp" }],
+		})));
+		assert.deepEqual(first.list(chat.id)!.threads, chatStore.getChat(chat.id)!.sideChats ?? []);
+	}
+	assert.deepEqual(first.projectThreads(raw), raw.sideChats, "observed replacement or removal discards the notice");
+});
+
+test("cold metadata and missing refs do not change the side answer in public reads",  { timeout: 15_000 }, async () => {
 	const { chat, anchor } = session();
 	const completed = doneFrom(await (await service().ask(chat.id, { anchor, text: "Explain", quotes: [] })).text());
 	const raw = chatStore.getChat(chat.id)!;
@@ -103,17 +171,17 @@ test("valid side reference survives restart and read-only cold metadata; selecte
 	setAntigravityModels([engine.model]);
 	assert.equal(sideChats.list(chat.id)!.threads[0]!.messages.at(-1)?.error, undefined);
 	setAntigravityModels([]);
-	assert.match(sideChats.list(chat.id)!.threads[0]!.messages.at(-1)?.error ?? "", /model metadata is not available yet/);
+	assert.deepEqual(sideChats.list(chat.id)!.threads, raw.sideChats);
 	assert.deepEqual(chatStore.getChat(chat.id), raw);
 	setAntigravityModels([engine.model]);
 	assert.equal(sideChats.list(chat.id)!.threads[0]!.messages.at(-1)?.error, undefined);
 	chatStore.saveSideAntigravityResume(chat.id, completed, ref);
 	const stale = chatStore.getChat(chat.id)!;
 	const projected = (await (await getChat(new Request(`http://localhost/api/chats/${chat.id}`), { params: Promise.resolve({ id: chat.id }) })).json()).sideChats[0];
-	assert.match(projected.messages.at(-1).error, /native continuation is not synchronized/);
+	assert.deepEqual(projected, stale.sideChats![0]);
 	assert(!JSON.stringify(projected).includes("side-fixture-private-session"));
 	const learning = createPluginLearningData({ directory: scratch, chatStore, graphStore, isBusy: () => false, isCompacting: () => false, readMetadata: () => null, projectSideThreads: sideChats.projectThreads });
-	assert.match(learning.getSession(chat.id)!.sideChats![0]!.messages.at(-1)?.error ?? "", /native continuation is not synchronized/);
+	assert.deepEqual(learning.getSession(chat.id)!.sideChats, stale.sideChats);
 	assert.deepEqual(chatStore.getChat(chat.id), stale);
 	settingsStore.writeSettings({ version: 1, agent: { models: { sideQuestion: { model: { provider: "openai", id: "gpt-4.1" } } } } });
 	assert.equal(sideChats.list(chat.id)!.threads[0]!.messages.at(-1)?.error, undefined, "another selected provider can read completed history");
@@ -130,7 +198,7 @@ test("cold native side continuation metadata never becomes a failed helper deliv
 	assert.equal(completed.messages.at(-1)?.error, undefined);
 	assert.equal(sideChats.list(chat.id)!.threads[0]!.messages.at(-1)?.error, undefined, "warm public side view proves the saved ref");
 	setAntigravityModels([]); // cold metadata, but no continuation or answer failure
-	assert.match(sideChats.list(chat.id)!.threads[0]!.messages.at(-1)?.error ?? "", /model metadata is not available yet/);
+	assert.equal(sideChats.list(chat.id)!.threads[0]!.messages.at(-1)?.error, undefined);
 	assert.equal(sideChats.snapshot(chat.id)[0]!.messages.at(-1)?.error, undefined);
 	const main = createFauxCore({});
 	const contexts: TranscriptContext[] = [];
