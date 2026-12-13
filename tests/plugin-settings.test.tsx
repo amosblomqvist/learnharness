@@ -2,7 +2,6 @@ import React, { act } from "react";
 (globalThis as Record<string, unknown>).React = React;
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { setTimeout as pause } from "node:timers/promises";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
@@ -14,10 +13,12 @@ import { CatalogOperationStatus } from "../components/settings/community-plugin-
 import type { CommunityOffer, PluginFrontendModule, PluginInfo } from "../src/core/index.ts";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { installModalDom } from "./modal-dom.ts";
+import { waitForPluginIcon } from "./helpers/plugin-icon.ts";
 
 function info(id: string, enabled = true): PluginInfo {
 	return { id, origin: id === "schema" ? "core" : "community", enabled, status: enabled ? "active" : "disabled", revision: "one", manifest: {
 		apiVersion: 1, id, name: `Plugin ${id}`, version: "1.0.0", minAppVersion: "0.3.7",
+		...(id === "schema" ? { icon: "pencil-ruler" } : id === "managed" ? { icon: "book-open" } : {}),
 		...(id === "backend" ? { backend: "backend.cjs" } : { main: "main.js" }),
 	} };
 }
@@ -124,9 +125,12 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		await click('[data-testid="settings-nav-core-plugins"]');
 		const corePage = page()!.textContent!;
 		assert.ok(corePage.includes("Plugin schema"));
+		assert.ok(await waitForPluginIcon(() => page()?.querySelector('[data-testid="plugin-schema"] .lucide-pencil-ruler')), "Core identity uses its manifest icon");
 		for (const absent of ["Plugin custom", "trusted local code", "Refresh plugins", "/fixtures/plugins", "1.0.0", "reserved Core plugin ID"]) assert.ok(!corePage.includes(absent), absent);
 		await click('[data-testid="settings-nav-plugins"]');
 		assert.ok(page()!.textContent!.includes("Plugin custom")); assert.ok(!page()!.querySelector('[data-testid="plugin-schema"]'));
+		assert.ok(page()?.querySelector('[data-testid="plugin-custom"] .lucide-puzzle'));
+		assert.ok(await waitForPluginIcon(() => page()?.querySelector('[data-testid="plugin-managed"] .lucide-book-open')), "managed rows use the installed manifest, not catalog metadata");
 		assert.ok(page()!.textContent!.includes("reserved Core plugin ID")); assert.ok(page()!.textContent!.includes("1.0.0"));
 		const browse = '[data-testid="section-plugins"] button[aria-haspopup="dialog"]';
 		const dialog = '[data-testid="community-plugin-browser"]';
@@ -207,9 +211,8 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		await click(card);
 		const cardIcon = `${card} svg.lucide-book-open[aria-hidden="true"]`;
 		const detailIcon = `${detailHeader} h3 svg.lucide-book-open[aria-hidden="true"]`;
-		for (let i = 0; i < 100 && (!document.querySelector(cardIcon) || !document.querySelector(detailIcon)); i++) await act(() => pause(10));
-		assert.ok(document.querySelector(cardIcon), "the compatible release supplies the card icon");
-		assert.ok(document.querySelector(detailIcon), "the compatible release supplies the detail icon");
+		assert.ok(await waitForPluginIcon(() => document.querySelector(cardIcon)), "the compatible release supplies the card icon");
+		assert.ok(await waitForPluginIcon(() => document.querySelector(detailIcon)), "the compatible release supplies the detail icon");
 		assert.equal(document.querySelector(listHeader)?.lastElementChild?.getAttribute("aria-label"), "Back to catalog", "Back sits at the pane divider after Search");
 		assert.ok(document.querySelector(`${detailHeader} [aria-label="Close Browse"]`));
 		assert.equal(document.querySelector(`${detailHeader} h3`)?.textContent, "Synthetic");

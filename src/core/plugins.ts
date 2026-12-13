@@ -251,7 +251,7 @@ export type PluginActionContext =
 export interface PluginAction {
 	id: string;
 	name: string;
-	/** Trusted plugin SVG markup. The host still renders the surrounding button. */
+	/** Trusted plugin SVG markup. If absent, the host uses the manifest icon or Puzzle. */
 	icon?: string;
 	/** Opt in without creating chrome. Scope/default are captured at registration. */
 	readonly shortcut?: import("./plugin-shortcuts.ts").PluginActionShortcut;
@@ -285,7 +285,7 @@ export interface PluginSelectionAction {
 	name: string;
 	/** Defaults to name. */
 	ariaLabel?: string;
-	/** Trusted plugin SVG markup; defaults to the puzzle icon. */
+	/** Trusted plugin SVG markup. If absent, the host uses the manifest icon or Puzzle. */
 	icon?: string;
 	/** Pure synchronous availability predicate; defaults to true. */
 	visible?: (selection: PluginSelection) => boolean;

@@ -1,7 +1,8 @@
 "use client";
 
 import { Children, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
-import { EllipsisIcon, PuzzleIcon } from "lucide-react";
+import { EllipsisIcon } from "lucide-react";
+import { PluginIcon } from "@/components/plugin-icon";
 import type { PluginAction, PluginActionContext, PluginSurfaceTarget } from "@/src/core";
 import type { FrontendPlugin, RegisteredTopBarItem } from "@/components/plugin-manager";
 import { AnchoredPopover } from "./anchored-popover";
@@ -15,6 +16,7 @@ import { Hint } from "@/components/ui/hint";
 export interface PlacedPluginAction {
 	key: string;
 	pluginId: string;
+	pluginIcon?: string;
 	action: PluginAction;
 	busy: boolean;
 }
@@ -31,7 +33,7 @@ export function placedPluginActions(plugins: readonly FrontendPlugin[], context:
 				if (context.surface === "plugin-view" && (context.pluginId !== plugin.info.id || !placement.views?.includes(context.viewId))) return [];
 			}
 			const action = plugin.actions.find(item => item.id === placement.actionId);
-			return action ? [{ key: `${plugin.info.id}/${placement.id}`, pluginId: plugin.info.id, action, busy: plugin.actionBusy.includes(action.id) }] : [];
+			return action ? [{ key: `${plugin.info.id}/${placement.id}`, pluginId: plugin.info.id, pluginIcon: plugin.info.manifest?.icon, action, busy: plugin.actionBusy.includes(action.id) }] : [];
 		});
 	});
 }
@@ -50,10 +52,10 @@ export function pluginActionDisabled(action: PluginAction, context: PluginAction
 	catch { return true; }
 }
 
-function ActionIcon({ action }: { action: PluginAction }) {
-	return action.icon
-		? <span aria-hidden="true" className="inline-flex size-4 shrink-0 items-center justify-center [&>svg]:size-full" dangerouslySetInnerHTML={{ __html: action.icon }} />
-		: <PuzzleIcon aria-hidden="true" className="size-4 shrink-0" />;
+function ActionIcon({ item }: { item: PlacedPluginAction }) {
+	return item.action.icon
+		? <span aria-hidden="true" className="inline-flex size-4 shrink-0 items-center justify-center [&>svg]:size-full" dangerouslySetInnerHTML={{ __html: item.action.icon }} />
+		: <PluginIcon name={item.pluginIcon} className="size-4 shrink-0" />;
 }
 
 function ActionButton({ item, context, captureContext, className, iconOnly = false, menuItem = false, onRun }: {
@@ -71,7 +73,7 @@ function ActionButton({ item, context, captureContext, className, iconOnly = fal
 			disabled={item.busy || pluginActionDisabled(item.action, context)} aria-busy={item.busy || undefined}
 			className={`${className} disabled:pointer-events-none disabled:opacity-40`}
 			onClick={() => { void manager?.runAction(item.pluginId, item.action, () => { const captured = captureContext ? captureContext() : context; if (captured) onRun?.(); return captured; }); }}>
-			<ActionIcon action={item.action} />
+			<ActionIcon item={item} />
 			{!iconOnly && <span className="min-w-0 truncate">{item.action.name}</span>}
 		</button>
 	</Hint>;
@@ -268,7 +270,7 @@ export function PluginTopBarActions({ context, captureContext, surfaceTarget }: 
 	return <div ref={root} data-testid="plugin-top-bar-actions" className="lh-no-drag relative flex shrink-0 items-center gap-1">
 		{/* Off-flow intrinsic probes never create focus targets or drag-mask holes. */}
 		<div ref={probes} aria-hidden="true" className="pointer-events-none invisible fixed left-0 top-0 flex w-max gap-1">
-			{actions.map(item => <span key={item.key} className={TOP_BUTTON}><ActionIcon action={item.action} /><span className="min-w-0 truncate">{item.action.name}</span></span>)}
+			{actions.map(item => <span key={item.key} className={TOP_BUTTON}><ActionIcon item={item} /><span className="min-w-0 truncate">{item.action.name}</span></span>)}
 		</div>
 		{actions.slice(0, actionCount).map(item => <ActionButton key={item.key} item={item} context={context} captureContext={captureContext} className={TOP_BUTTON} />)}
 		{page && items.slice(0, itemCount).map(item => <TopBarMount key={item.key} item={item} page={page} readContext={readContext} />)}

@@ -62,7 +62,7 @@ export function SettingsRow({
 	testid,
 	dimmed,
 }: {
-	label: string;
+	label: ReactNode;
 	hint?: ReactNode;
 	children: React.ReactNode;
 	testid?: string;
