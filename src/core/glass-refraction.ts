@@ -3,29 +3,32 @@
  * squircle bezel refracts light by Snell's law; the result is a
  * displacement map for an SVG feDisplacementMap used as a backdrop-filter.
  *
- * The map is an SVG image sized by the filter region, so one filter fits
- * every surface: the bezel is a fixed width in px at each edge, the rest
- * is neutral (128 = no displacement). Red carries x, green carries y.
+ * The map follows the real shape of each surface: a rounded rectangle of
+ * its own width, height and corner radius, so a pill bends along its round
+ * ends and a panel along its corners. Red carries x, green carries y, 128
+ * is no displacement.
  */
 
-export const GLASS_REFRACT_FILTER_ID = "lh-glass-refract";
-/** feDisplacementMap scale: peak shift is about half of it, in px. */
+/** Filter ids are this prefix plus glassLensKey(). */
+export const GLASS_LENS_ID_PREFIX = "lh-glass-lens-";
+/** feDisplacementMap scale at a full bezel: peak shift is about half of it, in px. */
 export const GLASS_REFRACT_SCALE = 56;
+/** Widest bezel, in px. Smaller surfaces get a bezel of half their short side. */
 export const GLASS_BEZEL_PX = 36;
-/**
- * Chromatic dispersion: red bends a little less than green, blue a little
- * more, so a faint colour fringe appears where the glass refracts (the
- * bezel) and nowhere in the neutral centre.
- */
-export const GLASS_DISPERSION = 4;
-
-/** feDisplacementMap scale per channel, red then green then blue. */
-export function glassChannelScales(scale: number = GLASS_REFRACT_SCALE, dispersion: number = GLASS_DISPERSION): readonly [number, number, number] {
-	return [scale - dispersion, scale, scale + dispersion];
-}
+/** Sizes snap to this step, so a resizing surface does not rebuild its map every frame. */
+export const GLASS_LENS_STEP_PX = 4;
 
 const GLASS_INDEX = 1.5;
-const STOPS = 16;
+const STOPS = 64;
+
+export interface GlassLens {
+	readonly width: number;
+	readonly height: number;
+	readonly radius: number;
+	readonly bezel: number;
+	/** feDisplacementMap scale, proportional to the bezel. */
+	readonly scale: number;
+}
 
 function squircle(x: number): number {
 	return (1 - (1 - x) ** 4) ** 0.25;
@@ -46,46 +49,91 @@ export function refractionProfile(x: number): number {
 	return Math.tan(incident - refracted);
 }
 
-function normalisedProfile(): number[] {
+let profileCache: readonly number[] | null = null;
+
+function normalisedProfile(): readonly number[] {
+	if (profileCache) return profileCache;
 	const raw = Array.from({ length: STOPS }, (_, i) => refractionProfile(Math.min(i / (STOPS - 1), 0.995)));
 	const peak = Math.max(...raw);
-	return raw.map((v) => (v / peak) ** 0.6);
+	profileCache = raw.map((v) => (v / peak) ** 0.6);
+	return profileCache;
 }
 
-function stops(channel: "r" | "g", sign: 1 | -1, profile: readonly number[], reverse: boolean): string {
-	const ordered = reverse ? [...profile].reverse() : profile;
-	return ordered
-		.map((m, i) => {
-			const v = Math.round(128 + sign * m * 127);
-			const color = channel === "r" ? `rgb(${v},0,0)` : `rgb(0,${v},0)`;
-			return `<stop offset="${(i / (STOPS - 1)).toFixed(4)}" stop-color="${color}"/>`;
-		})
-		.join("");
-}
-
-/** The displacement map as an SVG document. Edge pixels sample inward. */
-export function glassDisplacementMapSvg(bezel: number = GLASS_BEZEL_PX): string {
+/** Displacement magnitude (0..1) at depth t (0 = edge, 1 = end of bezel). */
+export function lensMagnitude(t: number): number {
+	if (t <= 0) return 1;
+	if (t >= 1) return 0;
 	const p = normalisedProfile();
-	const b = bezel;
-	return (
-		`<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%">` +
-		`<defs>` +
-		`<linearGradient id="l" x1="0" y1="0" x2="1" y2="0">${stops("r", 1, p, false)}</linearGradient>` +
-		`<linearGradient id="r" x1="0" y1="0" x2="1" y2="0">${stops("r", -1, p, true)}</linearGradient>` +
-		`<linearGradient id="t" x1="0" y1="0" x2="0" y2="1">${stops("g", 1, p, false)}</linearGradient>` +
-		`<linearGradient id="b" x1="0" y1="0" x2="0" y2="1">${stops("g", -1, p, true)}</linearGradient>` +
-		`</defs>` +
-		`<rect width="100%" height="100%" fill="rgb(128,0,0)"/>` +
-		`<rect width="${b}" height="100%" fill="url(#l)"/>` +
-		`<svg x="100%" width="0" height="100%" overflow="visible"><rect x="-${b}" width="${b}" height="100%" fill="url(#r)"/></svg>` +
-		`<g style="mix-blend-mode:plus-lighter">` +
-		`<rect width="100%" height="100%" fill="rgb(0,128,0)"/>` +
-		`<rect width="100%" height="${b}" fill="url(#t)"/>` +
-		`<svg y="100%" width="100%" height="0" overflow="visible"><rect y="-${b}" width="100%" height="${b}" fill="url(#b)"/></svg>` +
-		`</g></svg>`
-	);
+	const f = t * (STOPS - 1);
+	const i = Math.floor(f);
+	const a = p[i] ?? 0;
+	const b = p[Math.min(i + 1, STOPS - 1)] ?? a;
+	return a + (b - a) * (f - i);
 }
 
-export function glassDisplacementMapHref(bezel: number = GLASS_BEZEL_PX): string {
-	return `data:image/svg+xml,${encodeURIComponent(glassDisplacementMapSvg(bezel))}`;
+function snap(v: number): number {
+	return Math.max(GLASS_LENS_STEP_PX, Math.round(v / GLASS_LENS_STEP_PX) * GLASS_LENS_STEP_PX);
+}
+
+/** The lens for a surface of this size and corner radius (px). */
+export function glassLensFor(width: number, height: number, radius: number): GlassLens {
+	const w = snap(width);
+	const h = snap(height);
+	const half = Math.min(w, h) / 2;
+	const r = Math.round(Math.min(Math.max(radius, 0), half));
+	const bezel = Math.max(1, Math.round(Math.min(GLASS_BEZEL_PX, half)));
+	const scale = Math.round((GLASS_REFRACT_SCALE * bezel) / GLASS_BEZEL_PX);
+	return { width: w, height: h, radius: r, bezel, scale };
+}
+
+export function glassLensKey(lens: GlassLens): string {
+	return `${lens.width}x${lens.height}r${lens.radius}`;
+}
+
+/**
+ * RGBA pixels of the displacement map, row by row. Each pixel inside the
+ * bezel samples inward along the normal of the nearest edge (a corner's
+ * normal points from its arc centre), by the refraction profile at its
+ * depth. The centre and the pixels outside the rounded corners are 128.
+ */
+export function glassLensPixels(lens: GlassLens): Uint8ClampedArray {
+	const { width: w, height: h, radius: r, bezel } = lens;
+	const out = new Uint8ClampedArray(w * h * 4);
+	const hx = w / 2 - r;
+	const hy = h / 2 - r;
+	for (let y = 0; y < h; y++) {
+		const py = y + 0.5 - h / 2;
+		for (let x = 0; x < w; x++) {
+			const px = x + 0.5 - w / 2;
+			const qx = Math.abs(px) - hx;
+			const qy = Math.abs(py) - hy;
+			let nx: number;
+			let ny: number;
+			let depth: number;
+			if (qx > 0 && qy > 0) {
+				const len = Math.hypot(qx, qy);
+				depth = r - len;
+				nx = qx / len;
+				ny = qy / len;
+			} else if (qx > qy) {
+				depth = r - qx;
+				nx = 1;
+				ny = 0;
+			} else {
+				depth = r - qy;
+				nx = 0;
+				ny = 1;
+			}
+			const m = depth > 0 ? lensMagnitude(depth / bezel) : 0;
+			// Inward is against the outward normal, mirrored into the quadrant.
+			const ix = -nx * Math.sign(px);
+			const iy = -ny * Math.sign(py);
+			const o = (y * w + x) * 4;
+			out[o] = Math.round(128 + ix * m * 127);
+			out[o + 1] = Math.round(128 + iy * m * 127);
+			out[o + 2] = 0;
+			out[o + 3] = 255;
+		}
+	}
+	return out;
 }

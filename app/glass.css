@@ -6,32 +6,31 @@
 
 :root[data-style="glass"] {
 	--lh-glass-fill: 60%;
-	--lh-glass-hi: rgb(255 255 255 / 0.5);
-	--lh-glass-rim: rgb(255 255 255 / 0.35);
-	--lh-glass-blur: blur(var(--lh-blur-md)) saturate(180%);
+	--lh-glass-blur: blur(var(--lh-blur-md));
 	--lh-glass-raised-blur: var(--lh-glass-blur);
-	/* Thin, clear glass lit from the top left: a bright specular edge on
-	   the upper left, a much weaker one opposite, a faint rim all round and
-	   an outer hairline that separates the glass from the page. The 1px
-	   blur softens the edges into a glow rather than a drawn line. No inner
-	   glow or sheen (they read as a bubble), no flat border. */
-	--lh-glass-spec:
-		inset 1px 1px 1px 0 rgb(255 255 255 / 0.95),
-		inset -1px -1px 1px 0 rgb(255 255 255 / 0.35),
-		inset 0 0 0 1px rgb(255 255 255 / 0.3),
-		0 0 0 1px rgb(0 0 0 / 0.08);
+	/* No drawn rim: the lens bends the edge, a small neutral shadow and a
+	   quiet dark hairline separate the glass from the page. */
+	--lh-glass-edge: 0 0 0 1px color-mix(in oklab, var(--foreground) 7%, transparent);
 	/* Neutral page light: a soft lift at the top left, a soft shade at the
 	   bottom right. */
 	--lh-glass-light: color-mix(in oklab, white 70%, transparent);
 	--lh-glass-shade: color-mix(in oklab, var(--foreground) 10%, transparent);
 
-	--lh-surface-floating-bg: color-mix(in oklab, var(--card) var(--lh-glass-fill), transparent);
+	/* One material for every pill: controls, chips, segment groups and the
+	   floating role share this fill, shadow and lens. */
+	--lh-glass-pill-bg: color-mix(in oklab, var(--card) 40%, transparent);
+	--lh-glass-pill-shadow: var(--lh-shadow-sm), var(--lh-glass-edge);
+	--lh-glass-pill-hover: color-mix(in oklab, var(--foreground) 5%, var(--lh-glass-pill-bg));
+	/* Selected: one fill step more, no rim, no color. */
+	--lh-glass-selected: color-mix(in oklab, var(--foreground) 10%, var(--lh-glass-pill-bg));
+
+	--lh-surface-floating-bg: var(--lh-glass-pill-bg);
 	--lh-surface-floating-backdrop: var(--lh-glass-blur);
-	--lh-surface-floating-shadow: var(--lh-shadow-sm), var(--lh-glass-spec);
+	--lh-surface-floating-shadow: var(--lh-glass-pill-shadow);
 
 	--lh-surface-raised-bg: color-mix(in oklab, var(--card) calc(var(--lh-glass-fill) + 10%), transparent);
 	--lh-surface-raised-backdrop: var(--lh-glass-raised-blur);
-	--lh-surface-raised-shadow: var(--lh-shadow-xl), var(--lh-glass-spec);
+	--lh-surface-raised-shadow: var(--lh-shadow-xl), var(--lh-glass-edge);
 
 	--lh-surface-subtle-bg: color-mix(in oklab, var(--card) 45%, transparent);
 	--lh-field-bg: color-mix(in oklab, var(--background) 45%, transparent);
@@ -40,12 +39,8 @@
 	--lh-scrim-backdrop: blur(var(--lh-blur-sm));
 
 	--lh-glass-panel-bg: color-mix(in oklab, var(--card) 62%, transparent);
-	--lh-glass-ctl-bg: color-mix(in oklab, var(--card) 35%, transparent);
-	--lh-glass-ctl-hover: color-mix(in oklab, white 30%, var(--lh-glass-ctl-bg));
 	--lh-glass-side-bg: color-mix(in oklab, var(--background) 35%, transparent);
-	/* Selected is a brighter, raised lens: neutral, no colored rim. The
-	   accent stays on the one primary action (the send button). */
-	--lh-glass-selected: color-mix(in oklab, var(--foreground) 10%, var(--lh-glass-ctl-bg));
+	/* The accent stays on the one primary action (send and start). */
 	--lh-glass-primary: color-mix(in oklab, var(--lh-accent) 76%, black);
 }
 
@@ -75,42 +70,45 @@
 
 :root.dark[data-style="glass"] {
 	--lh-glass-fill: 70%;
-	--lh-glass-hi: rgb(255 255 255 / 0.12);
-	--lh-glass-rim: rgb(255 255 255 / 0.08);
-	--lh-glass-spec:
-		inset 1px 1px 1px 0 rgb(255 255 255 / 0.45),
-		inset -1px -1px 1px 0 rgb(255 255 255 / 0.12),
-		inset 0 0 0 1px rgb(255 255 255 / 0.1),
-		0 0 0 1px rgb(0 0 0 / 0.35);
+	--lh-glass-edge: 0 0 0 1px rgb(0 0 0 / 0.4);
 	--lh-glass-light: color-mix(in oklab, white 7%, transparent);
 	--lh-glass-shade: color-mix(in oklab, black 35%, transparent);
 	--lh-glass-panel-bg: color-mix(in oklab, var(--card) 55%, transparent);
-	--lh-glass-ctl-bg: color-mix(in oklab, var(--card) 22%, transparent);
-	--lh-glass-ctl-hover: color-mix(in oklab, white 10%, var(--lh-glass-ctl-bg));
+	--lh-glass-pill-bg: color-mix(in oklab, var(--card) 30%, transparent);
+	--lh-glass-pill-hover: color-mix(in oklab, white 6%, var(--lh-glass-pill-bg));
+	--lh-glass-selected: color-mix(in oklab, white 12%, var(--lh-glass-pill-bg));
 	--lh-glass-side-bg: color-mix(in oklab, var(--background) 30%, transparent);
-	--lh-glass-selected: rgb(255 255 255 / 0.16);
 	--lh-glass-primary: color-mix(in oklab, var(--lh-accent) 62%, black);
 }
 
 /* Lens refraction: Chromium only (components/glass-refraction.tsx sets
-   data-refract). Elsewhere the plain blur above stays. */
+   data-refract and gives each surface a filter for its own shape in
+   --lh-glass-lens). Elsewhere the plain blur above stays. */
 @media (prefers-reduced-transparency: no-preference) {
 	/* Refraction instead of frost: the backdrop stays sharp in the
-	   centre and bends and magnifies at the edge, so the blur is only
-	   enough to smooth the displaced pixels and the fills are thin. */
+	   centre and bends at the edge, so the blur only smooths the displaced
+	   pixels and the fills are thin. */
 	:root[data-style="glass"][data-refract] {
 		--lh-glass-fill: 25%;
-		--lh-glass-blur: url(#lh-glass-refract) blur(calc(var(--lh-blur-xs) / 8)) saturate(150%);
-		/* Menus and popovers carry lists of text over other text: same
-		   lens, a medium blur and a fuller fill. */
-		--lh-glass-raised-blur: url(#lh-glass-refract) blur(var(--lh-blur-xs)) saturate(150%);
 		--lh-surface-raised-bg: color-mix(in oklab, var(--card) 65%, transparent);
 		--lh-glass-panel-bg: color-mix(in oklab, var(--card) 35%, transparent);
-		--lh-glass-ctl-bg: color-mix(in oklab, var(--card) 12%, transparent);
+		--lh-glass-pill-bg: color-mix(in oklab, var(--card) 15%, transparent);
 		--lh-glass-side-bg: color-mix(in oklab, var(--background) 15%, transparent);
 	}
 	:root.dark[data-style="glass"][data-refract] {
-		--lh-glass-ctl-bg: color-mix(in oklab, var(--card) 10%, transparent);
+		--lh-glass-pill-bg: color-mix(in oklab, var(--card) 12%, transparent);
+	}
+	/* The lens var is set on the element, so the chain is written here and
+	   not in a :root variable (which would resolve it on <html>). */
+	:root[data-style="glass"][data-refract] :is([data-glass="panel"], [data-glass="control"], [data-glass="field"], [data-glass="sidebar"], .lh-surface-floating) {
+		-webkit-backdrop-filter: var(--lh-glass-lens,) blur(calc(var(--lh-blur-xs) / 8));
+		backdrop-filter: var(--lh-glass-lens,) blur(calc(var(--lh-blur-xs) / 8));
+	}
+	/* Menus and popovers carry lists of text over other text: same lens,
+	   a medium blur and a fuller fill. */
+	:root[data-style="glass"][data-refract] .lh-surface-raised {
+		-webkit-backdrop-filter: var(--lh-glass-lens,) blur(var(--lh-blur-xs));
+		backdrop-filter: var(--lh-glass-lens,) blur(var(--lh-blur-xs));
 	}
 }
 
@@ -125,9 +123,10 @@
 }
 
 /* Floating and raised roles under glass: shadow and border utilities on
-   the element (shadow-xs, border-border) would hide the specular edge, so
-   the role's own shadow wins here and the flat border goes (it comes back
-   while a field inside has focus). Unlayered, so it beats the utilities. */
+   the element (shadow-xs, border-border) would break the shared material,
+   so the role's own shadow wins here and the flat border goes (it comes
+   back while a field inside has focus). Unlayered, so it beats the
+   utilities. */
 :root[data-style="glass"] .lh-surface-floating {
 	box-shadow: var(--lh-surface-floating-shadow);
 }
@@ -141,24 +140,24 @@
 :root[data-style="glass"] [data-glass="panel"] {
 	background-color: var(--lh-glass-panel-bg);
 	border-radius: var(--lh-radius-3xl);
-	box-shadow: var(--lh-surface-raised-shadow);
+	box-shadow: var(--lh-shadow-lg), var(--lh-glass-edge);
 }
 
 :root[data-style="glass"] [data-glass="control"],
 :root[data-style="glass"] [data-glass="field"] {
-	background-color: var(--lh-glass-ctl-bg);
+	background-color: var(--lh-glass-pill-bg);
 	border-radius: var(--lh-radius-pill);
-	box-shadow: var(--lh-shadow-sm), var(--lh-glass-spec);
-	transition: background-color var(--lh-duration) var(--lh-ease), box-shadow var(--lh-duration) var(--lh-ease);
+	box-shadow: var(--lh-glass-pill-shadow);
+	transition: background-color var(--lh-duration) var(--lh-ease);
 }
 
 :root[data-style="glass"] [data-glass="field"] {
-	box-shadow: inset 0 1px 4px rgb(0 0 0 / 0.12), inset 0 -1px 0 0 var(--lh-glass-hi), inset 0 0 0 1px var(--lh-glass-rim);
+	box-shadow: inset 0 1px 3px rgb(0 0 0 / 0.1), var(--lh-glass-edge);
 }
 
 :root[data-style="glass"] [data-glass="control"]:hover,
 :root[data-style="glass"] [data-glass="field"]:hover {
-	background-color: var(--lh-glass-ctl-hover);
+	background-color: var(--lh-glass-pill-hover);
 }
 
 :root[data-style="glass"] [data-glass="segment"] {
@@ -169,13 +168,15 @@
 }
 
 :root[data-style="glass"] [data-glass="segment"]:hover {
-	background-color: var(--lh-glass-ctl-hover);
+	background-color: var(--lh-glass-pill-hover);
 }
 
 :root[data-style="glass"] :is([data-glass="control"], [data-glass="segment"]):is([aria-checked="true"], [aria-expanded="true"]) {
 	background-color: var(--lh-glass-selected);
 	border-color: transparent;
-	box-shadow: var(--lh-shadow-sm), var(--lh-glass-spec);
+}
+:root[data-style="glass"] [data-glass="segment"]:is([aria-checked="true"], [aria-expanded="true"]) {
+	box-shadow: var(--lh-shadow-sm);
 }
 
 :root[data-style="glass"] [data-glass="sidebar"] {
@@ -186,9 +187,9 @@
 	background-color: var(--lh-glass-side-bg);
 	border: 1px solid transparent;
 	border-radius: var(--lh-radius-4xl);
-	/* Rim only: the sidebar column clips overflow, so a drop shadow would
-	   stop dead at its edge and draw a seam beside the panel. */
-	box-shadow: var(--lh-glass-spec);
+	/* Hairline only: the sidebar column clips overflow, so a drop shadow
+	   would stop dead at its edge and draw a seam beside the panel. */
+	box-shadow: var(--lh-glass-edge);
 }
 
 :root[data-style="glass"] [data-glass="primary"] {
@@ -198,7 +199,7 @@
 	-webkit-backdrop-filter: none;
 	backdrop-filter: none;
 	border: 0;
-	box-shadow: var(--lh-shadow-md), inset 0 1px 0 0 rgb(255 255 255 / 0.4);
+	box-shadow: var(--lh-shadow-sm);
 }
 
 :root[data-style="glass"] [data-glass="primary"]:hover {
@@ -214,7 +215,7 @@
 		--lh-field-bg: var(--background);
 		--lh-scrim-bg: color-mix(in oklab, var(--background) 80%, transparent);
 		--lh-glass-panel-bg: var(--card);
-		--lh-glass-ctl-bg: var(--card);
+		--lh-glass-pill-bg: var(--card);
 		--lh-glass-side-bg: var(--background);
 	}
 }
@@ -230,7 +231,7 @@
 		--lh-scrim-bg: color-mix(in oklab, var(--background) 80%, transparent);
 		--lh-scrim-backdrop: none;
 		--lh-glass-panel-bg: var(--card);
-		--lh-glass-ctl-bg: var(--card);
+		--lh-glass-pill-bg: var(--card);
 		--lh-glass-side-bg: var(--background);
 	}
 
@@ -240,34 +241,9 @@
 	}
 }
 
-/* The composer dock: Default fades messages into a page-colored band that
-   stops at the main pane. Under glass the dock is clear (the page is one
-   neutral, so no band is needed) and the scroll edge effect blurs what
-   scrolls under it. One blur layer runs from the top of the fade down
-   under the dock: two stacked backdrop blurs each clamp at their own edge
-   and draw a seam where they meet. The fade reaches 100vh further down
-   with a matching negative margin, so the layout is unchanged; the dock
-   is positioned so it paints above that layer. The mask fades the blur
-   in over the fade's height. The blur is light (2px), so the glass
-   over the dock still has sharp detail to refract. */
-:root[data-style="glass"] [data-glass="dock"] {
-	position: relative;
-	background: none;
-}
-:root[data-style="glass"] [data-glass="edge"] {
-	background: none;
-	height: calc(6rem + 100vh);
-	margin-bottom: -100vh;
-	pointer-events: none;
-	-webkit-backdrop-filter: blur(calc(var(--lh-blur-xs) / 4));
-	backdrop-filter: blur(calc(var(--lh-blur-xs) / 4));
-	-webkit-mask-image: linear-gradient(to bottom, transparent, #000 6rem);
-	mask-image: linear-gradient(to bottom, transparent, #000 6rem);
-}
-
-@media (prefers-reduced-transparency: reduce) {
-	:root[data-style="glass"] [data-glass="edge"] {
-		-webkit-backdrop-filter: none;
-		backdrop-filter: none;
-	}
+/* The composer dock keeps the Default look: messages fade into a
+   page-colored band (the edge's gradient and the dock's fill), no blur. */
+:root[data-style="glass"] :is([data-glass="edge"], [data-glass="dock"]) {
+	-webkit-backdrop-filter: none;
+	backdrop-filter: none;
 }

@@ -1,31 +1,50 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { GLASS_BEZEL_PX, GLASS_REFRACT_SCALE, glassChannelScales, glassDisplacementMapHref, glassDisplacementMapSvg, refractionProfile } from "../src/core/glass-refraction.ts";
+import { GLASS_BEZEL_PX, GLASS_REFRACT_SCALE, glassLensFor, glassLensKey, glassLensPixels, lensMagnitude, refractionProfile } from "../src/core/glass-refraction.ts";
+
+function px(lens: ReturnType<typeof glassLensFor>, data: Uint8ClampedArray, x: number, y: number): [number, number] {
+	const o = (y * lens.width + x) * 4;
+	return [data[o] ?? -1, data[o + 1] ?? -1];
+}
 
 describe("glass refraction map", () => {
 	it("bends rays most at the edge and not at all in the flat centre", () => {
 		assert.ok(refractionProfile(0.02) > refractionProfile(0.5));
 		assert.ok(refractionProfile(0.5) > refractionProfile(0.99));
 		assert.ok(refractionProfile(1) < 1e-3);
+		assert.equal(lensMagnitude(0), 1);
+		assert.equal(lensMagnitude(1), 0);
+		assert.ok(lensMagnitude(0.2) > lensMagnitude(0.6));
 	});
 
-	it("is neutral (128) in the centre and uses the full range at the edges", () => {
-		const svg = glassDisplacementMapSvg();
-		assert.ok(svg.includes('fill="rgb(128,0,0)"') && svg.includes('fill="rgb(0,128,0)"'));
-		assert.ok(svg.includes("rgb(255,0,0)") && svg.includes("rgb(1,0,0)"));
-		assert.ok(svg.includes("rgb(0,255,0)") && svg.includes("rgb(0,1,0)"));
+	it("sizes the bezel to the surface: half the short side, at most the full bezel", () => {
+		const pill = glassLensFor(120, 32, 9999);
+		assert.deepEqual([pill.radius, pill.bezel], [16, 16]);
+		assert.equal(pill.scale, Math.round((GLASS_REFRACT_SCALE * 16) / GLASS_BEZEL_PX));
+		const panel = glassLensFor(800, 200, 24);
+		assert.deepEqual([panel.radius, panel.bezel, panel.scale], [24, GLASS_BEZEL_PX, GLASS_REFRACT_SCALE]);
 	});
 
-	it("sizes the bezel in px and encodes as a data URL", () => {
-		assert.ok(glassDisplacementMapSvg(10).includes('width="10"'));
-		assert.ok(glassDisplacementMapSvg().includes(`width="${GLASS_BEZEL_PX}"`));
-		assert.ok(glassDisplacementMapHref().startsWith("data:image/svg+xml,%3Csvg"));
+	it("snaps sizes so small resizes share one map", () => {
+		assert.equal(glassLensKey(glassLensFor(121, 33, 16)), glassLensKey(glassLensFor(119, 31, 16)));
 	});
 
-	it("bends red least and blue most, green at the base scale", () => {
-		const [r, g, b] = glassChannelScales();
-		assert.equal(g, GLASS_REFRACT_SCALE);
-		assert.ok(r < g && g < b);
-		assert.deepEqual(glassChannelScales(10, 0), [10, 10, 10]);
+	it("samples inward at each edge and is neutral in the centre", () => {
+		const lens = glassLensFor(200, 80, 16);
+		const data = glassLensPixels(lens);
+		assert.equal(data.length, 200 * 80 * 4);
+		assert.deepEqual(px(lens, data, 100, 40), [128, 128]);
+		assert.ok(px(lens, data, 0, 40)[0] > 200, "left edge samples right");
+		assert.ok(px(lens, data, 199, 40)[0] < 56, "right edge samples left");
+		assert.ok(px(lens, data, 100, 0)[1] > 200, "top edge samples down");
+		assert.ok(px(lens, data, 100, 79)[1] < 56, "bottom edge samples up");
+	});
+
+	it("follows the rounded corner: diagonal inside the arc, neutral outside it", () => {
+		const lens = glassLensFor(200, 80, 32);
+		const data = glassLensPixels(lens);
+		assert.deepEqual(px(lens, data, 0, 0), [128, 128]);
+		const [r, g] = px(lens, data, 10, 10);
+		assert.ok(r > 128 && g > 128 && Math.abs(r - g) <= 1, "corner pixel samples along the diagonal");
 	});
 });
