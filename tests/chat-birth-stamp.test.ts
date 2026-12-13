@@ -23,6 +23,7 @@ const TMP_DATA = fs.mkdtempSync(path.join(os.tmpdir(), "lh-birth-stamp-"));
 process.env.LH_DATA_DIR = TMP_DATA;
 
 const { POST } = await import("../app/api/chats/route.ts");
+const { GET } = await import("../app/api/chats/[id]/settings/route.ts");
 const { readSettings, writeSettings } = await import("../src/store/settings.ts");
 const { chatStore } = await import("../src/store/chats.ts");
 
@@ -119,6 +120,20 @@ describe("POST /api/chats — the birth stamp", () => {
 		assert.equal(firstRecord.settings?.model?.id, "z-ai/glm-5.3-flash");
 		assert.equal(secondRecord.settings?.model?.id, "gpt-6-luna");
 	});
+});
+
+it("the picker GET returns only the session and Strong model/level, including an unstamped session", async () => {
+	const strong = { model: { provider: "openai", id: "gpt-6-luna" }, thinkingLevel: "low" };
+	writeSettings({ version: 1, models: { strong: { ...strong, cacheRetention: "long" }, cheap: strong } });
+	const chat = chatStore.createChat("Synthetic lesson");
+	const read = (id: string) => GET(new Request(`http://test/api/chats/${id}/settings`), { params: Promise.resolve({ id }) });
+	const legacy = await read(chat.id);
+	assert.equal(legacy.headers.get("cache-control"), "no-store");
+	assert.deepEqual(await legacy.json(), { settings: {}, strong });
+	const settings = { model: { provider: "fixture", id: "pinned" } };
+	chatStore.saveSettings(chat.id, settings);
+	assert.deepEqual(await (await read(chat.id)).json(), { settings, strong });
+	assert.equal((await read("missing")).status, 404);
 });
 
 describe("POST /api/chats — request bodies", () => {
