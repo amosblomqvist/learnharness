@@ -82,9 +82,11 @@ import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { useSessionPlanOpening } from "./session-plan-opening";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
-import { ArrowRightIcon, DumbbellIcon, ListTreeIcon, MessageCircleQuestionIcon, SparklesIcon, WaypointsIcon } from "lucide-react";
+import { ArrowRightIcon, DumbbellIcon, ListTreeIcon, MessageCircleQuestionIcon, SparklesIcon, SquareIcon, Volume2Icon, WaypointsIcon } from "lucide-react";
 import { CompanionPanel } from "@/components/companion/companion-panel";
 import { useCompanion } from "@/components/companion/use-companion";
+import { useLocalTts } from "@/components/companion/use-local-tts";
+import { extractAssistantSpeechText } from "@/src/core";
 import type { PlanBlockData } from "@/src/core";
 import { QuestionDock } from "@/components/question-dock";
 import { PluginQuestionDockContent } from "./plugin-question-dock";
@@ -326,6 +328,8 @@ export function Chat({
 	const { canonicalMessages, reconciliation, reconcile, pluginQuestionAvailability, pluginQuestionDraft, pluginProblemAvailability, pluginProblemDraft, dismissPluginQuestion, readRecord, readStats, messages, replayDemoIds, activeMarkdownPartId, nativeMessages, hasConfirmedConversation, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, questionDraft, questionImageDraft, saveQuestionDraft, status, evaluating, error, stop, clearError, resumeStream, setReattachSettled } =
 		useChatSession({ chatId, initialMessages, initialError, initiallyInFlight, selectedModel });
 
+	const tts = useLocalTts();
+
 	const controller = useOptionalInteractionLayers();
 	const sessionFindScopeRef = useRef<HTMLDivElement | null>(null);
 	const pageFrameRef = useRef<HTMLDivElement>(null);
@@ -475,6 +479,8 @@ export function Chat({
 	// and keeps the partial; the server-side partial persists via the
 	// abort's own onFinish. Inert when nothing runs (busyRef gate).
 	const abortInFlightTurn = useCallback(() => {
+		tts.stopAll();
+		tts.resetStream();
 		if (localStreamRef.current) stop();
 		void fetch("/api/activity/abort", {
 			method: "POST",
@@ -485,7 +491,7 @@ export function Chat({
 		});
 		// 409 not_running is the benign raced-settle: the stream's finish
 			// already settled the view (or the poll fallback adopts) — nothing owed.
-	}, [chatId, stop]);
+	}, [chatId, stop, tts]);
 	// ESC-abort guard (owner, 2026-10-02): the abort chain opens a confirm
 	// popup EVERYWHERE (streams and pending questions alike). Both window
 	// listeners fire per Esc, so the state gate here — not stopPropagation
@@ -621,7 +627,60 @@ export function Chat({
 
 	const localStream = status === "submitted" || status === "streaming";
 	const busy = localStream || turnInFlight || reconciliation !== "ready";
-	const companion = useCompanion({ chatId, messages, status, busy });
+	const companion = useCompanion({
+		chatId,
+		messages,
+		status,
+		busy,
+		audioSpeaking: tts.isSpeakingAudio,
+		onBubble: tts.speakBubble,
+	});
+
+	// Stop & reset local TTS immediately on session switch
+	const {
+		stopAll: stopLocalTts,
+		resetStream: resetLocalTtsStream,
+		enqueueStreamText: enqueueLocalTtsStreamText,
+		flushStream: flushLocalTtsStream,
+	} = tts;
+
+	useEffect(() => {
+		stopLocalTts();
+		resetLocalTtsStream();
+	}, [chatId, stopLocalTts, resetLocalTtsStream]);
+
+	// Feed live streaming assistant prose into local TTS sentence chunker
+	const prevTtsStatusRef = useRef(status);
+	useEffect(() => {
+		const prevStatus = prevTtsStatusRef.current;
+		prevTtsStatusRef.current = status;
+
+		if (status === "streaming") {
+			for (let i = messages.length - 1; i >= 0; i--) {
+				const msg = messages[i]!;
+				if (msg.role === "assistant") {
+					const speechText = extractAssistantSpeechText(msg);
+					if (speechText) {
+						enqueueLocalTtsStreamText(msg.id, speechText);
+					}
+					break;
+				}
+			}
+		} else if (prevStatus === "streaming" && status === "ready") {
+			// Ensure final text + trailing clause flush once streaming finishes
+			for (let i = messages.length - 1; i >= 0; i--) {
+				const msg = messages[i]!;
+				if (msg.role === "assistant") {
+					const speechText = extractAssistantSpeechText(msg);
+					if (speechText) {
+						enqueueLocalTtsStreamText(msg.id, speechText);
+					}
+					break;
+				}
+			}
+			flushLocalTtsStream();
+		}
+	}, [status, messages, enqueueLocalTtsStreamText, flushLocalTtsStream]);
 	const busyRef = useRef(busy);
 	busyRef.current = busy;
 	// The attach handoff (stream-reattach wave): the moment a resumed
@@ -656,9 +715,11 @@ export function Chat({
 		(text: string) => {
 			const problem = activeProblemRef.current;
 			if (!problem) return;
+			tts.stopAll();
+			tts.resetStream();
 			void send({ type: "thinking", problemCallId: problem.toolCallId, text });
 		},
-		[send],
+		[send, tts],
 	);
 
 	// Teach-phase check (W5, vision §2): a pending QUIZ that lands once a
@@ -1804,6 +1865,8 @@ export function Chat({
 
 	const onSend = () => {
 		if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller) || submissionRunner.occupied) return;
+		tts.stopAll();
+		tts.resetStream();
 		if (openingDraftRef.current !== null) {
 			deliverOpeningPrompt(textRef.current.trim(), { captureNative: true, imageDraft: composerImageDraft, captureImages: composerClipboard.capture });
 			return;
@@ -2057,11 +2120,50 @@ export function Chat({
 			// Teaching first begins at the node-tagged quiz's provider step,
 			// not above the earlier PlanBlock if both are in the same group.
 			const teach = transcriptTeachingCut(m, mi, phases);
+			const speechText = m.role === "assistant" ? extractAssistantSpeechText(m) : "";
+			const isThisPlaying = speechText ? tts.activeMessageId === m.id && (tts.isSpeakingAudio || tts.queuedCount > 0) : false;
 			return {
 				key, actionRail: m.role === "assistant", entries: renderAssistantEntries(m, teach, status === "streaming" && mi === messages.length - 1, key),
 				wrap: (nodes, visible) => <Message from="assistant" className="lh-transcript-flow lh-transcript-assistant" data-transcript-row={visible ? "" : undefined}
 					data-older-transcript-row={visible ? older : undefined} data-transcript-anchor={visible ? undefined : ""}>
 					<MessageContent className={`lh-transcript-flow w-full${visible ? "" : " overflow-visible"}`} data-transcript-anchor={visible ? undefined : ""}>{nodes}</MessageContent>
+					{visible && speechText ? (
+						<div className="mt-1 flex items-center gap-1.5">
+							<button
+								type="button"
+								data-testid="message-tts-toggle"
+								onClick={() => {
+									if (isThisPlaying) {
+										tts.stopAll();
+									} else {
+										tts.speakText(speechText, {
+											messageId: m.id,
+											interrupt: true,
+											force: true,
+										});
+									}
+								}}
+								title={isThisPlaying ? "停止朗读这段讲解" : "朗读这段讲解"}
+								className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-ui text-[11px] transition-colors ${
+									isThisPlaying
+										? "bg-emerald-500/15 text-emerald-600 hover:bg-emerald-500/25 dark:text-emerald-400"
+										: "text-muted-foreground/80 hover:bg-accent hover:text-foreground"
+								}`}
+							>
+								{isThisPlaying ? (
+									<>
+										<SquareIcon className="size-2.5 fill-current" />
+										<span>停止朗读</span>
+									</>
+								) : (
+									<>
+										<Volume2Icon className="size-3" />
+										<span>朗读</span>
+									</>
+								)}
+							</button>
+						</div>
+					) : null}
 				</Message>,
 			};
 		}
@@ -2450,6 +2552,8 @@ export function Chat({
 						// The pending-id effect clears this only when the question
 						// actually leaves. An offline preflight keeps the draft visible.
 						const send = () => submitAnswer(pending.tool, pending.toolCallId, reading ? { ...output, readingThinking: reading } : output, pending.key);
+						tts.stopAll();
+						tts.resetStream();
 						companion.notifyQuizAnswer(output);
 						// Never wait for the helper. The server atomically appends new
 						// raw side updates with this main answer.
@@ -2466,12 +2570,18 @@ export function Chat({
 					stats={companion.stats}
 					expression={companion.expression}
 					speaking={companion.speaking}
+					hasReactionOverride={companion.hasReactionOverride}
+					roamPaused={companion.roamPaused}
+					roamSizeIdx={companion.roamSizeIdx}
 					speechPulse={companion.speechPulse}
 					bubble={companion.bubble}
 					effect={companion.effect}
 					effectTick={companion.effectTick}
+					tts={tts}
 					onClose={() => companion.setOpen(false)}
 					onToggleDockMode={companion.toggleDockMode}
+					onToggleRoamPaused={companion.toggleRoamPaused}
+					onCycleRoamSize={companion.cycleRoamSize}
 					onSetEngine={companion.setEngine}
 					onToggleMuted={companion.toggleMuted}
 					onSetCubismUrl={companion.setCubismUrl}
