@@ -81,7 +81,7 @@ export function ExperienceView({
 	const { current, pending, attempts, history, instance, notice } = board.state.studio!;
 	const act = (action: StudioAction) => board.act({ type: "studio", action });
 	const [inspect, view] = useState<ExperienceSnapshot>();
-	const past = inspect && attempts.includes(inspect) ? inspect : undefined;
+	const past = inspect && (attempts.includes(inspect) || history.includes(inspect)) ? inspect : undefined;
 	const migration = pending?.definition ? migrateExperience(current, pending.definition) : undefined;
 	const preview =
 		pending?.definition && migration
@@ -92,7 +92,7 @@ export function ExperienceView({
 					mode: pending.action === "edit" && current ? current.mode : (pending.mode ?? ("Practice" as const)),
 				}
 			: undefined;
-	const shown:ExperienceSnapshot|undefined = preview ?? past ?? current;
+	const shown: ExperienceSnapshot | undefined = preview ?? past ?? current;
 	if (!shown) return null;
 	return (
 		<>
@@ -124,7 +124,8 @@ export function ExperienceView({
 			)}
 			{!preview && past && (
 				<div className="board-row">
-					Unaided attempt<button onClick={() => view(undefined)}>Back to exercise</button>
+					{attempts.includes(past) ? "Unaided attempt" : "Earlier version"} · Changes here are temporary
+					<button onClick={() => view(undefined)}>Back to exercise</button>
 				</div>
 			)}
 			{shown.error && (
@@ -142,6 +143,25 @@ export function ExperienceView({
 					<button disabled={!history.length} onClick={() => act({ type: "undo" })}>
 						Undo
 					</button>
+					{!!history.length && (
+						<select
+							className="min-w-0 max-w-36"
+							aria-label="Exercise history"
+							value=""
+							onChange={(e) => view(history[+e.target.value])}
+						>
+							<option disabled value="">
+								History ({history.length})
+							</option>
+							{history
+								.map((item, i) => (
+									<option key={item.revision} value={i}>
+										{history.length - i} {i === history.length - 1 ? "step" : "steps"} ago · {item.definition.title}
+									</option>
+								))
+								.reverse()}
+						</select>
+					)}
 					{!!attempts.length && (
 						<select aria-label="Unaided attempts" value="" onChange={(e) => view(attempts[+e.target.value])}>
 							<option disabled value="">

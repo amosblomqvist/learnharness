@@ -63,7 +63,8 @@ export function experienceTools() {
 					await page.setViewport({ width: 500, height: 720 });
 					const cleanup = await loadIsolatedPage(
 						page,
-						'<!doctype html><style>*{margin:0;border:0}iframe{display:block;width:100vw;height:100vh}</style><iframe sandbox="allow-scripts"></iframe>', true,
+						'<!doctype html><style>*{margin:0;border:0}iframe{display:block;width:100vw;height:100vh}</style><iframe sandbox="allow-scripts"></iframe>',
+						true,
 					);
 					try {
 						await page.evaluate(

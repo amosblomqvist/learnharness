@@ -73,3 +73,29 @@ test("the frame escapes stored data and publishing requires a verified preview",
 	const [, publish] = experienceTools();
 	await assert.rejects(publish.execute("a", { action: "open", preview: "fabricated", summary: "new" }), /Preview/);
 });
+
+test("preview exercises the sandbox and publishes only the original document once", async (t) => {
+	const { resolveChromeExecutablePath } = await import("../src/agent/subagents/headless.ts");
+	if (!resolveChromeExecutablePath()) return t.skip("No system Chromium available");
+	const [preview, publish] = experienceTools();
+	const html =
+		'<button onclick="lesson.save({left:lesson.state.left+1})">Add</button><script>try { parent.document.body; throw Error("not isolated") } catch(e) { if(e.name!=="SecurityError") throw e }</script>';
+	const model = { ...definition, html };
+	const result = await preview.execute("preview", { definition: model, steps: [{ selector: "button" }] });
+	const text = result.content[0]!;
+	assert.equal(text.type, "text");
+	assert.equal(result.content[1]?.type, "image");
+	const response = JSON.parse(text.text);
+	assert.equal(JSON.parse(response.afterInteraction).left, 1);
+	const command = { action: "open", summary: "Preview", preview: response.preview } as const;
+	const published = await publish.execute("open", command);
+	assert.deepEqual(published.details, { ...command, definition: model });
+	await assert.rejects(publish.execute("replay", command), /Preview/);
+	await assert.rejects(
+		preview.execute("error", {
+			definition: { ...definition, html: "<script>throw Error('preview error')</script>" },
+			steps: [],
+		}),
+		/preview error/,
+	);
+});
