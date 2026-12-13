@@ -99,3 +99,21 @@ test("preview exercises the sandbox and publishes only the original document onc
 		/preview error/,
 	);
 });
+
+test("preview applies the shared skin over author styles and preserves layout", async (t) => {
+	const { resolveChromeExecutablePath } = await import("../src/agent/subagents/headless.ts");
+	if (!resolveChromeExecutablePath()) return t.skip("No system Chromium available");
+	const [preview] = experienceTools();
+	const html = `<style>body{background:navy;color:white}button{background:red!important;border-radius:33px}main{display:grid;color:#eee}</style>
+ <main><button class="primary">Action</button><button id="save" onclick="lesson.save({body:getComputedStyle(document.body).backgroundColor,ink:getComputedStyle(this.parentElement).color,layout:getComputedStyle(this.parentElement).display,button:getComputedStyle(this.previousElementSibling).backgroundColor,radius:getComputedStyle(this).borderRadius})">Save</button></main>`;
+	const result = await preview.execute("skin", { definition: { ...definition, html }, steps: [{ selector: "#save" }] });
+	const text = result.content[0]!;
+	assert.equal(text.type, "text");
+	assert.deepEqual(JSON.parse(JSON.parse(text.text).afterInteraction), {
+		body: "rgb(255, 255, 255)",
+		ink: "rgb(32, 32, 32)",
+		layout: "grid",
+		button: "rgb(37, 37, 37)",
+		radius: "8px",
+	});
+});

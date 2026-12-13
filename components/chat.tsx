@@ -68,6 +68,7 @@ import {
 	type LhMessage,
 	type ModelSlotName,
 } from "@/src/core";
+import { GenerationProgress, interruptedCodexTurn } from "./generation-progress";
 import { PlanBlock, PlanPopup } from "@/components/plan-block";
 import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
@@ -1947,6 +1948,12 @@ export function Chat({
 							)}
 							{(status === "submitted" || turnInFlight) && (
 								<PendingTurnIndicator evaluating={evaluating} />
+							)}
+							{(localStream || turnInFlight) && !evaluating && !pending && <GenerationProgress messages={nativeMessages} />}
+							{!busy && !error && interruptedCodexTurn(nativeMessages) && (
+								<p role="status" className="font-ui text-sm text-muted-foreground">
+									Codex stopped before it could reply. Send another message to continue.
+								</p>
 							)}
 							{openingError && <p role="alert" className="text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
 							{error && (

@@ -6,23 +6,33 @@ import type { StudioAction } from "./experience-state";
 
 function theme() {
 	const style = getComputedStyle(document.documentElement);
-	return Object.fromEntries(
-		[
-			"background",
-			"foreground",
-			"card",
-			"border",
-			"muted-foreground",
-			"primary",
-			"primary-foreground",
-			"accent",
-			"info",
-		].flatMap((name) => {
-			const key = "--" + name,
-				value = style.getPropertyValue(key).trim();
-			return value ? [[key, value]] : [];
-		}),
-	);
+	return {
+		"--scheme": style.colorScheme,
+		...Object.fromEntries(
+			[
+				"background",
+				"foreground",
+				"card",
+				"border",
+				"muted-foreground",
+				"primary",
+				"primary-foreground",
+				"accent",
+				"info",
+				"lh-accent",
+				"lh-success",
+				"lh-error",
+				"lh-warning",
+				"font-ui",
+				"font-mono",
+				"radius",
+			].flatMap((name) => {
+				const key = "--" + name,
+					value = style.getPropertyValue(key).trim();
+				return value ? [[key, value]] : [];
+			}),
+		),
+	};
 }
 
 function ExperienceFrame({
@@ -60,6 +70,10 @@ function ExperienceFrame({
 	return (
 		<iframe
 			ref={frame}
+			onLoad={async () => {
+				const { fonts } = await import("../client/experience-fonts");
+				frame.current?.contentWindow?.postMessage({ instance, fonts, theme: theme() }, "*");
+			}}
 			title={snapshot.definition.title}
 			sandbox="allow-scripts"
 			referrerPolicy="no-referrer"
