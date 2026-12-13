@@ -610,7 +610,7 @@ export function ArchivePage({
 			<div
 				key={folder.id}
 				data-testid={`archive-folder-${folder.id}`}
-				className="group flex w-full items-center gap-3 rounded-lg border border-border bg-card/60 px-3 py-2.5 transition-colors hover:bg-accent/40 cursor-pointer"
+				className="group flex w-full items-center gap-3 rounded-lg border border-border lh-surface-subtle px-3 py-2.5 transition-colors hover:bg-accent/40 cursor-pointer"
 				onClick={() => router.push(`/archive?folder=${folder.id}`)}
 				onContextMenu={(e) => openFolderContext(e, folder)}
 			>
@@ -876,7 +876,7 @@ export function ArchivePage({
 								data-testid="archive-kind-filter"
 								role="radiogroup"
 								aria-label="Filter archived items by kind"
-								className="flex h-7 items-center gap-0.5 rounded-full border border-border bg-card/70 p-0.5 shadow-xs backdrop-blur"
+								className="flex h-7 items-center gap-0.5 rounded-full border border-border lh-surface-floating p-0.5 shadow-xs"
 							>
 								{(["all", "teach", "practice"] as const).map((k) => (
 									<button
@@ -1106,7 +1106,7 @@ export function ArchivePage({
 														<div
 															key={child.id}
 															data-testid={`archive-nested-folder-${child.id}`}
-															className="group flex items-center justify-between gap-2 rounded-lg border border-border bg-card/60 p-2.5 transition-colors hover:bg-accent/40"
+															className="group flex items-center justify-between gap-2 rounded-lg border border-border lh-surface-subtle p-2.5 transition-colors hover:bg-accent/40"
 														>
 															<Link
 																href={`/archive?folder=${child.id}`}
@@ -1213,7 +1213,7 @@ export function ArchivePage({
 						anchorRef={ctxChatAnchorRef}
 						testid="archive-chat-context-menu"
 						preferredSide="down"
-						menuClass="flex w-52 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
+						menuClass="flex w-52 flex-col gap-0.5 rounded-xl border lh-surface-raised p-2 text-xs"
 					>
 						<button
 							type="button"
@@ -1280,7 +1280,7 @@ export function ArchivePage({
 					anchorRef={ctxFolderAnchorRef}
 					testid="archive-folder-context-menu"
 					preferredSide="down"
-					menuClass="flex w-52 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
+					menuClass="flex w-52 flex-col gap-0.5 rounded-xl border lh-surface-raised p-2 text-xs"
 				>
 					<button
 						type="button"

@@ -178,7 +178,7 @@ function SettingsDialog({
 		renderFrame={frame => <HostDialog open layerId={layerId} ownerId={null}
 			onClose={onClose} frame={frame} aria-label="Settings"
 			backdropProps={{
-				className: "fixed inset-0 z-50 flex items-center justify-center bg-background/80",
+				className: "fixed inset-0 z-50 flex items-center justify-center lh-scrim",
 				"data-testid": "settings-backdrop",
 			}}>{frame.props.children}</HostDialog>} />;
 }
@@ -413,7 +413,7 @@ export function SettingsDialogBody({
 			aria-modal="true"
 			aria-label="Settings"
 			data-testid="settings-dialog"
-			className="settings-dialog-pop flex h-[620px] max-h-[85vh] supports-[height:1dvh]:max-h-[85dvh] w-[920px] max-w-[90vw] flex-col overflow-clip rounded-md border border-border bg-card shadow-xl"
+			className="settings-dialog-pop flex h-[620px] max-h-[85vh] supports-[height:1dvh]:max-h-[85dvh] w-[920px] max-w-[90vw] flex-col overflow-clip rounded-md border border-border lh-surface-raised"
 			onClick={(e) => e.stopPropagation()}
 		>
 			{/* Header — the app's quiet CMU title language. */}

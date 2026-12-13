@@ -78,6 +78,15 @@ describe("the settings store", () => {
 		assert.equal(resolveSettings(readSettings()).appearance.compactSessionList, false);
 	});
 
+	it("theme style persists through a PUT body and resolves to default when absent", () => {
+		assert.equal(resolveSettings(null).appearance.style, "default");
+		const parsed = parseAppearanceSettingsBody({ style: "default" });
+		assert.ok(parsed.ok);
+		writeSettings({ version: 1, appearance: parsed.settings });
+		assert.deepEqual(readSettings()?.appearance, { style: "default" });
+		assert.equal(parseAppearanceSettingsBody({ style: "neon" }).ok, false);
+	});
+
 	it("reads null on first boot (no record)", () => {
 		fs.rmSync(SETTINGS_FILE, { force: true });
 		assert.equal(readSettings(), null);

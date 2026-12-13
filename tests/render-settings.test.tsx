@@ -159,7 +159,8 @@ describe("AppearanceSection (thin SSR)", () => {
 		for (const t of BUILTIN_THEMES.filter((t) => t.id !== "catppuccin-latte")) {
 			assert.ok(tagOf(html, `theme-card-${t.id}`).includes('aria-pressed="false"'), t.id);
 		}
-		assert.equal((html.match(/lucide-check/g) ?? []).length, 1, "one check, on the selected card");
+		const themeRow = html.slice(html.indexOf('data-testid="row-theme"'));
+		assert.equal((themeRow.match(/lucide-check/g) ?? []).length, 1, "one check, on the selected card");
 		assert.match(html, /Catppuccin Latte · light · sets every color below/);
 		assert.ok(html.includes('data-testid="theme-import"'));
 		assert.ok(html.includes('data-testid="theme-export"'));

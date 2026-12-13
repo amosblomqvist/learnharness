@@ -340,9 +340,9 @@ export function ChatFolderRow({
 						e.stopPropagation();
 						onToggle();
 					}}
-					className="flex size-4 shrink-0 items-center justify-center rounded-[6px] text-muted-foreground/70 transition-transform hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+					className="flex size-4 shrink-0 items-center justify-center rounded-(--lh-radius-md-in2) text-muted-foreground/70 transition-transform hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
 				>
-					<ChevronRightIcon className={cn("size-3.5 transition-transform duration-150", isOpen && "rotate-90")} />
+					<ChevronRightIcon className={cn("size-3.5 transition-transform duration-(--lh-duration)", isOpen && "rotate-90")} />
 				</button>
 
 				<span
@@ -378,7 +378,7 @@ export function ChatFolderRow({
 									e.stopPropagation();
 									onNewSession();
 								}}
-								className="flex size-4 items-center justify-center rounded-[6px] text-muted-foreground/70 transition-colors hover:bg-accent-foreground/10 hover:text-foreground cursor-pointer"
+								className="flex size-4 items-center justify-center rounded-(--lh-radius-md-in2) text-muted-foreground/70 transition-colors hover:bg-accent-foreground/10 hover:text-foreground cursor-pointer"
 							>
 								<PlusIcon className="size-3" />
 							</button>
@@ -393,7 +393,7 @@ export function ChatFolderRow({
 									e.stopPropagation();
 									onOpenOptions(e);
 								}}
-								className="flex size-4 items-center justify-center rounded-[6px] text-muted-foreground/70 transition-colors hover:bg-accent-foreground/10 hover:text-foreground cursor-pointer"
+								className="flex size-4 items-center justify-center rounded-(--lh-radius-md-in2) text-muted-foreground/70 transition-colors hover:bg-accent-foreground/10 hover:text-foreground cursor-pointer"
 							>
 								<MoreVerticalIcon className="size-3" />
 							</button>
@@ -443,7 +443,7 @@ export function CollapsibleFolderContent({
 	return (
 		<div
 			className={cn(
-				"overflow-hidden transition-[grid-template-rows,opacity] duration-180",
+				"overflow-hidden transition-[grid-template-rows,opacity] duration-(--lh-duration-180)",
 				animating && open ? "lh-folder-expand" : "lh-folder-collapse",
 			)}
 		>
@@ -952,7 +952,7 @@ export function ChatFolderTree({
 						>
 							<ChevronRightIcon
 								className={cn(
-									"size-3 transition-transform duration-150",
+									"size-3 transition-transform duration-(--lh-duration)",
 									unorganizedExpanded && "rotate-90",
 								)}
 							/>
@@ -1056,9 +1056,9 @@ export function ArchiveView({
 								e.stopPropagation();
 								onToggleFolder(folder.id);
 							}}
-							className="flex size-4 shrink-0 items-center justify-center rounded-[6px] text-muted-foreground/70 transition-transform hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+							className="flex size-4 shrink-0 items-center justify-center rounded-(--lh-radius-md-in2) text-muted-foreground/70 transition-transform hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
 						>
-							<ChevronRightIcon className={cn("size-3.5 transition-transform duration-150", open && "rotate-90")} />
+							<ChevronRightIcon className={cn("size-3.5 transition-transform duration-(--lh-duration)", open && "rotate-90")} />
 						</button>
 
 						<span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground/70">
@@ -1088,7 +1088,7 @@ export function ArchiveView({
 										e.stopPropagation();
 										onRestoreFolder(folder.id);
 									}}
-									className="flex items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
+									className="flex items-center gap-1 rounded-(--lh-radius-md-in2) px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
 								>
 									<RotateCcwIcon className="size-3" />
 									<span>Restore</span>
@@ -1104,7 +1104,7 @@ export function ArchiveView({
 										e.stopPropagation();
 										onContextMenuFolder(e, folder);
 									}}
-									className="flex size-4 shrink-0 items-center justify-center rounded-[6px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
+									className="flex size-4 shrink-0 items-center justify-center rounded-(--lh-radius-md-in2) text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
 								>
 									<MoreVerticalIcon className="size-3" />
 								</button>
@@ -1140,7 +1140,7 @@ export function ArchiveView({
 											e.stopPropagation();
 											onRestoreChat(c.id);
 										}}
-										className="absolute right-2 flex items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[10px] text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground group-hover:opacity-100 focus:opacity-100"
+										className="absolute right-2 flex items-center gap-1 rounded-(--lh-radius-md-in2) px-1.5 py-0.5 text-[10px] text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground group-hover:opacity-100 focus:opacity-100"
 									>
 										<RotateCcwIcon className="size-3" />
 										<span>Restore</span>
@@ -1217,7 +1217,7 @@ export function ArchiveView({
 												e.stopPropagation();
 												onRestoreChat(c.id);
 											}}
-											className="flex items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[10px] text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground group-hover:opacity-100 focus:opacity-100"
+											className="flex items-center gap-1 rounded-(--lh-radius-md-in2) px-1.5 py-0.5 text-[10px] text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground group-hover:opacity-100 focus:opacity-100"
 										>
 											<RotateCcwIcon className="size-3" />
 											<span>Restore</span>

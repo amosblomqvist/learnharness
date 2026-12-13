@@ -39,10 +39,10 @@ export function TopicPromptDisclosure({
 		<div
 			data-testid="disclosure-topic-custom-prompt"
 			className={cn(
-				"rounded-lg border transition-colors duration-200 ease-out",
+				"rounded-lg border transition-colors duration-(--lh-duration-200) ease-out",
 				isOpen
-					? "border-border bg-card/40"
-					: "border-border bg-background/30 hover:bg-muted/15"
+					? "border-border lh-surface-subtle"
+					: "border-border lh-field hover:bg-muted/15"
 			)}
 		>
 			{/* Collapsible Trigger Row */}
@@ -59,7 +59,7 @@ export function TopicPromptDisclosure({
 						stroke="currentColor"
 						strokeWidth="1.5"
 						className={cn(
-							"size-3.5 text-muted-foreground transition-transform duration-200 ease-out",
+							"size-3.5 text-muted-foreground transition-transform duration-(--lh-duration-200) ease-out",
 							isOpen ? "rotate-90 text-foreground" : "text-muted-foreground/60"
 						)}
 						aria-hidden="true"
@@ -104,7 +104,7 @@ export function TopicPromptDisclosure({
 						onChange={(e) => setDraft(e.target.value)}
 						onBlur={handleBlur}
 						data-testid="textarea-topic-custom-prompt"
-						className="w-full rounded-md border border-border bg-background/80 p-2 font-mono text-xs text-foreground placeholder:text-muted-foreground/45 transition-colors focus:border-foreground/40 focus:outline-none focus:ring-1 focus:ring-foreground/20"
+						className="w-full rounded-md border border-border lh-field p-2 font-mono text-xs text-foreground placeholder:text-muted-foreground/45 transition-colors focus:border-foreground/40 focus:outline-none focus:ring-1 focus:ring-foreground/20"
 					/>
 
 					<div className="flex items-center justify-between text-xs text-muted-foreground/60">

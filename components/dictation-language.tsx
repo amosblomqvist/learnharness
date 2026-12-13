@@ -81,7 +81,7 @@ function DictationLanguagePicker({ preference, disabled, batch }: {
 			testid="dictation-language-menu"
 			onClose={(reason) => { setOpen(false); if (reason === "escape") triggerRef.current?.focus(); return "closed"; }}
 			preferredSide="down"
-			menuClass="flex w-72 max-w-[calc(100vw-1rem)] flex-col rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
+			menuClass="flex w-72 max-w-[calc(100vw-1rem)] flex-col rounded-xl border border-border lh-surface-raised p-2 text-xs"
 		>
 			<div onKeyDown={(event) => {
 				if (event.key === "Enter") {

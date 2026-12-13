@@ -15,6 +15,7 @@ import path from "node:path";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { isHexColor, type ChatSettings } from "../core";
 import { COLOR_OVERRIDE_KEYS, isThemeId, type AppearanceColorOverrides, type ColorOverrideKey } from "../core/themes.ts";
+import { isThemeStyle, THEME_STYLE_IDS } from "../core/theme-styles.ts";
 import type {
 	AgentSettings,
 	AppearanceSettings,
@@ -280,7 +281,8 @@ function parseHexOrNull(value: unknown, field: string): { color?: string | null;
 /** appearance: { theme?, background?, colors?, fontFamily?,
  *  proseFontSize?, codeLigatures?, sessionNameSerif?, compactSessionList?, mdRendering?,
  *  expandByDefault? } —
- *  `theme` is shape-checked here (slug); whether it EXISTS is the route's check. */
+ *  `theme` is shape-checked here (slug); whether it EXISTS is the route's check.
+ *  `style` must be a registered style id. */
 export function parseAppearanceSettingsBody(body: unknown): SettingsBodyResult<AppearanceSettings> {
 	const raw = asRecord(body);
 	if (!raw) return { ok: false, error: "Invalid JSON body" };
@@ -288,6 +290,10 @@ export function parseAppearanceSettingsBody(body: unknown): SettingsBodyResult<A
 	if (raw.theme !== undefined) {
 		if (!isThemeId(raw.theme)) return { ok: false, error: "theme must be a theme id (lowercase slug)" };
 		settings.theme = raw.theme;
+	}
+	if (raw.style !== undefined) {
+		if (!isThemeStyle(raw.style)) return { ok: false, error: `style must be one of: ${THEME_STYLE_IDS.join(", ")}` };
+		settings.style = raw.style;
 	}
 	if (raw.background !== undefined) {
 		const parsed = parseHexOrNull(raw.background, "background");

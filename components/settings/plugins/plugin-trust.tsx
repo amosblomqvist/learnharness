@@ -35,8 +35,8 @@ export function PluginsError() {
 /** The confirmation before community plugins are turned on. */
 function CommunityPluginsConfirm({ onCancel, onConfirm }: { onCancel: () => void; onConfirm: () => void }) {
 	return <HostDialog open aria-label="Turn on community plugins" onClose={() => { onCancel(); return "closed"; }}
-		backdropProps={{ className: "fixed inset-0 z-50 flex items-center justify-center bg-background/80" }}
-		frame={<div data-testid="community-plugins-confirm" onClick={event => event.stopPropagation()} className="w-[28rem] max-w-[calc(100vw-2rem)] rounded-xl border bg-card p-5 shadow-xl" />}>
+		backdropProps={{ className: "fixed inset-0 z-50 flex items-center justify-center lh-scrim" }}
+		frame={<div data-testid="community-plugins-confirm" onClick={event => event.stopPropagation()} className="w-[28rem] max-w-[calc(100vw-2rem)] rounded-xl border lh-surface-raised p-5" />}>
 		<h2 className="text-sm font-semibold">Turn on community plugins?</h2>
 		<p className="mt-2 text-sm text-muted-foreground">{PLUGIN_TRUST_WARNING}</p>
 		<p className="mt-2 text-sm text-muted-foreground">Plugins you enabled before will start again.</p>

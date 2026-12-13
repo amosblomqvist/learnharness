@@ -622,7 +622,7 @@ export function GraphFilterEmptyState({ onClear }: { onClear: () => void }) {
 			data-testid="graph-filter-empty-overlay"
 			className="pointer-events-none absolute inset-0 z-[5] flex items-center justify-center"
 		>
-			<div className="pointer-events-auto flex flex-col items-center gap-2 rounded-xl border bg-card/85 px-4 py-3 text-xs shadow-lg backdrop-blur">
+			<div className="pointer-events-auto flex flex-col items-center gap-2 rounded-xl border lh-surface-floating px-4 py-3 text-xs">
 				<p className="text-muted-foreground">No nodes match the current filters.</p>
 				<button type="button" onClick={onClear} className="rounded-md border px-2 py-1 text-foreground hover:bg-accent">
 					Clear filters

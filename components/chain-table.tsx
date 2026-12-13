@@ -708,7 +708,7 @@ export function ChainTableBody({
 						data-testid="chains-group-by-sources"
 						onClick={() => setGroupBy("sources")}
 						className={cn(
-							"flex items-center gap-1.5 rounded-[6px] px-2 py-1 transition-colors cursor-pointer",
+							"flex items-center gap-1.5 rounded-(--lh-radius-md-in2) px-2 py-1 transition-colors cursor-pointer",
 							groupBy === "sources"
 								? "bg-background text-foreground shadow-xs font-semibold"
 								: "text-muted-foreground hover:text-foreground"
@@ -723,7 +723,7 @@ export function ChainTableBody({
 						data-testid="chains-group-by-topics"
 						onClick={() => setGroupBy("topics")}
 						className={cn(
-							"flex items-center gap-1.5 rounded-[6px] px-2 py-1 transition-colors cursor-pointer",
+							"flex items-center gap-1.5 rounded-(--lh-radius-md-in2) px-2 py-1 transition-colors cursor-pointer",
 							groupBy === "topics"
 								? "bg-background text-foreground shadow-xs font-semibold"
 								: "text-muted-foreground hover:text-foreground"
@@ -752,7 +752,7 @@ export function ChainTableBody({
 					data-testid="chain-table-close"
 					onClick={onClose}
 					aria-label="Close chains"
-					className="lh-no-drag flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-card/80 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+					className="lh-no-drag flex size-8 shrink-0 items-center justify-center rounded-lg border border-border lh-surface-subtle text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 				>
 					<XIcon className="size-4" />
 				</button>
@@ -846,7 +846,7 @@ export function ChainTableBody({
 								type="button"
 								onClick={() => void runAutoOrganize()}
 								disabled={refreshingTopics}
-								className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-card/80 px-3 text-xs font-medium text-foreground shadow-xs transition-colors hover:bg-accent disabled:opacity-50 cursor-pointer"
+								className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border lh-surface-subtle px-3 text-xs font-medium text-foreground shadow-xs transition-colors hover:bg-accent disabled:opacity-50 cursor-pointer"
 							>
 								<RefreshCwIcon className={cn("size-3.5 text-muted-foreground", refreshingTopics && "animate-spin text-foreground")} />
 								<span>{refreshingTopics ? "Organizing…" : "Auto-organize topics"}</span>
@@ -1267,7 +1267,7 @@ export function ChainTableOverlay({
 			<div
 				ref={rootRef}
 				data-testid="chain-table-overlay"
-				className="absolute inset-0 z-40 flex flex-col bg-background/80 backdrop-blur-sm"
+				className="absolute inset-0 z-40 flex flex-col lh-scrim"
 				style={registerInteraction ? { zIndex: 100 + layer.order } : undefined}
 			>
 				{directoryFailure && <p role="alert" className="px-3 py-1 text-xs text-error">{directoryFailure}</p>}

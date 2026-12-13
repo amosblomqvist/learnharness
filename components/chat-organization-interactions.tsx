@@ -419,7 +419,7 @@ export function MoveDestinationBody({
 			aria-label={`${item.isRestore ? "Restore" : "Move"} ${item.kind === "folder" ? "folder" : "session"}`}
 			data-testid="move-destination-dialog"
 			onClick={(e) => e.stopPropagation()}
-			className="w-[28rem] max-w-[calc(100vw-2rem)] rounded-xl border bg-card p-5 shadow-xl"
+			className="w-[28rem] max-w-[calc(100vw-2rem)] rounded-xl border lh-surface-raised p-5"
 		>
 			<h2 className="text-sm font-semibold text-foreground">
 				{item.isRestore ? "Restore" : "Move"} {item.kind === "folder" ? "folder" : "session"}
@@ -560,7 +560,7 @@ export function MoveDestinationDialog({
 
 	return createPortal(
 		<div
-			className="fixed inset-0 z-50 flex items-center justify-center bg-background/80"
+			className="fixed inset-0 z-50 flex items-center justify-center lh-scrim"
 			{...backdropDismiss}
 		>
 			<MoveDestinationBody
@@ -592,7 +592,7 @@ export function DeleteFolderBody({
 			aria-label="Delete folder"
 			data-testid="delete-folder-dialog"
 			onClick={(e) => e.stopPropagation()}
-			className="w-[28rem] max-w-[calc(100vw-2rem)] rounded-xl border bg-card p-5 shadow-xl"
+			className="w-[28rem] max-w-[calc(100vw-2rem)] rounded-xl border lh-surface-raised p-5"
 		>
 			<h2 className="text-sm font-semibold text-destructive">Delete folder?</h2>
 			<div className="mt-1.5">
@@ -665,7 +665,7 @@ export function DeleteFolderDialog({
 
 	return createPortal(
 		<div
-			className="fixed inset-0 z-50 flex items-center justify-center bg-background/80"
+			className="fixed inset-0 z-50 flex items-center justify-center lh-scrim"
 			{...backdropDismiss}
 		>
 			<DeleteFolderBody folder={folder} onClose={onClose} onConfirm={onConfirm} />

@@ -31,9 +31,9 @@
 :root,
 .dark {
 	/* Motion register — 150ms ease-out is the app's declared register */
-	--hm-duration-micro:  80ms;
-	--hm-duration-fast:   150ms;
-	--hm-duration-medium: 250ms;
+	--hm-duration-micro:  calc(var(--lh-duration) * 8 / 15);
+	--hm-duration-fast:   var(--lh-duration);
+	--hm-duration-medium: calc(var(--lh-duration) * 5 / 3);
 	--hm-easing-standard: cubic-bezier(0.4, 0, 0.2, 1);
 	--hm-easing-enter:    cubic-bezier(0, 0, 0.2, 1);
 	--hm-easing-exit:     cubic-bezier(0.4, 0, 1, 1);

@@ -94,8 +94,8 @@ function UninstallAction({ plugin, disabled }: { plugin: FrontendPlugin; disable
 	return <div>
 		<Button type="button" variant="outline" disabled={disabled || !manager || snapshot.catalogOperation?.phase === "pending" || plugin.busy} onClick={() => setConfirming(true)}>Uninstall</Button>
 		{confirming && <HostDialog open aria-label={`Uninstall ${name}`} onClose={() => { setConfirming(false); return "closed"; }}
-			backdropProps={{ className: "fixed inset-0 z-50 flex items-center justify-center bg-background/80" }}
-			frame={<div data-testid="uninstall-plugin-dialog" onClick={event => event.stopPropagation()} className="w-[28rem] max-w-[calc(100vw-2rem)] rounded-xl border bg-card p-5 shadow-xl" />}>
+			backdropProps={{ className: "fixed inset-0 z-50 flex items-center justify-center lh-scrim" }}
+			frame={<div data-testid="uninstall-plugin-dialog" onClick={event => event.stopPropagation()} className="w-[28rem] max-w-[calc(100vw-2rem)] rounded-xl border lh-surface-raised p-5" />}>
 			<h2 className="break-words text-sm font-semibold text-destructive">Uninstall {name}?</h2>
 			<p className="mt-2 text-sm text-muted-foreground">It will be turned off and removed. Its saved data is kept.</p>
 			<div className="mt-4 flex justify-end gap-2">

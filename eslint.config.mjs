@@ -19,6 +19,8 @@ import lhPlugin from "./eslint-rules/index.mjs";
  *      (docs/pill-buttons.md). Local plugin in eslint-rules/.
  *   4. lh/theme-tokens: no Tailwind palette or literal colors in class lists
  *      and JSX style objects; theme tokens only (docs/themes.md).
+ *      lh/surface-roles: no backdrop filters or translucent card/popover/
+ *      background/black fills; the surface roles own them (docs/themes.md).
  *   5. scripts/: Node scripts get `js.configs.recommended` only (outside the
  *      import law and UI rules).
  *
@@ -137,6 +139,7 @@ export default defineConfig([
 		rules: {
 			"lh/pill-class": "error",
 			"lh/theme-tokens": "error",
+			"lh/surface-roles": "error",
 		},
 	},
 	{

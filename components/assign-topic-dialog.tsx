@@ -83,7 +83,7 @@ export function AssignTopicDialog({
 				aria-label="Assign topic"
 				data-testid="assign-topic-dialog"
 				onClick={(e) => e.stopPropagation()}
-				className="w-96 max-w-[calc(100vw-2rem)] rounded-xl border bg-card p-5 shadow-xl flex flex-col gap-3 text-xs"
+				className="w-96 max-w-[calc(100vw-2rem)] rounded-xl border lh-surface-raised p-5 flex flex-col gap-3 text-xs"
 			>
 				<div>
 					<h2 className="text-sm font-semibold text-foreground">Assign Topic</h2>

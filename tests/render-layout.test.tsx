@@ -60,6 +60,7 @@ describe("first paint follows the theme", () => {
 
 	it("no record = the Default dark theme", () => {
 		fs.rmSync(path.join(TMP_DATA, "settings.json"), { force: true });
+		assert.equal(readThemeBoot().style, "default");
 		const out = html();
 		assert.match(out, /<html class="dark"/);
 		assert.match(out, /--background:#141414/);

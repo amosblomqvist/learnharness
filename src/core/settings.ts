@@ -39,6 +39,7 @@ import { isSearchEngineId, type SearchEngineId } from "./search.ts";
 import { isDictationLanguage, isDictationEngineId, isGroqDictationModel, type DictationEngineId, type DictationLanguage, type GroqDictationModel } from "./dictation.ts";
 import { parseFileAccessSettings, type FileAccessSettings } from "./file-access.ts";
 import { COLOR_OVERRIDE_KEYS, isThemeId, type AppearanceColorOverrides } from "./themes.ts";
+import { isThemeStyle, type ThemeStyle } from "./theme-styles.ts";
 import type { KeyAction } from "./keyboard.ts";
 
 /** The schema version this code understands. Bump ONLY for breaking shape
@@ -452,6 +453,8 @@ export interface AppearanceSettings {
 	 *  mode (dark/light) — the old `mode`/`lightBackground` keys are no
 	 *  longer read (theme wave, 2026-11-04). */
 	theme?: string;
+	/** The theme style id (core/theme-styles.ts). Absent = "default". */
+	style?: ThemeStyle;
 	/** The background override (null = the theme's). Kept at its pre-theme
 	 *  key so existing records keep their color. */
 	background?: string | null;
@@ -779,6 +782,7 @@ export interface FactorySettings {
 	dictation: Required<DictationSettings>;
 	appearance: {
 		theme: string;
+		style: ThemeStyle;
 		background: string | null;
 		colors: AppearanceColorOverrides;
 		fontFamily: string | null;
@@ -810,6 +814,7 @@ export const FACTORY_SETTINGS: FactorySettings = {
 	dictation: { engine: "deepgram", language: "en", customBaseUrl: "", customModel: "", groqModel: "whisper-large-v3-turbo" },
 	appearance: {
 		theme: "default",
+		style: "default",
 		background: null, // null = the active theme's background
 		colors: {}, // no overrides: every color is the theme's
 		fontFamily: null, // Source Sans 3
@@ -1084,6 +1089,7 @@ function sanitizeAppearance(raw: Record<string, unknown>): AppearanceSettings {
 	// are no longer read — the theme declares the mode. Dropped here like
 	// the graph's dead rungs; the next appearance write flushes them.
 	if (isThemeId(raw.theme)) out.theme = raw.theme;
+	if (isThemeStyle(raw.style)) out.style = raw.style;
 	if (raw.background !== undefined) out.background = sanitizeHexOrNull(raw.background);
 	if (raw.colors !== null && typeof raw.colors === "object" && !Array.isArray(raw.colors)) {
 		const colors: AppearanceColorOverrides = {};
