@@ -39,7 +39,8 @@
 	--lh-scrim-backdrop: blur(var(--lh-blur-sm));
 
 	--lh-glass-panel-bg: color-mix(in oklab, var(--card) 62%, transparent);
-	--lh-glass-side-bg: color-mix(in oklab, var(--background) 35%, transparent);
+	--lh-glass-side-bg: color-mix(in oklab, white 45%, transparent);
+	--lh-glass-side-edge: inset -1px 0 0 0 rgb(255 255 255 / 0.9), inset -10px 0 10px -10px rgb(0 0 0 / 0.1);
 	/* The accent stays on the one primary action (send and start). */
 	--lh-glass-primary: color-mix(in oklab, var(--lh-accent) 76%, black);
 }
@@ -78,7 +79,8 @@
 	--lh-glass-pill-bg: color-mix(in oklab, var(--card) 30%, transparent);
 	--lh-glass-pill-hover: color-mix(in oklab, white 6%, var(--lh-glass-pill-bg));
 	--lh-glass-selected: color-mix(in oklab, white 12%, var(--lh-glass-pill-bg));
-	--lh-glass-side-bg: color-mix(in oklab, var(--background) 30%, transparent);
+	--lh-glass-side-bg: color-mix(in oklab, white 4%, transparent);
+	--lh-glass-side-edge: inset -1px 0 0 0 rgb(255 255 255 / 0.12), inset -10px 0 10px -10px rgb(0 0 0 / 0.45);
 	--lh-glass-primary: color-mix(in oklab, var(--lh-accent) 62%, black);
 }
 
@@ -94,7 +96,6 @@
 		--lh-surface-raised-bg: color-mix(in oklab, var(--card) 65%, transparent);
 		--lh-glass-panel-bg: color-mix(in oklab, var(--card) 35%, transparent);
 		--lh-glass-pill-bg: color-mix(in oklab, var(--card) 15%, transparent);
-		--lh-glass-side-bg: color-mix(in oklab, var(--background) 15%, transparent);
 	}
 	:root.dark[data-style="glass"][data-refract] {
 		/* Without a hairline the pill is a light step above the page. */
@@ -102,7 +103,7 @@
 	}
 	/* The lens var is set on the element, so the chain is written here and
 	   not in a :root variable (which would resolve it on <html>). */
-	:root[data-style="glass"][data-refract] :is([data-glass="panel"], [data-glass="control"], [data-glass="field"], [data-glass="sidebar"], .lh-surface-floating) {
+	:root[data-style="glass"][data-refract] :is([data-glass="panel"], [data-glass="control"], [data-glass="field"], .lh-surface-floating) {
 		-webkit-backdrop-filter: var(--lh-glass-lens,) blur(calc(var(--lh-blur-xs) / 8));
 		backdrop-filter: var(--lh-glass-lens,) blur(calc(var(--lh-blur-xs) / 8));
 	}
@@ -182,16 +183,14 @@
 }
 
 :root[data-style="glass"] [data-glass="sidebar"] {
-	box-sizing: border-box;
-	width: calc(18rem - 12px);
-	height: calc(100% - 16px);
-	margin: 8px 4px 8px 8px;
+	/* A rectangular pane against the window's left edge, one step lighter
+	   than the page. Its right edge is the cut of a glass slab: a hairline
+	   of light, then a soft shade inward. Both are inset, since the
+	   sidebar column clips anything drawn outside it. */
 	background-color: var(--lh-glass-side-bg);
-	border: 1px solid transparent;
-	border-radius: var(--lh-radius-4xl);
-	/* Hairline only: the sidebar column clips overflow, so a drop shadow
-	   would stop dead at its edge and draw a seam beside the panel. */
-	box-shadow: var(--lh-glass-edge);
+	border: 0;
+	border-radius: 0;
+	box-shadow: var(--lh-glass-side-edge);
 }
 
 :root[data-style="glass"] [data-glass="primary"] {

@@ -12,9 +12,8 @@ const IS_CHROMIUM = (): boolean =>
 		(b) => b.brand === "Chromium",
 	);
 
-/** Surfaces that refract: every glass surface but the scrim, dock and edge. */
-const LENS_SURFACES =
-	'[data-glass="panel"], [data-glass="control"], [data-glass="field"], [data-glass="sidebar"], .lh-surface-floating, .lh-surface-raised';
+/** Surfaces that refract: every glass surface but the sidebar pane, scrim, dock and edge. */
+const LENS_SURFACES = '[data-glass="panel"], [data-glass="control"], [data-glass="field"], .lh-surface-floating, .lh-surface-raised';
 
 interface LensFilter {
 	readonly lens: GlassLens;
