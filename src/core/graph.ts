@@ -368,11 +368,17 @@ export function simplifyChains(lines: GraphChain[]): GraphChain[] {
 					if (k.premises.every((p) => candidateSet.has(p))) return true;
 					// Rule 2 — ancestry-cover: every candidate premise is a kept
 					// premise, or reachable behind one.
-					const covered = new Set(k.premises);
-					for (const p of k.premises) {
-						for (const ancestor of ancestry(p, new Set())) covered.add(ancestor);
-					}
-					return candidate.premises.every((p) => covered.has(p));
+					// Visit every premise first, in order, as before: the
+					// cycle guard's memoization depends on traversal order.
+					const visiting = new Set<string>();
+					const ancestors = k.premises.map((p) => ancestry(p, visiting));
+					// Reuse ancestor sets directly unless wide co-premise lists
+					// would require more probes than building the original union.
+					const copyCount = ancestors.reduce((size, set) => size + set.size, k.premises.length);
+					const covered = k.premises.length * candidate.premises.length > copyCount ? new Set(k.premises) : null;
+					if (covered) for (const set of ancestors) for (const id of set) covered.add(id);
+					return candidate.premises.every((p) => covered ? covered.has(p) :
+						k.premises.includes(p) || ancestors.some((set) => set.has(p)));
 			});
 			if (redundant) droppedKeys.add(candidate.key);
 			else kept.push(candidate);
