@@ -94,7 +94,6 @@ test("manual catalog refresh extends picker and engine, keeps routes and survive
 	assert.equal(fs.existsSync(snapshot), false);
 
 	process.env.OPENAI_API_KEY = "synthetic-openai-test-key";
-	process.env.RADIUS_API_KEY = "synthetic-radius-test-key";
 	process.env.TYPESAFE_API_KEY = "synthetic-typesafe-test-key";
 	const collection = piModels(); // In use before the refresh publishes.
 	const bundled = collection.getModels("openai")[0]!;
@@ -289,4 +288,63 @@ test("Pi 1.7.0 compat flags validate cleanly for Google and Mistral feeds and re
 		delete process.env.GEMINI_API_KEY;
 		delete process.env.MISTRAL_API_KEY;
 	}
+});
+
+test("Radius replaces account chat models, including removals, without sending its key to Pi", async (t) => {
+	for (const key of AUTH_PROVIDER_ENV_VARS) delete process.env[key];
+	const key = "synthetic-radius-test-key";
+	process.env.RADIUS_API_KEY = key;
+	t.after(() => {
+		delete process.env.RADIUS_API_KEY;
+		delete process.env.OPENAI_API_KEY;
+	});
+	const baseUrl = "https://radius.pi.dev/v1";
+	const collection = piModels();
+	const bundled = collection.getModels("radius")[0]!;
+	const nonChat = collection.getAllModels("radius").filter((m) => m.type && m.type !== "chat");
+	const model = { ...row, id: "radius-new", headers: { Authorization: "never-retain" } };
+	let config: unknown = { baseUrl, models: [model] };
+	let piRequests = 0;
+	t.mock.method(globalThis, "fetch", async (url: URL, init: RequestInit) => {
+		const headers = new Headers(init.headers);
+		if (url.origin === "https://pi.dev") {
+			assert.equal(headers.has("authorization"), false);
+			piRequests++;
+			return Response.json([]);
+		}
+		assert.equal(url.href, `${baseUrl}/config`);
+		assert.equal(headers.get("authorization"), `Bearer ${key}`);
+		assert.equal(init.redirect, "error");
+		assert.equal(init.cache, "no-store");
+		return config ? Response.json(config) : new Response(null, { status: 401 });
+	});
+	assert.equal(await refreshModelCatalog(), "updated");
+	assert.equal(piRequests, 0);
+	assert.equal(await refreshModelCatalog(), "unchanged");
+	assert.deepEqual(modelCatalog().models.filter((m) => m.provider === "radius").map((m) => m.id), [model.id]);
+	const spec = { provider: "radius", id: model.id };
+	const live = piEngineForSpec(spec).model;
+	assert.equal(live.api, "pi-messages");
+	assert.equal(live.baseUrl, baseUrl);
+	assert.equal(live.headers, undefined);
+	assert.equal(collection.getModel("radius", bundled.id), undefined);
+	assert.deepEqual(startupModels(scratch, [spec, bundled]), [live, null]);
+	const saved = fs.readFileSync(snapshot, "utf8");
+	assert.ok(!saved.includes(key) && !saved.includes("never-retain"));
+	for (config of [null, { baseUrl, models: [{}] }, { baseUrl: "https://unexpected.invalid", models: [] }]) {
+		await assert.rejects(refreshModelCatalog());
+		assert.equal(fs.readFileSync(snapshot, "utf8"), saved);
+		assert.equal(collection.getModel("radius", model.id), live);
+	}
+	process.env.RADIUS_API_KEY = "another-account";
+	assert.equal(collection.getModel("radius", model.id), undefined);
+	assert.equal(collection.getModel("radius", bundled.id), bundled);
+	process.env.RADIUS_API_KEY = key;
+	process.env.OPENAI_API_KEY = "synthetic-openai-test-key";
+	config = { baseUrl, models: [] };
+	assert.equal(await refreshModelCatalog(), "updated");
+	assert.equal(piRequests, 1);
+	assert.deepEqual(collection.getModels("radius"), []);
+	assert.deepEqual(collection.getAllModels("radius"), nonChat);
+	assert.deepEqual(startupModels(scratch, [spec, bundled]), [null, null]);
 });
