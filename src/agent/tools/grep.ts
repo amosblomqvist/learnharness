@@ -30,6 +30,7 @@ import { resolvePolicy } from "./file-access.ts";
 
 const DEFAULT_LIMIT = 100;
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
+const EARLY_FILE_LIMIT = 32;
 
 const grepInput = Type.Object({
 	pattern: Type.String({ minLength: 1, description: "Search pattern (regex or literal string)" }),
@@ -64,67 +65,29 @@ export const grepTool: AgentTool<typeof grepInput> = {
 		const contextValue = input.context && input.context > 0 ? input.context : 0;
 		const effectiveLimit = Math.max(1, input.limit ?? DEFAULT_LIMIT);
 
-		// One collection budget for the entire union, not 10s per root.
-		const files: { filePath: string; searchPath: string; isDirectory: boolean }[] = [];
-		const deadline = Date.now() + WALK_TIMEOUT_MS;
-		let timedOut = false;
-		let aborted = false;
-		for (const searchPath of roots) {
-			let stat;
-			try { stat = await fs.stat(searchPath); }
-			catch { throw new Error(`Path not found: ${searchPath}`); }
-			const isDirectory = stat.isDirectory();
-			if (!isDirectory) files.push({ filePath: searchPath, searchPath, isDirectory });
-			else {
-				const result = await walkFiles(searchPath, (filePath) => {
-					if (input.glob && !matchGlob(path.relative(searchPath, filePath).split(path.sep).join("/"), input.glob)) return false;
-					files.push({ filePath, searchPath, isDirectory });
-					return false;
-				}, ctx?.signal, { policy, deadline });
-				timedOut ||= result.timedOut;
-				aborted ||= result.aborted;
-			}
-			if (timedOut || aborted) break;
-		}
-
 		const outLines: string[] = [];
 		let matchCount = 0;
 		let limitReached = false;
 		let linesTruncated = false;
-		// The scan phase is bounded too (2026-09-19): the walk's 10s deadline
-		// bounds COLLECTION, but reading every collected file was unbounded —
-		// the grep that outlived its turn by minutes. Same budget, checked per
-		// file; abort lands mid-scan with partial results.
-		const scanDeadline = Date.now() + WALK_TIMEOUT_MS;
+		let timedOut = false;
 		let scanTimedOut = false;
-
-		for (const { filePath, searchPath, isDirectory } of files) {
-			if (ctx?.signal?.aborted) {
-				aborted = true;
-				break;
-			}
-			if (Date.now() > scanDeadline) {
-				scanTimedOut = true;
-				break;
-			}
-			if (matchCount >= effectiveLimit) {
-				limitReached = true;
-				break;
-			}
+		let aborted = false;
+		type Candidate = { filePath: string; searchPath: string; isDirectory: boolean };
+		async function scanFile({ filePath, searchPath, isDirectory }: Candidate) {
 			let fileStat;
 			try {
 				fileStat = await fs.stat(filePath);
 			} catch {
-				continue;
+				return;
 			}
-			if (fileStat.size > MAX_FILE_BYTES) continue; // rg-style silent skip of huge files
-			if (await isBinaryFile(filePath).catch(() => true)) continue;
+			if (fileStat.size > MAX_FILE_BYTES) return; // rg-style silent skip of huge files
+			if (await isBinaryFile(filePath).catch(() => true)) return;
 
 			let content: string;
 			try {
 				content = await fs.readFile(filePath, "utf-8");
 			} catch {
-				continue;
+				return;
 			}
 			const lines = content.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
 			const rel = multiRoot ? filePath : isDirectory
@@ -148,6 +111,55 @@ export const grepTool: AgentTool<typeof grepInput> = {
 					}
 				}
 			}
+		}
+
+		// In a single root, probe the first candidate in the original
+		// visit order. Keep reading during the walk only while this
+		// bounded prefix is on pace to fill the limit; otherwise fall
+		// back to collect-then-scan without rereading any file.
+		const mayScanEarly = roots.length === 1 && !multiRoot;
+		const files: Candidate[] = [];
+		const deadline = Date.now() + WALK_TIMEOUT_MS;
+		let readTime = 0;
+		let probed = 0;
+		for (const searchPath of roots) {
+			let stat;
+			try { stat = await fs.stat(searchPath); }
+			catch { throw new Error(`Path not found: ${searchPath}`); }
+			if (!stat.isDirectory()) files.push({ filePath: searchPath, searchPath, isDirectory: false });
+			else {
+				const result = await walkFiles(searchPath, async (filePath) => {
+					if (input.glob && !matchGlob(path.relative(searchPath, filePath).split(path.sep).join("/"), input.glob)) return false;
+					const candidate = { filePath, searchPath, isDirectory: true };
+					if (!mayScanEarly || probed >= EARLY_FILE_LIMIT || matchCount * EARLY_FILE_LIMIT < probed * effectiveLimit) {
+						files.push(candidate);
+						return false;
+					}
+					if (ctx?.signal?.aborted) { aborted = true; return true; }
+					if (readTime > WALK_TIMEOUT_MS) { scanTimedOut = true; return true; }
+					const started = Date.now();
+					probed++;
+					await scanFile(candidate);
+					readTime += Math.max(0, Date.now() - started);
+					aborted ||= ctx?.signal?.aborted === true;
+					return aborted || matchCount >= effectiveLimit;
+				}, ctx?.signal, {
+					policy, deadline,
+					// Time spent reading belongs to the separate scan budget.
+					now: mayScanEarly ? () => Date.now() - readTime : undefined,
+				});
+				timedOut ||= result.timedOut;
+				aborted ||= result.aborted;
+			}
+			if (timedOut || aborted) break;
+		}
+
+		const scanDeadline = Date.now() + WALK_TIMEOUT_MS - readTime;
+		for (const candidate of files) {
+			if (ctx?.signal?.aborted) { aborted = true; break; }
+			if (Date.now() > scanDeadline) { scanTimedOut = true; break; }
+			if (matchCount >= effectiveLimit) { limitReached = true; break; }
+			await scanFile(candidate);
 			if (limitReached) break;
 		}
 
