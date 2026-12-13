@@ -31,7 +31,6 @@ const quiz = {
 	options: [{ label: "4", value: "a" }, { label: "5", value: "b" }],
 	correctAnswer: "a", explanation: "Four is twice two.",
 };
-const intent = { type: "predict", nodeId: "parity" };
 const feedback = "Four is twice two.";
 const follow = "Let's pause here.";
 
@@ -58,7 +57,7 @@ function stream(text?: string, tool?: { name: string; args: object }) {
 }
 
 let revision = 0;
-for (const mode of ["success", "disabled", "denied", "changed account", "changed epoch", "changed authority", "interrupted"] as const) {
+for (const mode of ["success", "declined", "disabled", "denied", "changed account", "changed epoch", "changed authority", "interrupted"] as const) {
 	test(`ChatGPT optional question: ${mode}`, { timeout: 5000 }, async t => {
 		const { id } = chatStore.createChat("Offline subscription fixture");
 		chatStore.saveSettings(id, { model: { provider: "chatgpt", id: model.id } });
@@ -122,10 +121,11 @@ for (const mode of ["success", "disabled", "denied", "changed account", "changed
 					revision++;
 					await refreshChatGPTModels([model]);
 				}
-				return stream(feedback, names.includes("next_question") ? { name: "next_question", args: intent } : undefined);
+				return stream(mode === "declined" ? follow : feedback);
 			}
 			if (body.includes("Stop now.")) return stream(follow);
-			return stream(undefined, { name: "quiz", args: { ...quiz, ...intent, question: "What happens when you double two?" } });
+			if (mode === "declined") return stream("NO_QUESTION");
+			return stream(undefined, { name: "quiz", args: { ...quiz, type: "predict", question: "What happens when you double two?" } });
 		});
 
 		const answer = { kind: "quiz", questionText: quiz.question, answers: [], dontKnow: true, answeredAt: "2026-01-01T00:00:00Z" };
@@ -139,18 +139,19 @@ for (const mode of ["success", "disabled", "denied", "changed account", "changed
 		const saved = chatStore.getChat(id)!;
 		const delivered = saved.messages.flatMap(m => m.role === "assistant" ? userFacingTextOf(m.content) : []);
 		const interrupted = mode === "interrupted";
-		assert.deepEqual(delivered, interrupted ? [feedback, follow] : [feedback]);
-		assert.deepEqual(leases, interrupted ? [false, true, false] : mode === "success" || mode === "denied" ? [false, true] : [false]);
-		assert.equal(tools.length, mode === "success" || interrupted ? 2 : 1);
+		const checked = mode === "success" || mode === "declined";
+		assert.deepEqual(delivered, interrupted ? [feedback, follow] : mode === "declined" ? [follow] : [feedback]);
+		assert.deepEqual(leases, interrupted ? [false, true, false] : checked || mode === "denied" ? [false, true] : [false]);
+		assert.equal(tools.length, checked || interrupted ? 2 : 1);
 		assert.equal(saved.turns?.at(-1)?.steps?.length, tools.length);
-		assert.equal(tools[0]!.includes("next_question"), mode !== "disabled");
-		if (mode === "success") {
+		assert.doesNotMatch(payloads[0]!, /next_question|NO_QUESTION/);
+		if (checked) {
 			assert.deepEqual(tools[1], ["quiz"]);
-			assert.doesNotMatch(payloads[1]!, /next_question/);
+			assert.match(payloads[1]!, /NO_QUESTION/);
 		}
-		if (interrupted) assert.doesNotMatch(payloads[1]!, /next_question|Your feedback is already visible/);
+		if (interrupted) assert.doesNotMatch(payloads[1]!, /NO_QUESTION|Your feedback is already visible/);
 		assert.equal(!!pendingQuestionOf(saved.messages), mode === "success");
 		assert.equal(needsContinuation(saved.messages), false);
-		assert.doesNotMatch(wire + JSON.stringify(saved.messages), /next_question/);
+		assert.doesNotMatch(wire + JSON.stringify(saved.messages), /NO_QUESTION|Your feedback is already visible/);
 	});
 }

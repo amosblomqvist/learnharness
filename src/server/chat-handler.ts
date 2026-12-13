@@ -793,7 +793,7 @@ export async function handleChatInput(
 		return agentMessages.slice(0, boundary).filter(message => (message as { role: string }).role !== "system").length;
 	};
 	const requiredBatch = nativeAcp ? nativeAnswerBatch(record.messages, input, appends) : undefined;
-	const answer = teaching && record.kind !== "practice" && !nativeAcp && input.type === "answer" && appends.length === 1 ? appends[0] : undefined;
+	const answer = teaching && record.tree?.nodes.length && record.kind !== "practice" && !nativeAcp && input.type === "answer" && appends.length === 1 ? appends[0] : undefined;
 	const newerInput = answer?.role === "toolResult" && (answer.toolName === "quiz" || answer.toolName === "explain") &&
 		input.type === "answer" && input.answer.kind === answer.toolName && nativeInputCause(answer, record.messages) === "learner"
 		? new AbortController() : undefined;

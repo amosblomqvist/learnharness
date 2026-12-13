@@ -25,7 +25,7 @@ after(() => {
 
 const { createTeacherAgent } = await import("../src/agent/teacher-agent.ts");
 const { needsContinuation, newUserMessage, pendingQuestionOf, userFacingTextOf } = await import("../src/core/native-messages.ts");
-const { retryDrops } = await import("../src/core/input-events.ts");
+const { settingsStore } = await import("../src/store/settings.ts");
 const { handleChatRequest } = await import("../src/server/chat-handler.ts");
 const { runningTurn } = await import("../src/server/turn-runs.ts");
 const { POST: steer } = await import("../app/api/chats/[id]/steer/route.ts");
@@ -42,17 +42,14 @@ const input: ChatInput = {
 	answer: { kind: "quiz", questionText: previous.question, dontKnow: true, answers: [], answeredAt: "2026-01-01T00:00:00Z" },
 };
 const feedback = "Doubling an integer produces an even number.";
-const intent = { type: "predict", nodeId: "parity" };
 const tools = (...blocks: FauxContentBlock[]) => reply(blocks, { stopReason: "toolUse" });
-const signal = (args = intent) => fauxToolCall("next_question", args, { id: "signal" });
-const advance = () => tools(fauxText(feedback), signal());
 const question = (override = {}) => fauxToolCall("quiz", {
-	...intent, question: "What happens when you double seven?",
+	type: "predict", nodeId: "parity", question: "What happens when you double seven?",
 	options: [{ label: "14", value: "fourteen" }, { label: "15", value: "fifteen" }],
 	correctAnswer: "fourteen", explanation: "Seven plus seven is fourteen.", ...override,
 }, { id: "next-check" });
 
-function fixture(type = "check") {
+function fixture(type = "check", mode: "quiz" | "explain" = "quiz") {
 	const { id } = chatStore.createChat("Offline lesson");
 	chatStore.saveSettings(id, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
 	chatStore.saveTree(id, { nodes: [{ id: "parity", title: "Parity" }], edges: [], version: 1 });
@@ -60,7 +57,7 @@ function fixture(type = "check") {
 		newUserMessage("Teach me parity."),
 		{ ...tools(fauxToolCall("probe_done", {}, { id: "probe" })), id: "probe-call" },
 		{ id: "probe-result", role: "toolResult", toolCallId: "probe", toolName: "probe_done", content: [], details: { ok: true }, isError: false, timestamp: 1 },
-		{ ...tools(fauxToolCall("quiz", { ...previous, type }, { id: "previous" })), id: "previous-question" },
+		{ ...tools(fauxToolCall(mode, mode === "quiz" ? { ...previous, type } : { type, nodeId: previous.nodeId, question: previous.question, correctAnswer: previous.explanation }, { id: "previous" })), id: "previous-question" },
 	]);
 	return id;
 }
@@ -73,11 +70,11 @@ function post(body: unknown) {
 
 const names = (messages: TranscriptContext["messages"]) => getCurrentTools(messages).map(t => t.name);
 
-async function submit(chatId: string, steps: FauxResponseStep[], provider = "openrouter", deadlineMs?: number) {
+async function submit(chatId: string, steps: FauxResponseStep[], provider = "openrouter", deadlineMs?: number, event: ChatInput = input) {
 	const faux = createFauxCore({ provider });
 	const requests: TranscriptContext["messages"][] = [];
 	faux.setResponses(steps);
-	const response = await handleChatRequest(post({ chatId, input }), opts =>
+	const response = await handleChatRequest(post({ chatId, input: event }), opts =>
 		createTeacherAgent({ chatId, chatStore, jobStore, spawn: () => {} }, {
 			...opts,
 			lessonAnswer: opts.lessonAnswer && { ...opts.lessonAnswer, deadlineMs },
@@ -92,7 +89,7 @@ async function submit(chatId: string, steps: FauxResponseStep[], provider = "ope
 	const saved = chatStore.getChat(chatId)!;
 	const messages = saved.messages;
 	assert.equal(messages.filter(m => m.role === "toolResult" && m.toolCallId === "previous").length, 1);
-	assert.doesNotMatch(wire + JSON.stringify(messages), /"name":"next_question"|Your feedback is already visible/);
+	assert.doesNotMatch(wire + JSON.stringify(messages), /NO_QUESTION|Your feedback is already visible/);
 	assert.equal(needsContinuation(messages), false);
 	return {
 		requests, wire, messages, usageSteps: saved.turns?.at(-1)?.steps.length,
@@ -101,15 +98,45 @@ async function submit(chatId: string, steps: FauxResponseStep[], provider = "ope
 	};
 }
 
-for (const text of [feedback, "You finished the lesson.", "We can pause here.", "Let's repair that first.", "next_question(parity)"]) {
-	test(`prose alone never authorizes another request: ${text}`, async () => {
-		const t = await submit(fixture("predict"), [reply(text), tools(question())]);
-		assert.equal(t.requests.length, 1);
-		assert.equal(t.usageSteps, 1);
+for (const type of ["check", "predict"]) {
+	test(`prose-only feedback after ${type} can deliver a real question without learner nudging`, async () => {
+		const t = await submit(fixture(type), [reply(feedback), tools(question())]);
+		assert.equal(t.requests.length, 2);
+		assert.doesNotMatch(JSON.stringify(t.requests[0]), /next_question|NO_QUESTION/);
+		assert.deepEqual(names(t.requests[1]!), ["quiz"]);
+		assert.match(JSON.stringify(t.requests[1]), /NO_QUESTION/);
+		assert.equal(t.usageSteps, 2);
+		assert.deepEqual(t.prose, [feedback]);
+		assert.equal(t.pending, "next-check");
+		assert.match(t.wire, /"toolCallId":"next-check"/);
+	});
+}
+
+for (const text of ["You finished the lesson.", "We can pause here.", "Let's repair that first.", "What would you try?"]) {
+	test(`a declined check leaves only the original reply: ${text}`, async () => {
+		const t = await submit(fixture(), [reply(text), reply("NO_QUESTION"), tools(question())]);
+		assert.equal(t.requests.length, 2);
+		assert.equal(t.usageSteps, 2);
 		assert.deepEqual(t.prose, [text]);
+		assert.equal(t.messages.length, 6);
 		assert.equal(t.pending, undefined);
 	});
 }
+
+test("Free Recall exposes only explain and accepts a check question", async () => {
+	settingsStore.writeSettings({ version: 1, agent: { tools: { explain: true } } });
+	try {
+		const question = fauxToolCall("explain", {
+			type: "check", nodeId: "parity", question: "Why is four even?", correctAnswer: "It is twice two.",
+		}, { id: "explain-check" });
+		const t = await submit(fixture("check", "explain"), [reply(feedback), tools(question)], "openrouter", undefined, {
+			...input, answer: { ...input.answer, kind: "explain" },
+		});
+		assert.equal(t.requests.length, 2);
+		assert.deepEqual(names(t.requests[1]!), ["explain"]);
+		assert.equal(t.pending, "explain-check");
+	} finally { settingsStore.writeSettings({ version: 1, agent: { tools: { explain: false } } }); }
+});
 
 test("ordinary feedback plus an actual question remains a single request", async () => {
 	const t = await submit(fixture(), [tools(fauxText(feedback), question())]);
@@ -117,44 +144,35 @@ test("ordinary feedback plus an actual question remains a single request", async
 	assert.equal(t.pending, "next-check");
 });
 
-test("only explicit intent authorizes one question of the committed role and node", async () => {
-	const t = await submit(fixture(), [advance(), tools(question())]);
-	assert.equal(t.requests.length, 2);
-	assert.ok(names(t.requests[0]!).includes("next_question"));
-	assert.deepEqual(names(t.requests[1]!), ["quiz"]);
-	assert.equal(t.usageSteps, 2);
-	assert.deepEqual(t.prose, [feedback]);
-	assert.equal(t.pending, "next-check");
-	assert.match(t.wire, /"toolCallId":"next-check"/);
-});
-
 test("other transports keep their native tool contract", async () => {
-	const t = await submit(fixture(), [reply(feedback)], "other-provider");
-	assert.ok(!names(t.requests[0]!).includes("next_question"));
-});
-
-test("a marker alone exposes manual Retry without trying again automatically", async () => {
-	const t = await submit(fixture(), [tools(signal()), tools(question())]);
+	const t = await submit(fixture(), [reply(feedback), tools(question())], "other-provider");
 	assert.equal(t.requests.length, 1);
 	assert.equal(t.pending, undefined);
-	assert.equal(retryDrops(t.messages).size, 1);
 });
 
-test("a missing plan node or multiple intents fail closed", async () => {
-	for (const first of [tools(fauxText(feedback), signal({ ...intent, nodeId: "missing" })), tools(fauxText(feedback), signal(), signal())]) {
+test("empty, truncated, failed and aborted feedback never start a second request", async () => {
+	for (const first of [reply([]), reply("  "), reply(feedback, { stopReason: "length" }),
+		reply(feedback, { stopReason: "error", errorMessage: "failed" }), reply(feedback, { stopReason: "aborted" })]) {
 		const t = await submit(fixture(), [first, tools(question())]);
 		assert.equal(t.requests.length, 1);
 		assert.equal(t.pending, undefined);
 	}
 });
 
+test("a normal validation retry consumes the opportunity; no third model request", async () => {
+	const t = await submit(fixture(), [tools(question({ nodeId: "missing" })), reply(feedback), tools(question())]);
+	assert.equal(t.requests.length, 2);
+	assert.ok(names(t.requests[1]!).includes("plan_init"));
+	assert.equal(t.pending, undefined);
+});
+
 test("reject optional prose, mutations, malformed or mismatched calls without a third request", async () => {
 	for (const invalid of [
-		reply("More feedback"), tools(question({ type: "check" })), tools(question({ nodeId: "other" })),
+		reply("More feedback"), tools(question({ type: "other" })), tools(question({ nodeId: "other" })),
 		tools(question({ question: " " })), tools(question({ options: [] })), tools(question(), question()),
-		tools(fauxText("Another lesson"), question()), tools(fauxToolCall("plan_init", {})), advance(),
+		tools(fauxText("Another lesson"), question()), tools(fauxToolCall("plan_init", {})), reply([], { stopReason: "error", errorMessage: "failed" }),
 	]) {
-		const t = await submit(fixture(), [advance(), invalid, tools(question())]);
+		const t = await submit(fixture(), [reply(feedback), invalid, tools(question())]);
 		assert.equal(t.requests.length, 2);
 		assert.equal(t.pending, undefined);
 		assert.deepEqual(t.prose, [feedback]);
@@ -169,9 +187,9 @@ for (const during of [false, true]) {
 		let status = 0;
 		const interrupt = async () => {
 			status = (await steer(post({ input: { type: "steer", id: "later", text: "Stop now." } }), { params: Promise.resolve({ id }) })).status;
-			return during ? tools(question()) : advance();
+			return during ? tools(question()) : reply(feedback);
 		};
-		const t = await submit(id, [...(during ? [advance()] : []), interrupt, reply("Stopping.")]);
+		const t = await submit(id, [...(during ? [reply(feedback)] : []), interrupt, reply("Stopping.")]);
 		assert.equal(status, 200);
 		assert.equal(t.requests.length, during ? 3 : 2);
 		assert.match(JSON.stringify(t.requests.at(-1)), /Stop now/);
@@ -188,7 +206,7 @@ test("abort or deadline retains feedback even if the provider ignores cancellati
 		let release!: () => void;
 		const gate = new Promise<void>(resolve => { release = resolve; });
 		try {
-			const t = await submit(id, [advance(), async () => {
+			const t = await submit(id, [reply(feedback), async () => {
 				if (abort) runningTurn(id)?.abort();
 				await gate;
 				return tools(question());
