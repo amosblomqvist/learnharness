@@ -18,7 +18,7 @@ const { readSettings, writeSettings } = await import("../src/store/settings.ts")
 const { themeStore, setPendingMigrationTheme } = await import("../src/store/themes.ts");
 const {
 	BUILTIN_THEMES, CURRENT_SETTINGS_VERSION, migrateAppearanceV1, resolveTheme, sanitizeUserSettings,
-	styledThemeVars, themeStyleId,
+	parseHex, resolveStyle, styledThemeVars,
 } = await import("../src/core/index.ts");
 const { appearanceVars, resolveAppearance } = await import("../components/settings/appearance.tsx");
 const { PUT: putSection } = await import("../app/api/settings/[section]/route.ts");
@@ -39,18 +39,30 @@ const disk = () => JSON.parse(fs.readFileSync(SETTINGS_FILE, "utf-8")) as { vers
 const save = () => writeSettings(readSettings()!);
 const themeFiles = () => (fs.existsSync(THEMES_DIR) ? fs.readdirSync(THEMES_DIR).sort() : []);
 
-/** Everything the app puts on <html> for a record: first paint and the
- *  provider's live vars, with the theme resolved the way they resolve it. */
-function rendered(appearance: AppearanceSettings | undefined) {
-	const theme = resolveTheme(appearance?.theme, themeStore.listThemes());
+/** What the app puts on <html> for a theme and the personal settings:
+ *  first paint and the provider's live vars. */
+function look(theme: Theme, appearance: AppearanceSettings | undefined) {
 	return {
-		style: themeStyleId(theme, appearance),
-		firstPaint: styledThemeVars(theme, appearance),
-		live: appearanceVars(resolveAppearance(appearance, theme), theme),
+		style: resolveStyle(theme.style).id,
+		firstPaint: styledThemeVars(theme),
+		live: appearanceVars(resolveAppearance(appearance), theme),
 	};
 }
-/** The v1 look, rendered before any migration ran. */
-const before = (record: unknown) => rendered(sanitizeUserSettings(record)!.appearance);
+/** The same, with the theme resolved the way the app resolves it from a record. */
+const rendered = (appearance: AppearanceSettings | undefined) =>
+	look(resolveTheme(appearance?.theme, themeStore.listThemes()), appearance);
+
+/** The look the v1 record below rendered, spelled out as a theme: the
+ *  oracle every migrated copy must reproduce. */
+const LEGACY_THEME: Theme = {
+	...gruvbox,
+	colors: {
+		...gruvbox.colors, background: parseHex("#101010"), border: parseHex("#333333"), warning: parseHex("#abcdef"),
+		bold: parseHex("#ff0000"), italic: parseHex("#00ff00"),
+	},
+	fonts: { ui: null, reading: "Iowan Old Style" }, headingWeight: 600, sessionNameSerif: false,
+};
+const LEGACY_PERSONAL: AppearanceSettings = { proseFontSize: 18, codeLigatures: true };
 
 const LEGACY = {
 	theme: "gruvbox-dark",
@@ -66,7 +78,7 @@ const LEGACY = {
 describe("settings v1 → v2", () => {
 	it("a read never writes: the v2 view and its copy are served from memory", () => {
 		const record = { version: 1, appearance: LEGACY };
-		const was = before(record);
+		const was = look(LEGACY_THEME, LEGACY_PERSONAL);
 		writeRaw(record);
 		const original = fs.readFileSync(SETTINGS_FILE, "utf-8");
 		const settings = readSettings()!;
@@ -93,7 +105,7 @@ describe("settings v1 → v2", () => {
 
 	it("the first save writes the copy named after the preset, then the v2 record; the screen is identical", () => {
 		const record = { version: 1, appearance: LEGACY };
-		const was = before(record);
+		const was = look(LEGACY_THEME, LEGACY_PERSONAL);
 		writeRaw(record);
 		save();
 		assert.equal(disk().version, 2);
@@ -135,7 +147,7 @@ describe("settings v1 → v2", () => {
 	it("a different theme already holding the id pushes the copy to the next suffix", () => {
 		themeStore.writeTheme("gruvbox-dark-custom", { ...gruvbox, name: "Gruvbox Dark (custom)", basedOn: null });
 		const record = { version: 1, appearance: LEGACY };
-		const was = before(record);
+		const was = look(LEGACY_THEME, LEGACY_PERSONAL);
 		writeRaw(record);
 		save();
 		const settings = readSettings()!;
@@ -149,7 +161,7 @@ describe("settings v1 → v2", () => {
 		const mine: Theme = { ...gruvbox, id: "my-gruvbox", builtin: false, name: "My Gruvbox", basedOn: "gruvbox-dark" };
 		themeStore.writeTheme(mine.id, mine);
 		const record = { version: 1, appearance: { theme: "my-gruvbox", colors: { accent: "#123456" } } };
-		const was = before(record);
+		const was = look({ ...mine, colors: { ...mine.colors, accent: parseHex("#123456") } }, undefined);
 		writeRaw(record);
 		save();
 		const settings = readSettings()!;
@@ -173,9 +185,11 @@ describe("settings v1 → v2", () => {
 		const saved = disk();
 		assert.equal(saved.version, 1);
 		assert.equal(saved.appearance!.theme, "gruvbox-dark");
-		assert.equal(saved.appearance!.background, "#101010");
+		for (const key of ["style", "background", "colors", "fontFamily", "sessionNameSerif", "mdRendering"] as const) {
+			assert.deepEqual(saved.appearance![key], (LEGACY as Record<string, unknown>)[key], `${key} stays on disk verbatim`);
+		}
 		assert.equal(saved.appearance!.proseFontSize, 20);
-		const was = before({ version: 1, appearance: { ...LEGACY, proseFontSize: 20 } });
+		const was = look(LEGACY_THEME, { proseFontSize: 20, codeLigatures: true });
 		assert.deepEqual(rendered(readSettings()!.appearance), was, "still the same look from memory");
 
 		fs.rmSync(THEMES_DIR);
@@ -187,9 +201,10 @@ describe("settings v1 → v2", () => {
 		assert.deepEqual(rendered(migrated.appearance), was);
 	});
 
-	it("a v2 record is never migrated again, even with look keys", () => {
-		writeSettings({ version: 2, appearance: { theme: "default", background: "#101010" } });
-		assert.deepEqual(readSettings()!.appearance, { theme: "default", background: "#101010" });
+	it("a v2 record is never migrated again: stray look keys are not read", () => {
+		writeRaw({ version: 2, appearance: { theme: "default", background: "#101010" } });
+		assert.deepEqual(readSettings()!.appearance, { theme: "default" });
+		assert.deepEqual(rendered(readSettings()!.appearance), look(resolveTheme("default"), { theme: "default" }));
 		save();
 		assert.deepEqual(themeFiles(), []);
 	});

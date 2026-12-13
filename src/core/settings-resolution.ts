@@ -199,10 +199,8 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 	const agent = record?.agent ?? {};
 	const modelsSection = record?.models ?? {};
 	const appearance = record?.appearance ?? {};
-	const md = appearance.mdRendering ?? {};
 	const graph = record?.graph ?? {};
 	const factoryAppearance = FACTORY_SETTINGS.appearance;
-	const factoryMd = factoryAppearance.mdRendering;
 	const models = {} as Record<BackgroundModelRole, EffectiveModelSpec | undefined>;
 	for (const role of BACKGROUND_MODEL_ROLES) {
 		models[role] = resolveModelSpec(role, agent.models?.[role], modelsSection);
@@ -230,21 +228,11 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 		},
 		appearance: {
 			theme: appearance.theme ?? factoryAppearance.theme,
-			style: appearance.style ?? factoryAppearance.style,
-			background: appearance.background ?? factoryAppearance.background,
-			colors: appearance.colors ?? factoryAppearance.colors,
-			fontFamily: appearance.fontFamily ?? factoryAppearance.fontFamily,
 			proseFontSize: appearance.proseFontSize ?? factoryAppearance.proseFontSize,
 			codeLigatures: appearance.codeLigatures ?? factoryAppearance.codeLigatures,
-			sessionNameSerif: appearance.sessionNameSerif ?? factoryAppearance.sessionNameSerif,
 			transcriptMaxWidth: appearance.transcriptMaxWidth ?? factoryAppearance.transcriptMaxWidth,
 			adaptiveQuestions: appearance.adaptiveQuestions ?? factoryAppearance.adaptiveQuestions,
 			compactSessionList: appearance.compactSessionList ?? factoryAppearance.compactSessionList,
-			mdRendering: {
-				headingWeight: md.headingWeight ?? factoryMd.headingWeight,
-				boldColor: md.boldColor ?? factoryMd.boldColor,
-				italicColor: md.italicColor ?? factoryMd.italicColor,
-			},
 			expandByDefault: resolveExpandByDefault(appearance.expandByDefault),
 		},
 		graph: {

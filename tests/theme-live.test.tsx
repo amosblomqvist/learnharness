@@ -2,7 +2,7 @@ import React, { act } from "react";
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { parseHTML } from "linkedom";
-import { BUILTIN_THEMES, DEFAULT_THEME, type AppearanceSettings, type GraphSnapshot, type Theme } from "../src/core/index.ts";
+import { BUILTIN_THEMES, DEFAULT_THEME, parseHex, type AppearanceSettings, type GraphSnapshot, type Theme } from "../src/core/index.ts";
 import { AppearanceProvider, useAppearance } from "../components/settings/appearance.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { ServerEventsProvider } from "../components/server-events.tsx";
@@ -19,6 +19,7 @@ it("same-mode theme/override changes feed new paint to the mounted graph without
 		positions: { n1: { x: 10, y: 20 } },
 	} as unknown as GraphSnapshot;
 	let graphReads = 0;
+	const customs: Theme[] = [];
 	let failGraphRead = false;
 	const globals = {
 		window: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement,
@@ -33,7 +34,7 @@ it("same-mode theme/override changes feed new paint to the mounted graph without
 		}),
 		fetch: async (input: unknown) => {
 			switch (String(input)) {
-				case "/api/themes": return Response.json({ themes: BUILTIN_THEMES });
+				case "/api/themes": return Response.json({ themes: [...BUILTIN_THEMES, ...customs] });
 				case "/api/graph": graphReads++; return failGraphRead ? Response.json({ error: "Unavailable" }, { status: 503 }) : Response.json(snapshot);
 				case "/api/graph/render-settings": return Response.json({});
 				case "/api/graph/status": return Response.json({ runs: [] });
@@ -78,7 +79,9 @@ it("same-mode theme/override changes feed new paint to the mounted graph without
 		assert.ok(feeds.length > count, "dark→dark palette switching refreshes captured canvas paint");
 		assert.equal(feeds.at(-1)!.colors.node, gruvbox.colors.text);
 		assert.equal(feeds.at(-1)!.colors.edge, gruvbox.colors.textMuted);
-		await act(async () => live.onAppearanceChange({ theme: gruvbox.id, colors: { text: "#123456", textMuted: "#654321" } }));
+		customs.push({ ...gruvbox, id: "gruvbox-ink", name: "Gruvbox Ink", builtin: false, basedOn: gruvbox.id, colors: { ...gruvbox.colors, text: parseHex("#123456"), textMuted: parseHex("#654321") } });
+		await act(async () => live.refreshThemes());
+		await act(async () => live.onAppearanceChange({ theme: "gruvbox-ink" }));
 		assert.equal(feeds.at(-1)!.colors.hoverText, "#123456");
 		assert.equal(feeds.at(-1)!.colors.label, "#654321");
 		assert.equal(new Set(renderers).size, 1, "palette changes preserve the renderer/camera instance");
@@ -103,27 +106,32 @@ it("same-mode theme/override changes feed new paint to the mounted graph without
 
 it("a server palette refresh cannot overwrite newer live colors or mode; typography resets still clear inline overrides", async () => {
 	const dom = parseHTML("<html><body><div id='root'></div></body></html>");
+	const dawn = BUILTIN_THEMES.find(theme => theme.id === "rose-pine-dawn")!;
+	const inked: Theme = {
+		...dawn, id: "dawn-ink", name: "Dawn Ink", builtin: false, basedOn: dawn.id, sessionNameSerif: false,
+		colors: { ...dawn.colors, text: parseHex("#123456") }, fonts: { ui: null, reading: "Georgia" },
+	};
 	const globals = { window: dom.window, document: dom.document, IS_REACT_ACT_ENVIRONMENT: true,
-		fetch: async () => Response.json({ themes: BUILTIN_THEMES }) };
+		fetch: async () => Response.json({ themes: [...BUILTIN_THEMES, inked] }) };
 	const saved = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
 	for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
 	const { createRoot } = await import("react-dom/client");
 	const root = createRoot(document.getElementById("root")!);
 	let live!: ReturnType<typeof useAppearance>;
 	function Probe() { live = useAppearance(); return null; }
-	const dawn = BUILTIN_THEMES.find(theme => theme.id === "rose-pine-dawn")!;
 	const render = (initialAppearance: AppearanceSettings, initialTheme = DEFAULT_THEME) => root.render(
 		<AppearanceProvider initialAppearance={initialAppearance} initialTheme={initialTheme}><Probe /></AppearanceProvider>,
 	);
 	try {
 		await act(async () => render({}));
-		await act(async () => live.onAppearanceChange({ theme: dawn.id, colors: { text: "#123456" }, fontFamily: "Georgia", sessionNameSerif: false }));
+		await act(async () => live.refreshThemes());
+		await act(async () => live.onAppearanceChange({ theme: inked.id }));
 		assert.equal(document.documentElement.style.getPropertyValue("--foreground"), "#123456");
 		// Simulate <html> rewritten by a refreshed layout before provider effects.
 		document.documentElement.className = "dark";
 		document.documentElement.removeAttribute("data-style");
 		document.documentElement.style.setProperty("--foreground", "#111111");
-		await act(async () => render({ colors: { text: "#111111" } }, { ...DEFAULT_THEME, mode: "light" }));
+		await act(async () => render({}, { ...DEFAULT_THEME, mode: "light" }));
 		assert.equal(document.documentElement.classList.contains("light"), true);
 		assert.equal(document.documentElement.getAttribute("data-style"), "default");
 		assert.equal(document.documentElement.style.getPropertyValue("--foreground"), "#123456");

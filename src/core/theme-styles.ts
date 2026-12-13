@@ -1,11 +1,10 @@
 /**
  * THEME STYLES: the shape of the UI (radii, lines, depth, motion, fonts),
  * independent of the color palette in themes.ts. A theme file names one in
- * `style`; a legacy `appearance.style` still wins. Pure and browser-safe.
+ * `style`. Pure and browser-safe.
  */
 
-import type { AppearanceSettings } from "./settings.ts";
-import { effectiveColors, isThemeStyle, themeVars, type ThemeFile, type ThemeMode, type ThemeStyle } from "./themes.ts";
+import { isThemeStyle, themeVars, type ThemeFile, type ThemeMode, type ThemeStyle } from "./themes.ts";
 
 /** Each key is set on <html> as `--lh-<key>`. */
 export const STYLE_TOKEN_KEYS = [
@@ -43,7 +42,7 @@ export interface StyleDef {
 	name: string;
 	tokens: StyleTokens;
 	/** CSS font-family values; null keeps the stylesheet's. The user's
-	 *  `appearance.fontFamily` wins over `prose`. */
+	 *  The theme's reading font wins over `prose`. */
 	fonts: { ui: string | null; prose: string | null };
 	/** Color variables this style changes, computed from the palette's. */
 	deriveColors?: (vars: Record<string, string>, mode: ThemeMode) => Record<string, string>;
@@ -102,16 +101,8 @@ export const BUNDLED_READING_FONTS: Readonly<Record<string, string>> = {
 	"JetBrains Mono": "var(--font-jetbrains)",
 };
 
-/** The legacy record keys that still override the theme's look while the
- *  old Settings UI writes them (deleted with it). */
-export type LookOverrides = Pick<
-	AppearanceSettings,
-	"background" | "colors" | "mdRendering" | "fontFamily" | "sessionNameSerif" | "style"
->;
-
-/** What the theme (or, while they exist, the legacy record keys) decide
- *  about the look. THE one resolution point: first paint, the provider
- *  and every font reader go through it. */
+/** What the theme decides about the look. THE one resolution point:
+ *  first paint, the provider and every font reader go through it. */
 export interface ResolvedLook {
 	style: ThemeStyle;
 	readingFont: string | null;
@@ -120,23 +111,14 @@ export interface ResolvedLook {
 	headingWeight: number;
 }
 
-export function resolveLook(theme: ThemeFile, legacy: LookOverrides | undefined): ResolvedLook {
+export function resolveLook(theme: ThemeFile): ResolvedLook {
 	return {
-		style: resolveStyle(legacy?.style ?? theme.style).id,
-		readingFont: legacy?.fontFamily || theme.fonts.reading,
+		style: resolveStyle(theme.style).id,
+		readingFont: theme.fonts.reading,
 		uiFont: theme.fonts.ui,
-		sessionNameSerif: legacy?.sessionNameSerif ?? theme.sessionNameSerif,
-		headingWeight: legacy?.mdRendering?.headingWeight ?? theme.headingWeight,
+		sessionNameSerif: theme.sessionNameSerif,
+		headingWeight: theme.headingWeight,
 	};
-}
-
-/** The style on screen: the theme's, unless the legacy record still
- *  names one in `appearance.style`. */
-export function themeStyleId(
-	theme: Pick<ThemeFile, "style">,
-	appearance: Pick<AppearanceSettings, "style"> | undefined,
-): ThemeStyle {
-	return resolveStyle(appearance?.style ?? theme.style).id;
 }
 
 function quoteFamily(name: string): string {
@@ -147,11 +129,10 @@ function quoteFamily(name: string): string {
  *  source for both the server's first paint and the live provider. */
 export function styledThemeVars(
 	theme: ThemeFile,
-	appearance: LookOverrides | undefined,
-	style: StyleDef = THEME_STYLES[themeStyleId(theme, appearance)],
+	style: StyleDef = THEME_STYLES[resolveStyle(theme.style).id],
 ): Record<string, string> {
-	const look = resolveLook(theme, appearance);
-	const colors = themeVars(effectiveColors(theme, appearance), theme.mode);
+	const look = resolveLook(theme);
+	const colors = themeVars(theme.colors, theme.mode);
 	const vars = { ...colors, ...style.deriveColors?.(colors, theme.mode) };
 	for (const key of STYLE_TOKEN_KEYS) vars[`--lh-${key}`] = style.tokens[key];
 	if (look.uiFont) {

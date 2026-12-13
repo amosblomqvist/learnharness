@@ -52,7 +52,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 	// at the same reference width. The card stays full transcript width:
 	// the answer column keeps the question card's width, the question takes
 	// the rest. Measured once, the first time the card nears the screen.
-	const { appearance } = useAppearance();
+	const { appearance, activeTheme } = useAppearance();
 	const cardRef = useRef<HTMLDivElement>(null);
 	const questionColRef = useRef<HTMLDivElement>(null);
 	const questionTextRef = useRef<HTMLDivElement>(null);
@@ -86,7 +86,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 		ro.observe(card);
 		return () => ro.disconnect();
 	}, [adaptable, near]);
-	const fontKey = layoutFontKey(appearance);
+	const fontKey = layoutFontKey(appearance, activeTheme);
 	const geometry = questionCardGeometry(rem);
 	const request: QuestionLayoutRequest | null = adaptable && near && cardInner > 0
 		? { available: cardInner, base: geometry.base, floor: geometry.floor, key: fontKey }

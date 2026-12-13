@@ -166,13 +166,13 @@ function persistV2(settings: UserSettings): UserSettings {
 		const old = isRecord(disk.appearance) ? disk.appearance : {};
 		const appearance: Record<string, unknown> = { ...settings.appearance };
 		for (const key of LEGACY_LOOK_KEYS) {
-			if (old[key] !== undefined && appearance[key] === undefined) appearance[key] = old[key];
+			if (old[key] !== undefined) appearance[key] = old[key];
 		}
 		if (appearance.theme === copy.id) {
 			if (old.theme === undefined) delete appearance.theme;
 			else appearance.theme = old.theme;
 		}
-		return sanitizeUserSettings({ ...settings, version: rawVersion(disk), appearance }) ?? settings;
+		return { ...settings, version: rawVersion(disk), appearance };
 	}
 }
 

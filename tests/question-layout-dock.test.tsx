@@ -358,10 +358,12 @@ test("geometry follows the root font size; text-metric styles are part of the la
 	assert.equal(dockContainerMax(1330, 16, null), 1314);
 	assert.equal(dockContainerMax(1330, 20, null), 1310);
 	assert.equal(dockContainerMax(1330, 20, 46), 920, "a set width caps in rem");
-	const a = { fontFamily: null, proseFontSize: 16, codeLigatures: true, mdRendering: { headingWeight: 600 } };
-	assert.notEqual(layoutFontKey(a), layoutFontKey({ ...a, codeLigatures: false }));
-	assert.notEqual(layoutFontKey(a), layoutFontKey({ ...a, mdRendering: { headingWeight: 700 } }));
-	assert.notEqual(layoutFontKey(a), layoutFontKey({ ...a, proseFontSize: 18 }));
+	const a = { proseFontSize: 16, codeLigatures: true };
+	const t = { fonts: { reading: null }, headingWeight: 600 };
+	assert.notEqual(layoutFontKey(a, t), layoutFontKey({ ...a, codeLigatures: false }, t));
+	assert.notEqual(layoutFontKey(a, t), layoutFontKey(a, { ...t, headingWeight: 700 }));
+	assert.notEqual(layoutFontKey(a, t), layoutFontKey(a, { ...t, fonts: { reading: "Georgia" } }));
+	assert.notEqual(layoutFontKey(a, t), layoutFontKey({ ...a, proseFontSize: 18 }, t));
 });
 
 test("the trigger measures the stacked card's own box model; columns use theirs", () => {

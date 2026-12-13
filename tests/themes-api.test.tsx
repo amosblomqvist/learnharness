@@ -25,7 +25,7 @@ const { PUT: putSection } = await import("../app/api/settings/[section]/route.ts
 const { GET: getThemes, POST: postTheme } = await import("../app/api/themes/route.ts");
 const { DELETE: deleteTheme, PATCH: patchRoute } = await import("../app/api/themes/[id]/route.ts");
 const { readSettingsRecord, writeSettingsRecord, readThemeBoot, themeStore } = await import("../src/server/index.ts");
-const { BUILTIN_THEMES, exportThemeFile, styledThemeVars } = await import("../src/core/index.ts");
+const { BUILTIN_THEMES, styledThemeVars } = await import("../src/core/index.ts");
 const { AppearanceProvider, appearanceVars, resolveAppearance } = await import("../components/settings/appearance.tsx");
 const { AppearanceSection } = await import("../components/settings/appearance-section.tsx");
 type Theme = import("../src/core/index.ts").Theme;
@@ -77,7 +77,7 @@ const ayu = {
 
 describe("picking a preset recolors the app", () => {
 	it("a v1 background override lives in the Default copy; picking Latte paints Latte", async () => {
-		writeSettingsRecord({ version: 1, appearance: { background: "#101010" } });
+		fs.writeFileSync(SETTINGS_FILE, JSON.stringify({ version: 1, appearance: { background: "#101010" } }));
 		assert.equal(readSettingsRecord()!.appearance!.theme, "default-custom");
 		assert.equal(readThemeBoot().theme.colors.background, "#101010");
 		// The theme grid composes the whole section with the new id.
@@ -85,7 +85,6 @@ describe("picking a preset recolors the app", () => {
 		assert.equal(res.status, 200);
 		const stored = readSettingsRecord()!.appearance!;
 		assert.equal(stored.theme, "catppuccin-latte");
-		assert.equal(stored.background, undefined);
 
 		const html = renderSection();
 		assert.ok(pressed(html, "catppuccin-latte"));
@@ -93,7 +92,7 @@ describe("picking a preset recolors the app", () => {
 
 		const { theme } = readThemeBoot();
 		assert.equal(theme.mode, "light");
-		const vars = appearanceVars(resolveAppearance(stored, theme), theme);
+		const vars = appearanceVars(resolveAppearance(stored), theme);
 		assert.equal(vars["--background"], latte.colors.background);
 		assert.equal(vars["--card"], latte.colors.surface);
 		assert.equal(vars["--foreground"], latte.colors.text);
@@ -103,14 +102,14 @@ describe("picking a preset recolors the app", () => {
 	for (const missing of ["deleted", "malformed"]) {
 		it(`an active ${missing} custom theme heals to Default while other appearance edits save`, async () => {
 			await post(ayu);
-			await put("appearance", { theme: "my-ayu", background: "#123456", codeLigatures: true });
+			await put("appearance", { theme: "my-ayu", codeLigatures: true });
 			if (missing === "deleted") fs.unlinkSync(path.join(THEMES_DIR, "my-ayu.json"));
 			else fs.writeFileSync(path.join(THEMES_DIR, "my-ayu.json"), "{truncated");
 			assert.equal(readThemeBoot().theme.id, "default");
 			const res = await put("appearance", { ...readSettingsRecord()!.appearance, proseFontSize: 20 });
 			assert.equal(res.status, 200);
 			assert.deepEqual(readSettingsRecord()!.appearance, {
-				theme: "default", background: "#123456", codeLigatures: true, proseFontSize: 20,
+				theme: "default", codeLigatures: true, proseFontSize: 20,
 			});
 			assert.equal((await put("appearance", { theme: "another-missing" })).status, 400, "new unknown selections still fail");
 		});
@@ -185,15 +184,15 @@ describe("importing a theme file makes it a selectable card; a bad file leaves n
 });
 
 describe("removing the active custom theme falls back to Default without losing anything else", () => {
-	it("file gone, record on default, the warning override intact", async () => {
+	it("file gone, record on default, the other settings intact", async () => {
 		await post(ayu);
-		await put("appearance", { theme: "my-ayu", colors: { warning: "#123456" } });
+		await put("appearance", { theme: "my-ayu", proseFontSize: 18 });
 		const res = await del("my-ayu");
 		assert.equal(res.status, 200);
 		assert.ok(!fs.existsSync(path.join(THEMES_DIR, "my-ayu.json")));
 		const stored = readSettingsRecord()!.appearance!;
 		assert.equal(stored.theme, "default");
-		assert.deepEqual(stored.colors, { warning: "#123456" });
+		assert.equal(stored.proseFontSize, 18);
 		assert.ok(pressed(renderSection(), "default"));
 	});
 
@@ -204,18 +203,17 @@ describe("removing the active custom theme falls back to Default without losing 
 });
 
 describe("export reflects what I see", () => {
-	it("Mocha + a warning override exports Mocha's 12 with that warning, and re-imports to the same vars", async () => {
-		const appearance: AppearanceSettings = { theme: "catppuccin-mocha", colors: { warning: "#fab387" } };
-		await put("appearance", appearance);
-		const exported = exportThemeFile(readThemeBoot().theme, readSettingsRecord()!.appearance);
-		const { id: _id, builtin: _builtin, ...file } = mocha;
-		assert.deepEqual(exported, { ...file, colors: { ...mocha.colors, warning: "#fab387" } });
+	it("an edited theme exports its 12 colors with the edit, and re-imports to the same vars", async () => {
+		const edited = (await (await patch("catppuccin-mocha", { colors: { warning: "#fab387" } })).json()) as { theme: Theme };
+		const { id: _id, builtin: _builtin, ...file } = readThemeBoot().theme;
+		assert.equal(file.colors.warning, "#fab387");
+		assert.deepEqual(file, { ...file, colors: { ...mocha.colors, warning: "#fab387" }, name: edited.theme.name, basedOn: "catppuccin-mocha" });
 
-		const res = await post(exported);
+		const res = await post(file);
 		assert.equal(res.status, 201);
 		const { theme } = (await res.json()) as { theme: Theme };
-		assert.equal(theme.id, "catppuccin-mocha-2", "the preset's id stays reserved");
-		assert.deepEqual(styledThemeVars(theme, undefined), readThemeBoot().vars);
+		assert.notEqual(theme.id, edited.theme.id, "the import never overwrites the edited copy");
+		assert.deepEqual(styledThemeVars(theme), readThemeBoot().vars);
 	});
 });
 
@@ -231,7 +229,7 @@ describe("first paint matches the live provider", () => {
 		const { theme: saved } = (await created.json()) as { theme: Theme };
 		await put("appearance", { theme: saved.id } satisfies AppearanceSettings);
 		const boot = readThemeBoot();
-		const live = appearanceVars(resolveAppearance({ theme: saved.id }, saved), saved);
+		const live = appearanceVars(resolveAppearance({ theme: saved.id }), saved);
 		assert.deepEqual(Object.fromEntries(Object.entries(live).filter(([name]) => name in boot.vars)), boot.vars);
 		for (const name of ["--font-ui", "--font-prose", "--font-title", "--lh-heading-weight"]) assert.ok(name in boot.vars, name);
 		assert.equal(boot.vars["--lh-heading-weight"], "600");
@@ -278,7 +276,10 @@ describe("a border colour survives export and import", () => {
 			globalThis.fetch = originalFetch;
 		}
 	}
-	const exportNow = () => exportThemeFile(readThemeBoot().theme, readSettingsRecord()!.appearance);
+	const exportNow = () => {
+		const { id: _id, builtin: _builtin, ...file } = readThemeBoot().theme;
+		return file;
+	};
 	const borderVar = () => {
 		const { theme, vars } = readThemeBoot();
 		assert.equal(theme.mode, "dark");
@@ -291,15 +292,14 @@ describe("a border colour survives export and import", () => {
 		return imported;
 	};
 
-	it("with an override, the export carries its hex and the imported theme paints it with no override of mine", async () => {
-		await put("appearance", { theme: "catppuccin-mocha", colors: { border: "#ff0000" } });
+	it("with an edited border, the export carries its hex and the imported theme paints it", async () => {
+		assert.equal((await patch("catppuccin-mocha", { colors: { border: "#ff0000" } })).status, 201);
 		const exported = exportNow();
 		assert.equal(exported.colors.border, "#ff0000");
 
 		writeSettingsRecord({ version: 1, appearance: { theme: "catppuccin-mocha" } });
 		const imported = await importAndPick(exported);
 		assert.equal(imported.colors.border, "#ff0000");
-		assert.equal(readSettingsRecord()!.appearance!.colors, undefined, "import never writes an override");
 		assert.equal(borderVar(), "#ff0000");
 	});
 
@@ -310,10 +310,11 @@ describe("a border colour survives export and import", () => {
 		assert.equal(borderVar(), ayu.colors.border);
 	});
 
-	it("importing keeps the border override I already have", async () => {
-		await put("appearance", { theme: "catppuccin-mocha", colors: { border: "#00ff00" } });
+	it("importing keeps the active theme and its edited border", async () => {
+		assert.equal((await patch("catppuccin-mocha", { colors: { border: "#00ff00" } })).status, 201);
+		const activeId = active();
 		await importThroughSettings({ ...ayu, borderOverride: true });
-		assert.deepEqual(readSettingsRecord()!.appearance!.colors, { border: "#00ff00" });
+		assert.equal(active(), activeId);
 		assert.equal(borderVar(), "#00ff00");
 	});
 

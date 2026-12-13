@@ -14,7 +14,6 @@
  * combination).
  */
 
-import type { AppearanceSettings } from "./settings.ts";
 
 /** The variant on screen: the `dark`/`light` class on <html>. */
 export type ThemeMode = "dark" | "light";
@@ -58,29 +57,9 @@ export function isThemeStyle(value: unknown): value is ThemeStyle {
 /** The theme file format this build writes; newer files are refused. */
 export const THEME_FILE_FORMAT = 2;
 /** What a format-1 file and a preset get: the factory heading weight
- *  (settings.ts mdRendering.headingWeight) and serif session names. */
+ *  (900) and serif session names. */
 export const DEFAULT_HEADING_WEIGHT = 900;
 export const DEFAULT_SESSION_NAME_SERIF = true;
-
-/** The keys whose override lives in `appearance.colors` — the other three
- *  keep their pre-theme homes (`background`, `mdRendering.boldColor` and
- *  `mdRendering.italicColor`). */
-export const COLOR_OVERRIDE_KEYS = [
-	"surface",
-	"border",
-	"text",
-	"textMuted",
-	"accent",
-	"code",
-	"error",
-	"success",
-	"warning",
-] as const;
-
-/** A key whose override lives in `appearance.colors`. */
-export type ColorOverrideKey = (typeof COLOR_OVERRIDE_KEYS)[number];
-/** `appearance.colors`: hex wins over the theme; null/absent = the theme's color. */
-export type AppearanceColorOverrides = Partial<Record<ColorOverrideKey, string | null>>;
 
 /** The file / JSON shape (import, export and THEMES_DIR), format 2. */
 export interface ThemeFile {
@@ -326,26 +305,6 @@ export function resolveTheme(id: string | null | undefined, customs: readonly Th
 	return BUILTIN_THEMES.find((t) => t.id === id) ?? customs.find((t) => t.id === id) ?? DEFAULT_THEME;
 }
 
-/** The single place the two override homes merge onto the theme: the
- *  legacy keys (`background`, `mdRendering.boldColor/italicColor`) and
- *  `colors`. A null/absent override = the theme's color; a border
- *  override is a hex, so it wins over the theme's "auto" too. */
-export function effectiveColors(
-	theme: ThemeFile,
-	appearance: Pick<AppearanceSettings, "background" | "colors" | "mdRendering"> | undefined,
-): ThemeColors {
-	const out: ThemeColors = { ...theme.colors };
-	if (!appearance) return out;
-	if (isHex(appearance.background)) out.background = appearance.background;
-	if (isHex(appearance.mdRendering?.boldColor)) out.bold = appearance.mdRendering.boldColor;
-	if (isHex(appearance.mdRendering?.italicColor)) out.italic = appearance.mdRendering.italicColor;
-	for (const key of COLOR_OVERRIDE_KEYS) {
-		const v = appearance.colors?.[key];
-		if (isHex(v)) out[key] = v;
-	}
-	return out;
-}
-
 /** Shift every channel by `add`, clamped to 0–255 (always #rrggbb out). */
 export function shiftHex(hex: string, add: number): string {
 	const n = hex.length === 4
@@ -395,22 +354,5 @@ export function themeVars(c: ThemeColors, mode: ThemeMode): Record<string, strin
 		"--lh-error": c.error,
 		"--lh-success": c.success,
 		"--lh-warning": c.warning,
-	};
-}
-
-/** Export: the active theme with every override applied — importing the
- *  file back reproduces exactly what is on screen (a user border override
- *  lands in `colors.border` as its hex). */
-export function exportThemeFile(theme: ThemeFile, appearance: AppearanceSettings | undefined): ThemeFile {
-	return {
-		format: THEME_FILE_FORMAT,
-		name: theme.name,
-		mode: theme.mode,
-		colors: effectiveColors(theme, appearance),
-		style: theme.style,
-		fonts: { ...theme.fonts },
-		headingWeight: theme.headingWeight,
-		sessionNameSerif: theme.sessionNameSerif,
-		basedOn: theme.basedOn,
 	};
 }

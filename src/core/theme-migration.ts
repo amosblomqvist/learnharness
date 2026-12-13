@@ -14,7 +14,6 @@
  */
 
 import {
-	COLOR_OVERRIDE_KEYS,
 	isBuiltinThemeId,
 	isHex,
 	isThemeStyle,
@@ -27,6 +26,10 @@ import {
 
 /** The v1 appearance keys that described the look. v2 records have none. */
 export const LEGACY_LOOK_KEYS = ["style", "background", "colors", "fontFamily", "sessionNameSerif", "mdRendering"] as const;
+
+/** The v1 `appearance.colors` keys (the other three colors lived in
+ *  `background` and `mdRendering.boldColor/italicColor`). */
+const V1_COLOR_KEYS = ["surface", "border", "text", "textMuted", "accent", "code", "error", "success", "warning"] as const;
 
 /** The theme copy a migration selects: `onDisk` = an identical file with
  *  this id already exists (an earlier run, or another device), so nothing
@@ -69,7 +72,7 @@ function fold(active: Theme, a: Record<string, unknown>): ThemeFile {
 	if (isHex(md.boldColor)) colors.bold = md.boldColor;
 	if (isHex(md.italicColor)) colors.italic = md.italicColor;
 	const c = isObject(a.colors) ? a.colors : {};
-	for (const key of COLOR_OVERRIDE_KEYS) {
+	for (const key of V1_COLOR_KEYS) {
 		const v = c[key];
 		if (isHex(v)) colors[key] = v;
 	}

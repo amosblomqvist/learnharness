@@ -2,12 +2,12 @@
  * THE FIRST-PAINT THEME (theme wave, 2026-11-04): what app/layout.tsx puts
  * on <html> before any client code runs — the record's appearance, the
  * active theme (a preset or an imported file; Default when the id is gone)
- * and its color variables with every override applied. Read the record
+ * and its color variables. Read the record
  * and only the selected custom file (the layout calls connection()
  * first, so this never bakes into a prerender).
  */
 
-import { isBuiltinThemeId, resolveTheme, themeStyleId, styledThemeVars, type AppearanceSettings, type Theme, type ThemeStyle } from "../core";
+import { isBuiltinThemeId, resolveTheme, resolveStyle, styledThemeVars, type AppearanceSettings, type Theme, type ThemeStyle } from "../core";
 import { themeStore } from "../store/themes.ts";
 import { readSettings } from "../store/settings.ts";
 
@@ -27,5 +27,5 @@ export function readThemeBoot(): ThemeBoot {
 	const id = appearance?.theme;
 	const custom = id && !isBuiltinThemeId(id) ? themeStore.readTheme(id) : null;
 	const theme = resolveTheme(id, custom ? [custom] : []);
-	return { appearance, theme, style: themeStyleId(theme, appearance), vars: styledThemeVars(theme, appearance) };
+	return { appearance, theme, style: resolveStyle(theme.style).id, vars: styledThemeVars(theme) };
 }

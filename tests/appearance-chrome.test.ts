@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { after, beforeEach, it } from "node:test";
-import { BUILTIN_THEMES, DEFAULT_THEME, effectiveColors, resolveTheme, sanitizeThemeFile, THEME_COLOR_KEYS } from "../src/core/themes.ts";
+import { BUILTIN_THEMES, DEFAULT_THEME, resolveTheme, sanitizeThemeFile, THEME_COLOR_KEYS } from "../src/core/themes.ts";
 
 const require = createRequire(import.meta.url);
 const { PRESET_APPEARANCE, COLOR_KEYS, normalizeAppearance, themeSourceFor, serverDataDir, readAppearance, chromeColors } = require("../electron/appearance-chrome.cjs");
@@ -20,7 +20,7 @@ it("native boot projection stays identical to every core preset and its color vo
 		assert.deepEqual(PRESET_APPEARANCE[theme.id], { mode: theme.mode, background: theme.colors.background });
 		for (const background of [undefined, "#101010", "#fff"]) {
 			record({ theme: theme.id, background });
-			assert.deepEqual(readAppearance(data), { mode: theme.mode, background: effectiveColors(theme, { background }).background });
+			assert.deepEqual(readAppearance(data), { mode: theme.mode, background: background ?? theme.colors.background });
 		}
 	}
 });

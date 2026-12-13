@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { appearanceVars, resolveAppearance, staleVarNames } from "../components/settings/appearance.tsx";
-import { BUILTIN_THEMES, DEFAULT_THEME } from "../src/core";
+import { BUILTIN_THEMES, DEFAULT_THEME, parseHex, type Theme } from "../src/core";
 import {
 	composePromptSwitch,
 	composeSearchEngine,
@@ -29,31 +29,25 @@ const mocha = BUILTIN_THEMES.find((t) => t.id === "catppuccin-mocha")!;
 describe("resolveAppearance — delta over factory", () => {
 
 	it("explicit deltas win field-by-field", () => {
-		const a = resolveAppearance({ proseFontSize: 20, fontFamily: "Iowan Old Style", theme: "rose-pine" });
+		const a = resolveAppearance({ proseFontSize: 20, theme: "rose-pine" });
 		assert.equal(a.proseFontSize, 20);
-		assert.equal(a.fontFamily, "Iowan Old Style");
 		assert.equal(a.theme, "rose-pine");
-		assert.equal(a.background, null);
+		assert.equal(a.codeLigatures, false);
 	});
 });
 
 describe("appearanceVars — the mapping the provider applies", () => {
 
 
-	it("full delta: every knob lands on its token, overrides over the theme", () => {
-		const vars = appearanceVars(
-			resolveAppearance({
-				background: "#101820",
-				colors: { warning: "#fab387" },
-				fontFamily: "Georgia",
-				proseFontSize: 18,
-				sessionNameSerif: false,
-				mdRendering: { headingWeight: 700, boldColor: "#ff0000", italicColor: "#00ff00" },
-			}),
-			mocha,
-		);
+	it("the active theme decides the look: colors, fonts, heading weight and title face land on their tokens", () => {
+		const theme: Theme = {
+			...mocha, headingWeight: 700, sessionNameSerif: false,
+			colors: { ...mocha.colors, background: parseHex("#101820"), warning: parseHex("#fab387"), bold: parseHex("#ff0000"), italic: parseHex("#00ff00") },
+			fonts: { ui: null, reading: "Georgia" },
+		};
+		const vars = appearanceVars(resolveAppearance({ proseFontSize: 18 }), theme);
 		assert.equal(vars["--background"], "#101820");
-		assert.equal(vars["--card"], mocha.colors.surface, "un-overridden colors stay the theme's");
+		assert.equal(vars["--card"], mocha.colors.surface);
 		assert.equal(vars["--lh-warning"], "#fab387");
 		assert.equal(vars["--font-prose"], `"Georgia", var(--font-sans3), ui-sans-serif, system-ui, sans-serif`);
 		assert.equal(vars["--lh-prose-size"], "18px");
@@ -62,32 +56,20 @@ describe("appearanceVars — the mapping the provider applies", () => {
 		assert.equal(vars["--lh-ink-strong"], "#ff0000");
 		assert.equal(vars["--lh-ink-italic"], "#00ff00");
 	});
-
-	it("sessionNameSerif false alone: only the title token changes", () => {
-		const factory = appearanceVars(resolveAppearance(undefined), DEFAULT_THEME);
-		assert.deepEqual(appearanceVars(resolveAppearance({ sessionNameSerif: false }), DEFAULT_THEME), {
-			...factory, "--font-title": "var(--font-prose)",
-		});
-	});
 });
 
 describe("staleVarNames — the removal half of application (owner repro: resets never reverted)", () => {
-	it("a full delta applied, then factory: the delta-only type names go stale, colors never do", () => {
-		const fullDelta = appearanceVars(
-			resolveAppearance({
-				background: "#101820",
-				fontFamily: "Georgia",
-				sessionNameSerif: false,
-				mdRendering: { headingWeight: 700, boldColor: "#ff0000", italicColor: "#00ff00" },
-			}),
-			DEFAULT_THEME,
+	it("a themed look applied, then the factory theme: the theme-only type names go stale, colors never do", () => {
+		const themed = appearanceVars(
+			resolveAppearance(undefined),
+			{ ...DEFAULT_THEME, fonts: { ui: null, reading: "Georgia" }, sessionNameSerif: false },
 		);
 		const factory = appearanceVars(resolveAppearance(undefined), DEFAULT_THEME);
-		const stale = staleVarNames(Object.keys(fullDelta), factory);
+		const stale = staleVarNames(Object.keys(themed), factory);
 		assert.ok(stale.includes("--font-prose"));
 		assert.ok(stale.includes("--font-title"), "serif toggle back ON must clear the title override");
 		assert.ok(!stale.includes("--background"), "a theme always sets every color");
-		assert.equal(factory["--background"], "#141414", "an emptied background is the theme's again");
+		assert.equal(factory["--background"], "#141414");
 		assert.ok(!stale.includes("--lh-prose-size"), "always-applied tokens never go stale");
 	});
 

@@ -42,7 +42,7 @@ describe("first paint follows the theme", () => {
 		assert.match(out, /--foreground:#575279/);
 	});
 
-	it("an imported theme paints from its file; overrides paint over it", () => {
+	it("an imported theme paints from its file", () => {
 		themeStore.writeTheme("my-paper", sanitizeThemeFile({
 			name: "My Paper",
 			mode: "light",
@@ -52,11 +52,11 @@ describe("first paint follows the theme", () => {
 				error: "#cc0000", success: "#008800", warning: "#aa7700",
 			},
 		})!);
-		writeSettingsRecord({ version: 1, appearance: { theme: "my-paper", colors: { warning: "#123456" } } });
+		writeSettingsRecord({ version: 1, appearance: { theme: "my-paper" } });
 		const out = html();
 		assert.match(out, /<html class="light"/);
 		assert.match(out, /--lh-accent:#3366ff/);
-		assert.match(out, /--lh-warning:#123456/);
+		assert.match(out, /--lh-warning:#aa7700/);
 	});
 
 	it("no record = the Default dark theme", () => {

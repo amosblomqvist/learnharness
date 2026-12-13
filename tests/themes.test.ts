@@ -1,8 +1,7 @@
 /**
  * The theme wave's pure core (src/core/themes.ts): the import validator,
  * the presets, the theme → CSS-token adapter (Default pinned against the
- * app/globals.css literals), override precedence across the two override
- * homes, the export, and the style tokens behind Tailwind's utilities.
+ * app/globals.css literals), serialization (export round trip), and the style tokens behind Tailwind's utilities.
  */
 
 import assert from "node:assert/strict";
@@ -15,8 +14,6 @@ import { compile } from "tailwindcss";
 import {
 	BUILTIN_THEMES,
 	DEFAULT_THEME,
-	effectiveColors,
-	exportThemeFile,
 	parseHex,
 	parseThemeFile,
 	resolveStyle,
@@ -28,7 +25,6 @@ import {
 	THEME_STYLES,
 	THEME_COLOR_KEYS,
 	themeIdFromName,
-	themeStyleId,
 	themeVars,
 	type Theme,
 } from "../src/core/index.ts";
@@ -143,16 +139,14 @@ describe("themeVars — the adapter", () => {
 		}
 	});
 
-	it("a border color set by the user replaces the theme's lines; an unset one does not", () => {
+	it("a hex border paints the lines; auto paints the text at 12%", () => {
 		const hexTheme = { ...mocha, colors: { ...mocha.colors, border: parseHex("#00ff00") } };
-		const lines = (theme: Theme, border: string | null) => {
-			const vars = themeVars(effectiveColors(theme, { colors: { border } }), theme.mode);
+		const lines = (theme: Theme) => {
+			const vars = themeVars(theme.colors, theme.mode);
 			return [vars["--border"], vars["--input"]];
 		};
-		assert.deepEqual(lines(mocha, "#ff0000"), ["#ff0000", "#ff0000"]);
-		assert.deepEqual(lines(hexTheme, "#ff0000"), ["#ff0000", "#ff0000"]);
-		assert.deepEqual(lines(mocha, null), [AUTO, AUTO]);
-		assert.deepEqual(lines(hexTheme, null), ["#00ff00", "#00ff00"]);
+		assert.deepEqual(lines(mocha), [AUTO, AUTO]);
+		assert.deepEqual(lines(hexTheme), ["#00ff00", "#00ff00"]);
 	});
 
 	it("the hover surface derives from surface; the theme accent goes to --lh-accent", () => {
@@ -166,46 +160,29 @@ describe("themeVars — the adapter", () => {
 
 });
 
-describe("effectiveColors — overrides over the theme", () => {
-	it("no overrides = the theme", () => {
-		assert.deepEqual(effectiveColors(mocha, undefined), mocha.colors);
-		assert.deepEqual(effectiveColors(mocha, { background: null, colors: { warning: null } }), mocha.colors);
-	});
+describe("theme file serialization (what Export downloads)", () => {
+	const exported = (theme: Theme) => {
+		const { id: _id, builtin: _builtin, ...file } = theme;
+		return file;
+	};
 
-	it("each override wins from its home: background, mdRendering inks, colors", () => {
-		const c = effectiveColors(mocha, {
-			background: "#101010",
-			mdRendering: { boldColor: "#ff0000", italicColor: "#00ff00" },
-			colors: { warning: "#fab387", surface: "#222" },
-		});
-		assert.equal(c.background, "#101010");
-		assert.equal(c.bold, "#ff0000");
-		assert.equal(c.italic, "#00ff00");
-		assert.equal(c.warning, "#fab387");
-		assert.equal(c.surface, "#222");
-		assert.equal(c.text, mocha.colors.text);
-	});
-});
-
-describe("exportThemeFile", () => {
-	it("is the theme as format 2 with every override applied, all 12 keys", () => {
-		const out = exportThemeFile(mocha, { colors: { warning: "#fab387" } });
-		const { id: _id, builtin: _builtin, ...file } = mocha;
-		assert.deepEqual(out, { ...file, colors: { ...mocha.colors, warning: "#fab387" } });
+	it("is the whole theme as format 2: all 12 colors, no id, no builtin flag", () => {
+		const out = exported(mocha);
+		assert.equal(out.format, 2);
 		assert.deepEqual(Object.keys(out.colors).sort(), [...THEME_COLOR_KEYS].sort());
+		assert.ok(!("id" in out) && !("builtin" in out));
 	});
 
-	it("the border is the user's override hex if set, else the theme's own value", () => {
-		assert.equal(exportThemeFile(mocha, undefined).colors.border, "auto");
-		assert.equal(exportThemeFile(mocha, { colors: { border: "#ff0000" } }).colors.border, "#ff0000");
-	});
-
-	it("export → import reproduces the same vars", () => {
-		for (const appearance of [undefined, { colors: { border: "#ff0000", warning: "#fab387" } }]) {
-			const out = exportThemeFile(mocha, appearance);
+	it("export → import reproduces the same file and the same vars, auto and hex borders alike", () => {
+		const custom: Theme = {
+			...mocha, id: "mine", builtin: false, basedOn: mocha.id, headingWeight: 600, sessionNameSerif: false,
+			colors: { ...mocha.colors, border: parseHex("#ff0000"), warning: parseHex("#fab387") }, fonts: { ui: "Inter", reading: "Georgia" },
+		};
+		for (const theme of [mocha, custom]) {
+			const out = exported(theme);
 			const back = sanitizeThemeFile(JSON.parse(JSON.stringify(out)));
 			assert.deepEqual(back, out);
-			assert.deepEqual(themeVars(back!.colors, back!.mode), themeVars(effectiveColors(mocha, appearance), mocha.mode));
+			assert.deepEqual(themeVars(back!.colors, back!.mode), themeVars(theme.colors, theme.mode));
 		}
 	});
 });
@@ -213,8 +190,8 @@ describe("exportThemeFile", () => {
 describe("theme styles", () => {
 	it("the default style adds only --lh-* style vars to the palette's", () => {
 		for (const theme of BUILTIN_THEMES) {
-			const palette = themeVars(effectiveColors(theme, undefined), theme.mode);
-			const styled = styledThemeVars(theme, undefined);
+			const palette = themeVars(theme.colors, theme.mode);
+			const styled = styledThemeVars(theme);
 			for (const [name, value] of Object.entries(palette)) assert.equal(styled[name], value, name);
 			assert.deepEqual(
 				Object.keys(styled).filter((name) => !(name in palette)),
@@ -229,31 +206,27 @@ describe("theme styles", () => {
 			for (const key of STYLE_TOKEN_KEYS) assert.ok(THEME_STYLES[id].tokens[key], `${id}: ${key}`);
 		}
 		assert.equal(resolveStyle("gone").id, "default");
-		assert.equal(themeStyleId(mocha, undefined), mocha.style, "the theme's style, absent a legacy record style");
-		assert.equal(themeStyleId(mocha, { style: "default" }), "default");
 	});
 
-	it("a style's fonts and derived colors apply; the theme's or record's reading font wins", () => {
+	it("a style's fonts and derived colors apply; the theme's reading font wins", () => {
 		const style = {
 			...THEME_STYLES.default,
 			fonts: { ui: "Inter", prose: "Lora" },
 			deriveColors: () => ({ "--border": "#000000" }),
 		};
-		const plain = styledThemeVars(mocha, undefined, style);
+		const plain = styledThemeVars(mocha, style);
 		assert.equal(plain["--font-ui"], "Inter");
 		assert.equal(plain["--font-prose"], "Lora");
 		assert.equal(plain["--border"], "#000000");
 		const own = (fonts: { ui: string | null; reading: string | null }) => ({ ...mocha, fonts });
-		assert.equal(styledThemeVars(mocha, { fontFamily: "Georgia" }, style)["--font-prose"], `"Georgia", var(--font-sans3), ui-sans-serif, system-ui, sans-serif`);
-		assert.equal(styledThemeVars(own({ ui: null, reading: "Georgia" }), undefined, style)["--font-prose"], `"Georgia", var(--font-sans3), ui-sans-serif, system-ui, sans-serif`);
-		assert.equal(styledThemeVars(own({ ui: "Inter", reading: null }), undefined, style)["--font-ui"], `"Inter", var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace`);
-		assert.equal(styledThemeVars(own({ ui: null, reading: "Georgia" }), { fontFamily: "Lora" }, style)["--font-prose"]?.split(",")[0], `"Lora"`, "a legacy record key still wins");
+		assert.equal(styledThemeVars(own({ ui: null, reading: "Georgia" }), style)["--font-prose"], `"Georgia", var(--font-sans3), ui-sans-serif, system-ui, sans-serif`);
+		assert.equal(styledThemeVars(own({ ui: "Inter", reading: null }), style)["--font-ui"], `"Inter", var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace`);
 	});
 
 	it("the theme sets the heading weight and the title face", () => {
-		assert.equal(styledThemeVars(mocha, undefined)["--lh-heading-weight"], "900");
-		assert.ok(!("--font-title" in styledThemeVars(mocha, undefined)));
-		const vars = styledThemeVars({ ...mocha, headingWeight: 600, sessionNameSerif: false }, undefined);
+		assert.equal(styledThemeVars(mocha)["--lh-heading-weight"], "900");
+		assert.ok(!("--font-title" in styledThemeVars(mocha)));
+		const vars = styledThemeVars({ ...mocha, headingWeight: 600, sessionNameSerif: false });
 		assert.equal(vars["--lh-heading-weight"], "600");
 		assert.equal(vars["--font-title"], "var(--font-prose)");
 	});
@@ -327,7 +300,7 @@ describe("theme styles — the stylesheet", () => {
 		);
 
 		const square = { ...THEME_STYLES.default, tokens: { ...THEME_STYLES.default.tokens, "radius-md": "0px" } };
-		assert.equal(styledThemeVars(mocha, undefined, square)["--lh-radius-md"], "0px");
+		assert.equal(styledThemeVars(mocha, square)["--lh-radius-md"], "0px");
 	});
 });
 

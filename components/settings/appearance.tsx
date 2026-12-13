@@ -36,13 +36,11 @@ import { useOptionalServerEvent } from "@/components/server-events";
 import {
 	BUILTIN_THEMES,
 	DISCLOSURE_KINDS,
-	effectiveColors,
 	FACTORY_SETTINGS,
 	resolveExpandByDefault,
-	resolveLook,
+	resolveStyle,
 	resolveTheme,
 	styledThemeVars,
-	themeStyleId,
 	type AppearanceSettings,
 	type RenderedMode,
 	type Theme,
@@ -53,30 +51,18 @@ import {
 } from "@/src/core";
 import { applyExpandByDefault } from "@/components/disclosure-store";
 
-/** The resolved, fully-concrete appearance view (delta + factory merged).
- *  The reading font, session-name face and heading weight come from the
- *  active `theme` when the delta does not set them (a v1 record's keys
- *  still win; v2 records have none). */
-export function resolveAppearance(delta: AppearanceSettings | undefined, theme?: Theme) {
+/** The resolved, fully-concrete personal appearance (delta + factory
+ *  merged). The look (colors, style, fonts, heading weight) is the active
+ *  theme's alone. */
+export function resolveAppearance(delta: AppearanceSettings | undefined) {
 	const f = FACTORY_SETTINGS.appearance;
-	const look = resolveLook(theme ?? resolveTheme(undefined), delta);
 	return {
 		theme: delta?.theme ?? f.theme,
-		style: look.style,
-		background: delta?.background ?? f.background,
-		colors: delta?.colors ?? f.colors,
-		fontFamily: look.readingFont,
 		proseFontSize: delta?.proseFontSize ?? f.proseFontSize,
 		codeLigatures: delta?.codeLigatures ?? f.codeLigatures,
-		sessionNameSerif: look.sessionNameSerif,
 		transcriptMaxWidth: delta?.transcriptMaxWidth ?? f.transcriptMaxWidth,
 		adaptiveQuestions: delta?.adaptiveQuestions ?? f.adaptiveQuestions,
 		compactSessionList: delta?.compactSessionList ?? f.compactSessionList,
-		mdRendering: {
-			headingWeight: look.headingWeight,
-			boldColor: delta?.mdRendering?.boldColor ?? f.mdRendering.boldColor,
-			italicColor: delta?.mdRendering?.italicColor ?? f.mdRendering.italicColor,
-		},
 		expandByDefault: resolveExpandByDefault(delta?.expandByDefault),
 	};
 }
@@ -88,7 +74,7 @@ export function appearanceVars(
 	a: ReturnType<typeof resolveAppearance>,
 	theme: Theme,
 ): Record<string, string> {
-	const vars = styledThemeVars(theme, a);
+	const vars = styledThemeVars(theme);
 	// The ONE documented reading-size variable (typography round 4): prose,
 	// inputs, and session titles all read it, so one setProperty moves them.
 	vars["--lh-prose-size"] = `${a.proseFontSize}px`;
@@ -149,7 +135,7 @@ interface AppearanceContextValue {
 	resolvedMode: RenderedMode;
 	/** The active theme (Default when the record's id is gone). */
 	activeTheme: Theme;
-	/** The active theme with every override applied — what is on screen. */
+	/** The active theme's colors — what is on screen. */
 	colors: ThemeColors;
 	/** Presets, then imported customs. */
 	themes: Theme[];
@@ -206,11 +192,11 @@ export function AppearanceProvider({
 		() => resolveTheme(delta?.theme ?? FACTORY_SETTINGS.appearance.theme, themes.filter((t) => !t.builtin)),
 		[delta?.theme, themes],
 	);
-	const appearance = useMemo(() => resolveAppearance(delta, activeTheme), [delta, activeTheme]);
+	const appearance = useMemo(() => resolveAppearance(delta), [delta]);
 	const mode = activeTheme.mode;
-	const colors = useMemo(() => effectiveColors(activeTheme, appearance), [activeTheme, appearance]);
+	const colors = activeTheme.colors;
 
-	const styleId = themeStyleId(activeTheme, appearance);
+	const styleId = resolveStyle(activeTheme.style).id;
 
 	// The mode lives on <html> as a class, for every `.dark`/`.light` rule
 	// and variant (the style as `data-style`). A LAYOUT effect (the vars below apply earlier): descendants'
@@ -221,14 +207,14 @@ export function AppearanceProvider({
 		root.classList.toggle("dark", mode === "dark");
 		root.classList.toggle("light", mode === "light");
 		root.dataset.style = styleId;
-	}, [mode, initialTheme.mode, styleId, initialAppearance?.style]);
+	}, [mode, initialTheme.mode, styleId]);
 
 	// The vars apply on every change — stringified as the change signal.
 	const vars = useMemo(() => appearanceVars(appearance, activeTheme), [appearance, activeTheme]);
 	// A refreshed server layout can rewrite <html>'s class/style while the
 	// mounted provider retains a newer local save. Reapply that live state
 	// when the server-rendered palette changes, even within the same mode.
-	const serverKey = JSON.stringify(styledThemeVars(initialTheme, initialAppearance));
+	const serverKey = JSON.stringify(styledThemeVars(initialTheme));
 	const key = useMemo(() => JSON.stringify([vars, serverKey]), [vars, serverKey]);
 	// REMOVAL is half the job (owner repro, fix wave): a later write that
 	// OMITS a var (empty font = factory, serif toggle back on) must clear

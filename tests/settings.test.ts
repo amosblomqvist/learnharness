@@ -55,11 +55,7 @@ describe("sanitizeUserSettings", () => {
 			},
 			appearance: {
 				theme: "catppuccin-latte",
-				background: "#ffffff",
-				fontFamily: "Some Font",
 				proseFontSize: 18,
-				sessionNameSerif: false,
-				mdRendering: { headingWeight: 700, boldColor: "#ff8800", italicColor: null },
 			},
 			graph: { enabled: false },
 		};
@@ -84,7 +80,7 @@ describe("sanitizeUserSettings", () => {
 		const out = sanitizeUserSettings({
 			general: { autoUpdate: "yes" },
 			agent: { tools: { research: "no" }, prompts: { "system-prompt.md": 1 }, models: { researcher: "fast" } },
-			appearance: { theme: "Sepia!", sessionNameSerif: "true" },
+			appearance: { theme: "Sepia!", codeLigatures: "true" },
 			graph: { enabled: 0 },
 		});
 		assert.ok(out);
@@ -138,59 +134,26 @@ describe("sanitizeUserSettings", () => {
 		assert.equal(invalidTopics?.graph?.topics, undefined);
 	});
 
-	it("out-of-range numbers CLAMP (proseFontSize, headingWeight)", () => {
+	it("out-of-range numbers CLAMP (proseFontSize)", () => {
+		assert.equal(sanitizeUserSettings({ appearance: { proseFontSize: 99 } })?.appearance?.proseFontSize, 24);
+		assert.equal(sanitizeUserSettings({ appearance: { proseFontSize: 4 } })?.appearance?.proseFontSize, 12);
+	});
+
+	it("appearance: a theme id survives; junk drops", () => {
+		assert.equal(sanitizeUserSettings({ appearance: { theme: "catppuccin-mocha" } })?.appearance?.theme, "catppuccin-mocha");
+		assert.equal(sanitizeUserSettings({ appearance: { theme: "Not A Slug!" } })?.appearance?.theme, undefined);
+	});
+
+	it("appearance: the v1 look keys (style, background, colors, fonts, mdRendering) and the light-mode keys are no longer read", () => {
 		const out = sanitizeUserSettings({
-			appearance: { proseFontSize: 99, mdRendering: { headingWeight: 999 } },
+			appearance: {
+				theme: "rose-pine", mode: "light", lightBackground: "#eeeeee", style: "default", background: "#101010",
+				colors: { warning: "#fab387" }, fontFamily: "Georgia", sessionNameSerif: false,
+				mdRendering: { headingWeight: 700, boldColor: "#f00" },
+			},
 		});
 		assert.ok(out);
-		assert.equal(out.appearance?.proseFontSize, 24);
-		assert.equal(out.appearance?.mdRendering?.headingWeight, 900);
-		const low = sanitizeUserSettings({ appearance: { proseFontSize: 4, mdRendering: { headingWeight: 5 } } });
-		assert.ok(low);
-		assert.equal(low.appearance?.proseFontSize, 12);
-		assert.equal(low.appearance?.mdRendering?.headingWeight, 100);
-	});
-
-	it("invalid colors become null (the factory default), valid ones pass", () => {
-		const out = sanitizeUserSettings({
-			appearance: { background: "blue", mdRendering: { boldColor: "#f00", italicColor: 42 } },
-		});
-		assert.ok(out);
-		assert.equal(out.appearance?.background, null);
-		assert.equal(out.appearance?.mdRendering?.boldColor, "#f00");
-		assert.equal(out.appearance?.mdRendering?.italicColor, null);
-	});
-
-	it("appearance: theme id and color overrides survive; junk drops", () => {
-		const out = sanitizeUserSettings({
-			appearance: { theme: "catppuccin-mocha", colors: { warning: "#fab387", surface: null, sepia: "#000" } },
-		});
-		assert.ok(out);
-		assert.equal(out.appearance?.theme, "catppuccin-mocha");
-		assert.deepEqual(out.appearance?.colors, { warning: "#fab387", surface: null });
-		const junk = sanitizeUserSettings({ appearance: { theme: "Not A Slug!", colors: { error: "red" } } });
-		assert.ok(junk);
-		assert.equal(junk.appearance?.theme, undefined);
-		assert.deepEqual(junk.appearance?.colors, { error: null });
-	});
-
-	it("appearance: a known style survives; an unknown one drops", () => {
-		assert.equal(sanitizeUserSettings({ appearance: { style: "default" } })?.appearance?.style, "default");
-		assert.deepEqual(sanitizeUserSettings({ appearance: { style: "neon" } })?.appearance, {});
-	});
-
-	it("appearance: the light-mode wave's mode/lightBackground are no longer read", () => {
-		const out = sanitizeUserSettings({ appearance: { mode: "light", lightBackground: "#eeeeee", background: "#101010" } });
-		assert.ok(out);
-		assert.deepEqual(out.appearance, { background: "#101010" });
-	});
-
-	it("empty strings/whitespace fontFamily → null (Source Sans 3); wrong-type → null too (the default)", () => {
-		for (const bad of ["", "   ", 12, { name: "x" }]) {
-			const out = sanitizeUserSettings({ appearance: { fontFamily: bad } });
-			assert.ok(out);
-			assert.equal(out.appearance?.fontFamily, null, JSON.stringify(bad));
-		}
+		assert.deepEqual(out.appearance, { theme: "rose-pine" });
 	});
 
 	it("agent roles: unknown roles drop, known roles keep only well-formed overrides", () => {
