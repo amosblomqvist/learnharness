@@ -1,6 +1,6 @@
 @import "tailwindcss";
 @import "./hallmark.css";
-@import "./styles/glass.css";
+@import "./glass.css";
 /* The bare .container utility is unused. Its viewport breakpoints still
    trigger document-wide style/layout work on long transcripts. */
 @source not inline("container");

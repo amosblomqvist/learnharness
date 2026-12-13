@@ -6,6 +6,7 @@
 
 :root[data-style="glass"] {
 	--lh-glass-fill: 60%;
+	--lh-glass-tint: 30%;
 	--lh-glass-hi: rgb(255 255 255 / 0.5);
 	--lh-glass-rim: rgb(255 255 255 / 0.35);
 	--lh-glass-blur: blur(var(--lh-blur-md)) saturate(180%);
@@ -23,17 +24,21 @@
 
 	--lh-scrim-bg: color-mix(in oklab, var(--background) 35%, transparent);
 	--lh-scrim-backdrop: blur(var(--lh-blur-sm));
+}
 
+/* On body: it paints the page and would hide a wallpaper on <html>. */
+:root[data-style="glass"] body {
 	background-color: var(--background);
 	background-image:
-		radial-gradient(60rem 40rem at 10% 0%, color-mix(in oklab, var(--primary) 22%, transparent), transparent 70%),
-		radial-gradient(50rem 40rem at 95% 25%, color-mix(in oklab, var(--accent) 16%, transparent), transparent 70%),
-		radial-gradient(60rem 45rem at 40% 105%, color-mix(in oklab, var(--primary) 14%, var(--accent) 14%), transparent 70%);
+		radial-gradient(60rem 40rem at 10% 0%, color-mix(in oklab, var(--lh-accent) var(--lh-glass-tint), transparent), transparent 70%),
+		radial-gradient(50rem 40rem at 95% 25%, color-mix(in oklab, var(--lh-ink-italic) var(--lh-glass-tint), transparent), transparent 70%),
+		radial-gradient(60rem 45rem at 40% 105%, color-mix(in oklab, var(--lh-ink-code) var(--lh-glass-tint), transparent), transparent 70%);
 	background-attachment: fixed;
 }
 
 :root.dark[data-style="glass"] {
 	--lh-glass-fill: 70%;
+	--lh-glass-tint: 24%;
 	--lh-glass-hi: rgb(255 255 255 / 0.12);
 	--lh-glass-rim: rgb(255 255 255 / 0.08);
 }
