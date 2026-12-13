@@ -337,11 +337,14 @@ async function compact(deps: CompactionDeps, chatId: string, announce: () => voi
 		// matches compacting first and acting after (#518).
 		const current = deps.chatStore.getChat(chatId);
 		if (!current) return "not-found";
-		if (manual && (isTurnRunning(chatId) || deps.canStart?.() === false ||
-			!isDeepStrictEqual(current.messages, messages) || !isDeepStrictEqual(current.tree, record.tree))) return "busy";
+		if (manual) {
+			if (isTurnRunning(chatId) || deps.canStart?.() === false ||
+				!isDeepStrictEqual(current.messages, messages) || !isDeepStrictEqual(current.tree, record.tree)) return "busy";
+			// The confirmed snapshot still matches, so its marker is appended.
+			if (projectedContextTokens([...current.messages, marker], deps.systemPromptTokens, model) > manualLimit) return "insufficient-context";
+		}
 		const end = messages.length;
 		const next = [...current.messages.slice(0, end), marker, ...current.messages.slice(end)];
-		if (manual && projectedContextTokens(next, deps.systemPromptTokens, model) > manualLimit) return "insufficient-context";
 		// The money channel: the summary is a real model call on the
 		// session's own engine — its usage keys to the marker (provenance:
 		// the transcript shows the compaction divider at the marker).
@@ -361,11 +364,7 @@ async function compact(deps: CompactionDeps, chatId: string, announce: () => voi
 				},
 			],
 		};
-		if (manual) deps.chatStore.saveMessages(chatId, next, turn);
-		else {
-			deps.chatStore.saveMessages(chatId, next);
-			deps.chatStore.appendTurnUsage(chatId, turn);
-		}
+		deps.chatStore.saveMessages(chatId, next, turn);
 		// Notify-then-fetch: the record gained the marker (the client's
 		// dividers appear) and the status event ends the send gate.
 		emit("record-changed", { chatId });
