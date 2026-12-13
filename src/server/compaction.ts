@@ -267,11 +267,9 @@ async function compact(deps: CompactionDeps, chatId: string): Promise<void> {
 		const current = deps.chatStore.getChat(chatId);
 		if (!current) throw new Error(`Chat not found: ${chatId}`);
 		const end = messages.length;
-		deps.chatStore.saveMessages(chatId, [...current.messages.slice(0, end), marker, ...current.messages.slice(end)]);
-		// The money channel: the summary is a real model call on the
-		// session's own engine — its usage keys to the marker (provenance:
-		// the transcript shows the compaction divider at the marker).
-		deps.chatStore.appendTurnUsage(chatId, {
+		// The summary is a real model call: its usage keys to the marker.
+		// Publish both in one record replacement, or neither if saving fails.
+		deps.chatStore.saveMessages(chatId, [...current.messages.slice(0, end), marker, ...current.messages.slice(end)], {
 			id: crypto.randomUUID(),
 			messageId: marker.id,
 			at: details.at,

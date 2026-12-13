@@ -145,7 +145,7 @@ function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMe
 /** Persist the full native message list (the record IS the agent state —
  *  Wave B: replay is state.messages = record.messages). SILENT by the
  *  events law — see the SILENCE LAW comment at createChat. */
-function saveMessages(id: string, messages: LhMessage[]): void {
+function saveMessages(id: string, messages: LhMessage[], usage?: TurnUsage): void {
 	const record = getStoredChat(id);
 	if (!record) throw new Error(`Chat not found: ${id}`);
 	// Invalidate a synchronized prefix on rewrite/truncation or compaction.
@@ -165,7 +165,8 @@ function saveMessages(id: string, messages: LhMessage[]): void {
 	}
 	record.messages = messages;
 	record.updatedAt = new Date().toISOString();
-	writeChat(record, hasSideResume);
+	if (usage && !record.turns?.some((turn) => turn.id === usage.id)) record.turns = [...(record.turns ?? []), usage];
+	writeChat(record, hasSideResume || usage !== undefined);
 }
 
 /** Persist only a verified native reference, never a transcript or prompt.
