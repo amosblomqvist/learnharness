@@ -68,7 +68,7 @@ const unavailable = { state: "unavailable" } as const;
 
 /** A bounded official CLI call, including cold startup and its quota fetch.
  * Only child retirement can release the exclusive slot if stopping fails. */
-export function readAntigravityUsage(binary: string, cwd: string, signal: AbortSignal, retired: () => void, run: RunUsageCli = runUsageCli, timeoutMs = TIMEOUT_MS): Promise<UsageReadResult> {
+export function readAntigravityUsage(binary: string, cwd: string, signal: AbortSignal, retired: () => void, run: RunUsageCli = runUsageCli): Promise<UsageReadResult> {
 	return new Promise(resolve => {
 		if (signal.aborted) { retired(); resolve(unavailable); return; }
 		let child: ReturnType<RunUsageCli>;
@@ -93,7 +93,7 @@ export function readAntigravityUsage(binary: string, cwd: string, signal: AbortS
 			try { child.kill("SIGKILL"); } catch { /* do not release an unconfirmed process */ }
 		};
 		const abort = () => stop("unavailable");
-		const timer = setTimeout(() => stop("timeout"), timeoutMs);
+		const timer = setTimeout(() => stop("timeout"), TIMEOUT_MS);
 		const read = (collect: boolean) => (chunk: Buffer) => {
 			if (done) return;
 			size += chunk.byteLength;

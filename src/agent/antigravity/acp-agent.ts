@@ -627,7 +627,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			// Keep the submitted input even when a preceding usage process
 			// never retires. Do not start native preparation/mutation yet.
 			if (precedingUsage) {
-				if (opts.interruptUsageCheck && !signal.aborted) interruptAntigravityUsage({ wait: precedingUsage });
+				if (opts.interruptUsageCheck && !signal.aborted) interruptAntigravityUsage(precedingUsage);
 				await awaitAntigravityUsage(precedingUsage, signal);
 			}
 			const resumeRef = resumeReference ?? (chatId && !opts.invalidateResume ? ephemeralReferences.get(chatId) : undefined);

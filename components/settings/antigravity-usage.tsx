@@ -3,8 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import type { AntigravityQuotaBucket, AntigravityUsageResult } from "@/src/core";
 import { Button } from "@/components/ui/button";
 
-const percent = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 });
-const relativeTime = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+const percent = new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 1 });
+const relativeTime = new Intl.RelativeTimeFormat("en-US", { numeric: "auto" });
 const MINUTE_MS = 60_000;
 
 function relativeTimestamp(timestamp: number, now: number): string | null {
@@ -27,7 +27,7 @@ function remaining(bucket: AntigravityQuotaBucket): string {
 				: percent.format(fraction);
 		return `${value} remaining`;
 	}
-	return bucket.remainingAmount === undefined ? "Unavailable" : `${bucket.remainingAmount.toLocaleString()} remaining`;
+	return bucket.remainingAmount === undefined ? "Unavailable" : `${bucket.remainingAmount.toLocaleString("en-US")} remaining`;
 }
 
 export function AntigravityUsage({ ready }: { ready: boolean }) {

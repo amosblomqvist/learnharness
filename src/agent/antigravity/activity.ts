@@ -28,10 +28,14 @@ export function beginAntigravityOperation() {
 	};
 }
 
+export function antigravityUsagePending(): boolean {
+	return !!activity().usage;
+}
+
 /** A foreground native action may interrupt only the optional usage reader.
  * The wait and exclusive reservation remain in force until its real close. */
-export function interruptAntigravityUsage({ wait = activity().usage, when }: { wait?: UsageOperation; when?: () => boolean } = {}): void {
-	if (wait && !wait.retired && (!when || when())) wait.controller.abort();
+export function interruptAntigravityUsage(wait = activity().usage): void {
+	if (wait && !wait.retired) wait.controller.abort();
 }
 
 export async function awaitAntigravityUsage(wait: UsageOperation, signal?: AbortSignal): Promise<void> {

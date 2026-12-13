@@ -92,12 +92,44 @@ test("usage route requires an enabled verified installation and a same-origin ex
 	assert.equal(f.launches.length, 0);
 });
 
+test("a streamed POST must end without bytes before it can start a check", async t => {
+	const f = fixture(t);
+	for (const framing of [{}, { "content-length": "0" }, { "transfer-encoding": "chunked" }] as Record<string, string>[]) {
+		const headers = { ...baseHeaders, ...framing };
+		assert.equal((await antigravityUsageResponse(post({ headers, body: " " }), f.deps)).status, 400);
+		const request = post({ headers, body: "" });
+		assert.ok(request.body);
+		const index = f.launches.length;
+		const response = antigravityUsageResponse(request, f.deps);
+		await Promise.race([f.started(index + 1), response]);
+		assert.equal(f.launches.length, index + 1);
+		f.pending[index]!.done();
+		assert.equal((await (await response).json()).state, "available");
+	}
+	assert.equal(f.launches.length, 3);
+});
+
+test("a stalled POST times out without reserving the CLI or waiting for cancellation", async t => {
+	const f = fixture(t);
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	let cancelled = false;
+	const body = new ReadableStream({ cancel() { cancelled = true; return new Promise<void>(() => {}); } });
+	const check = antigravityUsageResponse(post({ body, duplex: "half" } as RequestInit), f.deps);
+	t.mock.timers.tick(999);
+	assert.equal(cancelled, false);
+	t.mock.timers.tick(1);
+	assert.equal(cancelled, true);
+	assert.equal((await check).status, 400);
+	assert.equal(f.launches.length, 0);
+});
+
 test("one command per manual click; competing clicks and operations never start another reader", async t => {
 	const f = fixture(t);
 	const operation = beginAntigravityOperation();
 	assert.equal((await antigravityUsageResponse(post(), f.deps)).status, 409);
 	operation.release();
 	assert.equal(f.launches.length, 0);
+	t.mock.timers.enable({ apis: ["setTimeout"] });
 	const first = antigravityUsageResponse(post(), f.deps);
 	// Reservation is established before even asynchronous scratch setup.
 	assert.deepEqual(await (await antigravityUsageResponse(post(), f.deps)).json(), { state: "busy" });
@@ -105,6 +137,9 @@ test("one command per manual click; competing clicks and operations never start 
 	assert.deepEqual(f.launches[0]?.args, ["usage", "--json"]);
 	assert.equal(f.launches[0]?.binary, "fixture-agy");
 	assert.match(f.launches[0]?.cwd ?? "", /lh-agy-usage-\w+$/);
+	t.mock.timers.tick(12_000); // A slow success beyond the old eight-second deadline.
+	assert.deepEqual(f.pending[0]!.kills, []);
+	assert.equal((await antigravityUsageResponse(post(), f.deps)).status, 409);
 	const later = beginAntigravityOperation();
 	assert.ok(later.wait);
 	let ready = false;
@@ -129,22 +164,6 @@ test("one command per manual click; competing clicks and operations never start 
 	assert.deepEqual(Object.keys(failure).sort(), ["checkedAt", "state"]);
 	assert.equal(failure.state, "unavailable");
 	assert.equal(f.launches.length, 2);
-});
-
-test("a slow manual result after the old eight-second deadline can still succeed", async t => {
-	const f = fixture(t);
-	t.mock.timers.enable({ apis: ["setTimeout"] });
-	let completed = false;
-	const check = antigravityUsageResponse(post(), f.deps).then(response => { completed = true; return response; });
-	await f.started(1);
-	t.mock.timers.tick(12_000);
-	await setImmediate();
-	assert.equal(completed, false);
-	assert.deepEqual(f.pending[0]!.kills, []);
-	assert.equal((await antigravityUsageResponse(post(), f.deps)).status, 409);
-	f.pending[0]!.done();
-	assert.deepEqual((await (await check).json()).groups, expected);
-	assert.equal(f.launches.length, 1);
 });
 
 test("the default quota timeout is finite and distinguishable from generic failure", async t => {
@@ -177,10 +196,8 @@ test("foreground skips unlaunched usage and can cancel a running check only unti
 	const later = beginAntigravityOperation();
 	assert.ok(later.wait);
 	try {
-		interruptAntigravityUsage({ when: () => false });
-		assert.deepEqual(f.pending[0]!.kills, [], "a denied/no-op attempt keeps the explicit check alive");
-		interruptAntigravityUsage({ wait: later.wait });
-		interruptAntigravityUsage({ wait: later.wait });
+		interruptAntigravityUsage(later.wait);
+		interruptAntigravityUsage(later.wait);
 		let admitted = false;
 		const wait = awaitAntigravityUsage(later.wait).then(() => { admitted = true; });
 		const preempted = await started;
@@ -211,11 +228,11 @@ test("tracked version/catalogue/native process prevents a check through its actu
 	assert.equal((await request).status, 200);
 });
 
-for (const mode of ["timeout", "stdout cap", "stderr cap", "cancel", "disable", "changed binary"] as const) {
+for (const mode of ["stdout cap", "stderr cap", "cancel", "disable", "changed binary"] as const) {
 	test(`usage ${mode} returns no raw output or stale quota and never retries`, async t => {
 		const f = fixture(t);
 		const controller = new AbortController();
-		const check = antigravityUsageResponse(post({ signal: controller.signal }), { ...f.deps, timeoutMs: mode === "timeout" ? 15 : 2000 });
+		const check = antigravityUsageResponse(post({ signal: controller.signal }), f.deps);
 		await f.started(1);
 		const { child, done, kills } = f.pending[0]!;
 		if (mode === "stdout cap" || mode === "stderr cap") child[mode === "stdout cap" ? "stdout" : "stderr"].emit("data", Buffer.alloc(65537));
@@ -223,7 +240,7 @@ for (const mode of ["timeout", "stdout cap", "stderr cap", "cancel", "disable", 
 		if (mode === "disable") { f.setEnabled(false); done(); }
 		if (mode === "changed binary") { f.setBinary("other"); done(); }
 		const outcome = await (await check).json();
-		assert.equal(outcome.state, mode === "timeout" ? "timeout" : "unavailable");
+		assert.equal(outcome.state, "unavailable");
 		assert(!Object.hasOwn(outcome, "groups"));
 		assert.equal(f.launches.length, 1);
 		if (mode !== "disable" && mode !== "changed binary") {

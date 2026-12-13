@@ -29,14 +29,12 @@ function clearCache(): void {
 /** Explicit opt-in, supported installation and discovered metadata, not
  * proof of quota, inference success or native tool confinement. */
 export function antigravityAvailable(): boolean {
-	const cache = stateGlobal[STATE_KEY];
-	return antigravityEnabled() && !!cache?.binary && cache.binary === getAntigravityBinary()
-		&& cache.status?.state === "meets-minimum" && cache.status.minimumVersion === ANTIGRAVITY_MINIMUM_VERSION && antigravityModels().length > 0;
+	return verifiedAntigravityBinary() !== null && antigravityModels().length > 0;
 }
 setAntigravityRuntimeAdmission(antigravityAvailable);
 
-/** A usage click never probes the installation or launches model discovery. */
-export function antigravityUsageBinary(): string | null {
+/** Read the verified installation without launching a probe or requiring a model list. */
+export function verifiedAntigravityBinary(): string | null {
 	const cache = stateGlobal[STATE_KEY];
 	return antigravityEnabled() && !!cache?.binary && cache.binary === getAntigravityBinary()
 		&& cache.status?.state === "meets-minimum" && cache.status.minimumVersion === ANTIGRAVITY_MINIMUM_VERSION ? cache.binary : null;
