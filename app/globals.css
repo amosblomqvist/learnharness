@@ -460,7 +460,24 @@ body {
    layer; :where keeps specificity zero. */
 .lh-prose :where(ul, ol, [data-lh-md-list]) {
 	--lh-md-list-inset: 1.5rem;
-	padding-left: var(--lh-md-list-inset);
+	padding-inline-start: var(--lh-md-list-inset);
+}
+/* Nested lists: streamdown's [li_&]:pl-6 is physical (left). In an RTL list
+   the indent must be on the right. :dir() resolves dir="auto" per element. */
+.lh-prose :where(li ul, li ol):dir(rtl) {
+	padding-left: 0;
+	padding-inline-start: 1.5rem;
+}
+
+/* Bidi (Hebrew): each text block takes its own direction from dir="auto"
+   (components/md-bidi.ts). Inline math is an isolate so an equation never
+   reorders the Hebrew words around it, and stays LTR inside. */
+.lh-prose .katex {
+	unicode-bidi: isolate;
+	direction: ltr;
+}
+.lh-prose .katex-display {
+	direction: ltr;
 }
 
 /* A flat editable line carries its parser-proven container depth instead of
