@@ -216,6 +216,25 @@ describe("export reflects what I see", () => {
 	});
 });
 
+describe("first paint matches the live provider", () => {
+	it("server boot vars equal the provider's look vars for a theme with custom fonts, weight and serif", async () => {
+		const theme: Theme = {
+			...mocha, id: "styled", builtin: false, name: "Styled",
+			fonts: { ui: "Inter", reading: "Georgia" }, headingWeight: 600, sessionNameSerif: false,
+		};
+		const { id: _id, builtin: _builtin, ...file } = theme;
+		const created = await post(file);
+		assert.equal(created.status, 201);
+		const { theme: saved } = (await created.json()) as { theme: Theme };
+		await put("appearance", { theme: saved.id } satisfies AppearanceSettings);
+		const boot = readThemeBoot();
+		const live = appearanceVars(resolveAppearance({ theme: saved.id }, saved), saved);
+		assert.deepEqual(Object.fromEntries(Object.entries(live).filter(([name]) => name in boot.vars)), boot.vars);
+		for (const name of ["--font-ui", "--font-prose", "--font-title", "--lh-heading-weight"]) assert.ok(name in boot.vars, name);
+		assert.equal(boot.vars["--lh-heading-weight"], "600");
+	});
+});
+
 describe("a border colour survives export and import", () => {
 	/** Pick `body` in the real Import JSON card; every section write the
 	 *  component asks for goes through the settings route. */

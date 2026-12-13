@@ -36,6 +36,7 @@ import {
 	AUTO_LINE,
 	DISCLOSURE_KINDS,
 	DISCLOSURES,
+	BUNDLED_READING_FONTS,
 	EXTRACTION_CHUNK_TOKENS_FLOOR,
 	TRANSCRIPT_WIDTH_MAX_REM,
 	TRANSCRIPT_WIDTH_MIN_REM,
@@ -52,7 +53,7 @@ import {
 import { MenuShell } from "@/components/menu-shell";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { Hint } from "@/components/ui/hint";
-import { BUNDLED_READING_FONTS, useAppearance } from "./appearance.tsx";
+import { useAppearance } from "./appearance.tsx";
 import { FontMenuList } from "./model-menu";
 import { ThemeCards } from "./theme-cards.tsx";
 import { TopicGranularitySlider } from "./topic-granularity-slider.tsx";

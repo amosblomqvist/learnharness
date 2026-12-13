@@ -94,6 +94,42 @@ export function resolveStyle(id: string | null | undefined): StyleDef {
 	return THEME_STYLES[isThemeStyle(id) ? id : DEFAULT_THEME_STYLE_ID];
 }
 
+/** Reading fonts the app ships itself (next/font in app/layout.tsx), by
+ *  family name → the CSS variable carrying the bundled face. They work
+ *  without being installed: an installed copy wins by name, the bundled
+ *  one fills in otherwise. */
+export const BUNDLED_READING_FONTS: Readonly<Record<string, string>> = {
+	"JetBrains Mono": "var(--font-jetbrains)",
+};
+
+/** The legacy record keys that still override the theme's look while the
+ *  old Settings UI writes them (deleted with it). */
+export type LookOverrides = Pick<
+	AppearanceSettings,
+	"background" | "colors" | "mdRendering" | "fontFamily" | "sessionNameSerif" | "style"
+>;
+
+/** What the theme (or, while they exist, the legacy record keys) decide
+ *  about the look. THE one resolution point: first paint, the provider
+ *  and every font reader go through it. */
+export interface ResolvedLook {
+	style: ThemeStyle;
+	readingFont: string | null;
+	uiFont: string | null;
+	sessionNameSerif: boolean;
+	headingWeight: number;
+}
+
+export function resolveLook(theme: ThemeFile, legacy: LookOverrides | undefined): ResolvedLook {
+	return {
+		style: resolveStyle(legacy?.style ?? theme.style).id,
+		readingFont: legacy?.fontFamily || theme.fonts.reading,
+		uiFont: theme.fonts.ui,
+		sessionNameSerif: legacy?.sessionNameSerif ?? theme.sessionNameSerif,
+		headingWeight: legacy?.mdRendering?.headingWeight ?? theme.headingWeight,
+	};
+}
+
 /** The style on screen: the theme's, unless the legacy record still
  *  names one in `appearance.style`. */
 export function themeStyleId(
@@ -103,17 +139,34 @@ export function themeStyleId(
 	return resolveStyle(appearance?.style ?? theme.style).id;
 }
 
-/** The palette's variables plus the style's: the one source for both the
- *  server's first paint and the live provider. */
+function quoteFamily(name: string): string {
+	return `"${name.replace(/["\\\r\n]/g, "")}"`;
+}
+
+/** The palette's variables plus the style's and the theme's type: the one
+ *  source for both the server's first paint and the live provider. */
 export function styledThemeVars(
 	theme: ThemeFile,
-	appearance: Pick<AppearanceSettings, "background" | "colors" | "mdRendering" | "fontFamily" | "style"> | undefined,
+	appearance: LookOverrides | undefined,
 	style: StyleDef = THEME_STYLES[themeStyleId(theme, appearance)],
 ): Record<string, string> {
+	const look = resolveLook(theme, appearance);
 	const colors = themeVars(effectiveColors(theme, appearance), theme.mode);
 	const vars = { ...colors, ...style.deriveColors?.(colors, theme.mode) };
 	for (const key of STYLE_TOKEN_KEYS) vars[`--lh-${key}`] = style.tokens[key];
-	if (style.fonts.ui !== null) vars["--font-ui"] = style.fonts.ui;
-	if (style.fonts.prose !== null && !appearance?.fontFamily) vars["--font-prose"] = style.fonts.prose;
+	if (look.uiFont) {
+		vars["--font-ui"] = `${quoteFamily(look.uiFont)}, var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace`;
+	} else if (style.fonts.ui !== null) {
+		vars["--font-ui"] = style.fonts.ui;
+	}
+	if (look.readingFont) {
+		const bundled = BUNDLED_READING_FONTS[look.readingFont];
+		vars["--font-prose"] = `${quoteFamily(look.readingFont)}, ${bundled ? `${bundled}, ` : ""}var(--font-sans3), ui-sans-serif, system-ui, sans-serif`;
+	} else if (style.fonts.prose !== null) {
+		vars["--font-prose"] = style.fonts.prose;
+	}
+	// Serif titles keep the stylesheet's CMU Serif; off, they use the reading font.
+	if (!look.sessionNameSerif) vars["--font-title"] = "var(--font-prose)";
+	vars["--lh-heading-weight"] = String(look.headingWeight);
 	return vars;
 }

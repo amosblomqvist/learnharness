@@ -218,7 +218,7 @@ describe("theme styles", () => {
 			for (const [name, value] of Object.entries(palette)) assert.equal(styled[name], value, name);
 			assert.deepEqual(
 				Object.keys(styled).filter((name) => !(name in palette)),
-				STYLE_TOKEN_KEYS.map((key) => `--lh-${key}`),
+				[...STYLE_TOKEN_KEYS.map((key) => `--lh-${key}`), "--lh-heading-weight"],
 			);
 		}
 	});
@@ -233,7 +233,7 @@ describe("theme styles", () => {
 		assert.equal(themeStyleId(mocha, { style: "default" }), "default");
 	});
 
-	it("a style's fonts and derived colors apply; the user's reading font wins", () => {
+	it("a style's fonts and derived colors apply; the theme's or record's reading font wins", () => {
 		const style = {
 			...THEME_STYLES.default,
 			fonts: { ui: "Inter", prose: "Lora" },
@@ -243,7 +243,19 @@ describe("theme styles", () => {
 		assert.equal(plain["--font-ui"], "Inter");
 		assert.equal(plain["--font-prose"], "Lora");
 		assert.equal(plain["--border"], "#000000");
-		assert.ok(!("--font-prose" in styledThemeVars(mocha, { fontFamily: "Georgia" }, style)));
+		const own = (fonts: { ui: string | null; reading: string | null }) => ({ ...mocha, fonts });
+		assert.equal(styledThemeVars(mocha, { fontFamily: "Georgia" }, style)["--font-prose"], `"Georgia", var(--font-sans3), ui-sans-serif, system-ui, sans-serif`);
+		assert.equal(styledThemeVars(own({ ui: null, reading: "Georgia" }), undefined, style)["--font-prose"], `"Georgia", var(--font-sans3), ui-sans-serif, system-ui, sans-serif`);
+		assert.equal(styledThemeVars(own({ ui: "Inter", reading: null }), undefined, style)["--font-ui"], `"Inter", var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace`);
+		assert.equal(styledThemeVars(own({ ui: null, reading: "Georgia" }), { fontFamily: "Lora" }, style)["--font-prose"]?.split(",")[0], `"Lora"`, "a legacy record key still wins");
+	});
+
+	it("the theme sets the heading weight and the title face", () => {
+		assert.equal(styledThemeVars(mocha, undefined)["--lh-heading-weight"], "900");
+		assert.ok(!("--font-title" in styledThemeVars(mocha, undefined)));
+		const vars = styledThemeVars({ ...mocha, headingWeight: 600, sessionNameSerif: false }, undefined);
+		assert.equal(vars["--lh-heading-weight"], "600");
+		assert.equal(vars["--font-title"], "var(--font-prose)");
 	});
 });
 

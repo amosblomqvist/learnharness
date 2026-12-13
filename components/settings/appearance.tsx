@@ -39,6 +39,7 @@ import {
 	effectiveColors,
 	FACTORY_SETTINGS,
 	resolveExpandByDefault,
+	resolveLook,
 	resolveTheme,
 	styledThemeVars,
 	themeStyleId,
@@ -55,20 +56,21 @@ import { applyExpandByDefault } from "@/components/disclosure-store";
  *  still win; v2 records have none). */
 export function resolveAppearance(delta: AppearanceSettings | undefined, theme?: Theme) {
 	const f = FACTORY_SETTINGS.appearance;
+	const look = resolveLook(theme ?? resolveTheme(undefined), delta);
 	return {
 		theme: delta?.theme ?? f.theme,
-		style: delta?.style ?? f.style,
+		style: look.style,
 		background: delta?.background ?? f.background,
 		colors: delta?.colors ?? f.colors,
-		fontFamily: delta?.fontFamily ?? theme?.fonts.reading ?? f.fontFamily,
+		fontFamily: look.readingFont,
 		proseFontSize: delta?.proseFontSize ?? f.proseFontSize,
 		codeLigatures: delta?.codeLigatures ?? f.codeLigatures,
-		sessionNameSerif: delta?.sessionNameSerif ?? theme?.sessionNameSerif ?? f.sessionNameSerif,
+		sessionNameSerif: look.sessionNameSerif,
 		transcriptMaxWidth: delta?.transcriptMaxWidth ?? f.transcriptMaxWidth,
 		adaptiveQuestions: delta?.adaptiveQuestions ?? f.adaptiveQuestions,
 		compactSessionList: delta?.compactSessionList ?? f.compactSessionList,
 		mdRendering: {
-			headingWeight: delta?.mdRendering?.headingWeight ?? theme?.headingWeight ?? f.mdRendering.headingWeight,
+			headingWeight: look.headingWeight,
 			boldColor: delta?.mdRendering?.boldColor ?? f.mdRendering.boldColor,
 			italicColor: delta?.mdRendering?.italicColor ?? f.mdRendering.italicColor,
 		},
@@ -76,42 +78,23 @@ export function resolveAppearance(delta: AppearanceSettings | undefined, theme?:
 	};
 }
 
-/** Reading fonts the app ships itself (next/font in app/layout.tsx), by
- *  family name → the CSS variable carrying the bundled face. They work
- *  without being installed: an installed copy wins by name, the bundled
- *  one fills in otherwise. Exported for the font menu and tests. */
-export const BUNDLED_READING_FONTS: Readonly<Record<string, string>> = {
-	"JetBrains Mono": "var(--font-jetbrains)",
-};
-
 /** THE mapping: resolved appearance + active theme → the CSS variables to
- *  set on <html>. Colors and style: core/theme-styles.ts
- *  styledThemeVars. Type knobs: absent
- *  entries leave the stylesheet value in place. Pure — exported for tests. */
+ *  set on <html>. Look (colors, style, fonts, heading weight, title face):
+ *  core/theme-styles.ts styledThemeVars. Personal knobs: here. Pure. */
 export function appearanceVars(
 	a: ReturnType<typeof resolveAppearance>,
 	theme: Theme,
 ): Record<string, string> {
 	const vars = styledThemeVars(theme, a);
-	if (a.fontFamily !== null) {
-		const bundled = BUNDLED_READING_FONTS[a.fontFamily];
-		vars["--font-prose"] = `"${a.fontFamily}", ${bundled ? `${bundled}, ` : ""}var(--font-sans3), ui-sans-serif, system-ui, sans-serif`;
-	}
 	// The ONE documented reading-size variable (typography round 4): prose,
 	// inputs, and session titles all read it, so one setProperty moves them.
 	vars["--lh-prose-size"] = `${a.proseFontSize}px`;
 	// Code surfaces opt in to this token; never change prose or UI shaping.
 	// "normal" permits the font's behavior rather than forcing glyph joining.
 	vars["--lh-code-ligatures"] = a.codeLigatures ? "normal" : "none";
-	// Session names: CMU Serif by default; the toggle swaps the title font
-	// to the prose family — covers chat.tsx + new-session.tsx titles with
-	// zero component edits (they use the .font-title utility).
-	if (!a.sessionNameSerif) vars["--font-title"] = "var(--font-prose)";
 	// The session transcript's maximum width (rem). Absent = Full: the
 	// stylesheet's `none` returns, exactly today's full-width column.
 	if (a.transcriptMaxWidth !== null) vars["--lh-transcript-max"] = `${a.transcriptMaxWidth}rem`;
-	// Markdown heading weight (the emphasis inks ride the theme colors).
-	vars["--lh-heading-weight"] = String(a.mdRendering.headingWeight);
 	return vars;
 }
 
