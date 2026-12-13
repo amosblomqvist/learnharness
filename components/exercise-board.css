@@ -219,6 +219,10 @@
 	gap: 12px 24px;
 }
 .sim-control {
+	display: grid;
+	grid-row: span 2;
+	grid-template-rows: subgrid;
+	row-gap: 0;
 	min-width: 0;
 }
 .sim-control > span {
