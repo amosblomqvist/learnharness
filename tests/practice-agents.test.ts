@@ -196,11 +196,11 @@ describe("target validation — names normalize to ids, unknowns reject", () => 
 // ── the registry + the agent ────────────────────────────────────────────────
 
 describe("the practice agent", () => {
-	it("bare registry: the session pair + the learner-filesystem set — no question, plan, or lesson tools", () => {
+	it("bare registry: the session trio + the learner-filesystem set — no question, plan, or lesson tools", () => {
 		const tools = practiceTools(ctxOf([]));
 		assert.deepEqual(
 			Object.keys(tools).sort(),
-			["conclude", "find", "grep", "ls", "problem", "read"],
+			["amend_conclude", "conclude", "find", "grep", "ls", "problem", "read"],
 		);
 	});
 
@@ -213,7 +213,7 @@ describe("the practice agent", () => {
 		// not apply the teacher/prober user tool-toggle filter.
 		assert.deepEqual(
 			Object.keys(tools).sort(),
-			["conclude", "find", "grep", "list_propositions", "list_sessions", "ls", "pdf", "problem", "read", "research"],
+			["amend_conclude", "conclude", "find", "grep", "list_propositions", "list_sessions", "ls", "pdf", "problem", "read", "research"],
 		);
 		const withSearch = practiceTools({ ...ctxOf([]), jobs: { ...jobs, searchAvailable: () => true }, graph });
 		assert.ok(withSearch.research, "a live engine also keeps research");
@@ -301,17 +301,42 @@ describe("persistent practice nudges", () => {
 		for (const rung of ["R0", "R1", "R2", "R3", "R4", "R5"]) {
 			assert.ok(prompt.includes(`**${rung} —`));
 		}
-		assert.match(prompt, /Concluding ends your turn; the next problem is posed only when the learner explicitly moves on/);
-		assert.match(prompt, /After the conclude's result.*END YOUR TURN: no further tool calls in that reply, never another problem/);
+		assert.match(prompt, /Concluding ends your turn by default; the next problem waits until the learner explicitly moves on/);
+		assert.match(prompt, /After the conclude's result.*post-conclude plugin bookkeeping.*END YOUR TURN by default without posing another problem/);
 		assert.match(prompt, /A clarification question is never the go-ahead; when in doubt, answer and wait/);
 		assert.match(prompt, /The learner may discard a problem without concluding it/);
+	});
+
+	it("keeps default pause after conclude while allowing explicit opt-in continuous/auto-advance ONLY on clean solved (retest: false)", () => {
+		const description = normalizeWhitespace(concludeTool(createPracticeGate(ctxOf(activeProblemRecord()))).description);
+		const ack = normalizeWhitespace(CONCLUDE_ACK_TEXT);
+		const prompt = normalizeWhitespace(composeInstructions("practice"));
+
+		for (const [label, text] of [
+			["concludeTool.description", description],
+			["CONCLUDE_ACK_TEXT", ack],
+			["practice prompt", prompt],
+		] as const) {
+			assert.match(text, /by default/i, `${label} must preserve pause as the default`);
+			assert.match(text, /explicit go-ahead/i, `${label} must keep explicit go-ahead`);
+			assert.match(text, /clean `solved` \(`retest: false`\)/, `${label} must scope auto-advance strictly to clean solved (retest: false)`);
+			assert.match(text, /continuous\/auto-advance/i, `${label} must require explicit continuous/auto-advance opt-in`);
+			assert.match(text, /always pause on `solvedWithHints`, `movedOn`, `surrendered`, or `retest: true`/i, `${label} must always pause on non-clean outcomes`);
+		}
+	});
+
+	it("documents amend_conclude mechanics in 00-base.md and anti-sycophancy doctrine in 10-doctrine.md", () => {
+		const prompt = normalizeWhitespace(composeInstructions("practice"));
+		assert.match(prompt, /Three practice tools \(`problem`, `conclude`, and `amend_conclude`\)/);
+		assert.match(prompt, /\*\*`amend_conclude`\*\*.*between-problems pause.*immediately preceding non-dismissed conclusion/);
+		assert.match(prompt, /\*\*Amending a conclusion \(`amend_conclude`\)\.\*\*.*pre-conclude.*Never amend because the learner explains the answer after seeing the revealed `modelSolution`/);
 	});
 
 	it("aligns the conclude description with the canonical ack without changing outcomes or the runtime pause mechanism", async () => {
 		const tool = concludeTool(createPracticeGate(ctxOf(activeProblemRecord())));
 		const description = normalizeWhitespace(tool.description);
 		assert.match(description, /records the outcome \+ verdict, reveals the committed solution, and frees the learner's composer/);
-		assert.match(description, /After the result, say your closing words about the learner's work if useful, then END YOUR TURN — no further tool calls/);
+		assert.match(description, /Lightweight post-conclude plugin bookkeeping tools.*after the result, finish any needed bookkeeping, say your closing words about the learner's work if useful, then END YOUR TURN/);
 		assert.ok(description.includes(CONCLUDE_ACK_TEXT.slice(CONCLUDE_ACK_TEXT.indexOf("The next problem"))));
 		assert.match(description, /Nothing may conclude unless a problem is active/);
 		assert.doesNotMatch(description, /turn CONTINUES|reveal, then pose the next problem/);

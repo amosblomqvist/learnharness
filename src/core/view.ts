@@ -33,8 +33,8 @@
  */
 
 import type { AssistantMessage, ImageContent, ToolResultMessage } from "@earendil-works/pi-ai";
-import type { LhMarkerMessage, LhMessage } from "./native-messages.ts";
-import { modelSolutionForConclude, nativePoseBlocked, PRACTICE_CONCLUDE_TOOL, problemInputForConclude, SEND_TO_USER_TOOL, sendToUserText, pluginQuestionResultMatches } from "./native-messages.ts";
+import type { ConcludeAmendment, LhMarkerMessage, LhMessage } from "./native-messages.ts";
+import { concludeAmendmentsOf, modelSolutionForConclude, nativePoseBlocked, PRACTICE_CONCLUDE_TOOL, problemInputForConclude, SEND_TO_USER_TOOL, sendToUserText, pluginQuestionResultMatches } from "./native-messages.ts";
 import { readPluginQuestionMessageAnnotation, readPluginQuestionCancellation, type PluginQuestionAnnotationRead } from "./plugin-questions.ts";
 import { pluginProblemForCall, type PluginProblemSnapshot } from "./plugin-problems.ts";
 import { activeCompactionOf, type CompactionDetails } from "./compaction.ts";
@@ -65,6 +65,8 @@ export interface LhViewPart extends Record<string, unknown> {
 	/** Native result retained for public plugin renderers and readable fallbacks. */
 	result?: Pick<ToolResultMessage, "content" | "details" | "isError">;
 	data?: unknown;
+	/** Latest clean amend_conclude fold for a conclude card. */
+	amendment?: ConcludeAmendment;
 }
 
 /** A view message: user (bubble) or assistant (one continuous run). */
@@ -149,6 +151,7 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 			outputErrors.set(message.toolCallId, message);
 		}
 	}
+	const concludeAmendments = concludeAmendmentsOf(messages, live?.executions);
 
 	const lastAssistant = (): LhViewMessage | undefined => {
 		const last = out[out.length - 1];
@@ -289,6 +292,8 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 					if (block.name === PRACTICE_CONCLUDE_TOOL) {
 						part.reveal = modelSolutionForConclude(messages, block.id);
 						part.problemInput = problemInputForConclude(messages, block.id);
+						const amendment = concludeAmendments.get(block.id);
+						if (amendment) part.amendment = amendment;
 					}
 					rest.push(part);
 				}

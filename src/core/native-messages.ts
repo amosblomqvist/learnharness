@@ -314,10 +314,24 @@ export function newPlanBlockMessage(
 
 // ─── practice sessions (owner, 2026-10-04) ───────────────────────────────────
 
-/** The practice agent's two tools (the conclude-before-next-problem gate's
+/** The practice agent's three tools (the conclude-before-next-problem gate's
  *  vocabulary — the tool-execute layer owns the tools themselves). */
 export const PRACTICE_PROBLEM_TOOL = "problem";
 export const PRACTICE_CONCLUDE_TOOL = "conclude";
+export const PRACTICE_AMEND_CONCLUDE_TOOL = "amend_conclude";
+
+export interface ConcludeAmendment {
+	outcome: "solved" | "solvedWithHints" | "movedOn" | "surrendered";
+	verdict: string;
+	rung: "R0" | "R1" | "R2" | "R3" | "R4" | "R5" | null;
+	missClass: "cue" | "discrimination" | "execution" | "careless" | "structural" | null;
+	retest: boolean;
+	reason: string;
+	amendCallId: string;
+	targetConcludeCallId: string;
+	timestamp: number;
+	amendmentCount: number;
+}
 
 /** One picked proposition of the graph-context marker (the learner's map
  *  pick — name + statement as the learner SAW them at pick time). */
@@ -594,6 +608,194 @@ function activeProblemCallOf(messages: readonly LhMessage[], includeBlocked = fa
 		}
 	}
 	return null;
+}
+
+const VALID_AMEND_OUTCOMES = new Set<ConcludeAmendment["outcome"]>([
+	"solved",
+	"solvedWithHints",
+	"movedOn",
+	"surrendered",
+]);
+const VALID_AMEND_RUNGS = new Set<Exclude<ConcludeAmendment["rung"], null>>([
+	"R0",
+	"R1",
+	"R2",
+	"R3",
+	"R4",
+	"R5",
+]);
+const VALID_AMEND_MISS_CLASSES = new Set<Exclude<ConcludeAmendment["missClass"], null>>([
+	"cue",
+	"discrimination",
+	"execution",
+	"careless",
+	"structural",
+]);
+
+/** The immediately preceding clean, non-dismissed conclude call id that is
+ *  still open for amendment during the between-problems pause (null if a
+ *  problem is active, if the latest problem was dismissed, or if no clean
+ *  non-dismissed conclude exists). */
+export function amendableConcludeCallIdOf(messages: readonly LhMessage[]): string | null {
+	const cleanCallIds = cleanToolCallIds(messages);
+	for (let mi = messages.length - 1; mi >= 0; mi--) {
+		const m = messages[mi]!;
+		const role = (m as { role?: string }).role;
+		if (role === "custom") {
+			const marker = m as LhMarkerMessage;
+			if (marker.customType === "problem-dismissed") return null;
+			continue;
+		}
+		if (role === "assistant") {
+			const assistant = m as AssistantMessage & { id: string };
+			if (assistant.stopReason === "error" || assistant.stopReason === "aborted") continue;
+			for (let bi = assistant.content.length - 1; bi >= 0; bi--) {
+				const block = assistant.content[bi]!;
+				if (block.type !== "toolCall") continue;
+				if (block.name === PRACTICE_CONCLUDE_TOOL) {
+					if (!cleanCallIds.has(block.id)) continue;
+					const outcome = (block.arguments as { outcome?: unknown } | undefined)?.outcome;
+					if (outcome === "dismissed") return null;
+					if (typeof outcome !== "string" || !VALID_AMEND_OUTCOMES.has(outcome as ConcludeAmendment["outcome"])) {
+						continue;
+					}
+					return block.id;
+				}
+				if (
+					cleanCallIds.has(block.id) &&
+					practiceProblemForCall(messages, {
+						messageId: m.id,
+						contentIndex: bi,
+						toolCallId: block.id,
+						toolName: block.name,
+					}) !== null
+				) {
+					return null;
+				}
+			}
+		}
+	}
+	return null;
+}
+
+/** Pure chronological fold of clean amend_conclude calls onto their targeted
+ *  non-dismissed conclude call ids. Latest clean amendment wins; errored,
+ *  dangling, aborted, invalid, dismissed-target, and orphan amendments are
+ *  ignored (fail-closed). Optional liveExecutions folds mid-turn results
+ *  before turn_end arrives. */
+export function concludeAmendmentsOf(
+	messages: readonly LhMessage[],
+	liveExecutions?: ReadonlyMap<string, { isError: boolean; output?: unknown }>,
+): Map<string, ConcludeAmendment> {
+	const erroredConcludeIds = new Set<string>();
+	const cleanConcludeIds = new Set<string>();
+	const erroredAmendIds = new Set<string>();
+	const cleanTargets = new Map<string, { targetConcludeCallId: string; timestamp?: number }>();
+
+	for (const m of messages) {
+		if ((m as { role?: string }).role !== "toolResult") continue;
+		const result = m as ToolResultMessage;
+		if (result.toolName === PRACTICE_CONCLUDE_TOOL) {
+			if (result.isError === true) {
+				erroredConcludeIds.add(result.toolCallId);
+				cleanConcludeIds.delete(result.toolCallId);
+			} else if (!erroredConcludeIds.has(result.toolCallId)) {
+				cleanConcludeIds.add(result.toolCallId);
+			}
+		} else if (result.toolName === PRACTICE_AMEND_CONCLUDE_TOOL) {
+			if (result.isError === true) {
+				erroredAmendIds.add(result.toolCallId);
+				cleanTargets.delete(result.toolCallId);
+			} else if (!erroredAmendIds.has(result.toolCallId)) {
+				const target = (result.details as { targetConcludeCallId?: unknown } | null | undefined)?.targetConcludeCallId;
+				if (typeof target === "string" && target.trim().length > 0) {
+					cleanTargets.set(result.toolCallId, {
+						targetConcludeCallId: target.trim(),
+						timestamp: result.timestamp,
+					});
+				}
+			}
+		}
+	}
+
+	if (liveExecutions) {
+		for (const [toolCallId, exec] of liveExecutions) {
+			if (exec.isError) continue;
+			if (!erroredConcludeIds.has(toolCallId)) {
+				cleanConcludeIds.add(toolCallId);
+			}
+			if (!erroredAmendIds.has(toolCallId) && !cleanTargets.has(toolCallId)) {
+				const target = (exec.output as { targetConcludeCallId?: unknown } | null | undefined)?.targetConcludeCallId;
+				if (typeof target === "string" && target.trim().length > 0) {
+					cleanTargets.set(toolCallId, { targetConcludeCallId: target.trim() });
+				}
+			}
+		}
+	}
+
+	// Pass 1b: valid non-dismissed clean conclude target allowlist.
+	const validConcludeIds = new Set<string>();
+	for (const m of messages) {
+		if ((m as { role?: string }).role !== "assistant") continue;
+		const assistant = m as AssistantMessage;
+		if (assistant.stopReason === "error" || assistant.stopReason === "aborted") continue;
+		for (const block of assistant.content) {
+			if (block.type !== "toolCall" || block.name !== PRACTICE_CONCLUDE_TOOL) continue;
+			if (!cleanConcludeIds.has(block.id)) continue;
+			const outcome = (block.arguments as { outcome?: unknown } | undefined)?.outcome;
+			if (typeof outcome !== "string" || outcome === "dismissed" || !VALID_AMEND_OUTCOMES.has(outcome as ConcludeAmendment["outcome"])) {
+				continue;
+			}
+			validConcludeIds.add(block.id);
+		}
+	}
+
+	// Pass 2: chronological forward fold — latest clean amendment wins.
+	const amendments = new Map<string, ConcludeAmendment>();
+	for (const m of messages) {
+		if ((m as { role?: string }).role !== "assistant") continue;
+		const assistant = m as AssistantMessage;
+		if (assistant.stopReason === "error" || assistant.stopReason === "aborted") continue;
+		for (const block of assistant.content) {
+			if (block.type !== "toolCall" || block.name !== PRACTICE_AMEND_CONCLUDE_TOOL) continue;
+			const clean = cleanTargets.get(block.id);
+			if (!clean) continue;
+			if (!validConcludeIds.has(clean.targetConcludeCallId)) continue;
+			const rawArgs = block.arguments;
+			if (!rawArgs || typeof rawArgs !== "object" || Array.isArray(rawArgs)) continue;
+			const args = rawArgs as Record<string, unknown>;
+			if (typeof args.outcome !== "string" || !VALID_AMEND_OUTCOMES.has(args.outcome as ConcludeAmendment["outcome"])) {
+				continue;
+			}
+			const outcome = args.outcome as ConcludeAmendment["outcome"];
+			const rawRung = typeof args.rung === "string" ? args.rung.trim() : null;
+			const rung = rawRung && VALID_AMEND_RUNGS.has(rawRung as Exclude<ConcludeAmendment["rung"], null>)
+				? (rawRung as Exclude<ConcludeAmendment["rung"], null>)
+				: null;
+			const rawMiss = typeof args.missClass === "string" ? args.missClass.trim() : null;
+			const missClass = rawMiss && VALID_AMEND_MISS_CLASSES.has(rawMiss as Exclude<ConcludeAmendment["missClass"], null>)
+				? (rawMiss as Exclude<ConcludeAmendment["missClass"], null>)
+				: null;
+			const retest = args.retest === true;
+			const verdict = typeof args.verdict === "string" ? args.verdict : "";
+			const reason = typeof args.reason === "string" ? args.reason.trim() : "";
+			const prev = amendments.get(clean.targetConcludeCallId);
+			amendments.set(clean.targetConcludeCallId, {
+				outcome,
+				verdict,
+				rung,
+				missClass,
+				retest,
+				reason,
+				amendCallId: block.id,
+				targetConcludeCallId: clean.targetConcludeCallId,
+				timestamp: clean.timestamp ?? assistant.timestamp,
+				amendmentCount: (prev?.amendmentCount ?? 0) + 1,
+			});
+		}
+	}
+
+	return amendments;
 }
 
 /** Is a problem-dismissal marker waiting for its conclude synthesis? The

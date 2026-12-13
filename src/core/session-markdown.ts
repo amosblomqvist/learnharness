@@ -16,9 +16,11 @@
  */
 
 import { citationsToReadableText } from "./citations.ts";
-import type { LhMessage } from "./native-messages.ts";
+import type { ConcludeAmendment, LhMessage } from "./native-messages.ts";
 import {
+	concludeAmendmentsOf,
 	failedOutputCallIds,
+	PRACTICE_AMEND_CONCLUDE_TOOL,
 	PRACTICE_CONCLUDE_TOOL,
 	PRACTICE_PROBLEM_TOOL,
 	problemInputForConclude,
@@ -47,6 +49,8 @@ export interface MarkdownContext {
 	learnerRecord?: boolean;
 	/** The preceding matching call per result, never a later reuse of its id. */
 	answeredInputs?: ReadonlyMap<ToolResultMessage, Record<string, unknown>>;
+	/** Clean amend_conclude fold keyed by target conclude call id. */
+	concludeAmendments?: ReadonlyMap<string, ConcludeAmendment>;
 }
 
 function markdownContext(messages: ReadonlyArray<LhMessage>, learnerRecord?: boolean): MarkdownContext {
@@ -70,7 +74,14 @@ function markdownContext(messages: ReadonlyArray<LhMessage>, learnerRecord?: boo
 			}
 		}
 	}
-	return { messages, calls, failedOutputCalls: failedOutputCallIds(messages), learnerRecord, answeredInputs };
+	return {
+		messages,
+		calls,
+		failedOutputCalls: failedOutputCallIds(messages),
+		learnerRecord,
+		answeredInputs,
+		concludeAmendments: concludeAmendmentsOf(messages),
+	};
 }
 
 /** solvedWithHints → "Solved with hints" — the outcome enum reads as prose. */
@@ -241,11 +252,16 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 
 	if (ctx !== undefined && result.toolName === PRACTICE_CONCLUDE_TOOL) {
 		const args = ctx.calls.get(result.toolCallId)?.args;
-		const outcome = typeof args?.outcome === "string" && args.outcome.trim() ? args.outcome.trim() : "";
-		const verdict = typeof args?.verdict === "string" && args.verdict.trim() ? args.verdict.trim() : undefined;
-		if (outcome === "dismissed") return { heading: "Concluded", body: ["The learner skipped this problem."] };
-		const label = outcome !== "" ? `**${outcomeLabel(outcome)}.**` : "**Concluded.**";
+		const originalOutcome = typeof args?.outcome === "string" && args.outcome.trim() ? args.outcome.trim() : "";
+		if (originalOutcome === "dismissed") return { heading: "Concluded", body: ["The learner skipped this problem."] };
+		const amendment = (ctx.concludeAmendments ?? concludeAmendmentsOf(ctx.messages)).get(result.toolCallId);
+		const effective = amendment ?? args;
+		const outcome = typeof effective?.outcome === "string" && effective.outcome.trim() ? effective.outcome.trim() : "";
+		const verdict = typeof effective?.verdict === "string" && effective.verdict.trim() ? effective.verdict.trim() : undefined;
+		const baseLabel = outcome !== "" ? outcomeLabel(outcome) : "Concluded";
+		const label = amendment ? `**${baseLabel} (amended).**` : `**${baseLabel}.**`;
 		const body = [verdict !== undefined ? `${label} ${verdict}` : label];
+		if (amendment?.reason.trim()) body.push(`*(Amended: ${amendment.reason.trim()})*`);
 		// The reveal (owner round, 2026-10-05): the solution committed at
 		// pose time — the newest cleanly-posed problem before this conclude.
 		const input = problemInputForConclude(ctx.messages, result.toolCallId);
@@ -319,7 +335,7 @@ export function messageMarkdown(
 		}
 	} else if (role === "toolResult") {
 		const result = message as ToolResultMessage;
-		if (result.isError || result.toolName === SEND_TO_USER_TOOL) return null; // retry context or output ack, not learning evidence
+		if (result.isError || result.toolName === SEND_TO_USER_TOOL || result.toolName === PRACTICE_AMEND_CONCLUDE_TOOL) return null; // retry context, output ack, or folded amendment, not separate evidence
 		const { heading, body } = toolResultBody(result, ctx);
 		const rendered = learnerRecord
 			? body.map(line => typeof line === "string" ? citationsToReadableText(line) : quotedMarkdown(line.quotedText)).join("\n\n")

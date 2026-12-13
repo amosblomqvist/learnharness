@@ -6,7 +6,7 @@
  * master. Pure types + protocol docs + tiny pure helpers. See docs/archive/vision.md.
  */
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import type { LhMessage } from "../native-messages.ts";
+import type { ConcludeAmendment, LhMessage } from "../native-messages.ts";
 import type { Phase3 } from "../phases.ts";
 import type { PlanNodeStatus, PlanTree } from "./plan.ts";
 import type { EmissionStats } from "./graph.ts";
@@ -254,7 +254,10 @@ export const THINKING_LABEL = "Your thinking";
  *  stop calling tools); the next problem waits for the learner's
  *  explicit go-ahead. */
 export const CONCLUDE_ACK_TEXT =
-	"Problem concluded. Say your closing words about the learner's work if useful, then END YOUR TURN — no further tool calls. The next problem is NEVER posed here: it waits for the learner's explicit go-ahead (a *Next problem* message, or their own words asking for the next one). Between problems, answer their questions about the concluded one.";
+	"Problem concluded. If any lightweight post-conclude plugin bookkeeping applies (such as logging a mistake proposal or proposing progress), you may call those bookkeeping tools now; say your closing words about the learner's work if useful, then END YOUR TURN. The next problem is not posed here by default (no `problem` or plugin question tool call): it waits for the learner's explicit go-ahead (a *Next problem* message, or their own words asking for the next one). One opt-in exception: ONLY if this conclusion was a clean `solved` (`retest: false`) AND the learner explicitly asked for continuous/auto-advance flow in this session (and has not asked to pause again), you may pose the next problem in the same turn after conclude, any lightweight bookkeeping, and a brief confirmation; always pause on `solvedWithHints`, `movedOn`, `surrendered`, or `retest: true`. Between problems, answer their questions about the concluded one.";
+
+export const AMEND_CONCLUDE_ACK_TEXT =
+	"Verdict amended on the previous conclusion. The between-problems pause remains open — say your brief closing note if helpful, then END YOUR TURN without posing a new problem.";
 
 /** The learner's explicit move-on signal (owner round 16, 2026-10-06):
  *  the model-facing text of the practice-next marker — single-sourced
@@ -369,5 +372,7 @@ export interface ArtifactPartProps {
 		 *  the modelSolution committed at POSE time, folded onto the part by
 		 *  projectView — the reveal is never re-authored. */
 		reveal?: unknown;
+		/** Latest clean amend_conclude fold for a conclude card (pure view join; original input stays untouched). */
+		amendment?: ConcludeAmendment;
 	};
 }
