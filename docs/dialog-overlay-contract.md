@@ -14,7 +14,9 @@ surface background; the default `"dimmed"` uses the native translucent/blurred p
 Native Plan and expanded diagram/figure/image covers use the same host frame and corner
 close control. Plan uses a headerless, unboxed canvas with space for its corner close and
 zoom controls. Its thin outer backdrop still dismisses it; clicking the canvas does not.
-Expanded diagram/figure/image covers retain their native headings and viewports. The corner
+Expanded diagram/figure/image covers use an edge-to-edge canvas with no visible heading;
+the close, pan/zoom hint, and zoom controls float above it. The X and Escape dismiss
+these covers; clicking or dragging the canvas does not. The corner
 control clears the floating companion reveal and native window controls on chrome-less
 pages. Chains retains its existing native TopBar and bounds, with the same compact close
 button in its rightmost toolbar slot. The floating Side Question also uses the compact close.
