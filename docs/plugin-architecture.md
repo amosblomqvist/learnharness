@@ -70,7 +70,9 @@ Code/data locations are explicit:
 | Core writable records | `<learning data>/core-plugin-data/<id>/` |
 | Community code | `<learning data>/plugins/<id>/dist/manifest.json` and built assets |
 | Community writable records | `<learning data>/plugins/<id>/data/` |
-| Pending Settings update, host-owned | `<learning data>/plugin-updates/<id>.pending` (bounded metadata and verified ZIP) |
+| Pending community update, host-owned | `<learning data>/plugin-updates/<id>.pending` (bounded metadata and verified ZIP) |
+| Automatic update opt-ins | `automaticUpdates` in `<learning data>/plugins-state.json` (plugin ID and attested repository only) |
+| Terminal community-update result, host-owned | `<learning data>/plugin-updates/<id>.failed` (installed attestation and failed version/SHA only) |
 
 `core-plugins.json` selects Flashcards, Coding Questions, Drawing Pad and Rich Code Blocks.
 `plugins:build-core` builds/stages those packages, assets and licenses before supported
@@ -97,7 +99,7 @@ recognized interrupted update's `old-dist` to restore the state-attested build.
 
 Refresh discovers manual folders/first builds; admitted code changes require a server
 restart. There is no hot replacement, separate development registration, runtime npm
-installation, root-manifest fallback or automatic community updater. Build cleanup must
+installation or root-manifest fallback. Build cleanup must
 never reach sibling data or follow symlinked/misplaced data inside build output.
 
 The website repository owns the public community catalog and its pinned release metadata.
@@ -131,10 +133,31 @@ catalog against the exact staged repository, ID, version and SHA (even if a newe
 release is also listed). Before fetching or holding any activation, it checks that
 pending updates still match the installed attested builds; a local edit or Browse
 replacement makes a stage stale. It rechecks the attestation and ZIP before replacing
-`dist/`, retaining the saved enable choice and `data/`. Startup never downloads a ZIP.
-An unavailable catalog leaves eligible updates pending. A catalog refusal or failed
-verification/publication consumes the pending update and reports the failure for the
-current process; another update requires a new manual request.
+`dist/`, retaining the saved enable choice and `data/`. Startup revalidation never
+re-downloads a pending ZIP. An unavailable catalog leaves eligible updates pending.
+A catalog refusal or failed verification/publication discards the failed stage.
+
+**Automatic updates** is off by default and available for the same attested builds,
+independently of whether a plugin is enabled. The process-wide host runs one initial
+pass after cold-start apply decisions settle, then no more than one pass per 24 hours
+while it stays up. Restricted mode suppresses the pass and defers the initial one
+until Community plugins are allowed. A pass shares one fresh catalog among eligible
+opt-ins and uses the same verifier and staging path as **Update now**. It never
+replaces an already-pending ZIP. Turning the opt-in off cancels unpublished automatic
+work, including during downloads, but does not touch any published stage or manual
+request. Changing that preference does not trigger an extra pass. Uninstall clears it.
+
+On a terminal failure with a proved installed/target binding, the host records only
+that binding and the failed version and SHA. Automatic selection excludes that
+version (including re-pins) for that installed attestation, not other compatible
+versions newer than installed. A strictly newer target clears the result after
+successful staging; a new terminal outcome replaces it. A successful apply changes
+the installed attestation. Uninstall or an admitted manual **Update now** clears
+the result; Update now resets it before the download. An offline or transient
+transfer failure does not itself write or clear a result.
+If the host exits after saving a terminal result but before removing its failed ZIP,
+a permitted start recognizes that exact artifact without a fetch. A failed manual
+replacement does not invalidate an already-ready ZIP.
 
 Before task recovery and plugin discovery, the host checks for an interrupted
 Settings or disabled-only Browse update. It keeps a live build that matches saved

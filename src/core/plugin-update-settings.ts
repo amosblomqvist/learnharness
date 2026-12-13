@@ -4,6 +4,8 @@ export type PluginUpdateSettings = { version: string | null; failure?: string } 
 	| {
 		source: "catalog";
 		repository: string;
+		automaticUpdates?: boolean;
+		suppressedVersion?: string;
 		pending?: { version: string; sha256: string; waiting?: string };
 		checking?: boolean;
 		staging?: boolean;

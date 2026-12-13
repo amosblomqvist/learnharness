@@ -108,6 +108,15 @@ export function createCommunityPluginCatalog(deps: { fetch?: typeof fetch; getHo
 	};
 	return {
 		readFeed: feed,
+		downloadUpdate: download,
+		setAutomaticUpdates: (id: string, request: Request) => handle(async () => {
+			let selection: unknown;
+			try { selection = await request.json(); } catch { throw new PluginHostError(400, "Invalid automatic update preference"); }
+			const enabled = selection && typeof selection === "object" ? Reflect.get(selection, "automaticUpdates") : undefined;
+			if (!catalogUpdateId(id) || typeof enabled !== "boolean") throw new PluginHostError(400, "Invalid automatic update preference");
+			await (await deps.getHost()).setAutomaticUpdates(id, enabled);
+			return json({ automaticUpdates: enabled });
+		}),
 		updateSettings: (id: string, request: Request) => handle(async () => {
 			if (!PLUGIN_ID_PATTERN.test(id)) throw new PluginHostError(400, "Invalid plugin ID");
 			const host = await deps.getHost();

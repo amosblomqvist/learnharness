@@ -8,7 +8,7 @@ import { PluginSettingsRows } from "@/components/plugin-ui-host";
 import { useNotifyHub } from "@/components/server-events";
 import { Button } from "@/components/ui/button";
 import { communitySource, pluginVersionLabel, type PluginUpdateSettings } from "@/src/core";
-import { SettingsSection } from "./controls";
+import { SettingsRow, SettingsSection, Toggle } from "./controls";
 
 /** Host package management is independent of author registration and activation. */
 export function PluginSettingsPage({ plugin }: { plugin: FrontendPlugin }) {
@@ -34,6 +34,8 @@ function CommunityUpdateSettings({ id, reportedError }: { id: string; reportedEr
 	const [readError, setReadError] = useState(false);
 	const [submitting, setSubmitting] = useState(false);
 	const [submitError, setSubmitError] = useState<string>();
+	const [savingAutomatic, setSavingAutomatic] = useState(false);
+	const [automaticError, setAutomaticError] = useState<string>();
 	const [refresh, setRefresh] = useState(0);
 	const url = `/api/plugin-catalog/${encodeURIComponent(id)}/update`;
 	useEffect(() => {
@@ -67,7 +69,7 @@ function CommunityUpdateSettings({ id, reportedError }: { id: string; reportedEr
 		{settings.failure && !reportedError?.includes(settings.failure) && <p role="alert" className="break-words text-xs text-destructive">{settings.failure}</p>}
 	</>;
 
-	const { repository, pending, offer } = settings;
+	const { repository, pending, offer, automaticUpdates, suppressedVersion } = settings;
 	const busy = submitting || settings.staging;
 	const next = offer?.sha256 !== pending?.sha256 ? offer : undefined;
 	const available = next && `Version ${next.version} available`;
@@ -87,6 +89,15 @@ function CommunityUpdateSettings({ id, reportedError }: { id: string; reportedEr
 		} catch { setSubmitError("Could not stage this update."); }
 		finally { setSubmitting(false); setRefresh(value => value + 1); }
 	};
+	const setAutomatic = async (enabled: boolean) => {
+		setSavingAutomatic(true); setAutomaticError(undefined);
+		try {
+			const response = await fetch(url, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ automaticUpdates: enabled }) });
+			if (!response.ok) throw new Error((await response.json()).error ?? "Could not save automatic updates.");
+			setSettings(previous => previous?.source === "catalog" ? { ...previous, automaticUpdates: enabled } : previous);
+		} catch (error) { setAutomaticError(error instanceof Error ? error.message : "Could not save automatic updates."); }
+		finally { setSavingAutomatic(false); setRefresh(value => value + 1); }
+	};
 	return <>
 		<a className="inline-flex max-w-full items-center gap-1.5 break-all font-prose text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
 			href={communitySource(repository)} target="_blank" rel="noreferrer" aria-label={`Catalog source: ${repository}`}>
@@ -100,5 +111,12 @@ function CommunityUpdateSettings({ id, reportedError }: { id: string; reportedEr
 			<Button type="button" variant="outline" size="sm" className="shrink-0" disabled={!next || busy || settings.checking} onClick={() => void update()}>Update now</Button>
 		</div>
 		{failure && <p role="alert" className="break-words text-xs text-destructive">{failure}</p>}
+		{suppressedVersion && <p className="break-words text-xs text-muted-foreground">Version {suppressedVersion} couldn’t be updated. Automatic updates won’t retry that version on this build. Choose Update now to try again.</p>}
+		{automaticUpdates !== undefined && <SettingsRow label="Automatic updates" hint={pending
+			? "Turning this off stops future automatic updates. The update that’s ready still finishes at the next permitted start."
+			: "Check at startup and at most daily. Verified updates finish the next time LearnHarness starts."}>
+			<Toggle label="Automatic updates" checked={automaticUpdates} disabled={savingAutomatic} onChange={enabled => void setAutomatic(enabled)} />
+		</SettingsRow>}
+		{automaticError && <p role="alert" className="break-words text-xs text-destructive">{automaticError}</p>}
 	</>;
 }

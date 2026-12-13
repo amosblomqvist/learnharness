@@ -57,6 +57,7 @@ function runtime(): Runtime {
 		// task records (including disabled packages), then discovers code.
 		recoverTaskRecords: () => Object.fromEntries(Object.entries(recoverPluginTaskRecords(pluginDirectory, coreData)).map(([id, error]) => [id, `Task recovery failed: ${error}`])),
 		readCommunityCatalog: communityPluginCatalog.readFeed,
+		downloadCommunityUpdate: communityPluginCatalog.downloadUpdate,
 		// The process-global runtime owns one admission slot across all plugins
 		// and every separately compiled Next route module.
 		convertDocument: createPluginDocumentConverter().convert,

@@ -160,6 +160,7 @@ Extraction is the construction writer, not the only mutation: source/session/nod
 | Core plugin writable records | `core-plugin-data/<id>/` |
 | Community plugin code and writable records | `plugins/<id>/{dist,data}/` |
 | Pending community plugin update (host-owned) | `plugin-updates/<id>.pending` |
+| Terminal community plugin update result (host-owned) | `plugin-updates/<id>.failed` |
 | Keys and custom-endpoint binding | Separate `auth.json`, selected by `LH_AUTH_FILE` |
 
 Adapters use synchronous filesystem operations. JSONL reads skip corrupt/invalid lines; graph derivation merges repeated assertions. Some replacements use temp-file rename, but ordinary whole-file writes are not database transactions. Same-event-loop serialization is not cross-process locking or crash atomicity. Use **one server owner per data/auth profile**.

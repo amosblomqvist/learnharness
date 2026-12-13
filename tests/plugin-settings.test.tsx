@@ -45,8 +45,8 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 	popular.listing.releases = [{ ...offer.release!, version: "2.0.0", minAppVersion: "1.0.0", tag: "v2.0.0", icon: "telescope" }];
 	const otherOffers = [unavailable("tie", "ZZ Backend", 0), unavailable("unknown", "Alpha unknown"), popular, unavailable("single", "One download", 1)];
 	let communityEnabled = true, catalogReads = 0, managedInstalled = true, catalogUnavailable = false;
-	let updateFailure = false, updateStaged = false, recoveryUnverified = false;
-	const updatePosts: unknown[] = [];
+	let updateFailure = false, updateStaged = false, recoveryUnverified = false, automaticUpdates = false;
+	const updatePosts: unknown[] = [], preferenceWrites: unknown[] = [];
 	const pin = { version: "2.0.0", sha256: "c".repeat(64) };
 	const readmeReads: string[] = [];
 	let finishFirstReadme!: (response: Response) => void;
@@ -58,13 +58,18 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		fetch: async (url: string, init?: RequestInit) => {
 			if (url.startsWith("/api/plugin-catalog/") && url.endsWith("/update")) {
 				if (url.includes("/managed/")) {
+					if (init?.method === "PUT") {
+						const preference = JSON.parse(String(init.body));
+						preferenceWrites.push(preference); automaticUpdates = preference.automaticUpdates;
+						return Response.json({ automaticUpdates });
+					}
 					if (init?.method === "POST") {
 						updatePosts.push(JSON.parse(String(init.body)));
 						if (updateFailure) return Response.json({ error: "Fixture package did not verify" }, { status: 409 });
 						updateStaged = true; return Response.json({ ok: true });
 					}
 					if (recoveryUnverified) return Response.json({ source: "unverified", version: null, failure: "Close all hosts before inspecting the retained staging folders and plugin build." });
-					return Response.json({ source: "catalog", version: "1.0.0", repository: "attested/managed", offer: pin, pending: updateStaged ? pin : undefined });
+					return Response.json({ source: "catalog", version: "1.0.0", repository: "attested/managed", offer: pin, automaticUpdates, pending: updateStaged ? pin : undefined, suppressedVersion: updateStaged ? undefined : pin.version });
 				}
 				return Response.json({ source: url.includes("/backend/") ? "modified" : "manual", version: "1.0.0" });
 			}
@@ -320,15 +325,26 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		assert.equal(document.querySelector('[data-testid="settings-nav-plugin:managed"]'), null, "disabled author pages are not added to navigation");
 		assert.equal(updateBlock()?.querySelector("a")?.getAttribute("href"), "https://github.com/attested/managed", "repository comes from the host, not PluginInfo");
 		assert.match(updateBlock()!.textContent!, /Version 1\.0\.0.*Version 2\.0\.0 available.*Update now/);
+		assert.match(updateBlock()!.textContent!, /Version 2\.0\.0 couldn’t be updated.*Choose Update now to try again/);
+		const preference = '[data-testid="plugin-update-settings"] [role="switch"][aria-label="Automatic updates"]';
+		const manualUpdate = '[data-testid="plugin-update-settings"] button:not([role="switch"])';
+		assert.equal(document.querySelector(preference)?.getAttribute("aria-checked"), "false");
+		await click(preference);
+		assert.equal(document.querySelector(preference)?.getAttribute("aria-checked"), "true");
+		assert.deepEqual(updatePosts, [], "opting in neither sends Update now nor stages immediately");
 		updateFailure = true;
-		await click('[data-testid="plugin-update-settings"] button');
+		await click(manualUpdate);
 		assert.equal(updateBlock()?.querySelector('[role="alert"]')?.textContent, "Fixture package did not verify");
 		updateFailure = false;
-		await click('[data-testid="plugin-update-settings"] button');
+		await click(manualUpdate);
 		assert.deepEqual(updatePosts, [{ sha256: pin.sha256 }, { sha256: pin.sha256 }]);
 		assert.match(updateBlock()!.textContent!, /Ready — restart to finish/);
-		assert.equal(updateBlock()?.querySelector("button")?.hasAttribute("disabled"), true);
-		assert.doesNotMatch(updateBlock()!.textContent!, /Automatic updates/);
+		assert.equal(document.querySelector(manualUpdate)?.hasAttribute("disabled"), true);
+		assert.match(updateBlock()!.textContent!, /Turning this off stops future automatic updates.*ready still finishes at the next permitted start/);
+		await click(preference);
+		assert.deepEqual(preferenceWrites, [{ automaticUpdates: true }, { automaticUpdates: false }]);
+		assert.equal(document.querySelector(preference)?.getAttribute("aria-checked"), "false");
+		assert.match(updateBlock()!.textContent!, /Ready — restart to finish/, "opting out does not withdraw a published update");
 		await click('[data-testid="settings-nav-plugins"]');
 		recoveryUnverified = true;
 		await click('[data-testid="plugin-managed"] [aria-label="Settings for Plugin managed"]');

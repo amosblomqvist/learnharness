@@ -52,13 +52,40 @@ function build(version = "1.0.0", prefix = "", extra: [string, string, number?][
 function release(bytes: Buffer, version = "1.0.0") {
 	return { version, minAppVersion: "0.7.0", apiVersion: 1, publishedAt: "2026-11-26T01:00:00Z", tag: `v${version}`, asset: "fixture.zip", sha256: createHash("sha256").update(bytes).digest("hex") };
 }
+const DAY = 24 * 60 * 60 * 1000;
+const flushUpdates = () => new Promise<void>(resolve => setImmediate(resolve));
+function automaticClock() {
+	let now = 0;
+	const timers = new Map<() => void, number>();
+	return {
+		now: () => now,
+		schedule(run: () => void, delay: number) {
+			const timer = () => run();
+			timers.set(timer, now + delay);
+			return () => { timers.delete(timer); };
+		},
+		async advance(ms = 0) {
+			now += ms;
+			for (let i = 0; i < 20; i++) {
+				await flushUpdates();
+				const ready = [...timers].filter(([, due]) => due <= now).sort((a, b) => a[1] - b[1]);
+				if (!ready.length) return;
+				const [run] = ready[0]!;
+				timers.delete(run);
+				run();
+			}
+			assert.fail("automatic update timers did not settle");
+		},
+	};
+}
 function fixture(t: TestContext) {
 	const root = fs.mkdtempSync(path.join(tmpdir(), "lh-catalog-test-"));
 	const directory = path.join(root, "plugins"), core = path.join(root, "core"), state = path.join(root, "plugins-state.json");
 	const history: string[] = [];
 	const hooks: { enter?: () => void; pending?: Promise<void>; recover?: () => Record<string, string> } = {};
 	const modeEvents: boolean[] = [], installationErrors: Record<string, string> = {};
-	const deps: PluginHostDependencies = { directory, appVersion: "0.7.0", installationErrors, recoverTaskRecords: () => hooks.recover?.() ?? {}, onChange: mode => modeEvents.push(mode), core: { directory: core, dataDirectory: path.join(root, "core-data"), ids: ["official"] },
+	const clock = automaticClock();
+	const deps: PluginHostDependencies = { directory, appVersion: "0.7.0", installationErrors, automaticUpdateClock: clock, recoverTaskRecords: () => hooks.recover?.() ?? {}, onChange: mode => modeEvents.push(mode), core: { directory: core, dataDirectory: path.join(root, "core-data"), ids: ["official"] },
 		createServices: () => { history.push("activate"); return { learning: { history, hooks }, agents: { dispose() {} }, workers: { dispose() {} } } as never; } };
 	const hosts = new Set<ReturnType<typeof createPluginHost>>();
 	function newHost() { const h = createPluginHost(deps); hosts.add(h); return h; }
@@ -67,6 +94,7 @@ function fixture(t: TestContext) {
 	let bytes: Buffer = build();
 	let current: CommunityRelease = release(bytes), delisted = false;
 	let repository = repo, moreReleases: CommunityRelease[] = [];
+	const additionalBuilds = new Map<string, { bytes: Buffer; release: CommunityRelease }>();
 	const network: { feed?: (normal: Response, signal: AbortSignal) => Promise<Response>; asset?: (normal: Response, signal: AbortSignal) => Promise<Response> } = {};
 	let downloadCount: unknown, releaseIcon: unknown;
 	let assetResponse: Response | undefined, readmeResponse: Response | undefined, imageResponse: Response | undefined;
@@ -77,8 +105,15 @@ function fixture(t: TestContext) {
 		assert.equal(options?.credentials, "omit");
 		assert.equal(options?.redirect, "manual");
 		if (url === COMMUNITY_FEED_URL) {
-			const normal = Response.json({ schemaVersion: 1, plugins: delisted ? [] : [{ id, name: "Fixture plugin", author: "Example", description: "A test fixture", repository, downloadCount, releases: [{ ...current, icon: releaseIcon }, ...moreReleases] }] });
+			const plugins = delisted ? [] : [{ id, name: "Fixture plugin", author: "Example", description: "A test fixture", repository, downloadCount, releases: [{ ...current, icon: releaseIcon }, ...moreReleases] }];
+			for (const [pluginId, entry] of additionalBuilds) plugins.push({ id: pluginId, name: pluginId, author: "Example", description: "Another fixture", repository: `example/${pluginId}`, downloadCount: undefined, releases: [{ ...entry.release, icon: undefined }] });
+			const normal = Response.json({ schemaVersion: 1, plugins });
 			return network.feed?.(normal, options!.signal!) ?? normal;
+		}
+		for (const [pluginId, entry] of additionalBuilds) {
+			if (url !== `https://github.com/example/${pluginId}/releases/download/${entry.release.tag}/${entry.release.asset}`) continue;
+			const normal = new Response(Uint8Array.from(entry.bytes));
+			return network.asset?.(normal, options!.signal!) ?? normal;
 		}
 		if (url === communityReadmeAsset(id, current.sha256)) return readmeResponse ?? Response.json(snapshot);
 		if (current.readme && url === communityRepositoryFile(repo, current.readme.commit, current.readme.path)) return readmeResponse ?? new Response(snapshot.markdown);
@@ -88,17 +123,25 @@ function fixture(t: TestContext) {
 		return network.asset?.(normal, options!.signal!) ?? normal;
 	} });
 	deps.readCommunityCatalog = catalog.readFeed;
+	deps.downloadCommunityUpdate = catalog.downloadUpdate;
 	const request = () => new Request("http://localhost/api/plugin-catalog");
-	return { directory, core, state, history, hooks, fetched, modeEvents, installationErrors, network, get host() { return host; },
+	return { directory, core, state, history, hooks, fetched, modeEvents, installationErrors, network, clock, get host() { return host; },
 		pending: path.join(root, "plugin-updates", `${id}.pending`),
+		failed: path.join(root, "plugin-updates", `${id}.failed`),
 		async restart(backgroundCommunity = false) { await host.dispose(); host = newHost(); await host.initialize({ backgroundCommunity }); },
 		updateSettings(pluginId = id) { return catalog.updateSettings(pluginId, request()); },
+		setAutomatic(automaticUpdates: boolean, pluginId = id) { return catalog.setAutomaticUpdates(pluginId, new Request(request(), { method: "PUT", body: JSON.stringify({ automaticUpdates }) })); },
 		stage(sha256 = current.sha256, pluginId = id) { return catalog.stageUpdate(pluginId, new Request(request(), { method: "POST", body: JSON.stringify({ sha256 }) })); },
 		setFeed(repositoryName = repo, extra: CommunityRelease[] = []) { repository = repositoryName; moreReleases = extra; delisted = false; },
 		async browse() { const response = await catalog.list(request()); return { status: response.status, body: await response.json() }; },
-		install(action = "Install", sha256 = current.sha256) { return catalog.install(id, new Request(request(), { method: "POST", body: JSON.stringify({ action, sha256 }) })); },
+		install(action = "Install", sha256 = current.sha256, pluginId = id) { return catalog.install(pluginId, new Request(request(), { method: "POST", body: JSON.stringify({ action, sha256 }) })); },
 		uninstall(revision = host.list().find(p => p.id === id)?.revision ?? "a".repeat(64), repository = repo) { return catalog.uninstall(id, new Request(request(), { method: "DELETE", body: JSON.stringify({ revision, repository }) })); },
 		setBuild(zipBytes: Buffer, version?: string) { bytes = zipBytes; current = release(bytes, version); },
+		setAdditionalBuild(pluginId: string, version: string) {
+			const bytes = build(version, "", [], manifest(version, { id: pluginId })), pin = release(bytes, version);
+			additionalBuilds.set(pluginId, { bytes, release: pin });
+			return pin;
+		},
 		setResponse(response?: Response) { assetResponse = response; }, delist() { delisted = true; },
 		setDownloadCount(value: unknown) { downloadCount = value; },
 		setReleaseIcon(value: unknown) { releaseIcon = value; },
@@ -657,6 +700,27 @@ function holdResponse() {
 	return { began, finish, handle: async (response: Response, signal: AbortSignal) => { enter(signal); await released; return response; } };
 }
 
+function catalogSettings(f: { host: ReturnType<typeof createPluginHost> }, pluginId = id) {
+	const settings = f.host.catalogUpdateSettings(pluginId);
+	assert.equal(settings.source, "catalog");
+	return settings;
+}
+
+function expectedFailureReceipt(f: Awaited<ReturnType<typeof readyToStage>>, pin = f.pin) {
+	const { revision, tree } = JSON.parse(fs.readFileSync(f.state, "utf8")).catalog[id];
+	return { repository: repo, version: pin.version, sha256: pin.sha256, installedRevision: revision, installedTree: tree };
+}
+
+function assertFailureReceipt(f: Awaited<ReturnType<typeof readyToStage>>, pin = f.pin) {
+	assert.deepEqual(JSON.parse(fs.readFileSync(f.failed, "utf8")), expectedFailureReceipt(f, pin));
+	assert.equal(catalogSettings(f).suppressedVersion, pin.version);
+}
+
+async function optInAfterBoot(f: Awaited<ReturnType<typeof readyToStage>>) {
+	await f.clock.advance(); // The empty permitted boot pass uses no network, but starts the cadence.
+	assert.equal((await f.setAutomatic(true)).status, 200);
+}
+
 for (const enabled of [true, false]) test(`Update now stages ${enabled ? "enabled" : "disabled"} plugins and applies the exact ZIP before cold activation`, async t => {
 	const f = await readyToStage(t, enabled);
 	const saved = fs.readFileSync(f.state), oldBuild = fs.readFileSync(path.join(f.dist, "backend.cjs"));
@@ -699,10 +763,13 @@ test("Update now uses host attestation and rejects local edits, manual/core buil
 	assert.deepEqual(await (await f.updateSettings("manual")).json(), { source: "manual", version: "1.0.0" });
 	assert.equal((await f.stage(undefined, "official")).status, 409);
 	assert.equal((await f.stage(undefined, "manual")).status, 409);
+	assert.equal((await f.setAutomatic(true, "official")).status, 409);
+	assert.equal((await f.setAutomatic(true, "manual")).status, 409);
 	assert.equal((await f.stage(undefined, "../fixture-plugin")).status, 400);
 	const local = path.join(f.dist, "extra-tree"); fs.mkdirSync(local);
 	assert.deepEqual(await (await f.updateSettings()).json(), { source: "modified", version: "1.0.0" });
 	assert.equal((await f.stage()).status, 409);
+	assert.equal((await f.setAutomatic(true)).status, 409);
 	assert.equal(f.fetched.length, requests, "unattested packages never reach the catalog");
 	fs.rmdirSync(local);
 	f.setBuild(build("1.0.0", "", [["assets/different.txt", "repin"]]), "1.0.0");
@@ -744,6 +811,49 @@ test("one stage is reserved across windows; failed replacement keeps the previou
 	await f.restart(); assert.equal(f.version(), "3.0.0");
 });
 
+for (const sameDigest of [true, false]) test(`failed manual replacement with ${sameDigest ? "the same pin" : "a different pin for the same version"} keeps the original Ready build`, async t => {
+	const f = await readyToStage(t);
+	assert.equal((await f.stage()).status, 200);
+	const ready = fs.readFileSync(f.pending);
+	const repin = build(f.pin.version, "", [["assets/replacement.txt", "not the Ready build"]]);
+	if (!sameDigest) f.setBuild(repin, f.pin.version);
+	f.setResponse(new Response("bad checksum"));
+	const response = await f.stage();
+	assert.equal(response.status, 409);
+	assert.match((await response.json()).error, /checksum/);
+	assert.deepEqual(fs.readFileSync(f.pending), ready);
+	assert.equal(catalogSettings(f).pending?.sha256, f.pin.sha256);
+	if (sameDigest) {
+		assert.equal(fs.existsSync(f.failed), false, "same-pin download failure must not look like a failed apply of the verified ZIP");
+		assert.equal(catalogSettings(f).suppressedVersion, undefined);
+	} else assertFailureReceipt(f, release(repin, f.pin.version));
+
+	f.setResponse(); f.setBuild(f.bytes, f.pin.version);
+	const start = f.fetched.length;
+	await f.restart();
+	assert.deepEqual(f.fetched.slice(start), [COMMUNITY_FEED_URL], "revalidate and use the original ZIP without another download");
+	assert.equal(f.version(), f.pin.version);
+	assert.equal(fs.existsSync(path.join(f.dist, "assets/replacement.txt")), false);
+	assert.equal(fs.existsSync(f.pending), false);
+	assert.equal(fs.existsSync(f.failed), false);
+});
+
+test("a terminal receipt published before a crash suppresses replay of the exact pending ZIP", async t => {
+	const f = await readyToStage(t);
+	assert.equal((await f.stage()).status, 200);
+	// Model a crash after the terminal receipt was renamed into place but before the ZIP was unlinked.
+	const receipt = JSON.stringify(expectedFailureReceipt(f));
+	fs.writeFileSync(f.failed, receipt);
+	const start = f.fetched.length;
+	await f.restart(); await f.clock.advance();
+	assert.deepEqual(f.fetched.slice(start), [], "an exact terminal match is settled locally, even though the original pin is still listed");
+	assert.equal(f.version(), "1.0.0");
+	assert.equal(fs.existsSync(f.pending), false);
+	assert.equal(catalogSettings(f).pending, undefined);
+	assert.equal(fs.readFileSync(f.failed, "utf8"), receipt);
+	assertFailureReceipt(f);
+});
+
 for (const denied of ["withdrawn", "changed SHA", "different repository", "incompatible"]) test(`startup discards a pending exact pin when catalog says no: ${denied}`, async t => {
 	const f = await readyToStage(t); assert.equal((await f.stage()).status, 200);
 	if (denied === "withdrawn") f.delist();
@@ -755,6 +865,7 @@ for (const denied of ["withdrawn", "changed SHA", "different repository", "incom
 	assert.deepEqual(f.fetched.slice(requests), [COMMUNITY_FEED_URL]);
 	assert.equal(f.version(), "1.0.0"); assert.equal(fs.existsSync(f.pending), false);
 	assert.match((await (await f.updateSettings()).json()).failure, /no longer offers this exact compatible release/);
+	assertFailureReceipt(f);
 	f.setFeed(); f.setBuild(f.bytes, f.pin.version);
 	const restored = f.fetched.length;
 	await f.restart(); assert.equal(f.version(), "1.0.0"); assert.equal(f.fetched.length, restored, "no retry after an explicit negative answer");
@@ -798,8 +909,13 @@ for (const failure of ["checksum", "state commit", "old tree race"]) test(`start
 	assert.deepEqual(fs.readFileSync(path.join(f.dist, "backend.cjs")), previous);
 	assert.equal(fs.readFileSync(f.data, "utf8"), "keep this"); assert.equal(fs.existsSync(f.pending), false);
 	assert.equal(f.version(), "1.0.0");
-	if (failure === "old tree race") assert.equal(fs.readFileSync(path.join(f.dist, "last-second.txt"), "utf8"), "local");
-	else assert.match((await (await f.updateSettings()).json()).failure, /Could not finish.*(checksum|fixture state commit failed)/);
+	if (failure === "old tree race") {
+		assert.equal(fs.readFileSync(path.join(f.dist, "last-second.txt"), "utf8"), "local");
+		assert.equal(fs.existsSync(f.failed), false, "an unbound failure cannot suppress future automatic offers");
+	} else {
+		assert.match((await (await f.updateSettings()).json()).failure, /Could not finish.*(checksum|fixture state commit failed)/);
+		assertFailureReceipt(f);
+	}
 	const subsequent = f.fetched.length;
 	await f.restart(); assert.equal(f.version(), "1.0.0"); assert.equal(f.fetched.length, subsequent);
 });
@@ -947,8 +1063,11 @@ for (const boundary of ["old-dist", "new-dist", "pre-commit", "post-commit"]) te
 	const settings = f.host.catalogUpdateSettings(id);
 	assert.equal(settings.source, "catalog");
 	if (committed) assert.equal(settings.failure, undefined, "state-proven commit is silent");
-	else assert.match(settings.failure ?? "", /interrupted.*previous build was restored/i);
-	assert.deepEqual(fs.readdirSync(path.dirname(f.pending)), []);
+	else {
+		assert.match(settings.failure ?? "", /interrupted.*previous build was restored/i);
+		assertFailureReceipt(f);
+	}
+	assert.deepEqual(fs.readdirSync(path.dirname(f.pending)), committed ? [] : [path.basename(f.failed)]);
 	assert.equal(fs.readdirSync(f.directory).some(name => name.startsWith(".catalog-stage-")), false);
 	await f.restart(); assert.equal(f.version(), version); assert.equal(f.fetched.length, started);
 });
@@ -996,6 +1115,8 @@ test("a committed interrupted Browse re-pin does not fence the build behind an u
 		const settings = f.host.catalogUpdateSettings(id);
 		assert.equal(settings.source, "catalog");
 		assert.doesNotMatch(settings.failure ?? "", /interrupted|settle|attention/);
+		assert.equal(settings.suppressedVersion, undefined);
+		assert.equal(fs.existsSync(f.failed), false, "a proved Browse commit is not a terminal failure");
 		assert.equal(fs.existsSync(f.pending), false);
 		assert.equal(fs.existsSync(stage), false);
 	}
@@ -1049,6 +1170,7 @@ for (const replaced of [false, true]) test(`stale pending after ${replaced ? "Br
 	if (!replaced) assert.equal(await f.host.call(id, "proof"), "locally edited");
 	assert.equal(fs.existsSync(f.pending), false);
 	assert.match(f.host.catalogUpdateSettings(id).failure ?? "", /installed catalog build changed/);
+	assert.equal(fs.existsSync(f.failed), false, "stale pending is not a terminal failure");
 	assert.equal(fs.readFileSync(f.data, "utf8"), "keep this");
 });
 
@@ -1178,4 +1300,215 @@ test("pending storage does not read or write through symlinks or admit partial p
 	assert.equal(f.version(), "1.0.0"); assert.equal(fs.existsSync(f.pending), false);
 	assert.ok(fs.statSync(storedElsewhere).size > 0);
 	assert.match((await (await f.updateSettings()).json()).failure, /Unsafe pending update file/);
+	assert.equal(fs.existsSync(f.failed), false, "an unreadable pending target cannot produce a receipt");
+});
+
+test("one automatic pass shares the feed, respects the daily cadence, and skips Ready plugins", async t => {
+	const f = await readyToStage(t), otherId = "second-fixture";
+	const installed = f.setAdditionalBuild(otherId, "1.0.0");
+	assert.equal((await f.install("Install", installed.sha256, otherId)).status, 200);
+	const otherPin = f.setAdditionalBuild(otherId, "2.0.0"), start = f.fetched.length;
+	const asset = (repository: string, version: string) => `https://github.com/${repository}/releases/download/v${version}/fixture.zip`;
+	await optInAfterBoot(f);
+	await f.host.setAutomaticUpdates(otherId, true);
+	assert.deepEqual(JSON.parse(fs.readFileSync(f.state, "utf8")).automaticUpdates, [
+		{ id, repository: repo }, { id: otherId, repository: `example/${otherId}` },
+	]);
+	await f.clock.advance(DAY - 1);
+	assert.deepEqual(f.fetched.slice(start), [], "opting in is not a new check");
+	await f.clock.advance(1);
+	assert.equal(f.fetched[start], COMMUNITY_FEED_URL);
+	assert.deepEqual(f.fetched.slice(start + 1).sort(), [asset(repo, "2.0.0"), asset(`example/${otherId}`, "2.0.0")].sort());
+	assert.equal(f.version(), "1.0.0", "automatic staging never hot-applies a build");
+	assert.equal(catalogSettings(f).pending?.sha256, f.pin.sha256);
+	assert.equal(catalogSettings(f, otherId).pending?.sha256, otherPin.sha256);
+	assert.deepEqual(f.history, [], "checking and staging don't execute either disabled plugin");
+
+	const pending = fs.readFileSync(f.pending), done = f.fetched.length;
+	assert.equal((await f.setAutomatic(false)).status, 200);
+	assert.equal(catalogSettings(f).automaticUpdates, false);
+	assert.deepEqual(fs.readFileSync(f.pending), pending, "opting out cannot discard Ready");
+	assert.equal((await f.setAutomatic(true)).status, 200);
+	f.setBuild(build("3.0.0"), "3.0.0"); f.setAdditionalBuild(otherId, "3.0.0");
+	await f.clock.advance(DAY - 1);
+	assert.equal(f.fetched.length, done, "Off→On cannot force a poll within a day");
+	await f.clock.advance(1);
+	assert.deepEqual(f.fetched.slice(done), [], "already-Ready plugins don't need another feed or ZIP");
+	assert.deepEqual(fs.readFileSync(f.pending), pending);
+	assert.equal(catalogSettings(f, otherId).pending?.sha256, otherPin.sha256);
+});
+
+test("a persisted opt-in first checks only after leaving a Restricted cold start", async t => {
+	const f = await readyToStage(t);
+	await optInAfterBoot(f);
+	await f.host.setCommunityEnabled(false);
+	const start = f.fetched.length;
+	await f.restart(); await f.clock.advance(DAY);
+	assert.deepEqual(f.fetched.slice(start), []);
+	assert.equal(fs.existsSync(f.pending), false);
+	await f.host.setCommunityEnabled(true); await f.clock.advance();
+	assert.equal(catalogSettings(f).automaticUpdates, true);
+	assert.equal(catalogSettings(f).pending?.sha256, f.pin.sha256);
+	assert.deepEqual(f.fetched.slice(start), [COMMUNITY_FEED_URL, `https://github.com/${repo}/releases/download/${f.pin.tag}/${f.pin.asset}`]);
+});
+
+test("an automatic opt-in is bound to the attested repository, not just the plugin ID", async t => {
+	const f = await readyToStage(t);
+	await optInAfterBoot(f);
+	// Model the same ID with a different verified source while the old
+	// preference is left in state. Only the pref's original repo is authorized.
+	const state = JSON.parse(fs.readFileSync(f.state, "utf8"));
+	state.catalog[id].repository = "elsewhere/fixture-plugin";
+	fs.writeFileSync(f.state, JSON.stringify(state));
+	f.setFeed(state.catalog[id].repository);
+	const started = f.fetched.length;
+	await f.restart(); await f.clock.advance();
+	assert.equal(catalogSettings(f).automaticUpdates, false);
+	assert.equal(fs.existsSync(f.pending), false);
+	assert.equal(f.fetched.length, started);
+});
+
+test("off and re-opt-in while the shared automatic feed is held cannot admit the old candidate", async t => {
+	const f = await readyToStage(t), feed = holdResponse();
+	t.after(feed.finish);
+	await optInAfterBoot(f);
+	f.network.feed = feed.handle;
+	const started = f.fetched.length;
+	await f.clock.advance(DAY); await feed.began;
+	assert.equal((await f.setAutomatic(false)).status, 200);
+	assert.equal((await f.setAutomatic(true)).status, 200);
+	feed.finish(); await f.clock.advance();
+	assert.deepEqual(f.fetched.slice(started), [COMMUNITY_FEED_URL]);
+	assert.equal(fs.existsSync(f.pending), false);
+	assert.equal(fs.existsSync(f.failed), false);
+});
+
+test("automatic Off→On invalidates an unpublished download but does not cancel a manual one", async t => {
+	const f = await readyToStage(t), asset = holdResponse();
+	t.after(asset.finish);
+	await optInAfterBoot(f);
+	f.network.asset = asset.handle;
+	await f.clock.advance(DAY);
+	assert.equal(catalogSettings(f).staging, true);
+	const signal = await asset.began, start = f.fetched.length;
+	assert.equal((await f.setAutomatic(false)).status, 200);
+	assert.equal(signal.aborted, true);
+	assert.equal((await f.setAutomatic(true)).status, 200);
+	asset.finish(); await f.clock.advance();
+	assert.equal(fs.existsSync(f.pending), false, "a late response from the old opt-in cannot publish into the new one");
+	assert.equal(fs.existsSync(f.failed), false, "cancellation is not a terminal failure");
+	assert.equal(f.fetched.length, start, "re-enabling cannot start a second pass");
+
+	const manual = holdResponse(); t.after(manual.finish);
+	f.network.asset = manual.handle;
+	const staged = f.stage();
+	const manualSignal = await Promise.race([manual.began, staged.then(response => assert.fail(`manual request returned ${response.status} before downloading`))]);
+	assert.equal((await f.setAutomatic(false)).status, 200);
+	assert.equal(manualSignal.aborted, false, "the automatic preference is not a global update gate");
+	manual.finish(); assert.equal((await staged).status, 200);
+	assert.equal(catalogSettings(f).pending?.sha256, f.pin.sha256);
+	assert.equal(f.version(), "1.0.0");
+});
+
+for (const failure of ["checksum", "structure"]) test(`automatic ${failure} failure suppresses the failed version across restart and a catalog re-pin`, async t => {
+	const f = await readyToStage(t);
+	const badZip = failure === "structure" ? build("3.0.0", "", [["unsafe-link", "not a file", 0xa1ff]]) : build("3.0.0");
+	const pin = release(badZip, "3.0.0");
+	f.setBuild(badZip, pin.version);
+	if (failure === "checksum") f.setResponse(new Response("bad checksum"));
+	await optInAfterBoot(f); await f.clock.advance(DAY);
+	assertFailureReceipt(f, pin);
+	assert.equal(fs.existsSync(f.pending), false);
+	assert.equal(f.version(), "1.0.0");
+	assert.equal(fs.readFileSync(f.data, "utf8"), "keep this");
+
+	f.setResponse();
+	const repin = build(pin.version, "", [["assets/re-pin.txt", "same version, different ZIP"]]);
+	assert.notEqual(release(repin, pin.version).sha256, pin.sha256);
+	f.setBuild(repin, pin.version);
+	const started = f.fetched.length;
+	await f.restart(); await f.clock.advance();
+	assert.deepEqual(f.fetched.slice(started), [COMMUNITY_FEED_URL], "the new SHA doesn't authorize a retry of the suppressed version");
+	assertFailureReceipt(f, pin);
+	assert.equal(fs.existsSync(f.pending), false);
+});
+
+test("an older fallback stages but clears the newer failure only when applied, sharing the startup feed", async t => {
+	const f = await readyToStage(t), otherId = "second-fixture";
+	const installed = f.setAdditionalBuild(otherId, "1.0.0");
+	assert.equal((await f.install("Install", installed.sha256, otherId)).status, 200);
+	const bytes = build("3.0.0"), failed = release(bytes, "3.0.0");
+	f.setBuild(bytes, failed.version); f.setResponse(new Response("bad checksum"));
+	await optInAfterBoot(f); await f.clock.advance(DAY);
+	assertFailureReceipt(f, failed);
+
+	f.setBuild(f.bytes, f.pin.version); f.setFeed(repo, [failed]); f.setResponse();
+	const fallbackStart = f.fetched.length;
+	await f.clock.advance(DAY);
+	assert.equal(catalogSettings(f).pending?.sha256, f.pin.sha256, "a lower compatible release remains eligible even when the failed release is still listed");
+	assert.deepEqual(f.fetched.slice(fallbackStart), [COMMUNITY_FEED_URL, `https://github.com/${repo}/releases/download/${f.pin.tag}/${f.pin.asset}`]);
+	assertFailureReceipt(f, failed);
+	assert.equal(f.version(), "1.0.0");
+
+	f.setFeed(); // After applying the fallback, keep the first plugin up to date for the boot-pass check.
+	const otherPin = f.setAdditionalBuild(otherId, "2.0.0"), start = f.fetched.length;
+	assert.equal((await f.setAutomatic(true, otherId)).status, 200);
+	await f.restart(); await f.clock.advance();
+	assert.deepEqual(f.fetched.slice(start), [COMMUNITY_FEED_URL, `https://github.com/example/${otherId}/releases/download/${otherPin.tag}/${otherPin.asset}`], "boot revalidation and the initial automatic pass reuse one feed; only the second plugin needs a download");
+	assert.equal(f.version(), f.pin.version);
+	assert.equal(catalogSettings(f, otherId).pending?.sha256, otherPin.sha256);
+	assert.equal(fs.existsSync(f.pending), false);
+	assert.equal(fs.existsSync(f.failed), false);
+	assert.equal(catalogSettings(f).suppressedVersion, undefined);
+});
+
+test("offline and transient passes retain the bound failure, while successfully staging a newer release clears it", async t => {
+	const f = await readyToStage(t);
+	await optInAfterBoot(f);
+	f.setResponse(new Response("checksum mismatch")); await f.clock.advance(DAY);
+	assertFailureReceipt(f);
+	const failed = fs.readFileSync(f.failed);
+	const next = build("3.0.0"), pin = release(next, "3.0.0"); f.setBuild(next, pin.version); f.setResponse();
+	let start = f.fetched.length;
+	f.network.feed = async () => { throw new Error("offline fixture"); };
+	await f.clock.advance(DAY);
+	assert.deepEqual(f.fetched.slice(start), [COMMUNITY_FEED_URL]);
+	assert.deepEqual(fs.readFileSync(f.failed), failed);
+	assert.equal(fs.existsSync(f.pending), false);
+	start = f.fetched.length;
+	f.network.feed = undefined;
+	f.network.asset = async () => { throw new Error("transient transport error"); };
+	await f.clock.advance(DAY);
+	assert.deepEqual(f.fetched.slice(start), [COMMUNITY_FEED_URL, `https://github.com/${repo}/releases/download/${pin.tag}/${pin.asset}`]);
+	assert.deepEqual(fs.readFileSync(f.failed), failed);
+	assert.equal(fs.existsSync(f.pending), false);
+	f.network.asset = undefined;
+	await f.clock.advance(DAY);
+	assert.equal(catalogSettings(f).pending?.sha256, pin.sha256);
+	assert.equal(fs.existsSync(f.failed), false);
+	assert.equal(catalogSettings(f).suppressedVersion, undefined);
+});
+
+for (const reset of ["Update now", "Uninstall"]) test(`${reset} clears the durable automatic failure`, async t => {
+	const f = await readyToStage(t);
+	await optInAfterBoot(f);
+	f.setResponse(new Response("checksum mismatch")); await f.clock.advance(DAY);
+	assertFailureReceipt(f);
+	if (reset === "Update now") {
+		assert.equal((await f.stage("not-a-pin")).status, 400);
+		assertFailureReceipt(f);
+		const held = holdResponse(); t.after(held.finish);
+		f.setResponse(); f.network.asset = held.handle;
+		const staged = f.stage();
+		await Promise.race([held.began, staged.then(response => assert.fail(`manual request returned ${response.status} before downloading`))]);
+		assert.equal(fs.existsSync(f.failed), false, "explicit retry clears suppression before the transfer finishes");
+		held.finish(); assert.equal((await staged).status, 200, "manual retry can stage the same version");
+	} else {
+		const started = f.fetched.length;
+		assert.equal((await f.uninstall()).status, 200);
+		assert.equal(f.fetched.length, started);
+		assert.equal(JSON.parse(fs.readFileSync(f.state, "utf8")).automaticUpdates, undefined);
+		assert.equal(fs.existsSync(f.failed), false);
+		assert.equal(fs.readFileSync(f.data, "utf8"), "keep this");
+	}
 });

@@ -56,7 +56,7 @@ export class CatalogRollbackError extends Error {}
 
 /** Staged publication is synchronous under the host's lifecycle queue. Only
  * dist is replaced. If rollback itself fails, keep the old build for recovery. */
-export function publishCatalogFiles(directory: string, id: string, files: ReadonlyMap<string, Buffer>, mode: "new" | "update" | "reinstall", save: (digest: string) => void, expectedTree?: string, settle?: () => boolean) {
+export function publishCatalogFiles(directory: string, id: string, files: ReadonlyMap<string, Buffer>, mode: "new" | "update" | "reinstall", save: (digest: string) => void, expectedTree?: string, settle?: (committed: boolean) => boolean) {
 	const root = path.join(directory, id), dist = path.join(root, "dist");
 	const stage = fs.mkdtempSync(path.join(directory, COMMUNITY_STAGE_PREFIX));
 	const incoming = path.join(stage, id), built = path.join(incoming, "dist"), backup = path.join(stage, "old-dist");
@@ -99,12 +99,12 @@ export function publishCatalogFiles(directory: string, id: string, files: Readon
 				else fs.renameSync(backup, dist);
 			}
 		} catch { throw new CatalogRollbackError(`Rollback failed. The previous build, if any, was retained in ${stage}.`); }
-		if (!settle || settle()) cleanStage(stage);
+		if (!settle || settle(false)) cleanStage(stage);
 		throw error;
 	} finally { if (scratch) cleanStage(scratch); }
 	// Never roll back a build after the attestation has committed, including
 	// when pending-artifact cleanup fails. Keep backup evidence in that case.
-	if (!settle || settle()) cleanStage(stage);
+	if (!settle || settle(true)) cleanStage(stage);
 }
 
 export interface CatalogRecovery {
