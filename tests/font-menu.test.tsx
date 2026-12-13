@@ -10,9 +10,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { customFamilyFor, fontMenuResults } from "../components/settings/model-menu";
-import {
-	composeFontFamily,
-} from "../components/settings/appearance-section";
 
 describe("fontMenuResults — the DEFAULT row is a candidate, never a ghost pick", () => {
 	const families = ["Arial", "CMU Serif", "Georgia", "Helvetica Neue", "Menlo"];
@@ -36,19 +33,10 @@ describe("fontMenuResults — the DEFAULT row is a candidate, never a ghost pick
 	});
 });
 
-describe("composeFontFamily — null/blank = the factory family, otherwise verbatim", () => {
-	it("null → fontFamily null (Source Sans 3 semantics preserved)", () => {
-		assert.equal(composeFontFamily({ background: "#101010" }, null).fontFamily, null);
-	});
-	it("blank/whitespace → null too", () => {
-		assert.equal(composeFontFamily(undefined, "  ").fontFamily, null);
-	});
-	it("a family commits verbatim (trimmed)", () => {
-		assert.equal(composeFontFamily(undefined, " Georgia ").fontFamily, "Georgia");
-	});
-	it("the rest of the section rides along", () => {
-		const next = composeFontFamily({ background: "#101010" }, "Menlo");
-		assert.equal(next.background, "#101010");
+describe("fontMenuResults with a custom default label (the UI font menu)", () => {
+	it("the default row answers to its own label, not Source Sans 3", () => {
+		assert.deepEqual(fontMenuResults("style", ["Arial"], "Style default")[0], null);
+		assert.ok(!fontMenuResults("source", ["Arial"], "Style default").includes(null));
 	});
 });
 

@@ -750,7 +750,7 @@ for (const action of ["Done", "X", "Escape"] as const) it(`Settings origin stays
 		const frame = document.querySelector<HTMLElement>('[data-testid="settings-dialog"]')!;
 		const boundary = frame.closest<HTMLElement>('[role="dialog"]')!;
 		const content = document.querySelector<HTMLElement>('[data-testid="settings-content"]')!;
-		const background = document.querySelector('[data-testid="input-background"]'); assert.ok(background);
+		const background = document.querySelector('[data-testid="input-color-background"]'); assert.ok(background);
 		content.scrollTop = 53;
 		const custom = document.createElement("div"), input = document.createElement("input");
 		input.value = "custom settings draft"; frame.append(custom); custom.append(input);
@@ -759,12 +759,12 @@ for (const action of ["Done", "X", "Escape"] as const) it(`Settings origin stays
 		await click(f, "practice-props-chip", custom);
 		assert.ok(overlay()); assert.equal(boundary.hidden, false); assert.notEqual(boundary.style.display, "none");
 		assert.equal(frame.hidden, false); assert.notEqual(frame.style.display, "none"); assert.equal(boundary.hasAttribute("inert"), true);
-		assert.equal(document.querySelector('[data-testid="input-background"]'), background);
+		assert.equal(document.querySelector('[data-testid="input-color-background"]'), background);
 		if (action === "Done") await click(f, "chain-practice-done");
 		else if (action === "X") await click(f, "chain-table-close");
 		else await escape(f);
 		assert.equal(overlay(), null); assert.equal(document.querySelector('[data-testid="settings-dialog"]'), frame);
-		assert.equal(document.querySelector('[data-testid="input-background"]'), background);
+		assert.equal(document.querySelector('[data-testid="input-color-background"]'), background);
 		assert.equal(content.scrollTop, 53); assert.equal(input.value, "custom settings draft");
 		assert.equal(document.activeElement, custom.querySelector('[data-testid="practice-props-chip"]'));
 		assert.equal(boundary.hasAttribute("inert"), false);

@@ -2764,12 +2764,12 @@ export function DockOverlay({
 	// transcript width. Folded bars, reveal invitations, plugin questions,
 	// practice and the composer keep the default 46rem. The request carries
 	// only geometry/font inputs — never typing state (#674).
-	const { appearance } = useAppearance();
+	const { appearance, activeTheme } = useAppearance();
 	const adaptive = appearance.adaptiveQuestions && !!pending && !pluginQuestion && !unreadablePlugin;
 	// Full: the card's shell may line up with the transcript's text column
 	// (dockContainerMax: block - 1rem); a set width caps it there.
 	const containerMax = dockContainerMax(blockW, rem, appearance.transcriptMaxWidth);
-	const fontKey = layoutFontKey(appearance);
+	const fontKey = layoutFontKey(appearance, activeTheme);
 	const geometry = questionCardGeometry(rem);
 	const DOCK_W = geometry.container;
 	const layoutRequest = useMemo(

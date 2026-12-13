@@ -7,17 +7,18 @@
  * Each card previews its theme with literal colors (never the page's live
  * tokens): an "Aa ai" sample on the theme background (text + accent ink)
  * and four dots — surface, accent, error, success. Picking a card only
- * changes `appearance.theme`; overrides ride along untouched. Imports POST
- * the file's JSON to /api/themes (the server validates; its error shows in
- * the import card). Export downloads the ACTIVE theme with every override
- * applied — re-importing it reproduces what is on screen, including the
- * user's border override.
+ * changes `appearance.theme`. A custom card made from a preset says so
+ * ("custom · from <Preset>"); its trash button asks the section to remove
+ * it. Imports POST the file's JSON to /api/themes (the server validates;
+ * its error shows in the import card) and never change the active theme.
+ * Export downloads the ACTIVE theme's whole file (format 2, without its
+ * id and builtin flag), so re-importing it reproduces what is on screen.
  */
 
 import { useRef, useState } from "react";
 import { CheckIcon, DownloadIcon, Trash2Icon, UploadIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { exportThemeFile, type AppearanceSettings, type Theme } from "@/src/core";
+import type { Theme } from "@/src/core";
 
 /** The selected card's frame: a 2px gap in the dialog surface, then a 1px
  *  ring in the theme accent (the check by the name does the rest). */
@@ -36,23 +37,30 @@ function Dot({ color, edge }: { color: string; edge?: string }) {
 /** The literal-color miniature: never reads the page tokens. */
 function Preview({ theme }: { theme: Theme }) {
 	const c = theme.colors;
+	const edge = c.border === "auto" ? `color-mix(in oklab, ${c.text} 12%, transparent)` : c.border;
 	return (
 		<span
 			aria-hidden
 			className="flex h-11 items-center justify-between rounded-md border px-3"
-			style={{ background: c.background, borderColor: c.border }}
+			style={{ background: c.background, borderColor: edge }}
 		>
 			<span className="font-prose text-xl font-semibold" style={{ color: c.text }}>
 				Aa <i className="font-normal" style={{ color: c.accent }}>ai</i>
 			</span>
 			<span className="flex gap-1.5">
-				<Dot color={c.surface} edge={c.border} />
+				<Dot color={c.surface} edge={edge} />
 				<Dot color={c.accent} />
 				<Dot color={c.error} />
 				<Dot color={c.success} />
 			</span>
 		</span>
 	);
+}
+
+/** The custom card's tag: "custom", or "custom · from <Preset>". */
+function basedOnLabel(theme: Theme, themes: readonly Theme[]): string {
+	const base = theme.basedOn ? themes.find((t) => t.id === theme.basedOn) : undefined;
+	return base ? `custom · from ${base.name}` : "custom";
 }
 
 /** Save a JSON file through a transient object URL (browser + Electron). */
@@ -69,20 +77,17 @@ function downloadJson(filename: string, data: unknown) {
 export function ThemeCards({
 	themes,
 	active,
-	appearance,
 	onSelect,
-	onRemoved,
+	onRemove,
 	onImported,
 }: {
 	/** Presets, then customs (the provider's catalog). */
 	themes: readonly Theme[];
 	/** The active theme — its card is pressed. */
 	active: Theme;
-	/** The record delta — the export applies its overrides. */
-	appearance: AppearanceSettings | undefined;
 	onSelect: (id: string) => void;
-	/** After a successful DELETE (the catalog must be re-read). */
-	onRemoved: (theme: Theme) => void;
+	/** The trash button: the section deletes through the provider. */
+	onRemove: (theme: Theme) => void;
 	/** After a successful import (the catalog must be re-read). */
 	onImported: (theme: Theme) => void;
 }) {
@@ -119,9 +124,9 @@ export function ThemeCards({
 		}
 	};
 
-	const remove = async (theme: Theme) => {
-		const res = await fetch(`/api/themes/${encodeURIComponent(theme.id)}`, { method: "DELETE" }).catch(() => null);
-		if (res?.ok) onRemoved(theme);
+	const exportActive = () => {
+		const { id, builtin: _builtin, ...file } = active;
+		downloadJson(`${id}.json`, file);
 	};
 
 	return (
@@ -136,7 +141,7 @@ export function ThemeCards({
 				<button
 					type="button"
 					data-testid="theme-export"
-					onClick={() => downloadJson(`${active.id}.json`, exportThemeFile(active, appearance))}
+					onClick={() => exportActive()}
 					className="flex h-7 shrink-0 items-center gap-2 rounded-md border border-border bg-background px-2.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none cursor-pointer"
 				>
 					<DownloadIcon className="size-3.5" />
@@ -159,22 +164,29 @@ export function ThemeCards({
 								)}
 							>
 								<Preview theme={theme} />
-								<span className={cn("flex items-center justify-between gap-2", !theme.builtin && "pr-6")}>
+								<span className="flex items-center justify-between gap-2">
 									<span className="flex min-w-0 items-center gap-1.5 font-prose text-base">
 										{selected && <CheckIcon className="size-3.5 shrink-0" strokeWidth={2.5} />}
 										<span className="truncate">{theme.name}</span>
 									</span>
-									<span className="shrink-0 rounded-sm border border-border px-1.5 font-ui text-xs text-muted-foreground">
-										{theme.builtin ? theme.mode : "custom"}
-									</span>
+									{theme.builtin && (
+										<span className="shrink-0 rounded-sm border border-border px-1.5 font-ui text-xs text-muted-foreground">
+											{theme.mode}
+										</span>
+									)}
 								</span>
+								{!theme.builtin && (
+									<span className="-mt-1.5 truncate pr-6 font-ui text-xs text-muted-foreground">
+										{basedOnLabel(theme, themes)}
+									</span>
+								)}
 							</button>
 							{!theme.builtin && (
 								<button
 									type="button"
 									aria-label={`Remove ${theme.name}`}
 									data-testid={`theme-remove-${theme.id}`}
-									onClick={() => void remove(theme)}
+									onClick={() => onRemove(theme)}
 									className="absolute right-3 bottom-3 flex size-5 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:text-error"
 								>
 									<Trash2Icon className="size-3.5" />

@@ -216,13 +216,11 @@ export function dockContainerMax(blockWidth: number, rem: number, transcriptMaxW
 /** Everything a solved layout's measurements depend on besides content and
  *  widths: the reading font and size, and the markdown styles that change
  *  text metrics (heading weight, code ligatures). */
-export function layoutFontKey(appearance: {
-	fontFamily?: string | null;
-	proseFontSize: number;
-	codeLigatures?: boolean;
-	mdRendering?: { headingWeight?: number };
-}): string {
-	return `${appearance.fontFamily ?? ""}|${appearance.proseFontSize}|${appearance.codeLigatures ? 1 : 0}|${appearance.mdRendering?.headingWeight ?? ""}`;
+export function layoutFontKey(
+	appearance: { proseFontSize: number; codeLigatures?: boolean },
+	theme: { fonts: { reading: string | null }; headingWeight: number },
+): string {
+	return `${theme.fonts.reading ?? ""}|${appearance.proseFontSize}|${appearance.codeLigatures ? 1 : 0}|${theme.headingWeight}`;
 }
 
 export interface QuestionParts {

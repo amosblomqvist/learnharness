@@ -1,10 +1,11 @@
 "use client";
 /**
  * THE APPEARANCE APPLICATION (thin settings wave, 2026-09-19; theme wave,
- * 2026-11-04): the settings record's appearance section — the active
- * theme, the style, the color overrides, the type knobs — applied as RUNTIME CSS
- * variables on <html>, plus the `dark`/`light` class the theme declares
- * and the `data-style` attribute.
+ * 2026-11-04): the active theme (colors, style, fonts, heading weight,
+ * title face) and the record's personal appearance knobs, applied as
+ * RUNTIME CSS variables on <html>, plus the `dark`/`light` class the
+ * theme declares and the `data-style` attribute. Theme edits go through
+ * saveTheme (PATCH /api/themes/[id]) and apply without a catalog refetch.
  *
  * Why variables and not className swaps: every seam the settings touch was
  * built token-first (--background, --font-prose, --lh-ink-strong, …), so
@@ -36,81 +37,21 @@ import { useOptionalServerEvent } from "@/components/server-events";
 import {
 	BUILTIN_THEMES,
 	DISCLOSURE_KINDS,
-	effectiveColors,
 	FACTORY_SETTINGS,
-	resolveExpandByDefault,
+	appearanceVars,
+	resolveAppearance,
 	resolveStyle,
 	resolveTheme,
 	styledThemeVars,
 	type AppearanceSettings,
-	type RenderedMode,
 	type Theme,
+	type ThemeColorKey,
 	type ThemeColors,
+	type ThemeMode,
+	type ThemeResetPath,
+	type ThemeStyle,
 } from "@/src/core";
 import { applyExpandByDefault } from "@/components/disclosure-store";
-
-/** The resolved, fully-concrete appearance view (delta + factory merged). */
-export function resolveAppearance(delta: AppearanceSettings | undefined) {
-	const f = FACTORY_SETTINGS.appearance;
-	return {
-		theme: delta?.theme ?? f.theme,
-		style: delta?.style ?? f.style,
-		background: delta?.background ?? f.background,
-		colors: delta?.colors ?? f.colors,
-		fontFamily: delta?.fontFamily ?? f.fontFamily,
-		proseFontSize: delta?.proseFontSize ?? f.proseFontSize,
-		codeLigatures: delta?.codeLigatures ?? f.codeLigatures,
-		sessionNameSerif: delta?.sessionNameSerif ?? f.sessionNameSerif,
-		transcriptMaxWidth: delta?.transcriptMaxWidth ?? f.transcriptMaxWidth,
-		adaptiveQuestions: delta?.adaptiveQuestions ?? f.adaptiveQuestions,
-		compactSessionList: delta?.compactSessionList ?? f.compactSessionList,
-		mdRendering: {
-			headingWeight: delta?.mdRendering?.headingWeight ?? f.mdRendering.headingWeight,
-			boldColor: delta?.mdRendering?.boldColor ?? f.mdRendering.boldColor,
-			italicColor: delta?.mdRendering?.italicColor ?? f.mdRendering.italicColor,
-		},
-		expandByDefault: resolveExpandByDefault(delta?.expandByDefault),
-	};
-}
-
-/** Reading fonts the app ships itself (next/font in app/layout.tsx), by
- *  family name → the CSS variable carrying the bundled face. They work
- *  without being installed: an installed copy wins by name, the bundled
- *  one fills in otherwise. Exported for the font menu and tests. */
-export const BUNDLED_READING_FONTS: Readonly<Record<string, string>> = {
-	"JetBrains Mono": "var(--font-jetbrains)",
-};
-
-/** THE mapping: resolved appearance + active theme → the CSS variables to
- *  set on <html>. Colors and style: core/theme-styles.ts
- *  styledThemeVars. Type knobs: absent
- *  entries leave the stylesheet value in place. Pure — exported for tests. */
-export function appearanceVars(
-	a: ReturnType<typeof resolveAppearance>,
-	theme: Theme,
-): Record<string, string> {
-	const vars = styledThemeVars(theme, a);
-	if (a.fontFamily !== null) {
-		const bundled = BUNDLED_READING_FONTS[a.fontFamily];
-		vars["--font-prose"] = `"${a.fontFamily}", ${bundled ? `${bundled}, ` : ""}var(--font-sans3), ui-sans-serif, system-ui, sans-serif`;
-	}
-	// The ONE documented reading-size variable (typography round 4): prose,
-	// inputs, and session titles all read it, so one setProperty moves them.
-	vars["--lh-prose-size"] = `${a.proseFontSize}px`;
-	// Code surfaces opt in to this token; never change prose or UI shaping.
-	// "normal" permits the font's behavior rather than forcing glyph joining.
-	vars["--lh-code-ligatures"] = a.codeLigatures ? "normal" : "none";
-	// Session names: CMU Serif by default; the toggle swaps the title font
-	// to the prose family — covers chat.tsx + new-session.tsx titles with
-	// zero component edits (they use the .font-title utility).
-	if (!a.sessionNameSerif) vars["--font-title"] = "var(--font-prose)";
-	// The session transcript's maximum width (rem). Absent = Full: the
-	// stylesheet's `none` returns, exactly today's full-width column.
-	if (a.transcriptMaxWidth !== null) vars["--lh-transcript-max"] = `${a.transcriptMaxWidth}rem`;
-	// Markdown heading weight (the emphasis inks ride the theme colors).
-	vars["--lh-heading-weight"] = String(a.mdRendering.headingWeight);
-	return vars;
-}
 
 /** Pure: the previously-applied names ABSENT from the next var set —
  *  these get removeProperty so the factory stylesheet value returns.
@@ -124,21 +65,56 @@ export function staleVarNames(
 	return prevNames.filter((n) => !(n in nextVars));
 }
 
+/** The body of PATCH /api/themes/[id] (core/theme-patch.ts). */
+export interface ThemeEdit {
+	name?: string;
+	mode?: ThemeMode;
+	style?: ThemeStyle;
+	colors?: Partial<Record<ThemeColorKey, string>>;
+	fonts?: { ui?: string | null; reading?: string | null };
+	headingWeight?: number;
+	sessionNameSerif?: boolean;
+	reset?: ThemeResetPath[];
+}
+
+async function requestJson<T>(url: string, method: string, body?: unknown): Promise<T> {
+	let res: Response;
+	try {
+		res = await fetch(url, {
+			method,
+			...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+		});
+	} catch {
+		throw new Error("network error");
+	}
+	const out = (await res.json().catch(() => ({}))) as T & { error?: string };
+	if (!res.ok) throw new Error(out.error ?? `request failed (${res.status})`);
+	return out;
+}
+
 interface AppearanceContextValue {
 	/** Resolved appearance (the record's delta over the factory). */
 	appearance: ReturnType<typeof resolveAppearance>;
 	/** The raw record delta — what a section write composes onto. */
 	delta: AppearanceSettings | undefined;
 	/** The active theme's variant (the class on <html>). */
-	resolvedMode: RenderedMode;
+	resolvedMode: ThemeMode;
 	/** The active theme (Default when the record's id is gone). */
 	activeTheme: Theme;
-	/** The active theme with every override applied — what is on screen. */
+	/** The active theme's colors — what is on screen. */
 	colors: ThemeColors;
 	/** Presets, then imported customs. */
 	themes: Theme[];
 	/** Re-read the catalog after an import or a removal. */
 	refreshThemes: () => Promise<void>;
+	/** Edit a theme live. Saves are serialized; editing a preset makes the
+	 *  server copy it, and the copy becomes active here without a refetch.
+	 *  Later queued saves aimed at that preset land on the copy. Resolves
+	 *  to the saved theme; rejects with the server's message. */
+	saveTheme: (id: string, edit: ThemeEdit) => Promise<Theme>;
+	/** Remove an imported theme. When it was active the provider switches to
+	 *  the server's fallback. Resolves to the active theme id afterwards. */
+	deleteTheme: (id: string) => Promise<string>;
 	/** Called by the settings page after a successful section PUT. */
 	onAppearanceChange: (delta: AppearanceSettings | undefined) => void;
 }
@@ -153,6 +129,8 @@ const AppearanceContext = createContext<AppearanceContextValue>({
 	colors: DEFAULT_CONTEXT_THEME.colors,
 	themes: [...BUILTIN_THEMES],
 	refreshThemes: async () => {},
+	saveTheme: async () => DEFAULT_CONTEXT_THEME,
+	deleteTheme: async () => DEFAULT_CONTEXT_THEME.id,
 	onAppearanceChange: () => {},
 });
 
@@ -176,15 +154,15 @@ export function AppearanceProvider({
 		initialTheme.builtin ? [...BUILTIN_THEMES] : [...BUILTIN_THEMES, initialTheme],
 	);
 	const appliedRef = useRef<string>("");
-	const appearance = useMemo(() => resolveAppearance(delta), [delta]);
 	const activeTheme = useMemo(
-		() => resolveTheme(appearance.theme, themes.filter((t) => !t.builtin)),
-		[appearance.theme, themes],
+		() => resolveTheme(delta?.theme ?? FACTORY_SETTINGS.appearance.theme, themes.filter((t) => !t.builtin)),
+		[delta?.theme, themes],
 	);
+	const appearance = useMemo(() => resolveAppearance(delta), [delta]);
 	const mode = activeTheme.mode;
-	const colors = useMemo(() => effectiveColors(activeTheme, appearance), [activeTheme, appearance]);
+	const colors = activeTheme.colors;
 
-	const styleId = resolveStyle(appearance.style).id;
+	const styleId = resolveStyle(activeTheme.style).id;
 
 	// The mode lives on <html> as a class, for every `.dark`/`.light` rule
 	// and variant (the style as `data-style`). A LAYOUT effect (the vars below apply earlier): descendants'
@@ -195,14 +173,14 @@ export function AppearanceProvider({
 		root.classList.toggle("dark", mode === "dark");
 		root.classList.toggle("light", mode === "light");
 		root.dataset.style = styleId;
-	}, [mode, initialTheme.mode, styleId, initialAppearance?.style]);
+	}, [mode, initialTheme.mode, styleId]);
 
 	// The vars apply on every change — stringified as the change signal.
 	const vars = useMemo(() => appearanceVars(appearance, activeTheme), [appearance, activeTheme]);
 	// A refreshed server layout can rewrite <html>'s class/style while the
 	// mounted provider retains a newer local save. Reapply that live state
 	// when the server-rendered palette changes, even within the same mode.
-	const serverKey = JSON.stringify(styledThemeVars(initialTheme, initialAppearance));
+	const serverKey = JSON.stringify(styledThemeVars(initialTheme));
 	const key = useMemo(() => JSON.stringify([vars, serverKey]), [vars, serverKey]);
 	// REMOVAL is half the job (owner repro, fix wave): a later write that
 	// OMITS a var (empty font = factory, serif toggle back on) must clear
@@ -282,9 +260,49 @@ export function AppearanceProvider({
 			});
 	});
 
+	// Saves run one at a time. A save that creates a copy of a preset
+	// records preset → copy so saves queued behind it hit the copy; the
+	// record clears when the queue drains (callers then hold the new id).
+	const queueRef = useRef<Promise<unknown>>(Promise.resolve());
+	const pendingRef = useRef(0);
+	const copiesRef = useRef(new Map<string, string>());
+	const settle = () => {
+		if (--pendingRef.current === 0) copiesRef.current.clear();
+	};
+	const upsertTheme = useCallback((theme: Theme) => {
+		setThemes((prev) => (prev.some((t) => t.id === theme.id) ? prev.map((t) => (t.id === theme.id ? theme : t)) : [...prev, theme]));
+	}, []);
+
+	const saveTheme = useCallback(
+		(id: string, edit: ThemeEdit) => {
+			pendingRef.current++;
+			const run = async () => {
+				const target = copiesRef.current.get(id) ?? id;
+				const out = await requestJson<{ theme: Theme; created: boolean }>(`/api/themes/${encodeURIComponent(target)}`, "PATCH", edit);
+				upsertTheme(out.theme);
+				if (out.created) {
+					copiesRef.current.set(id, out.theme.id);
+					setDelta((d) => ({ ...d, theme: out.theme.id }));
+				}
+				return out.theme;
+			};
+			const result = queueRef.current.then(run, run);
+			queueRef.current = result.then(settle, settle);
+			return result;
+		},
+		[upsertTheme],
+	);
+
+	const deleteTheme = useCallback(async (id: string) => {
+		const out = await requestJson<{ theme: Theme; active: string }>(`/api/themes/${encodeURIComponent(id)}`, "DELETE");
+		setThemes((prev) => prev.filter((t) => t.id !== id));
+		setDelta((d) => (d?.theme === id ? { ...d, theme: out.active } : d));
+		return out.active;
+	}, []);
+
 	const value = useMemo(
-		() => ({ appearance, delta, resolvedMode: mode, activeTheme, colors, themes, refreshThemes, onAppearanceChange }),
-		[appearance, delta, mode, activeTheme, colors, themes, refreshThemes, onAppearanceChange],
+		() => ({ appearance, delta, resolvedMode: mode, activeTheme, colors, themes, refreshThemes, saveTheme, deleteTheme, onAppearanceChange }),
+		[appearance, delta, mode, activeTheme, colors, themes, refreshThemes, saveTheme, deleteTheme, onAppearanceChange],
 	);
 	return <AppearanceContext.Provider value={value}>{children}</AppearanceContext.Provider>;
 }

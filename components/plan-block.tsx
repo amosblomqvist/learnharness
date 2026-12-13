@@ -198,7 +198,7 @@ export function usePlanLayout(plan: { nodes: readonly LayoutNode[]; edges: Reado
 	const [nodes, edges] = useMemo((): readonly [readonly LayoutNode[], ReadonlyArray<{ from: string; to: string }>] => (
 		geometryKey ? JSON.parse(geometryKey) : [NO_NODES, NO_EDGES]
 	), [geometryKey]);
-	const { appearance: { fontFamily } } = useAppearance();
+	const { activeTheme: { fonts: { reading: fontFamily } } } = useAppearance();
 	const sentinel = useRef<SVGTextElement>(null);
 	const measurer = useRef<SVGTextElement>(null);
 	const breaker = useRef<HTMLDivElement>(null);

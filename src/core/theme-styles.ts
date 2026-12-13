@@ -1,18 +1,10 @@
 /**
  * THEME STYLES: the shape of the UI (radii, lines, depth, motion, fonts),
- * independent of the color palette in themes.ts. The record names one in
- * `appearance.style`; theme files stay palette-only. Pure and browser-safe.
+ * independent of the color palette in themes.ts. A theme file names one in
+ * `style`. Pure and browser-safe.
  */
 
-import type { AppearanceSettings } from "./settings.ts";
-import { effectiveColors, themeVars, type ThemeFile, type ThemeMode } from "./themes.ts";
-
-export const THEME_STYLE_IDS = ["default"] as const;
-export type ThemeStyle = (typeof THEME_STYLE_IDS)[number];
-
-export function isThemeStyle(value: unknown): value is ThemeStyle {
-	return (THEME_STYLE_IDS as readonly unknown[]).includes(value);
-}
+import { isThemeStyle, themeVars, type ThemeFile, type ThemeMode, type ThemeStyle } from "./themes.ts";
 
 /** Each key is set on <html> as `--lh-<key>`. */
 export const STYLE_TOKEN_KEYS = [
@@ -49,8 +41,8 @@ export interface StyleDef {
 	id: ThemeStyle;
 	name: string;
 	tokens: StyleTokens;
-	/** CSS font-family values; null keeps the stylesheet's. The user's
-	 *  `appearance.fontFamily` wins over `prose`. */
+	/** CSS font-family values; null keeps the stylesheet's. The theme's
+	 *  `fonts.ui` / `fonts.reading` win when set. */
 	fonts: { ui: string | null; prose: string | null };
 	/** Color variables this style changes, computed from the palette's. */
 	deriveColors?: (vars: Record<string, string>, mode: ThemeMode) => Record<string, string>;
@@ -101,17 +93,38 @@ export function resolveStyle(id: string | null | undefined): StyleDef {
 	return THEME_STYLES[isThemeStyle(id) ? id : DEFAULT_THEME_STYLE_ID];
 }
 
-/** The palette's variables plus the style's: the one source for both the
- *  server's first paint and the live provider. */
-export function styledThemeVars(
-	theme: ThemeFile,
-	appearance: Pick<AppearanceSettings, "background" | "colors" | "mdRendering" | "fontFamily" | "style"> | undefined,
-	style: StyleDef = resolveStyle(appearance?.style),
-): Record<string, string> {
-	const colors = themeVars(effectiveColors(theme, appearance), theme.mode);
+/** Reading fonts the app ships itself (next/font in app/layout.tsx), by
+ *  family name → the CSS variable carrying the bundled face. They work
+ *  without being installed: an installed copy wins by name, the bundled
+ *  one fills in otherwise. */
+export const BUNDLED_READING_FONTS: Readonly<Record<string, string>> = {
+	"JetBrains Mono": "var(--font-jetbrains)",
+};
+
+function quoteFamily(name: string): string {
+	return `"${name.replace(/["\\\r\n]/g, "")}"`;
+}
+
+/** The palette's variables plus the style's and the theme's type: the one
+ *  source for both the server's first paint and the live provider. */
+export function styledThemeVars(theme: ThemeFile): Record<string, string> {
+	const style = THEME_STYLES[resolveStyle(theme.style).id];
+	const colors = themeVars(theme.colors, theme.mode);
 	const vars = { ...colors, ...style.deriveColors?.(colors, theme.mode) };
 	for (const key of STYLE_TOKEN_KEYS) vars[`--lh-${key}`] = style.tokens[key];
-	if (style.fonts.ui !== null) vars["--font-ui"] = style.fonts.ui;
-	if (style.fonts.prose !== null && !appearance?.fontFamily) vars["--font-prose"] = style.fonts.prose;
+	if (theme.fonts.ui) {
+		vars["--font-ui"] = `${quoteFamily(theme.fonts.ui)}, var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace`;
+	} else if (style.fonts.ui !== null) {
+		vars["--font-ui"] = style.fonts.ui;
+	}
+	if (theme.fonts.reading) {
+		const bundled = BUNDLED_READING_FONTS[theme.fonts.reading];
+		vars["--font-prose"] = `${quoteFamily(theme.fonts.reading)}, ${bundled ? `${bundled}, ` : ""}var(--font-sans3), ui-sans-serif, system-ui, sans-serif`;
+	} else if (style.fonts.prose !== null) {
+		vars["--font-prose"] = style.fonts.prose;
+	}
+	// Serif titles keep the stylesheet's CMU Serif; off, they use the reading font.
+	if (!theme.sessionNameSerif) vars["--font-title"] = "var(--font-prose)";
+	vars["--lh-heading-weight"] = String(theme.headingWeight);
 	return vars;
 }

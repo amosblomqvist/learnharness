@@ -1,21 +1,23 @@
 "use client";
 /**
- * The Appearance + Graph sections (thin settings wave).
+ * The Appearance + Graph sections.
  *
- * Appearance controls resolve against the factory in the provider; writes
- * PUT the whole appearance section and hand the delta back so the CSS
- * variables move IMMEDIATELY (the section's whole point — it must DO
- * something). Theme wave (2026-11-04): the theme grid (./theme-cards.tsx)
- * sits on top and sets every color; the "Colors" block below holds one
- * hex override per theme color (empty = the theme's), kept across theme
- * switches; "Typography" holds the type knobs. Hex inputs commit on
- * blur/Enter.
+ * Appearance edits the ACTIVE THEME: the colour grid, the fonts, the
+ * heading weight, the session-name face and the dark/light mode all save
+ * through the provider's saveTheme (PATCH /api/themes/[id]). Editing a
+ * built-in theme makes the server save "<Preset> (custom)" and the
+ * provider selects it, so the preset itself never changes. A custom theme
+ * that has a `basedOn` preset shows a per-row reset (value differs from
+ * the preset's) and "Reset all". Personal knobs (reading size, ligatures,
+ * transcript width, compact list, adaptive questions) stay in the
+ * settings record and PUT the whole appearance section. Hex inputs commit
+ * on blur/Enter.
  *
  * Graph graying (owner, 2026-09-20) follows the graph viewer's render-panel
  * convention: the whole row dims when a parent is off (stored values
  * persist but resolve inert — the switch shows stored, the dim effective).
  *
- * Reading font (appearance wave, 2026-09-26, owner ruling): a searchable
+ * Font menus (appearance wave, 2026-09-26, owner ruling): a searchable
  * dropdown of the user's INSTALLED fonts (FontMenuList over model-menu's
  * machine) fed by window.queryLocalFonts() in the desktop shell — the
  * enumeration is click-bound (the API requires user activation), deduped
@@ -23,18 +25,17 @@
  * it). In a plain dev browser the API is absent → a small curated list
  * + a footer that says exactly that — never a fabricated system list.
  * The custom-family input inside the menu is the manual escape path.
- * Empty/unset keeps meaning Source Sans 3.
- *
- * Overrides live in two homes by design: `background` and
- * `mdRendering.boldColor/italicColor` keep their pre-theme keys (existing
- * records keep their colors); the other nine sit in `colors`. core/
- * themes.ts effectiveColors is the one place they merge.
+ * The reading font and the UI font share the one enumeration; unset
+ * (null) keeps the style's / stylesheet's face.
  */
 
 import { useEffect, useRef, useState } from "react";
+import { RotateCcwIcon } from "lucide-react";
 import {
+	AUTO_LINE,
 	DISCLOSURE_KINDS,
 	DISCLOSURES,
+	BUNDLED_READING_FONTS,
 	EXTRACTION_CHUNK_TOKENS_FLOOR,
 	TRANSCRIPT_WIDTH_MAX_REM,
 	TRANSCRIPT_WIDTH_MIN_REM,
@@ -44,14 +45,14 @@ import {
 	type AppearanceSettings,
 	type DisclosureKind,
 	type GraphSettings,
+	type Theme,
 	type ThemeColorKey,
-	type TopicGranularity,
-	type TopicUnification,
+	type ThemeResetPath,
 } from "@/src/core";
 import { MenuShell } from "@/components/menu-shell";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { Hint } from "@/components/ui/hint";
-import { BUNDLED_READING_FONTS, useAppearance } from "./appearance.tsx";
+import { useAppearance, type ThemeEdit } from "./appearance.tsx";
 import { FontMenuList } from "./model-menu";
 import { ThemeCards } from "./theme-cards.tsx";
 import { TopicGranularitySlider } from "./topic-granularity-slider.tsx";
@@ -111,9 +112,13 @@ function TranscriptWidthSlider({ value, onCommit }: { value: number | null; onCo
 	);
 }
 
+
 /** The factory reading family — the DEFAULT row's identity (unset =
  *  this). Exported for tests. */
 export const DEFAULT_READING_FONT = "Source Sans 3";
+
+/** The UI font's DEFAULT row: unset keeps the style's own face. */
+const DEFAULT_UI_FONT_LABEL = "Style default";
 
 /** The dev-browser fallback list (queryLocalFonts is absent there):
  *  the app's own knowns plus a handful of ubiquitous macOS families,
@@ -146,15 +151,151 @@ function localFontsApi(): LocalFontsApi | null {
 	return (window as unknown as { queryLocalFonts?: LocalFontsApi }).queryLocalFonts ?? null;
 }
 
-/** Compose the reading-font pick: null (or blank) = the factory
- *  Source Sans 3; otherwise the family verbatim (trimmed — the
- *  sanitizer trims again server-side). Pure — exported for tests. */
-export function composeFontFamily(
-	appearance: AppearanceSettings | undefined,
-	family: string | null,
-): AppearanceSettings {
-	const value = family?.trim() ?? "";
-	return { ...appearance, fontFamily: value === "" ? null : value };
+/** The installed-font enumeration, shared by both font menus.
+ *  `fonts`: undefined = not enumerated yet (desktop: click-bound
+ *  queryLocalFonts pending); null = enumeration UNAVAILABLE (the API is
+ *  absent in a plain browser, rejected, or resolved EMPTY — Electron 44's
+ *  local-fonts grant passes and the enumeration still yields zero fonts,
+ *  reproduced 2026-09-26) → the curated fallback; a list = the deduped
+ *  families. `enumEmpty` says WHY it fell back, for the footer. `load`
+ *  runs inside the trigger click (the API requires user activation) and
+ *  only the first call does anything: the families are cached for the
+ *  section's life. */
+function useInstalledFonts() {
+	const [fonts, setFonts] = useState<string[] | null | undefined>(undefined);
+	const [enumEmpty, setEnumEmpty] = useState(false);
+	const started = useRef(false);
+	const load = () => {
+		if (started.current) return;
+		started.current = true;
+		const api = localFontsApi();
+		if (api === null) {
+			setFonts(null);
+			return;
+		}
+		void api()
+			.then((all) => {
+				const installed = all.map((f) => f.family);
+				// The bundled families join the installed ones (they render
+				// whether or not the OS has them), but only when the OS list
+				// was actually read.
+				const families = [...new Set(installed.length ? [...installed, ...Object.keys(BUNDLED_READING_FONTS)] : [])]
+					.filter((f) => f !== DEFAULT_READING_FONT)
+					.sort((a, b) => a.localeCompare(b));
+				if (families.length === 0) {
+					// Resolved-but-empty: not a failure the catch sees — an
+					// honest unavailable (this Electron 44 build enumerates
+					// nothing even granted).
+					setFonts(null);
+					setEnumEmpty(true);
+				} else {
+					setFonts(families);
+				}
+			})
+			.catch(() => setFonts(null));
+	};
+	return { fonts, enumEmpty, load };
+}
+
+/** One installed-font dropdown: a trigger showing the current family and
+ *  the searchable menu. null = the DEFAULT row. */
+function FontPicker({
+	label,
+	triggerTestid,
+	menuTestid,
+	value,
+	defaultLabel,
+	installed,
+	onPick,
+}: {
+	label: string;
+	triggerTestid: string;
+	menuTestid: string;
+	/** The stored family; null = the default. */
+	value: string | null;
+	defaultLabel: string;
+	installed: ReturnType<typeof useInstalledFonts>;
+	onPick: (family: string | null) => void;
+}) {
+	const [open, setOpen] = useState(false);
+	const anchorRef = useRef<HTMLSpanElement>(null);
+	const interactions = useInteractionLayers();
+
+	// The dropdown contract (agent-section's, mirrored): any click
+	// outside the open menu — or an Esc — closes it. Esc is CLAIMED with
+	// stopPropagation so the settings dialog behind does NOT also close.
+	useEffect(() => {
+		if (!open) return;
+		const onPointerDown = (e: PointerEvent) => {
+			if (!interactions.isElementEligible(document.querySelector<HTMLElement>(`[data-testid="${menuTestid}"]`))) return;
+			const target = e.target as Node;
+			if (anchorRef.current?.contains(target)) return;
+			if (target instanceof Element && target.closest("[data-lh-menu]")) return;
+			if (target instanceof Element && target.closest('[role="dialog"]')) {
+				setOpen(false);
+			}
+			// else: outside the dialog — the dialog's own close handles it.
+		};
+		document.addEventListener("pointerdown", onPointerDown);
+		return () => document.removeEventListener("pointerdown", onPointerDown);
+	}, [open, interactions, menuTestid]);
+
+	const { fonts, enumEmpty } = installed;
+	const trigger = (
+		<SettingsMenuTrigger
+			value={value || defaultLabel}
+			aria-label={label}
+			aria-expanded={open}
+			data-testid={triggerTestid}
+			onClick={() => {
+				if (!open) installed.load();
+				setOpen(!open);
+			}}
+			className="min-w-20"
+		/>
+	);
+	return (
+		<span ref={open ? anchorRef : undefined} className="relative flex items-center gap-2">
+			{/* The tooltip rides the CLOSED button ONLY (owner ruling
+			    2026-09-26: never while the dropdown is out — it popped
+			    over the open menu). */}
+			{open ? (
+				trigger
+			) : (
+				<Hint label="Choose from your installed fonts" side="left">
+					{trigger}
+				</Hint>
+			)}
+			{open && (
+				<MenuShell
+					preferredSide="down"
+					anchorTestid={triggerTestid}
+					testid={menuTestid}
+					onClose={() => { setOpen(false); return "closed"; }}
+					menuClass="flex w-[18rem] flex-col gap-0.5 rounded-xl border border-border lh-surface-raised p-2 text-xs"
+				>
+					<FontMenuList
+						families={fonts === undefined ? undefined : (fonts ?? [...CURATED_FALLBACK_FONTS])}
+						effectiveFamily={value}
+						defaultLabel={defaultLabel}
+						onPick={(family) => {
+							setOpen(false);
+							onPick(family);
+						}}
+						footer={
+							fonts === undefined
+								? undefined
+								: fonts === null
+									? enumEmpty
+										? "Common families — installed fonts could not be read"
+										: "Common families — your installed list needs the desktop app"
+									: "Your installed fonts"
+						}
+					/>
+				</MenuShell>
+			)}
+		</span>
+	);
 }
 
 /** The Colors grid's labels and the one hint that explains a key. */
@@ -163,7 +304,7 @@ const COLOR_LABELS: Record<ThemeColorKey, { label: string; note?: string }> = {
 	accent: { label: "Accent", note: "Focus rings, toggles, selection" },
 	surface: { label: "Surface", note: "Cards, inputs, sidebar" },
 	bold: { label: "Bold" },
-	border: { label: "Border" },
+	border: { label: "Border", note: "auto = text at 12%" },
 	italic: { label: "Italic" },
 	text: { label: "Text" },
 	code: { label: "Inline code" },
@@ -173,79 +314,61 @@ const COLOR_LABELS: Record<ThemeColorKey, { label: string; note?: string }> = {
 	warning: { label: "Warning" },
 };
 
-/** The legacy test ids of the three pre-theme rows (kept stable). */
-const LEGACY_TESTIDS: Partial<Record<ThemeColorKey, string>> = {
-	background: "input-background",
-	bold: "input-bold-color",
-	italic: "input-italic-color",
-};
-
-/** The stored override for one theme color ("" = none). Pure — exported
- *  for tests. */
-export function colorOverride(appearance: AppearanceSettings | undefined, key: ThemeColorKey): string {
-	if (key === "background") return appearance?.background ?? "";
-	if (key === "bold") return appearance?.mdRendering?.boldColor ?? "";
-	if (key === "italic") return appearance?.mdRendering?.italicColor ?? "";
-	return appearance?.colors?.[key] ?? "";
+/** The fields where `theme` differs from the preset it was copied from,
+ *  as reset paths (empty = nothing to reset). Pure. */
+function differingPaths(theme: Theme, base: Theme): ThemeResetPath[] {
+	const out: ThemeResetPath[] = [];
+	if (theme.mode !== base.mode) out.push("mode");
+	if (theme.style !== base.style) out.push("style");
+	for (const key of THEME_COLOR_KEYS) if (theme.colors[key] !== base.colors[key]) out.push(`colors.${key}`);
+	if (theme.fonts.ui !== base.fonts.ui) out.push("fonts.ui");
+	if (theme.fonts.reading !== base.fonts.reading) out.push("fonts.reading");
+	if (theme.headingWeight !== base.headingWeight) out.push("headingWeight");
+	if (theme.sessionNameSerif !== base.sessionNameSerif) out.push("sessionNameSerif");
+	return out;
 }
 
-/** Compose one override into the section ("" = back to the theme's).
- *  Every other field rides along untouched. Pure — exported for tests. */
-export function composeColorOverride(
-	appearance: AppearanceSettings | undefined,
-	key: ThemeColorKey,
-	value: string,
-): AppearanceSettings {
-	const v = value === "" ? null : value;
-	if (key === "background") return { ...appearance, background: v };
-	if (key === "bold") return { ...appearance, mdRendering: { ...appearance?.mdRendering, boldColor: v } };
-	if (key === "italic") return { ...appearance, mdRendering: { ...appearance?.mdRendering, italicColor: v } };
-	const colors = { ...appearance?.colors };
-	if (v === null) delete colors[key];
-	else colors[key] = v;
-	return { ...appearance, colors };
-}
-
-/** "Reset all": every color back to the theme's; type knobs untouched. */
-export function clearColorOverrides(appearance: AppearanceSettings | undefined): AppearanceSettings {
-	const { background: _bg, colors: _colors, ...rest } = appearance ?? {};
-	const md = appearance?.mdRendering;
-	if (!md) return rest;
-	const { boldColor: _b, italicColor: _i, ...mdRest } = md;
-	return { ...rest, mdRendering: mdRest };
-}
-
-function ColorOverrideRow({
+function ColorRow({
 	colorKey,
 	value,
-	themeColor,
-	effective,
 	onCommit,
+	onReset,
 }: {
 	colorKey: ThemeColorKey;
 	value: string;
-	themeColor: string;
-	effective: string;
 	onCommit: (next: string) => boolean | Promise<boolean>;
+	/** Present only when the value differs from the preset's. */
+	onReset?: () => void;
 }) {
 	const { label, note } = COLOR_LABELS[colorKey];
-	const empty = `Empty = ${themeColor}`;
 	return (
-		<SettingsRow label={label} hint={note ? `${note} · ${empty}` : empty} testid={`row-color-${colorKey}`}>
-			<span className="flex items-center gap-2">
+		<SettingsRow label={label} hint={note} testid={`row-color-${colorKey}`}>
+			<span className="relative flex items-center gap-2">
 				<span
 					aria-hidden
 					data-testid={`swatch-${colorKey}`}
 					className="size-4 shrink-0 rounded-sm border border-border"
-					style={{ background: effective }}
+					style={{ background: value === "auto" ? AUTO_LINE : value }}
 				/>
 				<CommitInput
 					value={value}
-					placeholder={themeColor}
 					ariaLabel={`${label.toLowerCase()} hex`}
-					testid={LEGACY_TESTIDS[colorKey] ?? `input-color-${colorKey}`}
+					testid={`input-color-${colorKey}`}
 					onCommit={onCommit}
 				/>
+				{/* Overlays the input's empty right end so showing it never resizes the row. */}
+				{onReset && (
+					<button
+						type="button"
+						aria-label={`Reset ${label.toLowerCase()}`}
+						data-testid={`reset-color-${colorKey}`}
+						onClick={onReset}
+						title="Reset to the original theme"
+						className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground transition-colors hover:text-foreground"
+					>
+						<RotateCcwIcon aria-hidden className="size-3.5" />
+					</button>
+				)}
 			</span>
 		</SettingsRow>
 	);
@@ -260,198 +383,157 @@ export function AppearanceSection({
 	/** PUT the whole appearance section; the page re-applies on success. */
 	onSectionChange: (next: AppearanceSettings) => boolean | Promise<boolean>;
 }) {
-	const { appearance: resolved, activeTheme, colors, themes, refreshThemes } = useAppearance();
-	const md = appearance?.mdRendering;
+	const { appearance: resolved, delta, activeTheme, themes, refreshThemes, saveTheme, deleteTheme } = useAppearance();
+	const installed = useInstalledFonts();
+	const [themeError, setThemeError] = useState<string | null>(null);
 
-	// The font dropdown's open state + its enumeration cache. undefined =
-	// not enumerated yet (desktop: click-bound queryLocalFonts pending);
-	// null = enumeration UNAVAILABLE (the API is absent in a plain
-	// browser, rejected, or resolved EMPTY — Electron 44's local-fonts
-	// grant passes and the enumeration still yields zero fonts,
-	// reproduced 2026-09-26) → the curated fallback; a list = the deduped
-	// families. enumEmpty distinguishes WHY it fell back, for the footer.
-	const [fontMenuOpen, setFontMenuOpen] = useState(false);
-	const [localFonts, setLocalFonts] = useState<string[] | null | undefined>(undefined);
-	const [enumEmpty, setEnumEmpty] = useState(false);
-	const menuAnchorRef = useRef<HTMLSpanElement>(null);
-	const interactions = useInteractionLayers();
+	// Saving a copy of a preset selects the copy server-side and in the
+	// provider; the dialog's record mirror can lag a tick behind. Personal
+	// writes PUT the whole section, so they carry the provider's selection
+	// or they would put the preset back.
+	const current: AppearanceSettings | undefined =
+		delta?.theme !== undefined && delta.theme !== appearance?.theme ? { ...appearance, theme: delta.theme } : appearance;
+	const write = (patch: Partial<AppearanceSettings>) => onSectionChange({ ...current, ...patch });
 
-	// The enumeration runs INSIDE the trigger click — queryLocalFonts
-	// requires user activation, so it cannot be a mount effect. First
-	// open only: the families are cached for the section's life (font
-	// installs mid-dialog are not a case); ANY unavailable enumeration
-	// (absent / rejected / empty) falls back to the curated list rather
-	// than an empty picker.
-	const openFontMenu = () => {
-		setFontMenuOpen((open) => {
-			if (!open && localFonts === undefined) {
-				const api = localFontsApi();
-				if (api === null) {
-					setLocalFonts(null);
-					setEnumEmpty(false);
-				} else {
-					void api()
-						.then((fonts) => {
-							const installed = fonts.map((f) => f.family);
-							// The bundled families join the installed ones (they
-							// render whether or not the OS has them), but only
-							// when the OS list was actually read.
-							const families = [...new Set(installed.length ? [...installed, ...Object.keys(BUNDLED_READING_FONTS)] : [])]
-								.filter((f) => f !== DEFAULT_READING_FONT)
-								.sort((a, b) => a.localeCompare(b));
-							if (families.length === 0) {
-								// Resolved-but-empty: not a failure the catch sees —
-								// an honest unavailable (this Electron 44 build
-								// enumerates nothing even granted).
-								setLocalFonts(null);
-								setEnumEmpty(true);
-							} else {
-								setLocalFonts(families);
-							}
-						})
-						.catch(() => {
-							setLocalFonts(null);
-							setEnumEmpty(false);
-						});
-				}
-			}
-			return !open;
-		});
+	const base = activeTheme.basedOn ? themes.find((t) => t.id === activeTheme.basedOn) : undefined;
+	const differing = base ? differingPaths(activeTheme, base) : [];
+
+	const edit = async (change: ThemeEdit): Promise<boolean> => {
+		try {
+			await saveTheme(activeTheme.id, change);
+			setThemeError(null);
+			return true;
+		} catch (error) {
+			setThemeError(error instanceof Error ? error.message : "could not save the theme");
+			return false;
+		}
 	};
 
-	const pickFont = (family: string | null) => {
-		setFontMenuOpen(false);
-		onSectionChange(composeFontFamily(appearance, family));
+	const commitColor = (key: ThemeColorKey, raw: string) => {
+		const value = raw.trim();
+		if (key === "border" && (value === "" || value.toLowerCase() === "auto")) return edit({ colors: { border: "auto" } });
+		if (value === "") return true; // nothing to save: the field snaps back
+		return edit({ colors: { [key]: value } });
 	};
 
-	// The dropdown contract (agent-section's, mirrored): any click
-	// outside the open menu — or an Esc — closes it. Esc is CLAIMED with
-	// stopPropagation so the settings dialog behind does NOT also close.
-	useEffect(() => {
-		if (!fontMenuOpen) return;
-		const onPointerDown = (e: PointerEvent) => {
-			if (!interactions.isElementEligible(document.querySelector<HTMLElement>('[data-testid="font-menu"]'))) return;
-			const target = e.target as Node;
-			if (menuAnchorRef.current?.contains(target)) return;
-			if (target instanceof Element && target.closest("[data-lh-menu]")) return;
-			if (target instanceof Element && target.closest('[role="dialog"]')) {
-				setFontMenuOpen(false);
-			}
-			// else: outside the dialog — the dialog's own close handles it.
-		};
-		document.addEventListener("pointerdown", onPointerDown);
-		return () => document.removeEventListener("pointerdown", onPointerDown);
-	}, [fontMenuOpen, interactions]);
+	const removeTheme = async (theme: Theme) => {
+		try {
+			await deleteTheme(theme.id);
+			setThemeError(null);
+		} catch (error) {
+			setThemeError(error instanceof Error ? error.message : "could not remove the theme");
+		}
+	};
 
 	return (
 		<>
 			<ThemeCards
 				themes={themes}
 				active={activeTheme}
-				appearance={appearance}
-				onSelect={(id) => onSectionChange({ ...appearance, theme: id })}
-				onImported={(imported) => {
+				onSelect={(id) => write({ theme: id })}
+				onImported={() => {
 					void refreshThemes();
-					// An import never replaces a border color the user already set.
-					if (imported.borderOverride && !colorOverride(appearance, "border")) {
-						onSectionChange(composeColorOverride(appearance, "border", imported.colors.border));
-					}
 				}}
-				onRemoved={(removed) => {
-					void refreshThemes();
-					// The server already fell back to Default; the write keeps the
-					// dialog's record mirror and the live vars in step with it.
-					if (removed.id === activeTheme.id) onSectionChange({ ...appearance, theme: "default" });
-				}}
+				onRemove={(theme) => void removeTheme(theme)}
 			/>
 			<div data-testid="group-colors" className="mt-5 flex flex-col gap-2">
 				<div className="flex items-end justify-between gap-4">
-					<p className="text-xs text-muted-foreground">
-						Colors{" "}
-						<span className="normal-case tracking-normal text-muted-foreground/70">
-							· overrides on top of the theme, kept when you switch
-						</span>
-					</p>
-					<button
-						type="button"
-						data-testid="colors-reset"
-						onClick={() => onSectionChange(clearColorOverrides(appearance))}
-						className="h-6 shrink-0 rounded-sm px-2 font-ui text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-					>
-						Reset all
-					</button>
+					<p className="text-xs text-muted-foreground">Editing a built-in theme saves a copy.</p>
+					{differing.length > 0 && (
+						<button
+							type="button"
+							data-testid="colors-reset"
+							onClick={() => void edit({ reset: differing })}
+							className="h-6 shrink-0 rounded-sm px-2 font-ui text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+						>
+							Reset all
+						</button>
+					)}
 				</div>
+				{themeError && (
+					<p role="alert" data-testid="theme-error" className="text-xs text-error">
+						{themeError}
+					</p>
+				)}
+				{!activeTheme.builtin && (
+					<SettingsRow label="Name" testid="row-theme-name">
+						<CommitInput
+							value={activeTheme.name}
+							ariaLabel="theme name"
+							testid="input-theme-name"
+							onCommit={(v) => (v === "" ? true : edit({ name: v }))}
+						/>
+					</SettingsRow>
+				)}
+				<p className="mt-2 text-xs text-muted-foreground">Colors</p>
 				<div className="grid grid-cols-2 gap-x-10 gap-y-2">
 					{THEME_COLOR_KEYS.map((key) => (
-						<ColorOverrideRow
+						<ColorRow
 							key={key}
 							colorKey={key}
-							value={colorOverride(appearance, key)}
-							themeColor={activeTheme.colors[key]}
-							effective={colors[key]}
-							onCommit={(v) => onSectionChange(composeColorOverride(appearance, key, v))}
+							value={activeTheme.colors[key]}
+							onCommit={(v) => commitColor(key, v)}
+							onReset={
+								base && activeTheme.colors[key] !== base.colors[key]
+									? () => void edit({ reset: [`colors.${key}`] })
+									: undefined
+							}
 						/>
 					))}
 				</div>
 			</div>
-			<p className="mt-5 mb-2 text-xs text-muted-foreground">Typography</p>
-			<SettingsRow
-				label="Reading font"
-				hint={`Empty = ${DEFAULT_READING_FONT}`}
-				testid="row-font"
-			>
-				<span ref={fontMenuOpen ? menuAnchorRef : undefined} className="relative flex items-center gap-2">
-					{/* The shared Agent/Appearance collapsed-menu trigger.
-					    The tooltip rides the CLOSED button ONLY
-					    (owner ruling 2026-09-26: never while
-					    the dropdown is out — it popped over the open
-					    menu when the wrap covered the whole anchor
-					    span). */}
-					{(() => {
-						const triggerButton = (
-							<SettingsMenuTrigger
-								value={appearance?.fontFamily || DEFAULT_READING_FONT}
-								aria-label="Reading font"
-								aria-expanded={fontMenuOpen}
-								data-testid="font-trigger"
-								onClick={openFontMenu}
-								className="min-w-20"
-							/>
-						);
-						return fontMenuOpen ? (
-							triggerButton
-						) : (
-							<Hint label="Choose from your installed fonts" side="left">
-								{triggerButton}
-							</Hint>
-						);
-					})()}
-					{fontMenuOpen && (
-						<MenuShell
-							preferredSide="down"
-							anchorTestid="font-trigger"
-							testid="font-menu"
-							onClose={() => { setFontMenuOpen(false); return "closed"; }}
-							menuClass="flex w-[18rem] flex-col gap-0.5 rounded-xl border border-border lh-surface-raised p-2 text-xs"
-						>
-							<FontMenuList
-								families={localFonts === undefined ? undefined : (localFonts ?? [...CURATED_FALLBACK_FONTS])}
-								effectiveFamily={appearance?.fontFamily ?? null}
-								onPick={pickFont}
-								footer={
-									localFonts === undefined
-										? undefined
-										: localFonts === null
-											? enumEmpty
-												? "Common families — installed fonts could not be read"
-												: "Common families — your installed list needs the desktop app"
-											: "Your installed fonts"
-								}
-							/>
-						</MenuShell>
-					)}
-				</span>
+			<p className="mt-5 mb-2 text-xs text-muted-foreground">Theme</p>
+			<SettingsRow label="Dark mode" hint="The theme's variant" testid="row-theme-mode">
+				<Toggle
+					checked={activeTheme.mode === "dark"}
+					label="Dark mode"
+					onChange={(on) => void edit({ mode: on ? "dark" : "light" })}
+				/>
 			</SettingsRow>
+			<SettingsRow label="Reading font" hint={`Empty = ${DEFAULT_READING_FONT}`} testid="row-font">
+				<FontPicker
+					label="Reading font"
+					triggerTestid="font-trigger"
+					menuTestid="font-menu"
+					value={activeTheme.fonts.reading}
+					defaultLabel={DEFAULT_READING_FONT}
+					installed={installed}
+					onPick={(family) => void edit({ fonts: { reading: family?.trim() || null } })}
+				/>
+			</SettingsRow>
+			<SettingsRow label="Interface font" hint="Buttons, menus and labels" testid="row-ui-font">
+				<FontPicker
+					label="Interface font"
+					triggerTestid="ui-font-trigger"
+					menuTestid="ui-font-menu"
+					value={activeTheme.fonts.ui}
+					defaultLabel={DEFAULT_UI_FONT_LABEL}
+					installed={installed}
+					onPick={(family) => void edit({ fonts: { ui: family?.trim() || null } })}
+				/>
+			</SettingsRow>
+			<SettingsRow label="Heading weight" testid="row-heading-weight">
+				<CommitInput
+					type="number"
+					value={String(activeTheme.headingWeight)}
+					placeholder="900"
+					ariaLabel="heading weight"
+					testid="input-heading-weight"
+					onCommit={(v) => {
+						const n = Number(v);
+						if (v === "" || !Number.isFinite(n)) return false; // bad input: no write
+						return edit({ headingWeight: Math.min(900, Math.max(100, Math.round(n))) });
+					}}
+				/>
+			</SettingsRow>
+			<SettingsRow label="Session names in serif" testid="row-session-serif">
+				<Toggle
+					checked={activeTheme.sessionNameSerif}
+					label="session names serif"
+					onChange={(on) => void edit({ sessionNameSerif: on })}
+				/>
+			</SettingsRow>
+			<p className="mt-5 mb-2 text-xs text-muted-foreground">Preferences</p>
 			<SettingsRow label="Reading font size" hint={`${resolved.proseFontSize}px`} testid="row-prose-size">
 				<CommitInput
 					type="number"
@@ -464,11 +546,11 @@ export function AppearanceSection({
 						// UNSETS and the field stays empty (absence, not null, is the
 						// unset for numbers). Number("") is 0, so the old clamp wrote 12.
 						if (v === "") {
-							return onSectionChange({ ...appearance, proseFontSize: undefined });
+							return write({ proseFontSize: undefined });
 						}
 						const n = Number(v);
 						if (!Number.isFinite(n)) return false; // bad input: no write, factory stays
-						return onSectionChange({ ...appearance, proseFontSize: Math.min(24, Math.max(12, Math.round(n))) });
+						return write({ proseFontSize: Math.min(24, Math.max(12, Math.round(n))) });
 					}}
 				/>
 			</SettingsRow>
@@ -476,57 +558,28 @@ export function AppearanceSection({
 				<Toggle
 					checked={resolved.codeLigatures}
 					label="Code ligatures"
-					onChange={(on) => onSectionChange({ ...appearance, codeLigatures: on })}
-				/>
-			</SettingsRow>
-			<SettingsRow label="Session names in serif" testid="row-session-serif">
-				<Toggle
-					checked={appearance?.sessionNameSerif ?? true}
-					label="session names serif"
-					onChange={(on) => onSectionChange({ ...appearance, sessionNameSerif: on })}
+					onChange={(on) => write({ codeLigatures: on })}
 				/>
 			</SettingsRow>
 			<SettingsRow label="Compact session list" testid="row-compact-session-list">
 				<Toggle
 					checked={resolved.compactSessionList}
 					label="Compact session list"
-					onChange={(on) => onSectionChange({ ...appearance, compactSessionList: on })}
-				/>
-			</SettingsRow>
-			<SettingsRow label="Heading weight" hint={`${resolved.mdRendering.headingWeight}`} testid="row-heading-weight">
-				<CommitInput
-					type="number"
-					value={String(md?.headingWeight ?? "")}
-					placeholder="900"
-					ariaLabel="heading weight"
-					testid="input-heading-weight"
-					onCommit={(v) => {
-						// Empty = factory default (owner, fix wave): Number("") is 0, so
-						// Absence is the unset representation — the old clamp wrote 100.
-						if (v === "") {
-							return onSectionChange({ ...appearance, mdRendering: { ...md, headingWeight: undefined } });
-						}
-						const n = Number(v);
-						if (!Number.isFinite(n)) return false;
-						return onSectionChange({
-							...appearance,
-							mdRendering: { ...md, headingWeight: Math.min(900, Math.max(100, Math.round(n))) },
-						});
-					}}
+					onChange={(on) => write({ compactSessionList: on })}
 				/>
 			</SettingsRow>
 			<SettingsRow label="Transcript width" testid="row-transcript-width">
 				<TranscriptWidthSlider
 					value={resolved.transcriptMaxWidth}
 					// Full = absence (the unset representation for numbers).
-					onCommit={(rem) => { void onSectionChange({ ...appearance, transcriptMaxWidth: rem ?? undefined }); }}
+					onCommit={(rem) => { void write({ transcriptMaxWidth: rem ?? undefined }); }}
 				/>
 			</SettingsRow>
 			<SettingsRow label="Adapt question layout" testid="row-adaptive-questions">
 				<Toggle
 					checked={resolved.adaptiveQuestions}
 					label="Adapt question layout"
-					onChange={(on) => onSectionChange({ ...appearance, adaptiveQuestions: on })}
+					onChange={(on) => write({ adaptiveQuestions: on })}
 				/>
 			</SettingsRow>
 		</>

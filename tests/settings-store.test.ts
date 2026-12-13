@@ -66,10 +66,10 @@ describe("the settings store", () => {
 	it("compact session list is off by default and persists either checkbox state", () => {
 		assert.equal(resolveSettings(readSettings()).appearance.compactSessionList, false);
 		for (const compactSessionList of [true, false]) {
-			const appearance = { compactSessionList, fontFamily: "Georgia" };
+			const appearance = { compactSessionList, proseFontSize: 20 };
 			const parsed = parseAppearanceSettingsBody(appearance);
 			assert.ok(parsed.ok);
-			writeSettings({ version: 1, appearance: parsed.settings });
+			writeSettings({ version: 2, appearance: parsed.settings });
 			assert.deepEqual(readSettings()?.appearance, appearance);
 			assert.equal(resolveSettings(readSettings()).appearance.compactSessionList, compactSessionList);
 		}
@@ -78,13 +78,9 @@ describe("the settings store", () => {
 		assert.equal(resolveSettings(readSettings()).appearance.compactSessionList, false);
 	});
 
-	it("theme style persists through a PUT body and resolves to default when absent", () => {
-		assert.equal(resolveSettings(null).appearance.style, "default");
-		const parsed = parseAppearanceSettingsBody({ style: "default" });
-		assert.ok(parsed.ok);
-		writeSettings({ version: 1, appearance: parsed.settings });
-		assert.deepEqual(readSettings()?.appearance, { style: "default" });
-		assert.equal(parseAppearanceSettingsBody({ style: "neon" }).ok, false);
+	it("the old look keys in a PUT body are ignored, like any unknown key", () => {
+		const parsed = parseAppearanceSettingsBody({ style: "default", background: "#101010", colors: { warning: "#fab387" }, fontFamily: "Georgia", mdRendering: { headingWeight: 700 }, sessionNameSerif: false });
+		assert.deepEqual(parsed, { ok: true, settings: {} });
 	});
 
 	it("reads null on first boot (no record)", () => {
