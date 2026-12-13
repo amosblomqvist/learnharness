@@ -133,3 +133,4 @@ export type * from "./plugin-tree.ts";
 export * from "./plugin-agents.ts";
 export * from "./sync.ts";
 export * from "./restore-gate.ts";
+export * from "./glass-refraction.ts";

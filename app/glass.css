@@ -43,6 +43,15 @@
 	--lh-glass-rim: rgb(255 255 255 / 0.08);
 }
 
+/* Lens refraction: Chromium only (components/glass-refraction.tsx sets
+   data-refract). Elsewhere the plain blur above stays. */
+@media (prefers-reduced-transparency: no-preference) {
+	:root[data-style="glass"][data-refract] {
+		--lh-glass-fill: 45%;
+		--lh-glass-blur: url(#lh-glass-refract) blur(calc(var(--lh-blur-xs) / 3)) saturate(180%);
+	}
+}
+
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
 	:root[data-style="glass"] {
 		--lh-surface-floating-bg: var(--card);
