@@ -1,3 +1,4 @@
+import { lessonFollowUp, silentFollowUp, type LessonAnswer } from "./lesson-follow-up.ts";
 import { createAppAgent } from "./app-agent.ts";
 import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
 import type { AcpFrontendOptions } from "./antigravity/acp-agent.ts";
@@ -124,6 +125,7 @@ export interface AgentBuildOptions {
 	engine?: PiEngine;
 	callPurpose?: { background: boolean };
 	requestCycle?: ChatGPTRequestCycle;
+	lessonAnswer?: LessonAnswer;
 	/** Native session cache authority remains with the server-owned record. */
 	acpResume?: Pick<AcpFrontendOptions, "resume" | "invalidateResume" | "historyHandoff">;
 	/** Tentative context is consumed only when the native prompt was sent. */
@@ -365,6 +367,11 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const providerEvents = opts.chatId ? providerEventObserver(opts.chatId, kind) : undefined;
 	const seenInputs = new Set((opts.messages ?? []).map((m) => (m as { id?: string }).id).filter(Boolean));
 	const nativeAcp = engine.model.provider === ANTIGRAVITY_PROVIDER;
+	const quiz = builtinTools.find(t => t.name === "quiz" || t.name === "explain");
+	const follow = kind === "teacher" && opts.lessonAnswer && !opts.tools && nodeExists && quiz && !narrationGuard &&
+		(engine.model.provider === "chatgpt" || engine.model.provider === "openrouter")
+		? lessonFollowUp(opts.lessonAnswer, quiz.name === "quiz" ? "quiz" : "explain", nodeExists, (): boolean => agent.hasQueuedMessages()) : undefined;
+	const normalStream = guardEmptyLengthStream(engine.streamFn);
 	const agent = createAppAgent({
 		identity: APP_IDENTITY,
 		sessionId: opts.chatId,
@@ -375,7 +382,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 			tools: contributions ? [...builtinTools, ...contributions.tools, ...(questionLedger?.tools ?? []), ...problemTools] : builtinTools,
 			messages: opts.messages ?? [],
 		},
-		streamFn: guardEmptyLengthStream(engine.streamFn),
+		streamFn: follow ? follow.wrap(normalStream) : normalStream,
 		...(providerEvents ? { onProviderStreamEvent: providerEvents } : {}),
 		// Both policies share the SDK hook: preserve delivered-prose tracking
 		// and exact plugin occurrence binding rather than overwriting either.
@@ -393,7 +400,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 		// exits BEFORE the steering poll — the parked-marker stranding our
 		// Wave C registerLiveAgent-before-runPiTurn design depends on.
 		// undefined preserves normal scheduling (the old boolean false).
-		finishTurn: (turn) => (turn.toolResults.some(result => questionLedger?.isAcknowledgment(result) || (kind === "practice" && isPluginProblemPoseAcknowledgment(result))) || stopper(turn) ? { action: "end" } : undefined),
+		finishTurn: (turn, signal) => (turn.toolResults.some(result => questionLedger?.isAcknowledgment(result) || (kind === "practice" && isPluginProblemPoseAcknowledgment(result))) || stopper(turn) ? { action: "end" } : follow?.finish(turn.message, signal)),
 		// Wave C (2026-09-26, owner correction same day): markers handed to a
 		// live run drain from pi's STEERING queue — the lesson loop is one
 		// continuous teach→quiz→teach run, so delivery must inject at turn
@@ -408,7 +415,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 		// UI-only markers (plan-block) drop, the app's id fields strip, and
 		// an abort's dangling question call gets its INTERRUPTED result. It
 		// must never throw (pi's convertToLlm contract).
-		convertToLlm: toLlmMessages,
+		convertToLlm: follow ? messages => toLlmMessages(messages.filter(m => !silentFollowUp(m))) : toLlmMessages,
 		...(opts.contextUpdates ? { prepareNextTurnWithContext: ({ context }: { context: { messages: AgentMessage[] } }) => {
 			const messages = opts.contextUpdates!(context.messages);
 			return messages.length ? { messages } : undefined;
@@ -429,7 +436,9 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 				if (automatic) opts.callPurpose.background = true;
 				else if (learner) opts.callPurpose.background = false;
 			}
-			opts.requestCycle?.prepare(request);
+			const optional = follow?.prepare(request.context.messages);
+			if (optional && opts.callPurpose) opts.callPurpose.background = true;
+			opts.requestCycle?.prepare(request, optional);
 			try { opts.validateContext?.(request.context.messages); }
 			catch (error) {
 				opts.requestCycle?.rejectLocalRequest();

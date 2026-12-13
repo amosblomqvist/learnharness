@@ -11,6 +11,8 @@ const unadmittedUsage = usageGlobal[USAGE_KEY] ??= new WeakSet<object>();
 export function markUnadmittedUsage(usage: object): void { unadmittedUsage.add(usage); }
 export function usageWasAdmitted(usage: object): boolean { return !unadmittedUsage.has(usage); }
 export interface SubscriptionDispatchLifecycle {
+ /** Distinguish a late transport denial from the next learner request. */
+ readonly attempt?: number;
  captured(scope: AdmissionScope): void;
  beforeDispatch(scope: AdmissionScope): void;
  noDispatch(kind: NoDispatchKind): void;
@@ -27,6 +29,8 @@ interface CycleOptions {
 const idOf = (m: AgentMessage) => (m as { id?: string }).id;
 /** One logical turn, not an SDK loop. No credentials, persisted provenance or wire protocol. */
 export class SubscriptionRequestCycle implements SubscriptionDispatchLifecycle {
+ private generation = 0;
+ get attempt(): number { return this.generation; }
  private release?: (event: AgentEvent) => void;
  private held: AgentEvent[] = [];
  private snapshot: AgentMessage[] = [];
@@ -39,6 +43,7 @@ export class SubscriptionRequestCycle implements SubscriptionDispatchLifecycle {
  private foregroundOwed: boolean;
  private inheritedBackground: boolean;
  private resumed = false;
+ private optional = false;
  private userAborted = false;
  private stagedCommitted = false;
  private started = false;
@@ -66,7 +71,8 @@ export class SubscriptionRequestCycle implements SubscriptionDispatchLifecycle {
  }
  abort(): void { this.userAborted = true; }
  bindRelease(release: (event: AgentEvent) => void): () => void { this.release = release; return () => { this.release = undefined; }; }
- prepare(request: PrepareRequestContext): void {
+ prepare(request: PrepareRequestContext, optional = false): void {
+  this.optional = optional;
   const messages = request.context.messages as AgentMessage[];
   this.snapshot = [...messages]; this.automatic = new Set();
   let learner = false;
@@ -84,6 +90,7 @@ export class SubscriptionRequestCycle implements SubscriptionDispatchLifecycle {
   if (event.type === "agent_start") { if (this.started) return true; this.started = true; return false; }
   if (event.type === "agent_end") return true; // settle only after native activeRun is cleared
   if (event.type === "turn_start") {
+   this.generation++;
    this.committed = false; this.denied = undefined; this.scope = undefined;
    // A retained learner batch from the denied cycle already owns its turn_start.
    if (!this.held.some((e) => e.type === "turn_start")) this.held.push(event);
@@ -93,7 +100,7 @@ export class SubscriptionRequestCycle implements SubscriptionDispatchLifecycle {
   return false;
  }
  captured(scope: AdmissionScope): void {
-  if (this.originalScope && this.resumed && JSON.stringify(scope) !== JSON.stringify(this.originalScope)) throw new Error("Subscription recovery scope changed");
+  if (this.originalScope && (this.resumed || this.optional) && JSON.stringify(scope) !== JSON.stringify(this.originalScope)) throw new Error("Subscription recovery scope changed");
   this.scope = { ...scope };
   this.originalScope ??= { ...scope };
  }
@@ -136,7 +143,7 @@ export class SubscriptionRequestCycle implements SubscriptionDispatchLifecycle {
   this.options.restoreAutomatic(this.automatic, retainedIds);
   this.resolveFirst(false); // queue deferral is installed before initial fire cargo returns
   this.held = this.held.filter((e) => (e.type === "turn_start") || ((e.type === "message_start" || e.type === "message_end") && e.message.role !== "assistant" && !this.automatic.has(idOf(e.message) ?? "")));
-  const retry = this.denied === "background" && !this.userAborted && !this.resumed && this.foregroundOwed && !!this.scope && this.options.scopeCurrent(this.scope);
+  const retry = !this.optional && this.denied === "background" && !this.userAborted && !this.resumed && this.foregroundOwed && !!this.scope && this.options.scopeCurrent(this.scope);
   if (retry) {
    this.resumed = true; this.options.purpose.background = false;
    this.seen = retainedIds;

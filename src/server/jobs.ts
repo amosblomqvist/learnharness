@@ -123,6 +123,7 @@ interface WakeState {
 	 *  a steer stranded behind a question or an abort stays parked here
 	 *  and rides the chat's NEXT run (handOffEligible). */
 	userSteers: Map<string, UserSteerEntry[]>;
+	newerInput?: WeakMap<Agent, AbortController>;
 	/** chatId → the agent of the CURRENTLY streaming turn (cleared at
 	 *  settlement, before settleSteers). The pump's live path hands
 	 *  markers to this agent's follow-up queue. */
@@ -308,7 +309,8 @@ function handOffEligible(chatId: string, agent: Agent): void {
  *  markers are steered into the run right here. The settle seam cannot
  *  beat the registration: settlement needs a streamed response, which
  *  never happens inside the constructor call. */
-export function registerLiveAgent(chatId: string, agent: Agent, allowDeferred = true, wakeSteerIds?: ReadonlySet<string>): void {
+export function registerLiveAgent(chatId: string, agent: Agent, allowDeferred = true, wakeSteerIds?: ReadonlySet<string>, newerInput?: AbortController): void {
+	if (newerInput) (state().newerInput ??= new WeakMap()).set(agent, newerInput);
 	state().liveAgents.set(chatId, agent);
 	restorePendingDeliveries(chatId);
 	if (allowDeferred) state().failedHandoffs.delete(chatId);
@@ -359,6 +361,7 @@ export function steerLiveChat(chatId: string, message: LhMessage): boolean {
 	q.push(entry);
 	state().userSteers.set(chatId, q);
 	agent.steer(message);
+	state().newerInput?.get(agent)?.abort();
 	entry.handedTo = agent;
 	return true;
 }
