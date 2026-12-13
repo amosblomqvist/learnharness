@@ -37,6 +37,7 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, ImageContent, Message, TextContent, ToolResultMessage, UserMessage } from "@earendil-works/pi-ai";
 import type { PluginSubmissionImages, PluginSubmissionOccurrence } from "./plugin-submissions.ts";
 import { ImmutableReadCache } from "./immutable-data.ts";
+import { problemOwnerIndex } from "./problem-call-owner.ts";
 import { QUESTION_TOOLS, type PendingQuestion } from "./pending.ts";
 import { pluginProblemForCall, readPluginProblemSubmission, type PluginProblemSnapshot } from "./plugin-problems.ts";
 import { CLAUDE_CODE_PROVIDER } from "./contracts/claude-code.ts";
@@ -489,8 +490,11 @@ function cleanToolCallIds(messages: readonly LhMessage[]): Set<string> {
 
 /** Common practice pose recognition, independent of the currently enabled plugins. */
 export function practiceProblemForCall(messages: readonly LhMessage[], occurrence: PluginSubmissionOccurrence): { input: unknown; pluginProblem?: PluginProblemSnapshot } | null {
-	const owner = messages.find(message => message.id === occurrence.messageId && message.role === "assistant") as (AssistantMessage & { id: string }) | undefined;
-	const call = owner?.content[occurrence.contentIndex];
+	const mi = problemOwnerIndex(messages, occurrence.messageId);
+	if (mi < 0) return null;
+	const owner = messages[mi];
+	if (owner?.role !== "assistant") return null;
+	const call = owner.content[occurrence.contentIndex];
 	if (call?.type !== "toolCall" || call.id !== occurrence.toolCallId || call.name !== occurrence.toolName) return null;
 	if (call.name === PRACTICE_PROBLEM_TOOL) return { input: call.arguments };
 	const pluginProblem = pluginProblemForCall(messages, occurrence);
