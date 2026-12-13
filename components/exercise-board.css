@@ -108,3 +108,99 @@
 .board-node[aria-pressed="true"] {
 	box-shadow: 0 0 0 1px var(--foreground);
 }
+.simulation {
+	--sim-one: #2471bd;
+	--sim-two: #14826e;
+	--sim-three: #c06320;
+	--sim-four: #8857be;
+	--sim-five: #c34369;
+	min-height: 0;
+	overflow: auto;
+	padding: 18px 20px;
+	font-size: 13px;
+	overflow-wrap: anywhere;
+}
+.dark .simulation {
+	--sim-one: #77b9fa;
+	--sim-two: #65cfb0;
+	--sim-three: #f3ab62;
+	--sim-four: #bb9af7;
+	--sim-five: #fa8bac;
+}
+.simulation > * {
+	max-width: 760px;
+	margin-inline: auto;
+	margin-bottom: 16px;
+}
+.simulation p {
+	color: var(--muted-foreground);
+	line-height: 1.55;
+}
+.simulation input[type="range"] {
+	display: block;
+	min-width: 40px;
+	width: 100%;
+	flex: 1;
+	accent-color: var(--sim-one);
+	cursor: pointer;
+}
+.simulation :is(summary, button, select) {
+	cursor: pointer;
+}
+.simulation .board-row {
+	padding: 0;
+}
+.sim-stage,
+.sim-preview {
+	background: var(--card);
+	border: 1px solid var(--border);
+	border-radius: 12px;
+	padding: 12px;
+}
+.sim-preview {
+	display: grid;
+	gap: 8px;
+}
+.sim-play {
+	display: grid;
+	place-items: center;
+	width: 30px;
+	height: 30px;
+	border-radius: 50%;
+	background: var(--accent);
+}
+.simulation svg text:not([fill]) {
+	font-size: 11px;
+	fill: var(--muted-foreground);
+}
+.simulation select {
+	padding: 5px 8px;
+	max-width: 85%;
+	background: var(--card);
+	border: 1px solid var(--border);
+	border-radius: 6px;
+}
+.simulation table {
+	width: 100%;
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+}
+.simulation :is(th, td) {
+	padding: 8px 6px;
+	border-bottom: 1px solid var(--border);
+	text-align: left;
+	vertical-align: top;
+}
+.simulation th {
+	position: sticky;
+	top: 0;
+	background: var(--card);
+	font-weight: 500;
+	color: var(--muted-foreground);
+}
+.simulation tr[aria-current="true"] {
+	background: var(--accent);
+}
+.simulation section {
+	overflow: auto;
+}

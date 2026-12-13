@@ -29,6 +29,7 @@ import { createReadTool, readTool } from "./tools/read.ts";
 import { quizInputObject, quizInputProblems } from "../core/question-core.ts";
 import { QUESTION_TOOLS, TOGGLEABLE_TOOLS, type EnabledTools } from "../core/pending.ts";
 import type { PluginToolContext } from "../core/plugins.ts";
+import { simulationTool } from "./tools/simulation.ts";
 import { exerciseBoardTool, boardInstructions } from "./tools/exercise-board.ts";
 import { toLlmMessages, nativeInputCause, PRACTICE_PROBLEM_TOOL } from "../core/native-messages.ts";
 import type { SubscriptionRequestCycle } from "./subscription-request-cycle.ts";
@@ -67,7 +68,7 @@ export type AgentKind = "prober" | "teacher" | "practice";
  * New builtin names must join this catalog; actual turn tools are reserved too. */
 export const CONVERSATION_TOOL_NAMES = Object.freeze([
 	...QUESTION_TOOLS, ...TOGGLEABLE_TOOLS, "probe_done", "read", "ls", "find", "grep",
-	"plan_init", "list_sessions", "list_propositions", "problem", "conclude", sendToUserTool.name, exerciseBoardTool.name,
+	"plan_init", "list_sessions", "list_propositions", "problem", "conclude", sendToUserTool.name, exerciseBoardTool.name, simulationTool.name,
 ] as const);
 
 // P2 (2026-09-19): segment discovery + override resolution live in ONE
@@ -335,7 +336,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	// before resolving additive plugins. Explicit registries remain caller-owned.
 	const boards = opts.exerciseBoard && opts.chatId && opts.tools === undefined;
 	const builtinTools = [
-		...(boards ? [exerciseBoardTool] : []),
+		...(boards ? [exerciseBoardTool, simulationTool] : []),
 		...tools.map((tool) => tool.name === "read" && tool.execute === readTool.execute
 			? { ...tool, execute: createReadTool(engine.model).execute as AgentTool<any>["execute"] }
 			: tool),

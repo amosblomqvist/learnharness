@@ -5,6 +5,7 @@
 [API index](README.md) · [Data access and host boundaries](../plugin-authoring.md#backend-and-data)
 
 - [BoardSnapshot](#boardsnapshot) — supporting declaration
+- [ExerciseSnapshot](#exercisesnapshot) — supporting declaration
 - [snapshot](#snapshot) — supporting declaration
 
 ## BoardSnapshot
@@ -16,6 +17,16 @@ export type BoardSnapshot = Static<typeof snapshot>;
 ```
 
 **Related types:** [snapshot](exercise-board.md#snapshot).
+
+## ExerciseSnapshot
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+```ts
+export type ExerciseSnapshot = BoardSnapshot | import("./simulation.ts").SimulationSnapshot;
+```
+
+**Related types:** [BoardSnapshot](exercise-board.md#boardsnapshot), [SimulationSnapshot](simulation.md#simulationsnapshot).
 
 ## snapshot
 
