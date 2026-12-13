@@ -7,6 +7,8 @@ import { ToolContentResponse } from "@/components/ai-elements/message";
 import { Button } from "@/components/ui/button";
 import { joinDictation, useDictationTarget } from "@/components/dictation";
 import { useEnterSubmits } from "@/components/enter-submits";
+import { useShiftEnterSubmits } from "@/components/multiline-submit";
+import { isMultilineSubmit, multilineSubmitHint, multilineSubmitShortcuts } from "@/src/core";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { PathInput } from "@/components/path-input";
@@ -122,6 +124,8 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 	 * (typing surfaces and buttons excluded) submits the trace. Mounted
 	 * while the dock is — collapsed bar included (the trace survives). */
 	useEnterSubmits(submit, rootRef);
+	const shiftSubmits = useShiftEnterSubmits();
+	const submitDisabled = (customInput ? !customInput.ready : (!thinking.trim() && !hasPendingInput && !clipboard.images.length)) || compactionRunning || preparing;
 
 	/* ── the collapsed bar ── */
 	const bar = (
@@ -157,8 +161,7 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 
 			{customInput?.editor}
 
-			{/* The learner's half: Enter SENDS (owner round 2, 2026-10-05);
-			    Shift+Enter makes a newline — less to decide about. */}
+			{/* The host's multiline thinking field. Plugin editors keep their own keys. */}
 			<div
 				data-testid="practice-thinking-field"
 				className="m-1.5 rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50"
@@ -170,6 +173,7 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 				<PathInput
 					onPasteImages={clipboard.onPasteImages}
 					value={thinking}
+					aria-keyshortcuts={submitDisabled ? undefined : multilineSubmitShortcuts(shiftSubmits)}
 					onValueChange={(value) => {
 						thinkingRef.current = value; editRevision.current++;
 						setThinking(value);
@@ -185,9 +189,7 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 							onEscape();
 							return;
 						}
-						// Enter SENDS — the single lane (owner round 2, 2026-10-05);
-						// Shift+Enter is the newline, ⌘/Ctrl+Enter the chord too.
-						if (e.key === "Enter" && (!e.shiftKey || e.metaKey || e.ctrlKey)) {
+						if (isMultilineSubmit(e, shiftSubmits)) {
 							e.preventDefault();
 							submit();
 						}
@@ -203,12 +205,12 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 				    field 10 − p-1 (4) = button 6. */}
 				<div className="flex items-center justify-between gap-2 p-1">
 					<span aria-hidden className="pl-1.5 text-xs text-muted-foreground">
-						{compactionRunning ? "compacting session…" : "↵ submits · ⇧↵ newline"}
+						{compactionRunning ? "compacting session…" : multilineSubmitHint(shiftSubmits)}
 					</span>
 					<Button
 						type="button"
 						data-testid="practice-send"
-						disabled={(customInput ? !customInput.ready : (!thinking.trim() && !hasPendingInput && !clipboard.images.length)) || compactionRunning || preparing}
+						disabled={submitDisabled}
 						onClick={() => submit()}
 						className="ml-auto h-9 rounded-[6px] px-3.5 text-sm font-medium"
 					>

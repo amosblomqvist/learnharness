@@ -6,6 +6,7 @@ import { ArrowDownIcon, ChevronRightIcon, PlayIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { finishDictation, isDictationActive, joinDictation, useDictationTarget } from "@/components/dictation";
 import { useEnterSubmits } from "@/components/enter-submits";
+import { useShiftEnterSubmits } from "@/components/multiline-submit";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible, isPluginWidgetLocalKey } from "./plugin-input-focus";
 import { composingQuestionKey, pluginQuestionKeySuppressed } from "./plugin-question-keys";
@@ -17,6 +18,9 @@ import { QuestionPreview } from "@/components/question-preview";
 import { cn } from "@/lib/utils";
 import {
 	buildAnswer,
+	isMultilineSubmit,
+	multilineSubmitHint,
+	multilineSubmitShortcuts,
 	toClientQuestion,
 	normalizeQuizType,
 	CONFIDENCE_STOPS,
@@ -591,6 +595,8 @@ function QuestionDockForm({
 	 * law as the practice dock — dictated answers rarely focus the field.
 	 * Rides submit() so the dictation-flush law is shared, not forked. */
 	useEnterSubmits(submit, rootRef);
+	const shiftSubmits = useShiftEnterSubmits();
+	const answerShortcuts = canSubmit && !compactionRunning && !preparing ? multilineSubmitShortcuts(shiftSubmits) : undefined;
 
 	// Selecting Other never clears the thinking field — two channels, the
 	// answer and the reasoning behind it, side by side.
@@ -1034,10 +1040,8 @@ function QuestionDockForm({
 			</div>
 
 			{/* The learner's half of the dock — a composer TWIN: a labeled, bordered
-			    field with Submit docked inside, exactly like the chat composer's
-			    send. Select modes get "Your thinking" (Enter makes a newline — it
-			    is for dumping, soon dictated; the button submits); text mode
-			    keeps "Your answer" with Enter-to-submit. */}
+			    field with Submit docked inside. Select modes label it "Your thinking";
+			    text mode labels it "Your answer". */}
 			<form
 				className="border-t border-border/60 p-1.5"
 				onSubmit={(e) => {
@@ -1057,6 +1061,7 @@ function QuestionDockForm({
 						<PathInput
 							onPasteImages={clipboard.onPasteImages}
 							value={text}
+							aria-keyshortcuts={answerShortcuts}
 							onValueChange={(value) => {
 								answerTextRef.current = value;
 								setText(value);
@@ -1073,9 +1078,7 @@ function QuestionDockForm({
 									onEscape();
 									return;
 								}
-								// Chat convention: Enter submits, Shift+Enter is a newline;
-								// ⌘/Ctrl+Enter also submits (universal across the app).
-								if (e.key === "Enter" && (e.metaKey || e.ctrlKey || !e.shiftKey)) {
+								if (isMultilineSubmit(e, shiftSubmits)) {
 									e.preventDefault();
 									submit();
 								}
@@ -1088,6 +1091,7 @@ function QuestionDockForm({
 							onPasteImages={clipboard.onPasteImages}
 							ref={thinkingRef}
 							value={thinking}
+							aria-keyshortcuts={answerShortcuts}
 							onValueChange={(value) => {
 								thinkingTextRef.current = value;
 								setThinking(value);
@@ -1104,10 +1108,7 @@ function QuestionDockForm({
 									onEscape();
 									return;
 								}
-								// THE STANDARD CHORD (owner round 5, 2026-10-05): Enter
-								// submits, Shift+Enter is a newline, ⌘/Ctrl+Enter works
-								// too — identical to the practice dock and the composer.
-								if (e.key === "Enter" && (!e.shiftKey || e.metaKey || e.ctrlKey)) {
+								if (isMultilineSubmit(e, shiftSubmits)) {
 									e.preventDefault();
 									submit();
 								}
@@ -1123,7 +1124,7 @@ function QuestionDockForm({
 					)}
 					<div className="flex items-center justify-between gap-2 p-1">
 						<span aria-hidden className="pl-1.5 text-xs text-muted-foreground">
-								{compactionRunning ? "compacting session…" : "↵ submits · ⇧↵ newline"}
+								{compactionRunning ? "compacting session…" : multilineSubmitHint(shiftSubmits)}
 						</span>
 						<Button
 							type="submit"

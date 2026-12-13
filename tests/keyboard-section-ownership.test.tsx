@@ -6,7 +6,7 @@ import { parseHTML } from "linkedom";
 import { HostDialog } from "../components/host-dialog.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { KeyboardSection } from "../components/settings/keyboard-section.tsx";
-import { loadOverrides } from "../src/core/keyboard.ts";
+import { actionForBinding, bindingForAction, loadOverrides, saveOverrides } from "../src/core/keyboard.ts";
 import { installModalDom } from "./modal-dom.ts";
 
 let root: Root | undefined, cleanup: (() => void) | undefined;
@@ -118,4 +118,24 @@ it("an active Settings recorder consumes Escape without dismissing Settings and 
 	await arm(); const tab = await f.key("Tab", true);
 	assert.equal(tab.defaultPrevented, true); assert.deepEqual(loadOverrides(), { find: "shift+tab" });
 	assert.equal(isArmed(), false); assert.equal(closes, 0);
+});
+
+it("the multiline toggle preserves other overrides and never rebinds Enter outside text fields", async () => {
+	const f = fixture();
+	saveOverrides({ "toggle-sidebar": "mod+shift+b" });
+	await f.render(<KeyboardSection />);
+	const toggle = byTest("toggle-shift-enter-submits");
+	assert.equal(toggle.getAttribute("aria-checked"), "false");
+	await act(async () => toggle.click());
+	assert.equal(toggle.getAttribute("aria-checked"), "true");
+	assert.deepEqual(loadOverrides(), { "toggle-sidebar": "mod+shift+b", "question-submit": "shift+enter" });
+	assert.equal(actionForBinding("shift+enter"), undefined);
+	assert.equal(bindingForAction("question-submit"), "enter");
+	assert.equal(byTest("kbd-row-question-submit").querySelector("kbd")?.textContent, "↵");
+	await act(async () => toggle.click());
+	assert.deepEqual(loadOverrides(), { "toggle-sidebar": "mod+shift+b" });
+	await act(async () => toggle.click());
+	await act(async () => byTest("kbd-reset-all").click());
+	assert.equal(toggle.getAttribute("aria-checked"), "false");
+	assert.deepEqual(loadOverrides(), {});
 });

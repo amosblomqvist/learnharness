@@ -7,6 +7,8 @@ import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
+import { useShiftEnterSubmits } from "./multiline-submit";
+import { isMultilineSubmit, multilineSubmitShortcuts } from "@/src/core";
 import { LearnerImageStrip, type LearnerImageClipboard } from "./learner-image-clipboard";
 
 /**
@@ -91,6 +93,7 @@ export function ChatSessionComposer({
 
 	return (
 		<Composer
+			useSubmitPreference
 			busy={busy}
 			value={draft}
 			onChange={applyDraft}
@@ -123,6 +126,7 @@ export function Composer({
 	onNext,
 	defaultDropTarget = true,
 	fileInsertion = true,
+	useSubmitPreference = false,
 	clipboard,
 }: {
 	busy: boolean;
@@ -152,12 +156,17 @@ export function Composer({
 	/** Neutral plugin composers opt out without changing core defaults. */
 	defaultDropTarget?: boolean;
 	fileInsertion?: boolean;
+	/** Only native session composers opt into the host keyboard preference. */
+	useSubmitPreference?: boolean;
 	/** Only the in-session native composer opts into learner image paste. */
 	clipboard?: LearnerImageClipboard;
 }) {
 	const controller = useOptionalInteractionLayers();
+	const action = enterAction({ busy, canSend, nextProblem });
+	const shiftEnterSubmits = useShiftEnterSubmits();
+	// Empty Next/Stop are commands, not text submission. Keep their Enter.
+	const swap = useSubmitPreference && shiftEnterSubmits && action !== "next" && action !== "stop";
 	const act = () => {
-		const action = enterAction({ busy, canSend, nextProblem });
 		if (action === "stop") onStop();
 		else if (action === "send") onSend();
 		else if (action === "next") onNext?.();
@@ -177,6 +186,7 @@ export function Composer({
 			<div className="flex items-end gap-1.5">
 			<PathInput
 				ref={editorRef}
+				aria-keyshortcuts={useSubmitPreference && action !== "none" ? multilineSubmitShortcuts(swap) : undefined}
 				value={value}
 				onValueChange={onChange}
 				onPasteImages={clipboard?.onPasteImages}
@@ -195,10 +205,7 @@ export function Composer({
 						onEscape();
 						return;
 					}
-					// Chat convention: Enter sends, Shift+Enter is a newline.
-					// ⌘/Ctrl+Enter also sends — the universal submit shortcut
-					// across every input in the app (thinking field, answers).
-					if (e.key === "Enter" && (e.metaKey || e.ctrlKey || !e.shiftKey)) {
+					if (isMultilineSubmit(e, swap)) {
 						e.preventDefault();
 						act();
 					}

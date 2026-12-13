@@ -93,7 +93,7 @@ export const KEYBOARD_ACTIONS: readonly KeyActionDef[] = [
 	{ id: "question-prev-row", label: "Question · previous row", scope: "chat", binding: "arrowup", displayOnly: true },
 	{ id: "question-pick-row", label: "Question · pick row", scope: "chat", binding: "space", displayOnly: true },
 	{ id: "question-pick-number", label: "Question · select row by number", scope: "chat", binding: "1–9", displayOnly: true },
-	{ id: "question-submit", label: "Question · submit", scope: "chat", binding: "enter", displayOnly: true },
+	{ id: "question-submit", label: "Question · submit outside text fields", scope: "chat", binding: "enter", displayOnly: true },
 ];
 
 export type KeymapAction = KeyAction | `plugin:${string}:${string}`;
@@ -153,7 +153,40 @@ export function bindingForAction(id: KeyAction): string {
 	const overrides = loadOverrides();
 	const def = KEYBOARD_ACTIONS.find((a) => a.id === id);
 	if (!def) return "";
-	return overrides[id] ?? def.binding;
+	return displayKeyBinding(def, overrides);
+}
+
+export function displayKeyBinding(def: KeyActionDef, overrides: KeymapOverrides): string {
+	// This display-only row describes the dock fallback, not the text-field
+	// preference carried in that keymap entry.
+	return def.id === "question-submit" ? def.binding : overrides[def.id] ?? def.binding;
+}
+
+export const SHIFT_ENTER_SUBMIT = "shift+enter";
+
+/** Keep the existing device/keymap preference used by the fork. This
+ *  display-only entry never reaches the global keyboard dispatcher. */
+export function shiftEnterSubmits(overrides: KeymapOverrides = loadOverrides()): boolean {
+	return overrides["question-submit"] === SHIFT_ENTER_SUBMIT;
+}
+
+/** For explicitly opted-in host multiline fields only. Modified shortcuts
+ *  keep their existing behavior; the preference swaps bare Enter/Shift+Enter. */
+export function isMultilineSubmit(
+	e: { key: string; shiftKey: boolean; metaKey: boolean; ctrlKey: boolean; altKey?: boolean; defaultPrevented?: boolean },
+	shiftSubmits: boolean,
+): boolean {
+	if (e.key !== "Enter" || e.defaultPrevented) return false;
+	if (e.metaKey || e.ctrlKey) return true;
+	return Boolean(e.shiftKey) === (shiftSubmits && !e.altKey);
+}
+
+export function multilineSubmitHint(shiftSubmits: boolean): string {
+	return shiftSubmits ? "⇧↵ submits · ↵ newline" : "↵ submits · ⇧↵ newline";
+}
+
+export function multilineSubmitShortcuts(shiftSubmits: boolean): string {
+	return `${shiftSubmits ? "Shift+Enter" : "Enter"} Control+Enter Meta+Enter`;
 }
 
 /**

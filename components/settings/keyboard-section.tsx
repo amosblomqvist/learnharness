@@ -21,6 +21,7 @@ import { useOptionalInteractionLayers } from "../interaction-layers";
 import { isInteractionScopeEligible } from "../plugin-input-focus";
 import {
 	KEYBOARD_ACTIONS,
+	displayKeyBinding,
 	eventBinding,
 	formatBinding,
 	loadOverrides,
@@ -31,8 +32,10 @@ import {
 	type KeyScope,
 	isPluginShortcutBinding,
 	resolvePluginShortcuts,
+	SHIFT_ENTER_SUBMIT,
+	shiftEnterSubmits,
 } from "@/src/core";
-import { SettingsRow } from "./controls.tsx";
+import { SettingsRow, Toggle } from "./controls.tsx";
 import { coreShortcutBindings, pluginShortcutScopeLabel, useKeymapRevision, usePluginShortcutRows } from "../plugin-shortcuts";
 
 const SCOPES: { scope: KeyScope; label: string }[] = [
@@ -119,6 +122,12 @@ export function KeyboardSection() {
 	return (
 		<>
 			{rebindError && rebinding && <p role="alert" className="text-xs text-destructive">{rebindError}</p>}
+			<SettingsRow label="Shift+Enter submits" hint="Use Enter for a new line in session composers and multiline answer or thinking fields. Ctrl/Cmd+Enter still submits." testid="row-shift-enter-submits">
+				<Toggle checked={shiftEnterSubmits(overrides)} label="Shift+Enter submits" onChange={(on) => {
+					saveOverrides(nextOverrides(loadOverrides(), "question-submit", on ? SHIFT_ENTER_SUBMIT : null));
+					setNonce((n) => n + 1);
+				}} />
+			</SettingsRow>
 			{SCOPES.map(({ scope, label }) => {
 				const actions = KEYBOARD_ACTIONS.filter((a) => a.scope === scope);
 				if (!actions.length) return null;
@@ -127,7 +136,7 @@ export function KeyboardSection() {
 						<p className="mb-1 text-xs uppercase tracking-widest text-muted-foreground/70">{label}</p>
 						<div className="flex flex-col gap-2">
 							{actions.map((def) => {
-								const effective = overrides[def.id] ?? def.binding;
+								const effective = displayKeyBinding(def, overrides);
 								return (
 									<SettingsRow
 										key={def.id}
