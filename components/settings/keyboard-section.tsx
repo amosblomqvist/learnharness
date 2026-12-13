@@ -16,7 +16,7 @@
  * Existing core-to-core rebinding behavior is unchanged.
  */
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useOptionalInteractionLayers } from "../interaction-layers";
 import { isInteractionScopeEligible } from "../plugin-input-focus";
 import {
@@ -25,6 +25,7 @@ import {
 	eventBinding,
 	formatBinding,
 	loadOverrides,
+	multilineSubmitKeys,
 	saveOverrides,
 	type KeyAction,
 	type KeymapAction,
@@ -38,6 +39,7 @@ import {
 import { SettingsRow, Toggle } from "./controls.tsx";
 import { coreShortcutBindings, pluginShortcutScopeLabel, useKeymapRevision, usePluginShortcutRows } from "../plugin-shortcuts";
 
+const { submit: enterKey, newline: shiftEnterKey } = multilineSubmitKeys(false);
 const SWAP_ENTER_LABEL = "Swap Enter and Shift+Enter";
 
 const SCOPES: { scope: KeyScope; label: string }[] = [
@@ -62,7 +64,6 @@ export function nextOverrides(
 export function KeyboardSection() {
 	const controller = useOptionalInteractionLayers();
 	const rootRef = useRef<HTMLDivElement>(null);
-	const swapEnterDescription = useId();
 	const [overrides, setOverrides] = useState<KeymapOverrides>({});
 	const [rebinding, setRebinding] = useState<KeymapAction | null>(null);
 	const [rebindError, setRebindError] = useState<string | null>(null);
@@ -125,12 +126,11 @@ export function KeyboardSection() {
 	return (
 		<>
 			{rebindError && rebinding && <p role="alert" className="text-xs text-destructive">{rebindError}</p>}
-			<SettingsRow label={SWAP_ENTER_LABEL} hint={<span id={swapEnterDescription}>
-				<span className="block">Off: Enter submits. Shift+Enter inserts a newline.</span>
-				<span className="block">On: Shift+Enter submits. Enter inserts a newline.</span>
-				<span className="block">In supported multiline chat, answer and thinking fields. Ctrl/Cmd+Enter always submits.</span>
-			</span>} testid="row-shift-enter-submits">
-				<Toggle checked={shiftEnterSubmits(overrides)} label={SWAP_ENTER_LABEL} descriptionId={swapEnterDescription} onChange={(on) => {
+			<SettingsRow
+				label={<span aria-hidden="true">Swap <kbd className="font-ui">{enterKey.symbol}</kbd> and <kbd className="font-ui">{shiftEnterKey.symbol}</kbd></span>}
+				testid="row-shift-enter-submits"
+			>
+				<Toggle checked={shiftEnterSubmits(overrides)} label={SWAP_ENTER_LABEL} onChange={(on) => {
 					saveOverrides(nextOverrides(loadOverrides(), "question-submit", on ? SHIFT_ENTER_SUBMIT : null));
 					setNonce((n) => n + 1);
 				}} />

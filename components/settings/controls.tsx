@@ -130,7 +130,6 @@ export function Toggle({
 	disabled,
 	onChange,
 	label,
-	descriptionId,
 	discIcon,
 	title,
 }: {
@@ -139,8 +138,6 @@ export function Toggle({
 	onChange: (next: boolean) => void;
 	/** Accessible name for the switch role. */
 	label: string;
-	/** Optional visible hint for the switch. */
-	descriptionId?: string;
 	/** Optional icon disc (owner round, 2026-10-07): the figure cards' invert
 	 *  toggle renders the half-filled contrast circle AS the disc — the icon
 	 *  carries the meaning; plain toggles keep the plain disc. */
@@ -154,7 +151,6 @@ export function Toggle({
 			role="switch"
 			aria-checked={checked}
 			aria-label={label}
-			aria-describedby={descriptionId}
 			{...(title ? { title } : {})}
 			disabled={disabled}
 			data-testid={`toggle-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}

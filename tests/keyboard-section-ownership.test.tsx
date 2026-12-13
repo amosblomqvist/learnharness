@@ -126,10 +126,11 @@ it("the multiline toggle preserves other overrides and never rebinds Enter outsi
 	await f.render(<KeyboardSection />);
 	const toggle = byTest("toggle-swap-enter-and-shift-enter");
 	assert.equal(toggle.getAttribute("aria-label"), "Swap Enter and Shift+Enter");
-	const description = document.getElementById(toggle.getAttribute("aria-describedby")!);
-	assert.match(description?.textContent ?? "", /Off: Enter submits\. Shift\+Enter inserts a newline\./);
-	assert.match(description?.textContent ?? "", /On: Shift\+Enter submits\. Enter inserts a newline\./);
-	assert.match(description?.textContent ?? "", /Ctrl\/Cmd\+Enter always submits/);
+	const row = byTest("row-shift-enter-submits");
+	assert.equal(row.textContent, "Swap ↵ and ⇧↵");
+	assert.equal(row.querySelector('[aria-hidden="true"]')?.textContent, "Swap ↵ and ⇧↵");
+	assert.equal(toggle.hasAttribute("aria-describedby"), false);
+	assert.equal(toggle.hasAttribute("title"), false);
 	assert.equal(toggle.getAttribute("aria-checked"), "false");
 	await act(async () => toggle.click());
 	assert.equal(toggle.getAttribute("aria-checked"), "true");
