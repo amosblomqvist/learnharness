@@ -56,9 +56,9 @@ function fixture(t: TestContext) {
 	const root = fs.mkdtempSync(path.join(tmpdir(), "lh-catalog-test-"));
 	const directory = path.join(root, "plugins"), core = path.join(root, "core"), state = path.join(root, "plugins-state.json");
 	const history: string[] = [];
-	const hooks: { enter?: () => void; pending?: Promise<void> } = {};
+	const hooks: { enter?: () => void; pending?: Promise<void>; recover?: () => Record<string, string> } = {};
 	const modeEvents: boolean[] = [], installationErrors: Record<string, string> = {};
-	const deps: PluginHostDependencies = { directory, appVersion: "0.7.0", installationErrors, onChange: mode => modeEvents.push(mode), core: { directory: core, dataDirectory: path.join(root, "core-data"), ids: ["official"] },
+	const deps: PluginHostDependencies = { directory, appVersion: "0.7.0", installationErrors, recoverTaskRecords: () => hooks.recover?.() ?? {}, onChange: mode => modeEvents.push(mode), core: { directory: core, dataDirectory: path.join(root, "core-data"), ids: ["official"] },
 		createServices: () => { history.push("activate"); return { learning: { history, hooks }, agents: { dispose() {} }, workers: { dispose() {} } } as never; } };
 	const hosts = new Set<ReturnType<typeof createPluginHost>>();
 	function newHost() { const h = createPluginHost(deps); hosts.add(h); return h; }
@@ -878,6 +878,184 @@ test("uninstall clears a pending update without touching data or using the feed"
 	assert.equal((await f.uninstall()).status, 200);
 	assert.equal(fs.existsSync(f.pending), false); assert.equal(fs.existsSync(f.dist), false);
 	await f.restart(); assert.equal(f.fetched.length, requests); assert.equal(fs.readFileSync(f.data, "utf8"), "keep this");
+});
+
+function interruptedPublication(f: Awaited<ReturnType<typeof readyToStage>>, boundary: string, via = "settings") {
+	const boot = String.raw`
+		import fs from 'node:fs';
+		import path from 'node:path';
+		import { syncBuiltinESMExports } from 'node:module';
+		import { createPluginHost } from './src/server/plugin-host.ts';
+		import { verifyCommunityPluginPackage } from './src/server/community-plugin-package.ts';
+		const [directory, dist, state, rawPin, rawZip, boundary, via] = process.argv.slice(1);
+		const id = 'fixture-plugin', pin = JSON.parse(rawPin);
+		const listing = { id, repository: 'example/fixture-plugin', releases: [pin] };
+		const original = fs.renameSync;
+		let swapped = false;
+		fs.renameSync = (from, to) => {
+			if (boundary === 'pre-commit' && swapped && to === state) process.exit(77);
+			original(from, to);
+			if (from === dist && path.basename(to) === 'old-dist' && boundary === 'old-dist') process.exit(77);
+			if (to === dist) { swapped = true; if (boundary === 'new-dist') process.exit(77); }
+			if (boundary === 'post-commit' && swapped && to === state) process.exit(77);
+		};
+		syncBuiltinESMExports();
+		const host = createPluginHost({ directory, appVersion: '0.7.0',
+			readCommunityCatalog: async () => ({ plugins: [listing] }),
+		});
+		await host.initialize();
+		if (via === 'browse') {
+			const { files } = verifyCommunityPluginPackage(Buffer.from(rawZip, 'base64'), { expectedId: id, expectedSha256: pin.sha256 });
+			await host.installFromCatalog(listing, pin, 'Update', files, new AbortController().signal);
+		}
+	`;
+	const child = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", boot, f.directory, f.dist, f.state, JSON.stringify(f.pin), f.bytes.toString("base64"), boundary, via], { encoding: "utf8", timeout: 15_000 });
+	assert.equal(child.status, 77, `${child.error ?? ""}\n${child.stdout}${child.stderr}`);
+}
+
+for (const boundary of ["old-dist", "new-dist", "pre-commit", "post-commit"]) test(`cold recovery at ${boundary} settles the exact pending update before discovery or activation`, async t => {
+	const f = await readyToStage(t, true);
+	assert.equal((await f.stage()).status, 200);
+	const pending = fs.readFileSync(f.pending), oldState = fs.readFileSync(f.state);
+	await f.host.dispose();
+	const backendPath = fs.realpathSync(path.join(f.dist, "backend.cjs"));
+	delete createRequire(import.meta.url).cache[backendPath];
+	interruptedPublication(f, boundary);
+	assert.deepEqual(fs.readFileSync(f.pending), pending, "pending survives until publication and state commit can be settled");
+	const committed = boundary === "post-commit", version = committed ? "2.0.0" : "1.0.0";
+	let swept = false;
+	f.hooks.recover = () => {
+		swept = true;
+		const raw = fs.readFileSync(path.join(f.dist, "manifest.json"), "utf8");
+		assert.equal(JSON.parse(raw).version, version, "task recovery must see the coherent dist");
+		return recoverPluginTaskRecords(f.directory);
+	};
+	const started = f.fetched.length;
+	await f.restart();
+	assert.deepEqual(f.fetched.slice(started), [], "never pull the feed for a settled swap");
+	assert.equal(f.version(), version); // The reviewer’s original first-rename red probe.
+	assert.equal(swept, true);
+	assert.equal(await f.host.call(id, "proof"), version);
+	assert.equal(fs.readFileSync(f.data, "utf8"), "keep this");
+	assert.equal(JSON.parse(fs.readFileSync(f.state, "utf8")).enabled[id], true);
+	if (!committed) assert.deepEqual(fs.readFileSync(f.state), oldState);
+	assert.equal(fs.existsSync(f.pending), false);
+	const settings = f.host.catalogUpdateSettings(id);
+	assert.equal(settings.source, "catalog");
+	if (committed) assert.equal(settings.failure, undefined, "state-proven commit is silent");
+	else assert.match(settings.failure ?? "", /interrupted.*previous build was restored/i);
+	assert.deepEqual(fs.readdirSync(path.dirname(f.pending)), []);
+	assert.equal(fs.readdirSync(f.directory).some(name => name.startsWith(".catalog-stage-")), false);
+	await f.restart(); assert.equal(f.version(), version); assert.equal(f.fetched.length, started);
+});
+
+for (const boundary of ["old-dist", "new-dist", "pre-commit"]) test(`disabled Browse Update shares cold rollback at ${boundary}`, async t => {
+	const f = await readyToStage(t), state = fs.readFileSync(f.state);
+	await f.host.dispose();
+	interruptedPublication(f, boundary, "browse");
+	const started = f.fetched.length;
+	await f.restart();
+	assert.equal(f.version(), "1.0.0");
+	assert.deepEqual(fs.readFileSync(f.state), state);
+	assert.deepEqual(f.fetched.slice(started), []);
+	assert.equal(f.host.list().find(plugin => plugin.id === id)?.status, "disabled");
+	assert.equal(fs.readFileSync(f.data, "utf8"), "keep this");
+	assert.deepEqual(f.history, []);
+	assert.equal(f.host.catalogUpdateSettings(id).source, "catalog");
+	const [retained] = fs.readdirSync(f.directory).filter(name => name.startsWith(".catalog-stage-"));
+	assert(retained);
+	assert.equal(fs.readFileSync(path.join(f.directory, retained, id, "dist", "backend.cjs"), "utf8"), backend("2.0.0"), "unattested candidate stays parked, never deleted");
+});
+
+for (const leaveRestricted of [false, true]) test(`Restricted restores only the old build and retains retry evidence until ${leaveRestricted ? "leaving Restricted" : "a permitted cold start"}`, async t => {
+	const f = await readyToStage(t);
+	assert.equal((await f.stage()).status, 200);
+	const pending = fs.readFileSync(f.pending);
+	await f.host.dispose(); interruptedPublication(f, "new-dist");
+	const state = JSON.parse(fs.readFileSync(f.state, "utf8"));
+	fs.writeFileSync(f.state, JSON.stringify({ ...state, communityEnabled: false }));
+	const started = f.fetched.length;
+	await f.restart();
+	assert.equal(f.version(), "1.0.0");
+	assert.equal(f.host.communityEnabled(), false);
+	assert.deepEqual(fs.readFileSync(f.pending), pending);
+	assert.equal(f.fetched.length, started);
+	const [retained] = fs.readdirSync(f.directory).filter(name => name.startsWith(".catalog-stage-"));
+	assert(retained);
+	assert.equal(fs.readFileSync(path.join(f.directory, retained, "old-dist", "backend.cjs"), "utf8"), backend("1.0.0"));
+	if (leaveRestricted) await f.host.setCommunityEnabled(true);
+	else { fs.writeFileSync(f.state, JSON.stringify(state)); await f.restart(); }
+	assert.equal(f.version(), "1.0.0"); assert.equal(fs.existsSync(f.pending), false);
+	assert.match(f.host.catalogUpdateSettings(id).failure ?? "", /interrupted/);
+	assert.equal(f.fetched.length, started);
+	assert.equal((await f.stage(f.pin.sha256)).status, 200, "a fresh manual request may choose the same exact SHA");
+	await f.restart(); assert.equal(f.version(), "2.0.0");
+	assert.equal(fs.existsSync(f.pending), false);
+});
+
+for (const replaced of [false, true]) test(`stale pending after ${replaced ? "Browse replacement" : "local edit"} makes no catalog request or activation hold`, async t => {
+	const f = await readyToStage(t, !replaced);
+	assert.equal((await f.stage()).status, 200);
+	const editedBackend = path.join(f.dist, "backend.cjs");
+	if (replaced) {
+		f.setBuild(build("3.0.0"), "3.0.0");
+		assert.equal((await f.install("Update")).status, 200);
+	} else {
+		fs.writeFileSync(editedBackend, backend("locally edited"));
+		delete createRequire(import.meta.url).cache[fs.realpathSync(editedBackend)];
+	}
+	assert.equal(fs.existsSync(f.pending), true);
+	const started = f.fetched.length;
+	const ineligibleFetch = holdResponse(); t.after(ineligibleFetch.finish);
+	f.network.feed = ineligibleFetch.handle;
+	await f.restart(true);
+	assert.deepEqual(f.fetched.slice(started), [], "only currently attested installed community packages may reach the update catalog");
+	await f.host.initialize();
+	assert.equal(f.version(), replaced ? "3.0.0" : "1.0.0");
+	if (!replaced) assert.equal(await f.host.call(id, "proof"), "locally edited");
+	assert.equal(fs.existsSync(f.pending), false);
+	assert.match(f.host.catalogUpdateSettings(id).failure ?? "", /installed catalog build changed/);
+	assert.equal(fs.readFileSync(f.data, "utf8"), "keep this");
+});
+
+test("an interrupted publication with two possible backups does not move either or activate an uncommitted build", async t => {
+	const f = await readyToStage(t, true);
+	assert.equal((await f.stage()).status, 200);
+	const pending = fs.readFileSync(f.pending);
+	await f.host.dispose(); interruptedPublication(f, "new-dist");
+	const [retained] = fs.readdirSync(f.directory).filter(name => name.startsWith(".catalog-stage-"));
+	assert(retained);
+	const original = path.join(f.directory, retained), other = path.join(f.directory, ".catalog-stage-copy42");
+	fs.cpSync(original, other, { recursive: true });
+	const started = f.fetched.length, history = [...f.history];
+	await f.restart();
+	assert.match(f.host.list().find(plugin => plugin.id === id)?.error ?? "", /Multiple possible interrupted catalog publications/);
+	assert.equal(fs.readFileSync(path.join(f.dist, "backend.cjs"), "utf8"), backend("2.0.0"));
+	for (const stage of [original, other]) assert.equal(fs.readFileSync(path.join(stage, "old-dist", "backend.cjs"), "utf8"), backend("1.0.0"));
+	assert.deepEqual(f.history, history); assert.equal(f.fetched.length, started);
+	assert.deepEqual(fs.readFileSync(f.pending), pending);
+});
+
+test("a failed rollback does not activate the uncommitted build or consume evidence before recovery", async t => {
+	const f = await readyToStage(t, true);
+	assert.equal((await f.stage()).status, 200);
+	const pending = fs.readFileSync(f.pending), rename = fsDefault.renameSync;
+	let swapped = false;
+	fsDefault.renameSync = (from, to) => {
+		if (swapped && (to === f.state || from === f.dist)) throw new Error("fixture state/rollback write failure");
+		rename(from, to);
+		if (to === f.dist) swapped = true;
+	};
+	syncBuiltinESMExports();
+	try { await f.restart(); }
+	finally { fsDefault.renameSync = rename; syncBuiltinESMExports(); }
+	assert.match(f.host.list().find(plugin => plugin.id === id)?.error ?? "", /Rollback failed/);
+	await assert.rejects(f.host.call(id, "proof"));
+	assert.deepEqual(fs.readFileSync(f.pending), pending);
+	const started = f.fetched.length;
+	await f.restart();
+	assert.equal(f.version(), "1.0.0"); assert.equal(fs.existsSync(f.pending), false);
+	assert.equal(f.fetched.length, started);
 });
 
 test("pending storage does not read or write through symlinks or admit partial publications", async t => {

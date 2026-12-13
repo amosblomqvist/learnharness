@@ -91,8 +91,9 @@ Electron sets `LH_DATA_DIR` to `<Electron userData>/data`; on macOS this is
 repository `data/`. Backend activation and disabled-package task recovery use the same
 origin-aware writable path resolver; neither falls back to old community copies of core
 data. Recovery never executes plugin code or creates missing data directories.
-Catalog staging folders (`.catalog-stage-*`) are excluded from recovery and discovery;
-retain crash-leftover contents for manual recovery.
+Catalog staging folders (`.catalog-stage-*`) are excluded from plugin discovery and
+plugin task recovery. Before either runs, catalog publication recovery can use a
+recognized interrupted update's `old-dist` to restore the state-attested build.
 
 Refresh discovers manual folders/first builds; admitted code changes require a server
 restart. There is no hot replacement, separate development registration, runtime npm
@@ -127,13 +128,22 @@ requested SHA, and atomically stages one ZIP per plugin without replacing or loa
 code. A newer manual request may replace the staged ZIP after it verifies. The app
 never restarts itself. A subsequent permitted cold start compares a single fresh
 catalog against the exact staged repository, ID, version and SHA (even if a newer
-release is also listed). The host holds only those packages’ activations, rechecks
-the installed attestation and ZIP, and uses the existing transactional replacement
-of `dist/`, retaining the saved enable choice and `data/`. The startup check never
-downloads a ZIP. Restricted mode or an unavailable catalog leaves the pending update
-intact for another start. A catalog refusal or failed verification/publication leaves
-the old build in place, consumes the pending update and reports the failure for the
+release is also listed). Before fetching or holding any activation, it checks that
+pending updates still match the installed attested builds; a local edit or Browse
+replacement makes a stage stale. It rechecks the attestation and ZIP before replacing
+`dist/`, retaining the saved enable choice and `data/`. Startup never downloads a ZIP.
+An unavailable catalog leaves eligible updates pending. A catalog refusal or failed
+verification/publication consumes the pending update and reports the failure for the
 current process; another update requires a new manual request.
+
+If the host exits during publication (including disabled-only Browse Update), the
+next launch keeps the state-attested build or restores it from the ignored staging
+folder before task recovery and plugin discovery. It never adopts an uncommitted
+build. An interrupted staged update that was rolled back is discarded with an error
+once permitted; an already committed update is cleaned up without an error. In
+Restricted mode the host may restore an attested old build, but preserves the
+interruption evidence and pending file, never fetches, and never applies an update.
+Leaving Restricted can settle a prior interruption without applying any update.
 
 Listings can include an advisory `downloadCount`: a nonnegative safe integer
 counting release ZIP downloads, not unique installs. Missing or malformed counts
@@ -180,9 +190,9 @@ unavailable. Restricted mode hides Installed and Browse for this release.
 Uninstall does not remotely revoke any code and cannot undo prior
 plugin effects; these are local, single-host lifecycle operations, not filesystem
 transactions. Publication is serialized within one host, not across processes or
-editors sharing a profile. Close all hosts before manually recovering a crash-leftover
-`.catalog-stage-*/old-dist`; preserve staging contents and plugin data until the
-installed build and state are understood.
+editors sharing a profile. Ambiguous crash leftovers are not moved or adopted; close
+all hosts before inspecting them and preserve staging contents and plugin data until
+the installed build and state are understood.
 
 Backend activation is server-owned, frontend activation window-owned, view mounts
 independently scoped. Abort and returned/registered cleanup revoke owned registrations,

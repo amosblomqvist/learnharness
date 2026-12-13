@@ -8,7 +8,7 @@ import { PluginSettingsRows } from "@/components/plugin-ui-host";
 import { useNotifyHub } from "@/components/server-events";
 import { Button } from "@/components/ui/button";
 import { communitySource, pluginVersionLabel, type PluginUpdateSettings } from "@/src/core";
-import { SettingsRow, SettingsSection } from "./controls";
+import { SettingsSection } from "./controls";
 
 /** Host package management is independent of author registration and activation. */
 export function PluginSettingsPage({ plugin }: { plugin: FrontendPlugin }) {
@@ -62,7 +62,10 @@ function CommunityUpdateSettings({ id }: { id: string }) {
 	if (!settings) return readError ? <p role="alert" className="text-xs text-destructive">Could not check plugin update status.</p>
 		: <p role="status" className="text-xs text-muted-foreground">Checking plugin update status…</p>;
 	if (settings.source === "core") return null;
-	if (settings.source !== "catalog") return <p className="text-xs text-muted-foreground">{settings.source === "manual" ? "Installed manually" : "Modified locally"}</p>;
+	if (settings.source !== "catalog") return <>
+		<p className="text-xs text-muted-foreground">{settings.source === "manual" ? "Installed manually" : "Modified locally"}</p>
+		{settings.failure && <p role="alert" className="break-words text-xs text-destructive">{settings.failure}</p>}
+	</>;
 
 	const { repository, pending, offer } = settings;
 	const busy = submitting || settings.staging;
@@ -73,6 +76,7 @@ function CommunityUpdateSettings({ id }: { id: string }) {
 			: available ?? (settings.catalog === "up-to-date" ? "Up to date" : settings.catalog === "no-compatible-release" ? "No compatible release listed"
 				: settings.catalog === "unavailable" ? "Catalog unavailable" : undefined);
 	const failure = submitError ?? settings.failure;
+	const hint = pending?.waiting ?? (pending && available);
 	const update = async () => {
 		if (!next || busy || settings.checking) return;
 		setSubmitting(true); setSubmitError(undefined);
@@ -88,9 +92,13 @@ function CommunityUpdateSettings({ id }: { id: string }) {
 			href={communitySource(repository)} target="_blank" rel="noreferrer" aria-label={`Catalog source: ${repository}`}>
 			{repository}<ExternalLink className="size-3 shrink-0" aria-hidden="true" />
 		</a>
-		<SettingsRow label={status && <span role="status">{status}</span>} hint={pending?.waiting ?? (pending && available)}>
+		<div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-1">
+			<div className="min-w-0 flex-[1_1_13rem]">
+				{status && <span role="status" className="block break-words font-prose text-(length:--lh-prose-size)">{status}</span>}
+				{hint && <span className="block break-words text-xs text-muted-foreground/70">{hint}</span>}
+			</div>
 			<Button type="button" variant="outline" size="sm" className="shrink-0" disabled={!next || busy || settings.checking} onClick={() => void update()}>Update now</Button>
-		</SettingsRow>
+		</div>
 		{failure && <p role="alert" className="break-words text-xs text-destructive">{failure}</p>}
 	</>;
 }

@@ -1,5 +1,5 @@
 /** Internal Settings transport, not part of the plugin API or PluginInfo. */
-export type PluginUpdateSettings = { version: string | null } & (
+export type PluginUpdateSettings = { version: string | null; failure?: string } & (
 	| { source: "core" | "manual" | "modified" }
 	| {
 		source: "catalog";
@@ -7,7 +7,6 @@ export type PluginUpdateSettings = { version: string | null } & (
 		pending?: { version: string; sha256: string; waiting?: string };
 		checking?: boolean;
 		staging?: boolean;
-		failure?: string;
 		catalog?: "unavailable" | "up-to-date" | "no-compatible-release";
 		offer?: { version: string; sha256: string };
 	}
