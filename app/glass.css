@@ -34,14 +34,22 @@
 	--lh-glass-primary: color-mix(in oklab, var(--lh-accent) 76%, black);
 }
 
-/* On body: it paints the page and would hide a wallpaper on <html>. */
+/* On <html>, so the canvas (scrollbar gutter included) carries it; body,
+   which paints the page elsewhere, turns transparent. */
 :root[data-style="glass"] body {
+	background: transparent;
+}
+
+:root[data-style="glass"] {
 	background-color: var(--background);
 	background-image:
 		radial-gradient(60rem 40rem at 10% 0%, color-mix(in oklab, var(--lh-accent) var(--lh-glass-tint), transparent), transparent 70%),
 		radial-gradient(50rem 40rem at 95% 25%, color-mix(in oklab, var(--lh-ink-italic) var(--lh-glass-tint), transparent), transparent 70%),
 		radial-gradient(60rem 45rem at 40% 105%, color-mix(in oklab, var(--lh-ink-code) var(--lh-glass-tint), transparent), transparent 70%);
 	background-attachment: fixed;
+	/* The page never scrolls; a reserved gutter paints as an opaque strip
+	   over the wallpaper. */
+	scrollbar-gutter: auto;
 }
 
 :root.dark[data-style="glass"] {
