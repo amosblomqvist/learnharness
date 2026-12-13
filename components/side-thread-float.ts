@@ -4,7 +4,7 @@ export type SideThreadViewport = {
 	trafficLights?: { width: number; height: number };
 };
 
-/** 26rem, the popover's width beside a passage. */
+/** 26rem, the popover's preferred width. */
 export const SIDE_THREAD_WIDTH = 416;
 const EDGE = 8;
 const CAP_VH = 0.6;
@@ -43,15 +43,23 @@ export function fitSideThreadFrame(frame: { x: number; y: number; height: number
 	return { ...clampDragged(frame, { width, height }, viewport), height };
 }
 
-/** Keep the floating conversation just below the right-hand session controls. */
-export function placeSideThread(viewport: SideThreadViewport, headerBottom: number): SideThreadPlacement {
-	const width = Math.max(0, Math.min(SIDE_THREAD_WIDTH, viewport.width - 2 * EDGE));
-	const left = Math.max(EDGE, viewport.width - width - EDGE);
+/** Anchor to the session, not the selected passage or the window's right edge. */
+export function placeSideThread(viewport: SideThreadViewport, body?: Pick<DOMRect, "top" | "right">,
+	dock?: Pick<DOMRect, "top" | "left" | "right">): SideThreadPlacement {
+	const right = Math.min(viewport.width, body?.right || viewport.width);
+	// A split can leave just 128px of transcript. Keep the input usable
+	// by allowing the float to extend over the sidebar, as when dragged.
+	const width = Math.max(0, Math.min(SIDE_THREAD_WIDTH, right - 2 * EDGE));
+	const left = Math.max(EDGE, right - width - EDGE);
 	const nativeBottom = viewport.trafficLights && left < viewport.trafficLights.width ? viewport.trafficLights.height : 0;
-	const top = Math.max(EDGE, nativeBottom, headerBottom + EDGE);
+	const top = Math.max(EDGE, nativeBottom, (body?.top ?? 0) + EDGE);
+	// Leave room for the main input on short windows. If the dock fills
+	// the view, keep the floating conversation usable rather than hiding it.
+	const room = dock && dock.left < left + width && dock.right > left
+		? Math.max(SIDE_THREAD_MIN_HEIGHT, dock.top - top - EDGE) : viewport.height;
 	return {
 		style: { left, top, width },
-		maxHeight: Math.max(0, Math.min(CAP_VH * viewport.height, viewport.height - top - EDGE)),
+		maxHeight: Math.max(0, Math.min(CAP_VH * viewport.height, viewport.height - top - EDGE, room)),
 	};
 }
 

@@ -1,25 +1,27 @@
 "use client";
 
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowRight, CornerDownLeft, GripVertical, MessageCircleQuestion, Mic, Pin, PinOff, Square, X } from "lucide-react";
-import { actionForBinding, collectCitations, eventBinding, SIDE_QUOTE_MAX_CHARS, SIDE_QUESTION_MAX_CHARS, type TextSelector, type TutorCitation } from "@/src/core";
+import { ArrowRight, CornerDownLeft, GripVertical, MessageCircleQuestion, Mic, Pin, PinOff, Square } from "lucide-react";
+import { actionForBinding, ANTIGRAVITY_PROVIDER, collectCitations, eventBinding, isAntigravitySideContinuationUnavailable, SIDE_QUOTE_MAX_CHARS, SIDE_QUESTION_MAX_CHARS, type TextSelector, type TutorCitation } from "@/src/core";
 import { rmsToMeter, type DictationPhase } from "./dictation";
 import { CitationActionsContext } from "./citation-chip";
 import { MessageResponse } from "./ai-elements/message";
 import { BrailleSpinner } from "./braille-spinner";
 import { Button } from "./ui/button";
+import { HostCloseButton } from "./host-close-button";
 import { Textarea } from "./ui/textarea";
 import { fitResizableSideThreadFrame, placeSideThread, resizeSideThread, type SideThreadFrame, type SideThreadResizeEdge, type SideThreadPlacement, type SideThreadViewport } from "./side-thread-float";
-import type { SelectionAction } from "./selection-toolbar";
+import { nativeSelectionAction, type SelectionAction } from "./selection-action-registry";
 import type { SideThreadOpenArgs, SideThreadState } from "./use-side-thread";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
+import { useRightPanelChrome } from "./right-panel";
 
 /** Ask always opens the selected teaching segment's ONE conversation. Cite
  * is an independent action that inserts a chip into the main/thinking field. */
 export function createSideQuestionActions({ open }: { open: (args: SideThreadOpenArgs) => void }): SelectionAction[] {
-	return [{
-		id: "side-ask", label: "Ask", ariaLabel: "Ask a side question about this selection", icon: MessageCircleQuestion, visible: () => true,
+	return [nativeSelectionAction({
+		id: "side-ask", name: "Ask", ariaLabel: "Ask a side question about this selection", icon: MessageCircleQuestion, visible: () => true,
 		disabledLabel: (capture) => capture.selector.text.length > SIDE_QUOTE_MAX_CHARS ? "Shorten selection" : null,
 		onSelect: (capture) => {
 			const { text, start, end, prefix, suffix } = capture.selector;
@@ -28,7 +30,7 @@ export function createSideQuestionActions({ open }: { open: (args: SideThreadOpe
 			} });
 			return true;
 		},
-	}];
+	})];
 }
 export function sideThreadPlaceholder(state: SideThreadState): string {
 	return state.pendingPassage ? "Ask about this passage…" : state.messages.length ? "Ask a follow-up…" : "Ask a side question…";
@@ -74,6 +76,7 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 	state: SideThreadState; chatId?: string; onDragStart?: (event: React.PointerEvent<HTMLElement>) => void;
 } & SideThreadHandlers) {
 	const controller = useOptionalInteractionLayers();
+	const panelChrome = useRightPanelChrome();
 	const [question, setQuestion] = useState(draft || state.failedQuestion || "");
 	const draftRef = useRef(question);
 	const draftWriter = useRef(onDraftChange); draftWriter.current = onDraftChange;
@@ -88,14 +91,17 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 	}, [draft]);
 	const inputRef = useRef<HTMLTextAreaElement>(null);
 	const scrollRef = useRef<HTMLDivElement>(null);
-	useEffect(() => { if (isInteractionScopeEligible(inputRef.current, controller)) inputRef.current?.focus({ preventScroll: true }); }, [state.mode, controller]);
+	useEffect(() => { if (!state.restored && isInteractionScopeEligible(inputRef.current, controller)) inputRef.current?.focus({ preventScroll: true }); }, [state.mode, state.restored, controller]);
 	useEffect(() => {
 		const scroll = scrollRef.current;
 		if (scroll && scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 160) scroll.scrollTop = scroll.scrollHeight;
 	}, [state.messages, state.streamText]);
 	const submit = async () => {
 		if (state.answering || !isInteractionScopeEligible(inputRef.current, controller)) return;
-		if (dictation?.active) await dictation.finish();
+		if (dictation?.active) {
+			try { await dictation.finish(); }
+			catch { return; } // Keep the draft and inline dictation error.
+		}
 		if (!isInteractionScopeEligible(inputRef.current, controller)) return;
 		// A dictation flush updates the saved draft synchronously, before
 		// React commits its new prop. Never submit the pre-flush local text.
@@ -104,6 +110,8 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 		if (await onAsk(sent) && (readDraft?.() ?? draftRef.current) === sent) changeDraft("");
 	};
 	const last = state.messages.at(-1);
+	const latestAssistant = state.messages.findLast(message => message.role === "assistant");
+	const continuationUnavailable = latestAssistant?.model?.startsWith(`${ANTIGRAVITY_PROVIDER}:`) && isAntigravitySideContinuationUnavailable(latestAssistant.error);
 	return (
 		<div className="flex min-h-0 flex-1 flex-col gap-3" data-testid="side-thread" onKeyDown={(event) => {
 				if (!isInteractionScopeEligible(event.currentTarget, controller)) return;
@@ -115,17 +123,17 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 					event.stopPropagation();
 				}
 			}}>
-			<div className={`flex items-center gap-1.5 ${onDragStart ? "cursor-grab touch-none select-none active:cursor-grabbing" : ""}`}
+			{!panelChrome && <div className={`flex items-center gap-1.5 ${onDragStart ? "cursor-grab touch-none select-none active:cursor-grabbing" : ""}`}
 				data-testid="side-thread-header" onPointerDown={onDragStart}>
 				{onDragStart && <GripVertical aria-hidden="true" className="-ml-1 size-3.5 text-muted-foreground" />}
-				<MessageCircleQuestion aria-hidden="true" className="size-3.5 text-muted-foreground" />
-				<span className="flex-1 font-ui text-xs text-muted-foreground">Side question</span>
+				<MessageCircleQuestion aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+				<span className="min-w-0 flex-1 truncate font-ui text-xs text-muted-foreground">Side question</span>
 				<Button type="button" size="icon-xs" variant="ghost" aria-label={state.mode === "popover" ? "Dock side conversation" : "Float side conversation"}
 					title={state.mode === "popover" ? "Pin to side" : "Unpin to float"} onClick={state.mode === "popover" ? onExpand : onFloat}>
 					{state.mode === "popover" ? <Pin aria-hidden="true" /> : <PinOff aria-hidden="true" />}
 				</Button>
-				<Button type="button" size="icon-xs" variant="ghost" aria-label="Close side conversation" title="Close" onClick={onClose}><X aria-hidden="true" /></Button>
-			</div>
+				<HostCloseButton aria-label="Close side conversation" title="Close" onClick={onClose} />
+			</div>}
 			<div ref={scrollRef} data-side-scroll="" className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto font-prose">
 				{state.messages.map((message) => (
 					<div key={message.id} data-testid={message.role === "user" ? "side-learner-message" : "side-helper-message"} className={message.role === "user" ? "ml-auto flex w-fit max-w-[70%] flex-col gap-1.5 rounded-xl bg-muted px-3 py-2 text-sm [overflow-wrap:anywhere]" : "flex flex-col gap-1.5 text-sm"}>
@@ -136,10 +144,12 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 					</div>
 				))}
 				{state.answering && <div data-testid="side-streaming-answer" className="text-sm">
-					{state.streamText ? <MessageResponse>{state.streamText}</MessageResponse> : <BrailleSpinner label="Answering" />}
+					{state.streamText ? <MessageResponse streaming>{state.streamText}</MessageResponse> : <BrailleSpinner label="Answering" />}
 				</div>}
 				{state.error && <p role="alert" className="text-xs text-destructive">{state.error}</p>}
-				{!state.answering && (last?.role === "user" || (last?.role === "assistant" && last.error !== undefined)) && (
+				{!state.answering && continuationUnavailable ? (
+					<p className="font-ui text-xs text-muted-foreground">Refresh the model catalog and reload this side conversation, or switch to another model.</p>
+				) : !state.answering && (last?.role === "user" || (last?.role === "assistant" && last.error !== undefined)) && (
 					<button type="button" className="self-start font-ui text-xs text-muted-foreground hover:text-foreground" onClick={() => void onAsk("", true)}>Retry answer</button>
 				)}
 			</div>
@@ -163,7 +173,7 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 						<button type="button" data-testid="side-dictation-toggle"
 						aria-label={dictation.active ? "Stop side dictation" : "Start side dictation"} aria-pressed={dictation.active}
 						title={dictation.error ?? (dictation.active ? "Stop side dictation" : "Dictate side question")}
-						disabled={dictation.blocked || dictation.phase === "stopping"} onClick={dictation.toggle}
+						disabled={dictation.blocked || dictation.phase === "stopping"} onClick={event => { if (isInteractionScopeEligible(event.currentTarget, controller)) dictation.toggle(); }}
 						className={`flex size-7 items-center justify-center rounded-md transition-colors disabled:opacity-40 ${dictation.active ? "bg-error/15 text-error" : "text-muted-foreground hover:bg-accent hover:text-foreground"}`}>
 						<Mic aria-hidden="true" className="size-3.5" />
 					</button></div>}
@@ -203,7 +213,8 @@ const RESIZE_HANDLES: { edge: SideThreadResizeEdge; className: string }[] = [
 	{ edge: "se", className: "bottom-0 right-0 size-3 cursor-nwse-resize" },
 ];
 
-/** Open below the header on the right. Dragging or resizing sets a manual frame.
+/** Open at the top right of the session body, below its controls.
+ * Manual positions and sizes survive changes of conversation.
  * Render as native session content, not a body portal: whole-session surfaces
  * must cover/inactivate this companion without closing it or losing its draft. */
 export function SideThreadPopover({ state, chatId, ...handlers }: { state: SideThreadState; chatId: string } & SideThreadHandlers) {
@@ -213,29 +224,29 @@ export function SideThreadPopover({ state, chatId, ...handlers }: { state: SideT
 	const [frame, setFrame] = useState<SideThreadFrame | null>(null);
 	const frameRef = useRef(frame); frameRef.current = frame;
 	useLayoutEffect(() => {
-		// The phase marker is in the controls header in both single- and split-header layouts.
-		const controls = boxRef.current?.closest("[data-session-surface]")
-			?.querySelector("header [data-phase]")?.closest("header");
-		frameRef.current = null;
-		setFrame(null);
+		// The body bounds already account for the header, Find bar and right
+		// panel. None of those changes need to resize the browser window.
+		const body = boxRef.current?.closest("[data-page-main-body]");
+		const dock = body?.querySelector("[data-dock-viewport]");
 		const place = () => {
 			const viewport = sideThreadViewport();
 			const frame = frameRef.current;
 			if (frame) {
 				const next = fitResizableSideThreadFrame(frame, viewport);
 				if (next.x !== frame.x || next.y !== frame.y || next.width !== frame.width || next.height !== frame.height) setFrame(next);
-			} else {
-				setPlacement(placeSideThread(viewport, controls?.getBoundingClientRect().bottom ?? 0));
+				return;
 			}
+			setPlacement(placeSideThread(viewport, body?.getBoundingClientRect(), dock?.getBoundingClientRect()));
 		};
 		place();
-		const observer = new ResizeObserver(place);
-		if (controls) observer.observe(controls);
+		const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
+		if (body) observer?.observe(body);
+		if (dock) observer?.observe(dock);
 		const chromeObserver = new MutationObserver(place);
 		chromeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["style", "class", "data-lh-platform"] });
 		window.addEventListener("resize", place);
-		return () => { observer.disconnect(); chromeObserver.disconnect(); window.removeEventListener("resize", place); };
-	}, [state.threadId, state.anchor]);
+		return () => { observer?.disconnect(); chromeObserver.disconnect(); window.removeEventListener("resize", place); };
+	}, []);
 	const placed = placement !== null;
 	useEffect(() => {
 		if (placed && isInteractionScopeEligible(boxRef.current, controller)) boxRef.current?.querySelector<HTMLElement>('[data-testid="side-thread-input"]')?.focus({ preventScroll: true });
@@ -268,5 +279,5 @@ export function SideThreadPopover({ state, chatId, ...handlers }: { state: SideT
 	</div>;
 }
 export function SideThreadPanel({ children }: { children: ReactNode }) {
-	return <aside aria-label="Side question" data-testid="side-thread-panel" className="flex w-[22rem] shrink-0 flex-col border-l border-border bg-background p-3">{children}</aside>;
+	return <aside aria-label="Side question" data-testid="side-thread-panel" className="flex min-h-0 min-w-0 flex-1 flex-col p-3">{children}</aside>;
 }

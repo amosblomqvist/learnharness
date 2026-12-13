@@ -6,15 +6,30 @@ const viewport = { width: 1400, height: 900 };
 
 describe("placeSideThread", () => {
 	it("aligns to the right below the session header", () => {
-		const p = placeSideThread(viewport, 68);
+		const p = placeSideThread(viewport, { top: 68, right: 1400 });
 		assert.deepEqual(p.style, { left: 1400 - SIDE_THREAD_WIDTH - 8, top: 76, width: SIDE_THREAD_WIDTH });
 		assert.equal(p.maxHeight, 540);
 	});
 
 	it("fits below a wrapped header in a narrow window", () => {
-		const p = placeSideThread({ width: 300, height: 340 }, 144);
+		const p = placeSideThread({ width: 300, height: 340 }, { top: 144, right: 300 });
 		assert.deepEqual(p.style, { left: 8, top: 152, width: 284 });
 		assert.equal(p.maxHeight, 180);
+	});
+
+	it("keeps the input usable beside a right panel in a narrow split", () => {
+		const p = placeSideThread({ width: 640, height: 750 }, { top: 60, right: 416 });
+		assert.deepEqual(p.style, { left: 8, top: 68, width: 400 });
+	});
+
+	it("leaves space for an overlapping composer without clipping a helper beside it", () => {
+		const body = { top: 60, right: 960 };
+		const dock = { left: 112, right: 848, top: 310 };
+		const short = { width: 960, height: 480 };
+		const p = placeSideThread(short, body, dock);
+		assert.equal(p.style.top + p.maxHeight, dock.top - 8);
+		assert.equal(placeSideThread(short, body, { ...dock, right: 500 }).maxHeight, 288);
+		assert.equal(placeSideThread(short, body, { ...dock, top: 80 }).maxHeight, SIDE_THREAD_MIN_HEIGHT);
 	});
 });
 
@@ -34,7 +49,7 @@ describe("native traffic-light corner", () => {
 		assert.deepEqual(clampDragged({ x: 200, y: 8 }, { width: 416, height: 300 }, desktop), { x: 200, y: 8 });
 	});
 	it("clears native controls when the opening spans the window", () => {
-		const placed = placeSideThread({ ...desktop, width: 390 }, 0);
+		const placed = placeSideThread({ ...desktop, width: 390 });
 		assert.equal(placed.style.top, 60);
 	});
 	it("fits resized/full-width frames below the corner across native zoom factors", () => {

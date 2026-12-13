@@ -38,7 +38,8 @@ source management in the knowledge picker is not a programmable graph-write API.
 | Canonical question/problem submission | `src/server/plugin-questions.ts`, `plugin-problems.ts` |
 | Frontend submission preparation | `components/plugin-submission-runner.ts`, `plugin-submission-adapters.ts` |
 | Chrome/controlled UI/settings | `components/plugin-chrome.tsx`, `plugin-ui-host.tsx`, `plugin-settings-rows.tsx` |
-| Surface identity and body coverage | `components/plugin-surface-targets.ts`, `plugin-surfaces.tsx`, `plugin-surface-shell.tsx` |
+| Surface identity, body coverage, shared frame/close and nonmodal panel | `components/plugin-surface-targets.ts`, `plugin-surfaces.tsx`, `plugin-surface-shell.tsx`, `page-surface-frame.tsx`, `host-close-button.tsx`, `right-panel-state.ts`, `right-panel.tsx` |
+| Registered panel factories and layout restoration | `components/plugin-manager.ts`, `right-panel-restoration.ts`, `right-panel-layout.ts` |
 | View-local snapshot readers | `components/chat.tsx`, `session-view-readers.ts`, native/custom dock owners |
 | Authoring payload/types | `scripts/build-server.mjs`, `build-plugin-types.mjs` |
 
@@ -49,8 +50,16 @@ not supported runtime imports for plugin code.
 
 Manifest API version is 1; app/package versions are numeric `x.y.z`. Validate identity,
 paths, compatibility and built entries before executing code. Disabled packages are
-inspected without evaluation. New core and community plugins default to disabled;
-explicit enable/disable choices share `plugins-state.json` and survive app updates.
+inspected without evaluation. New Core and community plugins default to disabled.
+Community execution also requires a persisted global opt-in; existing community
+choices are suspended until it is on. Per-plugin choices share `plugins-state.json`
+and survive app updates. Turning Restricted mode on fences live community execution
+before saving the choice and immediately notifies every connected window, even during
+other management requests. If saving fails, the process remains fenced and Settings
+reports that restart may resume the previously saved mode, with a retry to persist Off.
+Community teardown is per-package: retiring activation/cleanup gates only that
+package's next activation or removal, not other packages or host management.
+An ordinary activation still in progress remains serialized by the lifecycle queue.
 
 Code/data locations are explicit:
 
@@ -81,11 +90,82 @@ Electron sets `LH_DATA_DIR` to `<Electron userData>/data`; on macOS this is
 repository `data/`. Backend activation and disabled-package task recovery use the same
 origin-aware writable path resolver; neither falls back to old community copies of core
 data. Recovery never executes plugin code or creates missing data directories.
+Catalog staging folders (`.catalog-stage-*`) are excluded from recovery and discovery;
+retain crash-leftover contents for manual recovery.
 
 Refresh discovers manual folders/first builds; admitted code changes require a server
 restart. There is no hot replacement, separate development registration, runtime npm
 installation, root-manifest fallback or automatic community updater. Build cleanup must
 never reach sibling data or follow symlinked/misplaced data inside build output.
+
+The website repository owns the public community catalog and its pinned release metadata.
+Browse reads `https://learnharness.ai/community-plugins.json` (schema version 1);
+there is no app-side listing seed. The app's parser and Core ID list define the
+consumer contract: `tsx scripts/sync-community-catalog.ts [--check] <website-checkout>`
+validates the feed in place and generates the website's `plugins/catalog-contract.js`
+and Node-only maintenance verifier under `plugins/catalog/`. The verifier is generated
+from the same ZIP and manifest validation used by the app installer; it reads bytes
+in memory and never executes plugin code. Discovery without a known ID requires one
+eligible built manifest layout, and may validate a package whose minimum app version
+is newer than the installed app. Compatibility selection is separate. Sync never
+copies or changes listing data. The website maintainer README documents curation
+and publication.
+
+Browse chooses the highest compatible listed release and refetches the catalog before
+installing. It verifies the pinned public GitHub ZIP against its SHA-256, package
+identity, manifest compatibility and built layout; see the package convention in
+[plugin-authoring.md](plugin-authoring.md). Install leaves the plugin off; updating
+requires a disabled, unchanged catalog build from the same repository, and requires
+restart before explicit Enable. Delisting affects later catalog installs, not existing
+local builds. There is no offline install fallback.
+
+Listings can include an advisory `downloadCount`: a nonnegative safe integer
+counting release ZIP downloads, not unique installs. Missing or malformed counts
+stay unknown; zero is a measured count. Browse shows known counts on cards and
+in details. Its local A–Z / Most downloaded sort does not fetch again or persist
+across openings. Most downloaded sorts measured counts highest first (including
+zero), unknown counts last, and uses A–Z for ties. Download counts do not affect
+compatibility or installation.
+
+Browse uses the selected compatible release's optional `icon` name on its card
+and in details. It uses the same bounded Lucide name format as the plugin
+manifest. Missing, invalid or unavailable names and listings without a compatible
+release use the Puzzle fallback. This metadata never affects package verification.
+
+A release may declare `readme: { commit, path }`, where the commit is the 40-character
+Git SHA resolved from the release tag and path is a canonical repository-relative README
+file. Opening details fetches that exact file on demand via the app server from
+`raw.githubusercontent.com`, capped at 128 KiB of UTF-8. Links resolve against the
+pinned GitHub document. The catalog-only Markdown profile supports common sanitized
+GitHub HTML and static PNG/JPEG images; scripts, custom styles, frames, active embeds,
+plugin renderers and external image hosts are excluded. Image references resolve only
+within the selected repository and commit. The server extracts at most 12 distinct
+referenced image paths from the pinned README; the sanitized renderer intersects its
+image references with that set. Image requests must match the displayed document's
+repository, commit and README path as well as the current release checksum, so a
+metadata-only feed update cannot mix screenshots from different commits.
+Each image is fetched lazily through the server, capped at 1 MiB, 4096 pixels per axis
+and 8 million pixels, with a fixed raster MIME type. Unsupported or failed images show
+alt text rather than fetching the original URL. Session and startup rendering are unchanged.
+Releases without `readme` retain the transitional website snapshot at
+`community-plugins/<id>/<release.sha256>.json` (256 KiB JSON, 128 KiB Markdown);
+these snapshots do not enable image fetching. Documentation failure never blocks install.
+
+Catalog Uninstall removes only the verified, unchanged build of a disabled community
+plugin. The host retains its catalog provenance and disabled choice; a directory left
+with saved data but no build is not an installed plugin. Installing the same catalog
+source again publishes a new `dist/` alongside retained data, never overwriting sibling
+files. If code from the removed build was admitted in the current process, restart
+before enabling a reinstallation. Manual or locally modified builds are not removed
+by the catalog. With Restricted mode off, Installed exposes local uninstall eligibility
+without fetching the remote catalog, including if a listing is removed or the feed is
+unavailable. Restricted mode hides Installed and Browse for this release.
+Uninstall does not remotely revoke any code and cannot undo prior
+plugin effects; these are local, single-host lifecycle operations, not filesystem
+transactions. Publication is serialized within one host, not across processes or
+editors sharing a profile. Close all hosts before manually recovering a crash-leftover
+`.catalog-stage-*/old-dist`; preserve staging contents and plugin data until the
+installed build and state are understood.
 
 Backend activation is server-owned, frontend activation window-owned, view mounts
 independently scoped. Abort and returned/registered cleanup revoke owned registrations,
@@ -107,6 +187,20 @@ busy/repeat/error handling is host-owned. Each enabled plugin has its own Settin
 package management is split between Settings → Core plugins and Community plugins.
 Core management omits installation/trust preambles, directory, refresh and routine
 versions; community management retains them and shows reserved-ID conflicts.
+
+Explicit selection-action registration is an additive placement in the native
+Cite/Ask toolbar, not a general action placement or shortcut. `selection-text.ts`
+projects live native tutor text; `selection-action-registry.ts` adapts native and
+plugin entries to one host list. `selection-toolbar.tsx` owns geometry, current
+selection/page eligibility, local keyboard admission and matching-selection dismissal.
+`PluginFrontendManager` verifies the exact activation/registration, snapshots the
+quote metadata without DOM, guards sync predicates and keeps the accepted run
+single-flight until settlement. Its composite registration/page signal supports
+page-owned result widgets without tying their lifetime to the disappearing toolbar.
+Cite and Ask keep their private composer and range-anchor behavior through the same
+admission/rendering path. The [authoring contract](plugin-authoring.md#selection-actions)
+describes the supported source and lifetime; no saved format or existing plugin
+placement changes.
 
 `ctx.ui` exposes controlled helpers rather than React/private component access.
 Handles shallow-update props, dispose idempotently and follow their mount signals.
@@ -141,6 +235,21 @@ ordinary stack siblings do not acquire each other's lifetimes. Navigation expire
 boundaries; tokens never revive on return. Dialogs/Settings remain in front regardless
 of opening order. Titles are accessible names, not forced visible headings. See the
 [surface contract](plugin-session-extension-contract.md#8-public-surface-contract).
+
+Right-panel entries share the same live page boundary but are not interaction layers.
+Actual sibling layout reflows the page body. Inactive content remains mounted but
+hidden/inert; native Side Questions use the same region without moving thread state
+outside Chat. For ordinary companions, authors register a stable factory during activation
+and explicitly open it in a live view. Page departure expires the live mount, not the
+registered opening; an explicit close forgets it. Returning to the view resolves the
+factory through the active frontend lifecycle and mounts fresh. Ad hoc `openSidePanel`
+entries are for one-off content that should disappear with the page. Bounded host layout
+preferences store per-view identities/order/selection/visibility/width and native dock
+references, not mounts, drafts or other content. The renderer uses browser localStorage
+on the web and trusted IPC to the stable desktop profile in Electron. The preference is
+neither a plugin prop nor a learning-data record. See the
+[authoring guide](plugin-authoring.md#right-panel) and
+[right-panel contract](plugin-session-extension-contract.md#9-public-right-panel-contract).
 
 ## Agent contributions and native input authority
 
@@ -287,7 +396,7 @@ project README instructions consistent when adding a capability or source exampl
 
 ## Non-goals
 
-No sandbox/per-plugin process, marketplace/community updater, hot replacement,
+No sandbox/per-plugin process, automatic community updates, hot replacement,
 programmable core-data writes, generic forms/UI or raw keyboard-event framework, persistent arbitrary
 editor drafts, or automatic replay/exactly-once external effects. Host infrastructure
 must not choose plugin product prompts, algorithms, defaults or deletion policy.

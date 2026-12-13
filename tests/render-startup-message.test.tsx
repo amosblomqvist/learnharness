@@ -7,6 +7,7 @@ import { parseHTML } from "linkedom";
 import { HostDialog } from "../components/host-dialog.tsx";
 import { InteractionLayersProvider, useInteractionLayers, type InteractionLayersController } from "../components/interaction-layers.tsx";
 import { StartupMessage, StartupMessageBody, type StartupMessageOffer } from "../components/startup-message.tsx";
+import { CatalogReadmeMarkdown, PassiveMarkdown } from "../components/passive-markdown.tsx";
 import { installModalDom } from "./modal-dom.ts";
 
 const message = { id: "new-message", title: "An update", publishedAt: "2026-11-13T01:01:00Z", bodyMarkdown: "Some **formatted** text." };
@@ -151,6 +152,43 @@ it("renders basic Markdown without executable HTML, remote embeds or unsafe link
 	assert.equal(document.querySelectorAll("a").length, 1);
 	assert.equal(document.querySelector("a")?.getAttribute("rel"), "noopener noreferrer");
 	assert.equal(document.querySelector("a")?.getAttribute("href"), "https://learnharness.ai/");
+	assert.equal(document.querySelector("img,iframe,script,svg,button"), null);
+	assert.equal(document.querySelector("pre code")?.textContent?.trim(), "a-->b");
+});
+
+it("catalog Markdown keeps safe GitHub HTML and only approved repository images", () => {
+	const baseHref = `https://github.com/example/plugin/blob/${"a".repeat(40)}/README.md`;
+	const imageHref = (src: string) => src === "screenshot.png" ? "/api/plugin-catalog/example/image?path=screenshot.png" : undefined;
+	const markdown = `# README\n\n<h1 align="center">Title</h1>\n<p align="center"><img src="screenshot.png" width="320" alt="Preview" /></p>\n\n![Preview](screenshot.png)\n\n<details open><summary>More</summary><p>Details</p></details>\n\n<picture><source srcset="https://example.org/remote.png"><img src="screenshot.png" alt="Fallback"></picture>\n\n![Unlisted](https://example.org/remote.png)\n\n<p style="color:red" id="custom" class="custom" title="not needed">Ordinary text</p>\n\n<iframe src="https://example.org/"></iframe>\n<form><input /></form>\n<script>unrendered</script>\n\n[Guide](guide.md)`;
+	const html = renderToStaticMarkup(<CatalogReadmeMarkdown markdown={markdown} baseHref={baseHref} imageHref={imageHref} />);
+	const { document } = parseHTML(`<html><body>${html}</body></html>`);
+	assert.equal(document.querySelector('h1[align="center"]')?.textContent, "Title");
+	assert.equal(document.querySelector('p[align="center"] img')?.getAttribute("width"), "320", html);
+	assert.equal(document.querySelector("details[open] summary")?.textContent, "More");
+	assert.equal(document.querySelectorAll("img").length, 3);
+	assert.ok([...document.querySelectorAll("img")].every(img => img.getAttribute("src") === imageHref("screenshot.png") && !img.hasAttribute("srcset")));
+	assert.equal(document.querySelector("source,iframe,form,input,script,#custom,.custom"), null);
+	assert.equal(document.querySelector('p[style*="color:red"]'), null);
+	assert.ok(document.body.textContent?.includes("Unlisted"));
+	assert.equal(document.querySelector("a")?.getAttribute("href"), new URL("guide.md", baseHref).href);
+});
+
+it("catalog Markdown limits distinct automatically fetched images and preserves alt text", () => {
+	const baseHref = `https://github.com/example/plugin/blob/${"a".repeat(40)}/README.md`;
+	const markdown = Array.from({ length: 16 }, (_, index) => `![Screenshot ${index}](shot-${index}.png)`).join("\n\n");
+	const html = renderToStaticMarkup(<CatalogReadmeMarkdown markdown={markdown} baseHref={baseHref} imageHref={source => `/api/plugin-catalog/example/image?path=${source}`} />);
+	const { document } = parseHTML(`<html><body>${html}</body></html>`);
+	assert.equal(document.querySelectorAll("img").length, 12);
+	assert.ok(document.body.textContent?.includes("Screenshot 15"));
+});
+
+it("renders pinned README links but never loads external images or active content", () => {
+	const baseHref = `https://github.com/example/plugin/blob/${"a".repeat(40)}/docs/README.md`;
+	const html = renderToStaticMarkup(<PassiveMarkdown baseHref={baseHref} markdown={`# README\n\nUse \`inlineCode\`.\n\n[Guide](../guide.md) [Section](#section) [External](https://example.org/) [Unsafe](javascript:alert%281%29) [Protocol-relative](//example.org/) [Credentials](https://a:b@example.org/)\n\n![Remote](https://example.org/image.png)\n\n<img src="https://example.org/html.png">\n\n\`\`\`mermaid\na-->b\n\`\`\``} />);
+	const { document } = parseHTML(`<html><body>${html}</body></html>`);
+	assert.deepEqual([...document.querySelectorAll("a")].map(a => a.getAttribute("href")), [new URL("../guide.md", baseHref).href, `${baseHref}#section`, "https://example.org/"]);
+	assert.equal(document.querySelector('[data-streamdown="inline-code"]')?.textContent, "inlineCode", "reuse session inline code presentation");
+	assert.ok(document.querySelector('[data-testid="md-code"] [data-streamdown="code-block"]'), "reuse session block code presentation even for mermaid source");
 	assert.equal(document.querySelector("img,iframe,script,svg,button"), null);
 	assert.equal(document.querySelector("pre code")?.textContent?.trim(), "a-->b");
 });

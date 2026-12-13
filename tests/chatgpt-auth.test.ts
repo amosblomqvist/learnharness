@@ -313,6 +313,48 @@ test("revoking catalog authority during discovery prevents a second request", as
 	assert.equal(attempts, 1);
 });
 
+test("catalog reads publish status without requesting another catalog read", async () => {
+	let discoveryStatus = 200;
+	const catalogPushes: boolean[] = [];
+	// This test starts with an existing synthetic connection. Discovery does not
+	// need to exercise OAuth or open a loopback listener.
+	const state = initial();
+	state.activeId = "scratch-account";
+	state.registrations.push({ id: state.activeId, clientId: "scratch-client", issuer: "https://auth.openai.com", subject: "scratch-user", tokens: { idToken: "scratch-id", accessToken: "scratch-access", scopes: SCOPES, expiresAt: Date.now() + 3600000 } });
+	const f = fixture({
+		state,
+		change: (packet) => { catalogPushes.push(packet.notifyCatalogReaders); },
+		provider: async (target) => target.endsWith("/models") && discoveryStatus !== 200
+			? new Response(null, { status: discoveryStatus })
+			: undefined,
+	});
+	try {
+		const healthy = await f.service.models();
+		const before = catalogPushes.length;
+		discoveryStatus = 503;
+		const first = await f.service.models(false);
+		assert.deepEqual(first.models, []);
+		assert.equal(first.status.accounts[0].connected, true);
+		assert.match(first.status.catalogError, /model catalog is unavailable/);
+		assert.ok(first.authorityRevision > healthy.authorityRevision);
+		assert.deepEqual(catalogPushes.slice(before), [false]);
+
+		assert.equal((await f.service.models(false)).status.catalogError, first.status.catalogError);
+		assert.deepEqual(catalogPushes.slice(before), [false, false]);
+
+		discoveryStatus = 200;
+		const recovered = await f.service.models(false);
+		assert.deepEqual(recovered.models, healthy.models);
+		assert.equal(recovered.status.catalogError, null);
+		assert.deepEqual(catalogPushes.slice(before), [false, false, false]);
+
+		discoveryStatus = 503;
+		await f.service.models();
+		assert.deepEqual(catalogPushes.slice(before), [false, false, false, true]);
+		assert.equal(f.writeCount, 0);
+	} finally { f.service.close(); }
+});
+
 test("private JSON file round-trips global state; creation and atomic replacement are owner-only", async () => {
 	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lh-chatgpt-storage-"));
 	const file = path.join(dir, "private", "chatgpt-credentials.json");
