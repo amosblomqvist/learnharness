@@ -901,7 +901,10 @@ function interruptedPublication(f: Awaited<ReturnType<typeof readyToStage>>, bou
 		};
 		syncBuiltinESMExports();
 		const host = createPluginHost({ directory, appVersion: '0.7.0',
-			readCommunityCatalog: async () => ({ plugins: [listing] }),
+			readCommunityCatalog: async () => {
+				if (via === 'browse') throw new Error('offline startup keeps any unrelated stage pending before the Browse request');
+				return { plugins: [listing] };
+			},
 		});
 		await host.initialize();
 		if (via === 'browse') {
@@ -974,6 +977,28 @@ for (const boundary of ["old-dist", "new-dist", "pre-commit", "post-commit"]) te
 	assert.equal(f.host.catalogUpdateSettings(id).failure, undefined);
 	if (committed) assert.equal(fs.existsSync(retained), false);
 	else assert.equal(fs.readFileSync(witness, "utf8"), backend("2.0.0"), "uncommitted candidate remains untouched");
+});
+
+test("a committed interrupted Browse re-pin does not fence the build behind an unrelated Settings pin", async t => {
+	const f = await readyToStage(t);
+	assert.equal((await f.stage()).status, 200);
+	const bytes = build("2.0.0", "", [["build-choice.txt", "Browse"]]), pin = release(bytes, "2.0.0");
+	f.setBuild(bytes, pin.version);
+	await f.host.dispose(); interruptedPublication({ ...f, bytes, pin }, "new-dist", "browse");
+	assert.equal(fs.existsSync(f.pending), true, "the unrelated staged pin survives into recovery");
+	const started = f.fetched.length, stage = interruptedStage(f);
+	for (let boot = 0; boot < 2; boot++) {
+		await f.restart();
+		assert.equal(f.version(), "2.0.0");
+		assert.equal(fs.readFileSync(path.join(f.dist, "build-choice.txt"), "utf8"), "Browse");
+		assert.equal(f.fetched.length, started);
+		assert.equal(f.host.catalogRecoveryIssue(id), undefined, "the matching Browse witness proves the local commit; the earlier Settings pin is stale");
+		const settings = f.host.catalogUpdateSettings(id);
+		assert.equal(settings.source, "catalog");
+		assert.doesNotMatch(settings.failure ?? "", /interrupted|settle|attention/);
+		assert.equal(fs.existsSync(f.pending), false);
+		assert.equal(fs.existsSync(stage), false);
+	}
 });
 
 for (const leaveRestricted of [false, true]) test(`Restricted restores only the old build and retains retry evidence until ${leaveRestricted ? "leaving Restricted" : "a permitted cold start"}`, async t => {

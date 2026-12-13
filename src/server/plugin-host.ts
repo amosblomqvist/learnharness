@@ -673,9 +673,12 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			const pkg = packages.get(id), install = pkg && attestedUpdate(pkg, state);
 			if (!install || !pkg?.info.manifest) continue;
 			try {
-				const identity = updates.identity(id);
+				const provedCommittedCopy = recovery.outcome === "committed" && recovery.candidateTree === install.tree;
+				// The retained Browse copy proves this commit on its own. Leave
+				// unrelated Settings pins for ordinary stale-stage preflight.
+				const identity = provedCommittedCopy ? undefined : updates.identity(id);
 				const saved = identity && updates.read(id);
-				let verified = false;
+				let verified = provedCommittedCopy;
 				if (saved && identity) {
 					const { metadata } = saved;
 					const rolledBack = recovery.outcome === "rolled-back" && matchesInstalled(metadata, install, pkg.info.manifest.version);
@@ -688,8 +691,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 						if (rolledBack) updateFailures.set(id, "The plugin update was interrupted. The previous build was restored. Use Update now to try again.");
 					}
 				}
-				const provedCommittedCopy = recovery.outcome === "committed" && recovery.candidateTree === install.tree;
-				retireCatalogRecovery(recovery, install.tree, verified || provedCommittedCopy);
+				retireCatalogRecovery(recovery, install.tree, verified);
 				catalogRecoveries.delete(id);
 			} catch (error) {
 				// If proof or cleanup failed, don't attempt a publication with
