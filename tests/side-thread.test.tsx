@@ -74,14 +74,15 @@ describe("floating/docked raw side conversation", () => {
 		assert.match(doc.querySelector('[role="alert"]')!.textContent!, /Request failed/);
 		assert.ok(Array.from(doc.querySelectorAll("button")).some((button) => button.textContent === "Retry answer"));
 	});
-	it("shows continuation availability guidance instead of Retry for a saved native answer", () => {
+	it("keeps a historical native failure visible without blocking Retry", () => {
 		for (const error of [ANTIGRAVITY_SIDE_METADATA_UNAVAILABLE, ANTIGRAVITY_SIDE_UNSYNCHRONIZED]) {
 			const unavailable = { id: "native-answer", role: "assistant" as const, text: "Completed native answer", model: "antigravity:fixture", error, at: "" };
 			for (const extra of [[], [{ id: "local-question", role: "user" as const, text: "Pending local question", at: "" }]]) {
 				const doc = render({ ...state, messages: [...state.messages, unavailable, ...extra] });
 				assert.match(doc.body.textContent!, /Completed native answer/);
-				assert.match(doc.body.textContent!, /Refresh the model catalog and reload this side conversation, or switch to another model/);
-				assert.equal(Array.from(doc.querySelectorAll("button")).some(button => button.textContent === "Retry answer"), false);
+				assert.match(doc.querySelector('[role="alert"]')!.textContent!, /could not be linked to a reusable Antigravity session/);
+				assert.doesNotMatch(doc.body.textContent!, /Refresh the model catalog|cannot be continued/);
+				assert.ok(Array.from(doc.querySelectorAll("button")).some(button => button.textContent === "Retry answer"));
 			}
 		}
 	});

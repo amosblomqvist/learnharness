@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AssistantMessage, ImageContent, ToolResultMessage, UserMessage } from "@earendil-works/pi-ai";
-import { renderAcpHistoryHandoff } from "../src/agent/antigravity/handoff.ts";
+import { ACP_HANDOFF_MAX_BYTES, renderAcpHistoryHandoff, selectAcpHistoryHandoff } from "../src/agent/antigravity/handoff.ts";
 import type { LhMarkerMessage } from "../src/core/native-messages.ts";
 
 // Synthetic canonical record. No CLI, provider or local user data is needed.
@@ -55,4 +55,132 @@ test("ACP handoff cap counts the serialized bytes including Unicode and escaping
 	assert.deepEqual(renderAcpHistoryHandoff([], 2), []);
 	assert.equal(renderAcpHistoryHandoff([], 1), undefined);
 	assert.throws(() => renderAcpHistoryHandoff(history, Infinity), RangeError);
+	assert.deepEqual(renderAcpHistoryHandoff(history, undefined), blocks);
+});
+
+const input = (id: string, text = id): UserMessage & { id: string } => ({ id, role: "user", timestamp: 1, content: text });
+const reply = (text: string): AssistantMessage => ({ ...assistant, stopReason: "stop", content: [{ type: "text", text }] });
+const compaction = (id: string, firstKeptMessageId: string, content = id): LhMarkerMessage => ({ ...summary, id, content, details: { firstKeptMessageId } });
+
+function entries(blocks: ReturnType<typeof renderAcpHistoryHandoff>) {
+	assert(blocks);
+	if (!blocks.length) return [];
+	assert.equal(blocks.length, 1);
+	const block = blocks[0];
+	if (block?.type !== "text") assert.fail("expected historical text");
+	return block.text.split("\n").slice(1).map(line => JSON.parse(line));
+}
+
+test("fresh selection uses the active provider compaction cut and only model-facing historical entries", () => {
+	const history = Object.freeze([
+		input("pre-cut"), pending,
+		{ ...learner, id: "kept" }, assistant, answer,
+		compaction("superseded summary stored inside the cut tail", "kept"),
+		{ ...summary, customType: "plan-block" as const, content: "UI only" },
+		{ ...reply("failed assistant"), stopReason: "error" as const },
+		compaction("active summary", "kept"),
+		input("latest user"), reply("latest answer"),
+	]);
+	const snapshot = structuredClone(history);
+	const selected = selectAcpHistoryHandoff(history);
+	assert.deepEqual(entries(selected), [
+		{ role: "host context", kind: "compaction", content: ["active summary"] },
+		...entries(renderAcpHistoryHandoff([learner, assistant, answer, ...history.slice(-2)])),
+	]);
+	assert.doesNotMatch(JSON.stringify(selected), /pre-cut|superseded|failed assistant|UI only|private|historical-binary-not-for-model/);
+	assert.deepEqual(history, snapshot);
+	assert.equal(selectAcpHistoryHandoff(history, { requiredToolCallIds: new Set(["pending"]) }), undefined);
+
+	// A verified resume's intervening delta has its own slice and must not
+	// apply another active cut to those already split raw events.
+	const delta = [input("before delta marker's cut"), input("kept delta"), compaction("delta marker", "kept delta")];
+	assert.deepEqual(selectAcpHistoryHandoff(delta, { applyCompaction: false }), renderAcpHistoryHandoff(delta));
+});
+
+test("a restored input suffix supplies the active summary but never becomes historical cargo", () => {
+	const privatePrefix = [input("old private learner input"), reply("old private answer")];
+	const retainedPrefix = [input("retained learner input"), reply("retained reply")] as const;
+	const history = [...privatePrefix, ...retainedPrefix];
+	const restored = input("restored current learner input");
+	const active = compaction("active summary after restored input", restored.id);
+	assert.deepEqual(selectAcpHistoryHandoff(history, { compactionTail: [restored, active] }), renderAcpHistoryHandoff([active]));
+	assert.deepEqual(selectAcpHistoryHandoff([], { compactionTail: [restored, active] }), renderAcpHistoryHandoff([active]));
+	assert.deepEqual(selectAcpHistoryHandoff(history, { compactionTail: [restored, active], applyCompaction: false }), renderAcpHistoryHandoff(history));
+
+	const earlierCut = compaction("active summary with retained history", retainedPrefix[0].id);
+	assert.deepEqual(selectAcpHistoryHandoff(history, { compactionTail: [restored, earlierCut] }), renderAcpHistoryHandoff([earlierCut, ...retainedPrefix]));
+});
+
+test("history keeps newest whole turns within 64 KiB, 256 KiB, or no ceiling", () => {
+	const oldest = [input("oldest"), reply("a".repeat(180 * 1024))];
+	const middle = [input("middle", "b".repeat(110 * 1024)), assistant, answer];
+	const newest = [input("newest"), reply("newest answer")];
+	const history = [...oldest, ...middle, ...newest];
+	for (const [maxBytes, expected] of [
+		[64 * 1024, newest],
+		[256 * 1024, [...middle, ...newest]],
+		[undefined, history],
+	] as const) {
+		const selected = selectAcpHistoryHandoff(history, { maxBytes });
+		assert.deepEqual(selected, renderAcpHistoryHandoff(expected));
+		if (maxBytes !== undefined) assert(Buffer.byteLength(JSON.stringify(selected)) <= maxBytes);
+	}
+	assert.equal(ACP_HANDOFF_MAX_BYTES, 256 * 1024);
+	assert.deepEqual(selectAcpHistoryHandoff(history), renderAcpHistoryHandoff([...middle, ...newest]));
+	assert.deepEqual(selectAcpHistoryHandoff([input("tiny old turn"), reply("old answer"), ...middle, ...newest], { maxBytes: 64 * 1024 }), renderAcpHistoryHandoff(newest));
+});
+
+test("the exact current tool occurrence and projected lesson state survive removal of their old turn", () => {
+	const owner: AssistantMessage & { id: string } = {
+		...pending, id: "exact-owner", content: [
+			{ type: "text", text: "not needed " + "p".repeat(8192) },
+			{ type: "toolCall", id: "sibling", name: "other_tool", arguments: { irrelevant: true } },
+			{ type: "toolCall", id: "pending", name: "probe", arguments: { question: "Exact question?", figure: { ...image } } },
+		],
+	};
+	const history = [input("cut away"), input("old occurrence"), pending, input("target turn"), owner, compaction("active summary", "old occurrence"), input("newest"), reply("newest answer")];
+	const requiredToolCallIds = new Set(["pending"]);
+	const requiredToolCallOccurrences = [{ messageId: owner.id, contentIndex: 2, toolCallId: "pending", toolName: "probe" }];
+	const options = { requiredToolCallIds, requiredToolCallOccurrences, lessonContext: "Current projected lesson state", maxBytes: 1024 };
+	const selected = selectAcpHistoryHandoff(history, options);
+	assert.deepEqual(entries(selected), [
+		{ role: "host context", kind: "lesson", content: options.lessonContext },
+		{ role: "host context", kind: "compaction", content: ["active summary"] },
+		{ role: "assistant", stopReason: "toolUse", content: [{ type: "tool call", id: "pending", name: "probe", arguments: { question: "Exact question?", figure: "[Historical image omitted]" } }] },
+		{ role: "user", content: "newest" },
+		{ role: "assistant", stopReason: "stop", content: [{ type: "text", text: "newest answer" }] },
+	]);
+	assert.equal(selectAcpHistoryHandoff(history, { requiredToolCallIds }), undefined, "reused bare IDs do not identify a source");
+	const whole = selectAcpHistoryHandoff(history, { ...options, maxBytes: undefined });
+	assert.equal(JSON.stringify(whole).match(/Exact question\?/g)?.length, 1);
+	const exactSize = Buffer.byteLength(JSON.stringify(selected));
+	assert.deepEqual(selectAcpHistoryHandoff(history, { ...options, maxBytes: exactSize }), selected);
+	assert.deepEqual(entries(selectAcpHistoryHandoff(history, { ...options, maxBytes: exactSize - 1 })), entries(selected).slice(0, -2));
+	assert.equal(selectAcpHistoryHandoff(history, { ...options, maxBytes: 128 }), undefined);
+});
+
+test("summary takes precedence over optional turns, but one oversized summary is not truncated", () => {
+	const old = input("cut away");
+	const tail = [input("kept", "q".repeat(400)), reply("latest answer")];
+	const medium = compaction("summary", "kept", "s".repeat(400));
+	assert.deepEqual(selectAcpHistoryHandoff([old, ...tail, medium], { maxBytes: 700 }), renderAcpHistoryHandoff([medium]));
+	const oversized = compaction("summary", "kept", "s".repeat(800));
+	assert.deepEqual(selectAcpHistoryHandoff([old, ...tail, oversized], { maxBytes: 700 }), renderAcpHistoryHandoff(tail));
+});
+
+test("whole-turn selection does not cut between a call and a later historical result", () => {
+	const first = [input("old call turn", "p".repeat(4096)), assistant];
+	const second = [input("new user before a parked tool was answered"), answer, reply("answer continuation")];
+	const newest = [input("newest"), reply("newest answer")];
+	assert.deepEqual(selectAcpHistoryHandoff([...first, ...second, ...newest], { maxBytes: 1024 }), renderAcpHistoryHandoff(newest));
+});
+
+test("bounded resume keeps the exact historical answer for a restored call, without duplication", () => {
+	const newest = [input("newest"), reply("newest answer")];
+	const history = [answer, reply("large intervening reply " + "p".repeat(4096)), pending, ...newest];
+	const options = { applyCompaction: false, requiredResults: new Set([answer]), requiredToolCallIds: new Set(["pending"]) };
+	assert.deepEqual(selectAcpHistoryHandoff(history, { ...options, maxBytes: 1024 }), renderAcpHistoryHandoff([answer, pending, ...newest]));
+	assert.deepEqual(selectAcpHistoryHandoff(history, options), renderAcpHistoryHandoff(history));
+	assert.equal(selectAcpHistoryHandoff(history, { ...options, requiredResults: new Set([{ ...answer }]) }), undefined);
+	assert.equal(selectAcpHistoryHandoff(history, { ...options, maxBytes: 188 }), undefined);
 });

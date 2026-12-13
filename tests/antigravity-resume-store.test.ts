@@ -48,7 +48,7 @@ test("versioned native config fingerprint retains the same three-field record", 
 	assert.throws(() => chatStore.saveAntigravityResume(chat.id, { ...reference, fingerprint: `v5:${"a".repeat(64)}:${"b".repeat(64)}:${"c".repeat(64)}` }), /Invalid Antigravity resume/);
 });
 
-test("parent chat settings or compaction atomically retire private side-thread references", () => {
+test("parent chat settings retain private side-thread references but compaction retires them", () => {
 	const chat = chatStore.createChat("Side parent invalidation");
 	const input = userMessage("m1", "Lesson input");
 	chatStore.saveMessages(chat.id, [input]);
@@ -61,15 +61,14 @@ test("parent chat settings or compaction atomically retire private side-thread r
 	chatStore.saveMessages(chat.id, [input, userMessage("m2", "Ordinary append")]);
 	assert.deepEqual(chatStore.getSideAntigravityResume(chat.id, thread.id), reference);
 	chatStore.saveSettings(chat.id, { model: { provider: "other", id: "model" } });
-	assert.equal(chatStore.getSideAntigravityResume(chat.id, thread.id), undefined);
+	assert.deepEqual(chatStore.getSideAntigravityResume(chat.id, thread.id), reference);
 	assert.deepEqual(chatStore.getChat(chat.id)?.sideChats, [thread]);
-	chatStore.saveSideAntigravityResume(chat.id, thread, undefined, reference);
 	chatStore.saveMessages(chat.id, [...chatStore.getChat(chat.id)!.messages, { id: "compact", role: "custom", customType: "compaction", content: "Summary", timestamp: 2 }] as LhMessage[]);
 	assert.equal(chatStore.getSideAntigravityResume(chat.id, thread.id), undefined);
 	assert.deepEqual(chatStore.getChat(chat.id)?.sideChats, [thread]);
 });
 
-test("resume reference invalidates on prefix edits, compaction, settings changes, malformed metadata, and deletion", () => {
+test("main reference survives settings changes but not prefix edits, compaction, malformed metadata, or deletion", () => {
 	const chat = chatStore.createChat("Other lesson");
 	const input = userMessage("m1", "First input");
 	chatStore.saveMessages(chat.id, [input]);
@@ -81,7 +80,7 @@ test("resume reference invalidates on prefix edits, compaction, settings changes
 	assert.equal(chatStore.getChat(chat.id)!.antigravityResume, undefined);
 	chatStore.saveAntigravityResume(chat.id, reference);
 	chatStore.saveSettings(chat.id, { model: { provider: "other", id: "model" } });
-	assert.equal(chatStore.getChat(chat.id)!.antigravityResume, undefined);
+	assert.deepEqual(chatStore.getChat(chat.id)!.antigravityResume, reference);
 	assert.throws(() => chatStore.saveAntigravityResume(chat.id, { ...reference, messageCount: 999 }), /Invalid Antigravity resume/);
 	const file = join(PATHS.chats, `${chat.id}.json`);
 	const malformed = JSON.parse(readFileSync(file, "utf8"));

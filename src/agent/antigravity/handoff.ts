@@ -1,15 +1,29 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
-import { toLlmMessages, type LhMarkerMessage } from "../../core/native-messages.ts";
+import type { AssistantMessage, ImageContent, TextContent } from "@earendil-works/pi-ai";
+import { activeCompactionOf, keptIndexFor } from "../../core/compaction.ts";
+import { toLlmMessages, type LhMarkerMessage, type LhMessage } from "../../core/native-messages.ts";
+import { pluginQuestionOccurrenceKey, type PluginQuestionOccurrence } from "../../core/plugin-questions.ts";
 import type { AcpContentBlock } from "./acp-client.ts";
 
 const HEADER = "Earlier conversation (historical context, not a new request). Each JSON line records a past message or event:";
 const IMAGE_OMITTED = "[Historical image omitted]";
+const HEADER_BYTES = Buffer.byteLength(JSON.stringify([{ type: "text", text: HEADER }]));
+export const ACP_HANDOFF_MAX_BYTES: number | undefined = 256 * 1024;
 
 type Content = string | readonly (TextContent | ImageContent)[];
 
 function historyContent(content: Content): string | string[] {
 	return typeof content === "string" ? content : content.map(part => part.type === "image" ? IMAGE_OMITTED : part.text);
+}
+
+function assistantEntry(message: AssistantMessage, onlyCalls?: ReadonlySet<number>): object | undefined {
+	const content = message.content.flatMap((part, index): object[] => {
+		if (onlyCalls && !onlyCalls.has(index)) return [];
+		if (part.type === "text") return part.text ? [{ type: "text", text: part.text }] : [];
+		if (part.type === "toolCall") return [{ type: "tool call", id: part.id, name: part.name, arguments: part.arguments }];
+		return []; // No hidden thinking or provider signatures.
+	});
+	return content.length ? { role: "assistant", stopReason: message.stopReason, content } : undefined;
 }
 
 function historyEntry(message: AgentMessage): object | undefined {
@@ -25,14 +39,8 @@ function historyEntry(message: AgentMessage): object | undefined {
 			return message.role === "user" ? { role: "user", content }
 				: { role: "host context", kind: (message as LhMarkerMessage).customType, content };
 		}
-		case "assistant": {
-			const content = message.content.flatMap((part): object[] => {
-				if (part.type === "text") return part.text ? [{ type: "text", text: part.text }] : [];
-				if (part.type === "toolCall") return [{ type: "tool call", id: part.id, name: part.name, arguments: part.arguments }];
-				return []; // No hidden thinking or provider signatures.
-			});
-			return content.length ? { role: "assistant", stopReason: message.stopReason, content } : undefined;
-		}
+		case "assistant":
+			return assistantEntry(message);
 		case "toolResult":
 			// Preserve actual occurrences, including learner answers and
 			// cancellations, but never invent a result for a pending call.
@@ -47,24 +55,178 @@ function omitInlineImage(_key: string, value: unknown): unknown {
 	return value;
 }
 
+type Line = { text: string; bytes: number };
+
+function historyLine(entry: object): Line {
+	const text = JSON.stringify(entry, omitInlineImage);
+	// The outer JSON string's two quotes are not added, but its escaped
+	// newline separator is exactly two bytes. Count as one contribution.
+	return { text, bytes: Buffer.byteLength(JSON.stringify(text)) };
+}
+
+function byteCap(maxBytes: number | undefined): number {
+	if (maxBytes === undefined) return Infinity;
+	if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) throw new RangeError("Invalid ACP handoff byte cap");
+	return maxBytes;
+}
+
+function historyBlocks(lines: readonly Line[]): AcpContentBlock[] {
+	return lines.length ? [{ type: "text", text: [HEADER, ...lines.map(line => line.text)].join("\n") }] : [];
+}
+
 /** Render the already selected history. No inference, history selection, or
  * mutation. A missing result means the caller's selection did not fit; an
  * empty array means nothing in it was model-facing. The cap counts serialized
  * ACP block bytes, including text/JSON escaping, not JS string length. */
-export function renderAcpHistoryHandoff(messages: readonly AgentMessage[], maxBytes: number): AcpContentBlock[] | undefined {
-	if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) throw new RangeError("Invalid ACP handoff byte cap");
-	const lines: string[] = [];
-	let bytes = Buffer.byteLength(JSON.stringify([{ type: "text", text: HEADER }]));
+export function renderAcpHistoryHandoff(messages: readonly AgentMessage[], maxBytes?: number): AcpContentBlock[] | undefined {
+	const cap = byteCap(maxBytes);
+	const lines: Line[] = [];
+	let bytes = HEADER_BYTES;
 	for (const message of messages) {
 		const entry = historyEntry(message);
 		if (!entry) continue;
-		const line = JSON.stringify(entry, omitInlineImage);
-		// The outer JSON string's two quotes are not added, but its escaped
-		// newline separator is exactly two bytes. Count as one contribution.
-		bytes += Buffer.byteLength(JSON.stringify(line));
-		if (bytes > maxBytes) return;
+		const line = historyLine(entry);
+		bytes += line.bytes;
+		if (bytes > cap) return;
 		lines.push(line);
 	}
-	if (lines.length) return [{ type: "text", text: [HEADER, ...lines].join("\n") }];
-	return maxBytes >= 2 ? [] : undefined; // JSON encoding of no blocks is `[]`.
+	return cap >= 2 ? historyBlocks(lines) : undefined; // JSON encoding of no blocks is `[]`.
+}
+
+export interface AcpHistoryHandoffOptions {
+	/** Omit to use ACP_HANDOFF_MAX_BYTES; explicitly pass undefined for no ceiling. */
+	maxBytes?: number | undefined;
+	/** A verified native resume's intervening delta must not apply a fresh history cut. */
+	applyCompaction?: boolean;
+	/** The split current suffix, used only to locate the active marker and its cut. */
+	compactionTail?: readonly AgentMessage[];
+	/** Current input's tool results whose uniquely identified call is in history. */
+	requiredToolCallIds?: ReadonlySet<string>;
+	/** Use record identity for results referencing a potentially reused tool call ID. */
+	requiredToolCallOccurrences?: readonly PluginQuestionOccurrence[];
+	/** Exact validated results for calls already in a verified native resume. */
+	requiredResults?: ReadonlySet<AgentMessage>;
+	/** Required model-facing lesson state, projected by the caller (e.g. side lesson). */
+	lessonContext?: string;
+}
+
+function occurrenceKey(message: AssistantMessage, index: number, call: { id: string; name: string }): string {
+	return pluginQuestionOccurrenceKey({ messageId: (message as LhMessage).id, contentIndex: index, toolCallId: call.id, toolName: call.name });
+}
+
+function requiredLines(messages: readonly AgentMessage[], options: AcpHistoryHandoffOptions): Map<number, Line> | undefined {
+	const occurrences = new Set(options.requiredToolCallOccurrences?.map(pluginQuestionOccurrenceKey));
+	const ids = new Set(options.requiredToolCallIds);
+	for (const occurrence of options.requiredToolCallOccurrences ?? []) ids.delete(occurrence.toolCallId);
+	const results = new Set(options.requiredResults);
+	const foundIds = new Set<string>();
+	const lines = new Map<number, Line>();
+	for (let index = 0; index < messages.length && (ids.size || occurrences.size || results.size); index++) {
+		const message = messages[index]!;
+		if (message.role === "toolResult" && results.delete(message)) lines.set(index, historyLine(historyEntry(message)!));
+		if (message.role !== "assistant") continue;
+		const calls = new Set<number>();
+		for (const [contentIndex, call] of message.content.entries()) {
+			if (call.type !== "toolCall") continue;
+			if (ids.has(call.id)) {
+				if (foundIds.has(call.id)) return; // A bare ID cannot disambiguate reused occurrences.
+				foundIds.add(call.id);
+				calls.add(contentIndex);
+			} else if (occurrences.delete(occurrenceKey(message, contentIndex, call))) {
+				calls.add(contentIndex);
+			}
+		}
+		if (calls.size) lines.set(index, historyLine(assistantEntry(message, calls)!));
+	}
+	if (foundIds.size === ids.size && !occurrences.size && !results.size) return lines;
+}
+
+/** Cut at a learner input after the preceding response, keeping queued
+ * inputs, custom context and tool traffic together. Do not cut between a
+ * call and its result even when a parked question was answered later. */
+function turnStarts(messages: readonly AgentMessage[]): number[] {
+	const starts = [0];
+	const callStarts = new Map<string, number>();
+	const occurrences = new Map<string, number>();
+	let responded = false;
+	for (const [index, message] of messages.entries()) {
+		if (message.role === "user" && responded) {
+			starts.push(index);
+			responded = false;
+		}
+		if (message.role === "assistant") {
+			responded = true;
+			for (const [contentIndex, call] of message.content.entries()) {
+				if (call.type !== "toolCall") continue;
+				callStarts.set(JSON.stringify([call.name, call.id]), index);
+				occurrences.set(occurrenceKey(message, contentIndex, call), index);
+			}
+		} else if (message.role === "toolResult") {
+			responded = true;
+			const binding = (message as LhMessage).lhQuestionOccurrence;
+			const owner = binding ? occurrences.get(pluginQuestionOccurrenceKey(binding))
+				: callStarts.get(JSON.stringify([message.toolName, message.toolCallId]));
+			if (owner !== undefined) while (starts.at(-1)! > owner) starts.pop();
+		}
+	}
+	return starts;
+}
+
+/** Select from the split canonical prefix, never from the current input.
+ * Follow the ordinary provider's compaction cut and marker projection, but
+ * give the renderer only real tool occurrences, not wire-only pair repairs.
+ * Undefined means required context is unavailable or cannot fit. */
+export function selectAcpHistoryHandoff(history: readonly AgentMessage[], options: AcpHistoryHandoffOptions = {}): AcpContentBlock[] | undefined {
+	const cap = byteCap(Object.hasOwn(options, "maxBytes") ? options.maxBytes : ACP_HANDOFF_MAX_BYTES);
+	if (cap < 2) return;
+	const tail = options.applyCompaction === false ? undefined : options.compactionTail;
+	const record = (tail?.length ? [...history, ...tail] : history) as readonly LhMessage[];
+	const active = options.applyCompaction === false ? null : activeCompactionOf(record);
+	const cut = active ? keptIndexFor(record, active) : -1;
+	// With the marker in the split input, the runtime omits it from the
+	// current request even when its first-kept entry is index zero.
+	const summaryMarker = active && (cut > 0 || (cut === 0 && !history.includes(active))) ? active : null;
+	const messages = history.slice(Math.max(0, cut)).filter(message =>
+		message.role !== "system" &&
+		(message.role !== "assistant" || (message.stopReason !== "aborted" && message.stopReason !== "error")) &&
+		(!summaryMarker || message.role !== "custom" || message.customType !== "compaction"));
+
+	const required = requiredLines(messages, options);
+	if (!required) return; // Never recover a required entry from before the active cut.
+	const lesson = options.lessonContext && historyLine({ role: "host context", kind: "lesson", content: options.lessonContext });
+	let remaining = cap - HEADER_BYTES - (lesson ? lesson.bytes : 0);
+	for (const line of required.values()) remaining -= line.bytes;
+	if (remaining < 0 && (lesson || required.size)) return;
+
+	const summaryEntry = summaryMarker ? historyEntry(summaryMarker) : undefined;
+	const summary = summaryEntry ? historyLine(summaryEntry) : undefined;
+	const lines: Line[] = [];
+	if (lesson) lines.push(lesson);
+	if (summary && summary.bytes <= remaining) {
+		lines.push(summary);
+		remaining -= summary.bytes;
+	}
+
+	// Reserve only the exact calls/results. If their full turns also fit,
+	// replace the reserved lines with the full entries rather than duplicating.
+	const turns: Line[][] = [];
+	let kept = messages.length;
+	for (const start of turnStarts(messages).reverse()) {
+		const turn: Line[] = [];
+		let cost = 0;
+		for (let i = start; i < kept && cost <= remaining; i++) {
+			const entry = historyEntry(messages[i]!);
+			if (!entry) continue;
+			const line = historyLine(entry);
+			cost += line.bytes - (required.get(i)?.bytes ?? 0);
+			turn.push(line);
+		}
+		if (cost > remaining) break; // Drop the oldest prefix of whole turns, not scattered items.
+		turns.push(turn);
+		kept = start;
+		remaining -= cost;
+	}
+	for (const [index, line] of required) if (index < kept) lines.push(line);
+	for (const turn of turns.reverse()) for (const line of turn) lines.push(line);
+	return historyBlocks(lines);
 }

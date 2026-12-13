@@ -121,7 +121,7 @@ export async function streamSideAnswer(opts: {
 	nativeThread?: {
 		messages: readonly SideChatMessage[];
 		answerId: string;
-		options: Pick<AcpFrontendOptions, "chatId" | "resumeOwner" | "resume" | "invalidateResume" | "sidePromptContext">;
+		options: Pick<AcpFrontendOptions, "chatId" | "resumeOwner" | "resume" | "invalidateResume" | "sidePromptContext" | "historyHandoff">;
 		prepare: () => Promise<void>;
 	};
 }): Promise<SideAnswerResult> {
@@ -150,9 +150,8 @@ export async function streamSideAnswer(opts: {
 	const sessionId = opts.chatId && opts.engine.model.provider !== CLAUDE_CODE_PROVIDER && opts.engine.model.provider !== ANTIGRAVITY_PROVIDER ? opts.chatId : undefined;
 	try {
 		if (opts.engine.model.provider === ANTIGRAVITY_PROVIDER) {
-			// A side answer is a single learner task, not a general raw stream or
-			// a replay of prior assistant turns. Continuation needs its own
-			// synchronized native side-thread identity (not the main chat's).
+			// Only the durable host side-thread path can continue an existing
+			// conversation. The tool-less one-shot entry still takes one task.
 			if (!opts.nativeThread && (messages.length !== 1 || messages[0]?.role !== "user")) throw new Error("Antigravity side-question follow-ups require a synchronized native side thread.");
 			const nativeMessages = opts.nativeThread ? sideNativeMessages(opts.nativeThread.messages, opts.engine) : messages;
 			let nativeAnswerAt: string | undefined;
@@ -187,7 +186,7 @@ export async function streamSideAnswer(opts: {
 			if (opts.signal?.aborted || final?.stopReason === "aborted") return { text, usage, outcome: "aborted" };
 			if (!final || final.stopReason !== "stop") {
 				const errorMessage = final?.stopReason === "length"
-					? "Antigravity reached its output limit. The partial answer is saved, but the native side conversation cannot synchronize for follow-ups. Select another model to continue."
+					? "Antigravity reached its output limit. The partial answer is saved."
 					: final?.errorMessage ?? "The native task ended without a complete result.";
 				failure = new Error(errorMessage);
 				return { text, usage, outcome: "error", errorMessage };
