@@ -519,7 +519,7 @@ function QuestionDockForm({
 	const nativeCanSubmit =
 		qd.mode === "text"
 			? text.trim().length > 0 || clipboard.images.length > 0
-			: sel.dontKnow || (sel.otherSelected && other.trim().length > 0) || sel.selected.size > 0;
+			: sel.dontKnow || (sel.otherSelected && (other.trim().length > 0 || clipboard.images.length > 0)) || sel.selected.size > 0;
 
 	const canSubmit = nativeCanSubmit || hasPendingInput?.(qd) === true;
 	const currentQuestion = useRef(qd); currentQuestion.current = qd;
@@ -932,6 +932,7 @@ function QuestionDockForm({
 				)}
 
 				{kind === "ask" && (
+					<>
 					<div
 						role={qd.mode === "multi-select" ? "checkbox" : "radio"}
 						aria-checked={sel.otherSelected}
@@ -949,6 +950,11 @@ function QuestionDockForm({
 						<PathInput
 							ref={otherInputRef}
 							singleLine
+							onPasteImages={(event) => {
+								clipboard.onPasteImages(event);
+								// A pasted screenshot is part of the custom answer: select the row.
+								if (event.defaultPrevented) setSel((prev) => (prev.otherSelected ? prev : toggleOther(selectMode, prev)));
+							}}
 							value={other}
 							onValueChange={(value) => {
 								setOther(value);
@@ -988,6 +994,8 @@ function QuestionDockForm({
 							onClick={(e) => e.stopPropagation()}
 						/>
 					</div>
+					<LearnerImageStrip clipboard={clipboard} />
+					</>
 				)}
 			</div>
 		</div>
