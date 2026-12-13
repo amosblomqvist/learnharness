@@ -82,7 +82,7 @@ import { PluginQuestionDockContent } from "./plugin-question-dock";
 import { PluginQuestionPart } from "./plugin-question-part";
 import { pluginQuestionKeySuppressed, composingQuestionKey } from "./plugin-question-keys";
 import { capturePluginQuestionDismissal, confirmPluginQuestionDismissal, type PluginQuestionDismissalTarget } from "./plugin-question-dismissal";
-import { pendingPluginQuestionOf, pluginQuestionCallsOf } from "@/src/core";
+import { pendingPluginQuestionOf, pluginQuestionCallsOf, unpackSessionMessages, type SessionViewMessage } from "@/src/core";
 import { pluginQuestionOccurrenceKey, type PluginQuestionSnapshot } from "@/src/core";
 import type { PluginQuestionDraft } from "./session-core";
 import { SessionFind } from "@/components/session-find";
@@ -274,7 +274,7 @@ export function PendingTurnIndicator({ evaluating }: { evaluating: boolean }) {
 export function Chat({
 	chatId,
 	title,
-	initialMessages,
+	initialMessages: receivedMessages,
 	initialError,
 	initialPrompt,
 	initiallyInFlight,
@@ -284,7 +284,7 @@ export function Chat({
 }: {
 	chatId: string;
 	title: string;
-	initialMessages: LhMessage[];
+	initialMessages: SessionViewMessage[];
 	/** Memory-only settlement notice supplied on reopening. */
 	initialError?: string;
 	/** The session kind (practice sessions, owner 2026-10-04): practice
@@ -305,6 +305,7 @@ export function Chat({
 	 *  only decides whether the pill rides the composer. */
 	initialConfigured?: boolean;
 }) {
+	const initialMessages = useMemo(() => unpackSessionMessages(receivedMessages), [receivedMessages]);
 	// Reattach plumbing (background-turn runner wave): the hook holds the
 	// settled terminal's callback — a stable ref assigned below, once
 	// syncFromServer exists (refs, not closures: no stale capture).

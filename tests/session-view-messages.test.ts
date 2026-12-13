@@ -1,0 +1,81 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { fauxAssistantMessage, fauxToolCall, type ImageContent } from "@earendil-works/pi-ai";
+import { SessionModel } from "../components/session-core.ts";
+import { newAnswerResult, pendingQuestionOf, toLlmMessages, type LhMessage } from "../src/core/native-messages.ts";
+import { dismissedAnswer } from "../src/core/question-core.ts";
+import { packSessionMessages, SESSION_VIEW_MEDIA_TYPE, unpackSessionMessages } from "../src/core/session-view-messages.ts";
+
+const image = (data: string): ImageContent => ({ type: "image", mimeType: "image/png", data });
+const answer = { ...dismissedAnswer("ask", "Why?"), dismissed: false, text: "Because" };
+
+test("session images round-trip in content order without changing other blocks or replay", () => {
+	const [a, b, c] = [image("YWJj"), image("ZGVm"), image("Z2hp")] as const;
+	const result = newAnswerResult("call", "ask_user_question", {
+		...answer, images: { answer: [a], thinking: [b], readingThinking: [c] },
+	});
+	const unmatched = { ...a, mimeType: "image/gif" };
+	const extra = { ...b, note: "preserve" };
+	result.content.push(unmatched, extra, c);
+	const plugin = {
+		...result, id: "plugin-result", toolName: "plugin_code",
+		lhQuestionOccurrence: { messageId: "pose", contentIndex: 0, toolCallId: "call", toolName: "plugin_code" },
+	};
+	const other = { ...result, id: "unrelated", toolName: "read_file" };
+	const before = JSON.stringify([result, plugin, other]);
+	const packed = packSessionMessages([result, plugin, other]);
+	for (const item of packed.slice(0, 2)) {
+		assert.ok(item.role === "toolResult");
+		assert.deepEqual(item.content.filter(block => typeof block === "number"), [0, 1, 2, 2]);
+		assert.deepEqual(item.content.slice(-3, -1), [unmatched, extra]);
+	}
+	assert.equal(packed[2], other);
+	assert.equal(JSON.stringify([result, plugin, other]), before);
+	const restored = unpackSessionMessages(JSON.parse(JSON.stringify(packed)));
+	assert.deepEqual(restored, JSON.parse(before));
+	assert.deepEqual(toLlmMessages(restored), toLlmMessages(JSON.parse(before)));
+	assert.throws(() => unpackSessionMessages([{ ...result, content: [99] }]), /Missing session image/);
+});
+
+test("only an opted-in refresh sends one copy; adoption restores the same pending question", async t => {
+	const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "lh-session-image-"));
+	t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
+	process.env.LH_DATA_DIR = scratch;
+	process.env.LH_AUTH_FILE = path.join(scratch, "empty-auth.json");
+	fs.writeFileSync(process.env.LH_AUTH_FILE, "{}", { mode: 0o600 });
+	const { chatStore } = await import("../src/store/chats.ts");
+	const { GET } = await import("../app/api/chats/[id]/route.ts");
+	const { id } = chatStore.createChat("synthetic image");
+	const data = Buffer.alloc(512 * 1024, 17).toString("base64");
+	const pose = (call: string): LhMessage => ({
+		...fauxAssistantMessage([fauxToolCall("ask_user_question", { question: "Why?", mode: "text" }, { id: call })], { stopReason: "toolUse" }),
+		id: `pose-${call}`,
+	}) as LhMessage;
+	const result = newAnswerResult("answered", "ask_user_question", { ...answer, images: { answer: [image(data)] } });
+	chatStore.saveMessages(id, [pose("answered"), result, pose("pending")]);
+	const file = path.join(scratch, "chats", `${id}.json`);
+	const before = fs.readFileSync(file, "utf8");
+	const read = (req: Request) => GET(req, { params: Promise.resolve({ id }) });
+	const ordinary = await read(new Request(`http://localhost/api/chats/${id}`));
+	const full = await ordinary.text();
+	assert.equal(full.split(data).length - 1, 2);
+	const original = JSON.parse(full);
+	assert.deepEqual(original.messages, chatStore.getChat(id)!.messages);
+	const model = new SessionModel({ chatId: id, initialMessages: [], fetch: async (url, init) => {
+		const response = await read(new Request(`http://localhost${url}`, init));
+		assert.equal(response.headers.get("content-type"), SESSION_VIEW_MEDIA_TYPE);
+		assert.equal(response.headers.get("vary"), "Accept");
+		const view = await response.clone().text();
+		assert.equal(view.split(data).length - 1, 1);
+		assert.ok(Buffer.byteLength(full) - Buffer.byteLength(view) >= data.length);
+		return response;
+	} });
+	const record = await model.readRecord();
+	assert.deepEqual(record, original);
+	assert.deepEqual(model.getState().nativeMessages, original.messages);
+	assert.equal(pendingQuestionOf(model.getState().nativeMessages)?.toolCallId, "pending");
+	assert.equal(fs.readFileSync(file, "utf8"), before);
+});
