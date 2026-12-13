@@ -268,7 +268,24 @@ body {
    the whole list right as a block. Unlayered CSS beats the utility
    layer; :where keeps specificity zero. */
 .lh-prose :where(ul, ol) {
-	padding-left: 1.5rem;
+	padding-inline-start: 1.5rem;
+}
+/* Nested lists: streamdown's [li_&]:pl-6 is physical (left). In an RTL list
+   the indent must be on the right. :dir() resolves dir="auto" per element. */
+.lh-prose :where(li ul, li ol):dir(rtl) {
+	padding-left: 0;
+	padding-inline-start: 1.5rem;
+}
+
+/* Bidi (Hebrew): each text block takes its own direction from dir="auto"
+   (components/md-bidi.ts). Inline math is an isolate so an equation never
+   reorders the Hebrew words around it, and stays LTR inside. */
+.lh-prose .katex {
+	unicode-bidi: isolate;
+	direction: ltr;
+}
+.lh-prose .katex-display {
+	direction: ltr;
 }
 
 /* Markdown headings render at the font's BLACK weight (owner ask,
