@@ -21,7 +21,7 @@ import { rejectAntigravityStream } from "../src/agent/antigravity/provider.ts";
 const model = modelFromAntigravityOffer({ id: "gemini-4-neon", name: "Gemini Neon" });
 const offer = { configOptions: [{ id: "model", type: "select", currentValue: model.id, options: [{ value: model.id, name: model.name }] }] };
 type Request = { id?: number; method: string; params?: Record<string, unknown> };
-function fakeAgy(handle: (message: Request, respond: (result: unknown, id?: number) => void, update: (update: unknown, sessionId?: string) => void) => void | Promise<void>, sessionId = "native-session", initialize = true, capabilities: object = { mcpCapabilities: { http: true }, sessionCapabilities: { resume: {}, close: {} } }, list = true, version = "1.5.28", faults: { earlyCall?: "valid" | "missing-id"; closeResponse?: unknown; closeFault?: "eof" | "timeout" | "error"; cancelFault?: "eof" | "error"; lateCloseUpdate?: boolean; eofAfterPrompt?: boolean; stubborn?: boolean } = {}) {
+function fakeAgy(handle: (message: Request, respond: (result: unknown, id?: number) => void, update: (update: unknown, sessionId?: string) => void) => void | Promise<void>, sessionId = "native-session", initialize = true, capabilities: object = { mcpCapabilities: { http: true }, sessionCapabilities: { resume: {}, close: {} } }, list = true, version = "1.5.28", faults: { earlyCall?: "valid" | "missing-id"; closeResponse?: unknown; closeFault?: "eof" | "timeout" | "error"; cancelFault?: "eof" | "error"; lateCloseUpdate?: boolean; eofAfterPrompt?: boolean; stubborn?: boolean; initialConfigOptions?: readonly object[] } = {}) {
 	const observed: Request[] = [];
 	const events = new EventEmitter();
 	let processes = 0;
@@ -70,7 +70,7 @@ function fakeAgy(handle: (message: Request, respond: (result: unknown, id?: numb
 						assert.ok(Array.isArray((await response.json()).result?.tools));
 					}
 				}
-				if (message.method === "session/new") respond({ sessionId, ...offer });
+				if (message.method === "session/new") respond({ sessionId, configOptions: faults.initialConfigOptions ?? offer.configOptions });
 				else if (message.method === "session/close") {
 					settlement.push("close-request");
 					if (faults.lateCloseUpdate) update(text("late during close"));
@@ -94,6 +94,39 @@ const user = (content: string): AgentMessage => ({ role: "user", timestamp: Date
 const text = (text: string) => ({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
 const transcript = (messages: readonly AgentMessage[]) => messages.filter(message => message.role !== "system");
 const prompts = (fixture: ReturnType<typeof fakeAgy>) => fixture.observed.filter(request => request.method === "session/prompt");
+
+for (const [label, setting, currentValue, requested] of [
+	["permission mode", "mode", "yolo", "default"],
+	["thinking level", "effort", "high", "off"],
+] as const) {
+	test(`rejects model drift in the ${label} ACK before sending a prompt`, { timeout: 5000 }, async () => {
+		const option = { id: setting, type: "select", currentValue, options: [{ value: currentValue }, { value: requested }] };
+		const fixture = fakeAgy((message, respond, update) => {
+			if (message.method === "session/set_config_option") {
+				assert.deepEqual(message.params, { sessionId: "native-session", configId: setting, value: requested });
+				respond({ configOptions: [
+					{ ...offer.configOptions[0]!, currentValue: "unexpected-model" },
+					{ ...option, currentValue: requested },
+				] });
+			}
+			if (message.method === "session/prompt") {
+				update(text("Unexpected inference"));
+				respond({ stopReason: "end_turn" });
+			}
+		}, "native-session", true, undefined, false, undefined, { initialConfigOptions: [...offer.configOptions, option] });
+		const dispatched: (readonly AgentMessage[])[] = [];
+		const wrapped = agent({ runAcp: fixture.run, onPromptDispatched: messages => dispatched.push(messages) });
+		await wrapped.prompt("Synthetic learner input");
+		await wrapped.waitForIdle();
+		assert.ok(fixture.observed.some(request => request.method === "session/set_config_option"), "exercise the configuration ACK");
+		assert.equal(prompts(fixture).length, 0);
+		assert.deepEqual(dispatched, []);
+		const final = wrapped.state.messages.at(-1);
+		assert.ok(final?.role === "assistant" && final.stopReason === "error");
+		assert.match(final.errorMessage ?? "", /did not confirm the selected model/);
+		assert.equal(fixture.killed(), 1);
+	});
+}
 
 // AGY native steer: original request's response ends only that request, not
 // the run. Await listeners and expose the same state/signal/queue contract.
