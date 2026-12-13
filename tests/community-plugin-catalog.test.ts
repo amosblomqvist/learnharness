@@ -1,20 +1,24 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import fsDefault, * as fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import * as path from "node:path";
 import { tmpdir } from "node:os";
 import { test, type TestContext } from "node:test";
 import { crc32, deflateRawSync } from "node:zlib";
-import { COMMUNITY_FEED_URL, COMMUNITY_README_IMAGE_LIMIT, COMMUNITY_README_LIMIT, COMMUNITY_README_MARKDOWN_LIMIT, communityReadmeAsset, communityReadmeImagePath, communityRepositoryFile, communityListingReport, compatibleCommunityRelease, parseCommunityFeed, parseCommunityReadme, type CommunityRelease } from "../src/core/community-catalog.ts";
+import { COMMUNITY_FEED_URL, COMMUNITY_README_IMAGE_LIMIT, COMMUNITY_README_LIMIT, COMMUNITY_README_MARKDOWN_LIMIT, communityReadmeAsset, communityReadmeImagePath, communityRepositoryFile, communityListingReport, communityReleaseAsset, compatibleCommunityRelease, parseCommunityFeed, parseCommunityReadme, type CommunityRelease } from "../src/core/community-catalog.ts";
 import { createCommunityPluginCatalog } from "../src/server/community-plugin-catalog.ts";
 import { communityReadmeReferences } from "../src/server/community-readme-references.ts";
 import { createPluginHost, type PluginHostDependencies } from "../src/server/plugin-host.ts";
 import { createPluginTransport } from "../src/server/plugin-transport.ts";
 import { readCommunityPluginZip } from "../src/server/community-plugin-zip.ts";
+import { verifyCommunityPluginPackage } from "../src/server/community-plugin-package.ts";
 import { publishCatalogFiles, removeCatalogFiles } from "../src/server/community-plugin-files.ts";
 import coreIds from "../core-plugins.json";
 import { recoverPluginTaskRecords } from "../src/store/plugin-task-records.ts";
+import { communityReleaseAsset as releaseAsset080, compatibleCommunityRelease as compatibleRelease080, parseCommunityFeed as parseFeed080 } from "./fixtures/community-catalog-v0.8.0/community-catalog.ts";
 
 const id = "fixture-plugin", repo = "example/fixture-plugin";
 const manifest = (version: string, extra = {}) => JSON.stringify({ id, version, name: "Fixture plugin", minAppVersion: "0.7.0", apiVersion: 1, backend: "backend.cjs", main: "main.js", ...extra });
@@ -62,6 +66,7 @@ function fixture(t: TestContext) {
 	t.after(async () => { await Promise.all([...hosts].map(h => h.dispose())); fs.rmSync(root, { recursive: true, force: true }); });
 	let bytes: Buffer = build();
 	let current: CommunityRelease = release(bytes), delisted = false;
+	let downloadCount: unknown, releaseIcon: unknown;
 	let assetResponse: Response | undefined, readmeResponse: Response | undefined, imageResponse: Response | undefined;
 	const snapshot = { repository: repo, commit: "a".repeat(40), path: "README.md", markdown: "# Fixture README\n\n![Screenshot](screenshot.png)" };
 	const fetched: string[] = [];
@@ -69,7 +74,7 @@ function fixture(t: TestContext) {
 		const url = String(input); fetched.push(url);
 		assert.equal(options?.credentials, "omit");
 		assert.equal(options?.redirect, "manual");
-		if (url === COMMUNITY_FEED_URL) return Response.json({ schemaVersion: 1, plugins: delisted ? [] : [{ id, name: "Fixture plugin", author: "Example", description: "A test fixture", repository: repo, releases: [current] }] });
+		if (url === COMMUNITY_FEED_URL) return Response.json({ schemaVersion: 1, plugins: delisted ? [] : [{ id, name: "Fixture plugin", author: "Example", description: "A test fixture", repository: repo, downloadCount, releases: [{ ...current, icon: releaseIcon }] }] });
 		if (url === communityReadmeAsset(id, current.sha256)) return readmeResponse ?? Response.json(snapshot);
 		if (current.readme && url === communityRepositoryFile(repo, current.readme.commit, current.readme.path)) return readmeResponse ?? new Response(snapshot.markdown);
 		if (current.readme && url === communityRepositoryFile(repo, current.readme.commit, "docs/screenshot.png")) return imageResponse ?? new Response(Uint8Array.from(png));
@@ -84,6 +89,8 @@ function fixture(t: TestContext) {
 		uninstall(revision = host.list().find(p => p.id === id)?.revision ?? "a".repeat(64), repository = repo) { return catalog.uninstall(id, new Request(request(), { method: "DELETE", body: JSON.stringify({ revision, repository }) })); },
 		setBuild(zipBytes: Buffer, version?: string) { bytes = zipBytes; current = release(bytes, version); },
 		setResponse(response?: Response) { assetResponse = response; }, delist() { delisted = true; },
+		setDownloadCount(value: unknown) { downloadCount = value; },
+		setReleaseIcon(value: unknown) { releaseIcon = value; },
 		readme(sha256 = current.sha256, pluginId = id) { return catalog.readme(pluginId, new Request(`${request().url}/${pluginId}?sha256=${sha256}`)); },
 		setReadme(response?: Response) { readmeResponse = response; }, snapshot,
 		pinReadme(commit = snapshot.commit, path = "docs/README.md") { current = { ...current, readme: { commit, path } }; },
@@ -106,6 +113,59 @@ test("compatible release selection and listing reports work without a local cata
 	assert.throws(() => parseCommunityFeed({ schemaVersion: 1, plugins: [{ ...listing, repository: "../bad" }] }));
 	assert.throws(() => parseCommunityFeed({ schemaVersion: 1, plugins: [listing, listing] }));
 	assert.throws(() => parseCommunityFeed({ schemaVersion: 1, plugins: [{ ...listing, id: coreIds[0] }] }, coreIds));
+});
+
+test("download count is advisory: only nonnegative safe integers survive parsing", () => {
+	const listing = { id, repository: repo, name: "Fixture", author: "Example", description: "Fixture", releases: [release(build())] };
+	const parse = (downloadCount: unknown) => parseCommunityFeed({ schemaVersion: 1, plugins: [{ ...listing, downloadCount }] }).plugins[0];
+	for (const count of [0, 1, 1500, Number.MAX_SAFE_INTEGER]) assert.deepEqual(parse(count), { ...listing, downloadCount: count });
+	for (const count of [undefined, null, false, "1500", {}, [], -1, 1.5, Number.MAX_SAFE_INTEGER + 1, Infinity, NaN]) assert.deepEqual(parse(count), listing);
+});
+
+test("release icons are advisory: bounded Lucide names survive, but malformed values do not invalidate releases", () => {
+	const candidate = release(build());
+	const listing = { id, repository: repo, name: "Fixture", author: "Example", description: "Fixture" };
+	const parse = (icon: unknown) => parseCommunityFeed({ schemaVersion: 1, plugins: [{ ...listing, releases: [{ ...candidate, icon }] }] }).plugins[0]!.releases[0];
+	for (const name of ["book-open", "unknown-next-pack-icon", "x".repeat(64)]) assert.deepEqual(parse(name), { ...candidate, icon: name });
+	for (const invalid of [undefined, null, 1, {}, "", "BookOpen", "book-open\n", " book-open", "book--open", "x".repeat(65), "https://example.invalid/icon.svg", "<svg />"]) assert.deepEqual(parse(invalid), candidate);
+});
+
+test("the released 0.8.0 consumer ignores advisory metadata and keeps the same compatible release and pins", () => {
+	const pinned = { ...release(build()), readme: { commit: "b".repeat(40), path: "docs/README.md" } };
+	const future = { ...release(build("2.0.0"), "2.0.0"), minAppVersion: "1.0.0" };
+	const listing = { id, repository: repo, name: "Fixture", author: "Example", description: "Fixture", releases: [future, pinned] };
+	const decorated = { ...pinned, icon: "book-open" };
+	const feed = { schemaVersion: 1, plugins: [{ ...listing, downloadCount: 1234, releases: [{ ...future, icon: "telescope" }, decorated] }] };
+	const old = parseFeed080(feed).plugins[0]!;
+	const current = parseCommunityFeed(feed).plugins[0]!;
+	assert.deepEqual(old, listing);
+	assert.deepEqual(current, feed.plugins[0]);
+	const oldRelease = compatibleRelease080(old, "0.8.0", 1)!;
+	const currentRelease = compatibleCommunityRelease(current, "0.8.0", 1)!;
+	assert.deepEqual(oldRelease, pinned);
+	assert.deepEqual(currentRelease, decorated);
+	assert.equal(communityReleaseAsset(current, currentRelease), releaseAsset080(old, oldRelease));
+});
+
+test("Browse offers advisory metadata without changing install admission or ZIP selection", async t => {
+	const f = fixture(t);
+	f.setBuild(build("1.0.0", "", [], manifest("1.0.0", { icon: "graduation-cap" })));
+	f.setDownloadCount(0);
+	f.setReleaseIcon("book-open");
+	assert.equal((await f.browse()).status, 409);
+	assert.deepEqual(f.fetched, []);
+	await f.host.setCommunityEnabled(true);
+	const { body } = await f.browse();
+	assert.equal(body.offers[0].listing.downloadCount, 0);
+	assert.equal(body.offers[0].release.icon, "book-open");
+	assert.equal(body.offers[0].action, "Install");
+	f.setDownloadCount("malformed");
+	f.setReleaseIcon("https://example.invalid/icon.svg");
+	assert.equal((await f.install()).status, 200);
+	assert.deepEqual(f.fetched, [COMMUNITY_FEED_URL, COMMUNITY_FEED_URL, `https://github.com/${repo}/releases/download/v1.0.0/fixture.zip`]);
+	const installed = f.host.list().find(plugin => plugin.id === id);
+	assert.equal(installed?.enabled, false);
+	assert.equal(installed?.manifest?.icon, "graduation-cap", "the ZIP manifest, not the feed icon, is installed");
 });
 
 test("README is fetched only for the chosen compatible release from the website; failures are isolated", async t => {
@@ -439,10 +499,19 @@ test("bad feed selection, partial data, unexpected redirects and invalid package
 	const f = fixture(t); await f.host.setCommunityEnabled(true);
 	assert.equal((await f.install("Install", "0".repeat(64))).status, 409);
 	assert.deepEqual(f.fetched, [COMMUNITY_FEED_URL]);
-	f.setResponse(new Response("partial")); assert.equal((await f.install()).status, 409);
+	f.setResponse(new Response("partial"));
+	const badChecksum = await f.install();
+	assert.equal(badChecksum.status, 409);
+	assert.deepEqual(await badChecksum.json(), { error: "The release ZIP does not match the catalog checksum. No plugin files changed." });
 	f.setResponse(new Response(null, { status: 302, headers: { location: "https://example.invalid/artifact" } })); assert.equal((await f.install()).status, 503);
-	f.setResponse(); f.setBuild(build("1.0.0", "", [], manifest("2.0.0"))); assert.equal((await f.install()).status, 409);
-	f.setBuild(build("1.0.0", "", [], manifest("1.0.0", { main: "missing.js" }))); assert.equal((await f.install()).status, 409);
+	f.setResponse(); f.setBuild(build("1.0.0", "", [], manifest("2.0.0")));
+	const badVersion = await f.install();
+	assert.equal(badVersion.status, 409);
+	assert.deepEqual(await badVersion.json(), { error: "Cannot install this package: Manifest does not match the catalog release. No plugin files changed." });
+	f.setBuild(build("1.0.0", "", [], manifest("1.0.0", { main: "missing.js" })));
+	const missingEntry = await f.install();
+	assert.equal(missingEntry.status, 409);
+	assert.deepEqual(await missingEntry.json(), { error: "Cannot install this package: Missing or empty build file: missing.js. No plugin files changed." });
 	assert.equal(fs.existsSync(path.join(f.directory, id)), false);
 	f.setBuild(build()); assert.equal((await f.install()).status, 200);
 	f.setBuild(build("1.1.0"), "1.1.0");
@@ -472,6 +541,75 @@ test("ZIP reader admits documented builds but rejects invalid paths, conflicting
 		assert.throws(() => readCommunityPluginZip(build("1.0.0", "", [entry]), id), /Invalid plugin ZIP/);
 	}
 	const bytes = build(); assert.throws(() => readCommunityPluginZip(bytes.subarray(0, -1), id), /missing directory/);
+});
+
+test("generated website verifier shares package acceptance, metadata, errors and exact install files", async t => {
+	const site = fs.mkdtempSync(path.join(tmpdir(), "lh-catalog-sync-"));
+	t.after(() => fs.rmSync(site, { recursive: true, force: true }));
+	fs.writeFileSync(path.join(site, "wrangler.jsonc"), JSON.stringify({ name: "learnharness-web" }));
+	fs.writeFileSync(path.join(site, "package.json"), JSON.stringify({ type: "module" }));
+	const candidate = { ...release(build()), icon: "book-open" };
+	const listing = { id, repository: repo, name: "Fixture", author: "Example", description: "Fixture", downloadCount: 0, releases: [candidate] };
+	const publicFeed = JSON.stringify({ schemaVersion: 1, plugins: [listing] });
+	fs.writeFileSync(path.join(site, "community-plugins.json"), publicFeed);
+	const runSync = (...args: string[]) => spawnSync(process.execPath, ["--import", "tsx", fileURLToPath(new URL("../scripts/sync-community-catalog.ts", import.meta.url)), ...args, site], { encoding: "utf8" });
+	const sync = (...args: string[]) => {
+		const result = runSync(...args);
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+	};
+	sync(); sync("--check");
+	for (const name of ["plugins/catalog/package-verifier.js", "plugins/catalog/plugin-icon.js", "plugins/catalog-contract.js"]) {
+		const artifact = path.join(site, name);
+		const original = fs.readFileSync(artifact, "utf8");
+		const drifted = `${original}\n// Local drift\n`;
+		const assertDrift = () => {
+			const result = runSync("--check");
+			assert.notEqual(result.status, 0);
+			assert.ok(result.stderr.includes(`Website catalog artifact is out of sync: ${name}`));
+		};
+		fs.writeFileSync(artifact, drifted);
+		assertDrift();
+		assert.equal(fs.readFileSync(artifact, "utf8"), drifted, "check never repairs an artifact");
+		fs.rmSync(artifact);
+		assertDrift();
+		assert.equal(fs.existsSync(artifact), false, "check never creates a missing artifact");
+		sync(); sync("--check");
+		assert.equal(fs.readFileSync(artifact, "utf8"), original);
+	}
+	assert.equal(fs.readFileSync(path.join(site, "community-plugins.json"), "utf8"), publicFeed);
+	const { parseWebsiteCommunityFeed }: { parseWebsiteCommunityFeed: (value: unknown) => ReturnType<typeof parseCommunityFeed> } = await import(pathToFileURL(path.join(site, "plugins/catalog-contract.js")).href);
+	assert.deepEqual(parseWebsiteCommunityFeed(JSON.parse(publicFeed)).plugins, [listing]);
+	const malformedFeed = { schemaVersion: 1, plugins: [{ ...listing, downloadCount: "unknown", releases: [{ ...candidate, icon: "book-open\n" }] }] };
+	assert.deepEqual(parseWebsiteCommunityFeed(malformedFeed), parseCommunityFeed(malformedFeed, coreIds));
+	assert.throws(() => parseWebsiteCommunityFeed({ schemaVersion: 1, plugins: [{ ...listing, id: coreIds[0] }] }), /Invalid community catalog listing/);
+	const generated: { verifyCommunityPluginPackage: typeof verifyCommunityPluginPackage } = await import(pathToFileURL(path.join(site, "plugins/catalog/package-verifier.js")).href);
+	const valid = (prefix = "", fields = {}) => zip([[`${prefix}manifest.json`, manifest("1.0.0", { backend: undefined, ...fields })], [`${prefix}main.js`, "// inert fixture"], [`${prefix}assets/example.txt`, "asset"], [`${prefix}docs/example.txt`, "documentation"]]);
+	const root = valid(), wrapped = valid(`${id}/dist/`);
+	const outcomes = [verifyCommunityPluginPackage, generated.verifyCommunityPluginPackage];
+	for (const verify of outcomes) {
+		for (const bytes of [root, wrapped]) {
+			const candidate = verify(bytes, { expectedVersion: "1.0.0" });
+			assert.equal(candidate.manifest.id, id);
+			assert.equal(candidate.sha256, release(bytes).sha256);
+			assert.deepEqual(candidate.files, readCommunityPluginZip(bytes, id));
+			assert.deepEqual([...candidate.files.keys()], ["manifest.json", "main.js", "assets/example.txt"]);
+			assert.deepEqual(verify(bytes, { expectedId: id, expectedVersion: "1.0.0", expectedApiVersion: 1, expectedMinAppVersion: "0.7.0", expectedSha256: candidate.sha256, appVersion: "0.7.0" }), candidate);
+		}
+		assert.equal(verify(valid("", { icon: "unknown-next-pack-icon" }), {}).manifest.icon, "unknown-next-pack-icon");
+		assert.equal(verify(valid("", { icon: "book-open\n" }), {}).manifest.icon, undefined);
+		const future = valid("", { minAppVersion: "2.0.0" });
+		assert.equal(verify(future, {}).manifest.minAppVersion, "2.0.0");
+		assert.throws(() => verify(future, { appVersion: "0.7.0" }), /Requires LearnHarness 2.0.0/);
+		assert.throws(() => verify(valid("", { apiVersion: 2 }), {}), /Unsupported plugin apiVersion/);
+		assert.throws(() => verify(valid("", { main: "missing.js" }), {}), /Missing or empty build file: missing.js/);
+		assert.throws(() => verify(valid("other-plugin/dist/"), {}), /Plugin id must match/);
+		assert.throws(() => verify(root, { expectedVersion: "2.0.0" }), /Manifest does not match the catalog release/);
+		assert.throws(() => verify(root, { expectedSha256: "0".repeat(64) }), /does not match the catalog checksum/);
+		assert.throws(() => verify(zip([["manifest.json", "not JSON"]]), {}), SyntaxError);
+		const ambiguous = zip([["manifest.json", manifest("1.0.0", { backend: undefined })], ["main.js", "// inert fixture"], ["other-plugin/dist/manifest.json", manifest("1.0.0", { id: "other-plugin" })]]);
+		assert.throws(() => verify(ambiguous, {}), /expected one built manifest/);
+		assert.equal(verify(ambiguous, { expectedId: id }).manifest.id, id, "known-ID mode preserves existing install layout selection");
+	}
 });
 
 test("staged publication rolls back the old build if state commit fails", t => {

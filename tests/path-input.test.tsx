@@ -243,9 +243,9 @@ async function fixture(initial: string, singleLine = false, commands?: readonly 
 
 function testCommands(actions: string[]): SlashCommand[] {
 	return [
-		{ id: "compact", description: "Compact history", disabled: true, disabledReason: "Turn in progress", run: () => actions.push("compact") },
-		{ id: "hint", description: "Request a hint", run: () => actions.push("hint") },
-		{ id: "settings", description: "Open settings", run: () => actions.push("settings") },
+		{ id: "plan", description: "Open the session plan", disabled: true, disabledReason: "No session plan yet.", run: () => actions.push("plan") },
+		{ id: "side", description: "Open a side conversation", run: () => actions.push("side") },
+		{ id: "next", description: "Start the next practice problem", run: () => actions.push("next") },
 	];
 }
 
@@ -257,21 +257,21 @@ test("slash listbox stays anchored to the focused editor and consumes arrows, co
 	assert.equal(list.parentElement, f.doc.body, "menu escapes the editor's scrolling box");
 	assert.equal(f.root.getAttribute("role"), "combobox");
 	assert.equal(f.root.getAttribute("aria-expanded"), "true");
-	assert.match(list.querySelector('[aria-disabled="true"]')?.textContent ?? "", /Turn in progress/);
+	assert.match(list.querySelector('[aria-disabled="true"]')?.textContent ?? "", /No session plan yet/);
 	const activeOption = () => f.doc.getElementById(f.root.getAttribute("aria-activedescendant")!)?.textContent;
-	assert.match(activeOption() ?? "", /^\/hint/);
+	assert.match(activeOption() ?? "", /^\/side/);
 	assert.equal((await f.event("keydown", { key: "ArrowDown" })).defaultPrevented, true);
-	assert.match(activeOption() ?? "", /^\/settings/);
+	assert.match(activeOption() ?? "", /^\/next/);
 	assert.equal((await f.event("keydown", { key: "ArrowDown" })).defaultPrevented, true);
-	assert.match(activeOption() ?? "", /^\/hint/, "arrow wrapping skips disabled commands");
+	assert.match(activeOption() ?? "", /^\/side/, "arrow wrapping skips disabled commands");
 	assert.equal((await f.event("keydown", { key: "Tab" })).defaultPrevented, true);
-	assert.equal(f.value, " \t/hint ");
+	assert.equal(f.value, " \t/side ");
 	assert.deepEqual(actions, []);
 	assert.equal((await f.event("keydown", { key: "Enter", altKey: true })).defaultPrevented, true);
-	assert.equal(f.value, " \t/hint ", "Alt+Enter cannot fall through as a literal submission");
+	assert.equal(f.value, " \t/side ", "Alt+Enter cannot fall through as a literal submission");
 	assert.deepEqual(actions, []);
 	assert.equal((await f.event("keydown", { key: "Enter", ctrlKey: true })).defaultPrevented, true);
-	assert.deepEqual(actions, ["hint"]);
+	assert.deepEqual(actions, ["side"]);
 	assert.equal(f.value, " \t ");
 	assert.equal(f.keys, 0, "the field's ordinary submit handler did not see any claimed key");
 	assert.equal(f.doc.activeElement, f.root);
@@ -283,7 +283,7 @@ test("slash listbox stays anchored to the focused editor and consumes arrows, co
 	assert.equal((await f.event("keydown", { key: "Enter" })).defaultPrevented, false);
 	assert.equal(f.keys, 1, "a separate Enter press uses the editor normally");
 	await f.event("keydown", { key: "z", ctrlKey: true });
-	assert.equal(f.value, " \t/hint ", "the same editor history can restore the consumed query");
+	assert.equal(f.value, " \t/side ", "the same editor history can restore the consumed query");
 });
 
 test("the slash list reopens after Backspace leaves a browser placeholder beside empty text", async () => {
@@ -313,7 +313,7 @@ test("the slash list reopens after Backspace leaves a browser placeholder beside
 
 test("slash keys take precedence over capture-time plugin and popup actions only while eligible", async () => {
 	const actions: string[] = [];
-	const f = await fixture("/h", false, testCommands(actions));
+	const f = await fixture("/s", false, testCommands(actions));
 	const controller = f.controller!;
 	let cycles = 0;
 	let submits = 0;
@@ -329,25 +329,25 @@ test("slash keys take precedence over capture-time plugin and popup actions only
 	try {
 		await act(async () => { releasePopup = controller.register({ id: "popup", kind: "popup", rootRef: { current: f.root.parentElement }, onClose: () => { popupCloses++; return "closed"; } }); });
 		await f.event("keydown", { key: "Tab" });
-		assert.equal(f.value, "/hint");
+		assert.equal(f.value, "/side");
 		assert.equal(cycles, 0);
 		await f.event("keydown", { key: "Escape" });
 		assert.equal(f.doc.querySelector('[role="listbox"]'), null);
 		assert.equal(popupCloses, 0);
 		assert.equal(f.keys, 0);
-		assert.equal(f.value, "/hint");
-		await f.nativeText("/H");
+		assert.equal(f.value, "/side");
+		await f.nativeText("/S");
 		await f.event("keydown", { key: "Enter", metaKey: true });
-		assert.deepEqual(actions, ["hint"]);
+		assert.deepEqual(actions, ["side"]);
 		assert.equal(submits, 0);
-		await f.nativeText("/set");
+		await f.nativeText("/ne");
 		const blockedOption = f.doc.querySelector<HTMLElement>('[role="option"]')!;
 		await act(async () => { releaseBlocker = controller.register({ id: "modal", kind: "modal", rootRef: { current: blocker } }); });
 		assert.equal(f.doc.querySelector('[role="listbox"]'), null);
 		await act(async () => { blockedOption.click(); });
 		await f.event("keydown", { key: "Enter" });
-		assert.deepEqual(actions, ["hint"]);
-		assert.equal(f.value, "/set");
+		assert.deepEqual(actions, ["side"]);
+		assert.equal(f.value, "/ne");
 	} finally {
 		releaseKeys();
 		await act(async () => { releaseBlocker(); releasePopup(); });
@@ -360,11 +360,11 @@ test("an unknown slash token, surrounding prose and IME respect ordinary editor 
 	assert.equal(f.doc.querySelector('[role="listbox"]'), null);
 	assert.equal((await f.event("keydown", { key: "Enter" })).defaultPrevented, false);
 	assert.equal(f.keys, 1);
-	for (const source of ["Try /hint", "/hint please", "/a/b", "`/hint`", "//hint", "\n/hint", "/hint\n"]) {
+	for (const source of ["Try /side", "/side please", "/a/b", "`/side`", "//side", "\n/side", "/side\n"]) {
 		await f.nativeText(source);
 		assert.equal(f.doc.querySelector('[role="listbox"]'), null, source);
 	}
-	await f.nativeText("/h");
+	await f.nativeText("/s");
 	assert.ok(f.doc.querySelector('[role="listbox"]'));
 	await f.event("compositionstart");
 	assert.equal(f.doc.querySelector('[role="listbox"]'), null);
@@ -374,25 +374,25 @@ test("an unknown slash token, surrounding prose and IME respect ordinary editor 
 	assert.ok(f.doc.querySelector('[role="listbox"]'));
 	await f.event("keydown", { key: "Enter", shiftKey: true });
 	await f.event("beforeinput", { inputType: "insertLineBreak" });
-	assert.equal(f.value, "/h\n");
+	assert.equal(f.value, "/s\n");
 	assert.equal(f.doc.querySelector('[role="listbox"]'), null, "newline does not immediately reopen the dismissed list");
 });
 
 test("clicking an enabled command removes only its query, and disabled rows cannot execute", async () => {
 	const actions: string[] = [];
-	const f = await fixture("/co", false, testCommands(actions));
+	const f = await fixture("/pl", false, testCommands(actions));
 	await act(async () => { f.doc.querySelector<HTMLElement>('[role="option"]')!.click(); });
 	assert.equal((await f.event("keydown", { key: "Enter" })).defaultPrevented, true);
-	assert.equal(f.value, "/co");
+	assert.equal(f.value, "/pl");
 	assert.deepEqual(actions, []);
-	await f.nativeText(" /SETTING\t");
+	await f.nativeText(" /NEXT\t");
 	await act(async () => { f.doc.querySelector<HTMLElement>('[role="option"]')!.click(); });
 	assert.equal(f.value, " \t");
-	assert.deepEqual(actions, ["settings"]);
+	assert.deepEqual(actions, ["next"]);
 });
 
 test("an already focused field opens its slash list when the provider supplies commands", async () => {
-	const f = await fixture("/h", false, []);
+	const f = await fixture("/s", false, []);
 	assert.equal(f.doc.querySelector('[role="listbox"]'), null);
 	await f.provideCommands(testCommands([]));
 	assert.ok(f.doc.querySelector('[role="listbox"]'));
@@ -400,11 +400,11 @@ test("an already focused field opens its slash list when the provider supplies c
 });
 
 test("single-line and unprovided PathInputs keep slash text as ordinary input", async () => {
-	const f = await fixture("/hint", true, testCommands([]));
+	const f = await fixture("/side", true, testCommands([]));
 	assert.equal(f.doc.querySelector('[role="listbox"]'), null);
 	assert.equal((await f.event("keydown", { key: "Enter" })).defaultPrevented, false);
 	assert.equal(f.keys, 1);
-	assert.match(renderToStaticMarkup(<PathInput value="/hint" onValueChange={() => {}} />), /role="textbox"/);
+	assert.match(renderToStaticMarkup(<PathInput value="/side" onValueChange={() => {}} />), /role="textbox"/);
 });
 
 test("plain native edits retain the text node and browser selection without a selection write", async () => {
@@ -473,6 +473,103 @@ test("native text still materializes completed chips and normalizes a browser pa
 	assert.equal(f.value, "replacement");
 	assert.equal(f.root.firstChild?.nodeType, 3);
 	assert.equal(f.root.querySelector(`[${PATH_SOURCE_ATTRIBUTE}]`), null);
+});
+
+test("text-only repaints edit only the changed range of existing nodes, keeping spelling marks", () => {
+	// Chromium drops spelling marks on replaced text nodes and on whole-data
+	// assignment, but keeps them outside a ranged replaceData (#1033).
+	const root = editor();
+	const [chip] = renderPathInput(root, "Thiss is `/notes.pdf` misspeled");
+	const [first, host, last] = Array.from(root.childNodes);
+	const edits: unknown[][] = [];
+	const replaceData = (first as Text).replaceData.bind(first);
+	(first as Text).replaceData = (offset: number, count: number, data: string) => { edits.push([offset, count, data]); replaceData(offset, count, data); };
+
+	const [moved] = renderPathInput(root, "Thiss is not `/notes.pdf` misspeled\n");
+	assert.deepEqual(edits, [[9, 0, "not "]]);
+	assert.ok(root.childNodes[0] === first && root.childNodes[1] === host && root.childNodes[2] === last, "text nodes and chip host survive");
+	assert.ok(moved?.host === chip?.host);
+	assert.deepEqual([moved?.token.start, moved?.token.end], [13, 25]);
+	assert.equal(root.querySelectorAll(`[${PATH_CARET_ATTRIBUTE}]`).length, 1, "a trailing newline adds the caret placeholder");
+	assert.equal(readPathInput(root), "Thiss is not `/notes.pdf` misspeled\n");
+
+	renderPathInput(root, "Thiss `/notes.pdf` misspeled");
+	assert.deepEqual(edits[1], [6, 7, ""]);
+	assert.equal(root.querySelector(`[${PATH_CARET_ATTRIBUTE}]`), null);
+	assert.equal(readPathInput(root), "Thiss `/notes.pdf` misspeled");
+
+	renderPathInput(root, "Thiss misspeled");
+	assert.ok(root.firstChild !== first, "a changed chip sequence still rebuilds");
+	assert.equal(root.querySelector(`[${PATH_SOURCE_ATTRIBUTE}]`), null);
+	assert.equal(readPathInput(root), "Thiss misspeled");
+
+	// Native editing can leave a run split across adjacent text nodes.
+	const split = editor();
+	const [ab, cd] = [split.ownerDocument.createTextNode("ab"), split.ownerDocument.createTextNode("cd")];
+	split.replaceChildren(ab, cd);
+	renderPathInput(split, "ad");
+	assert.ok(split.childNodes[0] === ab && split.childNodes[1] === cd, "a split run is edited in place");
+	assert.deepEqual([ab.data, cd.data], ["a", "d"]);
+	renderPathInput(split, "a-d");
+	assert.deepEqual([ab.data, cd.data], ["a-", "d"]);
+
+	// A browser-made copy of a chip host (e.g. a drag clone) is never adopted.
+	const cloned = editor();
+	const [original] = renderPathInput(cloned, "a `/notes.pdf` b");
+	const copy = original!.host.cloneNode(true) as HTMLElement;
+	cloned.replaceChild(copy, original!.host);
+	const [fresh] = renderPathInput(cloned, "a `/notes.pdf` bc");
+	assert.ok(fresh?.host !== copy && cloned.contains(fresh!.host), "a foreign host forces a rebuild");
+	assert.equal(readPathInput(cloned), "a `/notes.pdf` bc");
+});
+
+test("Enter after typing into an empty composer keeps the browser-created text node", async () => {
+	// Chromium types beside the empty boundary node rather than into it.
+	const f = await fixture("");
+	await f.event("beforeinput", { inputType: "insertText", isComposing: false });
+	const typed = f.doc.createTextNode("Thiss is misspeled");
+	f.root.prepend(typed);
+	Object.assign(f.selection, { anchorNode: typed, anchorOffset: typed.length, focusNode: typed, focusOffset: typed.length });
+	await f.event("input", { inputType: "insertText" });
+	assert.equal(f.root.childNodes.length, 2, "the native split survives typing");
+	await f.event("beforeinput", { inputType: "insertLineBreak", isComposing: false });
+	assert.equal(f.value, "Thiss is misspeled\n");
+	assert.ok(f.root.firstChild === typed, "Enter edits the typed node instead of replacing it");
+	assert.equal(f.root.childNodes.length, 2, "the empty boundary node is dropped; only the caret placeholder follows");
+	assert.equal(readPathInput(f.root), "Thiss is misspeled\n");
+});
+
+test("Enter, paste, word deletion and undo keep the composer's text nodes, chip and caret", async () => {
+	const initial = "Thiss `/notes.pdf` is misspeled";
+	const f = await fixture(initial);
+	const first = f.root.firstChild;
+	const chip = f.root.querySelector(`[${PATH_SOURCE_ATTRIBUTE}]`)!;
+	const text = f.root.lastChild as Text;
+	function assertEdit(value: string) {
+		assert.equal(f.value, value);
+		assert.equal(readPathInput(f.root), value);
+		assert.ok(f.root.childNodes[0] === first && f.root.childNodes[1] === chip && f.root.childNodes[2] === text, "the existing text nodes and chip survive");
+		assert.deepEqual(readPathSelection(f.root), { anchor: value.length, focus: value.length });
+	}
+	f.select(initial.length);
+	await f.event("beforeinput", { inputType: "insertLineBreak", isComposing: false });
+	assertEdit(`${initial}\n`);
+	assert.equal(f.root.querySelectorAll(`[${PATH_CARET_ATTRIBUTE}]`).length, 1);
+
+	await f.event("paste", { clipboardData: { getData: (type: string) => type === "text/plain" ? "pasted" : "" } });
+	assertEdit(`${initial}\npasted`);
+	assert.equal(f.root.querySelector(`[${PATH_CARET_ATTRIBUTE}]`), null);
+
+	await f.event("beforeinput", {
+		inputType: "deleteWordBackward", isComposing: false,
+		getTargetRanges: () => [{ startContainer: text, startOffset: text.length - "pasted".length, endContainer: text, endOffset: text.length }],
+	});
+	assertEdit(`${initial}\n`);
+	assert.equal(f.root.querySelectorAll(`[${PATH_CARET_ATTRIBUTE}]`).length, 1);
+
+	await f.event("keydown", { key: "z", metaKey: true });
+	assertEdit(`${initial}\npasted`);
+	assert.equal(f.root.querySelector(`[${PATH_CARET_ATTRIBUTE}]`), null);
 });
 
 test("native typing, token insertion/deletion and undo/redo share one history", async () => {
@@ -693,6 +790,92 @@ test("external dictation append/reset and drop at an unfocused saved selection",
 	assert.equal(readPathInput(f.root), "");
 	await f.event("keydown", { key: "z", ctrlKey: true });
 	assert.equal(f.value, "");
+});
+
+test("unfocused dictation appends wait for focus, then place the caret at the end", async () => {
+	const f = await fixture("one two  ");
+	f.select(3);
+	const elsewhere = f.doc.getElementById("elsewhere")!;
+	elsewhere.focus();
+	const selectionWrites = f.selection.writes;
+	await f.external("one two spoken");
+	await f.external("one two spoken again");
+	assert.equal(f.doc.activeElement, elsewhere, "question dictation must not steal focus");
+	assert.equal(f.selection.writes, selectionWrites);
+	f.root.focus();
+	// Native Tab/programmatic focus may initially put the selection at zero.
+	restorePathSelection(f.root, { anchor: 0, focus: 0 });
+	await f.event("focus");
+	assert.deepEqual(readPathSelection(f.root), { anchor: f.value.length, focus: f.value.length });
+	await f.event("keydown", { key: "z", ctrlKey: true });
+	assert.equal(f.value, "one two spoken");
+	await f.event("keydown", { key: "z", ctrlKey: true });
+	assert.equal(f.value, "one two  ");
+});
+
+test("first dictation into an empty field moves the caret only on the next keyboard focus", async () => {
+	const f = await fixture("");
+	const elsewhere = f.doc.getElementById("elsewhere")!;
+	elsewhere.focus();
+	const selectionWrites = f.selection.writes;
+	await f.external("dictated phrase");
+	assert.equal(f.doc.activeElement, elsewhere);
+	assert.equal(f.selection.writes, selectionWrites);
+	f.root.focus();
+	restorePathSelection(f.root, { anchor: 0, focus: 0 });
+	await f.event("focus");
+	assert.deepEqual(readPathSelection(f.root), { anchor: f.value.length, focus: f.value.length });
+
+	// Subsequent focus without another append leaves the browser's caret alone.
+	f.select(4);
+	elsewhere.focus();
+	f.root.focus();
+	restorePathSelection(f.root, { anchor: 2, focus: 2 });
+	await f.event("focus");
+	assert.deepEqual(readPathSelection(f.root), { anchor: 2, focus: 2 });
+});
+
+test("ordinary controlled prefix changes preserve selection behavior and undo history", async () => {
+	const f = await fixture("draft");
+	f.select(3, 1);
+	await f.external("drafted");
+	assert.deepEqual(readPathSelection(f.root), { anchor: 3, focus: 1 });
+	const elsewhere = f.doc.getElementById("elsewhere")!;
+	elsewhere.focus();
+	const selectionWrites = f.selection.writes;
+	await f.external("draftedly");
+	assert.equal(f.doc.activeElement, elsewhere);
+	assert.equal(f.selection.writes, selectionWrites);
+	f.root.focus();
+	restorePathSelection(f.root, { anchor: 1, focus: 1 });
+	await f.event("focus");
+	assert.deepEqual(readPathSelection(f.root), { anchor: 1, focus: 1 }, "a prefix alone is not enough to imply dictation");
+	await f.event("keydown", { key: "z", ctrlKey: true });
+	assert.equal(f.value, "drafted");
+	assert.deepEqual(readPathSelection(f.root), { anchor: 3, focus: 1 });
+	await f.event("keydown", { key: "z", ctrlKey: true });
+	assert.equal(f.value, "draft");
+	assert.deepEqual(readPathSelection(f.root), { anchor: 3, focus: 1 });
+});
+
+test("mouse caret placement and controlled resets do not inherit an old dictation caret", async () => {
+	const f = await fixture("one two");
+	const elsewhere = f.doc.getElementById("elsewhere")!;
+	f.select(3);
+	elsewhere.focus();
+	await f.external("one two spoken");
+	await f.event("pointerdown");
+	f.root.focus();
+	restorePathSelection(f.root, { anchor: 1, focus: 1 });
+	await f.event("focus");
+	assert.deepEqual(readPathSelection(f.root), { anchor: 1, focus: 1 });
+	elsewhere.focus();
+	await f.external("one two spoken again");
+	await f.external("Another draft");
+	f.root.focus();
+	restorePathSelection(f.root, { anchor: 0, focus: 0 });
+	await f.event("focus");
+	assert.deepEqual(readPathSelection(f.root), { anchor: 0, focus: 0 });
 });
 
 test("plaintext paste ignores HTML and copy/cut use full token source in either direction", async () => {
