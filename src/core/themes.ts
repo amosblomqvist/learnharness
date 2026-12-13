@@ -302,12 +302,12 @@ export const BUILTIN_THEMES: readonly Theme[] = [
 		error: "#c43d3d", success: "#35785a", warning: "#b8822a",
 	}),
 	builtin("Pastel", "light", {
-		background: "#f2f0e8", surface: "#e8e6dc", text: "#4a4842", textMuted: "#8f8b80",
+		background: "#f2f0e8", surface: "#e8e6dc", text: "#4a4842", textMuted: "#8a857a",
 		accent: "#4f8a46", bold: "#4f8a46", italic: "#8a5cb5", code: "#b8623b",
 		error: "#c0533f", success: "#41723a", warning: "#b8862c",
 	}),
 	builtin("NvChad Onedark", "dark", {
-		background: "#1e222a", surface: "#282c34", text: "#abb2bf", textMuted: "#565c64",
+		background: "#1e222a", surface: "#282c34", text: "#abb2bf", textMuted: "#69717a",
 		accent: "#61afef", bold: "#c882e7", italic: "#a3b8ef", code: "#e7c787",
 		error: "#e06c75", success: "#98c379", warning: "#e7c787",
 	}),
