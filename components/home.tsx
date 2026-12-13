@@ -267,6 +267,7 @@ export function Home({
 					{mode === "teach" && <TeachingStylePicker styles={teachingStyles.styles} hiddenBuiltins={teachingStyles.hiddenBuiltins} loaded={teachingStyles.loaded} selectedId={styleId} onSelect={teachingStyles.select} reload={teachingStyles.reload} />}
 					<form
 						data-attachment-composer=""
+						data-glass="panel"
 						className="flex items-end gap-1.5 rounded-2xl border bg-card p-1.5 shadow-lg"
 					onSubmit={(e) => {
 						e.preventDefault();
@@ -311,6 +312,7 @@ export function Home({
 					<button
 						type="submit"
 						aria-label="Start session"
+						data-glass="primary"
 						disabled={(!topic.trim() && !dictation.active) || busy}
 						className="flex size-10 shrink-0 items-center justify-center rounded-(--lh-radius-2xl-in6) bg-primary text-primary-foreground transition-colors hover:opacity-90 disabled:opacity-40"
 					>
