@@ -76,6 +76,7 @@
 	--destructive: #ef4444;
 	--border: color-mix(in oklab, var(--foreground) 12%, transparent);
 	--input: color-mix(in oklab, var(--foreground) 12%, transparent);
+	--input-hover: color-mix(in oklab, var(--foreground) 19%, transparent);
 	--ring: #8d8d8d;
 	/* The theme accent (rings, toggles, the selected theme card). The
 	   shadcn --accent above is the HOVER surface, not this. */
@@ -187,6 +188,7 @@
 	--color-destructive: var(--destructive);
 	--color-border: var(--border);
 	--color-input: var(--input);
+	--color-input-hover: var(--input-hover);
 	--color-ring: var(--ring);
 	--color-line-strong: var(--lh-line-strong);
 	--color-error: var(--lh-error);
