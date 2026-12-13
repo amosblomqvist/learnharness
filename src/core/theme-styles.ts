@@ -89,7 +89,7 @@ export const THEME_STYLES: Record<ThemeStyle, StyleDef> = {
 	},
 	// Apple "Liquid Glass": larger radii, soft diffuse shadows, wide blur
 	// rungs and a spring-like ease. The translucent surfaces, specular rim
-	// and wallpaper live in app/styles/glass.css.
+	// and wallpaper live in app/glass.css.
 	glass: {
 		id: "glass",
 		name: "Glass",

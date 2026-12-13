@@ -192,7 +192,7 @@ honours the legacy `appearance.background` override
 
 ## Styles
 
-A style sets the shape of the UI: radii, border width, shadows, blur, motion and default fonts. A theme names its style in the `style` field, next to its colors. An absent or unknown id resolves to `default`. Styles live in [`src/core/theme-styles.ts`](../src/core/theme-styles.ts) (`THEME_STYLE_IDS`, `THEME_STYLES`). Today Default and Glass (Apple Liquid Glass: translucent surfaces, specular rims, large radii and soft shadows; [`app/styles/glass.css`](../app/styles/glass.css)) exist.
+A style sets the shape of the UI: radii, border width, shadows, blur, motion and default fonts. A theme names its style in the `style` field, next to its colors. An absent or unknown id resolves to `default`. Styles live in [`src/core/theme-styles.ts`](../src/core/theme-styles.ts) (`THEME_STYLE_IDS`, `THEME_STYLES`). Today Default and Glass (Apple Liquid Glass: translucent surfaces, specular rims, large radii and soft shadows; [`app/glass.css`](../app/glass.css)) exist.
 
 ### Tokens
 
