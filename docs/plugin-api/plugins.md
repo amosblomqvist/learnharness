@@ -8,6 +8,8 @@
 - [PluginActionContext](#pluginactioncontext)
 - [PluginActionPlacement](#pluginactionplacement)
 - [PluginAgentKind](#pluginagentkind)
+- [PluginAssistantAnswer](#pluginassistantanswer)
+- [PluginAssistantAnswerActionContext](#pluginassistantansweractioncontext)
 - [PluginBackendContext](#pluginbackendcontext)
 - [PluginBackendModule](#pluginbackendmodule)
 - [PluginCleanup](#plugincleanup)
@@ -121,7 +123,7 @@ run(context: PluginActionContext): void | Promise<void>;
 Public SDK type, exported as `PluginActionContext`. Import with `import type`; the SDK has no runtime exports.
 
 ```ts
-export type PluginActionContext = ({
+export type PluginActionContext = PluginAssistantAnswerActionContext | ({
     placement: "top-bar";
 } & Exclude<PluginPageActionContext, {
     surface: "app";
@@ -136,7 +138,7 @@ export type PluginActionContext = ({
 };
 ```
 
-**Related types:** [PluginPageActionContext](plugins.md#pluginpageactioncontext).
+**Related types:** [PluginAssistantAnswerActionContext](plugins.md#pluginassistantansweractioncontext), [PluginPageActionContext](plugins.md#pluginpageactioncontext).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -181,6 +183,11 @@ Registration alone never creates chrome. Each placement is explicit.
 export type PluginActionPlacement = {
     id: string;
     actionId: string;
+    location: "assistant-answer";
+    sessions: readonly ("teaching" | "practice")[];
+} | {
+    id: string;
+    actionId: string;
     location: "sidebar" | "graph";
 } | {
     id: string;
@@ -193,13 +200,17 @@ export type PluginActionPlacement = {
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
-- [id](#pluginactionplacement-id) — 2 signatures/variants
-- [actionId](#pluginactionplacement-actionid) — 2 signatures/variants
-- [location](#pluginactionplacement-location) — 2 signatures/variants
-- [sessions](#pluginactionplacement-sessions)
+- [id](#pluginactionplacement-id) — 3 signatures/variants
+- [actionId](#pluginactionplacement-actionid) — 3 signatures/variants
+- [location](#pluginactionplacement-location) — 3 signatures/variants
+- [sessions](#pluginactionplacement-sessions) — 2 signatures/variants
 - [views](#pluginactionplacement-views)
 
 ### PluginActionPlacement id
+
+```ts
+id: string;
+```
 
 ```ts
 id: string;
@@ -219,7 +230,15 @@ actionId: string;
 actionId: string;
 ```
 
+```ts
+actionId: string;
+```
+
 ### PluginActionPlacement location
+
+```ts
+location: "assistant-answer";
+```
 
 ```ts
 location: "sidebar" | "graph";
@@ -230,6 +249,10 @@ location: "top-bar";
 ```
 
 ### PluginActionPlacement sessions
+
+```ts
+sessions: readonly ("teaching" | "practice")[];
+```
 
 ```ts
 sessions?: ("teaching" | "practice")[];
@@ -247,6 +270,117 @@ Public SDK type, exported as `PluginAgentKind`. Import with `import type`; the S
 
 ```ts
 export type PluginAgentKind = "prober" | "teacher" | "practice";
+```
+
+## PluginAssistantAnswer
+
+Public SDK type, exported as `PluginAssistantAnswer`. Import with `import type`; the SDK has no runtime exports.
+
+One settled, host-rendered assistant prose part. The part ID is opaque and
+the Markdown is the input to that part's renderer, not hidden model history.
+
+```ts
+export interface PluginAssistantAnswer {
+    readonly messageId: string;
+    readonly partId: string;
+    readonly markdown: string;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [messageId](#pluginassistantanswer-messageid)
+- [partId](#pluginassistantanswer-partid)
+- [markdown](#pluginassistantanswer-markdown)
+
+### PluginAssistantAnswer messageId
+
+```ts
+readonly messageId: string;
+```
+
+### PluginAssistantAnswer partId
+
+```ts
+readonly partId: string;
+```
+
+### PluginAssistantAnswer markdown
+
+```ts
+readonly markdown: string;
+```
+
+## PluginAssistantAnswerActionContext
+
+Public SDK type, exported as `PluginAssistantAnswerActionContext`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginAssistantAnswerActionContext {
+    readonly placement: "assistant-answer";
+    readonly surface: "assistant-answer";
+    readonly sessionId: string;
+    readonly kind: "teaching" | "practice";
+    readonly surfaceTarget: import("./plugin-ui.ts").PluginSurfaceTarget;
+    readonly answer: PluginAssistantAnswer;
+    readonly signal: AbortSignal;
+}
+```
+
+**Related types:** [PluginAssistantAnswer](plugins.md#pluginassistantanswer), [PluginSurfaceTarget](plugin-ui.md#pluginsurfacetarget).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [placement](#pluginassistantansweractioncontext-placement)
+- [surface](#pluginassistantansweractioncontext-surface)
+- [sessionId](#pluginassistantansweractioncontext-sessionid)
+- [kind](#pluginassistantansweractioncontext-kind)
+- [surfaceTarget](#pluginassistantansweractioncontext-surfacetarget)
+- [answer](#pluginassistantansweractioncontext-answer)
+- [signal](#pluginassistantansweractioncontext-signal)
+
+### PluginAssistantAnswerActionContext placement
+
+```ts
+readonly placement: "assistant-answer";
+```
+
+### PluginAssistantAnswerActionContext surface
+
+```ts
+readonly surface: "assistant-answer";
+```
+
+### PluginAssistantAnswerActionContext sessionId
+
+```ts
+readonly sessionId: string;
+```
+
+### PluginAssistantAnswerActionContext kind
+
+```ts
+readonly kind: "teaching" | "practice";
+```
+
+### PluginAssistantAnswerActionContext surfaceTarget
+
+```ts
+readonly surfaceTarget: import("./plugin-ui.ts").PluginSurfaceTarget;
+```
+
+### PluginAssistantAnswerActionContext answer
+
+```ts
+readonly answer: PluginAssistantAnswer;
+```
+
+### PluginAssistantAnswerActionContext signal
+
+Expires on page departure, action/placement removal or plugin deactivation.
+
+```ts
+readonly signal: AbortSignal;
 ```
 
 ## PluginBackendContext

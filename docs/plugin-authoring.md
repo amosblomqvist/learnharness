@@ -298,6 +298,7 @@ requires explicit `sessions: ["teaching", "practice"]` (either subset) and/or `v
 | `top-bar` / `plugin-view` | `pluginId`, `viewId` |
 | `sidebar` / `sidebar` | None |
 | `graph` / `graph` | None |
+| `assistant-answer` / `assistant-answer` | `sessionId`, `kind`, opaque `surfaceTarget`, `answer`, lifetime `signal` |
 | `keyboard` / `session` | Same session fields, including a fresh readonly `view` |
 | `keyboard` / `plugin-view` | `pluginId`, `viewId` |
 | `keyboard` / `app` | Current `pathname` (other app pages) |
@@ -310,6 +311,49 @@ awaits. Reads never reveal input, flush dictation, save, process or submit. Disa
 predicates receive the same read-only shape; clicks capture anew. Respect supplied
 reveal/availability flags when choosing learner-facing references: full history is
 inspectable, not sanitized to currently painted prose. See the [view-context contract](plugin-view-context.md).
+
+### Assistant answer actions
+
+An action can opt into `location: "assistant-answer"` on explicitly selected session
+kinds. The host renders its named button next to each settled assistant prose part,
+including displayed `send_to_user` output. This does not add actions to the composer,
+reasoning, tool cards, questions, side threads, or partially streamed text.
+
+```ts
+ctx.registerAction({
+  id: "collect-answer",
+  name: "Add this answer to my notes",
+  async run(context) {
+    if (context.placement !== "assistant-answer" || context.signal.aborted) return;
+    await ctx.call("append-answer", {
+      sessionId: context.sessionId,
+      messageId: context.answer.messageId,
+      markdown: context.answer.markdown,
+    });
+  },
+});
+ctx.placeAction({
+  id: "collect-answer-beside-prose",
+  actionId: "collect-answer",
+  location: "assistant-answer",
+  sessions: ["teaching", "practice"],
+});
+```
+
+A deliberate button press captures the exact rendered part's Markdown input, native message ID
+and opaque render-part ID. The detached, readonly context also carries the originating
+session, its kind, and the same live `surfaceTarget` used for host surfaces. It does not expose
+a DOM node, unsent learner input or a whole-session snapshot. The part ID is a view identifier,
+not a storage or backend routing capability. Markdown here is the source rendered for the
+learner, not text reconstructed from the DOM or stripped of Markdown syntax.
+
+A function-valued `disabled` predicate is checked at invocation, not render time, so it
+does not receive every answer by default. A static `disabled: true` still disables the button,
+and the existing busy guard prevents a second invocation of the same action until it settles.
+The signal expires on page departure, action/placement removal or plugin deactivation.
+Pass it to child surfaces and check it after awaits before doing further plugin-owned work;
+it does not undo work already accepted by a backend. Use selection actions instead when
+the learner wants to send only their highlighted text.
 
 ### Selection actions
 

@@ -1,7 +1,7 @@
 import type {
 	PluginAction, PluginCleanup, PluginFrontendContext, PluginFrontendModule, PluginInfo,
 	PluginNotification, PluginView, ServerEvent, PluginCodeBlockRenderer, PluginToolRenderer,
-	PluginActionContext, PluginActionPlacement, PluginSettingsRegistration, PluginPageActionContext, PluginActionShortcut, CommunityOffer,
+	PluginActionContext, PluginActionPlacement, PluginAssistantAnswerActionContext, PluginSettingsRegistration, PluginPageActionContext, PluginActionShortcut, CommunityOffer,
 	PluginSelection, PluginSelectionAction,
 	PluginRegisteredSidePanel, PluginSidePanelContext, PluginSidePanelRegistration, PluginSurfaceTarget, PluginTopBarItem, PluginTopBarMountContext,
 } from "@/src/core";
@@ -192,6 +192,7 @@ export class PluginFrontendManager {
 	private submissionPredicateErrors = new WeakMap<object, string>();
 	private selectionPredicateErrors = new WeakSet<SelectionActionRegistration>();
 	private selectionSerial = 0;
+	private answerActionScopes = new WeakMap<object, AbortController>();
 	private requestGeneration = 0;
 	private communityOffEpoch = 0;
 	private mutations = 0;
@@ -397,7 +398,14 @@ export class PluginFrontendManager {
 			return () => {
 				if (!registered) return;
 				registered = false;
-				if (map.get(item.id) === item) { map.delete(item.id); if (callback === "run") life.shortcuts.delete(item.id); this.publish(); }
+				if (map.get(item.id) === item) {
+					map.delete(item.id);
+					if (callback === "run") {
+						life.shortcuts.delete(item.id);
+						this.answerActionScopes.get(item)?.abort();
+					}
+					this.publish();
+				}
 			};
 		};
 		const rejectRenderer = (text: string): never => {
@@ -512,18 +520,29 @@ export class PluginFrontendManager {
 				if (!this.current(life)) return () => {};
 				if (!placement || typeof placement.id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(placement.id)) throw new Error("Plugin placement id must be a route-safe string");
 				if (!life.actions.has(placement.actionId)) throw new Error("Plugin placement must reference a registered action");
-				if (!["top-bar", "sidebar", "graph"].includes(placement.location)) throw new Error("Unknown plugin action placement");
+				if (!["top-bar", "sidebar", "graph", "assistant-answer"].includes(placement.location)) throw new Error("Unknown plugin action placement");
+				if (placement.location === "assistant-answer" && (!Array.isArray(placement.sessions) ||
+					!placement.sessions.length || placement.sessions.some(kind => kind !== "teaching" && kind !== "practice"))) {
+					throw new Error("Plugin assistant-answer placement requires explicit session targets");
+				}
 				if (placement.location === "top-bar") {
 					if (placement.sessions !== undefined && (!Array.isArray(placement.sessions) || placement.sessions.some(kind => kind !== "teaching" && kind !== "practice"))) throw new Error("Invalid plugin top-bar session targets");
 					if (placement.views !== undefined && (!Array.isArray(placement.views) || placement.views.some(id => typeof id !== "string" || !id))) throw new Error("Invalid plugin top-bar view targets");
 					if (!placement.sessions?.length && !placement.views?.length) throw new Error("Plugin top-bar placement requires explicit session or view targets");
 				}
 				if (life.placements.has(placement.id)) throw new Error(`Duplicate plugin placement: ${placement.id}`);
-				const owned = Object.freeze({ ...placement, ...(placement.location === "top-bar" ? {
-					...(placement.sessions ? { sessions: [...placement.sessions] } : {}), ...(placement.views ? { views: [...placement.views] } : {}),
-				} : {}) });
+				const owned: PluginActionPlacement = placement.location === "assistant-answer"
+					? Object.freeze({ ...placement, sessions: Object.freeze([...placement.sessions]) })
+					: Object.freeze({ ...placement, ...(placement.location === "top-bar" ? {
+						...(placement.sessions ? { sessions: [...placement.sessions] } : {}), ...(placement.views ? { views: [...placement.views] } : {}),
+					} : {}) });
 				life.placements.set(owned.id, owned); this.publish();
-				return () => { if (life.placements.get(owned.id) === owned) { life.placements.delete(owned.id); this.publish(); } };
+				return () => {
+					if (life.placements.get(owned.id) !== owned) return;
+					life.placements.delete(owned.id);
+					this.answerActionScopes.get(owned)?.abort();
+					this.publish();
+				};
 			},
 			registerTopBarItem: item => {
 				if (!this.current(life)) return () => {};
@@ -820,13 +839,48 @@ export class PluginFrontendManager {
 		try {
 			const captured = typeof context === "function" ? context() : context;
 			if (!captured || (typeof action.disabled === "function" ? action.disabled(captured) : action.disabled)) return;
+			if (captured.placement === "assistant-answer" && !this.answerPageCurrent(captured)) return;
 			life.actionBusy.add(action.id);
 			return (async () => {
-				try { this.publish(); await action.run(captured); }
-				catch (error) { this.report(life, error); }
+				try {
+					this.publish();
+					if (captured.placement === "assistant-answer" && !this.answerPageCurrent(captured)) return;
+					await action.run(captured);
+				}
+				catch (error) {
+					if (captured.placement !== "assistant-answer" || !captured.signal.aborted) this.report(life, error);
+				}
 				finally { if (life.actionBusy.delete(action.id) && this.current(life)) this.publish(); }
 			})();
 		} catch (error) { this.report(life, error); }
+	}
+	private answerPageCurrent(context: PluginAssistantAnswerActionContext) {
+		return !context.signal.aborted && this.host.pathname() === `/chat/${encodeURIComponent(context.sessionId)}`;
+	}
+	private answerScope(owner: object): AbortSignal {
+		let controller = this.answerActionScopes.get(owner);
+		if (!controller || controller.signal.aborted) {
+			controller = new AbortController();
+			this.answerActionScopes.set(owner, controller);
+		}
+		return controller.signal;
+	}
+	/** Called by the host answer button, not part of the public plugin context.
+	 * The exact placement and page are checked before any plugin sees the answer. */
+	tryRunAssistantAnswerAction(id: string, action: PluginAction, placement: Extract<PluginActionPlacement, { location: "assistant-answer" }>,
+		read: () => PluginAssistantAnswerActionContext | undefined): boolean {
+		const life = this.lives.get(id);
+		if (!life || life.phase !== "active" || placement.actionId !== action.id || life.placements.get(placement.id) !== placement) return false;
+		return this.tryRunAction(id, action, () => {
+			const captured = read();
+			if (!captured || !placement.sessions.includes(captured.kind) || !this.answerPageCurrent(captured)) return;
+			const { messageId, partId, markdown } = captured.answer;
+			return Object.freeze({ placement: "assistant-answer", surface: "assistant-answer", sessionId: captured.sessionId,
+				kind: captured.kind, surfaceTarget: captured.surfaceTarget,
+				answer: Object.freeze({ messageId, partId, markdown }),
+				signal: AbortSignal.any([captured.signal, life.controller.signal, this.answerScope(action), this.answerScope(placement)]),
+			});
+		});
 	}
 	private registerSelectionAction(life: Lifecycle, action: PluginSelectionAction): () => void {
 		if (!this.current(life)) return () => {};

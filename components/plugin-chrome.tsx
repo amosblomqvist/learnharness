@@ -52,7 +52,7 @@ export function pluginActionDisabled(action: PluginAction, context: PluginAction
 	catch { return true; }
 }
 
-function ActionIcon({ item }: { item: PlacedPluginAction }) {
+export function ActionIcon({ item }: { item: PlacedPluginAction }) {
 	return item.action.icon
 		? <span aria-hidden="true" className="inline-flex size-4 shrink-0 items-center justify-center [&>svg]:size-full" dangerouslySetInnerHTML={{ __html: item.action.icon }} />
 		: <PluginIcon name={item.pluginIcon} className="size-4 shrink-0" />;

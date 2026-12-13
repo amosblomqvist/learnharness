@@ -88,6 +88,7 @@ import type { PluginQuestionDraft } from "./session-core";
 import { SessionFind } from "@/components/session-find";
 import { SessionMessageNavigation } from "@/components/session-navigation";
 import { SelectionToolbar } from "@/components/selection-toolbar";
+import { assistantAnswerActionsFor, eligibleAssistantAnswer, PluginAssistantAnswerActions } from "@/components/plugin-assistant-answer-actions";
 import { selectionActionsFor } from "@/components/selection-action-registry";
 import { createCiteAction, type CitationEditTarget } from "@/components/citation-actions";
 import { CitationActionsContext, type CitationActions } from "@/components/citation-chip";
@@ -328,6 +329,11 @@ export function Chat({
 	const surfaceTarget = usePageSurfaceBoundary({ active: pathname === `/chat/${encodeURIComponent(chatId)}`, viewKey: chatId, bodyRef: sessionFindScopeRef, frameRef: pageFrameRef, panelRef: rightPanelRef,
 		panelView: ["session", chatId], readSessionPanel: () => panelContextReader.current?.() });
 	const { manager: pluginManager, snapshot: pluginSnapshot } = usePlugins();
+	const answerKind = kind === "practice" ? "practice" : "teaching";
+	const answerActions = useMemo(() => assistantAnswerActionsFor(pluginSnapshot.plugins, answerKind), [pluginSnapshot.plugins, answerKind]);
+	const confirmedAnswerSources = useMemo(() => answerActions.length
+		? new Set(canonicalMessages.filter(message => message.role === "assistant").map(message => message.id))
+		: undefined, [answerActions.length, canonicalMessages]);
 	const [, submissionChanged] = useState(0);
 	const [preparationError, setPreparationError] = useState<string>();
 	const [submissionRunner] = useState(() => new PluginSubmissionRunner(() => submissionChanged(n => n + 1)));
@@ -2025,10 +2031,15 @@ export function Chat({
 													case "text": {
 														const sourceId = textPartMessageId(part.id);
 														const anchor = sourceId && sourceTextParts.get(sourceId) === part.id ? messageAnchorId(sourceId) : undefined;
+														const answer = confirmedAnswerSources && eligibleAssistantAnswer(part, sourceId, confirmedAnswerSources, streamingMarkdown);
 														return (
-															<div key={part.id || pi} id={anchor} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
-																<MessageResponse streaming={streamingMarkdown}>{part.text}</MessageResponse>
-															</div>
+															<Fragment key={part.id || pi}>
+																{answer && pluginManager && surfaceTarget && <PluginAssistantAnswerActions items={answerActions}
+																	manager={pluginManager} sessionId={chatId} kind={answerKind} surfaceTarget={surfaceTarget} answer={answer} />}
+																<div id={anchor} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
+																	<MessageResponse streaming={streamingMarkdown}>{part.text}</MessageResponse>
+																</div>
+															</Fragment>
 														);
 													}
 													case "reasoning":

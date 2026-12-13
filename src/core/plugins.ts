@@ -243,7 +243,25 @@ export interface PluginSidePanelRegistration {
 	/** Unregister, abort mounts and forget this panel's saved openings. */
 	dispose(): void;
 }
+/** One settled, host-rendered assistant prose part. The part ID is opaque and
+ * the Markdown is the input to that part's renderer, not hidden model history. */
+export interface PluginAssistantAnswer {
+	readonly messageId: string;
+	readonly partId: string;
+	readonly markdown: string;
+}
+export interface PluginAssistantAnswerActionContext {
+	readonly placement: "assistant-answer";
+	readonly surface: "assistant-answer";
+	readonly sessionId: string;
+	readonly kind: "teaching" | "practice";
+	readonly surfaceTarget: import("./plugin-ui.ts").PluginSurfaceTarget;
+	readonly answer: PluginAssistantAnswer;
+	/** Expires on page departure, action/placement removal or plugin deactivation. */
+	readonly signal: AbortSignal;
+}
 export type PluginActionContext =
+	| PluginAssistantAnswerActionContext
 	| ({ placement: "top-bar" } & Exclude<PluginPageActionContext, { surface: "app" }>)
 	| ({ placement: "keyboard" } & PluginPageActionContext)
 	| { placement: "sidebar"; surface: "sidebar" }
@@ -322,6 +340,7 @@ export interface PluginTopBarItem {
 }
 /** Registration alone never creates chrome. Each placement is explicit. */
 export type PluginActionPlacement =
+	| { id: string; actionId: string; location: "assistant-answer"; sessions: readonly ("teaching" | "practice")[] }
 	| { id: string; actionId: string; location: "sidebar" | "graph" }
 	| { id: string; actionId: string; location: "top-bar"; sessions?: ("teaching" | "practice")[]; views?: string[] };
 export type PluginSettingsRegistration = PluginView["mount"] | import("./plugin-ui.ts").PluginSettingsSchema;
