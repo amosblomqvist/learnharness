@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useMemo, useEffect, useRef, useState } from "react";
 import { Pause, Play, RotateCcw, Undo2 } from "lucide-react";
 import {
 	migrateSimulation,
@@ -21,9 +21,47 @@ const palette = [
 	"var(--sim-five)",
 ];
 
-function Drawing({ marks }: { marks: Mark[] }) {
+// Use one viewport for the whole run so moving objects never change the camera.
+function drawingBounds(frames: Mark[][]) {
+	let left = 0,
+		top = 0,
+		right = 400,
+		bottom = 160;
+	function include(x: number, y: number, padding = 2) {
+		left = Math.min(left, x - padding);
+		top = Math.min(top, y - padding);
+		right = Math.max(right, x + padding);
+		bottom = Math.max(bottom, y + padding);
+	}
+	for (const frame of frames)
+		for (const mark of frame) {
+			const x = mark[1],
+				y = mark[2];
+			include(x, y);
+			switch (mark[0]) {
+				case "line":
+					include(mark[3], mark[4]);
+					break;
+				case "rect":
+					include(x + mark[3], y + mark[4]);
+					break;
+				case "circle":
+					include(x, y, mark[3] + 2);
+					break;
+				case "text":
+					include(x, y - 12);
+					include(x + mark[3].length * 7, y + 3);
+					break;
+			}
+		}
+	return [left, top, right - left, bottom - top].join(" ");
+}
+
+function Drawing({ frames, frame }: { frames: Mark[][]; frame: number }) {
+	const bounds = useMemo(() => drawingBounds(frames), [frames]);
+	const marks = frames[frame]!;
 	return (
-		<svg viewBox="0 0 400 160" aria-label="Simulation frame" className="mx-auto max-h-52 w-full">
+		<svg viewBox={bounds} aria-label="Simulation frame" className="mx-auto max-h-52 w-full">
 			{marks.map((m, i) => {
 				switch (m[0]) {
 					case "line":
@@ -147,7 +185,7 @@ function Playback({ run, auto }: { run: Run; auto: boolean }) {
 		<>
 			{frames && (
 				<div className="sim-stage">
-					<Drawing marks={frames[frame]!} />
+					<Drawing frames={frames} frame={frame} />
 				</div>
 			)}
 			<div className="flex items-center gap-3">
