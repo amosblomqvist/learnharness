@@ -267,8 +267,12 @@
 	--color-warning: var(--lh-warning);
 }
 
-* {
-	border-color: var(--color-border);
+/* In @layer base, not unlayered: an unlayered rule beats every layered
+   utility, so border-<color> classes never applied. */
+@layer base {
+	* {
+		border-color: var(--color-border);
+	}
 }
 
 @layer base {
