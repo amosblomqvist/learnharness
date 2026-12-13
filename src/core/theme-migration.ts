@@ -8,6 +8,10 @@
  * unchanged. Pure: the store adapter (src/store/settings.ts) reads the
  * raw record and the themes on disk, and writes the result.
  *
+ * A custom theme already holding the copy's id with the same `basedOn` is
+ * reused as it is (its content wins over the overrides): a crash between
+ * the two writes, or an older device syncing legacy keys over edits.
+ *
  * The copy's `basedOn` is the active preset's id; a copy of a custom
  * theme takes that theme's own `basedOn`, so Reset still restores the
  * preset the chain started from.
@@ -93,19 +97,20 @@ function fold(active: Theme, a: Record<string, unknown>): ThemeFile {
 	};
 }
 
-/** The first free slot for `theme`: "<name>", "<name> 2", … with ids
- *  "<id>", "<id>-2", … (the import route's suffixes). A custom with the
- *  same id and identical content is reused, never duplicated. */
+/** The slot for `theme`: "<name>", "<name> 2", … with ids "<id>", "<id>-2",
+ *  … (the import route's suffixes). A custom already holding the id with
+ *  the same `basedOn` (same lineage) is reused as it is: an earlier run,
+ *  or edits made since, win over the incoming overrides. A file with that
+ *  id but another `basedOn` is a different theme: take the next suffix. */
 function place(theme: ThemeFile, customs: readonly Theme[]): MigratedTheme {
 	const baseId = themeIdFromName(theme.name);
 	for (let n = 1; ; n++) {
 		const suffix = n === 1 ? "" : `-${n}`;
 		const id = n === 1 ? baseId : `${baseId.slice(0, 64 - suffix.length).replace(/-+$/g, "")}${suffix}`;
 		if (isBuiltinThemeId(id)) continue;
-		const named: ThemeFile = { ...theme, name: n === 1 ? theme.name : `${theme.name} ${n}` };
 		const existing = customs.find((t) => t.id === id);
-		if (!existing) return { id, theme: named, onDisk: false };
-		if (fileKey(existing) === fileKey(named)) return { id, theme: named, onDisk: true };
+		if (!existing) return { id, theme: { ...theme, name: n === 1 ? theme.name : `${theme.name} ${n}` }, onDisk: false };
+		if (existing.basedOn === theme.basedOn) return { id, theme: existing, onDisk: true };
 	}
 }
 

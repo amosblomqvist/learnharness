@@ -83,6 +83,7 @@ export function patchTheme(id: string, rawBody: unknown): ThemeEditResult {
  *  (a preset or a custom that still exists), else Default. */
 export function removeTheme(id: string): { status: 200; theme: Theme; active: string } | { status: 400 | 404; error: string } {
 	if (isBuiltinThemeId(id)) return { status: 400, error: `"${id}" is a built-in theme` };
+	if (hasPendingMigrationTheme()) selectTheme(readSettings()?.appearance?.theme ?? "default");
 	const theme = themeStore.readTheme(id);
 	if (!theme) return { status: 404, error: `unknown theme "${id}"` };
 	themeStore.deleteTheme(id);

@@ -157,6 +157,10 @@ function persistV2(settings: UserSettings): UserSettings {
 	if (!isRecord(disk) || rawVersion(disk) >= CURRENT_SETTINGS_VERSION) return settings;
 	const { copy } = planV2(disk);
 	if (!copy || copy.onDisk) return settings;
+	if (settings.appearance?.theme !== copy.id) {
+		setPendingMigrationTheme(null);
+		return settings;
+	}
 	try {
 		themeStore.writeTheme(copy.id, copy.theme);
 		setPendingMigrationTheme(null);

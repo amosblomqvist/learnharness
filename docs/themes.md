@@ -158,6 +158,16 @@ The copy's `basedOn` is the active preset, so Reset restores the preset the user
 started from. When the active theme was already custom, the copy keeps that theme's
 `basedOn`.
 
+If a custom theme already holds the copy's id ("gruvbox-dark-custom") with the same
+`basedOn`, the migration selects it as it is and drops the incoming overrides, so
+edits made since win (an older device syncing legacy keys, or a crash between the
+two writes). Only a file with that id and a different `basedOn` pushes the copy to
+the next suffix ("... (custom) 2").
+
+Deleting a copy that still lives only in memory first writes it (like a theme
+edit), then deletes the file and falls back to `basedOn`. A save that selects another
+theme does not write the pending copy.
+
 Reading the record never writes. A read returns the v2 view, and serves the copy
 from memory until its file exists. The first settings save (or theme edit) writes
 the theme file, then the record with version 2. A crash between the two leaves an

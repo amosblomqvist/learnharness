@@ -157,6 +157,42 @@ describe("settings v1 → v2", () => {
 		assert.deepEqual(rendered(settings.appearance), was);
 	});
 
+	it("an existing copy of the same lineage is kept; the incoming overrides are dropped", () => {
+		const { copy } = migrateAppearanceV1({ ...LEGACY, colors: { warning: "#111111" } }, gruvbox, []);
+		themeStore.writeTheme(copy!.id, copy!.theme);
+		const file = path.join(THEMES_DIR, "gruvbox-dark-custom.json");
+		const before = fs.readFileSync(file, "utf-8");
+		writeRaw({ version: 1, appearance: LEGACY });
+		assert.equal(readSettings()!.appearance!.theme, "gruvbox-dark-custom");
+		save();
+		assert.equal(disk().appearance!.theme, "gruvbox-dark-custom");
+		assert.equal(fs.readFileSync(file, "utf-8"), before);
+		assert.deepEqual(themeFiles(), ["gruvbox-dark-custom.json"]);
+	});
+
+	it("deleting a copy that exists only in memory removes it for good", async () => {
+		const { removeTheme } = await import("../src/server/theme-edit.ts");
+		writeRaw({ version: 1, appearance: LEGACY });
+		readSettings();
+		const result = removeTheme("gruvbox-dark-custom");
+		assert.equal(result.status, 200);
+		assert.deepEqual(themeFiles(), []);
+		assert.ok(!themeStore.listThemes().some((t) => t.id === "gruvbox-dark-custom"));
+		assert.equal(readSettings()!.appearance!.theme, "gruvbox-dark");
+		assert.equal(disk().version, 2);
+		assert.equal(disk().appearance!.theme, "gruvbox-dark");
+	});
+
+	it("a save selecting another theme does not write the pending copy", () => {
+		writeRaw({ version: 1, appearance: LEGACY });
+		const settings = readSettings()!;
+		writeSettings({ ...settings, appearance: { ...settings.appearance, theme: "default" } });
+		assert.deepEqual(themeFiles(), []);
+		assert.equal(disk().version, 2);
+		assert.equal(disk().appearance!.theme, "default");
+		assert.ok(!themeStore.listThemes().some((t) => t.id === "gruvbox-dark-custom"));
+	});
+
 	it("a custom active theme is copied, keeping its basedOn for Reset", () => {
 		const mine: Theme = { ...gruvbox, id: "my-gruvbox", builtin: false, name: "My Gruvbox", basedOn: "gruvbox-dark" };
 		themeStore.writeTheme(mine.id, mine);
