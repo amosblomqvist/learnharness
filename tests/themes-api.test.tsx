@@ -20,10 +20,10 @@ import { InteractionLayersProvider } from "../components/interaction-layers.tsx"
 const TMP_DATA = fs.mkdtempSync(path.join(os.tmpdir(), "lh-themes-"));
 process.env.LH_DATA_DIR = TMP_DATA;
 
-const { THEMES_DIR } = await import("../config.ts");
+const { THEMES_DIR, SETTINGS_FILE } = await import("../config.ts");
 const { PUT: putSection } = await import("../app/api/settings/[section]/route.ts");
 const { GET: getThemes, POST: postTheme } = await import("../app/api/themes/route.ts");
-const { DELETE: deleteTheme } = await import("../app/api/themes/[id]/route.ts");
+const { DELETE: deleteTheme, PATCH: patchRoute } = await import("../app/api/themes/[id]/route.ts");
 const { readSettingsRecord, writeSettingsRecord, readThemeBoot, themeStore } = await import("../src/server/index.ts");
 const { BUILTIN_THEMES, exportThemeFile, styledThemeVars } = await import("../src/core/index.ts");
 const { AppearanceProvider, appearanceVars, resolveAppearance } = await import("../components/settings/appearance.tsx");
@@ -42,6 +42,9 @@ const put = (section: string, body: unknown) =>
 	putSection(new Request(`http://x/api/settings/${section}`, { ...json(body), method: "PUT" }), { params: Promise.resolve({ section }) });
 const post = (body: unknown) => postTheme(new Request("http://x/api/themes", json(body)));
 const del = (id: string) => deleteTheme(new Request(`http://x/api/themes/${id}`, { method: "DELETE" }), { params: Promise.resolve({ id }) });
+const patch = (id: string, body: unknown) =>
+	patchRoute(new Request(`http://x/api/themes/${id}`, { ...json(body), method: "PATCH" }), { params: Promise.resolve({ id }) });
+const active = () => readSettingsRecord()!.appearance?.theme;
 const list = async () => ((await (await getThemes()).json()) as { themes: Theme[] }).themes;
 
 /** The Settings section exactly as the app mounts it after a reload. */
@@ -324,3 +327,111 @@ describe("a border colour survives export and import", () => {
 	});
 });
 
+
+describe("PATCH /api/themes/[id] edits a theme, copying presets first", () => {
+	it("a builtin edit saves a '(custom)' copy, selects it, and leaves the preset alone", async () => {
+		const res = await patch("catppuccin-mocha", { colors: { accent: "#123456" } });
+		assert.equal(res.status, 201);
+		const { theme, created } = (await res.json()) as { theme: Theme; created: boolean };
+		assert.equal(created, true);
+		assert.equal(theme.name, "Catppuccin Mocha (custom)");
+		assert.equal(theme.basedOn, "catppuccin-mocha");
+		assert.equal(theme.colors.accent, "#123456");
+		assert.equal(active(), theme.id);
+		assert.deepEqual(themeStore.readTheme(theme.id)!.colors, theme.colors);
+		assert.deepEqual((await list()).find((t) => t.id === "catppuccin-mocha"), mocha);
+	});
+
+	it("a second builtin patch makes another copy with a numbered name and id", async () => {
+		const first = ((await (await patch("catppuccin-mocha", { headingWeight: 600 })).json()) as { theme: Theme }).theme;
+		const second = ((await (await patch("catppuccin-mocha", { headingWeight: 700 })).json()) as { theme: Theme }).theme;
+		assert.notEqual(first.id, second.id);
+		assert.equal(second.name, "Catppuccin Mocha (custom) 2");
+		assert.equal(active(), second.id);
+	});
+
+	it("a custom theme is edited in place; rename keeps the id; mode and fonts apply", async () => {
+		const { theme } = (await (await patch("catppuccin-mocha", { sessionNameSerif: false })).json()) as { theme: Theme };
+		const res = await patch(theme.id, { name: "Night", mode: "light", fonts: { reading: "Georgia" }, colors: { border: "#101010" } });
+		assert.equal(res.status, 200);
+		const body = (await res.json()) as { theme: Theme; created: boolean };
+		assert.equal(body.created, false);
+		assert.equal(body.theme.id, theme.id);
+		const stored = themeStore.readTheme(theme.id)!;
+		assert.deepEqual([stored.name, stored.mode, stored.fonts.reading, stored.colors.border, stored.sessionNameSerif], ["Night", "light", "Georgia", "#101010", false]);
+		assert.equal((await list()).filter((t) => !t.builtin).length, 1);
+	});
+
+	it("reset restores fields from basedOn; null font stays a font value", async () => {
+		const { theme } = (await (await patch("catppuccin-mocha", { colors: { accent: "#123456", border: "#101010" }, headingWeight: 100 })).json()) as { theme: Theme };
+		const res = await patch(theme.id, { reset: ["colors.accent", "colors.border", "headingWeight"], fonts: { ui: null } });
+		assert.equal(res.status, 200);
+		const stored = themeStore.readTheme(theme.id)!;
+		assert.equal(stored.colors.accent, mocha.colors.accent);
+		assert.equal(stored.colors.border, mocha.colors.border);
+		assert.equal(stored.headingWeight, mocha.headingWeight);
+		assert.equal(stored.fonts.ui, null);
+	});
+
+	it("reset without basedOn, set-and-reset, bad hex and unknown keys are 400 and write nothing", async () => {
+		await post(ayu);
+		const before = fs.readFileSync(path.join(THEMES_DIR, "my-ayu.json"), "utf-8");
+		for (const body of [
+			{ reset: ["colors.accent"] },
+			{ colors: { accent: "#123456" }, reset: ["colors.accent"] },
+			{ colors: { accent: "red" } },
+			{ colors: { nope: "#123456" } },
+			{ headingWeight: 5 },
+			{ extra: 1 },
+		]) assert.equal((await patch("my-ayu", body)).status, 400, JSON.stringify(body));
+		assert.equal(fs.readFileSync(path.join(THEMES_DIR, "my-ayu.json"), "utf-8"), before);
+		const files = fs.readdirSync(THEMES_DIR).length;
+		assert.equal((await patch("catppuccin-mocha", { colors: { accent: "nope" } })).status, 400);
+		assert.equal(fs.readdirSync(THEMES_DIR).length, files);
+		assert.equal(active(), undefined);
+		assert.equal((await patch("nope", { name: "x" })).status, 404);
+	});
+
+	it("a pending migration copy is persisted, with the v2 record, when patched", async () => {
+		fs.writeFileSync(SETTINGS_FILE, JSON.stringify({ version: 1, appearance: { background: "#101010" } }));
+		fs.rmSync(THEMES_DIR, { recursive: true, force: true });
+		fs.writeFileSync(THEMES_DIR, "not a directory");
+		assert.equal(readSettingsRecord()!.appearance!.theme, "default-custom");
+		fs.rmSync(THEMES_DIR);
+		const res = await patch("default-custom", { colors: { accent: "#123456" } });
+		assert.equal(res.status, 200);
+		const stored = themeStore.readTheme("default-custom")!;
+		assert.equal(stored.colors.background, "#101010");
+		assert.equal(stored.colors.accent, "#123456");
+		assert.ok(fs.existsSync(path.join(THEMES_DIR, "default-custom.json")));
+		const raw = JSON.parse(fs.readFileSync(SETTINGS_FILE, "utf-8")) as { version: number; appearance: { theme: string; background?: string } };
+		assert.equal(raw.version, 2);
+		assert.equal(raw.appearance.theme, "default-custom");
+		assert.equal(raw.appearance.background, undefined);
+	});
+});
+
+describe("deleting the active theme and importing", () => {
+	it("deleting the active copy selects its basedOn preset", async () => {
+		const { theme } = (await (await patch("catppuccin-mocha", { headingWeight: 600 })).json()) as { theme: Theme };
+		assert.equal((await del(theme.id)).status, 200);
+		assert.equal(active(), "catppuccin-mocha");
+	});
+
+	it("deleting an active theme without basedOn selects default; a non-active delete leaves the selection", async () => {
+		await post(ayu);
+		await put("appearance", { theme: "my-ayu" });
+		await del("my-ayu");
+		assert.equal(active(), "default");
+		await post(ayu);
+		await put("appearance", { theme: "catppuccin-latte" });
+		await del("my-ayu");
+		assert.equal(active(), "catppuccin-latte");
+	});
+
+	it("importing never changes the active theme", async () => {
+		await put("appearance", { theme: "catppuccin-latte" });
+		assert.equal((await post(ayu)).status, 201);
+		assert.equal(active(), "catppuccin-latte");
+	});
+});

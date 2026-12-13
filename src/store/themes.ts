@@ -55,6 +55,11 @@ function pendingTheme(): Theme | null {
 	return (globalThis as typeof globalThis & PendingThemeGlobal).__lhPendingMigrationTheme ?? null;
 }
 
+/** True while a migration copy is served from memory only. */
+export function hasPendingMigrationTheme(): boolean {
+	return pendingTheme() !== null;
+}
+
 /** Set (or clear, with null) the migration copy served from memory. */
 export function setPendingMigrationTheme(theme: Theme | null): void {
 	(globalThis as typeof globalThis & PendingThemeGlobal).__lhPendingMigrationTheme = theme;
