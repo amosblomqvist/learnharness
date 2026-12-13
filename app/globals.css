@@ -268,7 +268,24 @@ body {
    the whole list right as a block. Unlayered CSS beats the utility
    layer; :where keeps specificity zero. */
 .lh-prose :where(ul, ol) {
-	padding-left: 1.5rem;
+	padding-inline-start: 1.5rem;
+}
+/* Nested lists: streamdown's [li_&]:pl-6 is physical (left). Override with a
+   logical indent so an RTL list (dir="auto") indents from the right. */
+.lh-prose :where(li ul, li ol) {
+	padding-left: 0;
+	padding-inline-start: 1.5rem;
+}
+
+/* Bidi (Hebrew): each text block takes its own direction from dir="auto"
+   (components/md-bidi.ts). Inline math is an isolate so an equation never
+   reorders the Hebrew words around it, and stays LTR inside. */
+.lh-prose .katex {
+	unicode-bidi: isolate;
+	direction: ltr;
+}
+.lh-prose .katex-display {
+	direction: ltr;
 }
 
 /* Markdown headings render at the font's BLACK weight (owner ask,
@@ -1002,4 +1019,14 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 	background-color: var(--accent);
 	outline: 1px solid var(--border);
 	border-radius: 0.25rem;
+}
+
+/* Quiz option rows: useRtlRowMark (components/question-option-presentation.tsx)
+   sets data-rtl when the label text resolves RTL; mirror the row so the
+   letter/mark sits on the right, next to where the text starts. */
+.qc-opt-row[data-rtl] {
+	flex-direction: row-reverse;
+}
+.qc-opt-row[data-rtl] > .qc-opt-label {
+	flex: 1 1 0%;
 }
