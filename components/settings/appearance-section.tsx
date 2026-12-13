@@ -342,7 +342,7 @@ function ColorRow({
 	const { label, note } = COLOR_LABELS[colorKey];
 	return (
 		<SettingsRow label={label} hint={note} testid={`row-color-${colorKey}`}>
-			<span className="flex items-center gap-2">
+			<span className="relative flex items-center gap-2">
 				<span
 					aria-hidden
 					data-testid={`swatch-${colorKey}`}
@@ -355,13 +355,14 @@ function ColorRow({
 					testid={`input-color-${colorKey}`}
 					onCommit={onCommit}
 				/>
+				{/* Overlays the input's empty right end so showing it never resizes the row. */}
 				{onReset && (
 					<button
 						type="button"
 						aria-label={`Reset ${label.toLowerCase()}`}
 						data-testid={`reset-color-${colorKey}`}
 						onClick={onReset}
-						className="h-6 shrink-0 rounded-sm px-2 font-ui text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+						className="absolute right-1 top-1/2 h-6 -translate-y-1/2 rounded-sm px-2 font-ui text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 					>
 						Reset
 					</button>
