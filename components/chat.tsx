@@ -82,7 +82,9 @@ import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { useSessionPlanOpening } from "./session-plan-opening";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
-import { ArrowRightIcon, DumbbellIcon, ListTreeIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
+import { ArrowRightIcon, DumbbellIcon, ListTreeIcon, MessageCircleQuestionIcon, SparklesIcon, WaypointsIcon } from "lucide-react";
+import { CompanionPanel } from "@/components/companion/companion-panel";
+import { useCompanion } from "@/components/companion/use-companion";
 import type { PlanBlockData } from "@/src/core";
 import { QuestionDock } from "@/components/question-dock";
 import { PluginQuestionDockContent } from "./plugin-question-dock";
@@ -619,6 +621,7 @@ export function Chat({
 
 	const localStream = status === "submitted" || status === "streaming";
 	const busy = localStream || turnInFlight || reconciliation !== "ready";
+	const companion = useCompanion({ chatId, messages, status, busy });
 	const busyRef = useRef(busy);
 	busyRef.current = busy;
 	// The attach handoff (stream-reattach wave): the moment a resumed
@@ -2288,6 +2291,24 @@ export function Chat({
 							Practice
 						</span>
 					)}
+					<Hint label={companion.open ? "收起伴学老师" : "打开伴学老师"} side="bottom">
+						<button
+							type="button"
+							data-testid="companion-topbar-toggle"
+							onClick={(e) => {
+								blurAfterPointerClick(e);
+								companion.toggleOpen();
+							}}
+							className={`lh-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium tracking-wide transition-colors ${
+								companion.open
+									? "border-primary/50 bg-primary/10 text-primary"
+									: "border-border/80 text-muted-foreground hover:border-border hover:text-foreground"
+							}`}
+						>
+							<SparklesIcon className="size-3.5" aria-hidden />
+							伴学老师
+						</button>
+					</Hint>
 					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 				</TopBar>
 
@@ -2429,12 +2450,35 @@ export function Chat({
 						// The pending-id effect clears this only when the question
 						// actually leaves. An offline preflight keeps the draft visible.
 						const send = () => submitAnswer(pending.tool, pending.toolCallId, reading ? { ...output, readingThinking: reading } : output, pending.key);
+						companion.notifyQuizAnswer(output);
 						// Never wait for the helper. The server atomically appends new
 						// raw side updates with this main answer.
 						send();
 					}}
 				/>
 				</Conversation>
+				<CompanionPanel
+					open={companion.open}
+					dockMode={companion.dockMode}
+					engine={companion.engine}
+					muted={companion.muted}
+					cubismUrl={companion.cubismUrl}
+					stats={companion.stats}
+					expression={companion.expression}
+					speaking={companion.speaking}
+					speechPulse={companion.speechPulse}
+					bubble={companion.bubble}
+					effect={companion.effect}
+					effectTick={companion.effectTick}
+					onClose={() => companion.setOpen(false)}
+					onToggleDockMode={companion.toggleDockMode}
+					onSetEngine={companion.setEngine}
+					onToggleMuted={companion.toggleMuted}
+					onSetCubismUrl={companion.setCubismUrl}
+					onDismissBubble={companion.dismissBubble}
+					onTap={companion.handleTap}
+					onPreviewExpression={companion.triggerPreviewExpression}
+				/>
 
 				{sideThread.state?.mode === "popover" && (
 					<SideThreadPopover
