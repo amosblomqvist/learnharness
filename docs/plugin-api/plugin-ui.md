@@ -30,11 +30,13 @@
 - [PluginModelPickerProps](#pluginmodelpickerprops)
 - [PluginModelValue](#pluginmodelvalue)
 - [PluginOptionListProps](#pluginoptionlistprops)
+- [PluginPopoverProps](#pluginpopoverprops)
 - [PluginSelectOption](#pluginselectoption)
 - [PluginSelectProps](#pluginselectprops)
 - [PluginSettingsRow](#pluginsettingsrow)
 - [PluginSettingsRowBase](#pluginsettingsrowbase) — supporting declaration
 - [PluginSettingsSchema](#pluginsettingsschema)
+- [PluginSidePanelProps](#pluginsidepanelprops)
 - [PluginSliderProps](#pluginsliderprops)
 - [PluginStandardComposerProps](#pluginstandardcomposerprops)
 - [PluginSurfaceProps](#pluginsurfaceprops)
@@ -1200,6 +1202,72 @@ onChange: PluginUiCallback<readonly string[]>;
 disabled?: boolean;
 ```
 
+## PluginPopoverProps
+
+Public SDK type, exported as `PluginPopoverProps`. Import with `import type`; the SDK has no runtime exports.
+
+An anchored, nonmodal card with arbitrary interactive content.
+
+```ts
+export interface PluginPopoverProps {
+    title: string;
+    content: PluginUiContent;
+    preferredSide?: "up" | "down";
+    align?: "left" | "right";
+    onClose?: () => void | Promise<void>;
+}
+```
+
+**Related types:** [PluginUiContent](plugin-ui.md#pluginuicontent).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [title](#pluginpopoverprops-title)
+- [content](#pluginpopoverprops-content)
+- [preferredSide](#pluginpopoverprops-preferredside)
+- [align](#pluginpopoverprops-align)
+- [onClose](#pluginpopoverprops-onclose)
+
+### PluginPopoverProps title
+
+Accessible name only; no visible heading or close button is inserted.
+
+```ts
+title: string;
+```
+
+### PluginPopoverProps content
+
+```ts
+content: PluginUiContent;
+```
+
+### PluginPopoverProps preferredSide
+
+Preferred side when the content fits; defaults to down.
+
+```ts
+preferredSide?: "up" | "down";
+```
+
+### PluginPopoverProps align
+
+Preferred horizontal alignment; defaults to right.
+
+```ts
+align?: "left" | "right";
+```
+
+### PluginPopoverProps onClose
+
+User dismissal only; not a veto. Disposal and expiry only clean up.
+
+```ts
+onClose?: () => void | Promise<void>;
+```
+
+**Returns:** `void \| Promise<void>`.
+
 ## PluginSelectOption
 
 Public SDK type, exported as `PluginSelectOption`. Import with `import type`; the SDK has no runtime exports.
@@ -1467,6 +1535,53 @@ export interface PluginSettingsSchema {
 ```ts
 rows: PluginSettingsRow[];
 ```
+
+## PluginSidePanelProps
+
+Public SDK type, exported as `PluginSidePanelProps`. Import with `import type`; the SDK has no runtime exports.
+
+Nonmodal right-panel content. The host owns the shared split, active tab,
+width and close affordance. No native/session state or sizing authority.
+
+```ts
+export interface PluginSidePanelProps {
+    title: string;
+    content: PluginUiContent;
+    onClose?: () => void | Promise<void>;
+}
+```
+
+**Related types:** [PluginUiContent](plugin-ui.md#pluginuicontent).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [title](#pluginsidepanelprops-title)
+- [content](#pluginsidepanelprops-content)
+- [onClose](#pluginsidepanelprops-onclose)
+
+### PluginSidePanelProps title
+
+Accessible name and tab label.
+
+```ts
+title: string;
+```
+
+### PluginSidePanelProps content
+
+```ts
+content: PluginUiContent;
+```
+
+### PluginSidePanelProps onClose
+
+User close only, not an asynchronous veto.
+
+```ts
+onClose?: () => void | Promise<void>;
+```
+
+**Returns:** `void \| Promise<void>`.
 
 ## PluginSliderProps
 
@@ -1914,13 +2029,16 @@ export interface PluginUi {
     mountTree(container: HTMLElement, tree: PluginTreeProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginTreeProps>;
     mountWorkerResult(container: HTMLElement, props: PluginWorkerResultProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginWorkerResultProps>;
     openMenu(anchor: HTMLElement, props: PluginMenuProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginMenuProps>;
+    openPopover(anchor: HTMLElement, props: PluginPopoverProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginPopoverProps>;
     openDialog(props: PluginDialogProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginDialogProps>;
     openSurface(props: PluginSurfaceProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginSurfaceProps>;
     openSurface(target: PluginSurfaceTarget, props: PluginSurfaceProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginSurfaceProps>;
+    openSidePanel(props: PluginSidePanelProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginSidePanelProps>;
+    openSidePanel(target: PluginSurfaceTarget, props: PluginSidePanelProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginSidePanelProps>;
 }
 ```
 
-**Related types:** [PluginAnsweredOptionsProps](plugin-ui.md#pluginansweredoptionsprops), [PluginBadgeProps](plugin-ui.md#pluginbadgeprops), [PluginButtonProps](plugin-ui.md#pluginbuttonprops), [PluginCheckboxProps](plugin-ui.md#plugincheckboxprops), [PluginComposerProps](plugin-ui.md#plugincomposerprops), [PluginConfidencePickerProps](plugin-ui.md#pluginconfidencepickerprops), [PluginConfidenceReadoutProps](plugin-ui.md#pluginconfidencereadoutprops), [PluginDialogProps](plugin-ui.md#plugindialogprops), [PluginDictationHandle](plugin-ui.md#plugindictationhandle), [PluginDictationProps](plugin-ui.md#plugindictationprops), [PluginDisclosureProps](plugin-ui.md#plugindisclosureprops), [PluginFocusableWidgetHandle](plugin-ui.md#pluginfocusablewidgethandle), [PluginInputProps](plugin-ui.md#plugininputprops), [PluginKnowledgePickerProps](plugin-ui.md#pluginknowledgepickerprops), [PluginMarkdownProps](plugin-ui.md#pluginmarkdownprops), [PluginMenuProps](plugin-ui.md#pluginmenuprops), [PluginModelPickerProps](plugin-ui.md#pluginmodelpickerprops), [PluginOptionListProps](plugin-ui.md#pluginoptionlistprops), [PluginSelectProps](plugin-ui.md#pluginselectprops), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSliderProps](plugin-ui.md#pluginsliderprops), [PluginStandardComposerProps](plugin-ui.md#pluginstandardcomposerprops), [PluginSurfaceProps](plugin-ui.md#pluginsurfaceprops), [PluginSurfaceTarget](plugin-ui.md#pluginsurfacetarget), [PluginTextareaProps](plugin-ui.md#plugintextareaprops), [PluginThinkingPickerProps](plugin-ui.md#pluginthinkingpickerprops), [PluginToggleProps](plugin-ui.md#plugintoggleprops), [PluginTreeProps](plugin-tree.md#plugintreeprops), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [PluginWidgetOptions](plugin-ui.md#pluginwidgetoptions), [PluginWorkerResultProps](plugin-ui.md#pluginworkerresultprops).
+**Related types:** [PluginAnsweredOptionsProps](plugin-ui.md#pluginansweredoptionsprops), [PluginBadgeProps](plugin-ui.md#pluginbadgeprops), [PluginButtonProps](plugin-ui.md#pluginbuttonprops), [PluginCheckboxProps](plugin-ui.md#plugincheckboxprops), [PluginComposerProps](plugin-ui.md#plugincomposerprops), [PluginConfidencePickerProps](plugin-ui.md#pluginconfidencepickerprops), [PluginConfidenceReadoutProps](plugin-ui.md#pluginconfidencereadoutprops), [PluginDialogProps](plugin-ui.md#plugindialogprops), [PluginDictationHandle](plugin-ui.md#plugindictationhandle), [PluginDictationProps](plugin-ui.md#plugindictationprops), [PluginDisclosureProps](plugin-ui.md#plugindisclosureprops), [PluginFocusableWidgetHandle](plugin-ui.md#pluginfocusablewidgethandle), [PluginInputProps](plugin-ui.md#plugininputprops), [PluginKnowledgePickerProps](plugin-ui.md#pluginknowledgepickerprops), [PluginMarkdownProps](plugin-ui.md#pluginmarkdownprops), [PluginMenuProps](plugin-ui.md#pluginmenuprops), [PluginModelPickerProps](plugin-ui.md#pluginmodelpickerprops), [PluginOptionListProps](plugin-ui.md#pluginoptionlistprops), [PluginPopoverProps](plugin-ui.md#pluginpopoverprops), [PluginSelectProps](plugin-ui.md#pluginselectprops), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSidePanelProps](plugin-ui.md#pluginsidepanelprops), [PluginSliderProps](plugin-ui.md#pluginsliderprops), [PluginStandardComposerProps](plugin-ui.md#pluginstandardcomposerprops), [PluginSurfaceProps](plugin-ui.md#pluginsurfaceprops), [PluginSurfaceTarget](plugin-ui.md#pluginsurfacetarget), [PluginTextareaProps](plugin-ui.md#plugintextareaprops), [PluginThinkingPickerProps](plugin-ui.md#pluginthinkingpickerprops), [PluginToggleProps](plugin-ui.md#plugintoggleprops), [PluginTreeProps](plugin-tree.md#plugintreeprops), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [PluginWidgetOptions](plugin-ui.md#pluginwidgetoptions), [PluginWorkerResultProps](plugin-ui.md#pluginworkerresultprops).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -1949,8 +2067,10 @@ export interface PluginUi {
 - [mountTree](#pluginui-mounttree)
 - [mountWorkerResult](#pluginui-mountworkerresult)
 - [openMenu](#pluginui-openmenu)
+- [openPopover](#pluginui-openpopover)
 - [openDialog](#pluginui-opendialog)
 - [openSurface](#pluginui-opensurface) — 2 signatures/variants
+- [openSidePanel](#pluginui-opensidepanel) — 2 signatures/variants
 
 ### PluginUi mountModelPicker
 
@@ -2377,6 +2497,24 @@ openMenu(anchor: HTMLElement, props: PluginMenuProps, options: PluginWidgetOptio
 
 **Returns:** `PluginWidgetHandle<PluginMenuProps>`.
 
+### PluginUi openPopover
+
+Open a viewport-bounded content popover owned by this live anchor.
+Same UI owner + exact anchor toggles this popover (independent of menus).
+The host owns focus, Escape and outside dismissal, not content key behavior.
+
+```ts
+openPopover(anchor: HTMLElement, props: PluginPopoverProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginPopoverProps>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `anchor` | `HTMLElement` |
+| `props` | `PluginPopoverProps` |
+| `options` | `PluginWidgetOptions` |
+
+**Returns:** `PluginWidgetHandle<PluginPopoverProps>`.
+
 ### PluginUi openDialog
 
 Open a modal with accessible title and plugin-owned content; returns its
@@ -2427,6 +2565,37 @@ openSurface(target: PluginSurfaceTarget, props: PluginSurfaceProps, options: Plu
 | `options` | `PluginWidgetOptions` |
 
 **Returns:** `PluginWidgetHandle<PluginSurfaceProps>`.
+
+### PluginUi openSidePanel
+
+Open a nonmodal entry in the current page's shared right panel. Its body
+reflows beside the page; inactive tabs retain mounted content. Page departure,
+abort and disposal remove this entry without a user-close callback.
+
+```ts
+openSidePanel(props: PluginSidePanelProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginSidePanelProps>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `props` | `PluginSidePanelProps` |
+| `options` | `PluginWidgetOptions` |
+
+**Returns:** `PluginWidgetHandle<PluginSidePanelProps>`.
+
+Bind to an exact live page target; stale targets never retarget on return.
+
+```ts
+openSidePanel(target: PluginSurfaceTarget, props: PluginSidePanelProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginSidePanelProps>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `target` | `PluginSurfaceTarget` |
+| `props` | `PluginSidePanelProps` |
+| `options` | `PluginWidgetOptions` |
+
+**Returns:** `PluginWidgetHandle<PluginSidePanelProps>`.
 
 ## PluginUiCallback
 
