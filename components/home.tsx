@@ -20,6 +20,8 @@ import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
 import { SessionStarter } from "@/components/start-session";
+import { LearnerImageStrip, useLearnerImageClipboard } from "@/components/learner-image-clipboard";
+import { chatIdOfTarget, OPENING_IMAGE_ONLY_PROMPT, stashOpeningImages } from "@/components/opening-images";
 import type { TurnUsage } from "@/src/core";
 
 /**
@@ -73,6 +75,7 @@ export function Home({
 	});
 	const [busy, setBusy] = useState(false);
 	const startingRef = useRef(false);
+	const clipboard = useLearnerImageClipboard(true);
 	const starterRef = useRef(new SessionStarter());
 	const [startError, setStartError] = useState(false);
 	/* Run end focuses the topic input (owner, 2026-10-01): the hands are on
@@ -124,7 +127,7 @@ export function Home({
 		void dictation.finish().then(() => begin(), () => {});
 	};
 	const begin = async () => {
-		const t = topicRef.current.trim();
+		const t = topicRef.current.trim() || (clipboard.images.length ? OPENING_IMAGE_ONLY_PROMPT : "");
 		if (!t || startingRef.current) return;
 		// Unconfigured: the send INTERCEPTS into the setup flow (the draft
 		// stays in the textarea; the learner sends it after Save).
@@ -162,6 +165,9 @@ export function Home({
 				...(mode === "practice" ? { kind: "practice" } : {}),
 				...(practiceProps.length > 0 ? { graphContext: { propositions: practiceProps } } : {}),
 			}, fetch, JSON.stringify(catalog?.slots.strong));
+			const images = clipboard.capture();
+			stashOpeningImages(chatIdOfTarget(target), images.files);
+			images.accepted();
 			router.push(target);
 		} catch {
 			startingRef.current = false;
@@ -250,6 +256,7 @@ export function Home({
 						)}
 					/>
 					{startError && <p role="alert" className="mb-2 text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
+					<div className="mb-1 rounded-2xl border bg-card empty:hidden"><LearnerImageStrip clipboard={clipboard} /></div>
 					<form
 						data-attachment-composer=""
 						className="flex items-end gap-1.5 rounded-2xl border bg-card p-1.5 shadow-lg"
@@ -266,6 +273,7 @@ export function Home({
 							setTopic(value);
 						}}
 						defaultDropTarget
+						onPasteImages={clipboard.onPasteImages}
 						onKeyDown={(e) => {
 							if (!isInteractionScopeEligible(e.currentTarget, controller)) return;
 							// Esc ends dictation (the dictate decisions: click-again or
@@ -293,7 +301,7 @@ export function Home({
 					<button
 						type="submit"
 						aria-label="Start session"
-						disabled={(!topic.trim() && !dictation.active) || busy}
+						disabled={(!topic.trim() && !dictation.active && !clipboard.images.length) || busy}
 						className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-primary text-primary-foreground transition-colors hover:opacity-90 disabled:opacity-40"
 					>
 						<CornerDownLeftIcon className="size-5" />

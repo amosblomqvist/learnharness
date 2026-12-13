@@ -9,6 +9,8 @@ import { Composer } from "@/components/composer";
 import { DictationBar, joinDictation, useDictation } from "@/components/dictation";
 import { useFieldCycle } from "@/components/field-cycle";
 import { useOptionalInteractionLayers } from "./interaction-layers";
+import { useLearnerImageClipboard, type LearnerImageClipboard } from "./learner-image-clipboard";
+import { chatIdOfTarget, OPENING_IMAGE_ONLY_PROMPT, stashOpeningImages } from "./opening-images";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { SidebarToggle } from "@/components/sidebar";
 import { SetupDialog } from "@/components/setup-dialog";
@@ -84,7 +86,9 @@ export function DraftShell({
 	onOpenPicker,
 	onClearPicks,
 	overlay,
+	clipboard,
 }: {
+	clipboard?: LearnerImageClipboard;
 	busy: boolean;
 	text: string;
 	onChange: (v: string) => void;
@@ -135,7 +139,7 @@ export function DraftShell({
 	// round, owner 2026-10-01): the spoken text is deferred in the run's
 	// buffer — Enter must reach the finish-first send, not be gated out by
 	// an empty textarea. Nothing said → the send no-ops.
-	const canSend = text.trim().length > 0 || dictation.active;
+	const canSend = text.trim().length > 0 || dictation.active || !!clipboard?.images.length;
 	/* FINISH DICTATION FIRST (owner, 2026-10-01): stop the run, let the
 	 * last finals land through onChange, THEN call the parent's send —
 	 * which reads its REF mirror, so the post-await timing of React's
@@ -210,6 +214,7 @@ export function DraftShell({
 										onSend={handleSend}
 										onStop={() => {}}
 										canSend={canSend}
+										clipboard={clipboard}
 										inputRef={composerInputRef}
 										autoFocus
 										onEscape={dictation.active ? dictation.cancel : undefined}
@@ -259,6 +264,8 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 	};
 	const [busy, setBusy] = useState(false);
 	const startingRef = useRef(false);
+	const clipboard = useLearnerImageClipboard(true);
+	const clipboardRef = useRef(clipboard); clipboardRef.current = clipboard;
 	const starterRef = useRef(new SessionStarter());
 	const [startError, setStartError] = useState(false);
 	// THE PICK BAR (owner round 10): the draft's lifted pick set + the
@@ -297,7 +304,7 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 	const [setupOpen, setSetupOpen] = useState(false);
 
 	const send = useCallback(() => {
-		const draft = textRef.current.trim();
+		const draft = textRef.current.trim() || (clipboardRef.current.images.length ? OPENING_IMAGE_ONLY_PROMPT : "");
 		if (!draft || startingRef.current) return;
 		if (!configured) {
 			setSetupOpen(true);
@@ -324,7 +331,12 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 		void startDraftSession(draft, fetch, mode === "practice" ? "practice" : undefined, mode === "practice" ? picksRef.current : undefined,
 			starterRef.current, JSON.stringify(catalog?.slots.strong))
 			.then((target) => {
-				if (target) router.push(target);
+				if (target) {
+					const images = clipboardRef.current.capture();
+					stashOpeningImages(chatIdOfTarget(target), images.files);
+					images.accepted();
+					router.push(target);
+				}
 				else { startingRef.current = false; setBusy(false); }
 			})
 			.catch(() => {
@@ -341,6 +353,7 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 				startError={startError}
 				text={text}
 				onChange={applyText}
+				clipboard={clipboard}
 				onSend={send}
 				mode={mode}
 				picks={picks}
