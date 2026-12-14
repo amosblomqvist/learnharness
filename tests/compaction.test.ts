@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
 	activeCompactionOf,
+	ANTIGRAVITY_PROVIDER,
 	calculateContextTokens,
 	buildProbeHandoffSteer,
 	dismissedAnswer,
@@ -119,6 +120,22 @@ describe("estimateContextTokens (usage-anchored, pi's law)", () => {
 		const msgs = [usageAssistant("a1", 500_000), marker as LhMessage, newUserMessage("kept tail")] as LhMessage[];
 		const est = estimateContextTokens(msgs);
 		assert.equal(est.lastUsageIndex, null, "the marker invalidates every anchor behind it");
+	});
+
+	it("native Antigravity tool-heavy turn anchors on used context, not summed prompt usage", () => {
+		const agy = { ...usageAssistant("agy", 350_000), provider: ANTIGRAVITY_PROVIDER, cliContextUsed: 35_000 } as LhMessage;
+		const tail = newUserMessage("y".repeat(4_000));
+		const est = estimateContextTokens([agy, tail]);
+		assert.equal(est.usageTokens, 35_000);
+		assert.equal(est.tokens, 36_000);
+		assert.equal((agy as AssistantMessage).usage.totalTokens, 350_000, "accounting is not rewritten");
+		for (const used of [undefined, 0, -1, 1.5, NaN]) {
+			const missing = { ...agy, cliContextUsed: used };
+			const estimate = estimateContextTokens([missing, tail]);
+			assert.equal(estimate.lastUsageIndex, null);
+			assert.equal(estimate.tokens, estimateTokens([missing, tail]));
+		}
+		assert.equal(estimateContextTokens([{ ...agy, stopReason: "error" } as LhMessage]).lastUsageIndex, null);
 	});
 
 	it("unanchored (no usage at all): the plain heuristic over everything", () => {

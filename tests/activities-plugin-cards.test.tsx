@@ -27,7 +27,7 @@ function plugin(id: string, over: { origin?: "core" | "community"; name?: string
 			manifest: { apiVersion: 1, id, name: over.name ?? `Plugin ${id}`, version: "2.1.0", minAppVersion: "0.4.1", description: over.description ?? `Does ${id} things.`, author: "Ada" },
 		},
 		phase: "active", views: [], actions: [action], placements: [{ id: "side", actionId: "run", location: "sidebar" }],
-		actionBusy: [], busy: false,
+		actionBusy: [], selectionActions: [], busy: false,
 	} as FrontendPlugin;
 }
 

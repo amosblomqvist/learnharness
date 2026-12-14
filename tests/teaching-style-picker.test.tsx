@@ -5,6 +5,7 @@ import { it } from "node:test";
 import { Home } from "../components/home.tsx";
 import { NewSession } from "../components/new-session.tsx";
 import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
+import { chooseDropdown } from "./helpers/dropdown.ts";
 
 Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, writable: true, value: class { observe() {} unobserve() {} disconnect() {} } });
 
@@ -161,8 +162,7 @@ it("plus creates via POST, then the new card appears and is selected", async () 
 it("Start from fills body and base from the chosen style", async () => {
 	await withNewSession(server(), async () => {
 		await click(tid("teaching-style-new"));
-		const select = tid("teaching-style-start-from") as HTMLSelectElement;
-		await act(async () => { Object.defineProperty(select, "value", { configurable: true, value: "socratic" }); select.dispatchEvent(new window.Event("change", { bubbles: true })); });
+		await chooseDropdown(tid("teaching-style-start-from") as HTMLElement, "socratic");
 		await settle();
 		assert.equal((tid("teaching-style-body") as HTMLTextAreaElement).value, "body of socratic");
 	});
@@ -208,9 +208,8 @@ it("deleting socratic falls back to next style, Start from recovers it, and 0 ca
 
 		// Recover socratic via + New style -> Start from
 		await click(tid("teaching-style-new")); await settle();
-		const select = tid("teaching-style-start-from") as HTMLSelectElement;
-		assert.ok([...select.options].some((o) => o.value === "socratic"), "deleted built-in stays in Start from");
-		await act(async () => { Object.defineProperty(select, "value", { configurable: true, value: "socratic" }); select.dispatchEvent(new window.Event("change", { bubbles: true })); });
+		// chooseDropdown asserts the deleted built-in is still an enabled Start from option.
+		await chooseDropdown(tid("teaching-style-start-from") as HTMLElement, "socratic");
 		await settle();
 		assert.equal((tid("teaching-style-body") as HTMLTextAreaElement).value, "body of socratic");
 		await click(tid("teaching-style-cancel")); await settle();
@@ -318,8 +317,7 @@ it("closing a dirty editor asks first; clean close is immediate", async () => {
 it("Start from asks before replacing edited instructions, and keeps them on cancel", async () => {
 	await withNewSession(server(), async () => {
 		await click(tid("teaching-style-new"));
-		const select = tid("teaching-style-start-from") as HTMLSelectElement;
-		const pick = (id: string) => act(async () => { Object.defineProperty(select, "value", { configurable: true, value: id }); select.dispatchEvent(new window.Event("change", { bubbles: true })); });
+		const pick = (id: string) => chooseDropdown(tid("teaching-style-start-from") as HTMLElement, id);
 		await pick("socratic"); await settle();
 		assert.equal(q('[data-testid="teaching-style-confirm-dialog"]'), null, "empty body: no prompt");
 		assert.equal((tid("teaching-style-body") as HTMLTextAreaElement).value, "body of socratic");

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { FAMILY_IDS, mountGallery } from "../src/gallery.ts";
+import { REQUIRED_UI_METHODS } from "../src/main.ts";
 import { openSurfaceDemo } from "../src/surfaces.ts";
 import { Scope } from "../src/dom.ts";
 import { createFixture } from "./fixture.ts";
@@ -8,11 +9,11 @@ import { createFixture } from "./fixture.ts";
 const families = ["pickers", "composer", "dictation", "standard-composer", "buttons", "settings", "controls", "choices", "markdown", "tree", "worker-results", "menus", "dialogs", "surfaces"];
 function mounted() {
   const f = createFixture();
-  const dispose = mountGallery(f.root, f.context, f.controller.signal);
+  const dispose = mountGallery(f.root, f.context, f.controller.signal, f.panels);
   return { ...f, dispose };
 }
 
-test("single gallery, fourteen families cover twenty-seven public APIs without backend/app/storage calls", () => {
+test("single gallery, fourteen families cover all twenty-eight public UI methods without backend/app/storage calls", () => {
   const f = mounted();
   try {
     assert.deepEqual([...FAMILY_IDS], families);
@@ -24,7 +25,24 @@ test("single gallery, fourteen families cover twenty-seven public APIs without b
     assert.equal(f.records.filter(entry => entry.method === "openSurface").length, 0, "Gallery surfaces open only after an explicit click");
     assert.equal(f.find("open-surface").props.label, "Open surface");
     assert.deepEqual(f.state("surfaces"), { target: "current page", opens: 0, closed: 0, lastCallback: "none" });
+    assert.equal(f.panelOpens.length, 0, "Registered panels open only on explicit gallery interaction");
+    f.find("open-panel").props.onClick();
+    f.find("open-second-panel").props.onClick();
+    assert.deepEqual(f.panelOpens.map(open => open.id), ["reader", "notes"]);
+    assert.equal(f.records.filter(entry => entry.method === "openSidePanel").length, 0, "Ordinary panels never use the ad hoc API");
+    const temporary = f.find("open-temporary-panel");
+    assert.equal(temporary.props.label, "Open temporary panel");
+    temporary.props.onClick();
+    const adHoc = f.records.filter(entry => entry.method === "openSidePanel");
+    assert.deepEqual(adHoc.map(entry => entry.props.title), ["Showcase temporary panel"]);
+    assert.equal(Object.hasOwn(adHoc[0]!, "target"), false);
+    f.find("open-surface").props.onClick();
+    f.find("dialog-ordinary").props.onClick();
+    f.find("menu-down").props.onClick();
+    assert.deepEqual(new Set(f.records.map(entry => entry.method)), new Set(REQUIRED_UI_METHODS.filter(method => method !== "openPopover")));
+    assert.deepEqual(f.calls, []);
     f.dispose(); f.dispose();
+    assert.deepEqual(f.panelOpens.map(open => open.closes), [0, 0], "Gallery teardown does not forget registered openings");
     assert.equal(f.root.childElementCount, 0);
     assert.ok(f.records.every(entry => entry.disposed === 1));
   } finally { f.restore(); }
@@ -306,11 +324,26 @@ test("surface family Reset disposes its direct overlays and stale controls/callb
   } finally { f.restore(); }
 });
 
+test("surface family Reset explicitly closes opened panels, while stale callbacks do not reopen them", () => {
+  const f = mounted();
+  try {
+    const reader = f.find("open-panel"), notes = f.find("open-second-panel"), temporary = f.find("open-temporary-panel");
+    reader.props.onClick(); notes.props.onClick(); temporary.props.onClick();
+    const adHoc = f.records.findLast(entry => entry.method === "openSidePanel")!;
+    f.find("reset-surfaces").props.onClick();
+    assert.deepEqual(f.panelOpens.map(open => open.closes), [1, 1]);
+    assert.ok(adHoc.signal.aborted && adHoc.disposed === 1);
+    reader.props.onClick(); notes.props.onClick(); temporary.props.onClick();
+    assert.equal(f.panelOpens.length, 2);
+    assert.equal(f.records.filter(entry => entry.method === "openSidePanel").length, 1);
+  } finally { f.restore(); }
+});
+
 test("aborted mount is empty; Scope cleanup is once-only including late-owned cleanup", () => {
   const f = createFixture();
   try {
     f.controller.abort();
-    const cleanup = mountGallery(f.root, f.context, f.controller.signal); cleanup();
+    const cleanup = mountGallery(f.root, f.context, f.controller.signal, f.panels); cleanup();
     assert.equal(f.records.length, 0); assert.equal(f.root.childElementCount, 0);
     const parent = new AbortController(), scope = new Scope(parent.signal);
     let calls = 0; scope.own(() => { calls++; }); parent.abort(); scope.dispose();

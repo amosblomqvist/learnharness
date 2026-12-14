@@ -440,6 +440,7 @@ export function SyncSection({
 						ariaLabel="Cloud provider"
 						testid="sync-provider-select"
 						disabled={busy}
+						options={providers.map((p) => ({ value: p.id, label: p.label }))}
 						onChange={(next) =>
 							void writeSyncSettings({
 								enabled: effectiveEnabled,
@@ -447,13 +448,7 @@ export function SyncSection({
 								autoSync: effectiveAutoSync,
 							})
 						}
-					>
-						{providers.map((p) => (
-							<option key={p.id} value={p.id}>
-								{p.label}
-							</option>
-						))}
-					</ThinSelect>
+					/>
 				</SettingsRow>
 			</SettingsGroup>
 
