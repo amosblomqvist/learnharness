@@ -266,7 +266,7 @@ describe("AgentSection (thin SSR)", () => {
 		assert.ok(row.includes('aria-checked="false"'), "stored-off renders off");
 	});
 
-	it("renders the owner's FINAL tool list — research, demo, visual, pdf", () => {
+	it("renders the four job-tool rows", () => {
 		assert.deepEqual([...TOGGLE_TOOLS], ["research", "demo", "visual", "pdf"]);
 		const html = renderToStaticMarkup(<AgentSection agent={undefined} models={undefined} graph={undefined} onSectionChange={() => true} onModelsChange={() => {}} />);
 		for (const id of TOGGLE_TOOLS) assert.ok(html.includes(`data-testid="tool-row-${id}"`), id);
@@ -276,6 +276,16 @@ describe("AgentSection (thin SSR)", () => {
 		const html = renderToStaticMarkup(<AgentSection agent={undefined} models={undefined} graph={undefined} onSectionChange={() => true} onModelsChange={() => {}} />);
 		for (const id of TOGGLE_TOOLS) {
 			assert.ok(tagOf(html, `toggle-tool-${id}`).includes('aria-checked="true"'), `${id} defaults on`);
+		}
+	});
+
+	it("shows one session-memory switch with the provider disclosure and stored state", () => {
+		for (const value of [undefined, false]) {
+			const html = renderToStaticMarkup(<AgentSection agent={value === undefined ? undefined : { tools: { query_sessions: value } }}
+				models={undefined} onSectionChange={() => true} onModelsChange={() => {}} />);
+			assert.equal(html.split('data-testid="tool-row-query_sessions"').length, 2);
+			assert.match(tagOf(html, "toggle-query-saved-sessions"), new RegExp(`aria-checked="${value ?? true}"`));
+			assert.ok(html.includes("Retrieved excerpts can be sent to the model provider you’re using."));
 		}
 	});
 
