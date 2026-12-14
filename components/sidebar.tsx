@@ -1549,7 +1549,7 @@ export function SessionsSidebar({
 				{isArchiveMode ? (
 					<div className="px-2 pt-1.5 pb-1 flex flex-col gap-1.5">
 						<div className="flex items-center justify-between px-1">
-							<span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/80">
+							<span className="lh-section-label text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/80">
 								Archive
 							</span>
 							<span className="text-[10px] text-muted-foreground/60 tabular-nums">
@@ -1560,7 +1560,7 @@ export function SessionsSidebar({
 				) : (
 					<div className="px-2 pt-1.5 pb-1 flex flex-col gap-1.5">
 						<div className="flex items-center justify-between px-1">
-							<span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/80">
+							<span className="lh-section-label text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/80">
 								Items
 							</span>
 							<Hint label="New folder" side="bottom">

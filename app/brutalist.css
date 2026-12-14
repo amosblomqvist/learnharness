@@ -1,6 +1,7 @@
 /* Brutalist style (docs/themes.md, Adding a style): structural rules only.
    Tokens live in src/core/theme-styles.ts; inline vars win over this file.
-   Surfaces are opaque, unblurred, and flat: 2px borders separate them, and raised surfaces get a solid offset shadow. */
+   Surfaces are opaque, unblurred and flat: no shadows, 1px borders separate
+   them, and in-flow tiles are a flat --card step above the page. */
 :root[data-style="brutalist"] {
 	--lh-surface-floating-bg: var(--card);
 	--lh-surface-floating-backdrop: none;
@@ -10,6 +11,7 @@
 	--lh-surface-raised-shadow: 0 0 #0000;
 	--lh-surface-subtle-bg: var(--card);
 	--lh-field-bg: var(--background);
+	--lh-scrim-bg: color-mix(in oklab, var(--background) 80%, transparent);
 	--lh-scrim-backdrop: none;
 }
 
@@ -19,119 +21,48 @@
 	border-radius: 0;
 }
 
-/* 1-bit dither (--lh-dither-*, src/core/dither.ts) replaces depth and
-   translucency. Each tile is a 4x4 mask scaled to 8px, so a dither pixel is
-   2px like the borders. Patterns sit behind content (isolated, z-index -1), on
-   the edge of floating chrome, or on a whole disabled control (the mask is on the element itself); never behind
-   running text except the faint hover tint. Pseudo-element patterns need a
-   positioned host: utilities that already position it are left alone. */
-:root[data-style="brutalist"] {
-	--lh-scrim-bg: transparent;
-	--lh-dither-px: 8px;
-	--lh-dither-fine-px: 4px;
-	--lh-shadow-offset: 6px;
-}
-
 :root[data-style="brutalist"] ::selection {
 	background: var(--foreground);
 	color: var(--background);
 }
 
-/* Scrim: half the pixels covered by the page color. */
-:root[data-style="brutalist"] .lh-scrim {
-	isolation: isolate;
-}
-:root[data-style="brutalist"] .lh-scrim:not(.absolute, .fixed, .sticky) {
-	position: relative;
-}
-:root[data-style="brutalist"] .lh-scrim::before {
-	content: "";
-	position: absolute;
-	inset: 0;
-	z-index: -1;
-	pointer-events: none;
-	background: var(--background);
-	-webkit-mask-image: var(--lh-dither-50);
-	mask-image: var(--lh-dither-50);
-	-webkit-mask-size: var(--lh-dither-px) var(--lh-dither-px);
-	mask-size: var(--lh-dither-px) var(--lh-dither-px);
-	image-rendering: pixelated;
+/* In-flow tiles are told apart by their flat fill, not a frame. */
+:root[data-style="brutalist"] .lh-surface-subtle {
+	border-color: transparent;
 }
 
-/* Raised surfaces (menus, popovers, dialogs): a solid offset shadow. It is a
-   plain box-shadow, so the host is never masked or re-stacked, focus rings and
-   overflowing submenus stay intact, and hosts that scroll or clip their own
-   overflow (inline overflow-y, overflow-hidden) cannot clip it as they would a
-   pseudo-element. */
-:root[data-style="brutalist"] .lh-surface-raised:not(.shadow-none) {
-	box-shadow: var(--lh-shadow-offset) var(--lh-shadow-offset) 0 0 var(--foreground);
+/* The field being typed in (fields and the chat composers) gets a solid 2px frame. */
+:root[data-style="brutalist"] :is(.lh-field, [data-attachment-composer]):focus-within {
+	outline: 2px solid var(--foreground);
+	outline-offset: -2px;
 }
 
-/* Floating chrome: a lighter dithered L on the right and bottom edges. */
-:root[data-style="brutalist"] .lh-surface-floating:not(.shadow-none, .absolute, .fixed, .sticky) {
-	position: relative;
-}
-:root[data-style="brutalist"] .lh-surface-floating:not(.shadow-none)::after {
-	content: "";
-	position: absolute;
-	inset:
-		calc(4px - var(--lh-border-width)) calc(var(--lh-border-width) * -1 - 4px)
-		calc(var(--lh-border-width) * -1 - 4px) calc(4px - var(--lh-border-width));
-	pointer-events: none;
-	background: var(--foreground);
-	clip-path: polygon(100% 0, 100% 100%, 0 100%, 0 calc(100% - 4px), calc(100% - 4px) calc(100% - 4px), calc(100% - 4px) 0);
-	-webkit-mask-image: var(--lh-dither-25);
-	mask-image: var(--lh-dither-25);
-	-webkit-mask-size: var(--lh-dither-px) var(--lh-dither-px);
-	mask-size: var(--lh-dither-px) var(--lh-dither-px);
-	image-rendering: pixelated;
+/* Section labels (.lh-section-label): uppercase with a bar on the left. */
+:root[data-style="brutalist"] .lh-section-label {
+	border-left: 3px solid var(--foreground);
+	padding-left: 8px;
+	font-weight: 600;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	color: var(--muted-foreground);
 }
 
-/* Hover rows: a 2px checker of --foreground at low strength painted as the
-   element's own background-image, so hover adds no pseudo-element, position or
-   stacking context. Only the exact hover:bg-accent / hover:bg-muted tokens
-   match (not group-hover or accent-foreground), and disabled controls are skipped.
-   Selected rows (bg-accent) keep a solid --accent fill and a 4px left bar instead:
-   no dither ever sits under their label. */
+/* Active states are inverted: a solid --foreground block with --background
+   text. Covers selected rows, tabs and segments (bg-accent) and checked radio
+   cards; descendants follow the block's color. Disabled controls keep the
+   regular look. */
 :root[data-style="brutalist"] :is(
-	[class~="hover:bg-accent"],
-	[class~="dark:hover:bg-accent"],
-	[class~="hover:bg-accent/80"],
-	[class~="hover:bg-accent/60"],
-	[class~="hover:bg-accent/50"],
-	[class~="dark:hover:bg-accent/50"],
-	[class~="hover:bg-accent/40"],
-	[class~="hover:bg-muted"],
-	[class~="dark:hover:bg-muted"],
-	[class~="hover:bg-muted/70"],
-	[class~="hover:bg-muted/60"],
-	[class~="hover:bg-muted/50"],
-	[class~="hover:bg-muted/40"],
-	[class~="hover:bg-muted/30"],
-	[class~="hover:bg-muted/20"],
-	[class~="hover:bg-muted/15"]
-):hover:not([class~="bg-accent"], :disabled, [aria-disabled="true"]) {
-	background-color: transparent;
-	background-image: repeating-conic-gradient(
-		color-mix(in oklab, var(--foreground) 16%, transparent) 0 25%, transparent 0 50%
-	);
-	background-size: var(--lh-dither-fine-px) var(--lh-dither-fine-px);
+	:is(button, a, li, [role="menuitem"], [role="option"], [role="tab"], [role="radio"])[class~="bg-accent"],
+	[role="tab"][aria-selected="true"]
+):not(:disabled, [aria-disabled="true"]) {
+	background-color: var(--foreground);
+	color: var(--background);
 }
-:root[data-style="brutalist"] :is(button, a, [role="menuitem"], [role="option"], [role="tab"], li)[class~="bg-accent"] {
-	background-color: var(--accent);
-	background-image: linear-gradient(var(--foreground), var(--foreground));
-	background-size: 4px 100%;
-	background-repeat: no-repeat;
-	background-position: left;
-}
-
-/* Disabled controls: a fine 75% screen instead of a faded opacity. */
-:root[data-style="brutalist"] :is(button, input, select, textarea, [role="button"], [role="menuitem"], [role="option"], [role="tab"]):is(:disabled, [aria-disabled="true"]):not(.lh-surface-raised) {
-	opacity: 1;
-	-webkit-mask-image: var(--lh-dither-75);
-	mask-image: var(--lh-dither-75);
-	-webkit-mask-size: var(--lh-dither-fine-px) var(--lh-dither-fine-px);
-	mask-size: var(--lh-dither-fine-px) var(--lh-dither-fine-px);
+:root[data-style="brutalist"] :is(
+	:is(button, a, li, [role="menuitem"], [role="option"], [role="tab"], [role="radio"])[class~="bg-accent"],
+	[role="tab"][aria-selected="true"]
+):not(:disabled, [aria-disabled="true"]) * {
+	color: inherit;
 }
 
 /* ASCII feed (components/ascii-video.tsx): the canvas paints --background itself

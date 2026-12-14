@@ -266,16 +266,6 @@ describe("theme styles", () => {
 		}
 	});
 
-	it("only the brutalist style emits the dither tiles", () => {
-		for (const theme of BUILTIN_THEMES) {
-			const names = Object.keys(styledThemeVars(theme)).filter((k) => k.startsWith("--lh-dither-"));
-			if (theme.style === "brutalist") {
-				assert.deepEqual(names, ["--lh-dither-12", "--lh-dither-25", "--lh-dither-50", "--lh-dither-75"], theme.id);
-				assert.match(styledThemeVars(theme)["--lh-dither-50"]!, /^url\("data:image\/svg\+xml,/);
-			} else assert.deepEqual(names, [], theme.id);
-		}
-	});
-
 	it("the Liquid Glass presets use the glass style with Apple's UI stack", () => {
 		for (const id of ["liquid-glass", "liquid-glass-dark"]) {
 			const theme = BUILTIN_THEMES.find((t) => t.id === id)!;

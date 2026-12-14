@@ -1,12 +1,17 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ASCII_CELL, ASCII_RAMP, asciiFrameDue, bayer4Glsl } from "@/src/core";
+import {
+	ASCII_CELL, ASCII_RAMP, ASCII_RIPPLE_LIFE, ASCII_RIPPLES, ASCII_TRAIL_LIFE, ASCII_TRAIL_POINTS,
+	asciiEnergy, asciiFrameDue, bayer4Glsl, bumpEnergy, createAsciiInput, packMarks, pushRipple, pushTrail,
+} from "@/src/core";
 
 const MAX_DPR = 2;
 const STATIC_TIME = 7;
 /** Share of --foreground mixed into --background at the brightest glyph. */
 const GLYPH_STRENGTH = 0.13;
+/** Extra strength the pointer and clicks can add on top, as a multiple of GLYPH_STRENGTH. */
+const TOUCH_BOOST = 1.1;
 
 const VERT = `#version 300 es
 in vec2 a_pos;
@@ -19,6 +24,10 @@ uniform vec2 u_cell;
 uniform vec2 u_grid;
 uniform float u_time;
 uniform float u_strength;
+uniform float u_boost;
+uniform float u_energy;
+uniform vec4 u_trail[${ASCII_TRAIL_POINTS}];
+uniform vec4 u_ripple[${ASCII_RIPPLES}];
 uniform vec3 u_fg;
 uniform vec3 u_bg;
 uniform sampler2D u_atlas;
@@ -26,6 +35,8 @@ out vec4 outColor;
 
 const float LEN = ${ASCII_RAMP.length}.0;
 const float BAYER[16] = ${bayer4Glsl()};
+const float TRAIL_LIFE = ${(ASCII_TRAIL_LIFE / 1000).toFixed(3)};
+const float RIPPLE_LIFE = ${(ASCII_RIPPLE_LIFE / 1000).toFixed(3)};
 
 float hash(vec2 p) {
 	p = fract(p * vec2(123.34, 456.21));
@@ -61,7 +72,11 @@ float feed(vec2 cell, vec2 uv) {
 	float glitch = step(phase, 0.05) * step(0.35, hash(vec2(epoch, 1.0)));
 	float bandY = hash(vec2(epoch, 2.0));
 	float inBand = glitch * step(abs(uv.y - bandY), 0.08);
-	float tear = (hash(vec2(cell.y, epoch)) - 0.5) * 0.35 * inBand;
+	// Typing energy: short, frequent bands whose odds and height grow with it.
+	float slice = floor(t * 8.0);
+	float typed = step(hash(vec2(slice, 4.0)), u_energy * 0.85) * step(abs(uv.y - hash(vec2(slice, 5.0))), 0.02 + 0.06 * u_energy);
+	inBand = max(inBand, typed);
+	float tear = (hash(vec2(cell.y, epoch + slice * typed)) - 0.5) * (0.35 + 0.3 * u_energy) * inBand;
 	vec2 q = vec2((uv.x + tear) * aspect, uv.y) * 2.6;
 	vec2 warp = vec2(fbm(q + vec2(t * 0.03, 0.0)), fbm(q + vec2(5.2, t * 0.025)));
 	float l = fbm(q + warp * 1.6 + vec2(t * 0.02, -t * 0.015));
@@ -78,19 +93,40 @@ float feed(vec2 cell, vec2 uv) {
 	return clamp(l, 0.0, 1.0);
 }
 
+// Pointer trail glow and click rings, 0..1, around a cell center in device px.
+float touch(vec2 p) {
+	float b = 0.0;
+	float r = u_cell.y * 2.5;
+	for (int i = 0; i < ${ASCII_TRAIL_POINTS}; i++) {
+		vec4 m = u_trail[i];
+		if (m.w < 0.5) continue;
+		float fade = 1.0 - m.z / TRAIL_LIFE;
+		vec2 d = p - m.xy;
+		b = max(b, fade * fade * exp(-dot(d, d) / (r * r)));
+	}
+	for (int i = 0; i < ${ASCII_RIPPLES}; i++) {
+		vec4 m = u_ripple[i];
+		if (m.w < 0.5) continue;
+		float ring = (length(p - m.xy) - m.z * u_cell.y * 40.0) / (u_cell.y * 1.2);
+		b = max(b, (1.0 - m.z / RIPPLE_LIFE) * exp(-ring * ring));
+	}
+	return b;
+}
+
 void main() {
 	vec2 frag = vec2(gl_FragCoord.x, u_res.y - gl_FragCoord.y);
 	vec2 cell = floor(frag / u_cell);
 	vec2 local = frag / u_cell - cell;
 	vec2 uv = (cell + 0.5) / u_grid;
-	float scaled = clamp(feed(cell, uv), 0.0, 1.0) * (LEN - 1.0);
+	float lit = touch((cell + 0.5) * u_cell);
+	float scaled = clamp(feed(cell, uv) + lit * 0.7, 0.0, 1.0) * (LEN - 1.0);
 	float base = floor(scaled);
 	int bi = int(mod(cell.y, 4.0)) * 4 + int(mod(cell.x, 4.0));
 	float thr = (BAYER[bi] + 0.5) / 16.0;
 	float idx = clamp(base + (scaled - base > thr ? 1.0 : 0.0), 0.0, LEN - 1.0);
 	float ax = (idx + clamp(local.x, 0.02, 0.98)) / LEN;
 	float cover = texture(u_atlas, vec2(ax, local.y)).a;
-	outColor = vec4(mix(u_bg, u_fg, cover * u_strength), 1.0);
+	outColor = vec4(mix(u_bg, u_fg, cover * u_strength * (1.0 + lit * u_boost)), 1.0);
 }`;
 
 type Rgb = readonly [number, number, number];
@@ -184,6 +220,13 @@ function AsciiCanvas({ onUnsupported, onRestored }: { onUnsupported: () => void;
 		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 		gl.uniform1i(u("u_atlas"), 0);
 		gl.uniform1f(u("u_strength"), GLYPH_STRENGTH);
+		gl.uniform1f(u("u_boost"), TOUCH_BOOST);
+		const uTrail = u("u_trail[0]");
+		const uRipple = u("u_ripple[0]");
+		const uEnergy = u("u_energy");
+		const trailBuf = new Float32Array(ASCII_TRAIL_POINTS * 4);
+		const rippleBuf = new Float32Array(ASCII_RIPPLES * 4);
+		const input = createAsciiInput();
 
 		const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
 		const root = document.documentElement;
@@ -204,6 +247,11 @@ function AsciiCanvas({ onUnsupported, onRestored }: { onUnsupported: () => void;
 		const draw = (now: number) => {
 			if (!ready || lost) return;
 			gl.uniform1f(u("u_time"), reduced.matches ? STATIC_TIME : (now - start) / 1000);
+			const live = !reduced.matches;
+			const { dpr } = cellPx();
+			gl.uniform4fv(uTrail, live ? packMarks(input.trail, ASCII_TRAIL_POINTS, ASCII_TRAIL_LIFE, now, dpr, trailBuf) : trailBuf.fill(0));
+			gl.uniform4fv(uRipple, live ? packMarks(input.ripples, ASCII_RIPPLES, ASCII_RIPPLE_LIFE, now, dpr, rippleBuf) : rippleBuf.fill(0));
+			gl.uniform1f(uEnergy, live ? asciiEnergy(input, now) : 0);
 			gl.drawArrays(gl.TRIANGLES, 0, 3);
 			canvas.style.visibility = "visible";
 		};
@@ -282,6 +330,13 @@ function AsciiCanvas({ onUnsupported, onRestored }: { onUnsupported: () => void;
 			cancelAnimationFrame(raf);
 		};
 
+		const onPointerMove = (event: PointerEvent) => pushTrail(input, event.clientX, event.clientY, performance.now());
+		const onPointerDown = (event: PointerEvent) => pushRipple(input, event.clientX, event.clientY, performance.now());
+		const onKeyDown = (event: KeyboardEvent) => {
+			const target = event.target;
+			if (target instanceof HTMLElement && (target.isContentEditable || target.matches("input, textarea"))) bumpEnergy(input, performance.now());
+		};
+
 		const resizeObserver = new ResizeObserver(() => {
 			resize();
 			if (reduced.matches) draw(performance.now());
@@ -303,6 +358,9 @@ function AsciiCanvas({ onUnsupported, onRestored }: { onUnsupported: () => void;
 		resizeObserver.observe(canvas);
 		themeObserver.observe(root, { attributes: true, attributeFilter: ["style", "class", "data-style"] });
 		document.addEventListener("visibilitychange", restart);
+		window.addEventListener("pointermove", onPointerMove, { passive: true });
+		window.addEventListener("pointerdown", onPointerDown, { passive: true });
+		window.addEventListener("keydown", onKeyDown, { passive: true });
 		reduced.addEventListener("change", refresh);
 		canvas.addEventListener("webglcontextlost", onLost);
 		canvas.addEventListener("webglcontextrestored", onRestored);
@@ -314,6 +372,9 @@ function AsciiCanvas({ onUnsupported, onRestored }: { onUnsupported: () => void;
 			resizeObserver.disconnect();
 			themeObserver.disconnect();
 			document.removeEventListener("visibilitychange", restart);
+			window.removeEventListener("pointermove", onPointerMove);
+			window.removeEventListener("pointerdown", onPointerDown);
+			window.removeEventListener("keydown", onKeyDown);
 			reduced.removeEventListener("change", refresh);
 			canvas.removeEventListener("webglcontextlost", onLost);
 			canvas.removeEventListener("webglcontextrestored", onRestored);
