@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { codeRuntime, createLiveTranscriptCode, transcriptCode, uncachedMarkdownCode } from "../components/code-highlighting.ts";
+import { code as nativeCode } from "@streamdown/code";
+import { codeRuntime, uncachedMarkdownCode } from "../components/code-highlighting.ts";
 import { bundledLanguages } from "shiki/langs";
 import { createPluginUiStore } from "../components/plugin-ui-host.tsx";
 
@@ -41,7 +42,7 @@ it("styles exact UTF-16 slices through emoji, tabs, CRLF, empty lines and a mult
 	const text = '\tconst x = "🎨"; /* first\r\n\tsecond */\r\n\r\nconst y = 42;\r\n';
 	const engine = await codeRuntime.prepare("javascript", false);
 	assert.ok(engine);
-	engine.transcriptTokens(text, "javascript"); // Warm exact grammar paths; cold budgets are tested with a clock below.
+	engine.privateMarkdownTokens(text, "javascript"); // Warm exact grammar paths; clock tests cover the cold budget.
 	const result = await highlight(text, " JS ");
 	assert.equal(result.status, "highlighted");
 	assert.deepEqual(await highlight(text, "javascript"), result);
@@ -61,61 +62,23 @@ it("styles exact UTF-16 slices through emoji, tabs, CRLF, empty lines and a mult
 	assert.equal(find("42")?.from, text.indexOf("42"));
 });
 
-it("never reuses plugin source results, and the transcript cache uses exact text", async () => {
+it("uses exact same-length middle edits in both private paths without the native adapter", async t => {
+	const native = t.mock.method(nativeCode, "highlight");
 	const { highlight } = fixture();
 	const prefix = "//" + "x".repeat(110) + "\n", suffix = "\n//" + "z".repeat(110);
 	const before = prefix + "const swap = 12;" + suffix;
 	const after = prefix + "const swap = '';" + suffix;
 	assert.equal(before.length, after.length);
-	const args = (code: string) => ({ code, language: "js" as const, themes: transcriptCode.getThemes() });
-	const tokens = async (code: string, adapter = transcriptCode) => new Promise<NonNullable<ReturnType<typeof transcriptCode.highlight>>>(resolve => {
-		const hit = adapter.highlight(args(code), resolve);
-		if (hit) resolve(hit);
+	const tokens = (code: string) => new Promise<NonNullable<ReturnType<typeof uncachedMarkdownCode.highlight>>>(resolve => {
+		assert.equal(uncachedMarkdownCode.highlight({ code, language: "js", themes: uncachedMarkdownCode.getThemes() }, resolve), null);
 	});
+	const first = await tokens(before), updated = await tokens(after);
+	assert.equal(first.tokens[1]?.map(t => t.content).join(""), "const swap = 12;");
+	assert.equal(updated.tokens[1]?.map(t => t.content).join(""), "const swap = '';");
 	const original = await highlight(before), changed = await highlight(after);
 	assert.equal(original.status, "highlighted"); assert.equal(changed.status, "highlighted");
 	assert.notDeepEqual(original.ranges, changed.ranges);
-	assert.equal(transcriptCode.highlight(args(before)), null, "plugin calls never populate the transcript cache");
-	const first = await tokens(before);
-	assert.equal(transcriptCode.highlight(args(before)), first, "Streamdown can obtain warm exact tokens synchronously");
-	assert.equal(transcriptCode.highlight(args(after)), null, "same-length middle edit is not a cache hit");
-	const updated = await tokens(after);
-	assert.equal(updated.tokens[1]?.map(t => t.content).join(""), "const swap = '';");
-	assert.equal(uncachedMarkdownCode.highlight(args(before)), null, "plugin Markdown doesn't read the transcript cache");
-	const hostOnly = "const hostOnly = true;";
-	await tokens(hostOnly, uncachedMarkdownCode);
-	assert.equal(transcriptCode.highlight(args(hostOnly)), null, "plugin Markdown doesn't populate the transcript cache");
-});
-
-it("does not replace a live handoff with a late result or share it across owners", async t => {
-	const engine = await codeRuntime.prepare("javascript", false);
-	assert.ok(engine);
-	const { promise: waiting, resolve: release } = Promise.withResolvers<typeof engine>();
-	t.mock.method(codeRuntime, "prepare", (language: string) => language === "python" ? waiting : Promise.resolve(engine));
-	t.mock.method(engine, "transcriptTokens", (content: string) => ({ tokens: [[{ content, offset: 0 }]], fg: "#24292e", bg: "#fff" }));
-	const live = createLiveTranscriptCode();
-	const other = createLiveTranscriptCode();
-	const old = { code: "//" + "x".repeat(8_200), language: "python" as const, themes: live.code.getThemes() };
-	const current = { ...old, code: "//" + "y".repeat(8_200), language: "js" as const };
-	live.setStreaming(true);
-	try {
-		const obsolete = new Promise(resolve => live.code.highlight(old, resolve));
-		const result = await new Promise(resolve => live.code.highlight(current, resolve));
-		release(engine);
-		await obsolete;
-		live.setStreaming(false);
-		assert.equal(other.code.highlight(current), null, "never enters the global cache");
-		assert.equal(live.code.highlight({ ...current, language: "python" }), null, "the grammar must also match");
-		assert.equal(live.code.highlight(current), result);
-		assert.equal(live.code.highlight(current), result, "repeated lookups during the remount still reuse the result");
-		live.setStreaming(true);
-		assert.equal(live.code.highlight(current), null, "a new stream cannot use a retired result");
-		let retiredCallback = false;
-		live.code.highlight(old, () => { retiredCallback = true; });
-		live.dispose();
-		await new Promise<void>(resolve => setImmediate(resolve));
-		assert.equal(retiredCallback, false, "pending callbacks cannot publish after disposal");
-	} finally { live.dispose(); other.dispose(); }
+	assert.equal(native.mock.callCount(), 0);
 });
 
 it("discards source-expanded patterns from private ranges and Markdown without changing bundled assets", async t => {
@@ -145,8 +108,8 @@ it("discards source-expanded patterns from private ranges and Markdown without c
 	assert.ok(found.some(([, key]) => key.includes("LH_PRIVATE_TEST_MARKDOWN")));
 	assert.ok(found.every(([map, key]) => !map.has(key)), "neither plugin entry leaves derived patterns across calls");
 	assert.equal(JSON.stringify(assets), original, "tokenization never mutates shared raw registrations");
-	t.mock.restoreAll();
-	assert.deepEqual(privateResult, engine.transcriptTokens(markdown, "shellscript"), "same Bash tokens and palettes as native");
+	assert.ok(privateResult.tokens.some(line => line.some(token => token.content.includes("LH_PRIVATE_TEST_MARKDOWN") && token.htmlStyle)));
+	assert.equal(privateResult.tokens.map(line => line.map(token => token.content).join("")).join("\n"), markdown);
 });
 
 it("keeps embedded and injected Vue grammar colors and theme palettes in private Markdown", async () => {
@@ -162,10 +125,14 @@ it("keeps embedded and injected Vue grammar colors and theme palettes in private
 	// Vue registers injection grammars and embeds CSS and TS. Load a lazy
 	// dependency too, to exercise updates to the shared asset graph.
 	await codeRuntime.prepare("markdown", false);
-	const native = engine.transcriptTokens(source, "vue");
+	const native = await new Promise<NonNullable<ReturnType<typeof nativeCode.highlight>>>(resolve => {
+		const cached = nativeCode.highlight({ code: source, language: "vue", themes: nativeCode.getThemes() }, resolve);
+		if (cached) resolve(cached);
+	});
 	assert.ok(native.tokens[1]?.some(token => token.content === "color" && token.htmlStyle));
 	assert.ok(native.tokens[2]?.some(token => token.content === "string" && token.htmlStyle));
-	for (let i = 0; i < 2; i++) assert.deepEqual(engine.privateMarkdownTokens(source, "vue"), native);
+	const { tokens, fg, bg } = native;
+	for (let i = 0; i < 2; i++) assert.deepEqual(engine.privateMarkdownTokens(source, "vue"), { tokens, fg, bg });
 	assert.equal(JSON.stringify(grammarAssets), original);
 });
 
@@ -226,7 +193,7 @@ it("times out plugin readiness without releasing the shared load early", async t
 	t.mock.timers.enable({ apis: ["setTimeout"] });
 	const { highlight } = fixture();
 	const first = highlight('variable "example" {}', "hcl");
-	const native = codeRuntime.prepare("hcl", false);
+	const markdown = codeRuntime.prepare("hcl", false);
 	try {
 		await entered;
 		t.mock.timers.tick(5_000);
@@ -234,7 +201,7 @@ it("times out plugin readiness without releasing the shared load early", async t
 		assert.deepEqual(await highlight('variable "next" {}', "hcl"), { status: "plain", reason: "unavailable" });
 		assert.equal(load.mock.callCount(), 1);
 	} finally { finish(); t.mock.timers.reset(); }
-	assert.equal(await native, engine, "transcript still gets the late shared grammar");
+	assert.equal(await markdown, engine, "HostMarkdown still gets the late shared grammar");
 });
 
 it("separates ready jobs by task and cancels a queued caller before tokenization", async t => {
@@ -257,7 +224,7 @@ it("separates ready jobs by task and cancels a queued caller before tokenization
 	assert.deepEqual(seen, ["first", "last"]);
 });
 
-it("uses a higher first-use deadline, then discards a late scanner result without changing native tokens", async t => {
+it("uses a higher first-use deadline, then discards a late scanner result without changing Markdown tokens", async t => {
 	const { highlight } = fixture();
 	const text = "[package]\nname = 'fixture'";
 	const engine = await codeRuntime.prepare("toml", false);
@@ -273,7 +240,7 @@ it("uses a higher first-use deadline, then discards a late scanner result withou
 	assert.equal((await highlight(text, "toml")).status, "highlighted");
 	warm = true; reads = 0;
 	assert.deepEqual(await highlight(text, "toml"), { status: "plain", reason: "unavailable" });
-	assert.deepEqual(engine.transcriptTokens(text, "toml").tokens.map(line => line.map(token => token.content).join("")), text.split("\n"));
+	assert.deepEqual(engine.privateMarkdownTokens(text, "toml").tokens.map(line => line.map(token => token.content).join("")), text.split("\n"));
 });
 
 it("returns plain rather than partial output when the token budget is exceeded", async t => {

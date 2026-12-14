@@ -5,7 +5,8 @@ import { it } from "node:test";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
-import { codeRuntime, transcriptCode, uncachedMarkdownCode } from "../components/code-highlighting.ts";
+import { code as nativeCode } from "@streamdown/code";
+import { uncachedMarkdownCode } from "../components/code-highlighting.ts";
 import type { PluginUi } from "../src/core/plugin-ui.ts";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
 import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime.js";
@@ -25,7 +26,7 @@ const noControls = (container: ParentNode) => {
 	assert.equal(container.querySelector("button, details, summary, input, select, textarea, [role='button'], [data-streamdown='link-safety-modal']"), null, "display-only means controls never mount, not CSS-hidden controls");
 	assert.equal(container.querySelector("[data-testid='md-copy'], [data-testid='md-mermaid-expand'], [data-plugin-renderer], [data-streamdown='code-block-actions']"), null);
 };
-type HighlightResult = NonNullable<ReturnType<typeof transcriptCode.highlight>>;
+type HighlightResult = NonNullable<ReturnType<typeof uncachedMarkdownCode.highlight>>;
 function highlighted(content: string): HighlightResult {
 	return { tokens: [[{ content, offset: 0, color: "#aabbcc" }]], fg: "#eeeeee", bg: "#111111" };
 }
@@ -203,12 +204,13 @@ it("synchronous diagram updates replace prior SVG output immediately without sta
 });
 
 it("passive document code stays independent of asynchronous session highlighting", async t => {
-	const engine = await codeRuntime.prepare("javascript", false);
-	assert.ok(engine);
 	const calls: string[] = [];
-	const record = (text: string) => { calls.push(text); return highlighted(text); };
-	t.mock.method(engine, "transcriptTokens", record);
-	t.mock.method(engine, "privateMarkdownTokens", record);
+	t.mock.method(nativeCode, "highlight", ({ code }: Parameters<typeof nativeCode.highlight>[0], callback?: Parameters<typeof nativeCode.highlight>[1]) => {
+		calls.push(code);
+		queueMicrotask(() => callback?.({ tokens: [[{ content: code, offset: 0, color: "#aabbcc" }]], fg: "#eeeeee", bg: "#111111", themeName: "fixture" }));
+		return null;
+	});
+	t.mock.method(uncachedMarkdownCode, "highlight", () => assert.fail("native and passive Markdown must not use the private adapter"));
 	const remoteSource = "const count = 42;";
 	const sessionSource = "const count = 17;";
 	const fenced = (value: string) => `\`\`\`js\n${value}\n\`\`\``;
@@ -229,13 +231,14 @@ it("passive document code stays independent of asynchronous session highlighting
 	} finally { await f.close(); }
 });
 
-it("shared asynchronous highlighting paints current tokens, never callbacks from retired snapshots", async t => {
+it("HostMarkdown uses only the private adapter and never paints callbacks from retired snapshots", async t => {
+	t.mock.method(nativeCode, "highlight", () => assert.fail("HostMarkdown must not use the native cache"));
 	const callbacks = new Map<string, (result: HighlightResult) => void>();
 	t.mock.method(uncachedMarkdownCode, "highlight", (options: Parameters<typeof uncachedMarkdownCode.highlight>[0], callback?: (result: HighlightResult) => void) => { if (callback) callbacks.set(options.code, callback); return null; });
 	const f = await fixture();
 	try {
 		await f.render(<HostMarkdown text={"```js\nold_code\n```"} />);
-		assert.ok(callbacks.has("old_code"), "the actual CodeBlock loads the shared code plugin");
+		assert.ok(callbacks.has("old_code"), "the actual CodeBlock loads the private code plugin");
 		await f.render(<HostMarkdown text={"```js\nnew_code\n```"} />);
 		assert.ok(callbacks.has("new_code"));
 		await act(async () => callbacks.get("new_code")!(highlighted("Highlighted current source")));
@@ -248,40 +251,18 @@ it("shared asynchronous highlighting paints current tokens, never callbacks from
 	} finally { await f.close(); }
 });
 
-it("hands off a long colored fence when the same message finishes without changing its source", async t => {
-	const body = Array.from({ length: 350 }, (_, i) => `const value_${i} = render({ index: ${i}, text: "🖊️" });`).join("\n");
-	assert.ok(body.length > 8_192, "not eligible for the small global token cache");
-	const text = `Growing reply\n\n\`\`\`js\n${body}\n\`\`\``;
-	const engine = await codeRuntime.prepare("javascript", false);
-	assert.ok(engine);
-	const tokenize = t.mock.method(engine, "transcriptTokens");
-	const f = await fixture();
-	try {
-		await f.render(<MessageResponse streaming>{text}</MessageResponse>);
-		assert.ok(document.querySelector('pre code span span[style*="--shiki-dark"]'));
-		assert.equal(tokenize.mock.callCount(), 1);
-		const code = document.querySelector("pre code")?.textContent;
-		await f.render(<MessageResponse>{text}</MessageResponse>);
-		assert.ok(document.querySelector('pre code span span[style*="--shiki-dark"]'));
-		assert.equal(document.querySelector("pre code")?.textContent, code);
-		assert.equal(tokenize.mock.callCount(), 1, "the finish remount must reuse the exact ready result");
-		await f.render(<MessageResponse streaming>{text}</MessageResponse>);
-		const beforeEdit = tokenize.mock.callCount();
-		const updated = text.replace("value_349", "ended_349");
-		assert.equal(updated.length, text.length);
-		await f.render(<MessageResponse>{updated}</MessageResponse>);
-		assert.ok(document.querySelector('pre code span span[style*="--shiki-dark"]'));
-		assert.match(document.querySelector("pre code")?.textContent ?? "", /ended_349/);
-		assert.ok(tokenize.mock.callCount() > beforeEdit, "same-length edits require new tokens");
-	} finally { await f.close(); }
-});
-
 it("ctx.ui colors the same source as native code fences in both themes without taking over its DOM", async () => {
 	const text = "const answer = 42; // 🎨";
 	let ui!: PluginUi, activation!: AbortSignal;
 	const f = await fixture({ activate(ctx) { ui = ctx.ui; activation = ctx.signal; } });
 	try {
-		assert.ok(await codeRuntime.prepare("javascript", false));
+		// Warm each independent adapter so the assertion isn't timed against
+		// cold grammar compilation or a browser's paint scheduling.
+		await new Promise(resolve => {
+			const ready = nativeCode.highlight({ code: text, language: "js", themes: nativeCode.getThemes() }, resolve);
+			if (ready) resolve(ready);
+		});
+		await new Promise(resolve => uncachedMarkdownCode.highlight({ code: text, language: "js", themes: uncachedMarkdownCode.getThemes() }, resolve));
 		await f.render(<><section id="native"><MessageResponse mode="static">{`\`\`\`js\n${text}\n\`\`\``}</MessageResponse></section><div id="editor" contentEditable suppressContentEditableWarning>{text}</div></>);
 		const editor = document.querySelector("#editor")!;
 		const original = editor.firstChild;

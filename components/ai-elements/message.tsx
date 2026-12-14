@@ -14,7 +14,7 @@ import {
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { cjk } from "@streamdown/cjk";
-import { createLiveTranscriptCode, transcriptCode } from "@/components/code-highlighting";
+import { code } from "@streamdown/code";
 
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import type { ComponentProps, HTMLAttributes, ReactElement } from "react";
@@ -25,7 +25,6 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useState,
 } from "react";
@@ -338,6 +337,10 @@ export type MessageResponseProps = ComponentProps<typeof Streamdown> & {
   streaming?: boolean;
 };
 
+// Type-only version skew: @streamdown/code bundles shiki@3 types while
+// streamdown@2.5 expects shiki@4 types. Both work at runtime (each ships its
+// own highlighter); the cast papers over the .d.ts mismatch.
+//
 // Standard dollar authoring (owner, 2026-10-12): $...$ inline, $$ fenced
 // on separate lines for display. transformMathDelimiters stays as the
 // compatibility reader for old \(...\)/\[...\] content; its two-dollar
@@ -358,9 +361,9 @@ export const streamdownPlugins = {
     ...cjk,
     remarkPluginsAfter: [...cjk.remarkPluginsAfter, remarkBreaks],
   },
-  code: transcriptCode,
+  code,
   math: transcriptMath,
-} satisfies PluginConfig;
+} as unknown as PluginConfig;
 
 // Remend's incomplete-HTML heuristic mistakes `<b` in `$a<b$` for a
 // partial tag and deletes the remaining source before math can tokenize.
@@ -397,11 +400,6 @@ export const MessageResponse = memo(
   ({ className, children, streaming = false, mode, parseIncompleteMarkdown, ...props }: MessageResponseProps) => {
     const renderMode = mode ?? (streaming || props.isAnimating ? "streaming" : "static");
     const repair = parseIncompleteMarkdown ?? (renderMode === "streaming");
-    const [liveCode] = useState(createLiveTranscriptCode);
-    const nativePlugins = useMemo(() => ({ ...streamdownPlugins, code: liveCode.code }), [liveCode]);
-    const nativeStreaming = !props.plugins && renderMode === "streaming";
-    useLayoutEffect(() => { liveCode.setStreaming(nativeStreaming); }, [liveCode, nativeStreaming]);
-    useLayoutEffect(() => () => liveCode.dispose(), [liveCode]);
     // Streamdown's memo compares mode, but not parseIncompleteMarkdown.
     // Explicit repair overrides can change even with identical text/mode.
     const repairKey = parseIncompleteMarkdown === undefined ? "default" : String(parseIncompleteMarkdown);
@@ -423,7 +421,7 @@ export const MessageResponse = memo(
           className
         )}
         components={mdComponents}
-        plugins={nativePlugins}
+        plugins={streamdownPlugins}
         rehypePlugins={streamdownRehypePlugins}
         remend={streamdownRemend}
         mode={renderMode}

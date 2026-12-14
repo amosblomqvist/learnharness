@@ -1,14 +1,12 @@
-// Loaded on demand by the host. All consumers share the same bundled assets;
-// only native transcripts reuse a mutable TextMate registry across calls.
-import { bundledLanguages, createHighlighter, createHighlighterCoreSync, type BundledLanguage, type BundledTheme, type LanguageRegistration } from "shiki";
+// Loaded only for the SDK and HostMarkdown, not for native transcripts.
+import { createHighlighterCoreSync, normalizeTheme, type LanguageRegistration } from "shiki/core";
+import { bundledLanguages, type BundledLanguage } from "shiki/langs";
+import { bundledThemes, type BundledTheme } from "shiki/themes";
 import { createJavaScriptRegexEngine } from "shiki/engine/javascript";
 import type { PluginCodeHighlightRange, PluginHighlightCodeResult } from "@/src/core";
 
 export async function createCodeRuntime(themes: { light: BundledTheme; dark: BundledTheme }) {
-	const highlighter = await createHighlighter({
-		themes: [themes.light, themes.dark], langs: [], engine: createJavaScriptRegexEngine({ forgiving: true }),
-	});
-	const palettes = [highlighter.getTheme(themes.light), highlighter.getTheme(themes.dark)];
+	const palettes = await Promise.all([themes.light, themes.dark].map(async theme => normalizeTheme((await bundledThemes[theme]()).default)));
 	const registrations = new Map<string, LanguageRegistration>();
 	const injections = new Set<LanguageRegistration>();
 	const known = new WeakSet<LanguageRegistration>();
@@ -40,10 +38,9 @@ export async function createCodeRuntime(themes: { light: BundledTheme; dark: Bun
 	}
 
 	// TextMate's registries retain more than the regex engine's Map: rules can
-	// keep end/while scanners and scope caches derived from the source. Never
-	// put private source through the persistent native registry. Shiki clones
-	// the raw grammar rules when creating a registry; only bundled registrations,
-	// palettes, and compiled *literal bundled patterns* can outlive a call.
+	// keep end/while scanners and scope caches derived from the source. Shiki
+	// clones the raw grammar rules for each private registry; only bundled
+	// registrations, palettes, and compiled literal bundled patterns are shared.
 	function privately<T>(language: BundledLanguage | "text", run: (privateHighlighter: ReturnType<typeof createHighlighterCoreSync>) => T, budget?: number): T {
 		class RequestRegexCache extends Map<string, RegExp | Error> {
 			override get(key: string) { return staticRegexps.get(key) ?? super.get(key); }
@@ -95,17 +92,12 @@ export async function createCodeRuntime(themes: { light: BundledTheme; dark: Bun
 		hasLanguage: (language: BundledLanguage) => registrations.has(language),
 		async loadLanguage(language: BundledLanguage) {
 			const { default: assets } = await bundledLanguages[language]();
-			await highlighter.loadLanguage(...assets);
 			for (const asset of assets) {
 				if (registrations.has(asset.name)) continue;
 				registrations.set(asset.name, asset);
 				for (const alias of asset.aliases ?? []) registrations.set(alias, asset);
 				if (asset.injectTo?.length) injections.add(asset);
 			}
-		},
-		transcriptTokens(text: string, language: BundledLanguage | "text") {
-			const { tokens, fg, bg } = highlighter.codeToTokens(text, { lang: language, themes });
-			return { tokens, fg, bg };
 		},
 		privateMarkdownTokens(text: string, language: BundledLanguage | "text") {
 			if (language !== "text") privateSeen.add(language);

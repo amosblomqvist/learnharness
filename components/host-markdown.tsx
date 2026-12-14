@@ -56,6 +56,7 @@ function getPassiveComponents() {
 const linkSafety = { enabled: false };
 let plugins: typeof streamdownPlugins;
 function getPlugins() {
+	// Plugin-fed fences must not read or populate the native adapter's cache.
 	return plugins ??= { ...streamdownPlugins, code: uncachedMarkdownCode };
 }
 
