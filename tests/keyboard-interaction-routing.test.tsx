@@ -410,16 +410,20 @@ it("a covered main popup cannot intercept companion Tab or Escape in the documen
 	get("older").setAttribute("inert", "");
 	try {
 		get("first").focus();
-		await f.key(get("first"), "Tab", { target: get("first") });
-		assert.equal(f.focus(), get("second"));
-		await f.key(get("second"), "Escape", { target: get("second") });
+		assert.equal((await f.key(get("first"), "Tab", { target: get("first") })).defaultPrevented, true);
+		assert.equal(f.focus(), get("first"));
+		await f.key(get("first"), "Escape", { target: get("first") });
 		assert.equal(panelCloses, 1); assert.equal(popupCloses, 0);
 	} finally { retireCover(); retirePopup(); retireOlder(); }
 });
 
-it("focused right-panel traversal wraps locally, honors host input thinking, and Ctrl+Tab selects only companion tabs", async () => {
+it("Tab does not move panel focus; thinking and Ctrl+Tab switch only their existing targets", async () => {
 	const f = fixture(); let fields = 0, thinking = 0;
-	await f.render(<><Shortcuts /><input data-testid="outside" /><aside id="fixture-panel" data-right-panel="" data-testid="panel">
+	function MainFields() {
+		useFieldCycle(useCallback(() => [get("outside"), get("next-field")], []));
+		return <><input data-testid="outside" /><textarea data-testid="next-field" /></>;
+	}
+	await f.render(<><Shortcuts /><MainFields /><aside id="fixture-panel" data-right-panel="" data-testid="panel">
 		<button data-testid="resize" tabIndex={0} />
 		<button data-testid="tab-one" data-right-panel-tab="one" id="fixture-panel-tab-one" tabIndex={-1} />
 		<button data-testid="tab-two" data-right-panel-tab="two" id="fixture-panel-tab-two" tabIndex={0} />
@@ -434,16 +438,19 @@ it("focused right-panel traversal wraps locally, honors host input thinking, and
 	const onFields = () => { fields++; }; window.addEventListener("lh:kbd-cycle-fields", onFields);
 	try {
 		const focused = () => f.focus().dataset.testid;
-		get("resize").focus(); await f.key(get("resize"), "Tab"); assert.equal(focused(), "tab-two");
-		await f.key(get("tab-two"), "Tab"); assert.equal(focused(), "input");
-		await f.key(get("input"), "Tab", { shiftKey: true }); assert.equal(thinking, 1); assert.equal(focused(), "input");
-		await f.key(get("input"), "Tab"); assert.equal(focused(), "last", "skip disabled and inactive controls");
-		await f.key(get("last"), "Tab"); assert.equal(focused(), "resize", "wrap without entering main");
-		await f.key(get("resize"), "Tab", { shiftKey: true }); assert.equal(focused(), "last");
+		for (const id of ["resize", "tab-two", "input", "last"]) {
+			get(id).focus();
+			for (const shiftKey of [false, true]) {
+				assert.equal((await f.key(get(id), "Tab", { shiftKey })).defaultPrevented, true);
+				assert.equal(focused(), id, `${shiftKey ? "Shift+Tab" : "Tab"} must not move focus`);
+			}
+		}
+		assert.equal(thinking, 1, "only the focused panel host input claims Shift+Tab");
 		await f.key(get("last"), "Tab", { ctrlKey: true }); assert.equal(state.getSnapshot().active, "one"); assert.equal(focused(), "one");
 		await f.key(get("one"), "Tab", { ctrlKey: true, shiftKey: true }); assert.equal(state.getSnapshot().active, "two"); assert.equal(focused(), "two");
 		assert.equal(fields, 0);
 		get("outside").focus(); await f.key(get("outside"), "Tab", { ctrlKey: true }); assert.equal(state.getSnapshot().active, "two");
 		await f.key(get("outside"), "Tab"); assert.equal(fields, 1, "main field cycle remains unchanged");
+		assert.equal(focused(), "next-field", "Tab in a plain text field focuses the next field");
 	} finally { off(); window.removeEventListener("lh:kbd-cycle-fields", onFields); }
 });

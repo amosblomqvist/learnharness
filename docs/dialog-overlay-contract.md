@@ -71,20 +71,13 @@ Explicit application bindings still apply within their eligible scope:
 
 Modal focus scopes do not add boundary looping. Covered fields and thinking controls
 cannot receive these actions. Native-default prevention does not suppress target handlers.
-Browse community plugins has its own Tab/Shift+Tab cycle over eligible local controls,
-including Search, the sort dropdown trigger, and visible actions in the list and details.
-The list header cycle follows its visual order: Search, Sort, and Close or Back on one
-row when wide; Search and Close or Back on the first row, then full-width Sort when narrow.
-When the sort dropdown is open, arrows navigate the menu and Escape returns focus to
-its trigger without closing Browse. Tab and Shift+Tab close the sort menu and continue
-the cycle from the trigger. Other shared settings dropdowns close on Tab or Shift+Tab
-and return focus to their trigger; they do not enable browser traversal.
+Tab and Shift+Tab do not move focus across Browse controls. While Sort is open,
+arrows navigate the menu and Escape, Tab or Shift+Tab dismiss it and return focus to
+its trigger without closing Browse, as with other shared settings dropdowns.
 
-A focused nonmodal right panel is the explicit local exception: its host controls and
-active entry's eligible same-document controls form a wrapping Tab/Shift+Tab cycle,
-with a focused host input's thinking-level claim taking precedence. It does not enter
-or exit the split by Tab; inactive entries, the main page, and covered controls are
-excluded. Nested browsing contexts (such as iframes) have their own document key events.
+Tab and Shift+Tab do not traverse controls in the right panel or reach the main page's
+field cycle. A focused host input can still claim its own Shift+Tab thinking shortcut.
+Nested browsing contexts (such as iframes) have their own document key events.
 Ctrl+Tab/Ctrl+Shift+Tab cycle the panel entries only while focus is in that panel and the
 chords reach the renderer. Browser chrome may reserve them for browser-tab navigation;
 clicking or Left/Right/Home/End on focused panel tabs remains available. Native browser
@@ -176,7 +169,7 @@ does not destroy Settings.
 | Anchored menus/popups | Model/thinking/provider/font/language menus, context menus, plugin menus, graph/statistics panels | Owner-scoped interaction with each popup's geometry, search/arrows, outside-pointer, scroll-close and focus-return rules. |
 | Anchored content | Plugin `openPopover`, mixed top-bar More, extraction coverage, citation comment | Shared anchored geometry and scoped dismissal without menu styling or a new Tab exception. Native clients retain their private focus and commit rules. |
 | Content-area views | Chains browser, expanded diagrams/figures, expanded full plan | Main-content bounds with sidebar interaction, not viewport-modal isolation. |
-| Nonmodal right panel | Docked Side Questions, plugin companion tabs | Full-height sibling split of main column and chrome; main-body views cover only main, not companion; global modal/picker precedence unchanged. Inactive tabs or hidden panel stay mounted but hidden/inert; focused panel commands do not fall through to main submit/field cycling; local Tab traversal wraps only within the active panel. |
+| Nonmodal right panel | Docked Side Questions, plugin companion tabs | Full-height sibling split of main column and chrome; main-body views cover only main, not companion; global modal/picker precedence unchanged. Inactive tabs or hidden panel stay mounted but hidden/inert; focused panel commands do not fall through to main submit/field cycling. |
 | Inline/noninteractive UI | Activity disclosures, notifications/update banners, drag previews | No modal interaction layer. |
 
 ### Plugin menu repeated-anchor toggle

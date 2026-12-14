@@ -1,6 +1,7 @@
 /** Keyless browser proof of real sibling layout and native/plugin coexistence.
  * First run plugins:build-core and build plugins/ui-showcase. No model calls,
  * real profile, external browser traffic, or microphone capture.
+ * Set LH_RIGHT_PANEL_SMOKE_PORT to use a specific loopback port.
  * Set LH_PLAN_SCREENSHOTS_DIR to capture optional Plan screenshots. */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -93,9 +94,10 @@ try {
 	const { getGoogleFontsUrl } = require("next/dist/compiled/@next/font/dist/google/get-google-fonts-url.js");
 	const fonts = Object.fromEntries(["JetBrains Mono", "Source Sans 3"].map(family => [getGoogleFontsUrl(family, getFontAxes(family, ["variable"], ["normal"]), "swap"), `@font-face { font-family:'${family}';src:local('Arial');font-weight:100 900; }`]));
 	fs.writeFileSync(path.join(home, "fonts.cjs"), `module.exports=${JSON.stringify(fonts)};`);
-	const listener = net.createServer(); listener.listen(0, "127.0.0.1"); await once(listener, "listening");
+	const requestedPort = Number(process.env.LH_RIGHT_PANEL_SMOKE_PORT ?? 0);
+	assert.ok(![3000, 3100, 3111, 3114].includes(requestedPort) && (requestedPort < 3102 || requestedPort > 3109), "Smoke must stay off reserved app ports");
+	const listener = net.createServer(); listener.listen(requestedPort, "127.0.0.1"); await once(listener, "listening");
 	const port = listener.address().port; await new Promise(resolve => listener.close(resolve));
-	assert.ok(port !== 3000 && port !== 3100 && (port < 3102 || port > 3109), "Smoke must stay off reserved app ports");
 	const origin = `http://127.0.0.1:${port}`;
 	const env = { PATH: process.env.PATH, HOME: home, TMPDIR: home, LH_DATA_DIR: data, LH_AUTH_FILE: auth, LH_IGNORE_ENV_KEYS: "1", NODE_ENV: "development", NEXT_TELEMETRY_DISABLED: "1", NEXT_FONT_GOOGLE_MOCKED_RESPONSES: path.join(home, "fonts.cjs") };
 	server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "dev", "--hostname", "127.0.0.1", "--port", String(port)], { cwd: root, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
@@ -104,7 +106,7 @@ try {
 	const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 	const deadline = Date.now() + 60_000;
 	while (!logs.includes("Ready in")) { if (startupError) throw startupError; if (server.exitCode !== null || Date.now() > deadline) throw new Error("Development server did not start"); await delay(100); }
-	browser = await puppeteer.launch({ executablePath: chrome, headless: true, userDataDir: path.join(home, "browser"), env, args: ["--disable-background-networking", "--disable-sync", "--no-first-run", "--disable-default-apps"] });
+	browser = await puppeteer.launch({ executablePath: chrome, headless: true, pipe: true, userDataDir: path.join(home, "browser"), env, args: ["--disable-background-networking", "--disable-sync", "--no-first-run", "--disable-default-apps"] });
 	const page = await browser.newPage(); page.setDefaultTimeout(30_000);
 	await page.setViewport({ width: 1440, height: 900 });
 	const errors = [], forbidden = [];
@@ -535,8 +537,8 @@ try {
 	await page.keyboard.press("2");
 	assert.equal(await page.$eval(`${dock} [data-kbdrow="1"]`, row => row.getAttribute('aria-checked')), "true", "native number selection remains available beside the panel");
 	assert.deepEqual(await panelState(), { checked: true, selected: ["b"], confidence: 70 }, "native keys leave the panel's controlled values untouched");
-	// The cover actually paints only the main body; panel-origin traversal and
-	// Escape remain local even with a main view registered in the global stack.
+	// The cover paints only the main body. Tab does not move panel focus,
+	// and Escape stays local even with a main view in the global stack.
 	await click('[aria-label="UI Showcase surface"]');
 	const cover = '[data-plugin-session-surface-frame][aria-label="UI Showcase surface"]';
 	await visible(cover);
@@ -547,7 +549,7 @@ try {
 	await page.focus(`${panelControl('panel-toggle')} [role="switch"]`); await page.keyboard.press('Space');
 	assert.equal((await panelState()).checked, false);
 	await page.keyboard.press('Tab');
-	assert.ok(await page.evaluate(() => !!document.activeElement.closest('[data-right-panel]')), 'Tab remains inside active panel beside main cover');
+	assert.ok(await page.$eval(`${panelControl('panel-toggle')} [role="switch"]`, e => document.activeElement === e), 'Tab leaves panel focus alone beside main cover');
 	await page.keyboard.press('Escape'); await page.waitForSelector(panel, { hidden: true });
 	assert.ok(await page.$(cover), 'panel Escape cannot close main cover');
 	await click(`${cover} [aria-label="Close"]`); await page.waitForSelector(cover, { hidden: true });
@@ -611,9 +613,9 @@ try {
 	assert.equal(await page.$eval(helper, e => e.value), 'Native retained draft');
 	await page.focus('[aria-label="Resize right panel"]');
 	await page.keyboard.press("Tab");
-	assert.ok(await page.evaluate(() => document.activeElement.closest('[data-right-panel-header]') !== null), "forward traversal wraps locally");
+	assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "Resize right panel", "Tab does not move focus into the header");
 	await tabChord("Shift");
-	assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "Resize right panel", "backward traversal wraps locally");
+	assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "Resize right panel", "Shift+Tab does not move focus either");
 	await page.focus('[role="tab"][aria-selected="true"]');
 	await tabChord("Control"); await visible(helper);
 	assert.equal(await page.$eval(helper, e => e.value), "Native retained draft");

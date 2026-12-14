@@ -57,7 +57,7 @@ handling; this is not a guarantee for every OS/IME or layout-specific key.
   including only fields currently mounted. From elsewhere it enters the first
   field. The expanded select-question dock has its own rows↔thinking cycle below.
 - **Shift+Tab** cycles the model's thinking level, including while typing; it is
-  not backward focus traversal. Connection dialogs can own their own Tab trap.
+  not backward focus traversal. Dialogs contain focus without adding a Tab loop.
 - **Esc** acts on the active field or topmost surfaced layer first: for example,
   leave a field, dismiss a menu/dialog, or close Find. Handlers claim the event
   so one Esc does not also act on lower layers. With no layer claiming it, the
@@ -69,11 +69,9 @@ handling; this is not a guarantee for every OS/IME or layout-specific key.
 To keep dictated text, stop dictation with **Mod+D** / Stop rather than the
 fallback Esc cancellation.
 
-A focused right-panel companion owns its local keys: Tab/Shift+Tab wrap among the
-active entry's eligible same-document controls and the host's tabs/resize separator.
-A focused host input's own Shift+Tab thinking shortcut takes precedence. This cycle
-never enters or exits the right panel, and inactive tabs cannot receive focus. An
-embedded document (such as an iframe) owns its own key events.
+Tab and Shift+Tab do not move focus in the right panel. A focused host input can
+still use its own Shift+Tab thinking shortcut. Inactive tabs cannot receive focus.
+An embedded document (such as an iframe) owns its own key events.
 Ctrl+Tab/Ctrl+Shift+Tab switch companion entries while focus is inside the panel
 and the chords reach the app renderer; ordinary Chrome/Chromium browser chrome
 reserves them for browser-tab navigation. Click a companion tab, or use Left/Right/
