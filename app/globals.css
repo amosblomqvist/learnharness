@@ -987,11 +987,16 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 	}
 }
 
-/* Preview estimate: Chromium remembers the measured height once a row is
-   shown. Don't contain the newest turn or the question dock. */
+/* Let Chromium remember a row's measured height before it becomes older.
+   Adding the estimate only at that transition can use the 800px fallback
+   for a frame and clamp the transcript's scroll position. */
+[data-transcript-row] {
+	contain-intrinsic-block-size: auto 800px;
+}
+
+/* The latest learner turn and the question dock stay fully laid out. */
 [data-older-transcript-row] {
 	content-visibility: auto;
-	contain-intrinsic-block-size: auto 800px;
 }
 
 /* Source-message arrival: a brief, static theme-colored spotlight. */
