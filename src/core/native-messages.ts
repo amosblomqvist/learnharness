@@ -517,9 +517,12 @@ export function modelSolutionForConclude(
 export function problemInputForConclude(
 	messages: readonly LhMessage[],
 	concludeCallId: string,
+	concludeMessageId?: string,
 ): { statement?: unknown; mode?: unknown; target?: unknown; modelSolution?: unknown } | undefined {
+	// Older providers restarted their call IDs at call_0 in every response.
 	let mi = messages.findIndex(
 		(m) =>
+			(concludeMessageId === undefined || m.id === concludeMessageId) &&
 			(m as { role?: string }).role === "assistant" &&
 			(m as AssistantMessage).content.some(
 				(b) => b.type === "toolCall" && b.id === concludeCallId,
