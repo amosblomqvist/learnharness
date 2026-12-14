@@ -8,6 +8,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
 import puppeteer from "puppeteer-core";
 import { stopOwnedSmokeServer } from "../../../scripts/lib/owned-smoke-lifetime.mjs";
 
@@ -114,8 +115,13 @@ try {
 
   await goto("teach");
   const iconButton = await visible(`button[data-plugin-action="session-notes/open-notes"]${action}`);
-  assert.deepEqual(await iconButton.evaluate(button => [button.textContent.trim(), button.title, !!button.querySelector('svg')]), ["", "Open Notes", true]);
+  const { __iconNode } = await import(pathToFileURL(path.join(root, "node_modules/lucide-react/dist/esm/icons/notebook-pen.mjs")).href);
+  const notebookPen = __iconNode.map(([tag, attrs]) => [tag, attrs.d]);
+  const svgPaths = button => [...button.querySelector('svg').children].map(path => [path.localName, path.getAttribute('d')]);
+  assert.deepEqual(await iconButton.evaluate(button => [button.textContent.trim(), button.title]), ["", "Open Notes"]);
+  assert.deepEqual(await iconButton.evaluate(svgPaths), notebookPen, "Open Notes uses its manifest icon");
   await click(action); await noError(); await visible(heading); await visible(math); await visible(code); await visible(displayMath); await visible(table);
+  await page.waitForFunction(selector => [...document.querySelectorAll(`${selector} .lh-notes-token`)].some(node => node.textContent === "const"), {}, code);
   const initial = await page.evaluate(({ edit, heading, math, code, codeEnd, displayMath, table }) => {
     const inline = document.querySelector(math), lead = inline.closest(".cm-line").firstChild;
     const rect = document.createRange(); rect.setStart(lead, 0); rect.setEnd(lead, 1);
@@ -148,8 +154,12 @@ try {
   await click(inlineCode); await lineIncludes("`one`");
   await clickGlyph(code, "const answer = 42;", 12, "const answer = 42;", 12); await visible(heading); await visible(math);
   await click(displayMath); await lineIncludes("y^2 = z"); await visible(code);
+  assert.equal(await page.$$eval(code, lines => lines.some(line => line.textContent.includes("y^2 = z"))), false, "display math source does not become a code block");
   await clickGlyph(`${table} tbody td:last-child`, "42", 1, "| Proof | 42 |", 11); await visible(displayMath);
   await click(mermaid); await lineIncludes("flowchart LR"); await visible(table);
+  await page.waitForFunction(selector => [...document.querySelectorAll(selector)].some(line => line.textContent.includes("flowchart LR")), {}, code);
+  assert.equal(await page.$(mermaid), null, "caret inside the diagram reveals editable code lines");
+  await clickGlyph(heading, "Proof heading", 10, "# Proof heading", 12); await visible(mermaid);
   await dragAcrossInlineWidgets();
   await page.keyboard.press("ArrowRight");
   await page.keyboard.down("Shift");
@@ -197,7 +207,9 @@ try {
     const selected = getSelection(); selected.removeAllRanges(); selected.addRange(range);
     para.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
   }, passage);
-  await click('[data-testid="selection-toolbar"] button[aria-label="Add to Notes"]');
+  const addToNotes = await visible('[data-testid="selection-toolbar"] button[aria-label="Add to Notes"]');
+  assert.deepEqual(await addToNotes.evaluate(svgPaths), notebookPen, "Add to Notes uses the same icon");
+  await addToNotes.click();
   await saved(teach, `${edited}\n\n${passage}`);
   assert.equal(await page.$(edit), null, "selection action should not open Notes");
   await chord("l", true); await visible(heading); await lineIncludes(passage);
@@ -317,17 +329,19 @@ try {
     const node = await visible(selector);
     await node.scrollIntoView();
     const [start, end] = await node.evaluate((node, { text, from, to }) => {
-      const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
-      while (walker.nextNode()) {
-        const source = walker.currentNode, i = source.textContent.indexOf(text);
-        if (i < 0) continue;
-        return [from, to].map(offset => {
-          const range = document.createRange(); range.setStart(source, i + offset); range.setEnd(source, i + offset);
+      const start = node.textContent.indexOf(text);
+      if (start < 0) throw new Error(`Missing editable text: ${text}`);
+      return [from, to].map(offset => {
+        const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+        let remaining = start + offset;
+        for (let source; (source = walker.nextNode());) {
+          if (remaining > source.length) { remaining -= source.length; continue; }
+          const range = document.createRange(); range.setStart(source, remaining); range.setEnd(source, remaining);
           const rect = range.getBoundingClientRect();
           return { x: rect.left, y: (rect.top + rect.bottom) / 2 };
-        });
-      }
-      throw new Error(`Missing editable text: ${text}`);
+        }
+        throw new Error(`Missing offset ${offset} in ${text}`);
+      });
     }, { text, from, to });
     const selection = () => page.evaluate(() => {
       const native = getSelection();

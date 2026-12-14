@@ -15,7 +15,7 @@ fs.mkdirSync(output, { recursive: true });
 const common = { absWorkingDir: root, bundle: true, target: "es2022", minify: true, legalComments: "eof" };
 const frontend = await build({ ...common, entryPoints: ["src/main.ts"], outfile: path.join(output, "main.js"), format: "esm", platform: "browser", metafile: true });
 await build({ ...common, entryPoints: ["src/backend.ts"], outfile: path.join(output, "backend.cjs"), format: "cjs", platform: "node" });
-for (const file of ["manifest.json", "README.md", "LICENSE"]) fs.copyFileSync(path.join(root, file), path.join(output, file));
+for (const file of ["manifest.json", "README.md", "LICENSE", "THIRD-PARTY.md"]) fs.copyFileSync(path.join(root, file), path.join(output, file));
 fs.copyFileSync(path.join(root, "src/styles.css"), path.join(output, "styles.css"));
 
 // Include the full license of each bundled runtime dependency, no SDK or npm required at enable.

@@ -20,6 +20,7 @@ export interface RenderSpan {
   readonly to: number;
   readonly block: boolean;
   readonly kind?: string;
+  readonly language?: string;
   readonly source: string;
   readonly children: readonly RenderSpan[];
   readonly delimiters?: readonly { from: number; to: number }[];
@@ -167,7 +168,8 @@ export function projectMarkdown(text: string) {
       : node.type === "code" ? { kind: "code" as const, text: codeRows(text, node, blockFrom, blockTo) }
       : node.type === "list" || node.type === "blockquote" ? { kind: "container" as const, text: [spelling(text, node)] } : undefined;
     return [{ from: blockFrom, to: blockTo, kind: node.type === "code" && node.lang === "mermaid" ? "diagram" : node.type,
-      block: true, source, children, caret, delimiters: delimiters(node.type, source, blockFrom) }];
+      block: true, language: node.type === "code" ? node.lang ?? undefined : undefined,
+      source, children, caret, delimiters: delimiters(node.type, source, blockFrom) }];
   }
   const protectedRanges: { from: number; to: number }[] = [];
   function protect(node: MarkdownNode) {
@@ -220,7 +222,8 @@ export function projectMarkdown(text: string) {
     });
     return result.concat(additions.filter(extra => !enclosed.has(extra))).sort((a, b) => a.from - b.from);
   }
-  return { lines, spans: merge(document.children.flatMap(node => collect(node, true)), legacy) };
+  const spans = merge(document.children.flatMap(node => collect(node, true)), legacy);
+  return { lines, spans, fences: codeLines(lines, spans) };
 }
 
 export function renderSpans(text: string): RenderSpan[] { return projectMarkdown(text).spans; }
@@ -229,7 +232,7 @@ interface EditableLine {
   readonly from: number;
   readonly text: string;
   heading?: number;
-  code?: "open" | "body" | "close" | "only";
+  code?: { part: "open" | "body" | "close" | "only"; marker: boolean; reveal?: RenderSpan };
   quote: number;
   list: number;
   top: number;
@@ -285,15 +288,6 @@ function editorLines(document: MarkdownNode, text: string): EditableLine[] {
       const opener = /^ {0,3}#{1,6}(?:[ \t]+|$)/.exec(line?.text ?? "");
       if (line && opener) { line.heading = node.depth; line.prefix = opener[0].length; }
     }
-    if (node.type === "code" && node.lang !== "mermaid" && !quote && !list) {
-      const a = first(node), z = last(node);
-      const fenced = /^ {0,3}(?:`{3,}|~{3,})/.test(lines[a]?.text ?? "");
-      const complete = !fenced || completeFence(lines.slice(a, z + 1).map(l => l.text).join("\n"), "code");
-      if (complete) for (let i = a; i <= z; i++) {
-        const line = lines[i];
-        if (line) line.code = a === z ? "only" : i === a ? "open" : i === z ? "close" : "body";
-      }
-    }
     node.children?.forEach(child => descend(child, quote, list));
   }
   descend(document, 0, 0);
@@ -317,4 +311,31 @@ function editorLines(document: MarkdownNode, text: string): EditableLine[] {
     }
   }
   return lines;
+}
+
+// Only top-level code blocks with a complete projection get code layout.
+// Diagrams keep their widget except when their source is revealed.
+function codeLines(lines: EditableLine[], spans: readonly RenderSpan[]) {
+  const fences: { from: number; bodyFrom: number; bodyTo: number; language: string; reveal: boolean }[] = [];
+  let row = 0;
+  for (const span of spans) {
+    const { kind, from, to, language } = span;
+    if (kind !== "code" && kind !== "diagram") continue;
+    while ((lines[row]?.from ?? Infinity) < from) row++;
+    const start = row;
+    const first = lines[start];
+    if (!first || first.from !== from) continue;
+    while ((lines[row + 1]?.from ?? Infinity) <= to) row++;
+    const last = lines[row]!;
+    const fenced = /^ {0,3}(?:`{3,}|~{3,})/.test(first.text);
+    const reveal = kind === "diagram" ? span : undefined;
+    for (let i = start; i <= row; i++) {
+      const part = start === row ? "only" : i === start ? "open" : i === row ? "close" : "body";
+      lines[i]!.code = { part, marker: fenced && (part === "open" || part === "close"), reveal };
+    }
+    if (language && fenced && row > start + 1) {
+      fences.push({ from, bodyFrom: lines[start + 1]!.from, bodyTo: last.from - 1, language, reveal: !!reveal });
+    }
+  }
+  return fences;
 }

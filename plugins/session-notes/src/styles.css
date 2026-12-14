@@ -28,6 +28,8 @@
   font-family: var(--font-mono);
   color: var(--muted-foreground);
 }
+.lh-session-notes .lh-notes-token { color: var(--lh-notes-token-light, inherit); }
+.dark .lh-session-notes .lh-notes-token { color: var(--lh-notes-token-dark, inherit); }
 
 .lh-session-notes .lh-notes-block { min-width: 0; white-space: normal; }
 /* Blank Markdown lines already give separate blocks breathing room. */

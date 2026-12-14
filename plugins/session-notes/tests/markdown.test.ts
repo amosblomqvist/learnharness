@@ -77,3 +77,18 @@ test("layout metadata tracks quotation, list depth, ordered markers and explicit
   ]);
   for (const { from, text: line } of lines) assert.equal(text.slice(from, from + line.length), line);
 });
+
+test("projects exact complete fence bodies and gives only code and revealed diagrams code layout", () => {
+  const text = ["🚀 Heading", "  ```TS meta\n  const planet = '🌘';\n\tplanet;\n  ```",
+    "~~~mermaid\nflowchart LR\nA-->B\n~~~", "$$\ny^2 = z\n$$", "\\[\na+b\n\\]", "> ```js\n> x\n> ```", "```js\nincomplete"].join("\n\n");
+  const { lines, fences, spans } = projectMarkdown(text);
+  assert.deepEqual(fences.map(fence => [fence.language, fence.reveal, text.slice(fence.bodyFrom, fence.bodyTo)]), [
+    ["TS", false, "  const planet = '🌘';\n\tplanet;"], ["mermaid", true, "flowchart LR\nA-->B"],
+  ]);
+  assert.deepEqual(lines.filter(line => line.code).map(line => [line.code?.part, line.code?.marker, line.code?.reveal?.kind]), [
+    ["open", true, undefined], ["body", false, undefined], ["body", false, undefined], ["close", true, undefined],
+    ["open", true, "diagram"], ["body", false, "diagram"], ["body", false, "diagram"], ["close", true, "diagram"],
+  ]);
+  assert.equal(spans.find(span => span.kind === "math")?.source, "$$\ny^2 = z\n$$");
+  assert.equal(spans.find(span => span.source.startsWith("\\["))?.block, true);
+});

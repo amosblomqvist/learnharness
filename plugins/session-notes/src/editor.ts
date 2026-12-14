@@ -1,10 +1,12 @@
 import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory } from "@codemirror/commands";
 import { EditorSelection, EditorState, StateEffect, StateField, Transaction, type Range } from "@codemirror/state";
-import { Decoration, EditorView, keymap, placeholder, runScopeHandlers, ViewPlugin, WidgetType, type DecorationSet } from "@codemirror/view";
+import { Decoration, EditorView, keymap, placeholder, runScopeHandlers, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import type { PluginUi } from "learnharness-plugin-api";
+import { codeHighlighting, type CodeSource } from "./highlighting.ts";
 import { projectMarkdown, type CaretText, type RenderSpan } from "./markdown.ts";
 
 type MarkdownUi = Pick<PluginUi, "mountMarkdown">;
+type EditorUi = MarkdownUi & Partial<Pick<PluginUi, "registerEditorTabHandler" | "highlightCode">>;
 
 // CodeMirror can transfer a DOM node to an equal widget instance.
 const widgets = new WeakMap<HTMLElement, { span: RenderSpan; release: () => void }>();
@@ -173,7 +175,7 @@ const blockPointerSelection = EditorView.mouseSelectionStyle.of((view, start) =>
   };
 });
 
-function liveMarkdown(ui: MarkdownUi, signal: AbortSignal) {
+function liveMarkdown(ui: EditorUi, signal: AbortSignal) {
   const delimiter = Decoration.mark({ class: "lh-notes-delimiter" });
   const hidden = Decoration.replace({});
   const textMark: Record<string, Decoration> = {
@@ -187,13 +189,14 @@ function liveMarkdown(ui: MarkdownUi, signal: AbortSignal) {
     const ranges: Range<Decoration>[] = [], atoms: Range<Decoration>[] = [];
     const caret = state.selection.main;
     const at = (from: number, to: number) => focused && caret.empty && from <= caret.head && caret.head <= to;
+    let revealedDiagram: number | undefined;
     for (const line of lines) {
       const attrs: Record<string, string> = {};
       if (line.heading) attrs["data-lh-md-heading"] = String(line.heading);
-      if (line.code) {
-        attrs["data-lh-md-code"] = line.code;
-        if ((line.code === "open" || line.code === "close") && /^ {0,3}(?:`{3,}|~{3,})/.test(line.text)
-          && !at(line.from, line.from + line.text.length)) {
+      const code = line.code;
+      if (code && (!code.reveal || at(code.reveal.from, code.reveal.to))) {
+        attrs["data-lh-md-code"] = code.part;
+        if (code.marker && !at(line.from, line.from + line.text.length)) {
           attrs["data-lh-md-code-fence"] = "";
           ranges.push(hidden.range(line.from, line.from + line.text.length));
         }
@@ -229,6 +232,7 @@ function liveMarkdown(ui: MarkdownUi, signal: AbortSignal) {
         return;
       }
       if (at(from, to)) {
+        if (kind === "diagram") revealedDiagram = from;
         for (const { from, to } of delimiters ?? []) ranges.push(delimiter.range(from, to));
         span.children.forEach(visit);
         return;
@@ -241,9 +245,10 @@ function liveMarkdown(ui: MarkdownUi, signal: AbortSignal) {
       if (!span.block) atoms.push(range);
     }
     spans.forEach(visit);
-    return { decorations: Decoration.set(ranges, true), atoms: Decoration.set(atoms, true) };
+    return { decorations: Decoration.set(ranges, true), atoms: Decoration.set(atoms, true), revealedDiagram };
   }
-  const field = StateField.define<{ projection: Projection; decorations: DecorationSet; atoms: DecorationSet; focused: boolean; holding: boolean }>({
+  const field = StateField.define<{ projection: Projection; decorations: DecorationSet; atoms: DecorationSet;
+    focused: boolean; holding: boolean; revealedDiagram: number | undefined }>({
     create(state) {
       const projection = projectMarkdown(state.doc.toString());
       return { projection, focused: false, holding: false, ...decorate(state, projection, false) };
@@ -263,10 +268,56 @@ function liveMarkdown(ui: MarkdownUi, signal: AbortSignal) {
     provide: field => [EditorView.decorations.from(field, value => value.decorations),
       EditorView.atomicRanges.of(view => view.state.field(field).atoms)],
   });
-  return [field, pointerGesture, blockPointerSelection, EditorView.focusChangeEffect.of((_, focused) => focus.of(focused))];
+  const highlight = typeof ui.highlightCode === "function" ? ui.highlightCode.bind(ui) : undefined;
+  return [field, pointerGesture, blockPointerSelection, EditorView.focusChangeEffect.of((_, focused) => focus.of(focused)),
+    ...(highlight ? [syntaxMarks(highlight, signal, state => state.field(field))] : [])];
 }
 
-export function mountEditor(container: HTMLElement, ui: MarkdownUi & Partial<Pick<PluginUi, "registerEditorTabHandler">>, text: string, signal: AbortSignal, onEdit: (text: string) => void) {
+const syntaxReady = StateEffect.define<null>();
+function syntaxMarks(highlight: PluginUi["highlightCode"], signal: AbortSignal,
+  live: (state: EditorState) => { projection: ReturnType<typeof projectMarkdown>; revealedDiagram: number | undefined }) {
+  return ViewPlugin.fromClass(class {
+    decorations = Decoration.none;
+    private blocks: { from: number; source: CodeSource }[] = [];
+    private readonly coloring;
+
+    constructor(view: EditorView) {
+      this.coloring = codeHighlighting(highlight, signal, () => view.dispatch({ effects: syntaxReady.of(null) }));
+      this.refresh(view, false);
+    }
+
+    private refresh(view: EditorView, editing: boolean) {
+      const { projection, revealedDiagram } = live(view.state);
+      const { from, to } = view.viewport;
+      this.blocks = projection.fences.flatMap(fence => {
+        if (fence.bodyTo <= from || fence.bodyFrom >= to || fence.bodyTo <= fence.bodyFrom ||
+          fence.bodyTo - fence.bodyFrom > 24_000 ||
+          (fence.reveal && revealedDiagram !== fence.from)) return [];
+        return [{ from: fence.bodyFrom, source: { language: fence.language, text: view.state.sliceDoc(fence.bodyFrom, fence.bodyTo) } }];
+      });
+      this.coloring.update(this.blocks.map(block => block.source), editing);
+      this.paint();
+    }
+
+    private paint() {
+      const marks = this.blocks.flatMap(({ from, source }) => this.coloring.get(source).map(token => {
+        const style = [token.light && `--lh-notes-token-light:${token.light}`, token.dark && `--lh-notes-token-dark:${token.dark}`].filter(Boolean).join(";");
+        return Decoration.mark({ class: "lh-notes-token", attributes: { style } }).range(from + token.from, from + token.to);
+      }));
+      this.decorations = Decoration.set(marks, true);
+    }
+
+    update(update: ViewUpdate) {
+      const before = live(update.startState), after = live(update.state);
+      if (update.docChanged || update.viewportChanged || before.revealedDiagram !== after.revealedDiagram) this.refresh(update.view, update.docChanged);
+      else if (update.transactions.some(transaction => transaction.effects.some(effect => effect.is(syntaxReady)))) this.paint();
+    }
+
+    destroy() { this.coloring.dispose(); }
+  }, { decorations: plugin => plugin.decorations });
+}
+
+export function mountEditor(container: HTMLElement, ui: EditorUi, text: string, signal: AbortSignal, onEdit: (text: string) => void) {
   let external = false;
   const registerTab = typeof ui.registerEditorTabHandler === "function" ? ui.registerEditorTabHandler.bind(ui) : undefined;
   const view = new EditorView({ parent: container, state: EditorState.create({ doc: text, extensions: [
