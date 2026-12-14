@@ -13,6 +13,7 @@ import { CatalogOperationStatus } from "../components/settings/community-plugin-
 import type { CommunityOffer, PluginFrontendModule, PluginInfo } from "../src/core/index.ts";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { installModalDom } from "./modal-dom.ts";
+import { chooseDropdown, dropdownMenu } from "./helpers/dropdown.ts";
 import { waitForPluginIcon } from "./helpers/plugin-icon.ts";
 
 function info(id: string, enabled = true): PluginInfo {
@@ -162,16 +163,15 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		const browse = '[data-testid="section-plugins"] button[aria-haspopup="dialog"]';
 		const dialog = '[data-testid="community-plugin-browser"]';
 		const search = `${dialog} input[type="search"]`;
-		const sort = `${dialog} select[aria-label="Sort plugins"]`;
+		const sort = `${dialog} button[aria-label="Sort plugins"]`;
 		const cards = `${dialog} button[aria-label^="Open "]`;
 		const cardOrder = () => [...document.querySelectorAll(cards)].map(button => button.getAttribute("aria-label")!.slice(5));
-		const setSort = async (value: string) => {
-			const select = document.querySelector<HTMLSelectElement>(sort)!;
-			await act(async () => {
-				select.querySelector<HTMLOptionElement>(`option[value="${value}"]`)!.selected = true;
-				select.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
-			});
+		const sortTrigger = () => {
+			const trigger = document.querySelector<HTMLButtonElement>(sort);
+			assert.ok(trigger, "Browse sort uses the app menu button instead of an OS select");
+			return trigger;
 		};
+		const setSort = (value: string) => chooseDropdown(sortTrigger(), value);
 		const setSearch = async (value: string) => {
 			const input = document.querySelector<HTMLInputElement>(search)!;
 			await act(async () => {
@@ -208,14 +208,61 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		assert.ok(document.querySelector(`${listHeader} [aria-label="Close Browse"]`));
 		assert.ok(document.querySelector(credit)?.classList.contains("mt-auto"));
 		const byDownload = ["Popular", "Synthetic", "One download", "ZZ Backend", "ZZ Backend", "Alpha unknown", "ZZZ Managed"];
-		assert.equal(document.querySelector<HTMLSelectElement>(sort)?.value, "downloads");
+		assert.equal(sortTrigger().firstElementChild?.textContent, "Most downloaded");
 		assert.deepEqual(cardOrder(), byDownload);
-		assert.equal(document.querySelector(`${dialog} [aria-label="Open Alpha unknown"]`)?.hasAttribute("aria-describedby"), false);
-		const countLabel = (label: string) => document.getElementById(document.querySelector(`${dialog} [aria-label="Open ${label}"]`)!.getAttribute("aria-describedby")!)?.textContent;
-		assert.equal(countLabel("Synthetic"), `${(1234).toLocaleString()} ZIP downloads`);
-		assert.equal(countLabel("One download"), "1 ZIP download");
-		assert.equal(countLabel("ZZ Backend"), "0 ZIP downloads");
-		await key("Tab"); assert.equal(document.activeElement, document.querySelector(sort));
+		const unknownCard = `${dialog} [aria-label="Open Alpha unknown"]`;
+		assert.equal(document.querySelector(unknownCard)?.hasAttribute("aria-describedby"), false);
+		assert.equal(document.querySelector(`${unknownCard} svg.lucide-download`), null);
+		const assertDownloadCount = (container: Element, count: number) => {
+			const number = count.toLocaleString();
+			const label = `${number} ${count === 1 ? "download" : "downloads"}`;
+			const icon = container.querySelector("svg.lucide-download");
+			assert.ok(icon, "the download tray marks each measured count");
+			assert.equal(icon.getAttribute("aria-hidden"), "true");
+			const tooltip = icon.parentElement!;
+			assert.equal(tooltip.getAttribute("title"), label);
+			assert.equal(tooltip.getAttribute("aria-hidden"), "true", "the tooltip does not expose a second accessible label");
+			assert.equal(icon.nextElementSibling?.textContent, number, "the tooltip covers the tray and localized number");
+			assert.equal(tooltip.textContent, number, "only the localized number is visible next to the icon");
+			const row = tooltip.parentElement!;
+			assert.equal(row.hasAttribute("title"), false);
+			assert.equal(row.hasAttribute("aria-hidden"), false);
+			const labelNode = tooltip.nextElementSibling;
+			assert.ok(labelNode && labelNode.matches(".sr-only:not([title])"));
+			assert.equal(labelNode.textContent, label);
+			assert.deepEqual([...row.children], [tooltip, labelNode]);
+			return { row, labelNode };
+		};
+		for (const [name, count] of [["Synthetic", 1234], ["One download", 1], ["ZZ Backend", 0]] as const) {
+			const offerCard = document.querySelector(`${dialog} [aria-label="Open ${name}"]`)!;
+			const { row, labelNode } = assertDownloadCount(offerCard, count);
+			assert.equal(document.getElementById(offerCard.getAttribute("aria-describedby")!), labelNode);
+			assert.equal(labelNode.getAttribute("aria-hidden"), "true", "the card label is exposed only through aria-describedby");
+			assert.ok(row.previousElementSibling?.textContent?.includes(name), "count is below the name and author");
+			assert.equal(row.nextElementSibling?.textContent, listing.description, "count is above the description");
+		}
+		await key("Tab"); assert.equal(document.activeElement, sortTrigger());
+		await key("ArrowDown");
+		const sortMenu = dropdownMenu(sortTrigger());
+		assert.equal(sortMenu.closest('[role="dialog"]'), sortTrigger().closest('[role="dialog"]'));
+		assert(!document.querySelector(dialog)!.contains(sortMenu), "menu is portaled out of the clipped frame");
+		assert.equal(sortMenu.querySelector('[aria-checked="true"]')?.getAttribute("value"), "downloads");
+		await key("ArrowDown"); assert.equal(document.activeElement?.getAttribute("value"), "name");
+		await key("ArrowUp"); assert.equal(document.activeElement?.getAttribute("value"), "downloads");
+		await key("Escape"); assert.equal(sortMenu.isConnected, false);
+		assert.equal(document.activeElement, sortTrigger());
+		assert(document.querySelector(dialog), "Escape closes the menu, not Browse");
+		for (const backwards of [false, true]) {
+			await key("ArrowDown");
+			const openMenu = dropdownMenu(sortTrigger());
+			await key("End"); assert.equal(document.activeElement?.getAttribute("role"), "menuitemradio");
+			await key("Tab", backwards); assert.equal(openMenu.isConnected, false);
+			assert.equal(document.activeElement, document.querySelector(backwards ? search : `${listHeader} [aria-label="Close Browse"]`));
+			await key("Tab", !backwards); assert.equal(document.activeElement, sortTrigger());
+		}
+		assert.equal(sortTrigger().getAttribute("aria-label"), "Sort plugins");
+		assert.equal(sortTrigger().getAttribute("aria-description"), null, "the visible choice is not also an accessible description");
+		assert.equal(sortTrigger().getAttribute("aria-describedby"), null);
 		await setSort("name");
 		assert.deepEqual(cardOrder(), ["Alpha unknown", "One download", "Popular", "Synthetic", "ZZ Backend", "ZZ Backend", "ZZZ Managed"]);
 		await setSort("downloads");
@@ -235,6 +282,9 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		assert.match(document.querySelector(detail)!.textContent!, /No compatible packaged release/);
 		assert.deepEqual(readmeReads, []);
 		await click(`${dialog} [aria-label="Back to catalog"]`);
+		await click(unknownCard);
+		assert.equal(document.querySelector(`${detail} svg.lucide-download`), null, "unknown count stays absent in details");
+		await click(`${dialog} [aria-label="Back to catalog"]`);
 		await click(card);
 		const cardIcon = `${card} svg.lucide-book-open[aria-hidden="true"]`;
 		const detailIcon = `${detailHeader} h3 svg.lucide-book-open[aria-hidden="true"]`;
@@ -250,7 +300,10 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		assert.ok(document.querySelector(`${detail} time[datetime="2026-10-01T00:00:00Z"]`));
 		assert.equal(document.querySelector(card)?.getAttribute("aria-current"), "true");
 		assert.ok(document.querySelector(search), "search remains available with details open");
-		assert.ok(document.querySelector(detail)!.textContent?.includes(`${(1234).toLocaleString()} ZIP downloads`));
+		const reported = assertDownloadCount(document.querySelector(detail)!, 1234);
+		assert.equal(reported.labelNode.hasAttribute("id"), false, "the details label is standalone, unlike the card description");
+		assert.equal(reported.labelNode.hasAttribute("aria-hidden"), false, "the standalone details label is exposed directly");
+		assert.ok(reported.row.parentElement?.querySelector("time"), "the download count is release-adjacent metadata, not heading text");
 		(document.querySelector(search) as HTMLElement).focus();
 		await key("Tab"); assert.equal(document.activeElement, document.querySelector(sort));
 		await setSort("name");
@@ -289,7 +342,7 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		assert.match(page()!.textContent!, /Could not install Synthetic: Community plugins are off/);
 		await toggleMode(); await click(browse);
 		assert.equal(catalogReads, 2);
-		assert.equal(document.querySelector<HTMLSelectElement>(sort)?.value, "downloads", "sort resets when Browse reopens");
+		assert.equal(sortTrigger().firstElementChild?.textContent, "Most downloaded", "sort resets when Browse reopens");
 		assert.deepEqual(cardOrder(), byDownload);
 		communityEnabled = false;
 		await act(async () => { await owner.manager.reload(); });
@@ -308,6 +361,7 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		assert.doesNotMatch(document.querySelector(dialog)!.textContent!, /was uninstalled/);
 		await click(`${dialog} [aria-label="Open ZZ Backend"]`);
 		assert.ok(document.querySelector(`${detailHeader} h3 svg.lucide-puzzle[aria-hidden="true"]`), "a name absent from this Lucide pack falls back");
+		assertDownloadCount(document.querySelector(detail)!, 0);
 		assert.equal(document.querySelector(`${detail} [role="switch"]`)?.getAttribute("aria-checked"), "true");
 		assert.match(document.querySelector(detail)!.textContent!, /Installed v1\.0\.0 \(not from this catalog source\)/);
 		await click(`${detail} [aria-label="Settings for Plugin backend"]`);

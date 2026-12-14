@@ -91,7 +91,7 @@ for (const kind of ["chains", "diagram", "plan"] as const) {
 		await act(async () => { (frame.firstElementChild as HTMLElement).click(); });
 		assert.equal(closes, 1, "content itself never dismisses the view");
 		await act(async () => { frame.click(); });
-		assert.equal(closes, kind === "plan" ? 2 : 1, "only Plan dismisses on the exact frame backdrop");
+		assert.equal(closes, 1, "clicking the frame never dismisses a content view");
 		const beforeClick = closes;
 		await act(async () => { button.click(); });
 		assert.equal(closes, beforeClick + 1, "the one close control invokes the supplied callback once");

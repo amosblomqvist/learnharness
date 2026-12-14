@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { PanelRightClose, Search, X } from "lucide-react";
+import { Download, PanelRightClose, Search, X } from "lucide-react";
 import { PluginIcon } from "@/components/plugin-icon";
 import { HostDialog } from "@/components/host-dialog";
 import { useInteractionLayers } from "@/components/interaction-layers";
@@ -16,7 +16,19 @@ import { PluginEnableControls } from "./plugin-enable-controls";
 
 type CatalogSort = "name" | "downloads";
 const DEFAULT_CATALOG_SORT: CatalogSort = "downloads";
-const downloadLabel = (count: number) => `${count.toLocaleString()} ZIP ${count === 1 ? "download" : "downloads"}`;
+
+function CatalogDownloads({ count, descriptionId }: { count: number | undefined; descriptionId?: string }) {
+	if (count === undefined) return null;
+	const formattedCount = count.toLocaleString();
+	const label = `${formattedCount} ${count === 1 ? "download" : "downloads"}`;
+	return <span className="inline-flex w-fit items-center text-xs text-muted-foreground">
+		<span aria-hidden="true" className="inline-flex items-center gap-1" title={label}>
+			<Download aria-hidden="true" focusable="false" className="size-[1em] shrink-0" />
+			<span>{formattedCount}</span>
+		</span>
+		<span id={descriptionId} aria-hidden={descriptionId ? true : undefined} className="sr-only">{label}</span>
+	</span>;
+}
 
 function compareOffers({ listing: a }: CommunityOffer, { listing: b }: CommunityOffer, sort: CatalogSort) {
 	if (sort === "downloads" && a.downloadCount !== b.downloadCount) {
@@ -66,6 +78,7 @@ export function CommunityPluginBrowser({ onClose, onInstall, onUninstall, onOpen
 	const [attempt, retry] = useState(0);
 	const title = useId();
 	const detailId = useId();
+	const frameRef = useRef<HTMLDivElement>(null);
 	const searchRef = useRef<HTMLInputElement>(null);
 	const selectedCardRef = useRef<HTMLButtonElement>(null);
 	const [listRef] = useScrollbarPadding<HTMLDivElement>();
@@ -84,17 +97,21 @@ export function CommunityPluginBrowser({ onClose, onInstall, onUninstall, onOpen
 		}).catch(error => { if (!load.signal.aborted) setProblem(error.message); });
 		return () => load.abort();
 	}, [attempt, completed, revision]);
-	function moveFocus(event: KeyboardEvent<HTMLDivElement>) {
-		// The host suppresses native Tab. Cycle only inside this dialog, without
-		// changing the app's shortcut policy or trapping other modal layers.
-		if (event.key !== "Tab" || event.metaKey || event.ctrlKey || event.altKey || !interactions.isElementEligible(event.currentTarget)) return;
-		const stops = [...event.currentTarget.querySelectorAll<HTMLElement>("button, input, select, a[href]")]
+	function cycleFocus(from: Element | null, backwards: boolean) {
+		const frame = frameRef.current;
+		if (!frame || !interactions.isElementEligible(frame)) return false;
+		const stops = [...frame.querySelectorAll<HTMLElement>("button, input, a[href]")]
 			.filter(element => (!element.hasAttribute("tabindex") || element.tabIndex >= 0) && !element.matches(":disabled") && interactions.isElementEligible(element));
-		if (!stops.length) return;
-		const index = stops.indexOf(document.activeElement as HTMLElement);
-		const next = index < 0 ? (event.shiftKey ? stops.length - 1 : 0) : (index + (event.shiftKey ? -1 : 1) + stops.length) % stops.length;
-		event.preventDefault(); event.stopPropagation();
+		if (!stops.length) return false;
+		const index = stops.findIndex(element => element === from);
+		const next = index < 0 ? (backwards ? stops.length - 1 : 0) : (index + (backwards ? -1 : 1) + stops.length) % stops.length;
 		stops[next]?.focus();
+		return true;
+	}
+	function moveFocus(event: KeyboardEvent<HTMLDivElement>) {
+		// The host suppresses native Tab. Cycle only inside the eligible dialog.
+		if (event.key !== "Tab" || event.metaKey || event.ctrlKey || event.altKey || !cycleFocus(document.activeElement, event.shiftKey)) return;
+		event.preventDefault(); event.stopPropagation();
 	}
 	const match = query.trim().toLocaleLowerCase();
 	const visible = catalog?.offers.filter(({ listing }) => [listing.name, listing.author, listing.description, listing.id].some(value => value.toLocaleLowerCase().includes(match)))
@@ -107,7 +124,7 @@ export function CommunityPluginBrowser({ onClose, onInstall, onUninstall, onOpen
 	}
 	return <HostDialog open aria-labelledby={title} onClose={() => { onClose(); return "closed"; }}
 		backdropProps={{ className: "fixed inset-0 flex items-center justify-center bg-background/80" }}
-		frame={<div data-testid="community-plugin-browser" onKeyDown={moveFocus} className="settings-dialog-pop relative mx-4 flex h-[768px] max-h-[85vh] w-[1280px] max-w-[95vw] flex-col overflow-hidden rounded-md border border-border bg-card shadow-xl md:flex-row" />}>
+		frame={<div ref={frameRef} data-testid="community-plugin-browser" onKeyDown={moveFocus} className="settings-dialog-pop relative mx-4 flex h-[768px] max-h-[85vh] w-[1280px] max-w-[95vw] flex-col overflow-hidden rounded-md border border-border bg-card shadow-xl md:flex-row" />}>
 		<h2 id={title} className="sr-only">Browse community plugins</h2>
 		<div className={cn("@container/catalog-list flex min-h-0 min-w-0 flex-col", selected ? "max-h-[40%] md:max-h-none md:w-1/4 md:min-w-52 md:shrink-0 md:border-r border-border" : "flex-1")}>
 			<div className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 border-b border-border px-5 py-3 @xs/catalog-list:h-14 @xs/catalog-list:grid-cols-[minmax(0,1fr)_auto_auto] @xs/catalog-list:py-0" data-testid="community-plugin-list-header">
@@ -116,10 +133,7 @@ export function CommunityPluginBrowser({ onClose, onInstall, onUninstall, onOpen
 					<input ref={searchRef} type="search" aria-label="Search plugins" placeholder="Search plugins…" spellCheck={false} value={query} onChange={event => setQuery(event.target.value)}
 						className="h-8 w-full rounded-lg border border-border bg-background pr-2 pl-8 text-xs outline-none placeholder:text-muted-foreground focus:border-ring" />
 				</div>
-				<ThinSelect ariaLabel="Sort plugins" value={sort} className="w-fit max-w-full focus-visible:border-ring" onChange={value => { if (value === "name" || value === "downloads") setSort(value); }}>
-					<option value="name">A–Z</option>
-					<option value="downloads">Most downloaded</option>
-				</ThinSelect>
+				<ThinSelect ariaLabel="Sort plugins" value={sort} options={[{ value: "name", label: "A–Z" }, { value: "downloads", label: "Most downloaded" }]} onChange={setSort} onMenuTab={cycleFocus} />
 				{selected ? <Button type="button" variant="ghost" size="icon-xs" aria-label="Back to catalog" title="Back to catalog" className="size-7 shrink-0 rounded-sm text-muted-foreground hover:text-foreground" onClick={back}><PanelRightClose aria-hidden="true" className="size-4" /></Button> : <CloseBrowse onClose={onClose} />}
 			</div>
 			<div ref={listRef} style={scrollPadding} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 py-4" data-testid="community-plugin-list">
@@ -134,9 +148,15 @@ export function CommunityPluginBrowser({ onClose, onInstall, onUninstall, onOpen
 						return <button key={listing.id} type="button" ref={active ? selectedCardRef : undefined} aria-label={`Open ${listing.name}`} aria-describedby={countId} aria-current={active ? "true" : undefined} aria-controls={active ? detailId : undefined}
 							className={cn("flex min-w-0 cursor-pointer flex-col gap-2 rounded-md border p-3 text-left text-sm transition-colors hover:bg-accent/50 focus-visible:outline-2 focus-visible:outline-ring", active ? "border-ring bg-accent/50" : "border-border")}
 							onClick={() => { setSelectedId(listing.id); if (detailRef.current) detailRef.current.scrollTop = 0; }}>
-							<span className="flex gap-2"><PluginIcon name={release?.icon} className="mt-0.5 size-4 shrink-0 text-muted-foreground" /><span className="min-w-0"><span className="block break-words font-semibold">{listing.name}</span><span className="block break-words text-xs text-muted-foreground">{listing.author}</span></span></span>
+							<span className="flex items-center gap-2">
+								<PluginIcon name={release?.icon} className="size-9 shrink-0 text-muted-foreground" />
+								<span className="min-w-0">
+									<span className="block break-words leading-5 font-semibold">{listing.name}</span>
+									<span className="block break-words text-xs leading-4 text-muted-foreground">{listing.author}</span>
+								</span>
+							</span>
+							<CatalogDownloads count={listing.downloadCount} descriptionId={countId} />
 							<span className="line-clamp-3 break-words font-prose text-muted-foreground">{listing.description}</span>
-							{listing.downloadCount !== undefined && <span id={countId} className="text-xs text-muted-foreground">{downloadLabel(listing.downloadCount)}</span>}
 						</button>;
 					})}
 				</div>
@@ -173,7 +193,7 @@ function PluginDetails({ offer, plugin, operation, actionCurrent, onInstall, onU
 				<p className="break-words text-sm text-muted-foreground">{listing.author}</p>
 				<p className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
 					{release ? <><span>v{release.version}</span><time dateTime={release.publishedAt}>{date(release.publishedAt)}</time></> : <span>No compatible packaged release</span>}
-					{listing.downloadCount !== undefined && <span>{downloadLabel(listing.downloadCount)}</span>}
+					<CatalogDownloads count={listing.downloadCount} />
 				</p>
 			</div>
 			<p className="break-words font-prose text-base text-muted-foreground">{listing.description}</p>
