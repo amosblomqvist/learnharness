@@ -1,6 +1,6 @@
 /**
  * Ordered (Bayer) dithering for the Brutalist theme. Pure, browser-safe.
- * A tile is an n×n SVG whose black pixels cover `level` of the area, so
+ * A tile is a 4×4 SVG whose black pixels cover `level` of the area, so
  * a CSS background built from it reads as a flat halftone tint.
  */
 
@@ -21,19 +21,21 @@ export function bayerMatrix(n: BayerSize): number[][] {
 	return m;
 }
 
-export function ditherTileSvg(level: number, n: BayerSize = 4): string {
+const TILE = 4;
+
+function ditherTileSvg(level: number): string {
 	const t = Math.min(1, Math.max(0, level));
 	const rects: string[] = [];
-	bayerMatrix(n).forEach((row, y) =>
+	bayerMatrix(TILE).forEach((row, y) =>
 		row.forEach((v, x) => {
-			if ((v + 0.5) / (n * n) < t) rects.push(`<rect x="${x}" y="${y}" width="1" height="1" fill="#000"/>`);
+			if ((v + 0.5) / (TILE * TILE) < t) rects.push(`<rect x="${x}" y="${y}" width="1" height="1" fill="#000"/>`);
 		}),
 	);
-	return `<svg xmlns="http://www.w3.org/2000/svg" width="${n}" height="${n}" shape-rendering="crispEdges">${rects.join("")}</svg>`;
+	return `<svg xmlns="http://www.w3.org/2000/svg" width="${TILE}" height="${TILE}" shape-rendering="crispEdges">${rects.join("")}</svg>`;
 }
 
-export function ditherTileDataUri(level: number, n: BayerSize = 4): string {
-	return `url("data:image/svg+xml,${encodeURIComponent(ditherTileSvg(level, n))}")`;
+export function ditherTileDataUri(level: number): string {
+	return `url("data:image/svg+xml,${encodeURIComponent(ditherTileSvg(level))}")`;
 }
 
 export function ditherCssVars(): Record<string, string> {

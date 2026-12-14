@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ASCII_CELL, ASCII_RAMP, asciiFrameDue, asciiGrid, bayer4Glsl } from "@/src/core";
+import { ASCII_CELL, ASCII_RAMP, asciiFrameDue, bayer4Glsl } from "@/src/core";
 
 const MAX_DPR = 2;
 const STATIC_TIME = 7;
@@ -19,11 +19,9 @@ uniform vec2 u_cell;
 uniform vec2 u_grid;
 uniform float u_time;
 uniform float u_strength;
-uniform float u_useVideo;
 uniform vec3 u_fg;
 uniform vec3 u_bg;
 uniform sampler2D u_atlas;
-uniform sampler2D u_src;
 out vec4 outColor;
 
 const float LEN = ${ASCII_RAMP.length}.0;
@@ -85,14 +83,7 @@ void main() {
 	vec2 cell = floor(frag / u_cell);
 	vec2 local = frag / u_cell - cell;
 	vec2 uv = (cell + 0.5) / u_grid;
-	float l;
-	if (u_useVideo > 0.5) {
-		vec3 c = texture(u_src, uv).rgb;
-		l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-	} else {
-		l = feed(cell, uv);
-	}
-	float scaled = clamp(l, 0.0, 1.0) * (LEN - 1.0);
+	float scaled = clamp(feed(cell, uv), 0.0, 1.0) * (LEN - 1.0);
 	float base = floor(scaled);
 	int bi = int(mod(cell.y, 4.0)) * 4 + int(mod(cell.x, 4.0));
 	float thr = (BAYER[bi] + 0.5) / 16.0;
@@ -115,24 +106,25 @@ function compile(gl: WebGL2RenderingContext, type: number, src: string): WebGLSh
 }
 
 /** Resolve any CSS color (rgb, hex, color-mix, oklch) to 0..1 channels through a 1px canvas. */
-function resolveColor(probe: CanvasRenderingContext2D, varName: string): Rgb {
-	const el = document.documentElement;
+function resolveColor(probe: CanvasRenderingContext2D, css: string): Rgb {
 	probe.clearRect(0, 0, 1, 1);
 	probe.fillStyle = "#000";
-	probe.fillStyle = getComputedStyle(el).getPropertyValue(varName).trim() || "#000";
+	probe.fillStyle = css || "#000";
 	probe.fillRect(0, 0, 1, 1);
 	const d = probe.getImageData(0, 0, 1, 1).data;
 	return [(d[0] ?? 0) / 255, (d[1] ?? 0) / 255, (d[2] ?? 0) / 255];
 }
 
-function drawAtlas(cellW: number, cellH: number): HTMLCanvasElement {
+const atlasFont = (cellH: number) => `${Math.round(cellH * 0.93)}px ${getComputedStyle(document.body).fontFamily}`;
+
+function drawAtlas(cellW: number, cellH: number, font: string): HTMLCanvasElement {
 	const atlas = document.createElement("canvas");
 	atlas.width = cellW * ASCII_RAMP.length;
 	atlas.height = cellH;
 	const ctx = atlas.getContext("2d");
 	if (ctx) {
 		ctx.fillStyle = "#fff";
-		ctx.font = `${Math.round(cellH * 0.93)}px ${getComputedStyle(document.body).fontFamily}`;
+		ctx.font = font;
 		ctx.textAlign = "center";
 		ctx.textBaseline = "middle";
 		[...ASCII_RAMP].forEach((ch, i) => {
@@ -142,36 +134,40 @@ function drawAtlas(cellW: number, cellH: number): HTMLCanvasElement {
 	return atlas;
 }
 
-/**
- * A moving source drawn as ASCII glyphs, glimpsed under the interface. One
- * WebGL2 quad: each cell samples the source's luminance, picks a ramp glyph
- * with the same 4x4 Bayer dithering as src/core/ascii.ts and draws it from a
- * runtime atlas of the app mono font, in --foreground mixed toward --background.
- * Without a `source` video, a procedural feed is computed in the shader.
- */
-function AsciiCanvas({ source, onUnsupported }: { source?: HTMLVideoElement; onUnsupported: () => void }) {
+function AsciiCanvas({ onUnsupported, onRestored }: { onUnsupported: () => void; onRestored: () => void }) {
 	const ref = useRef<HTMLCanvasElement>(null);
 
 	useEffect(() => {
 		const canvas = ref.current;
 		if (!canvas) return;
 		const gl = canvas.getContext("webgl2", { antialias: false, alpha: false, powerPreference: "low-power" });
-		const vs = gl && compile(gl, gl.VERTEX_SHADER, VERT);
-		const fs = gl && compile(gl, gl.FRAGMENT_SHADER, FRAG);
-		const program = gl && vs && fs ? gl.createProgram() : null;
-		if (!gl || !vs || !fs || !program) {
+		if (!gl) {
 			onUnsupported();
 			return;
 		}
-		gl.attachShader(program, vs);
-		gl.attachShader(program, fs);
-		gl.linkProgram(program);
-		if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+		const vs = compile(gl, gl.VERTEX_SHADER, VERT);
+		const fs = compile(gl, gl.FRAGMENT_SHADER, FRAG);
+		const program = vs && fs ? gl.createProgram() : null;
+		const buffer = gl.createBuffer();
+		const atlasTex = gl.createTexture();
+		const release = () => {
+			gl.deleteTexture(atlasTex);
+			gl.deleteBuffer(buffer);
+			gl.deleteProgram(program);
+			gl.deleteShader(vs);
+			gl.deleteShader(fs);
+		};
+		if (program && vs && fs) {
+			gl.attachShader(program, vs);
+			gl.attachShader(program, fs);
+			gl.linkProgram(program);
+		}
+		if (!program || !gl.getProgramParameter(program, gl.LINK_STATUS)) {
+			release();
 			onUnsupported();
 			return;
 		}
 		gl.useProgram(program);
-		const buffer = gl.createBuffer();
 		gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
 		gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
 		const pos = gl.getAttribLocation(program, "a_pos");
@@ -181,89 +177,87 @@ function AsciiCanvas({ source, onUnsupported }: { source?: HTMLVideoElement; onU
 		const probe = document.createElement("canvas");
 		probe.width = probe.height = 1;
 		const probeCtx = probe.getContext("2d", { willReadFrequently: true });
-		const atlasTex = gl.createTexture();
-		const srcTex = gl.createTexture();
-		for (const [unit, tex] of [[0, atlasTex], [1, srcTex]] as const) {
-			gl.activeTexture(gl.TEXTURE0 + unit);
-			gl.bindTexture(gl.TEXTURE_2D, tex);
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-		}
+		gl.bindTexture(gl.TEXTURE_2D, atlasTex);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 		gl.uniform1i(u("u_atlas"), 0);
-		gl.uniform1i(u("u_src"), 1);
 		gl.uniform1f(u("u_strength"), GLYPH_STRENGTH);
-		gl.uniform1f(u("u_useVideo"), source ? 1 : 0);
 
 		const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
 		const root = document.documentElement;
 		const start = performance.now();
 		let last = -Infinity;
 		let raf = 0;
-		let vfc = 0;
 		let disposed = false;
+		let lost = false;
+		let ready = false;
+		let themeKey = "";
+		let dprQuery: MediaQueryList | undefined;
 
 		const cellPx = () => {
 			const dpr = Math.min(MAX_DPR, window.devicePixelRatio || 1);
 			return { dpr, w: Math.round(ASCII_CELL.w * dpr), h: Math.round(ASCII_CELL.h * dpr) };
 		};
 
+		const draw = (now: number) => {
+			if (!ready || lost) return;
+			gl.uniform1f(u("u_time"), reduced.matches ? STATIC_TIME : (now - start) / 1000);
+			gl.drawArrays(gl.TRIANGLES, 0, 3);
+		};
+
+		/** Rebuilds the atlas and colors only when fg, bg, font or dpr changed; returns whether it did. */
 		const applyTheme = () => {
-			if (!probeCtx) return;
-			const { w, h } = cellPx();
+			if (!probeCtx || lost) return false;
+			const style = getComputedStyle(root);
+			const fg = style.getPropertyValue("--foreground").trim();
+			const bg = style.getPropertyValue("--background").trim();
+			const { dpr, w, h } = cellPx();
+			const font = atlasFont(h);
+			const key = [fg, bg, font, dpr].join("|");
+			if (key === themeKey) return false;
+			themeKey = key;
 			gl.activeTexture(gl.TEXTURE0);
-			gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, drawAtlas(w, h));
-			gl.uniform3fv(u("u_fg"), resolveColor(probeCtx, "--foreground"));
-			gl.uniform3fv(u("u_bg"), resolveColor(probeCtx, "--background"));
+			gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, drawAtlas(w, h, font));
+			gl.uniform3fv(u("u_fg"), resolveColor(probeCtx, fg));
+			gl.uniform3fv(u("u_bg"), resolveColor(probeCtx, bg));
+			return true;
 		};
 
 		const resize = () => {
+			if (lost) return;
 			const { dpr, w, h } = cellPx();
 			const width = Math.max(1, Math.round(window.innerWidth * dpr));
 			const height = Math.max(1, Math.round(window.innerHeight * dpr));
-			if (canvas.width !== width || canvas.height !== height) {
+			const changed = canvas.width !== width || canvas.height !== height;
+			if (changed) {
 				canvas.width = width;
 				canvas.height = height;
 			}
 			gl.viewport(0, 0, width, height);
-			const grid = asciiGrid(width, height, w, h);
 			gl.uniform2f(u("u_res"), width, height);
 			gl.uniform2f(u("u_cell"), w, h);
-			gl.uniform2f(u("u_grid"), width / w, grid.rows + (height % h) / h);
-		};
-
-		const draw = (now: number) => {
-			gl.uniform1f(u("u_time"), reduced.matches ? STATIC_TIME : (now - start) / 1000);
-			if (source && source.readyState >= 2) {
-				gl.activeTexture(gl.TEXTURE1);
-				gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+			gl.uniform2f(u("u_grid"), width / w, height / h);
+			if (changed) {
+				last = performance.now();
+				draw(last);
 			}
-			gl.drawArrays(gl.TRIANGLES, 0, 3);
-		};
-
-		const cancel = () => {
-			cancelAnimationFrame(raf);
-			source?.cancelVideoFrameCallback?.(vfc);
 		};
 
 		const tick = (now: number) => {
-			if (disposed || document.hidden || reduced.matches) return;
-			schedule();
+			if (disposed || lost || document.hidden || reduced.matches) return;
+			raf = requestAnimationFrame(tick);
 			if (!asciiFrameDue(now, last)) return;
 			last = now;
 			draw(now);
 		};
 
-		const schedule = () => {
-			if (source?.requestVideoFrameCallback) vfc = source.requestVideoFrameCallback(() => tick(performance.now()));
-			else raf = requestAnimationFrame(tick);
-		};
-
 		const restart = () => {
-			cancel();
+			cancelAnimationFrame(raf);
+			if (lost) return;
 			if (reduced.matches) draw(performance.now());
-			else if (!document.hidden) schedule();
+			else if (!document.hidden) raf = requestAnimationFrame(tick);
 		};
 
 		const refresh = () => {
@@ -272,49 +266,69 @@ function AsciiCanvas({ source, onUnsupported }: { source?: HTMLVideoElement; onU
 			restart();
 		};
 
-		applyTheme();
-		resize();
-		restart();
+		const watchDpr = () => {
+			dprQuery = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+			dprQuery.addEventListener("change", onDprChange, { once: true });
+		};
+		const onDprChange = () => {
+			watchDpr();
+			refresh();
+		};
+
+		const onLost = (event: Event) => {
+			event.preventDefault();
+			lost = true;
+			cancelAnimationFrame(raf);
+		};
 
 		const resizeObserver = new ResizeObserver(() => {
 			resize();
 			if (reduced.matches) draw(performance.now());
 		});
-		resizeObserver.observe(canvas);
 		const themeObserver = new MutationObserver(() => {
-			applyTheme();
-			if (reduced.matches) draw(performance.now());
+			if (applyTheme() && reduced.matches) draw(performance.now());
 		});
+
+		const font = atlasFont(cellPx().h);
+		Promise.resolve()
+			.then(() => document.fonts.load(font))
+			.catch(() => undefined)
+			.then(() => {
+				if (disposed) return;
+				ready = true;
+				refresh();
+			});
+
+		resizeObserver.observe(canvas);
 		themeObserver.observe(root, { attributes: true, attributeFilter: ["style", "class", "data-style"] });
 		document.addEventListener("visibilitychange", restart);
 		reduced.addEventListener("change", refresh);
-		document.fonts?.ready.then(() => {
-			if (!disposed) applyTheme();
-		});
+		canvas.addEventListener("webglcontextlost", onLost);
+		canvas.addEventListener("webglcontextrestored", onRestored);
+		watchDpr();
 
 		return () => {
 			disposed = true;
-			cancel();
+			cancelAnimationFrame(raf);
 			resizeObserver.disconnect();
 			themeObserver.disconnect();
 			document.removeEventListener("visibilitychange", restart);
 			reduced.removeEventListener("change", refresh);
-			gl.deleteTexture(atlasTex);
-			gl.deleteTexture(srcTex);
-			gl.deleteBuffer(buffer);
-			gl.deleteProgram(program);
-			gl.deleteShader(vs);
-			gl.deleteShader(fs);
+			canvas.removeEventListener("webglcontextlost", onLost);
+			canvas.removeEventListener("webglcontextrestored", onRestored);
+			dprQuery?.removeEventListener("change", onDprChange);
+			release();
 		};
-	}, [source, onUnsupported]);
+	}, [onUnsupported, onRestored]);
 
 	return <canvas ref={ref} aria-hidden="true" data-testid="ascii-video" className="pointer-events-none fixed inset-0 -z-10 size-full" />;
 }
 
 /** Mounts only while the brutalist style is active; the canvas paints --background itself. */
-export default function AsciiVideo({ source }: { source?: HTMLVideoElement }) {
+export default function AsciiVideo() {
 	const [brutalist, setBrutalist] = useState(false);
 	const [unsupported, setUnsupported] = useState(false);
+	const [generation, setGeneration] = useState(0);
 
 	useEffect(() => {
 		const root = document.documentElement;
@@ -326,6 +340,7 @@ export default function AsciiVideo({ source }: { source?: HTMLVideoElement }) {
 	}, []);
 
 	const giveUp = useCallback(() => setUnsupported(true), []);
+	const rebuild = useCallback(() => setGeneration((g) => g + 1), []);
 	if (!brutalist || unsupported) return null;
-	return <AsciiCanvas source={source} onUnsupported={giveUp} />;
+	return <AsciiCanvas key={generation} onUnsupported={giveUp} onRestored={rebuild} />;
 }
