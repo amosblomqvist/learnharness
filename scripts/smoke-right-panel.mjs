@@ -31,7 +31,12 @@ try {
 	const fixtureDir = path.join(data, "plugins/panel-proof/dist");
 	fs.mkdirSync(fixtureDir, { recursive: true });
 	fs.writeFileSync(path.join(fixtureDir, "manifest.json"), JSON.stringify({ apiVersion: 1, id: "panel-proof", name: "Panel proof", version: "0.1.0", minAppVersion: "0.4.1", main: "main.js" }));
-	fs.writeFileSync(path.join(fixtureDir, "main.js"), `export function activate(ctx) {
+	const codingPlugin = path.join(root, "plugins/coding-questions");
+	const { build } = createRequire(path.join(codingPlugin, "package.json"))("esbuild");
+	await build({ entryPoints: [path.join(codingPlugin, "tests/editor-tab-fixture.ts")], outfile: path.join(fixtureDir, "assets/editor-tab.js"), bundle: true, format: "esm" });
+	fs.writeFileSync(path.join(fixtureDir, "main.js"), `import { mountEditorTabFixture } from './assets/editor-tab.js';
+export function activate(ctx) {
+  ctx.registerView({id:'editor-tab',name:'Editor Tab proof',mount:(root,signal)=>mountEditorTabFixture(root,ctx.ui,signal)});
   let count=0;
   ctx.registerAction({id:'open',name:'Panel proof',run(){const n=++count;ctx.ui.openSidePanel({title:'Proof '+n+' — long reference title',content(container){const input=document.createElement('input');input.setAttribute('aria-label','Proof draft '+n);container.append(input)}},{signal:ctx.signal})}});
   ctx.placeAction({id:'open',actionId:'open',location:'sidebar'});
@@ -325,6 +330,26 @@ try {
 		} else console.log(`${label} corner clear throughout ${samples.length} motion samples, no rightward Show jump`);
 	};
 	// Keep the anchor's size, viewport and page size stable: only its x moves.
+	await goto('/plugins/panel-proof/editor-tab');
+	const tabEditor = '[data-tab-editor]', plainTab = '[data-plain-tab]';
+	await visible(tabEditor); await page.focus(tabEditor);
+	const tabCounts = () => page.$eval('[data-field-cycles]', e => [Number(e.dataset.fieldCycles), Number(e.dataset.thinkingCycles)]);
+	const editorText = () => page.$eval(tabEditor, e => e.textContent);
+	await tabChord(); assert.equal(await editorText(), '  word');
+	await tabChord('Shift'); assert.equal(await editorText(), 'word');
+	assert.ok(await page.$eval(tabEditor, e => document.activeElement === e));
+	assert.deepEqual(await tabCounts(), [0, 0], 'CodeMirror claims both keys before any host Tab action');
+	for (const mode of ['unclaimed', 'stop', 'stop-immediate', 'cancel-bubble', 'claim', 'throw', 'prevent-only']) {
+		const beforeCounts = await tabCounts();
+		await page.$eval(plainTab, (e, mode) => { e.dataset.mode = mode; e.focus(); }, mode);
+		for (const modifiers of [[], ['Shift']]) {
+			await tabChord(...modifiers);
+			assert.ok(await page.$eval(plainTab, e => e === document.activeElement), `${mode}: native ${modifiers.length ? 'Shift+Tab' : 'Tab'} cannot move focus`);
+		}
+		const fallsThrough = mode === 'unclaimed' || mode === 'prevent-only';
+		assert.deepEqual(await tabCounts(), beforeCounts.map(count => count + Number(fallsThrough)), `${mode}: correct host dispatch`);
+	}
+	console.log('Editor Tab proof: CodeMirror indent/outdent and 14 native traversal assertions passed');
 	await goto('/plugins/panel-proof/anchors');
 	const anchorFixture = '[data-anchor-proof]', exactAnchor = '[data-anchor-button]';
 	const anchorPopup = '[data-testid="plugin-popover"][aria-label="Anchor position proof"]';

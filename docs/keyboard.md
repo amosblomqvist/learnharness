@@ -58,6 +58,8 @@ handling; this is not a guarantee for every OS/IME or layout-specific key.
   field. The expanded select-question dock has its own rows↔thinking cycle below.
 - **Shift+Tab** cycles the model's thinking level, including while typing; it is
   not backward focus traversal. Dialogs contain focus without adding a Tab loop.
+- A focused plugin editor can claim **Tab** and **Shift+Tab** for its own binding,
+  such as indentation, instead of a host field, row, or thinking action.
 - **Esc** acts on the active field or topmost surfaced layer first: for example,
   leave a field, dismiss a menu/dialog, or close Find. Handlers claim the event
   so one Esc does not also act on lower layers. With no layer claiming it, the

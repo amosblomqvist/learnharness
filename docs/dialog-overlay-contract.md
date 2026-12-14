@@ -68,9 +68,12 @@ Explicit application bindings still apply within their eligible scope:
 - Plain Tab invokes the configured forward field-cycle action or question-choice row/thinking action.
 - Shift+Tab invokes the thinking-level cycle.
 - Shortcut rebinding can record Tab as a binding candidate.
+- A registered editor can claim plain Tab or Shift+Tab before any of these host
+  actions. It must be the exact focused editable node in an eligible plugin mount.
 
 Modal focus scopes do not add boundary looping. Covered fields and thinking controls
-cannot receive these actions. Native-default prevention does not suppress target handlers.
+cannot receive these actions. Unclaimed keys still propagate with the native default
+prevented; a claimed editor key is consumed in capture.
 Tab and Shift+Tab do not move focus across Browse controls. While Sort is open,
 arrows navigate the menu and Escape, Tab or Shift+Tab dismiss it and return focus to
 its trigger without closing Browse, as with other shared settings dropdowns.

@@ -296,10 +296,16 @@ export type PluginSettingsRow =
 	| (PluginSettingsRowBase<number> & { type: "number" | "slider"; min?: number; max?: number; step?: number });
 export interface PluginSettingsSchema { rows: PluginSettingsRow[] }
 /** Controlled host presentation: plugins own values, persistence and accepted-value
- * updates. Every method returns a shallow-update/idempotent-dispose handle and is
- * scoped to options.signal plus activation; aborted scopes produce inert handles.
- * Async interaction failures are reported by the host, not silently saved. */
+ * updates. Mounts and overlays have shallow-update/idempotent-dispose handles; all
+ * methods are scoped to options.signal plus activation. Aborted scopes produce inert
+ * handles. Async interaction failures are reported by the host, not silently saved. */
 export interface PluginUi {
+	/** Offer plain Tab and Shift+Tab to the exact focused editable node in this
+	 * plugin's mount, before any host Tab action. Return true to claim the key;
+	 * preventDefault alone does not claim it. Native traversal remains disabled.
+	 * One live handler per node; expires with the caller signal, mount, activation,
+	 * detachment, or disposal. Feature-detect on older hosts. */
+	registerEditorTabHandler(editor: HTMLElement, handle: (event: KeyboardEvent) => boolean, options: PluginWidgetOptions): { dispose(): void };
 	/** Mount host-catalog model selection; returns a controlled picker handle.
 	 * Does not change core defaults, silently refresh accounts or choose a fallback. */
 	mountModelPicker(container: HTMLElement, props: PluginModelPickerProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginModelPickerProps>;
