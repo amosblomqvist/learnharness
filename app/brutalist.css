@@ -23,8 +23,8 @@
 /* 1-bit dither (--lh-dither-*, src/core/dither.ts) replaces depth and
    translucency. Each tile is a 4x4 mask scaled to 8px, so a dither pixel is
    2px like the borders. Patterns sit behind content (isolated, z-index -1), on
-   the offset edge of a surface, or on a whole disabled control; never behind
-   running text except the 12% hover/selected tint. A pseudo-element needs a
+   the edge of floating chrome, or on a whole disabled control; never behind
+   running text except the faint hover tint. A pseudo-element needs a
    positioned host: utilities that already position it are left alone. */
 :root[data-style="brutalist"] {
 	--lh-scrim-bg: transparent;
@@ -59,24 +59,13 @@
 	image-rendering: pixelated;
 }
 
-/* Raised surfaces (menus, popovers, dialogs): the mask keeps the whole box and
-   lets a 50% tile through everywhere else, which is where the offset solid
-   shadow paints. The shadow is the only thing outside the box. */
+/* Raised surfaces (menus, popovers, dialogs): a solid offset shadow. It is a
+   plain box-shadow, so the host is never masked or re-stacked, focus rings and
+   overflowing submenus stay intact, and hosts that scroll or clip their own
+   overflow (inline overflow-y, overflow-hidden) cannot clip it as they would a
+   pseudo-element. */
 :root[data-style="brutalist"] .lh-surface-raised:not(.shadow-none) {
-	box-shadow:
-		var(--tw-inset-shadow, 0 0 #0000), var(--tw-inset-ring-shadow, 0 0 #0000),
-		var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000),
-		var(--lh-shadow-offset) var(--lh-shadow-offset) 0 0 var(--foreground);
-	-webkit-mask-image: linear-gradient(var(--foreground) 0 0), var(--lh-dither-50);
-	mask-image: linear-gradient(var(--foreground) 0 0), var(--lh-dither-50);
-	-webkit-mask-clip: border-box, no-clip;
-	mask-clip: border-box, no-clip;
-	-webkit-mask-repeat: no-repeat, repeat;
-	mask-repeat: no-repeat, repeat;
-	-webkit-mask-size: 100% 100%, var(--lh-dither-px) var(--lh-dither-px);
-	mask-size: 100% 100%, var(--lh-dither-px) var(--lh-dither-px);
-	-webkit-mask-composite: source-over;
-	mask-composite: add;
+	box-shadow: var(--lh-shadow-offset) var(--lh-shadow-offset) 0 0 var(--foreground);
 }
 
 /* Floating chrome: a lighter dithered L on the right and bottom edges. */
@@ -99,45 +88,56 @@
 	image-rendering: pixelated;
 }
 
-/* Hover rows: a fine 12% tint behind the content instead of an opacity fill.
-   Selected rows (bg-accent) keep a solid --accent fill and a 4px left bar
-   instead: no dither ever sits under their label. */
-:root[data-style="brutalist"] :is([class*="hover:bg-accent"], [class*="hover:bg-muted"]):hover:not([class~="bg-accent"]) {
+/* Hover rows: a 2px checker of --foreground at low strength painted as the
+   element's own background-image, so hover adds no pseudo-element, position or
+   stacking context. Only the exact hover:bg-accent / hover:bg-muted tokens
+   match (not group-hover or accent-foreground), and disabled controls are skipped.
+   Selected rows (bg-accent) keep a solid --accent fill and a 4px left bar instead:
+   no dither ever sits under their label. */
+:root[data-style="brutalist"] :is(
+	[class~="hover:bg-accent"],
+	[class~="dark:hover:bg-accent"],
+	[class~="hover:bg-accent/80"],
+	[class~="hover:bg-accent/60"],
+	[class~="hover:bg-accent/50"],
+	[class~="dark:hover:bg-accent/50"],
+	[class~="hover:bg-accent/40"],
+	[class~="hover:bg-muted"],
+	[class~="dark:hover:bg-muted"],
+	[class~="hover:bg-muted/70"],
+	[class~="hover:bg-muted/60"],
+	[class~="hover:bg-muted/50"],
+	[class~="hover:bg-muted/40"],
+	[class~="hover:bg-muted/30"],
+	[class~="hover:bg-muted/20"],
+	[class~="hover:bg-muted/15"]
+):hover:not([class~="bg-accent"], :disabled, [aria-disabled="true"]) {
 	background-color: transparent;
-	isolation: isolate;
-}
-:root[data-style="brutalist"] :is([class*="hover:bg-accent"], [class*="hover:bg-muted"]):hover:not(.absolute, .fixed, .sticky, .relative, [class~="bg-accent"]) {
-	position: relative;
-}
-:root[data-style="brutalist"] :is([class*="hover:bg-accent"], [class*="hover:bg-muted"]):hover:not([class~="bg-accent"])::before {
-	content: "";
-	position: absolute;
-	inset: 0;
-	z-index: -1;
-	pointer-events: none;
-	background: var(--foreground);
-	-webkit-mask-image: var(--lh-dither-12);
-	mask-image: var(--lh-dither-12);
-	-webkit-mask-size: var(--lh-dither-fine-px) var(--lh-dither-fine-px);
-	mask-size: var(--lh-dither-fine-px) var(--lh-dither-fine-px);
+	background-image: repeating-conic-gradient(
+		color-mix(in oklab, var(--foreground) 16%, transparent) 0 25%, transparent 0 50%
+	);
+	background-size: var(--lh-dither-fine-px) var(--lh-dither-fine-px);
 }
 :root[data-style="brutalist"] :is(button, a, [role="menuitem"], [role="option"], [role="tab"], li)[class~="bg-accent"] {
 	background-color: var(--accent);
 	box-shadow: inset 4px 0 0 0 var(--foreground);
 }
 
-/* Disabled controls: a 50% screen instead of a faded opacity. */
-:root[data-style="brutalist"] :is(:disabled, [aria-disabled="true"]) {
+/* Disabled controls: a fine 75% screen instead of a faded opacity. */
+:root[data-style="brutalist"] :is(button, input, select, textarea, [role="button"], [role="menuitem"], [role="option"], [role="tab"]):is(:disabled, [aria-disabled="true"]):not(.lh-surface-raised) {
 	opacity: 1;
-	-webkit-mask-image: var(--lh-dither-50);
-	mask-image: var(--lh-dither-50);
+	-webkit-mask-image: var(--lh-dither-75);
+	mask-image: var(--lh-dither-75);
 	-webkit-mask-size: var(--lh-dither-fine-px) var(--lh-dither-fine-px);
 	mask-size: var(--lh-dither-fine-px) var(--lh-dither-fine-px);
 }
 
 /* ASCII feed (components/ascii-video.tsx): the canvas paints --background itself
    behind everything, so the page surfaces that sit on it go transparent. Cards,
-   dialogs, menus, the sidebar and the composer dock stay opaque. */
+   dialogs, menus, the sidebar and the composer dock stay opaque. The feed shows
+   only on the home canvas and on pages whose root is main.bg-background (archive,
+   activities, workspace); notes, editors, graph and plugin panels keep their own
+   opaque bg-background for readability. */
 :root[data-style="brutalist"] {
 	background: var(--background);
 }
