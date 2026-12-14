@@ -31,9 +31,8 @@
  * grays whole-row (a choice without a key would only BLOCK another
  * engine's auto-activation).
  *
- * Tools — the owner's final list (2026-09-19): research, demo, visual, pdf.
- * Absent key = enabled in the schema; the UI writes explicit booleans for
- * all four (simpler to reason about, sanitize-equivalent).
+ * Tool settings include the job tools (research, demo, visual, pdf) and
+ * main-session memory. An absent key means enabled; toggles write booleans.
  *
  * Prompts: GET /api/settings/prompts segments — Teacher, Prober, Practice,
  * then Shared LAST. The server returns each agent's actual segments,
@@ -64,6 +63,7 @@ import type React from "react";
 import {
 	COMPACTION_THRESHOLD_FLOOR,
 	MODEL_SLOTS,
+	QUERY_SESSIONS_TOOL,
 	SEARCH_ENGINES,
 	resolveSettings,
 	isFileAccessFolder,
@@ -90,8 +90,7 @@ const SLOT_META: Record<ModelSlotName, { label: string; roster: string }> = {
 	vision: { label: "Vision", roster: "The assistants that draw and read PDFs" },
 };
 
-/** The owner's final toggleable-tool list (confirm with the user before
- *  changing — the Teacher stream settled this 2026-09-19). */
+/** The job-tool rows (the memory switch carries its own label and help). */
 export const TOGGLE_TOOLS = ["research", "demo", "visual", "pdf"] as const;
 
 function ModelCatalogRefreshRow() {
@@ -811,6 +810,17 @@ export function AgentSection({
 						</SettingsRow>
 					);
 				})()}
+				<SettingsRow
+					label="Query saved sessions"
+					hint="Lets the main session agent query saved learning sessions. Retrieved excerpts can be sent to the model provider you’re using."
+					testid={`tool-row-${QUERY_SESSIONS_TOOL}`}
+				>
+					<Toggle
+						checked={agent?.tools?.[QUERY_SESSIONS_TOOL] ?? true}
+						label="Query saved sessions"
+						onChange={(on) => onSectionChange(composeTool(agent, QUERY_SESSIONS_TOOL, on))}
+					/>
+				</SettingsRow>
 				{TOGGLE_TOOLS.map((id) => (
 					<SettingsRow
 						key={id}
