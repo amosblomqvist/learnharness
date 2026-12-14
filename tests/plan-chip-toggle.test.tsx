@@ -131,6 +131,12 @@ test("clicking the Plan chip toggles the plan popup and aria-expanded state", as
 
 		// 1. Initial state: plan-chip rendered with aria-expanded="false", popup absent.
 		assert.ok(chip(), "plan-chip should render when planTree exists");
+		const chrome = chip()!.closest<HTMLElement>('header'); assert.ok(chrome);
+		const flow = chip()!.closest<HTMLElement>('[data-top-bar-flow]'); assert.ok(flow);
+		assert.equal(flow.parentElement, chrome);
+		assert.ok(chrome.classList.contains('min-w-0') && chrome.classList.contains('w-full'));
+		assert.equal(chrome.querySelector('[data-right-panel-reveal]')?.parentElement, chrome);
+		assert.ok(flow.querySelector('[data-testid="phase-chip"]'), "phase and plan share the bounded rail, not the reveal slot");
 		assert.equal(chip()!.getAttribute("aria-expanded"), "false");
 		assert.equal(popup(), null, "plan-popup should be absent initially");
 
@@ -153,8 +159,7 @@ test("clicking the Plan chip toggles the plan popup and aria-expanded state", as
 		assert.equal(popup(), null, "clicking plan-popup-close should close plan-popup");
 		assert.equal(chip()!.getAttribute("aria-expanded"), "false");
 
-		// 5. Opening via transcript PlanBlock then clicking plan-chip closes it;
-		//    PlanPopup backdrop click and Escape also still close it.
+		// 5. Opening via transcript PlanBlock then clicking plan-chip closes it.
 		assert.ok(planBlock(), "transcript PlanBlock should render");
 		await fixture.click(planBlock()!);
 		assert.ok(popup(), "clicking PlanBlock should open plan-popup");
@@ -164,16 +169,20 @@ test("clicking the Plan chip toggles the plan popup and aria-expanded state", as
 		assert.equal(popup(), null, "clicking plan-chip should close popup opened from PlanBlock");
 		assert.equal(chip()!.getAttribute("aria-expanded"), "false");
 
-		// Backdrop click closes popup.
+		// The full canvas and its overlays never act as a backdrop dismiss target.
 		await fixture.click(planBlock()!);
 		assert.ok(popup(), "PlanBlock should reopen plan-popup");
+		const canvas = popup()!.querySelector<HTMLElement>('[data-plan-viewport]')!;
+		assert.ok(canvas);
+		await fixture.click(canvas);
+		assert.ok(popup(), "blank canvas click should not close Plan");
+		await fixture.click(popup()!.querySelector<HTMLButtonElement>('[aria-label="Zoom in"]')!);
+		assert.ok(popup(), "zooming should not close Plan");
 		await fixture.click(popup()!);
-		assert.equal(popup(), null, "clicking plan-popup backdrop should close it");
-		assert.equal(chip()!.getAttribute("aria-expanded"), "false");
+		assert.ok(popup(), "even a click on the frame itself does not dismiss Plan");
+		assert.equal(chip()!.getAttribute("aria-expanded"), "true");
 
 		// Escape closes popup.
-		await fixture.click(chip()!);
-		assert.ok(popup(), "plan-chip should reopen plan-popup");
 		const escapeEvent = new window.Event("keydown", { bubbles: true, cancelable: true });
 		Object.defineProperty(escapeEvent, "key", { value: "Escape" });
 		await act(async () => {

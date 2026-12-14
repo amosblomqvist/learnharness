@@ -13,6 +13,8 @@ import { describe, it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MessageResponse } from "../components/ai-elements/message.tsx";
 import { AnsweredCard } from "../components/answered-card.tsx";
+import { QuestionDock } from "../components/question-dock.tsx";
+import { parseHTML } from "linkedom";
 import { PlanBlock } from "../components/plan-block.tsx";
 import { rtlDir, textDirection } from "../components/text-direction.ts";
 import type { PlanBlockData } from "../src/core/contracts.ts";
@@ -106,6 +108,17 @@ describe("markdown blocks", () => {
 		const html = renderToStaticMarkup(<PlanBlock data={data} onOpen={() => {}} />);
 		assert.match(openTag(html, "text", "قانون"), /direction="rtl"/);
 		assert.doesNotMatch(openTag(html, "text", "Momentum"), /direction=/);
+	});
+
+	it("aligns pending choices to the start of the question's reading direction", () => {
+		const options = [{ label: "p = mv" }, { label: "F = ma" }];
+		for (const [question, dir] of [["کدام فرمول درست است؟", "rtl"], ["Which formula is correct?", null]] as const) {
+			const html = renderToStaticMarkup(<QuestionDock toolName="ask_user_question" toolCallId="directions"
+				input={{ question, options }} expanded onExpand={() => {}} onSubmit={() => {}} />);
+			const list = parseHTML(html).document.querySelector('[role="radiogroup"]');
+			assert.equal(list?.getAttribute("dir"), dir);
+			assert.ok(list?.querySelector('button[role="radio"]')?.classList.contains("text-start"));
+		}
 	});
 
 	it("turns a Persian question's whole option list right-to-left, and leaves an English one alone", () => {

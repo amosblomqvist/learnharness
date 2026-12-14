@@ -40,9 +40,7 @@ function SchemaRow({ row, onError }: { row: PluginSettingsRow; onError?: (error:
 	let control;
 	switch (row.type) {
 		case "toggle": control = <Toggle label={row.label} checked={row.value} disabled={disabled} onChange={(value) => { void change(value); }} />; break;
-		case "dropdown": control = <ThinSelect ariaLabel={row.label} value={row.value} disabled={disabled} onChange={(value) => { void change(value); }}>
-			{row.options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-		</ThinSelect>; break;
+		case "dropdown": control = <ThinSelect ariaLabel={row.label} value={row.value} options={row.options.map(({ value, label }) => ({ value, label }))} disabled={disabled} onChange={(value) => { void change(value); }} />; break;
 		case "slider": control = <SettingsSlider label={row.label} showLabel={false} value={row.value} min={row.min} max={row.max} step={row.step} disabled={disabled} onChange={(value) => { void change(value); }} />; break;
 		case "number": control = <CommitInput ariaLabel={row.label} type="number" value={String(row.value)} min={row.min} max={row.max} step={row.step} disabled={disabled} onCommit={(value) => change(value.trim() ? Number(value) : NaN)} />; break;
 		case "text": control = <CommitInput ariaLabel={row.label} value={row.value} disabled={disabled} onCommit={(value) => change(value)} />; break;
