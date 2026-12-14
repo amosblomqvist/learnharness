@@ -13,33 +13,19 @@ import puppeteer from "puppeteer-core";
 import { stopOwnedSmokeServer } from "../../../scripts/lib/owned-smoke-lifetime.mjs";
 
 const root = path.resolve(import.meta.dirname, "../../..");
-const plugin = path.join(root, "plugins/session-notes/dist");
+const plugin = path.join(root, "core-plugins/session-notes");
 const chrome = process.env.CHROME_PATH ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 assert.ok(fs.existsSync(chrome), "Set CHROME_PATH to local Chrome/Chromium");
-assert.ok(fs.existsSync(path.join(root, "core-plugins")), "Run npm run plugins:build-core first");
-assert.ok(fs.existsSync(path.join(plugin, "manifest.json")), "Build Session Notes first");
+assert.ok(fs.lstatSync(plugin, { throwIfNoEntry: false })?.isDirectory() && fs.existsSync(path.join(plugin, "manifest.json")),
+  "Stage Session Notes with npm run plugins:build-core on LearnHarness 0.9.0 or later");
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "lh-session-notes-"));
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 let server, browser, logs = "";
 try {
   const data = path.join(home, "data"), auth = path.join(home, "auth.json");
-  const install = path.join(data, "plugins/session-notes");
-  fs.mkdirSync(path.join(install, "data"), { recursive: true });
-  const installedDist = path.join(install, "dist");
-  fs.cpSync(plugin, installedDist, { recursive: true });
-  // The host on this branch contains the required SDK before the release bump.
-  // Change only the isolated installed copy for the 0.8.0 functional smoke.
-  const host = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  const manifestPath = path.join(installedDist, "manifest.json");
-  assert.ok(fs.lstatSync(manifestPath).isFile(), "Smoke requires a regular copied manifest");
-  const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-  if (host.version === "0.8.0" && manifest.id === "session-notes" && manifest.minAppVersion === "0.9.0") {
-    fs.writeFileSync(manifestPath, JSON.stringify({ ...manifest, minAppVersion: "0.8.0" }));
-    console.log("Session Notes smoke: lowered the copied manifest floor to 0.8.0 for this scratch install only.");
-  }
-  fs.mkdirSync(path.join(data, "chats"));
+  const notesData = path.join(data, "core-plugin-data/session-notes");
+  fs.mkdirSync(path.join(data, "chats"), { recursive: true });
   fs.writeFileSync(auth, "{}");
-  fs.writeFileSync(path.join(data, "plugins-state.json"), JSON.stringify({ version: 1, communityEnabled: true, enabled: { "session-notes": true } }));
   const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
   const at = "2026-12-01T00:00:00.000Z";
   const passage = "A native passage for the notes proof.";
@@ -49,10 +35,9 @@ try {
       { id: "a", role: "assistant", api: "openai-completions", provider: "custom", model: "synthetic", usage, stopReason: "stop", timestamp: 2, content: [{ type: "text", text: passage }] },
     ] }));
   }
-  const teach = path.join(install, "data/chat_notes_teach.md"), practice = path.join(install, "data/chat_notes_practice.md");
+  const teach = path.join(notesData, "chat_notes_teach.md"), practice = path.join(notesData, "chat_notes_practice.md");
   const source = ["# Proof heading", "Inline $x^2$ and `one` followed by words.", "```ts\nconst answer = 42;\n```", "$$\ny^2 = z\n$$",
     "| Key | Value |\n|---|---|\n| Proof | 42 |", "```mermaid\nflowchart LR\nA-->B\n```", "Last plain text."].join("\n\n");
-  fs.writeFileSync(teach, source);
   const require = createRequire(import.meta.url);
   const { getFontAxes } = require("next/dist/compiled/@next/font/dist/google/get-font-axes.js");
   const { getGoogleFontsUrl } = require("next/dist/compiled/@next/font/dist/google/get-google-fonts-url.js");
@@ -113,6 +98,23 @@ try {
     assert.equal(fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null, expected);
   };
 
+  await goto("teach");
+  const pluginInfo = await page.evaluate(async () => {
+    const response = await fetch("/api/plugins");
+    if (!response.ok) throw new Error(await response.text());
+    return (await response.json()).plugins.find(plugin => plugin.id === "session-notes");
+  });
+  assert.deepEqual([pluginInfo.origin, pluginInfo.enabled, pluginInfo.status], ["core", false, "disabled"]);
+  assert.equal(await page.$(action), null);
+  assert.equal(fs.existsSync(notesData), false, "a disabled Core plugin does not create learner data");
+  fs.mkdirSync(notesData, { recursive: true });
+  fs.writeFileSync(teach, source);
+  await page.evaluate(async () => {
+    const response = await fetch("/api/plugins/session-notes", {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: true }),
+    });
+    if (!response.ok) throw new Error(await response.text());
+  });
   await goto("teach");
   const iconButton = await visible(`button[data-plugin-action="session-notes/open-notes"]${action}`);
   const { __iconNode } = await import(pathToFileURL(path.join(root, "node_modules/lucide-react/dist/esm/icons/notebook-pen.mjs")).href);
@@ -317,7 +319,8 @@ try {
   await confirmClose.accept(); await Promise.all([discard, closed]);
   assert.equal(fs.readFileSync(practice, "utf8"), "Other window won");
   assert.deepEqual(errors, []); assert.deepEqual(forbidden, []);
-  console.log(`Session Notes: actual right panel (${Math.round(initial.width)}px; block gaps ${initial.topGap}/${initial.leftGap}/${initial.rightGap}px), host rendering and source caret offsets, tall-block anchoring, drag/clipboard/undo/IME/Tab, spacing, early save and native dirty warning, error-only recovery, panel close/session switch, closed append and restoration.`);
+  assert.equal(fs.existsSync(path.join(data, "plugins/session-notes")), false, "Core Notes does not copy or store code/data in a Community folder");
+  console.log(`Session Notes: disabled Core discovery and activation, actual right panel (${Math.round(initial.width)}px; block gaps ${initial.topGap}/${initial.leftGap}/${initial.rightGap}px), host rendering and source caret offsets, tall-block anchoring, drag/clipboard/undo/IME/Tab, spacing, early save and native dirty warning, error-only recovery, panel close/session switch, closed append and restoration.`);
 
   async function replaceNote(text) {
     await page.focus(edit); await chord("a");
