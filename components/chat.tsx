@@ -1120,10 +1120,10 @@ export function Chat({
 			toggle: () => recording.toggleFor({ id: destinationId, append: (text) => sideThread.saveDraft(id, joinDictation(sideThread.draftFor(id), text), true) }),
 			finish: () => recording.finishFor(destinationId) };
 	};
-	const renderSideEntry = (sourceMessageId?: string) => {
+	const renderSideEntry = (sourceMessageId?: string, placement: "inline" | "below" = "below") => {
 		if (!sourceMessageId) return null;
 		const hasHistory = sideThread.threads.some((thread) => thread.anchor.messageId === sourceMessageId && thread.messages.length > 0);
-		return <div className="mt-1 flex justify-end">
+		return <div data-session-find-exclude="" className={placement === "inline" ? "lh-side-entry float-right flex pl-2" : "mt-1 flex justify-end"}>
 			<Button type="button" variant="ghost" size="icon-xs" data-testid="side-conversation-button" data-side-segment-id={sourceMessageId}
 				data-has-history={hasHistory} aria-label={hasHistory ? "Open side conversation" : "Ask a side question"}
 				title={hasHistory ? "Open side conversation" : "Ask a side question"}
@@ -2090,8 +2090,11 @@ export function Chat({
 														const sourceId = textPartMessageId(part.id);
 														const anchor = sourceId && sourceTextParts.get(sourceId) === part.id ? messageAnchorId(sourceId) : undefined;
 														return (
-															<div key={part.id || pi} id={anchor} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
-																<MessageResponse streaming={streamingMarkdown}>{part.text}</MessageResponse>
+															<div key={part.id || pi} className="flow-root">
+																{renderSideEntry(sideEntries.get(m.id)?.get(pi), "inline")}
+																<div id={anchor} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
+																	<MessageResponse streaming={streamingMarkdown}>{part.text}</MessageResponse>
+																</div>
 															</div>
 														);
 													}

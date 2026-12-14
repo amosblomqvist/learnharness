@@ -102,26 +102,34 @@ export function sideSegmentId(messages: readonly LhMessage[], sourceMessageId?: 
 }
 
 /** Native answer results do not break the continuous assistant view group.
- * Put one quiet entry at each segment boundary within that group, not merely
- * one at the group's end. The final entry is keyed by parts.length. */
+ * Attach one entry to the first prose in each segment, keeping the original
+ * segment ID even if a tool ran first. With only a question or problem,
+ * keep the boundary slot (the next step-start or parts.length). */
 export function sideEntryPoints(messages: readonly LhMessage[], view: readonly LhViewMessage[]): ReadonlyMap<string, ReadonlyMap<number, string>> {
 	const { byMessage } = scanSideSegments(messages);
 	const forParts = (parts: readonly LhViewPart[]) => {
 		const entries = new Map<number, string>();
 		let source: string | null = null;
-		let visible = false;
+		let firstText: number | undefined;
+		let hasCard = false;
+		const finish = (boundary: number) => {
+			if (source && !source.startsWith("c_") && (firstText !== undefined || hasCard)) entries.set(firstText ?? boundary, source);
+		};
 		for (const [index, part] of parts.entries()) {
 			if (part.type === "step-start") {
 				const next = byMessage.get(part.sourceMessageId ?? "") ?? null;
 				if (next !== source) {
-					if (source && visible && !source.startsWith("c_")) entries.set(index, source);
-					source = next; visible = false;
+					finish(index);
+					source = next;
+					firstText = undefined;
+					hasCard = false;
 				}
 			}
-			visible ||= (part.type === "text" && !!part.text?.trim()) || !!part.pluginQuestion || !!part.pluginProblem || part.type === "tool-problem" ||
+			if (firstText === undefined && part.type === "text" && part.text?.trim()) firstText = index;
+			hasCard ||= !!part.pluginQuestion || !!part.pluginProblem || part.type === "tool-problem" ||
 				(part.type.startsWith("tool-") && (QUESTION_TOOLS as readonly string[]).includes(part.type.slice(5)));
 		}
-		if (source && visible && !source.startsWith("c_")) entries.set(parts.length, source);
+		finish(parts.length);
 		return entries;
 	};
 	return new Map(view.filter((message) => message.role === "assistant").map((message) => [message.id, forParts(message.parts)]));

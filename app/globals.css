@@ -999,6 +999,12 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 	content-visibility: auto;
 }
 
+/* Prose wraps around the side-question button. Keep each Markdown block
+   and its own copy control together, clear of the float. */
+.lh-side-entry + .lh-source-passage .group\/md {
+	display: flow-root;
+}
+
 /* Source-message arrival: a brief, static theme-colored spotlight. */
 .lh-source-passage {
 	scroll-margin-top: 1rem;

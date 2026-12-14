@@ -142,9 +142,28 @@ describe("one explanation/check segment", () => {
 		assert.equal(view.filter((message) => message.role === "assistant").length, 1);
 		const points = sideEntryPoints(messages, view).get(group.id)!;
 		assert.deepEqual([...points.values()], ["work", "next"]);
-		const indices = [...points.keys()]; assert.equal(group.parts[indices[0]!]!.sourceMessageId, "next"); assert.equal(indices[1], group.parts.length);
+		assert.deepEqual([...points.keys()].map(index => group.parts[index]?.text), ["First explanation", "Next explanation"]);
 		assert.equal(sideSegmentId(messages, "lesson"), "work"); assert.equal(sideSegmentId(messages, "question"), "work"); assert.equal(sideSegmentId(messages, "associated"), "next");
 		assert.deepEqual([...sideEntryPoints([work], projectView([work])).get("work")!.values()], []);
+	});
+	it("keeps card-only entries at both the next step boundary and the end of the group", () => {
+		const quiz = (id: string): LhMessage => ({ ...fauxAssistantMessage([fauxToolCall("quiz", { question: "Test" }, { id })], { stopReason: "toolUse" }), id });
+		const answer: LhMessage = { id: "result", role: "toolResult", toolName: "quiz", toolCallId: "first", content: [], isError: false, timestamp: 1 };
+		const messages = [quiz("first"), answer, quiz("second")];
+		const view = projectView(messages);
+		const group = view[0]!;
+		const boundary = group.parts.findIndex(part => part.type === "step-start" && part.sourceMessageId === "second");
+		assert.deepEqual([...sideEntryPoints(messages, view).get(group.id)!], [[boundary, "first"], [group.parts.length, "second"]]);
+	});
+	it("skips whitespace and keeps the first visible entry stable as more text arrives", () => {
+		const messages = [teacher("start", "   "), teacher("visible", "First line"), teacher("more", "Second line")];
+		for (const streaming of [true, false]) {
+			const view = projectView(messages, streaming ? { inFlight: true, streamingIds: new Set(["more"]), executions: new Map() } : undefined);
+			const group = view[0]!;
+			const points = sideEntryPoints(messages, view).get(group.id)!;
+			assert.deepEqual([...points.values()], ["start"]);
+			assert.deepEqual([...points.keys()].map(index => group.parts[index]?.text), ["First line"]);
+		}
 	});
 	it("groups assistant steps and source references, but ends on real learner input", () => {
 		const messages = [learner("start", "Teach me"), teacher("lesson", "Explanation"), teacher("check", "Question")];
