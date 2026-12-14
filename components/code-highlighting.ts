@@ -168,7 +168,14 @@ export async function highlightPluginCode(props: PluginHighlightCodeProps, optio
 type HighlightResult = NonNullable<ReturnType<CodeHighlighterPlugin["highlight"]>>;
 const transcriptCache = new Map<string, HighlightResult>();
 
-function createMarkdownCodeAdapter(cache: boolean): CodeHighlighterPlugin {
+type TokenSnapshot = { grammar: Language; text: string; result: HighlightResult };
+interface TranscriptHandoff {
+	take(grammar: Language, text: string): HighlightResult | undefined;
+	begin(): ((snapshot: TokenSnapshot) => void) | undefined;
+	isCurrent(): () => boolean;
+}
+
+function createMarkdownCodeAdapter(cache: boolean, handoff?: TranscriptHandoff): CodeHighlighterPlugin {
 	return {
 		name: "shiki", type: "code-highlighter",
 		getThemes: () => [themes.light, themes.dark],
@@ -185,22 +192,67 @@ function createMarkdownCodeAdapter(cache: boolean): CodeHighlighterPlugin {
 					return cached;
 				}
 			}
+			const transferred = handoff?.take(grammar, text);
+			if (transferred) return transferred;
+			const remember = text.length <= 32_768 ? handoff?.begin() : undefined;
+			const isCurrent = handoff?.isCurrent();
 			const plain = () => ({ tokens: text.split("\n").map(content => [{ content }]) });
 			void codeRuntime.prepare(grammar, false).then(engine => {
 				if (!engine) return plain();
-				const result = engine.transcriptTokens(text, grammar);
-				if (key !== null && result.tokens.reduce((sum, line) => sum + Math.max(1, line.length), 0) <= 2_048) {
-					if (transcriptCache.size >= 24) transcriptCache.delete(transcriptCache.keys().next().value!);
+				const result = cache ? engine.transcriptTokens(text, grammar) : engine.privateMarkdownTokens(text, grammar);
+				const slots = key !== null || remember ? result.tokens.reduce((sum, line) => sum + Math.max(1, line.length), 0) : 0;
+				if (key !== null && slots <= 2_048) {
+					if (!transcriptCache.has(key) && transcriptCache.size >= 24) transcriptCache.delete(transcriptCache.keys().next().value!);
 					transcriptCache.set(key, result);
-				}
+				} else if (slots <= 12_288) remember?.({ grammar, text, result });
 				return result;
-			}).catch(plain).then(result => callback?.(result));
+			}).catch(plain).then(result => { if (!isCurrent || isCurrent()) callback?.(result); });
 			return null;
 		},
 	};
 }
 
 export const transcriptCode = createMarkdownCodeAdapter(true);
-// HostMarkdown can contain plugin-provided source. It shares the grammar,
-// never the transcript's source/token cache (passive remote docs opt out fully).
+
+/** A streaming MessageResponse can outlive Streamdown's code-body remount on
+ * finish. Hold at most one larger result in that live owner, not in the window
+ * cache. A finished owner gets a brief window to reuse the exact snapshot,
+ * including repeated lookups by Streamdown while mounting the final fence. */
+export function createLiveTranscriptCode() {
+	let streaming = false, epoch = 0, order = 0;
+	let entry: (TokenSnapshot & { order: number }) | undefined;
+	let expiry: ReturnType<typeof setTimeout> | undefined;
+	function clear() { clearTimeout(expiry); entry = undefined; }
+	const code = createMarkdownCodeAdapter(true, {
+		take(grammar, text) {
+			if (entry?.grammar !== grammar || entry.text !== text) return;
+			return entry.result;
+		},
+		isCurrent() {
+			const generation = epoch;
+			return () => epoch === generation;
+		},
+		begin() {
+			if (!streaming) return;
+			const generation = epoch, request = ++order;
+			return snapshot => {
+				if (streaming && epoch === generation && (!entry || request > entry.order)) entry = { ...snapshot, order: request };
+			};
+		},
+	});
+	return {
+		code,
+		setStreaming(next: boolean) {
+			if (next === streaming) return;
+			streaming = next;
+			epoch++;
+			if (streaming) clear();
+			else if (entry) expiry = setTimeout(clear, 1_000);
+		},
+		dispose() { streaming = false; epoch++; clear(); },
+	};
+}
+
+// HostMarkdown can contain plugin-provided source. Share only bundled grammar
+// assets, never the transcript's source/token or mutable grammar caches.
 export const uncachedMarkdownCode = createMarkdownCodeAdapter(false);

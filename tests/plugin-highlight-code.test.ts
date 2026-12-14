@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { codeRuntime, transcriptCode, uncachedMarkdownCode } from "../components/code-highlighting.ts";
+import { codeRuntime, createLiveTranscriptCode, transcriptCode, uncachedMarkdownCode } from "../components/code-highlighting.ts";
+import { bundledLanguages } from "shiki/langs";
 import { createPluginUiStore } from "../components/plugin-ui-host.tsx";
 
 function fixture() {
@@ -84,6 +85,88 @@ it("never reuses plugin source results, and the transcript cache uses exact text
 	const hostOnly = "const hostOnly = true;";
 	await tokens(hostOnly, uncachedMarkdownCode);
 	assert.equal(transcriptCode.highlight(args(hostOnly)), null, "plugin Markdown doesn't populate the transcript cache");
+});
+
+it("does not replace a live handoff with a late result or share it across owners", async t => {
+	const engine = await codeRuntime.prepare("javascript", false);
+	assert.ok(engine);
+	const { promise: waiting, resolve: release } = Promise.withResolvers<typeof engine>();
+	t.mock.method(codeRuntime, "prepare", (language: string) => language === "python" ? waiting : Promise.resolve(engine));
+	t.mock.method(engine, "transcriptTokens", (content: string) => ({ tokens: [[{ content, offset: 0 }]], fg: "#24292e", bg: "#fff" }));
+	const live = createLiveTranscriptCode();
+	const other = createLiveTranscriptCode();
+	const old = { code: "//" + "x".repeat(8_200), language: "python" as const, themes: live.code.getThemes() };
+	const current = { ...old, code: "//" + "y".repeat(8_200), language: "js" as const };
+	live.setStreaming(true);
+	try {
+		const obsolete = new Promise(resolve => live.code.highlight(old, resolve));
+		const result = await new Promise(resolve => live.code.highlight(current, resolve));
+		release(engine);
+		await obsolete;
+		live.setStreaming(false);
+		assert.equal(other.code.highlight(current), null, "never enters the global cache");
+		assert.equal(live.code.highlight({ ...current, language: "python" }), null, "the grammar must also match");
+		assert.equal(live.code.highlight(current), result);
+		assert.equal(live.code.highlight(current), result, "repeated lookups during the remount still reuse the result");
+		live.setStreaming(true);
+		assert.equal(live.code.highlight(current), null, "a new stream cannot use a retired result");
+		let retiredCallback = false;
+		live.code.highlight(old, () => { retiredCallback = true; });
+		live.dispose();
+		await new Promise<void>(resolve => setImmediate(resolve));
+		assert.equal(retiredCallback, false, "pending callbacks cannot publish after disposal");
+	} finally { live.dispose(); other.dispose(); }
+});
+
+it("discards source-expanded patterns from private ranges and Markdown without changing bundled assets", async t => {
+	const assets = (await bundledLanguages.shellscript()).default;
+	const original = JSON.stringify(assets);
+	const engine = await codeRuntime.prepare("shellscript", false);
+	assert.ok(engine);
+	const found: [Map<unknown, unknown>, string][] = [];
+	const set = Map.prototype.set;
+	t.mock.method(Map.prototype, "set", function (this: Map<unknown, unknown>, key: unknown, value: unknown) {
+		if (typeof key === "string" && key.startsWith("^LH_PRIVATE_TEST_")) found.push([this, key]);
+		return set.call(this, key, value);
+	});
+	const { activation, highlight } = fixture();
+	const sample = (name: string) => `cat <<${name}\nordinary text\n${name}\n`;
+	for (let i = 0; i < 6; i++) {
+		const marker = `LH_PRIVATE_TEST_${i}`;
+		assert.equal((await highlight(sample(marker), "bash")).status, "highlighted");
+		assert.ok(found.some(([, key]) => key.includes(marker)), "TextMate compiles the source-derived pattern");
+		assert.ok(found.every(([map, key]) => !map.has(key)), "each completed call releases its source-derived patterns");
+	}
+	activation.abort();
+	const markdown = sample("LH_PRIVATE_TEST_MARKDOWN");
+	const privateResult = await new Promise<NonNullable<ReturnType<typeof uncachedMarkdownCode.highlight>>>(resolve => {
+		assert.equal(uncachedMarkdownCode.highlight({ code: markdown, language: "sh", themes: uncachedMarkdownCode.getThemes() }, resolve), null);
+	});
+	assert.ok(found.some(([, key]) => key.includes("LH_PRIVATE_TEST_MARKDOWN")));
+	assert.ok(found.every(([map, key]) => !map.has(key)), "neither plugin entry leaves derived patterns across calls");
+	assert.equal(JSON.stringify(assets), original, "tokenization never mutates shared raw registrations");
+	t.mock.restoreAll();
+	assert.deepEqual(privateResult, engine.transcriptTokens(markdown, "shellscript"), "same Bash tokens and palettes as native");
+});
+
+it("keeps embedded and injected Vue grammar colors and theme palettes in private Markdown", async () => {
+	const source = [
+		'<template><p :title="label">{{ label }}</p></template>',
+		'<style scoped>p { color: red }</style>',
+		'<script setup lang="ts">const label: string = "hello";</script>',
+	].join("\n");
+	const grammarAssets = (await bundledLanguages.vue()).default;
+	const original = JSON.stringify(grammarAssets);
+	const engine = await codeRuntime.prepare("vue", false);
+	assert.ok(engine);
+	// Vue registers injection grammars and embeds CSS and TS. Load a lazy
+	// dependency too, to exercise updates to the shared asset graph.
+	await codeRuntime.prepare("markdown", false);
+	const native = engine.transcriptTokens(source, "vue");
+	assert.ok(native.tokens[1]?.some(token => token.content === "color" && token.htmlStyle));
+	assert.ok(native.tokens[2]?.some(token => token.content === "string" && token.htmlStyle));
+	for (let i = 0; i < 2; i++) assert.deepEqual(engine.privateMarkdownTokens(source, "vue"), native);
+	assert.equal(JSON.stringify(grammarAssets), original);
 });
 
 it("caller and activation abort settlement is prompt and does not cancel a shared grammar load", { timeout: 1_500 }, async t => {

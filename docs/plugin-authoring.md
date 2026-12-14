@@ -708,8 +708,10 @@ expressions. Tokenization falls back to plain after a soft 150 ms budget on firs
 or 40 ms on later uses. A synchronous regex cannot be interrupted mid-scan, so these
 are not hard wall-clock limits. Debounce edits and use
 bounded code regions rather than submitting a whole document on every keystroke.
-Source is not logged, sent to a service, persisted or put into the transcript's token
-cache by this API. Host grammar chunks may load on demand.
+Source is not logged, sent to a service, persisted or put into host token or grammar
+caches by this API. Plugin Markdown also discards its mutable tokenizer state after
+each fence. Only bundled grammar assets and compiled literal bundled patterns are
+reused across those calls. Host grammar chunks may load on demand.
 
 **Trees.** `mountTree` is controlled presentation, not a file/deck controller. Own the
 hierarchy, selection, actions, storage and scroll container. Use globally unique row

@@ -203,10 +203,12 @@ it("synchronous diagram updates replace prior SVG output immediately without sta
 });
 
 it("passive document code stays independent of asynchronous session highlighting", async t => {
-	const callbacks = new Map<string, (result: HighlightResult) => void>();
-	const record = (options: Parameters<typeof transcriptCode.highlight>[0], callback?: (result: HighlightResult) => void) => { if (callback) callbacks.set(options.code, callback); return null; };
-	t.mock.method(transcriptCode, "highlight", record);
-	t.mock.method(uncachedMarkdownCode, "highlight", record);
+	const engine = await codeRuntime.prepare("javascript", false);
+	assert.ok(engine);
+	const calls: string[] = [];
+	const record = (text: string) => { calls.push(text); return highlighted(text); };
+	t.mock.method(engine, "transcriptTokens", record);
+	t.mock.method(engine, "privateMarkdownTokens", record);
 	const remoteSource = "const count = 42;";
 	const sessionSource = "const count = 17;";
 	const fenced = (value: string) => `\`\`\`js\n${value}\n\`\`\``;
@@ -217,18 +219,13 @@ it("passive document code stays independent of asynchronous session highlighting
 			<div id="readme"><CatalogReadmeMarkdown markdown={fenced(remoteSource)} baseHref="https://example.invalid/readme" imageHref={() => undefined} /></div>
 			<div id="session"><MessageResponse mode="static">{fenced(sessionSource)}</MessageResponse></div>
 		</>);
-		assert.ok(callbacks.has(sessionSource), "session highlighting still loads");
-		assert.equal(callbacks.has(remoteSource), false, "passive code never enters the shared highlighter");
+		assert.deepEqual(calls, [sessionSource], "session highlighting runs, passive code never enters either renderer");
 		const rendered = (id: string) => document.querySelector(`#${id} [data-streamdown='code-block-body'] pre code`)?.textContent?.trim();
-		assert.equal(rendered("remote"), remoteSource);
-		assert.equal(rendered("session"), sessionSource);
-		await act(async () => callbacks.get(sessionSource)!(highlighted(sessionSource)));
 		assert.equal(rendered("remote"), remoteSource);
 		assert.equal(rendered("session"), sessionSource);
 		assert.ok(document.querySelector('#session pre code [style*="#aabbcc"]'), "the asynchronous tokens reached the session");
 		assert.equal(rendered("readme"), remoteSource);
 		assert.equal(document.querySelector('#remote pre code [style*="#aabbcc"], #readme pre code [style*="#aabbcc"]'), null);
-		assert.equal(callbacks.has(remoteSource), false);
 	} finally { await f.close(); }
 });
 
@@ -248,6 +245,34 @@ it("shared asynchronous highlighting paints current tokens, never callbacks from
 		await f.render(<p>Disposed</p>);
 		await act(async () => callbacks.get("new_code")!(highlighted("Late disposed source")));
 		assert.equal(document.querySelector("#root")?.textContent, "Disposed"); noControls(document);
+	} finally { await f.close(); }
+});
+
+it("hands off a long colored fence when the same message finishes without changing its source", async t => {
+	const body = Array.from({ length: 350 }, (_, i) => `const value_${i} = render({ index: ${i}, text: "🖊️" });`).join("\n");
+	assert.ok(body.length > 8_192, "not eligible for the small global token cache");
+	const text = `Growing reply\n\n\`\`\`js\n${body}\n\`\`\``;
+	const engine = await codeRuntime.prepare("javascript", false);
+	assert.ok(engine);
+	const tokenize = t.mock.method(engine, "transcriptTokens");
+	const f = await fixture();
+	try {
+		await f.render(<MessageResponse streaming>{text}</MessageResponse>);
+		assert.ok(document.querySelector('pre code span span[style*="--shiki-dark"]'));
+		assert.equal(tokenize.mock.callCount(), 1);
+		const code = document.querySelector("pre code")?.textContent;
+		await f.render(<MessageResponse>{text}</MessageResponse>);
+		assert.ok(document.querySelector('pre code span span[style*="--shiki-dark"]'));
+		assert.equal(document.querySelector("pre code")?.textContent, code);
+		assert.equal(tokenize.mock.callCount(), 1, "the finish remount must reuse the exact ready result");
+		await f.render(<MessageResponse streaming>{text}</MessageResponse>);
+		const beforeEdit = tokenize.mock.callCount();
+		const updated = text.replace("value_349", "ended_349");
+		assert.equal(updated.length, text.length);
+		await f.render(<MessageResponse>{updated}</MessageResponse>);
+		assert.ok(document.querySelector('pre code span span[style*="--shiki-dark"]'));
+		assert.match(document.querySelector("pre code")?.textContent ?? "", /ended_349/);
+		assert.ok(tokenize.mock.callCount() > beforeEdit, "same-length edits require new tokens");
 	} finally { await f.close(); }
 });
 
