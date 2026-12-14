@@ -1266,6 +1266,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 					else {
 						publishCatalogInstall(directory, id, files, retained, (stagedRoot, tree) => {
 							state.enabled[id] = false;
+							delete state.automaticUpdates[id]; // A no-live install always needs a new opt-in.
 							attest(stagedRoot, tree);
 							return () => writeState(stateFile, previous);
 						});
