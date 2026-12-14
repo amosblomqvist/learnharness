@@ -205,7 +205,51 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		const detailHeader = `${dialog} [data-testid="community-plugin-detail-header"]`;
 		const detailScroll = `${dialog} [data-testid="community-plugin-detail-scroll"]`;
 		const credit = `${dialog} [data-testid="community-plugin-credit"]`;
-		assert.ok(document.querySelector(`${listHeader} [aria-label="Close Browse"]`));
+		await t.test("Browse header moves Close or Back beside Search in compact layout and cycles in visual order", async () => {
+			const header = document.querySelector(listHeader)!;
+			const input = document.querySelector<HTMLInputElement>(search)!;
+			const trigger = sortTrigger();
+			assert.ok(!input.parentElement?.classList.contains("col-span-2"), "Search leaves room for the action on the first compact row");
+			for (const rule of ["order-last", "col-span-2", "@xs/catalog-list:order-none", "@xs/catalog-list:col-span-1"]) {
+				assert.ok(trigger.classList.contains(rule), `sort placement owns its responsive rule: ${rule}`);
+			}
+			const popular = `${dialog} [aria-label="Open Popular"]`;
+			const originalStyle = globalThis.getComputedStyle;
+			let compact = false;
+			// The DOM harness has no layout engine. Model the computed grid order
+			// at the two sizes above; the browser check covers their real geometry.
+			globalThis.getComputedStyle = (element, pseudo) => {
+				const style = originalStyle(element, pseudo);
+				return element === trigger ? Object.assign(style, { order: compact ? "9999" : "0" }) : style;
+			};
+			try {
+				for (const label of ["Close Browse", "Back to catalog"]) {
+					if (label === "Back to catalog") await click(popular);
+					const action = header.querySelector(`[aria-label="${label}"]`);
+					assert.ok(action && header.lastElementChild === action, "the wide grid keeps its trailing action");
+					for (compact of [false, true]) {
+						const [second, third]: [Element, Element] = compact ? [action, trigger] : [trigger, action];
+						input.focus();
+						await key("Tab"); assert.equal(document.activeElement, second);
+						await key("Tab"); assert.equal(document.activeElement, third);
+						await key("Tab", true); assert.equal(document.activeElement, second);
+						await key("Tab", true); assert.equal(document.activeElement, input);
+					}
+					trigger.focus();
+					await key("ArrowDown");
+					assert.ok(dropdownMenu(trigger));
+					await key("Tab"); assert.equal(document.activeElement, document.querySelector(popular), "menu Tab continues from the full-width sort row to the first card");
+					trigger.focus();
+					await key("ArrowDown");
+					await key("Tab", true); assert.equal(document.activeElement, action, "menu Shift+Tab returns to the preceding visual action");
+				}
+				await click(`${listHeader} [aria-label="Back to catalog"]`);
+				assert.equal(document.activeElement, document.querySelector(popular));
+			} finally {
+				globalThis.getComputedStyle = originalStyle;
+				input.focus();
+			}
+		});
 		assert.ok(document.querySelector(credit)?.classList.contains("mt-auto"));
 		const byDownload = ["Popular", "Synthetic", "One download", "ZZ Backend", "ZZ Backend", "Alpha unknown", "ZZZ Managed"];
 		assert.equal(sortTrigger().firstElementChild?.textContent, "Most downloaded");

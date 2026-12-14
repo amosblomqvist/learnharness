@@ -79,6 +79,7 @@ export function CommunityPluginBrowser({ onClose, onInstall, onUninstall, onOpen
 	const title = useId();
 	const detailId = useId();
 	const frameRef = useRef<HTMLDivElement>(null);
+	const listHeaderRef = useRef<HTMLDivElement>(null);
 	const searchRef = useRef<HTMLInputElement>(null);
 	const selectedCardRef = useRef<HTMLButtonElement>(null);
 	const [listRef] = useScrollbarPadding<HTMLDivElement>();
@@ -103,6 +104,16 @@ export function CommunityPluginBrowser({ onClose, onInstall, onUninstall, onOpen
 		const stops = [...frame.querySelectorAll<HTMLElement>("button, input, a[href]")]
 			.filter(element => (!element.hasAttribute("tabindex") || element.tabIndex >= 0) && !element.matches(":disabled") && interactions.isElementEligible(element));
 		if (!stops.length) return false;
+		const header = listHeaderRef.current;
+		if (header) {
+			// These are the first stops. Follow the grid's responsive order without
+			// duplicating the container breakpoint or remounting its controls.
+			const headerStops = [...header.children]
+				.map(item => ({ item, order: Number(getComputedStyle(item).order) || 0 }))
+				.sort((a, b) => a.order - b.order)
+				.flatMap(({ item }) => stops.filter(stop => item.contains(stop)));
+			stops.splice(0, headerStops.length, ...headerStops);
+		}
 		const index = stops.findIndex(element => element === from);
 		const next = index < 0 ? (backwards ? stops.length - 1 : 0) : (index + (backwards ? -1 : 1) + stops.length) % stops.length;
 		stops[next]?.focus();
@@ -127,13 +138,14 @@ export function CommunityPluginBrowser({ onClose, onInstall, onUninstall, onOpen
 		frame={<div ref={frameRef} data-testid="community-plugin-browser" onKeyDown={moveFocus} className="settings-dialog-pop relative mx-4 flex h-[768px] max-h-[85vh] w-[1280px] max-w-[95vw] flex-col overflow-hidden rounded-md border border-border bg-card shadow-xl md:flex-row" />}>
 		<h2 id={title} className="sr-only">Browse community plugins</h2>
 		<div className={cn("@container/catalog-list flex min-h-0 min-w-0 flex-col", selected ? "max-h-[40%] md:max-h-none md:w-1/4 md:min-w-52 md:shrink-0 md:border-r border-border" : "flex-1")}>
-			<div className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 border-b border-border px-5 py-3 @xs/catalog-list:h-14 @xs/catalog-list:grid-cols-[minmax(0,1fr)_auto_auto] @xs/catalog-list:py-0" data-testid="community-plugin-list-header">
-				<div className="relative col-span-2 min-w-0 @xs/catalog-list:col-span-1">
+			<div ref={listHeaderRef} className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 border-b border-border px-5 py-3 @xs/catalog-list:h-14 @xs/catalog-list:grid-cols-[minmax(0,1fr)_auto_auto] @xs/catalog-list:py-0" data-testid="community-plugin-list-header">
+				<div className="relative min-w-0">
 					<Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
 					<input ref={searchRef} type="search" aria-label="Search plugins" placeholder="Search plugins…" spellCheck={false} value={query} onChange={event => setQuery(event.target.value)}
 						className="h-8 w-full rounded-lg border border-border bg-background pr-2 pl-8 text-xs outline-none placeholder:text-muted-foreground focus:border-ring" />
 				</div>
-				<ThinSelect ariaLabel="Sort plugins" value={sort} options={[{ value: "name", label: "A–Z" }, { value: "downloads", label: "Most downloaded" }]} onChange={setSort} onMenuTab={cycleFocus} />
+				<ThinSelect ariaLabel="Sort plugins" value={sort} options={[{ value: "name", label: "A–Z" }, { value: "downloads", label: "Most downloaded" }]} onChange={setSort} onMenuTab={cycleFocus}
+					className="order-last col-span-2 @xs/catalog-list:order-none @xs/catalog-list:col-span-1" />
 				{selected ? <Button type="button" variant="ghost" size="icon-xs" aria-label="Back to catalog" title="Back to catalog" className="size-7 shrink-0 rounded-sm text-muted-foreground hover:text-foreground" onClick={back}><PanelRightClose aria-hidden="true" className="size-4" /></Button> : <CloseBrowse onClose={onClose} />}
 			</div>
 			<div ref={listRef} style={scrollPadding} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 py-4" data-testid="community-plugin-list">
