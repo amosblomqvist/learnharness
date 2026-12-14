@@ -85,6 +85,11 @@ export const SOURCE_ORGANIZATION_FILE = path.join(/* turbopackIgnore: true */ PA
  *  {x,y} resting positions from the incremental settle (core/layout.ts).
  *  Carries an updatedAt stamp for future live-physics conflict handling. */
 export const POSITIONS_FILE = path.join(/* turbopackIgnore: true */ PATHS.graph, "positions.json");
+/** The 3D view's layout ledger: nodeId → {x,y,z} (three.js Y-up). Kept
+ *  apart from POSITIONS_FILE so the 3D view never moves the 2D layout;
+ *  written only by PUT /api/graph/positions-3d, pruned with the 2D
+ *  ledger on every deletion. */
+export const POSITIONS_3D_FILE = path.join(/* turbopackIgnore: true */ PATHS.graph, "positions-3d.json");
 
 /**
  * Graph render settings (the settings-panel controls): one small JSON blob,

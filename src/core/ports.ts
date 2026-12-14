@@ -25,6 +25,7 @@ import type {
 	ExtractionRunUsage,
 	PlanTree,
 	Position,
+	Position3D,
 	CoverageEntry,
 	SessionCheckpoint,
 	SideChatThread,
@@ -153,6 +154,11 @@ export interface GraphStore {
 	readPositions(): Record<string, Position>;
 	/** Replace the whole ledger (the settle is a full-graph computation). */
 	writePositions(positions: Record<string, Position>): void;
+	/** The 3D view's SEPARATE layout ledger (config.POSITIONS_3D_FILE):
+	 *  nodeId → {x,y,z}. Written by the 3D view's commit route; pruned
+	 *  alongside the 2D ledger by every deletion path. */
+	readPositions3D(): Record<string, Position3D>;
+	writePositions3D(positions: Record<string, Position3D>): void;
 
 	/** THE DESTRUCTIVE SEAM (session-deletion wave 6, owner 2026-09-22 —
 	 *  the first non-append operation on these ledgers): atomically

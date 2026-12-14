@@ -825,6 +825,9 @@ describe("session deletion (deleteChatTraces + deleteChatSession, wave 6)", () =
 			}
 		}
 		graphStore.writePositions({ ...graphStore.readPositions(), [xId]: { x: 1, y: 1 }, [yId]: { x: 2, y: 2 }, [zId]: { x: 3, y: 3 } });
+		// The 3D view's separate ledger rides along (approved 3D plan:
+		// deletion prunes both ledgers).
+		graphStore.writePositions3D({ ...graphStore.readPositions3D(), [xId]: { x: 1, y: 1, z: 1 }, [yId]: { x: 2, y: 2, z: 2 }, [zId]: { x: 3, y: 3, z: 3 } });
 		return { dA, dB, xId, yId, zId };
 	}
 
@@ -860,10 +863,14 @@ describe("session deletion (deleteChatTraces + deleteChatSession, wave 6)", () =
 		assert.deepEqual(scoped.chains[0]!.premises, [xId]);
 		assert.equal(scoped.chains[0]!.conclusion, zId);
 		assert.deepEqual(scoped.chains[0]!.provenance, [{ chatId: dB.id, messageId: "" }]);
-		// Positions: the orphan pruned.
+		// Positions: the orphan pruned — from the 2D AND the 3D ledger.
 		const positions = graphStore.readPositions();
 		assert.equal(positions[yId], undefined);
 		assert.deepEqual(positions[xId], { x: 1, y: 1 });
+		const positions3D = graphStore.readPositions3D();
+		assert.equal(positions3D[yId], undefined, "the 3D ledger forgets the orphan too");
+		assert.deepEqual(positions3D[xId], { x: 1, y: 1, z: 1 });
+		assert.deepEqual(positions3D[zId], { x: 3, y: 3, z: 3 });
 		// The snapshot resolves X to dB only — the deleted chat left no ghost.
 		const snapshot = graphSnapshot(graphDeps);
 		assert.deepEqual(snapshot.nodeSessions[xId], [dB.id]);
@@ -1048,6 +1055,7 @@ describe("single-node deletion (deleteNodeTraces + deleteGraphNode, node interlu
 		graphStore.appendChain({ id: "arg_keep_other", premises: ["n_keep"], conclusion: "n_other", createdAt: "2026-09-23T00:00:00.000Z", provenance: [{ chatId: "chat_node_b", messageId: "m3" }] });
 		// Resting positions for both nodes and both dying chains' imp nodes.
 		graphStore.writePositions({ n_dead: { x: 1, y: 1 }, n_keep: { x: 2, y: 2 }, arg_dead_keep: { x: 1.5, y: 1.5 }, arg_keep_dead: { x: 2.5, y: 2.5 } });
+		graphStore.writePositions3D({ n_dead: { x: 1, y: 1, z: 1 }, n_keep: { x: 2, y: 2, z: 2 }, arg_dead_keep: { x: 1.5, y: 1.5, z: 1.5 }, arg_keep_dead: { x: 2.5, y: 2.5, z: 2.5 }, arg_keep_other: { x: 3, y: 3, z: 3 } });
 	}
 
 	it("deleteNodeTraces: FULL DEATH — the node, its edges, its evidence, its anchors, its position", () => {
@@ -1076,10 +1084,25 @@ describe("single-node deletion (deleteNodeTraces + deleteGraphNode, node interlu
 		assert.deepEqual(positions["n_keep"], { x: 2, y: 2 });
 		assert.equal(positions["arg_dead_keep"], undefined, "the dying chains' imp-node positions die too");
 		assert.equal(positions["arg_keep_dead"], undefined);
+		// The 3D ledger loses exactly the same ids; the foreign chain stays.
+		assert.deepEqual(graphStore.readPositions3D(), {
+			n_keep: { x: 2, y: 2, z: 2 },
+			arg_keep_other: { x: 3, y: 3, z: 3 },
+		});
 		// Atomic rewrites left no temp files.
 		assert.equal(fs.readdirSync(PATHS.graph).filter((f) => f.includes(".tmp-")).length, 0);
 		// Idempotent: a second run finds no node — null.
 		assert.equal(deleteNodeTraces(graphStore, "n_dead"), null);
+	});
+
+	it("deleteNodeTraces(arg_…): an argument's death prunes its imp-node position from BOTH ledgers", () => {
+		buildNodeScenario();
+		const stats = deleteNodeTraces(graphStore, "arg_keep_other");
+		assert.deepEqual(stats, { chainsRemoved: 1 } satisfies NodeDeletionStats);
+		assert.equal(graphStore.readChains().some((c) => c.id === "arg_keep_other"), false);
+		assert.equal(graphStore.readPositions3D()["arg_keep_other"], undefined, "the 3D ledger forgets the argument");
+		assert.deepEqual(graphStore.readPositions3D()["n_keep"], { x: 2, y: 2, z: 2 }, "its members keep their 3D spots");
+		assert.deepEqual(graphStore.readPositions()["n_keep"], { x: 2, y: 2 });
 	});
 
 	it("deleteNodeTraces: a node nothing references still dies, and only its file moves", () => {
