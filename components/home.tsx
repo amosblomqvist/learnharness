@@ -213,15 +213,6 @@ export function Home({
 					/>
 				)}
 			</main>
-			{/* Align with the floating sidebar toggle, but keep the filter and
-			    its popup in the covered graph body. This local stack keeps the
-			    popup's interaction rank below page covers and floating windows. */}
-			{rendering && (
-				<div className={`${TOP_ROW} z-20`}>
-					<SidebarToggleSpacer />
-					<div ref={setFolderFilterSlot} data-testid="graph-folder-filter-slot" className="pointer-events-auto empty:hidden" />
-				</div>
-			)}
 
 			{/* New session — same floating blob as the chat composer, docked
 			    OVER the graph (no gradient: the graph runs clean under it to the
@@ -341,6 +332,14 @@ export function Home({
 				</div>
 			</div>
 
+			{/* Match the header's geometry and paint order over the composer,
+			    without raising the trigger above native graph overlays. */}
+			{rendering && (
+				<div className={TOP_ROW}>
+					<SidebarToggleSpacer />
+					<div ref={setFolderFilterSlot} data-testid="graph-folder-filter-slot" className="pointer-events-auto empty:hidden" />
+				</div>
+			)}
 			</div>
 			<SurfaceRegion target={surfaceTarget} />
 			</div>
