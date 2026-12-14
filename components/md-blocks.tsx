@@ -141,13 +141,17 @@ export function codeSource(children: ReactNode): string {
  *  in the body. The renderer's code children already include the final LF. */
 function fencedMarkdown(language: string, meta: string, source: string): string {
 	// Info strings decode punctuation escapes and entities when parsed.
-	const info = escapeEntityText((meta ? `${language} ${meta}` : language).replace(/\\(?=[!-/:-@[-`{-~])/g, "\\\\"));
+	// Re-encode line endings so the info stays on the opener line.
+	const info = escapeEntityText((meta ? `${language} ${meta}` : language).replace(/\\(?=[!-/:-@[-`{-~])/g, "\\\\"))
+		.replace(/\r/g, "&#13;").replace(/\n/g, "&#10;");
 	const marker = info.includes("`") ? "~" : "`";
 	const possibleClosers = source.matchAll(marker === "`" ? /^ {0,3}(`+)[\t ]*$/gm : /^ {0,3}(~+)[\t ]*$/gm);
 	let length = 3;
 	for (const [, run] of possibleClosers) length = Math.max(length, run!.length + 1);
 	const fence = marker.repeat(length);
-	return `${fence}${info}\n${source}${source && !source.endsWith("\n") ? "\n" : ""}${fence}`;
+	// A leading marker in the language must not lengthen the opening fence.
+	const separator = info.startsWith(marker) ? " " : "";
+	return `${fence}${separator}${info}\n${source}${source && !source.endsWith("\n") ? "\n" : ""}${fence}`;
 }
 
 /** Mermaid, in the message flow: the bare chart rendered synchronously via pele
