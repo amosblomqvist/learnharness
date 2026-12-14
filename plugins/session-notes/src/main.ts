@@ -127,16 +127,7 @@ export function activate(ctx: PluginFrontendContext): void {
     shortcut: { scope: { sessions } },
     run(context) { if (context.surface === "session") panel.open(context.surfaceTarget); },
   });
-  ctx.registerTopBarItem({
-    id: "open-notes", label: "Open Notes", sessions: [...sessions], width: 36,
-    mount(container, { signal, surfaceTarget }) {
-      const button = ctx.ui.mountButton(container, {
-        icon, iconOnly: true, label: "Open Notes", title: "Open Notes", variant: "ghost", size: "icon",
-        onClick() { if (!signal.aborted) panel.open(surfaceTarget); },
-      }, { signal });
-      return () => button.dispose();
-    },
-  });
+  ctx.placeAction({ id: "open-notes", actionId: "open-notes", location: "top-bar", sessions: [...sessions], iconOnly: true });
   ctx.registerSelectionAction({ id: "add-to-notes", name: "Add to Notes", icon,
     run: selection => notes(selection.sessionId).append(selection.text),
   });

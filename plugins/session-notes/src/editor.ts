@@ -1,6 +1,6 @@
-import { defaultKeymap, history, historyKeymap, isolateHistory } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory } from "@codemirror/commands";
 import { EditorSelection, EditorState, StateEffect, StateField, Transaction, type Range } from "@codemirror/state";
-import { Decoration, EditorView, keymap, placeholder, ViewPlugin, WidgetType, type DecorationSet } from "@codemirror/view";
+import { Decoration, EditorView, keymap, placeholder, runScopeHandlers, ViewPlugin, WidgetType, type DecorationSet } from "@codemirror/view";
 import type { PluginUi } from "learnharness-plugin-api";
 import { projectMarkdown, type CaretText, type RenderSpan } from "./markdown.ts";
 
@@ -266,10 +266,11 @@ function liveMarkdown(ui: MarkdownUi, signal: AbortSignal) {
   return [field, pointerGesture, blockPointerSelection, EditorView.focusChangeEffect.of((_, focused) => focus.of(focused))];
 }
 
-export function mountEditor(container: HTMLElement, ui: MarkdownUi, text: string, signal: AbortSignal, onEdit: (text: string) => void) {
+export function mountEditor(container: HTMLElement, ui: MarkdownUi & Partial<Pick<PluginUi, "registerEditorTabHandler">>, text: string, signal: AbortSignal, onEdit: (text: string) => void) {
   let external = false;
+  const registerTab = typeof ui.registerEditorTabHandler === "function" ? ui.registerEditorTabHandler.bind(ui) : undefined;
   const view = new EditorView({ parent: container, state: EditorState.create({ doc: text, extensions: [
-    history(), keymap.of([...defaultKeymap, ...historyKeymap]), EditorView.lineWrapping,
+    history(), keymap.of([...defaultKeymap, ...historyKeymap, ...(registerTab ? [indentWithTab] : [])]), EditorView.lineWrapping,
     EditorView.contentAttributes.of({ class: "lh-prose", "aria-label": "Session notes", spellcheck: "true" }),
     EditorView.domEventObservers({ blur(event, view) {
       // CodeMirror's legacy clipboard fallback can focus a temporary input
@@ -290,6 +291,7 @@ export function mountEditor(container: HTMLElement, ui: MarkdownUi, text: string
     placeholder("Write notes…"), liveMarkdown(ui, signal),
     EditorView.updateListener.of(update => { if (!external && update.docChanged && !signal.aborted) onEdit(update.state.doc.toString()); }),
   ] }) });
+  const tab = registerTab?.(view.contentDOM, event => runScopeHandlers(view, event, "editor"), { signal });
   return {
     update(next: string) {
       const before = view.state.doc.toString();
@@ -305,6 +307,6 @@ export function mountEditor(container: HTMLElement, ui: MarkdownUi, text: string
         });
       } finally { external = false; }
     },
-    dispose: () => view.destroy(),
+    dispose() { tab?.dispose(); view.destroy(); },
   };
 }

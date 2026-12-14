@@ -113,7 +113,7 @@ try {
   };
 
   await goto("teach");
-  const iconButton = await visible(`button${action}`);
+  const iconButton = await visible(`button[data-plugin-action="session-notes/open-notes"]${action}`);
   assert.deepEqual(await iconButton.evaluate(button => [button.textContent.trim(), button.title, !!button.querySelector('svg')]), ["", "Open Notes", true]);
   await click(action); await noError(); await visible(heading); await visible(math); await visible(code); await visible(displayMath); await visible(table);
   const initial = await page.evaluate(({ edit, heading, math, code, codeEnd, displayMath, table }) => {
@@ -210,6 +210,23 @@ try {
   assert.equal(fs.readFileSync(teach, "utf8"), `${edited}\n\n${passage}`);
 
   await click('[data-session-id="chat_notes_practice"]'); await page.waitForFunction(() => location.pathname.endsWith("_practice")); await visible(edit);
+  const tabEvents = await page.evaluateHandle(() => {
+    const controller = new AbortController(), events = [];
+    for (const type of ["lh:kbd-cycle-fields", "lh:kbd-cycle-thinking"]) {
+      window.addEventListener(type, () => events.push(type), { signal: controller.signal });
+    }
+    return { controller, events };
+  });
+  await clickGlyph(edit, "Practice note", 12, "Practice note", 12); await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Tab"); await saved(practice, "  Practice note");
+  await page.keyboard.type("!"); await saved(practice, "  Practice note!");
+  await chord("z"); await saved(practice, "  Practice note");
+  await page.keyboard.down("Shift");
+  try { await page.keyboard.press("Tab"); } finally { await page.keyboard.up("Shift"); }
+  await saved(practice, "Practice note");
+  assert.equal(await page.$eval(edit, node => document.activeElement === node), true);
+  assert.deepEqual(await tabEvents.evaluate(({ controller, events }) => { controller.abort(); return events; }), [], "editor Tab must not cycle host fields or thinking");
+  await tabEvents.dispose();
   const parity = [String.raw`Legacy \(a+b\), &alpha;, \* escaped.`, "`two\nlines`", String.raw`\[z^2\]`,
     "![Missing](https://example.test/blocked.png)", "> Quote **bold** and $x$.\n>\n> - Second **more** with `part`."].join("\n\n");
   await replaceNote(parity);
@@ -288,7 +305,7 @@ try {
   await confirmClose.accept(); await Promise.all([discard, closed]);
   assert.equal(fs.readFileSync(practice, "utf8"), "Other window won");
   assert.deepEqual(errors, []); assert.deepEqual(forbidden, []);
-  console.log(`Session Notes: actual right panel (${Math.round(initial.width)}px; block gaps ${initial.topGap}/${initial.leftGap}/${initial.rightGap}px), host rendering and source caret offsets, tall-block anchoring, drag/clipboard/undo/IME, spacing, early save and native dirty warning, error-only recovery, panel close/session switch, closed append and restoration.`);
+  console.log(`Session Notes: actual right panel (${Math.round(initial.width)}px; block gaps ${initial.topGap}/${initial.leftGap}/${initial.rightGap}px), host rendering and source caret offsets, tall-block anchoring, drag/clipboard/undo/IME/Tab, spacing, early save and native dirty warning, error-only recovery, panel close/session switch, closed append and restoration.`);
 
   async function replaceNote(text) {
     await page.focus(edit); await chord("a");
