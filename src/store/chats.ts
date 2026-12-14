@@ -95,7 +95,11 @@ function getChat(id: string): StoredChatRecord | null {
 /** Read canonical saved records for session evidence, without the list view's
  * mkdir, UI folds, or second read. Null is a coverage gap, not an empty chat.
  * Do not follow links to other files or read anything named in a record. */
-export async function* readSavedChatsForEvidence(maxFileBytes: number, signal: AbortSignal): AsyncGenerator<ChatRecord | null> {
+export async function* readSavedChatsForEvidence(
+	maxFileBytes: number,
+	signal: AbortSignal,
+	options?: { sessionId?: string; ordered?: boolean },
+): AsyncGenerator<ChatRecord | null> {
 	signal.throwIfAborted();
 	let directory: fs.Dir;
 	try {
@@ -106,11 +110,22 @@ export async function* readSavedChatsForEvidence(maxFileBytes: number, signal: A
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
 		throw error;
 	}
-	for await (const entry of directory) {
+	async function* candidates() {
+		for await (const entry of directory) {
+			signal.throwIfAborted();
+			if (!entry.name.endsWith(".json")) continue;
+			const id = entry.name.slice(0, -5);
+			if (options?.sessionId === undefined || id === options.sessionId) yield { id, isFile: entry.isFile() };
+		}
+	}
+	// Grep exposes source order and can stop at its hit cap. Sort IDs before
+	// reading bodies, so first matches don't depend on directory enumeration.
+	const entries = options?.ordered
+		? (await Array.fromAsync(candidates())).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+		: candidates();
+	for await (const { id, isFile } of entries) {
 		signal.throwIfAborted();
-		if (!entry.name.endsWith(".json")) continue;
-		const id = entry.name.slice(0, -5);
-		yield entry.isFile() && /^[A-Za-z0-9_-]+$/.test(id) ? await readEvidenceFile(id, maxFileBytes, signal) : null;
+		yield isFile && /^[A-Za-z0-9_-]+$/.test(id) ? await readEvidenceFile(id, maxFileBytes, signal) : null;
 	}
 }
 

@@ -56,7 +56,7 @@ import { claimPreparingTurn, type TurnPreparation } from "./turn-preparation.ts"
 import { applyParkedDismissal } from "./dismissal-park.ts";
 import { sideConversationEntries } from "../core/side-chat.ts";
 import { sideChats, type SideChatService } from "./side-chat.ts";
-import { querySavedSessions } from "./session-query/evidence.ts";
+import { savedSessionMemory } from "./session-query/evidence.ts";
 import { ANTIGRAVITY_SIDE_CONTEXT_BUDGET_ERROR, SIDE_CONTEXT_BUDGET_ERROR, nativeSideBudget, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
 import { registerTurn, rememberTurnFailure, unregisterTurn } from "./turn-runs.ts";
 import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
@@ -863,7 +863,7 @@ export async function handleChatInput(
 		},
 		onUsage: collectUsage,
 		toolToggles: effective.agent.tools,
-		querySessions: querySavedSessions,
+		sessionMemory: savedSessionMemory,
 		// Debug (owner, 2026-10-04): teacher/prober raw provider events under
 		// LH_PROVIDER_EVENTS=1 (provider-events.ts); no-op otherwise.
 		chatId,

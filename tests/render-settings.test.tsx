@@ -285,7 +285,8 @@ describe("AgentSection (thin SSR)", () => {
 				models={undefined} onSectionChange={() => true} onModelsChange={() => {}} />);
 			assert.equal(html.split('data-testid="tool-row-query_sessions"').length, 2);
 			assert.match(tagOf(html, "toggle-query-saved-sessions"), new RegExp(`aria-checked="${value ?? true}"`));
-			assert.ok(html.includes("Retrieved excerpts can be sent to the model provider you’re using."));
+			assert.ok(!html.includes('data-testid="tool-row-grep_sessions"'));
+			assert.ok(html.includes("Lets the main session agent search and query saved learning sessions. Retrieved excerpts can be sent to the model provider you’re using."));
 		}
 	});
 

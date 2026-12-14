@@ -1,6 +1,6 @@
-import { projectSessionEvidence } from "../../core/session-evidence.ts";
+import { projectSessionEvidence, type SessionGrepInput, type SessionMemory } from "../../core/session-evidence.ts";
 import { readSavedChatsForEvidence } from "../../store/chats.ts";
-import { runSessionSql, type SessionSqlBatch, type SessionSqlSetup } from "./runtime.ts";
+import { runSessionGrep, runSessionSql, type SavedEvidence, type SessionSqlBatch, type SessionSqlSetup } from "./runtime.ts";
 
 const MAX_SAVED_FILE_BYTES = 32 * 1024 * 1024;
 
@@ -39,18 +39,27 @@ function asIso(value: string) {
 	return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
 }
 
-async function* savedEvidence(signal: AbortSignal): AsyncGenerator<SessionSqlBatch | null> {
-	for await (const record of readSavedChatsForEvidence(MAX_SAVED_FILE_BYTES, signal)) {
+async function* savedEvidence(
+	signal: AbortSignal,
+	options?: Parameters<typeof readSavedChatsForEvidence>[2],
+): AsyncGenerator<SavedEvidence | null> {
+	for await (const record of readSavedChatsForEvidence(MAX_SAVED_FILE_BYTES, signal, options)) {
 		if (!record) { yield null; continue; }
 		const kind = record.kind === undefined ? "teach" : record.kind;
 		const createdAt = asIso(record.createdAt);
 		const updatedAt = asIso(record.updatedAt);
 		if ((kind !== "teach" && kind !== "practice") || !createdAt || !updatedAt) { yield null; continue; }
 		const evidence = projectSessionEvidence(record);
+		yield evidence && { id: record.id, title: record.title, kind, createdAt, updatedAt, ...evidence };
+	}
+}
+
+async function* sqlBatches(signal: AbortSignal): AsyncGenerator<SessionSqlBatch | null> {
+	for await (const evidence of savedEvidence(signal)) {
 		if (!evidence) { yield null; continue; }
-		const id = record.id;
+		const { id, title, kind, createdAt, updatedAt } = evidence;
 		yield {
-			sessions: [[id, record.title, kind, createdAt, updatedAt]],
+			sessions: [[id, title, kind, createdAt, updatedAt]],
 			events: evidence.events.map(row => [
 				id, row.messageIndex, row.partIndex, row.messageId, row.atMs, row.kind, row.text ?? null, row.context ?? null,
 				row.tool ?? null, row.callId ?? null, row.nodeId ?? null, row.questionType ?? null,
@@ -67,5 +76,11 @@ async function* savedEvidence(signal: AbortSignal): AsyncGenerator<SessionSqlBat
 }
 
 export function querySavedSessions(sql: string, signal?: AbortSignal) {
-	return runSessionSql(setup, savedEvidence, sql, signal);
+	return runSessionSql(setup, sqlBatches, sql, signal);
 }
+
+export function grepSavedSessions(input: SessionGrepInput, signal?: AbortSignal) {
+	return runSessionGrep(bounded => savedEvidence(bounded, { sessionId: input.session_id, ordered: true }), input, signal);
+}
+
+export const savedSessionMemory: SessionMemory = { query: querySavedSessions, grep: grepSavedSessions };

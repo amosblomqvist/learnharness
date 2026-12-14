@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { createFauxCore, fauxAssistantMessage, fauxToolCall, getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
-import type { SessionQueryResult } from "../src/core/session-evidence.ts";
+import type { SessionGrepResult, SessionQueryResult } from "../src/core/session-evidence.ts";
 import { createQuerySessionsTool } from "../src/agent/tools/query-sessions.ts";
 import { assistedPractice, cuedCheck, legacyRecall, newSession } from "./helpers/session-query-fixtures.ts";
 
@@ -17,7 +17,7 @@ const { writeSettings } = await import("../src/store/settings.ts");
 const { createProberAgent, createTeacherAgent, createPracticeAgent } = await import("../src/agent/teacher-agent.ts");
 const { composeSideChatInstructions } = await import("../src/agent/side-chat.ts");
 const { runResearcherAgent } = await import("../src/agent/subagents/researcher.ts");
-const { querySavedSessions } = await import("../src/server/session-query/evidence.ts");
+const { querySavedSessions, grepSavedSessions, savedSessionMemory } = await import("../src/server/session-query/evidence.ts");
 const { handleChatInput } = await import("../src/server/chat-handler.ts");
 const { runningTurn } = await import("../src/server/turn-runs.ts");
 test.after(() => rm(data, { recursive: true, force: true }));
@@ -42,7 +42,7 @@ test("a fresh prober can retrieve both attempts, distinguish prior cues and pose
 	writeSettings({ graph: { enabled: false } });
 	chatStore.saveSettings(newSession.id, { model });
 	const faux = createFauxCore({});
-	const readResult = (message: { content?: unknown } | undefined): SessionQueryResult => {
+	const readResult = <Result,>(message: { content?: unknown } | undefined): Result => {
 		assert.ok(message && Array.isArray(message.content));
 		return JSON.parse(message.content[0].text);
 	};
@@ -52,7 +52,7 @@ test("a fresh prober can retrieve both attempts, distinguish prior cues and pose
 	faux.setResponses([
 		fauxAssistantMessage([fauxToolCall("query_sessions", { sql: example }, { id: "attempts" })], { stopReason: "toolUse" }),
 		(context) => {
-			const result = readResult(context.messages.find(m => m.role === "toolResult" && m.toolCallId === "attempts"));
+			const result = readResult<SessionQueryResult>(context.messages.find(m => m.role === "toolResult" && m.toolCallId === "attempts"));
 			assert.deepEqual(result.rows.map(row => row[1]), [cuedCheck.id, legacyRecall.id]);
 			assert.match(String(result.rows[0]?.[2]), /chain rule/);
 			assert.match(String(result.rows[0]?.[5]), /units convert in sequence/);
@@ -61,7 +61,7 @@ test("a fresh prober can retrieve both attempts, distinguish prior cues and pose
 			return fauxAssistantMessage([fauxToolCall("query_sessions", { sql: chronology }, { id: "context" })], { stopReason: "toolUse" });
 		},
 		(context) => {
-			const result = readResult(context.messages.find(m => m.role === "toolResult" && m.toolCallId === "context"));
+			const result = readResult<SessionQueryResult>(context.messages.find(m => m.role === "toolResult" && m.toolCallId === "context"));
 			const [uncued, cued] = result.rows;
 			assert.ok(uncued && cued);
 			assert.equal(uncued[0], legacyRecall.id);
@@ -70,7 +70,14 @@ test("a fresh prober can retrieve both attempts, distinguish prior cues and pose
 			assert.deepEqual(uncued.slice(7), [0, 0]);
 			assert.deepEqual(cued.slice(4, 6), [1, 90]);
 			assert.deepEqual(cued.slice(7), [1, 1]);
-			return fauxAssistantMessage([fauxToolCall("ask_user_question", { question: Number(cued[7]) > 0 ? targeted : "Do you remember the chain rule?" }, { id: "targeted" })], { stopReason: "toolUse" });
+			assert.ok(Number(cued[7]) > 0);
+			return fauxAssistantMessage([fauxToolCall("grep_sessions", { pattern: "seconds cancel", session_id: cuedCheck.id }, { id: "wording" })], { stopReason: "toolUse" });
+		},
+		(context) => {
+			const result = readResult<SessionGrepResult>(context.messages.find(m => m.role === "toolResult" && m.toolCallId === "wording"));
+			assert.deepEqual(result.hits.map(hit => [hit.table, hit.session_id, hit.message_index, hit.field]), [["events", cuedCheck.id, 4, "thinking"]]);
+			assert.match(result.hits[0]!.snippet, /meters per second/);
+			return fauxAssistantMessage([fauxToolCall("ask_user_question", { question: targeted }, { id: "targeted" })], { stopReason: "toolUse" });
 		},
 	]);
 	const newInput = "Can we start with a concrete rate?";
@@ -80,40 +87,46 @@ test("a fresh prober can retrieve both attempts, distinguish prior cues and pose
 	const wire = turn ? await new Response(turn.subscribe()).text() : "";
 	const saved = chatStore.getChat(newSession.id)!.messages;
 	assert.equal(saved.filter(m => m.role === "toolResult" && m.toolName === "query_sessions" && !m.isError).length, 2, wire);
+	assert.equal(saved.filter(m => m.role === "toolResult" && m.toolName === "grep_sessions" && !m.isError).length, 1, wire);
 	assert.ok(saved.some(m => m.role === "assistant" && m.content.some(block => block.type === "toolCall" && block.arguments.question === targeted)));
 	const newEvidence = await querySavedSessions(`SELECT kind,text FROM events WHERE session_id='${newSession.id}' ORDER BY message_index,part_index`);
-	assert.deepEqual(newEvidence.rows, [["learner_text", newSession.messages[0]?.content], ["learner_text", newInput], ["question", targeted]], "query inputs/results never become new evidence");
+	assert.deepEqual(newEvidence.rows, [["learner_text", newSession.messages[0]?.content], ["learner_text", newInput], ["question", targeted]], "search/query inputs and results never become new evidence");
+	assert.deepEqual((await grepSavedSessions({ pattern: "seconds cancel", session_id: newSession.id })).hits, []);
 });
 
 const currentEvidence = /## Coverage and current understanding/;
-const savedEvidence = /## Evidence from saved sessions|query_sessions/;
+const savedEvidence = /## Evidence from saved sessions|query_sessions|grep_sessions/;
+const memoryTools = ["query_sessions", "grep_sessions"];
 
-test("all main agents keep current-evidence doctrine, gate saved evidence with the builtin, and reserve its name", () => {
+test("all main agents keep current-evidence doctrine and gate both memory tools and their guidance through one switch", () => {
 	const faux = createFauxCore({});
 	const engine = { model: faux.getModel(), streamFn: faux.streamSimple };
 	for (const enabled of [undefined, true, false]) {
 		const reservations: (readonly string[])[] = [];
 		const options = {
-			engine, chatId: newSession.id, querySessions: querySavedSessions, toolToggles: { query_sessions: enabled },
+			engine, chatId: newSession.id, sessionMemory: savedSessionMemory, toolToggles: { query_sessions: enabled },
 			pluginContributions: (_context: unknown, names: readonly string[]) => { reservations.push(names); return { instructions: [], tools: [] }; },
 		};
 		const agents = [createProberAgent(proberContext, options), createTeacherAgent(undefined, options),
 			createPracticeAgent({ chatId: assistedPractice.id, chatStore }, { ...options, chatId: assistedPractice.id })];
 		for (const agent of agents) {
-			assert.equal(agent.state.tools.filter(tool => tool.name === "query_sessions").length, enabled === false ? 0 : 1);
+			assert.deepEqual(agent.state.tools.filter(tool => memoryTools.includes(tool.name)).map(tool => tool.name), enabled === false ? [] : memoryTools);
 			assert.match(agent.state.systemPrompt, currentEvidence);
 			if (enabled === false) assert.doesNotMatch(agent.state.systemPrompt, savedEvidence);
 			else {
 				assert.match(agent.state.systemPrompt, /## Evidence from saved sessions/);
-				assert.match(agent.state.systemPrompt, /`query_sessions` gives you the detail the graph leaves out/);
+				assert.match(agent.state.systemPrompt, /`grep_sessions` finds where a term or phrase appears/);
+				assert.match(agent.state.systemPrompt, /`query_sessions` can read those locations in context/);
 			}
 		}
 		assert.equal(reservations.length, 3);
-		assert.ok(reservations.every(names => names.includes("query_sessions")));
+		assert.ok(reservations.every(names => memoryTools.every(tool => names.includes(tool))));
 	}
-	assert.deepEqual(createTeacherAgent(undefined, { engine, chatId: newSession.id, querySessions: querySavedSessions, tools: {} }).state.tools, []);
+	const explicitTools = createTeacherAgent(undefined, { engine, chatId: newSession.id, sessionMemory: savedSessionMemory, tools: {} });
+	assert.deepEqual(explicitTools.state.tools, []);
+	assert.doesNotMatch(explicitTools.state.systemPrompt, savedEvidence);
 	const bare = createTeacherAgent(undefined, { engine, chatId: newSession.id });
-	assert.ok(!bare.state.tools.some(tool => tool.name === "query_sessions"), "no injected read port means no access");
+	assert.ok(!bare.state.tools.some(tool => memoryTools.includes(tool.name)), "no injected read port means no access");
 	assert.doesNotMatch(bare.state.systemPrompt, savedEvidence);
 });
 
@@ -129,7 +142,7 @@ test("side and research worker prompts do not inherit main-session evidence doct
 			assert.match(prompt, /You are a research specialist/);
 			assert.doesNotMatch(prompt, currentEvidence);
 			assert.doesNotMatch(prompt, savedEvidence);
-			assert.ok(!getCurrentTools(context.messages).some(tool => tool.name === "query_sessions"));
+			assert.ok(!getCurrentTools(context.messages).some(tool => memoryTools.includes(tool.name)));
 			return faux.streamSimple(model, context, options);
 		} },
 	});

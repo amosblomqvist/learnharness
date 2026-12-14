@@ -812,7 +812,7 @@ export function AgentSection({
 				})()}
 				<SettingsRow
 					label="Query saved sessions"
-					hint="Lets the main session agent query saved learning sessions. Retrieved excerpts can be sent to the model provider you’re using."
+					hint="Lets the main session agent search and query saved learning sessions. Retrieved excerpts can be sent to the model provider you’re using."
 					testid={`tool-row-${QUERY_SESSIONS_TOOL}`}
 				>
 					<Toggle
