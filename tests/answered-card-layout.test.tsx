@@ -147,3 +147,29 @@ test("the question card stand-in mirrors the pending card: options, I don't know
 	assert.ok(ask.options.firstElementChild!.firstElementChild!.lastElementChild!.classList.contains("min-w-0"), "ask option label shrinks like the pending row");
 	assert.equal(ask.confidence, null);
 });
+
+test("submitted text keeps manual breaks and indentation beside the opening quote", async () => {
+	const host = document.createElement("div");
+	document.body.append(host);
+	const root = createRoot(host);
+	try {
+		for (const tool of ["explain", "recall", "ask"]) {
+			const question = "Which colors did you find?";
+			const text = "1. Blue\n2. Green\n\n   3. **Red**";
+			const answer = buildAnswer({
+				id: tool, kind: tool === "ask" ? "ask" : "explain", mode: "text", question, options: [],
+				createdAt: new Date().toISOString(),
+			}, { text }, tool);
+			await act(async () => root.render(
+				<AppearanceProvider initialAppearance={{}} initialTheme={DEFAULT_THEME}>
+					<AnsweredCard answer={answer} input={{ question }} toolCallId={tool} />
+				</AppearanceProvider>,
+			));
+			const reply = host.querySelector<HTMLElement>(".lh-prose.whitespace-pre-wrap, .lh-prose > .whitespace-pre-wrap");
+			assert.equal(reply?.textContent, text + "”", tool);
+			assert.equal(reply?.previousElementSibling?.textContent, "“", tool);
+			assert.equal(reply?.parentElement?.textContent, "“" + text + "”", tool);
+			assert.equal(answer.text, text);
+		}
+	} finally { await act(async () => root.unmount()); host.remove(); }
+});
