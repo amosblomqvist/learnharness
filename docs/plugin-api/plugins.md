@@ -693,6 +693,13 @@ export interface PluginFrontendContext {
     onResync(listener: () => void): () => void;
     app: {
         pathname(): string;
+        createSession(session: {
+            kind: "teach";
+            title: string;
+            input?: string;
+        }): Promise<{
+            id: string;
+        }>;
         openSession(id: string): void;
         openHome(): void;
         openView(id: string): void;
@@ -728,6 +735,7 @@ export interface PluginFrontendContext {
 - [onResync](#pluginfrontendcontext-onresync)
 - [app](#pluginfrontendcontext-app)
 - [app.pathname](#pluginfrontendcontext-apppathname)
+- [app.createSession](#pluginfrontendcontext-appcreatesession)
 - [app.openSession](#pluginfrontendcontext-appopensession)
 - [app.openHome](#pluginfrontendcontext-appopenhome)
 - [app.openView](#pluginfrontendcontext-appopenview)
@@ -1065,12 +1073,19 @@ onResync(listener: () => void): () => void;
 
 ### PluginFrontendContext app
 
-Host navigation in this window; openView/openSettings target this plugin.
+Host application capabilities; openView/openSettings target this plugin.
 Navigation methods are inert after activation expiry and do not await mounts.
 
 ```ts
 app: {
     pathname(): string;
+    createSession(session: {
+        kind: "teach";
+        title: string;
+        input?: string;
+    }): Promise<{
+        id: string;
+    }>;
     openSession(id: string): void;
     openHome(): void;
     openView(id: string): void;
@@ -1087,6 +1102,29 @@ pathname(): string;
 ```
 
 **Returns:** `string`.
+
+### PluginFrontendContext app.createSession
+
+Create a native Teaching session through the host. Nonempty input also
+starts its first user turn; resolution means turn admission, not model
+completion. Rejects on invalid input, activation expiry or native failure.
+Does not navigate; pass the returned native ID to openSession.
+
+```ts
+createSession(session: {
+    kind: "teach";
+    title: string;
+    input?: string;
+}): Promise<{
+    id: string;
+}>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `session` | `{             kind: "teach";             title: string;             input?: string;         }` |
+
+**Returns:** `Promise<{             id: string;         }>`.
 
 ### PluginFrontendContext app.openSession
 

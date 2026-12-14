@@ -484,6 +484,19 @@ export class PluginFrontendManager {
 			onResync: listener => listen(life.resyncs, listener),
 			app: {
 				pathname: () => this.host.pathname(),
+				createSession: async session => {
+					const requireCurrent = () => { if (!this.current(life)) throw new Error("Plugin is no longer active"); };
+					requireCurrent();
+					try {
+						const body = await this.json(`/api/plugins/${encodeURIComponent(info.id)}/sessions`, {
+							method: "POST", headers: { "content-type": "application/json" },
+							body: JSON.stringify(session), signal: life.controller.signal,
+						}) as { id?: unknown };
+						requireCurrent();
+						if (typeof body.id !== "string" || !body.id) throw new Error("Invalid session creation response");
+						return { id: body.id };
+					} catch (error) { requireCurrent(); throw error; }
+				},
 				openHome: () => { if (this.current(life)) this.host.navigate("/"); },
 				openSession: id => { if (this.current(life)) this.host.navigate(`/chat/${encodeURIComponent(id)}`); },
 				openView: id => { if (this.current(life)) this.host.navigate(pluginViewPath(info.id, id)); },

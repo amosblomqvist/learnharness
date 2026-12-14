@@ -33,7 +33,7 @@ it("Proxy excludes only the exact document endpoint, optional trailing slash and
 it("Proxy retains API roots, siblings, endpoint lookalikes and all other API routes", () => {
 	for (const path of [
 		"/api", "/api/", "/api?request=1", "/api/?request=1",
-		"/api/plugins", "/api/plugins/document-one", "/api/plugins/document-one/call",
+		"/api/plugins", "/api/plugins/document-one", "/api/plugins/document-one/call", "/api/plugins/document-one/sessions",
 		"/api/plugins/document-one/documents", "/api/plugins/document-one/documents/other",
 		`${documentPath}/extra`, `${documentPath}ish`, `${documentPath}.json`, `${documentPath}.rsc`,
 		"/api/plugins/document-one/other/documents/markdown", "/api/plugins/documents/markdown",

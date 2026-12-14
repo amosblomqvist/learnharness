@@ -13,6 +13,7 @@ export interface PluginTransportHost {
 	refresh(): Promise<void>;
 	setEnabled(id: string, enabled: boolean, options?: { background: boolean }): Promise<void>;
 	call(id: string, operation: string, input: unknown): Promise<unknown>;
+	createSession(id: string, input: unknown): Promise<{ id: string }>;
 	convertDocument(id: string, request: Request): ReturnType<PluginFrontendContext["documents"]["toMarkdown"]>;
 	asset(id: string, segments: string[]): { bytes: Uint8Array; contentType: string };
 }
@@ -62,6 +63,10 @@ export function createPluginTransport(deps: { getHost(): Promise<PluginTransport
 			if (typeof body.operation !== "string" || !body.operation.trim()) throw new InputError("operation must be a nonempty string");
 			const host = await deps.getHost();
 			return json({ result: (await host.call(id, body.operation, body.input)) ?? null });
+		}),
+		createSession: (id: string, request: Request) => guarded(async () => {
+			const body = await objectBody(request);
+			return json(await (await deps.getHost()).createSession(id, body));
 		}),
 		convertDocument: (id: string, request: Request) => guarded(async () => json(await (await deps.getHost()).convertDocument(id, request))),
 		asset: (id: string, segments: string[]) => guarded(async () => {

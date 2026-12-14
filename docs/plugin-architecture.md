@@ -162,7 +162,11 @@ Navigation does not disable a plugin or stop its server-side tasks.
 Only declared frontend/style entries and `assets/` are publicly served, never backend
 code or persistent data. The frontend JSON operation bridge routes to the owning
 backend's registered handlers; it is not an arbitrary router. Document conversion uses
-a separate bounded multipart path, not that JSON bridge.
+a separate bounded multipart path, not that JSON bridge. Native Teaching creation is a
+separate activation-scoped `ctx.app.createSession` capability: the host validates its
+narrow input and uses the native store/chat composition, never plugin chat-file writes
+or private chat HTTP routes. Optional opening input is admitted by the native turn
+handler; a refusal does not roll back the already-created record.
 
 ## Frontend presentation and interaction
 

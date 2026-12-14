@@ -32,6 +32,19 @@ export const { createChat, getChat, listChats } = stores.chatStore;
 export { titleFromPrompt };
 export type { ChatDeleteMode, ChatDeletionStats } from "../core/graph-deletion.ts";
 
+/** Native creation birth stamp shared by learner and supported plugin entry points. */
+export function createNativeChat(title: string, kind?: "practice") {
+	const chat = createChat(titleFromPrompt(title || "Untitled session"), kind);
+	const strong = stores.settingsStore.readSettings()?.models?.strong;
+	if (strong?.model) {
+		stores.chatStore.saveSettings(chat.id, {
+			model: { provider: strong.model.provider, id: strong.model.id },
+			thinkingLevel: strong.thinkingLevel,
+		});
+	}
+	return chat;
+}
+
 /** How long the wind-down wait may take before the caller gets a retryable
  *  503 (an aborted extraction ends at its next model-call boundary —
  *  provider cancellation is normally sub-second, but a wedged provider

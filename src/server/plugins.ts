@@ -56,6 +56,9 @@ function runtime(): Runtime {
 		// The process-global runtime owns one admission slot across all plugins
 		// and every separately compiled Next route module.
 		convertDocument: createPluginDocumentConverter().convert,
+		// Load the native turn composition only on use: chat-handler itself reads
+		// this plugin runtime while constructing per-turn agent contributions.
+		createSession: input => import("./plugin-sessions.ts").then(module => module.createNativeTeachingSession(input)),
 		createServices({ manifest, dataDirectory, signal }) {
 			const inference = createPluginInference({ signal, dataDirectory });
 			const agents = createPluginAgentService({

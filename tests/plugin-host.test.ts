@@ -370,6 +370,28 @@ test("expected transport errors are typed; arbitrary handler failures remain ser
 	await assert.rejects(f.host.call("example", "../bad"), status(400));
 });
 
+test("native session creation requires a live plugin, validates input and fences late results", async t => {
+	const f = fixture(t); f.plugin();
+	await f.host.initialize(); await f.host.setEnabled("example", true);
+	await assert.rejects(f.host.createSession("example", { kind: "teach", title: "Lesson" }), status(503));
+	let calls = 0;
+	f.deps.createSession = async input => { calls++; assert.deepEqual(input, { kind: "teach", title: "Lesson", input: "Start" }); return { id: "chat_native" }; };
+	for (const input of [null, [], {}, { kind: "practice", title: "Lesson" }, { kind: "teach" }, { kind: "teach", title: 1 }, { kind: "teach", title: "Lesson", input: "" }, { kind: "teach", title: "Lesson", input: " \t\n" }, { kind: "teach", title: "Lesson", input: 1 }]) {
+		await assert.rejects(f.host.createSession("example", input), status(400));
+	}
+	assert.equal(calls, 0);
+	await assert.rejects(f.host.createSession("stale-plugin-id", { kind: "teach", title: "Lesson" }), status(404));
+	assert.equal(calls, 0);
+	assert.deepEqual(await f.host.createSession("example", { kind: "teach", title: "Lesson", input: "Start" }), { id: "chat_native" });
+	assert.equal(calls, 1);
+	let finish!: () => void;
+	const pending = new Promise<{ id: string }>(resolve => { finish = () => resolve({ id: "chat_late" }); });
+	f.deps.createSession = () => pending;
+	const late = assert.rejects(f.host.createSession("example", { kind: "teach", title: "Late" }), status(409));
+	await f.host.setEnabled("example", false); finish(); await late;
+	await assert.rejects(f.host.createSession("example", { kind: "teach", title: "Disabled" }), status(409));
+});
+
 const documentResult = { name: "lesson.txt", markdown: "A local fact.", notices: [] as string[] };
 const documentRequest = (signal?: AbortSignal) => {
 	const form = new FormData(); form.append("file", new File([documentResult.markdown], documentResult.name));

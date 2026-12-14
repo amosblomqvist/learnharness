@@ -47,6 +47,8 @@ export interface PluginHostDependencies {
 	};
 	/** One process-wide pure converter; no backend services are needed for uploads. */
 	convertDocument?: (request: Request, signal: AbortSignal) => ReturnType<PluginFrontendContext["documents"]["toMarkdown"]>;
+	/** Native session creation stays in the app composition root, not plugin code. */
+	createSession?: (input: { kind: "teach"; title: string; input?: string }) => Promise<{ id: string }>;
 	onChange?: (communityEnabled: boolean) => void;
 	onNotification?: (notification: PluginNotification) => void;
 	subscribeEvents?: (listener: (event: ServerEvent) => void) => () => void;
@@ -870,6 +872,25 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			const handler = activation.handlers.get(operation);
 			if (!handler) throw new PluginHostError(404, `Unknown plugin operation: ${operation}`);
 			return handler(input);
+		},
+		async createSession(id: string, input: unknown): Promise<{ id: string }> {
+			assertOpen();
+			const pkg = get(id), activation = pkg.activation;
+			const requireCurrent = () => {
+				assertOpen();
+				if (!pkg.info.enabled || !activation?.ready || !live(pkg, activation)) throw new PluginHostError(409, "Plugin is disabled or unavailable");
+			};
+			requireCurrent();
+			if (!object(input) || input.kind !== "teach" || typeof input.title !== "string" ||
+				(input.input !== undefined && (typeof input.input !== "string" || !input.input.trim()))) {
+				throw new PluginHostError(400, "Invalid native Teaching session creation request");
+			}
+			if (!deps.createSession) throw new PluginHostError(503, "Native session creation is unavailable");
+			try {
+				const result = await deps.createSession({ kind: "teach", title: input.title, ...(input.input === undefined ? {} : { input: input.input }) });
+				requireCurrent();
+				return result;
+			} catch (error) { requireCurrent(); throw error; }
 		},
 		async convertDocument(id: string, request: Request): ReturnType<PluginFrontendContext["documents"]["toMarkdown"]> {
 			assertOpen();

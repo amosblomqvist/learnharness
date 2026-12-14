@@ -355,11 +355,16 @@ export interface PluginFrontendContext {
 	/** Re-read authoritative state after connection resync; missed events are not
 	 * replayed. Returns unsubscribe and expires with this activation. */
 	onResync(listener: () => void): () => void;
-	/** Host navigation in this window; openView/openSettings target this plugin.
+	/** Host application capabilities; openView/openSettings target this plugin.
 	 * Navigation methods are inert after activation expiry and do not await mounts. */
 	app: {
 		/** Read the current host pathname, not a captured invocation-page snapshot. */
 		pathname(): string;
+		/** Create a native Teaching session through the host. Nonempty input also
+		 * starts its first user turn; resolution means turn admission, not model
+		 * completion. Rejects on invalid input, activation expiry or native failure.
+		 * Does not navigate; pass the returned native ID to openSession. */
+		createSession(session: { kind: "teach"; title: string; input?: string }): Promise<{ id: string }>;
 		/** Navigate to a native session by ID; does not create or run a session. */
 		openSession(id: string): void;
 		/** Navigate to the host home page. */

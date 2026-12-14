@@ -400,6 +400,25 @@ describe("plugin host APIs", () => {
 		await assert.rejects(ctx.call("snapshot"), /no longer active/);
 	});
 
+	it("createSession uses the activation-scoped host capability and returns only the native id", async () => {
+		let ctx!: PluginFrontendContext;
+		const requests: Array<{ url: string; init?: RequestInit }> = [];
+		const f = fixture({ activate(context) { ctx = context; } }, {
+			fetch: async (url, init) => { requests.push({ url: String(url), init }); return Response.json({ id: "chat_native", ignored: true }); },
+		});
+		f.manager.reconcile([info()]); await tick();
+		assert.deepEqual(await ctx.app.createSession({ kind: "teach", title: "Linear algebra", input: "Teach me matrices" }), { id: "chat_native" });
+		const request = requests[0]!;
+		assert.equal(request.url, "/api/plugins/fixture/sessions");
+		assert.equal(request.init?.method, "POST");
+		assert.deepEqual(JSON.parse(String(request.init?.body)), { kind: "teach", title: "Linear algebra", input: "Teach me matrices" });
+		assert.equal(request.init?.signal, ctx.signal);
+		f.host.fetch = async () => Response.json({ error: "No model configured" }, { status: 503 });
+		await assert.rejects(ctx.app.createSession({ kind: "teach", title: "Lesson", input: "Start" }), /No model configured/);
+		f.manager.dispose();
+		await assert.rejects(ctx.app.createSession({ kind: "teach", title: "Disabled" }), /no longer active/);
+	});
+
 	it("notifications are plugin-scoped, app events carry named payloads, and resync is explicit", async () => {
 		const notifications: string[] = [], events: ServerEvent[] = [], resyncs: string[] = [];
 		const f = fixture({ activate(ctx) {

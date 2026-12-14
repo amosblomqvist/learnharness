@@ -10,6 +10,7 @@ function fixture() {
 		list: () => [], conflicts: () => [], refresh: async () => { calls.push("refresh"); },
 		setEnabled: async (id, enabled) => { calls.push({ id, enabled }); },
 		call: async (id, operation, input) => { calls.push({ id, operation, input }); return input; },
+		createSession: async (id, input) => { calls.push({ id, input }); return { id: "chat_native" }; },
 		convertDocument: async (id, request) => { calls.push({ id, request }); return { name: "fixture.txt", markdown: "Text", notices: [] }; },
 		asset: () => ({ bytes: new TextEncoder().encode("export const value = 1;"), contentType: "text/javascript" }),
 	};
@@ -23,6 +24,16 @@ it("plugin HTTP adapter preserves list, explicit toggles and JSON operation resu
 	const call = await transport.call("example", request({ operation: "snapshot", input: { id: 1 } }));
 	assert.deepEqual(await call.json(), { result: { id: 1 } });
 	assert.deepEqual(calls, [{ id: "example", enabled: false }, "refresh", { id: "example", operation: "snapshot", input: { id: 1 } }]);
+});
+it("plugin session creation is a narrow host operation with uncached native IDs", async () => {
+	const { transport, calls } = fixture();
+	const created = await transport.createSession("example", request({ kind: "teach", title: "Linear algebra", input: "Teach me matrices" }));
+	assert.equal(created.status, 200);
+	assert.equal(created.headers.get("Cache-Control"), "no-store");
+	assert.deepEqual(await created.json(), { id: "chat_native" });
+	assert.deepEqual(calls, [{ id: "example", input: { kind: "teach", title: "Linear algebra", input: "Teach me matrices" } }]);
+	assert.equal((await transport.createSession("example", new Request("http://localhost", { method: "POST", body: "not json" }))).status, 400);
+	assert.equal(calls.length, 1);
 });
 it("plugin document transport forwards the untouched binary request and returns the exact uncached DTO", async () => {
 	const { transport, calls, host } = fixture();

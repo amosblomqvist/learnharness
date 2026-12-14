@@ -268,9 +268,28 @@ the document, top bar or sidebar. Plugins may still provide their own bounded
 scrollers; content that fits does not create a second host scrollbar. Page-body
 surfaces are separate overlay siblings, not children of the background scroll viewport.
 
-`ctx.app` exposes `pathname()`, `openSession(id)`, `openHome()`, `openView(id)` and
-`openSettings()`; the latter two target this plugin. It exposes no private React context
-or graph-selection internals.
+`ctx.app` exposes `pathname()`, `createSession(options)`, `openSession(id)`, `openHome()`,
+`openView(id)` and `openSettings()`; the latter two target this plugin. It exposes no
+private React context or graph-selection internals.
+
+Create a native Teaching session and optionally admit its first user turn:
+
+```js
+const { id } = await ctx.app.createSession({
+  kind: "teach",
+  title: "Linear algebra",
+  input: "Teach me matrices" // omit to create an empty session
+});
+ctx.app.openSession(id); // creation never navigates implicitly
+```
+
+`kind` supports only `"teach"`; `title` is a required string and `input`, when present,
+must be nonempty. The host uses its native session store, model birth stamp and chat
+handler. Plugins do not write chat records or call private chat routes. The promise
+resolves with the native ID after creation and optional turn admission, not after model
+completion. Invalid input, an expired activation, unavailable creation or a refused
+opening turn rejects. If opening-turn admission fails after creation, the native
+record remains; creation and model execution are not a transaction.
 
 ### Actions
 
