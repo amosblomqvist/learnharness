@@ -186,12 +186,13 @@ export function concludeTool(gate: PracticeGate): AgentTool<typeof concludeInput
 			"or proposing progress) are allowed alongside or right after conclude; after the result, finish any needed " +
 			"bookkeeping, say your closing words about the learner's work if useful, then END YOUR TURN. " +
 			"The next problem is not posed here by default (no `problem` or plugin question tool call): it waits for the learner's " +
-			"explicit go-ahead (a *Next problem* message, or their own words asking for the next one). " +
-			"One opt-in exception: ONLY if this conclusion was a clean `solved` (`retest: false`) AND the learner explicitly " +
-			"asked for continuous/auto-advance flow in this session (and has not asked to pause again), you may pose the next " +
-			"problem in the same turn after conclude, any lightweight bookkeeping, and a brief confirmation; always pause on " +
-			"`solvedWithHints`, `movedOn`, `surrendered`, or `retest: true`. Between problems, answer their questions about " +
-			"the concluded one. Nothing may conclude unless a problem is active.",
+			"explicit go-ahead (a *Next problem* message, asking to continue, or a brief acknowledgement without a question like " +
+			"\"ok\"/\"sure\"/\"next\"). One opt-in exception: ONLY if the learner explicitly opted into continuous/auto-advance flow " +
+			"(until paused), you may pose the next problem in the same turn after conclude, any lightweight bookkeeping, and a 1-line " +
+			"note for clean `solved` (`retest: false`), low-friction `cue`/slip, or clean R5 atomic-fact reveal (`retest: true`) with " +
+			"no `structural` misconception, contested/uncertain verdict, or complex derivation breakdown; always pause on " +
+			"`missClass: \"structural\"`, contested/uncertain verdicts, or complex derivation/misconception breakdowns. Between problems, " +
+			"answer their questions about the concluded one. Nothing may conclude unless a problem is active.",
 		parameters: concludeInputObject,
 		prepareArguments: (args: unknown) => healEncodedArguments(args, concludeInputObject) as never,
 		executionMode: "sequential",

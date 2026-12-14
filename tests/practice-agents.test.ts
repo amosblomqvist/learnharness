@@ -19,7 +19,7 @@ import {
 	type LhMessage,
 } from "../src/core/native-messages.ts";
 import { CONCLUDE_ACK_TEXT } from "../src/core/contracts/chat.ts";
-import { concludeInputObject, concludeTool, createPracticeGate, problemTool, practiceTools } from "../src/agent/tools/practice.ts";
+import { amendConcludeInputProblems, concludeInputObject, concludeTool, createPracticeGate, problemTool, practiceTools } from "../src/agent/tools/practice.ts";
 import { composeInstructions, createPracticeAgent } from "../src/agent/teacher-agent.ts";
 import { allSegmentPaths } from "../src/agent/prompt-segments.ts";
 
@@ -307,7 +307,7 @@ describe("persistent practice nudges", () => {
 		assert.match(prompt, /The learner may discard a problem without concluding it/);
 	});
 
-	it("keeps default pause after conclude while allowing explicit opt-in continuous/auto-advance ONLY on clean solved (retest: false)", () => {
+	it("keeps default pause after conclude, accepts brief non-question go-aheads, and widens explicit opt-in continuous/auto-advance while always pausing structural/contested/complex breakdowns", () => {
 		const description = normalizeWhitespace(concludeTool(createPracticeGate(ctxOf(activeProblemRecord()))).description);
 		const ack = normalizeWhitespace(CONCLUDE_ACK_TEXT);
 		const prompt = normalizeWhitespace(composeInstructions("practice"));
@@ -319,9 +319,76 @@ describe("persistent practice nudges", () => {
 		] as const) {
 			assert.match(text, /by default/i, `${label} must preserve pause as the default`);
 			assert.match(text, /explicit go-ahead/i, `${label} must keep explicit go-ahead`);
-			assert.match(text, /clean `solved` \(`retest: false`\)/, `${label} must scope auto-advance strictly to clean solved (retest: false)`);
+			assert.match(text, /"ok"\/"sure"\/"next"/, `${label} must accept brief non-question go-aheads`);
 			assert.match(text, /continuous\/auto-advance/i, `${label} must require explicit continuous/auto-advance opt-in`);
-			assert.match(text, /always pause on `solvedWithHints`, `movedOn`, `surrendered`, or `retest: true`/i, `${label} must always pause on non-clean outcomes`);
+			assert.match(
+				text,
+				/clean `solved` \(`retest: false`\), low-friction `cue`\/slip, or clean R5 atomic-fact reveal \(`retest: true`\)/,
+				`${label} must allow opt-in auto-advance for clean solved, low-friction cue/slip, or clean R5 atomic-fact reveal`,
+			);
+			assert.match(
+				text,
+				/always pause on `missClass: "structural"`, contested\/uncertain verdicts, or complex derivation\/misconception breakdowns/i,
+				`${label} must always pause on structural, contested/uncertain, or complex breakdowns`,
+			);
+			assert.doesNotMatch(
+				text,
+				/always pause on `solvedWithHints`, `movedOn`, `surrendered`, or `retest: true`/i,
+				`${label} must retire the narrow non-clean blanket pause rule`,
+			);
+		}
+		assert.match(prompt, /never demand a magic word/i, "practice prompt must never demand a magic word to advance");
+	});
+
+	it("separates derivable R0–R5 steps from non-derivable atomic facts and validates R5 atomic-fact surrender at runtime", async () => {
+		for (const text of [doctrine, composeInstructions("practice")]) {
+			const normalized = normalizeWhitespace(text);
+			assert.match(
+				normalized,
+				/\*\*Derivable vs\. atomic facts\.\*\* Keep R0[–-]R5 for derivable steps \(mechanisms, calculations, causal\/spatial reasoning\)\. When the remaining ask is a non-derivable atomic fact \(arbitrary number\/label\/cutoff\), skip fake riddles; if blanked after a cue or stated at R5, skip parroting—state it once and `conclude` \(`surrendered`, `rung: "R5"`, `retest: true`\) for fresh-surface retrieval\./,
+			);
+		}
+		const gate = createPracticeGate(ctxOf(activeProblemRecord()));
+		const tool = concludeTool(gate);
+		const result = await tool.execute("call_r5_atomic_fact", {
+			outcome: "surrendered",
+			verdict: "Non-derivable atomic fact revealed at R5 after cue blank.",
+			rung: "R5",
+			missClass: "cue",
+			retest: true,
+		});
+		assert.equal((result.content[0] as { text: string }).text, CONCLUDE_ACK_TEXT);
+		assert.equal(gate.problemActive, false);
+		assert.deepEqual(
+			amendConcludeInputProblems({
+				outcome: "surrendered",
+				verdict: "Non-derivable atomic fact revealed at R5 after cue blank.",
+				rung: "R5",
+				missClass: "cue",
+				retest: true,
+				reason: "Learner blanked on a non-derivable cutoff after cue; revealed once at R5 for fresh-surface retest.",
+			}),
+			[],
+		);
+		const missingRetest = amendConcludeInputProblems({
+			outcome: "surrendered",
+			verdict: "Non-derivable atomic fact revealed at R5 after cue blank.",
+			rung: "R5",
+			missClass: "cue",
+			retest: false,
+			reason: "Testing retest invariant on R5 surrender.",
+		});
+		assert.ok(missingRetest.length > 0, "R5 atomic-fact surrender must reject retest: false");
+		assert.match(missingRetest[0]!, /retest must be true/i);
+	});
+
+	it("accepts unambiguous in-context shorthand while keeping zero leniency for confusable terms, bare keywords, or missing derivation steps", () => {
+		for (const text of [doctrine, composeInstructions("practice")]) {
+			const normalized = normalizeWhitespace(text);
+			assert.match(
+				normalized,
+				/\*\*Shorthand vs\. inaccuracy\.\*\* Accept brief shorthand unambiguous in context \(no competing unit, confusable term, or missing causal link\)—note canonical phrasing in one line\. Zero leniency for confusable terms, bare keywords missing causal links, or missing units\/steps in derivations\./,
+			);
 		}
 	});
 
