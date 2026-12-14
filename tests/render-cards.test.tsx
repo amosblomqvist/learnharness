@@ -836,4 +836,36 @@ describe("question context renders as markdown everywhere (owner, 2026-10-12)", 
 		assert.equal((html.match(/class="katex"/g) ?? []).length, 0, "no context slot appears from nothing");
 		assert.ok(!html.includes("lh-prose block text-xs"), "no description slot without an ask input");
 	});
+
+	it("settled explain card renders committed answer and details from parseExplainInput without pre-submit leak", () => {
+		const input = {
+			question: "Name the nerve supplying the diaphragm.",
+			details: "Spinal root origins $\\text{C3–C5}$.",
+			correctAnswer: "Phrenic nerve (C3–C5 keeps the diaphragm alive).",
+			type: "check" as const,
+			nodeId: "diaphragm-innervation",
+		};
+		const pendingHtml = renderDock({ toolName: "explain", toolCallId: "exp-1", input: input as never });
+		assert.ok(!pendingHtml.includes("Phrenic nerve"), "committed answer never leaks before submit");
+		assert.ok(pendingHtml.includes("katex"), "details math renders on pending explain dock");
+
+		const qd: QuestionData = {
+			id: "exp-1",
+			kind: "explain",
+			questionType: "check",
+			question: input.question,
+			context: input.details,
+			mode: "text",
+			options: [],
+			committedAnswer: input.correctAnswer,
+			createdAt: new Date().toISOString(),
+		};
+		const answer = buildAnswer(qd, { text: "Phrenic nerve" });
+		assert.equal(answer.questionType, "check");
+		assert.equal(answer.committed, input.correctAnswer);
+		const settledHtml = renderToStaticMarkup(<AnsweredCard answer={answer} input={input} />);
+		assert.match(settledHtml, /The answer:/, "settled explain card shows committed answer label");
+		assert.match(settledHtml, /Phrenic nerve \(C3–C5 keeps the diaphragm alive\)/);
+		assert.ok(settledHtml.includes("katex"), "settled explain card renders details math from parseExplainInput");
+	});
 });

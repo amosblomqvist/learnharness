@@ -465,11 +465,30 @@ describe("composeQuizMechanics (the segmented control's write)", () => {
 		const before: AgentSettings = { tools: { research: false }, prompts: { teacher: true } } as AgentSettings;
 		const free = composeQuizMechanics(before, "free");
 		assert.equal(free.tools?.explain, true);
+		assert.equal(free.teachQuestionMode, undefined);
 		const choice = composeQuizMechanics(before, "choice");
 		assert.equal(choice.tools?.explain, false);
+		assert.equal(choice.teachQuestionMode, undefined);
 		for (const after of [free, choice]) {
 			assert.equal(after.tools?.research, false, "the research toggle carries verbatim");
 			assert.deepEqual(after.prompts, before.prompts, "the prompts map carries verbatim");
 		}
+	});
+
+	it("adaptive writes teachQuestionMode:'adaptive' and clears explain:true; switching back removes teachQuestionMode", () => {
+		const fromFree: AgentSettings = { tools: { explain: true, research: false }, prompts: { teacher: true } };
+		const adaptive = composeQuizMechanics(fromFree, "adaptive");
+		assert.equal(adaptive.teachQuestionMode, "adaptive");
+		assert.equal(adaptive.tools?.explain, false, "Free -> Adaptive must clear explain:true so Prober stays Multiple choice");
+		assert.equal(adaptive.tools?.research, false);
+		assert.deepEqual(adaptive.prompts, fromFree.prompts);
+
+		const backToChoice = composeQuizMechanics(adaptive, "choice");
+		assert.equal("teachQuestionMode" in backToChoice, false, "choice removes teachQuestionMode for legacy byte-parity");
+		assert.equal(backToChoice.tools?.explain, false);
+
+		const backToFree = composeQuizMechanics(adaptive, "free");
+		assert.equal("teachQuestionMode" in backToFree, false, "free removes teachQuestionMode for legacy byte-parity");
+		assert.equal(backToFree.tools?.explain, true);
 	});
 });

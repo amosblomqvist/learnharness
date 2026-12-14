@@ -13,7 +13,9 @@ import {
 	CURRENT_SETTINGS_VERSION,
 	FACTORY_SETTINGS,
 	BACKGROUND_MODEL_ROLES,
+	TEACHER_QUESTION_MODES,
 	isHexColor,
+	isTeacherQuestionMode,
 	sanitizeUserSettings,
 } from "../src/core/settings.ts";
 
@@ -251,5 +253,19 @@ describe("sanitizeUserSettings", () => {
 			"auditor",
 			"sideQuestion",
 		]);
+	});
+
+	it("teachQuestionMode: keeps valid modes and drops invalid disk values cleanly", () => {
+		assert.deepEqual([...TEACHER_QUESTION_MODES], ["choice", "free", "adaptive"]);
+		for (const mode of TEACHER_QUESTION_MODES) {
+			assert.equal(isTeacherQuestionMode(mode), true);
+			const out = sanitizeUserSettings({ version: 1, agent: { teachQuestionMode: mode, tools: { explain: false } } });
+			assert.deepEqual(out?.agent, { teachQuestionMode: mode, tools: { explain: false } });
+		}
+		for (const bad of ["turbo", "", null, true, 123, {}]) {
+			assert.equal(isTeacherQuestionMode(bad), false);
+			const out = sanitizeUserSettings({ version: 1, agent: { teachQuestionMode: bad, tools: { explain: true } } });
+			assert.deepEqual(out?.agent, { tools: { explain: true } }, `invalid disk value ${JSON.stringify(bad)} drops cleanly`);
+		}
 	});
 });

@@ -479,6 +479,147 @@ describe("Practice settings API and effective prompt loading", () => {
 	});
 });
 
+describe("adaptive teach prompt overrides (8-row composition matrix + token-delta budget)", () => {
+	const FACTORY_FILES = [
+		"teacher/30-question-principles.md",
+		"teacher/20-teaching.md",
+		"teacher/10-planning.md",
+		"shared/20-question-tools.md",
+	] as const;
+	// Baseline char count of the 4 factory files (LF-normalized) prior to adaptive-teach-v1.
+	const BASELINE_FOUR_FILES_CHARS = 16132;
+
+	const SYNCED_OVERRIDES: Record<string, string> = {
+		"teacher/10-planning.md": [
+			"# The plan (custom override)",
+			"- Scope strictly to the exam syllabus.",
+			"**Every quizzing call carries `nodeId` AND `type`** (both required — use whichever graded tool is available (`quiz`, `explain`, or either in adaptive mode); a call missing either is rejected).",
+		].join("\n"),
+		"teacher/30-question-principles.md": [
+			"# Question principles (custom override)",
+			"- **Never just reciting your words back.** Avoid surface-wording copywork.",
+			"- **Test the operation the learner must perform independently.** Prefer application and reasoning for mechanisms, math, graphs, and derivable ideas. When an arbitrary term, label, list, or sequence must be produced unaided, recognition isn't enough — use a brief no-option check (`explain`) when available; keep causal work intact.",
+			"- **Plausible traps:** adjacent-concept swap, reversed direction, or dropped condition.",
+			"- **Test understanding, not arbitrary IDs.** Never quiz on internal slide, specimen, figure, file, or page numbers as discriminators.",
+		].join("\n"),
+		"teacher/55-images.md": "# Images (custom override)\nKeep spatial orientation grounded on figures.",
+		"shared/10-voice.md": "# Voice (custom override)\nStay concise and concrete.",
+		"shared/20-question-tools.md": [
+			"## The question tools (custom override)",
+			"Two families. Graded tools (`quiz`/`probe` for choices, `explain`/`recall` for free text — one or both available by settings) for known-answer checks; `ask_user_question` for everything else. Pose at most one question at a time.",
+			"- Free recall has ONE field — `correctAnswer`, the committed answer (concise exact term/ordered items for recall, or answer + reasoning for explanations). Why: plain everyday picture first.",
+			"- Never prefix options with `A.`/`1.`.",
+			"- Use a clean 2×2 diagnostic matrix and selective `Why?`.",
+			"- TRANSCRIBED SPEECH: read dictation leniently.",
+		].join("\n"),
+		"shared/25-confidence.md": "# Confidence (custom override)\nUse confidence calibration calmly.",
+		"shared/40-formatting.md": "# Formatting (custom override)\nPrefer clean markdown tables.",
+		"practice/10-doctrine.md": "# Practice doctrine (custom override)\nIndependent problem solving only.",
+	};
+
+	function assertAdaptiveTeacherInvariants(composed: string, label: string) {
+		assert.equal(composed.includes("fallback, not the habit"), false, `${label}: no legacy recall-as-fallback contradiction`);
+		assert.equal(composed.includes("one of `quiz` or `explain`"), false, `${label}: no mutually exclusive quiz-or-explain wording`);
+		assert.match(composed, /slide, specimen, figure, file, or page numbers/i, `${label}: preserves L12 ID ban`);
+		assert.match(composed, /One step, one fact/, `${label}: preserves 1-step-1-fact`);
+		assert.match(composed, /worked example/i, `${label}: preserves worked-example scaffolding`);
+		assert.match(composed, /4–5 point structural skeleton/, `${label}: includes cold closing skeleton before recap`);
+		// Zero subject-specific hardcoding introduced in the adaptive doctrine segments
+		for (const bannedSubject of ["pharmacology", "anatomical specimen", "biophysics exam", "cranial nerve"]) {
+			assert.equal(composed.toLowerCase().includes(bannedSubject), false, `${label}: no subject hardcoding (${bannedSubject})`);
+		}
+	}
+
+	it("evaluates all 8 override composition rows cleanly without contradictions or Practice leakage", () => {
+		const cleanup = () => {
+			for (const seg of Object.keys(SYNCED_OVERRIDES)) promptOverrides.deleteOverride(seg);
+		};
+		cleanup();
+		try {
+			// Row 1: all overrides off
+			const row1 = teacherAgent.composeInstructions("teacher", {});
+			assertAdaptiveTeacherInvariants(row1, "row1(all-off)");
+			assert.equal(effectivePromptSegments("teacher", {}).every((s) => !s.enabled), true);
+
+			// Seed all 8 synced override files
+			for (const [seg, body] of Object.entries(SYNCED_OVERRIDES)) {
+				promptOverrides.writeOverride(seg, body);
+			}
+			const allSwitches = Object.fromEntries(Object.keys(SYNCED_OVERRIDES).map((k) => [k, true]));
+
+			// Row 2: all 8 synced overrides on
+			const row2 = teacherAgent.composeInstructions("teacher", allSwitches);
+			assertAdaptiveTeacherInvariants(row2, "row2(all-8-on)");
+			assert.ok(row2.includes("custom override"), "row2 uses active overrides");
+			assert.equal(row2.includes("Practice doctrine (custom override)"), false, "row2 never pulls Practice into Teacher");
+
+			// Row 3: planning-only override
+			const row3 = teacherAgent.composeInstructions("teacher", { "teacher/10-planning.md": true });
+			assertAdaptiveTeacherInvariants(row3, "row3(planning-only)");
+			assert.ok(row3.includes("# The plan (custom override)"));
+			assert.equal(row3.includes("# Question principles (custom override)"), false);
+
+			// Row 4: question-principles-only override
+			const row4 = teacherAgent.composeInstructions("teacher", { "teacher/30-question-principles.md": true });
+			assertAdaptiveTeacherInvariants(row4, "row4(principles-only)");
+			assert.ok(row4.includes("# Question principles (custom override)"));
+			assert.equal(row4.includes("# The plan (custom override)"), false);
+
+			// Row 5: shared-question-tools-only override
+			const row5 = teacherAgent.composeInstructions("teacher", { "shared/20-question-tools.md": true });
+			assertAdaptiveTeacherInvariants(row5, "row5(shared-tools-only)");
+			assert.ok(row5.includes("## The question tools (custom override)"));
+
+			// Row 6: switch on + missing file -> clean source fallback
+			promptOverrides.deleteOverride("teacher/30-question-principles.md");
+			const row6Segs = effectivePromptSegments("teacher", { "teacher/30-question-principles.md": true });
+			const row6Entry = row6Segs.find((s) => s.path === "teacher/30-question-principles.md")!;
+			assert.equal(row6Entry.enabled, false, "missing override file falls back to source");
+			const row6 = teacherAgent.composeInstructions("teacher", { "teacher/30-question-principles.md": true });
+			assertAdaptiveTeacherInvariants(row6, "row6(missing-file-fallback)");
+
+			// Row 7: file exists + switch off -> ignored
+			promptOverrides.writeOverride("teacher/30-question-principles.md", SYNCED_OVERRIDES["teacher/30-question-principles.md"]!);
+			const row7 = teacherAgent.composeInstructions("teacher", { "teacher/30-question-principles.md": false });
+			assertAdaptiveTeacherInvariants(row7, "row7(file-exists-switch-off)");
+			assert.equal(row7.includes("# Question principles (custom override)"), false);
+
+			// Row 8: Practice isolation (zero Teach leakage even when all switches are ON)
+			const row8 = teacherAgent.composeInstructions("practice", allSwitches);
+			assert.ok(row8.includes("# Practice doctrine (custom override)"));
+			for (const teachMarker of ["4–5 point structural skeleton", "Cold closing skeleton", "Delayed recall & proportionate repair", "# The plan (custom override)"]) {
+				assert.equal(row8.includes(teachMarker), false, `row8(practice): must not leak Teach marker "${teachMarker}"`);
+			}
+		} finally {
+			cleanup();
+		}
+	});
+
+	it("keeps the 4 factory prompt doctrine delta within <= +150 est. tokens and tracks adaptive tool-schema overhead", async () => {
+		const { createTeacherTools } = await import("../src/agent/tools.ts");
+		const promptsRoot = path.resolve(import.meta.dirname, "../src/agent/prompts");
+		let totalChars = 0;
+		for (const rel of FACTORY_FILES) {
+			const text = fs.readFileSync(path.join(promptsRoot, rel), "utf8").replace(/\r\n/g, "\n");
+			totalChars += text.length;
+		}
+		const charDelta = totalChars - BASELINE_FOUR_FILES_CHARS;
+		const estTokenDelta = charDelta / 4;
+		assert.ok(charDelta <= 600, `factory doctrine char delta ${charDelta} exceeds +600 char budget`);
+		assert.ok(estTokenDelta <= 150, `factory doctrine est. token delta ${estTokenDelta} exceeds +150 token budget`);
+
+		// Explicitly measure tool-schema overhead of registering explain alongside quiz in adaptive mode
+		const fakeCtx = { chatId: "chat_delta", chatStore: undefined as never, jobStore: undefined as never, spawn: () => {} };
+		const choiceTools = createTeacherTools(fakeCtx, { explain: false }, "choice");
+		const adaptiveTools = createTeacherTools(fakeCtx, { explain: false }, "adaptive");
+		const schemaBytes = (record: Record<string, { name: string; description: string; parameters: unknown }>) =>
+			JSON.stringify(Object.values(record).map((t) => ({ name: t.name, description: t.description, parameters: t.parameters }))).length;
+		const toolOverheadChars = schemaBytes(adaptiveTools) - schemaBytes(choiceTools);
+		assert.ok(toolOverheadChars > 0, "adaptive tool-schema overhead is honestly nonzero (adds explain tool schema)");
+		assert.ok(toolOverheadChars < 4000, `adaptive tool-schema overhead (${toolOverheadChars} chars) remains compact`);
+	});
+});
+
 describe("test isolation (the suite must never touch real user data)", () => {
 	it("every write this suite makes lands under the LH_DATA_DIR seam, not the repo data dir", () => {
 		assert.ok(

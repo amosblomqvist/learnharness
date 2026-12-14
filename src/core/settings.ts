@@ -371,6 +371,16 @@ export function sanitizeDictationSettings(raw: Record<string, unknown>): Dictati
 	return result;
 }
 
+/** Teacher quizzing mode (adaptive-teach wave): "choice" = MC quiz only,
+ *  "free" = free-text explain only, "adaptive" = Teacher carries both quiz
+ *  and explain and chooses per check (Prober stays 2-state via tools.explain). */
+export const TEACHER_QUESTION_MODES = ["choice", "free", "adaptive"] as const;
+export type TeacherQuestionMode = (typeof TEACHER_QUESTION_MODES)[number];
+
+export function isTeacherQuestionMode(value: unknown): value is TeacherQuestionMode {
+	return typeof value === "string" && (TEACHER_QUESTION_MODES as readonly string[]).includes(value);
+}
+
 /** Agent settings — everything about the non-conversation machinery. */
 export interface AgentSettings {
 	/** Maximum simultaneous background-worker model requests (default 8).
@@ -407,6 +417,8 @@ export interface AgentSettings {
 	 *  the current policy is read per new tool call/job start. Existing
 	 *  sensitive-location/credential denials always win, not a whole-data ban. */
 	fileAccess?: FileAccessSettings;
+	/** Optional Teacher quizzing mode ("choice" | "free" | "adaptive"). Absent falls back to tools.explain. */
+	teachQuestionMode?: TeacherQuestionMode;
 }
 
 /** Markdown-rendering knobs — the bare-bones set (owner decision). */
@@ -842,6 +854,7 @@ function sanitizeAgent(raw: Record<string, unknown>): AgentSettings {
 		const parsed = parseFileAccessSettings(raw.fileAccess);
 		out.fileAccess = parsed.ok ? parsed.settings : { restricted: true, folders: [] };
 	}
+	if (isTeacherQuestionMode(raw.teachQuestionMode)) out.teachQuestionMode = raw.teachQuestionMode;
 	return out;
 }
 

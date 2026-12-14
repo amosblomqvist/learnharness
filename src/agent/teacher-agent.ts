@@ -1,7 +1,7 @@
 import { createAppAgent } from "./app-agent.ts";
 import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
 import type { AcpFrontendOptions } from "./antigravity/acp-agent.ts";
-import type { AgentEvent, AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
+import type { AfterToolCallContext, AgentEvent, AgentMessage, AgentTool, BeforeToolCallContext } from "@earendil-works/pi-agent-core";
 import { invalidInputResult, questionResult } from "./tool-execute.ts";
 import { providerEventObserver } from "./provider-events.ts";
 import {
@@ -20,6 +20,7 @@ import {
 	askUserQuestionTool,
 	createProberTools,
 	createTeacherTools,
+	teacherQuestionMode,
 	type ProbeDoneContext,
 	type ProberToolContext,
 	type TeacherToolContext,
@@ -29,6 +30,8 @@ import { pluginProblemTools, isPluginProblemPoseAcknowledgment, type NativePlugi
 import { healToolRecord, withArgumentHeal } from "./tools/heal.ts";
 import { sendToUserApplies, sendToUserTool } from "./tools/send-to-user.ts";
 import { makeNarrationGuard, narrationGuardApplies, SEND_TO_USER_DELIVERY_RULE } from "./narration-guard.ts";
+import { makeSingleQuestionGuard } from "./single-question-guard.ts";
+import type { TeacherQuestionMode } from "../core/settings.ts";
 import { createReadTool, readTool } from "./tools/read.ts";
 import { quizInputObject, quizInputProblems } from "../core/question-core.ts";
 import { QUESTION_TOOLS, TOGGLEABLE_TOOLS, type EnabledTools } from "../core/pending.ts";
@@ -158,6 +161,9 @@ export interface AgentBuildOptions {
 	 *  THE DEFINITIVE toggleable set is TOGGLEABLE_TOOLS (job tools only);
 	 *  the filtering is generic, but writes validate against the list). */
 	toolToggles?: EnabledTools;
+	/** Optional Teacher quizzing mode ("choice" | "free" | "adaptive").
+	 *  Absent falls back to toolToggles.explain. Ignored by Prober/Practice. */
+	teachQuestionMode?: TeacherQuestionMode;
 	/** Per-segment system-prompt override SWITCHES (the settings record's
 	 *  agent.prompts map, absent key = off — same keys the settings routes
 	 *  and effectivePromptSegments use). Provided → the prompt composes
@@ -217,7 +223,7 @@ function makeQuestionStopper(kind: AgentKind) {
 		}
 		if (questionCalled.size === 0 && probeDoneCalled.size === 0) return false;
 		const resultsById = new Map(context.toolResults.map((result) => [result.toolCallId, result]));
-		const allQuestionsClean = questionCalled.size > 0 && [...questionCalled].every((id) => {
+		const anyQuestionClean = questionCalled.size > 0 && [...questionCalled].some((id) => {
 			const result = resultsById.get(id);
 			return result !== undefined && !result.isError;
 		});
@@ -225,7 +231,7 @@ function makeQuestionStopper(kind: AgentKind) {
 			const result = resultsById.get(id);
 			return result !== undefined && !result.isError && (result.details as { ok?: unknown } | null | undefined)?.ok !== false;
 		});
-		return allQuestionsClean || anyProbeDoneClean;
+		return anyQuestionClean || anyProbeDoneClean;
 	};
 }
 
@@ -353,6 +359,15 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 		: undefined;
 	const questionLedger = contributions?.questionTypes?.length && opts.chatId
 		? new PluginQuestionLedger(contributions.questionTypes, opts.chatId, nodeExists) : undefined;
+	const enforceSingleQuestion =
+		kind === "teacher" &&
+		(teacherQuestionMode(opts.toolToggles, opts.teachQuestionMode) === "adaptive" ||
+			(tools.some((t) => t.name === "quiz") && tools.some((t) => t.name === "explain")));
+	const singleQuestionHooks = enforceSingleQuestion
+		? makeSingleQuestionGuard(
+			(name) => (QUESTION_TOOLS as readonly string[]).includes(name) || Boolean(questionLedger?.hasTool(name)),
+		)
+		: undefined;
 	const problemTools = kind === "practice" && practice && opts.chatId
 		? pluginProblemTools(contributions?.problemTypes ?? [], opts.chatId, practice.gate, practice.graphNodes) : [];
 	// Never replace the builtin prompt or tools, or mutate an already-running Agent.
@@ -377,14 +392,20 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 		},
 		streamFn: guardEmptyLengthStream(engine.streamFn),
 		...(providerEvents ? { onProviderStreamEvent: providerEvents } : {}),
-		// Both policies share the SDK hook: preserve delivered-prose tracking
-		// and exact plugin occurrence binding rather than overwriting either.
-		...(questionLedger || narrationHooks ? {
-			...narrationHooks,
-			beforeToolCall: async (context: import("@earendil-works/pi-agent-core").BeforeToolCallContext) => {
+		// Compose all active tool-call hooks explicitly without overwriting
+		// afterToolCall via object spread.
+		...(questionLedger || narrationHooks || singleQuestionHooks ? {
+			beforeToolCall: async (context: BeforeToolCallContext) => {
 				const guarded = await narrationHooks?.beforeToolCall?.(context);
 				if (guarded?.block) return guarded;
+				const duplicated = await singleQuestionHooks?.beforeToolCall?.(context);
+				if (duplicated?.block) return duplicated;
 				questionLedger?.validatedCall(context);
+				return undefined;
+			},
+			afterToolCall: async (context: AfterToolCallContext) => {
+				await narrationHooks?.afterToolCall?.(context);
+				await singleQuestionHooks?.afterToolCall?.(context);
 				return undefined;
 			},
 		} : {}),
@@ -489,7 +510,7 @@ export function createTeacherAgent(
 	ctx?: TeacherToolContext,
 	opts: AgentBuildOptions = {},
 ) {
-	const tools = opts.tools ?? (ctx ? createTeacherTools(ctx, opts.toolToggles) : bareQuestionTools());
+	const tools = opts.tools ?? (ctx ? createTeacherTools(ctx, opts.toolToggles, opts.teachQuestionMode) : bareQuestionTools());
 	return baseAgentOptions("teacher", opts, Object.values(tools), ctx
 		? nodeId => ctx.chatStore.getChat(ctx.chatId)?.tree?.nodes.some(node => node.id === nodeId) ?? false
 		: undefined);
