@@ -66,6 +66,7 @@ try {
   action('cover', 'Open dockable cover', () => open('openSurface', 'Cover proof', true));
   action('plain', 'Open ordinary cover', () => open('openSurface', 'Plain proof', false));
   action('other', 'Open other tab', () => ctx.ui.openSidePanel({title:'Other tab', content:document.createElement('div')}, {signal:ctx.signal}));
+  action('second', 'Open second tab', () => ctx.ui.openSidePanel({title:'Second tab', content:document.createElement('div')}, {signal:ctx.signal}));
   action('capture', 'Capture dock target', context => { captured=context.surfaceTarget; }, 'top-bar');
   action('use', 'Use old dock target', () => {
     try { open('openFloatingWindow','Stale proof',true,captured); } catch (e) { stats.stale=e.message; }
@@ -99,7 +100,10 @@ try {
 			const moveBefore = Element.prototype.moveBefore;
 			if (!moveBefore) return;
 			Element.prototype.moveBefore = function(...args) {
-				if (window.__rejectMove) throw new DOMException('Deliberate fixture move failure', 'HierarchyRequestError');
+				if (window.__rejectMove) {
+					window.__rejectedMoves = (window.__rejectedMoves ?? 0) + 1;
+					throw new DOMException('Deliberate fixture move failure', 'HierarchyRequestError');
+				}
 				window.__connectedMoves = (window.__connectedMoves ?? 0) + 1;
 				return moveBefore.apply(this, args);
 			};
@@ -137,6 +141,11 @@ try {
 	await action("Open ordinary cover"); await visible(cover);
 	assert.equal(await page.$('[aria-label="Pin Plain proof to right panel"]'), null);
 	await click(`${cover} [data-page-surface-corner-close]`); await absent(cover);
+	if (!forceFallback) {
+		await action('Open other tab'); await action('Open second tab'); await select('Other tab');
+		await action('Hide right panel'); await absent(panel);
+		await page.waitForFunction(() => !document.querySelector('[data-right-panel][data-right-panel-motion]'));
+	}
 	await action("Open dockable window"); await visible(float);
 	await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Window proof draft");
 	// Next dev runs React's initial StrictMode effect replay. Snapshot the
@@ -161,6 +170,40 @@ try {
 			widget.frame.contentDocument.querySelector('p').textContent = 'live iframe edit';
 		}, title);
 	};
+	const selectDraft = () => page.evaluate(() => {
+		const { ta } = window.__savedWidget; ta.focus(); ta.setSelectionRange(2, 7, 'backward');
+	});
+	const draftSelection = () => page.evaluate(() => {
+		const { ta } = window.__savedWidget;
+		return [document.activeElement === ta, ta.selectionStart, ta.selectionEnd, ta.selectionDirection];
+	});
+	const panelSnapshot = () => page.evaluate(() => {
+		const region = document.querySelector('[data-right-panel]');
+		return { hidden: region.hidden, inert: region.inert, motion: region.hasAttribute('data-right-panel-motion'),
+			tabs: [...region.querySelectorAll('[role="tab"]')].map(tab => [tab.title, tab.getAttribute('aria-selected')]),
+			mainWidth: document.querySelector('[data-page-main-body]').getBoundingClientRect().width,
+			layout: localStorage.getItem('lh:right-panel-layout') };
+	});
+	const rejectMove = async run => {
+		const before = await panelSnapshot();
+		const failures = await page.evaluate(() => {
+			const region = document.querySelector('[data-right-panel]');
+			window.__panelChanges = [];
+			window.__panelObserver = new MutationObserver(changes => window.__panelChanges.push(...changes.map(change => change.attributeName)));
+			window.__panelObserver.observe(region, { subtree: true, attributes: true,
+				attributeFilter: ['hidden', 'inert', 'aria-hidden', 'aria-selected', 'data-right-panel-motion'] });
+			window.__rejectMove = true;
+			return window.__rejectedMoves ?? 0;
+		});
+		await run();
+		await page.waitForFunction(failures => window.__rejectedMoves === failures + 1, {}, failures);
+		assert.deepEqual(await panelSnapshot(), before, 'failed move leaves the same tabs, layout, and geometry');
+		assert.deepEqual(await page.evaluate(() => {
+			const changes = [...window.__panelChanges, ...window.__panelObserver.takeRecords().map(change => change.attributeName)];
+			window.__panelObserver.disconnect(); window.__rejectMove = false;
+			return changes;
+		}), [], 'failed move never publishes even a transient visibility or tab change');
+	};
 	const beforeClose = await counts("Window proof");
 	assert.equal(beforeClose.mount - beforeClose.cleanup, 1);
 	const originalWindow = await page.$eval(float, win => win.getBoundingClientRect().toJSON());
@@ -174,10 +217,14 @@ try {
 	const winBox = await page.$eval(float, win => win.getBoundingClientRect().toJSON());
 	await save('Window proof');
 	if (!forceFallback) {
-		await page.evaluate(() => { window.__rejectMove = true; });
-		await pin('Window proof'); await absent(panel); await liveIdentity('Window proof', false);
+		const hidden = await panelSnapshot();
+		assert.equal(hidden.hidden, true);
+		assert.deepEqual(hidden.tabs, [['Other tab', 'true'], ['Second tab', 'false']]);
+		await selectDraft();
+		await rejectMove(() => pin('Window proof'));
+		await liveIdentity('Window proof', false);
+		assert.deepEqual(await draftSelection(), [true, 2, 7, 'backward']);
 		assert.equal(await page.evaluate(() => window.__connectedMoves ?? 0), 0, 'a failed supported move must not fall through to ordinary insertion');
-		await page.evaluate(() => { window.__rejectMove = false; });
 	}
 	await page.evaluate(() => {
 		const { editor } = window.__savedWidget;
@@ -187,13 +234,17 @@ try {
 	assert.deepEqual(await page.evaluate(() => { const s = document.getSelection(); return [document.activeElement === window.__savedWidget.editor, s.anchorOffset, s.focusOffset]; }), [true, 8, 2]);
 	if (!forceFallback) assert.ok(await page.evaluate(() => window.__savedWidget.frame.contentDocument === window.__savedFrame && window.__savedFrame.querySelector('p').textContent === 'live iframe edit'));
 	else await page.waitForFunction(() => window.__savedWidget.frame.contentDocument !== window.__savedFrame && window.__savedWidget.frame.contentDocument.querySelector('p')?.textContent === 'embedded editor');
-	await action('Open other tab'); await absent(`${panel} ${float}`);
+	if (forceFallback) await action('Open other tab'); else await select('Other tab');
+	await absent(`${panel} ${float}`);
 	await select('Window proof'); await visible(`${panel} ${float}`);
-	await page.evaluate(() => {
-		const { ta } = window.__savedWidget; ta.focus(); ta.setSelectionRange(2, 7, 'backward');
-	});
+	await selectDraft();
+	if (!forceFallback) {
+		await rejectMove(() => unpin('Window proof'));
+		await liveIdentity('Window proof', true);
+		assert.deepEqual(await draftSelection(), [true, 2, 7, 'backward']);
+	}
 	await unpin('Window proof'); await visible(float); await liveIdentity('Window proof', false);
-	assert.deepEqual(await page.evaluate(() => { const { ta } = window.__savedWidget; return [document.activeElement === ta, ta.selectionStart, ta.selectionEnd, ta.selectionDirection]; }), [true, 2, 7, 'backward']);
+	assert.deepEqual(await draftSelection(), [true, 2, 7, 'backward']);
 	assert.deepEqual(await page.$eval(float, win => win.getBoundingClientRect().toJSON()), winBox);
 	if (!forceFallback) assert.ok(await page.evaluate(() => window.__connectedMoves >= 2 && window.__savedWidget.frame.contentDocument === window.__savedFrame));
 	for (const kind of ['mount','cleanup','close']) assert.equal((await counts('Window proof'))[kind], beforeClose[kind]);
@@ -201,7 +252,7 @@ try {
 	await close('Window proof'); await absent(float);
 	const afterClose = await counts("Window proof");
 	assert.equal(afterClose.mount, beforeClose.mount); assert.equal(afterClose.close, 1); assert.equal(afterClose.cleanup, beforeClose.cleanup + 1);
-	await close('Other tab'); await absent(panel);
+	await close('Other tab'); if (!forceFallback) await close('Second tab'); await absent(panel);
 
 	await action('Capture dock target'); await action('Open dockable cover'); await visible(cover);
 	const coverCounts = await counts('Cover proof');
@@ -213,6 +264,12 @@ try {
 	await page.evaluate(() => Array.from(document.querySelectorAll('button')).find(button => button.textContent === 'Open nested menu').click());
 	await visible('[role="menu"][aria-label="Widget menu"]');
 	const popoversBeforeMove = await page.evaluate(() => window.__dockSmoke.popovers);
+	if (!forceFallback) {
+		// Isolate move retirement from the menu's normal outside-pointer dismissal.
+		await rejectMove(() => page.$eval('[aria-label="Pin Cover proof to right panel"]', button => button.click()));
+		await visible('[role="menu"][aria-label="Widget menu"]');
+		assert.equal(await page.evaluate(() => window.__dockSmoke.popovers), popoversBeforeMove);
+	}
 	await pin('Cover proof'); await visible(`${panel} ${cover}`); await liveIdentity('Cover proof', true);
 	await absent('[role="menu"][aria-label="Widget menu"]');
 	assert.equal(await page.evaluate(() => window.__dockSmoke.popovers), popoversBeforeMove + 1);

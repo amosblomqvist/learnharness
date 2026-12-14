@@ -108,6 +108,41 @@ it("registered entries restore exact view and order, selected tab, hidden state 
 	} finally { await f.close(); }
 });
 
+it("a failed pin does not publish an attachment or change hidden panel intent, order, or layout", async () => {
+	const storage = new Map<string, string>();
+	const f = await fixture(storage);
+	try {
+		await f.open(f.alpha); await f.open(f.beta); await f.open(f.alpha);
+		const panel = f.panel();
+		const lifetime = panel.getPageLifetime(); assert.ok(lifetime);
+		let publishes = 0;
+		await act(async () => {
+			panel.setPreferredWidth(512);
+			panel.hide();
+			const before = panel.getSnapshot(), persisted = storage.get(storageKey);
+			const layout = panel.getLayout(), motion = panel.region.hasAttribute("data-right-panel-motion");
+			const stop = panel.subscribe(() => { publishes++; });
+			const root = document.createElement("div");
+			panel.region.append(root);
+			try {
+				assert.throws(() => panel.attachPin({ id: "pin", root, title: "Pin", opener: null, close() {}, unpin() {} }, lifetime, () => {
+					assert.equal(panel.getSnapshot(), before, "a pending move is not a published tab");
+					throw new Error("Deliberate move failure");
+				}), /Deliberate move failure/);
+				assert.equal(panel.getSnapshot(), before);
+				assert.equal(panel.getLayout(), layout);
+				assert.equal(storage.get(storageKey), persisted);
+				assert.equal(panel.region.hasAttribute("data-right-panel-motion"), motion);
+				assert.equal(publishes, 0);
+			} finally { stop(); root.remove(); }
+			panel.setNarrow(true); panel.setNarrow(false);
+			assert.equal(panel.getSnapshot().visible, false, "unchanged wantsVisible must not resurrect the panel");
+			assert.equal(panel.getSnapshot().active, before.active);
+			assert.deepEqual(panel.getSnapshot().entries.map(e => e.identity), [a, b]);
+		});
+	} finally { await f.close(); }
+});
+
 it("old ad hoc API remains ephemeral and can update and dispose without opting in", async () => {
 	const storage = new Map();
 	const f = await fixture(storage);

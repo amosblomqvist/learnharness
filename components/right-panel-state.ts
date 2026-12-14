@@ -551,10 +551,13 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		closeActive() { snapshot.entries.find(entry => entry.id === snapshot.active)?.close(); },
 		add(entry: RightPanelEntry) { saveVisibility(true); attach(entry, true); },
 		canPresentPin,
-		attachPin(entry: RightPanelEntry & { unpin(): void }, signal: AbortSignal) {
+		attachPin(entry: RightPanelEntry & { unpin(): void }, signal: AbortSignal, move: () => boolean) {
 			if (!canPresentPin(signal) || !region.contains(entry.root)) return false;
+			// Moving a connected widget may throw. Do not select, reveal, finish
+			// motion, or retire the previous tab until the move has succeeded.
+			if (!move() || pageLifetime !== signal || signal.aborted || !region.contains(entry.root)) return false;
 			attach(entry, true);
-			return snapshot.visible && snapshot.active === entry.id;
+			return true;
 		},
 		update(id: string, title: string) {
 			if (snapshot.entries.some(entry => entry.id === id && entry.title !== title)) publish(snapshot.entries.map(entry => entry.id === id ? { ...entry, title } : entry), snapshot.active);

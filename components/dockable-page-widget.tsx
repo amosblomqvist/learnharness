@@ -49,7 +49,7 @@ export function createDockablePageWidget({ boundary, target, original, signal, o
 	};
 	target.addEventListener("focusin", remember);
 
-	const retireChildren = () => {
+	const captureChildRetirement = () => {
 		const layers = controller.getSnapshot();
 		const anchorsInside = (layer: InteractionLayer, seen = new Set<InteractionLayer>()): boolean => {
 			if (seen.has(layer)) return false;
@@ -61,8 +61,10 @@ export function createDockablePageWidget({ boundary, target, original, signal, o
 		};
 		const children = layers.filter(layer => (layer.kind === "popup" || layer.rootRef.current?.hasAttribute("data-plugin-knowledge-picker-pane")) && anchorsInside(layer));
 		const roots = children.flatMap(layer => layer.rootRef.current ?? []);
-		expirePopups?.([target, ...roots]);
-		for (const layer of children.reverse()) if (controller.getLayer(layer.id) === layer) controller.requestClose(layer.id, "dismiss");
+		return () => {
+			expirePopups?.([target, ...roots]);
+			for (const layer of children.reverse()) if (controller.getLayer(layer.id) === layer) controller.requestClose(layer.id, "dismiss");
+		};
 	};
 	const capture = () => {
 		const active = doc.activeElement as HTMLElement | null;
@@ -110,26 +112,36 @@ export function createDockablePageWidget({ boundary, target, original, signal, o
 		moving = true;
 		try {
 			const finish = capture();
-			retireChildren();
-			if (!canMove(pin)) return;
+			const retireChildren = captureChildRetirement();
 			if (pin) {
 				const root = doc.createElement("div");
-				root.dataset.rightPanelEntry = "";
 				root.tabIndex = -1;
 				root.className = "relative flex min-h-0 min-w-0 flex-1 flex-col outline-none";
+				// moveBefore needs a connected destination. Until the move succeeds
+				// the empty staging node has no box and isn't a right-panel entry.
+				root.style.display = "contents";
 				slot.append(root);
 				try {
-					if (!panel.attachPin({ id, title: title(), root, opener, close, unpin: () => transition(false) }, boundary.signal) || !canMove(true) || root.parentElement !== slot) return;
-					moveConnected(target, root);
-					entry = root;
-				} finally { if (entry !== root) { panel.remove(id, false); root.remove(); } }
+					if (!panel.attachPin({ id, title: title(), root, opener, close, unpin: () => transition(false) }, boundary.signal, () => {
+						if (!canMove(true) || root.parentElement !== slot) return false;
+						moveConnected(target, root);
+						if (!live() || target.parentElement !== root || root.parentElement !== slot) return false;
+						root.style.removeProperty("display");
+						root.dataset.rightPanelEntry = "";
+						entry = root;
+						return true;
+					})) return;
+				} finally { if (entry !== root) root.remove(); }
 			} else {
 				const root = entry!;
 				moveConnected(target, original);
+				if (!live()) return;
 				entry = null;
 				panel.remove(id, false);
 				root.remove();
 			}
+			retireChildren();
+			if (!live()) return;
 			restore = finish;
 			emit();
 		} catch (error) { report(error); }
