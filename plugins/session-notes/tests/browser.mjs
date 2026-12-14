@@ -24,7 +24,18 @@ try {
   const data = path.join(home, "data"), auth = path.join(home, "auth.json");
   const install = path.join(data, "plugins/session-notes");
   fs.mkdirSync(path.join(install, "data"), { recursive: true });
-  fs.cpSync(plugin, path.join(install, "dist"), { recursive: true });
+  const installedDist = path.join(install, "dist");
+  fs.cpSync(plugin, installedDist, { recursive: true });
+  // The host on this branch contains the required SDK before the release bump.
+  // Change only the isolated installed copy for the 0.8.0 functional smoke.
+  const host = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+  const manifestPath = path.join(installedDist, "manifest.json");
+  assert.ok(fs.lstatSync(manifestPath).isFile(), "Smoke requires a regular copied manifest");
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  if (host.version === "0.8.0" && manifest.id === "session-notes" && manifest.minAppVersion === "0.9.0") {
+    fs.writeFileSync(manifestPath, JSON.stringify({ ...manifest, minAppVersion: "0.8.0" }));
+    console.log("Session Notes smoke: lowered the copied manifest floor to 0.8.0 for this scratch install only.");
+  }
   fs.mkdirSync(path.join(data, "chats"));
   fs.writeFileSync(auth, "{}");
   fs.writeFileSync(path.join(data, "plugins-state.json"), JSON.stringify({ version: 1, communityEnabled: true, enabled: { "session-notes": true } }));
@@ -63,6 +74,7 @@ try {
   await page.setViewport({ width: 1100, height: 760 });
   page.setDefaultTimeout(15_000);
   const errors = [], forbidden = [];
+  let rejectSaves = false;
   page.on("pageerror", error => errors.push(error.message));
   await page.evaluateOnNewDocument(() => localStorage.setItem("lh:keymap", JSON.stringify({ "plugin:session-notes:open-notes": "mod+shift+l" })));
   await page.setRequestInterception(true);
@@ -70,6 +82,9 @@ try {
     const url = new URL(request.url());
     if (url.origin !== origin) return request.abort();
     if (request.method() === "POST" && /^\/api\/(?:chat|stt|chats\/[^/]+\/side-chats)(?:\/|$)/.test(url.pathname)) { forbidden.push(url.pathname); return request.abort(); }
+    if (rejectSaves && url.pathname === "/api/plugins/session-notes/call" && request.postData()?.includes('"save-note"')) {
+      return request.respond({ status: 500, contentType: "application/json", body: '{"error":"Synthetic disk failure"}' });
+    }
     return request.continue();
   });
   const edit = '.lh-session-notes .cm-content', heading = `${edit} .lh-notes-block h1`, math = `${edit} .lh-notes-inline .katex[data-tex]`, code = `${edit} .lh-notes-block [data-testid="md-code"]`;
@@ -79,6 +94,7 @@ try {
   const visible = selector => page.waitForSelector(selector, { visible: true });
   const click = async selector => { await visible(selector); await page.click(selector); };
   const lineIncludes = text => page.waitForFunction(text => [...document.querySelectorAll('.lh-session-notes .cm-line')].some(line => line.textContent.includes(text)), {}, text);
+  const notice = text => page.waitForFunction(text => document.querySelector('.lh-session-notes-status [role=status]')?.textContent.includes(text), {}, text);
   const goto = session => page.goto(`${origin}/chat/chat_notes_${session}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
   const mod = process.platform === "darwin" ? "Meta" : "Control";
   const chord = async (key, shift = false, commands) => {
@@ -93,26 +109,34 @@ try {
     assert.equal(fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null, expected);
   };
 
-  await goto("teach"); await click(action); await visible(heading); await visible(math); await visible(code);
-  const initial = await page.evaluate(({ heading, math, code }) => {
+  await goto("teach"); await click(action); await visible(heading); await visible(math); await visible(code); await visible(displayMath); await visible(table);
+  const initial = await page.evaluate(({ edit, heading, math, code, displayMath, table }) => {
     const inline = document.querySelector(math), lead = inline.closest(".cm-line").firstChild;
     const rect = document.createRange(); rect.setStart(lead, 0); rect.setEnd(lead, 1);
     const panel = document.querySelector("[data-right-panel]").getBoundingClientRect();
+    const content = document.querySelector(edit), title = document.querySelector(heading), formula = document.querySelector(displayMath);
+    const box = selector => document.querySelector(selector).closest('.lh-notes-block').getBoundingClientRect();
+    const formulaBox = box(displayMath);
     return { formula: inline.dataset.tex, count: document.querySelectorAll(math).length, lineY: rect.getBoundingClientRect().top,
-      formulaY: inline.getBoundingClientRect().top, heading: document.querySelector(heading).textContent, code: document.querySelector(code).textContent,
-      width: panel.width, documentFits: document.documentElement.scrollWidth === innerWidth };
-  }, { heading, math, code });
+      formulaY: inline.getBoundingClientRect().top, heading: title.textContent, code: document.querySelector(code).textContent,
+      width: panel.width, documentFits: document.documentElement.scrollWidth === innerWidth,
+      topGap: title.getBoundingClientRect().top - content.getBoundingClientRect().top - parseFloat(getComputedStyle(content).paddingTop),
+      leftGap: formulaBox.top - box(code).bottom, rightGap: box(table).top - formulaBox.bottom,
+      formulaGap: formulaBox.height - formula.querySelector('.katex').getBoundingClientRect().height };
+  }, { edit, heading, math, code, displayMath, table });
   assert.equal(initial.heading, "Proof heading"); assert.equal(initial.formula, "x^2"); assert.equal(initial.count, 1);
   assert.match(initial.code, /const answer = 42/); assert.ok(initial.width < 375 && initial.documentFits, JSON.stringify(initial));
   assert.ok(Math.abs(initial.lineY - initial.formulaY) < 14, `formula was not inline: ${JSON.stringify(initial)}`);
-  await click(heading); await lineIncludes("# Proof heading"); await visible(math);
+  assert.ok(initial.topGap < 10 && initial.leftGap <= 32 && initial.rightGap <= 32 && initial.formulaGap <= 38,
+    `rich blocks must not add blank editor lines around Markdown spacing: ${JSON.stringify(initial)}`);
+  await clickGlyph(heading, "Proof heading", 10, "# Proof heading", 12); await visible(math);
   await click(math); await lineIncludes("$x^2$"); const keptHeading = await visible(heading);
   await page.keyboard.type("q"); await chord("z"); await lineIncludes("$x^2$");
   assert.equal(await keptHeading.evaluate((node, selector) => node === document.querySelector(selector), heading), true, "editing a different range must not remount an identical host widget");
   await click(inlineCode); await lineIncludes("`one`");
-  await click(code); await lineIncludes("```ts"); await visible(heading); await visible(math);
+  await clickGlyph(`${code} pre code`, "const answer = 42;", 12, "const answer = 42;", 12); await visible(heading); await visible(math);
   await click(displayMath); await lineIncludes("y^2 = z"); await visible(code);
-  await click(table); await lineIncludes("| Key | Value |"); await visible(displayMath);
+  await clickGlyph(`${table} tbody td:last-child`, "42", 1, "| Proof | 42 |", 11); await visible(displayMath);
   await click(mermaid); await lineIncludes("flowchart LR"); await visible(table);
   await dragAcrossInlineWidgets();
   await chord("a");
@@ -150,12 +174,92 @@ try {
   assert.equal(fs.readFileSync(teach, "utf8"), `${edited}\n\n${passage}`);
 
   await click('[data-session-id="chat_notes_practice"]'); await page.waitForFunction(() => location.pathname.endsWith("_practice")); await visible(edit);
-  const tall = `Before tall.\n\n\`\`\`text\n${Array.from({ length: 60 }, (_, i) => `Line ${i + 1} of the tall block`).join("\n")}\n\`\`\`\n\nAfter tall.`;
-  await click(edit); await chord("a"); await page.evaluate(text => navigator.clipboard.writeText(text), tall); await chord("v", false, ["Paste"]);
-  await codeAndAnchor();
-  assert.deepEqual(errors, []); assert.deepEqual(forbidden, []);
-  console.log(`Session Notes: actual right panel (${Math.round(initial.width)}px), heading/inline and display math/inline and fenced code/tables/Mermaid, local source reveal with tall-block scroll anchoring, pointer selection, clipboard/undo/IME, tab close/session switch, closed append, shortcut and panel restoration.`);
+  const parity = [String.raw`Legacy \(a+b\), &alpha;, \* escaped.`, "`two\nlines`", String.raw`\[z^2\]`,
+    "![Missing](https://example.test/blocked.png)", "> Quote **bold** and $x$.\n>\n> - Second **more** with `part`."].join("\n\n");
+  await replaceNote(parity);
+  await page.$eval(edit, node => node.blur()); // The paste ends inside the quote.
+  await visible(`${edit} .katex[data-tex="a+b"]`);
+  await visible(`${edit} .katex[data-tex="z^2"]`);
+  await page.waitForFunction(selector => {
+    const node = document.querySelector(selector);
+    return node?.textContent.includes("[Image blocked: Missing]") && node.textContent.includes("α, * escaped.") && node.textContent.includes("two lines");
+  }, {}, edit);
+  const bold = `${edit} blockquote strong`;
+  await clickGlyph(bold, "bold", 2, "> Quote **bold** and ", 12, true);
+  const renderedChild = text => page.waitForFunction((selector, text) =>
+    Array.from(document.querySelectorAll(`${selector} .lh-notes-inline strong`)).some(node => node.textContent === text), {}, edit, text);
+  await renderedChild("more");
+  await page.$eval(edit, node => node.blur());
+  await clickGlyph(`${edit} blockquote li strong`, "more", 2, "> - Second **more** with ", 15, true);
+  await renderedChild("bold");
+  await page.focus(edit); await chord("a");
+  await settlePaint();
+  assert.equal(await page.evaluate(() => getSelection().toString()), parity, "parity widgets must not change source bytes");
 
+  const tall = `Before tall.\n\n\`\`\`text\n${Array.from({ length: 60 }, (_, i) => `Line ${i + 1} of the tall block`).join("\n")}\n\`\`\`\n\nAfter tall.`;
+  await replaceNote(tall);
+  await codeAndAnchor();
+  await notice("Saved");
+  await saved(practice, tall);
+
+  rejectSaves = true;
+  await replaceNote("Unsaved text");
+  await notice("Unsaved changes");
+  const pressButton = async label => {
+    const button = await page.waitForFunction(label => [...document.querySelectorAll('button')].find(button => button.textContent.trim() === label && !button.disabled), {}, label);
+    await button.asElement().click();
+  };
+  await pressButton("Save now");
+  await notice("Could not save notes.");
+  assert.equal(fs.readFileSync(practice, "utf8"), tall);
+  assert.equal(await page.evaluate(() => navigator.userActivation.hasBeenActive), true);
+  const nativeWarning = once(page, "dialog", { signal: AbortSignal.timeout(10_000) });
+  const closing = page.close({ runBeforeUnload: true });
+  const [dialog] = await nativeWarning;
+  assert.equal(dialog.type(), "beforeunload", "failed saves must produce a native dismissal warning");
+  await dialog.dismiss(); await closing;
+  assert.ok(!page.isClosed(), "cancelling the browser close keeps the draft open");
+  await lineIncludes("Unsaved text");
+  rejectSaves = false;
+  await pressButton("Save now");
+  await notice("Saved"); await saved(practice, "Unsaved text");
+  assert.equal(await page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true }))), true, "clean documents remove the warning");
+
+  fs.writeFileSync(practice, "Other window won");
+  await replaceNote("My unsaved draft");
+  await pressButton("Save now");
+  await notice("This note changed outside this editor.");
+  assert.ok(!await page.$eval('.lh-session-notes-controls', controls => controls.textContent.includes('Save now')));
+  await pressButton("Copy draft");
+  await notice("Draft copied.");
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "My unsaved draft");
+  await pressButton("Load saved note");
+  await page.waitForSelector('textarea[aria-label="Unsaved Markdown draft"]', { visible: true });
+  await page.keyboard.press("Escape"); await lineIncludes("My unsaved draft");
+  await pressButton("Load saved note");
+  await pressButton("Replace draft with saved note");
+  await notice("Saved"); await lineIncludes("Other window won");
+  assert.equal(fs.readFileSync(practice, "utf8"), "Other window won");
+
+  // Dismissing a page despite its warning is not an acknowledged save.
+  rejectSaves = true;
+  await replaceNote("Unsaved text to discard"); await pressButton("Save now");
+  await notice("Could not save notes.");
+  const discardWarning = once(page, "dialog", { signal: AbortSignal.timeout(10_000) });
+  const closed = once(page, "close", { signal: AbortSignal.timeout(10_000) });
+  const discard = page.close({ runBeforeUnload: true });
+  const [confirmClose] = await discardWarning;
+  assert.equal(confirmClose.type(), "beforeunload");
+  await confirmClose.accept(); await Promise.all([discard, closed]);
+  assert.equal(fs.readFileSync(practice, "utf8"), "Other window won");
+  assert.deepEqual(errors, []); assert.deepEqual(forbidden, []);
+  console.log(`Session Notes: actual right panel (${Math.round(initial.width)}px; block gaps ${initial.topGap}/${initial.leftGap}/${initial.rightGap}px), host rendering and source caret offsets, tall-block anchoring, drag/clipboard/undo/IME, spacing, early save and native dirty warning, manual save/failure/conflict recovery, panel close/session switch, closed append and restoration.`);
+
+  async function replaceNote(text) {
+    await page.focus(edit); await chord("a");
+    await page.evaluate(text => navigator.clipboard.writeText(text), text);
+    await chord("v", false, ["Paste"]);
+  }
   async function dragAcrossInlineWidgets() {
     await page.$eval(heading, node => node.scrollIntoView({ block: "start" }));
     const begin = await page.$eval(heading, node => {
@@ -180,6 +284,36 @@ try {
     await page.mouse.up();
     assert.match(await page.evaluate(() => getSelection().toString()), /Inline \$x\^2\$ and `one`/, "drag selection must cross rich inline ranges in source coordinates");
   }
+  async function clickGlyph(selector, text, index, line, expected, partial = false) {
+    const target = await visible(selector);
+    await target.scrollIntoView();
+    const at = await target.evaluate((node, { text, index }) => {
+      let left = index;
+      if (!node.textContent.includes(text)) return null;
+      left += node.textContent.indexOf(text);
+      const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+      for (let glyph; (glyph = walker.nextNode());) {
+        if (left >= glyph.length) { left -= glyph.length; continue; }
+        const range = document.createRange(); range.setStart(glyph, left); range.setEnd(glyph, left + 1);
+        const rect = range.getBoundingClientRect();
+        return { x: rect.left + rect.width * .15, y: (rect.top + rect.bottom) / 2 };
+      }
+      return null;
+    }, { text, index });
+    assert.ok(at, `no rendered glyph at ${selector}:${index}`);
+    await page.mouse.click(at.x, at.y);
+    await lineIncludes(line);
+    const position = await page.evaluate(() => {
+      const selected = getSelection(), node = selected.anchorNode;
+      const line = (node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement)?.closest('.cm-line');
+      if (!line) return null;
+      const range = document.createRange(); range.selectNodeContents(line); range.setEnd(node, selected.anchorOffset);
+      return { line: line.textContent, offset: range.toString().length };
+    });
+    assert.deepEqual(position && { line: partial ? position.line.slice(0, line.length) : position.line, offset: position.offset }, { line, offset: expected },
+      `rendered glyph must map to the internal source position (${selector})`);
+  }
+
   async function codeAndAnchor() {
     await page.waitForFunction(selector => {
       const node = document.querySelector(selector);

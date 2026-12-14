@@ -15,6 +15,7 @@ function fixture() {
   const snapshots = new Map<string, NoteSnapshot>();
   const clock = new Map<() => void, number>();
   let now = 0;
+  const dirty: boolean[] = [];
   let onRead: ((id: string) => Promise<NoteSnapshot>) | undefined;
   let onSave: (() => Promise<void>) | undefined;
   const open = createDocuments({
@@ -29,14 +30,14 @@ function fixture() {
   }, scope.signal, (run, after) => {
     clock.set(run, now + after);
     return () => { clock.delete(run); };
-  });
+  }, pending => { dirty.push(pending); });
   const mount = (id: string) => {
     const note = open(id);
     let state: DocumentState;
     const close = note.observe(snapshot => { state = snapshot; });
     return { note, close, state: () => state };
   };
-  return { scope, writes, snapshots, open, mount,
+  return { scope, writes, snapshots, open, mount, dirty,
     setRead: (value: typeof onRead) => { onRead = value; }, setSave: (value: typeof onSave) => { onSave = value; },
     advance(ms: number) {
       now += ms;
@@ -81,6 +82,40 @@ test("autosave waits for 500 ms of inactivity; close flushes only its session an
   practice.close(); reopened.close(); await turn();
   assert.deepEqual(f.writes.at(-1), { id: "practice", text: "other session", expected: null });
   assert.equal(f.writes.length, 3);
+});
+
+test("early flush starts loaded saves immediately and the window stays dirty until all saves succeed", async () => {
+  const f = fixture();
+  const a = f.mount("teach"), b = f.mount("practice"); await turn();
+  const hold = deferred<void>();
+  f.setSave(() => hold.promise);
+  a.note.edit("one"); b.note.edit("two");
+  assert.deepEqual(f.dirty, [true]);
+  f.open.flushPending();
+  assert.equal(f.writes.length, 2, "loaded note writes start before a dismissal callback returns");
+  assert.equal(a.state().saving, true);
+  assert.equal(b.state().saving, true);
+  assert.deepEqual(f.dirty, [true]);
+  hold.resolve(); await turn();
+  assert.deepEqual(f.dirty, [true, false]);
+  f.advance(500); await turn();
+  assert.equal(f.writes.length, 2);
+  a.close(); b.close();
+});
+
+test("activation abort does not flush a newer draft or begin a second write after an accepted write", async () => {
+  const f = fixture();
+  const panel = f.mount("teach"); await turn();
+  const hold = deferred<void>();
+  f.setSave(() => hold.promise);
+  panel.note.edit("accepted before abort");
+  const accepted = panel.note.flush();
+  panel.note.edit("newer unsaved draft");
+  f.open.flushPending();
+  f.scope.abort();
+  hold.resolve(); await accepted;
+  f.advance(500); f.open.flushPending(); await turn();
+  assert.deepEqual(f.writes, [{ id: "teach", text: "accepted before abort", expected: null }]);
 });
 
 test("a selection is ordered with in-flight autosave and the following edit, not overwritten by either", async () => {

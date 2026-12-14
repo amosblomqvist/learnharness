@@ -14,6 +14,8 @@ export interface DocumentState {
   readonly text: string | null;
   readonly dirty: boolean;
   readonly saving: boolean;
+  readonly reloading: boolean;
+  readonly reset: number;
   readonly error: { readonly kind: "read" | "save" | "conflict"; readonly message: string } | null;
 }
 
@@ -41,20 +43,27 @@ export class NoteDocument {
   private writing: Promise<void> | null = null;
   private cancelTimer: (() => void) | null = null;
   private error: DocumentState["error"] = null;
+  private reloading = false;
+  private reset = 0;
 
   constructor(private readonly id: string, private readonly storage: NoteStorage, private readonly idle: () => void,
-    private readonly schedule: Schedule, private readonly signal: AbortSignal) {}
+    private readonly schedule: Schedule, private readonly signal: AbortSignal, private readonly changed: () => void) {}
+
+  get dirty() { return this.version !== this.saved; }
 
   private state(): DocumentState {
-    return { text: this.text, dirty: this.version !== this.saved, saving: this.writing !== null, error: this.error };
+    return { text: this.text, dirty: this.dirty, saving: this.writing !== null, reloading: this.reloading, reset: this.reset, error: this.error };
   }
 
   private publish(): void {
-    if (!this.signal.aborted) for (const listener of this.listeners) listener(this.state());
+    if (this.signal.aborted) return;
+    this.changed();
+    const state = this.state();
+    for (const listener of this.listeners) listener(state);
   }
 
   private maybeIdle(): void {
-    if (!this.listeners.size && !this.loading && !this.writing && !this.cancelTimer && this.version === this.saved) this.idle();
+    if (!this.listeners.size && !this.loading && !this.writing && !this.reloading && !this.cancelTimer && !this.dirty) this.idle();
   }
 
   observe(listener: Listener): () => void {
@@ -63,7 +72,7 @@ export class NoteDocument {
     if (!this.error) void this.load().catch(() => {});
     return () => {
       if (!this.listeners.delete(listener)) return;
-      if (this.version !== this.saved) void this.flush().catch(() => {});
+      if (this.dirty && this.error?.kind !== "conflict") void this.flush().catch(() => {});
       this.maybeIdle();
     };
   }
@@ -98,7 +107,7 @@ export class NoteDocument {
     this.text = text;
     this.version++;
     this.cancelTimer?.();
-    this.cancelTimer = this.schedule(() => { void this.flush().catch(() => {}); }, AUTOSAVE_MS);
+    this.cancelTimer = this.error?.kind === "conflict" ? null : this.schedule(() => { void this.flush().catch(() => {}); }, AUTOSAVE_MS);
     this.publish();
   }
 
@@ -114,13 +123,14 @@ export class NoteDocument {
   flush(): Promise<void> {
     this.cancelTimer?.();
     this.cancelTimer = null;
+    if (this.error?.kind === "conflict") { this.publish(); return Promise.reject(new Error(this.error.message)); }
     const target = this.version;
     if (target !== this.saved) this.requested = { version: target, text: this.text };
     const wait = (job: Promise<void>) => job.catch(error => { if (this.saved < target || target === 0) throw error; });
     if (this.writing) { this.publish(); return wait(this.writing); }
     const write = async () => {
       try {
-        await this.load();
+        if (this.text === null) await this.load();
         while (this.requested) {
           this.signal.throwIfAborted();
           const captured = this.requested;
@@ -143,9 +153,38 @@ export class NoteDocument {
         this.maybeIdle();
       }
     };
-    this.writing = Promise.resolve().then(write);
+    let start!: () => void;
+    const job = new Promise<void>((resolve, reject) => { start = () => { void write().then(resolve, reject); }; });
+    this.writing = job;
     this.publish();
-    return wait(this.writing);
+    // Start the SDK call in this turn for an already loaded note. In a page
+    // dismissal callback even initial dispatch is best-effort, not a drain.
+    start();
+    return wait(job);
+  }
+
+  async loadSaved(draft: string): Promise<void> {
+    if (this.error?.kind !== "conflict" || this.reloading || this.writing || this.text !== draft) return;
+    const version = this.version;
+    this.reloading = true;
+    this.publish();
+    try {
+      const snapshot = await this.storage.read(this.id);
+      this.signal.throwIfAborted();
+      if (this.version !== version) return; // A later edit/append was not confirmed for replacement.
+      this.text = snapshot.text;
+      this.revision = snapshot.revision;
+      this.saved = version;
+      this.requested = null;
+      this.error = null;
+      this.reset++;
+    } catch (error) {
+      this.error = { kind: "conflict", message: `${CONFLICT_MESSAGE} Could not load the saved note: ${message(error)}` };
+    } finally {
+      this.reloading = false;
+      this.publish();
+      this.maybeIdle();
+    }
   }
 
   stop(): void {
@@ -155,18 +194,29 @@ export class NoteDocument {
   }
 }
 
-export function createDocuments(storage: NoteStorage, signal: AbortSignal, schedule = scheduleTimeout) {
+export function createDocuments(storage: NoteStorage, signal: AbortSignal, schedule = scheduleTimeout, dirtyChanged?: (dirty: boolean) => void) {
   const documents = new Map<string, NoteDocument>();
+  let dirty = false;
+  function changed() {
+    const next = Array.from(documents.values()).some(document => document.dirty);
+    if (dirty !== next) { dirty = next; dirtyChanged?.(dirty); }
+  }
   signal.addEventListener("abort", () => {
     for (const document of documents.values()) document.stop();
     documents.clear();
   }, { once: true });
-  return (id: string) => {
+  function open(id: string) {
     signal.throwIfAborted();
     const existing = documents.get(id);
     if (existing) return existing;
-    const document = new NoteDocument(id, storage, () => { if (documents.get(id) === document) documents.delete(id); }, schedule, signal);
+    const document = new NoteDocument(id, storage, () => { if (documents.get(id) === document) documents.delete(id); }, schedule, signal, changed);
     documents.set(id, document);
     return document;
-  };
+  }
+  return Object.assign(open, {
+    flushPending() {
+      if (signal.aborted) return;
+      for (const document of documents.values()) if (document.dirty) void document.flush().catch(() => {});
+    },
+  });
 }

@@ -15,10 +15,11 @@ test("maps parsed heading, inline code/math, display math, Mermaid and table to 
   }
 });
 
-test("recognizes longer fences and leaves unfinished fences, escapes, and references out of detached widgets", () => {
+test("recognizes longer fences and leaves unfinished fences and contextual references as source", () => {
   assert.deepEqual(renderSpans("```ts\nunfinished"), []);
   assert.deepEqual(renderSpans("$$\na^2"), []);
-  assert.deepEqual(renderSpans("Escaped \\$5 and unclosed $x"), []);
+  assert.deepEqual(renderSpans("Escaped \\$5 and unclosed $x").map(span => span.source), ["\\$"]);
+  assert.deepEqual(renderSpans("Unclosed \\(x and \\[y"), []);
   assert.deepEqual(renderSpans("# [a][ref]\n\n[ref]: https://example.test/"), []);
   const text = "````text\n```\na\n```\n````";
   assert.deepEqual(renderSpans(text).map(span => span.source), [text]);
@@ -30,4 +31,34 @@ test("retains nested spans for local reveal without rendering them twice in the 
   assert.equal(heading.source, text);
   assert.equal(heading.children[0]?.source, "**weight and $x$**");
   assert.equal(heading.children[0]?.children[0]?.source, "$x$");
+});
+
+test("maps glyph boundaries inside headings, code rows and GFM cells, not onto Markdown punctuation", () => {
+  const text = "# Proof **heading** &alpha;\n\n```ts\n  const answer = 42;\n```\n\n| Key | Value |\n|---|---|\n| Proof | 42 |";
+  const [heading, code, table] = renderSpans(text);
+  const name = heading?.caret?.text[0];
+  assert.equal(name?.value, "Proof heading α");
+  assert.equal(name?.offsets[10], text.indexOf("heading") + 4);
+  assert.equal(name?.offsets[14], text.indexOf("&alpha;"));
+  assert.equal(code?.caret?.text[0]?.offsets[15], text.indexOf("="));
+  assert.equal(table?.caret?.text[3]?.offsets[1], text.lastIndexOf("42") + 1);
+});
+
+test("keeps complete legacy math, escapes, entities, multiline code and image source exactly", () => {
+  const text = String.raw`Legacy \(a+b\), &alpha;, \* escaped, ![alt](https://example.test/image.png).` +
+    "\n\n`line\nspan`\n\n" + String.raw`\[x^2\]`;
+  assert.deepEqual(renderSpans(text).map(span => [span.block, text.slice(span.from, span.to)]), [
+    [false, String.raw`\(a+b\)`], [false, "&alpha;"], [false, String.raw`\*`],
+    [false, "![alt](https://example.test/image.png)"], [false, "`line\nspan`"], [true, String.raw`\[x^2\]`],
+  ]);
+  assert.deepEqual(renderSpans("`\\(literal\\)`\n\n[link](https://example.test/\\(url\\))").map(span => span.source), [
+    "`\\(literal\\)`", "[link](https://example.test/\\(url\\))",
+  ]);
+});
+
+test("opening a list or quote leaves its untouched inline children available for rendering", () => {
+  const text = "> Quote **bold** and $x$.\n>\n> - Second `part` with **more**.";
+  const quote = renderSpans(text)[0];
+  assert.equal(quote?.block, true);
+  assert.deepEqual(quote?.children.map(child => child.source), ["**bold**", "$x$", "`part`", "**more**"]);
 });

@@ -80,8 +80,18 @@ test("a second frontend retains its editable dirty draft across close/reopen wit
   assert.equal(snapshot?.text, "second window\n\nselected passage");
   assert.equal(snapshot?.dirty, true);
   assert.equal((await store.read("teach")).text, "first window");
+  await second.loadSaved("wrong draft");
+  assert.equal(snapshot?.dirty, true, "discard only the draft confirmed by the user");
+  await second.loadSaved("second window\n\nselected passage");
+  assert.equal(snapshot?.text, "first window");
+  assert.equal(snapshot?.dirty, false);
+  assert.equal(snapshot?.error, null);
+  assert.equal(snapshot?.reset, 1);
+  assert.equal((await store.read("teach")).text, "first window", "loading the saved revision must not write");
+  second.edit("first window with a new edit");
+  await second.flush();
+  assert.equal((await store.read("teach")).text, "first window with a new edit");
   offAgain();
-  await assert.rejects(second.flush(), /changed outside this editor/);
 });
 
 test("refuses unsafe names, unsaved targets, invalid requests and unreadable text without creating or replacing notes", async t => {

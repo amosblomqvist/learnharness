@@ -6,6 +6,7 @@ import { math } from "micromark-extension-math";
 
 type MarkdownNode = {
   type: string;
+  value?: string;
   children?: MarkdownNode[];
   position?: { start: { offset?: number }; end: { offset?: number } };
 };
@@ -16,6 +17,13 @@ export interface RenderSpan {
   readonly block: boolean;
   readonly source: string;
   readonly children: readonly RenderSpan[];
+  readonly caret?: { readonly kind: "heading" | "table" | "code" | "container"; readonly text: readonly CaretText[] };
+}
+
+export interface CaretText {
+  readonly value: string;
+  /** One source offset per UTF-16 boundary in value. */
+  readonly offsets: readonly number[];
 }
 
 // The root typecheck also sees the app's micromark token augmentations. Its
@@ -24,7 +32,7 @@ const options: Options = {
   extensions: [gfm(), math({ singleDollarTextMath: true })] as unknown as Options["extensions"],
   mdastExtensions: [gfmFromMarkdown(), mathFromMarkdown()],
 };
-const inline = new Set(["inlineCode", "inlineMath", "emphasis", "strong", "delete", "link"]);
+const inline = new Set(["inlineCode", "inlineMath", "emphasis", "strong", "delete", "link", "image"]);
 const contextual = new Set(["linkReference", "imageReference", "footnoteReference", "footnoteDefinition", "definition"]);
 const dependsOnContext = (node: MarkdownNode): boolean => contextual.has(node.type) || !!node.children?.some(dependsOnContext);
 
@@ -34,6 +42,64 @@ function completeFence(source: string, type: "code" | "math"): boolean {
   if (!opener) return type === "code"; // Indented code has no closing fence.
   const closer = /^ {0,3}(`{3,}|~{3,}|\${2,})[\t ]*$/.exec(lines.at(-1) ?? "")?.[1];
   return lines.length > 1 && !!closer && closer[0] === opener[0] && closer.length >= opener.length;
+}
+
+const specialCharacters = /\\[!-\/:-@[-`{-~]|&(?:[a-zA-Z][a-zA-Z0-9]{0,30}|#\d{1,7}|#[xX][0-9a-fA-F]{1,6});/g;
+const opaque = new Set(["inlineCode", "code", "inlineMath", "math", "html", "image", ...contextual]);
+function entitiesAndEscapes(source: string) {
+  return Array.from(source.matchAll(specialCharacters), match => {
+    const raw = match[0];
+    const value = raw.startsWith("\\") ? raw.slice(1) : fromMarkdown(raw).children[0];
+    const decoded = typeof value === "string" ? value : value?.type === "paragraph" && value.children[0]?.type === "text" ? value.children[0].value : raw;
+    return { from: match.index, to: match.index + raw.length, value: decoded === raw ? null : decoded };
+  });
+}
+
+function spelling(text: string, node: MarkdownNode): CaretText {
+  let value = "";
+  const offsets: number[] = [];
+  // Between visible runs, prefer the next glyph over an intervening marker.
+  function insert(string: string, from: number, to: number) {
+    if (!string) return;
+    offsets.length = value.length;
+    for (let i = 0; i < string.length; i++) offsets.push(from + Math.floor(i * (to - from) / string.length));
+    value += string;
+    offsets[value.length] = to;
+  }
+  function walk(part: MarkdownNode) {
+    const from = part.position?.start.offset, to = part.position?.end.offset;
+    if (from === undefined || to === undefined) return;
+    const raw = text.slice(from, to);
+    if (part.type === "text") {
+      let i = 0;
+      for (const token of entitiesAndEscapes(raw)) {
+        if (token.value === null) continue;
+        insert(raw.slice(i, token.from), from + i, from + token.from);
+        insert(token.value, from + token.from, from + token.to);
+        i = token.to;
+      }
+      if (i < raw.length) insert(raw.slice(i), from + i, to);
+    } else if (part.type === "inlineCode" && part.value !== undefined) {
+      const marker = /^`+/.exec(raw)?.[0].length ?? 0;
+      const interior = raw.slice(marker, -marker);
+      const trim = interior.length > part.value.length && /^[ \n]/.test(interior) ? 1 : 0;
+      insert(part.value, from + marker + trim, from + marker + trim + part.value.length);
+    } else part.children?.forEach(walk);
+  }
+  walk(node);
+  return { value, offsets };
+}
+
+function codeRows(text: string, node: MarkdownNode, from: number, to: number): CaretText[] {
+  const lines = text.slice(from, to).split("\n");
+  const values = (node.value ?? "").split("\n");
+  if (/^ {0,3}(?:`{3,}|~{3,})/.test(lines[0] ?? "")) from += (lines.shift()?.length ?? 0) + 1;
+  return values.map((value, i) => {
+    const line = lines[i] ?? "";
+    const start = from + (value ? Math.max(0, line.indexOf(value)) : line.length);
+    from += line.length + 1;
+    return { value, offsets: Array.from({ length: value.length + 1 }, (_, x) => start + x) };
+  });
 }
 
 /** Parse the whole note for context. Decorate only spans that can be sent to a
@@ -46,19 +112,79 @@ export function renderSpans(text: string): RenderSpan[] {
     const to = node.position?.end.offset;
     if (from === undefined || to === undefined || from === to) return [];
     const localSource = text.slice(from, to);
-    if (inline.has(node.type)) {
-      if (localSource.includes("\n") || dependsOnContext(node)) return [];
-      return [{ from, to, source: localSource, block: false, children: node.children?.flatMap(child => collect(child, false)) ?? [] }];
+    if (node.type === "text") {
+      return entitiesAndEscapes(localSource).flatMap(token => token.value === null || /^\\[()[\]]$/.test(localSource.slice(token.from, token.to)) ? []
+        : [{ from: from + token.from, to: from + token.to, source: localSource.slice(token.from, token.to), block: false, children: [] }]);
     }
-    if (!topLevel) return [];
-    const children = node.type === "paragraph" || node.type === "heading" ? node.children?.flatMap(child => collect(child, false)) ?? [] : [];
+    if (contextual.has(node.type)) return [];
+    const children = node.children?.flatMap(child => collect(child, false)) ?? [];
+    if (inline.has(node.type)) {
+      if ((localSource.includes("\n") && node.type !== "inlineCode") || dependsOnContext(node)) return children;
+      return [{ from, to, source: localSource, block: false, children }];
+    }
+    if (!topLevel) return children;
     const blockFrom = from === 0 ? 0 : text.lastIndexOf("\n", from - 1) + 1;
     const nextBreak = text.indexOf("\n", to);
     const blockTo = nextBreak === -1 ? text.length : nextBreak;
     const source = text.slice(blockFrom, blockTo);
     const block = node.type === "code" || node.type === "math" ? completeFence(source, node.type)
       : ["heading", "table", "thematicBreak", "list", "blockquote"].includes(node.type);
-    return block && !dependsOnContext(node) ? [{ from: blockFrom, to: blockTo, block: true, source, children }] : children;
+    if (!block || dependsOnContext(node)) return children;
+    const caret = node.type === "heading" ? { kind: "heading" as const, text: [spelling(text, node)] }
+      : node.type === "table" ? { kind: "table" as const, text: node.children?.flatMap(row => row.children?.map(cell => spelling(text, cell)) ?? []) ?? [] }
+      : node.type === "code" ? { kind: "code" as const, text: codeRows(text, node, blockFrom, blockTo) }
+      : node.type === "list" || node.type === "blockquote" ? { kind: "container" as const, text: [spelling(text, node)] } : undefined;
+    return [{ from: blockFrom, to: blockTo, block: true, source, children, caret }];
   }
-  return document.children.flatMap(node => collect(node, true));
+  const protectedRanges: { from: number; to: number }[] = [];
+  function protect(node: MarkdownNode) {
+    const from = node.position?.start.offset, to = node.position?.end.offset;
+    if (opaque.has(node.type) && from !== undefined && to !== undefined) protectedRanges.push({ from, to });
+    else {
+      node.children?.forEach(protect);
+      if (node.type === "link" && to !== undefined) {
+        const labelEnd = node.children?.at(-1)?.position?.end.offset;
+        if (labelEnd !== undefined) protectedRanges.push({ from: labelEnd, to });
+      }
+    }
+  }
+  protect(document);
+  // Legacy delimiters are recognized by the host but not by the mdast math
+  // extension. Only take complete pairs outside native literal/math ranges.
+  // Feed the original source to the host, never persist the projection.
+  const legacy: RenderSpan[] = [];
+  const escaped = (offset: number) => {
+    let count = 0; while (offset > 0 && text[--offset] === "\\") count++;
+    return count % 2 !== 0;
+  };
+  const overlaps = (span: { from: number; to: number }, from: number, to: number) => span.from < to && from < span.to;
+  for (const open of text.matchAll(/\\[([]/g)) {
+    const from = open.index;
+    if (from < (legacy.at(-1)?.to ?? 0) || escaped(from) || protectedRanges.some(range => overlaps(range, from, from + 2))) continue;
+    const display = open[0] === "\\[";
+    const close = display ? "\\]" : "\\)";
+    const lineStart = text.lastIndexOf("\n", from - 1) + 1;
+    const blank = /\n[\t ]*\n/.exec(text.slice(from + 2));
+    const limit = Math.min(blank ? from + 2 + blank.index : text.length, protectedRanges.find(range => range.from > from)?.from ?? text.length);
+    let end = text.indexOf(close, from + 2);
+    while (end >= 0 && end < limit && escaped(end)) end = text.indexOf(close, end + 2);
+    if (end < 0 || end >= limit || !text.slice(from + 2, end).trim()) continue;
+    const to = end + 2;
+    const lineEnd = text.indexOf("\n", to);
+    const blockTo = lineEnd < 0 ? text.length : lineEnd;
+    if (display && (lineStart !== from || text.slice(to, blockTo).trim())) continue;
+    legacy.push({ from, to: display ? blockTo : to, source: text.slice(from, display ? blockTo : to), block: display, children: [] });
+  }
+  function merge(spans: RenderSpan[], additions: RenderSpan[]): RenderSpan[] {
+    if (!additions.length) return spans;
+    const enclosed = new Set<RenderSpan>();
+    const result = spans.flatMap<RenderSpan>(span => {
+      const inside = additions.filter(extra => span.from <= extra.from && extra.to <= span.to && !extra.block);
+      if (additions.some(extra => overlaps(span, extra.from, extra.to) && !inside.includes(extra))) return [];
+      inside.forEach(extra => enclosed.add(extra));
+      return [{ ...span, children: merge([...span.children], inside) }];
+    });
+    return result.concat(additions.filter(extra => !enclosed.has(extra))).sort((a, b) => a.from - b.from);
+  }
+  return merge(document.children.flatMap(node => collect(node, true)), legacy);
 }

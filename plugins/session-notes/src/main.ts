@@ -6,6 +6,27 @@ import type { NoteSnapshot, SaveResult } from "./storage.ts";
 const sessions = ["teaching", "practice"] as const;
 const icon = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="3" width="15" height="18" rx="2"/><path d="M3 7h4M3 12h4M3 17h4M10 8h6M10 12h6M10 16h3"/></svg>';
 
+function draftDialog(ui: PluginUi, note: NoteDocument, draft: string, signal: AbortSignal, load: boolean) {
+  const title = load ? "Load saved note?" : "Copy unsaved draft";
+  const dialog = ui.openDialog({ title, content(container, childSignal) {
+    const doc = container.ownerDocument;
+    const body = doc.createElement("div"); body.className = "lh-session-notes-recovery";
+    const heading = doc.createElement("h2"); heading.textContent = title;
+    const description = doc.createElement("p");
+    description.textContent = load ? "Copy anything you want to keep. Loading the saved note replaces only this unsaved draft; it does not write to the file."
+      : "Clipboard access was unavailable. Select and copy the draft below.";
+    const source = doc.createElement("textarea"); source.readOnly = true; source.value = draft;
+    source.setAttribute("aria-label", "Unsaved Markdown draft");
+    body.append(heading, description, source);
+    if (load) ui.mountButton(body, { label: "Replace draft with saved note", variant: "destructive", onClick() {
+      dialog.dispose();
+      return note.loadSaved(draft);
+    } }, { signal: childSignal });
+    container.append(body);
+    return () => body.remove();
+  } }, { signal });
+}
+
 function mountNotes(container: HTMLElement, ui: PluginUi, note: NoteDocument, signal: AbortSignal) {
   if (signal.aborted) return;
   const doc = container.ownerDocument;
@@ -22,32 +43,58 @@ function mountNotes(container: HTMLElement, ui: PluginUi, note: NoteDocument, si
   root.append(surface, status);
   container.append(root);
   let editor: ReturnType<typeof mountEditor> | undefined;
-  let retry: PluginWidgetHandle<PluginButtonProps> | undefined;
+  controls.className = "lh-session-notes-controls";
+  const buttons = new Map<string, PluginWidgetHandle<PluginButtonProps>>();
+  let reset = 0;
   let disposed = false;
+  let copied: string | null = null;
+  let current: DocumentState;
+  const button = (label: string, disabled: boolean, onClick: PluginButtonProps["onClick"]) => {
+    const existing = buttons.get(label);
+    if (existing) existing.update({ disabled, onClick });
+    else buttons.set(label, ui.mountButton(controls, { label, disabled, onClick, variant: "outline", size: "sm" }, { signal }));
+  };
   const update = (state: DocumentState) => {
     if (signal.aborted || disposed) return;
+    current = state;
+    if (reset !== state.reset) { editor?.dispose(); editor = undefined; reset = state.reset; }
     if (state.text !== null) {
       if (editor) editor.update(state.text);
       else editor = mountEditor(surface, ui, state.text, signal, text => note.edit(text));
     }
-    const notice = state.error ? `${state.error.kind === "conflict" ? "" : state.error.kind === "read" ? "Could not open notes. " : "Could not save notes. "}${state.error.message}`
-      : state.text === null ? "Loading notes…" : "";
+    const error = state.error;
+    const conflict = error?.kind === "conflict";
+    const notice = state.reloading ? "Loading the saved note…"
+      : state.saving ? "Saving…"
+      : conflict ? (copied !== null && copied === state.text ? `Draft copied. ${error.message}` : error.message)
+      : error ? `${error.kind === "read" ? "Could not open notes." : "Could not save notes."} ${error.message}`
+      : state.text === null ? "Loading notes…" : state.dirty ? "Unsaved changes" : "Saved";
     if (feedback.textContent !== notice) feedback.textContent = notice;
-    status.hidden = !notice;
-    status.classList.toggle("lh-session-notes-error", !!state.error);
-    if (state.error) {
-      if (!retry) retry = ui.mountButton(controls, { label: "Retry", variant: "outline", size: "sm", disabled: state.saving, onClick() {
-        return note.flush().catch(() => { /* The same panel displays the inline error. */ });
-      } }, { signal });
-      else retry.update({ disabled: state.saving });
-    } else if (retry) { retry.dispose(); retry = undefined; }
+    status.classList.toggle("lh-session-notes-error", !!error && !state.saving && !state.reloading);
+    const labels = conflict ? ["Copy draft", "Load saved note"] : error?.kind === "read" ? ["Retry load"] : ["Save now"];
+    for (const [label, handle] of buttons) if (!labels.includes(label)) { handle.dispose(); buttons.delete(label); }
+    if (conflict && state.text !== null) {
+      const draft = state.text;
+      button("Copy draft", state.reloading, async () => {
+        try {
+          const clipboard = doc.defaultView?.navigator.clipboard;
+          if (!clipboard) throw new Error("Clipboard unavailable");
+          await clipboard.writeText(draft);
+          if (!signal.aborted) { copied = draft; update(current); }
+        } catch { if (!signal.aborted) draftDialog(ui, note, draft, signal, false); }
+      });
+      button("Load saved note", state.reloading, () => draftDialog(ui, note, draft, signal, true));
+    } else button(error?.kind === "read" ? "Retry load" : "Save now", state.saving || (!error && !state.dirty), () =>
+      note.flush().catch(() => { /* Inline feedback reports the failure. */ }));
   };
   const off = note.observe(update);
   const dispose = () => {
     if (disposed) return;
     disposed = true;
     signal.removeEventListener("abort", dispose);
-    editor?.dispose(); retry?.dispose(); root.remove();
+    editor?.dispose();
+    for (const button of buttons.values()) button.dispose();
+    root.remove();
     off();
   };
   signal.addEventListener("abort", dispose, { once: true });
@@ -55,14 +102,26 @@ function mountNotes(container: HTMLElement, ui: PluginUi, note: NoteDocument, si
 }
 
 export function activate(ctx: PluginFrontendContext): void {
-  const document = createDocuments({
+  const beforeUnload = (event: BeforeUnloadEvent) => {
+    notes.flushPending();
+    event.preventDefault();
+    event.returnValue = true;
+  };
+  const notes = createDocuments({
     read: sessionId => ctx.call<NoteSnapshot>("read-note", { sessionId }),
     save: (sessionId, text, expected) => ctx.call<SaveResult>("save-note", { sessionId, text, expected }),
-  }, ctx.signal);
+  }, ctx.signal, undefined, dirty => {
+    if (dirty) window.addEventListener("beforeunload", beforeUnload);
+    else window.removeEventListener("beforeunload", beforeUnload);
+  });
+  const earlyFlush = () => { if (document.visibilityState === "hidden") notes.flushPending(); };
+  document.addEventListener("visibilitychange", earlyFlush, { signal: ctx.signal });
+  window.addEventListener("pagehide", notes.flushPending, { signal: ctx.signal });
+  ctx.cleanup(() => window.removeEventListener("beforeunload", beforeUnload));
   const panel = ctx.registerSidePanel({
     id: "notes", title: "Notes",
     mount(container, context) {
-      if (context.surface === "session") return mountNotes(container, ctx.ui, document(context.sessionId), context.signal);
+      if (context.surface === "session") return mountNotes(container, ctx.ui, notes(context.sessionId), context.signal);
     },
   });
   ctx.registerAction({
@@ -72,6 +131,6 @@ export function activate(ctx: PluginFrontendContext): void {
   });
   ctx.placeAction({ id: "open-notes", actionId: "open-notes", location: "top-bar", sessions: [...sessions] });
   ctx.registerSelectionAction({ id: "add-to-notes", name: "Add to Notes", icon,
-    run: selection => document(selection.sessionId).append(selection.text),
+    run: selection => notes(selection.sessionId).append(selection.text),
   });
 }

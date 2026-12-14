@@ -31,6 +31,11 @@
 }
 
 .lh-session-notes .lh-notes-block { min-width: 0; white-space: normal; }
+/* Blank Markdown lines already give separate blocks breathing room. */
+.lh-session-notes .lh-notes-block .lh-prose > :first-child { margin-block-start: 0; }
+.lh-session-notes .lh-notes-block .lh-prose > :last-child { margin-block-end: 0; }
+/* These renderer wells have their own external margins as well. */
+.lh-session-notes .lh-notes-block :is(.katex-display, [data-streamdown="code-block"]) { margin-block: 0; }
 .lh-session-notes .lh-notes-inline {
   display: inline;
   white-space: normal;
@@ -43,7 +48,7 @@
   display: contents;
 }
 
-.lh-session-notes-status:not([hidden]) {
+.lh-session-notes-status {
   display: flex;
   align-items: start;
   gap: .5rem;
@@ -54,3 +59,10 @@
 }
 .lh-session-notes-status p { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .lh-session-notes-error p { color: var(--destructive); }
+.lh-session-notes-controls { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .25rem; }
+.lh-session-notes-recovery { display: grid; gap: .75rem; padding: 1.25rem; }
+.lh-session-notes-recovery h2 { font-weight: 600; }
+.lh-session-notes-recovery textarea {
+  width: 100%; min-height: 9rem; padding: .5rem; border: 1px solid var(--border);
+  font-family: var(--font-mono); background: var(--background); color: var(--foreground);
+}
