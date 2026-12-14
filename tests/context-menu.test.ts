@@ -84,7 +84,7 @@ it("the real app window (main.cjs createWindow) pops the menu for a misspelled w
 	}
 	const app = Object.assign(new EventEmitter(), {
 		isPackaged: true, name: "LearnHarness", setName() {},
-		getPath: () => "/fixture/user-data", setPath() {},
+		getPath: () => "/fixture/user-data", setPath() {}, setAppLogsPath() {},
 		requestSingleInstanceLock: () => false, quit() {}, whenReady: async () => {},
 	});
 	const electron = {

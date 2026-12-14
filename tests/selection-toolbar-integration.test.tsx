@@ -33,7 +33,7 @@ function selectionDom(dom: ReturnType<typeof parseHTML>) {
 	let selected: ReturnType<typeof range> | null = null;
 	const selection = { get rangeCount() { return selected ? 1 : 0; }, get isCollapsed() { return !selected; }, getRangeAt() { return selected!; }, removeAllRanges() { selected = null; } };
 	Object.assign(dom.window, { getSelection: () => selection });
-	Object.assign(doc, { createRange: () => range() });
+	Object.defineProperty(doc, "createRange", { configurable: true, value: () => range() }); // installModalDom defines it read-only
 	const old = globalThis.getComputedStyle;
 	const style = (element: Element) => ({ ...old(element), overflowX: "visible", overflowY: "visible", userSelect: "text" });
 	Object.assign(globalThis, { getComputedStyle: style, NodeFilter: { ...globalThis.NodeFilter, SHOW_TEXT: 4 } });

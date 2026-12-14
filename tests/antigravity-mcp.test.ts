@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { request } from "node:http";
 import test from "node:test";
-import type { AgentTool, AgentToolCallOutcome, AgentToolUpdateCallback } from "@earendil-works/pi-agent-core";
+import type { AgentToolCallOutcome, AgentToolUpdateCallback } from "@earendil-works/pi-agent-core";
+import type { AnyAgentTool } from "../src/agent/tool-execute.ts";
 import type { AssistantMessage, JsonObject } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 
@@ -58,7 +59,7 @@ async function listTools(server: DirectMcpServer): Promise<Response> {
 	});
 }
 
-async function activate(server: DirectMcpServer, tools: AgentTool<any>[], handlers: DirectMcpCallbacks): Promise<void> {
+async function activate(server: DirectMcpServer, tools: AnyAgentTool[], handlers: DirectMcpCallbacks): Promise<void> {
 	const response = await listTools(server);
 	assert.equal(response.status, 200);
 	const listed = (await response.json()).result.tools;
@@ -67,7 +68,7 @@ async function activate(server: DirectMcpServer, tools: AgentTool<any>[], handle
 	server.beginTurn(tools, handlers);
 }
 
-function tool(name: string, execute: AgentTool<any>["execute"]): AgentTool<any> {
+function tool(name: string, execute: AnyAgentTool["execute"]): AnyAgentTool {
 	return { name, label: name, description: name, parameters: Type.Object({}), execute };
 }
 
@@ -80,7 +81,7 @@ test("opt-in MCP diagnostics aggregate admission and call outcomes without raw p
 	process.env.LH_AGY_DIAGNOSTICS = "1";
 	let server: DirectMcpServer | undefined;
 	try {
-		const fixture: AgentTool<any> = { ...tool("DO_NOT_LOG_REGISTERED_NAME", async () => ok), parameters: Type.Object({ count: Type.Number({ description: "DO_NOT_LOG_SCHEMA_DESCRIPTION" }) }) };
+		const fixture: AnyAgentTool = { ...tool("DO_NOT_LOG_REGISTERED_NAME", async () => ok), parameters: Type.Object({ count: Type.Number({ description: "DO_NOT_LOG_SCHEMA_DESCRIPTION" }) }) };
 		server = await createDirectMcpServer([fixture]);
 		await activate(server, [fixture], callbacks());
 		assert.equal((await rpc(server).call(fixture.name, { count: 1 })).isError, false);
@@ -344,7 +345,7 @@ test("authenticated oversized MCP bodies are rejected before tool execution", { 
 test("direct MCP uses native argument preparation, validation, hooks and result semantics", async () => {
 	const calls: string[] = [];
 	const outcomes: AgentToolCallOutcome[] = [];
-	const fixture: AgentTool<any> = {
+	const fixture: AnyAgentTool = {
 		name: "fixture", label: "fixture", description: "fixture",
 		parameters: Type.Object({ count: Type.Number() }),
 		prepareArguments: (args: unknown) => {

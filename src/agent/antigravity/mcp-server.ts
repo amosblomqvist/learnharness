@@ -1,11 +1,11 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import type { AnyAgentTool } from "../tool-execute.ts";
 import * as http from "node:http";
 import type { AddressInfo } from "node:net";
 
 import {
 	runToolCall,
 	type AgentContext,
-	type AgentTool,
 	type AgentToolCallOutcome,
 	type AgentToolResult,
 	type ToolCallHooks,
@@ -53,14 +53,14 @@ export type DirectMcpServer = {
 	/** Wait for the native client to fetch this server's exact tool list during setup. */
 	waitForToolList(signal: AbortSignal, timeoutMs?: number): Promise<void>;
 	/** Admit exactly one app run per server/token, after successful tool discovery. */
-	beginTurn(tools: readonly AgentTool<any, any>[], callbacks: DirectMcpCallbacks): void;
+	beginTurn(tools: readonly AnyAgentTool[], callbacks: DirectMcpCallbacks): void;
 	/** Revoke admission immediately, cancel calls and await settlement of started tool events. */
 	endTurn(): Promise<void>;
 	close(): Promise<void>;
 };
 
 interface Turn {
-	tools: ReadonlyMap<string, AgentTool<any, any>>;
+	tools: ReadonlyMap<string, AnyAgentTool>;
 	callbacks: DirectMcpCallbacks;
 	controller: AbortController;
 	accepting: boolean;
@@ -86,7 +86,7 @@ function toMcpContent(block: TextContent | ImageContent): CallToolResult["conten
 	}
 }
 
-function toMcpTool(tool: AgentTool<any, any>): McpTool {
+function toMcpTool(tool: AnyAgentTool): McpTool {
 	return {
 		name: tool.name,
 		description: tool.description,
@@ -129,7 +129,7 @@ function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
 
 async function executeToolCall(
 	turn: Turn,
-	tool: AgentTool<any, any>,
+	tool: AnyAgentTool,
 	toolCall: ToolCall,
 	signal: AbortSignal,
 ): Promise<AgentToolCallOutcome> {
@@ -146,7 +146,7 @@ async function executeToolCall(
 		// healing, validation, hook, error, duration and result-override rules.
 		// Guard execute and hook entry too: abortion may happen at an await
 		// inside that runner, not just before we invoke it.
-		const guardedTool: AgentTool<any, any> = {
+		const guardedTool: AnyAgentTool = {
 			...tool,
 			...(tool.prepareArguments ? { prepareArguments: (args: unknown) => tool.prepareArguments!(args) } : {}),
 			execute: (...args) => {
@@ -271,7 +271,7 @@ function sendJson(res: http.ServerResponse, status: number, payload: unknown): b
  * a reliable model-issued batch boundary, so queued calls cannot be treated
  * as sibling calls after a clean stop.
  */
-export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[]): Promise<DirectMcpServer> {
+export async function createDirectMcpServer(tools: readonly AnyAgentTool[]): Promise<DirectMcpServer> {
 	const authorization = `Bearer ${randomBytes(TOKEN_BYTES).toString("hex")}`;
 	const expected = Buffer.from(authorization);
 	// Snapshot the precise wire registry once. The native client discovers it

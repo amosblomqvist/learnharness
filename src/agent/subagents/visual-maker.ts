@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import type { AgentEvent, AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
+import type { AnyAgentTool } from "../tool-execute.ts";
+import type { AgentEvent, AgentMessage } from "@earendil-works/pi-agent-core";
 import { createAppAgent } from "../app-agent.ts";
 import type { AssistantMessage, Message, Tool, ToolResultMessage, Usage } from "@earendil-works/pi-ai";
 import { normalizeContext } from "@earendil-works/pi-ai";
@@ -372,7 +373,7 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 			opts.abortSignal?.throwIfAborted();
 			const acpSessionKey = `visual-maker:${sessionId}`;
 			const labels = { write_svg: "Write SVG", edit_svg: "Edit SVG", render_svg: "Render SVG", ...(pdf ? { crop_page: "Crop Page" } : {}) };
-			const agentTools: AgentTool<any, any>[] = Object.entries(labels).map(([name, label]) => ({
+			const agentTools: AnyAgentTool[] = Object.entries(labels).map(([name, label]) => ({
 				...tools[name]!, label,
 				execute: async (_id, args: Record<string, unknown>) => {
 					const outcome = await executeTool(name, args ?? {});

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import type { AgentEvent, AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
+import type { AnyAgentTool } from "../tool-execute.ts";
+import type { AgentEvent, AgentMessage } from "@earendil-works/pi-agent-core";
 import { createAppAgent } from "../app-agent.ts";
 import type { AssistantMessage, Message, ToolResultMessage, Usage, Tool } from "@earendil-works/pi-ai";
 import { normalizeContext } from "@earendil-works/pi-ai";
@@ -296,7 +297,7 @@ export async function runPdfReaderAgent(
 			opts.abortSignal?.throwIfAborted();
 			const acpSessionKey = `pdf-reader:${sessionId}`;
 			const labels = { pdf_info: "PDF Info", pdf_extract: "PDF Extract", pdf_search: "PDF Search", pdf_render: "PDF Render" };
-			const agentTools: AgentTool<any, any>[] = Object.entries(labels).map(([name, label]) => ({
+			const agentTools: AnyAgentTool[] = Object.entries(labels).map(([name, label]) => ({
 				...tools[name]!, label,
 				execute: async (_id, args: Record<string, unknown>) => {
 					const outcome = await executeTool(name, args ?? {});

@@ -607,7 +607,8 @@ test("native phase handoff changes both append and registered MCP tools via resu
 	} finally { await closeLiveAcpSession(chatId); }
 });
 
-test("owned POSIX ACP group retirement waits for its worker", { skip: process.platform === "win32", timeout: 7000 }, async () => {
+test("owned POSIX ACP group retirement waits for its worker", { timeout: 7000 }, async () => {
+	if (process.platform === "win32") return;
 	// Synthetic detached supervisor reaps its worker on SIGTERM. Both
 	// are new child processes; no installed CLI or existing process used.
 	const supervisor = spawn(process.execPath, ["-e", `

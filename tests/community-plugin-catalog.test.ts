@@ -699,12 +699,18 @@ test("staged publication rolls back the old build if state commit fails", t => {
 	assert.deepEqual(fs.readdirSync(path.join(dir, "dist")), ["old.txt"], "failed removal restores the build");
 });
 
+/** A fresh Node process: no cached backend module and no record of loaded plugin backends. */
+function freshProcess(backendPath: string) {
+	delete createRequire(import.meta.url).cache[backendPath];
+	(globalThis as { __lhLoadedPluginBackends?: Map<string, string> }).__lhLoadedPluginBackends?.clear();
+}
+
 async function readyToStage(t: TestContext, enabled = false) {
 	const f = fixture(t);
 	await f.host.setCommunityEnabled(true);
 	assert.equal((await f.install()).status, 200);
 	if (enabled) await f.host.setEnabled(id, true);
-	const dist = path.join(f.directory, id, "dist"), data = path.join(f.directory, id, "data", "keep.txt");
+	const dist = path.join(f.directory, id, "dist"), data = f.dataPath("keep.txt");
 	fs.mkdirSync(path.dirname(data), { recursive: true }); fs.writeFileSync(data, "keep this");
 	const bytes = build("2.0.0"), pin = release(bytes, "2.0.0");
 	f.setBuild(bytes, pin.version);
@@ -756,7 +762,7 @@ for (const enabled of [true, false]) test(`Update now stages ${enabled ? "enable
 	const requests = f.fetched.length;
 	// Emulate the native loader's fresh Node process as well as a fresh host.
 	const backendPath = fs.realpathSync(path.join(f.dist, "backend.cjs"));
-	delete createRequire(import.meta.url).cache[backendPath];
+	freshProcess(backendPath);
 	await f.restart();
 	assert.deepEqual(f.fetched.slice(requests), [COMMUNITY_FEED_URL], "no ZIP download at startup");
 	assert.equal(f.version(), "2.0.0");
@@ -1067,7 +1073,9 @@ async function readyToInstall(t: TestContext, mode: "Install" | "Reinstall") {
 	return { ...f, get host() { return f.host; }, root, dist, data, sibling, bytes, pin, prior: fs.readFileSync(f.state),
 		checkRetained() {
 			if (mode === "Reinstall") {
-				assert.equal(fs.readFileSync(data, "utf8"), "retained data");
+				// Activation moves legacy package data outside the package (fork data layout).
+				const moved = f.dataPath("keep.txt");
+				assert.equal(fs.readFileSync(fs.existsSync(moved) ? moved : data, "utf8"), "retained data");
 				assert.equal(fs.readFileSync(sibling, "utf8"), "retained sibling");
 			}
 		},
@@ -1141,7 +1149,7 @@ for (const mode of ["Install", "Reinstall"] as const) for (const boundary of ["b
 	assert.equal(settings.source, "catalog"); assert.equal(settings.offer.version, "3.0.0");
 	assert.equal((await f.stage()).status, 200, "Update now is not fenced");
 	const backendPath = fs.realpathSync(path.join(f.dist, "backend.cjs"));
-	delete createRequire(import.meta.url).cache[backendPath];
+	freshProcess(backendPath);
 	await f.host.setEnabled(id, true); assert.equal(await f.host.call(id, "proof"), "2.0.0");
 	f.checkRetained();
 });
@@ -1266,7 +1274,7 @@ for (const boundary of ["old-dist", "new-dist", "pre-commit", "post-commit"]) te
 	const pending = fs.readFileSync(f.pending), oldState = fs.readFileSync(f.state);
 	await f.host.dispose();
 	const backendPath = fs.realpathSync(path.join(f.dist, "backend.cjs"));
-	delete createRequire(import.meta.url).cache[backendPath];
+	freshProcess(backendPath);
 	interruptedPublication(f, boundary);
 	assert.deepEqual(fs.readFileSync(f.pending), pending, "pending survives until publication and state commit can be settled");
 	const committed = boundary !== "old-dist", version = committed ? "2.0.0" : "1.0.0";
@@ -1502,7 +1510,8 @@ for (const replaced of [false, true]) test(`stale pending after ${replaced ? "Br
 		assert.equal((await f.install("Update")).status, 200);
 	} else {
 		fs.writeFileSync(editedBackend, backend("locally edited"));
-		delete createRequire(import.meta.url).cache[fs.realpathSync(editedBackend)];
+		freshProcess(fs.realpathSync(editedBackend));
+		f.trust(id); // The user re-approved the local edit (fork trust gate).
 	}
 	assert.equal(fs.existsSync(f.pending), true);
 	const started = f.fetched.length;

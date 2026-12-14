@@ -356,6 +356,13 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		}
 		recordTrustedCommunityPlugin(trustFile, id, revision);
 	};
+	/** An applied catalog update keeps this device's approval of the build it replaced. */
+	type ApprovalCarry = { id: string; from: string; to: string };
+	const carryApprovals = async (carries: readonly ApprovalCarry[]): Promise<void> => {
+		if (!carries.length) return;
+		const trusted = readTrustedCommunityRevisions(trustFile);
+		for (const { id, from, to } of carries) if (trusted[id] === from) await approveCommunityPlugin(id, to);
+	};
 	const updates = createCommunityUpdateStore(directory);
 	const bootUpdateHolds = new Set<string>();
 	const updatesInFlight = new Map<string, AbortSignal>();
@@ -752,6 +759,8 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			const root = path.join(/* turbopackIgnore: true */ origin === "core" ? core!.directory : directory, id);
 			let candidate: Package;
 			try {
+				// An unverified interrupted catalog publication must never run; task-recovery errors only warn.
+				if (Object.hasOwn(catalogRecoveryErrors, id)) throw new Error("unverified catalog publication");
 				if (origin === "core") pluginRoot(core!.directory);
 				candidate = snapshot(root, id, deps.appVersion, origin);
 				if (failed(id)) candidate.contributionWarning = installationErrors[id];
@@ -1077,7 +1086,8 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		return !!catalogTreeDigest(target, files);
 	}
 
-	function settleCatalogRecoveries(state: State) {
+	function settleCatalogRecoveries(state: State): ApprovalCarry[] {
+		const carries: ApprovalCarry[] = [];
 		for (const [id, recovery] of catalogRecoveries) {
 			const pkg = packages.get(id), install = pkg && attestedUpdate(pkg, state);
 			if (!install || !pkg?.info.manifest) continue;
@@ -1099,6 +1109,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 						if (!verified) throw new Error("The pending ZIP could not be matched to the recovered build; the pending file was not changed");
 						if (updates.identity(id) !== identity) throw new Error("The pending file changed during recovery");
 						if (rolledBack) recordTerminalFailure(metadata);
+						else carries.push({ id, from: metadata.installedRevision, to: pkg.info.revision });
 						if (!updates.discard(id, identity)) throw new Error("The pending file changed during recovery");
 						if (rolledBack) {
 							remainingIdentity = undefined;
@@ -1116,6 +1127,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 				updateFailures.set(id, `Could not settle the interrupted plugin update: ${errorText(error)}. Close all hosts before inspecting the retained staging folders and plugin build.`);
 			}
 		}
+		return carries;
 	}
 
 	function preflightPendingUpdates(state: State): Map<string, string> {
@@ -1144,7 +1156,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		return eligible;
 	}
 
-	function applyPendingUpdate(id: string, identity: string, catalog: CommunityFeed) {
+	function applyPendingUpdate(id: string, identity: string, catalog: CommunityFeed): ApprovalCarry | undefined {
 		let settled = false, cleanupError: string | undefined;
 		let pkg: Package | undefined, binding: StagedCommunityUpdate | undefined;
 		const settle = (committed: boolean) => {
@@ -1185,6 +1197,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			clearStaleReceipt(id, state.catalog[id]!);
 			if (cleanupError) updateFailures.set(id, cleanupError);
 			else updateFailures.delete(id);
+			return { id, from: metadata.installedRevision, to: candidate!.info.revision };
 		} catch (error) {
 			const reason = errorText(error);
 			if (error instanceof CatalogRollbackError && pkg) {
@@ -1302,7 +1315,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 
 	async function startCommunity(gate: AbortSignal) {
 		const state = readState(stateFile);
-		settleCatalogRecoveries(state);
+		await carryApprovals(settleCatalogRecoveries(state));
 		const pending = preflightPendingUpdates(state);
 		for (const id of pending.keys()) bootUpdateHolds.add(id);
 		// The feed request is outside the management queue. Off stays immediate,
@@ -1319,10 +1332,13 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		if (gate.aborted || disposed) return;
 		await enqueue(async () => {
 			if (gate.aborted || disposed || !communityEnabled) return;
+			const carries: ApprovalCarry[] = [];
 			for (const [id, identity] of pending) {
-				if (catalog) applyPendingUpdate(id, identity, catalog);
-				else waitingUpdates.set(id, { identity, reason: "The catalog was unavailable at startup. The update will wait for another restart." });
+				const carry = catalog ? applyPendingUpdate(id, identity, catalog) : undefined;
+				if (carry) carries.push(carry);
+				if (!catalog) waitingUpdates.set(id, { identity, reason: "The catalog was unavailable at startup. The update will wait for another restart." });
 			}
+			await carryApprovals(carries);
 			bootUpdateHolds.clear();
 			bootUpdatesSettled = true;
 			scheduleAutomaticPass({ feed: catalog });
@@ -1870,7 +1886,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 				writeState(stateFile, state);
 				// Leaving Restricted can settle terminal local recovery; it never
 				// applies a pending update or fetches for it in this session.
-				settleCatalogRecoveries(state);
+				await carryApprovals(settleCatalogRecoveries(state));
 				communityGeneration = new AbortController();
 				communityModeError = undefined;
 				communityEnabled = true;

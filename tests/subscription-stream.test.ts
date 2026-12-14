@@ -79,8 +79,11 @@ for (const p of NATIVE_SUBSCRIPTIONS) test(`${p.providerId}: every SDK transport
 		assert.equal(requests, 1);
 		assert.ok(wire.request);
 		assert.equal(wire.request.headers.get("authorization"), "Bearer fixture-oauth-only");
-		assert.equal(wire.body?.model, native.id);
-		if (p.providerId === "github-copilot") {
+		// Antigravity wraps the request for Cloud Code and names the model by its wire id.
+		const wireModel = p.providerId === "google-antigravity" ? (native as { antigravityModelId?: string }).antigravityModelId : native.id;
+		assert.equal(wire.body?.model, wireModel);
+		if (p.providerId === "google-antigravity") assert.equal(new URL(wire.request.url).origin, new URL(native.baseUrl).origin);
+		else if (p.providerId === "github-copilot") {
 			assert.equal(new URL(wire.request.url).origin, "https://api.business.githubcopilot.com");
 			assert.equal(wire.request.headers.get("x-fixture-auth"), "native-retained");
 		} else assert.equal(new URL(wire.request.url).origin, "https://api.x.ai");
@@ -89,7 +92,7 @@ for (const p of NATIVE_SUBSCRIPTIONS) test(`${p.providerId}: every SDK transport
 		capture.reply(result); capture.finish();
 		const record = JSON.parse(fs.readFileSync(path.join(dir, `researcher-${runId}.json`), "utf8"));
 		const payload = record.request.payload;
-		assert.equal(payload.model, native.id, "capture sees the enforced selection, not the caller replacement");
+		assert.equal(payload.model, wireModel, "capture sees the enforced selection, not the caller replacement");
 		if (native.api === "anthropic-messages") {
 			// pi-ai 1.10.0 puts Anthropic beta flags on params (observed by onPayload) when
 			// compat.supportsMidConvoEffort is true; @anthropic-ai/sdk lifts `betas` out of

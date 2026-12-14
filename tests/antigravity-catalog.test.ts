@@ -159,7 +159,8 @@ test("metadata discovery refuses offers and preserves scratch cwd on unconfirmed
 
 // A synthetic CLI, never the installed command. Its log proves exactly
 // which protocol operations the discovery path initiated end to end.
-test("opt-in catalog hydrates the provider once, refreshes explicitly, and removes failed/outdated offers", { skip: process.platform === "win32", timeout: 15_000 }, async () => {
+test("opt-in catalog hydrates the provider once, refreshes explicitly, and removes failed/outdated offers", { timeout: 15_000 }, async () => {
+	if (process.platform === "win32") return;
 	const dir = await mkdtemp(join(tmpdir(), "lh-agy-catalog-test-"));
 	const old = { ...process.env };
 	const log = join(dir, "rpc.log");
