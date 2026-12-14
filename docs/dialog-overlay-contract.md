@@ -14,7 +14,9 @@ surface background; the default `"dimmed"` uses the native translucent/blurred p
 Native Plan and expanded diagram/figure/image covers use the same host frame and corner
 close control. Plan's headerless canvas fills the cover edge to edge. The corner close,
 pan/zoom hint, and zoom controls float above it without reducing the fit area. Click the
-corner X or press Escape to dismiss Plan; clicking or dragging the canvas does not.
+corner X or press Escape to dismiss Plan. Activating a linked node closes the live Plan
+and jumps to its teaching passage; otherwise, clicking or dragging the canvas does not
+close it. Frozen Plan blocks do not link to passages.
 Expanded diagram/figure/image covers use an edge-to-edge canvas with no visible heading;
 the close, pan/zoom hint, and zoom controls float above it. The X and Escape dismiss
 these covers; clicking or dragging the canvas does not. The corner

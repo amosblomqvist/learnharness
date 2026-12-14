@@ -318,6 +318,8 @@ export function PlanDiagram({
 	naturalSize,
 	monochrome,
 	fill,
+	nodeLink,
+	onFollowNode,
 }: {
 	/** usePlanLayout's result for these same nodes + edges. */
 	layout: PlanLayout;
@@ -347,6 +349,9 @@ export function PlanDiagram({
 	 *  dock band's marginalia mode, where the diagram must fit BOTH the
 	 *  flank's width and the band's height rather than run width-first. */
 	fill?: boolean;
+	/** Only the live popup provides navigation; frozen plan blocks stay diagrams. */
+	nodeLink?: (id: string) => { href: string; label: string } | undefined;
+	onFollowNode?: (href: string) => void;
 }) {
 	// Pad only the full-extent render — the plan window's override viewBox is
 	// a deliberate viewport crop, and the popup keeps its own fit margins.
@@ -374,7 +379,7 @@ export function PlanDiagram({
 						? { width: `${vbW}px` }
 						: {}),
 			}}
-			role="img"
+			role={nodeLink ? "group" : "img"}
 			aria-label="Plan diagram"
 		>
 			<defs>
@@ -456,7 +461,8 @@ export function PlanDiagram({
 				const h = layout.nodeH.get(n.id) ?? 0;
 				const w = layout.nodeW.get(n.id) ?? NODE_W_MIN;
 				const y0 = (h - lines.length * layout.lineH) / 2 + layout.lineH / 2;
-				return (
+				const link = nodeLink?.(n.id);
+				const node = (
 					<g
 						key={n.id}
 						transform={`translate(${layout.x.get(n.id) ?? 0}, ${layout.y.get(n.id) ?? 0})`}
@@ -467,7 +473,7 @@ export function PlanDiagram({
 						<rect
 							width={w}
 							height={h}
-							className={monochrome ? MONO_BOX : BOX[status]}
+							className={cn(monochrome ? MONO_BOX : BOX[status], link && "transition-colors group-hover/plan-node:fill-accent group-focus-visible/plan-node:stroke-ring group-focus-visible/plan-node:stroke-2")}
 							strokeWidth={STROKE_W}
 						/>
 						{glow && (
@@ -499,6 +505,12 @@ export function PlanDiagram({
 						))}
 					</g>
 				);
+				return link ? <a key={n.id} href={link.href} aria-label={`${n.title}: ${link.label}`} className="group/plan-node cursor-pointer"
+					onClick={event => {
+						if (!onFollowNode || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+						event.preventDefault();
+						onFollowNode(link.href);
+					}}>{node}</a> : node;
 			})}
 		</svg>
 	);
@@ -590,7 +602,12 @@ const POPUP_PAD = GLOW_REACH;
  * territory. Surface 80% + blur (owner decision): the transcript ghosts
  * through while the focus owns the session area.
  */
-export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessage[]; onClose: () => void }) {
+export function PlanPopup({ messages, onClose, nodeLink, onFollowNode }: {
+	messages: readonly PopupMessage[];
+	onClose: () => void;
+	nodeLink?: (id: string) => { href: string; label: string } | undefined;
+	onFollowNode?: (href: string) => void;
+}) {
 	const tree = useMemo(() => latestTree(messages), [messages]);
 	const statuses = useMemo(
 		() => (tree ? derivePlanStatuses(tree, messages as Parameters<typeof derivePlanStatuses>[1]) : null),
@@ -679,7 +696,7 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 	const dragRef = useRef<{ px: number; py: number; x: number; y: number; moved: boolean } | null>(null);
 	const startDrag = (e: React.PointerEvent<HTMLDivElement>) => {
 		if (e.button !== 0) return;
-		if ((e.target as HTMLElement).closest("button")) return;
+		if ((e.target as Element).closest("button, a")) return;
 		if (atFloor) return;
 		dragRef.current = { px: e.clientX, py: e.clientY, x: view.x, y: view.y, moved: false };
 		setPanning(true);
@@ -758,6 +775,8 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 								glowId={statuses?.current ?? null}
 								markerId={markerId}
 								pad={POPUP_PAD}
+								nodeLink={nodeLink}
+								onFollowNode={onFollowNode}
 								naturalSize
 							/>
 						</div>

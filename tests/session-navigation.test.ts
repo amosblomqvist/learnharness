@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
-	firstSourceTextParts, messageAnchorId, messageIdFromHash, propositionSessionHref, textPartMessageId,
+	firstSourceTextParts, firstTeachingStepByNode, messageAnchorId, messageIdFromHash, propositionSessionHref, sourceTextJumpId, textPartMessageId,
 } from "../src/core/session-navigation.ts";
 import { projectView } from "../src/core/view.ts";
-import type { LhMessage } from "../src/core/native-messages.ts";
+import { newAnswerResult, type LhMessage } from "../src/core/native-messages.ts";
 
 function teacher(id: string, content: unknown[]): LhMessage {
 	return { id, role: "assistant", content, stopReason: "stop", timestamp: 0, provider: "openrouter", model: "test" } as LhMessage;
@@ -40,6 +40,65 @@ describe("proposition source-session links (owner, 2026-10-13)", () => {
 		for (const hash of ["", "#", "#message-", "#other-msg_a", "#message-%ZZ"]) {
 			assert.equal(messageIdFromHash(hash), null, hash);
 		}
+	});
+});
+
+describe("inline Plan jumps", () => {
+	const prose = (text: string) => ({ type: "text", text });
+	const quiz = (type: "predict" | "check" | undefined, nodeId = "orbit") => ({ type: "toolCall", name: "quiz", id: `quiz_${nodeId}_${type}`,
+		arguments: { type, nodeId, question: "What stays fixed?", options: [{ label: "The sum" }, { label: "Each distance" }],
+			correctAnswer: "The sum", explanation: "The distances trade off." },
+	});
+	const prediction = quiz("predict");
+	const answer = newAnswerResult(prediction.id, "quiz", {
+		kind: "quiz", questionType: "predict", questionText: "What stays fixed?", dontKnow: true, answers: [], answeredAt: "2026-01-01T00:00:00Z",
+	});
+
+	it("jumps after a prediction and its answer, not to the preamble", () => {
+		const view = projectView([
+			teacher("prediction", [prose("Take a guess before we begin."), prediction]),
+			answer,
+			teacher("teaching", [prose("The distances trade off.")]),
+			teacher("check", [prose("An example follows."), quiz("check")]),
+		]);
+		assert.equal(firstTeachingStepByNode(view).get("orbit"), "teaching", "the first resolved passage wins");
+	});
+
+	it("does not fall back to a prediction preamble or cross another exchange or assessment", () => {
+		const open = teacher("prediction", [prose("Take a guess."), prediction]);
+		const later = teacher("later", [prose("A different topic.")]);
+		const newTurn: LhMessage = { id: "user_a", role: "user", content: "Can we switch topics?", timestamp: 1 };
+		const otherCheck = teacher("other-check", [quiz("check", "other")]);
+		for (const transcript of [[open], [open, answer, newTurn, later], [open, answer, otherCheck, later]]) {
+			assert.equal(firstTeachingStepByNode(projectView(transcript)).has("orbit"), false);
+		}
+		const resumed = teacher("resumed", [prose("Back to the distances."), quiz("check")]);
+		assert.equal(firstTeachingStepByNode(projectView([open, answer, newTurn, resumed])).get("orbit"), "resumed");
+	});
+
+	it("jumps to the actual prose just before a check in the same native message", () => {
+		const view = projectView([teacher("mixed", [prose("A preamble."), prose("Only the sum stays fixed."), quiz("check")])]);
+		const first = firstSourceTextParts(view);
+		const text = view[0]!.parts.filter(part => part.type === "text");
+		assert.equal(sourceTextJumpId(text[0]!, first), "mixed", "graph provenance still lands on the original first prose");
+		const target = sourceTextJumpId(text[1]!, first);
+		assert.equal(target, "plan:mixed-t1");
+		assert.equal(firstTeachingStepByNode(view).get("orbit"), target);
+	});
+
+	it("jumps to the tutor prose before a separate check-only message", () => {
+		const view = projectView([
+			teacher("teaching", [prose("Only the sum stays fixed.")]),
+			teacher("check", [prose(" "), quiz("check")]),
+		]);
+		assert.equal(firstTeachingStepByNode(view).get("orbit"), "teaching");
+	});
+
+	it("uses a legacy role-less pose only when no role-aware passage resolves", () => {
+		const legacy = teacher("old", [prose("Old teaching."), quiz(undefined)]);
+		const newer = teacher("new", [prose("New teaching."), quiz("check")]);
+		assert.equal(firstTeachingStepByNode(projectView([legacy])).get("orbit"), "old");
+		assert.equal(firstTeachingStepByNode(projectView([legacy, newer])).get("orbit"), "new");
 	});
 });
 
