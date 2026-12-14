@@ -666,6 +666,51 @@ disclosure controls. Links retain native new-tab behavior with `noopener norefer
 invalid Mermaid shows its error/source directly. Do not fabricate a worker result just
 to obtain Markdown styling or import a private renderer.
 
+**Code in an editor.** Use `ctx.ui.highlightCode({ text, language }, { signal })` for
+an editor that owns the actual text and selection. Unlike `mountMarkdown`, this does
+not render or mount anything. It returns sorted, nonoverlapping `[from, to)` UTF-16
+ranges into the **exact** `text` passed (no normalization, including CRLF and tabs).
+Use `light` or `dark` for the current host mode; both use the same syntax palettes as
+native code fences. Gaps and `null` colors inherit your editor's text color. The API
+supplies foreground colors only, not HTML, fonts, backgrounds or custom grammars.
+
+```ts
+if (typeof ctx.ui.highlightCode === "function") {
+  try {
+    const result = await ctx.ui.highlightCode({ text: snapshot, language: "js" }, { signal });
+    if (!signal.aborted && !ctx.signal.aborted && isCurrentSnapshot(snapshot)) {
+      setEditorMarks(result.status === "highlighted" ? result.ranges : []);
+    }
+  } catch (error) {
+    if (!signal.aborted && !ctx.signal.aborted) throw error;
+  }
+}
+```
+
+This is additive to API v1. Older hosts may not have the method; feature-detect it
+and leave the source readable without marks. Keep text and selection in your editor,
+not in an HTML replacement. Use an editor/mount signal, cancel superseded work, and
+check snapshot identity before applying any result. Either caller or activation abort
+rejects with the signal's reason; handle cancellation as normal. Invalid argument
+types reject with `TypeError`.
+
+Empty source and plain text (`text`, `txt`, `plain`, `plaintext`, or `""` as the
+language) return `highlighted` with no ranges. Bundled grammar names and aliases are
+case-insensitive. A `plain` result leaves all text unstyled: `unsupported-language`
+for unknown grammars, `too-large` for input or token limits, `unavailable` for busy,
+failed, or slow highlighting. The host currently admits at most 24,000 UTF-16 units
+of source, 400 lines, 2,000 UTF-16 units per line, 64 units of language name, and
+4,000 output tokens. There are up to four concurrent plugin requests and four new
+grammar loads started by plugins in flight per app window. Readiness waits up to five
+seconds for grammar loading. Ready calls run in separate tasks so the browser has a
+chance to paint between them. The first use of a grammar may need to compile regular
+expressions. Tokenization falls back to plain after a soft 150 ms budget on first use
+or 40 ms on later uses. A synchronous regex cannot be interrupted mid-scan, so these
+are not hard wall-clock limits. Debounce edits and use
+bounded code regions rather than submitting a whole document on every keystroke.
+Source is not logged, sent to a service, persisted or put into the transcript's token
+cache by this API. Host grammar chunks may load on demand.
+
 **Trees.** `mountTree` is controlled presentation, not a file/deck controller. Own the
 hierarchy, selection, actions, storage and scroll container. Use globally unique row
 occurrence keys, stable content-mount identities and a sufficient width budget; columns
