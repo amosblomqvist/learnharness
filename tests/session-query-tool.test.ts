@@ -1,0 +1,118 @@
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { createFauxCore, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import type { SessionQueryResult } from "../src/core/session-evidence.ts";
+import { createQuerySessionsTool } from "../src/agent/tools/query-sessions.ts";
+import { assistedPractice, cuedCheck, legacyRecall, newSession } from "./helpers/session-query-fixtures.ts";
+
+const data = await mkdtemp(path.join(tmpdir(), "lh-session-query-tool-"));
+process.env.LH_DATA_DIR = data;
+process.env.OPENROUTER_API_KEY = "fixture-presence-only";
+const { chatStore } = await import("../src/store/chats.ts");
+const { jobStore } = await import("../src/store/jobs.ts");
+const { writeSettings } = await import("../src/store/settings.ts");
+const { createProberAgent, createTeacherAgent, createPracticeAgent } = await import("../src/agent/teacher-agent.ts");
+const { querySavedSessions } = await import("../src/server/session-query/evidence.ts");
+const { handleChatInput } = await import("../src/server/chat-handler.ts");
+const { runningTurn } = await import("../src/server/turn-runs.ts");
+test.after(() => rm(data, { recursive: true, force: true }));
+const chats = path.join(data, "chats");
+await mkdir(chats);
+const fixtures = [legacyRecall, cuedCheck, assistedPractice, newSession];
+for (const record of fixtures) await writeFile(path.join(chats, `${record.id}.json`), JSON.stringify(record));
+await writeFile(path.join(chats, "bad.json"), "not a session");
+
+const proberContext = { chatId: newSession.id, chatStore, jobStore, deliver: () => {}, spawn: () => {} };
+const model = { provider: "openrouter", id: "z-ai/glm-5.3-flash" };
+
+const chronology = `SELECT a.session_id, a.at_ms, q.message_index AS posed_at, a.message_index AS answered_at,
+	a.correct, a.confidence, a.thinking,
+	(SELECT count(*) FROM events p WHERE p.session_id=q.session_id AND p.kind='tutor_text'
+		AND p.message_index<q.message_index AND p.text LIKE '%2 × 3%') AS prior_cues,
+	(SELECT count(*) FROM side_messages t WHERE t.session_id=a.session_id AND t.role='assistant' AND t.at_ms < a.at_ms) AS prior_side_replies
+	FROM events a JOIN events q ON q.session_id=a.session_id AND q.message_index=a.pose_message_index AND q.part_index=a.pose_part_index
+	WHERE a.kind='answer' AND q.text LIKE '%chain rule%' ORDER BY a.at_ms`;
+
+test("a fresh prober can retrieve both attempts, distinguish prior cues and pose a targeted follow-up offline", async () => {
+	writeSettings({ graph: { enabled: false } });
+	chatStore.saveSettings(newSession.id, { model });
+	const faux = createFauxCore({});
+	const readResult = (message: { content?: unknown } | undefined): SessionQueryResult => {
+		assert.ok(message && Array.isArray(message.content));
+		return JSON.parse(message.content[0].text);
+	};
+	const targeted = "Without using the earlier numbers, what units cancel when two changing quantities are composed?";
+	const [example] = createQuerySessionsTool(querySavedSessions).description.match(/SELECT s\.title[^`]+/) ?? [];
+	assert.ok(example, "run the tool's documented attempt query verbatim");
+	faux.setResponses([
+		fauxAssistantMessage([fauxToolCall("query_sessions", { sql: example }, { id: "attempts" })], { stopReason: "toolUse" }),
+		(context) => {
+			const result = readResult(context.messages.find(m => m.role === "toolResult" && m.toolCallId === "attempts"));
+			assert.deepEqual(result.rows.map(row => row[1]), [cuedCheck.id, legacyRecall.id]);
+			assert.match(String(result.rows[0]?.[2]), /chain rule/);
+			assert.match(String(result.rows[0]?.[5]), /units convert in sequence/);
+			assert.match(String(result.rows[1]?.[6]), /Adding seems more natural/);
+			assert.deepEqual(result.coverage, { sessions: 4, skipped: 1, complete: false });
+			return fauxAssistantMessage([fauxToolCall("query_sessions", { sql: chronology }, { id: "context" })], { stopReason: "toolUse" });
+		},
+		(context) => {
+			const result = readResult(context.messages.find(m => m.role === "toolResult" && m.toolCallId === "context"));
+			const [uncued, cued] = result.rows;
+			assert.ok(uncued && cued);
+			assert.equal(uncued[0], legacyRecall.id);
+			assert.equal(cued[0], cuedCheck.id);
+			assert.ok(Number(uncued[1]) < Number(cued[1]));
+			assert.deepEqual(uncued.slice(7), [0, 0]);
+			assert.deepEqual(cued.slice(4, 6), [1, 90]);
+			assert.deepEqual(cued.slice(7), [1, 1]);
+			return fauxAssistantMessage([fauxToolCall("ask_user_question", { question: Number(cued[7]) > 0 ? targeted : "Do you remember the chain rule?" }, { id: "targeted" })], { stopReason: "toolUse" });
+		},
+	]);
+	const newInput = "Can we start with a concrete rate?";
+	const response = await handleChatInput(newSession.id, { type: "text", text: newInput }, opts => createProberAgent(proberContext, { ...opts, engine: { model: faux.getModel(), streamFn: faux.streamSimple } }));
+	if (!response.ok) assert.fail(await response.text());
+	const turn = runningTurn(newSession.id);
+	const wire = turn ? await new Response(turn.subscribe()).text() : "";
+	const saved = chatStore.getChat(newSession.id)!.messages;
+	assert.equal(saved.filter(m => m.role === "toolResult" && m.toolName === "query_sessions" && !m.isError).length, 2, wire);
+	assert.ok(saved.some(m => m.role === "assistant" && m.content.some(block => block.type === "toolCall" && block.arguments.question === targeted)));
+	const newEvidence = await querySavedSessions(`SELECT kind,text FROM events WHERE session_id='${newSession.id}' ORDER BY message_index,part_index`);
+	assert.deepEqual(newEvidence.rows, [["learner_text", newSession.messages[0]?.content], ["learner_text", newInput], ["question", targeted]], "query inputs/results never become new evidence");
+});
+
+test("main agent registry gates the same builtin and reserves its name even when off", () => {
+	const faux = createFauxCore({});
+	const engine = { model: faux.getModel(), streamFn: faux.streamSimple };
+	for (const enabled of [undefined, true, false]) {
+		const reservations: (readonly string[])[] = [];
+		const options = {
+			engine, chatId: newSession.id, querySessions: querySavedSessions, toolToggles: { query_sessions: enabled },
+			pluginContributions: (_context: unknown, names: readonly string[]) => { reservations.push(names); return { instructions: [], tools: [] }; },
+		};
+		const agents = [createProberAgent(proberContext, options), createTeacherAgent(undefined, options),
+			createPracticeAgent({ chatId: assistedPractice.id, chatStore }, { ...options, chatId: assistedPractice.id })];
+		for (const agent of agents) {
+			assert.equal(agent.state.tools.filter(tool => tool.name === "query_sessions").length, enabled === false ? 0 : 1);
+			assert.doesNotMatch(agent.state.systemPrompt, /query_sessions/, "no separate memory doctrine");
+		}
+		assert.equal(reservations.length, 3);
+		assert.ok(reservations.every(names => names.includes("query_sessions")));
+	}
+	assert.deepEqual(createTeacherAgent(undefined, { engine, chatId: newSession.id, querySessions: querySavedSessions, tools: {} }).state.tools, []);
+	assert.ok(!createTeacherAgent(undefined, { engine, chatId: newSession.id }).state.tools.some(tool => tool.name === "query_sessions"), "no injected read port means no access");
+});
+
+test("running queries see fresh saves and original side and practice evidence", async () => {
+	const side = await querySavedSessions("SELECT role,anchor_message_id FROM side_messages ORDER BY message_index");
+	assert.deepEqual(side.rows, [["user", "msg_teach_prose"], ["assistant", "msg_teach_prose"]]);
+	const kind = await querySavedSessions(`SELECT kind FROM sessions WHERE session_id='${assistedPractice.id}'`);
+	assert.deepEqual(kind.rows, [["practice"]]);
+	const work = await querySavedSessions("SELECT outcome,rung,miss_class,pose_message_index FROM events WHERE kind='outcome'");
+	assert.deepEqual(work.rows, [["solvedWithHints", "R1", "cue", 0]]);
+	const extra = chatStore.createChat("Added after the previous SQL call");
+	const fresh = await querySavedSessions(`SELECT title FROM sessions WHERE session_id='${extra.id}'`);
+	assert.deepEqual(fresh.rows, [[extra.title]]);
+});
