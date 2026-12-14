@@ -7,6 +7,7 @@ import { AppShell, SidebarProvider } from "@/components/sidebar";
 import { ActivityProvider } from "@/components/activity-dock";
 import { ServerEventsProvider } from "@/components/server-events";
 import { AppearanceProvider } from "@/components/settings/appearance";
+import AsciiVideo from "@/components/ascii-video";
 import GlassRefraction from "@/components/glass-refraction";
 import UpdateBanner from "@/components/update-banner";
 import { PluginsProvider } from "@/components/plugins";
@@ -54,6 +55,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 			{/* Auto-update banner (Wave C): fixed card, Electron-only pushes. */}
 			<UpdateBanner />
 			<GlassRefraction />
+			<AsciiVideo />
 		</body>
 		</html>
 	);

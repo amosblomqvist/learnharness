@@ -27,3 +27,18 @@ export function glyphIndex(l: number, x: number, y: number, len = ASCII_RAMP.len
 export function asciiGrid(width: number, height: number, cellW: number, cellH: number): { cols: number; rows: number } {
 	return { cols: Math.max(1, Math.floor(width / cellW)), rows: Math.max(1, Math.floor(height / cellH)) };
 }
+
+/** Glyph cell in CSS px; the renderer scales it by the capped device pixel ratio. */
+export const ASCII_CELL = { w: 8, h: 14 } as const;
+
+export const ASCII_FPS = 24;
+
+/** True when a frame at `now` (ms) is due, given the last drawn frame's time. */
+export function asciiFrameDue(now: number, last: number, fps = ASCII_FPS): boolean {
+	return now - last >= 1000 / fps - 1;
+}
+
+/** The 4×4 Bayer matrix as a GLSL ES 3.00 float array, so the shader dithers exactly like glyphIndex. */
+export function bayer4Glsl(): string {
+	return `float[16](${BAYER4.map((v) => `${v}.0`).join(", ")})`;
+}

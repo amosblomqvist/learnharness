@@ -99,18 +99,17 @@
 	image-rendering: pixelated;
 }
 
-/* Hover and selected rows: a fine 12% tint behind the content instead of an opacity fill. */
-:root[data-style="brutalist"] :is([class*="hover:bg-accent"], [class*="hover:bg-muted"]):hover,
-:root[data-style="brutalist"] :is(button, a, [role="menuitem"], [role="option"], [role="tab"], li)[class~="bg-accent"] {
+/* Hover rows: a fine 12% tint behind the content instead of an opacity fill.
+   Selected rows (bg-accent) keep a solid --accent fill and a 4px left bar
+   instead: no dither ever sits under their label. */
+:root[data-style="brutalist"] :is([class*="hover:bg-accent"], [class*="hover:bg-muted"]):hover:not([class~="bg-accent"]) {
 	background-color: transparent;
 	isolation: isolate;
 }
-:root[data-style="brutalist"] :is([class*="hover:bg-accent"], [class*="hover:bg-muted"]):hover:not(.absolute, .fixed, .sticky, .relative),
-:root[data-style="brutalist"] :is(button, a, [role="menuitem"], [role="option"], [role="tab"], li)[class~="bg-accent"]:not(.absolute, .fixed, .sticky, .relative) {
+:root[data-style="brutalist"] :is([class*="hover:bg-accent"], [class*="hover:bg-muted"]):hover:not(.absolute, .fixed, .sticky, .relative, [class~="bg-accent"]) {
 	position: relative;
 }
-:root[data-style="brutalist"] :is([class*="hover:bg-accent"], [class*="hover:bg-muted"]):hover::before,
-:root[data-style="brutalist"] :is(button, a, [role="menuitem"], [role="option"], [role="tab"], li)[class~="bg-accent"]::before {
+:root[data-style="brutalist"] :is([class*="hover:bg-accent"], [class*="hover:bg-muted"]):hover:not([class~="bg-accent"])::before {
 	content: "";
 	position: absolute;
 	inset: 0;
@@ -122,6 +121,10 @@
 	-webkit-mask-size: var(--lh-dither-fine-px) var(--lh-dither-fine-px);
 	mask-size: var(--lh-dither-fine-px) var(--lh-dither-fine-px);
 }
+:root[data-style="brutalist"] :is(button, a, [role="menuitem"], [role="option"], [role="tab"], li)[class~="bg-accent"] {
+	background-color: var(--accent);
+	box-shadow: inset 4px 0 0 0 var(--foreground);
+}
 
 /* Disabled controls: a 50% screen instead of a faded opacity. */
 :root[data-style="brutalist"] :is(:disabled, [aria-disabled="true"]) {
@@ -130,4 +133,15 @@
 	mask-image: var(--lh-dither-50);
 	-webkit-mask-size: var(--lh-dither-fine-px) var(--lh-dither-fine-px);
 	mask-size: var(--lh-dither-fine-px) var(--lh-dither-fine-px);
+}
+
+/* ASCII feed (components/ascii-video.tsx): the canvas paints --background itself
+   behind everything, so the page surfaces that sit on it go transparent. Cards,
+   dialogs, menus, the sidebar and the composer dock stay opaque. */
+:root[data-style="brutalist"] {
+	background: var(--background);
+}
+:root[data-style="brutalist"] body,
+:root[data-style="brutalist"] main.bg-background {
+	background: transparent;
 }

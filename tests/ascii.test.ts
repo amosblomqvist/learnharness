@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { ASCII_RAMP, asciiGrid, glyphIndex, luminance } from "../src/core/ascii.ts";
+import { ASCII_RAMP, asciiFrameDue, asciiGrid, bayer4Glsl, glyphIndex, luminance } from "../src/core/ascii.ts";
 
 describe("luminance", () => {
 	it("weights channels by Rec. 709 and is 0..1", () => {
@@ -45,5 +45,24 @@ describe("asciiGrid", () => {
 
 	it("never returns fewer than one row or column", () => {
 		assert.deepEqual(asciiGrid(3, 2, 10, 10), { cols: 1, rows: 1 });
+	});
+});
+
+describe("asciiFrameDue", () => {
+	it("allows a frame once the interval has passed, not before", () => {
+		assert.equal(asciiFrameDue(1000, 1000), false);
+		assert.equal(asciiFrameDue(1020, 1000), false);
+		assert.equal(asciiFrameDue(1041, 1000), true);
+		assert.equal(asciiFrameDue(1100, 1000, 10), true);
+	});
+});
+
+describe("bayer4Glsl", () => {
+	it("lists the 16 Bayer values glyphIndex thresholds against", () => {
+		const values = bayer4Glsl().match(/\d+\.0/g)?.map((v) => parseInt(v, 10)) ?? [];
+		assert.equal(values.length, 16);
+		assert.deepEqual([...values].sort((a, b) => a - b), Array.from({ length: 16 }, (_, i) => i));
+		assert.equal(values[0], 0);
+		assert.equal(values[1], 8);
 	});
 });
