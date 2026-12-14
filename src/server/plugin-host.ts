@@ -192,9 +192,9 @@ function parseState(source: Buffer | undefined): State {
 	}
 	const automaticUpdates: State["automaticUpdates"] = Object.create(null);
 	if (value.automaticUpdates !== undefined) {
-		if (!Array.isArray(value.automaticUpdates)) throw new Error("Invalid automatic plugin update preferences");
+		if (!Array.isArray(value.automaticUpdates)) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.invalidAutomaticUpdatePreferences"));
 		for (const item of value.automaticUpdates) {
-			if (!object(item) || typeof item.id !== "string" || !catalogUpdateId(item.id) || typeof item.repository !== "string" || !REPOSITORY_PATTERN.test(item.repository) || Object.hasOwn(automaticUpdates, item.id)) throw new Error("Invalid automatic plugin update preference");
+			if (!object(item) || typeof item.id !== "string" || !catalogUpdateId(item.id) || typeof item.repository !== "string" || !REPOSITORY_PATTERN.test(item.repository) || Object.hasOwn(automaticUpdates, item.id)) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.invalidAutomaticUpdatePreference"));
 			automaticUpdates[item.id] = item.repository;
 		}
 	}
@@ -721,7 +721,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			commit(id, live, tree) {
 				const installed = state.catalog[id]!;
 				const candidate = snapshot(path.dirname(live), id, deps.appVersion, "community");
-				if (catalogTreeDigest(live) !== tree) throw new Error("The live candidate changed before recovery committed");
+				if (catalogTreeDigest(live) !== tree) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.liveCandidateChangedBeforeCommit"));
 				const install = { repository: installed.repository, revision: candidate.info.revision, tree };
 				writeState(stateFile, { ...state, catalog: { ...state.catalog, [id]: install } });
 				state.catalog[id] = install;
@@ -803,11 +803,11 @@ export function createPluginHost(deps: PluginHostDependencies) {
 	const compatibleUpdate = (release: CommunityRelease) => release.apiVersion === PLUGIN_API_VERSION && compareCommunityVersions(deps.appVersion, release.minAppVersion) >= 0;
 	function updateGeneration(): AbortSignal {
 		assertOpen();
-		if (!communityEnabled || !readState(stateFile).communityEnabled) throw new PluginHostError(409, "Community plugins are off.");
+		if (!communityEnabled || !readState(stateFile).communityEnabled) throw new PluginHostError(409, serverTranslate(serverLocale(), "pluginHostErrors.communityOff"));
 		return communityGeneration.signal;
 	}
 	function catalogRecoveryIssue(id: string): string | undefined {
-		return catalogRecoveryErrors[id] ?? (catalogRecoveries.has(id) ? updateFailures.get(id) ?? "An interrupted catalog update still needs recovery." : undefined);
+		return catalogRecoveryErrors[id] ?? (catalogRecoveries.has(id) ? updateFailures.get(id) ?? serverTranslate(serverLocale(), "pluginHostErrors.interruptedRecoveryNeeded") : undefined);
 	}
 	function catalogUpdateSettings(id: string): PluginUpdateSettings {
 		const pkg = get(id), version = pkg.info.manifest?.version ?? null;
@@ -823,20 +823,20 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		try {
 			const failure = updates.readFailure(id);
 			if (failure && bindsInstalled(failure, install)) view.suppressedVersion = failure.version;
-		} catch { view.failure ??= "Could not read the previous plugin update result."; }
+		} catch { view.failure ??= serverTranslate(serverLocale(), "pluginHostErrors.previousResultUnreadable"); }
 		try {
 			const metadata = updates.read(id)?.metadata;
 			if (metadata && matchesInstalled(metadata, install, version)) {
 				const waiting = waitingUpdates.get(id);
 				view.pending = { version: metadata.version, sha256: metadata.sha256, waiting: waiting && updates.identity(id) === waiting.identity ? waiting.reason : undefined };
 			}
-		} catch { view.failure ??= "Could not read the pending plugin update."; }
+		} catch { view.failure ??= serverTranslate(serverLocale(), "pluginHostErrors.pendingUnreadable"); }
 		return view;
 	}
 	function rejectPendingUpdate(id: string, identity: string, reason: string) {
 		try { if (!updates.discard(id, identity)) return; }
-		catch { reason += "; the pending file could not be removed"; }
-		updateFailures.set(id, `Could not finish the plugin update: ${reason}.`);
+		catch { reason += serverTranslate(serverLocale(), "pluginHostErrors.pendingFileNotRemovedFragment"); }
+		updateFailures.set(id, serverTranslate(serverLocale(), "pluginHostErrors.finishUpdateFailed", { reason }));
 	}
 	function rejectTerminalPendingUpdate(binding: StagedCommunityUpdate, pkg: Package, identity: string, reason: string) {
 		const { id } = binding;
@@ -844,8 +844,8 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			if (updates.identity(id) !== identity) return;
 			const install = attestedUpdate(pkg, readState(stateFile));
 			if (install && bindsInstalled(binding, install)) recordTerminalFailure(binding);
-			else reason = "The installed catalog build changed";
-		} catch { reason += "; the previous update result could not be saved"; }
+			else reason = serverTranslate(serverLocale(), "pluginHostErrors.installedCatalogBuildChanged");
+		} catch { reason += serverTranslate(serverLocale(), "pluginHostErrors.previousResultNotSavedFragment"); }
 		rejectPendingUpdate(id, identity, reason);
 	}
 
@@ -875,24 +875,24 @@ export function createPluginHost(deps: PluginHostDependencies) {
 					if (rolledBack || committed) {
 						const zip = updates.read(id, true)?.zip;
 						verified = !!zip && pendingMatchesTree(id, metadata, zip, rolledBack ? recovery.incoming : recovery.live);
-						if (!verified) throw new Error("The pending ZIP could not be matched to the recovered build; the pending file was not changed");
-						if (updates.identity(id) !== identity) throw new Error("The pending file changed during recovery");
+						if (!verified) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.pendingZipMismatch"));
+						if (updates.identity(id) !== identity) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.pendingFileChangedDuringRecovery"));
 						if (rolledBack) recordTerminalFailure(metadata);
-						if (!updates.discard(id, identity)) throw new Error("The pending file changed during recovery");
+						if (!updates.discard(id, identity)) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.pendingFileChangedDuringRecovery"));
 						if (rolledBack) {
 							remainingIdentity = undefined;
-							updateFailures.set(id, "The plugin update was interrupted. The previous build was restored. Use Update now to try again.");
+							updateFailures.set(id, serverTranslate(serverLocale(), "pluginHostErrors.updateInterruptedRestored"));
 						}
 					}
 				}
-				if (recovery.outcome === "rolled-back" && updates.identity(id) !== remainingIdentity) throw new Error("The pending file changed during recovery");
+				if (recovery.outcome === "rolled-back" && updates.identity(id) !== remainingIdentity) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.pendingFileChangedDuringRecovery"));
 				retireCatalogRecovery(recovery, install.tree, verified);
 				if (recovery.outcome === "committed") clearStaleReceipt(id, install);
 				catalogRecoveries.delete(id);
 			} catch (error) {
 				// If proof or cleanup failed, don't attempt a publication with
 				// unresolved evidence. Leave the storage intact for inspection.
-				updateFailures.set(id, `Could not settle the interrupted plugin update: ${errorText(error)}. Close all hosts before inspecting the retained staging folders and plugin build.`);
+				updateFailures.set(id, serverTranslate(serverLocale(), "pluginHostErrors.settleFailed", { detail: errorText(error) }));
 			}
 		}
 	}
@@ -917,7 +917,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 					else eligible.set(id, identity);
 					continue;
 				}
-				rejectPendingUpdate(id, identity, "The installed catalog build changed");
+				rejectPendingUpdate(id, identity, serverTranslate(serverLocale(), "pluginHostErrors.installedCatalogBuildChanged"));
 			} catch (error) { rejectPendingUpdate(id, identity, errorText(error)); }
 		}
 		return eligible;
@@ -932,24 +932,24 @@ export function createPluginHost(deps: PluginHostDependencies) {
 				if (updates.identity(id) !== identity) return false;
 				const restored = !committed && binding && pkg && attestedUpdate(pkg, readState(stateFile));
 				if (restored && binding && bindsInstalled(binding, restored)) recordTerminalFailure(binding);
-			} catch { cleanupError = "The previous update result could not be saved."; return false; }
+			} catch { cleanupError = serverTranslate(serverLocale(), "pluginHostErrors.previousResultUnsaved"); return false; }
 			try { return updates.discard(id, identity); }
-			catch { cleanupError = "The pending file could not be removed."; return false; }
+			catch { cleanupError = serverTranslate(serverLocale(), "pluginHostErrors.pendingFileNotRemoved"); return false; }
 		};
 		try {
 			if (updates.identity(id) !== identity) return;
 			const pending = updates.read(id, true);
-			if (!pending?.zip) throw new Error("Pending update is missing or incomplete");
+			if (!pending?.zip) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.pendingMissingOrIncomplete"));
 			const { metadata, zip } = pending;
 			const state = readState(stateFile);
 			if (!state.communityEnabled) return;
 			pkg = packages.get(id);
 			const install = pkg && attestedUpdate(pkg, state);
-			if (!pkg || !install || !matchesInstalled(metadata, install, pkg.info.manifest!.version) || pkg.everActivated) throw new Error("The installed catalog build changed");
+			if (!pkg || !install || !matchesInstalled(metadata, install, pkg.info.manifest!.version) || pkg.everActivated) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.installedCatalogBuildChanged"));
 			binding = metadata;
 			const listing = catalog.plugins.find(listing => listing.id === id && listing.repository === metadata.repository);
 			const release = listing?.releases.find(release => release.version === metadata.version && release.sha256 === metadata.sha256 && compatibleUpdate(release));
-			if (!release) throw new Error("The catalog no longer offers this exact compatible release");
+			if (!release) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.catalogNoLongerOffersRelease"));
 			const files = verifyCommunityUpdate(zip, id, release, deps.appVersion), root = pkg.rootDirectory;
 			if (updates.identity(id) !== identity) return;
 			let candidate: Package | undefined;
@@ -974,7 +974,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			} else if (!settled) {
 				if (binding && pkg) rejectTerminalPendingUpdate(binding, pkg, identity, reason);
 				else rejectPendingUpdate(id, identity, reason);
-			} else updateFailures.set(id, `Could not finish the plugin update: ${reason}.${cleanupError ? ` ${cleanupError}` : ""}`);
+			} else updateFailures.set(id, serverTranslate(serverLocale(), "pluginHostErrors.finishUpdateFailed", { reason }) + (cleanupError ? ` ${cleanupError}` : ""));
 		}
 	}
 	function optInSignal(id: string) {
@@ -1056,13 +1056,13 @@ export function createPluginHost(deps: PluginHostDependencies) {
 					await enqueue(async () => {
 						if (!stillEligible() || updatesInFlight.get(id) !== signal) return;
 						recordTerminalFailure(binding);
-						updateFailures.set(id, `Cannot stage the automatic update: ${errorText(error)}.`);
+						updateFailures.set(id, serverTranslate(serverLocale(), "pluginHostErrors.cannotStageAutomatic", { detail: errorText(error) }));
 					});
 					continue;
 				}
 				await enqueue(async () => {
 					const admit = () => {
-						if (updatesInFlight.get(id) !== signal || !stillEligible()) throw new Error("The automatic update was cancelled");
+						if (updatesInFlight.get(id) !== signal || !stillEligible()) throw new Error(serverTranslate(serverLocale(), "pluginHostErrors.automaticUpdateCancelled"));
 					};
 					admit();
 					saveStagedUpdate(binding, zip, admit);
@@ -1071,7 +1071,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			} catch (error) {
 				// Network errors, cancellations and staging I/O are not terminal
 				// release outcomes. Never replace an existing receipt for them.
-				if (!signal.aborted && packages.get(id) === pkg && updatesInFlight.get(id) === signal) updateFailures.set(id, `Could not download or stage the automatic update: ${errorText(error)}.`);
+				if (!signal.aborted && packages.get(id) === pkg && updatesInFlight.get(id) === signal) updateFailures.set(id, serverTranslate(serverLocale(), "pluginHostErrors.downloadOrStageFailed", { detail: errorText(error) }));
 			} finally {
 				if (automaticDownloads.get(id) === signal) automaticDownloads.delete(id);
 				if (updatesInFlight.get(id) === signal) { updatesInFlight.delete(id); change(); }
@@ -1100,7 +1100,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			if (gate.aborted || disposed || !communityEnabled) return;
 			for (const [id, identity] of pending) {
 				if (catalog) applyPendingUpdate(id, identity, catalog);
-				else waitingUpdates.set(id, { identity, reason: "The catalog was unavailable at startup. The update will wait for another restart." });
+				else waitingUpdates.set(id, { identity, reason: serverTranslate(serverLocale(), "pluginHostErrors.catalogUnavailableAtStartup") });
 			}
 			bootUpdateHolds.clear();
 			bootUpdatesSettled = true;
@@ -1417,7 +1417,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			return enqueue(async () => {
 				assertOpen(); await initializeInternal(); updateGeneration();
 				const state = readState(stateFile), pkg = get(id), install = attestedUpdate(pkg, state);
-				if (!install || catalogRecoveryIssue(id)) throw new PluginHostError(409, "Only unchanged catalog builds can use automatic updates.");
+				if (!install || catalogRecoveryIssue(id)) throw new PluginHostError(409, serverTranslate(serverLocale(), "pluginHostErrors.onlyUnchangedAutomatic"));
 				if (enabled && state.automaticUpdates[id] === install.repository) return;
 				if (!enabled && !Object.hasOwn(state.automaticUpdates, id)) return;
 				if (enabled) state.automaticUpdates[id] = install.repository;
@@ -1431,12 +1431,12 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			const admitted = await enqueue(async () => {
 				assertOpen(); await initializeInternal();
 				const signal = AbortSignal.any([updateGeneration(), requestSignal]);
-				if (signal.aborted) throw new PluginHostError(409, "The plugin update was cancelled.");
+				if (signal.aborted) throw new PluginHostError(409, serverTranslate(serverLocale(), "pluginHostErrors.updateCancelled"));
 				const recoveryFailure = catalogRecoveryIssue(id);
 				if (recoveryFailure) throw new PluginHostError(409, recoveryFailure);
 				const pkg = get(id), install = attestedUpdate(pkg, readState(stateFile));
-				if (!install) throw new PluginHostError(409, "Only unchanged catalog builds can be updated here.");
-				if (updatesInFlight.has(id)) throw new PluginHostError(409, "An update is already downloading for this plugin.");
+				if (!install) throw new PluginHostError(409, serverTranslate(serverLocale(), "pluginHostErrors.onlyUnchangedHere"));
+				if (updatesInFlight.has(id)) throw new PluginHostError(409, serverTranslate(serverLocale(), "pluginHostErrors.alreadyDownloading"));
 				updates.discardFailure(id); // Explicit retry resets suppression, independent of opt-in.
 				failedReceiptWrites.delete(id);
 				updatesInFlight.set(id, signal);
@@ -1446,15 +1446,15 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			});
 			const { pkg, install, version, signal } = admitted;
 			const requireInstalled = () => {
-				if (signal.aborted || !communityEnabled || disposed) throw new PluginHostError(409, "The plugin update was cancelled.");
+				if (signal.aborted || !communityEnabled || disposed) throw new PluginHostError(409, serverTranslate(serverLocale(), "pluginHostErrors.updateCancelled"));
 				const state = readState(stateFile), current = packages.get(id);
 				const live = state.communityEnabled && current === pkg && attestedUpdate(pkg, state);
-				if (!live || live.repository !== install.repository || live.revision !== install.revision || live.tree !== install.tree) throw new PluginHostError(409, "The installed plugin changed while checking for updates.");
+				if (!live || live.repository !== install.repository || live.revision !== install.revision || live.tree !== install.tree) throw new PluginHostError(409, serverTranslate(serverLocale(), "pluginHostErrors.installedPluginChangedWhileChecking"));
 			};
 			try {
 				const { listing, release, zip } = await load({ repository: install.repository, version }, signal);
-				if (signal.aborted) throw new PluginHostError(409, "The plugin update was cancelled.");
-				if (listing.id !== id || listing.repository !== install.repository || release.sha256 !== sha256 || !compatibleUpdate(release) || compareCommunityVersions(release.version, version) <= 0) throw new PluginHostError(409, "This exact update is no longer available.");
+				if (signal.aborted) throw new PluginHostError(409, serverTranslate(serverLocale(), "pluginHostErrors.updateCancelled"));
+				if (listing.id !== id || listing.repository !== install.repository || release.sha256 !== sha256 || !compatibleUpdate(release) || compareCommunityVersions(release.version, version) <= 0) throw new PluginHostError(409, serverTranslate(serverLocale(), "pluginHostErrors.exactUpdateNoLongerAvailable"));
 				try { verifyCommunityUpdate(zip, id, release, deps.appVersion); }
 				catch (error) {
 					await enqueue(async () => {
@@ -1466,15 +1466,15 @@ export function createPluginHost(deps: PluginHostDependencies) {
 							recordTerminalFailure(stageBinding(id, install, release));
 						}
 					});
-					throw new PluginHostError(409, `Cannot stage this update: ${errorText(error)}.`);
+					throw new PluginHostError(409, serverTranslate(serverLocale(), "pluginHostErrors.cannotStageThis", { detail: errorText(error) }));
 				}
 				await enqueue(async () => {
 					requireInstalled();
 					saveStagedUpdate(stageBinding(id, install, release), zip, requireInstalled);
 				});
 			} catch (error) {
-				if (signal.aborted || disposed) throw new PluginHostError(409, "The plugin update was cancelled.");
-				const failure = isPluginHostError(error) ? error.message : "Could not save the pending plugin update. No build changed.";
+				if (signal.aborted || disposed) throw new PluginHostError(409, serverTranslate(serverLocale(), "pluginHostErrors.updateCancelled"));
+				const failure = isPluginHostError(error) ? error.message : serverTranslate(serverLocale(), "pluginHostErrors.pendingSaveFailedNoBuildChanged");
 				if (packages.get(id) === pkg) updateFailures.set(id, failure);
 				throw isPluginHostError(error) ? error : new PluginHostError(500, failure);
 			} finally {

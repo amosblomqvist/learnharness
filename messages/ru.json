@@ -431,7 +431,9 @@
 				"shared_40_formatting": "Форматирование",
 				"practice_00_base": "Основа",
 				"practice_10_doctrine": "Доктрина"
-			}
+			},
+			"querySavedSessions": "Инструменты сессии",
+			"querySavedSessionsHint": "Позволяет агенту основной сессии искать и запрашивать сохранённые учебные сессии."
 		},
 		"plugins": {
 			"trustWarning": "Плагины сообщества запускают непроверенный сторонний код. Они не изолированы и могут читать или изменять локальные файлы, включая ваши чаты и учётные данные, а также отправлять сетевые запросы.",
@@ -482,7 +484,30 @@
 			"nameSettingsAria": "Настройки: {name}",
 			"extractionInto": "Извлечение в {label}",
 			"extractionOffHint": "Откл. — {label} перестаёт расти",
-			"extractionEnabled": "{label}: извлечение включено"
+			"extractionEnabled": "{label}: извлечение включено",
+			"updateStatusReadFailed": "Не удалось прочитать статус обновления плагина",
+			"updateCheckFailed": "Не удалось проверить статус обновления плагина.",
+			"checkingUpdateStatus": "Проверка статуса обновления плагина…",
+			"recoveryNeedsAttention": "Восстановление обновления требует внимания",
+			"installedManually": "Установлено вручную",
+			"modifiedLocally": "Изменено локально",
+			"versionAvailable": "Доступна версия {version}",
+			"downloadingUpdate": "Загрузка обновления…",
+			"checkingStagedUpdate": "Проверка подготовленного обновления…",
+			"waitingToFinish": "Версия {version} ожидает завершения",
+			"readyRestart": "Готово. Перезапустите для завершения.",
+			"upToDate": "Актуальная версия",
+			"noCompatibleReleaseListed": "Нет совместимого релиза",
+			"catalogUnavailable": "Каталог недоступен",
+			"stageFailed": "Не удалось подготовить это обновление.",
+			"saveAutomaticFailed": "Не удалось сохранить настройки автоматического обновления.",
+			"updateNow": "Обновить сейчас",
+			"updateCatalogSourceAria": "Источник каталога: {repository}",
+			"suppressedVersionSentence": "Не удалось обновить до версии {version}. Автоматическое обновление не будет повторять попытку для этой версии в этой сборке. Нажмите «Обновить сейчас», чтобы попробовать снова.",
+			"automaticUpdatesLabel": "Автоматическое обновление",
+			"automaticUpdatesHint": "При включении проверка обновлений выполняется при запуске и не чаще одного раза в день. Проверенные обновления завершатся при следующем запуске LearnHarness.",
+			"versionLabel": "Версия {version}",
+			"versionUnknown": "Версия неизвестна"
 		},
 		"pluginBrowser": {
 			"browseCommunityPlugins": "Просмотр плагинов сообщества",
@@ -525,10 +550,10 @@
 			"separator": " · ",
 			"catalogRequestFailed": "Не удалось запросить каталог сообщества.",
 			"downloads": {
-				"one": "{count} ZIP-архив",
-				"few": "{count} ZIP-архива",
-				"many": "{count} ZIP-архивов",
-				"other": "{count} ZIP-архив"
+				"one": "{count} скачивание",
+				"few": "{count} скачивания",
+				"many": "{count} скачиваний",
+				"other": "{count} скачивания"
 			}
 		},
 		"dictation": {
@@ -1177,7 +1202,8 @@
 			"waiting": "Ожидание ввода",
 			"problemWaiting": "Ожидание решения задачи",
 			"working": "Работает…"
-		}
+		},
+		"untitledSession": "Сессия без названия"
 	},
 	"sourceDirectory": {
 		"readFailed": "Не удалось загрузить папки.",
@@ -1214,7 +1240,8 @@
 		"retry": "Повторить",
 		"nextPlaceholder": "Задавайте что угодно или нажмите Enter для следующей задачи.",
 		"syncFailed": "Не удалось синхронизировать сохранённую сессию.",
-		"retrySyncing": "Повторить синхронизацию"
+		"retrySyncing": "Повторить синхронизацию",
+		"goToTeachingStep": "Перейти к шагу обучения"
 	},
 	"question": {
 		"preparing": "Подготовка вопроса…",
@@ -1789,7 +1816,6 @@
 		"zoomOut": "Уменьшить масштаб",
 		"zoomIn": "Увеличить масштаб",
 		"fitPlanToScreen": "Вписать план в экран",
-		"fromThisLesson": "из этого урока",
 		"renderingDiagram": "Отрисовка диаграммы…",
 		"mediaFocus": "Просмотр: {name}",
 		"fitImageView": "Вписать изображение в область просмотра",
@@ -1835,7 +1861,8 @@
 		"retryButton": "Повторить",
 		"viewCitedTextAria": "Показать процитированный текст репетитора: {label}",
 		"quotedTextAria": "Процитированный текст репетитора: {label}",
-		"shortenComment": "Сократить комментарий"
+		"shortenComment": "Сократить комментарий",
+		"copySource": "Скопировать исходный код"
 	},
 	"transcriptDocks": {
 		"scrollToBottom": "Прокрутить вниз",
@@ -2105,7 +2132,38 @@
 		"assetNotAllowlisted": "Ресурс плагина не входит в список разрешённых",
 		"privatePluginFile": "Закрытый файл плагина",
 		"unknownOrUnsafeAsset": "Неизвестный или небезопасный ресурс плагина",
-		"unknownAsset": "Неизвестный ресурс плагина"
+		"unknownAsset": "Неизвестный ресурс плагина",
+		"liveCandidateChangedBeforeCommit": "Активная сборка-кандидат изменилась до завершения восстановления",
+		"interruptedRecoveryNeeded": "Прерванное обновление из каталога всё ещё требует восстановления.",
+		"previousResultUnreadable": "Не удалось прочитать результат предыдущего обновления плагина.",
+		"pendingUnreadable": "Не удалось прочитать ожидающее обновление плагина.",
+		"installedCatalogBuildChanged": "Установленная сборка из каталога изменилась",
+		"pendingZipMismatch": "Не удалось сопоставить ожидающий ZIP-файл с восстановленной сборкой; ожидающий файл не был изменён",
+		"pendingFileChangedDuringRecovery": "Ожидающий файл изменился во время восстановления",
+		"updateInterruptedRestored": "Обновление плагина было прервано. Предыдущая сборка восстановлена. Нажмите «Обновить сейчас», чтобы попробовать снова.",
+		"previousResultUnsaved": "Не удалось сохранить результат предыдущего обновления.",
+		"pendingFileNotRemoved": "Не удалось удалить ожидающий файл.",
+		"pendingMissingOrIncomplete": "Ожидающее обновление отсутствует или неполно",
+		"catalogNoLongerOffersRelease": "Каталог больше не предлагает этот точный совместимый релиз",
+		"onlyUnchangedAutomatic": "Автоматическое обновление доступно только для неизменённых сборок из каталога.",
+		"updateCancelled": "Обновление плагина отменено.",
+		"onlyUnchangedHere": "Здесь можно обновлять только неизменённые сборки из каталога.",
+		"alreadyDownloading": "Для этого плагина уже загружается обновление.",
+		"installedPluginChangedWhileChecking": "Установленный плагин изменился во время проверки обновлений.",
+		"exactUpdateNoLongerAvailable": "Это точное обновление больше недоступно.",
+		"pendingSaveFailedNoBuildChanged": "Не удалось сохранить ожидающее обновление плагина. Ни одна сборка не изменена.",
+		"catalogUnavailableAtStartup": "Каталог был недоступен при запуске. Обновление будет ожидать следующего перезапуска.",
+		"automaticUpdateCancelled": "Автоматическое обновление отменено",
+		"invalidAutomaticUpdatePreferences": "Недопустимые настройки автоматического обновления плагинов",
+		"invalidAutomaticUpdatePreference": "Недопустимая настройка автоматического обновления плагина",
+		"finishUpdateFailed": "Не удалось завершить обновление плагина: {reason}.",
+		"cannotStageAutomatic": "Невозможно подготовить автоматическое обновление: {detail}.",
+		"downloadOrStageFailed": "Не удалось загрузить или подготовить автоматическое обновление: {detail}.",
+		"cannotStageThis": "Невозможно подготовить это обновление: {detail}.",
+		"settleFailed": "Не удалось завершить прерванное обновление плагина: {detail}. Закройте все хосты перед проверкой сохранённых папок подготовки и сборки плагина.",
+		"pendingFileNotRemovedFragment": "; не удалось удалить ожидающий файл",
+		"previousResultNotSavedFragment": "; не удалось сохранить результат предыдущего обновления",
+		"taskRecoveryFailed": "Ошибка восстановления задачи: {detail}"
 	},
 	"pluginDocumentErrors": {
 		"conversionBusy": "Преобразование документа уже выполняется. Попробуйте ещё раз.",
@@ -2136,6 +2194,61 @@
 		"enabledMustBeBoolean": "Поле enabled должно быть логическим значением",
 		"communityModeUnavailable": "Режим плагинов сообщества недоступен",
 		"operationMustBeNonemptyString": "Поле operation должно быть непустой строкой"
+	},
+	"pluginUpdateStoreErrors": {
+		"invalidPendingMetadata": "Недопустимые метаданные ожидающего обновления",
+		"incompletePendingUpdate": "Неполное ожидающее обновление",
+		"unsafePendingFolder": "Небезопасная папка ожидающего обновления",
+		"invalidPendingId": "Недопустимый ID ожидающего обновления",
+		"unsafeStorageFile": "Небезопасный файл хранилища обновлений",
+		"unsafePendingFile": "Небезопасный файл ожидающего обновления",
+		"invalidPendingFile": "Недопустимый файл ожидающего обновления",
+		"invalidPendingSize": "Недопустимый размер ожидающего обновления",
+		"pendingChangedDuringVerification": "Ожидающее обновление изменилось во время проверки",
+		"unsafeFailureReceipt": "Небезопасная квитанция об ошибке обновления",
+		"failureReceiptChanged": "Квитанция об ошибке обновления изменилась",
+		"invalidReceiptSize": "Недопустимый размер квитанции об ошибке обновления"
+	},
+	"pluginUpdateFilesErrors": {
+		"differentFolderLayout": "Другая структура папок",
+		"differentFileContents": "Другое содержимое файла",
+		"buildChangedDuringCopying": "Сборка плагина изменилась во время копирования",
+		"buildChangedDuringRecovery": "Сборка плагина изменилась во время восстановления",
+		"unsafePackageFile": "Небезопасный файл пакета",
+		"stagedBuildUnverifiable": "Не удалось проверить подготовленную сборку",
+		"unsafePluginDirectory": "Небезопасная папка плагина",
+		"retainedDirectoryChanged": "Сохранённая папка плагина изменилась",
+		"directoryAppearedBeforePublication": "Папка плагина появилась до публикации",
+		"rollbackStateUnrestorable": "Откат не удался. Не удалось восстановить предыдущее состояние плагина.",
+		"installedBuildChanged": "Установленная сборка изменилась",
+		"rollbackRetainedIfAny": "Откат не удался. Предыдущая сборка (если она была) сохранена в {stage}.",
+		"multiplePublications": "Обнаружено несколько возможных прерванных публикаций из каталога; файлы не были перемещены",
+		"noAttestedBackup": "Подтверждённая резервная копия из каталога недоступна; файлы не были перемещены",
+		"stagingEvidenceMissing": "Часть данных о подготовке из каталога отсутствует или небезопасна; файлы не были перемещены",
+		"candidateUnreadable": "Сохранённая сборка-кандидат обновления нечитаема или небезопасна; файлы не были перемещены",
+		"liveMatchesNeither": "Активная сборка не соответствует ни сохранённому подтверждению, ни точной сборке-кандидату обновления; файлы не были перемещены",
+		"noCompleteCandidate": "Полная сборка-кандидат обновления недоступна; файлы не были перемещены",
+		"verifyInterruptedFailed": "Приложению не удалось проверить прерванное обновление из каталога. {detail}. Закройте все хосты перед проверкой сохранённых папок подготовки и сборки плагина.",
+		"recoveryEvidenceChanged": "Данные восстановления из каталога изменились",
+		"rollbackRetained": "Откат не удался. Предыдущая сборка сохранена в {stage}."
+	},
+	"pluginCatalogErrors": {
+		"catalogUnavailableGeneric": "Каталог плагинов сообщества недоступен. Попробуйте ещё раз позже.",
+		"turnOnFirst": "Включите плагины сообщества перед просмотром каталога.",
+		"releaseGoneRefresh": "Этот релиз больше недоступен. Обновите раздел «Обзор».",
+		"zipDownloadFailed": "Не удалось загрузить ZIP-архив релиза GitHub. Файлы плагина не изменены.",
+		"readmeUnavailable": "Файл README плагина недоступен. Попробуйте ещё раз позже.",
+		"noPinnedImages": "Закреплённые изображения README недоступны.",
+		"readmeChanged": "Этот файл README изменился. Обновите раздел «Обзор».",
+		"readmeImageUnavailable": "Изображение README плагина недоступно.",
+		"releaseGoneChooseAgain": "Этот релиз больше недоступен. Обновите раздел «Обзор» и выберите снова.",
+		"cannotInstallOrUpdate": "Этот плагин нельзя установить или обновить в текущем состоянии. Обновите раздел «Обзор».",
+		"installationCancelled": "Установка отменена.",
+		"updateCheckCancelled": "Проверка обновлений плагина отменена.",
+		"requestFailedFallback": "Ошибка запроса к плагину сообщества.",
+		"checksumComposite": "{detail}. Файлы плагина не изменены.",
+		"installPackageFailed": "Невозможно установить этот пакет: {detail}. Файлы плагина не изменены.",
+		"exactUpdateGoneCheckSettings": "Это точное обновление больше недоступно. Проверьте настройки плагина ещё раз."
 	},
 	"pluginFlashcards": {
 		"errors": {
@@ -2730,5 +2843,31 @@
 		"modelListTooLarge": "Список моделей превышает 10000 записей",
 		"bodyExceedsLimit": "Тело конфигурации превышает 64 КиБ.",
 		"discoveryFailure": "{detail}. Если у этого эндпоинта нет списка /models, добавьте ID моделей вручную."
+	},
+	"chatStoreErrors": {
+		"savedSessionsNotDirectory": "Путь к сохранённым сессиям не является папкой",
+		"nativeSideThreadChanged": "Родная боковая нить или ссылка была изменена или удалена"
+	},
+	"dictationPreferenceErrors": {
+		"saveFailed": "Не удалось сохранить настройки распознавания речи. Попробуйте ещё раз.",
+		"loadFailed": "Не удалось загрузить настройки распознавания речи. Попробуйте ещё раз.",
+		"engineChangeUnconfirmed": "Смена движка распознавания речи не подтверждена. Проверьте раздел «Настройки».",
+		"engineConfirmFailed": "Не удалось подтвердить движок распознавания речи. Попробуйте ещё раз."
+	},
+	"demoCard": {
+		"unknownError": "неизвестная ошибка",
+		"displayFailed": "Демо выполнено, но не удалось отобразить результат.",
+		"interactiveDemo": "Интерактивное демо",
+		"failedBadge": "сбой",
+		"buildFailed": "Не удалось собрать демо.",
+		"invertBrightness": "Инвертировать яркость демо",
+		"invertColors": "Инвертировать цвета",
+		"downloadAria": "Скачать демо как HTML",
+		"downloadTitle": "Скачать как HTML",
+		"threwErrorHeading": "В этом демо произошла ошибка",
+		"sendToTeacher": "Отправить преподавателю"
+	},
+	"pluginKnowledgePicker": {
+		"readFailed": "Не удалось прочитать Граф знаний."
 	}
 }

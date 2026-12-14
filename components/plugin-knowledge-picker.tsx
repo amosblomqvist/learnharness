@@ -174,7 +174,7 @@ export function PluginKnowledgePicker({ value, onChange, disabled, signal, onErr
 		void (async () => {
 			try {
 				const response = await fetch("/api/graph", { signal: request.signal });
-				if (!response.ok) throw new Error("Could not read knowledge graph.");
+				if (!response.ok) throw new Error(t("pluginKnowledgePicker.readFailed"));
 				const graph = await response.json() as GraphSnapshot;
 				if (!alive.current || signal.aborted || request.signal.aborted || pending.current !== request || latest.current.disabled || !owner.owns()) return;
 				graphCache.current = graph; setSnapshot(graph); promote();

@@ -20,6 +20,7 @@ import { createPluginHost } from "./plugin-host.ts";
 import { createCommunityPluginCatalog } from "./community-plugin-catalog.ts";
 import { createPluginTransport } from "./plugin-transport.ts";
 import { createPluginDocumentConverter } from "./plugin-documents.ts";
+import { serverLocale, serverTranslate } from "./i18n";
 import type { AgentBuildOptions } from "../agent/teacher-agent.ts";
 import { stores } from "./stores.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
@@ -74,7 +75,7 @@ function runtime(): Runtime {
 		directory: pluginDirectory, core, appVersion: packageJson.version,
 		// The host first restores any interrupted build swap, then sweeps
 		// task records (including disabled packages), then discovers code.
-		recoverTaskRecords: () => Object.fromEntries(Object.entries(recoverPluginTaskRecords(pluginDirectory, coreData)).map(([id, error]) => [id, `Task recovery failed: ${error}`])),
+		recoverTaskRecords: () => Object.fromEntries(Object.entries(recoverPluginTaskRecords(pluginDirectory, coreData)).map(([id, error]) => [id, serverTranslate(serverLocale(), "pluginHostErrors.taskRecoveryFailed", { detail: error })])),
 		readCommunityCatalog: communityPluginCatalog.readFeed,
 		downloadCommunityUpdate: communityPluginCatalog.downloadUpdate,
 		// The process-global runtime owns one admission slot across all plugins

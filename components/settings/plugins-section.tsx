@@ -138,7 +138,7 @@ function PluginRow({ plugin, onSettings }: { plugin: FrontendPlugin; onSettings:
 			<div className="min-w-0 font-prose">
 				<div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 break-words" data-testid="community-plugin-metadata">
 					<span className="min-w-0 text-base font-semibold">{nameWithIcon}</span>
-					<span className="text-sm text-muted-foreground">{pluginVersionLabel(info.manifest?.version)}</span>
+					<span className="text-sm text-muted-foreground">{pluginVersionLabel(info.manifest?.version, t)}</span>
 					{info.manifest?.author && <span className="text-sm text-muted-foreground">{info.manifest.author}</span>}
 				</div>
 				{description && <p className="mt-0.5 break-words text-sm text-muted-foreground">{description}</p>}

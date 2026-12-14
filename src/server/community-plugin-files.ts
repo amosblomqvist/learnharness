@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { createHash } from "node:crypto";
 
 import { COMMUNITY_STAGE_PREFIX, PLUGIN_ID_PATTERN } from "../core/plugins.ts";
+import { serverLocale, serverTranslate } from "./i18n";
 
 // Installed and staged dist directories are runtime data. An unannotated join
 // with a dynamic root and a literal "dist" can make Turbopack trace every dist
@@ -20,20 +21,20 @@ export function catalogTreeDigest(root: string, expectedFiles?: ReadonlyMap<stri
 	function visit(relative: string, depth: number) {
 		const filename = path.join(root, relative);
 		const stat = fs.lstatSync(filename);
-		if (++count > 1550 || depth > 16 || stat.isSymbolicLink()) throw new Error("Different folder layout");
+		if (++count > 1550 || depth > 16 || stat.isSymbolicLink()) throw new Error(serverTranslate(serverLocale(), "pluginUpdateFilesErrors.differentFolderLayout"));
 		hash.update(`${relative.length}:${relative}:`);
 		if (stat.isDirectory()) {
-			if (expectedFiles && !expectedFolders.has(relative)) throw new Error("Different folder layout");
+			if (expectedFiles && !expectedFolders.has(relative)) throw new Error(serverTranslate(serverLocale(), "pluginUpdateFilesErrors.differentFolderLayout"));
 			hash.update("d:");
 			for (const name of fs.readdirSync(filename).sort()) visit(relative ? `${relative}/${name}` : name, depth + 1);
 		} else if (stat.isFile()) {
-			if ((bytes += stat.size) > 48 * 1024 * 1024) throw new Error("Different folder layout");
+			if ((bytes += stat.size) > 48 * 1024 * 1024) throw new Error(serverTranslate(serverLocale(), "pluginUpdateFilesErrors.differentFolderLayout"));
 			const contents = fs.readFileSync(filename);
 			const expected = expectedFiles?.get(relative);
-			if (expectedFiles && (!expected || !contents.equals(expected))) throw new Error("Different file contents");
+			if (expectedFiles && (!expected || !contents.equals(expected))) throw new Error(serverTranslate(serverLocale(), "pluginUpdateFilesErrors.differentFileContents"));
 			files++;
 			hash.update(`f:${contents.length}:`).update(contents);
-		} else throw new Error("Different folder layout");
+		} else throw new Error(serverTranslate(serverLocale(), "pluginUpdateFilesErrors.differentFolderLayout"));
 	}
 	try { visit("", 0); return !expectedFiles || files === expectedFiles.size ? hash.digest("hex") : undefined; } catch { return undefined; }
 }
@@ -43,7 +44,7 @@ const cleanStage = (stage: string) => { try { fs.rmSync(stage, { recursive: true
 
 function copyCatalogTree(source: string, copy: string, tree: string) {
 	fs.cpSync(source, copy, { recursive: true, force: false, errorOnExist: true, verbatimSymlinks: true });
-	if (catalogTreeDigest(copy) !== tree) throw new Error("Plugin build changed during copying");
+	if (catalogTreeDigest(copy) !== tree) throw new Error(serverTranslate(serverLocale(), "pluginUpdateFilesErrors.buildChangedDuringCopying"));
 }
 
 /** Expose the complete old build in one rename without losing its witness. */
@@ -51,7 +52,7 @@ function restoreCatalogBackup(directory: string, backup: string, live: string, t
 	const scratch = fs.mkdtempSync(path.join(directory, COMMUNITY_STAGE_PREFIX)), copy = path.join(scratch, "restore");
 	try {
 		copyCatalogTree(backup, copy, tree);
-		if (stat(live) || !stat(path.dirname(live))?.isDirectory()) throw new Error("Plugin build changed during recovery");
+		if (stat(live) || !stat(path.dirname(live))?.isDirectory()) throw new Error(serverTranslate(serverLocale(), "pluginUpdateFilesErrors.buildChangedDuringRecovery"));
 		fs.renameSync(copy, live);
 	} finally { cleanStage(scratch); }
 }
@@ -62,12 +63,12 @@ function stageCatalogBuild(built: string, files: ReadonlyMap<string, Buffer>): s
 	fs.mkdirSync(built, { recursive: true });
 	for (const [relative, contents] of files) {
 		const filename = path.join(built, relative);
-		if (!filename.startsWith(built + path.sep)) throw new Error("Unsafe package file");
+		if (!filename.startsWith(built + path.sep)) throw new Error(serverTranslate(serverLocale(), "pluginUpdateFilesErrors.unsafePackageFile"));
 		fs.mkdirSync(path.dirname(filename), { recursive: true });
 		fs.writeFileSync(filename, contents, { flag: "wx", mode: 0o600 });
 	}
 	const tree = catalogTreeDigest(built, files);
-	if (!tree) throw new Error("Could not verify staged build");
+	if (!tree) throw new Error(serverTranslate(serverLocale(), "pluginUpdateFilesErrors.stagedBuildUnverifiable"));
 	return tree;
 }
 
@@ -84,18 +85,18 @@ export function publishCatalogInstall(directory: string, id: string, files: Read
 		const tree = stageCatalogBuild(built, files);
 		const restoreState = attest(incoming, tree);
 		try {
-			if (!stat(directory)?.isDirectory()) throw new Error("Unsafe plugin directory");
+			if (!stat(directory)?.isDirectory()) throw new Error(serverTranslate(serverLocale(), "pluginUpdateFilesErrors.unsafePluginDirectory"));
 			const current = fs.lstatSync(root, { bigint: true, throwIfNoEntry: false });
 			if (retained) {
-				if (!current?.isDirectory() || current.dev !== retained.dev || current.ino !== retained.ino || stat(dist)) throw new Error("Retained plugin directory changed");
+				if (!current?.isDirectory() || current.dev !== retained.dev || current.ino !== retained.ino || stat(dist)) throw new Error(serverTranslate(serverLocale(), "pluginUpdateFilesErrors.retainedDirectoryChanged"));
 				fs.renameSync(built, dist); // Keep the retained root, data and siblings.
 			} else {
-				if (current) throw new Error("Plugin directory appeared before publication");
+				if (current) throw new Error(serverTranslate(serverLocale(), "pluginUpdateFilesErrors.directoryAppearedBeforePublication"));
 				fs.renameSync(incoming, root);
 			}
 		} catch (error) {
 			try { restoreState(); }
-			catch { throw new CatalogRollbackError("Rollback failed. The previous plugin state could not be restored."); }
+			catch { throw new CatalogRollbackError(serverTranslate(serverLocale(), "pluginUpdateFilesErrors.rollbackStateUnrestorable")); }
 			throw error;
 		}
 	} finally { cleanStage(stage); }
@@ -117,9 +118,9 @@ export function publishCatalogFiles(directory: string, id: string, files: Readon
 			source = path.join(/* turbopackIgnore: true */ scratch, "dist");
 			copyCatalogTree(built, source, digest);
 		}
-		if (expectedTree !== undefined && !fs.lstatSync(root).isDirectory()) throw new Error("Unsafe plugin directory");
+		if (expectedTree !== undefined && !fs.lstatSync(root).isDirectory()) throw new Error(serverTranslate(serverLocale(), "pluginUpdateFilesErrors.unsafePluginDirectory"));
 		fs.renameSync(dist, backup); backedUp = true;
-		if (expectedTree !== undefined && catalogTreeDigest(backup) !== expectedTree) throw new Error("The installed build changed");
+		if (expectedTree !== undefined && catalogTreeDigest(backup) !== expectedTree) throw new Error(serverTranslate(serverLocale(), "pluginUpdateFilesErrors.installedBuildChanged"));
 		fs.renameSync(source, dist);
 		published = true;
 		save(digest);
@@ -130,7 +131,7 @@ export function publishCatalogFiles(directory: string, id: string, files: Readon
 				if (settle && expectedTree && catalogTreeDigest(backup) === expectedTree) restoreCatalogBackup(directory, backup, dist, expectedTree);
 				else fs.renameSync(backup, dist);
 			}
-		} catch { throw new CatalogRollbackError(`Rollback failed. The previous build, if any, was retained in ${stage}.`); }
+		} catch { throw new CatalogRollbackError(serverTranslate(serverLocale(), "pluginUpdateFilesErrors.rollbackRetainedIfAny", { stage })); }
 		if (!settle || settle(false)) cleanStage(stage);
 		throw error;
 	} finally { if (scratch) cleanStage(scratch); }
@@ -196,15 +197,15 @@ export function recoverCatalogPublications(directory: string, catalog: Readonly<
 			// uniquely state-attested backup for rollback of the current swap.
 			const rollback = stages.filter(stage => stage.backupTree === tree && (liveTree !== tree || stage.incomingPresent));
 			const supported = rollback.length ? rollback : stages.filter(stage => liveTree === tree && stage.backupTree && stage.backupTree !== tree && (!stage.incomingPresent || (stage.safeSlot && catalogTreeDigest(stage.incoming) === tree)));
-			if (supported.length > 1) throw new Error("Multiple possible interrupted catalog publications; no files were moved");
+			if (supported.length > 1) throw new Error(serverTranslate(serverLocale(), "pluginUpdateFilesErrors.multiplePublications"));
 			const stage = supported[0];
 			if (!stage) {
-				if (liveTree !== tree) throw new Error("No attested catalog backup is available; no files were moved");
+				if (liveTree !== tree) throw new Error(serverTranslate(serverLocale(), "pluginUpdateFilesErrors.noAttestedBackup"));
 				continue;
 			}
-			if (!stage.backupTree || !stage.safeSlot) throw new Error("Some catalog staging evidence is missing or unsafe; no files were moved");
+			if (!stage.backupTree || !stage.safeSlot) throw new Error(serverTranslate(serverLocale(), "pluginUpdateFilesErrors.stagingEvidenceMissing"));
 			const candidateTree = stage.incomingPresent ? catalogTreeDigest(stage.incoming) : undefined;
-			if (stage.incomingPresent && !candidateTree) throw new Error("The retained update candidate is unreadable or unsafe; no files were moved");
+			if (stage.incomingPresent && !candidateTree) throw new Error(serverTranslate(serverLocale(), "pluginUpdateFilesErrors.candidateUnreadable"));
 			const proven = { ...stage, backupTree: stage.backupTree, candidateTree };
 			if (liveTree === tree) {
 				publications.set(id, { ...proven, outcome: stage.backupTree === tree ? "rolled-back" : "committed" });
@@ -212,7 +213,7 @@ export function recoverCatalogPublications(directory: string, catalog: Readonly<
 			}
 			if (current) {
 				const exactCandidate = liveTree && (stage.incomingPresent ? liveTree === candidateTree : policy.proveSettingsCandidate(id, live));
-				if (!exactCandidate) throw new Error("The live build matches neither the saved attestation nor the exact update candidate; no files were moved");
+				if (!exactCandidate) throw new Error(serverTranslate(serverLocale(), "pluginUpdateFilesErrors.liveMatchesNeither"));
 				if (policy.allowCompletion) {
 					policy.commit(id, live, liveTree);
 					publications.set(id, { ...proven, outcome: "committed" });
@@ -231,12 +232,12 @@ export function recoverCatalogPublications(directory: string, catalog: Readonly<
 					proven.candidateTree = liveTree;
 				}
 			} else if (!candidateTree) {
-				throw new Error("No complete update candidate is available; no files were moved");
+				throw new Error(serverTranslate(serverLocale(), "pluginUpdateFilesErrors.noCompleteCandidate"));
 			}
 			restoreCatalogBackup(directory, stage.backup, live, tree);
 			publications.set(id, { ...proven, outcome: "rolled-back" });
 		} catch (error) {
-			errors[id] = `The app could not verify an interrupted catalog update. ${error instanceof Error ? error.message : String(error)}. Close all hosts before inspecting the retained staging folders and plugin build.`;
+			errors[id] = serverTranslate(serverLocale(), "pluginUpdateFilesErrors.verifyInterruptedFailed", { detail: error instanceof Error ? error.message : String(error) });
 		}
 	}
 	return { publications, errors };
@@ -246,7 +247,7 @@ export function recoverCatalogPublications(directory: string, catalog: Readonly<
 export function retireCatalogRecovery(recovery: CatalogRecovery, tree: string, verifiedCandidate: boolean) {
 	const { stage, incoming, live, backup, backupTree, candidateTree } = recovery;
 	const slot = path.dirname(incoming);
-	const changed = () => new Error("Catalog recovery evidence changed");
+	const changed = () => new Error(serverTranslate(serverLocale(), "pluginUpdateFilesErrors.recoveryEvidenceChanged"));
 	if (!stat(stage)?.isDirectory() || !stat(slot)?.isDirectory() || !stat(path.dirname(live))?.isDirectory() ||
 		catalogTreeDigest(live) !== tree || catalogTreeDigest(backup) !== backupTree) throw changed();
 	if (recovery.outcome === "rolled-back") {
@@ -272,18 +273,18 @@ export function retireCatalogRecovery(recovery: CatalogRecovery, tree: string, v
 export function removeCatalogFiles(directory: string, id: string, expectedTree: string, beforeCommit?: () => void) {
 	const root = path.join(directory, id), dist = path.join(/* turbopackIgnore: true */ root, "dist");
 	const stat = fs.lstatSync(root);
-	if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error("Unsafe plugin directory");
+	if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error(serverTranslate(serverLocale(), "pluginUpdateFilesErrors.unsafePluginDirectory"));
 	const stage = fs.mkdtempSync(path.join(directory, COMMUNITY_STAGE_PREFIX));
 	const backup = path.join(stage, "old-dist");
 	let moved = false;
 	try {
 		fs.renameSync(dist, backup); moved = true;
-		if (catalogTreeDigest(backup) !== expectedTree) throw new Error("The installed build changed");
+		if (catalogTreeDigest(backup) !== expectedTree) throw new Error(serverTranslate(serverLocale(), "pluginUpdateFilesErrors.installedBuildChanged"));
 		beforeCommit?.();
 	} catch (error) {
 		if (moved) {
 			try { fs.renameSync(backup, dist); }
-			catch { throw new Error(`Rollback failed. The previous build was retained in ${stage}.`); }
+			catch { throw new Error(serverTranslate(serverLocale(), "pluginUpdateFilesErrors.rollbackRetained", { stage })); }
 		}
 		try { fs.rmSync(stage, { recursive: true, force: true }); } catch { /* Staging is not discoverable. */ }
 		throw error;

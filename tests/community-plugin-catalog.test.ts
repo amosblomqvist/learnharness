@@ -13,7 +13,6 @@ import type { PluginHostDependencies } from "../src/server/plugin-host.ts";
 import { communityReadmeReferences } from "../src/server/community-readme-references.ts";
 import { readCommunityPluginZip } from "../src/server/community-plugin-zip.ts";
 import { verifyCommunityPluginPackage } from "../src/server/community-plugin-package.ts";
-import { publishCatalogFiles, removeCatalogFiles } from "../src/server/community-plugin-files.ts";
 import coreIds from "../core-plugins.json";
 import { recoverPluginTaskRecords } from "../src/store/plugin-task-records.ts";
 import { communityReleaseAsset as releaseAsset080, compatibleCommunityRelease as compatibleRelease080, parseCommunityFeed as parseFeed080 } from "./fixtures/community-catalog-v0.8.0/community-catalog.ts";
@@ -22,7 +21,9 @@ import { communityReleaseAsset as releaseAsset080, compatibleCommunityRelease as
 // record under the LH_DATA_DIR seam, and config.ts resolves DATA_ROOT once at
 // module load. Point storage at a fresh scratch dir BEFORE importing any app
 // module that reaches plugin-host (→ ./i18n → store/settings → config), so EN
-// pins resolve against an empty record (chat-flow.test.ts idiom).
+// pins resolve against an empty record (chat-flow.test.ts idiom). community-
+// plugin-files.ts joins the dynamic block below: its i18n edge would otherwise
+// load config.ts with the machine DATA_ROOT before these env assignments run.
 const DATA = fs.mkdtempSync(path.join(tmpdir(), "lh-community-catalog-data-"));
 process.env.LH_DATA_DIR = DATA;
 process.env.LH_AUTH_FILE = path.join(DATA, "auth.json");
@@ -30,6 +31,7 @@ after(() => fs.rmSync(DATA, { recursive: true, force: true }));
 const { createCommunityPluginCatalog } = await import("../src/server/community-plugin-catalog.ts");
 const { createPluginHost } = await import("../src/server/plugin-host.ts");
 const { createPluginTransport } = await import("../src/server/plugin-transport.ts");
+const { publishCatalogFiles, removeCatalogFiles } = await import("../src/server/community-plugin-files.ts");
 
 const id = "fixture-plugin", repo = "example/fixture-plugin";
 const manifest = (version: string, extra = {}) => JSON.stringify({ id, version, name: "Fixture plugin", minAppVersion: "0.7.0", apiVersion: 1, backend: "backend.cjs", main: "main.js", ...extra });

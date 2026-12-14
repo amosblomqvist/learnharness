@@ -94,7 +94,7 @@ const TRANSPORT_TABLE: readonly [string, string, string][] = [
 
 type Catalog = Record<string, unknown>;
 const BLOCKS = { pluginHostErrors: HOST_TABLE, pluginDocumentErrors: DOCS_TABLE, pluginTransportErrors: TRANSPORT_TABLE } as const;
-const LOCKED_SIZES: Readonly<Record<keyof typeof BLOCKS, number>> = { pluginHostErrors: 71, pluginDocumentErrors: 15, pluginTransportErrors: 6 }; // top-level key counts (docs block holds one nested plural group).
+const LOCKED_SIZES: Readonly<Record<keyof typeof BLOCKS, number>> = { pluginHostErrors: 102, pluginDocumentErrors: 15, pluginTransportErrors: 6 }; // top-level key counts (docs block holds one nested plural group); inc-17 extended pluginHostErrors 67→98; rebase merge with upstream added 4 more → 102.
 
 test("every locked EN/RU value is byte-exact in its catalog", () => {
 	for (const [block, table] of Object.entries(BLOCKS)) {

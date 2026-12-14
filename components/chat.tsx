@@ -1553,7 +1553,7 @@ export function Chat({
 	const planTeachingSteps = useMemo(() => planOpen ? firstTeachingStepByNode(messages) : null, [planOpen, messages]);
 	const planNodeLink = (nodeId: string) => {
 		const step = planTeachingSteps?.get(nodeId);
-		if (step) return { href: `#${encodeURIComponent(messageAnchorId(step))}`, label: "Go to teaching step" };
+		if (step) return { href: `#${encodeURIComponent(messageAnchorId(step))}`, label: t("chat.goToTeachingStep") };
 	};
 	const followPlanNode = (href: string, docked: boolean) => {
 		if (!docked) closePlan();

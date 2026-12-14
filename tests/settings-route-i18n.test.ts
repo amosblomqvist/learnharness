@@ -2,7 +2,7 @@
  *  THE guarantees:
  *   1. the two inc-13 top-level blocks exist in BOTH catalogs with strict key
  *      parity and the exact locked sizes (pluginManagerErrors 55,
- *      pluginHostErrors 54);
+ *      pluginHostErrors 98 — extended 54→67 by inc-15, 67→98 by inc-17);
  *   2. EVERY key of both blocks is referenced by its wired source file — an
  *      orphan key (added-but-unwired or renamed-away-from-source) fails here;
  *   3. every RU value inside those blocks is a real translation (not an EN
@@ -38,11 +38,12 @@ import ru from "../messages/ru.json";
 type Catalog = Record<string, unknown>;
 
 const INC13_BLOCKS = ["pluginManagerErrors", "pluginHostErrors"] as const;
-const BLOCK_SIZES: Readonly<Record<(typeof INC13_BLOCKS)[number], number>> = { pluginManagerErrors: 55, pluginHostErrors: 67 }; // inc-15 extended pluginHostErrors 54→67 (deferred family closed).
-/** Which source file must reference every key of which block. */
-const BLOCK_SOURCE: Readonly<Record<(typeof INC13_BLOCKS)[number], string>> = {
-	pluginManagerErrors: "components/plugin-manager.ts",
-	pluginHostErrors: "src/server/plugin-host.ts",
+const BLOCK_SIZES: Readonly<Record<(typeof INC13_BLOCKS)[number], number>> = { pluginManagerErrors: 55, pluginHostErrors: 98 }; // inc-15 extended pluginHostErrors 54→67 (deferred family closed); inc-17 extended 67→98 (post-rebase plugin-update families).
+/** Source files that may reference each key of each block — a key counts as WIRED
+ *  when ANY listed source references it (inc-17: taskRecoveryFailed lives in plugins.ts). */
+const BLOCK_SOURCE: Readonly<Record<(typeof INC13_BLOCKS)[number], readonly string[]>> = {
+	pluginManagerErrors: ["components/plugin-manager.ts"],
+	pluginHostErrors: ["src/server/plugin-host.ts", "src/server/plugins.ts"],
 };
 
 /** Leaves whose RU value MAY equal EN (brand names, universal acronyms).
@@ -73,9 +74,10 @@ test("every inc-13 block exists in both catalogs with strict key parity and lock
 
 test("every key of both blocks is referenced by its wired source (no orphans)", () => {
 	for (const block of INC13_BLOCKS) {
-		const source = fs.readFileSync(BLOCK_SOURCE[block], "utf8");
+		const sources = BLOCK_SOURCE[block].map(file => [file, fs.readFileSync(file, "utf8")] as const);
 		for (const key of Object.keys((en as Catalog)[block] as object)) {
-			assert.ok(source.includes(`"${block}.${key}"`), `${BLOCK_SOURCE[block]} does not reference ${block}.${key} (orphan key)`);
+			const needle = `"${block}.${key}"`;
+			assert.ok(sources.some(([, text]) => text.includes(needle)), `none of ${BLOCK_SOURCE[block].join(", ")} references ${block}.${key} (orphan key)`);
 		}
 	}
 });

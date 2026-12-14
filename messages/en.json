@@ -431,7 +431,9 @@
 				"shared_40_formatting": "Formatting",
 				"practice_00_base": "Base",
 				"practice_10_doctrine": "Doctrine"
-			}
+			},
+			"querySavedSessions": "Session tools",
+			"querySavedSessionsHint": "Lets the main session agent search and query saved learning sessions."
 		},
 		"plugins": {
 			"trustWarning": "Community plugins run unreviewed third-party code. They are not sandboxed and can read or change local files, including your chats and credentials, and make network requests.",
@@ -482,7 +484,30 @@
 			"nameSettingsAria": "{name} settings",
 			"extractionInto": "Extraction into {label}",
 			"extractionOffHint": "Off = {label} stops growing",
-			"extractionEnabled": "{label} extraction enabled"
+			"extractionEnabled": "{label} extraction enabled",
+			"updateStatusReadFailed": "Could not read plugin update status",
+			"updateCheckFailed": "Could not check plugin update status.",
+			"checkingUpdateStatus": "Checking plugin update status…",
+			"recoveryNeedsAttention": "Update recovery needs attention",
+			"installedManually": "Installed manually",
+			"modifiedLocally": "Modified locally",
+			"versionAvailable": "Version {version} available",
+			"downloadingUpdate": "Downloading update…",
+			"checkingStagedUpdate": "Checking the staged update…",
+			"waitingToFinish": "Version {version} is waiting to finish",
+			"readyRestart": "Ready. Restart to finish.",
+			"upToDate": "Up to date",
+			"noCompatibleReleaseListed": "No compatible release listed",
+			"catalogUnavailable": "Catalog unavailable",
+			"stageFailed": "Could not stage this update.",
+			"saveAutomaticFailed": "Could not save automatic updates.",
+			"updateNow": "Update now",
+			"updateCatalogSourceAria": "Catalog source: {repository}",
+			"suppressedVersionSentence": "Version {version} couldn’t be updated. Automatic updates won’t retry that version on this build. Choose Update now to try again.",
+			"automaticUpdatesLabel": "Automatic updates",
+			"automaticUpdatesHint": "Turning this on checks for updates at startup and at most daily. Verified updates finish the next time LearnHarness starts.",
+			"versionLabel": "Version {version}",
+			"versionUnknown": "Version unknown"
 		},
 		"pluginBrowser": {
 			"browseCommunityPlugins": "Browse community plugins",
@@ -525,10 +550,10 @@
 			"separator": " · ",
 			"catalogRequestFailed": "Community catalog request failed.",
 			"downloads": {
-				"one": "{count} ZIP download",
-				"few": "{count} ZIP downloads",
-				"many": "{count} ZIP downloads",
-				"other": "{count} ZIP downloads"
+				"one": "{count} download",
+				"few": "{count} downloads",
+				"many": "{count} downloads",
+				"other": "{count} downloads"
 			}
 		},
 		"dictation": {
@@ -1177,7 +1202,8 @@
 			"waiting": "Waiting for input",
 			"problemWaiting": "Problem waiting",
 			"working": "Working…"
-		}
+		},
+		"untitledSession": "Untitled session"
 	},
 	"sourceDirectory": {
 		"readFailed": "Could not read folders.",
@@ -1214,7 +1240,8 @@
 		"retry": "Retry",
 		"nextPlaceholder": "Ask anything, or press Enter for the next one.",
 		"syncFailed": "Could not sync the saved session.",
-		"retrySyncing": "Retry syncing"
+		"retrySyncing": "Retry syncing",
+		"goToTeachingStep": "Go to teaching step"
 	},
 	"question": {
 		"preparing": "Preparing question…",
@@ -1789,7 +1816,6 @@
 		"zoomOut": "Zoom out",
 		"zoomIn": "Zoom in",
 		"fitPlanToScreen": "Fit plan to screen",
-		"fromThisLesson": "from this lesson",
 		"renderingDiagram": "Rendering diagram…",
 		"mediaFocus": "{name} focus",
 		"fitImageView": "Fit image to view",
@@ -1835,7 +1861,8 @@
 		"retryButton": "Retry",
 		"viewCitedTextAria": "View cited tutor text: {label}",
 		"quotedTextAria": "Quoted tutor text: {label}",
-		"shortenComment": "Shorten comment"
+		"shortenComment": "Shorten comment",
+		"copySource": "Copy source"
 	},
 	"transcriptDocks": {
 		"scrollToBottom": "Scroll to bottom",
@@ -2105,7 +2132,38 @@
 		"assetNotAllowlisted": "Plugin asset is not allowlisted",
 		"privatePluginFile": "Private plugin file",
 		"unknownOrUnsafeAsset": "Unknown or unsafe plugin asset",
-		"unknownAsset": "Unknown plugin asset"
+		"unknownAsset": "Unknown plugin asset",
+		"liveCandidateChangedBeforeCommit": "The live candidate changed before recovery committed",
+		"interruptedRecoveryNeeded": "An interrupted catalog update still needs recovery.",
+		"previousResultUnreadable": "Could not read the previous plugin update result.",
+		"pendingUnreadable": "Could not read the pending plugin update.",
+		"installedCatalogBuildChanged": "The installed catalog build changed",
+		"pendingZipMismatch": "The pending ZIP could not be matched to the recovered build; the pending file was not changed",
+		"pendingFileChangedDuringRecovery": "The pending file changed during recovery",
+		"updateInterruptedRestored": "The plugin update was interrupted. The previous build was restored. Use Update now to try again.",
+		"previousResultUnsaved": "The previous update result could not be saved.",
+		"pendingFileNotRemoved": "The pending file could not be removed.",
+		"pendingMissingOrIncomplete": "Pending update is missing or incomplete",
+		"catalogNoLongerOffersRelease": "The catalog no longer offers this exact compatible release",
+		"onlyUnchangedAutomatic": "Only unchanged catalog builds can use automatic updates.",
+		"updateCancelled": "The plugin update was cancelled.",
+		"onlyUnchangedHere": "Only unchanged catalog builds can be updated here.",
+		"alreadyDownloading": "An update is already downloading for this plugin.",
+		"installedPluginChangedWhileChecking": "The installed plugin changed while checking for updates.",
+		"exactUpdateNoLongerAvailable": "This exact update is no longer available.",
+		"pendingSaveFailedNoBuildChanged": "Could not save the pending plugin update. No build changed.",
+		"catalogUnavailableAtStartup": "The catalog was unavailable at startup. The update will wait for another restart.",
+		"automaticUpdateCancelled": "The automatic update was cancelled",
+		"invalidAutomaticUpdatePreferences": "Invalid automatic plugin update preferences",
+		"invalidAutomaticUpdatePreference": "Invalid automatic plugin update preference",
+		"finishUpdateFailed": "Could not finish the plugin update: {reason}.",
+		"cannotStageAutomatic": "Cannot stage the automatic update: {detail}.",
+		"downloadOrStageFailed": "Could not download or stage the automatic update: {detail}.",
+		"cannotStageThis": "Cannot stage this update: {detail}.",
+		"settleFailed": "Could not settle the interrupted plugin update: {detail}. Close all hosts before inspecting the retained staging folders and plugin build.",
+		"pendingFileNotRemovedFragment": "; the pending file could not be removed",
+		"previousResultNotSavedFragment": "; the previous update result could not be saved",
+		"taskRecoveryFailed": "Task recovery failed: {detail}"
 	},
 	"pluginDocumentErrors": {
 		"conversionBusy": "Document conversion is busy. Please retry.",
@@ -2136,6 +2194,61 @@
 		"enabledMustBeBoolean": "enabled must be a boolean",
 		"communityModeUnavailable": "Community plugin mode unavailable",
 		"operationMustBeNonemptyString": "operation must be a nonempty string"
+	},
+	"pluginUpdateStoreErrors": {
+		"invalidPendingMetadata": "Invalid pending update metadata",
+		"incompletePendingUpdate": "Incomplete pending update",
+		"unsafePendingFolder": "Unsafe pending update folder",
+		"invalidPendingId": "Invalid pending update ID",
+		"unsafeStorageFile": "Unsafe update storage file",
+		"unsafePendingFile": "Unsafe pending update file",
+		"invalidPendingFile": "Invalid pending update file",
+		"invalidPendingSize": "Invalid pending update size",
+		"pendingChangedDuringVerification": "Pending update changed during verification",
+		"unsafeFailureReceipt": "Unsafe update failure receipt",
+		"failureReceiptChanged": "Update failure receipt changed",
+		"invalidReceiptSize": "Invalid update failure receipt size"
+	},
+	"pluginUpdateFilesErrors": {
+		"differentFolderLayout": "Different folder layout",
+		"differentFileContents": "Different file contents",
+		"buildChangedDuringCopying": "Plugin build changed during copying",
+		"buildChangedDuringRecovery": "Plugin build changed during recovery",
+		"unsafePackageFile": "Unsafe package file",
+		"stagedBuildUnverifiable": "Could not verify staged build",
+		"unsafePluginDirectory": "Unsafe plugin directory",
+		"retainedDirectoryChanged": "Retained plugin directory changed",
+		"directoryAppearedBeforePublication": "Plugin directory appeared before publication",
+		"rollbackStateUnrestorable": "Rollback failed. The previous plugin state could not be restored.",
+		"installedBuildChanged": "The installed build changed",
+		"rollbackRetainedIfAny": "Rollback failed. The previous build, if any, was retained in {stage}.",
+		"multiplePublications": "Multiple possible interrupted catalog publications; no files were moved",
+		"noAttestedBackup": "No attested catalog backup is available; no files were moved",
+		"stagingEvidenceMissing": "Some catalog staging evidence is missing or unsafe; no files were moved",
+		"candidateUnreadable": "The retained update candidate is unreadable or unsafe; no files were moved",
+		"liveMatchesNeither": "The live build matches neither the saved attestation nor the exact update candidate; no files were moved",
+		"noCompleteCandidate": "No complete update candidate is available; no files were moved",
+		"verifyInterruptedFailed": "The app could not verify an interrupted catalog update. {detail}. Close all hosts before inspecting the retained staging folders and plugin build.",
+		"recoveryEvidenceChanged": "Catalog recovery evidence changed",
+		"rollbackRetained": "Rollback failed. The previous build was retained in {stage}."
+	},
+	"pluginCatalogErrors": {
+		"catalogUnavailableGeneric": "The community plugin catalog is unavailable. Try again later.",
+		"turnOnFirst": "Turn on community plugins before browsing.",
+		"releaseGoneRefresh": "This release is no longer available. Refresh Browse.",
+		"zipDownloadFailed": "Could not download the GitHub release ZIP. No plugin files changed.",
+		"readmeUnavailable": "The plugin README is unavailable. Try again later.",
+		"noPinnedImages": "No pinned README images available.",
+		"readmeChanged": "This README has changed. Refresh Browse.",
+		"readmeImageUnavailable": "The plugin README image is unavailable.",
+		"releaseGoneChooseAgain": "This release is no longer available. Refresh Browse and choose again.",
+		"cannotInstallOrUpdate": "This plugin cannot be installed or updated in its current state. Refresh Browse.",
+		"installationCancelled": "Installation was cancelled.",
+		"updateCheckCancelled": "The plugin update check was cancelled.",
+		"requestFailedFallback": "Community plugin request failed.",
+		"checksumComposite": "{detail}. No plugin files changed.",
+		"installPackageFailed": "Cannot install this package: {detail}. No plugin files changed.",
+		"exactUpdateGoneCheckSettings": "This exact update is no longer available. Check the plugin’s settings again."
 	},
 	"pluginFlashcards": {
 		"errors": {
@@ -2730,5 +2843,31 @@
 		"modelListTooLarge": "Model list exceeds 10000 entries",
 		"bodyExceedsLimit": "Configuration body exceeds 64 KiB.",
 		"discoveryFailure": "{detail}. If this endpoint has no /models list, add model IDs manually."
+	},
+	"chatStoreErrors": {
+		"savedSessionsNotDirectory": "Saved sessions path is not a directory",
+		"nativeSideThreadChanged": "Native side thread or reference changed or was removed"
+	},
+	"dictationPreferenceErrors": {
+		"saveFailed": "Could not save dictation settings. Try again.",
+		"loadFailed": "Could not load dictation settings. Try again.",
+		"engineChangeUnconfirmed": "Dictation engine change was not confirmed. Check Settings.",
+		"engineConfirmFailed": "Could not confirm dictation engine. Try again."
+	},
+	"demoCard": {
+		"unknownError": "unknown error",
+		"displayFailed": "Demo completed, but the result could not be displayed.",
+		"interactiveDemo": "Interactive demo",
+		"failedBadge": "failed",
+		"buildFailed": "The demo could not be built.",
+		"invertBrightness": "Invert demo brightness",
+		"invertColors": "Invert colors",
+		"downloadAria": "Download demo as HTML",
+		"downloadTitle": "Download as HTML",
+		"threwErrorHeading": "This demo threw an error",
+		"sendToTeacher": "Send to teacher"
+	},
+	"pluginKnowledgePicker": {
+		"readFailed": "Could not read knowledge graph."
 	}
 }

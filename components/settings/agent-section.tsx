@@ -799,13 +799,13 @@ export function AgentSection({
 					);
 				})()}
 				<SettingsRow
-					label="Session tools"
-					hint="Lets the main session agent search and query saved learning sessions."
+					label={t("settings.agent.querySavedSessions")}
+					hint={t("settings.agent.querySavedSessionsHint")}
 					testid="session-tools-row"
 				>
 					<Toggle
 						checked={agent?.tools?.[QUERY_SESSIONS_TOOL] ?? true}
-						label="Session tools"
+						label={t("settings.agent.querySavedSessions")}
 						onChange={(on) => onSectionChange(composeTool(agent, QUERY_SESSIONS_TOOL, on))}
 					/>
 				</SettingsRow>
@@ -827,6 +827,17 @@ export function AgentSection({
 						</SettingsRow>
 					);
 				})()}
+				<SettingsRow
+					label={t("settings.agent.querySavedSessions")}
+					hint={t("settings.agent.querySavedSessionsHint")}
+					testid={`tool-row-${QUERY_SESSIONS_TOOL}`}
+				>
+					<Toggle
+						checked={agent?.tools?.[QUERY_SESSIONS_TOOL] ?? true}
+						label={t("settings.agent.querySavedSessions")}
+						onChange={(on) => onSectionChange(composeTool(agent, QUERY_SESSIONS_TOOL, on))}
+					/>
+				</SettingsRow>
 				{TOGGLE_TOOLS.map((id) => (
 					<SettingsRow
 						key={id}
