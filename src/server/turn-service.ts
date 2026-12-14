@@ -62,6 +62,7 @@ export function persistTurn(
 	baseCount: number,
 	turnMessages: readonly AgentMessage[],
 	isAborted: boolean,
+	options?: { nativeSettlement?: boolean },
 ): LhMessage[] {
 	try {
 		const record = chatStore.getChat(chatId);
@@ -84,7 +85,7 @@ export function persistTurn(
 			...record.messages,
 			...stamped,
 		]);
-		chatStore.saveMessages(chatId, [...record.messages, ...stamped, ...blocks]);
+		chatStore.saveMessages(chatId, [...record.messages, ...stamped, ...blocks], options);
 		return stamped;
 	} catch (err) {
 		console.error(`[chat ${chatId}] persist failed:`, err, { isAborted });

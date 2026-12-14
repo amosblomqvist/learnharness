@@ -1024,7 +1024,7 @@ export async function handleChatInput(
 					// entry pending rather than stamping it into the saved record.
 					return nativeInputs?.retain(message) ?? true;
 				});
-				const stamped = persistTurn(stores.chatStore, chatId, persistBaseCount, admittedMessages, isAborted);
+				const stamped = persistTurn(stores.chatStore, chatId, persistBaseCount, admittedMessages, isAborted, { nativeSettlement: nativeAcp });
 				stampedThisTurn = stamped;
 				noteSteersDurable(chatId, stores.chatStore.getChat(chatId)?.messages ?? stamped);
 				// usage log append (idempotent per turn id) — the stats bar

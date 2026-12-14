@@ -62,6 +62,8 @@ const publicSide = ({ antigravityResume: _native, ...thread }: StoredSideChatThr
 function publicChat(record: StoredChatWithSideResume): StoredChatRecord {
 	return { ...record, ...(record.sideChats ? { sideChats: record.sideChats.map(publicSide) } : {}) };
 }
+// Ordinary saves keep the Windows in-place fallback even if they carry a
+// resume reference forward. Native settlement and reference barriers can opt out.
 function writeChat(record: StoredChatWithSideResume, requireAtomic = false): void {
 	writeFileAtomicSync(chatFile(record.id), JSON.stringify({ ...record, version: CURRENT_CHAT_VERSION }, null, "\t"), { allowInPlaceFallback: !requireAtomic });
 }
@@ -214,7 +216,7 @@ function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMe
 /** Persist the full native message list (the record IS the agent state —
  *  Wave B: replay is state.messages = record.messages). SILENT by the
  *  events law — see the SILENCE LAW comment at createChat. */
-function saveMessages(id: string, messages: LhMessage[]): void {
+function saveMessages(id: string, messages: LhMessage[], options?: { nativeSettlement?: boolean }): void {
 	const record = getStoredChat(id);
 	if (!record) throw new Error(`Chat not found: ${id}`);
 	// Invalidate a synchronized prefix on rewrite/truncation or compaction.
@@ -234,7 +236,7 @@ function saveMessages(id: string, messages: LhMessage[]): void {
 	}
 	record.messages = messages;
 	record.updatedAt = new Date().toISOString();
-	writeChat(record, hasSideResume);
+	writeChat(record, options?.nativeSettlement === true && hasSideResume);
 }
 
 /** Persist only a verified native reference, never a transcript or prompt.
@@ -304,7 +306,7 @@ function saveSettings(id: string, settings: ChatSettings): void {
 	// A picker change does not mutate any native session or canonical prefix.
 	// The next native use must still prove the reference against its selection.
 	record.settings = settings;
-	writeChat(record, record.sideChats?.some(thread => thread.antigravityResume) ?? false);
+	writeChat(record);
 }
 
 /** Rename a session (the header's click-to-edit title, 2026-09-17). Like
@@ -351,7 +353,7 @@ function saveTree(id: string, tree: PlanTree): void {
  *  loses a thread and a thread write never loses messages. Null when the
  *  chat is gone (a side answer finishing after session deletion). Silent
  *  and not conversation activity, like saveSettings. */
-function updateSideChats(id: string, update: (threads: SideChatThread[]) => SideChatThread[]): SideChatThread[] | null {
+function updateSideChats(id: string, update: (threads: SideChatThread[]) => SideChatThread[], options?: { nativeSettlement?: boolean }): SideChatThread[] | null {
 	const record = getStoredChat(id);
 	if (!record) return null;
 	const previous = record.sideChats ?? [];
@@ -364,7 +366,7 @@ function updateSideChats(id: string, update: (threads: SideChatThread[]) => Side
 	});
 	if (stored.length > 0) record.sideChats = stored;
 	else delete record.sideChats;
-	writeChat(record, previous.some(thread => thread.antigravityResume));
+	writeChat(record, options?.nativeSettlement === true && previous.some(thread => thread.antigravityResume));
 	return next;
 }
 
