@@ -1,5 +1,5 @@
 /** Browser scroll regressions against the real dev UI and a keyless loopback fixture.
- * Run: node --test scripts/smoke-session-scroll.mjs (optional CHROME_PATH override). */
+ * Run: node --test scripts/smoke-session-scroll.mjs (optional CHROME_PATH and LH_SCROLL_SMOKE_PORTS overrides). */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -57,12 +57,20 @@ function loopbackProvider(waitForFinish) {
 	});
 }
 
-async function bindSmokePort(server) {
-	for (let port = 3140; port < 3150; port++) {
+function smokePortRange() {
+	const setting = process.env.LH_SCROLL_SMOKE_PORTS ?? "3140-3149";
+	assert.match(setting, /^\d{1,5}-\d{1,5}$/, "LH_SCROLL_SMOKE_PORTS must be FIRST-LAST");
+	const [first, last] = setting.split("-").map(Number);
+	assert.ok(first > 0 && last <= 65535 && first < last, "LH_SCROLL_SMOKE_PORTS must include at least two valid ports");
+	return [first, last];
+}
+
+async function bindSmokePort(server, [first, last]) {
+	for (let port = first; port <= last; port++) {
 		try { server.listen(port, loopback); await once(server, "listening"); return port; }
 		catch (error) { if (error.code !== "EADDRINUSE") throw error; }
 	}
-	throw new Error("No free loopback smoke port in 3140–3149");
+	throw new Error(`No free loopback smoke port in ${first}-${last}`);
 }
 
 async function request(base, endpoint, method = "GET", body, headers = {}) {
@@ -132,6 +140,7 @@ async function waitForNaturalHeight(page, fitsViewport = false) {
 
 test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t => {
 	assert.notEqual(process.platform, "win32", "This smoke uses owned POSIX process groups");
+	const ports = smokePortRange();
 	const root = path.resolve(import.meta.dirname, "..");
 	const home = await mkdtemp(path.join(tmpdir(), "lh-session-scroll-"));
 	const data = path.join(home, "data");
@@ -146,9 +155,9 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 	let browser, server, serverOutput = "";
 	try {
 		const reservation = createServer();
-		const port = await bindSmokePort(reservation);
+		const port = await bindSmokePort(reservation, ports);
 		let providerPort;
-		try { providerPort = await bindSmokePort(provider); }
+		try { providerPort = await bindSmokePort(provider, ports); }
 		finally { await new Promise(resolve => reservation.close(resolve)); }
 		const base = `http://${loopback}:${port}`;
 		server = spawn("npm", ["run", "dev", "--", "--hostname", loopback, "--port", String(port)],
@@ -174,6 +183,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 			["resize", "erased-thinking submit stays put and releases spare space on a height-only resize"],
 			["short", "erased-thinking submit stays put and a settled short reply leaves no extra space"],
 			["stop", "stopping a short reply leaves no extra space"],
+			["reading", "settling after a small scroll up preserves the reading position"],
 		]) {
 			const answer = scenario !== "send";
 			const short = scenario === "short" || scenario === "stop";
@@ -241,6 +251,24 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					if (scenario === "resize") {
 						await page.setViewport({ width: 1180, height: 660 });
 						await waitForNaturalHeight(page);
+					}
+					if (scenario === "reading") {
+						await bottom(page);
+						await page.mouse.wheel({ deltaY: -20 });
+						await page.waitForFunction(selector => {
+							const scroll = document.querySelector(selector).parentElement.parentElement;
+							return scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop >= 18;
+						}, {}, columnSelector);
+						const reading = await startTrace(page);
+						replyDone.resolve();
+						await page.waitForSelector(composerButton("Send"));
+						await delay(400); // Include the settle animation, not just the status flip.
+						const settled = await page.evaluate(() => window.stopScrollSmokeTrace());
+						assert.ok(settled.every(({ top }) => Math.abs(top - reading.top) <= 1), `Settle moved the reader: ${JSON.stringify(settled)}`);
+						assert.ok(settled.at(-1).total < reading.total, "Space below the reading viewport was not released");
+						await bottom(page);
+						await waitForNaturalHeight(page);
+						return;
 					}
 					if (scenario === "stop") await page.click(composerButton("Stop"));
 					else replyDone.resolve();

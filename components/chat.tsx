@@ -1392,41 +1392,60 @@ export function Chat({
 	}, []);
 	const reclaimDockExit = (!localStream && !turnInFlight) || status === "error";
 	// Release without moving the viewport as soon as growth, scrolling, or
-	// a resize makes it safe. A short reply can leave some of the floor
-	// unused; ease that remainder away at finish, stop, or error, not submit.
+	// a resize makes it safe. At settle, only a learner actually at the
+	// bottom should move with the remainder of an undersized reply's floor.
 	useIsoLayoutEffect(() => {
 		const column = transcriptColumnRef.current;
 		const content = column?.parentElement;
 		if (!dockExitFloor || !transcriptElement || !column || !content) return;
-		const naturalHeight = () => column.getBoundingClientRect().height + dockReserve;
 		const clearFloor = () => setDockExitFloor(0);
-		const releaseIfSafe = () => {
-			const { scrollTop, clientHeight } = transcriptElement;
-			if (scrollTop > 0 && naturalHeight() < Math.ceil(scrollTop + clientHeight)) return false;
-			clearFloor();
-			return true;
-		};
-		if (releaseIfSafe()) return;
 		let animation: Animation | undefined;
-		if (reclaimDockExit) {
+		const cancelReclaim = () => {
+			if (!animation) return;
+			animation.onfinish = null;
+			animation.cancel();
+			animation = undefined;
+		};
+		const bottomTolerance = 2; // The library targets scrollHeight - clientHeight - 1.
+		const updateFloor = () => {
+			const { scrollTop, scrollHeight, clientHeight } = transcriptElement;
+			const viewportEnd = Math.ceil(scrollTop + clientHeight);
+			const naturalHeight = column.getBoundingClientRect().height + dockReserve;
+			// Use physical distance, not stick-to-bottom's near-bottom zone.
+			const reading = reclaimDockExit && scrollHeight - viewportEnd > bottomTolerance;
+			if (reading) {
+				cancelReclaim();
+				// The library can reattach on a shrink near the bottom. Keep it
+				// from following our own floor adjustment over the reader's input.
+				scrollContextRef.current?.stopScroll();
+			}
+			if (scrollTop <= 0 || naturalHeight >= viewportEnd) { clearFloor(); return; }
+			if (!reclaimDockExit) return;
+			if (reading) {
+				// Leave a few pixels beyond the reader so trimming the floor
+				// can't masquerade as the learner returning to the bottom.
+				const retainedFloor = viewportEnd + bottomTolerance + 1;
+				if (retainedFloor < dockExitFloor) setDockExitFloor(retainedFloor);
+				return;
+			}
+			if (animation) return;
 			if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) { clearFloor(); return; }
 			animation = content.animate([
 				{ minHeight: `${dockExitFloor}px` },
-				{ minHeight: `${Math.max(transcriptElement.clientHeight, naturalHeight())}px` },
+				{ minHeight: `${Math.max(clientHeight, naturalHeight)}px` },
 			], { duration: 120, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)", fill: "forwards" });
 			animation.onfinish = clearFloor;
-		}
-		const observer = new ResizeObserver(releaseIfSafe);
+		};
+		const observer = new ResizeObserver(updateFloor);
 		observer.observe(column);
 		observer.observe(transcriptElement);
-		transcriptElement.addEventListener("scroll", releaseIfSafe, { passive: true });
+		if (reclaimDockExit) observer.observe(content);
+		transcriptElement.addEventListener("scroll", updateFloor, { passive: true });
+		updateFloor();
 		return () => {
 			observer.disconnect();
-			transcriptElement.removeEventListener("scroll", releaseIfSafe);
-			if (animation) {
-				animation.onfinish = null;
-				animation.cancel();
-			}
+			transcriptElement.removeEventListener("scroll", updateFloor);
+			cancelReclaim();
 		};
 	}, [dockExitFloor, dockReserve, reclaimDockExit, transcriptElement]);
 	const statsRequest = useRef<AbortController | null>(null);
