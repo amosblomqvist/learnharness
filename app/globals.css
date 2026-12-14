@@ -608,9 +608,12 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 [data-lh-md-code] {
 	font-variant-ligatures: var(--lh-code-ligatures, none);
 }
-code[data-streamdown="inline-code"] {
-	@apply rounded px-1.5 py-0.5 font-mono text-sm;
-	color: var(--lh-ink-code);
+/* Keep shared defaults below caller utilities passed to MarkdownCode. */
+@layer components {
+	code[data-streamdown="inline-code"] {
+		@apply rounded px-1.5 py-0.5 font-mono text-sm;
+		color: var(--lh-ink-code);
+	}
 }
 .lh-prose [data-lh-md-code] { @apply font-mono text-sm; }
 /* Inline code shares only the block surface, keeping its inline geometry. */
