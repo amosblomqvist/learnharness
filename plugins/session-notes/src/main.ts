@@ -35,12 +35,13 @@ function mountNotes(container: HTMLElement, ui: PluginUi, note: NoteDocument, si
   const surface = doc.createElement("div");
   surface.className = "lh-session-notes-editor";
   const status = doc.createElement("div");
-  status.className = "lh-session-notes-status";
+  status.className = "lh-session-notes-error";
+  status.hidden = true;
   const feedback = doc.createElement("p");
   feedback.setAttribute("role", "status");
   const controls = doc.createElement("div");
   status.append(feedback, controls);
-  root.append(surface, status);
+  root.append(status, surface);
   container.append(root);
   let editor: ReturnType<typeof mountEditor> | undefined;
   controls.className = "lh-session-notes-controls";
@@ -64,14 +65,12 @@ function mountNotes(container: HTMLElement, ui: PluginUi, note: NoteDocument, si
     }
     const error = state.error;
     const conflict = error?.kind === "conflict";
-    const notice = state.reloading ? "Loading the saved note…"
-      : state.saving ? "Saving…"
-      : conflict ? (copied !== null && copied === state.text ? `Draft copied. ${error.message}` : error.message)
-      : error ? `${error.kind === "read" ? "Could not open notes." : "Could not save notes."} ${error.message}`
-      : state.text === null ? "Loading notes…" : state.dirty ? "Unsaved changes" : "Saved";
+    const notice = conflict ? (copied !== null && copied === state.text ? `Draft copied. ${error.message}` : error.message)
+      : error ? `${error.kind === "read" ? "Could not open notes." : "Could not save notes."} ${error.message}` : "";
+    status.hidden = !error;
     if (feedback.textContent !== notice) feedback.textContent = notice;
-    status.classList.toggle("lh-session-notes-error", !!error && !state.saving && !state.reloading);
-    const labels = conflict ? ["Copy draft", "Load saved note"] : error?.kind === "read" ? ["Retry load"] : ["Save now"];
+    const retry = error?.kind === "read" ? "Retry load" : "Retry save";
+    const labels = conflict ? ["Copy draft", "Load saved note"] : error ? [retry] : [];
     for (const [label, handle] of buttons) if (!labels.includes(label)) { handle.dispose(); buttons.delete(label); }
     if (conflict && state.text !== null) {
       const draft = state.text;
@@ -84,8 +83,7 @@ function mountNotes(container: HTMLElement, ui: PluginUi, note: NoteDocument, si
         } catch { if (!signal.aborted) draftDialog(ui, note, draft, signal, false); }
       });
       button("Load saved note", state.reloading, () => draftDialog(ui, note, draft, signal, true));
-    } else button(error?.kind === "read" ? "Retry load" : "Save now", state.saving || (!error && !state.dirty), () =>
-      note.flush().catch(() => { /* Inline feedback reports the failure. */ }));
+    } else if (error) button(retry, state.saving, () => note.flush().catch(() => { /* Inline feedback reports the failure. */ }));
   };
   const off = note.observe(update);
   const dispose = () => {
@@ -129,7 +127,16 @@ export function activate(ctx: PluginFrontendContext): void {
     shortcut: { scope: { sessions } },
     run(context) { if (context.surface === "session") panel.open(context.surfaceTarget); },
   });
-  ctx.placeAction({ id: "open-notes", actionId: "open-notes", location: "top-bar", sessions: [...sessions] });
+  ctx.registerTopBarItem({
+    id: "open-notes", label: "Open Notes", sessions: [...sessions], width: 36,
+    mount(container, { signal, surfaceTarget }) {
+      const button = ctx.ui.mountButton(container, {
+        icon, iconOnly: true, label: "Open Notes", title: "Open Notes", variant: "ghost", size: "icon",
+        onClick() { if (!signal.aborted) panel.open(surfaceTarget); },
+      }, { signal });
+      return () => button.dispose();
+    },
+  });
   ctx.registerSelectionAction({ id: "add-to-notes", name: "Add to Notes", icon,
     run: selection => notes(selection.sessionId).append(selection.text),
   });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { renderSpans } from "../src/markdown.ts";
+import { projectMarkdown, renderSpans } from "../src/markdown.ts";
 
 test("maps parsed heading, inline code/math, display math, Mermaid and table to exact source offsets", () => {
   const lines = ["# Title ###  ", "Intro 🚀 with `a$b` and $a^2$.", "$$\na + b\n$$", "~~~mermaid\nflowchart LR\nA-->B\n~~~", "| A | B |\n|---|---|\n| 1 | 2 |"];
@@ -61,4 +61,19 @@ test("opening a list or quote leaves its untouched inline children available for
   const quote = renderSpans(text)[0];
   assert.equal(quote?.block, true);
   assert.deepEqual(quote?.children.map(child => child.source), ["**bold**", "$x$", "`part`", "**more**"]);
+});
+
+test("layout metadata tracks quotation, list depth, ordered markers and explicit continuations without moving text", () => {
+  const text = "# Heading\n\n> - Outer text.\n>   Continuation.\n>   1. Deeper text.\n>   2. Another.\n> - Back out.";
+  const { lines } = projectMarkdown(text);
+  assert.equal(lines[0]?.heading, 1);
+  assert.equal(lines[1]?.gap, "quote");
+  assert.deepEqual(lines.slice(2).map(line => [line.quote, line.list, line.marker, line.top, line.bottom, line.text.slice(0, line.prefix)]), [
+    [1, 1, "bullet", 1, 0, "> - "],
+    [1, 1, undefined, 0, 0, ">   "],
+    [1, 2, "1", 1, 1, ">   1. "],
+    [1, 2, "2", 1, 2, ">   2. "],
+    [1, 1, "bullet", 1, 1, "> - "],
+  ]);
+  for (const { from, text: line } of lines) assert.equal(text.slice(from, from + line.length), line);
 });

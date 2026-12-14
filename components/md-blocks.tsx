@@ -228,7 +228,7 @@ export function MarkdownCode(props: ComponentProps<"code"> & ExtraProps & { pass
 	// Inline code: no data-block (the pre handler stamps block fences only).
 	if (!("data-block" in props)) {
 		return (
-			<code className={cn("rounded px-1.5 py-0.5 font-mono text-sm text-(--lh-ink-code)", className)} data-streamdown="inline-code" {...rest}>
+			<code className={className} data-streamdown="inline-code" {...rest}>
 				{children}
 			</code>
 		);
@@ -332,14 +332,11 @@ export function MarkdownBlockquote(props: ComponentProps<"blockquote"> & ExtraPr
 	const { children, node, ...rest } = props;
 	const alert = parseAlertMarker(children);
 	if (!alert) {
-		// Plain quote — Streamdown's own styling, restored by hand: overriding
-		// `blockquote` displaced its styled component (the classes below are
-		// its verbatim defaults), and bare <blockquote> rendered unstyled
-		// (owner report, 2026-10-07).
+		// Plain-quote ink, stroke and inset are shared with editable prose.
 		return (
 			<blockquote
 				{...rest}
-				className="my-4 border-l-4 border-muted-foreground/30 pl-4 text-muted-foreground italic"
+				className="my-4"
 				data-streamdown="blockquote"
 			>
 				{children}

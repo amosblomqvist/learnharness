@@ -7,16 +7,22 @@ import { math } from "micromark-extension-math";
 type MarkdownNode = {
   type: string;
   value?: string;
+  depth?: number;
+  ordered?: boolean | null;
+  start?: number | null;
+  lang?: string | null;
   children?: MarkdownNode[];
-  position?: { start: { offset?: number }; end: { offset?: number } };
+  position?: { start: { offset?: number; line?: number }; end: { offset?: number; line?: number } };
 };
 
 export interface RenderSpan {
   readonly from: number;
   readonly to: number;
   readonly block: boolean;
+  readonly kind?: string;
   readonly source: string;
   readonly children: readonly RenderSpan[];
+  readonly delimiters?: readonly { from: number; to: number }[];
   readonly caret?: { readonly kind: "heading" | "table" | "code" | "container"; readonly text: readonly CaretText[] };
 }
 
@@ -42,6 +48,31 @@ function completeFence(source: string, type: "code" | "math"): boolean {
   if (!opener) return type === "code"; // Indented code has no closing fence.
   const closer = /^ {0,3}(`{3,}|~{3,}|\${2,})[\t ]*$/.exec(lines.at(-1) ?? "")?.[1];
   return lines.length > 1 && !!closer && closer[0] === opener[0] && closer.length >= opener.length;
+}
+
+/** Style only markers whose meaning is already established by a parsed span. */
+function delimiters(type: string, source: string, from: number) {
+  const ranges: { from: number; to: number }[] = [];
+  const add = (match: RegExpExecArray | null) => {
+    const marker = match?.[1];
+    if (!match || !marker) return;
+    const start = from + match.index + match[0].indexOf(marker);
+    if (start >= (ranges.at(-1)?.to ?? from)) ranges.push({ from: start, to: start + marker.length });
+  };
+  if (type === "heading") {
+    const hashes = /^ {0,3}(#{1,6})(?=[\t ]|$)/.exec(source);
+    add(hashes);
+    add(hashes ? /[\t ](#+)[\t ]*$/.exec(source) : /\n[\t ]*([=-]+)[\t ]*$/.exec(source));
+  } else if (type === "code" || type === "math") {
+    const marker = (type === "code" ? /^ {0,3}(`{3,}|~{3,})/ : /^ {0,3}(\${2,})/).exec(source);
+    if (marker) { add(marker); add(/\n {0,3}(`{3,}|~{3,}|\${2,})[\t ]*$/.exec(source)); }
+  } else {
+    const open = ({ inlineCode: /^`+/, inlineMath: /^\$+/, emphasis: /^[*_]/, strong: /^(?:\*\*|__)/, delete: /^~~?/ } as Record<string, RegExp>)[type]?.exec(source)?.[0];
+    if (open && source.length > open.length * 2 && source.endsWith(open)) {
+      ranges.push({ from, to: from + open.length }, { from: from + source.length - open.length, to: from + source.length });
+    }
+  }
+  return ranges;
 }
 
 const specialCharacters = /\\[!-\/:-@[-`{-~]|&(?:[a-zA-Z][a-zA-Z0-9]{0,30}|#\d{1,7}|#[xX][0-9a-fA-F]{1,6});/g;
@@ -105,8 +136,9 @@ function codeRows(text: string, node: MarkdownNode, from: number, to: number): C
 /** Parse the whole note for context. Decorate only spans that can be sent to a
  * standalone host Markdown mount without changing their meaning. The parser
  * chooses the offsets; only matched fence nodes need a completeness check. */
-export function renderSpans(text: string): RenderSpan[] {
+export function projectMarkdown(text: string) {
   const document = fromMarkdown(text, options);
+  const lines = editorLines(document, text);
   function collect(node: MarkdownNode, topLevel: boolean): RenderSpan[] {
     const from = node.position?.start.offset;
     const to = node.position?.end.offset;
@@ -120,7 +152,7 @@ export function renderSpans(text: string): RenderSpan[] {
     const children = node.children?.flatMap(child => collect(child, false)) ?? [];
     if (inline.has(node.type)) {
       if ((localSource.includes("\n") && node.type !== "inlineCode") || dependsOnContext(node)) return children;
-      return [{ from, to, source: localSource, block: false, children }];
+      return [{ from, to, kind: node.type, source: localSource, block: false, children, delimiters: delimiters(node.type, localSource, from) }];
     }
     if (!topLevel) return children;
     const blockFrom = from === 0 ? 0 : text.lastIndexOf("\n", from - 1) + 1;
@@ -134,7 +166,8 @@ export function renderSpans(text: string): RenderSpan[] {
       : node.type === "table" ? { kind: "table" as const, text: node.children?.flatMap(row => row.children?.map(cell => spelling(text, cell)) ?? []) ?? [] }
       : node.type === "code" ? { kind: "code" as const, text: codeRows(text, node, blockFrom, blockTo) }
       : node.type === "list" || node.type === "blockquote" ? { kind: "container" as const, text: [spelling(text, node)] } : undefined;
-    return [{ from: blockFrom, to: blockTo, block: true, source, children, caret }];
+    return [{ from: blockFrom, to: blockTo, kind: node.type === "code" && node.lang === "mermaid" ? "diagram" : node.type,
+      block: true, source, children, caret, delimiters: delimiters(node.type, source, blockFrom) }];
   }
   const protectedRanges: { from: number; to: number }[] = [];
   function protect(node: MarkdownNode) {
@@ -173,7 +206,8 @@ export function renderSpans(text: string): RenderSpan[] {
     const lineEnd = text.indexOf("\n", to);
     const blockTo = lineEnd < 0 ? text.length : lineEnd;
     if (display && (lineStart !== from || text.slice(to, blockTo).trim())) continue;
-    legacy.push({ from, to: display ? blockTo : to, source: text.slice(from, display ? blockTo : to), block: display, children: [] });
+    legacy.push({ from, to: display ? blockTo : to, source: text.slice(from, display ? blockTo : to), block: display, children: [],
+      delimiters: [{ from, to: from + 2 }, { from: end, to }] });
   }
   function merge(spans: RenderSpan[], additions: RenderSpan[]): RenderSpan[] {
     if (!additions.length) return spans;
@@ -186,5 +220,101 @@ export function renderSpans(text: string): RenderSpan[] {
     });
     return result.concat(additions.filter(extra => !enclosed.has(extra))).sort((a, b) => a.from - b.from);
   }
-  return merge(document.children.flatMap(node => collect(node, true)), legacy);
+  return { lines, spans: merge(document.children.flatMap(node => collect(node, true)), legacy) };
+}
+
+export function renderSpans(text: string): RenderSpan[] { return projectMarkdown(text).spans; }
+
+interface EditableLine {
+  readonly from: number;
+  readonly text: string;
+  heading?: number;
+  code?: "open" | "body" | "close" | "only";
+  quote: number;
+  list: number;
+  top: number;
+  bottom: number;
+  marker?: string;
+  prefix: number;
+  gap?: "after-heading" | "before-heading" | "quote";
+}
+
+// CM owns plain source lines, not nested block containers. Use parser-proven
+// structure to attach the smallest amount of layout metadata to those lines.
+function editorLines(document: MarkdownNode, text: string): EditableLine[] {
+  let from = 0;
+  const lines = text.split("\n").map<EditableLine>(text => {
+    const line = { from, text, quote: 0, list: 0, top: 0, bottom: 0, prefix: 0 };
+    from += text.length + 1;
+    return line;
+  });
+  const boundary = (node: MarkdownNode, edge: "start" | "end") => (node.position?.[edge].line ?? 1) - 1;
+  const first = (node: MarkdownNode) => boundary(node, "start");
+  const last = (node: MarkdownNode) => boundary(node, "end");
+  function descend(node: MarkdownNode, quote: number, list: number) {
+    if (node.type === "blockquote") quote++;
+    if (node.type === "list") list++;
+    if (node.type === "listItem") {
+      const a = first(node), z = last(node);
+      if (lines[a] && lines[z]) {
+        lines[a].top++;
+        lines[z].bottom++;
+      }
+    }
+    if (node.type === "blockquote" || node.type === "listItem") {
+      for (let i = first(node); i <= last(node); i++) {
+        const line = lines[i];
+        if (!line) continue;
+        line.quote = Math.max(line.quote, quote);
+        line.list = Math.max(line.list, list);
+      }
+    }
+    if (node.type === "list") {
+      for (const [index, item] of (node.children ?? []).entries()) {
+        const line = lines[first(item)];
+        const offset = item.position?.start.offset;
+        if (!line || offset === undefined) continue;
+        const marker = /^(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$)/.exec(text.slice(offset, line.from + line.text.length));
+        if (!marker) continue;
+        line.prefix = offset - line.from + marker[0].length;
+        line.marker = node.ordered ? String((node.start ?? 1) + index) : "bullet";
+      }
+    }
+    if (node.type === "heading" && !quote && !list) {
+      const line = lines[first(node)];
+      const opener = /^ {0,3}#{1,6}(?:[ \t]+|$)/.exec(line?.text ?? "");
+      if (line && opener) { line.heading = node.depth; line.prefix = opener[0].length; }
+    }
+    if (node.type === "code" && node.lang !== "mermaid" && !quote && !list) {
+      const a = first(node), z = last(node);
+      const fenced = /^ {0,3}(?:`{3,}|~{3,})/.test(lines[a]?.text ?? "");
+      const complete = !fenced || completeFence(lines.slice(a, z + 1).map(l => l.text).join("\n"), "code");
+      if (complete) for (let i = a; i <= z; i++) {
+        const line = lines[i];
+        if (line) line.code = a === z ? "only" : i === a ? "open" : i === z ? "close" : "body";
+      }
+    }
+    node.children?.forEach(child => descend(child, quote, list));
+  }
+  descend(document, 0, 0);
+  for (const [i, line] of lines.entries()) {
+    if (!line.prefix && (line.quote || line.list)) {
+      // A lazy quote continuation has no prefix. Bound literal `>` stripping
+      // by the parser-derived container depth (never eat prose or code).
+      let prefix = 0;
+      for (let q = 0; q < line.quote; q++) {
+        const marker = /^ {0,3}>[ \t]?/.exec(line.text.slice(prefix));
+        if (!marker) break;
+        prefix += marker[0].length;
+      }
+      if (line.list) prefix += /^ */.exec(line.text.slice(prefix))?.[0].length ?? 0;
+      line.prefix = prefix;
+    }
+    if (!line.text && lines[i - 1]?.text && lines[i + 1]?.text) {
+      if (lines[i + 1]?.heading) line.gap = "before-heading";
+      else if (lines[i - 1]?.quote || lines[i + 1]?.quote) line.gap = "quote";
+      else if (lines[i - 1]?.heading) line.gap = "after-heading";
+    }
+  }
+  return lines;
 }

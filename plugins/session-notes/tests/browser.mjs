@@ -87,14 +87,17 @@ try {
     }
     return request.continue();
   });
-  const edit = '.lh-session-notes .cm-content', heading = `${edit} .lh-notes-block h1`, math = `${edit} .lh-notes-inline .katex[data-tex]`, code = `${edit} .lh-notes-block [data-testid="md-code"]`;
-  const inlineCode = `${edit} .lh-notes-inline [data-streamdown="inline-code"]`, displayMath = `${edit} [data-testid="md-math"]`;
+  const edit = '.lh-session-notes .cm-content', heading = `${edit} [data-lh-md-heading="1"]`, math = `${edit} .lh-notes-inline .katex[data-tex]`;
+  const code = `${edit} [data-lh-md-code="body"]`, codeEnd = `${edit} [data-lh-md-code="close"]`;
+  const inlineCode = `${edit} [data-streamdown="inline-code"]`, displayMath = `${edit} [data-testid="md-math"]`;
   const table = `${edit} table`, mermaid = `${edit} [data-testid="md-mermaid"] svg`;
   const action = '[aria-label="Open Notes"]', close = '[aria-label="Close Notes"]';
   const visible = selector => page.waitForSelector(selector, { visible: true });
   const click = async selector => { await visible(selector); await page.click(selector); };
   const lineIncludes = text => page.waitForFunction(text => [...document.querySelectorAll('.lh-session-notes .cm-line')].some(line => line.textContent.includes(text)), {}, text);
-  const notice = text => page.waitForFunction(text => document.querySelector('.lh-session-notes-status [role=status]')?.textContent.includes(text), {}, text);
+  const errorBanner = '.lh-session-notes-error';
+  const notice = text => page.waitForFunction((selector, text) => document.querySelector(`${selector}:not([hidden]) [role=status]`)?.textContent.includes(text), {}, errorBanner, text);
+  const noError = () => page.waitForSelector(`${errorBanner}:not([hidden])`, { hidden: true });
   const goto = session => page.goto(`${origin}/chat/chat_notes_${session}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
   const mod = process.platform === "darwin" ? "Meta" : "Control";
   const chord = async (key, shift = false, commands) => {
@@ -109,8 +112,11 @@ try {
     assert.equal(fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null, expected);
   };
 
-  await goto("teach"); await click(action); await visible(heading); await visible(math); await visible(code); await visible(displayMath); await visible(table);
-  const initial = await page.evaluate(({ edit, heading, math, code, displayMath, table }) => {
+  await goto("teach");
+  const iconButton = await visible(`button${action}`);
+  assert.deepEqual(await iconButton.evaluate(button => [button.textContent.trim(), button.title, !!button.querySelector('svg')]), ["", "Open Notes", true]);
+  await click(action); await noError(); await visible(heading); await visible(math); await visible(code); await visible(displayMath); await visible(table);
+  const initial = await page.evaluate(({ edit, heading, math, code, codeEnd, displayMath, table }) => {
     const inline = document.querySelector(math), lead = inline.closest(".cm-line").firstChild;
     const rect = document.createRange(); rect.setStart(lead, 0); rect.setEnd(lead, 1);
     const panel = document.querySelector("[data-right-panel]").getBoundingClientRect();
@@ -121,29 +127,59 @@ try {
       formulaY: inline.getBoundingClientRect().top, heading: title.textContent, code: document.querySelector(code).textContent,
       width: panel.width, documentFits: document.documentElement.scrollWidth === innerWidth,
       topGap: title.getBoundingClientRect().top - content.getBoundingClientRect().top - parseFloat(getComputedStyle(content).paddingTop),
-      leftGap: formulaBox.top - box(code).bottom, rightGap: box(table).top - formulaBox.bottom,
+      leftGap: formulaBox.top - document.querySelector(codeEnd).getBoundingClientRect().bottom, rightGap: box(table).top - formulaBox.bottom,
       formulaGap: formulaBox.height - formula.querySelector('.katex').getBoundingClientRect().height };
-  }, { edit, heading, math, code, displayMath, table });
+  }, { edit, heading, math, code, codeEnd, displayMath, table });
   assert.equal(initial.heading, "Proof heading"); assert.equal(initial.formula, "x^2"); assert.equal(initial.count, 1);
   assert.match(initial.code, /const answer = 42/); assert.ok(initial.width < 375 && initial.documentFits, JSON.stringify(initial));
   assert.ok(Math.abs(initial.lineY - initial.formulaY) < 14, `formula was not inline: ${JSON.stringify(initial)}`);
   assert.ok(initial.topGap < 10 && initial.leftGap <= 32 && initial.rightGap <= 32 && initial.formulaGap <= 38,
     `rich blocks must not add blank editor lines around Markdown spacing: ${JSON.stringify(initial)}`);
+  await dragSubstring(heading, "Proof heading", 3, 10);
+  await dragSubstring(code, "const answer = 42;", 6, 12);
   await clickGlyph(heading, "Proof heading", 10, "# Proof heading", 12); await visible(math);
-  await click(math); await lineIncludes("$x^2$"); const keptHeading = await visible(heading);
+  assert.deepEqual(await page.$$eval(`${heading} .lh-notes-delimiter`, nodes => nodes.map(node => node.textContent.trim())), ["#"], "only the exposed Markdown marker is styled");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.down("Shift");
+  try { await page.keyboard.press("ArrowRight"); await page.keyboard.press("ArrowRight"); } finally { await page.keyboard.up("Shift"); }
+  assert.equal(await page.evaluate(() => getSelection().toString()), "di", "keyboard enters and extends through real heading text");
+  await click(math); await lineIncludes("$x^2$");
   await page.keyboard.type("q"); await chord("z"); await lineIncludes("$x^2$");
-  assert.equal(await keptHeading.evaluate((node, selector) => node === document.querySelector(selector), heading), true, "editing a different range must not remount an identical host widget");
   await click(inlineCode); await lineIncludes("`one`");
-  await clickGlyph(`${code} pre code`, "const answer = 42;", 12, "const answer = 42;", 12); await visible(heading); await visible(math);
+  await clickGlyph(code, "const answer = 42;", 12, "const answer = 42;", 12); await visible(heading); await visible(math);
   await click(displayMath); await lineIncludes("y^2 = z"); await visible(code);
   await clickGlyph(`${table} tbody td:last-child`, "42", 1, "| Proof | 42 |", 11); await visible(displayMath);
   await click(mermaid); await lineIncludes("flowchart LR"); await visible(table);
   await dragAcrossInlineWidgets();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.down("Shift");
+  try { for (let i = 0; i < 32; i++) await page.keyboard.press("ArrowLeft"); } finally { await page.keyboard.up("Shift"); }
+  await visible(math); await visible(inlineCode);
+  await chord("c", false, ["Copy"]);
+  assert.match(await page.evaluate(() => navigator.clipboard.readText()), /\$x\^2\$ and `one`/, "keyboard extension keeps rendered widgets and copies their source");
   await chord("a");
-  assert.equal(await page.evaluate(() => getSelection().toString()), source, "the cross-widget selection exposes the full Markdown source");
+  await visible(heading); await visible(math); await visible(code);
   await chord("c", false, ["Copy"]);
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), source, "copy uses the selected Markdown source, including widget delimiters");
+  assert.equal(await page.$('.lh-session-notes .cm-selectionLayer'), null, "selection paint belongs to the browser");
   await page.keyboard.press("ArrowRight");
+  await page.keyboard.down("Shift");
+  try { await page.keyboard.press("ArrowLeft"); } finally { await page.keyboard.up("Shift"); }
+  assert.equal(await page.evaluate(() => getSelection().toString()), ".", "keyboard extension uses native selection");
+  await page.focus(close);
+  assert.deepEqual(await page.evaluate(() => [getSelection().toString(), document.activeElement.getAttribute('aria-label')]), ["", "Close Notes"]);
+  await page.focus(edit);
+  await settlePaint();
+  const caretAfterBlur = await page.evaluate(() => [getSelection().isCollapsed, getSelection().focusOffset, getSelection().focusNode?.textContent]);
+  assert.deepEqual(caretAfterBlur, [true, "Last plain text".length, "Last plain text."], "the note keeps the old selection's head, not its tail");
+  await chord("a");
+  await page.evaluate((close, passage) => {
+    document.querySelector(close).focus();
+    const para = [...document.querySelectorAll('p')].find(p => p.textContent === passage);
+    getSelection().selectAllChildren(para);
+  }, close, passage);
+  assert.equal(await page.evaluate(() => getSelection().toString()), passage, "Notes blur must leave a transcript selection alone");
+  await page.focus(edit); await settlePaint(); await page.keyboard.press("ArrowRight");
   await page.evaluate(() => navigator.clipboard.writeText(" Pasted")); await chord("v", false, ["Paste"]);
   await lineIncludes("Last plain text. Pasted");
   await chord("z"); await lineIncludes("Last plain text.");
@@ -184,32 +220,32 @@ try {
     const node = document.querySelector(selector);
     return node?.textContent.includes("[Image blocked: Missing]") && node.textContent.includes("α, * escaped.") && node.textContent.includes("two lines");
   }, {}, edit);
-  const bold = `${edit} blockquote strong`;
-  await clickGlyph(bold, "bold", 2, "> Quote **bold** and ", 12, true);
-  const renderedChild = text => page.waitForFunction((selector, text) =>
-    Array.from(document.querySelectorAll(`${selector} .lh-notes-inline strong`)).some(node => node.textContent === text), {}, edit, text);
-  await renderedChild("more");
+  const bold = `${edit} [data-lh-md-quote]:not([data-lh-md-list]) strong`;
+  const nested = `${edit} [data-lh-md-list] strong`;
+  await dragSubstring(bold, "bold", 1, 3);
+  await clickGlyph(bold, "bold", 2, "Quote **bold** and ", 10, true);
+  await visible(nested);
   await page.$eval(edit, node => node.blur());
-  await clickGlyph(`${edit} blockquote li strong`, "more", 2, "> - Second **more** with ", 15, true);
-  await renderedChild("bold");
+  await dragSubstring(nested, "more", 1, 3);
+  await clickGlyph(nested, "more", 2, "Second **more** with ", 11, true);
+  await visible(bold);
   await page.focus(edit); await chord("a");
   await settlePaint();
-  assert.equal(await page.evaluate(() => getSelection().toString()), parity, "parity widgets must not change source bytes");
+  await chord("c", false, ["Copy"]);
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), parity, "rendered selection must copy exact source bytes");
 
   const tall = `Before tall.\n\n\`\`\`text\n${Array.from({ length: 60 }, (_, i) => `Line ${i + 1} of the tall block`).join("\n")}\n\`\`\`\n\nAfter tall.`;
   await replaceNote(tall);
   await codeAndAnchor();
-  await notice("Saved");
-  await saved(practice, tall);
+  await saved(practice, tall); await noError();
 
   rejectSaves = true;
   await replaceNote("Unsaved text");
-  await notice("Unsaved changes");
+  await noError();
   const pressButton = async label => {
     const button = await page.waitForFunction(label => [...document.querySelectorAll('button')].find(button => button.textContent.trim() === label && !button.disabled), {}, label);
     await button.asElement().click();
   };
-  await pressButton("Save now");
   await notice("Could not save notes.");
   assert.equal(fs.readFileSync(practice, "utf8"), tall);
   assert.equal(await page.evaluate(() => navigator.userActivation.hasBeenActive), true);
@@ -221,15 +257,14 @@ try {
   assert.ok(!page.isClosed(), "cancelling the browser close keeps the draft open");
   await lineIncludes("Unsaved text");
   rejectSaves = false;
-  await pressButton("Save now");
-  await notice("Saved"); await saved(practice, "Unsaved text");
+  await pressButton("Retry save");
+  await saved(practice, "Unsaved text"); await noError();
   assert.equal(await page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true }))), true, "clean documents remove the warning");
 
   fs.writeFileSync(practice, "Other window won");
   await replaceNote("My unsaved draft");
-  await pressButton("Save now");
   await notice("This note changed outside this editor.");
-  assert.ok(!await page.$eval('.lh-session-notes-controls', controls => controls.textContent.includes('Save now')));
+  assert.ok(!await page.$eval('.lh-session-notes-controls', controls => controls.textContent.includes('Retry save')));
   await pressButton("Copy draft");
   await notice("Draft copied.");
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "My unsaved draft");
@@ -238,12 +273,12 @@ try {
   await page.keyboard.press("Escape"); await lineIncludes("My unsaved draft");
   await pressButton("Load saved note");
   await pressButton("Replace draft with saved note");
-  await notice("Saved"); await lineIncludes("Other window won");
+  await noError(); await lineIncludes("Other window won");
   assert.equal(fs.readFileSync(practice, "utf8"), "Other window won");
 
   // Dismissing a page despite its warning is not an acknowledged save.
   rejectSaves = true;
-  await replaceNote("Unsaved text to discard"); await pressButton("Save now");
+  await replaceNote("Unsaved text to discard");
   await notice("Could not save notes.");
   const discardWarning = once(page, "dialog", { signal: AbortSignal.timeout(10_000) });
   const closed = once(page, "close", { signal: AbortSignal.timeout(10_000) });
@@ -253,12 +288,39 @@ try {
   await confirmClose.accept(); await Promise.all([discard, closed]);
   assert.equal(fs.readFileSync(practice, "utf8"), "Other window won");
   assert.deepEqual(errors, []); assert.deepEqual(forbidden, []);
-  console.log(`Session Notes: actual right panel (${Math.round(initial.width)}px; block gaps ${initial.topGap}/${initial.leftGap}/${initial.rightGap}px), host rendering and source caret offsets, tall-block anchoring, drag/clipboard/undo/IME, spacing, early save and native dirty warning, manual save/failure/conflict recovery, panel close/session switch, closed append and restoration.`);
+  console.log(`Session Notes: actual right panel (${Math.round(initial.width)}px; block gaps ${initial.topGap}/${initial.leftGap}/${initial.rightGap}px), host rendering and source caret offsets, tall-block anchoring, drag/clipboard/undo/IME, spacing, early save and native dirty warning, error-only recovery, panel close/session switch, closed append and restoration.`);
 
   async function replaceNote(text) {
     await page.focus(edit); await chord("a");
     await page.evaluate(text => navigator.clipboard.writeText(text), text);
     await chord("v", false, ["Paste"]);
+  }
+  async function dragSubstring(selector, text, from, to) {
+    await page.focus(close);
+    const node = await visible(selector);
+    await node.scrollIntoView();
+    const [start, end] = await node.evaluate((node, { text, from, to }) => {
+      const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const source = walker.currentNode, i = source.textContent.indexOf(text);
+        if (i < 0) continue;
+        return [from, to].map(offset => {
+          const range = document.createRange(); range.setStart(source, i + offset); range.setEnd(source, i + offset);
+          const rect = range.getBoundingClientRect();
+          return { x: rect.left, y: (rect.top + rect.bottom) / 2 };
+        });
+      }
+      throw new Error(`Missing editable text: ${text}`);
+    }, { text, from, to });
+    const selection = () => page.evaluate(() => {
+      const native = getSelection();
+      return [native.toString(), native.getRangeAt(0).getBoundingClientRect().width > 0];
+    });
+    await page.mouse.move(start.x, start.y); await page.mouse.down();
+    await page.mouse.move(end.x, end.y, { steps: 6 });
+    assert.deepEqual(await selection(), [text.slice(from, to), true]);
+    await page.mouse.up(); await settlePaint();
+    assert.deepEqual(await selection(), [text.slice(from, to), true], "a partial drag stays natively selected after mouseup");
   }
   async function dragAcrossInlineWidgets() {
     await page.$eval(heading, node => node.scrollIntoView({ block: "start" }));
@@ -266,9 +328,13 @@ try {
       const rect = node.getBoundingClientRect();
       return { x: rect.left + 5, y: rect.top + rect.height / 2 };
     });
+    const richHeading = await visible(heading);
+    const geometry = () => richHeading.evaluate(node => ({ connected: node.isConnected, rect: node.getBoundingClientRect().toJSON() }));
+    const before = await geometry();
     await page.mouse.move(begin.x, begin.y);
     await page.mouse.down();
-    await lineIncludes("# Proof heading");
+    await settlePaint();
+    assert.deepEqual(await geometry(), before, "mousedown does not reveal or shift the rendered heading");
     const end = await page.$eval(edit, node => {
       const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
       while (walker.nextNode()) {
@@ -281,8 +347,12 @@ try {
       throw new Error("Missing prose after inline widgets");
     });
     await page.mouse.move(end.x, end.y, { steps: 4 });
+    assert.deepEqual(await geometry(), before, "drag does not reveal or shift the rendered heading");
     await page.mouse.up();
-    assert.match(await page.evaluate(() => getSelection().toString()), /Inline \$x\^2\$ and `one`/, "drag selection must cross rich inline ranges in source coordinates");
+    await visible(heading); await visible(math); await visible(inlineCode);
+    assert.match(await page.evaluate(() => getSelection().toString()), /followed by words/, "browser draws a real text range across rendered widgets");
+    await chord("c", false, ["Copy"]);
+    assert.match(await page.evaluate(() => navigator.clipboard.readText()), /Inline \$x\^2\$ and `one`/, "drag copy uses raw Markdown for rich inline ranges");
   }
   async function clickGlyph(selector, text, index, line, expected, partial = false) {
     const target = await visible(selector);
@@ -318,7 +388,7 @@ try {
     await page.waitForFunction(selector => {
       const node = document.querySelector(selector);
       const scroller = node?.closest('.cm-scroller');
-      return scroller && node.getBoundingClientRect().height > 1000 && scroller.scrollHeight - scroller.clientHeight >= 500;
+      return scroller && scroller.scrollHeight - scroller.clientHeight >= 500;
     }, {}, code);
     await settlePaint();
     await page.$eval(code, node => { node.closest('.cm-scroller').scrollTop = 500; });

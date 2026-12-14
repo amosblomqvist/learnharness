@@ -1,8 +1,8 @@
 import { defaultKeymap, history, historyKeymap, isolateHistory } from "@codemirror/commands";
-import { EditorSelection, EditorState, StateEffect, StateField, type Range } from "@codemirror/state";
-import { Decoration, drawSelection, EditorView, keymap, placeholder, WidgetType, type DecorationSet } from "@codemirror/view";
+import { EditorSelection, EditorState, StateEffect, StateField, Transaction, type Range } from "@codemirror/state";
+import { Decoration, EditorView, keymap, placeholder, ViewPlugin, WidgetType, type DecorationSet } from "@codemirror/view";
 import type { PluginUi } from "learnharness-plugin-api";
-import { renderSpans, type CaretText, type RenderSpan } from "./markdown.ts";
+import { projectMarkdown, type CaretText, type RenderSpan } from "./markdown.ts";
 
 type MarkdownUi = Pick<PluginUi, "mountMarkdown">;
 
@@ -40,6 +40,43 @@ class MarkdownWidget extends WidgetType {
 }
 
 const focus = StateEffect.define<boolean>();
+const pointer = StateEffect.define<boolean>();
+const pointerScroll = new WeakMap<EditorView, { head: number; yMargin: number }>();
+
+// CodeMirror places a caret on mousedown even if the user goes on to drag.
+// Keep current widget geometry until it has processed the mouseup.
+const pointerGesture = ViewPlugin.fromClass(class {
+  private release?: AbortController;
+  private timer?: ReturnType<typeof setTimeout>;
+
+  constructor(private readonly view: EditorView) {}
+
+  begin(event: MouseEvent) {
+    if (event.button !== 0) return;
+    this.destroy();
+    const doc = this.view.dom.ownerDocument;
+    const release = this.release = new AbortController();
+    const end = () => {
+      release.abort();
+      this.timer = setTimeout(() => {
+        const scroll = pointerScroll.get(this.view);
+        pointerScroll.delete(this.view);
+        const range = this.view.state.selection.main;
+        this.view.dispatch({ effects: [pointer.of(false), ...(scroll && range.empty && range.head === scroll.head
+          ? [EditorView.scrollIntoView(scroll.head, { y: "start", yMargin: scroll.yMargin })] : [])] });
+      }, 0);
+    };
+    doc.addEventListener("mouseup", end, { capture: true, signal: release.signal });
+    doc.defaultView?.addEventListener("blur", end, { signal: release.signal });
+    this.view.dispatch({ effects: pointer.of(true) });
+  }
+
+  destroy() {
+    this.release?.abort();
+    clearTimeout(this.timer);
+    pointerScroll.delete(this.view);
+  }
+}, { eventObservers: { mousedown(event) { this.begin(event); } } });
 
 type DomCaret = { node: Node; offset: number };
 function caretAt(doc: Document, { clientX: x, clientY: y }: MouseEvent): DomCaret | null {
@@ -128,14 +165,8 @@ const blockPointerSelection = EditorView.mouseSelectionStyle.of((view, start) =>
       const head = event === start ? anchor : view.posAtCoords({ x: event.clientX, y: event.clientY }, false);
       if (event === start && !extend && rect.height > viewport.height / 2) {
         const yMargin = Math.max(0, Math.min(viewport.height - 1, start.clientY - viewport.top));
-        // Replacing a tall chart/code block with source changes its height map.
-        // Anchor the new source caret at the click, not at an old block edge.
-        queueMicrotask(() => {
-          const range = view.state.selection.main;
-          if (view.dom.isConnected && range.empty && range.head === head) {
-            view.dispatch({ effects: EditorView.scrollIntoView(head, { y: "start", yMargin }) });
-          }
-        });
+        // Reveal and scroll together once the gesture becomes a caret.
+        pointerScroll.set(view, { head, yMargin });
       }
       return extend ? selection.replaceRange(selection.main.extend(head)) : EditorSelection.single(anchor, head);
     },
@@ -143,13 +174,65 @@ const blockPointerSelection = EditorView.mouseSelectionStyle.of((view, start) =>
 });
 
 function liveMarkdown(ui: MarkdownUi, signal: AbortSignal) {
-  function decorate(state: EditorState, spans: readonly RenderSpan[], focused: boolean) {
+  const delimiter = Decoration.mark({ class: "lh-notes-delimiter" });
+  const hidden = Decoration.replace({});
+  const textMark: Record<string, Decoration> = {
+    strong: Decoration.mark({ tagName: "strong" }),
+    emphasis: Decoration.mark({ tagName: "em" }),
+    delete: Decoration.mark({ tagName: "del" }),
+    inlineCode: Decoration.mark({ tagName: "code", attributes: { "data-streamdown": "inline-code" } }),
+  };
+  type Projection = ReturnType<typeof projectMarkdown>;
+  function decorate(state: EditorState, { lines, spans }: Projection, focused: boolean) {
     const ranges: Range<Decoration>[] = [], atoms: Range<Decoration>[] = [];
+    const caret = state.selection.main;
+    const at = (from: number, to: number) => focused && caret.empty && from <= caret.head && caret.head <= to;
+    for (const line of lines) {
+      const attrs: Record<string, string> = {};
+      if (line.heading) attrs["data-lh-md-heading"] = String(line.heading);
+      if (line.code) {
+        attrs["data-lh-md-code"] = line.code;
+        if ((line.code === "open" || line.code === "close") && /^ {0,3}(?:`{3,}|~{3,})/.test(line.text)
+          && !at(line.from, line.from + line.text.length)) {
+          attrs["data-lh-md-code-fence"] = "";
+          ranges.push(hidden.range(line.from, line.from + line.text.length));
+        }
+      }
+      if (line.quote) attrs["data-lh-md-quote"] = "";
+      if (line.list) attrs["data-lh-md-list"] = "";
+      if (line.gap) attrs["data-lh-md-gap"] = line.gap;
+      if (line.list || line.quote) attrs.style = `--lh-md-list-depth:${line.list};--lh-md-quote-depth:${line.quote};--lh-md-item-start:${line.top};--lh-md-item-end:${line.bottom}`;
+      const reveal = at(line.from, line.from + line.prefix) || !!line.heading && at(line.from, line.from + line.text.length);
+      if (line.marker && !reveal) attrs["data-lh-md-marker"] = line.marker;
+      if (Object.keys(attrs).length) ranges.push(Decoration.line({ attributes: attrs }).range(line.from));
+      if (line.prefix) ranges.push((reveal ? delimiter : hidden).range(line.from, line.from + line.prefix));
+    }
     function visit(span: RenderSpan) {
-      const editing = focused && state.selection.ranges.some(range => range.empty
-        ? span.from <= range.from && range.from <= span.to
-        : span.from < range.to && range.from < span.to);
-      if (editing) { span.children.forEach(visit); return; }
+      const { from, to, kind, delimiters } = span;
+      if (kind === "heading" || kind === "list" || kind === "blockquote" || kind === "code") {
+        const closing = delimiters?.[1];
+        if (kind === "heading" && closing && /^ {0,3}#/.test(span.source)) {
+          ranges.push((at(from, to) ? delimiter : hidden).range(closing.from, closing.to));
+        } else if (kind === "code") {
+          for (const { from, to } of delimiters ?? []) ranges.push(delimiter.range(from, to));
+        }
+        span.children.forEach(visit);
+        return;
+      }
+      const mark = kind && textMark[kind];
+      const [left, right] = delimiters ?? [];
+      if (mark && left && right && !span.source.includes("\n")) {
+        const syntax = at(from, to) ? delimiter : hidden;
+        ranges.push(syntax.range(left.from, left.to), syntax.range(right.from, right.to));
+        if (left.to < right.from) ranges.push(mark.range(left.to, right.from));
+        span.children.forEach(visit);
+        return;
+      }
+      if (at(from, to)) {
+        for (const { from, to } of delimiters ?? []) ranges.push(delimiter.range(from, to));
+        span.children.forEach(visit);
+        return;
+      }
       const range = Decoration.replace({
         block: span.block, inclusive: span.block,
         widget: new MarkdownWidget(ui, signal, span),
@@ -160,30 +243,50 @@ function liveMarkdown(ui: MarkdownUi, signal: AbortSignal) {
     spans.forEach(visit);
     return { decorations: Decoration.set(ranges, true), atoms: Decoration.set(atoms, true) };
   }
-  const field = StateField.define<{ spans: readonly RenderSpan[]; decorations: DecorationSet; atoms: DecorationSet; focused: boolean }>({
+  const field = StateField.define<{ projection: Projection; decorations: DecorationSet; atoms: DecorationSet; focused: boolean; holding: boolean }>({
     create(state) {
-      const spans = renderSpans(state.doc.toString());
-      return { spans, focused: false, ...decorate(state, spans, false) };
+      const projection = projectMarkdown(state.doc.toString());
+      return { projection, focused: false, holding: false, ...decorate(state, projection, false) };
     },
     update(previous, transaction) {
       const focusChange = transaction.effects.find(effect => effect.is(focus));
       const focused = focusChange?.value ?? previous.focused;
-      if (!transaction.docChanged && !transaction.selection && focused === previous.focused) return previous;
-      const spans = transaction.docChanged ? renderSpans(transaction.newDoc.toString()) : previous.spans;
-      return { spans, focused, ...decorate(transaction.state, spans, focused) };
+      const holding = transaction.effects.find(effect => effect.is(pointer))?.value ?? previous.holding;
+      if (!transaction.docChanged) {
+        if (holding) return { ...previous, focused, holding };
+        if (!transaction.selection && focused === previous.focused && holding === previous.holding) return previous;
+      }
+      const projection = transaction.docChanged ? projectMarkdown(transaction.newDoc.toString()) : previous.projection;
+      return { projection, focused, holding, ...decorate(transaction.state, projection, focused) };
     },
     // Height-changing block replacements must be direct state decorations.
     provide: field => [EditorView.decorations.from(field, value => value.decorations),
       EditorView.atomicRanges.of(view => view.state.field(field).atoms)],
   });
-  return [field, blockPointerSelection, EditorView.focusChangeEffect.of((_, focused) => focus.of(focused))];
+  return [field, pointerGesture, blockPointerSelection, EditorView.focusChangeEffect.of((_, focused) => focus.of(focused))];
 }
 
 export function mountEditor(container: HTMLElement, ui: MarkdownUi, text: string, signal: AbortSignal, onEdit: (text: string) => void) {
   let external = false;
   const view = new EditorView({ parent: container, state: EditorState.create({ doc: text, extensions: [
-    history(), drawSelection(), keymap.of([...defaultKeymap, ...historyKeymap]), EditorView.lineWrapping,
-    EditorView.contentAttributes.of({ "aria-label": "Session notes", spellcheck: "true" }),
+    history(), keymap.of([...defaultKeymap, ...historyKeymap]), EditorView.lineWrapping,
+    EditorView.contentAttributes.of({ class: "lh-prose", "aria-label": "Session notes", spellcheck: "true" }),
+    EditorView.domEventObservers({ blur(event, view) {
+      // CodeMirror's legacy clipboard fallback can focus a temporary input
+      // inside the editor's slot without moving the user to another surface.
+      if (event.relatedTarget instanceof Node && container.contains(event.relatedTarget)) return;
+      queueMicrotask(() => {
+        if (signal.aborted || !view.dom.isConnected || view.hasFocus) return;
+        const native = view.contentDOM.ownerDocument.getSelection();
+        // Clear only our DOM range. Recreating a DOM caret inside the editor
+        // after blur can focus it again; keep the caret in editor state instead.
+        if (native && !native.isCollapsed && view.contentDOM.contains(native.anchorNode) && view.contentDOM.contains(native.focusNode)) {
+          native.removeAllRanges();
+        }
+        const { main } = view.state.selection;
+        if (!main.empty) view.dispatch({ selection: EditorSelection.cursor(main.head), annotations: Transaction.addToHistory.of(false) });
+      });
+    } }),
     placeholder("Write notes…"), liveMarkdown(ui, signal),
     EditorView.updateListener.of(update => { if (!external && update.docChanged && !signal.aborted) onEdit(update.state.doc.toString()); }),
   ] }) });

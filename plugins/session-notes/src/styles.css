@@ -21,13 +21,12 @@
   font-size: var(--lh-prose-size);
   line-height: var(--lh-prose-leading);
 }
-.lh-session-notes .cm-content { padding: .75rem; }
-.lh-session-notes .cm-line { padding: 0; }
-.lh-session-notes .cm-cursor { border-left-color: var(--foreground); }
+.lh-session-notes .cm-editor .cm-content { padding: .75rem; caret-color: currentColor; }
+.lh-session-notes .cm-line:not(:where([data-lh-md-list], [data-lh-md-quote], [data-lh-md-code])) { padding: 0; }
 .lh-session-notes .cm-placeholder { color: var(--muted-foreground); }
-.lh-session-notes .cm-selectionBackground,
-.lh-session-notes .cm-focused > .cm-scroller .cm-selectionBackground {
-  background: color-mix(in srgb, var(--primary) 25%, transparent);
+.lh-session-notes .lh-notes-delimiter {
+  font-family: var(--font-mono);
+  color: var(--muted-foreground);
 }
 
 .lh-session-notes .lh-notes-block { min-width: 0; white-space: normal; }
@@ -48,17 +47,16 @@
   display: contents;
 }
 
-.lh-session-notes-status {
+.lh-session-notes-error:not([hidden]) {
   display: flex;
   align-items: start;
   gap: .5rem;
   padding: .5rem .75rem;
-  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
   font-size: .875rem;
-  color: var(--muted-foreground);
+  color: var(--destructive);
 }
-.lh-session-notes-status p { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.lh-session-notes-error p { color: var(--destructive); }
+.lh-session-notes-error p { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .lh-session-notes-controls { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .25rem; }
 .lh-session-notes-recovery { display: grid; gap: .75rem; padding: 1.25rem; }
 .lh-session-notes-recovery h2 { font-weight: 600; }
