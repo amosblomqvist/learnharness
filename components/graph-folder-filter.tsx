@@ -9,6 +9,7 @@ import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
 import { Hint } from "@/components/ui/hint";
 import { TreeCheckbox } from "@/components/tree-presentation";
 import { cn } from "@/lib/utils";
+import { useI18n } from "@/components/i18n";
 
 /**
  * The graph's folder filter (approved plan): VIEW ONLY. Ticked folders of the
@@ -47,6 +48,7 @@ export function GraphFolderFilterControl({ organization, listed, selected, onCha
 	selected: ReadonlySet<string>;
 	onChange: (next: ReadonlySet<string>) => void;
 }) {
+	const { t } = useI18n();
 	const [open, setOpen] = useState(false);
 	const rootRef = useRef<HTMLDivElement>(null);
 	const panelRef = useRef<HTMLDivElement>(null);
@@ -102,7 +104,7 @@ export function GraphFolderFilterControl({ organization, listed, selected, onCha
 				<label data-testid={`graph-folder-option-${folder.id}`} className="flex cursor-pointer items-center gap-1.5 rounded-md py-1 pr-2 hover:bg-accent has-[:focus-visible]:bg-accent"
 					style={{ paddingLeft: 8 + depth * 18 }}>
 					<TreeCheckbox data-folder-filter-control checked={check.checked} indeterminate={check.indeterminate}
-						aria-label={`Show folder ${folder.name}`}
+						aria-label={t("graphFolders.showFolder", { name: folder.name })}
 						onChange={(e) => onChange(toggleGraphFolder(organization, selected, folder.id, e.target.checked, listed))} />
 					<FolderIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
 					<span className="min-w-0 flex-1 truncate text-xs">{folder.name}</span>
@@ -113,12 +115,12 @@ export function GraphFolderFilterControl({ organization, listed, selected, onCha
 	});
 	return (
 		<div ref={rootRef} className="lh-no-drag relative" onKeyDown={walk}>
-			<Hint label={activeCount > 0 ? "Graph filtered by folder" : "Show folders"} side="bottom">
+			<Hint label={activeCount > 0 ? t("graphFolders.filteredByFolder") : t("graphFolders.showFolders")} side="bottom">
 				<button
 					type="button"
 					ref={triggerRef}
 					aria-expanded={open}
-					aria-label={soleName !== null ? `Folder filter: ${soleName}` : activeCount > 0 ? `Folder filter: ${activeCount} selected` : "Folder filter"}
+					aria-label={soleName !== null ? t("graphFolders.filterSole", { soleName }) : activeCount > 0 ? t("graphFolders.filterCount", { activeCount }) : t("graphFolders.filter")}
 					data-testid="graph-folder-filter"
 					data-active={activeCount > 0}
 					onClick={(event) => {
@@ -139,22 +141,22 @@ export function GraphFolderFilterControl({ organization, listed, selected, onCha
 				</button>
 			</Hint>
 			{open && (
-				<div ref={panelRef} role="group" aria-label="Show folders" tabIndex={-1} data-testid="graph-folder-filter-panel" style={{ zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }}
+				<div ref={panelRef} role="group" aria-label={t("graphFolders.showFolders")} tabIndex={-1} data-testid="graph-folder-filter-panel" style={{ zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }}
 					className="absolute left-0 top-full mt-2 flex max-h-[60vh] w-64 flex-col rounded-xl border bg-card/85 p-2 shadow-lg backdrop-blur">
 					<div className="mb-1 flex items-center justify-between gap-2 px-2">
-						<span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">Show folders</span>
+						<span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">{t("graphFolders.showFolders")}</span>
 						{activeCount > 0 && (
 							<button type="button" data-testid="graph-folder-filter-clear" data-folder-filter-control onClick={() => {
 								// This button disappears once cleared; keep focus inside the popup.
 								(panelRef.current?.querySelector<HTMLElement>("input[data-folder-filter-control]") ?? panelRef.current)?.focus();
 								onChange(new Set());
 							}}
-								className="text-[10px] text-muted-foreground transition-colors hover:text-foreground">Show all</button>
+								className="text-[10px] text-muted-foreground transition-colors hover:text-foreground">{t("graphFolders.showAll")}</button>
 						)}
 					</div>
 					<div className="overflow-y-auto">
 						{listed.size === 0
-							? <p className="px-2 py-1 text-xs text-muted-foreground">No folders contain graph material yet.</p>
+							? <p className="px-2 py-1 text-xs text-muted-foreground">{t("graphFolders.noFolders")}</p>
 							: renderLevel(null, 0)}
 					</div>
 				</div>

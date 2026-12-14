@@ -3,8 +3,10 @@
 import { useRef, useState } from "react";
 import type { PluginSettingsRow, PluginSettingsSchema } from "@/src/core";
 import { CommitInput, SettingsRow, SettingsSlider, ThinSelect, Toggle } from "@/components/settings/controls";
+import { useI18n } from "@/components/i18n";
 
 function SchemaRow({ row, onError }: { row: PluginSettingsRow; onError?: (error: unknown) => void }) {
+	const { t } = useI18n();
 	const [error, setError] = useState<string>();
 	const [pending, setPending] = useState(false);
 	const changing = useRef(false);
@@ -18,7 +20,7 @@ function SchemaRow({ row, onError }: { row: PluginSettingsRow; onError?: (error:
 			if (typeof value === "number" && (!Number.isFinite(value) ||
 				("min" in row && row.min !== undefined && value < row.min) ||
 				("max" in row && row.max !== undefined && value > row.max))) {
-				setError("Value is outside the allowed range."); return false;
+				setError(t("pluginView.outOfRange")); return false;
 			}
 			setError(undefined);
 			changing.current = true;

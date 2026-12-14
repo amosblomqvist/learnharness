@@ -42,6 +42,7 @@ import { dispatchFocusedPluginShortcut, hasLegacyInteractionForeground, isIntera
 import { useSettingsDialog } from "@/components/settings/settings-dialog.tsx";
 import { usePlugins } from "./plugins";
 import { dispatchPluginActionShortcut, pluginShortcutScopeLabel, usePluginShortcutRows } from "./plugin-shortcuts";
+import { useI18n } from "@/components/i18n";
 
 // Re-exported for the contract pin (tests/keyboard-toggle-sidebar.test.ts):
 // the dispatcher composes event names through the ONE helper — a second
@@ -190,13 +191,14 @@ export function KeyboardShortcuts() {
  *  Until the settings milestone ships an editor, this is how shortcuts
  *  stay discoverable. */
 function CheatSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+	const { t } = useI18n();
 	const headingId = useId();
 	const { rows: pluginRows } = usePluginShortcutRows();
 	const scopes = ["global", "chat", "graph"] as const;
 	const scopeLabels: Record<(typeof scopes)[number], string> = {
-		global: "Global",
-		chat: "Chat",
-		graph: "Graph view",
+		global: t("settings.keyboard.scopeGlobal"),
+		chat: t("settings.keyboard.scopeChat"),
+		graph: t("shortcuts.scopeGraph"),
 	};
 	return (
 		<HostDialog open={open} onClose={() => { onClose(); return "closed"; }} aria-labelledby={headingId}
@@ -210,8 +212,8 @@ function CheatSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
 			/>}
 		>
 				<div className="mb-4 flex items-baseline justify-between">
-					<span id={headingId} role="heading" aria-level={2} className="text-sm font-medium text-card-foreground">Keyboard shortcuts</span>
-					<span className="text-xs text-muted-foreground">Esc to close</span>
+					<span id={headingId} role="heading" aria-level={2} className="text-sm font-medium text-card-foreground">{t("shortcuts.title")}</span>
+					<span className="text-xs text-muted-foreground">{t("shortcuts.escToClose")}</span>
 				</div>
 				{scopes.map((scope) => {
 					const actions = KEYBOARD_ACTIONS.filter((a) => a.scope === scope);
@@ -241,7 +243,7 @@ function CheatSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
 					<div className="mb-1.5 text-xs uppercase tracking-widest text-muted-foreground/70">{pluginRows.find(row => row.pluginId === pluginId)!.pluginName}</div>
 					{pluginRows.filter(row => row.pluginId === pluginId).map(row => <div key={row.id} className="mb-1 text-sm">
 						<div className="flex items-center justify-between gap-4"><span className="text-muted-foreground">{row.name}</span><kbd className="rounded-md border border-border bg-background px-1.5 py-0.5 font-mono text-xs text-card-foreground">{row.binding ? formatBinding(row.binding) : "Unbound"}</kbd></div>
-						<div className="text-xs text-muted-foreground/70">{pluginShortcutScopeLabel(row)}{row.reason ? ` · Inactive: ${row.reason}` : ""}</div>
+						<div className="text-xs text-muted-foreground/70">{pluginShortcutScopeLabel(row)}{row.reason ? t("keyboard.inactiveReason", { reason: row.reason }) : ""}</div>
 					</div>)}
 				</div>)}
 		</HostDialog>

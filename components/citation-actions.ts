@@ -2,6 +2,7 @@ import { Quote } from "lucide-react";
 import { CITATION_MAX_TEXT_LENGTH, serializeCitation, type TutorCitation } from "@/src/core";
 import { INSERT_CITATION_EVENT, type CitationInsertedRange, type InsertCitationDetail } from "./path-input";
 import { nativeSelectionAction, type SelectionAction } from "./selection-action-registry";
+import { tr } from "@/components/i18n";
 
 /** A citation chip in the composer whose comment is being edited. `fresh`
  *  marks one inserted just now: Cancel removes it with the spaces it added. */
@@ -26,9 +27,9 @@ export function createCiteAction({ chatId, composer, openEditor }: {
 	return nativeSelectionAction({
 		id: "cite",
 		name: "Cite",
-		ariaLabel: "Cite selection in your input",
+		ariaLabel: tr("citation.citeInInput"),
 		icon: Quote,
-		disabledLabel: (capture) => (capture.selector.text.length > CITATION_MAX_TEXT_LENGTH ? "Shorten selection" : null),
+		disabledLabel: (capture) => (capture.selector.text.length > CITATION_MAX_TEXT_LENGTH ? tr("sideThread.shortenSelection") : null),
 		visible: () => composer() !== null,
 		onSelect: (capture) => {
 			const root = composer();

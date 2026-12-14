@@ -961,6 +961,24 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 	--font-title: "lh-cmu", serif;
 }
 
+/* Korean UI: Pretendard is the default face for chrome, reading text and
+   Hangul in titles. Code stays JetBrains Mono, with Pretendard only filling
+   in Hangul glyphs. An Appearance reading-font choice still wins because it
+   is set as an inline --font-prose on <html>. Unlayered on purpose so it
+   overrides the inline-valued Tailwind font utilities. */
+html:lang(ko) {
+	--font-ui: var(--font-pretendard), var(--font-jetbrains), ui-sans-serif, system-ui, sans-serif;
+	--font-prose: var(--font-pretendard), var(--font-sans3), ui-sans-serif, system-ui, sans-serif;
+	--font-title: "lh-cmu", var(--font-pretendard), serif;
+	--font-mono: var(--font-jetbrains), var(--font-pretendard), ui-monospace, SFMono-Regular, monospace;
+}
+html:lang(ko) .font-ui {
+	font-family: var(--font-ui);
+}
+html:lang(ko) .font-mono {
+	font-family: var(--font-mono);
+}
+
 /* Card enter (owner round, 2026-10-05): the transcript cards' one-shot
    mount — a subtle fade + 4px rise, the app's motion register (150ms,
    dock-variant/settings-pop taste). Nothing on update, nothing on

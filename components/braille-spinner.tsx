@@ -1,4 +1,5 @@
 import { cn } from "@/lib/utils";
+import { tr, useI18n } from "@/components/i18n";
 
 /**
  * THE BRAILLE SPINNER (owner, minimal-color round): the one working-state
@@ -36,13 +37,15 @@ export const SPINNER_FRAMES = FRAMES.length;
 
 export function BrailleSpinner({
 	className,
-	label = "Working",
+	label = tr("common.working"),
 }: {
 	/** Sizing/position classes; height drives the scale (width is the cell's 1:2 aspect). */
 	className?: string;
 	/** The accessible name of the state this spinner announces. */
 	label?: string;
 }) {
+	// Subscribe so the translated default labels follow a language change.
+	useI18n();
 	return (
 		<svg
 			viewBox="0 0 4 8"

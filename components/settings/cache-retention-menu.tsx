@@ -1,26 +1,28 @@
 "use client";
 
 import type { CacheRetention } from "@earendil-works/pi-ai";
+import { useI18n, tr } from "@/components/i18n";
 
 const OPTIONS = [
-	{ value: undefined, compact: "default", label: "Pi default", description: "Leave the option unset. Pi’s normal behavior and environment override apply." },
-	{ value: "none", compact: "not requested", label: "Don’t request caching", description: "Pass Pi’s native none preference. Providers may still cache automatically." },
-	{ value: "short", compact: "short", label: "Short retention", description: "Pass Pi’s native short preference. The duration depends on the provider and model." },
-	{ value: "long", compact: "long", label: "Long retention", description: "Pass Pi’s native long preference. Cache-write costs may be higher." },
+	{ value: undefined, get compact() { return tr("cache.compactDefault"); }, get label() { return tr("cache.piDefault"); }, get description() { return tr("cache.piDefaultDesc"); } },
+	{ value: "none", get compact() { return tr("cache.compactNone"); }, get label() { return tr("cache.noCaching"); }, get description() { return tr("cache.noneDesc"); } },
+	{ value: "short", get compact() { return tr("cache.compactShort"); }, get label() { return tr("cache.shortRetention"); }, get description() { return tr("cache.shortDesc"); } },
+	{ value: "long", get compact() { return tr("cache.compactLong"); }, get label() { return tr("cache.longRetention"); }, get description() { return tr("cache.longDesc"); } },
 ] as const;
 
 export function cacheRetentionLabel(value: CacheRetention | undefined): string {
-	return `Cache: ${OPTIONS.find((option) => option.value === value)!.compact}`;
+	return tr("cache.label", { compact: OPTIONS.find((option) => option.value === value)!.compact });
 }
 
 export function CacheRetentionMenu({ value, onPick }: {
 	value: CacheRetention | undefined;
 	onPick: (value: CacheRetention | undefined) => void;
 }) {
+	const { t } = useI18n();
 	return <>
 		<div className="border-b border-border px-2 pb-2">
-			<p className="text-card-foreground">Cache retention</p>
-			<p className="mt-1 text-muted-foreground">Controls the cache-retention preference sent to Pi. Support and duration depend on the provider and model. This does not guarantee a cache hit.</p>
+			<p className="text-card-foreground">{t("settings.agent.cacheRetention")}</p>
+			<p className="mt-1 text-muted-foreground">{t("cache.hint")}</p>
 		</div>
 		{OPTIONS.map((option) => <button
 			key={option.value ?? "default"}

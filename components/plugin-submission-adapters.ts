@@ -1,6 +1,7 @@
 import type { AnswerRequest, ChatInput, PluginSubmission, PluginSubmissionImages, QuestionData } from "../src/core/index.ts";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { MAX_IMPORT_BODY_BYTES } from "@/lib/notes-import-limits";
+import { tr } from "@/components/i18n";
 
 export type CaptureClipboardSubmission = () => { files: readonly File[]; accepted(): void };
 export interface BuiltinSubmissionCapture {
@@ -34,7 +35,7 @@ export async function builtinClipboardSubmission(question: QuestionData, raw: An
  * Check the final clipboard-bearing payload without changing plugin-only sends. */
 export function assertClipboardSubmissionFits(chatId: string, input: ChatInput): void {
 	if (new Blob([JSON.stringify({ chatId, input })]).size > MAX_IMPORT_BODY_BYTES)
-		throw new Error("The submission is too large. Remove an image or paste a smaller one. Your input has been kept.");
+		throw new Error(tr("pluginView.submissionTooLarge"));
 }
 
 export async function encodeClipboardImages(files: readonly File[], signal: AbortSignal): Promise<ImageContent[]> {
@@ -49,7 +50,7 @@ export async function encodeClipboardImages(files: readonly File[], signal: Abor
 				if (signal.aborted) return reject(signal.reason);
 				const url = reader.result;
 				const separator = typeof url === "string" ? url.indexOf(",") : -1;
-				if (typeof url !== "string" || separator < 0) return reject(new Error("Could not read the pasted image. Your input has been kept."));
+				if (typeof url !== "string" || separator < 0) return reject(new Error(tr("pluginView.pastedImageFailed")));
 				resolve(url.slice(separator + 1));
 			};
 			signal.addEventListener("abort", abort, { once: true });

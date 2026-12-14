@@ -5,17 +5,19 @@ import { notifySettingsSaved, useSettingsSaved } from "@/components/settings-sig
 import { checkAntigravityStatus } from "@/components/model-catalog";
 import { Button } from "@/components/ui/button";
 import { Toggle } from "./controls";
+import { useI18n, tr } from "@/components/i18n";
 
 export function antigravityStatusLabel(status: AntigravityStatus | null): string {
 	switch (status?.state) {
-		case "not-found": return "Not found";
-		case "meets-minimum": return `Version ${status.version} · ${status.modelCount === undefined ? "meets minimum" : `${status.modelCount} ${status.modelCount === 1 ? "model" : "models"} discovered`}`;
-		case "update-required": return `Version ${status.version} · update required`;
-		default: return "Version could not be checked";
+		case "not-found": return tr("claudeCode.notFound");
+		case "meets-minimum": return tr("antigravity.versionStatus", { version: status.version ?? "", detail: status.modelCount === undefined ? tr("antigravity.meetsMinimum") : tr(status.modelCount === 1 ? "antigravity.modelDiscoveredOne" : "antigravity.modelsDiscovered", { count: status.modelCount }) });
+		case "update-required": return tr("claudeCode.versionUpdate", { version: status.version ?? "" });
+		default: return tr("claudeCode.versionUnknown");
 	}
 }
 
 export function AntigravityInstallationStatus() {
+	const { t } = useI18n();
 	const [enabled, setEnabled] = useState(false);
 	const [loaded, setLoaded] = useState(false);
 	const [saving, setSaving] = useState(false);
@@ -41,9 +43,9 @@ export function AntigravityInstallationStatus() {
 				setError(null);
 			}
 		} catch {
-			if (!controller.signal.aborted) setError("Could not load Antigravity settings.");
+			if (!controller.signal.aborted) setError(t("antigravity.loadFailed"));
 		}
-	}, []);
+	}, [t]);
 	useEffect(() => {
 		void read();
 		return () => { settingsRead.current?.abort(); settingsWrite.current?.abort(); };
@@ -71,7 +73,7 @@ export function AntigravityInstallationStatus() {
 				notifySettingsSaved("antigravity");
 			}
 		} catch {
-			if (!controller.signal.aborted) setError("Could not save Antigravity settings.");
+			if (!controller.signal.aborted) setError(t("antigravity.saveFailed"));
 		} finally {
 			if (!controller.signal.aborted) setSaving(false);
 		}
@@ -106,13 +108,13 @@ export function AntigravityInstallationStatus() {
 		{error && <p role="alert" className="text-xs text-error">{error}</p>}
 		{enabled && <>
 			<div className="flex flex-wrap items-center gap-3">
-				<span role="status" className="text-xs text-muted-foreground">{busy ? "Checking…" : antigravityStatusLabel(status)}</span>
-				<Button type="button" size="xs" variant="outline" className="cursor-pointer disabled:cursor-not-allowed" disabled={busy} onClick={() => void refresh(true)} data-testid="antigravity-check-again">Check again</Button>
+				<span role="status" className="text-xs text-muted-foreground">{busy ? t("claudeCode.checking") : antigravityStatusLabel(status)}</span>
+				<Button type="button" size="xs" variant="outline" className="cursor-pointer disabled:cursor-not-allowed" disabled={busy} onClick={() => void refresh(true)} data-testid="antigravity-check-again">{t("claudeCode.checkAgain")}</Button>
 			</div>
 			{!busy && status?.catalogError && <p role="alert" className="text-xs text-error">{status.catalogError}</p>}
-			<p className="text-xs leading-relaxed text-muted-foreground"><strong className="font-medium">Install and sign in to Antigravity CLI (agy) in your terminal, then select a model in Models.</strong> LearnHarness starts it on demand; no background process required.</p>
-			<p className="text-xs leading-relaxed text-muted-foreground">Checks version and discovers models without inference—not a guarantee of quota or successful inference. Antigravity controls billing. Requires v{ANTIGRAVITY_MINIMUM_VERSION}+. <a href="https://antigravity.google/docs/getting-started" target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">Setup ↗</a></p>
-			<p className="text-xs leading-relaxed text-muted-foreground">Antigravity uses its native tool permissions. Actions already allowed by the CLI may not request LearnHarness approval.</p>
+			<p className="text-xs leading-relaxed text-muted-foreground"><strong className="font-medium">{t("antigravity.installHint")}</strong> {t("claudeCode.startsOnDemand")}</p>
+			<p className="text-xs leading-relaxed text-muted-foreground">{t("antigravity.checksVersion")}{ANTIGRAVITY_MINIMUM_VERSION}+. <a href="https://antigravity.google/docs/getting-started" target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">{t("claudeCode.setupLink")}</a></p>
+			<p className="text-xs leading-relaxed text-muted-foreground">{t("antigravity.nativePermissions")}</p>
 		</>}
 	</div>;
 }
