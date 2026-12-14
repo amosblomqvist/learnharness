@@ -520,6 +520,7 @@ export class PluginFrontendManager {
 				if (!life.actions.has(placement.actionId)) throw new Error("Plugin placement must reference a registered action");
 				if (!["top-bar", "sidebar", "graph"].includes(placement.location)) throw new Error("Unknown plugin action placement");
 				if (placement.location === "top-bar") {
+					if (placement.iconOnly !== undefined && typeof placement.iconOnly !== "boolean") throw new Error("Plugin top-bar placement iconOnly must be a boolean");
 					if (placement.sessions !== undefined && (!Array.isArray(placement.sessions) || placement.sessions.some(kind => kind !== "teaching" && kind !== "practice"))) throw new Error("Invalid plugin top-bar session targets");
 					if (placement.views !== undefined && (!Array.isArray(placement.views) || placement.views.some(id => typeof id !== "string" || !id))) throw new Error("Invalid plugin top-bar view targets");
 					if (!placement.sessions?.length && !placement.views?.length) throw new Error("Plugin top-bar placement requires explicit session or view targets");

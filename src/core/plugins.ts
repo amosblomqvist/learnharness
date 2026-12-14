@@ -325,7 +325,9 @@ export interface PluginTopBarItem {
 /** Registration alone never creates chrome. Each placement is explicit. */
 export type PluginActionPlacement =
 	| { id: string; actionId: string; location: "sidebar" | "graph" }
-	| { id: string; actionId: string; location: "top-bar"; sessions?: ("teaching" | "practice")[]; views?: string[] };
+	| { id: string; actionId: string; location: "top-bar"; sessions?: ("teaching" | "practice")[]; views?: string[];
+		/** Hide the inline label only. The accessible name, tooltip and More menu still use the action name. Older hosts ignore this flag. */
+		iconOnly?: boolean };
 export type PluginSettingsRegistration = PluginView["mount"] | import("./plugin-ui.ts").PluginSettingsSchema;
 export interface PluginCodeBlockProps {
 	language: string;

@@ -188,6 +188,7 @@ export type PluginActionPlacement = {
     location: "top-bar";
     sessions?: ("teaching" | "practice")[];
     views?: string[];
+    iconOnly?: boolean;
 };
 ```
 
@@ -198,6 +199,7 @@ export type PluginActionPlacement = {
 - [location](#pluginactionplacement-location) — 2 signatures/variants
 - [sessions](#pluginactionplacement-sessions)
 - [views](#pluginactionplacement-views)
+- [iconOnly](#pluginactionplacement-icononly)
 
 ### PluginActionPlacement id
 
@@ -239,6 +241,14 @@ sessions?: ("teaching" | "practice")[];
 
 ```ts
 views?: string[];
+```
+
+### PluginActionPlacement iconOnly
+
+Hide the inline label only. The accessible name, tooltip and More menu still use the action name. Older hosts ignore this flag.
+
+```ts
+iconOnly?: boolean;
 ```
 
 ## PluginAgentKind
