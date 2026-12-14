@@ -25,6 +25,16 @@ function shape(template: Item[]) {
 	return template.map((item) => item.type === "separator" ? "---" : item.role ?? `${item.label}${item.enabled === false ? " (disabled)" : ""}`);
 }
 
+it("Korean labels the edit commands and keeps their roles", () => {
+	const { webContents } = fixture();
+	const template: Item[] = contextMenuTemplate({ isEditable: true, misspelledWord: "teh", dictionarySuggestions: [], editFlags: allEdits }, webContents, "ko");
+	assert.deepEqual(template.map((item) => item.type === "separator" ? "---" : `${item.role ?? ""}:${item.label}`),
+		[":맞춤법 제안 없음", "cut:잘라내기", "copy:복사", "paste:붙여넣기", "---", "selectAll:모두 선택"]);
+	// An unknown language falls back to Electron's own role labels.
+	const fallback: Item[] = contextMenuTemplate({ isEditable: true, misspelledWord: "", dictionarySuggestions: [], editFlags: allEdits }, webContents, "xx");
+	assert.ok(fallback.every((item) => item.label === undefined));
+});
+
 it("non-editable right-clicks keep no menu", () => {
 	const { webContents } = fixture();
 	assert.equal(contextMenuTemplate({ isEditable: false, misspelledWord: "", dictionarySuggestions: [], editFlags: allEdits }, webContents), null);

@@ -10,6 +10,7 @@ import { Hint } from "@/components/ui/hint";
 import { SvgImage } from "@/components/artifacts/svg-image";
 import { InteractionLayerOwner } from "./interaction-layers";
 import { PageSurfaceFrame, usePageSurfaceLayer } from "./page-surface-frame";
+import { useI18n } from "@/components/i18n";
 
 /**
  * SESSION-SCOPED OVERLAYS (owner wave, 2026-09-19): the "fullscreen"
@@ -129,6 +130,7 @@ export function MermaidOverlay({
 	inverted?: boolean;
 	onClose: () => void;
 }) {
+	const { t } = useI18n();
 	// ── chart render (synchronous via pele); figure mode uses the raw svg ──
 	const rootRef = useRef<HTMLDivElement>(null);
 	const chartId = useId();
@@ -160,8 +162,8 @@ export function MermaidOverlay({
 	}, []);
 
 	const box = useMemo(() => image ? { w: image.width, h: image.height } : svg ? chartSize(svg) : { w: 0, h: 0 }, [svg, image]);
-	const mediaName = image ? "Image" : "Diagram";
-	const fitLabel = image ? "Fit image to view" : "Fit diagram to view";
+	const mediaName = image ? t("overlay.image") : t("overlay.diagram");
+	const fitLabel = image ? t("overlay.fitImage") : t("overlay.fitDiagram");
 	const fitZoom = useMemo(() => fitZoomFor(box, size), [box, size]);
 
 	const [view, setView] = useState<Viewport>({ x: 0, y: 0, zoom: 1 });
@@ -241,7 +243,7 @@ export function MermaidOverlay({
 		<InteractionLayerOwner.Provider value={layer.id}>
 		<PageSurfaceFrame ref={rootRef} data-testid="mermaid-overlay" zIndex={layer.zIndex}
 			role="region" aria-label={`${mediaName} focus`}
-			cornerClose={{ onClose, testId: "mermaid-overlay-close", wrap: button => <Hint label="Close" binding="escape" side="left">{button}</Hint> }}>
+			cornerClose={{ onClose, testId: "mermaid-overlay-close", wrap: button => <Hint label={t("common.close")} binding="escape" side="left">{button}</Hint> }}>
 			<div
 				ref={viewportRef}
 				data-media-viewport=""
@@ -284,7 +286,7 @@ export function MermaidOverlay({
 							{image ? (
 								// Reuse the figure viewport without re-encoding or inverting raster bytes.
 								// eslint-disable-next-line @next/next/no-img-element
-								<img src={image.src} alt="Submitted image" draggable={false} className="block h-auto w-full" />
+								<img src={image.src} alt={t("images.submittedAlt")} draggable={false} className="block h-auto w-full" />
 							) : rawSvg !== undefined ? (
 								<div
 									data-lh-overlay-chart
@@ -302,12 +304,12 @@ export function MermaidOverlay({
 							)}
 						</div>
 						<div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-wrap items-end justify-between gap-2 p-2">
-							<span className="min-w-0 text-xs text-muted-foreground/60">Drag to pan · scroll to zoom</span>
+							<span className="min-w-0 text-xs text-muted-foreground/60">{t("overlay.panZoomHint")}</span>
 							<div className="ml-auto flex max-w-full flex-wrap justify-end gap-1">
-								<Hint label="Zoom out" side="bottom">
+								<Hint label={t("graph.zoomOut")} side="bottom">
 <button
 									type="button"
-									aria-label="Zoom out"
+									aria-label={t("graph.zoomOut")}
 									onClick={() => stepZoom(1 / 1.25)}
 									className="pointer-events-auto flex size-7 items-center justify-center rounded-md border border-border/70 bg-card/80 text-muted-foreground backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
 								>
@@ -324,10 +326,10 @@ export function MermaidOverlay({
 									<MaximizeIcon className="size-3.5" />
 								</button>
 </Hint>
-								<Hint label="Zoom in" side="bottom">
+								<Hint label={t("graph.zoomIn")} side="bottom">
 <button
 									type="button"
-									aria-label="Zoom in"
+									aria-label={t("graph.zoomIn")}
 									onClick={() => stepZoom(1.25)}
 									className="pointer-events-auto flex size-7 items-center justify-center rounded-md border border-border/70 bg-card/80 text-muted-foreground backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
 								>
@@ -340,7 +342,7 @@ export function MermaidOverlay({
 				) : (
 					<div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
 						<span className="inline-block size-4 animate-spin rounded-full border border-current border-b-2" />
-						Rendering diagram…
+						{t("overlay.renderingDiagram")}
 					</div>
 				)}
 			</div>

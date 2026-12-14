@@ -406,7 +406,7 @@ function createWindow(url, beforeLoad) {
 		openExternalLink(target);
 		return { action: "deny" };
 	});
-	attachContextMenu(win, { Menu });
+	attachContextMenu(win, { Menu, language: uiLanguage });
 
 	beforeLoad?.(win);
 	void win.loadURL(url);
@@ -507,6 +507,17 @@ function automaticUpdatesEnabled() {
 		return settings?.general?.autoUpdate !== false;
 	} catch {
 		return true;
+	}
+}
+
+/** The UI language saved in Settings → General, read per use so a change
+ * applies to the next native menu without a restart. */
+function uiLanguage() {
+	try {
+		const settings = JSON.parse(fs.readFileSync(path.join(DATA_DIR(), "settings.json"), "utf8"));
+		return typeof settings?.general?.language === "string" ? settings.general.language : "en";
+	} catch {
+		return "en";
 	}
 }
 

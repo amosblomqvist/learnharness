@@ -7,6 +7,7 @@ import { ArrowDownIcon, DownloadIcon } from "lucide-react";
 import type { ComponentProps } from "react";
 import { useCallback } from "react";
 import { StickToBottom, useStickToBottomContext } from "use-stick-to-bottom";
+import { useI18n, tr } from "@/components/i18n";
 
 export type ConversationProps = ComponentProps<typeof StickToBottom>;
 
@@ -42,12 +43,15 @@ export type ConversationEmptyStateProps = ComponentProps<"div"> & {
 
 export const ConversationEmptyState = ({
   className,
-  title = "No messages yet",
-  description = "Start a conversation to see messages here",
+  title = tr("chat.noMessages"),
+  description = tr("chat.startConversation"),
   icon,
   children,
   ...props
-}: ConversationEmptyStateProps) => (
+}: ConversationEmptyStateProps) => {
+  // Subscribe so the translated default labels follow a language change.
+  useI18n();
+  return (
   <div
     className={cn(
       "flex size-full flex-col items-center justify-center gap-3 p-8 text-center",
@@ -68,6 +72,7 @@ export const ConversationEmptyState = ({
     )}
   </div>
 );
+};
 
 export type ConversationScrollButtonProps = ComponentProps<typeof Button>;
 
@@ -75,6 +80,7 @@ export const ConversationScrollButton = ({
   className,
   ...props
 }: ConversationScrollButtonProps) => {
+	const { t } = useI18n();
   const { isAtBottom, scrollToBottom } = useStickToBottomContext();
 
   const handleScrollToBottom = useCallback(() => {
@@ -92,7 +98,7 @@ export const ConversationScrollButton = ({
         size="icon"
         type="button"
         variant="outline"
-        aria-label="Scroll to bottom"
+        aria-label={t("chat.scrollToBottom")}
         {...props}
       >
         <ArrowDownIcon className="size-4" />

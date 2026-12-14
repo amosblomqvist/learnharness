@@ -1,4 +1,5 @@
-import { clearOpeningPrompt, OPENING_PROMPT_FAILURE, stashOpeningPrompt } from "./opening-prompt";
+import { clearOpeningPrompt, stashOpeningPrompt } from "./opening-prompt";
+import { tr } from "@/components/i18n";
 
 interface SessionCreation {
 	title: string;
@@ -23,12 +24,12 @@ export class SessionStarter {
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(body),
 			});
-			if (!res.ok) throw new Error(OPENING_PROMPT_FAILURE);
+			if (!res.ok) throw new Error(tr("home.openingFailed"));
 			const result = await res.json() as { id?: unknown };
-			if (typeof result.id !== "string" || !/^[A-Za-z0-9_-]+$/.test(result.id)) throw new Error(OPENING_PROMPT_FAILURE);
+			if (typeof result.id !== "string" || !/^[A-Za-z0-9_-]+$/.test(result.id)) throw new Error(tr("home.openingFailed"));
 			this.created = { identity, id: result.id };
 		}
-		if (!stashOpeningPrompt(this.created.id, body.title)) throw new Error(OPENING_PROMPT_FAILURE);
+		if (!stashOpeningPrompt(this.created.id, body.title)) throw new Error(tr("home.openingFailed"));
 		return `/chat/${this.created.id}`;
 	}
 }

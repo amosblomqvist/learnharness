@@ -5,6 +5,7 @@ import { InteractionLayerOwner, type CloseOutcome } from "./interaction-layers";
 import { PageSurfaceFrame, usePageSurfaceLayer } from "./page-surface-frame";
 import type { SurfaceBoundary } from "./plugin-surface-targets";
 import type { PluginSurfaceProps } from "@/src/core";
+import { useI18n } from "@/components/i18n";
 
 interface SurfaceRuntime {
 	signal: AbortSignal;
@@ -55,6 +56,7 @@ export function PluginSurface({ pluginId, title, background = "dimmed", onClose,
 	opener: HTMLElement | null;
 	children: ReactNode;
 }) {
+	const { t } = useI18n();
 	const root = useRef<HTMLDivElement>(null);
 	const popup = useRef<HTMLDivElement>(null);
 	const layerId = useId();
@@ -108,7 +110,7 @@ export function PluginSurface({ pluginId, title, background = "dimmed", onClose,
 			role="region" aria-label={title} style={{ display: "contents" }}>
 			<PageSurfaceFrame data-plugin-session-surface-frame="" tabIndex={-1} aria-label={title}
 				background={background} className="overflow-hidden outline-none" zIndex={layer.zIndex}
-				cornerClose={{ onClose: close, title: "Close" }}>
+				cornerClose={{ onClose: close, title: t("common.close") }}>
 				<div className="min-h-0 w-full flex-1 overflow-y-auto">{children}</div>
 			</PageSurfaceFrame>
 			{/* Same INTEGER rank, after the frame: even passive z-50 tooltips

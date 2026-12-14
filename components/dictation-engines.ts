@@ -2,6 +2,7 @@
 
 import { deepgramListenUrl, DICTATION_MAX_PCM_BYTES, DICTATION_ENGINES } from "@/src/core";
 import type { DictationRunConfig } from "./dictation-preference";
+import { tr } from "@/components/i18n";
 
 export const DICTATION_KEYLESS = "Dictation needs a Deepgram key";
 export const WARM_TOKEN_TTL_MS = 3 * 60_000;
@@ -33,7 +34,7 @@ async function mintFreshToken(): Promise<string> {
 	const res = await fetch("/api/stt/token");
 	const data = await res.json() as { token?: string; message?: string };
 	if (!res.ok || !data.token) {
-		if (res.status === 503) throw new DictationSetupError(DICTATION_KEYLESS, "DEEPGRAM_API_KEY");
+		if (res.status === 503) throw new DictationSetupError(tr("dictation.keyless"), "DEEPGRAM_API_KEY");
 		throw new Error(data.message ?? `Deepgram token route ${res.status}`);
 	}
 	return data.token;
@@ -56,7 +57,7 @@ interface SessionEvents { ready(): void; limit(): void }
  * cancel, transport failure must deliver these words before rejecting Finish. */
 export class DictationTransportError extends Error {
 	constructor(readonly transcript: string, cause: unknown) {
-		super(cause instanceof Error ? cause.message : "Deepgram connection lost", { cause });
+		super(cause instanceof Error ? cause.message : tr("dictation.deepgramLost"), { cause });
 	}
 }
 
@@ -96,7 +97,7 @@ function deepgramSession(config: DictationRunConfig, token: Promise<string>, eve
 	function closeStream() {
 		if (!socket || socket.readyState !== WebSocket.OPEN) return;
 		try { socket.send(JSON.stringify({ type: "CloseStream" })); }
-		catch { settle(new Error("Deepgram connection lost")); return; }
+		catch { settle(new Error(tr("dictation.deepgramLost"))); return; }
 		clearTimeout(safety);
 		safety = setTimeout(() => settle(), 3000);
 	}
@@ -104,7 +105,7 @@ function deepgramSession(config: DictationRunConfig, token: Promise<string>, eve
 		if (ended) return;
 		let ws: WebSocket;
 		try { ws = new WebSocket(deepgramListenUrl(config.language), ["bearer", jwt]); }
-		catch { settle(new Error("Could not connect to Deepgram")); return; }
+		catch { settle(new Error(tr("dictation.deepgramConnectFailed"))); return; }
 		socket = ws;
 		const live = () => !ended && socket === ws;
 		ws.addEventListener("open", () => {
@@ -137,7 +138,7 @@ function deepgramSession(config: DictationRunConfig, token: Promise<string>, eve
 		push(frame) {
 			if (ended || stopping) return;
 			if (socket?.readyState === WebSocket.OPEN) {
-				try { socket.send(frame); } catch { settle(new Error("Deepgram connection lost")); }
+				try { socket.send(frame); } catch { settle(new Error(tr("dictation.deepgramLost"))); }
 			} else { pending.push(frame); if (pending.length > 256) pending.shift(); }
 		},
 		finish() {
@@ -145,7 +146,7 @@ function deepgramSession(config: DictationRunConfig, token: Promise<string>, eve
 			stopping = true;
 			if (socket?.readyState === WebSocket.OPEN) closeStream();
 			else if (!pending.length) settle();
-			else safety = setTimeout(() => settle(new Error("Deepgram connection timed out")), 10_000);
+			else safety = setTimeout(() => settle(new Error(tr("dictation.deepgramTimeout"))), 10_000);
 		},
 		cancel() { if (!ended) { ended = true; close(); done.resolve(""); } },
 	};
@@ -186,7 +187,7 @@ function batchSession(config: DictationRunConfig, events: SessionEvents): Dictat
 						body: pcm, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(300_000)]),
 					});
 					const body = await response.json() as { text?: unknown; message?: unknown };
-					if (!response.ok || typeof body.text !== "string") throw new Error(typeof body.message === "string" ? body.message : `${label} transcription failed`);
+					if (!response.ok || typeof body.text !== "string") throw new Error(typeof body.message === "string" ? body.message : tr("dictation.transcriptionFailed", { label }));
 					done.resolve(body.text);
 				} catch (error) { done.reject(error); }
 			})();
@@ -206,15 +207,15 @@ export async function startDictationSession(config: DictationRunConfig, events: 
 	if (config.engine === "parakeet") {
 		const response = await fetch("/api/stt/local", { signal });
 		const status = await response.json() as { model?: { state?: string } };
-		if (!response.ok || status.model?.state !== "ready") throw new DictationSetupError("Download the Parakeet speech model", "dictation");
+		if (!response.ok || status.model?.state !== "ready") throw new DictationSetupError(tr("dictation.downloadParakeet"), "dictation");
 	} else if (config.engine === "custom") {
-		if (!config.customBaseUrl || !config.customModel) throw new DictationSetupError("Set up the transcription server", "dictation");
+		if (!config.customBaseUrl || !config.customModel) throw new DictationSetupError(tr("dictation.setupServer"), "dictation");
 	} else {
 		const keyId = config.engine === "openai" ? "OPENAI_API_KEY" : "GROQ_API_KEY";
 		const response = await fetch("/api/keys", { signal });
 		const body = await response.json() as { keys?: { id: string; present: boolean }[] };
-		if (!response.ok || !Array.isArray(body.keys)) throw new Error("Could not check dictation credentials");
-		if (!body.keys.some(key => key.id === keyId && key.present)) throw new DictationSetupError(`Dictation needs ${config.engine === "openai" ? "an OpenAI" : "a Groq"} API key`, "dictation");
+		if (!response.ok || !Array.isArray(body.keys)) throw new Error(tr("dictation.credentialsCheckFailed"));
+		if (!body.keys.some(key => key.id === keyId && key.present)) throw new DictationSetupError(tr(config.engine === "openai" ? "dictation.needsOpenaiKey" : "dictation.needsGroqKey"), "dictation");
 	}
 	return batchSession(config, events);
 }

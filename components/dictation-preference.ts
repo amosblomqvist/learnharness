@@ -6,6 +6,7 @@ import {
 	type DictationEngineId, type DictationLanguage, type DictationSettings, type UserSettings,
 } from "@/src/core";
 import { notifySettingsSaved, onSettingsSaved } from "@/components/settings-signal";
+import { tr } from "@/components/i18n";
 
 export type DictationRunConfig = Required<DictationSettings>;
 const resolve = (section: DictationSettings): DictationRunConfig => ({ ...FACTORY_SETTINGS.dictation, ...section });
@@ -48,7 +49,7 @@ export function createDictationLanguageStore(request: typeof fetch, saved: () =>
 				return resolve(section);
 			} catch {
 				if (version !== revision) return getConfig();
-				const message = "Could not load dictation settings. Try again.";
+				const message = tr("dictationSettings.loadFailed");
 				publish({ selectedEngine: undefined, error: message });
 				throw new Error(message);
 			} finally {
@@ -81,7 +82,7 @@ export function createDictationLanguageStore(request: typeof fetch, saved: () =>
 				return true;
 			} catch {
 				if (changesRouting) unconfirmedSelection = true;
-				publish({ error: "Could not save dictation settings. Try again." });
+				publish({ error: tr("dictationSettings.saveFailed") });
 				return false;
 			} finally {
 				writing = null;
@@ -96,7 +97,7 @@ export function createDictationLanguageStore(request: typeof fetch, saved: () =>
 		for (;;) {
 			if (writing) await writing;
 			else if (reading) await reading;
-			else if (unconfirmedSelection) throw new Error("Dictation engine change was not confirmed. Check Settings.");
+			else if (unconfirmedSelection) throw new Error(tr("dictationSettings.engineChangeUnconfirmed"));
 			else if (needsRead || snapshot.section === undefined) await loadConfig();
 			else return resolve(snapshot.section);
 		}
@@ -109,7 +110,7 @@ export function createDictationLanguageStore(request: typeof fetch, saved: () =>
 		await getConfig();
 		await loadConfig(true, true);
 		const config = await getConfig();
-		if (snapshot.selectedEngine === undefined) throw new Error("Could not confirm dictation engine. Try again.");
+		if (snapshot.selectedEngine === undefined) throw new Error(tr("dictationSettings.confirmEngineFailed"));
 		return snapshot.selectedEngine === null ? null : { ...config, engine: snapshot.selectedEngine };
 	}
 

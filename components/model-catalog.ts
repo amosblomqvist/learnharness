@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ANTIGRAVITY_MINIMUM_VERSION, parseAntigravityVersion, type AntigravityStatus, type ModelCatalogHttpRefreshResponse, type ModelCatalogHttpResponse, type ModelCatalogRefreshOutcome } from "@/src/core";
 import { onSettingsSaved } from "@/components/settings-signal";
+import { tr } from "@/components/i18n";
 
 export const MODEL_CATALOG_LOAD_ERROR = "Model catalog could not be loaded. Check the connection and retry.";
 
@@ -70,11 +71,11 @@ function fetchCatalog(revalidate = false, discoverAntigravity = true): void {
 /** Status copy for the explicit pi.dev refresh, shared by the Agent
  *  settings row and the model menu's no-match state. */
 export const CATALOG_REFRESH_MESSAGES: Record<ModelCatalogRefreshOutcome | "pending" | "failed", string> = {
-	pending: "Refreshing…",
-	updated: "Model catalog updated.",
-	unchanged: "No catalog changes found.",
-	"no-providers": "No configured providers support catalog refresh.",
-	failed: "Could not refresh. Your current catalog is still available.",
+	get pending() { return tr("models.refreshing"); },
+	get updated() { return tr("models.catalogUpdated"); },
+	get unchanged() { return tr("models.catalogUnchanged"); },
+	get "no-providers"() { return tr("models.noRefreshProviders"); },
+	get failed() { return tr("models.refreshFailed"); },
 };
 
 /** Explicit user action (Agent settings row or the model menu's no-match

@@ -23,6 +23,7 @@ import { Hint } from "@/components/ui/hint";
 import { useAppearance } from "@/components/settings/appearance";
 import { InteractionLayerOwner } from "./interaction-layers";
 import { PageSurfaceFrame, usePageSurfaceLayer } from "./page-surface-frame";
+import { useI18n } from "@/components/i18n";
 
 /**
  * PLAN BLOCKS — the plan lives in the chat (wave 4): persisted
@@ -348,6 +349,7 @@ export function PlanDiagram({
 	 *  flank's width and the band's height rather than run width-first. */
 	fill?: boolean;
 }) {
+	const { t } = useI18n();
 	// Pad only the full-extent render — the plan window's override viewBox is
 	// a deliberate viewport crop, and the popup keeps its own fit margins.
 	const pad = viewBoxOverride ? 0 : (padUnits ?? 0);
@@ -375,7 +377,7 @@ export function PlanDiagram({
 						: {}),
 			}}
 			role="img"
-			aria-label="Plan diagram"
+			aria-label={t("plan.diagram")}
 		>
 			<defs>
 				<marker
@@ -514,17 +516,18 @@ export function PlanDiagram({
  * future DAG window).
  */
 export function PlanBlock({ data, onOpen }: { data: PlanBlockData; onOpen: () => void }) {
+	const { t } = useI18n();
 	const markerId = useId().replace(/[^a-zA-Z0-9-]/g, "");
 	const statusMap = useMemo(() => new Map(data.nodes.map((n) => [n.id, n.status] as const)), [data]);
 	const statusOf = (id: string): PlanNodeStatus => statusMap.get(id) ?? "upcoming";
 	const plan = usePlanLayout(data);
 	const { appearance } = useAppearance();
 	return (
-		<Hint label="Open the full plan" side="bottom">
+		<Hint label={t("chat.openFullPlan")} side="bottom">
 <button
 			type="button"
 			data-testid="plan-block-full"
-			aria-label="Open the full plan"
+			aria-label={t("chat.openFullPlan")}
 			onClick={onOpen}
 			className="block w-full text-left"
 		>
@@ -591,6 +594,7 @@ const POPUP_PAD = GLOW_REACH;
  * through while the focus owns the session area.
  */
 export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessage[]; onClose: () => void }) {
+	const { t } = useI18n();
 	const tree = useMemo(() => latestTree(messages), [messages]);
 	const statuses = useMemo(
 		() => (tree ? derivePlanStatuses(tree, messages as Parameters<typeof derivePlanStatuses>[1]) : null),
@@ -718,8 +722,8 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 	return (
 		<InteractionLayerOwner.Provider value={layer.id}>
 		<PageSurfaceFrame ref={rootRef} data-testid="plan-popup" zIndex={layer.zIndex}
-			role="region" aria-label="The full plan"
-			cornerClose={{ onClose, testId: "plan-popup-close", wrap: button => <Hint label="Close" binding="escape" side="left">{button}</Hint> }}>
+			role="region" aria-label={t("plan.fullPlan")}
+			cornerClose={{ onClose, testId: "plan-popup-close", wrap: button => <Hint label={t("common.close")} binding="escape" side="left">{button}</Hint> }}>
 			<div
 				ref={viewportRef}
 				data-plan-viewport=""
@@ -763,22 +767,22 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 						</div>
 						<PlanLayoutProbe probe={plan.probe} />
 						<div className="pointer-events-none absolute inset-x-2 bottom-2 flex flex-wrap items-end justify-between gap-2">
-							<span className="min-w-0 text-xs text-muted-foreground/60">Drag to pan · scroll to zoom</span>
+							<span className="min-w-0 text-xs text-muted-foreground/60">{t("overlay.panZoomHint")}</span>
 							<div className="ml-auto flex max-w-full flex-wrap justify-end gap-1">
-								<Hint label="Zoom out" side="bottom">
+								<Hint label={t("graph.zoomOut")} side="bottom">
 									<button
 										type="button"
-										aria-label="Zoom out"
+										aria-label={t("graph.zoomOut")}
 										onClick={() => stepZoom(1 / 1.25)}
 										className="pointer-events-auto flex size-7 items-center justify-center rounded-md border border-border/70 bg-card/80 text-muted-foreground backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
 									>
 										<MinusIcon className="size-3.5" />
 									</button>
 								</Hint>
-								<Hint label="Fit plan to screen" side="bottom">
+								<Hint label={t("plan.fitPlan")} side="bottom">
 									<button
 										type="button"
-										aria-label="Fit plan to screen"
+										aria-label={t("plan.fitPlan")}
 										onClick={fitView}
 										data-testid="plan-popup-fit"
 										className="pointer-events-auto flex size-7 items-center justify-center rounded-md border border-border/70 bg-card/80 text-muted-foreground backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
@@ -786,10 +790,10 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 										<MaximizeIcon className="size-3.5" />
 									</button>
 								</Hint>
-								<Hint label="Zoom in" side="bottom">
+								<Hint label={t("graph.zoomIn")} side="bottom">
 									<button
 										type="button"
-										aria-label="Zoom in"
+										aria-label={t("graph.zoomIn")}
 										onClick={() => stepZoom(1.25)}
 										className="pointer-events-auto flex size-7 items-center justify-center rounded-md border border-border/70 bg-card/80 text-muted-foreground backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
 									>
@@ -801,7 +805,7 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 					</>
 				) : (
 					<div className="flex h-full items-center justify-center text-sm text-muted-foreground">
-						No plan in this session yet.
+						{t("plan.noPlan")}
 					</div>
 				)}
 			</div>
