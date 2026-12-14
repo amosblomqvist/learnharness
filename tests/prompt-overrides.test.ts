@@ -252,7 +252,7 @@ describe("the source-derived segment list", () => {
 describe("composeInstructions: override honoring + the byte-identical source path", () => {
 	const { composeInstructions, createTeacherAgent } = teacherAgent;
 
-	it("source composition with session query matches the plain loader's order", () => {
+	it("source composition with session memory matches the plain loader's order", () => {
 		// The plain loader, rebuilt inline: base + the agent's own
 		// fragments + the shared/ appendix (the 2026-09-27 reorder),
 		// trimmed, empties dropped, joined with the separator.
@@ -308,7 +308,7 @@ describe("composeInstructions: override honoring + the byte-identical source pat
 		}
 	});
 
-	it("a saved-session doctrine override is only composed with the query tool", () => {
+	it("a saved-session doctrine override is only composed with the memory tools", () => {
 		const segment = "shared/18-saved-session-evidence.md";
 		const text = "SYNTHETIC SAVED-SESSION DOCTRINE";
 		promptOverrides.writeOverride(segment, text);
