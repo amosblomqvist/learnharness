@@ -1946,6 +1946,7 @@ Detached tutor-text selection. No live DOM or browser range is exposed.
 
 ```ts
 export interface PluginSelection {
+    readonly markdown?: string;
     readonly text: string;
     readonly source: PluginSelectionSource;
     readonly selector: Readonly<{
@@ -1965,6 +1966,7 @@ export interface PluginSelection {
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
+- [markdown](#pluginselection-markdown)
 - [text](#pluginselection-text)
 - [source](#pluginselection-source)
 - [selector](#pluginselection-selector)
@@ -1972,6 +1974,16 @@ export interface PluginSelection {
 - [kind](#pluginselection-kind)
 - [surfaceTarget](#pluginselection-surfacetarget)
 - [signal](#pluginselection-signal)
+
+### PluginSelection markdown
+
+The selected passage reconstructed as Markdown when the learner invokes
+an admitted action. Omitted from predicates and when conversion is uncertain.
+The exact source spelling and hidden link destinations are not included.
+
+```ts
+readonly markdown?: string;
+```
 
 ### PluginSelection text
 

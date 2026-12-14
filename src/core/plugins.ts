@@ -265,6 +265,10 @@ export interface PluginAction {
 export type PluginSelectionSource = { readonly kind: "message"; readonly messageId: string };
 /** Detached tutor-text selection. No live DOM or browser range is exposed. */
 export interface PluginSelection {
+	/** The selected passage reconstructed as Markdown when the learner invokes
+	 * an admitted action. Omitted from predicates and when conversion is uncertain.
+	 * The exact source spelling and hidden link destinations are not included. */
+	readonly markdown?: string;
 	/** Rendered source text, including block breaks and atomic TeX formulas. */
 	readonly text: string;
 	readonly source: PluginSelectionSource;
