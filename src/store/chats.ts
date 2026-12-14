@@ -142,12 +142,9 @@ function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMe
 	}
 }
 
-/** Persist the full native message list (the record IS the agent state —
- *  Wave B: replay is state.messages = record.messages). SILENT by the
- *  events law — see the SILENCE LAW comment at createChat. */
-function saveMessages(id: string, messages: LhMessage[]): void {
-	const record = getStoredChat(id);
-	if (!record) throw new Error(`Chat not found: ${id}`);
+/** Drop native resume references a new message list no longer extends.
+ *  Returns whether any side thread held a reference (the atomic-write flag). */
+function invalidateNativeResumes(record: StoredChatWithSideResume, messages: LhMessage[]): boolean {
 	// Invalidate a synchronized prefix on rewrite/truncation or compaction.
 	// Ordinary write-ahead append keeps it eligible until runtime verifies
 	// the actual projection and invalidates before mutating the native session.
@@ -163,6 +160,16 @@ function saveMessages(id: string, messages: LhMessage[]): void {
 	if (hasSideResume && (messages.length < record.messages.length || JSON.stringify(messages.slice(0, record.messages.length)) !== JSON.stringify(record.messages) || messages.slice(record.messages.length).some(m => m.role === "custom" && m.customType === "compaction"))) {
 		for (const thread of record.sideChats ?? []) delete thread.antigravityResume;
 	}
+	return hasSideResume;
+}
+
+/** Persist the full native message list (the record IS the agent state —
+ *  Wave B: replay is state.messages = record.messages). SILENT by the
+ *  events law — see the SILENCE LAW comment at createChat. */
+function saveMessages(id: string, messages: LhMessage[]): void {
+	const record = getStoredChat(id);
+	if (!record) throw new Error(`Chat not found: ${id}`);
+	const hasSideResume = invalidateNativeResumes(record, messages);
 	record.messages = messages;
 	record.updatedAt = new Date().toISOString();
 	writeChat(record, hasSideResume);
@@ -317,6 +324,19 @@ function saveSideAntigravityResume(id: string, thread: SideChatThread, expected:
 	writeChat(record, true);
 }
 
+/** Rewind to a retained prefix: messages and tree land in ONE write, so a
+ *  crash can never leave a tree that its own transcript does not imply. */
+function rewindMessages(id: string, messages: LhMessage[], tree: PlanTree | undefined): void {
+	const record = getStoredChat(id);
+	if (!record) throw new Error(`Chat not found: ${id}`);
+	const hasSideResume = invalidateNativeResumes(record, messages);
+	record.messages = messages;
+	if (tree) record.tree = tree;
+	else delete record.tree;
+	record.updatedAt = new Date().toISOString();
+	writeChat(record, hasSideResume);
+}
+
 export const chatStore: ChatStore = {
 	createChat,
 	getChat,
@@ -325,6 +345,7 @@ export const chatStore: ChatStore = {
 	saveMessages,
 	saveImageSnapshot,
 	saveTree,
+	rewindMessages,
 	saveSettings,
 	renameChat,
 	deleteChat,
