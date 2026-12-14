@@ -262,6 +262,9 @@ export interface PluginBackendContext {
     readonly directory: string;
     readonly dataDirectory: string;
     readonly signal: AbortSignal;
+    onSessionDeleted?(listener: (event: {
+        readonly sessionId: string;
+    }) => void | Promise<void>): () => void;
     cleanup(dispose: PluginCleanup): void;
     learning: PluginLearningData;
     inference: PluginInference;
@@ -288,6 +291,7 @@ export interface PluginBackendContext {
 - [directory](#pluginbackendcontext-directory)
 - [dataDirectory](#pluginbackendcontext-datadirectory)
 - [signal](#pluginbackendcontext-signal)
+- [onSessionDeleted](#pluginbackendcontext-onsessiondeleted)
 - [cleanup](#pluginbackendcontext-cleanup)
 - [learning](#pluginbackendcontext-learning)
 - [inference](#pluginbackendcontext-inference)
@@ -333,6 +337,24 @@ plugin-owned side effects; abort does not force-stop arbitrary code.
 ```ts
 readonly signal: AbortSignal;
 ```
+
+### PluginBackendContext onSessionDeleted
+
+Optional, live-only notice after native session removal, not a cleanup
+guarantee. No replay or veto. Return value unsubscribes; activation end
+also stops delivery. Keep callbacks idempotent and honor signal.
+
+```ts
+onSessionDeleted?(listener: (event: {
+    readonly sessionId: string;
+}) => void | Promise<void>): () => void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `listener` | `(event: {         readonly sessionId: string;     }) => void \| Promise<void>` |
+
+**Returns:** `() => void`.
 
 ### PluginBackendContext cleanup
 

@@ -47,6 +47,41 @@ function fixture(t: TestContext) {
 }
 const status = (expected: number) => (e: unknown) => isPluginHostError(e) && e.status === expected;
 
+test("session deletion is a live backend notice, not an awaited cleanup or veto", async t => {
+	const f = fixture(t);
+	f.plugin("one");
+	f.plugin("two");
+	await f.host.initialize();
+	await f.host.setEnabled("one", true);
+	await f.host.setEnabled("two", true);
+	const one = await f.host.call("one", "context") as PluginBackendContext;
+	const two = await f.host.call("two", "context") as PluginBackendContext;
+	const received: unknown[] = [];
+	one.onSessionDeleted!(() => { throw new Error("sync failure"); });
+	one.onSessionDeleted!(async () => { throw new Error("async failure"); });
+	one.onSessionDeleted!(() => new Promise<void>(() => {}));
+	const handler = (event: unknown) => { received.push(event); };
+	const off = two.onSessionDeleted!(handler);
+	two.onSessionDeleted!(handler);
+	f.host.notifySessionDeleted("chat_live");
+	assert.equal(received.length, 0, "no plugin code in the synchronous delete");
+	off(); off();
+	two.onSessionDeleted!(() => { received.push("late"); });
+	await Promise.resolve();
+	assert.deepEqual(received, [{ sessionId: "chat_live" }]);
+	assert.ok(Object.isFrozen(received[0]));
+	await f.host.setEnabled("two", false);
+	assert.throws(() => two.onSessionDeleted!(handler), /no longer active/);
+	f.host.notifySessionDeleted("while_disabled");
+	await f.host.setEnabled("two", true);
+	const next = await f.host.call("two", "context") as PluginBackendContext;
+	next.onSessionDeleted!(handler);
+	f.host.notifySessionDeleted("queued");
+	await f.host.setCommunityEnabled(false);
+	await Promise.resolve();
+	assert.deepEqual(received, [{ sessionId: "chat_live" }], "no replay, disabled or revoked callbacks");
+});
+
 test("host error brand is process-stable, shape-checked and rejects arbitrary numeric status", () => {
 	assert.equal(isPluginHostError(new PluginHostError(404, "missing")), true);
 	class OtherModuleHostError extends Error {

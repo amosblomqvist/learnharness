@@ -37,6 +37,11 @@ type Host = ReturnType<typeof createPluginHost>;
 interface Runtime { host: Host; ready: Promise<void> }
 interface PluginGlobal { __lhPlugins?: Runtime }
 
+/** Never boot the host or enable a plugin to deliver a live-only notice. */
+export function notifySessionDeleted(sessionId: string): void {
+	(globalThis as typeof globalThis & PluginGlobal).__lhPlugins?.host.notifySessionDeleted(sessionId);
+}
+
 /** Single composition for every Next entry. Importing this module does not load
  * plugin code or touch plugin storage; instrumentation (or a route) initializes it. */
 function runtime(): Runtime {

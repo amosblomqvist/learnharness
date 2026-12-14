@@ -150,6 +150,10 @@ export interface PluginBackendContext {
 	/** Aborted when this backend activation ends. Recheck after awaits before
 	 * plugin-owned side effects; abort does not force-stop arbitrary code. */
 	readonly signal: AbortSignal;
+	/** Optional, live-only notice after native session removal, not a cleanup
+	 * guarantee. No replay or veto. Return value unsubscribes; activation end
+	 * also stops delivery. Keep callbacks idempotent and honor signal. */
+	onSessionDeleted?(listener: (event: { readonly sessionId: string }) => void | Promise<void>): () => void;
 	/** Register resource cleanup for deactivation, also supported as activate's
 	 * return value. A cleanup registered after expiry is still invoked. */
 	cleanup(dispose: PluginCleanup): void;

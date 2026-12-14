@@ -82,7 +82,9 @@ export type PluginProblemResolution =
 	| { status: "available"; definition: NativePluginProblemDefinition; signal: AbortSignal; requireActive(): void }
 	| { status: "incompatible" | "unavailable" };
 export interface PluginAgentContributions { instructions: string[]; tools: AgentTool<any>[]; questionTypes?: PluginQuestionContribution[]; problemTypes?: NativePluginProblemContribution[] }
+type SessionDeletedListener = Parameters<NonNullable<PluginBackendContext["onSessionDeleted"]>>[0];
 interface Activation {
+	sessionDeleted: Set<SessionDeletedListener>;
 	controller: AbortController;
 	cleanups: PluginCleanup[];
 	handlers: Map<string, (input: unknown) => unknown | Promise<unknown>>;
@@ -356,7 +358,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		}
 		const manifest = pkg.info.manifest;
 		pkg.everActivated = true;
-		const activation: Activation = { controller: new AbortController(), cleanups: [], handlers: new Map(), instructions: new Set(), tools: new Set(), questions: new Map(), problems: new Map(), ready: false, lateCleanups: new Set() };
+		const activation: Activation = { controller: new AbortController(), cleanups: [], sessionDeleted: new Set(), handlers: new Map(), instructions: new Set(), tools: new Set(), questions: new Map(), problems: new Map(), ready: false, lateCleanups: new Set() };
 		pkg.activation = activation;
 		const requireLive = () => { if (!live(pkg, activation)) throw new Error("Plugin activation is no longer active"); };
 		const cleanup = (fn: PluginCleanup) => {
@@ -387,6 +389,13 @@ export function createPluginHost(deps: PluginHostDependencies) {
 						const registered = { agents, text: contribution.text };
 						activation.instructions.add(registered);
 						return () => { activation.instructions.delete(registered); };
+					},
+					onSessionDeleted(listener) {
+						requireLive();
+						if (typeof listener !== "function") throw new Error("Invalid session deletion listener");
+						const registered: SessionDeletedListener = event => listener(event);
+						activation.sessionDeleted.add(registered);
+						return () => { activation.sessionDeleted.delete(registered); };
 					},
 					registerTools(contribution: PluginTools) {
 						requireLive();
@@ -1129,6 +1138,20 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		initialize: (options?: { backgroundCommunity: boolean }) => enqueue(initializeInternal)
 			.then(() => options?.backgroundCommunity ? undefined : communityStartup),
 		agentContributions,
+		notifySessionDeleted(sessionId: string): void {
+			const event = Object.freeze({ sessionId });
+			for (const pkg of packages.values()) {
+				const activation = pkg.activation;
+				if (!pkg.info.enabled || !activation?.ready || !live(pkg, activation)) continue;
+				for (const listener of activation.sessionDeleted) {
+					// Never run plugin code in the synchronous deletion block. Recheck
+					// the same registration after disable, reload or unsubscribe.
+					void Promise.resolve().then(() => {
+						if (pkg.info.enabled && live(pkg, activation) && activation.sessionDeleted.has(listener)) return listener(event);
+					}).catch(() => { /* An observer cannot veto deletion or silence other observers. */ });
+				}
+			}
+		},
 		resolveQuestionType(pluginId: string, typeId: string, contractVersion: number): PluginQuestionResolution {
 			assertOpen();
 			if (!initialized) throw new PluginHostError(503, "Plugin host is not initialized");
