@@ -168,8 +168,10 @@ start finishes the original state commit locally, without another download or ca
 request. In Restricted mode the host can roll back a proved swap but never finishes
 an update, contacts the catalog or changes pending bytes. If the host can prove it
 rolled back the staged Settings update, it discards that stage and reports the
-interruption once permitted. A committed update is cleaned up without an error.
-Leaving Restricted can settle a prior rollback without applying an update.
+interruption once permitted. After settlement, the host retires the identified
+rollback stage as a unit so the abandoned candidate cannot block a later reinstall.
+A committed update is cleaned up without an error. Leaving Restricted can settle a
+prior rollback without applying an update.
 
 If the live build or the necessary evidence cannot be verified, the host leaves the
 build and staging files untouched, does not activate an unverified build, and blocks
