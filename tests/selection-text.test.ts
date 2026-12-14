@@ -115,6 +115,39 @@ it("resolves legacy text exactly inside and beside newly atomic blocks", () => {
 	}
 });
 
+const label = "Preview complete";
+const duplicatePreview = () => {
+	const v = viewport(`<div data-source-message-id="m"><p>Before preview</p><div id="preview"><span>${label}</span></div><p>After preview</p><p id="prose">${label}</p></div>`);
+	v.querySelector("#preview")!.setAttribute("data-selection-markdown", plugin);
+	Object.assign(v.ownerDocument, { createRange: () => ({
+		setStart(node: Node, offset: number) { Object.assign(this, { startContainer: node, startOffset: offset }); },
+		setEnd(node: Node, offset: number) { Object.assign(this, { endContainer: node, endOffset: offset }); },
+	}) });
+	return v;
+};
+
+it("prefers a legacy label's exact context to a unique weak hit in prose", () => {
+	const v = duplicatePreview();
+	const legacy = ["Before preview", label, "After preview", label].join("\n");
+	const start = legacy.indexOf(label);
+	const selector = createTextSelector(legacy, start, start + label.length)!;
+	const rendered = v.querySelector("#preview span")!.firstChild!;
+	assert.deepEqual(endpoints(resolveCitationRange(v, "m", selector)), [rendered, 0, rendered, label.length]);
+});
+
+it("does not guess at a duplicate legacy label when the Markdown projection has only the prose hit", () => {
+	const v = duplicatePreview();
+	for (const [prefix, suffix] of [["Prior copy ", " moved"], ["", ""]] as const) {
+		assert.equal(resolveCitationRange(v, "m", { text: label, start: 17, end: 17 + label.length, prefix, suffix }), null);
+	}
+});
+
+it("keeps prose unchanged when a selection stops at the first header or starts after the last cell's text", () => {
+	const { v, select, quote, before, afterTable } = blockFixture();
+	assert.equal(select(before, v.querySelector("th")!.firstChild!, 0, 0)?.selector.text, "Opening");
+	assert.equal(select(quote, afterTable, quote.textContent!.length, 11)?.selector.text, "Immediately");
+});
+
 it("does not choose between ambiguous quotes in either projection", () => {
 	const v = viewport(`<div data-source-message-id="m"><p>Opening</p><div class="table"><p>old repeated</p></div><div class="table"><p>old repeated</p></div><p>End</p></div>`);
 	for (const node of v.querySelectorAll(".table")) node.setAttribute("data-selection-markdown", table);

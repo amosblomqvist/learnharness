@@ -1,4 +1,4 @@
-import { createTextSelector, findCitationText, type TextSelector } from "@/src/core";
+import { citationTextMatches, createTextSelector, findCitationText, type TextSelector } from "@/src/core";
 
 /**
  * TUTOR TEXT SELECTION (2026-10-31; rules follow T3 Code's assistant text
@@ -10,7 +10,8 @@ import { createTextSelector, findCitationText, type TextSelector } from "@/src/c
 
 export const SOURCE_ATTRIBUTE = "data-source-message-id";
 
-const EXCLUDED = "button, input, textarea, select, [role=button], [contenteditable], [hidden], [aria-hidden=true], script, style, template, noscript, svg";
+const NON_CONTENT = "button, input, textarea, select, [role=button], [contenteditable], [hidden], [aria-hidden=true], script, style, template, noscript";
+const EXCLUDED = `${NON_CONTENT}, svg`;
 const BLOCKS = new Set(["ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "DD", "DIV", "DL", "DT", "FIGCAPTION", "FIGURE", "FOOTER", "H1", "H2", "H3", "H4", "H5", "H6", "HEADER", "HR", "LI", "MAIN", "NAV", "OL", "P", "PRE", "SECTION", "TABLE", "TD", "TH", "TR", "UL"]);
 const LEGACY_TEX = 'annotation[encoding="application/x-tex"]';
 
@@ -119,32 +120,41 @@ export function selectorFromBoundaries(text: string, chunks: readonly TextChunk[
 
 /** Normalised → raw offsets. Start: the last raw index at that normalised
  *  length (after a collapsed run); end: the first. */
-export function rawRangeFor(text: string, selector: TextSelector): { start: number; end: number } | null {
-	const found = findCitationText(text, selector);
-	if (!found) return null;
-	const lengths = [0];
+function rawOffsets(text: string) {
+	const first = [0], last = [0];
 	for (let i = 0; i < text.length; i++) {
 		const collapsed = /\s/.test(text[i]!) && i > 0 && /\s/.test(text[i - 1]!);
-		lengths.push(lengths[i]! + (collapsed ? 0 : 1));
+		if (collapsed) last[last.length - 1] = i + 1;
+		else { first.push(i + 1); last.push(i + 1); }
 	}
-	const start = lengths.lastIndexOf(found.start);
-	const end = lengths.indexOf(found.end);
-	return start === -1 || end === -1 || end <= start ? null : { start, end };
+	return ({ start, end }: { start: number; end: number }) => {
+		const from = last[start], to = first[end];
+		return from !== undefined && to !== undefined && to > from ? { start: from, end: to } : null;
+	};
+}
+
+export function rawRangeFor(text: string, selector: TextSelector) {
+	const found = findCitationText(text, selector);
+	return found ? rawOffsets(text)(found) : null;
 }
 
 /** The DOM point for a raw offset; separators resolve to the next (start)
  *  or previous (end) chunk. Atomic chunks resolve around their element. */
 export function chunkPoint(chunks: readonly TextChunk[], offset: number, side: "start" | "end"): (BoundaryPoint & { atomic?: Node }) | null {
-	if (side === "start") {
-		const chunk = chunks.find((c) => offset < c.end);
-		if (!chunk) return null;
-		if (chunk.atomic) return { node: chunk.node, offset: 0, atomic: chunk.node };
-		return { node: chunk.node, offset: Math.max(0, offset - chunk.start) };
+	let low = 0, high = chunks.length;
+	while (low < high) {
+		const mid = (low + high) >>> 1;
+		const chunk = chunks[mid]!;
+		if (side === "start" ? chunk.end <= offset : chunk.start < offset) low = mid + 1;
+		else high = mid;
 	}
-	const chunk = [...chunks].reverse().find((c) => offset > c.start);
+	const chunk = chunks[side === "start" ? low : low - 1];
 	if (!chunk) return null;
+	// No new quote can end inside its atomic Markdown. A legacy cell quote
+	// matching only a substring of the GFM must map via the legacy projection.
+	if (chunk.atomic === "markdown-block" && chunk.start < offset && offset < chunk.end) return null;
 	if (chunk.atomic) return { node: chunk.node, offset: 0, atomic: chunk.node };
-	return { node: chunk.node, offset: Math.min(chunk.end - chunk.start, offset - chunk.start) };
+	return { node: chunk.node, offset: Math.max(0, Math.min(chunk.end, offset) - chunk.start) };
 }
 
 // ─── browser-only: live selections and ranges ────────────────────────────────
@@ -167,11 +177,27 @@ function selectableSlice(chunk: TextChunk, range: Range, requireText = false): b
 	const element = chunk.node.nodeType === 1 ? (chunk.node as Element) : chunk.node.parentElement;
 	const view = element?.ownerDocument.defaultView;
 	if (element && view && view.getComputedStyle(element).userSelect === "none") return false;
+	if (chunk.atomic === "markdown-block") return touchesMarkdownText(chunk.node as Element, range);
 	if (chunk.atomic) return true;
 	const length = chunk.end - chunk.start;
 	const from = chunk.node === range.startContainer ? range.startOffset : 0;
 	const to = chunk.node === range.endContainer ? range.endOffset : length;
 	return to > from && (!requireText || /\S/.test((chunk.node as Text).data.slice(from, to)));
+}
+
+function touchesMarkdownText(block: Element, range: Range): boolean {
+	// A fully crossed diagram participates even if it has no text nodes.
+	if (!block.contains(range.startContainer) && !block.contains(range.endContainer)) return true;
+	// intersectsNode(block) also reports a hit when a range stops at the
+	// first text node's offset zero (or starts at the last one's end).
+	const walker = block.ownerDocument.createTreeWalker(block, 4 /* SHOW_TEXT */);
+	for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+		const hidden = node.parentElement?.closest(NON_CONTENT);
+		// KaTeX's visible HTML is hidden from assistive tech, not from selection.
+		if (hidden && !hidden.matches(".katex-html")) continue;
+		if (selectableSlice({ node, start: 0, end: (node as Text).data.length }, range, true)) return true;
+	}
+	return false;
 }
 
 export function captureSelection(viewport: Element, selection: Selection | null): CapturedSelection | null {
@@ -221,26 +247,51 @@ export function captureSelection(viewport: Element, selection: Selection | null)
 	return { messageId, range: tight, selector };
 }
 
+type RangePoints = { start: BoundaryPoint; end: BoundaryPoint };
+
+function citationPoint(chunks: readonly TextChunk[], offset: number, side: "start" | "end"): BoundaryPoint | null {
+	const point = chunkPoint(chunks, offset, side);
+	if (!point?.atomic) return point;
+	const node = point.atomic.parentNode;
+	if (!node) return null;
+	const index = Array.prototype.indexOf.call(node.childNodes, point.atomic);
+	return { node, offset: index + (side === "end" ? 1 : 0) };
+}
+
+function sameRange(a: RangePoints, b: RangePoints): boolean {
+	return a.start.node === b.start.node && a.start.offset === b.start.offset &&
+		a.end.node === b.end.node && a.end.offset === b.end.offset;
+}
+
 /** Re-find a quote in the live transcript; null when gone or ambiguous. */
 export function resolveCitationRange(viewport: Element, messageId: string, selector: TextSelector): Range | null {
 	const sources = sourceElements(viewport, messageId);
 	if (sources.length === 0) return null;
+	// undefined = unseen; null = multiple distinct locations. A weak hit in
+	// one projection must not hide a stronger hit (or a tie) in the other.
+	const candidates: { exact?: RangePoints | null; weak?: RangePoints | null } = {};
 	for (const markdownBlocks of [true, false]) {
 		const { text, chunks } = projectSourceText(sources, markdownBlocks);
-		const raw = rawRangeFor(text, selector);
-		if (!raw) continue;
-		// A new citation cannot begin or end inside a Markdown block. For
-		// instance, an old single-cell quote can match inside the GFM; map
-		// that hit using legacy text instead of expanding it to the table.
-		if (markdownBlocks && chunks.some(chunk => chunk.atomic === "markdown-block" &&
-			((chunk.start < raw.start && raw.start < chunk.end) || (chunk.start < raw.end && raw.end < chunk.end)))) continue;
-		const start = chunkPoint(chunks, raw.start, "start");
-		const end = chunkPoint(chunks, raw.end, "end");
-		if (!start || !end) continue;
-		const range = viewport.ownerDocument.createRange();
-		if (start.atomic) range.setStartBefore(start.atomic); else range.setStart(start.node, start.offset);
-		if (end.atomic) range.setEndAfter(end.atomic); else range.setEnd(end.node, end.offset);
-		return range;
+		let toRaw: ReturnType<typeof rawOffsets> | undefined;
+		for (const match of citationTextMatches(text, selector)) {
+			const tier = match.exact ? "exact" : "weak";
+			const previous = candidates[tier];
+			if (previous === null || (!match.exact && candidates.exact)) continue;
+			const raw = (toRaw ??= rawOffsets(text))(match);
+			if (!raw) continue;
+			const start = citationPoint(chunks, raw.start, "start");
+			const end = citationPoint(chunks, raw.end, "end");
+			if (!start || !end) continue;
+			const points = { start, end };
+			candidates[tier] = previous && !sameRange(previous, points) ? null : points;
+			if (candidates.exact === null) return null;
+		}
+		if (!chunks.some(chunk => chunk.atomic === "markdown-block")) break; // identical projections
 	}
-	return null;
+	const points = candidates.exact ?? candidates.weak;
+	if (!points) return null;
+	const range = viewport.ownerDocument.createRange();
+	range.setStart(points.start.node, points.start.offset);
+	range.setEnd(points.end.node, points.end.offset);
+	return range;
 }
