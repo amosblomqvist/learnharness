@@ -23,7 +23,6 @@
 }
 .lh-session-notes .cm-editor .cm-content { padding: .75rem; caret-color: currentColor; }
 .lh-session-notes .cm-line:not(:where([data-lh-md-list], [data-lh-md-quote], [data-lh-md-code])) { padding: 0; }
-.lh-session-notes .cm-placeholder { color: var(--muted-foreground); }
 .lh-session-notes .lh-notes-delimiter {
   font-family: var(--font-mono);
   color: var(--muted-foreground);

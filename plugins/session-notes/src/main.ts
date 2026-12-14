@@ -1,4 +1,4 @@
-import type { PluginFrontendContext, PluginUi, PluginWidgetHandle, PluginButtonProps } from "learnharness-plugin-api";
+import type { PluginFrontendContext, PluginSurfaceTarget, PluginUi, PluginWidgetHandle, PluginButtonProps } from "learnharness-plugin-api";
 import { createDocuments, type DocumentState, type NoteDocument } from "./documents.ts";
 import { mountEditor } from "./editor.ts";
 import type { NoteSnapshot, SaveResult } from "./storage.ts";
@@ -45,6 +45,23 @@ function mountNotes(container: HTMLElement, ui: PluginUi, note: NoteDocument, si
   root.append(status, surface);
   container.append(root);
   let editor: ReturnType<typeof mountEditor> | undefined;
+  const win = doc.defaultView;
+  let focusRequest: { lifetime: AbortController; frame?: number } | undefined;
+  const cancelFocus = () => {
+    if (!focusRequest) return;
+    if (focusRequest.frame !== undefined) win?.cancelAnimationFrame(focusRequest.frame);
+    focusRequest.lifetime.abort();
+    focusRequest = undefined;
+  };
+  const focusWhenReady = () => {
+    const request = focusRequest;
+    if (!request || !editor || request.frame !== undefined || !win) return;
+    // Let the invoking chrome finish closing its menu and committing layout.
+    request.frame = win.requestAnimationFrame(() => {
+      cancelFocus();
+      if (!signal.aborted && doc.hasFocus() && surface.isConnected && !surface.closest("[hidden], [inert]")) editor?.focus();
+    });
+  };
   controls.className = "lh-session-notes-controls";
   const buttons = new Map<string, PluginWidgetHandle<PluginButtonProps>>();
   let reset = 0;
@@ -63,8 +80,10 @@ function mountNotes(container: HTMLElement, ui: PluginUi, note: NoteDocument, si
     if (state.text !== null) {
       if (editor) editor.update(state.text);
       else editor = mountEditor(surface, ui, state.text, signal, text => note.edit(text));
+      focusWhenReady();
     }
     const error = state.error;
+    if (error?.kind === "read") cancelFocus();
     const conflict = error?.kind === "conflict";
     const notice = conflict ? (copied !== null && copied === state.text ? `Draft copied. ${error.message}` : error.message)
       : error ? `${error.kind === "read" ? "Could not open notes." : "Could not save notes."} ${error.message}` : "";
@@ -90,6 +109,7 @@ function mountNotes(container: HTMLElement, ui: PluginUi, note: NoteDocument, si
   const dispose = () => {
     if (disposed) return;
     disposed = true;
+    cancelFocus();
     signal.removeEventListener("abort", dispose);
     editor?.dispose();
     for (const button of buttons.values()) button.dispose();
@@ -97,7 +117,21 @@ function mountNotes(container: HTMLElement, ui: PluginUi, note: NoteDocument, si
     off();
   };
   signal.addEventListener("abort", dispose, { once: true });
-  return dispose;
+  return {
+    dispose,
+    requestFocus() {
+      cancelFocus();
+      if (disposed || signal.aborted || current.error?.kind === "read" || !win) return;
+      const lifetime = new AbortController();
+      focusRequest = { lifetime };
+      const options = { capture: true, signal: lifetime.signal };
+      // Neither a slow read nor a later successful Retry load inherits the
+      // action's authority after the learner moves on.
+      for (const event of ["pointerdown", "keydown", "focusin"]) doc.addEventListener(event, cancelFocus, options);
+      win.addEventListener("blur", cancelFocus, { signal: lifetime.signal });
+      focusWhenReady();
+    },
+  };
 }
 
 export function activate(ctx: PluginFrontendContext): void {
@@ -117,16 +151,32 @@ export function activate(ctx: PluginFrontendContext): void {
   document.addEventListener("visibilitychange", earlyFlush, { signal: ctx.signal });
   window.addEventListener("pagehide", notes.flushPending, { signal: ctx.signal });
   ctx.cleanup(() => window.removeEventListener("beforeunload", beforeUnload));
+  const mounts = new WeakMap<PluginSurfaceTarget, NonNullable<ReturnType<typeof mountNotes>>>();
   const panel = ctx.registerSidePanel({
     id: "notes", title: "Notes",
     mount(container, context) {
-      if (context.surface === "session") return mountNotes(container, ctx.ui, notes(context.sessionId), context.signal);
+      if (context.surface !== "session") return;
+      const { sessionId, signal, surfaceTarget } = context;
+      const mount = mountNotes(container, ctx.ui, notes(sessionId), signal);
+      if (!mount) return;
+      mounts.set(surfaceTarget, mount);
+      return () => {
+        if (mounts.get(surfaceTarget) === mount) mounts.delete(surfaceTarget);
+        mount.dispose();
+      };
     },
   });
   ctx.registerAction({
     id: "open-notes", name: "Open Notes", icon,
-    shortcut: { scope: { sessions } },
-    run(context) { if (context.surface === "session") panel.open(context.surfaceTarget); },
+    shortcut: { scope: { sessions }, defaultBinding: "mod+shift+n" },
+    run(context) {
+      if (context.surface !== "session") return;
+      const target = context.surfaceTarget;
+      panel.open(target);
+      // The registered mount is deferred by the host. A restored/already
+      // mounted panel is looked up by the same exact page target.
+      queueMicrotask(() => mounts.get(target)?.requestFocus());
+    },
   });
   ctx.placeAction({ id: "open-notes", actionId: "open-notes", location: "top-bar", sessions: [...sessions], iconOnly: true });
   ctx.registerSelectionAction({ id: "add-to-notes", name: "Add to Notes", icon,

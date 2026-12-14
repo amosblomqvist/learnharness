@@ -1,6 +1,6 @@
 import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory } from "@codemirror/commands";
-import { EditorSelection, EditorState, StateEffect, StateField, Transaction, type Range } from "@codemirror/state";
-import { Decoration, EditorView, keymap, placeholder, runScopeHandlers, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
+import { EditorSelection, EditorState, StateEffect, StateField, Text, Transaction, type Range } from "@codemirror/state";
+import { Decoration, EditorView, keymap, runScopeHandlers, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import type { PluginUi } from "learnharness-plugin-api";
 import { codeHighlighting, type CodeSource } from "./highlighting.ts";
 import { projectMarkdown, type CaretText, type RenderSpan } from "./markdown.ts";
@@ -319,11 +319,13 @@ function syntaxMarks(highlight: PluginUi["highlightCode"], signal: AbortSignal,
 
 export function mountEditor(container: HTMLElement, ui: EditorUi, text: string, signal: AbortSignal, onEdit: (text: string) => void) {
   let external = false;
+  let blurredSelection: EditorSelection | undefined;
   const registerTab = typeof ui.registerEditorTabHandler === "function" ? ui.registerEditorTabHandler.bind(ui) : undefined;
-  const view = new EditorView({ parent: container, state: EditorState.create({ doc: text, extensions: [
+  const doc = Text.of(text.split(/\r\n?|\n/));
+  const view = new EditorView({ parent: container, state: EditorState.create({ doc, selection: { anchor: doc.length }, extensions: [
     history(), keymap.of([...defaultKeymap, ...historyKeymap, ...(registerTab ? [indentWithTab] : [])]), EditorView.lineWrapping,
     EditorView.contentAttributes.of({ class: "lh-prose", "aria-label": "Session notes", spellcheck: "true" }),
-    EditorView.domEventObservers({ blur(event, view) {
+    EditorView.domEventObservers({ focus() { blurredSelection = undefined; }, blur(event, view) {
       // CodeMirror's legacy clipboard fallback can focus a temporary input
       // inside the editor's slot without moving the user to another surface.
       if (event.relatedTarget instanceof Node && container.contains(event.relatedTarget)) return;
@@ -336,14 +338,28 @@ export function mountEditor(container: HTMLElement, ui: EditorUi, text: string, 
           native.removeAllRanges();
         }
         const { main } = view.state.selection;
-        if (!main.empty) view.dispatch({ selection: EditorSelection.cursor(main.head), annotations: Transaction.addToHistory.of(false) });
+        if (!main.empty) {
+          // Ordinary blur still leaves a caret. An explicit Open Notes action
+          // can resume the selection that was just in use before focus left.
+          blurredSelection = view.state.selection;
+          view.dispatch({ selection: EditorSelection.cursor(main.head), annotations: Transaction.addToHistory.of(false) });
+        }
       });
     } }),
-    placeholder("Write notes…"), liveMarkdown(ui, signal),
-    EditorView.updateListener.of(update => { if (!external && update.docChanged && !signal.aborted) onEdit(update.state.doc.toString()); }),
+    liveMarkdown(ui, signal),
+    EditorView.updateListener.of(update => {
+      if (!update.docChanged) return;
+      blurredSelection = undefined;
+      if (!external && !signal.aborted) onEdit(update.state.doc.toString());
+    }),
   ] }) });
   const tab = registerTab?.(view.contentDOM, event => runScopeHandlers(view, event, "editor"), { signal });
   return {
+    focus() {
+      const selection = blurredSelection ?? view.state.selection;
+      view.dispatch({ selection, effects: EditorView.scrollIntoView(selection.main.head), annotations: Transaction.addToHistory.of(false) });
+      view.focus();
+    },
     update(next: string) {
       const before = view.state.doc.toString();
       const after = view.state.toText(next).toString();

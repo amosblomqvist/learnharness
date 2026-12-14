@@ -60,16 +60,25 @@ try {
   await page.setViewport({ width: 1100, height: 760 });
   page.setDefaultTimeout(15_000);
   const errors = [], forbidden = [];
-  let rejectSaves = false;
+  let rejectSaves = false, writes = 0, holdRead;
   page.on("pageerror", error => errors.push(error.message));
-  await page.evaluateOnNewDocument(() => localStorage.setItem("lh:keymap", JSON.stringify({ "plugin:session-notes:open-notes": "mod+shift+l" })));
   await page.setRequestInterception(true);
   page.on("request", request => {
     const url = new URL(request.url());
     if (url.origin !== origin) return request.abort();
     if (request.method() === "POST" && /^\/api\/(?:chat|stt|chats\/[^/]+\/side-chats)(?:\/|$)/.test(url.pathname)) { forbidden.push(url.pathname); return request.abort(); }
-    if (rejectSaves && url.pathname === "/api/plugins/session-notes/call" && request.postData()?.includes('"save-note"')) {
-      return request.respond({ status: 500, contentType: "application/json", body: '{"error":"Synthetic disk failure"}' });
+    if (url.pathname === "/api/plugins/session-notes/call") {
+      const op = JSON.parse(request.postData() ?? "{}").operation;
+      if (op === "read-note" && holdRead) {
+        const hold = holdRead;
+        holdRead = undefined;
+        hold(request);
+        return;
+      }
+      if (op === "save-note") {
+        writes++;
+        if (rejectSaves) return request.respond({ status: 500, contentType: "application/json", body: '{"error":"Synthetic disk failure"}' });
+      }
     }
     return request.continue();
   });
@@ -78,6 +87,7 @@ try {
   const inlineCode = `${edit} [data-streamdown="inline-code"]`, displayMath = `${edit} [data-testid="md-math"]`;
   const table = `${edit} table`, mermaid = `${edit} [data-testid="md-mermaid"] svg`;
   const action = '[aria-label="Open Notes"]', close = '[aria-label="Close Notes"]';
+  const composer = '[data-testid="composer"] [contenteditable="true"]';
   const visible = selector => page.waitForSelector(selector, { visible: true });
   const click = async selector => { await visible(selector); await page.click(selector); };
   const lineIncludes = text => page.waitForFunction(text => [...document.querySelectorAll('.lh-session-notes .cm-line')].some(line => line.textContent.includes(text)), {}, text);
@@ -85,6 +95,22 @@ try {
   const notice = text => page.waitForFunction((selector, text) => document.querySelector(`${selector}:not([hidden]) [role=status]`)?.textContent.includes(text), {}, errorBanner, text);
   const noError = () => page.waitForSelector(`${errorBanner}:not([hidden])`, { hidden: true });
   const goto = session => page.goto(`${origin}/chat/chat_notes_${session}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+  const focused = selector => page.waitForFunction(selector => document.activeElement?.matches(selector), {}, selector);
+  async function openWithShortcut() {
+    // Dispatch to the actual host keyboard handler, not Chrome's reserved
+    // incognito accelerator, and prove that the configured default claimed it.
+    const claimed = await page.evaluate(() => !(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", {
+      key: "N", code: "KeyN", shiftKey: true, metaKey: true, bubbles: true, cancelable: true,
+    })));
+    assert.equal(claimed, true, "the host dispatches the default Notes shortcut");
+    await focused(edit);
+    await settlePaint();
+    assert.equal(await page.$eval(edit, editor => document.activeElement === editor), true);
+  }
+  const pauseNextRead = () => new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => { holdRead = undefined; reject(new Error("No Notes read to hold")); }, 15_000);
+    holdRead = request => { clearTimeout(timeout); resolve(request); };
+  });
   const mod = process.platform === "darwin" ? "Meta" : "Control";
   const chord = async (key, shift = false, commands) => {
     await page.keyboard.down(mod); if (shift) await page.keyboard.down("Shift");
@@ -122,7 +148,17 @@ try {
   const svgPaths = button => [...button.querySelector('svg').children].map(path => [path.localName, path.getAttribute('d')]);
   assert.deepEqual(await iconButton.evaluate(button => [button.textContent.trim(), button.title]), ["", "Open Notes"]);
   assert.deepEqual(await iconButton.evaluate(svgPaths), notebookPen, "Open Notes uses its manifest icon");
-  await click(action); await noError(); await visible(heading); await visible(math); await visible(code); await visible(displayMath); await visible(table);
+  await click(action); await focused(edit); await noError(); await visible(heading); await visible(math); await visible(code); await visible(displayMath); await visible(table);
+  await settlePaint();
+  assert.deepEqual(await page.evaluate(() => [document.activeElement.getAttribute("aria-label"), getSelection().isCollapsed, getSelection().focusNode?.textContent, getSelection().focusOffset]),
+    ["Session notes", true, "Last plain text.", "Last plain text.".length], "the button focuses the fresh editor with a caret at the end");
+  await page.keyboard.down("Shift");
+  try { await page.keyboard.press("ArrowLeft"); } finally { await page.keyboard.up("Shift"); }
+  await click(action); await focused(edit); await settlePaint();
+  assert.equal(await page.evaluate(() => getSelection().toString()), ".", "the button returns to the existing selection");
+  await openWithShortcut();
+  assert.equal(await page.evaluate(() => getSelection().toString()), ".", "the shortcut does not reset a mounted editor's selection");
+  assert.equal(writes, 0, "opening and focusing do not save");
   await page.waitForFunction(selector => [...document.querySelectorAll(`${selector} .lh-notes-token`)].some(node => node.textContent === "const"), {}, code);
   const initial = await page.evaluate(({ edit, heading, math, code, codeEnd, displayMath, table }) => {
     const inline = document.querySelector(math), lead = inline.closest(".cm-line").firstChild;
@@ -214,11 +250,39 @@ try {
   await addToNotes.click();
   await saved(teach, `${edited}\n\n${passage}`);
   assert.equal(await page.$(edit), null, "selection action should not open Notes");
-  await chord("l", true); await visible(heading); await lineIncludes(passage);
+  await openWithShortcut(); await visible(heading); await lineIncludes(passage);
   await click('[data-session-id="chat_notes_practice"]'); await page.waitForFunction(() => location.pathname.endsWith("_practice"));
-  await click(action); await visible(edit);
+  const slowRead = pauseNextRead();
+  await click(action);
+  const read = await slowRead;
+  await click(composer);
+  await read.continue();
+  await visible(edit); await settlePaint();
+  assert.equal(await page.$eval(composer, node => document.activeElement === node), true, "a late read does not steal focus after the user goes back to the composer");
   assert.equal(fs.existsSync(practice), false, "visiting an empty note must not create one");
-  await click(edit); await page.keyboard.type("Practice note");
+
+  await click(close);
+  const readBeforeSwitch = pauseNextRead();
+  await click(action);
+  const departedRead = await readBeforeSwitch;
+  await click('[data-session-id="chat_notes_teach"]'); await page.waitForFunction(() => location.pathname.endsWith("_teach"));
+  await visible(heading); await click(composer);
+  const response = page.waitForResponse(item => item.request() === departedRead);
+  await departedRead.continue(); await response; await settlePaint();
+  assert.equal(await page.$eval(composer, node => document.activeElement === node), true, "a departed session's late read does not focus the current note");
+
+  await click('[data-session-id="chat_notes_practice"]'); await page.waitForFunction(() => location.pathname.endsWith("_practice")); await visible(edit);
+  await click(close);
+  const failedRead = pauseNextRead();
+  await click(action);
+  await (await failedRead).respond({ status: 500, contentType: "application/json", body: '{"error":"Synthetic read failure"}' });
+  await notice("Synthetic read failure");
+  assert.equal(await page.$(edit), null);
+  await pressButton("Retry load"); await visible(edit); await settlePaint();
+  assert.equal(await page.$eval(edit, node => document.activeElement === node), false, "Retry load does not resurrect a failed open's focus request");
+  await openWithShortcut();
+  assert.equal(await page.$eval(edit, node => node.textContent), "", "empty Notes has no placeholder");
+  await page.keyboard.type("Practice note");
   await click('[data-session-id="chat_notes_teach"]'); await page.waitForFunction(() => location.pathname.endsWith("_teach"));
   await saved(practice, "Practice note"); await visible(heading); await lineIncludes(passage);
   assert.equal(fs.readFileSync(teach, "utf8"), `${edited}\n\n${passage}`);
@@ -273,10 +337,10 @@ try {
   rejectSaves = true;
   await replaceNote("Unsaved text");
   await noError();
-  const pressButton = async label => {
+  async function pressButton(label) {
     const button = await page.waitForFunction(label => [...document.querySelectorAll('button')].find(button => button.textContent.trim() === label && !button.disabled), {}, label);
     await button.asElement().click();
-  };
+  }
   await notice("Could not save notes.");
   assert.equal(fs.readFileSync(practice, "utf8"), tall);
   assert.equal(await page.evaluate(() => navigator.userActivation.hasBeenActive), true);
@@ -320,7 +384,7 @@ try {
   assert.equal(fs.readFileSync(practice, "utf8"), "Other window won");
   assert.deepEqual(errors, []); assert.deepEqual(forbidden, []);
   assert.equal(fs.existsSync(path.join(data, "plugins/session-notes")), false, "Core Notes does not copy or store code/data in a Community folder");
-  console.log(`Session Notes: disabled Core discovery and activation, actual right panel (${Math.round(initial.width)}px; block gaps ${initial.topGap}/${initial.leftGap}/${initial.rightGap}px), host rendering and source caret offsets, tall-block anchoring, drag/clipboard/undo/IME/Tab, spacing, early save and native dirty warning, error-only recovery, panel close/session switch, closed append and restoration.`);
+  console.log(`Session Notes: disabled Core discovery and activation, actual right panel (${Math.round(initial.width)}px; block gaps ${initial.topGap}/${initial.leftGap}/${initial.rightGap}px), Open Notes focus/default shortcut including empty and delayed reads, host rendering and source caret offsets, tall-block anchoring, drag/clipboard/undo/IME/Tab, spacing, early save and native dirty warning, error-only recovery, panel close/session switch, closed append and restoration.`);
 
   async function replaceNote(text) {
     await page.focus(edit); await chord("a");
