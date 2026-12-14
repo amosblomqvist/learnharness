@@ -8,6 +8,7 @@ import { COMPACTION_RESERVE_TOKENS } from "../core/compaction.ts";
 import { APP_LOCALES, translateIn, type AppLocale } from "../core/i18n.ts";
 import en from "../../messages/en.json";
 import ru from "../../messages/ru.json";
+import ar from "../../messages/ar.json";
 
 export const ANTIGRAVITY_SIDE_CONTEXT_BUDGET_ERROR = "New side-chat exchanges cannot fit within the reported native Antigravity context budget. The tutor paused before sending them. Completed work and pending exchanges have been kept; LearnHarness does not compact the native session.";
 
@@ -41,7 +42,7 @@ export const SIDE_CONTEXT_BUDGET_ERROR = "New side-chat exchanges exceed the sel
  *  must recognize the failure in EVERY supported locale. The EN anchor above
  *  equals the EN catalog value (pinned by the drift-guard test), so the set
  *  of catalog texts also covers legacy EN messages. */
-const SIDE_BUDGET_CATALOGS: Record<AppLocale, unknown> = { en, ru };
+const SIDE_BUDGET_CATALOGS: Record<AppLocale, unknown> = { en, ru, ar };
 export const SIDE_BUDGET_FAILURE_TEXTS: ReadonlySet<string> = new Set(
 	APP_LOCALES.map((locale) => translateIn(SIDE_BUDGET_CATALOGS[locale], "sideContextBudget.modelBudget")),
 );

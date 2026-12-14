@@ -9,7 +9,7 @@
 
 import en from "../../messages/en.json" with { type: "json" };
 
-export const APP_LOCALES = ["en", "ru"] as const;
+export const APP_LOCALES = ["en", "ru", "ar"] as const;
 export type AppLocale = (typeof APP_LOCALES)[number];
 
 /** The factory default: English, the app's original language. An absent or
@@ -23,8 +23,9 @@ export function isAppLocale(value: unknown): value is AppLocale {
 /** CLDR cardinal-plural category for an integer count. Pure and
  *  browser-safe so copy builders (the folder Delete dialog) can pick a
  *  localized word form. English has two categories; Russian has four
- *  (one/few/many/other). Unknown locales fall back to English's two. */
-export type PluralCategory = "one" | "few" | "many" | "other";
+ *  (one/few/many/other); Arabic has six (zero/one/two/few/many/other).
+ *  Uses Intl.PluralRules for locale-aware plural selection. */
+export type PluralCategory = "zero" | "one" | "two" | "few" | "many" | "other";
 
 /** Dot-path lookup + `{param}` interpolation over a messages catalog. Pure and
  *  browser-safe; the catalog is passed in (the server seam injects the
@@ -60,14 +61,9 @@ export function translateEn(key: string, values?: Record<string, unknown>): stri
 }
 
 export function pluralForm(locale: AppLocale, count: number): PluralCategory {
-	const n = Math.trunc(Math.abs(count));
-	if (locale === "ru") {
-		const mod10 = n % 10;
-		const mod100 = n % 100;
-		if (mod10 === 1 && mod100 !== 11) return "one";
-		if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return "few";
-		if (mod10 === 0 || (mod10 >= 5 && mod10 <= 9) || (mod100 >= 11 && mod100 <= 14)) return "many";
-		return "other";
-	}
-	return n === 1 ? "one" : "other";
+	// Use native Intl.PluralRules for CLDR-compliant plural category selection.
+	// This handles English (2), Russian (4), and Arabic (6) categories correctly
+	// without maintaining custom modulo tables per locale.
+	const rules = new Intl.PluralRules(locale);
+	return rules.select(count) as PluralCategory;
 }

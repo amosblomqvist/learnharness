@@ -40,9 +40,16 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 	// what that config produced for THIS request).
 	const locale = await getLocale();
 	const messages = await getMessages();
+	
+	// Direction follows the active UI locale per inc-20 Google ruling Q5:
+	// Arabic gets rtl, English/Russian get ltr. This sets the inherited default
+	// while inc-19's per-block bidi computation still overrides individual elements.
+	const dir = locale === "ar" ? "rtl" : "ltr";
+	
 	return (
 		<html
 			lang={locale}
+			dir={dir}
 			className={`${theme.mode} ${ui.variable} ${prose.variable}`}
 			style={vars as React.CSSProperties}
 			suppressHydrationWarning

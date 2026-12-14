@@ -15,7 +15,7 @@ const path = require("node:path");
 // Mirror of src/core/i18n.ts APP_LOCALES/DEFAULT_APP_LOCALE: .cjs cannot
 // import TS, so the locale set is duplicated here; the drift guard pins
 // both copies together.
-const APP_LOCALES = ["en", "ru"];
+const APP_LOCALES = ["en", "ru", "ar"];
 const DEFAULT_LOCALE = "en";
 
 /** The learner's current UI language from <dataDir>/settings.json. An

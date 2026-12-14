@@ -24,6 +24,7 @@ import { useInteractionLayers } from "@/components/interaction-layers";
 const LANGUAGE_LABEL_KEY: Record<AppLocale, string> = {
 	en: "settings.language.english",
 	ru: "settings.language.russian",
+	ar: "settings.language.arabic",
 };
 
 export function LanguageSetting({

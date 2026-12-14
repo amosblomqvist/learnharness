@@ -40,6 +40,7 @@ import { isDictationLanguage, isDictationEngineId, isGroqDictationModel, type Di
 import { APP_LOCALES, DEFAULT_APP_LOCALE, isAppLocale, translateEn, translateIn, type AppLocale, type Translate } from "./i18n.ts";
 import en from "../../messages/en.json" with { type: "json" };
 import ru from "../../messages/ru.json" with { type: "json" };
+import ar from "../../messages/ar.json" with { type: "json" };
 import { parseFileAccessSettings, type FileAccessSettings } from "./file-access.ts";
 import { parsePluginKindId } from "./session-kinds.ts";
 import { COLOR_OVERRIDE_KEYS, isThemeId, type AppearanceColorOverrides } from "./themes.ts";
@@ -139,7 +140,7 @@ export function modelsNotConfigured(missing: ModelSlotName[], translate: Transla
  *  job.error carries a " (missing: tier)" suffix, so the matcher uses
  *  startsWith, not equality. The EN catalog value equals the EN anchor
  *  (pinned by the drift-guard), so legacy EN messages stay recognized. */
-const BYOK_CATALOGS: Record<AppLocale, unknown> = { en, ru };
+const BYOK_CATALOGS: Record<AppLocale, unknown> = { en, ru, ar };
 const MODELS_NOT_CONFIGURED_BASES: readonly string[] = APP_LOCALES.map((locale) => translateIn(BYOK_CATALOGS[locale], "byokRefusals.modelsNotConfigured"));
 
 /** The refusal error text (BYOK, 2026-09-22): job/turn surfaces compose the
