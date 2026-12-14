@@ -17,6 +17,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { validateBadge } from "./plugin-badge";
 import { PluginWorkerResultSurface } from "@/components/plugin-worker-result";
 import { HostMarkdown } from "@/components/host-markdown";
+import { highlightPluginCode } from "@/components/code-highlighting";
 import { PluginTree, validatePluginTree } from "@/components/plugin-tree";
 import { MenuShell } from "@/components/menu-shell";
 import { AnchoredPopover } from "./anchored-popover";
@@ -285,6 +286,7 @@ export function createPluginUiStore() {
 				mountConfidenceReadout: (target, props, options) => mount(target, props, options, props => <PluginConfidenceReadout {...props} />, undefined, false, validateConfidenceReadout),
 				mountSettingsRows: (target, props, options) => mount(target, props, options, (schema, runtime) => <PluginSettingsRows schema={schema} onError={runtime.report} />),
 				mountMarkdown: (target, props, options) => mount(target, props, options, props => <HostMarkdown text={props.text} />),
+				highlightCode: (props, options) => highlightPluginCode(props, options, lifetime),
 				mountTree: (target, tree, options) => mount(target, tree, options, (tree, runtime) => <PluginTree {...tree} signal={runtime.signal} onError={runtime.report}
 					renderContent={content => <PluginContent content={content} runtime={runtime} />} />, undefined, false, validatePluginTree, ["cells"]),
 				mountWorkerResult: (target, props, options) => mount(target, props, options, (props, runtime) => <PluginWorkerResultSurface label={props.label} status={props.status} text={props.text} presentation={props.presentation}>

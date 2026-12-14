@@ -218,6 +218,19 @@ export interface PluginBadgeProps {
 export type PluginUiContent = HTMLElement | ((container: HTMLElement, signal: AbortSignal) => void | (() => void) | Promise<void | (() => void)>);
 /** Built-in host Markdown rendering without auxiliary controls or plugin code-block widgets. */
 export interface PluginMarkdownProps { text: string }
+/** One exact source snapshot and its code-fence language or alias. */
+export interface PluginHighlightCodeProps { text: string; language: string }
+/** A half-open UTF-16 range into the original source. Null inherits the editor's ink. */
+export interface PluginCodeHighlightRange {
+	readonly from: number;
+	readonly to: number;
+	readonly light: string | null;
+	readonly dark: string | null;
+}
+/** Highlighted ranges are sorted and nonoverlapping. Gaps are unstyled. */
+export type PluginHighlightCodeResult =
+	| { readonly status: "highlighted"; readonly ranges: readonly PluginCodeHighlightRange[] }
+	| { readonly status: "plain"; readonly reason: "unsupported-language" | "too-large" | "unavailable" };
 export interface PluginWorkerResultProps {
 	label: string;
 	status: "succeeded" | "failed" | "cancelled" | "interrupted";
@@ -362,6 +375,8 @@ export interface PluginUi {
 	 * without auxiliary controls or registered plugin fence renderers. Returns a
 	 * text-update/dispose handle; no model, storage or worker work is started. */
 	mountMarkdown(container: HTMLElement, props: PluginMarkdownProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginMarkdownProps>;
+	/** Host light/dark syntax colors, not DOM or HTML. Rejects on caller or activation abort. */
+	highlightCode(props: PluginHighlightCodeProps, options: PluginWidgetOptions): Promise<PluginHighlightCodeResult>;
 	/** Mount a controlled accessible hierarchy, not a file/deck controller. Returns
 	 * a handle; invalid trees throw on mount/update. Collapse/removal/replacement
 	 * cleans affected content mounts, so retain drafts in plugin state. */
