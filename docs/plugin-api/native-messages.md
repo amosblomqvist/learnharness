@@ -98,14 +98,14 @@ A record message: a native pi message (or our marker) plus the record id.
 ```ts
 export type LhMessage = (UserMessage | AssistantMessage | ToolResultMessage | LhMarkerMessage) & {
     id: string;
-    board?: BoardSnapshot;
+    board?: ExerciseSnapshot;
     cliContextWindow?: number;
     lhQuestions?: PluginQuestionOccurrenceMap;
     lhQuestionOccurrence?: PluginQuestionOccurrence;
 };
 ```
 
-**Related types:** [BoardSnapshot](exercise-board.md#boardsnapshot), [LhMarkerMessage](native-messages.md#lhmarkermessage), [PluginQuestionOccurrence](plugin-questions.md#pluginquestionoccurrence), [PluginQuestionOccurrenceMap](plugin-questions.md#pluginquestionoccurrencemap).
+**Related types:** [ExerciseSnapshot](exercise-board.md#exercisesnapshot), [LhMarkerMessage](native-messages.md#lhmarkermessage), [PluginQuestionOccurrence](plugin-questions.md#pluginquestionoccurrence), [PluginQuestionOccurrenceMap](plugin-questions.md#pluginquestionoccurrencemap).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -124,7 +124,7 @@ id: string;
 ### LhMessage board
 
 ```ts
-board?: BoardSnapshot;
+board?: ExerciseSnapshot;
 ```
 
 ### LhMessage cliContextWindow

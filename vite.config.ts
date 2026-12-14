@@ -8,6 +8,7 @@ const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), 
 
 export default defineConfig({
 	root: import.meta.dirname,
+	worker: { format: "es" },
 	plugins: [react(), tailwindcss()],
 	resolve: {
 		alias: [

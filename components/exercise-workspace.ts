@@ -1,3 +1,7 @@
+import { emptyStudio, updateStudio, validStudio, type Studio, type StudioAction } from "./experience-state";
+import { isExperienceDelivery } from "@/src/core";
+import { emptyLab, updateLab, type Lab, type LabAction } from "./simulation-state";
+import { isSimulationInput, isSimulationSnapshot, type ExerciseSnapshot } from "@/src/core";
 import { useEffect, useLayoutEffect, useReducer, useState } from "react";
 import {
 	isBoardInput,
@@ -13,6 +17,10 @@ import {
 
 export interface Workspace {
 	current?: BoardSnapshot;
+	lab?: Lab;
+	studio?: Studio;
+	custom?: boolean;
+	simulating?: boolean;
 	attempts: BoardSnapshot[];
 	history: BoardSnapshot[];
 	proposal?: BoardInput;
@@ -23,6 +31,9 @@ export interface Workspace {
 }
 
 export type BoardEvent =
+	| { type: "lab"; action: LabAction; id?: string }
+	| { type: "surface"; simulation: boolean; custom?: boolean }
+	| { type: "studio"; action: StudioAction; id?: string }
 	| { type: "start"; scenario: BoardScenario; mode: BoardMode }
 	| { type: "change"; graph: BoardGraph; coalesce?: boolean }
 	| { type: "mode"; mode: BoardMode }
@@ -41,6 +52,39 @@ export function updateBoard(state: Workspace, event: BoardEvent, revision: strin
 	const { current, history, proposal } = state;
 	const stale = { ...state, proposal: undefined, notice: "The board changed. Ask the tutor for a fresh edit." };
 	switch (event.type) {
+		case "surface":
+			return { ...state, simulating: event.simulation, custom: event.custom, notice: undefined };
+		case "studio": {
+			if (event.id && state.seen === event.id) return state;
+			const studio = updateStudio(state.studio ?? emptyStudio, event.action, revision);
+			const offer = event.action.type === "receive" && event.action.input.action === "suggest";
+			const activate = (!!event.id && !offer) || event.action.type === "accept";
+			return {
+				...state,
+				studio,
+				seen: event.id ?? state.seen,
+				notice: undefined,
+				open: activate || state.open,
+				simulating: activate ? false : state.simulating,
+				custom: (activate || state.custom) && !!(studio.current || studio.pending),
+			};
+		}
+		case "lab": {
+			if (event.id && state.seen === event.id) return state;
+			const lab = updateLab(state.lab ?? emptyLab, event.action, revision);
+			const offer = event.action.type === "tutor" && event.action.input.action === "suggest";
+			const activate = (!!event.id && !offer) || event.action.type === "accept";
+			return {
+				...state,
+				lab,
+				seen: event.id ?? state.seen,
+				proposal: undefined,
+				notice: undefined,
+				open: activate || state.open,
+				custom: activate ? false : state.custom,
+				simulating: (activate || state.simulating) && !!(lab.current || lab.pending),
+			};
+		}
 		case "toggle":
 			return { ...state, open: !state.open };
 		case "resize":
@@ -49,6 +93,8 @@ export function updateBoard(state: Workspace, event: BoardEvent, revision: strin
 			return {
 				...state,
 				open: true,
+				simulating: false,
+				custom: false,
 				history: [],
 				attempts: preserveTest(state),
 				proposal: undefined,
@@ -132,6 +178,12 @@ function restore(key: string): Workspace {
 		const saved = JSON.parse(raw);
 		if (
 			(!saved.current || isBoardSnapshot(saved.current)) &&
+			(!saved.studio || validStudio(saved.studio)) &&
+			(!saved.lab ||
+				((!saved.lab.current || isSimulationSnapshot(saved.lab.current)) &&
+					saved.lab.history.every(isSimulationSnapshot) &&
+					saved.lab.attempts.every(isSimulationSnapshot) &&
+					(!saved.lab.pending || isSimulationInput(saved.lab.pending)))) &&
 			saved.attempts.every(isBoardSnapshot) &&
 			saved.history.every(isBoardSnapshot) &&
 			(!saved.proposal || isBoardInput(saved.proposal)) &&
@@ -171,15 +223,56 @@ export function useExerciseWorkspace(chatId: string, messages: readonly LhMessag
 		}
 	}, [key, state]);
 
-	const result = messages.findLast((m) => m.role === "toolResult" && m.toolName === "exercise_board" && !m.isError);
+	const result = messages.findLast(
+		(m) =>
+			m.role === "toolResult" &&
+			(m.toolName === "exercise_board" || m.toolName === "simulation" || m.toolName === "experience") &&
+			!m.isError,
+	);
 	useEffect(() => {
-		if (result?.role !== "toolResult" || state.seen === result.toolCallId || !isBoardInput(result.details)) return;
+		if (result?.role !== "toolResult" || state.seen === result.toolCallId) return;
+		if (result.toolName === "experience") {
+			if (isExperienceDelivery(result.details))
+				dispatch({
+					event: { type: "studio", action: { type: "receive", input: result.details }, id: result.toolCallId },
+					revision: crypto.randomUUID(),
+				});
+			return;
+		}
+		if (result.toolName === "simulation") {
+			if (isSimulationInput(result.details))
+				dispatch({
+					event: { type: "lab", action: { type: "tutor", input: result.details }, id: result.toolCallId },
+					revision: crypto.randomUUID(),
+				});
+			return;
+		}
+		if (!isBoardInput(result.details)) return;
 		dispatch({ event: { type: "receive", input: result.details, id: result.toolCallId }, revision: crypto.randomUUID() });
 	}, [result, state.seen]);
 
 	const selected = state.current?.scenario.graph.nodes.find((n) => n.id === selection)?.id;
-	function forChat(requestHelp: boolean) {
-		if (!state.open || !state.current) return;
+	function forChat(requestHelp: boolean): ExerciseSnapshot | undefined {
+		if (!state.open) return;
+		if (state.custom) {
+			const snap = state.studio?.current;
+			if (snap?.mode === "Test" && requestHelp) {
+				const revision = crypto.randomUUID();
+				dispatch({ event: { type: "studio", action: { type: "hint" } }, revision });
+				return { ...snap, revision, mode: "Practice" };
+			}
+			return snap;
+		}
+		if (state.simulating) {
+			const snap = state.lab?.current;
+			if (snap?.mode === "Test" && requestHelp) {
+				const revision = crypto.randomUUID();
+				dispatch({ event: { type: "lab", action: { type: "hint" } }, revision });
+				return { ...snap, revision, mode: "Practice" };
+			}
+			return snap;
+		}
+		if (!state.current) return;
 		const snapshot = { ...state.current, selected };
 		if (snapshot.mode === "Test" && requestHelp) {
 			const revision = crypto.randomUUID();
@@ -188,6 +281,6 @@ export function useExerciseWorkspace(chatId: string, messages: readonly LhMessag
 		}
 		return snapshot;
 	}
-	return { state, act, forChat, selected, select, full, setFull, failed };
+	return { chatId, state, act, forChat, selected, select, full, setFull, failed };
 }
 export type ExerciseWorkspace = ReturnType<typeof useExerciseWorkspace>;

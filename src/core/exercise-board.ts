@@ -171,3 +171,5 @@ export const boardExamples: BoardScenario[] = [
 		},
 	},
 ];
+
+export type ExerciseSnapshot = BoardSnapshot | import("./simulation.ts").SimulationSnapshot | import("./experience.ts").ExperienceSnapshot;

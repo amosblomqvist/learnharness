@@ -28,7 +28,9 @@
  * turn rides one composition.
  */
 
-import { isBoardSnapshot, type BoardSnapshot } from "./exercise-board.ts";
+import { isExperienceSnapshot } from "./experience.ts";
+import { isSimulationSnapshot } from "./simulation.ts";
+import { isBoardSnapshot, type ExerciseSnapshot } from "./exercise-board.ts";
 import type { QuestionAnswerData } from "./question-core.ts";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { validatePluginSubmissionImageArray, validatePluginSubmissionImages, type PluginSubmissionImages, type PluginSubmissionOccurrence } from "./plugin-submissions.ts";
@@ -61,7 +63,7 @@ export type DismissPluginQuestionInput = { type: "dismiss-plugin-question"; ques
 export type ChatInput =
 	| PluginQuestionAnswerInput
 	| PluginProblemSubmissionInput
-	| { type: "text"; text: string; images?: ImageContent[]; board?: BoardSnapshot }
+	| { type: "text"; text: string; images?: ImageContent[]; board?: ExerciseSnapshot }
 	| { type: "answer"; toolCallId: string; answer: QuestionAnswerData; occurrence?: PluginSubmissionOccurrence }
 	| { type: "continue" }
 	/** The failed-turn retry (issue #110): the banner's Retry button. */
@@ -133,7 +135,7 @@ export function parseDismissInput(input: unknown): DismissInput {
 
 function boardContext(value: unknown) {
 	if (value === undefined) return {};
-	if (!isBoardSnapshot(value)) throw new ChatInputError("Invalid exercise board");
+	if (!isBoardSnapshot(value) && !isSimulationSnapshot(value) && !isExperienceSnapshot(value)) throw new ChatInputError("Invalid exercise board");
 	return { board: value };
 }
 
@@ -144,7 +146,7 @@ function boardContext(value: unknown) {
  *  (a send with no live turn is a plain text send, which already exists).
  *  The id is client-minted (steer_<localid>): the queued indicator keys on
  *  it, and the drain's message events upsert the real card by the same id. */
-export type UserSteerInput = { type: "steer"; id: string; text: string; images?: ImageContent[]; board?: BoardSnapshot };
+export type UserSteerInput = { type: "steer"; id: string; text: string; images?: ImageContent[]; board?: ExerciseSnapshot };
 
 /** Parse and validate a steer event off a request body. */
 export function parseUserSteerInput(input: unknown): UserSteerInput {
