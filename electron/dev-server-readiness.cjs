@@ -1,10 +1,10 @@
 // The dev server is externally launched and may still be building core packages
-// or compiling its first route. Do not navigate Electron to a refused connection.
+// or starting Vite. Do not navigate Electron to a refused connection.
 const http = require("node:http");
 const https = require("node:https");
 
 /**
- * Any HTTP response is ready: a Next development error page must remain visible.
+ * Any HTTP response is ready: a dev server error page must remain visible.
  * A single total deadline also bounds connected servers that never send headers.
  * @param {string} url
  * @param {{signal?: AbortSignal, timeoutMs?: number, retryMs?: number}} [options]

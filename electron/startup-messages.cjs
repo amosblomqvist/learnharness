@@ -135,8 +135,8 @@ function startMessages(win, store, { fetchImpl = globalThis.fetch, windowMs = ST
 	const onNavigate = (details) => {
 		if (!details.isMainFrame) return;
 		if (initialUrl === undefined) initialUrl = details.url;
-		// Next.js hydration replaces history at the same URL. It is not a
-		// route change; a reload or a different URL still cancels the offer.
+		// The client router may replace history at the same URL while it
+		// boots. That is not a route change; a reload or a different URL still cancels the offer.
 		else if (!details.isSameDocument || details.url !== initialUrl) stop();
 	};
 	win.once("ready-to-show", painted);

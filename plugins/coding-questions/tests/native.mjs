@@ -1,5 +1,5 @@
 /** Product-only packaged-host proof. Never builds or imports host implementation.
- * Run: LH_STANDALONE=/absolute/verified/.next/standalone node plugins/coding-questions/tests/native.mjs
+ * Run: LH_STANDALONE=/absolute/verified/dist-server/standalone node plugins/coding-questions/tests/native.mjs
  * All runtime writes are confined to a disposable /tmp copy; evidence is retained.
  * Requires an existing matching host payload with grading, answered header/footer slots,
  * public mountBadge/mountMarkdown, and question Escape/confirmation support.
@@ -18,7 +18,7 @@ const pluginRoot = fileURLToPath(new URL("../", import.meta.url));
 const checkout = path.resolve(pluginRoot, "../..");
 assert.ok(process.env.LH_STANDALONE, "Supply LH_STANDALONE pointing to the existing verified payload; this smoke never builds.");
 const source = fs.realpathSync(process.env.LH_STANDALONE);
-assert.ok(fs.statSync(path.join(source, "server.js")).isFile());
+assert.ok(fs.statSync(path.join(source, "server.mjs")).isFile());
 const built = path.join(pluginRoot, "dist");
 const manifest = JSON.parse(fs.readFileSync(path.join(built, "manifest.json"), "utf8"));
 assert.equal(manifest.id, "coding-questions");
@@ -379,9 +379,9 @@ try {
 		`import {registerHooks} from 'node:module';import {realpathSync} from 'node:fs';import {fileURLToPath} from 'node:url';import path from 'node:path';\nconst roots=${JSON.stringify([standalone, path.join(data, "plugins")])};registerHooks({resolve(specifier,context,next){const result=next(specifier,context);if(result.url.startsWith('file:')){const file=realpathSync(fileURLToPath(result.url));if(!roots.some(root=>file===root||file.startsWith(root+path.sep)))throw Error('Import escaped disposable payload: '+file)}return result}});\n`,
 	);
 	const serverLog = fs.openSync(path.join(scratch, "server.log"), "w");
-	child = spawn(runtime, ["--import", guard, path.join(standalone, "server.js")], {
+	child = spawn(runtime, ["--import", guard, path.join(standalone, "server.mjs")], {
 		cwd: standalone,
-		env: { ...cleanEnv, ELECTRON_RUN_AS_NODE: "1", HOSTNAME: "127.0.0.1", PORT: String(port) },
+		env: { ...cleanEnv, ELECTRON_RUN_AS_NODE: "1", LH_HOST: "127.0.0.1", PORT: String(port) },
 		stdio: ["ignore", serverLog, serverLog],
 	});
 	fs.closeSync(serverLog);

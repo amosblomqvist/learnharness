@@ -1,11 +1,10 @@
 import React, { act } from "react";
 (globalThis as Record<string, unknown>).React = React;
+import { RouterContext, PathnameContext } from "../components/navigation.tsx";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createRoot } from "react-dom/client";
-import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
-import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime.js";
 import { parseHTML } from "linkedom";
 import { readFile } from "node:fs/promises";
 import { PluginFrontendManager, pluginAssetUrl, pluginViewPath, type PluginHost } from "../components/plugin-manager.ts";
@@ -1198,16 +1197,7 @@ describe("plugin frontend surface and native importer", () => {
 				},
 			};
 		};
-		const router = {
-			bfcacheId: "fixture",
-			back() {},
-			forward() {},
-			refresh() {},
-			hmrRefresh() {},
-			push() {},
-			replace() {},
-			async prefetch() {},
-		};
+		const router = { push() {} };
 		const root = createRoot(document.querySelector("#root")!);
 		const button = (text: string) => {
 			const result = [...document.querySelectorAll<HTMLButtonElement>("button")].find((node) => node.textContent === text);
@@ -1223,7 +1213,7 @@ describe("plugin frontend surface and native importer", () => {
 			await act(async () => {
 				root.render(
 					<React.StrictMode>
-						<AppRouterContext.Provider value={router}>
+						<RouterContext.Provider value={router}>
 							<PathnameContext.Provider value="/plugins/fixture/overview">
 								<ServerEventsProvider connect={connect}>
 									<PluginsProvider>
@@ -1231,7 +1221,7 @@ describe("plugin frontend surface and native importer", () => {
 									</PluginsProvider>
 								</ServerEventsProvider>
 							</PathnameContext.Provider>
-						</AppRouterContext.Provider>
+						</RouterContext.Provider>
 					</React.StrictMode>,
 				);
 			});

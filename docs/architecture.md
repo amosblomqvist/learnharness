@@ -1,6 +1,6 @@
 # Architecture
 
-LearnHarness is a Next.js application with an Electron desktop host. The server owns agent runs, conversation records, background work, and filesystem persistence; the browser projects those records into a lesson/practice UI and knowledge graph.
+LearnHarness is a Hono server and a Vite/TanStack Router single-page app with an Electron desktop host. The server owns agent runs, conversation records, background work, and filesystem persistence; the browser projects those records into a lesson/practice UI and knowledge graph.
 
 This reference describes the [repository source](README.md#about-these-docs). See [Development](development.md) for commands and [the teaching theory](teaching-methodology.md) for pedagogical intent.
 
@@ -8,7 +8,7 @@ This reference describes the [repository source](README.md#about-these-docs). Se
 
 | Area          | Responsibility / starting points                                                                                      |
 | ------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `app/`        | Pages and HTTP transport; `api/chat/route.ts`, `api/chats/`                                                           |
+| `app/api/`    | HTTP route handlers (mounted by `src/http/routes.ts`); `api/chat/route.ts`, `api/chats/`                              |
 | `components/` | Browser state and presentation; `session-core.ts`, `chat.tsx`, `graph-view.tsx`                                       |
 | `src/server/` | Composition, admission, liveness, HTTP-facing services; `chat-handler.ts`, `jobs.ts`, `stores.ts`                     |
 | `src/agent/`  | Agent construction, tools, provider streams, workers; `teacher-agent.ts`, `models.ts`, `tools.ts`, `subagents/`       |
@@ -169,7 +169,7 @@ Chats and graph-family files have separate version guards; absent stamps read as
 
 ## Host and providers
 
-Packaged Electron launches a private standalone Next child on loopback, sets data/auth paths, and loads a sandboxed renderer. Its navigation/permission and credential transport guards are desktop boundaries, not web multi-user authentication. [Desktop releases](desktop-release.md) covers tracing/packaging checks.
+Packaged Electron launches a private Hono server child (`server.mjs`, serving the SPA and `/api`) on loopback, sets data/auth paths, and loads a sandboxed renderer. Its navigation/permission and credential transport guards are desktop boundaries, not web multi-user authentication. [Desktop releases](desktop-release.md) covers payload/packaging checks.
 
 [`models.ts`](../src/agent/models.ts) composes Pi providers and app bridges. Strong/Cheap/Vision slots have no factory model pins. Sessions retain explicit choices; background roles resolve independently. Missing configuration/readiness refuses rather than silently choosing another provider.
 

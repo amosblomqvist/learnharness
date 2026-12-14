@@ -1,7 +1,7 @@
 /**
  * The theme wave's pure core (src/core/themes.ts): the import validator,
  * the presets, the theme → CSS-token adapter (Default pinned against the
- * app/globals.css literals), override precedence across the two override
+ * client/globals.css literals), override precedence across the two override
  * homes, and the export.
  */
 
@@ -104,8 +104,8 @@ function cssBlock(css: string, selector: string): Map<string, string> {
 }
 
 describe("themeVars — the adapter", () => {
-	it("Default reproduces app/globals.css's literals exactly", () => {
-		const css = fs.readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
+	it("Default reproduces client/globals.css's literals exactly", () => {
+		const css = fs.readFileSync(new URL("../client/globals.css", import.meta.url), "utf8");
 		const block = cssBlock(css, ":root,\n.dark");
 		for (const [token, value] of Object.entries(themeVars(DEFAULT_THEME.colors, "dark"))) {
 			assert.equal(block.get(token), value, token);

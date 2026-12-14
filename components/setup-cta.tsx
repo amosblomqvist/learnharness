@@ -1,20 +1,4 @@
 "use client";
-/**
- * The zero-keys surfaces (zero-keys wave, 2026-09-25, owner-locked over
- * Platform's 66dbea9 key-presence gate): when NO model-provider key
- * exists, chat / home / /chat/new hoist a composer pill — "Add a
- * provider key" — that takes PRECEDENCE over the models setup CTA
- * (keys come first in the chain: the model pickers list only what
- * keys unlock). Click opens the SetupDialog, whose stage derives to
- * the first-key screen on its own.
- *
- * Truth: GET /api/keys — a PROVIDER key present (env or file; tool keys
- * like Deepgram do not count — they unlock no models). Live updates ride
- * the lh:settings-saved "keys" signal (keys-section dispatches after
- * save AND delete; the setup dialog's first-key screen dispatches on
- * its own save), the same re-read pattern chat.tsx uses for "models".
- */
-
 import { useEffect, useState } from "react";
 import { CUSTOM_PROVIDER, MODEL_SLOTS, type AuthKeyStatus, type ModelCatalogResponse } from "@/src/core";
 import { classifyKeys, type ProviderKeyInfo } from "@/components/settings/keys-section";
@@ -74,22 +58,6 @@ export function useZeroKeys(): boolean {
 	return catalog ? !catalog.providers.some((provider) => provider.keyPresent) : false;
 }
 
-/** The pill itself — the models CTA's chrome and placement, the keys
- *  chain's copy. testid "setup-cta-keys" (the models CTA keeps
- *  "setup-cta"; probes can tell them apart). */
-export function ZeroKeysPill({ onOpen, inline = false }: { onOpen: () => void; inline?: boolean }) {
-	const button = (
-		<button
-			type="button"
-			data-testid="setup-cta-keys"
-			onClick={onOpen}
-			className="rounded-sm border border-border bg-card px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent cursor-pointer"
-		>
-			Add a provider key
-		</button>
-	);
-	return inline ? button : <div className="pointer-events-auto mb-2 flex justify-center">{button}</div>;
-}
 /** Pure: the strong slot is pinned to a provider whose key is GONE (owner
  *  interlude, 2026-09-25 — the original deleted-key scenario). The catalog
  *  already knows both halves: slots.strong is the resolved pin, providers[]

@@ -18,20 +18,20 @@ import { InteractionLayersProvider } from "../components/interaction-layers.tsx"
 
 (globalThis as Record<string, unknown>).React = React;
 
-it("factory: transcript width Full (absent), adaptive question layout ON", () => {
-	assert.equal(FACTORY_SETTINGS.appearance.transcriptMaxWidth, null);
+it("factory: transcript defaults to the composer width, adaptive question layout ON", () => {
+	assert.equal(FACTORY_SETTINGS.appearance.transcriptMaxWidth, 46);
 	assert.equal(FACTORY_SETTINGS.appearance.adaptiveQuestions, true);
 	for (const appearance of [undefined, {}, { proseFontSize: 20 }]) {
 		const resolved = resolveSettings({ version: 1, appearance }).appearance;
-		assert.equal(resolved.transcriptMaxWidth, null);
+		assert.equal(resolved.transcriptMaxWidth, 46);
 		assert.equal(resolved.adaptiveQuestions, true);
-		assert.equal(resolveAppearance(appearance).transcriptMaxWidth, null);
+		assert.equal(resolveAppearance(appearance).transcriptMaxWidth, 46);
 		assert.equal(resolveAppearance(appearance).adaptiveQuestions, true);
 	}
 });
 
-it("valid widths: even rem steps 46-120; writes round-trip through parse, sanitize and resolve", () => {
-	for (const width of [46, 48, 80, 118, 120]) {
+it("valid widths: Full and even rem steps 46-120; writes round-trip through parse, sanitize and resolve", () => {
+	for (const width of [null, 46, 48, 80, 118, 120]) {
 		assert.equal(isTranscriptMaxWidth(width), true, String(width));
 		const appearance = { transcriptMaxWidth: width, adaptiveQuestions: false };
 		const parsed = parseAppearanceSettingsBody(appearance);
@@ -40,18 +40,19 @@ it("valid widths: even rem steps 46-120; writes round-trip through parse, saniti
 		const record = sanitizeUserSettings({ version: 1, appearance });
 		assert.deepEqual(record?.appearance, appearance);
 		assert.equal(resolveSettings(record).appearance.transcriptMaxWidth, width);
+		assert.equal(resolveAppearance(record?.appearance).transcriptMaxWidth, width);
 		assert.equal(resolveSettings(record).appearance.adaptiveQuestions, false);
 	}
 });
 
-it("invalid widths/toggles are rejected on save and dropped on read (= Full / on)", () => {
-	for (const value of [44, 47, 122, 64.5, 0, -46, null, "80", "Full", [], {}, Number.NaN, Infinity]) {
+it("invalid widths/toggles are rejected on save and dropped on read (composer width and adaptive layout)", () => {
+	for (const value of [44, 47, 122, 64.5, 0, -46, "80", "Full", [], {}, Number.NaN, Infinity]) {
 		assert.equal(isTranscriptMaxWidth(value), false, String(value));
 		const parsed = parseAppearanceSettingsBody({ transcriptMaxWidth: value });
 		assert.equal(parsed.ok, false, JSON.stringify(value));
 		const record = sanitizeUserSettings({ version: 1, appearance: { transcriptMaxWidth: value, proseFontSize: 20 } });
 		assert.deepEqual(record?.appearance, { proseFontSize: 20 });
-		assert.equal(resolveSettings(record).appearance.transcriptMaxWidth, null);
+		assert.equal(resolveSettings(record).appearance.transcriptMaxWidth, 46);
 	}
 	for (const value of [null, "true", 0, 1]) {
 		assert.equal(parseAppearanceSettingsBody({ adaptiveQuestions: value }).ok, false, JSON.stringify(value));
@@ -61,16 +62,18 @@ it("invalid widths/toggles are rejected on save and dropped on read (= Full / on
 });
 
 it("the appearance mapping sets the transcript variable only when capped", () => {
-	const full = appearanceVars(resolveAppearance(undefined), DEFAULT_THEME);
+	const defaults = appearanceVars(resolveAppearance(undefined), DEFAULT_THEME);
+	assert.equal(defaults["--lh-transcript-max"], "46rem");
+	const full = appearanceVars(resolveAppearance({ transcriptMaxWidth: null }), DEFAULT_THEME);
 	assert.equal("--lh-transcript-max" in full, false);
 	const capped = appearanceVars(resolveAppearance({ transcriptMaxWidth: 64 }), DEFAULT_THEME);
 	assert.deepEqual(capped, { ...full, "--lh-transcript-max": "64rem" });
 	// The adaptive toggle is behavior, not a stylesheet variable.
-	assert.deepEqual(appearanceVars(resolveAppearance({ adaptiveQuestions: false }), DEFAULT_THEME), full);
+	assert.deepEqual(appearanceVars(resolveAppearance({ adaptiveQuestions: false }), DEFAULT_THEME), defaults);
 });
 
-it("the transcript column reads the variable; unset leaves today's full-bleed column", () => {
-	const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
+it("the transcript column reads the variable; Full leaves the column uncapped", () => {
+	const css = readFileSync(new URL("../client/globals.css", import.meta.url), "utf8");
 	assert.match(css, /\.lh-transcript-column \{\s*max-width: calc\(var\(--lh-transcript-max\) \+ 1rem\);\s*\}/);
 	const chat = readFileSync(new URL("../components/chat.tsx", import.meta.url), "utf8");
 	assert.match(chat, /const COLUMN = "lh-transcript-column mx-auto w-full px-6";/);
@@ -78,7 +81,7 @@ it("the transcript column reads the variable; unset leaves today's full-bleed co
 });
 
 it("inline code and inline math never wrap on the session page; a span wider than its column scrolls", () => {
-	const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
+	const css = readFileSync(new URL("../client/globals.css", import.meta.url), "utf8");
 	const rule =
 		/\[data-session-surface\] \[data-streamdown="inline-code"\],\s*\[data-session-surface\] :not\(\.katex-display\) > \.katex \{([^}]*)\}/.exec(
 			css,
@@ -98,7 +101,7 @@ it("labels: px at 16px per rem, or Full", () => {
 	assert.equal(transcriptWidthLabel(120), "1920px");
 });
 
-it("Appearance rows: the slider commits on release (Full = absent) and the toggle writes adaptiveQuestions", async () => {
+it("Appearance rows: the slider commits on release (Full = null) and the toggle writes adaptiveQuestions", async () => {
 	const dom = parseHTML(`<!doctype html><html><body><div id="root"></div></body></html>`);
 	const { document } = dom;
 	const previous = new Map<string, PropertyDescriptor | undefined>();
@@ -151,13 +154,13 @@ it("Appearance rows: the slider commits on release (Full = absent) and the toggl
 		assert.equal(slider().getAttribute("min"), "46");
 		assert.equal(slider().getAttribute("max"), "122", "one step past 120rem is Full");
 		assert.equal(slider().getAttribute("step"), "2");
-		assert.equal(label(), "Full");
+		assert.equal(label(), "736px");
 		await release(64);
 		assert.deepEqual(writes.at(-1), { proseFontSize: 20, transcriptMaxWidth: 64 });
 		assert.equal(document.documentElement.style.getPropertyValue("--lh-transcript-max"), "64rem");
 		assert.equal(label(), "1024px");
 		await release(122);
-		assert.equal("transcriptMaxWidth" in JSON.parse(JSON.stringify(writes.at(-1))), false, "Full is absence");
+		assert.deepEqual(writes.at(-1), { proseFontSize: 20, transcriptMaxWidth: null });
 		assert.equal(document.documentElement.style.getPropertyValue("--lh-transcript-max"), "", "the stale cap is removed");
 		assert.equal(label(), "Full");
 		assert.equal(toggle().getAttribute("aria-checked"), "true");

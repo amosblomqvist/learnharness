@@ -1,15 +1,16 @@
 "use client";
 
+import { InputGroupButton } from "@/components/ui/input-group";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ChatSettings, ModelCatalogEntry, ModelCatalogResponse, ModelsSettings, UserSettings } from "@/src/core";
+import type { ChatSettings, ModelCatalogResponse, ModelsSettings } from "@/src/core";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { prettyModel } from "@/components/usage-format";
-import { ModelMenuList, ThinkingMenuList } from "@/components/settings/model-menu";
+import { ComposerModelMenu, ProviderIcon, providerLabel } from "@/components/composer-model-menu";
 import { composeSlotModel } from "@/components/settings/agent-section";
 import { MenuShell } from "@/components/menu-shell";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { isInputShortcutScopeEligible } from "@/components/plugin-input-focus";
-import { ModelPickerPill } from "@/components/model-picker-pill";
+import { useSettingsDialog } from "@/components/settings/settings-dialog";
 import { Hint } from "@/components/ui/hint";
 import { notifySettingsSaved, useSettingsSaved } from "@/components/settings-signal";
 import { useModelCatalog } from "@/components/model-catalog";
@@ -26,27 +27,31 @@ export function catalogLimits(catalog: Pick<ModelCatalogResponse, "models">): Ma
 
 /**
  * THE CONVERSATION MODEL CONTROL — dual-bound (owner, per-session models,
- * 2026-09-28). WITH a chatId (the in-session stats bar): the pills bind
+ * 2026-09-28). WITH a chatId (the in-session stats bar): the picker binds
  * THE SESSION'S OWN record — reads GET /api/chats/:id (its settings field;
  * a legacy unstamped record falls back to the strong slot's display,
  * exactly what the engine resolves), writes PUT /api/chats/:id/settings
  * (validated + level-clamped server-side). The session owns its model +
  * thinking level from birth; the strong slot never reaches it again.
  *
- * WITHOUT a chatId (the draft surfaces — home + /chat/new): the pills
- * bind the STRONG SLOT (reads the raw models section, GET /api/settings;
+ * WITHOUT a chatId (the draft surfaces — home + /chat/new): the picker
+ * binds to the STRONG SLOT (reads the raw models section, GET /api/settings;
  * writes PUT /api/settings/models via composeSlotModel — the same seam
  * the settings Agent section and the SetupDialog write): picking there IS
- * changing the new-session default. Unpicked reads "—" (the
+ * changing the new-session default. Unpicked reads "Choose model" (the
  * no-factory-fallback language: the UI never presents a default model).
  */
 export function ModelControl({ chatId, onModelChange }: { chatId?: string; onModelChange?: (model: string | undefined) => void }) {
-	const { catalog, refresh } = useModelCatalog();
-	const [models, setModels] = useState<ModelsSettings | undefined>();
+	const { catalog, refresh, failed } = useModelCatalog();
+	const { open: openSettings } = useSettingsDialog();
+	const [models, setModels] = useState<ModelsSettings | undefined | null>(null);
 	// A successful read with no settings is a legacy session; undefined
 	// means no session record is known yet, not permission to inherit Strong.
 	const [session, setSession] = useState<{ settings?: ChatSettings }>();
-	const [open, setOpen] = useState<"model" | "thinking" | null>(null);
+	const [open, setOpen] = useState(false);
+	const [saving, setSaving] = useState(false);
+	const pending = useRef(false);
+	const revision = useRef(0);
 	const [error, setError] = useState<string | null>(null);
 	const containerRef = useRef<HTMLDivElement>(null);
 	const interactions = useInteractionLayers();
@@ -59,24 +64,30 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	// unstamped session — exactly what the engine resolves); draft mode
 	// reads the models section alone.
 	const readRecord = useCallback(() => {
+		const read = ++revision.current;
 		if (chatId) {
 			fetch(`/api/chats/${chatId}`)
 				.then((r) => {
 					if (!r.ok) throw new Error(`session read failed: ${r.status}`);
 					return r.json() as Promise<{ settings?: ChatSettings }>;
 				})
-				.then((body) => setSession({ settings: body.settings }))
+				.then((body) => {
+					if (read === revision.current) setSession({ settings: body.settings });
+				})
 				.catch(() => {
 					/* same read-only posture as a models-section failure */
 				});
 		}
 		fetch("/api/settings")
-			.then((r) => r.json() as Promise<{ settings: { models?: ModelsSettings } | null }>)
-			.then((body) => setModels(body.settings?.models ?? undefined))
+			.then((r) => {
+				if (!r.ok) throw new Error("Could not load settings");
+				return r.json() as Promise<{ settings: { models?: ModelsSettings } | null }>;
+			})
+			.then((body) => {
+				if (read === revision.current) setModels(body.settings?.models ?? undefined);
+			})
 			.catch(() => {
-				/* the record fetch failing leaves the control read-only
-				   ("—" triggers, closed menus) — same posture as a
-				   catalog failure */
+				/* Keep the last confirmed settings. */
 			});
 	}, [chatId]);
 
@@ -126,7 +137,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	// it a row's pointerdown counts as outside and eats the pick —
 	// live-caught in the fix wave, broken since the MenuShell migration).
 	useEffect(() => {
-		if (open === null) return;
+		if (!open) return;
 		const onPointerDown = (e: PointerEvent) => {
 			const popup = interactions.getTopLayer();
 			if (
@@ -138,7 +149,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 			const t = e.target as Element;
 			if (t instanceof Element && t.closest("[data-lh-menu]")) return;
 			if (containerRef.current && !containerRef.current.contains(t)) {
-				setOpen(null);
+				setOpen(false);
 			}
 		};
 		document.addEventListener("pointerdown", onPointerDown);
@@ -147,77 +158,53 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 		};
 	}, [open, interactions]);
 
-	// One write seam: composeSlotModel preserves the cheap/vision siblings
-	// (replace-whole-section discipline) and the per-field independence of
-	// model + thinkingLevel within the strong slot.
-	const save = useCallback(async (next: ModelsSettings) => {
-		setError(null);
-		try {
-			const res = await fetch("/api/settings/models", {
-				method: "PUT",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify(next),
-			});
-			if (!res.ok) {
-				const body = (await res.json().catch(() => ({}))) as { error?: string };
-				setError(body.error ?? `settings rejected (${res.status})`);
-				return;
+	// The panel stays open across saves. Avoid overlapping PUTs and ignore
+	// stale reads so a previous choice cannot replace the server's reply.
+	const apply = useCallback(
+		async (provider: string, id: string, level: ThinkingLevel | undefined) => {
+			if (pending.current) return false;
+			// Draft writes replace the whole section. Never discard unknown sibling slots.
+			if (!chatId && models === null) {
+				setError("Could not load model settings. Try again.");
+				readRecord();
+				return false;
 			}
-			// Server truth, never the request body (fix wave): a pick
-			// that rides an unsupported level lands CLAMPED in the record
-			// — the pill must show the stored value in this interaction.
-			const stored = ((await res.json().catch(() => null)) as { settings?: UserSettings } | null)?.settings?.models;
-			setModels(stored ?? next);
-			setOpen(null);
-			notifySettingsSaved("models");
-		} catch {
-			setError("Could not reach the server — try again.");
-		}
-	}, []);
-
-	// The session write seam (chat mode): PUT the per-chat settings route
-	// — validated + level-clamped server-side; the response is the stored
-	// truth (a pick riding an unsupported level lands CLAMPED — the pill
-	// shows the stored value). No notifySettingsSaved: the write touches
-	// one session's record, not the slots — no other surface reads it.
-	const saveChat = useCallback(
-		async (next: ChatSettings) => {
+			pending.current = true;
+			setSaving(true);
 			setError(null);
 			try {
-				const res = await fetch(`/api/chats/${chatId}/settings`, {
+				const model = { provider, id };
+				const next = chatId ? { model, thinkingLevel: level } : composeSlotModel(models ?? undefined, "strong", provider, id, level ?? "");
+				const res = await fetch(chatId ? `/api/chats/${chatId}/settings` : "/api/settings/models", {
 					method: "PUT",
 					headers: { "Content-Type": "application/json" },
 					body: JSON.stringify(next),
 				});
 				if (!res.ok) {
 					const body = (await res.json().catch(() => ({}))) as { error?: string };
-					setError(body.error ?? `settings rejected (${res.status})`);
-					return;
+					setError(body.error ?? `Could not save selection (${res.status})`);
+					return false;
 				}
-				const stored = (await res.json().catch(() => null)) as { settings?: ChatSettings } | null;
-				setSession({ settings: stored?.settings ?? next });
-				setOpen(null);
+				// A model switch can clamp the previous effort to a supported level.
+				revision.current++;
+				if (chatId) {
+					const body: { settings: ChatSettings } = await res.json();
+					setSession({ settings: body.settings });
+				} else {
+					const body: { settings: { models: ModelsSettings } } = await res.json();
+					setModels(body.settings.models);
+					notifySettingsSaved("models");
+				}
+				return true;
 			} catch {
-				setError("Could not reach the server — try again.");
+				setError("Could not save selection. Try again.");
+				return false;
+			} finally {
+				pending.current = false;
+				setSaving(false);
 			}
 		},
-		[chatId],
-	);
-
-	// One apply seam over both write paths: a pick names provider + id +
-	// level; chat mode writes the session's own record (any pick pins it),
-	// draft mode composes the strong slot (siblings preserved,
-	// replace-whole-section discipline).
-	const apply = useCallback(
-		(provider: string, id: string, level: ThinkingLevel | undefined) => {
-			if (chatId) {
-				void saveChat({ model: { provider, id }, thinkingLevel: level });
-			} else {
-				// composeSlotModel's empty-string convention: no level = unset.
-				void save(composeSlotModel(models, "strong", provider, id, level ?? ""));
-			}
-		},
-		[chatId, models, save, saveChat],
+		[chatId, models, readRecord],
 	);
 
 	// Shortcut seams (keyboard wave A): ⌘K opens the model menu (the
@@ -227,7 +214,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	useEffect(() => {
 		const onOpenPicker = () => {
 			if (!isInputShortcutScopeEligible(containerRef.current, interactions)) return;
-			setOpen("model");
+			setOpen(true);
 			setError(null);
 			refresh(); // mid-session key changes widen the menu (cache fix)
 		};
@@ -248,112 +235,65 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 		return () => window.removeEventListener("lh:kbd-cycle-thinking", onCycleThinking);
 	}, [levels, effectiveLevel, effectiveProvider, effectiveId, apply, interactions]);
 
-	// Selecting a model (click and Enter share one path): keep the
-	// thinking level only when the new model supports it — otherwise
-	// drop it (a carry-over would 400 at the server's catalog gate).
-	const pickModel = (m: ModelCatalogEntry) => {
-		// Auto-populate (chunk 2, owner: "populate everywhere"): a fresh pick
-		// ALWAYS writes a level — the STORED one rides as-is (the write clamps
-		// server-side when the new model doesn't support it; the signal
-		// re-reads and the clamped truth displays), and a record with no
-		// stored level populates the ordering's level. The unset state can
-		// never re-enter through this door. (The DERIVED display level never
-		// rides — it belongs to the OLD model; the fresh pick's level comes
-		// from the fresh model's own ladder.)
-		const nextLevel = populateLevel(storedLevel, m.supportedLevels);
-		apply(m.provider, m.id, nextLevel);
-	};
-
-	// Stale-while-revalidate on manual open too (⌘K covers the keyboard
-	// path above): the cached list shows instantly, the fresh federation
-	// swaps in when it lands.
-	const openMenu = (kind: "model" | "thinking") => {
-		setOpen((o) => (o === kind ? null : kind));
-		setError(null);
-		if (kind === "model") refresh();
-	};
-
+	const name = entry?.name ?? (effectiveId ? prettyModel(effectiveId) : "Choose model");
+	const effort = effectiveLevel && (THINKING_LABEL[effectiveLevel] ?? effectiveLevel);
+	const label = [effectiveProvider && providerLabel(effectiveProvider), name, effort].filter(Boolean).join(", ");
 	return (
-		<div ref={containerRef} className="relative flex items-center gap-1.5" data-testid="model-control">
-			<Hint
-				label={effectiveId ? `${effectiveProvider ? `${effectiveProvider}:` : ""}${effectiveId}` : "Model selector"}
-				action="open-model-picker"
-				side="bottom"
-			>
-				<ModelPickerPill data-testid="stats-model" onClick={() => openMenu("model")} aria-expanded={open === "model"}>
-					{effectiveId ? prettyModel(effectiveId) : "—"}
-				</ModelPickerPill>
-			</Hint>
-			<Hint
-				// "Thinking" + its real shortcut via the registry (owner interlude
-				// 2026-09-25): ⇧⇥ cycles the level, so "Thinking (⇧⇥)" —
-				// rebind-live like every Hint suffix.
-				label="Thinking"
-				action="cycle-thinking"
-				side="bottom"
-			>
-				<ModelPickerPill
-					data-testid="stats-thinking"
+		<div ref={containerRef} className="relative min-w-0" data-testid="model-control">
+			<Hint label={label} action="open-model-picker" side="top">
+				<InputGroupButton
+					data-testid="stats-model"
+					aria-label={label}
+					aria-haspopup="dialog"
+					aria-expanded={open}
 					onClick={() => {
-						if (entry === undefined) return;
-						openMenu("thinking");
+						if (!open) {
+							refresh();
+							setError(null);
+						}
+						setOpen(!open);
 					}}
-					aria-expanded={open === "thinking"}
+					className="h-7 max-w-full gap-1.5 px-2 font-ui text-xs font-medium text-foreground aria-expanded:bg-muted"
 				>
-					{effectiveLevel === undefined ? "—" : (THINKING_LABEL[effectiveLevel] ?? effectiveLevel)}
-				</ModelPickerPill>
+					{effectiveProvider && <ProviderIcon provider={effectiveProvider} />}
+					<span className="max-w-52 truncate">{name}</span>
+					{effort && (
+						<span data-testid="stats-thinking" className="shrink-0 text-muted-foreground">
+							{effort}
+						</span>
+					)}
+				</InputGroupButton>
 			</Hint>
-
-			{/* The shared dropdown body (extracted 2026-09-20): the agent
-			    settings' slot selects and the setup dialog use the exact same
-			    one. */}
-			{open === "model" && (
+			{open && (
 				<MenuShell
 					anchorRef={containerRef}
 					testid="model-menu"
 					onClose={() => {
-						setOpen(null);
+						setOpen(false);
 						return "closed";
 					}}
 					preferredSide="up"
-					menuClass="flex w-[22rem] flex-col rounded-xl border bg-card p-2 text-xs shadow-xl"
+					menuClass="flex w-[min(34.5rem,calc(100vw-4rem))] flex-col overflow-hidden rounded-xl border bg-card font-ui text-card-foreground shadow-xl"
 				>
-					{error && <div className="mb-1.5 text-destructive">{error}</div>}
-					<ModelMenuList
+					<ComposerModelMenu
 						models={catalog?.models}
-						effectiveId={effectiveId}
-						effectiveProvider={effectiveProvider}
-						onPick={pickModel}
-						footer={
-							catalog && catalog.models.length === 0
-								? "No models — add a provider key in Keys"
-								: chatId
-									? "This session's model"
-									: "Strong tier — the default for new sessions"
-						}
+						selected={entry}
+						level={effectiveLevel}
+						unavailable={Boolean(effectiveId && catalog && !entry)}
+						session={Boolean(chatId)}
+						saving={saving}
+						error={error}
+						failed={failed}
+						onRetry={refresh}
+						onSetup={() => {
+							setOpen(false);
+							openSettings("keys");
+						}}
+						onModel={(m) => apply(m.provider, m.id, populateLevel(storedLevel, m.supportedLevels))}
+						onEffort={(next) => {
+							if (entry) void apply(entry.provider, entry.id, next);
+						}}
 					/>
-				</MenuShell>
-			)}
-
-			{open === "thinking" && (
-				<MenuShell
-					anchorRef={containerRef}
-					testid="thinking-menu"
-					onClose={() => {
-						setOpen(null);
-						return "closed";
-					}}
-					preferredSide="up"
-					menuClass="flex w-44 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
-				>
-					<ThinkingMenuList
-						levels={catalog ? levels : []}
-						effectiveLevel={effectiveLevel}
-						onPick={(level) => apply(effectiveProvider ?? "", effectiveId ?? "", level as ThinkingLevel)}
-						empty={catalog ? (effectiveId ? `${prettyModel(effectiveId)} has no thinking levels.` : "Pick a model first.") : "Loading…"}
-						footer="Levels this model actually supports"
-					/>
-					{error && <div className="mt-1 text-destructive">{error}</div>}
 				</MenuShell>
 			)}
 		</div>

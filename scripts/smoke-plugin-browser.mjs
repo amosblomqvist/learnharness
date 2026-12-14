@@ -305,19 +305,6 @@ export async function verifyPluginBrowser(url, options = {}) {
 					`Failed to load resource: the server responded with a status of ${response.status} (${response.status === 503 ? "Service Unavailable" : "Not Found"})`,
 		);
 	};
-	// Next can cancel an already-200 RSC prefetch when focus/navigation changes.
-	// This exception never covers /api/plugins, module assets, or failed status.
-	const expectedFrameworkAbort = (entry) => {
-		const target = new URL(entry.url);
-		return (
-			entry.method === "GET" &&
-			entry.failure?.errorText === "net::ERR_ABORTED" &&
-			target.origin === base &&
-			target.searchParams.has("_rsc") &&
-			!target.pathname.startsWith("/api/") &&
-			evidence.responses.some((response) => response.url === entry.url && response.status === 200)
-		);
-	};
 	// The shared picker aborts its source-directory GET when closing or
 	// superseding a notify-driven read. Only the exact observed cleanup is
 	// expected: no graph writes, graph snapshot/model/module requests, HTTP
@@ -419,9 +406,7 @@ export async function verifyPluginBrowser(url, options = {}) {
 			"Unexpected browser console errors were emitted",
 		);
 		assert.deepEqual(
-			evidence.failedRequests.filter(
-				(entry) => !expectedFrameworkAbort(entry) && !expectedPickerReadAbort(entry) && !expectedQuestionReadAbort(entry),
-			),
+			evidence.failedRequests.filter((entry) => !expectedPickerReadAbort(entry) && !expectedQuestionReadAbort(entry)),
 			[],
 			"Unexpected browser requests failed (see network evidence)",
 		);
@@ -1061,16 +1046,16 @@ export async function verifyPluginBrowser(url, options = {}) {
 		const sidebarLayout = await page.$eval('[data-testid="sidebar-actions"]', (node) => ({
 			columns: getComputedStyle(node).gridTemplateColumns.split(" ").length,
 			children: node.children.length,
-			scrollable: node.scrollHeight > node.clientHeight,
-			first: node.children[0]?.textContent.trim(),
-			second: node.children[1]?.textContent.trim(),
+			overflow: getComputedStyle(node).overflowY,
+			modes: Array.from(document.querySelectorAll("aside section[aria-label] > div > button[aria-controls^=threads-]"), (button) =>
+				button.textContent.trim(),
+			),
 		}));
 		assert.equal(sidebarLayout.columns, 2);
-		assert.equal(sidebarLayout.children, 11);
-		assert.equal(sidebarLayout.scrollable, true);
-		assert.match(sidebarLayout.first, /Teaching/);
-		assert.match(sidebarLayout.second, /Practice/);
-		evidence.assertions.push("Sidebar uses row-major Teaching/Practice first row and capped two-column overflow above ten total buttons");
+		assert.equal(sidebarLayout.children, 9);
+		assert.equal(sidebarLayout.overflow, "auto");
+		assert.deepEqual(sidebarLayout.modes, ["Teaching", "Practice"]);
+		evidence.assertions.push("Nine plugin actions occupy a two-column grid above the separate Teaching and Practice sections");
 		await closeSettings();
 		await openProof();
 		for (const asset of [
@@ -1706,9 +1691,10 @@ export async function verifyPluginBrowser(url, options = {}) {
 			const style = getComputedStyle(node);
 			return { fontFamily: style.fontFamily, fontSize: style.fontSize, lineHeight: style.lineHeight, letterSpacing: style.letterSpacing };
 		});
-		assert.deepEqual(sessionTitleStyle, evidence.pluginTitleStyle, "Plugin view titles match session-title typography exactly");
+		assert.equal(sessionTitleStyle.fontFamily, evidence.pluginTitleStyle.fontFamily);
+		assert.equal(sessionTitleStyle.fontSize, "14px");
 		evidence.assertions.push(
-			"Session top-bar actions use keyboard-accessible three-dot overflow; plugin titles match session typography exactly",
+			"Session top-bar actions use keyboard-accessible three-dot overflow; the smaller session title retains the plugin title typeface",
 		);
 		for (const selector of ["[data-smoke-fence]", "[data-smoke-tool]", "[data-smoke-background]"]) {
 			await page.waitForSelector(selector, { visible: true });
@@ -2296,9 +2282,8 @@ export async function verifyPluginBrowser(url, options = {}) {
 			"Plugin answer editing must sit outside the host submit form",
 		);
 		const toolbar = await page.$('[data-testid="stats-bar"]');
-		assert.ok(await page.$('[data-testid="stats-model"]'), "Host model control remains present");
-		assert.ok(await page.$('[data-testid="stats-thinking"]'), "Host model-thinking control remains present");
-		assert.ok(await page.$('[data-testid="dictation-toggle"]'), "Host microphone remains present");
+		assert.ok(await page.$('[data-testid="stats-model"][aria-haspopup="dialog"]'), "Host model and effort control remains present");
+		assert.equal(await page.$('[data-testid="stats-bar"] [data-testid="dictation-toggle"]'), null, "The idle host microphone stays hidden");
 		const draftText = "  exact offline answer\n\tsecond line  \n";
 		await page.locator(questionEditor).fill(draftText);
 		await page.$eval(questionEditor, (node) => node.setSelectionRange(3, 8));
@@ -2586,11 +2571,10 @@ export async function verifyPluginBrowser(url, options = {}) {
 		await page.locator('[data-testid="reading-thinking-field"] [contenteditable="true"]').fill(readingText);
 		await page.locator('[data-testid="teach-check-reveal"]').click();
 		await page.waitForSelector(`${questionEditor}:not(:disabled)`, { visible: true });
-		await page.waitForFunction(() => document.querySelector('[data-testid="dictation-toggle"]')?.disabled === true);
 		assert.equal(
-			await page.$eval('[data-testid="dictation-toggle"]', (node) => node.getClientRects().length > 0),
-			true,
-			"Thinking-off editor without explicit appendTranscript keeps the host microphone visible but disabled",
+			await page.$('[data-testid="stats-bar"] [data-testid="dictation-toggle"]'),
+			null,
+			"The host microphone stays hidden without a transcript destination",
 		);
 		assert.equal(
 			await page.$$eval(`${questionDock} [aria-label="Your thinking"]`, (nodes) => nodes.length),
@@ -2668,7 +2652,7 @@ export async function verifyPluginBrowser(url, options = {}) {
 			wireEvents: wireEvents.length,
 		});
 		evidence.assertions.push(
-			"External teach-only plugin question types execute through native validated calls against a live plan: mixed failed/valid predict stops with no temporary ACK on wire/history; canonical reconciliation gates public rich/editor slots; real fold preserves selection/draft/mount; editor Tab edits once and Mod+Enter submits verbatim whitespace with separate host thinking; genuine native teacher continuation reviews without grading; check retains reading/reveal and visible disabled microphone without answer speech opt-in",
+			"External teach-only plugin question types execute through native validated calls against a live plan: mixed failed/valid predict stops with no temporary ACK on wire/history; canonical reconciliation gates public rich/editor slots; real fold preserves selection/draft/mount; editor Tab edits once and Mod+Enter submits verbatim whitespace with separate host thinking; genuine native teacher continuation reviews without grading; check retains reading/reveal and keeps the idle microphone hidden without answer speech opt-in",
 		);
 		await page.evaluate(() => window.__questionTraceProof.observer.disconnect());
 		await openProof();
@@ -2883,7 +2867,6 @@ export async function verifyPluginBrowser(url, options = {}) {
 		await screenshot("lesson-fallbacks");
 		await health();
 		evidence.expectedFixtureResponses = evidence.responses.filter(expectedFixtureResponse);
-		evidence.expectedFrameworkAborts = evidence.failedRequests.filter(expectedFrameworkAbort);
 		evidence.stage = "passed";
 		console.log(
 			"[smoke-plugin-browser] expected keyless-app baseline responses:",

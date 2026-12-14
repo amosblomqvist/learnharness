@@ -219,7 +219,7 @@ async function main() {
 		return path.resolve(args[index + 1]);
 	};
 	verifyProviderRuntime(
-		value("--standalone", path.resolve(import.meta.dirname, "../.next/standalone")),
+		value("--standalone", path.resolve(import.meta.dirname, "../dist-server/standalone")),
 		value("--runtime", process.execPath),
 	);
 }

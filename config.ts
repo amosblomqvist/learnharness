@@ -1,8 +1,10 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** Repository root (this file is at <root>/config.ts). */
-export const ROOT = path.dirname(fileURLToPath(import.meta.url));
+/** Repository root (this file is at <root>/config.ts). LH_APP_ROOT overrides
+ * it where the code is not on disk: the native macOS app runs the server from
+ * one Bun executable and keeps the shipped files in Resources/server. */
+export const ROOT = process.env.LH_APP_ROOT ? path.resolve(process.env.LH_APP_ROOT) : path.dirname(fileURLToPath(import.meta.url));
 
 /**
  * THE data-location seam (the Electron contract, 2026-09-17): LH_DATA_DIR

@@ -10,7 +10,7 @@
  * never a bespoke header.
  *
  * Mechanics baked in (the chat-session bar's proven pattern):
- * - h-15 (60px) — matches the sidebar's wordmark band, one border line.
+ * - Sessions overlay the transcript. Other surfaces keep a bordered band.
  * - lh-drag — the window-drag band. NATIVE interactive children
  *   (button/input/a/…) carve out AUTOMATICALLY via the globals.css auto
  *   carve-out rule (owner standardization ruling, 2026-09-29 night) —
@@ -21,9 +21,8 @@
  * - SidebarToggle FIRST — the sidebar reopen when closed, with its
  *   Electron traffic-light gutter (lh-closed-toggle). Host knowledge
  *   pickers omit the action and reserve only the overlapping native gutter.
- * - border-b border-border px-3, gap-3 rhythm.
  *
- * The consumer brings the title (font-title text-3xl tracking-tight) and
+ * The consumer brings the title (font-title text-xl tracking-tight) and
  * any right-side controls. THE TITLE LAW (owner round 11, 2026-10-05):
  * the serif title names a session or a registered plugin view (plugin UI
  * ruling, 2026-11-01); chrome-less creation surfaces (home, both /chat/new
@@ -48,8 +47,10 @@ export function TopBar({
 	onMouseDown,
 	children,
 	sidebarToggle = true,
+	session = false,
 }: {
 	drag?: boolean;
+	session?: boolean;
 	onMouseDown?: React.MouseEventHandler<HTMLElement>;
 	children?: ReactNode;
 	/** Host picker chrome: native clearance without changing sidebar state. */
@@ -83,7 +84,7 @@ export function TopBar({
 		<header
 			ref={header}
 			onMouseDown={onMouseDown}
-			className={`${drag ? "lh-drag " : ""}${sidebarToggle ? "" : "lh-native-window-clearance "}lh-wco-gutter flex h-15 select-none items-center gap-3 border-b border-border px-3`}
+			className={`${drag ? "lh-drag " : ""}${sidebarToggle ? "" : "lh-native-window-clearance "}lh-wco-gutter flex select-none items-center gap-3 px-3 ${session ? "lh-session-header relative z-10 shrink-0" : "h-15 border-b lh-layout-divider"}`}
 		>
 			{sidebarToggle && <SidebarToggle />}
 			{children}

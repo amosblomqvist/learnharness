@@ -11,8 +11,6 @@
  */
 import { commitPositions } from "@/src/server";
 
-export const dynamic = "force-dynamic";
-
 export async function PUT(request: Request) {
 	let body: unknown;
 	try {

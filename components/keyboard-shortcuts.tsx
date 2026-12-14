@@ -25,7 +25,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { HostDialog } from "@/components/host-dialog";
 import { useOptionalInteractionLayers } from "@/components/interaction-layers";
-import { useRouter } from "next/navigation";
+import { useRouter } from "@/components/navigation";
 import {
 	actionForBinding,
 	bindingForAction,

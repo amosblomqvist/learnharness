@@ -1,12 +1,7 @@
 import assert from "node:assert/strict";
-import type { IncomingMessage } from "node:http";
 import { Readable } from "node:stream";
 import { it } from "node:test";
-import { getCloneableBody } from "next/dist/server/body-streams.js";
-import { NextRequest } from "next/server";
-// Installed Next retains this name for its Proxy matcher test helper.
-import { unstable_doesMiddlewareMatch as unstable_doesProxyMatch } from "next/experimental/testing/server";
-import { config, proxy } from "../proxy.ts";
+import { createApp } from "../src/http/app.ts";
 import { createPluginDocumentConverter, MAX_DOCUMENT_BODY_BYTES } from "../src/server/plugin-documents.ts";
 import { createPluginDocumentRoute, createPluginTransport } from "../src/server/plugin-transport.ts";
 
@@ -14,63 +9,56 @@ const origin = "http://localhost";
 const documentPath = "/api/plugins/document-one/documents/markdown";
 const result = { name: "small.txt", markdown: "small valid text 字", notices: [] as string[] };
 
-/** Next's router tests the raw AND decoded pathname with OR semantics. */
-function proxyMatches(path: string): boolean {
-	const url = new URL(path, origin);
-	const matches = (value: URL) => unstable_doesProxyMatch({ config, nextConfig: {}, url: value.href });
-	if (matches(url)) return true;
-	try {
-		url.pathname = decodeURIComponent(url.pathname);
-	} catch {
-		/* Next ignores decode errors. */
-	}
-	return matches(url);
-}
+/** The Hono app with a stub in place of every /api route: only the access gate runs. */
+const gateOnly = () =>
+	createApp({
+		routes: [
+			{ pattern: "/api/[...rest]", load: async () => ({ GET: () => new Response("reached"), POST: () => new Response("reached") }) },
+		],
+	});
+const gateStatus = async (path: string, method = "POST") => (await gateOnly().request(new URL(path, origin).href, { method })).status;
 
-it("Proxy excludes only the exact document endpoint, optional trailing slash and query, including encoded valid IDs", () => {
-	for (const path of [
-		documentPath,
-		`${documentPath}/`,
-		`${documentPath}?request=1`,
-		`${documentPath}/?request=1`,
-		"/api/plugins/document%2Done/documents/markdown",
-		"/api/plugins/%64ocument-one/documents/markdown/",
-	])
-		assert.equal(proxyMatches(path), false, path);
-});
+it("the access gate covers the document endpoint, trailing slash, query and encoded IDs (no Proxy exemption any more)", () =>
+	withDesktopEnvironment("1", secret, async () => {
+		for (const path of [
+			documentPath,
+			`${documentPath}/`,
+			`${documentPath}?request=1`,
+			`${documentPath}/?request=1`,
+			"/api/plugins/document%2Done/documents/markdown",
+			"/api/plugins/%64ocument-one/documents/markdown/",
+		])
+			assert.equal(await gateStatus(path), 403, path);
+	}));
 
-it("Proxy retains API roots, siblings, endpoint lookalikes and all other API routes", () => {
-	for (const path of [
-		"/api",
-		"/api/",
-		"/api?request=1",
-		"/api/?request=1",
-		"/api/plugins",
-		"/api/plugins/document-one",
-		"/api/plugins/document-one/call",
-		"/api/plugins/document-one/documents",
-		"/api/plugins/document-one/documents/other",
-		`${documentPath}/extra`,
-		`${documentPath}ish`,
-		`${documentPath}.json`,
-		`${documentPath}.rsc`,
-		"/api/plugins/document-one/other/documents/markdown",
-		"/api/plugins/documents/markdown",
-		"/api/graph/import",
-		"/api/events",
-		"/api/chat",
-		"/api/settings/models",
-		"/api/chats/scratch/markdown",
-	])
-		assert.equal(proxyMatches(path), true, path);
-	for (const path of ["/", "/chat/new", "/apix", "/api-other/plugins/document-one/documents/markdown"]) {
-		assert.equal(proxyMatches(path), false, path);
-	}
-});
+it("the access gate covers API roots, siblings, endpoint lookalikes and all other API routes, and nothing outside /api", () =>
+	withDesktopEnvironment("1", secret, async () => {
+		for (const path of [
+			"/api",
+			"/api?request=1",
+			"/api/?request=1",
+			"/api/plugins",
+			"/api/plugins/document-one",
+			"/api/plugins/document-one/call",
+			"/api/plugins/document-one/documents",
+			"/api/plugins/document-one/documents/other",
+			`${documentPath}/extra`,
+			`${documentPath}ish`,
+			`${documentPath}.json`,
+			"/api/graph/import",
+			"/api/events",
+			"/api/chat",
+			"/api/settings/models",
+			"/api/chats/scratch/markdown",
+		])
+			assert.equal(await gateStatus(path, "GET"), 403, path);
+		for (const path of ["/", "/chat/new", "/apix", "/api-other/plugins/document-one/documents/markdown"]) {
+			assert.equal(await gateStatus(path, "GET"), 404, path);
+		}
+	}));
 
-/** Use installed Next's real clone/finalize implementation, not a mock of its
- * truncation. Holding a cloneable-body wrapper alone must leave the stream intact. */
-async function uploadThroughNext(path: string, oversized: boolean, forceClone = proxyMatches(path), declaredLength?: string) {
+/** A multipart upload built as a stream (no Content-Length unless declared), sent through the real Hono app. */
+async function uploadThroughHono(path: string, oversized: boolean, declaredLength?: string) {
 	const form = new FormData();
 	form.append("file", new File([result.markdown], result.name));
 	const sample = new Request(new URL(path, origin), { method: "POST", body: form });
@@ -78,50 +66,48 @@ async function uploadThroughNext(path: string, oversized: boolean, forceClone = 
 	const chunk = Buffer.alloc(64 * 1024, 32); // Legal MIME epilogue after a complete multipart form.
 	const chunks: Buffer[] = oversized ? [prefix, ...Array<Buffer>(417).fill(chunk)] : [prefix];
 	const actualBytes = chunks.reduce((sum, bytes) => sum + bytes.byteLength, 0);
-	const raw = Object.assign(Readable.from(chunks), { url: path }) as IncomingMessage;
-	const holder = getCloneableBody(raw, MAX_DOCUMENT_BODY_BYTES);
-	if (forceClone) {
-		holder.cloneBodyStream().resume();
-		await holder.finalize();
-	}
-	if (declaredLength !== undefined) sample.headers.set("content-length", declaredLength);
-	const request = new Request(sample.url, {
+	const headers = new Headers(sample.headers);
+	if (declaredLength !== undefined) headers.set("content-length", declaredLength);
+	let seen: Request | undefined;
+	const app = createApp({
+		env: () => ({}),
+		routes: [
+			{
+				pattern: "/api/plugins/[id]/documents/markdown",
+				load: async () => ({
+					POST: async (request: Request) => {
+						seen = request;
+						try {
+							return Response.json(await createPluginDocumentConverter().convert(request, new AbortController().signal));
+						} catch (error) {
+							return Response.json({ message: (error as Error).message }, { status: (error as { status?: number }).status ?? 500 });
+						}
+					},
+				}),
+			},
+		],
+	});
+	const response = await app.request(new URL(path, origin).href, {
 		method: "POST",
-		headers: sample.headers,
-		body: raw,
+		headers,
+		body: Readable.toWeb(Readable.from(chunks)) as ReadableStream,
 		duplex: "half",
-	} as unknown as RequestInit);
-	return { request, cloned: forceClone, actualBytes };
+	} as RequestInit);
+	return { response, actualBytes, seen: () => seen };
 }
 
-it("installed Next forced-clone control demonstrates the previous oversized-epilogue acceptance", async (t) => {
-	const warning = t.mock.method(console, "warn", () => {});
-	const { request, actualBytes } = await uploadThroughNext(documentPath, true, true);
-	assert.ok(actualBytes > MAX_DOCUMENT_BODY_BYTES);
-	assert.equal(request.headers.has("content-length"), false);
-	assert.deepEqual(await createPluginDocumentConverter().convert(request, new AbortController().signal), result);
-	assert.equal(warning.mock.callCount(), 1, "Next warns and silently shortens rather than refusing the body");
-});
-
 for (const declaredLength of [undefined, "1"])
-	it(`current Proxy config preserves actual-byte rejection with ${declaredLength ? "lying" : "no"} Content-Length`, async (t) => {
-		t.mock.method(console, "warn", () => {});
-		const { request, actualBytes, cloned } = await uploadThroughNext(`${documentPath}/?request=1`, true, undefined, declaredLength);
+	it(`Hono delivers the full body, so actual-byte rejection holds with ${declaredLength ? "lying" : "no"} Content-Length`, async () => {
+		const { response, actualBytes } = await uploadThroughHono(`${documentPath}/?request=1`, true, declaredLength);
 		assert.ok(actualBytes > MAX_DOCUMENT_BODY_BYTES);
-		assert.equal(request.headers.get("content-length"), declaredLength ?? null);
-		await assert.rejects(createPluginDocumentConverter().convert(request, new AbortController().signal), (error: unknown) => {
-			assert.equal((error as { status?: number }).status, 413);
-			assert.match((error as Error).message, /26 MiB/);
-			return true;
-		});
-		assert.equal(cloned, false, "the endpoint must bypass Proxy execution, not merely skip auth inside Proxy");
+		assert.equal(response.status, 413);
+		assert.match(((await response.json()) as { message: string }).message, /26 MiB/);
 	});
 
-it("current Proxy config leaves a valid no-Content-Length multipart document convertible without cloning", async () => {
-	const { request, cloned } = await uploadThroughNext(documentPath, false);
-	assert.equal(request.headers.has("content-length"), false);
-	assert.deepEqual(await createPluginDocumentConverter().convert(request, new AbortController().signal), result);
-	assert.equal(cloned, false);
+it("a valid no-Content-Length multipart document converts through Hono untouched", async () => {
+	const { response, seen } = await uploadThroughHono(documentPath, false);
+	assert.equal(seen()?.headers.has("content-length"), false);
+	assert.deepEqual(await response.json(), result);
 });
 
 const methods = ["POST", "GET", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] as const;
@@ -212,9 +198,9 @@ it("document route authenticates ALL methods before params, transport/getHost, o
 				assert.equal(response.status, 403, method);
 				assert.equal(response.headers.get("Cache-Control"), "no-store", method);
 				assert.deepEqual(await response.json(), forbidden, method);
-				const proxyRefusal = proxy(new NextRequest(new URL("/api/settings", origin), { method, headers }));
-				assert.equal(response.status, proxyRefusal.status, `${method}: same existing Proxy policy`);
-				assert.deepEqual(await proxyRefusal.json(), forbidden, method);
+				const gateRefusal = await gateOnly().request(new URL("/api/settings", origin).href, { method, headers });
+				assert.equal(response.status, gateRefusal.status, `${method}: same policy as the Hono access gate`);
+				if (method !== "HEAD") assert.deepEqual(await gateRefusal.json(), forbidden, method);
 				assert.equal(paramsAccesses, 0, method);
 				upload.assertUntouched();
 			}

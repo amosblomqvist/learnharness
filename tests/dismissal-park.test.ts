@@ -26,7 +26,7 @@ const { chatStore } = await import("../src/store/chats.ts");
 const { applyParkedDismissal, parkDismissal, takeParkedDismissal } = await import("../src/server/dismissal-park.ts");
 const { beginTurn, endTurn, isTurnRunning } = await import("../src/server/turn-liveness.ts");
 const { subscribe } = await import("../src/core/events.ts");
-const { activeProblemOf, answeredCallIds, danglingQuestionOf, dismissedAnswer } = await import("../src/core/index.ts");
+const { activeProblemOf, danglingQuestionOf, dismissedAnswer } = await import("../src/core/index.ts");
 const newMessageId = (await import("../src/core/native-messages.ts")).newMessageId;
 
 after(() => {
@@ -120,7 +120,6 @@ describe("applyParkedDismissal — against real records", () => {
 		assert.equal(emitted, 1);
 		// The call is answered now — nothing dangles.
 		assert.equal(danglingQuestionOf(chatStore.getChat(chat)!.messages), null);
-		assert.ok(answeredCallIds(chatStore.getChat(chat)!.messages).has(pending!.toolCallId));
 		assert.equal(takeParkedDismissal(chat), null);
 	});
 

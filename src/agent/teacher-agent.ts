@@ -11,17 +11,9 @@ import {
 	type Usage,
 } from "@earendil-works/pi-ai";
 import { CUSTOM_PROVIDER } from "../core/auth-keys.ts";
-import { PATHS } from "../../config.ts";
 import { APP_IDENTITY, piEngineFor, type PiEngine } from "./models.ts";
 import { effectivePromptSegments } from "./prompt-segments.ts";
-import {
-	askUserQuestionTool,
-	createProberTools,
-	createTeacherTools,
-	type ProbeDoneContext,
-	type ProberToolContext,
-	type TeacherToolContext,
-} from "./tools.ts";
+import { askUserQuestionTool, createProberTools, createTeacherTools, type ProberToolContext, type TeacherToolContext } from "./tools.ts";
 import { practiceTools, createPracticeGate, type PracticeGate, type PracticeToolContext } from "./tools/practice.ts";
 import { pluginProblemTools, isPluginProblemPoseAcknowledgment, type NativePluginProblemContribution } from "./plugin-problem-tools.ts";
 import { healToolRecord, withArgumentHeal } from "./tools/heal.ts";
@@ -31,8 +23,11 @@ import { createReadTool, readTool } from "./tools/read.ts";
 import { quizInputObject, quizInputProblems } from "../core/question-core.ts";
 import { QUESTION_TOOLS, TOGGLEABLE_TOOLS, type EnabledTools } from "../core/pending.ts";
 import type { PluginToolContext } from "../core/plugins.ts";
+import { experienceTools } from "./tools/experience.ts";
+import { simulationTool } from "./tools/simulation.ts";
+import { exerciseBoardTool, boardInstructions } from "./tools/exercise-board.ts";
 import { toLlmMessages, nativeInputCause, PRACTICE_PROBLEM_TOOL } from "../core/native-messages.ts";
-import type { ChatGPTRequestCycle } from "./chatgpt-request-cycle.ts";
+import type { SubscriptionRequestCycle } from "./subscription-request-cycle.ts";
 import { usageWasAdmitted } from "./subscription-request-cycle.ts";
 import { PluginQuestionLedger, type NativePluginQuestionContribution } from "./plugin-question-tools.ts";
 
@@ -80,6 +75,10 @@ export const CONVERSATION_TOOL_NAMES = Object.freeze([
 	"problem",
 	"conclude",
 	sendToUserTool.name,
+	exerciseBoardTool.name,
+	simulationTool.name,
+	"experience_preview",
+	"experience",
 ] as const);
 
 // P2 (2026-09-19): segment discovery + override resolution live in ONE
@@ -129,10 +128,12 @@ export type StepUsageCollector = (usage: Usage) => void;
 
 /** Per-request construction options (the handler wires all of these). */
 export interface AgentBuildOptions {
+	/** The interactive main chat can display and respond to exercise boards. */
+	exerciseBoard?: boolean;
 	/** Model + stream function — tests inject a scripted faux engine. */
 	engine?: PiEngine;
 	callPurpose?: { background: boolean };
-	requestCycle?: ChatGPTRequestCycle;
+	requestCycle?: SubscriptionRequestCycle;
 	/** The initial transcript, as pi messages (the record IS agent state). */
 	messages?: AgentMessage[];
 	/** Money channel: one call per model request. */
@@ -342,7 +343,9 @@ function baseAgentOptions(
 	const builtinPrompt = narrationGuard ? `${composedPrompt}\n\n---\n\n${SEND_TO_USER_DELIVERY_RULE}` : composedPrompt;
 	// Bind native read and preserve the kind/model-aware Claude output gate
 	// before resolving additive plugins. Explicit registries remain caller-owned.
+	const boards = opts.exerciseBoard && opts.chatId && opts.tools === undefined;
 	const builtinTools = [
+		...(boards ? [exerciseBoardTool, simulationTool, ...experienceTools()] : []),
 		...tools.map((tool) =>
 			tool.name === "read" && tool.execute === readTool.execute
 				? { ...tool, execute: createReadTool(engine.model).execute as AgentTool<any>["execute"] }
@@ -366,9 +369,7 @@ function baseAgentOptions(
 			? pluginProblemTools(contributions?.problemTypes ?? [], opts.chatId, practice.gate, practice.graphNodes)
 			: [];
 	// Never replace the builtin prompt or tools, or mutate an already-running Agent.
-	const systemPrompt = contributions?.instructions.length
-		? [builtinPrompt, ...contributions.instructions].join("\n\n---\n\n")
-		: builtinPrompt;
+	const systemPrompt = [builtinPrompt, ...(boards ? [boardInstructions] : []), ...(contributions?.instructions ?? [])].join("\n\n---\n\n");
 	// Debug recorder (owner, 2026-10-04): raw provider events when
 	// LH_PROVIDER_EVENTS=1 and the caller handed a chatId; undefined is
 	// the normal no-observer path (tests, env-off).
@@ -545,7 +546,7 @@ export function bareQuestionTools(): Record<string, AgentTool<any>> {
 /**
  * The PRACTITIONER (practice sessions, owner design 2026-10-04): built
  * from turn 1 of a kind:"practice" session — no prober→teacher split,
- * no plan tools, no question tools. Its ENTIRE registry is
+ * no plan tools, no question tools. The practice lifecycle uses
  * problem + conclude (tools/practice.ts); the doctrine prompt
  * (prompts/practice/) carries the method. A successful problem pose ends
  * the run, natively for a problem-only batch and via the shared stop hook

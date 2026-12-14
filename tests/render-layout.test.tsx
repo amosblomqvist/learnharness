@@ -1,9 +1,9 @@
 /**
  * First paint follows the theme end to end: the record and the theme
- * files on a temp LH_DATA_DIR → readThemeBoot (exactly what app/layout.tsx
- * spreads on <html>; the layout itself imports CSS and next/font, so it
- * cannot load under tsx) → the server-rendered <html>. And the status
- * chrome speaks the theme's tokens.
+ * files on a temp LH_DATA_DIR → readThemeBoot → renderIndexHtml (what the
+ * Hono server serves: index.html with the theme class + color variables on
+ * <html> and the boot JSON for the client). And the status chrome speaks
+ * the theme's tokens.
  */
 import React from "react";
 (globalThis as Record<string, unknown>).React = React;
@@ -19,25 +19,23 @@ const TMP_DATA = fs.mkdtempSync(path.join(os.tmpdir(), "lh-layout-theme-"));
 process.env.LH_DATA_DIR = TMP_DATA;
 
 const { readThemeBoot, writeSettingsRecord, themeStore } = await import("../src/server/index.ts");
+const { renderIndexHtml } = await import("../src/http/spa.ts");
 const { AnsweredCard } = await import("../components/answered-card.tsx");
 
 after(() => fs.rmSync(TMP_DATA, { recursive: true, force: true }));
 
-/** The <html> the layout renders from a boot (className + style). */
+const TEMPLATE = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
+
+/** The index.html the server answers with: the <html> tag and the boot script. */
 function html(): string {
-	const { theme, vars } = readThemeBoot();
-	return renderToStaticMarkup(
-		<html className={theme.mode} style={vars as React.CSSProperties}>
-			<body />
-		</html>,
-	);
+	return renderIndexHtml(TEMPLATE, readThemeBoot());
 }
 
 describe("first paint follows the theme", () => {
 	it("Rosé Pine Dawn renders light with its colors on <html>", () => {
 		writeSettingsRecord({ version: 1, appearance: { theme: "rose-pine-dawn" } });
 		const out = html();
-		assert.match(out, /<html class="light"/);
+		assert.match(out, /<html lang="en" class="light"/);
 		assert.match(out, /--background:#faf4ed/);
 		assert.match(out, /--foreground:#575279/);
 	});
@@ -63,15 +61,29 @@ describe("first paint follows the theme", () => {
 		});
 		writeSettingsRecord({ version: 1, appearance: { theme: "my-paper", colors: { warning: "#123456" } } });
 		const out = html();
-		assert.match(out, /<html class="light"/);
+		assert.match(out, /<html lang="en" class="light"/);
 		assert.match(out, /--lh-accent:#3366ff/);
 		assert.match(out, /--lh-warning:#123456/);
+	});
+
+	it("the boot JSON carries the appearance delta and the active theme for the client", () => {
+		writeSettingsRecord({ version: 1, appearance: { theme: "rose-pine-dawn" } });
+		const out = html();
+		const boot = JSON.parse(/<script id="lh-boot" type="application\/json">(.*?)<\/script>/s.exec(out)![1]!);
+		assert.equal(boot.appearance.theme, "rose-pine-dawn");
+		assert.equal(boot.theme.mode, "light");
+		assert.ok(out.indexOf("lh-boot") < out.indexOf("</head>"));
+	});
+
+	it("a theme name cannot break out of the boot script", () => {
+		const out = renderIndexHtml(TEMPLATE, { appearance: undefined, theme: { ...readThemeBoot().theme, name: "</script><b>x" }, vars: {} });
+		assert.doesNotMatch(out, /<\/script><b>x/);
 	});
 
 	it("no record = the Default dark theme", () => {
 		fs.rmSync(path.join(TMP_DATA, "settings.json"), { force: true });
 		const out = html();
-		assert.match(out, /<html class="dark"/);
+		assert.match(out, /<html lang="en" class="dark"/);
 		assert.match(out, /--background:#141414/);
 	});
 });

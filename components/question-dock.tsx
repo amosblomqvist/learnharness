@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ViewReaderRef, NativeQuestionViewState } from "./session-view-readers";
 import { ArrowDownIcon, ChevronRightIcon, PlayIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -8,6 +8,7 @@ import { finishDictation, isDictationActive, joinDictation, useDictationTarget }
 import { useEnterSubmits } from "@/components/enter-submits";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
+import { QuestionResponse, responseInput } from "./question-response";
 import { PathInput, pathInputClassName } from "@/components/path-input";
 import { MalformedQuestion } from "@/components/malformed-question";
 import { ToolContentResponse } from "@/components/ai-elements/message";
@@ -39,7 +40,6 @@ import {
 	type QuestionMode,
 	type QuizToolInput,
 	type SelectMode,
-	type Phase3,
 } from "@/src/core";
 import type { PrepareBuiltinSubmission } from "./plugin-submission-adapters";
 import { CONFIDENCE_COLORS, confidenceRailStyle } from "@/components/confidence-rail";
@@ -69,26 +69,25 @@ const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayout
 // ─── The question card's static geometry ────────────────────────────────────
 // Shared by the card's JSX and by questionCardStandIn below (answered cards
 // measure a stand-in of the question card, so both solve the same layout).
-const QC_LABEL = "mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground";
-const QC_QUESTION = "mb-3 font-medium";
+const QC_LABEL = "mb-1 text-xs font-medium text-muted-foreground";
+const QC_QUESTION = "mb-3 font-normal";
 const QC_CONTEXT = "mb-3 text-sm text-muted-foreground";
-const QC_OPTION_LIST = "flex flex-col gap-2 pb-2";
-const QC_OPTION_ROW = "flex items-center gap-3 rounded-lg border px-3 py-2 text-left text-sm outline-none transition-colors";
-const QC_OPTION_MARK = "flex size-4 shrink-0 items-center justify-center border";
-const QC_OPTION_LETTER = "text-[0.625rem] font-medium leading-none";
+export const QC_OPTION_LIST = "-mx-4 flex flex-col";
+export const QC_OPTION_CONTENT = "flex items-start gap-3 px-4 py-2 text-left text-sm";
+const QC_OPTION_ROW = cn(QC_OPTION_CONTENT, "outline-none ring-inset transition-colors focus-visible:ring-1 focus-visible:ring-ring");
+export const QC_OPTION_ALIGN = "mt-[max(0px,calc(var(--lh-prose-size)*0.75-0.5rem))]";
+export const QC_OPTION_MARK = "flex size-4 shrink-0 items-center justify-center border";
+export const QC_OPTION_LETTER = "text-[0.625rem] font-medium leading-none";
 const QC_OTHER_INPUT = "lh-input w-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground";
 const OTHER_PLACEHOLDER = "Type your own answer…";
-// The confidence row has no separator: its padding (CONFIDENCE_ROW_PAD,
-// question-layout.ts) centers the slider between the last option (whose
-// list ends in 8px) and whatever follows — 8+6 above, 14 below (owner).
-const QC_CONFIDENCE_ROW = "flex items-center gap-3";
-const QC_CONFIDENCE_LABEL = "shrink-0 text-xs font-medium uppercase tracking-wide";
+export const QC_CONFIDENCE_ROW = "flex items-center gap-3";
+export const QC_CONFIDENCE_LABEL = "shrink-0 text-xs font-medium";
 const QC_CONFIDENCE_TRACK = "relative h-4 min-w-0 flex-1";
 // Balanced gaps (owner): the rail is inset 8px in its track on both ends,
 // so label→rail is the 12px flex gap + 8px. The slot fits "100%" exactly,
 // so rail→"100%" is that same 12px + 8px; shorter values sit CENTERED in
 // it, splitting their spare width across both sides.
-const QC_CONFIDENCE_VALUE = "w-[4ch] shrink-0 text-center font-mono text-sm tabular-nums";
+export const QC_CONFIDENCE_VALUE = "w-[4ch] shrink-0 text-center font-mono text-sm tabular-nums";
 
 /** The question card's label: the tool's own name for probe-phase calls. */
 export function questionCardLabel(tool: string | undefined, kind: string, questionType: string | undefined): string {
@@ -138,20 +137,21 @@ export function questionCardStandIn(
 		el("div", QC_QUESTION, ...contents(c.question)),
 	);
 	if (c.context) question.append(el("div", QC_CONTEXT, ...contents(c.context)));
-	const mark = (round: boolean) => el("span", cn(QC_OPTION_MARK, round ? "rounded-full" : "rounded-sm", "border-muted-foreground/40"));
+	const mark = (round: boolean, align = false) =>
+		el("span", cn(QC_OPTION_MARK, align && QC_OPTION_ALIGN, round ? "rounded-full" : "rounded-sm", "border-muted-foreground/40"));
 	const list = el("div", QC_OPTION_LIST);
 	for (const [i, option] of c.options.entries()) {
-		const icon = mark(!c.multiSelect);
+		const icon = mark(!c.multiSelect, true);
 		const letter = c.optionLetters?.[i];
 		if (letter) icon.append(el("span", QC_OPTION_LETTER, letter));
 		list.append(el("button", QC_OPTION_ROW, icon, el("span", "", ...contents(option))));
 	}
-	if (c.kind === "quiz") list.append(el("button", cn(QC_OPTION_ROW, "border-dashed"), mark(true), el("span", "", "I don't know")));
+	if (c.kind === "quiz") list.append(el("button", QC_OPTION_ROW, mark(true), el("span", "", "I don't know")));
 	if (c.kind === "ask") {
 		const input = el("div", cn(pathInputClassName(true), QC_OTHER_INPUT));
 		input.dataset.empty = "true";
 		input.dataset.placeholder = OTHER_PLACEHOLDER;
-		list.append(el("div", cn(QC_OPTION_ROW, "border-dashed"), mark(!c.multiSelect), input));
+		list.append(el("div", QC_OPTION_ROW, mark(!c.multiSelect), input));
 	}
 	const options = el("div", "", list);
 	const confidence =
@@ -178,12 +178,8 @@ export function questionCardStandIn(
  * "Your thinking", a labeled composer-twin field for dumping reasoning,
  * with Submit docked inside it exactly like the chat composer's send.
  *
- * The thinking field is the transfer channel of the whole product (wave-2):
- * never called "optional", Enter makes a NEWLINE (it is for dumping — soon
- * dictated, not typed), submission is the button only, and its size scales
- * with the phase (probing stays quick; teaching invites depth). The
- * "Other…" option is an editable option ROW — circle + inline input,
- * styled like its siblings — so picking Other never displaces thinking.
+ * The input starts at one line and grows with the draft. Enter submits
+ * and Shift+Enter inserts a newline. Other stays in the option list.
  *
  * Collapse behavior (scroll-up → slim bar) is owned by the DockOverlay in the
  * chat view, which also owns the persistent shell and its height morph. This
@@ -223,9 +219,6 @@ export interface QuestionDockProps {
 	/** The keyboard machine (wave B) is armed only while the dock is
 	 *  expanded — the collapsed bar keeps its native Enter-to-expand. */
 	active?: boolean;
-	/** Session phase at the question — scales the thinking field: probing
-	 *  stays quick (one row), teaching invites dumping (three rows). */
-	phase?: Phase3;
 	/** Dictation claim (owner 2026-10-03): false while a teach-phase check
 	 *  sits UNREVEALED — the reading-thinking field owns dictated speech
 	 *  during the reading; the dock reclaims on reveal. Default true (probe
@@ -257,7 +250,6 @@ export function QuestionDock({
 	initialDraft,
 	onSaveDraft,
 	onEscape,
-	phase = "probe",
 	dictationClaim = true,
 	compactionRunning = false,
 	workingRef,
@@ -308,7 +300,6 @@ export function QuestionDock({
 					toolName={toolName}
 					toolCallId={toolCallId}
 					input={parsed}
-					phase={phase}
 					active={expanded}
 					onSubmit={onSubmit}
 					onPrepareSubmission={onPrepareSubmission}
@@ -382,7 +373,7 @@ export function QuestionDockBar({
 			onClick={onExpand}
 			className="dock-variant flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-sm transition-colors hover:bg-accent/40"
 		>
-			<span className="shrink-0 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+			<span className="shrink-0 text-xs font-medium text-muted-foreground">
 				{label ?? toolLabel ?? (toolName === "quiz" ? "Check" : toolName === "explain" ? "Explain" : "Question")}
 			</span>
 			<span className="min-w-0 flex-1 text-muted-foreground">
@@ -401,7 +392,6 @@ function QuestionDockForm({
 	toolName,
 	toolCallId,
 	input,
-	phase = "probe",
 	active,
 	onSubmit,
 	onPrepareSubmission,
@@ -961,13 +951,14 @@ function QuestionDockForm({
 								onClick={() => toggle(i)}
 								className={cn(
 									QC_OPTION_ROW,
-									isSel ? "border-primary bg-accent" : "hover:bg-accent/50",
+									isSel ? "bg-accent" : "hover:bg-accent/50",
 									i === kbdIdx && !isSel && "ring-1 ring-border bg-accent/40",
 								)}
 							>
 								<span
 									className={cn(
 										QC_OPTION_MARK,
+										QC_OPTION_ALIGN,
 										qd.mode === "multi-select" ? "rounded-sm" : "rounded-full",
 										isSel ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/40",
 									)}
@@ -987,8 +978,8 @@ function QuestionDockForm({
 								<span>
 									<ToolContentResponse>{opt.label}</ToolContentResponse>
 									{kind !== "quiz" && opt.description && (
-										// Option subtext renders in Source Sans 3 (owner's mockup);
-										// the "I don't know" copy stays JetBrains Mono. QUIZ options render
+										// Option subtext uses the reading font;
+										// the "I don't know" copy uses the UI font. QUIZ options render
 										// NO description (owner ruling 2026-09-26): the model used them to
 										// telegraph correctness — the schema dropped the field and old
 										// records must not leak either. Same MessageResponse path as the
@@ -1008,18 +999,15 @@ function QuestionDockForm({
 							data-kbdrow={optionCount}
 							aria-pressed={sel.dontKnow}
 							className={cn(
-								// Option-row layout + radio circle (owner); the dashed
-								// outline stays — this is the deliberate non-answer.
 								QC_OPTION_ROW,
-								"border-dashed",
-								sel.dontKnow ? "border-primary text-foreground" : "text-muted-foreground",
+								sel.dontKnow ? "bg-accent text-foreground" : "text-muted-foreground",
 								kbdIdx === optionCount && !sel.dontKnow && "ring-1 ring-border bg-accent/40",
 							)}
 						>
 							<span
 								className={cn(
 									QC_OPTION_MARK,
-									"rounded-full",
+									"self-center rounded-full",
 									sel.dontKnow ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/40",
 								)}
 							>
@@ -1038,13 +1026,14 @@ function QuestionDockForm({
 							onClick={selectOther}
 							className={cn(
 								QC_OPTION_ROW,
-								sel.otherSelected ? "border-primary bg-accent" : "border-dashed hover:bg-accent/50",
+								sel.otherSelected ? "bg-accent" : "hover:bg-accent/50",
 								kbdIdx === optionCount && !sel.otherSelected && "ring-1 ring-border bg-accent/40",
 							)}
 						>
 							<span
 								className={cn(
 									QC_OPTION_MARK,
+									"self-center",
 									qd.mode === "multi-select" ? "rounded-sm" : "rounded-full",
 									sel.otherSelected ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/40",
 								)}
@@ -1142,104 +1131,54 @@ function QuestionDockForm({
 				</div>
 			</div>
 
-			{/* The learner's half of the dock — a composer TWIN: a labeled, bordered
-			    field with Submit docked inside, exactly like the chat composer's
-			    send. Select modes get "Your thinking" (Enter makes a newline — it
-			    is for dumping, soon dictated; the button submits); text mode
-			    keeps "Your answer" with Enter-to-submit. */}
 			<form
-				className="border-t border-border/60 p-1.5"
 				onSubmit={(e) => {
 					e.preventDefault();
 					submit();
 				}}
 			>
-				<div
-					data-testid={qd.mode === "text" ? "answer-field" : "thinking-field"}
-					className="rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50"
-				>
-					<div className="px-2.5 pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-						{qd.mode === "text" ? "Your answer" : "YOUR THINKING"}
-					</div>
-					{qd.mode === "text" ? (
-						<PathInput
-							value={text}
-							onValueChange={(value) => {
-								answerTextRef.current = value;
-								setText(value);
-							}}
-							onKeyDown={(e) => {
-								if (!isInteractionScopeEligible(e.currentTarget, controller)) return;
-								// Esc ends dictation (the dictate decisions: click-again
-								// or Esc) — stopPropagation claims it (keyboard wave
-								// A) so the window chain doesn't also abort a turn.
-								if (e.key === "Escape" && onEscape) {
-									e.preventDefault();
-									e.stopPropagation();
-									controller?.claimEscape(e);
-									onEscape();
-									return;
-								}
-								// Chat convention: Enter submits, Shift+Enter is a newline;
-								// ⌘/Ctrl+Enter also submits (universal across the app).
-								if (e.key === "Enter" && (e.metaKey || e.ctrlKey || !e.shiftKey)) {
-									e.preventDefault();
-									submit();
-								}
-							}}
-							placeholder="Type your answer…"
-							className="field-sizing-content lh-input max-h-48 min-h-10 w-full resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
-						/>
-					) : (
-						<PathInput
-							ref={thinkingRef}
-							value={thinking}
-							onValueChange={(value) => {
-								thinkingTextRef.current = value;
-								setThinking(value);
-							}}
-							onKeyDown={(e) => {
-								if (!isInteractionScopeEligible(e.currentTarget, controller)) return;
-								// Esc ends dictation (the dictate decisions: click-again
-								// or Esc) — stopPropagation claims it (keyboard wave
-								// A) so the window chain doesn't also abort a turn.
-								if (e.key === "Escape" && onEscape) {
-									e.preventDefault();
-									e.stopPropagation();
-									controller?.claimEscape(e);
-									onEscape();
-									return;
-								}
-								// THE STANDARD CHORD (owner round 5, 2026-10-05): Enter
-								// submits, Shift+Enter is a newline, ⌘/Ctrl+Enter works
-								// too — identical to the practice dock and the composer.
-								if (e.key === "Enter" && (!e.shiftKey || e.metaKey || e.ctrlKey)) {
-									e.preventDefault();
-									submit();
-								}
-							}}
-							placeholder="Why this answer? Whatever comes to mind."
-							className={cn(
-								"field-sizing-content lh-input max-h-48 w-full resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground/70",
-								// Phase-scaled prominence: teaching invites depth,
-								// probing stays quick.
-								phase === "teach" ? "min-h-[4.5rem]" : "min-h-10",
-							)}
-						/>
-					)}
-					<div className="flex items-center justify-between gap-2 p-1">
-						<span aria-hidden className="pl-1.5 text-xs text-muted-foreground">
-							{compactionRunning ? "compacting session…" : "↵ submits · ⇧↵ newline"}
-						</span>
+				<QuestionResponse
+					testId={qd.mode === "text" ? "answer-field" : "thinking-field"}
+					label={qd.mode === "text" ? "Your answer" : "Your thinking"}
+					compacting={compactionRunning}
+					actions={
 						<Button
 							type="submit"
 							disabled={!canSubmit || compactionRunning || preparing}
-							className="ml-auto h-9 rounded-[6px] px-3.5 text-sm font-medium"
+							className="h-9 rounded-[6px] px-3.5 text-sm font-medium"
 						>
 							Submit answer
 						</Button>
-					</div>
-				</div>
+					}
+				>
+					<PathInput
+						ref={qd.mode === "text" ? undefined : thinkingRef}
+						value={qd.mode === "text" ? text : thinking}
+						onValueChange={(value) => {
+							if (qd.mode === "text") {
+								answerTextRef.current = value;
+								setText(value);
+							} else {
+								thinkingTextRef.current = value;
+								setThinking(value);
+							}
+						}}
+						onKeyDown={(e) => {
+							if (!isInteractionScopeEligible(e.currentTarget, controller)) return;
+							if (e.key === "Escape" && onEscape) {
+								e.preventDefault();
+								e.stopPropagation();
+								controller?.claimEscape(e);
+								onEscape();
+							} else if (e.key === "Enter" && (!e.shiftKey || e.metaKey || e.ctrlKey)) {
+								e.preventDefault();
+								submit();
+							}
+						}}
+						placeholder={qd.mode === "text" ? "Type your answer…" : "Why this answer? Whatever comes to mind."}
+						className={responseInput}
+					/>
+				</QuestionResponse>
 			</form>
 		</div>
 	);

@@ -131,9 +131,9 @@ jobs:
           NODE_ENV: test
           ELECTRON_RUN_AS_NODE: "1"
       - run: npm run build
-      # Check the fresh trace before any static copying/curation.
-      - run: node scripts/smoke-provider-runtime.mjs
       - run: node scripts/build-server.mjs
+      # The payload's dependency closure must load offline, confined to the payload.
+      - run: node scripts/smoke-provider-runtime.mjs
       - run: node scripts/smoke-server.mjs --electron
       - name: Validate macOS release secrets
         if: github.event_name == 'push' && runner.os == 'macOS'

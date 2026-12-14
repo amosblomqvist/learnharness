@@ -2,7 +2,7 @@ import React, { act, useCallback, useRef } from "react";
 import assert from "node:assert/strict";
 import { afterEach, it } from "node:test";
 import { createRoot, type Root } from "react-dom/client";
-import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
+import { RouterContext } from "../components/navigation.tsx";
 import { KeyboardShortcuts } from "../components/keyboard-shortcuts.tsx";
 import { formatBinding } from "../src/core/keyboard.ts";
 import { parseHTML } from "linkedom";
@@ -125,11 +125,11 @@ afterEach(async () => {
 });
 const get = (id: string) => document.querySelector<HTMLElement>(`[data-testid='${id}']`)!;
 function Shortcuts() {
-	const router = { bfcacheId: "keyboard-fixture", back() {}, forward() {}, refresh() {}, push() {}, replace() {}, prefetch() {} };
+	const router = { push() {} };
 	return (
-		<AppRouterContext.Provider value={router}>
+		<RouterContext.Provider value={router}>
 			<KeyboardShortcuts />
-		</AppRouterContext.Provider>
+		</RouterContext.Provider>
 	);
 }
 

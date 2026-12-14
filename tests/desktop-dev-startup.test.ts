@@ -86,7 +86,7 @@ describe("development server readiness", () => {
 				requests++;
 				respond = () => {
 					res.writeHead(500);
-					res.end("Next development error overlay");
+					res.end("Dev server error overlay");
 				};
 				started();
 			},

@@ -28,7 +28,6 @@ import {
 	setJobRespawn,
 	setTurnRunner,
 	settleSteers,
-	steerLiveChat,
 	unregisterLiveAgent,
 } from "./jobs.ts";
 import { runPiTurn } from "./pi/ui-stream.ts";
@@ -50,13 +49,7 @@ import { preparePluginProblemSubmission, requirePluginProblemTarget, type Proble
 import { providerKeyPresent } from "./keys.ts";
 import { CLAUDE_CODE_PROVIDER } from "../core/contracts/claude-code.ts";
 import { extractionEnabled, graphToolsEnabled, resolveConversationSpec, resolveRoleSpec } from "../core/settings-resolution.ts";
-import {
-	modelsNotConfigured,
-	providerKeyMissing as providerKeyMissingEnvelope,
-	ROLE_SLOT,
-	type ModelSlotName,
-	type ProviderKeyMissing,
-} from "../core/settings.ts";
+import { modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope, ROLE_SLOT, type ModelSlotName } from "../core/settings.ts";
 import { beginTurn, endTurn, isTurnRunning } from "./turn-liveness.ts";
 import { claimPreparingTurn, type TurnPreparation } from "./turn-preparation.ts";
 import { applyParkedDismissal } from "./dismissal-park.ts";
@@ -782,6 +775,7 @@ export async function handleChatInput(
 			});
 		let pendingSideBudgetError: Error | undefined;
 		const agentOpts: AgentBuildOptions = {
+			exerciseBoard: true,
 			pluginContributions,
 			engine,
 			callPurpose,

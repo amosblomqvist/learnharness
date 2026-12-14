@@ -19,13 +19,8 @@
 		"paths": {
 			"@/*": ["./*"]
 		},
-		"plugins": [
-			{
-				"name": "next"
-			}
-		],
 		"allowJs": true
 	},
-	"include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts", ".next/dev/types/**/*.ts"],
-	"exclude": ["node_modules", "dist", ".next"]
+	"include": ["**/*.ts", "**/*.tsx"],
+	"exclude": ["node_modules", "dist", "dist-client", "dist-server", "dist-native", ".cache"]
 }

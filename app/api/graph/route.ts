@@ -6,8 +6,6 @@ import { graphView } from "@/src/server";
  * session provenance, and per-session understanding observations.
  */
 
-export const dynamic = "force-dynamic";
-
 export async function GET() {
 	return Response.json(graphView());
 }

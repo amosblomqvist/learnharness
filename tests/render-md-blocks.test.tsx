@@ -41,7 +41,7 @@ describe("md-blocks — code", () => {
 	});
 
 	it("inline and fenced code share only the existing block background and border", () => {
-		const css = readFileSync("app/globals.css", "utf8");
+		const css = readFileSync("client/globals.css", "utf8");
 		const surface = css.match(/\[data-streamdown="inline-code"\],\s*\[data-streamdown="code-block"\]\s*\{([^}]+)\}/)?.[1];
 		assert.ok(surface, "both code paths share one surface rule");
 		assert.deepEqual(
@@ -165,7 +165,7 @@ describe("md-blocks — mermaid", () => {
 
 describe("md-blocks — tables", () => {
 	it("sizes tables to fit the column or their minimum content, rather than always taking max-content width", () => {
-		const css = readFileSync("app/globals.css", "utf8");
+		const css = readFileSync("client/globals.css", "utf8");
 		const rule = css.match(/\[data-streamdown="table"\]\s*\{([^}]+)\}/)?.[1]?.replace(/\/\*[\s\S]*?\*\//g, "");
 		assert.ok(rule);
 		assert.match(rule, /\bwidth:\s*fit-content\s*;/);

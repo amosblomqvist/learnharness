@@ -6,29 +6,20 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { NextRequest } from "next/server";
-import { proxy } from "../proxy.ts";
+import { createApp } from "../src/http/app.ts";
 import { browserAPIRefusal, browserHostAllowed, browserOnlyMode } from "../src/server/desktop-access.ts";
 
 const secret = "a".repeat(64);
 
-function withEnv<T>(values: Record<string, string | undefined>, run: () => T): T {
-	const saved = Object.fromEntries(Object.keys(values).map((key) => [key, process.env[key]]));
-	for (const [key, value] of Object.entries(values)) {
-		if (value === undefined) delete process.env[key];
-		else process.env[key] = value;
-	}
-	try {
-		return run();
-	} finally {
-		for (const [key, value] of Object.entries(saved)) {
-			if (value === undefined) delete process.env[key];
-			else process.env[key] = value;
-		}
-	}
+/** The Hono access gate in front of a stub /api route; resolves the status the client would see. */
+async function gate(
+	url: string,
+	init: { method?: string; headers?: Record<string, string> } = {},
+	env: Record<string, string | undefined> = {},
+): Promise<number> {
+	const route = { pattern: "/api/[...rest]", load: async () => ({ GET: () => new Response("ok"), POST: () => new Response("ok") }) };
+	return (await createApp({ routes: [route], env: () => env }).request(url, init)).status;
 }
-
-const browserEnv = { LH_DESKTOP_SERVER: undefined, LH_DESKTOP_API_SECRET: undefined, LH_ALLOWED_HOSTS: undefined };
 
 function request(url: string, init: { method?: string; headers?: Record<string, string> } = {}) {
 	return new Request(url, init);
@@ -117,51 +108,48 @@ describe("browser-only cross-site check", () => {
 	});
 });
 
-describe("proxy", () => {
+describe("access gate", () => {
 	it("applies the browser checks only when there is no desktop secret", () => {
 		assert.equal(browserOnlyMode({}), true);
 		assert.equal(browserOnlyMode({ LH_DESKTOP_SERVER: "1" }), false);
 		assert.equal(browserOnlyMode({ LH_DESKTOP_API_SECRET: secret }), false);
 	});
 
-	it("blocks cross-site writes and rebinding hosts in browser-only mode", () => {
-		withEnv(browserEnv, () => {
-			const csrf = proxy(
-				new NextRequest("http://localhost:3000/api/chats", {
-					method: "POST",
-					headers: { origin: "https://evil.example", "sec-fetch-site": "cross-site", "content-type": "text/plain" },
-				}),
-			);
-			assert.equal(csrf.status, 403);
-			assert.equal(proxy(new NextRequest("http://rebind.attacker.example:3000/api/settings")).status, 403);
-			const ok = proxy(
-				new NextRequest("http://localhost:3000/api/chats", {
-					method: "POST",
-					headers: { origin: "http://localhost:3000", "sec-fetch-site": "same-origin" },
-				}),
-			);
-			assert.equal(ok.headers.get("x-middleware-next"), "1");
-		});
+	it("blocks cross-site writes and rebinding hosts in browser-only mode", async () => {
+		assert.equal(
+			await gate("http://localhost:3000/api/chats", {
+				method: "POST",
+				headers: { origin: "https://evil.example", "sec-fetch-site": "cross-site", "content-type": "text/plain" },
+			}),
+			403,
+		);
+		assert.equal(await gate("http://rebind.attacker.example:3000/api/settings"), 403);
+		assert.equal(
+			await gate("http://localhost:3000/api/chats", {
+				method: "POST",
+				headers: { origin: "http://localhost:3000", "sec-fetch-site": "same-origin" },
+			}),
+			200,
+		);
 	});
 
-	it("keeps the desktop path unchanged: the secret decides, not Host or Origin", () => {
-		withEnv({ LH_DESKTOP_SERVER: "1", LH_DESKTOP_API_SECRET: secret, LH_ALLOWED_HOSTS: undefined }, () => {
-			const viaGateway = proxy(
-				new NextRequest("http://mymac.local:4747/api/chats", { method: "POST", headers: { "x-learnharness-desktop": secret } }),
-			);
-			assert.equal(viaGateway.headers.get("x-middleware-next"), "1");
-			assert.equal(proxy(new NextRequest("http://127.0.0.1:3000/api/chats", { method: "POST" })).status, 403);
-		});
+	it("keeps the desktop path unchanged: the secret decides, not Host or Origin", async () => {
+		const desktop = { LH_DESKTOP_SERVER: "1", LH_DESKTOP_API_SECRET: secret };
+		assert.equal(
+			await gate("http://mymac.local:4747/api/chats", { method: "POST", headers: { "x-learnharness-desktop": secret } }, desktop),
+			200,
+		);
+		assert.equal(await gate("http://127.0.0.1:3000/api/chats", { method: "POST" }, desktop), 403);
 	});
 });
 
 describe("package scripts", () => {
-	it("serve on loopback unless the developer passes a later -H", () => {
+	it("serve on loopback unless the developer passes a later -H (flags are read by src/http/args.ts)", () => {
 		const { scripts } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
 			scripts: { dev: string; start: string; "desktop:dev": string };
 		};
-		assert.match(scripts.dev, /^npm run plugins:build-core && npm run plugins:build-authoring && next dev -H localhost\b/);
-		assert.match(scripts.start, /^next start -H localhost\b/);
+		assert.match(scripts.dev, /^npm run plugins:build-core && npm run plugins:build-authoring && tsx src\/http\/dev\.ts$/);
+		assert.match(scripts.start, /^tsx src\/http\/server\.ts$/);
 		assert.match(scripts["desktop:dev"], /"npm run dev"/);
 	});
 });

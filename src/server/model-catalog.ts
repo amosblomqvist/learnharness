@@ -58,7 +58,6 @@ function connectionProviderIds(): string[] {
 		...NATIVE_SUBSCRIPTIONS.map((p) => p.logicalId),
 	];
 }
-import { settingsStore } from "../store/settings.ts";
 import { effectiveSettings } from "./stores.ts";
 import { providerKeyPresent } from "./keys.ts";
 import type { ChatSettings } from "../core/contracts/chat.ts";
@@ -72,6 +71,7 @@ import type {
 } from "../core/contracts/models.ts";
 import type { EffectiveModelSpec, EffectiveSlot } from "../core/settings-resolution.ts";
 import { AUTH_PROVIDER_KEYS, CUSTOM_PROVIDER } from "../core/auth-keys.ts";
+import { CODEX, codexPath } from "../agent/codex-cli.ts";
 import { claudeCodeAvailable } from "./claude-code-config.ts";
 import { CLAUDE_CODE_PROVIDER } from "../agent/claude-code/constants.ts";
 import {
@@ -173,6 +173,7 @@ export function catalogProviders(): CatalogProvider[] {
 	}))
 		.concat([
 			{ id: "chatgpt", envVar: "", keyPresent: chatGPTConnected() },
+			...(codexPath() ? [{ id: CODEX, envVar: "", keyPresent: true }] : []),
 			{ id: CLAUDE_CODE_PROVIDER, envVar: "", keyPresent: claudeCodeAvailable() },
 			...NATIVE_SUBSCRIPTIONS.map((p) => ({ id: p.logicalId, envVar: "", keyPresent: nativeSubscriptionConnected(p.providerId) })),
 			// The custom endpoint: a row only when usable (base URL set). keyPresent
@@ -205,7 +206,7 @@ export function toModelDto(model: Model<Api>): ModelDto {
 		input: [...model.input],
 		supportedLevels: getSupportedThinkingLevels(model),
 		cost:
-			model.provider === CLAUDE_CODE_PROVIDER || model.provider === CUSTOM_PROVIDER.id
+			[CODEX, CLAUDE_CODE_PROVIDER].includes(model.provider) || model.provider === CUSTOM_PROVIDER.id
 				? null
 				: {
 						input: model.cost.input,
@@ -213,8 +214,8 @@ export function toModelDto(model: Model<Api>): ModelDto {
 						cacheRead: model.cost.cacheRead,
 						cacheWrite: model.cost.cacheWrite,
 					},
-		contextWindow: model.provider === CLAUDE_CODE_PROVIDER ? null : model.contextWindow,
-		maxTokens: model.provider === CLAUDE_CODE_PROVIDER ? null : model.maxTokens,
+		contextWindow: [CODEX, CLAUDE_CODE_PROVIDER].includes(model.provider) ? null : model.contextWindow,
+		maxTokens: [CODEX, CLAUDE_CODE_PROVIDER].includes(model.provider) ? null : model.maxTokens,
 	};
 }
 
@@ -230,7 +231,7 @@ export function catalogContextLimits(): Map<string, number> {
 	const keyed = keyedProviderIds();
 	const index = new Map<string, number>();
 	for (const provider of piModels().getProviders()) {
-		if (!keyed.has(provider.id) || provider.id === CLAUDE_CODE_PROVIDER) continue;
+		if (!keyed.has(provider.id) || [CODEX, CLAUDE_CODE_PROVIDER].includes(provider.id)) continue;
 		for (const model of piModels().getModels(provider.id)) {
 			index.set(`${provider.id}:${model.id}`, model.contextWindow);
 		}

@@ -1,6 +1,6 @@
 import * as fs from "node:fs/promises";
-import path from "node:path";
 import { Worker } from "node:worker_threads";
+import { imageWorkerPath } from "../../../lib/bun-standalone.ts";
 import { createHash } from "node:crypto";
 import { resolveSourcePath } from "./fs-shared.ts";
 import { detectSupportedImageMimeType, detectSupportedImageMimeTypeFromFile, type ResizedImage } from "../image-processing/index.ts";
@@ -52,7 +52,7 @@ async function readBounded(absolute: string, signal?: AbortSignal): Promise<Uint
 
 async function normalize(bytes: Uint8Array, signal?: AbortSignal): Promise<ResizedImage> {
 	signal?.throwIfAborted();
-	const worker = new Worker(path.join(process.cwd(), "src/agent/image-processing/learner-image-worker.mjs"));
+	const worker = new Worker(imageWorkerPath("learner-image-worker.mjs"));
 	try {
 		return await new Promise((resolve, reject) => {
 			const abort = () => reject(signal?.reason ?? new Error("Operation aborted"));

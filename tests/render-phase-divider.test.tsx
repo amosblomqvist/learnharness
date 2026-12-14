@@ -1,11 +1,4 @@
-/**
- * Phase presentation render tests — the in-session face (components/
- * phase-divider.tsx), monochrome since the minimal-color round: the header
- * chip (label + the braille spinner in the old dot slot while a turn is in
- * flight) and the dotted transcript boundary rules. Same tsx classic-JSX
- * shim as render-cards.test.tsx. (Replaces the old part-level PlanDivider
- * tests.)
- */
+/** Phase labels and their placement in the transcript. */
 import React from "react";
 (globalThis as Record<string, unknown>).React = React;
 
@@ -36,7 +29,8 @@ describe("PhaseChip (header)", () => {
 		assert.ok(!html.includes("rounded-full"), "no pill curve");
 		assert.ok(!html.includes("border-border"), "no border chrome");
 		assert.ok(!html.includes("px-2"), "no pill padding");
-		assert.match(html, /class="[^"]*text-xs font-medium uppercase/, "the quiet flat label keeps its type treatment");
+		assert.match(html, /class="[^"]*text-xs font-medium/);
+		assert.ok(!html.includes("uppercase"), "phase labels use sentence case");
 	});
 
 	it("NEVER shows a working spinner — the pill's curve suits text, not glyph cells (owner, round 2)", () => {
@@ -47,19 +41,20 @@ describe("PhaseChip (header)", () => {
 });
 
 describe("PhaseDivider (transcript boundary)", () => {
-	it("the plan seam: monochrome dotted rules + node count", () => {
+	it("centers the plan label and node count without rules", () => {
 		const html = renderToStaticMarkup(<PhaseDivider phase="plan" nodeCount={3} />);
 		assert.ok(html.includes('data-testid="phase-divider-plan"'));
 		assert.match(html, /Plan · 3 nodes/);
-		assert.ok(html.includes("border-dotted"), "dotted rule");
-		assert.ok(html.includes("border-border"), "monochrome rule");
+		assert.ok(!html.includes("border-dotted"));
+		assert.ok(html.includes("justify-center"));
 		assert.ok(!html.includes("border-phase-"), "phase-colored rules are retired");
 	});
 
-	it("the teach seam: monochrome rule, no count", () => {
+	it("shows Teaching without rules or a count", () => {
 		const html = renderToStaticMarkup(<PhaseDivider phase="teach" />);
 		assert.ok(html.includes('data-testid="phase-divider-teach"'));
 		assert.match(html, /Teaching/);
+		assert.ok(!html.includes("border-dotted"));
 		assert.ok(!html.includes("border-phase-"));
 		assert.ok(!html.includes("text-phase-"));
 		assert.ok(!html.includes("nodes"));

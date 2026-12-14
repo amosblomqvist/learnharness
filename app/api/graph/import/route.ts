@@ -31,8 +31,6 @@ import {
 import { FormBodyLimitError, readBoundedFormData } from "@/lib/bounded-form-data.ts";
 import { emit, ModelsNotConfiguredError, PROVIDER_KEY_MISSING_CODE, ProviderKeyMissingError, type EmissionStats } from "@/src/core";
 
-export const dynamic = "force-dynamic";
-
 interface ImportResult {
 	requestIndex: number;
 	outcome: "completed" | "failed" | "partial" | "aborted" | "busy";

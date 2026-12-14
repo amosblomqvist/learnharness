@@ -34,6 +34,25 @@ import type { AgentSettings } from "../src/core/settings.ts";
 describe("AgentBuildOptions.toolToggles (the P2 bridge)", () => {
 	const toolNames = (agent: { state: { tools: Array<{ name: string }> } }) => agent.state.tools.map((t) => t.name).sort();
 
+	it("pairs exercise design guidance with the available board tools in assessment and teaching", () => {
+		const chatId = chatStore.createChat("Exercise design").id;
+		const ctx: ProberToolContext = { chatId, chatStore, deliver: () => {}, jobStore, spawn: () => {} };
+		const opts = { engine: fauxEngine(), chatId, exerciseBoard: true };
+		for (const agent of [createProberAgent(ctx, opts), createTeacherAgent(undefined, opts)]) {
+			assert.match(agent.state.systemPrompt, /Design the exercise before choosing a tool/);
+			assert.match(agent.state.systemPrompt, /Interaction patterns/);
+			assert.match(agent.state.systemPrompt, /invent another interaction/);
+			for (const name of ["experience_preview", "experience", "simulation", "exercise_board"]) {
+				assert.ok(toolNames(agent).includes(name));
+			}
+		}
+		for (const override of [{ exerciseBoard: false }, { chatId: undefined }, { tools: {} }]) {
+			const agent = createTeacherAgent(undefined, { ...opts, ...override });
+			assert.doesNotMatch(agent.state.systemPrompt, /Design the exercise before choosing a tool|Interaction patterns/);
+			assert.ok(!toolNames(agent).includes("experience_preview"));
+		}
+	});
+
 	it("flows into the teacher's registry: a job-tool delta is a no-op on the bare set", () => {
 		// No ctx → bare agent: quiz/ask only. A job-tool delta names tools
 		// that don't exist there — the bridge must not crash on it.

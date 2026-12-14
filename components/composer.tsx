@@ -1,21 +1,14 @@
 "use client";
 
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { ArrowRightIcon, CornerDownLeftIcon, SquareIcon } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { ArrowRightIcon } from "lucide-react";
+import { PromptInputSubmit } from "@/components/ai-elements/prompt-input";
 import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
+import { InputGroupAddon, InputGroupButton } from "@/components/ui/input-group";
 
-/**
- * The chat composer — content row ONLY (the persistent rounded shell lives in
- * the chat view's overlay, so the shell can later morph chat → question
- * without remounting).
- *
- * Corner-radius math (concentric with the shell): shell rounded-2xl (16px) −
- * row padding p-1.5 (6px) = button rounded-[10px] = 25% of the 40px button.
- */
 /** What one Enter press does, in precedence order: stop a busy stream,
  *  otherwise send the message, otherwise — practice sessions only — fire
  *  the next-problem signal while the between-problems pause is live
@@ -124,6 +117,7 @@ export function Composer({
 	onNext,
 	defaultDropTarget = true,
 	fileInsertion = true,
+	sendLabel = "Send",
 }: {
 	busy: boolean;
 	value: string;
@@ -152,10 +146,11 @@ export function Composer({
 	/** Neutral plugin composers opt out without changing core defaults. */
 	defaultDropTarget?: boolean;
 	fileInsertion?: boolean;
+	sendLabel?: string;
 }) {
 	const controller = useOptionalInteractionLayers();
+	const action = enterAction({ busy, canSend, nextProblem });
 	const act = () => {
-		const action = enterAction({ busy, canSend, nextProblem });
 		if (action === "stop") onStop();
 		else if (action === "send") onSend();
 		else if (action === "next") onNext?.();
@@ -173,6 +168,7 @@ export function Composer({
 		>
 			<PathInput
 				ref={editorRef}
+				data-slot="input-group-control"
 				value={value}
 				onValueChange={onChange}
 				defaultDropTarget={defaultDropTarget}
@@ -200,48 +196,31 @@ export function Composer({
 				}}
 				placeholder={placeholder}
 				autoFocus={autoFocus}
-				className="field-sizing-content lh-input max-h-48 min-h-10 flex-1 resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
+				className="field-sizing-content font-sans text-base leading-5 max-h-48 min-h-10 flex-1 resize-none bg-transparent px-2.5 py-2.5 outline-none placeholder:text-muted-foreground"
 			/>
-			<AttachFilesButton editorRef={editorRef} />
-			{/* The button follows the text (owner report 2026-10-03): while
-				 a turn runs WITH text typed it stays the SEND affordance
-				 (click = steer — steering must be clickable, not Enter-only);
-				 only an empty composer morphs it to Stop. ESC keeps its
-				 confirm-popup abort in every state, so stop is never
-				 unreachable. No tooltip — the ↵ glyph is the affordance
-				 (owner, subtlety round 2026-09-25).
-
-				 THE NEXT MORPH (owner round 16 refinement, 2026-10-06): an
-				 empty composer in the practice pause morphs the button into
-				 a wide green NEXT PROBLEM — the affordance IS the button
-				 (click and Enter share one lane), and typing anything
-				 returns the regular send. The green is the app's correct-
-				 answer register (answered-card's success token). */}
-			{nextProblem && !busy && !canSend ? (
-				<button
-					type="submit"
-					data-testid="next-problem-button"
-					aria-label="Next problem"
-					className="flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-[10px] bg-success px-4 font-ui text-xs font-medium uppercase tracking-wide text-background transition-colors hover:bg-success/85"
-				>
-					Next problem
-					<ArrowRightIcon className="size-4" />
-				</button>
-			) : (
-				<button
-					type="submit"
-					aria-label={busy && !canSend ? "Stop" : "Send"}
-					disabled={!busy && !canSend}
-					className={cn(
-						"flex size-10 shrink-0 items-center justify-center rounded-[10px] transition-colors",
-						busy && !canSend
-							? "bg-secondary text-foreground hover:bg-accent"
-							: "bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-40",
-					)}
-				>
-					{busy && !canSend ? <SquareIcon className="size-4" /> : <CornerDownLeftIcon className="size-5" />}
-				</button>
-			)}
+			<InputGroupAddon align="inline-end" className="gap-1.5 p-0">
+				{fileInsertion && <AttachFilesButton editorRef={editorRef} />}
+				{/* A draft steers a running turn. An empty field exposes Stop or Next. */}
+				{action === "next" ? (
+					<InputGroupButton
+						type="submit"
+						size="sm"
+						data-testid="next-problem-button"
+						aria-label="Next problem"
+						className="flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-[10px] bg-success px-4 font-ui text-xs font-medium text-background transition-colors hover:bg-success/85"
+					>
+						Next problem
+						<ArrowRightIcon className="size-4" />
+					</InputGroupButton>
+				) : (
+					<PromptInputSubmit
+						status={action === "stop" ? "streaming" : "ready"}
+						onStop={onStop}
+						sendLabel={sendLabel}
+						disabled={action === "none"}
+					/>
+				)}
+			</InputGroupAddon>
 		</form>
 	);
 }

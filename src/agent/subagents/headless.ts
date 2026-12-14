@@ -1,9 +1,10 @@
 import * as fs from "node:fs";
 import { createRequire } from "node:module";
 import * as path from "node:path";
-import { fileURLToPath } from "node:url";
+import { PATHS } from "../../../config.ts";
+import { bunStandalone } from "../../../lib/bun-standalone.ts";
 import type { PDFPageProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
-import { standardFontsDir } from "./pdf-ops";
+import { loadPdfjs, pdfDocumentOptions } from "./pdf-ops";
 import { svgImageSource } from "../../../lib/svg-image-source";
 
 /**
@@ -163,6 +164,8 @@ export function browserServiceSpawnEnv(env: Record<string, string | undefined>):
  *  (plain node) the electron package resolves to the dev binary path. */
 export function browserServiceBinary(): string | null {
 	if (process.versions.electron) return process.execPath;
+	// The native macOS app (Bun executable) has no Chromium: system Chrome only.
+	if (bunStandalone) return null;
 	try {
 		const req = createRequire(import.meta.url);
 		const p = req("electron") as unknown as string;
@@ -196,13 +199,7 @@ async function connectBrowserService(): Promise<ConnectedBrowserService | null> 
 		// Packaged: execPath runs the bundled app (flag reaches main.cjs).
 		// Dev: the bare electron binary needs the repo root as the app arg —
 		// flagless it would open Electron's default app instead of our shell.
-		const appArgs = process.versions.electron
-			? ["--browser-service"]
-			: [
-					// src/agent/subagents → repo root
-					path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", ".."),
-					"--browser-service",
-				];
+		const appArgs = process.versions.electron ? ["--browser-service"] : [PATHS.root, "--browser-service"];
 		proc = spawn(binary, appArgs, {
 			// Cast: the sanitizer is pure over a loose record; NODE_ENV is
 			// always present in a real process.env.
@@ -288,8 +285,14 @@ async function withBrowserPage<T>(fn: (page: import("puppeteer-core").Page) => P
 	helperPageChain = next.catch(() => {});
 	const result = await next;
 	if (result) return result.value;
+	return withSystemBrowserPage(fn, ["--no-sandbox"]);
+}
 
-	// Chrome fallback: per-job launch, close on the way out (old semantics).
+/** A fresh browser per exercise. Only the legacy fallback passes extra flags. */
+export async function withSystemBrowserPage<T>(
+	fn: (page: import("puppeteer-core").Page) => Promise<T>,
+	extraArgs: string[] = [],
+): Promise<T> {
 	const puppeteer = (await import("puppeteer-core")).default;
 	const executablePath = resolveChromeExecutablePath();
 	const browser = await puppeteer.launch({
@@ -297,7 +300,7 @@ async function withBrowserPage<T>(fn: (page: import("puppeteer-core").Page) => P
 		// Explicit path when we found one; otherwise let puppeteer resolve the
 		// system Chrome install itself via the "chrome" channel.
 		...(executablePath ? { executablePath } : { channel: "chrome" as const }),
-		args: ["--disable-gpu", "--no-sandbox", "--disable-dev-shm-usage"],
+		args: ["--disable-gpu", ...extraArgs, "--disable-dev-shm-usage"],
 	});
 	try {
 		const page = await browser.newPage();
@@ -332,9 +335,10 @@ class IsolatedPageCleanupError extends Error {}
 /** Load untrusted markup in memory with the request filter on. Cleanup first
  * retires the document under that same guard, then disables interception.
  * If retirement fails, leave the guard installed and discard the helper. */
-export async function loadIsolatedPage(page: IsolatedPage, html: string): Promise<() => Promise<void>> {
+export async function loadIsolatedPage(page: IsolatedPage, html: string, offline = false): Promise<() => Promise<void>> {
 	const onRequest = (request: import("puppeteer-core").HTTPRequest) => {
-		const decision = isIsolatedPageRequestAllowed(request.url()) ? request.continue() : request.abort("accessdenied");
+		const allowed = offline ? /^(about|data|blob):/.test(request.url()) : isIsolatedPageRequestAllowed(request.url());
+		const decision = allowed ? request.continue() : request.abort("accessdenied");
 		void decision.catch(() => {});
 	};
 	let retirement: Promise<void> | undefined;
@@ -655,12 +659,12 @@ async function renderPdfPages(pdfPath: string, pages: number[], opts: RenderPdfO
 	// that used to run in the Chrome shim tab; only the canvas host changed
 	// (Skia in-process instead of a DOM canvas). Text-side pdf tools never
 	// needed a browser; now renders don't either.
-	const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+	const pdfjs = await loadPdfjs();
 	const data = new Uint8Array(fs.readFileSync(path.resolve(pdfPath)));
 	// Standard-font data as a directory path (live-smoke finding 2026-09-19:
 	// without it pdfjs renders non-embedded standard fonts via fallback);
 	// verbosity 0 = errors only (JBIG2 noise on scanned PDFs).
-	const loadingTask = pdfjs.getDocument({ data, standardFontDataUrl: standardFontsDir(), verbosity: 0 });
+	const loadingTask = pdfjs.getDocument({ data, ...(await pdfDocumentOptions()) });
 	const doc = await loadingTask.promise;
 	try {
 		const out: RenderedPdfPage[] = [];

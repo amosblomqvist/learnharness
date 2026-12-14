@@ -2,7 +2,7 @@ import React, { act, useRef, useState } from "react";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { parseHTML } from "linkedom";
-import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
+import { RouterContext } from "../components/navigation.tsx";
 import { KeyboardShortcuts } from "../components/keyboard-shortcuts.tsx";
 import { createInteractionLayers } from "../components/interaction-layers.tsx";
 import { PluginQuestionDockContent } from "../components/plugin-question-dock.tsx";
@@ -269,11 +269,9 @@ async function fixture(
 				/>
 				<DictationBar dictation={dictation} disabled={!mic} />
 				{options.keyboard && (
-					<AppRouterContext.Provider
-						value={{ bfcacheId: "plugin-question-fixture", back() {}, forward() {}, refresh() {}, push() {}, replace() {}, prefetch() {} }}
-					>
+					<RouterContext.Provider value={{ push() {} }}>
 						<KeyboardShortcuts />
-					</AppRouterContext.Provider>
+					</RouterContext.Provider>
 				)}
 			</>
 		);
@@ -1181,17 +1179,20 @@ for (const change of ["question key", "reveal"] as const)
 		assert.equal(f.state.sent.length, 0);
 	});
 
-test("unrevealed check finishes reading speech before reveal, then shows disabled mic without opt-in", async () => {
+test("unrevealed check finishes reading speech before reveal, then hides the idle mic without opt-in", async () => {
 	const f = await fixture({ check: true });
 	assert.equal(f.state.mic, true);
 	assert.equal(f.state.mounts, 0, "no plugin slot runs before check reveal");
+	assert.equal(document.querySelector('[data-testid="dictation-toggle"]'), null);
 	await act(async () => {
-		f.dictation.toggle();
+		window.dispatchEvent(new window.Event("lh:kbd-toggle-dictation"));
 	});
 	await act(async () => {
 		f.socket.open();
 		f.socket.final("reading");
 	});
+	assert.ok(document.querySelector('[aria-label="Stop dictation"]'));
+	assert.ok(document.querySelector('[data-testid="dictation-meter"]'));
 	await act(async () => {
 		(document.querySelector('[data-testid="teach-check-reveal"]') as HTMLElement).click();
 	});
@@ -1206,9 +1207,7 @@ test("unrevealed check finishes reading speech before reveal, then shows disable
 	await f.render();
 	assert.equal(f.state.mic, false);
 	assert.ok(document.querySelector('[data-testid="reading-thinking-field"]'));
-	const mic = Array.from(document.querySelectorAll("button")).find((button) => button.textContent?.includes("Dictate"));
-	assert.ok(mic);
-	assert.equal(mic.hasAttribute("disabled"), true);
+	assert.equal(document.querySelector('[data-testid="dictation-toggle"]'), null);
 	await f.commandSubmit();
 	const input = f.state.sent[0]!;
 	if (input.type === "plugin-question-answer") {
@@ -1219,7 +1218,7 @@ test("unrevealed check finishes reading speech before reveal, then shows disable
 });
 
 for (const check of [false, true])
-	test(`healthy ${check ? "teach" : "probe"} thinking uses the native framed field without Dismiss`, async () => {
+	test(`healthy ${check ? "teach" : "probe"} thinking uses the full-width native field without Dismiss`, async () => {
 		const f = await fixture({ thinking: true, check });
 		if (check) {
 			f.state.reveal = false;
@@ -1228,40 +1227,25 @@ for (const check of [false, true])
 		}
 		const frame = document.querySelector<HTMLElement>('[data-testid="thinking-field"]')!;
 		assert.ok(frame);
-		for (const token of ["rounded-[10px]", "border", "border-border/70", "bg-background/60", "focus-within:border-primary/50"])
-			assert.ok(frame.classList.contains(token), token);
+		assert.doesNotMatch(frame.className, /rounded-|border|bg-/);
 		assert.equal(frame.parentElement?.tagName, "FORM");
-		for (const token of ["border-t", "border-border/60", "p-1.5"]) assert.ok(frame.parentElement?.classList.contains(token), token);
+		assert.doesNotMatch(frame.parentElement!.className, /border-t/);
 		const label = frame.firstElementChild!;
-		assert.equal(label.textContent?.toLowerCase(), "your thinking");
-		for (const token of ["px-2.5", "pt-2", "text-xs", "font-medium", "uppercase"]) assert.ok(label.classList.contains(token), token);
+		assert.equal(label.textContent, "Your thinking");
+		assert.equal(label.classList.contains("uppercase"), false);
+		for (const token of ["text-xs", "font-medium"]) assert.ok(label.classList.contains(token), token);
 		const input = frame.querySelector<HTMLElement>("[data-file-path-input]")!;
 		assert.ok(input);
 		assert.equal(input.getAttribute("data-placeholder"), "Your thinking");
-		for (const token of [
-			"field-sizing-content",
-			"lh-input",
-			"max-h-48",
-			"w-full",
-			"resize-none",
-			"bg-transparent",
-			"px-2.5",
-			"py-2",
-			"outline-none",
-			"placeholder:text-muted-foreground/70",
-			"min-h-10",
-		])
+		for (const token of ["lh-input", "max-h-48", "flex-1", "bg-transparent", "py-2", "min-h-9"])
 			assert.ok(input.classList.contains(token), token);
 		const submit = frame.querySelector<HTMLButtonElement>('button[type="submit"]')!;
 		assert.ok(submit);
 		assert.equal(submit.disabled, false);
 		assert.equal(submit.textContent, "Submit answer");
 		assert.equal(input.classList.contains("min-h-[4.5rem]"), false, "even teaching starts with the approved compact field");
-		const hint = submit.parentElement?.querySelector('span[aria-hidden="true"]')!;
-		assert.ok(hint);
-		assert.equal(hint.textContent, "↵ submits · ⇧↵ newline");
-		for (const token of ["pl-1.5", "text-xs", "text-muted-foreground"]) assert.ok(hint.classList.contains(token), token);
-		assert.ok(submit.parentElement?.classList.contains("p-1"));
+		assert.equal(input.parentElement, submit.parentElement);
+		assert.doesNotMatch(frame.textContent!, /↵ submits|⇧↵ newline/);
 		for (const token of ["ml-auto", "h-9", "rounded-[6px]", "px-3.5", "text-sm", "font-medium"])
 			assert.ok(submit.classList.contains(token), token);
 		assert.equal(document.getElementById("plugin-editor")?.closest("form"), null, "arbitrary plugin DOM stays outside the host form");
@@ -1272,7 +1256,7 @@ for (const check of [false, true])
 		assert.equal(f.state.dismissed, 0);
 	});
 
-test("framed PathInput preserves the thinking ref, typed draft and native editing keys", async () => {
+test("PathInput preserves the thinking ref, typed draft and native editing keys", async () => {
 	const f = await fixture({ thinking: true });
 	const input = document.querySelector<HTMLElement>('[data-testid="thinking-field"] [data-file-path-input]')!;
 	// linkedom does not implement the browser's isContentEditable getter.

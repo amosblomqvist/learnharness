@@ -49,474 +49,315 @@ import { parseFileAccessSettings } from "../core/file-access.ts";
 /** Parsed-or-rejected — `ok: false` carries the 400's error message. */
 export type SettingsBodyResult<T> = { ok: true; settings: T } | { ok: false; error: string };
 
-export function parseSettingsBody(body: unknown): SettingsBodyResult<ChatSettings> {
-	if (!body || typeof body !== "object" || Array.isArray(body)) {
-		return { ok: false, error: "Invalid JSON body" };
+/** Section parsers throw Reject on the first bad field; parse() turns it into the 400 result.
+ *  Replace-whole, strict on every known field, unknown keys dropped. */
+class Reject extends Error {}
+function must(ok: unknown, message: string): asserts ok {
+	if (!ok) throw new Reject(message);
+}
+type Rec = Record<string, unknown>;
+const isRec = (v: unknown): v is Rec => !!v && typeof v === "object" && !Array.isArray(v);
+const recOf = (v: unknown, message: string): Rec => {
+	must(isRec(v), message);
+	return v as Rec;
+};
+const isInt = (v: unknown, min: number, max = Infinity): v is number =>
+	typeof v === "number" && Number.isInteger(v) && v >= min && v <= max;
+function parse<T>(body: unknown, fill: (raw: Rec) => T): SettingsBodyResult<T> {
+	if (!isRec(body)) return { ok: false, error: "Invalid JSON body" };
+	try {
+		return { ok: true, settings: fill(body) };
+	} catch (error) {
+		if (error instanceof Reject) return { ok: false, error: error.message };
+		throw error;
 	}
-	const raw = body as {
-		model?: { provider?: unknown; id?: unknown };
-		thinkingLevel?: unknown;
-	};
-	const settings: ChatSettings = {};
-	if (raw.model !== undefined) {
-		if (typeof raw.model !== "object" || raw.model === null || typeof raw.model.provider !== "string" || typeof raw.model.id !== "string") {
-			return { ok: false, error: "model must be {provider, id}" };
+}
+/** Copy each present field of `keys` to `out`, requiring a boolean. */
+function copyBooleans(raw: Rec, out: object, keys: readonly string[], suffix = "a boolean"): void {
+	for (const key of keys)
+		if (raw[key] !== undefined) {
+			must(typeof raw[key] === "boolean", `${key} must be ${suffix}`);
+			(out as Rec)[key] = raw[key];
 		}
-		settings.model = { provider: raw.model.provider, id: raw.model.id };
-	}
-	if (raw.thinkingLevel !== undefined) {
-		if (typeof raw.thinkingLevel !== "string") {
-			return { ok: false, error: "thinkingLevel must be a string" };
-		}
-		settings.thinkingLevel = raw.thinkingLevel as ThinkingLevel;
-	}
-	// Wave 7 killed the graph-context injection (owner: zero configuration
-	// beyond chat models — the prober reads its map through tools now); its
-	// budget dial is gone with it. A stale client sending the old key has
-	// it silently dropped here (forward-compatible, like any unknown key).
-	return { ok: true, settings };
+}
+const oneOf = (list: readonly string[], key: string, kind: string): void =>
+	must(list.includes(key), `unknown ${kind} "${key}" (supported: ${list.join(", ")})`);
+/** A {provider, id} model pair, or undefined when absent. */
+function modelPair(value: unknown, message: string): { provider: string; id: string } | undefined {
+	if (value === undefined) return undefined;
+	const m = value as { provider?: unknown; id?: unknown } | null;
+	must(typeof m === "object" && m !== null && typeof m.provider === "string" && typeof m.id === "string", message);
+	return { provider: m!.provider as string, id: m!.id as string };
+}
+/** A finite number floored, at or above `floor`. */
+function flooredAtLeast(value: unknown, name: string, floor: number, why: string): number {
+	must(typeof value === "number" && Number.isFinite(value), `${name} must be a number`);
+	const floored = Math.floor(value as number);
+	must(floored >= floor, `${name} must be at least ${floor} (${why})`);
+	return floored;
 }
 
-// ─── Section parsers (settings-storage wave, 2026-09-19) ────────────────────
-// One parser per settings.json section; the route maps the URL section to
-// its parser via SETTINGS_SECTIONS below. Same discipline as
-// parseSettingsBody: strict on every known field (a bad type/shape is a
-// 400, never a silent clamp/drop), unknown keys dropped.
-
-function asRecord(body: unknown): Record<string, unknown> | null {
-	if (!body || typeof body !== "object" || Array.isArray(body)) return null;
-	return body as Record<string, unknown>;
+export function parseSettingsBody(body: unknown): SettingsBodyResult<ChatSettings> {
+	return parse(body, (raw) => {
+		const settings: ChatSettings = {};
+		const model = modelPair(raw.model, "model must be {provider, id}");
+		if (model) settings.model = model;
+		if (raw.thinkingLevel !== undefined) {
+			must(typeof raw.thinkingLevel === "string", "thinkingLevel must be a string");
+			settings.thinkingLevel = raw.thinkingLevel as ThinkingLevel;
+		}
+		return settings;
+	});
 }
 
 /** general: { autoUpdate?: boolean } */
-export function parseGeneralSettingsBody(body: unknown): SettingsBodyResult<GeneralSettings> {
-	const raw = asRecord(body);
-	if (!raw) return { ok: false, error: "Invalid JSON body" };
-	const settings: GeneralSettings = {};
-	if (raw.autoUpdate !== undefined) {
-		if (typeof raw.autoUpdate !== "boolean") {
-			return { ok: false, error: "autoUpdate must be a boolean" };
-		}
-		settings.autoUpdate = raw.autoUpdate;
-	}
-	return { ok: true, settings };
-}
+export const parseGeneralSettingsBody = (body: unknown): SettingsBodyResult<GeneralSettings> =>
+	parse(body, (raw) => {
+		const settings: GeneralSettings = {};
+		copyBooleans(raw, settings, ["autoUpdate"]);
+		return settings;
+	});
 
 /** claudeCode: explicit app-wide opt-in. Empty section resets to off. */
-export function parseClaudeCodeSettingsBody(body: unknown): SettingsBodyResult<{ enabled?: boolean }> {
-	const raw = asRecord(body);
-	if (!raw) return { ok: false, error: "Invalid JSON body" };
-	if (raw.enabled === undefined) return { ok: true, settings: {} };
-	if (typeof raw.enabled !== "boolean") return { ok: false, error: "enabled must be a boolean" };
-	return { ok: true, settings: { enabled: raw.enabled } };
-}
+export const parseClaudeCodeSettingsBody = (body: unknown): SettingsBodyResult<{ enabled?: boolean }> =>
+	parse(body, (raw) => {
+		const settings: { enabled?: boolean } = {};
+		copyBooleans(raw, settings, ["enabled"]);
+		return settings;
+	});
 
-/** agent.models: only the six known background roles; each override's
- *  fields mirror ChatSettings (model pair + independent thinkingLevel). */
-function parseRoleOverride(value: unknown, role: string): { ok: true; override: RoleModelOverride } | { ok: false; error: string } {
-	const raw = asRecord(value);
-	if (!raw) return { ok: false, error: `${role} must be an object` };
+/** agent.models: only the known background roles; each override's fields mirror ChatSettings. */
+function parseRoleOverride(value: unknown, role: string): RoleModelOverride {
+	const raw = recOf(value, `${role} must be an object`);
 	const override: RoleModelOverride = {};
-	if (raw.model !== undefined) {
-		if (
-			typeof raw.model !== "object" ||
-			raw.model === null ||
-			typeof (raw.model as Record<string, unknown>).provider !== "string" ||
-			typeof (raw.model as Record<string, unknown>).id !== "string"
-		) {
-			return { ok: false, error: `${role}.model must be {provider, id}` };
-		}
-		override.model = {
-			provider: (raw.model as { provider: string }).provider,
-			id: (raw.model as { id: string }).id,
-		};
-	}
+	const model = modelPair(raw.model, `${role}.model must be {provider, id}`);
+	if (model) override.model = model;
 	if (raw.thinkingLevel !== undefined) {
-		if (typeof raw.thinkingLevel !== "string") {
-			return { ok: false, error: `${role}.thinkingLevel must be a string` };
-		}
+		must(typeof raw.thinkingLevel === "string", `${role}.thinkingLevel must be a string`);
 		override.thinkingLevel = raw.thinkingLevel as ThinkingLevel;
 	}
-	return { ok: true, override };
+	return override;
 }
 
-/** A boolean map (tools / prompts switches): every value must be boolean. */
-function parseBooleanMap(value: unknown, field: string): { map?: Record<string, boolean>; error?: string } {
-	if (value === undefined) return {};
-	const raw = asRecord(value);
-	if (!raw) return { error: `${field} must be an object` };
+/** A boolean map (tools / prompts / expandByDefault switches): every value must be boolean. */
+function parseBooleanMap(value: unknown, field: string, check?: (key: string) => void): Record<string, boolean> {
 	const out: Record<string, boolean> = {};
-	for (const [key, entry] of Object.entries(raw)) {
-		if (typeof entry !== "boolean") return { error: `${field}.${key} must be a boolean` };
+	for (const [key, entry] of Object.entries(recOf(value, `${field} must be an object`))) {
+		check?.(key);
+		must(typeof entry === "boolean", `${field}.${key} must be a boolean`);
 		out[key] = entry;
 	}
-	return { map: out };
+	return out;
 }
 
-/** agent: { workerRequestConcurrency?, models?, tools?, prompts? } — model/thinking validity against
- *  the catalog is checked by the route (validateChatSettings discipline);
- *  prompt switch-on membership is checked by the route (needs the store). */
+/** agent: { workerRequestConcurrency?, models?, tools?, prompts?, search?, graphTools?, fileAccess? } — model/thinking
+ *  validity against the catalog and prompt switch-on membership are the route's checks. */
 export function parseAgentSettingsBody(body: unknown): SettingsBodyResult<AgentSettings> {
-	const raw = asRecord(body);
-	if (!raw) return { ok: false, error: "Invalid JSON body" };
-	const settings: AgentSettings = {};
-	if (raw.workerRequestConcurrency !== undefined) {
-		if (
-			typeof raw.workerRequestConcurrency !== "number" ||
-			!Number.isSafeInteger(raw.workerRequestConcurrency) ||
-			raw.workerRequestConcurrency <= 0
-		) {
-			return { ok: false, error: "workerRequestConcurrency must be a positive, safely representable whole number" };
+	return parse(body, (raw) => {
+		const settings: AgentSettings = {};
+		if (raw.workerRequestConcurrency !== undefined) {
+			must(
+				isInt(raw.workerRequestConcurrency, 1) && Number.isSafeInteger(raw.workerRequestConcurrency),
+				"workerRequestConcurrency must be a positive, safely representable whole number",
+			);
+			settings.workerRequestConcurrency = raw.workerRequestConcurrency as number;
 		}
-		settings.workerRequestConcurrency = raw.workerRequestConcurrency;
-	}
-	if (raw.models !== undefined) {
-		const models = asRecord(raw.models);
-		if (!models) return { ok: false, error: "models must be an object" };
-		const known = BACKGROUND_MODEL_ROLES as readonly string[];
-		const parsed: NonNullable<AgentSettings["models"]> = {};
-		for (const [role, value] of Object.entries(models)) {
-			if (!known.includes(role)) {
-				return { ok: false, error: `unknown role "${role}" (supported: ${known.join(", ")})` };
+		if (raw.models !== undefined) {
+			const parsed: NonNullable<AgentSettings["models"]> = {};
+			for (const [role, value] of Object.entries(recOf(raw.models, "models must be an object"))) {
+				oneOf(BACKGROUND_MODEL_ROLES, role, "role");
+				const override = parseRoleOverride(value, role);
+				if (Object.keys(override).length) parsed[role as BackgroundModelRole] = override;
 			}
-			const override = parseRoleOverride(value, role);
-			if (!override.ok) return { ok: false, error: override.error };
-			if (Object.keys(override.override).length) parsed[role as BackgroundModelRole] = override.override;
+			if (Object.keys(parsed).length) settings.models = parsed;
 		}
-		if (Object.keys(parsed).length) settings.models = parsed;
-	}
-	const tools = parseBooleanMap(raw.tools, "tools");
-	if (tools.error) return { ok: false, error: tools.error };
-	if (tools.map) {
-		// Unknown tool keys are rejected at WRITE time (user decision
-		// 2026-09-19): the delta is inert while unread, but once the bridge
-		// honors it a persisted bogus key would drift. The writable set is
-		// the job tools + the quizzing-mechanics switch (explain, owner
-		// 2026-09-27). The read-side sanitizer stays lenient for
-		// forward-compat.
-		const supported = WRITABLE_TOOL_KEYS as readonly string[];
-		for (const key of Object.keys(tools.map)) {
-			if (!supported.includes(key)) {
-				return { ok: false, error: `unknown tool "${key}" (supported: ${supported.join(", ")})` };
+		// Unknown tool keys are rejected at WRITE time: once the bridge honors a persisted bogus key it would drift.
+		if (raw.tools !== undefined) settings.tools = parseBooleanMap(raw.tools, "tools", (key) => oneOf(WRITABLE_TOOL_KEYS, key, "tool"));
+		if (raw.prompts !== undefined) settings.prompts = parseBooleanMap(raw.prompts, "prompts");
+		if (raw.search !== undefined) {
+			const search = recOf(raw.search, "search must be an object");
+			if (search.engine !== undefined) {
+				must(isSearchEngineId(search.engine), `search.engine must be ${SEARCH_ENGINES.map((engine) => `"${engine.id}"`).join(", ")}`);
+				settings.search = { engine: search.engine as never };
 			}
 		}
-		settings.tools = tools.map;
-	}
-	const prompts = parseBooleanMap(raw.prompts, "prompts");
-	if (prompts.error) return { ok: false, error: prompts.error };
-	if (prompts.map) settings.prompts = prompts.map;
-	if (raw.search !== undefined) {
-		const search = asRecord(raw.search);
-		if (!search) return { ok: false, error: "search must be an object" };
-		if (search.engine !== undefined) {
-			if (!isSearchEngineId(search.engine)) {
-				return { ok: false, error: `search.engine must be ${SEARCH_ENGINES.map((engine) => `"${engine.id}"`).join(", ")}` };
-			}
-			settings.search = { engine: search.engine };
+		// Prober graph tools: object shape only; `enabled` boolean when present. Absent = ON.
+		if (raw.graphTools !== undefined) {
+			const graphTools = recOf(raw.graphTools, "graphTools must be an object");
+			must(graphTools.enabled === undefined || typeof graphTools.enabled === "boolean", "graphTools.enabled must be a boolean");
+			settings.graphTools = graphTools.enabled === undefined ? {} : { enabled: graphTools.enabled as boolean };
 		}
-	}
-	// Prober graph tools (wave 7, owner ruling 2026-09-23): an agent-section
-	// subsection, not a tool-toggles key — the mechanism is agent capability
-	// (tool registration), the subject is the graph. Strict write side:
-	// object shape only; `enabled` boolean when present. Absent = ON.
-	if (raw.graphTools !== undefined) {
-		const graphTools = asRecord(raw.graphTools);
-		if (!graphTools) return { ok: false, error: "graphTools must be an object" };
-		if (graphTools.enabled !== undefined && typeof graphTools.enabled !== "boolean") {
-			return { ok: false, error: "graphTools.enabled must be a boolean" };
+		if (raw.fileAccess !== undefined) {
+			const parsed = parseFileAccessSettings(raw.fileAccess);
+			if (!parsed.ok) throw new Reject(parsed.error);
+			must(
+				!parsed.settings.folders.some((folder) => folder !== "~" && !folder.startsWith("~/") && !path.isAbsolute(folder)),
+				"fileAccess.folders must be absolute on the server filesystem (or start with ~/)",
+			);
+			settings.fileAccess = parsed.settings;
 		}
-		settings.graphTools = graphTools.enabled === undefined ? {} : { enabled: graphTools.enabled };
-	}
-	if (raw.fileAccess !== undefined) {
-		const parsed = parseFileAccessSettings(raw.fileAccess);
-		if (!parsed.ok) return parsed;
-		if (parsed.settings.folders.some((folder) => folder !== "~" && !folder.startsWith("~/") && !path.isAbsolute(folder))) {
-			return { ok: false, error: "fileAccess.folders must be absolute on the server filesystem (or start with ~/)" };
-		}
-		settings.fileAccess = parsed.settings;
-	}
-	return { ok: true, settings };
+		return settings;
+	});
 }
 
 /** A hex-or-null color field (appearance colors): null = default. */
-function parseHexOrNull(value: unknown, field: string): { color?: string | null; error?: string } {
-	if (value === null) return { color: null };
-	if (typeof value !== "string" || !isHexColor(value)) {
-		return { error: `${field} must be a #hex color or null` };
-	}
-	return { color: value };
+function hexOrNull(value: unknown, field: string): string | null {
+	if (value === null) return null;
+	must(typeof value === "string" && isHexColor(value), `${field} must be a #hex color or null`);
+	return value as string;
 }
 
-/** appearance: { theme?, background?, colors?, fontFamily?,
- *  proseFontSize?, codeLigatures?, sessionNameSerif?, compactSessionList?, mdRendering?,
- *  expandByDefault? } —
- *  `theme` is shape-checked here (slug); whether it EXISTS is the route's check. */
+/** appearance: theme (shape-checked; existence is the route's check), colors, fonts, switches, mdRendering, expandByDefault. */
 export function parseAppearanceSettingsBody(body: unknown): SettingsBodyResult<AppearanceSettings> {
-	const raw = asRecord(body);
-	if (!raw) return { ok: false, error: "Invalid JSON body" };
-	const settings: AppearanceSettings = {};
-	if (raw.theme !== undefined) {
-		if (!isThemeId(raw.theme)) return { ok: false, error: "theme must be a theme id (lowercase slug)" };
-		settings.theme = raw.theme;
-	}
-	if (raw.background !== undefined) {
-		const parsed = parseHexOrNull(raw.background, "background");
-		if (parsed.error) return { ok: false, error: parsed.error };
-		settings.background = parsed.color ?? null;
-	}
-	if (raw.colors !== undefined) {
-		const colors = asRecord(raw.colors);
-		if (!colors) return { ok: false, error: "colors must be an object" };
-		const out: AppearanceColorOverrides = {};
-		for (const [key, value] of Object.entries(colors)) {
-			if (!(COLOR_OVERRIDE_KEYS as readonly string[]).includes(key)) {
-				return { ok: false, error: `unknown color "${key}" (supported: ${COLOR_OVERRIDE_KEYS.join(", ")})` };
+	return parse(body, (raw) => {
+		const settings: AppearanceSettings = {};
+		if (raw.theme !== undefined) {
+			must(isThemeId(raw.theme), "theme must be a theme id (lowercase slug)");
+			settings.theme = raw.theme as string;
+		}
+		if (raw.background !== undefined) settings.background = hexOrNull(raw.background, "background");
+		if (raw.colors !== undefined) {
+			const out: AppearanceColorOverrides = {};
+			for (const [key, value] of Object.entries(recOf(raw.colors, "colors must be an object"))) {
+				oneOf(COLOR_OVERRIDE_KEYS, key, "color");
+				out[key as ColorOverrideKey] = hexOrNull(value, `colors.${key}`);
 			}
-			const parsed = parseHexOrNull(value, `colors.${key}`);
-			if (parsed.error) return { ok: false, error: parsed.error };
-			out[key as ColorOverrideKey] = parsed.color ?? null;
+			settings.colors = out;
 		}
-		settings.colors = out;
-	}
-	if (raw.fontFamily !== undefined) {
-		if (raw.fontFamily !== null && (typeof raw.fontFamily !== "string" || !raw.fontFamily.trim())) {
-			return { ok: false, error: "fontFamily must be a non-empty string or null" };
+		if (raw.fontFamily !== undefined) {
+			must(
+				raw.fontFamily === null || (typeof raw.fontFamily === "string" && raw.fontFamily.trim()),
+				"fontFamily must be a non-empty string or null",
+			);
+			settings.fontFamily = raw.fontFamily as string | null;
 		}
-		settings.fontFamily = raw.fontFamily as string | null;
-	}
-	if (raw.proseFontSize !== undefined) {
-		if (typeof raw.proseFontSize !== "number" || !Number.isInteger(raw.proseFontSize) || raw.proseFontSize < 12 || raw.proseFontSize > 24) {
-			return { ok: false, error: "proseFontSize must be an integer between 12 and 24" };
+		if (raw.proseFontSize !== undefined) {
+			must(isInt(raw.proseFontSize, 12, 24), "proseFontSize must be an integer between 12 and 24");
+			settings.proseFontSize = raw.proseFontSize as number;
 		}
-		settings.proseFontSize = raw.proseFontSize;
-	}
-	if (raw.codeLigatures !== undefined) {
-		if (typeof raw.codeLigatures !== "boolean") {
-			return { ok: false, error: "codeLigatures must be a boolean" };
+		copyBooleans(raw, settings, ["codeLigatures", "sessionNameSerif", "compactSessionList"]);
+		if (raw.transcriptMaxWidth !== undefined) {
+			must(
+				isTranscriptMaxWidth(raw.transcriptMaxWidth),
+				`transcriptMaxWidth must be an even integer between ${TRANSCRIPT_WIDTH_MIN_REM} and ${TRANSCRIPT_WIDTH_MAX_REM} (rem) or null for Full`,
+			);
+			settings.transcriptMaxWidth = raw.transcriptMaxWidth;
 		}
-		settings.codeLigatures = raw.codeLigatures;
-	}
-	if (raw.sessionNameSerif !== undefined) {
-		if (typeof raw.sessionNameSerif !== "boolean") {
-			return { ok: false, error: "sessionNameSerif must be a boolean" };
-		}
-		settings.sessionNameSerif = raw.sessionNameSerif;
-	}
-	if (raw.compactSessionList !== undefined) {
-		if (typeof raw.compactSessionList !== "boolean") {
-			return { ok: false, error: "compactSessionList must be a boolean" };
-		}
-		settings.compactSessionList = raw.compactSessionList;
-	}
-	if (raw.transcriptMaxWidth !== undefined) {
-		if (!isTranscriptMaxWidth(raw.transcriptMaxWidth)) {
-			return {
-				ok: false,
-				error: `transcriptMaxWidth must be an even integer between ${TRANSCRIPT_WIDTH_MIN_REM} and ${TRANSCRIPT_WIDTH_MAX_REM} (rem); omit it for Full`,
-			};
-		}
-		settings.transcriptMaxWidth = raw.transcriptMaxWidth;
-	}
-	if (raw.adaptiveQuestions !== undefined) {
-		if (typeof raw.adaptiveQuestions !== "boolean") {
-			return { ok: false, error: "adaptiveQuestions must be a boolean" };
-		}
-		settings.adaptiveQuestions = raw.adaptiveQuestions;
-	}
-	if (raw.mdRendering !== undefined) {
-		const md = asRecord(raw.mdRendering);
-		if (!md) return { ok: false, error: "mdRendering must be an object" };
-		const rendering: NonNullable<AppearanceSettings["mdRendering"]> = {};
-		if (md.headingWeight !== undefined) {
-			if (typeof md.headingWeight !== "number" || !Number.isInteger(md.headingWeight) || md.headingWeight < 100 || md.headingWeight > 900) {
-				return { ok: false, error: "mdRendering.headingWeight must be an integer between 100 and 900" };
+		copyBooleans(raw, settings, ["adaptiveQuestions"]);
+		if (raw.mdRendering !== undefined) {
+			const md = recOf(raw.mdRendering, "mdRendering must be an object");
+			const rendering: NonNullable<AppearanceSettings["mdRendering"]> = {};
+			if (md.headingWeight !== undefined) {
+				must(isInt(md.headingWeight, 100, 900), "mdRendering.headingWeight must be an integer between 100 and 900");
+				rendering.headingWeight = md.headingWeight as number;
 			}
-			rendering.headingWeight = md.headingWeight;
+			for (const key of ["boldColor", "italicColor"] as const)
+				if (md[key] !== undefined) rendering[key] = hexOrNull(md[key], `mdRendering.${key}`);
+			if (Object.keys(rendering).length) settings.mdRendering = rendering;
 		}
-		if (md.boldColor !== undefined) {
-			const parsed = parseHexOrNull(md.boldColor, "mdRendering.boldColor");
-			if (parsed.error) return { ok: false, error: parsed.error };
-			rendering.boldColor = parsed.color ?? null;
+		if (raw.expandByDefault !== undefined) {
+			settings.expandByDefault = parseBooleanMap(raw.expandByDefault, "expandByDefault", (kind) =>
+				oneOf(DISCLOSURE_KINDS, kind, "expandByDefault kind"),
+			) as NonNullable<AppearanceSettings["expandByDefault"]>;
 		}
-		if (md.italicColor !== undefined) {
-			const parsed = parseHexOrNull(md.italicColor, "mdRendering.italicColor");
-			if (parsed.error) return { ok: false, error: parsed.error };
-			rendering.italicColor = parsed.color ?? null;
-		}
-		if (Object.keys(rendering).length) settings.mdRendering = rendering;
-	}
-	if (raw.expandByDefault !== undefined) {
-		const stored = asRecord(raw.expandByDefault);
-		if (!stored) return { ok: false, error: "expandByDefault must be an object" };
-		const expandByDefault: NonNullable<AppearanceSettings["expandByDefault"]> = {};
-		for (const [kind, open] of Object.entries(stored)) {
-			if (!(DISCLOSURE_KINDS as readonly string[]).includes(kind)) {
-				return { ok: false, error: `unknown expandByDefault kind "${kind}" (supported: ${DISCLOSURE_KINDS.join(", ")})` };
-			}
-			if (typeof open !== "boolean") return { ok: false, error: `expandByDefault.${kind} must be a boolean` };
-			expandByDefault[kind as DisclosureKind] = open;
-		}
-		settings.expandByDefault = expandByDefault;
-	}
-	return { ok: true, settings };
+		return settings;
+	});
 }
 
-/** graph: the collapsed section { enabled? } (wave 7, owner ruling
- *  2026-09-23): the master switch ONLY — the embedding/clustering/labeling
- *  rungs and the BYOK embeddingModel died with the provider embedder
- *  (clustering is the free birth-session partition, labels are session
- *  names). Old-shape keys in a body are ignored, not rejected. */
+/** graph: the master switch, the rendering switch and the extraction chunk budget (absent = factory default at resolution).
+ *  Old-shape keys are ignored, not rejected. */
 export function parseGraphSettingsBody(body: unknown): SettingsBodyResult<GraphSettings> {
-	const raw = asRecord(body);
-	if (!raw) return { ok: false, error: "Invalid JSON body" };
-	// Wave 7 collapse (owner ruling 2026-09-23) + the extraction-UX
-	// redesign (2026-09-24): the section is the master switch and the
-	// chunk budget. PUT is replace-whole — a body like {enabled: true} IS
-	// the whole section (extractionChunkTokens absent = factory default at
-	// resolution); the dead rungs' keys in old records are unread (the
-	// sanitizer drops them; see sanitizeGraph).
-	const settings: GraphSettings = {};
-	if (raw.enabled !== undefined) {
-		if (typeof raw.enabled !== "boolean") return { ok: false, error: "enabled must be a boolean" };
-		settings.enabled = raw.enabled;
-	}
-	if (raw.rendering !== undefined) {
-		if (typeof raw.rendering !== "boolean") return { ok: false, error: "rendering must be a boolean" };
-		settings.rendering = raw.rendering;
-	}
-	if (raw.extractionChunkTokens !== undefined) {
-		if (typeof raw.extractionChunkTokens !== "number" || !Number.isFinite(raw.extractionChunkTokens)) {
-			return { ok: false, error: "extractionChunkTokens must be a number" };
-		}
-		const floored = Math.floor(raw.extractionChunkTokens);
-		if (floored < EXTRACTION_CHUNK_TOKENS_FLOOR) {
-			// the floor's rationale lives on GraphSettings.extractionChunkTokens:
-			// every run pays the graph-carrying prompt overhead — penny-batches
-			// cost more per extracted token than the content is worth.
-			return {
-				ok: false,
-				error: `extractionChunkTokens must be at least ${EXTRACTION_CHUNK_TOKENS_FLOOR} (smaller batches waste the per-run graph overhead)`,
-			};
-		}
-		settings.extractionChunkTokens = floored;
-	}
-	return { ok: true, settings };
+	return parse(body, (raw) => {
+		const settings: GraphSettings = {};
+		copyBooleans(raw, settings, ["enabled", "rendering"]);
+		// Every run pays the graph-carrying prompt overhead — penny-batches cost more than the content is worth.
+		if (raw.extractionChunkTokens !== undefined)
+			settings.extractionChunkTokens = flooredAtLeast(
+				raw.extractionChunkTokens,
+				"extractionChunkTokens",
+				EXTRACTION_CHUNK_TOKENS_FLOOR,
+				"smaller batches waste the per-run graph overhead",
+			);
+		return settings;
+	});
 }
 
-/** models: { strong?, cheap?, vision? } — the slot tiers (model slots
- *  wave, 2026-09-20). Each slot is the same shape as a role override; a
- *  present-but-empty slot object is rejected (absent slot = unset; say
- *  what you mean). Catalog validity is checked by the route
- *  (validateChatSettings discipline). */
+/** models: { strong?, cheap?, vision? } — each slot is a role override that MUST set a model (a thinkingLevel alone
+ *  cannot run; an absent slot = unset). Catalog validity is the route's check. */
 export function parseModelsSettingsBody(body: unknown): SettingsBodyResult<ModelsSettings> {
-	const raw = asRecord(body);
-	if (!raw) return { ok: false, error: "Invalid JSON body" };
-	const settings: ModelsSettings = {};
-	for (const key of Object.keys(raw)) {
-		const known = MODEL_SLOTS as readonly string[];
-		if (!known.includes(key)) {
-			return { ok: false, error: `unknown slot "${key}" (supported: ${known.join(", ")})` };
-		}
-		const parsed = parseRoleOverride(raw[key], key);
-		if (!parsed.ok) return { ok: false, error: parsed.error };
-		// BYOK (owner, 2026-09-22): a slot IS a model choice — no factory
-		// floor exists, so a thinkingLevel alone can never run; every slot
-		// write must carry the model (the level is an optional rider). An
-		// absent slot key clears the tier (replace-whole section).
-		if (!parsed.override.model) {
-			return { ok: false, error: `slot "${key}" must set a model (thinkingLevel alone cannot run — absent slot = unset)` };
-		}
-		const slot: ModelSlot = parsed.override;
-		const retention = (raw[key] as Record<string, unknown>).cacheRetention;
-		if (retention !== undefined) {
-			if (!CACHE_RETENTIONS.some((value) => value === retention)) {
-				return { ok: false, error: `${key}.cacheRetention must be none, short, or long` };
+	return parse(body, (raw) => {
+		const settings: ModelsSettings = {};
+		for (const key of Object.keys(raw)) {
+			oneOf(MODEL_SLOTS, key, "slot");
+			const slot: ModelSlot = parseRoleOverride(raw[key], key);
+			must(slot.model, `slot "${key}" must set a model (thinkingLevel alone cannot run — absent slot = unset)`);
+			const retention = (raw[key] as Rec).cacheRetention;
+			if (retention !== undefined) {
+				must(
+					CACHE_RETENTIONS.some((value) => value === retention),
+					`${key}.cacheRetention must be none, short, or long`,
+				);
+				slot.cacheRetention = retention as ModelSlot["cacheRetention"];
 			}
-			slot.cacheRetention = retention as ModelSlot["cacheRetention"];
+			settings[key as (typeof MODEL_SLOTS)[number]] = slot;
 		}
-		settings[key as (typeof MODEL_SLOTS)[number]] = slot;
-	}
-	return { ok: true, settings };
+		return settings;
+	});
 }
 
-/** compaction: opt-in reasoning accounting (boolean, default off) and the
- *  projected-token budget over which a session summarizes its own history
- *  into the compaction marker. Strict write side: a present
- *  thresholdTokens must be a number at or above the floor (the floor is
- *  anti-churn: each compaction keeps a ~20k-token recent tail, so a
- *  smaller threshold would re-summarize the tail it just wrote). Absent =
- *  factory default 150k at resolution. Replace-whole, like every
- *  section. */
+/** compaction: reasoning accounting (boolean, default off) and the projected-token budget at which a session summarizes
+ *  its history. The floor is anti-churn: each compaction keeps a ~20k-token recent tail. Absent = factory default. */
 export function parseCompactionSettingsBody(body: unknown): SettingsBodyResult<CompactionSettings> {
-	const raw = asRecord(body);
-	if (!raw) return { ok: false, error: "Invalid JSON body" };
-	const settings: CompactionSettings = {};
-	if (raw.includeReasoning !== undefined) {
-		if (typeof raw.includeReasoning !== "boolean") {
-			return { ok: false, error: "includeReasoning must be true or false" };
-		}
-		settings.includeReasoning = raw.includeReasoning;
-	}
-	if (raw.thresholdTokens !== undefined) {
-		if (typeof raw.thresholdTokens !== "number" || !Number.isFinite(raw.thresholdTokens)) {
-			return { ok: false, error: "thresholdTokens must be a number" };
-		}
-		const floored = Math.floor(raw.thresholdTokens);
-		if (floored < COMPACTION_THRESHOLD_FLOOR) {
-			return {
-				ok: false,
-				error: `thresholdTokens must be at least ${COMPACTION_THRESHOLD_FLOOR} (compaction keeps a ~20k-token recent tail — smaller budgets would churn it)`,
-			};
-		}
-		settings.thresholdTokens = floored;
-	}
-	return { ok: true, settings };
+	return parse(body, (raw) => {
+		const settings: CompactionSettings = {};
+		copyBooleans(raw, settings, ["includeReasoning"], "true or false");
+		if (raw.thresholdTokens !== undefined)
+			settings.thresholdTokens = flooredAtLeast(
+				raw.thresholdTokens,
+				"thresholdTokens",
+				COMPACTION_THRESHOLD_FLOOR,
+				"compaction keeps a ~20k-token recent tail — smaller budgets would churn it",
+			);
+		return settings;
+	});
 }
 
 /** dictation: { language?: one of Nova-3's supported language codes } */
 export function parseDictationSettingsBody(body: unknown): SettingsBodyResult<DictationSettings> {
-	const raw = asRecord(body);
-	if (!raw) return { ok: false, error: "Invalid JSON body" };
-	if (raw.language === undefined) return { ok: true, settings: {} };
-	if (!isDictationLanguage(raw.language)) return { ok: false, error: "Unsupported dictation language" };
-	return { ok: true, settings: { language: raw.language } };
+	return parse(body, (raw) => {
+		if (raw.language === undefined) return {};
+		must(isDictationLanguage(raw.language), "Unsupported dictation language");
+		return { language: raw.language };
+	});
 }
 
-/** The custom endpoint's per-model pins (PATCH /api/custom-provider): the
- *  whole desired map, replace-whole like every section. Strict write side — a
- *  token count must be a whole number at or above the floor (the read side
- *  clamps, this rejects — the compaction discipline). `reasoning` is the
- *  tri-state capability pin, not a backend execution toggle. */
+/** The custom endpoint's per-model pins (PATCH /api/custom-provider): the whole desired map. A token count must be a
+ *  whole number at or above the floor; `reasoning` is the tri-state capability pin, not an execution toggle. */
 export function parseCustomModelOverridesBody(body: unknown): SettingsBodyResult<Record<string, CustomModelOverride>> {
-	const raw = asRecord(body);
-	if (!raw) return { ok: false, error: "Invalid JSON body" };
-	const map = asRecord(raw.overrides);
-	if (!map) return { ok: false, error: "overrides must be a { modelId: { context?, maxTokens?, reasoning? } } map" };
-	const out: Record<string, CustomModelOverride> = {};
-	for (const [key, value] of Object.entries(map)) {
-		const id = key.trim();
-		if (!id) return { ok: false, error: "override keys must be non-empty model ids" };
-		const entry = asRecord(value);
-		if (!entry) return { ok: false, error: `override for ${id} must be an object` };
-		const pin: CustomModelOverride = {};
-		for (const field of ["context", "maxTokens"] as const) {
-			const v = entry[field];
-			if (v === undefined) continue;
-			if (typeof v !== "number" || !Number.isInteger(v) || v < CUSTOM_MODEL_PIN_FLOOR) {
-				return {
-					ok: false,
-					error: `${field} for ${id} must be a whole number of tokens at least ${CUSTOM_MODEL_PIN_FLOOR}`,
-				};
+	return parse(body, (raw) => {
+		const map = recOf(raw.overrides, "overrides must be a { modelId: { context?, maxTokens?, reasoning? } } map");
+		const out: Record<string, CustomModelOverride> = {};
+		for (const [key, value] of Object.entries(map)) {
+			const id = key.trim();
+			must(id, "override keys must be non-empty model ids");
+			const entry = recOf(value, `override for ${id} must be an object`);
+			const pin: CustomModelOverride = {};
+			for (const field of ["context", "maxTokens"] as const) {
+				if (entry[field] === undefined) continue;
+				must(
+					isInt(entry[field], CUSTOM_MODEL_PIN_FLOOR),
+					`${field} for ${id} must be a whole number of tokens at least ${CUSTOM_MODEL_PIN_FLOOR}`,
+				);
+				pin[field] = entry[field] as number;
 			}
-			pin[field] = v;
+			if (entry.reasoning !== undefined) {
+				must(typeof entry.reasoning === "boolean", `reasoning for ${id} must be true or false`);
+				pin.reasoning = entry.reasoning;
+			}
+			Object.defineProperty(out, id, { value: pin, enumerable: true, configurable: true, writable: true });
 		}
-		if (entry.reasoning !== undefined) {
-			if (typeof entry.reasoning !== "boolean") return { ok: false, error: `reasoning for ${id} must be true or false` };
-			pin.reasoning = entry.reasoning;
-		}
-		Object.defineProperty(out, id, { value: pin, enumerable: true, configurable: true, writable: true });
-	}
-	return { ok: true, settings: out };
+		return out;
+	});
 }
 
 /** The section→parser map for PUT /api/settings/[section]. The custom endpoint

@@ -1,10 +1,13 @@
 # electron-builder config — LearnHarness desktop (macOS arm64; Windows/Linux x64).
 #
 # Shape (fact-checked 2026-09-17):
-#   - the app's real server (.next/standalone, curated by
-#     scripts/build-server.mjs) ships via extraResources — OUTSIDE the asar,
-#     because native .node/dylib can't dlopen from a read-only archive and
-#     server.js process.chdir()s into its own dir;
+#   - the app's real server (dist-server/standalone, assembled by
+#     scripts/build-server.mjs: the Rolldown bundle server.mjs + chunks, the Vite
+#     client, runtime files and the externals' dependency closure) ships via
+#     extraResources — OUTSIDE the asar, because native .node/dylib can't
+#     dlopen from a read-only archive and the server reads its prompts and
+#     plugins from disk next to server.mjs (the shell spawns it with that
+#     directory as cwd);
 #   - the asar holds only the shell (electron/main.cjs + package.json);
 #   - signed + notarized since 2026-10-08 (Developer ID Application cert in
 #     the login keychain; notary credentials in the LH_NOTARY keychain
@@ -87,24 +90,18 @@ extraResources:
   # Attribution/license for the bounded local Pi cutoff-selector port.
   - from: docs/compaction-accounting.md
     to: licenses/pi-compaction.md
-  # Copy from the PARENT dir (.next), not .next/standalone itself:
+  # Copy from the PARENT dir (dist-server), not dist-server/standalone itself:
   # electron-builder hard-excludes a copy's root node_modules and the
-  # default no-filter pattern is a literal path match (empirically both
-  # node_modules/ and .next/ were silently dropped → server died on
-  # "Cannot find module 'next'"). With `from: .next` the filter's
-  # relative paths start with standalone/, dodging the root-node_modules
-  # rule, and the explicit wildcard (minimatch dot:true) reaches
-  # standalone/.next and standalone/node_modules.
-  - from: .next
+  # default no-filter pattern is a literal path match (empirically
+  # node_modules/ was silently dropped from a root copy → the server died on
+  # "Cannot find module"). With `from: dist-server` the filter's relative
+  # paths start with standalone/, dodging the root-node_modules rule, and the
+  # explicit wildcard (minimatch dot:true) reaches standalone/node_modules.
+  - from: dist-server
     to: server
     filter:
       - "standalone/**/*"
 mac:
-  # The backend's --require runs before Next loads. Keep this resource
-  # outside app.asar so early Node-mode loading needs no ASAR support.
-  extraResources:
-    - from: electron/server-title-guard.cjs
-      to: server-title-guard.cjs
   icon: build/icon.icon
   # zip rides next to dmg (flipped 2026-10-08): Squirrel.Mac — Electron's
   # macOS auto-updater — installs from ZIP and cannot read DMGs. DMG is

@@ -18,7 +18,7 @@ The custom app bar remains on all platforms. macOS has left traffic lights/syste
 
 ## Build pipeline
 
-Build **on each target OS**. Next traces native binaries for its build machine; a macOS standalone tree is not a Windows/Linux payload.
+Build **on each target OS**. `scripts/build-server.mjs` copies the native binaries npm installed for its build machine; a macOS payload is not a Windows/Linux payload.
 
 1. `npm ci`
 2. Run native renderer/browser-service tests in Electron's Node:
@@ -32,15 +32,13 @@ Build **on each target OS**. Next traces native binaries for its build machine; 
 6. `node scripts/smoke-server.mjs --electron` — check renderer/demo dependencies, providers, gzip backpressure, and isolated standalone HTTP boot under Electron's Node.
 7. Package with Electron Builder using the appropriate local/release policy below.
 
-The shell/updater ships in `app.asar`; the server/native renderers ship unpacked as `extraResources`. Pi/PDF/canvas/resvg/Photon dynamic assets are explicitly traced in [`next.config.ts`](../next.config.ts). Keep trace exclusions narrow: broad `dist/**` or `data/**` patterns can remove dependency assets. Curation guards are not a substitute for inspecting a changed payload.
+The shell/updater ships in `app.asar`; the server/native renderers ship unpacked as `extraResources`. `scripts/build-server.mjs` assembles `dist-server/standalone` from an allow-list (the Rolldown bundle `server.mjs` and its route chunks, the Vite client, prompt Markdown, image workers, plugin loader, core plugins, authoring kit) plus the whole dependency closure of the packages the bundle leaves external ([`scripts/server-bundle.mjs`](../scripts/server-bundle.mjs)). Copying those packages whole is what carries Pi provider data, pdfjs fonts and worker, the per-platform canvas/resvg binaries and photon's WASM. When the server gains a dependency that cannot be bundled (native binding, runtime-resolved data files), add it to `EXTERNAL_PACKAGES`; `tests/server-bundle.test.ts` fails on an undeclared external import. Guards refuse data, credentials and symlinks; they are not a substitute for inspecting a changed payload.
 
 The release workflow also checks providers from the **packaged** payload under host Node and packaged Electron, then exercises the demo helper using the app's Electron (Xvfb on Linux). HTTP boot or catalog output alone does not test these lazy paths.
 
-`smoke-image-runtime.mjs` separately checks synthetic Photon in-process/worker resizing in standalone output. It accepts `--standalone <dir>` and `--runtime <binary>`; it is **not currently invoked by CI/release workflows**.
-
 ### Local packages
 
-`npm run desktop:dist` is the local **signed macOS** path using the `LH_NOTARY` keychain profile and Xcode `DEVELOPER_DIR`. It clears `dist` and `.next/standalone`, builds, checks the fresh provider trace, curates, runs the server smoke under **host Node**, and packages. It does not itself run the Electron-Node/post-package gates or the tag-upload workflow.
+`npm run desktop:dist` is the local **signed macOS** path using the `LH_NOTARY` keychain profile and Xcode `DEVELOPER_DIR`. It clears `dist`, `dist-client` and `dist-server`, builds the client, assembles the server payload, checks the provider runtime offline, runs the server smoke under **host Node**, and packages. It does not itself run the Electron-Node/post-package gates or the tag-upload workflow.
 
 For Windows/Linux, perform steps 1–6 on that OS, then:
 

@@ -7,7 +7,8 @@
  * first, so this never bakes into a prerender).
  */
 
-import { effectiveColors, isBuiltinThemeId, resolveTheme, themeVars, type AppearanceSettings, type Theme } from "../core";
+import type { AppearanceSettings } from "../core/settings.ts";
+import { effectiveColors, isBuiltinThemeId, resolveTheme, themeVars, type Theme } from "../core/themes.ts";
 import { themeStore } from "../store/themes.ts";
 import { readSettings } from "../store/settings.ts";
 

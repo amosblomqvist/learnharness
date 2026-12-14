@@ -1,35 +1,33 @@
-/** Exercise the real curator against synthetic payloads, never the repo payload. */
+/** Exercise the real payload builder against synthetic fixtures, never the repo payload. */
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, copyFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
 import test from "node:test";
+import { buildServer, PayloadRefusal } from "../scripts/build-server.mjs";
 
 for (const name of ["chatgpt-credentials.json", "github-copilot-credentials.json", "xai-credentials.json"]) {
 	for (const secret of [name, `${name}.fixture.tmp`])
-		test(`payload curator refuses web credentials: ${secret}`, () => {
+		test(`payload builder refuses web credentials: ${secret}`, async () => {
 			const root = mkdtempSync(path.join(tmpdir(), "lh-sub-payload-"));
 			try {
+				// The smallest tree that reaches the safety scan: a client build carrying the secret.
+				mkdirSync(path.join(root, "dist-client"), { recursive: true });
+				writeFileSync(path.join(root, "dist-client", "index.html"), "<html></html>");
+				writeFileSync(path.join(root, "dist-client", secret), "fixture-not-real-credentials", { mode: 0o600 });
 				mkdirSync(path.join(root, "scripts"));
-				mkdirSync(path.join(root, ".next", "standalone"), { recursive: true });
-				mkdirSync(path.join(root, ".next", "static"));
-				copyFileSync(new URL("../scripts/build-server.mjs", import.meta.url), path.join(root, "scripts", "build-server.mjs"));
-				copyFileSync(new URL("../scripts/build-core-plugins.mjs", import.meta.url), path.join(root, "scripts", "build-core-plugins.mjs"));
-				copyFileSync(
-					new URL("../scripts/build-plugin-authoring.mjs", import.meta.url),
-					path.join(root, "scripts", "build-plugin-authoring.mjs"),
+				copyFileSync(new URL("../scripts/plugin-loader.cjs", import.meta.url), path.join(root, "scripts", "plugin-loader.cjs"));
+				await assert.rejects(
+					buildServer({
+						root,
+						bundle: (standalone: string) => {
+							writeFileSync(path.join(standalone, "server.mjs"), "// fixture");
+							return { externals: [] };
+						},
+					}),
+					(error: Error) =>
+						error instanceof PayloadRefusal && error.message.includes(`REFUSING: standalone contains dist-client/${secret}`),
 				);
-				mkdirSync(path.join(root, "src", "core"), { recursive: true });
-				copyFileSync(new URL("../src/core/plugins.ts", import.meta.url), path.join(root, "src", "core", "plugins.ts"));
-				writeFileSync(path.join(root, ".next", "standalone", "server.js"), "// fixture");
-				writeFileSync(path.join(root, ".next", "standalone", secret), "fixture-not-real-credentials", { mode: 0o600 });
-				const result = spawnSync(process.execPath, [path.join(root, "scripts", "build-server.mjs")], {
-					encoding: "utf8",
-					env: process.env,
-				});
-				assert.equal(result.status, 1);
-				assert(result.stderr.includes(`REFUSING: standalone contains ${secret}`));
 			} finally {
 				rmSync(root, { recursive: true, force: true });
 			}

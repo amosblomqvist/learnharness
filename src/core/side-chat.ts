@@ -33,8 +33,6 @@ import {
 	PRACTICE_PROBLEM_TOOL,
 	questionCallsOf,
 	pluginQuestionResultMatches,
-	SEND_TO_USER_TOOL,
-	sendToUserText,
 	userFacingTextOf,
 } from "./native-messages.ts";
 import { activeCompactionOf, keptIndexFor } from "./compaction.ts";
@@ -361,44 +359,12 @@ export function parseSideOpenInput(raw: unknown): boolean {
 
 // ─── threads ─────────────────────────────────────────────────────────────────
 
-export function newSideThreadId(): string {
-	return `side_${Date.now().toString(36)}_${crypto.randomUUID().slice(0, 8)}`;
-}
-
 export function newSideThread(anchor: SideChatAnchor, at = new Date().toISOString()): SideChatThread {
 	return { id: `side_${anchor.messageId}`, anchor, open: true, createdAt: at, messages: [] };
 }
 
 export function newSideQuestion(text: string, quotes: readonly string[], at = new Date().toISOString()): SideChatMessage {
 	return { id: newMessageId(), role: "user", text, ...(quotes.length > 0 ? { quotes: [...quotes] } : {}), at };
-}
-
-/** Is `partId` real, settled teacher prose in this record? The anchor's
- *  message must be a non-failed assistant message with that text part. */
-export function anchorPointsAtProse(messages: readonly LhMessage[], anchor: SideChatAnchor): boolean {
-	const message = messages.find((m) => m.id === anchor.messageId);
-	if (!message || message.role !== "assistant") return false;
-	const assistant = message as AssistantMessage;
-	if (assistant.stopReason === "pending") return false;
-	const suffix = anchor.partId.slice(`${anchor.messageId}-t`.length);
-	if (!/^\d+$/.test(suffix)) return false;
-	return Number(suffix) < textPartCount(assistant, failedOutputCallIds(messages));
-}
-
-/** How many `-t<n>` text parts projectView mints for this message: every
- *  text block (empty ones too), plus delivered send_to_user prose — the
- *  exact numbering rule of view.ts, so anchors agree with the rendering. */
-function textPartCount(assistant: AssistantMessage, failedOutputs: ReadonlySet<string>): number {
-	const failedGeneration = assistant.stopReason === "error" || assistant.stopReason === "aborted";
-	let n = 0;
-	for (const block of assistant.content) {
-		if (block.type === "text") n++;
-		else if (block.type === "toolCall" && block.name === SEND_TO_USER_TOOL) {
-			if (failedGeneration || failedOutputs.has(block.id)) continue;
-			if (sendToUserText(block) !== undefined) n++;
-		}
-	}
-	return n;
 }
 
 // ─── the lesson document (the side model's view of the session) ─────────────

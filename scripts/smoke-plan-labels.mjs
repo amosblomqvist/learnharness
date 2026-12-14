@@ -4,7 +4,7 @@
  * Run: npm run build && node scripts/smoke-plan-labels.mjs [--out <dir>]
  * Focused font invalidation regressions: add --invalidation-only.
  *
- * - Starts `next start` on the existing production build (it never builds)
+ * - Starts the Hono server (`npm start`) on the existing Vite build (it never builds)
  *   with disposable copies of tests/fixtures/golden-data, plus one seeded chat
  *   whose 14-node plan carries hard titles (CJK, Korean, Arabic, emoji, long
  *   words, wide capitals). Stops only the server it started.
@@ -60,7 +60,7 @@ const HARD_TITLES = [
 // (components/settings/appearance.tsx appearanceVars): one setProperty of
 // --font-prose on <html>. JetBrains Mono rides its bundled face.
 const FONTS = [
-	["default (Source Sans 3)", null],
+	["default (Geist Sans)", null],
 	["JetBrains Mono", '"JetBrains Mono", var(--font-jetbrains)'],
 	["Georgia", '"Georgia"'],
 	["Verdana", '"Verdana"'],
@@ -144,7 +144,7 @@ function seedData() {
 }
 
 async function startServer(data) {
-	if (!fs.existsSync(path.join(root, ".next", "BUILD_ID"))) throw new Error("No production build: run `npm run build` first.");
+	if (!fs.existsSync(path.join(root, "dist-client", "index.html"))) throw new Error("No production build: run `npm run build` first.");
 	const port = await freePort();
 	const env = {
 		...process.env,
@@ -152,9 +152,8 @@ async function startServer(data) {
 		LH_DATA_DIR: data,
 		LH_AUTH_FILE: path.join(home, "auth.json"),
 		LH_IGNORE_ENV_KEYS: "1",
-		NEXT_TELEMETRY_DISABLED: "1",
 	};
-	server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "--hostname", "127.0.0.1", "--port", String(port)], {
+	server = spawn(process.execPath, ["node_modules/tsx/dist/cli.mjs", "src/http/server.ts", "-H", "127.0.0.1", "-p", String(port)], {
 		cwd: root,
 		env,
 		stdio: ["ignore", "pipe", "pipe"],
@@ -269,7 +268,7 @@ async function setFont(page, stack, size) {
 	await page.evaluate(
 		(s, z) => {
 			const style = document.documentElement.style;
-			if (s) style.setProperty("--font-prose", `${s}, var(--font-sans3), ui-sans-serif, system-ui, sans-serif`);
+			if (s) style.setProperty("--font-prose", `${s}, var(--font-geist)`);
 			else style.removeProperty("--font-prose");
 			let rule = document.getElementById("smoke-label-size");
 			if (!rule) {
@@ -294,7 +293,7 @@ async function setFont(page, stack, size) {
 
 /** Pick through the real appearance UI; do not wait for fonts here, since
  * the delayed-load regression needs to inspect the fallback layout first. */
-async function pickReadingFont(page, family) {
+async function pickReadingFont(page, family, cssFamily = family) {
 	const click = async (sel) => (await page.waitForSelector(sel, { visible: true, timeout: 30_000 })).click();
 	await click("[data-testid=settings-entry]");
 	await click("[data-testid=settings-nav-appearance]");
@@ -308,7 +307,7 @@ async function pickReadingFont(page, family) {
 	await page.waitForFunction(
 		(f) => getComputedStyle(document.querySelector('[data-testid=plan-block-full] svg[aria-label="Plan diagram"]')).fontFamily.includes(f),
 		{},
-		family,
+		cssFamily,
 	);
 	await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 }
@@ -391,7 +390,7 @@ async function checkFontInvalidation(page, origin) {
 
 	// Start from a different sentinel so this case isolates the subsequent
 	// load notification, rather than depending on the settings regression.
-	await pickReadingFont(page, "Source Sans 3");
+	await pickReadingFont(page, "Geist Sans", "Geist Variable");
 	await settle(page);
 	// Hold just this local font request so fallback is measured before the
 	// real W glyph loads. No further setting, resize or reload may rescue it.
@@ -510,7 +509,8 @@ async function main() {
 
 		// 2. Popup (the live plan) on the hard titles, default + mono + big.
 		await openChat(page, origin, HARD_CHAT);
-		await page.click("[data-testid=plan-chip]");
+		await page.focus("[data-testid=plan-block-full]");
+		await page.keyboard.press("Enter");
 		await page.waitForSelector("[data-testid=plan-popup] svg[aria-label='Plan diagram']");
 		for (const [name, stack, size] of [
 			["default", null, null],

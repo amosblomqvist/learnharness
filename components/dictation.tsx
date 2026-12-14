@@ -762,19 +762,17 @@ export function useDictation({
 	};
 }
 
-/**
- * The stats-bar dictation slot (owner placement, round 1): the row's middle
- * is one strip that is always the full free width —
- *
- *   idle      a wide, quiet "Dictate" button (mic + label, grayed out — the
- *             whole middle is the affordance, per the owner).
- *   active    optimistic from the CLICK: red stop pill + the fixed-width
- *             meter (no interim text ever shifts it). Spinner while
- *             Deepgram flushes the last final.
- *   error     the wide button again, label swapped for the failure reason
- *             (full text in the tooltip), cleared on the next click.
- */
-export function DictationBar({ dictation, disabled = false }: { dictation: Dictation; disabled?: boolean }) {
+/** The composer uses the keyboard shortcut to start recording. Plugin controls
+ * can also offer an explicit start button. Both keep stop and error actions. */
+export function DictationBar({
+	dictation,
+	disabled = false,
+	showIdle = false,
+}: {
+	dictation: Dictation;
+	disabled?: boolean;
+	showIdle?: boolean;
+}) {
 	const { phase, error, levelRef, toggle, active, clearError, blocked } = dictation;
 	const { open: openSettings } = useSettingsDialog();
 	/** The keyless click (zero-keys wave, owner dictation trio): the errored
@@ -824,6 +822,7 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 	}, [active]);
 
 	if (!active) {
+		if (!showIdle && !error) return null;
 		return (
 			<Hint
 				// The error line truncates in the button; its tooltip reveals it.

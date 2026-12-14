@@ -2,7 +2,7 @@ import React, { act, type ReactNode } from "react";
 (globalThis as Record<string, unknown>).React = React;
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime.js";
+import { PathnameContext } from "../components/navigation.tsx";
 import { Home } from "../components/home.tsx";
 import { DraftShell, NewSession } from "../components/new-session.tsx";
 import { PluginViewScreen } from "../components/plugin-view.tsx";

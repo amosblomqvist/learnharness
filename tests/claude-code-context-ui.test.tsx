@@ -64,7 +64,7 @@ test("compact CLI context is numeric only; effective-window explanation appears 
 	await act(async () => render({ model: "claude-code:opus", tokens: 200000 }));
 	assert.equal(document.querySelector('[data-testid="stats-context"]')?.textContent, "42k / 200k");
 	assert(!document.body.textContent?.includes("auto-compaction"));
-	assert.equal(document.querySelector('[data-testid="stats-cost"]')?.textContent, "CLI");
+	assert.equal(document.querySelector('[data-testid="stats-cost"]'), null);
 	const summary = document.querySelector<HTMLButtonElement>('[data-testid="stats-summary"]')!;
 	assert(!summary.textContent?.includes("window"));
 	assert(!summary.textContent?.includes("budget"));

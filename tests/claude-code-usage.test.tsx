@@ -27,7 +27,7 @@ for (const model of CLAUDE_CODE_MODELS)
 		assert.equal(jobCost({ usage: accumulateJobUsage(undefined, id, step) }), null);
 		const html = renderToStaticMarkup(<StatsBar turns={[turn]} pricing={pricing} />);
 		assert(!html.includes("$0"));
-		assert.match(html, /data-testid="stats-cost">CLI<\/span>/);
+		assert.doesNotMatch(html, /data-testid="stats-cost"|>CLI</);
 		const summary = graphCostSummary(
 			{
 				chats: [
@@ -52,17 +52,17 @@ for (const model of CLAUDE_CODE_MODELS)
 		assert.equal(summary.runs[0]!.dollars, null);
 	});
 
-test("mixed session totals retain known API dollars and subscription labels alongside CLI billing", () => {
+test("mixed session totals retain known API dollars and subscription labels without the CLI badge", () => {
 	const cli: TurnUsage = { id: "cli", messageId: "cli", at: "2026-10-28T00:00:00Z", model: "claude-code:sonnet", steps: [step] };
 	const api = { ...cli, id: "api", messageId: "api", model: "openai:fixture" };
 	const pricing = { cost: 0.12, unpriced: 1, turnCosts: { cli: null, api: 0.12 } };
 	const html = renderToStaticMarkup(<StatsBar turns={[api, cli]} pricing={pricing} />);
-	assert.match(html, /data-testid="stats-cost">\$0\.1200 \+ CLI<\/span>/);
+	assert.match(html, /data-testid="stats-cost">\$0\.1200<\/span>/);
 	const subscription = { ...cli, id: "plan", messageId: "plan", model: "chatgpt:fixture" };
 	const mixed = renderToStaticMarkup(
 		<StatsBar turns={[api, cli, subscription]} pricing={{ ...pricing, subscription: 1, subscriptionProviders: ["ChatGPT"] }} />,
 	);
-	assert.match(mixed, /data-testid="stats-cost">\$0\.1200 \+ ChatGPT \+ CLI<\/span>/);
+	assert.match(mixed, /data-testid="stats-cost">\$0\.1200 \+ ChatGPT<\/span>/);
 	assert.equal(callCost(step, cli.model), null, "CLI stays unpriced in accounting");
 });
 

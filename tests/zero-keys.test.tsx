@@ -1,7 +1,7 @@
 /**
  * The zero-keys wave's pure seams (owner-locked over Platform's 66dbea9
  * key-presence gate, 2026-09-25): the provider-key truth (hasProviderKey
- * — tool keys don't count, they unlock no models), the pill's SSR shape,
+ * — tool keys don't count, they unlock no models),
  * and the SetupDialog's self-contained first-key screen (the dialog STAYS
  * MOUNTED after a save; these pins hold the screen's structure).
  */
@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { hasProviderKey, strongKeyless, ZeroKeysPill } from "../components/setup-cta.tsx";
+import { hasProviderKey, strongKeyless } from "../components/setup-cta.tsx";
 import type { ModelCatalogResponse } from "../src/core/index.ts";
 import { SetupKeysBody } from "../components/setup-dialog.tsx";
 import { DICTATION_KEYLESS, DEEPGRAM_KEY_ID } from "../components/dictation.tsx";
@@ -45,17 +45,6 @@ describe("hasProviderKey — the zero-keys pill's truth", () => {
 	it("absent provider keys = zero keys (the pill shows)", () => {
 		assert.equal(hasProviderKey([status("OPENROUTER_API_KEY", false)], PROVIDERS), false);
 		assert.equal(hasProviderKey([], PROVIDERS), false);
-	});
-});
-
-describe("ZeroKeysPill — the composer-hoisted notice", () => {
-	it("the pill takes the CTA's chrome with its own testid and copy", () => {
-		const html = renderToStaticMarkup(createElement(ZeroKeysPill, { onOpen: () => {} }));
-		assert.ok(html.includes('data-testid="setup-cta-keys"'));
-		assert.match(html, />Add a provider key<\/button>/);
-		assert.doesNotMatch(html, /chats start|—/);
-		// the models CTA's testid must not appear on the keys pill
-		assert.ok(!html.includes('data-testid="setup-cta"'));
 	});
 });
 

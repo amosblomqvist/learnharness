@@ -7,7 +7,7 @@ import path from "node:path";
 import { parseHTML } from "linkedom";
 import { createRoot } from "react-dom/client";
 import { createPortal } from "react-dom";
-import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
+import { RouterContext } from "../components/navigation.tsx";
 import { installModalDom } from "./modal-dom.ts";
 import type { GraphSnapshot, SourceDirectory } from "../src/core/index.ts";
 import type { PluginKnowledgePickerProps, PluginWidgetHandle } from "../src/core/plugin-ui.ts";
@@ -163,16 +163,7 @@ async function fixture(
 			</>
 		);
 	}
-	const router = {
-		bfcacheId: "fixture",
-		back() {},
-		forward() {},
-		refresh() {},
-		hmrRefresh() {},
-		push() {},
-		replace() {},
-		async prefetch() {},
-	};
+	const router = { push() {} };
 	function Host() {
 		const [dialog, setDialog] = useState(false);
 		showDialog = () => setDialog(true);
@@ -197,7 +188,7 @@ async function fixture(
 		);
 		const settingsBody = options.withSettings ? <SettingsDialogProvider>{body}</SettingsDialogProvider> : body;
 		return (
-			<AppRouterContext.Provider value={router}>
+			<RouterContext.Provider value={router}>
 				<ServerEventsProvider connect={connect}>
 					<HostContentRootContext.Provider value={options.missingPane ? null : content}>
 						<HostRouteLifetimeContext.Provider value={{ pathname: "/fixture", signal: routeLifetime.signal }}>
@@ -205,7 +196,7 @@ async function fixture(
 						</HostRouteLifetimeContext.Provider>
 					</HostContentRootContext.Provider>
 				</ServerEventsProvider>
-			</AppRouterContext.Provider>
+			</RouterContext.Provider>
 		);
 	}
 	let hidden = false;
@@ -1557,7 +1548,7 @@ it("picker-only native clearance tracks real pane position through resize, scrol
 		window.dispatchEvent(new f.dom.window.Event("scroll"));
 		assert.equal(header.style.getPropertyValue("--lh-header-left"), "0px");
 		assert.equal(header.querySelector('[aria-label="Open sidebar"]'), null);
-		const css = fs.readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
+		const css = fs.readFileSync(new URL("../client/globals.css", import.meta.url), "utf8");
 		assert.match(
 			css,
 			/\[data-lh-platform="darwin"\] \.lh-native-window-clearance\s*\{\s*padding-left: calc\(0\.75rem \+ max\(0px, calc\(92px \/ var\(--lh-zoom\) - var\(--lh-header-left, 0px\)\)\)\);/,

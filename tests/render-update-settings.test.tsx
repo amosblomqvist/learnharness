@@ -20,7 +20,7 @@ import {
 } from "../components/settings/update-settings.tsx";
 import UpdateBanner from "../components/update-banner.tsx";
 import { SettingsDialogBody, SettingsDialogProvider } from "../components/settings/settings-dialog.tsx";
-import nextConfig from "../next.config.ts";
+import viteConfig from "../vite.config.ts";
 
 const dom = parseHTML("<html><body></body></html>");
 Object.assign(globalThis, {
@@ -135,7 +135,10 @@ afterEach(async () => {
 describe("version and contextual copy", () => {
 	it("build metadata comes from package.json and exposes only public version/homepage values", () => {
 		const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-		assert.deepEqual(nextConfig.env, { LH_VERSION: pkg.version, LH_HOMEPAGE: pkg.homepage });
+		assert.deepEqual(viteConfig.define, {
+			"process.env.LH_VERSION": JSON.stringify(pkg.version),
+			"process.env.LH_HOMEPAGE": JSON.stringify(pkg.homepage),
+		});
 	});
 
 	it("never claims live/latest information and keeps updater errors generic", () => {

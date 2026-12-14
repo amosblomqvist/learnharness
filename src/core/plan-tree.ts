@@ -26,11 +26,6 @@ export class PlanTreeError extends Error {
 	}
 }
 
-/** An empty, never-stored tree used as the seed before plan_init runs. */
-export function emptyTree(): PlanTree {
-	return { nodes: [], edges: [], version: 0 };
-}
-
 // ─── validation helpers ──────────────────────────────────────────────────────
 
 function assertValidNode(node: PlanNode): void {
@@ -58,10 +53,6 @@ function requireNode(map: Map<string, PlanNode>, id: string, what: string): void
 	if (!map.has(id)) {
 		throw new PlanTreeError(`${what} references unknown node id "${id}" — it is not in the tree.`);
 	}
-}
-
-function edgeKey(from: string, to: string): string {
-	return `${from}\u0000${to}`;
 }
 
 /**

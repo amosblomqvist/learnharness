@@ -1,6 +1,6 @@
 import type { Agent, AgentEvent, AgentMessage } from "@earendil-works/pi-agent-core";
 import { ToolCallIdUniquifier } from "./call-ids.ts";
-import type { ChatGPTRequestCycle } from "../../agent/chatgpt-request-cycle.ts";
+import type { SubscriptionRequestCycle } from "../../agent/subscription-request-cycle.ts";
 import { pluginQuestionLedgerFor } from "../../agent/plugin-question-tools.ts";
 
 /**
@@ -74,7 +74,7 @@ export interface PiTurnSpec {
 	/** Fresh reference cargo for an already-selected native run, including
 	 * an admission-recovery run. This hook never schedules a run itself. */
 	beforeCycle?: () => void;
-	requestCycle?: ChatGPTRequestCycle;
+	requestCycle?: SubscriptionRequestCycle;
 	/** The per-turn agent (stateless engine — built from the record). */
 	agent: Agent;
 	/** The handler's error-masking policy for LOOP-level failures (the

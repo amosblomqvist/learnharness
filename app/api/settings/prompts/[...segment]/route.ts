@@ -27,8 +27,6 @@
 
 import { allSegmentPaths, isValidSegmentPath, promptOverrides, readSettingsRecord, writeSettingsRecord } from "@/src/server";
 
-export const dynamic = "force-dynamic";
-
 /** Re-join the catch-all segments into the mirror-layout path; null when
  *  the shape is invalid (traversal, wrong layout — the store re-guards). */
 function segmentPathFrom(segments: string[]): string | null {
@@ -41,12 +39,9 @@ export async function PUT(request: Request, ctx: { params: Promise<{ segment: st
 	const path = segmentPathFrom(segment);
 	if (!path) return Response.json({ error: "invalid segment path" }, { status: 400 });
 	const body = (await request.json().catch(() => null)) as { text?: unknown } | null;
-	if (!body || typeof body.text !== "string") {
-		return Response.json({ error: "body must be {text: string}" }, { status: 400 });
-	}
-	if (!new Set(allSegmentPaths()).has(path)) {
+	if (!body || typeof body.text !== "string") return Response.json({ error: "body must be {text: string}" }, { status: 400 });
+	if (!allSegmentPaths().includes(path))
 		return Response.json({ error: `"${path}" is not a current source segment`, supported: allSegmentPaths() }, { status: 400 });
-	}
 	promptOverrides.writeOverride(path, body.text);
 	return Response.json({ path, text: body.text });
 }
