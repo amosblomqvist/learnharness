@@ -19,3 +19,115 @@
 :root[data-style="brutalist"] .rounded-full {
 	border-radius: 0;
 }
+
+/* 1-bit dither (--lh-dither-*, src/core/dither.ts) replaces depth and
+   translucency. Each tile is a 4x4 mask scaled to 8px, so a dither pixel is
+   2px like the borders. Patterns sit behind content (isolated, z-index -1), on
+   the offset edge of a surface, or on a whole disabled control; never behind
+   running text except the 12% hover/selected tint. A pseudo-element needs a
+   positioned host: utilities that already position it are left alone. */
+:root[data-style="brutalist"] {
+	--lh-scrim-bg: transparent;
+	--lh-dither-px: 8px;
+	--lh-dither-fine-px: 4px;
+	--lh-shadow-offset: 6px;
+}
+
+:root[data-style="brutalist"] ::selection {
+	background: var(--foreground);
+	color: var(--background);
+}
+
+/* Scrim: half the pixels covered by the page color. */
+:root[data-style="brutalist"] .lh-scrim {
+	isolation: isolate;
+}
+:root[data-style="brutalist"] .lh-scrim:not(.absolute, .fixed, .sticky) {
+	position: relative;
+}
+:root[data-style="brutalist"] .lh-scrim::before {
+	content: "";
+	position: absolute;
+	inset: 0;
+	z-index: -1;
+	pointer-events: none;
+	background: var(--background);
+	-webkit-mask-image: var(--lh-dither-50);
+	mask-image: var(--lh-dither-50);
+	-webkit-mask-size: var(--lh-dither-px) var(--lh-dither-px);
+	mask-size: var(--lh-dither-px) var(--lh-dither-px);
+	image-rendering: pixelated;
+}
+
+/* Raised surfaces (menus, popovers, dialogs): the mask keeps the whole box and
+   lets a 50% tile through everywhere else, which is where the offset solid
+   shadow paints. The shadow is the only thing outside the box. */
+:root[data-style="brutalist"] .lh-surface-raised:not(.shadow-none) {
+	box-shadow:
+		var(--tw-inset-shadow, 0 0 #0000), var(--tw-inset-ring-shadow, 0 0 #0000),
+		var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000),
+		var(--lh-shadow-offset) var(--lh-shadow-offset) 0 0 var(--foreground);
+	-webkit-mask-image: linear-gradient(var(--foreground) 0 0), var(--lh-dither-50);
+	mask-image: linear-gradient(var(--foreground) 0 0), var(--lh-dither-50);
+	-webkit-mask-clip: border-box, no-clip;
+	mask-clip: border-box, no-clip;
+	-webkit-mask-repeat: no-repeat, repeat;
+	mask-repeat: no-repeat, repeat;
+	-webkit-mask-size: 100% 100%, var(--lh-dither-px) var(--lh-dither-px);
+	mask-size: 100% 100%, var(--lh-dither-px) var(--lh-dither-px);
+	-webkit-mask-composite: source-over;
+	mask-composite: add;
+}
+
+/* Floating chrome: a lighter dithered L on the right and bottom edges. */
+:root[data-style="brutalist"] .lh-surface-floating:not(.shadow-none, .absolute, .fixed, .sticky) {
+	position: relative;
+}
+:root[data-style="brutalist"] .lh-surface-floating:not(.shadow-none)::after {
+	content: "";
+	position: absolute;
+	inset:
+		calc(4px - var(--lh-border-width)) calc(var(--lh-border-width) * -1 - 4px)
+		calc(var(--lh-border-width) * -1 - 4px) calc(4px - var(--lh-border-width));
+	pointer-events: none;
+	background: var(--foreground);
+	clip-path: polygon(100% 0, 100% 100%, 0 100%, 0 calc(100% - 4px), calc(100% - 4px) calc(100% - 4px), calc(100% - 4px) 0);
+	-webkit-mask-image: var(--lh-dither-25);
+	mask-image: var(--lh-dither-25);
+	-webkit-mask-size: var(--lh-dither-px) var(--lh-dither-px);
+	mask-size: var(--lh-dither-px) var(--lh-dither-px);
+	image-rendering: pixelated;
+}
+
+/* Hover and selected rows: a fine 12% tint behind the content instead of an opacity fill. */
+:root[data-style="brutalist"] :is([class*="hover:bg-accent"], [class*="hover:bg-muted"]):hover,
+:root[data-style="brutalist"] :is(button, a, [role="menuitem"], [role="option"], [role="tab"], li)[class~="bg-accent"] {
+	background-color: transparent;
+	isolation: isolate;
+}
+:root[data-style="brutalist"] :is([class*="hover:bg-accent"], [class*="hover:bg-muted"]):hover:not(.absolute, .fixed, .sticky, .relative),
+:root[data-style="brutalist"] :is(button, a, [role="menuitem"], [role="option"], [role="tab"], li)[class~="bg-accent"]:not(.absolute, .fixed, .sticky, .relative) {
+	position: relative;
+}
+:root[data-style="brutalist"] :is([class*="hover:bg-accent"], [class*="hover:bg-muted"]):hover::before,
+:root[data-style="brutalist"] :is(button, a, [role="menuitem"], [role="option"], [role="tab"], li)[class~="bg-accent"]::before {
+	content: "";
+	position: absolute;
+	inset: 0;
+	z-index: -1;
+	pointer-events: none;
+	background: var(--foreground);
+	-webkit-mask-image: var(--lh-dither-12);
+	mask-image: var(--lh-dither-12);
+	-webkit-mask-size: var(--lh-dither-fine-px) var(--lh-dither-fine-px);
+	mask-size: var(--lh-dither-fine-px) var(--lh-dither-fine-px);
+}
+
+/* Disabled controls: a 50% screen instead of a faded opacity. */
+:root[data-style="brutalist"] :is(:disabled, [aria-disabled="true"]) {
+	opacity: 1;
+	-webkit-mask-image: var(--lh-dither-50);
+	mask-image: var(--lh-dither-50);
+	-webkit-mask-size: var(--lh-dither-fine-px) var(--lh-dither-fine-px);
+	mask-size: var(--lh-dither-fine-px) var(--lh-dither-fine-px);
+}

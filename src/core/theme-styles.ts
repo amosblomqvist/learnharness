@@ -4,6 +4,7 @@
  * `style`. Pure and browser-safe.
  */
 
+import { ditherCssVars } from "./dither.ts";
 import { isThemeStyle, themeVars, type ThemeFile, type ThemeMode, type ThemeStyle } from "./themes.ts";
 
 /** Each key is set on <html> as `--lh-<key>`. */
@@ -46,6 +47,8 @@ export interface StyleDef {
 	fonts: { ui: string | null; prose: string | null };
 	/** Color variables this style changes, computed from the palette's. */
 	deriveColors?: (vars: Record<string, string>, mode: ThemeMode) => Record<string, string>;
+	/** Palette-independent variables only this style needs, set on <html>. */
+	extraVars?: () => Record<string, string>;
 }
 
 export const DEFAULT_THEME_STYLE_ID: ThemeStyle = "default";
@@ -123,6 +126,7 @@ export const THEME_STYLES: Record<ThemeStyle, StyleDef> = {
 			ease: "linear",
 		},
 		fonts: { ui: MONO, prose: MONO },
+		extraVars: ditherCssVars,
 	},
 	// Apple "Liquid Glass": larger radii, soft diffuse shadows, wide blur
 	// rungs and a spring-like ease. The translucent surfaces, specular rim
@@ -185,6 +189,7 @@ export function styledThemeVars(theme: ThemeFile): Record<string, string> {
 	const colors = themeVars(theme.colors, theme.mode);
 	const vars = { ...colors, ...style.deriveColors?.(colors, theme.mode) };
 	for (const key of STYLE_TOKEN_KEYS) vars[`--lh-${key}`] = style.tokens[key];
+	Object.assign(vars, style.extraVars?.());
 	if (theme.fonts.ui) {
 		vars["--font-ui"] = `${quoteFamily(theme.fonts.ui)}, var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace`;
 	} else if (style.fonts.ui !== null) {
