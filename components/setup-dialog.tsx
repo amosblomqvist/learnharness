@@ -1,4 +1,6 @@
 "use client";
+import { LOCAL_CLI_PROVIDERS } from "@/src/core";
+import { LocalCliConnection } from "@/components/settings/local-cli-connections";
 /**
  * The first-run setup flow (model-slots wave, 2026-09-20, owner design
  * "A — composer CTA + send interception"): chats cannot start until the
@@ -160,10 +162,11 @@ export function SetupKeysBody({
 	isCustom?: boolean;
 	onCustomSaved?: () => void;
 }) {
+	const cli = LOCAL_CLI_PROVIDERS.find(p => p.id === provider?.id);
 	return (
 		<div className="flex flex-col gap-3 px-6 py-5" data-testid="setup-stage-keys">
 			<p className="text-xs text-muted-foreground">
-				Choose your AI provider and paste its API key. You’ll pick your models next.
+				Choose an API provider or an installed local CLI. You’ll pick your models next.
 			</p>
 			<div className="flex flex-col gap-2">
 				<div ref={menuAnchor} className="relative max-w-96">
@@ -193,7 +196,7 @@ export function SetupKeysBody({
 						</MenuShell>
 					)}
 				</div>
-				{provider && (isCustom ? <CustomEndpointSetup onSaved={onCustomSaved ?? onSave} /> : (
+				{provider && (cli ? <LocalCliConnection provider={cli} selected /> : isCustom ? <CustomEndpointSetup onSaved={onCustomSaved ?? onSave} /> : (
 					<div className="flex max-w-96 flex-col gap-2">
 						<div className="flex items-center gap-2">
 							<input
@@ -326,7 +329,7 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 		});
 	}, [catalog]);
 
-	const stage = setupStage(catalog?.antigravityDiscoveryNeeded && !catalog.providers.some((provider) => provider.keyPresent) ? null : catalog?.providers ?? null);
+	const stage = setupStage((catalog?.antigravityDiscoveryNeeded || catalog?.codexDiscoveryNeeded) && !catalog.providers.some((provider) => provider.keyPresent) ? null : catalog?.providers ?? null);
 	const closeAfterConnection = stage === "pickers" && providerStageSeen.current && savedSlotsConfigured(catalog?.slots);
 	useEffect(() => {
 		if (stage === "keys") providerStageSeen.current = true;
@@ -418,7 +421,7 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 	}
 
 	const keysBody = <SetupKeysBody
-		providers={keyProviders ? [...keyProviders, CUSTOM_PROVIDER_INFO] : undefined}
+		providers={keyProviders ? [...keyProviders, CUSTOM_PROVIDER_INFO, ...LOCAL_CLI_PROVIDERS.map(p => ({ id: p.id, label: `${p.label} (local CLI)`, envVar: "" }))] : undefined}
 		provider={keyProvider}
 		value={keyValue}
 		saving={keySaving}

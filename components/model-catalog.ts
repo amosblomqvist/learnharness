@@ -40,6 +40,8 @@ export function checkAntigravityStatus(force = true): Promise<AntigravityStatus>
 	});
 }
 
+let codexDiscoveryInflight: Promise<void> | undefined;
+
 function acceptCatalog(catalog: ModelCatalogHttpResponse, discoverAntigravity = true): void {
 	// A completed check which could not hydrate (e.g. a changed installation)
 	// is no longer pending in this window. Do not repeat the probe from its GET.
@@ -48,6 +50,11 @@ function acceptCatalog(catalog: ModelCatalogHttpResponse, discoverAntigravity = 
 	catalogError = false;
 	publishCatalog();
 	if (discoverAntigravity && catalog.antigravityDiscoveryNeeded) void checkAntigravityStatus(false).catch(() => {});
+	if (discoverAntigravity && catalog.codexDiscoveryNeeded && !codexDiscoveryInflight) {
+		codexDiscoveryInflight = fetch("/api/local-cli/codex-cli", { headers: { "x-learnharness-local-cli": "1" } })
+			.then(() => { fetchCatalog(true, false); })
+			.catch(() => {}).finally(() => { codexDiscoveryInflight = undefined; });
+	}
 }
 
 function fetchCatalog(revalidate = false, discoverAntigravity = true): void {
@@ -104,7 +111,7 @@ export function useModelCatalog(): { catalog: ModelCatalogHttpResponse | undefin
 		catalogReaders.add(read);
 		if (first) {
 			stopCatalogSignals = onSettingsSaved((section) => {
-				if (section === "keys" || section === "claudeCode" || section === "antigravity") {
+				if (section === "keys" || section === "claudeCode" || section === "antigravity" || section === "codexCli" || section === "localCli") {
 					catalogGeneration++; catalogInflight = undefined; catalogCache = undefined;
 					fetchCatalog();
 				} else if (section === "models") fetchCatalog(true);

@@ -37,8 +37,8 @@ import {
 } from "@/src/core";
 import { SettingsGroup, ThinSelect } from "./controls.tsx";
 import { SubscriptionConnections } from "./subscription-connections.tsx";
-import { ClaudeCodeInstallationStatus } from "./claude-code-status.tsx";
-import { AntigravityInstallationStatus } from "./antigravity-status.tsx";
+import { LocalCliConnections } from "./local-cli-connections.tsx";
+import { LOCAL_CLI_PROVIDERS, type LocalCliId } from "@/src/core";
 import { ProviderMenuList } from "./model-menu.tsx";
 import { useInteractionLayer, useInteractionLayers, useOptionalInteractionLayers } from "@/components/interaction-layers";
 import { isInteractionScopeEligible } from "@/components/plugin-input-focus";
@@ -414,6 +414,7 @@ export function KeysSection({
 	/** The custom endpoint's status + whether its connect editor is open. */
 	const [custom, setCustom] = useState<CustomStatus | null>(null);
 	const [addingCustom, setAddingCustom] = useState(false);
+	const [selectedCli, setSelectedCli] = useState<LocalCliId | null>(null);
 	const [customEditorMounted, setCustomEditorMounted] = useState(false);
 	const engineRow = engine === "custom" ? CUSTOM_DICTATION_ROW : DICTATION_KEY_ROWS.find(item => item.engine === engine)?.row;
 	const hiddenEditor = isDictationEditor(openRow) && engineRow !== openRow;
@@ -598,8 +599,13 @@ export function KeysSection({
 				)}
 				{providers !== undefined && (
 					<AddProviderRow
-						addable={custom?.baseUrl ? addable : [...addable, CUSTOM_PROVIDER_INFO]}
+						addable={[...(custom?.baseUrl ? addable : [...addable, CUSTOM_PROVIDER_INFO]), ...LOCAL_CLI_PROVIDERS.map(p => ({ id: p.id, label: `${p.label} (local CLI)`, envVar: "" }))]}
 						onPick={(p) => {
+							if (LOCAL_CLI_PROVIDERS.some(cli => cli.id === p.id)) {
+								setSelectedCli(p.id as LocalCliId);
+								document.getElementById("local-cli-connections")?.scrollIntoView({ block: "nearest" });
+								return;
+							}
 							setOpenRow(row => isDictationEditor(row) ? null : row);
 							setAddError(null);
 							if (p.id === CUSTOM_PROVIDER.id) {
@@ -635,8 +641,7 @@ export function KeysSection({
 			</SettingsGroup>
 
 			<SettingsGroup label="External CLI" testid="group-external-cli">
-				<ClaudeCodeInstallationStatus />
-				<AntigravityInstallationStatus />
+				<LocalCliConnections selected={selectedCli} />
 			</SettingsGroup>
 
 			<SettingsGroup label="Dictation" testid="group-dictation">

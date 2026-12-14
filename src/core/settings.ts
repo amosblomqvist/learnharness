@@ -1,3 +1,4 @@
+import { parseLocalCliSettings, type LocalCliSettings } from "./local-cli.ts";
 /**
  * THE USER SETTINGS RECORD's shape + sanitizer (settings-storage wave,
  * 2026-09-19): one versioned, DELTA-shaped record at the data-dir seam
@@ -564,6 +565,8 @@ export interface UserSettings {
 	claudeCode?: { enabled?: boolean };
 	/** Explicit app-wide opt-in for Antigravity ACP CLI; absent/invalid is off. */
 	antigravity?: { enabled?: boolean };
+	codexCli?: { enabled?: boolean };
+	localCli?: LocalCliSettings;
 	agent?: AgentSettings;
 	/** The strong/cheap/vision model slots (model slots wave, 2026-09-20). */
 	models?: ModelsSettings;
@@ -976,6 +979,14 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 		out.antigravity = raw !== null && typeof raw === "object" && !Array.isArray(raw)
 			&& typeof (raw as Record<string, unknown>).enabled === "boolean"
 			? { enabled: (raw as { enabled: boolean }).enabled } : {};
+	}
+	if (r.codexCli !== undefined) {
+		const raw = r.codexCli as { enabled?: unknown } | null;
+		out.codexCli = raw && typeof raw.enabled === "boolean" ? { enabled: raw.enabled } : {};
+	}
+	if (r.localCli !== undefined) {
+		const parsed = parseLocalCliSettings(r.localCli);
+		out.localCli = parsed.ok ? parsed.settings : {};
 	}
 	if (r.agent !== null && typeof r.agent === "object" && !Array.isArray(r.agent)) {
 		out.agent = sanitizeAgent(r.agent as Record<string, unknown>);
