@@ -74,7 +74,7 @@ function CommunityUpdateSettings({ id, reportedError }: { id: string; reportedEr
 	const next = offer?.sha256 !== pending?.sha256 ? offer : undefined;
 	const available = next && `Version ${next.version} available`;
 	const status = busy ? "Downloading update…" : settings.checking ? "Checking the staged update…"
-		: pending ? pending.waiting ? `Version ${pending.version} — waiting to finish` : "Ready — restart to finish"
+		: pending ? pending.waiting ? `Version ${pending.version} is waiting to finish` : "Ready. Restart to finish."
 			: available ?? (settings.catalog === "up-to-date" ? "Up to date" : settings.catalog === "no-compatible-release" ? "No compatible release listed"
 				: settings.catalog === "unavailable" ? "Catalog unavailable" : undefined);
 	const failure = submitError ?? settings.failure;
@@ -112,9 +112,7 @@ function CommunityUpdateSettings({ id, reportedError }: { id: string; reportedEr
 		</div>
 		{failure && <p role="alert" className="break-words text-xs text-destructive">{failure}</p>}
 		{suppressedVersion && <p className="break-words text-xs text-muted-foreground">Version {suppressedVersion} couldn’t be updated. Automatic updates won’t retry that version on this build. Choose Update now to try again.</p>}
-		{automaticUpdates !== undefined && <SettingsRow label="Automatic updates" hint={pending
-			? "Turning this off stops future automatic updates. The update that’s ready still finishes at the next permitted start."
-			: "Check at startup and at most daily. Verified updates finish the next time LearnHarness starts."}>
+		{automaticUpdates !== undefined && <SettingsRow label="Automatic updates" hint="Turning this on checks for updates at startup and at most daily. Verified updates finish the next time LearnHarness starts.">
 			<Toggle label="Automatic updates" checked={automaticUpdates} disabled={savingAutomatic} onChange={enabled => void setAutomatic(enabled)} />
 		</SettingsRow>}
 		{automaticError && <p role="alert" className="break-words text-xs text-destructive">{automaticError}</p>}

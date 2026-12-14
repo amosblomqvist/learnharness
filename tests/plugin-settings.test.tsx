@@ -392,13 +392,13 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		updateFailure = false;
 		await click(manualUpdate);
 		assert.deepEqual(updatePosts, [{ sha256: pin.sha256 }, { sha256: pin.sha256 }]);
-		assert.match(updateBlock()!.textContent!, /Ready — restart to finish/);
+		assert.match(updateBlock()!.textContent!, /Ready\. Restart to finish\./);
 		assert.equal(document.querySelector(manualUpdate)?.hasAttribute("disabled"), true);
-		assert.match(updateBlock()!.textContent!, /Turning this off stops future automatic updates.*ready still finishes at the next permitted start/);
+		assert.match(updateBlock()!.textContent!, /Turning this on checks for updates at startup and at most daily\. Verified updates finish the next time LearnHarness starts\./);
 		await click(preference);
 		assert.deepEqual(preferenceWrites, [{ automaticUpdates: true }, { automaticUpdates: false }]);
 		assert.equal(document.querySelector(preference)?.getAttribute("aria-checked"), "false");
-		assert.match(updateBlock()!.textContent!, /Ready — restart to finish/, "opting out does not withdraw a published update");
+		assert.match(updateBlock()!.textContent!, /Ready\. Restart to finish\./, "opting out does not withdraw a published update");
 		await click('[data-testid="settings-nav-plugins"]');
 		recoveryUnverified = true;
 		await click('[data-testid="plugin-managed"] [aria-label="Settings for Plugin managed"]');
