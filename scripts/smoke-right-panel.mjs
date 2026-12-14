@@ -70,6 +70,9 @@ export function activate(ctx) {
 	fs.writeFileSync(path.join(data, "plugins-state.json"), JSON.stringify({ version: 1, enabled: { "ui-showcase": true, "panel-proof": true }, communityEnabled: true }));
 	fs.writeFileSync(path.join(data, "settings.json"), JSON.stringify({ version: 1, graph: { rendering: true } }));
 	const at = "2026-11-01T00:00:00.000Z";
+	// One proposition is enough to mount the graph's folder filter.
+	fs.mkdirSync(path.join(data, "graph"));
+	fs.writeFileSync(path.join(data, "graph/nodes.jsonl"), JSON.stringify({ id: "n_panel_proof", name: "Synthetic node", statement: "A known proposition", aliases: [], createdAt: at, provenance: [] }) + "\n");
 	const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
 	for (const [id, kind] of [["chat_panel_teach", "teach"], ["chat_panel_practice", "practice"]]) {
 		fs.writeFileSync(path.join(data, "chats", id + ".json"), JSON.stringify({ version: 1, id, title: `Panel ${kind}`, kind, createdAt: at, updatedAt: at, tree: { nodes: [], edges: [], version: 1 }, messages: [
@@ -731,6 +734,27 @@ export function activate(ctx) {
 	await click('[aria-label="Close Showcase reader"]');
 	console.log('Showcase restores exact per-view tabs and fresh content, keeps same-visit drafts, and forgets temporary/closed tabs');
 	await click('a[href="/"]'); await page.waitForFunction(() => location.pathname === "/"); await clickPanelAction(); await check("Graph split");
+	const folderFilter = '[data-testid="graph-folder-filter"]', filterPanel = '[data-testid="graph-folder-filter-panel"]';
+	await click(folderFilter); await visible(filterPanel);
+	// Open without pointerdown so the filter panel isn't already dismissed
+	// by an outside click. A painted cover must win both hit tests.
+	await page.$eval('[aria-label="Panel proof cover"]', button => button.click()); await visible(bodyCover);
+	const filterPoint = await page.$eval(folderFilter, (trigger, panel, cover) => {
+		const underneath = node => {
+			const rect = node.getBoundingClientRect();
+			const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
+			return { x, y, covered: !!document.elementFromPoint(x, y)?.closest(cover) };
+		};
+		trigger.focus();
+		return { ...underneath(trigger), panelCovered: underneath(document.querySelector(panel)).covered, focused: document.activeElement === trigger };
+	}, filterPanel, bodyCover);
+	assert.ok(filterPoint.covered && filterPoint.panelCovered && !filterPoint.focused, 'graph filter and open panel stay behind the cover, without focus');
+	await page.mouse.click(filterPoint.x, filterPoint.y);
+	await visible(bodyCover);
+	assert.equal(await page.$eval(folderFilter, trigger => trigger.getAttribute('aria-expanded')), 'true', 'covered click cannot toggle the filter');
+	await page.keyboard.press('Escape'); await page.waitForSelector(bodyCover, { hidden: true });
+	await click(folderFilter); await page.waitForSelector(filterPanel, { hidden: true });
+	console.log('Graph folder filter and open panel yield paint, clicks and focus to the page cover');
 	await syntheticWco(138);
 	await click('[aria-label="Hide right panel"]'); await page.waitForSelector(panel, { hidden: true });
 	await assertRevealClear(138, true);
