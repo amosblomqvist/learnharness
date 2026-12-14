@@ -30,10 +30,37 @@ const style = (el: Element) => ({
 	overflowX: el.matches("[data-test-inline-atom]") && el.closest("[data-question-measure-unwrapped]") ? "auto" : "visible",
 	width: (el as HTMLElement).style?.width ?? "",
 });
+// The bidi port's useRtlRowMark probe reads ONLY .direction off the style
+// object; that is not a layout measurement and must not inflate this counter
+// (owner ruling via Google, increment 19: option B - keep the ported hook
+// byte-identical, filter here instead). Count at most once per
+// getComputedStyle call, on the first access of any property or
+// getPropertyValue name OTHER THAN "direction". Blacklist semantics: every
+// geometry read still counts, so the budgets cannot silently drift.
+const countedStyle = (el: Element) => {
+	const realStyle = style(el);
+	let counted = false;
+	const markMeasured = () => { if (!counted) { counted = true; measurements++; } };
+	return new Proxy(realStyle, {
+		get(target, prop) {
+			if (prop === "direction") return Reflect.get(target, prop, target);
+			if (prop === "getPropertyValue") {
+				return (name: string) => {
+					if (String(name).trim() !== "direction") markMeasured();
+					const rec = target as { getPropertyValue?: (n: string) => string };
+					return rec.getPropertyValue?.(name);
+				};
+			}
+			if (typeof prop === "string") markMeasured();
+			const val = Reflect.get(target, prop, target);
+			return typeof val === "function" ? val.bind(target) : val;
+		},
+	});
+};
 Object.assign(globalThis, {
 	window: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement,
 	IS_REACT_ACT_ENVIRONMENT: true,
-	getComputedStyle: (el: Element) => { measurements++; return style(el); },
+	getComputedStyle: countedStyle,
 	ResizeObserver: class { observe(el: Element) { observed.add(el); } disconnect() {} },
 	requestAnimationFrame: (cb: () => void) => setTimeout(cb, 0),
 	cancelAnimationFrame: (id: number) => clearTimeout(id),
