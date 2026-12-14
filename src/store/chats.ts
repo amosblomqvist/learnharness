@@ -66,6 +66,10 @@ function writeChat(record: StoredChatWithSideResume, requireAtomic = false): voi
 	writeFileAtomicSync(chatFile(record.id), JSON.stringify({ ...record, version: CURRENT_CHAT_VERSION }, null, "\t"), { allowInPlaceFallback: !requireAtomic });
 }
 
+function isJsonObject(value: unknown): value is object {
+	return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
 function getStoredChat(id: string): StoredChatWithSideResume | null {
 	let parsed: unknown;
 	try {
@@ -73,20 +77,26 @@ function getStoredChat(id: string): StoredChatWithSideResume | null {
 	} catch {
 		return null;
 	}
+	if (!isJsonObject(parsed)) {
+		console.error(`[chat ${id}] expected a JSON object — refusing to read it`);
+		return null;
+	}
 	// Honest refusal (owner ruling 2026-10-10): a record stamped NEWER than
 	// this build (the downgrade scenario) reads as absent, never misparsed —
 	// the next read-modify-write must not rewrite what it doesn't understand.
-	const v = (parsed as { version?: unknown }).version;
+	const v = "version" in parsed ? parsed.version : undefined;
 	if (typeof v === "number" && v > CURRENT_CHAT_VERSION) {
 		console.error(`[chat ${id}] record stamped with schema version ${v} > ${CURRENT_CHAT_VERSION} — this app build is older; refusing to read it`);
 		return null;
 	}
 	const record = parsed as StoredChatWithSideResume;
-	// Refuse malformed side-thread containers before reading resume refs or
-	// letting a read-modify-write silently replace part of the record.
+	// Refuse malformed side threads before reading resume refs or letting a
+	// read-modify-write silently persist a damaged record.
 	const { sideChats } = record;
-	if (sideChats !== undefined && (!Array.isArray(sideChats) || sideChats.some(thread => !thread || typeof thread !== "object" || Array.isArray(thread)))) {
-		console.error(`[chat ${id}] malformed sideChats: expected an array of thread objects — refusing to read it`);
+	if (sideChats !== undefined && (!Array.isArray(sideChats) || !sideChats.every(thread =>
+		isJsonObject(thread) && Array.isArray(thread.messages) && thread.messages.every(isJsonObject)
+	))) {
+		console.error(`[chat ${id}] malformed sideChats: expected thread objects with arrays of message objects — refusing to read it`);
 		return null;
 	}
 	if (!validAntigravityResume(record.antigravityResume, record.messages?.length ?? 0)) delete record.antigravityResume;
@@ -181,6 +191,10 @@ function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMe
 				try {
 					const record = getChat(id);
 					if (!record) return null;
+					if (typeof record.updatedAt !== "string") {
+						console.error(`[chat ${id}] expected updatedAt to be a string — skipping summary`);
+						return null;
+					}
 					const { messages, tree, turns, extractions, imageSnapshots: _imageSnapshots, sideChats: _sideChats, antigravityResume: _antigravityResume, ...summary } = record;
 					const projected = projectMessages?.(record) ?? messages;
 					return {
