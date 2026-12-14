@@ -39,6 +39,9 @@
  * today's behavior, byte-for-byte.
  */
 
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import {
 	AUTH_KEYS,
 	AUTH_PROVIDER_KEYS,
@@ -60,6 +63,10 @@ import { CLAUDE_CODE_PROVIDER } from "../agent/claude-code/constants.ts";
 import { antigravityAvailable } from "./antigravity-config.ts";
 import { ANTIGRAVITY_PROVIDER } from "../agent/antigravity/constants.ts";
 import { CUSTOM_AUTH_BINDING } from "../core/custom-provider-auth.ts";
+
+/** Google Vertex AI authenticates with an API key OR Application Default
+ *  Credentials, so it has no plain-key row in AUTH_PROVIDER_KEYS. */
+export const GOOGLE_VERTEX_PROVIDER = "google-vertex";
 
 // Shared HMR-stable provenance lets external CLIs exclude file-only injections
 // without importing this store-backed module into the agent layer.
@@ -84,6 +91,23 @@ export function providerKeyList() {
  *  Read live per call (the launcher exports it before boot). */
 export function envKeysIgnored(): boolean {
 	return process.env.LH_IGNORE_ENV_KEYS === "1";
+}
+
+/** Mirrors pi-ai's google-vertex auth resolution: GOOGLE_CLOUD_API_KEY, or
+ *  ADC (GOOGLE_APPLICATION_CREDENTIALS / the default gcloud file) plus a
+ *  project and location. Read live from the env per call; the fresh-user
+ *  switch hides it like every other env key. */
+export function googleVertexAvailable(): boolean {
+	if (envKeysIgnored()) return false;
+	if (process.env.GOOGLE_CLOUD_API_KEY?.trim()) return true;
+	const project = process.env.GOOGLE_CLOUD_PROJECT || process.env.GCLOUD_PROJECT;
+	if (!project || !process.env.GOOGLE_CLOUD_LOCATION) return false;
+	const adcPath = process.env.GOOGLE_APPLICATION_CREDENTIALS || path.join(/* turbopackIgnore: true */ os.homedir(), ".config", "gcloud", "application_default_credentials.json");
+	try {
+		return fs.statSync(/* turbopackIgnore: true */ adcPath).isFile();
+	} catch {
+		return false;
+	}
 }
 
 /**
@@ -205,6 +229,7 @@ export function providerKeyPresent(provider: string): boolean {
 	// discovered model list. Neither constitutes a quota/billing verdict.
 	if (provider === CLAUDE_CODE_PROVIDER) return claudeCodeAvailable();
 	if (provider === ANTIGRAVITY_PROVIDER) return antigravityAvailable();
+	if (provider === GOOGLE_VERTEX_PROVIDER) return googleVertexAvailable();
 	if (isSubscriptionProvider(provider)) return subscriptionConnected(provider);
 	const info = AUTH_PROVIDER_KEYS.find((p) => p.id === provider);
 	return !info || keyValue(info.envVar) !== undefined || (info.legacyEnvVar !== undefined && keyValue(info.legacyEnvVar) !== undefined);
