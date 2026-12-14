@@ -196,6 +196,9 @@ export function noteSteersDurable(chatId: string, persisted: readonly LhMessage[
 		if (message.role === "custom") {
 			if (message.customType === "probe-handoff") state().failedHandoffs.delete(chatId);
 			finalizeSteer(message);
+		} else if (message.role === "toolResult") {
+			const jobId = (message as { details?: { jobId?: unknown } }).details?.jobId;
+			if (typeof jobId === "string") finalizeJob(jobId);
 		}
 	}
 	for (const entry of [...(state().queues.get(chatId) ?? [])]) {
@@ -466,14 +469,17 @@ export function abortJob(jobId: string): AbortOutcome {
 		return { ok: false, reason: "not_running" };
 	}
 
+	const inline = job.inline === true;
 	stores.jobStore.updateJob(jobId, {
 		status: "error", error: "Aborted by learner", activity: "aborted",
 		delivery: { kind: "abort", status: "pending" },
 	});
 	fireJobAbort(jobId);
-	void deliverJobResult(buildAbortSteer(job)).catch(() => {
-		/* The saved pending abort notice remains owned by the session. */
-	});
+	if (!inline) {
+		void deliverJobResult(buildAbortSteer(job)).catch(() => {
+			/* The saved pending abort notice remains owned by the session. */
+		});
+	}
 	return { ok: true };
 }
 

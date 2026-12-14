@@ -39,6 +39,10 @@ export interface JobRecord {
 	toolCallId: string;
 	/** Dispatch-time arguments, saved before spawn. Older jobs resolve from history. */
 	input?: unknown;
+	/** True when an inline-awaited tool call (pdf) delivers the outcome in the
+	 * active turn instead of queueing a separate background steer. Cleared if
+	 * crash recovery respawns an orphaned job in the background. */
+	inline?: boolean;
 	/** Session-owned delivery, independent of the worker's terminal outcome.
 	 * A failure notice uses error text, never an invented result or learner abort.
 	 * Absent on legacy records: old terminal jobs must never be replayed. */
@@ -150,15 +154,17 @@ export function accumulateJobUsage(
 
 /**
  * THE ASYNC PROTOCOL — "ack now, steer later" (the pi sub-agents model,
- * vision §2.5):
+ * vision §2.5), with `pdf` running inline-awaited (#1315):
  *
- *  1. Job tools (research / demo / visual / pdf) are SERVER-EXECUTED. The model
- *     calls one MID-TURN; execute creates the job record, fires the
- *     background runner, and resolves IMMEDIATELY with an acknowledgement
- *     ("dispatched — continue your turn"). The teacher's turn does NOT end
- *     at the call: it keeps teaching, may dispatch other independent jobs
- *     (full parallelism), and ends whenever it ends. The tool part's output
- *     is the ack, forever.
+ *  1. Job tools (research / demo / visual / pdf) are SERVER-EXECUTED.
+ *     research / demo / visual resolve IMMEDIATELY with an acknowledgement
+ *     ("dispatched — continue your turn"): the teacher's turn does NOT end
+ *     at the call and the result arrives later as a steer message.
+ *     pdf creates a tracked job record too (live progress + abort), but
+ *     awaits the PDF-reading sub-agent inline and returns its brief (or
+ *     failure / abort notice) directly as the tool result before the turn
+ *     continues — parallel pdf calls in one turn run concurrently and all
+ *     finish before teaching resumes.
  *
  *  2. The background runner (src/agent/subagents/runner.ts) runs the kind's
  *     sub-agent loop — isolated context, modelFor(role), the
@@ -171,18 +177,23 @@ export function accumulateJobUsage(
  *
  *  3. Dispatch saves input on the job before spawn. On completion the
  *     runner saves result + terminal worker status + pending delivery in
- *     one job update, then queues buildSubagentSteer WITHOUT waiting for
- *     delivery. The native custom marker's content is model-facing text;
- *     details carry the full artifact payload for the UI. Worker resources
- *     are released even if a question keeps the result pending indefinitely.
- *     Only computing workers appear in Background agents or accept abort.
+ *     one job update. Background kinds (research / demo / visual) then
+ *     queue buildSubagentSteer WITHOUT waiting for delivery; inline-awaited
+ *     pdf skips the immediate steer and keeps delivery "pending" until the
+ *     active turn durably persists the toolResult (so a crash before turn
+ *     save still recovers the brief). The native custom marker's content is
+ *     model-facing text; details carry the full artifact payload for the UI.
+ *     Worker resources are released even if a question keeps the result
+ *     pending indefinitely. Only computing workers appear in Background
+ *     agents or accept abort.
  *
  *  4. Session delivery owns one registry entry per deterministic steer ID,
  *     including while a wake is in flight or a 409/403 returns its cargo.
  *     A live agent takes it via pi steering; registration restores saved
  *     pending jobs before the answer run's first poll. Otherwise the idle
  *     wake uses the normal turn composition and respects pending questions,
- *     dismissal, and background consent. A saved transcript marker completes
+ *     dismissal, and background consent. A saved transcript marker (or, for
+ *     inline pdf, a saved toolResult carrying that jobId) completes
  *     delivery; HTTP 200 or streamed visibility alone does not.
  *
  *     Failed starts remain quietly pending until a learner run or restart
@@ -193,10 +204,12 @@ export function accumulateJobUsage(
  *     delivery metadata remain untouched. Session deletion discards pending
  *     deliveries rather than treating them as running work.
  *
- *  5. No pending job parts ever exist, so the composer never gates on jobs
- *     (the learner can interject mid-job; the steer queues behind their
- *     turn) and job tool outputs never trigger the client-side
- *     sendAutomatically continuation — that mechanism stays quiz/ask-only.
+ *  5. Background job calls (research / demo / visual) resolve immediately
+ *     so the composer never gates on them (the learner can interject
+ *     mid-job; the steer queues behind their turn) and job tool outputs
+ *     never trigger client-side sendAutomatically continuation — that
+ *     mechanism stays quiz/ask-only. Inline pdf calls run within the active
+ *     turn and can be cancelled via Stop or the job's abort control.
  */
 
 export interface ResearchToolInput {
@@ -402,6 +415,16 @@ function steerText(kind: JobKind, result: JobResult): string {
 	return `The figure is drawn, verified by inspection, and rendered in the lesson. Maker notes: ${
 		(result as VisualResult).notes ?? "(none)"
 	}.\nReference its elements as you teach.`;
+}
+
+/** Format an inline-awaited PDF tool result (success or failure brief) for the model. */
+export function formatPdfToolResult(result: PdfResult): string {
+	return steerText("pdf", result);
+}
+
+/** Format an inline-awaited PDF abort notice for the model. */
+export function formatPdfAbortText(): string {
+	return abortText("pdf");
 }
 
 /**

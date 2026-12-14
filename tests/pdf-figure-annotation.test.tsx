@@ -311,7 +311,7 @@ describe("visual with a PDF page: dispatch", () => {
 				return job;
 			},
 		} as unknown as JobStore;
-		const tools = jobTools({ chatId: "chat_x", jobStore: store, spawn: (_job, input) => spawned.push(input) });
+		const tools = jobTools({ chatId: "chat_x", jobStore: store, spawn: (_job, input) => { spawned.push(input); } });
 		return { tools, created, spawned };
 	}
 

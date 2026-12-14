@@ -56,6 +56,7 @@ function runWithAbortGuard<T>(
 	toolName: string,
 	run: (signal: AbortSignal) => T | Promise<T>,
 	parent: AbortSignal | undefined,
+	timeoutMs: number | null = toolTimeoutMs.current,
 ): Promise<T> {
 	const controller = new AbortController();
 	const forwardAbort = () => controller.abort();
@@ -63,12 +64,11 @@ function runWithAbortGuard<T>(
 		if (parent.aborted) controller.abort();
 		else parent.addEventListener("abort", forwardAbort, { once: true });
 	}
-	const timeoutMs = toolTimeoutMs.current;
-	const timer = setTimeout(() => controller.abort(), timeoutMs);
-	const humanTimeout = timeoutMs >= 1_000 ? `${Math.round(timeoutMs / 1000)}s` : `${timeoutMs}ms`;
+	const timer = timeoutMs !== null ? setTimeout(() => controller.abort(), timeoutMs) : undefined;
+	const humanTimeout = timeoutMs === null ? "" : timeoutMs >= 1_000 ? `${Math.round(timeoutMs / 1000)}s` : `${timeoutMs}ms`;
 	let graceTimer: ReturnType<typeof setTimeout> | undefined;
 	const cleanup = () => {
-		clearTimeout(timer);
+		if (timer) clearTimeout(timer);
 		if (graceTimer) clearTimeout(graceTimer);
 		parent?.removeEventListener("abort", forwardAbort);
 	};
@@ -193,10 +193,17 @@ export interface ToolExecuteContext {
  * this: their placeholder is instant (questionResult below) and their
  * refinement checks run before it.
  */
+export interface ServerExecuteOptions {
+	/** Per-call wall-clock timeout in ms. Pass `null` for awaited sub-agent calls
+	 *  whose runtime is bounded by the sub-agent loop and abort signals instead. */
+	timeoutMs?: number | null;
+}
+
 export function serverExecute<P extends TSchema>(
 	toolName: string,
 	schema: P,
 	run: (input: Static<P>, ctx: ToolExecuteContext) => unknown,
+	options?: ServerExecuteOptions,
 ): AgentTool<any>["execute"] {
 	// The returned execute is deliberately typed loose (params: unknown) so
 	// it satisfies every AgentTool slot — heterogeneous registries type
@@ -207,7 +214,12 @@ export function serverExecute<P extends TSchema>(
 	// P infers from the call site, not the loose surface.
 	return async (toolCallId, input: unknown, signal) =>
 		toToolResult(
-			await runWithAbortGuard(toolName, (toolSignal) => run(input as Static<P>, { toolCallId, signal: toolSignal }), signal),
+			await runWithAbortGuard(
+				toolName,
+				(toolSignal) => run(input as Static<P>, { toolCallId, signal: toolSignal }),
+				signal,
+				options?.timeoutMs,
+			),
 		);
 }
 
