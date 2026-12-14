@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { createFauxCore, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { createFauxCore, fauxAssistantMessage, fauxToolCall, getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
 import type { SessionQueryResult } from "../src/core/session-evidence.ts";
 import { createQuerySessionsTool } from "../src/agent/tools/query-sessions.ts";
 import { assistedPractice, cuedCheck, legacyRecall, newSession } from "./helpers/session-query-fixtures.ts";
@@ -15,6 +15,8 @@ const { chatStore } = await import("../src/store/chats.ts");
 const { jobStore } = await import("../src/store/jobs.ts");
 const { writeSettings } = await import("../src/store/settings.ts");
 const { createProberAgent, createTeacherAgent, createPracticeAgent } = await import("../src/agent/teacher-agent.ts");
+const { composeSideChatInstructions } = await import("../src/agent/side-chat.ts");
+const { runResearcherAgent } = await import("../src/agent/subagents/researcher.ts");
 const { querySavedSessions } = await import("../src/server/session-query/evidence.ts");
 const { handleChatInput } = await import("../src/server/chat-handler.ts");
 const { runningTurn } = await import("../src/server/turn-runs.ts");
@@ -83,7 +85,10 @@ test("a fresh prober can retrieve both attempts, distinguish prior cues and pose
 	assert.deepEqual(newEvidence.rows, [["learner_text", newSession.messages[0]?.content], ["learner_text", newInput], ["question", targeted]], "query inputs/results never become new evidence");
 });
 
-test("main agent registry gates the same builtin and reserves its name even when off", () => {
+const currentEvidence = /## Coverage and current understanding/;
+const savedEvidence = /## Evidence from saved sessions|query_sessions/;
+
+test("all main agents keep current-evidence doctrine, gate saved evidence with the builtin, and reserve its name", () => {
 	const faux = createFauxCore({});
 	const engine = { model: faux.getModel(), streamFn: faux.streamSimple };
 	for (const enabled of [undefined, true, false]) {
@@ -96,13 +101,39 @@ test("main agent registry gates the same builtin and reserves its name even when
 			createPracticeAgent({ chatId: assistedPractice.id, chatStore }, { ...options, chatId: assistedPractice.id })];
 		for (const agent of agents) {
 			assert.equal(agent.state.tools.filter(tool => tool.name === "query_sessions").length, enabled === false ? 0 : 1);
-			assert.doesNotMatch(agent.state.systemPrompt, /query_sessions/, "no separate memory doctrine");
+			assert.match(agent.state.systemPrompt, currentEvidence);
+			if (enabled === false) assert.doesNotMatch(agent.state.systemPrompt, savedEvidence);
+			else {
+				assert.match(agent.state.systemPrompt, /## Evidence from saved sessions/);
+				assert.match(agent.state.systemPrompt, /`query_sessions` gives you the detail the graph leaves out/);
+			}
 		}
 		assert.equal(reservations.length, 3);
 		assert.ok(reservations.every(names => names.includes("query_sessions")));
 	}
 	assert.deepEqual(createTeacherAgent(undefined, { engine, chatId: newSession.id, querySessions: querySavedSessions, tools: {} }).state.tools, []);
-	assert.ok(!createTeacherAgent(undefined, { engine, chatId: newSession.id }).state.tools.some(tool => tool.name === "query_sessions"), "no injected read port means no access");
+	const bare = createTeacherAgent(undefined, { engine, chatId: newSession.id });
+	assert.ok(!bare.state.tools.some(tool => tool.name === "query_sessions"), "no injected read port means no access");
+	assert.doesNotMatch(bare.state.systemPrompt, savedEvidence);
+});
+
+test("side and research worker prompts do not inherit main-session evidence doctrine", async () => {
+	const side = composeSideChatInstructions();
+	assert.doesNotMatch(side, currentEvidence);
+	assert.doesNotMatch(side, savedEvidence);
+	const faux = createFauxCore({});
+	faux.setResponses([fauxAssistantMessage("Offline research result.")]);
+	const result = await runResearcherAgent("Synthetic research task", {
+		engine: { model: faux.getModel(), streamFn: (model, context, options) => {
+			const prompt = getCurrentSystemPrompt(context.messages);
+			assert.match(prompt, /You are a research specialist/);
+			assert.doesNotMatch(prompt, currentEvidence);
+			assert.doesNotMatch(prompt, savedEvidence);
+			assert.ok(!getCurrentTools(context.messages).some(tool => tool.name === "query_sessions"));
+			return faux.streamSimple(model, context, options);
+		} },
+	});
+	assert.equal(result, "Offline research result.");
 });
 
 test("running queries see fresh saves and original side and practice evidence", async () => {
