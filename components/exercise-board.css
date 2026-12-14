@@ -1,0 +1,408 @@
+.exercise-board {
+	position: relative;
+	display: flex;
+	flex: none;
+	flex-direction: column;
+	background: var(--background);
+	border-left: 1px solid var(--border);
+	font-family: var(--font-sans);
+}
+.exercise-board :is(button, input, select):focus-visible,
+.board-divider:focus-visible {
+	outline: 2px solid var(--foreground);
+	outline-offset: -2px;
+}
+.board-divider {
+	position: absolute;
+	left: -4px;
+	width: 8px;
+	height: 100%;
+	cursor: col-resize;
+	touch-action: none;
+	z-index: 3;
+}
+.board-divider:hover {
+	background: var(--border);
+}
+.board-row {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 10px 12px;
+	flex-wrap: wrap;
+	font-size: 13px;
+}
+.board-row.pt-0 {
+	padding-top: 0;
+}
+.board-row :is(input, select, button) {
+	border-radius: 7px;
+	padding: 6px 8px;
+	min-height: 30px;
+}
+.board-row button {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	cursor: pointer;
+}
+.board-row button:disabled {
+	opacity: 0.4;
+	cursor: default;
+}
+.board-row button:enabled:hover {
+	background: var(--accent);
+}
+.board-row .primary {
+	background: var(--primary);
+	color: var(--primary-foreground);
+}
+.board-row .primary:enabled:hover {
+	opacity: 0.85;
+	background: var(--primary);
+}
+.board-row :is(input, select) {
+	border: 1px solid var(--border);
+	background: var(--card);
+	max-width: 100%;
+}
+.board-row input {
+	min-width: 80px;
+	flex: 1;
+}
+.board-inspector {
+	max-height: 30%;
+	overflow: auto;
+}
+.board-scroll {
+	flex: 1;
+	overflow: auto;
+	overscroll-behavior: contain;
+}
+.board-grid {
+	position: relative;
+	min-width: 100%;
+	min-height: 100%;
+	background-image: radial-gradient(var(--border) 0.8px, transparent 1px);
+	background-size: 18px 18px;
+}
+.board-node {
+	position: absolute;
+	width: 180px;
+	height: 88px;
+	background: var(--card);
+	border: 1px solid var(--border);
+	border-radius: 12px;
+	padding: 10px 14px;
+	text-align: left;
+	overflow-wrap: anywhere;
+	cursor: grab;
+	touch-action: none;
+	user-select: none;
+	box-shadow: 0 2px 6px #0001;
+}
+.board-node[aria-pressed="true"],
+.board-node:hover {
+	border-color: var(--foreground);
+}
+.board-node[aria-pressed="true"] {
+	box-shadow: 0 0 0 1px var(--foreground);
+}
+.simulation {
+	container-type: inline-size;
+	scrollbar-gutter: stable;
+	--sim-one: #2471bd;
+	--sim-two: #14826e;
+	--sim-three: #c06320;
+	--sim-four: #8857be;
+	--sim-five: #c34369;
+	min-height: 0;
+	overflow: auto;
+	padding: 18px 20px;
+	font-size: 13px;
+	overflow-wrap: anywhere;
+}
+.dark .simulation {
+	--sim-one: #77b9fa;
+	--sim-two: #65cfb0;
+	--sim-three: #f3ab62;
+	--sim-four: #bb9af7;
+	--sim-five: #fa8bac;
+}
+.simulation > * {
+	max-width: 760px;
+	margin-inline: auto;
+	margin-bottom: 16px;
+}
+.simulation p {
+	color: var(--muted-foreground);
+	line-height: 1.55;
+}
+.simulation input[type="range"] {
+	appearance: none;
+	height: 24px;
+	background-size: 100% 4px;
+	background-repeat: no-repeat;
+	background-position: center;
+	border-radius: 6px;
+	cursor: grab;
+	display: block;
+	min-width: 40px;
+	width: 100%;
+	flex: 1;
+	accent-color: var(--sim-one);
+}
+.simulation :is(summary, button, select) {
+	cursor: pointer;
+}
+.simulation .board-row {
+	padding: 0;
+}
+.sim-stage,
+.sim-preview {
+	background: var(--card);
+	border: 1px solid var(--border);
+	border-radius: 12px;
+	padding: 12px;
+}
+.sim-preview {
+	display: grid;
+	gap: 8px;
+}
+.sim-play {
+	flex: none;
+	width: 34px;
+	height: 34px;
+	display: grid;
+	place-items: center;
+	border-radius: 50%;
+	background: var(--accent);
+}
+.simulation svg text:not([fill]) {
+	font-size: 11px;
+	fill: var(--muted-foreground);
+}
+.simulation select {
+	padding: 5px 8px;
+	max-width: 85%;
+	background: var(--card);
+	border: 1px solid var(--border);
+	border-radius: 6px;
+}
+.simulation table {
+	width: 100%;
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+}
+.simulation :is(th, td) {
+	padding: 8px 6px;
+	border-bottom: 1px solid var(--border);
+	text-align: left;
+	vertical-align: top;
+}
+.simulation th {
+	position: sticky;
+	top: 0;
+	background: var(--card);
+	font-weight: 500;
+	color: var(--muted-foreground);
+}
+.simulation tr[aria-current="true"] {
+	background: var(--accent);
+}
+.simulation section {
+	overflow: auto;
+}
+.sim-inputs {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+	gap: 12px 24px;
+}
+.sim-control {
+	display: grid;
+	grid-row: span 2;
+	grid-template-rows: subgrid;
+	row-gap: 0;
+	min-width: 0;
+}
+.sim-control > span {
+	align-items: center;
+	font-weight: 500;
+	min-height: 30px;
+}
+.sim-reading {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	white-space: nowrap;
+	font-variant-numeric: tabular-nums;
+	color: var(--muted-foreground);
+}
+.sim-value {
+	font: inherit;
+	text-align: right;
+	width: 6.5ch;
+	min-width: 60px;
+	padding: 4px 7px;
+	background: var(--card);
+	border: 1px solid var(--border);
+	border-radius: 7px;
+	color: var(--foreground);
+	appearance: textfield;
+}
+.sim-value::-webkit-inner-spin-button,
+.sim-value::-webkit-outer-spin-button {
+	appearance: none;
+}
+.sim-value:invalid {
+	outline: 1px solid var(--destructive);
+}
+.simulation input[type="range"]:active {
+	cursor: grabbing;
+}
+.simulation input[type="range"]::-webkit-slider-thumb {
+	appearance: none;
+	width: 14px;
+	height: 14px;
+	border: 2px solid var(--background);
+	border-radius: 50%;
+	background: var(--sim-one);
+	box-shadow:
+		0 0 0 1px var(--border),
+		0 1px 3px #0002;
+}
+.simulation input[type="range"]::-moz-range-thumb {
+	width: 12px;
+	height: 12px;
+	border: 2px solid var(--background);
+	background: var(--sim-one);
+	border-radius: 50%;
+}
+.sim-stage {
+	padding: 8px;
+	overflow: hidden;
+	background:
+		radial-gradient(circle, color-mix(in srgb, var(--foreground) 9%, transparent) 0.75px, transparent 0.9px) center / 16px
+			16px,
+		var(--card);
+}
+.sim-drawing {
+	width: 100%;
+	height: clamp(196px, 48cqw, 350px);
+	display: block;
+}
+.sim-chart {
+	touch-action: pan-y;
+	cursor: crosshair;
+	display: block;
+	width: 100%;
+	max-height: 242px;
+}
+.simulation .board-row button {
+	padding: 8px 11px;
+	font-weight: 500;
+}
+.simulation button:enabled:active:not(:focus-visible) {
+	transform: scale(0.97);
+}
+@media (prefers-reduced-motion: no-preference) {
+	.simulation button:not(:focus-visible) {
+		transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1);
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.simulation button:enabled:active:not(:focus-visible) {
+		transform: none;
+	}
+}
+.simulation details {
+	border-block-start: 1px solid var(--border);
+}
+.simulation summary {
+	padding-block: 12px;
+	font-weight: 500;
+}
+.sim-runs h3 {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	font-weight: 600;
+	margin-bottom: 8px;
+}
+.sim-runs h3 span {
+	color: var(--muted-foreground);
+	font-weight: 400;
+}
+.sim-runs summary {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+.sim-runs summary::before {
+	content: "";
+	width: 6px;
+	height: 6px;
+	border-right: 1.5px solid;
+	border-bottom: 1.5px solid;
+	transform: rotate(-45deg);
+	margin-right: 4px;
+	flex: none;
+}
+.sim-runs details[open] summary::before {
+	transform: rotate(45deg);
+}
+.sim-runs summary span {
+	flex: 1;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.sim-runs summary strong {
+	font-variant-numeric: tabular-nums;
+	max-width: 48%;
+	font-weight: 500;
+	color: var(--muted-foreground);
+}
+.sim-comparison {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+	gap: 12px 24px;
+	background: var(--card);
+	padding: 12px;
+	border-radius: 10px;
+	font-size: 12px;
+}
+.sim-comparison h4 {
+	font-weight: 600;
+	margin-bottom: 6px;
+}
+.sim-comparison > div > div {
+	display: flex;
+	justify-content: space-between;
+	gap: 10px;
+	line-height: 1.8;
+}
+.sim-comparison span {
+	color: var(--muted-foreground);
+}
+.sim-comparison b {
+	font-variant-numeric: tabular-nums;
+	font-weight: 500;
+}
+.sim-replay {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 7px 10px;
+	background: var(--accent);
+	border-radius: 7px;
+	margin: 10px 0 14px auto;
+}
+@media (hover: hover) and (pointer: fine) {
+	.sim-runs summary:hover,
+	.simulation summary:hover,
+	.sim-replay:hover,
+	.sim-play:hover {
+		color: var(--sim-one);
+	}
+}

@@ -555,3 +555,31 @@ test("api: server survived the sweep", async () => {
 	assert.equal(await api("/api/graph"), 200);
 	assert.equal(server.exitCode, null, serverLog);
 });
+
+test("browser: shared board retains the draft and split without replacing the lesson", async () => {
+	await visit(`/chat/${CHATS.teach}`, '[data-testid="user-message"]');
+	const panel = '[aria-label="Exercise board"]';
+	const click = async label => page.click(`[aria-label="${label}"]`);
+	await click("Toggle exercise board");
+	await page.waitForSelector(panel);
+	await page.click(`${panel} .grid button`);
+	await page.waitForSelector(".board-node");
+	await page.select('[aria-label="Object type"]', "Database");
+	await click("Add object");
+	await page.waitForFunction(() => document.querySelectorAll(".board-node").length === 3);
+	const width = () => page.$eval('[aria-label="Exercise board"]', el => el.clientWidth);
+	const split = await width();
+	await click("Expand board");
+	assert.ok(await width() > split);
+	await click("Restore split");
+	assert.equal(await width(), split);
+	await page.reload();
+	await page.waitForSelector(".board-node");
+	assert.equal((await page.$$(".board-node")).length, 3);
+	await click("Choose exercise");
+	await page.click(`${panel} .grid button:last-child`);
+	await page.waitForFunction(() => document.querySelector(".board-node")?.textContent.includes("Claim"));
+	await click("Close board");
+	assert.ok(await page.$('[data-testid="user-message"]'));
+	assert.deepEqual(problems, []);
+});

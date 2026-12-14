@@ -21,6 +21,7 @@ import { capturePreparedBackgroundPayload } from "./background-capture.ts";
 import { chatGPTModel } from "./chatgpt-bridge.ts";
 import { chatGPTStream } from "./chatgpt-stream.ts";
 import type { SubscriptionDispatchLifecycle } from "./subscription-request-cycle.ts";
+import { codexPath, codexProvider } from "./codex-cli.ts";
 import { createClaudeCodeProvider } from "./claude-code/provider.ts";
 import { nativeSubscriptionId, nativeSubscriptionModel } from "./subscription-bridge.ts";
 import { nativeSubscriptionStream } from "./subscription-stream.ts";
@@ -123,6 +124,7 @@ export function piModels() {
 				: provider));
 		}
 		collection.setProvider(createClaudeCodeProvider(streamClaudeCode));
+		if (codexPath()) collection.setProvider(codexProvider());
 	}
 	providerSource?.sync(collection);
 	return collection;

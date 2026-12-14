@@ -29,6 +29,8 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 - [contracts-models](contracts-models.md)
 - [contracts-plan](contracts-plan.md)
 - [events](events.md)
+- [exercise-board](exercise-board.md)
+- [experience](experience.md)
 - [native-messages](native-messages.md)
 - [phases](phases.md)
 - [plugin-agents](plugin-agents.md)
@@ -43,6 +45,7 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 - [plugins](plugins.md)
 - [question-core](question-core.md)
 - [settings](settings.md)
+- [simulation](simulation.md)
 - [view](view.md)
 
 ## Public types
@@ -221,6 +224,11 @@ These are reachable through public data, event, inheritance or helper-type relat
 - [ServerEvent](events.md#serverevent) — `events`
 - [ServerEvents](events.md#serverevents) — `events`
 - [ServerEventType](events.md#servereventtype) — `events`
+- [BoardSnapshot](exercise-board.md#boardsnapshot) — `exercise-board`
+- [ExerciseSnapshot](exercise-board.md#exercisesnapshot) — `exercise-board`
+- [snapshot](exercise-board.md#snapshot) — `exercise-board`
+- [ExperienceSnapshot](experience.md#experiencesnapshot) — `experience`
+- [snapshot](experience.md#snapshot) — `experience`
 - [LhMarkerMessage](native-messages.md#lhmarkermessage) — `native-messages`
 - [LhMessage](native-messages.md#lhmessage) — `native-messages`
 - [Phase3](phases.md#phase3) — `phases`
@@ -249,6 +257,8 @@ These are reachable through public data, event, inheritance or helper-type relat
 - [MODEL_SLOTS](settings.md#model_slots) — `settings`
 - [ModelSlot](settings.md#modelslot) — `settings`
 - [ModelSlotName](settings.md#modelslotname) — `settings`
+- [SimulationSnapshot](simulation.md#simulationsnapshot) — `simulation`
+- [snapshot](simulation.md#snapshot) — `simulation`
 - [LhViewMessage](view.md#lhviewmessage) — `view`
 - [LhViewPart](view.md#lhviewpart) — `view`
 
@@ -256,4 +266,4 @@ These are reachable through public data, event, inheritance or helper-type relat
 
 Standard JavaScript/DOM types (`Promise`, `AbortSignal`, `File`, `HTMLElement`, and utility types) use their standard contracts. Pi model/messages/tools and TypeBox schemas use the exact peer versions declared by the bundled SDK's `package.json`. Supply those peers when typechecking; they are development types, not permission to import private LearnHarness runtime modules.
 
-Coverage: **140 public types**, **57 supporting declarations**, **894 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.
+Coverage: **140 public types**, **64 supporting declarations**, **895 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.

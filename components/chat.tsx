@@ -1,6 +1,8 @@
 "use client";
 
 import { createContext, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { BoardButton, BoardOffer, ExercisePanel } from "./exercise-board";
+import { useExerciseWorkspace } from "./exercise-workspace";
 import { usePathname } from "@/components/navigation";
 import { useChatSession } from "@/components/session";
 import { usePlugins } from "./plugins";
@@ -66,6 +68,7 @@ import {
 	type LhMessage,
 	type ModelSlotName,
 } from "@/src/core";
+import { GenerationProgress, interruptedCodexTurn } from "./generation-progress";
 import { PlanBlock, PlanPopup } from "@/components/plan-block";
 import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
@@ -809,7 +812,8 @@ export function Chat({
 			}, attempt.accepted, undefined, attempt.refused);
 		});
 	};
-	const prepareText = (supplied?: string, openingAccepted?: () => void, beforePost?: (captured: string) => boolean) => {
+	const board = useExerciseWorkspace(chatId, nativeMessages);
+	const prepareText = (supplied?: string, openingAccepted?: () => void, beforePost?: (captured: string) => boolean, boardHelp = false) => {
 		const target = textTarget();
 		if (!target || pendingRef.current || pluginOwnsDock || activeProblemRef.current || compacting) return Promise.resolve(false);
 		if (!busyRef.current && zeroKeys) { setSetupOpen(true); return Promise.resolve(false); }
@@ -822,8 +826,9 @@ export function Chat({
 			draftRef.current = captured;
 			const accepted = () => { if (composerEditRevision.current === capturedRevision && textRef.current.trim() === captured) applyText(""); openingAccepted?.(); attempt.accepted(); };
 			attempt.deliver();
-			if (busyRef.current) return steer(prepared.content.text, prepared.content.images, accepted, attempt.refused);
-			return send({ type: "text", text: prepared.content.text, ...(prepared.content.images.length ? { images: prepared.content.images.map(image => ({ ...image })) } : {}) }, accepted, undefined, attempt.refused);
+			const snapshot = board.forChat(boardHelp);
+			if (busyRef.current) return steer(prepared.content.text, prepared.content.images, accepted, attempt.refused, snapshot);
+			return send({ type: "text", text: prepared.content.text, board: snapshot, ...(prepared.content.images.length ? { images: prepared.content.images.map(image => ({ ...image })) } : {}) }, accepted, undefined, attempt.refused);
 		});
 	};
 
@@ -1621,7 +1626,7 @@ export function Chat({
 		    the transcript reserves its height. data-session-surface scopes the
 		    session's reading rules (no-wrap inline code/math, globals.css). */}
 		<div data-session-surface="" className="flex h-dvh">
-			<div className="flex min-w-0 flex-1 flex-col">
+			<div className={board.full ? "hidden" : "flex min-w-0 flex-1 flex-col"}>
 				<TopBar
 					session
 					// While renaming the bar is NOT a drag surface: app-region:drag
@@ -1691,9 +1696,11 @@ export function Chat({
 							<div className="min-w-4 flex-1" aria-hidden="true" />
 					</>
 					)}
+					<BoardButton board={board} />
 					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 				</TopBar>
 
+				<BoardOffer board={board} />
 				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
 				<div ref={sessionFindScopeRef} className="lh-session-body relative flex min-h-0 flex-1">
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
@@ -1942,6 +1949,12 @@ export function Chat({
 							{(status === "submitted" || turnInFlight) && (
 								<PendingTurnIndicator evaluating={evaluating} />
 							)}
+							{(localStream || turnInFlight) && !evaluating && !pending && <GenerationProgress messages={nativeMessages} />}
+							{!busy && !error && interruptedCodexTurn(nativeMessages) && (
+								<p role="status" className="font-ui text-sm text-muted-foreground">
+									Codex stopped before it could reply. Send another message to continue.
+								</p>
+							)}
 							{openingError && <p role="alert" className="text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
 							{error && (
 								<div className="flex items-center justify-between gap-3 rounded-lg border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm">
@@ -2152,6 +2165,7 @@ export function Chat({
 				<AbortTurnDialog mode={abortAsk} onClose={closeAbortAsk} onConfirm={confirmAbort} busy={busy} />
 				</div>
 			</div>
+			{board.state.open && <ExercisePanel board={board} disabled={!!pending || pluginOwnsDock || !!activeProblem || compacting} ask={message => { void prepareText(message, undefined, undefined, true); }} />}
 		</div>
 		</CitationActionsContext.Provider>
 		</JobsContext.Provider>

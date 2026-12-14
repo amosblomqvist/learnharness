@@ -689,6 +689,7 @@ export async function handleChatInput(
 	});
 	let pendingSideBudgetError: Error | undefined;
 	const agentOpts: AgentBuildOptions = {
+		exerciseBoard: true,
 		pluginContributions,
 		engine,
 		callPurpose,
