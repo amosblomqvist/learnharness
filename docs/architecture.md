@@ -81,6 +81,10 @@ A matching successful `probe_done` result ends the prober's turn, selects the te
 
 Practice uses the same turn/persistence/recovery path, not a separate problem-set service. [`tools/practice.ts`](../src/agent/tools/practice.ts) commits a statement and solution with `problem`; `conclude` records the outcome and reveals that solution. A turn-scoped gate enforces one active problem. The post-conclusion pause is doctrine, not a terminating `conclude` result. Next adds an explicit marker. Practice outcomes are session evidence, not graph mastery; ordinary practice settlement skips extraction.
 
+**Session memory.** Settings → Agent → Tools → **Session tools** controls both `query_sessions` (one read-only SQLite `SELECT` per call) and `grep_sessions` (regex or literal excerpts) through `agent.tools.query_sessions`, on when unset. Only the main prober, teacher and practice agent receive these tools, and neither is a plugin API. Retrieved excerpts can be saved as ordinary tool results; switching off stops new searches and queries, not replay of already-saved results.
+
+[`session-evidence.ts`](../src/core/session-evidence.ts) projects saved records in original order into `sessions`, `events` and `side_messages`; pose links use native positions within a session. It reads through compaction without replaying summaries, raw tool results, private commitments or duplicated side deliveries. [`session-query/`](../src/server/session-query/) rebuilds an in-memory SQLite projection for a query or scans the same projected text and displayed labels for a grep. Both use a disposable, time- and memory-bounded child. Grep is in source order, not relevance order, and returns SQL row coordinates. There is no output spill, index file, background backfill or graph write. Results distinguish skipped records from output truncation; neither an absent row nor a past outcome establishes current mastery.
+
 [Prompt composition](../src/agent/prompts/README.md) and [tool-content display recovery](tool-content-recovery.md) have separate references. Plugins can add bounded question/problem types without replacing builtins; see [Trusted local plugins](#trusted-local-plugins-api-v1).
 
 ## Background work
@@ -159,6 +163,8 @@ Extraction is the construction writer, not the only mutation: source/session/nod
 | Preferences and prompt overrides | `settings.json`, `prompts/` |
 | Core plugin writable records | `core-plugin-data/<id>/` |
 | Community plugin code and writable records | `plugins/<id>/{dist,data}/` |
+| Pending community plugin update (host-owned) | `plugin-updates/<id>.pending` |
+| Terminal community plugin update result (host-owned) | `plugin-updates/<id>.failed` |
 | Keys and custom-endpoint binding | Separate `auth.json`, selected by `LH_AUTH_FILE` |
 
 Adapters use synchronous filesystem operations. JSONL reads skip corrupt/invalid lines; graph derivation merges repeated assertions. Some replacements use temp-file rename, but ordinary whole-file writes are not database transactions. Same-event-loop serialization is not cross-process locking or crash atomicity. Use **one server owner per data/auth profile**.
