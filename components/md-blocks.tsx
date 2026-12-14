@@ -19,12 +19,11 @@
  * - Display math: untouched visually, but gains the corner copy.
  *
  * THE ONE AFFORDANCE (user-decided): a small muted COPY icon at each block's
- * top-right corner, revealed on hover — copying the SOURCE (table →
- * Markdown, code → text, mermaid → chart source, math → the raw TeX). It
- * never fakes a table column or shifts layout, and hover-reveal keeps the
- * reading surface clean — the whole point of the melt. Text selection stays
- * free: the icon lives in dead corner space. Mermaid additionally gets an
- * EXPAND icon (opens the session overlay) when a chat page is mounted.
+ * top-right corner, revealed on hover — copying the SOURCE (table → GFM,
+ * ordinary code → text, Mermaid and plugin blocks → Markdown fences,
+ * math → TeX with display delimiters). Hover doesn't shift layout; the icon
+ * lives in dead corner space or outside the plugin mount. Mermaid also gets
+ * an EXPAND icon (opens the session overlay) when a chat page is mounted.
  */
 
 import { cloneElement, createContext, isValidElement, useContext, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
@@ -137,12 +136,30 @@ export function codeSource(children: ReactNode): string {
 	return "";
 }
 
+/** Rebuild a fence from Streamdown's parsed info and code children. Use
+ *  tildes if the info contains backticks, and outrun any possible closer
+ *  in the body. The renderer's code children already include the final LF. */
+function fencedMarkdown(language: string, meta: string, source: string): string {
+	// Info strings decode punctuation escapes and entities when parsed.
+	// Re-encode line endings so the info stays on the opener line.
+	const info = escapeEntityText((meta ? `${language} ${meta}` : language).replace(/\\(?=[!-/:-@[-`{-~])/g, "\\\\"))
+		.replace(/\r/g, "&#13;").replace(/\n/g, "&#10;");
+	const marker = info.includes("`") ? "~" : "`";
+	const possibleClosers = source.matchAll(marker === "`" ? /^ {0,3}(`+)[\t ]*$/gm : /^ {0,3}(~+)[\t ]*$/gm);
+	let length = 3;
+	for (const [, run] of possibleClosers) length = Math.max(length, run!.length + 1);
+	const fence = marker.repeat(length);
+	// A leading marker in the language must not lengthen the opening fence.
+	const separator = info.startsWith(marker) ? " " : "";
+	return `${fence}${separator}${info}\n${source}${source && !source.endsWith("\n") ? "\n" : ""}${fence}`;
+}
+
 /** Mermaid, in the message flow: the bare chart rendered synchronously via pele
  *  (components/mermaid-render.ts, styled by --pele-* CSS tokens), the hover
  *  corner with copy + expand, and the house error fallback. No container
  *  chrome, no zoom pill — zoom/pan lives in the session overlay. While the
  *  fence is still streaming, a quiet skeleton avoids doomed parses. */
-function MermaidInline({ chart }: { chart: string }) {
+function MermaidInline({ chart, getSource }: { chart: string; getSource: () => string }) {
 	const displayOnly = useContext(MarkdownDisplayOnlyContext);
 	const chartId = useId();
 	const holderRef = useRef<HTMLDivElement>(null);
@@ -186,7 +203,7 @@ function MermaidInline({ chart }: { chart: string }) {
 				dangerouslySetInnerHTML={{ __html: svg ?? "" }}
 			/>
 			{!displayOnly && <div className="absolute top-0 right-0 flex items-start gap-0.5">
-				<CopyCorner getText={() => chart} label="Copy diagram source" />
+				<CopyCorner getText={getSource} label="Copy diagram source" />
 				{overlay && (
 					<Hint
 					// Full-screen overlay copy (tooltip wave) — "session view" was
@@ -237,10 +254,11 @@ export function MarkdownCode(props: ComponentProps<"code"> & ExtraProps & { pass
 	const language = /language-([^\s]+)/.exec(className ?? "")?.[1] ?? "";
 	const meta = (node?.properties?.metastring as string | undefined) ?? "";
 	const source = codeSource(children);
+	const getFence = () => fencedMarkdown(language, meta, source);
 
 	// Remote documents use the same code presentation but never dispatch
 	// charts or third-party fence renderers.
-	if (language === BUILTIN_MERMAID_LANGUAGE && !passive) return <MermaidInline chart={source} />;
+	if (language === BUILTIN_MERMAID_LANGUAGE && !passive) return <MermaidInline chart={source} getSource={getFence} />;
 
 	const startMatch = /startLine=(\d+)/.exec(meta);
 	const startLine = startMatch ? Number.parseInt(startMatch[1]!, 10) : undefined;
@@ -258,7 +276,8 @@ export function MarkdownCode(props: ComponentProps<"code"> & ExtraProps & { pass
 			/>
 		</div>
 	);
-	return displayOnly || passive ? fallback : <PluginCodeBlock language={language} source={source} meta={meta} incomplete={incomplete} fallback={fallback} />;
+	return displayOnly || passive ? fallback : <PluginCodeBlock language={language} source={source} meta={meta} incomplete={incomplete} fallback={fallback}
+		corner={<CopyCorner getText={getFence} label="Copy source" />} />;
 }
 
 // ─── Key-idea callouts (the Streamdown `blockquote` override) ────────────────
@@ -533,8 +552,8 @@ export function MarkdownTable(props: ComponentProps<"table"> & ExtraProps) {
 
 /** KaTeX display equations are wrapped in a SPAN.katex-display (rehype-katex
  *  renders them as spans with display:block CSS — NOT divs; verified in the
- *  static render). The corner copies TeX from the formula's data-tex,
- *  falling back to the MathML annotation for older markup. No re-parse.
+ *  static render). The corner wraps TeX from data-tex (or the legacy MathML
+ *  annotation) in standalone display delimiters. No re-parse.
  *  Every other span passes through untouched. */
 export function MathDisplay(props: ComponentProps<"span"> & ExtraProps) {
 	const displayOnly = useContext(MarkdownDisplayOnlyContext);
@@ -559,9 +578,11 @@ export function MathDisplay(props: ComponentProps<"span"> & ExtraProps) {
 			{!displayOnly && <CopyCorner
 				className="absolute top-0 right-0 z-10"
 				label="Copy equation source"
-				getText={() => ref.current?.querySelector(".katex[data-tex]")?.getAttribute("data-tex")
-					?? ref.current?.querySelector('annotation[encoding="application/x-tex"]')?.textContent
-					?? ""}
+				getText={() => {
+					const tex = ref.current?.querySelector(".katex[data-tex]")?.getAttribute("data-tex")
+						?? ref.current?.querySelector('annotation[encoding="application/x-tex"]')?.textContent;
+					return tex ? `$$\n${tex}\n$$` : "";
+				}}
 			/>}
 			<span ref={ref} className={className} {...rest}>
 				{children}

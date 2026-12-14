@@ -14,7 +14,7 @@ type Assert<T extends true> = T;
 
 export type GalleryMountContract = Assert<Equal<typeof mountGallery,
   (root: HTMLElement, context: Pick<PluginFrontendContext, "ui">, signal: AbortSignal, panels: ShowcasePanels) => () => void>>;
-export type EveryShowcaseWidgetIsRequired = Assert<Equal<Exclude<keyof PluginUi, typeof REQUIRED_UI_METHODS[number]>, "registerEditorTabHandler">>;
+export type EveryShowcaseWidgetIsRequired = Assert<Equal<Exclude<keyof PluginUi, typeof REQUIRED_UI_METHODS[number]>, "highlightCode" | "registerEditorTabHandler">>;
 export type EditorTabIsOptionalForShowcase = Assert<Equal<PluginUi["registerEditorTabHandler"],
   (editor: HTMLElement, handle: (event: KeyboardEvent) => boolean, options: PluginWidgetOptions) => { dispose(): void }>>;
 export type NativeTargetIsOpaque = Assert<Equal<{} extends PluginSurfaceTarget ? true : false, false>>;
