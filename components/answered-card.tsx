@@ -43,6 +43,7 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
 export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answer: QuestionAnswerData; input?: unknown; toolCallId?: string }) {
 	const answer = answerForPresentation(savedAnswer, input);
 	const optionLetters = answeredOptionLetters(savedAnswer, input);
+	const [answerOpen, setAnswerOpen] = useDisclosure("answer");
 	const [whyOpen, setWhyOpen] = useDisclosure("why"); // the tucked explanation (predictions, owner 2026-10-03)
 
 	// ADAPT QUESTION LAYOUT on the record (owner, session-appearance-layout):
@@ -293,14 +294,23 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 				</div>
 			)}
 
-			{/* The explain reveal (owner ruling 2026-09-27): the committed answer
-			    — one field, reasoning included — shown on submit; no verdict,
-			    the model's next reply IS the grading. */}
+			{/* The committed answer starts at its appearance setting; each card
+			    can still be opened and closed independently. */}
 			{isExplain && answer.committed && (
-				<div className="mt-3 rounded-lg bg-muted py-2 text-sm text-muted-foreground">
-					<span className="font-medium text-foreground">The answer: </span>
-					<ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{answer.committed}</ToolContentResponse>
-				</div>
+				<details open={answerOpen} onToggle={(event) => setAnswerOpen(event.currentTarget.open)} className="mt-3 rounded-lg bg-muted py-2 text-sm text-muted-foreground">
+					<summary
+						className="cursor-pointer font-medium text-foreground"
+						onKeyDown={(event) => {
+							// Keep native summary activation without also submitting the dock or advancing Practice.
+							if (event.key === "Enter" && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+								event.stopPropagation();
+							}
+						}}
+					>The Answer</summary>
+					<div className="mt-2">
+						<ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{answer.committed}</ToolContentResponse>
+					</div>
+				</details>
 			)}
 		</div>
 		</>

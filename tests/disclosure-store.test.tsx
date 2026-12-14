@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { parseHTML } from "linkedom";
 import { renderToStaticMarkup } from "react-dom/server";
-import { DEFAULT_THEME, type AppearanceSettings, type DisclosureKind, type QuestionAnswerData } from "../src/core/index.ts";
+import { DEFAULT_THEME, DISCLOSURE_KINDS, type AppearanceSettings, type DisclosureKind, type QuestionAnswerData } from "../src/core/index.ts";
 import { AppearanceProvider, useAppearance } from "../components/settings/appearance.tsx";
 import { applyExpandByDefault, toggleAllDisclosures } from "../components/disclosure-store.ts";
 import { ThinkingBlock } from "../components/thinking-block.tsx";
@@ -28,6 +28,11 @@ const quizAnswer = (explanation: string) => ({
 	correct: true, explanation, dontKnow: false, answeredAt: "2026-11-16T00:00:00.000Z",
 }) as QuestionAnswerData;
 
+const explainAnswer = (committed: string): QuestionAnswerData => ({
+	kind: "explain", questionText: "Explain the gradient.", answers: [],
+	committed, dontKnow: false, answeredAt: "2026-11-16T00:00:00.000Z",
+});
+
 function ssr(expandByDefault: ExpandByDefault, node: React.ReactNode) {
 	return renderToStaticMarkup(
 		<AppearanceProvider initialAppearance={expandByDefault && { expandByDefault }} initialTheme={DEFAULT_THEME}>{node}</AppearanceProvider>,
@@ -41,7 +46,7 @@ function Probe() {
 }
 
 async function mount(expandByDefault: ExpandByDefault, node: React.ReactNode) {
-	for (const kind of ["userThinking", "why", "agentThinking"] as const) applyExpandByDefault(kind, false);
+	for (const kind of DISCLOSURE_KINDS) applyExpandByDefault(kind, false);
 	const { createRoot } = await import("react-dom/client");
 	const host = document.createElement("div");
 	document.body.append(host);
@@ -82,6 +87,18 @@ describe("blocks start at their Start expanded setting", () => {
 			const html = ssr(setting, <AnsweredCard answer={quizAnswer("Mercury orbits innermost.")} />);
 			assert.equal(html.includes("Mercury orbits innermost."), open, JSON.stringify(setting));
 			assert.equal(html.includes("Hide why"), open);
+		}
+	});
+
+	it("The Answer: factory collapsed, open when the setting says so", () => {
+		for (const [setting, open] of [[undefined, false], [{ answer: false }, false], [{ answer: true }, true]] as const) {
+			const html = ssr(setting, <AnsweredCard answer={explainAnswer("The gradient points uphill.")} />);
+			const { document } = parseHTML(html);
+			const details = document.querySelector("details");
+			assert.ok(details);
+			assert.equal(details.querySelector("summary")?.textContent, "The Answer");
+			assert.equal(details.hasAttribute("open"), open, JSON.stringify(setting));
+			assert.ok(details.textContent?.includes("The gradient points uphill."));
 		}
 	});
 
@@ -146,6 +163,54 @@ describe("keyboard toggles and setting changes", () => {
 			await keyboardToggle("why");
 			await view.render(cards(3));
 			assert.deepEqual(shown(), [true, true, true], "a late card honors the keyboard set");
+		} finally {
+			await view.unmount();
+		}
+	});
+
+	it("keeps focused Enter on The Answer out of the global submit handler without cancelling the native toggle", async () => {
+		const view = await mount({ answer: false }, <AnsweredCard answer={explainAnswer("Reference")} />);
+		const bubbled: string[] = [];
+		const onKey = (event: KeyboardEvent) => { bubbled.push(event.key); };
+		document.body.addEventListener("keydown", onKey);
+		try {
+			const summary = view.host.querySelector("summary")!;
+			for (const [key, shiftKey] of [["Enter", false], ["Enter", true], [" ", false]] as const) {
+				const event = Object.assign(new dom.window.Event("keydown", { bubbles: true, cancelable: true }), { key, shiftKey });
+				summary.dispatchEvent(event);
+				assert.equal(event.defaultPrevented, false);
+			}
+			assert.deepEqual(bubbled, ["Enter", " "], "only unmodified Enter is claimed");
+		} finally {
+			document.body.removeEventListener("keydown", onKey);
+			await view.unmount();
+		}
+	});
+
+	it("opening or closing The Answer only affects its own card", async () => {
+		const cards = (count: number) => Array.from({ length: count }, (_, index) => (
+			<AnsweredCard key={index} answer={explainAnswer(`Solution ${index}.`)} />
+		));
+		const view = await mount({ answer: true }, cards(2));
+		const details = () => [...view.host.querySelectorAll<HTMLDetailsElement>("details")];
+		const open = () => details().map(card => card.hasAttribute("open"));
+		const toggle = (index: number, expanded: boolean) => act(async () => {
+			const card = details()[index]!;
+			// Linkedom omits the native open property and the summary's click behavior.
+			Object.defineProperty(card, "open", { configurable: true, get: () => card.hasAttribute("open") });
+			if (expanded) card.setAttribute("open", "");
+			else card.removeAttribute("open");
+			card.dispatchEvent(new dom.window.Event("toggle"));
+		});
+		try {
+			assert.deepEqual(open(), [true, true]);
+			await toggle(0, false);
+			assert.deepEqual(open(), [false, true]);
+			await view.render(cards(3));
+			assert.deepEqual(open(), [false, true, true], "adding a card leaves each existing card's state intact");
+			await toggle(0, true);
+			await toggle(1, false);
+			assert.deepEqual(open(), [true, false, true]);
 		} finally {
 			await view.unmount();
 		}

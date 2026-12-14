@@ -2,7 +2,7 @@
 
 /**
  * One open/closed store for every collapsible kind in DISCLOSURES (your
- * thinking, Why, agent thinking). Each block starts at its kind's
+ * thinking, Why, agent thinking, the committed answer). Each block starts at its kind's
  * Appearance "Start expanded" setting; a click toggles just that block.
  * A keyboard toggle sets every block of the kind, mounted now or later,
  * for this page load only: nothing persists, so a reload returns to the
