@@ -1384,6 +1384,32 @@ export function Chat({
 	// guess so the static paint has a sane tail. The first layout effect
 	// replaces it with the measured truth before paint.
 	const [dockReserve, setDockReserve] = useState(208);
+	const [dockExitFloor, setDockExitFloor] = useState(0);
+	const transcriptColumnRef = useRef<HTMLDivElement>(null);
+	const reportDockReserve = useCallback((height: number, exitFloor?: number) => {
+		setDockReserve(height);
+		if (exitFloor !== undefined) setDockExitFloor(floor => Math.max(floor, exitFloor));
+	}, []);
+	// Let the smaller composer reclaim space as soon as the transcript can
+	// fill it, or the learner scrolls far enough up to no longer need it.
+	useIsoLayoutEffect(() => {
+		const column = transcriptColumnRef.current;
+		if (!dockExitFloor || !transcriptElement || !column) return;
+		const releaseIfSafe = () => {
+			const { scrollTop, clientHeight } = transcriptElement;
+			if (scrollTop <= 0 || column.getBoundingClientRect().height + dockReserve >= Math.ceil(scrollTop + clientHeight)) {
+				setDockExitFloor(0);
+			}
+		};
+		const observer = new ResizeObserver(releaseIfSafe);
+		observer.observe(column);
+		transcriptElement.addEventListener("scroll", releaseIfSafe, { passive: true });
+		releaseIfSafe();
+		return () => {
+			observer.disconnect();
+			transcriptElement.removeEventListener("scroll", releaseIfSafe);
+		};
+	}, [dockExitFloor, dockReserve, transcriptElement]);
 	const statsRequest = useRef<AbortController | null>(null);
 	const syncTurns = useCallback(async () => {
 		statsRequest.current?.abort();
@@ -1861,8 +1887,8 @@ export function Chat({
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
 					<SessionMessageNavigation />
 					<TranscriptElementReporter onElement={setTranscriptElement} />
-					<ConversationContent className="min-h-full gap-0 p-0">
-						<div data-session-find-root="" className={`${COLUMN} flex flex-1 flex-col gap-4 pt-4`}>
+					<ConversationContent className="min-h-full gap-0 p-0" style={dockExitFloor ? { minHeight: `max(100%, ${dockExitFloor}px)` } : undefined}>
+						<div ref={transcriptColumnRef} data-session-find-root="" className={`${COLUMN} flex ${dockExitFloor ? "flex-none" : "flex-1"} flex-col gap-4 pt-4`}>
 							{messages.length === 0 && !busy && (
 								<ConversationEmptyState
 									title="New session"
@@ -1967,7 +1993,7 @@ export function Chat({
 										    applied to learner-authored text ($ stays $, no surprises).
 										    Rendered WITHOUT the Message wrapper — that is the bubble. */
 											<div
-										data-testid="user-message" data-learner-passage=""
+										data-testid="user-message" data-learner-passage="" data-transcript-row=""
 										data-older-transcript-row={mi < newestTurnFrom ? "" : undefined}
 										/* THE DOCUMENT, ALL-IN (owner rounds two+three, 2026-10-07):
 										    no chat side — the user message is a full-width card-color
@@ -1988,7 +2014,7 @@ export function Chat({
 												<SubmittedImages images={m.parts.filter((part) => part.type === "image").map(part => ({ type: "image" as const, data: part.data as string, mimeType: part.mimeType as string }))} />
 											</div>
 									) : (
-									<Message from="assistant" className="max-w-full" data-older-transcript-row={mi < newestTurnFrom ? "" : undefined}>
+									<Message from="assistant" className="max-w-full" data-transcript-row="" data-older-transcript-row={mi < newestTurnFrom ? "" : undefined}>
 									<MessageContent className="w-full">
 											{m.parts.map((part, pi) => {
 												if (part.pluginProblem) return <ProblemCard key={pi} part={{ ...part, state: part.state ?? "input-available", toolCallId: part.toolCallId ?? "" }} />;
@@ -2199,7 +2225,7 @@ export function Chat({
 					contextTokens={contextTokens}
 					cliContextWindow={cliContextWindowOf(nativeMessages)}
 					pricing={pricing}
-					onReserve={setDockReserve}
+					onReserve={reportDockReserve}
 					dictationSlot={<DictationBar dictation={dictation} disabled={pluginOwnsDock && !pluginMicAvailable} />}
 					dictationCancel={dictation.cancel}
 					queuedSteers={visibleQueuedSteers(steerQueue, nativeMessages)}
@@ -2586,9 +2612,10 @@ export function DockOverlay({
 	/** The model control's pass-through (the stats bar hosts it). */
 	chatId: string;
 	onModelChange: (model: string | undefined) => void;
-	/** Reports the dock's settled height (block + gradient) — ChatView's
-	 *  dockReserve state feeds the transcript's spacer from it. */
-	onReserve: (h: number) => void;
+	/** Reports the dock's settled height (block + gradient), and on a
+	 *  shrinking exit from a docked question/problem, the current viewport's
+	 *  lower edge in transcript coordinates. */
+	onReserve: (height: number, exitFloor?: number) => void;
 	/** The plan marginalia's content (the bare diagram) — rendered only
 	 *  while a question owns the band. Null until a plan exists. */
 	plan?: React.ReactNode;
@@ -2815,19 +2842,29 @@ export function DockOverlay({
 	if (!widthMorphRef.current) widthMorphRef.current = createDockWidthMorph();
 	useIsoLayoutEffect(() => () => widthMorphRef.current?.dispose(), []);
 
-	// The reserve grows immediately, but never shrinks while a question or
-	// practice problem owns the dock: shrinking flow space could pin a nearby
-	// learner back to the bottom. Composer mode may give space back.
+	// While a question or problem owns the dock, its reserve only grows.
+	// On exit the composer can give back the extra space, but not below
+	// the viewport's current lower edge: that would clamp scrollTop up.
 	const reserveRef = useRef(0);
+	const previousOwner = useRef(ownsDock);
+	const measuringExit = useRef(false);
+	useIsoLayoutEffect(() => {
+		measuringExit.current = previousOwner.current && !ownsDock;
+		previousOwner.current = ownsDock;
+	}, [ownsDock]);
 	const offer = useCallback((blockH: number) => {
 		const next = blockH + GRADIENT_H;
-		if (next <= reserveRef.current + 0.5 && pendingRef.current) return;
+		const prev = reserveRef.current;
+		if (next <= prev + 0.5 && pendingRef.current) return;
+		const scroll = measuringExit.current && next < prev ? scrollRef.current : null;
+		const exitFloor = scroll && scroll.scrollTop > 0 ? Math.ceil(scroll.scrollTop + scroll.clientHeight) : undefined;
+		measuringExit.current = false;
 		// Stamp growth at the source, including child-only field resizes, so
 		// stick-to-bottom's catch-up is not mistaken for the learner leaving.
-		if (shouldStampGeometryMute(next, reserveRef.current, pendingRef.current)) geometryAtRef.current = Date.now();
+		if (shouldStampGeometryMute(next, prev, pendingRef.current)) geometryAtRef.current = Date.now();
 		reserveRef.current = next;
-		onReserve(next);
-	}, [onReserve]);
+		onReserve(next, exitFloor);
+	}, [onReserve, scrollRef]);
 
 	// The overlay must not paint over the scroller's scrollbar (owner, scroll
 	// round 2): the scroller reserves symmetric gutters (scrollbar-gutter:
