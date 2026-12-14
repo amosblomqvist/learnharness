@@ -1390,26 +1390,45 @@ export function Chat({
 		setDockReserve(height);
 		if (exitFloor !== undefined) setDockExitFloor(floor => Math.max(floor, exitFloor));
 	}, []);
-	// Let the smaller composer reclaim space as soon as the transcript can
-	// fill it, or the learner scrolls far enough up to no longer need it.
+	const reclaimDockExit = (!localStream && !turnInFlight) || status === "error";
+	// Release without moving the viewport as soon as growth, scrolling, or
+	// a resize makes it safe. A short reply can leave some of the floor
+	// unused; ease that remainder away at finish, stop, or error, not submit.
 	useIsoLayoutEffect(() => {
 		const column = transcriptColumnRef.current;
-		if (!dockExitFloor || !transcriptElement || !column) return;
+		const content = column?.parentElement;
+		if (!dockExitFloor || !transcriptElement || !column || !content) return;
+		const naturalHeight = () => column.getBoundingClientRect().height + dockReserve;
+		const clearFloor = () => setDockExitFloor(0);
 		const releaseIfSafe = () => {
 			const { scrollTop, clientHeight } = transcriptElement;
-			if (scrollTop <= 0 || column.getBoundingClientRect().height + dockReserve >= Math.ceil(scrollTop + clientHeight)) {
-				setDockExitFloor(0);
-			}
+			if (scrollTop > 0 && naturalHeight() < Math.ceil(scrollTop + clientHeight)) return false;
+			clearFloor();
+			return true;
 		};
+		if (releaseIfSafe()) return;
+		let animation: Animation | undefined;
+		if (reclaimDockExit) {
+			if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) { clearFloor(); return; }
+			animation = content.animate([
+				{ minHeight: `${dockExitFloor}px` },
+				{ minHeight: `${Math.max(transcriptElement.clientHeight, naturalHeight())}px` },
+			], { duration: 120, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)", fill: "forwards" });
+			animation.onfinish = clearFloor;
+		}
 		const observer = new ResizeObserver(releaseIfSafe);
 		observer.observe(column);
+		observer.observe(transcriptElement);
 		transcriptElement.addEventListener("scroll", releaseIfSafe, { passive: true });
-		releaseIfSafe();
 		return () => {
 			observer.disconnect();
 			transcriptElement.removeEventListener("scroll", releaseIfSafe);
+			if (animation) {
+				animation.onfinish = null;
+				animation.cancel();
+			}
 		};
-	}, [dockExitFloor, dockReserve, transcriptElement]);
+	}, [dockExitFloor, dockReserve, reclaimDockExit, transcriptElement]);
 	const statsRequest = useRef<AbortController | null>(null);
 	const syncTurns = useCallback(async () => {
 		statsRequest.current?.abort();

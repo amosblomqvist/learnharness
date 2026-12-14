@@ -17,6 +17,7 @@ const model = "scroll-fixture";
 const firstToken = "Scripted continuation from the scroll fixture.";
 const columnSelector = "[data-session-find-root]";
 const spacerSelector = '[data-testid="dock-spacer"]';
+const composerButton = label => `[data-testid="composer"] button[aria-label="${label}"]`;
 const inputSelector = name => `[data-testid="${name}"] [contenteditable=true]`;
 const prose = (length) => Array.from({ length }, (_, i) => `${i + 1}. A synthetic paragraph compares a short path in a graph to its vector-space representation. No private records or external inference are used in this fixture.`).join("\n\n");
 const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
@@ -27,7 +28,7 @@ const quiz = assistant("quiz", [{ type: "toolCall", id: "q1", name: "quiz", argu
 	question: "Which part of the example makes sense?", options: [{ label: "Yes", value: "yes" }, { label: "No", value: "no" }], correctAnswer: "yes", explanation: "Yes is correct.",
 } }], "toolUse");
 
-function loopbackProvider() {
+function loopbackProvider(waitForFinish) {
 	return createServer(async (req, res) => {
 		if (req.method === "GET" && req.url === "/v1/models") {
 			res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ object: "list", data: [{ id: model }] }));
@@ -43,9 +44,12 @@ function loopbackProvider() {
 			res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
 			const event = (delta, finish_reason = null) => `data: ${JSON.stringify({ id: "chatcmpl-scroll", object: "chat.completion.chunk", created: 1, model,
 				choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+			const finish = waitForFinish();
 			res.write(event({ role: "assistant" }));
 			await delay(900); // Leave time to distinguish the submit from streamed growth.
-			res.end(event({ content: firstToken }) + event({}, "stop") + "data: [DONE]\n\n");
+			res.write(event({ content: firstToken }));
+			await finish; // Keep stream settlement separate from submit and first paint.
+			res.end(event({}, "stop") + "data: [DONE]\n\n");
 		} catch {
 			if (!res.headersSent) res.writeHead(400);
 			res.end();
@@ -106,7 +110,27 @@ async function bottom(page) {
 	}, {}, columnSelector);
 }
 
-test("session scroll during submit (real Chrome)", { timeout: 120_000 }, async t => {
+async function waitForNaturalHeight(page, fitsViewport = false) {
+	const dimensions = () => page.evaluate(({ columnSelector, spacerSelector }) => {
+		const column = document.querySelector(columnSelector);
+		const scroll = column.parentElement.parentElement;
+		const natural = column.getBoundingClientRect().height + document.querySelector(spacerSelector).getBoundingClientRect().height;
+		return { top: scroll.scrollTop, total: scroll.scrollHeight, viewport: scroll.clientHeight, natural };
+	}, { columnSelector, spacerSelector });
+	try {
+		await page.waitForFunction(({ columnSelector, spacerSelector, fitsViewport }) => {
+			const column = document.querySelector(columnSelector);
+			const scroll = column.parentElement.parentElement;
+			const natural = column.getBoundingClientRect().height + document.querySelector(spacerSelector).getBoundingClientRect().height;
+			return fitsViewport ? scroll.scrollHeight === scroll.clientHeight : scroll.scrollHeight <= Math.ceil(Math.max(scroll.clientHeight, natural));
+		}, { timeout: 3000 }, { columnSelector, spacerSelector, fitsViewport });
+	} catch (error) {
+		if (error.name !== "TimeoutError") throw error;
+		assert.fail(`Unused space remains below the transcript: ${JSON.stringify(await dimensions())}`);
+	}
+}
+
+test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t => {
 	assert.notEqual(process.platform, "win32", "This smoke uses owned POSIX process groups");
 	const root = path.resolve(import.meta.dirname, "..");
 	const home = await mkdtemp(path.join(tmpdir(), "lh-session-scroll-"));
@@ -117,13 +141,15 @@ test("session scroll during submit (real Chrome)", { timeout: 120_000 }, async t
 	await writeFile(auth, "{}");
 	const childEnv = { PATH: process.env.PATH, HOME: home, TMPDIR: path.join(home, "tmp"), npm_config_cache: path.join(home, "npm"),
 		LH_DATA_DIR: data, LH_AUTH_FILE: auth, LH_IGNORE_ENV_KEYS: "1", NEXT_TELEMETRY_DISABLED: "1" };
-	const provider = loopbackProvider();
+	let replyDone;
+	const provider = loopbackProvider(() => replyDone.promise);
 	let browser, server, serverOutput = "";
 	try {
 		const reservation = createServer();
 		const port = await bindSmokePort(reservation);
-		const providerPort = await bindSmokePort(provider);
-		await new Promise(resolve => reservation.close(resolve));
+		let providerPort;
+		try { providerPort = await bindSmokePort(provider); }
+		finally { await new Promise(resolve => reservation.close(resolve)); }
 		const base = `http://${loopback}:${port}`;
 		server = spawn("npm", ["run", "dev", "--", "--hostname", loopback, "--port", String(port)],
 			{ cwd: root, env: childEnv, detached: true, stdio: ["ignore", "pipe", "pipe"] });
@@ -143,11 +169,19 @@ test("session scroll during submit (real Chrome)", { timeout: 120_000 }, async t
 		await request(base, "/api/settings/graph", "PUT", { enabled: false, rendering: false });
 		browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
 			env: childEnv, userDataDir: path.join(home, "browser"), headless: true, args: ["--disable-background-networking", "--disable-sync", "--no-first-run", "--disable-default-apps"] });
-		for (const answer of [false, true]) {
-			await t.test(answer ? "submitting erased thinking keeps the transcript from jumping up" : "sending after a tall reply keeps the transcript from jumping up", async child => {
-				const id = answer ? "chat_scroll_answer" : "chat_scroll_send";
+		for (const [scenario, description] of [
+			["send", "sending after a tall reply keeps the transcript from jumping up"],
+			["resize", "erased-thinking submit stays put and releases spare space on a height-only resize"],
+			["short", "erased-thinking submit stays put and a settled short reply leaves no extra space"],
+			["stop", "stopping a short reply leaves no extra space"],
+		]) {
+			const answer = scenario !== "send";
+			const short = scenario === "short" || scenario === "stop";
+			await t.test(description, async child => {
+				const id = `chat_scroll_${scenario}`;
+				replyDone = Promise.withResolvers();
 				const history = [user("u1", "Earlier synthetic question."), reply("a1", answer ? 12 : 2), user("u2", "Another synthetic question."), reply("a2", answer ? 14 : 3)];
-				const messages = [...history, user("u3", "Synthetic start of the last turn."), reply("a3", answer ? 4 : 36), ...(answer ? [quiz] : [])];
+				const messages = [...(short ? [] : history), user("u3", "Synthetic start of the last turn."), reply("a3", short ? 1 : answer ? 4 : 36), ...(answer ? [quiz] : [])];
 				await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Synthetic Scroll Smoke", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), messages }));
 				const page = await browser.newPage();
 				const navigations = [];
@@ -157,13 +191,14 @@ test("session scroll during submit (real Chrome)", { timeout: 120_000 }, async t
 				page.on("console", msg => { if (["warning", "error"].includes(msg.type())) browserErrors.push(msg.text()); });
 				try {
 					page.setDefaultTimeout(15_000);
-					await page.setViewport({ width: 1180, height: 880 });
+					await page.setViewport({ width: 1180, height: short ? 920 : 880 });
 					await page.setRequestInterception(true);
 					page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+					const load = { timeout: answer ? 15_000 : 45_000 }; // First route compiles cold.
 					const [response] = await Promise.all([
-						page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }),
+						page.goto(`${base}/chat/${id}`, { ...load, waitUntil: "domcontentloaded" }),
 						// The stats read is kicked off by ChatView's mount effect, not SSR.
-						page.waitForResponse(`${base}/api/chats/${id}?view=stats`),
+						page.waitForResponse(`${base}/api/chats/${id}?view=stats`, load),
 					]);
 					assert.equal(response?.status(), 200, serverOutput);
 					const selector = inputSelector(answer ? "thinking-field" : "composer");
@@ -196,16 +231,28 @@ test("session scroll during submit (real Chrome)", { timeout: 120_000 }, async t
 					assert.equal(await page.$eval(selector, el => el.textContent.trim()), "Synthetic input.");
 					await bottom(page);
 					const before = await startTrace(page);
-					assert.ok(before.top > 200 && before.total - before.viewport - before.top <= 2, JSON.stringify(before));
+					assert.ok(before.top > (short ? 0 : 200) && before.total - before.viewport - before.top <= 2, JSON.stringify(before));
 					await page.keyboard.press("Enter");
 					await page.waitForFunction((selector, token) => document.querySelector(selector).textContent.includes(token), {}, columnSelector, firstToken);
 					const trace = await page.evaluate(() => window.stopScrollSmokeTrace());
 					const lowest = trace.reduce((a, b) => a.top <= b.top ? a : b);
 					assert.ok(lowest.top >= before.top - 8, `Transcript jumped up ${before.top - lowest.top}px: ${JSON.stringify({ before, lowest })}`);
+					await page.waitForSelector(composerButton("Stop"));
+					if (scenario === "resize") {
+						await page.setViewport({ width: 1180, height: 660 });
+						await waitForNaturalHeight(page);
+					}
+					if (scenario === "stop") await page.click(composerButton("Stop"));
+					else replyDone.resolve();
+					await page.waitForSelector(composerButton("Send"));
+					await waitForNaturalHeight(page, short);
 				} catch (error) {
 					if (error.name !== "AssertionError") child.diagnostic(`${navigations.slice(-3).join(" → ")}\n${browserErrors.slice(-3).join("\n")}\n${serverOutput.slice(-6000)}`);
 					throw error;
-				} finally { await page.close(); }
+				} finally {
+					replyDone.resolve();
+					await page.close();
+				}
 			});
 		}
 	} finally {
