@@ -205,11 +205,12 @@ function AsciiCanvas({ onUnsupported, onRestored }: { onUnsupported: () => void;
 			if (!ready || lost) return;
 			gl.uniform1f(u("u_time"), reduced.matches ? STATIC_TIME : (now - start) / 1000);
 			gl.drawArrays(gl.TRIANGLES, 0, 3);
+			canvas.style.visibility = "visible";
 		};
 
 		/** Rebuilds the atlas and colors only when fg, bg, font or dpr changed; returns whether it did. */
 		const applyTheme = () => {
-			if (!probeCtx || lost) return false;
+			if (!probeCtx || lost || !ready) return false;
 			const style = getComputedStyle(root);
 			const fg = style.getPropertyValue("--foreground").trim();
 			const bg = style.getPropertyValue("--background").trim();
@@ -321,7 +322,7 @@ function AsciiCanvas({ onUnsupported, onRestored }: { onUnsupported: () => void;
 		};
 	}, [onUnsupported, onRestored]);
 
-	return <canvas ref={ref} aria-hidden="true" data-testid="ascii-video" className="pointer-events-none fixed inset-0 -z-10 size-full" />;
+	return <canvas ref={ref} aria-hidden="true" data-testid="ascii-video" className="pointer-events-none invisible fixed inset-0 -z-10 size-full" />;
 }
 
 /** Mounts only while the brutalist style is active; the canvas paints --background itself. */

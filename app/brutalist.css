@@ -1,6 +1,6 @@
 /* Brutalist style (docs/themes.md, Adding a style): structural rules only.
    Tokens live in src/core/theme-styles.ts; inline vars win over this file.
-   Surfaces are opaque, unblurred, and flat: no shadows, the 2px borders separate them. */
+   Surfaces are opaque, unblurred, and flat: 2px borders separate them, and raised surfaces get a solid offset shadow. */
 :root[data-style="brutalist"] {
 	--lh-surface-floating-bg: var(--card);
 	--lh-surface-floating-backdrop: none;
@@ -10,7 +10,6 @@
 	--lh-surface-raised-shadow: 0 0 #0000;
 	--lh-surface-subtle-bg: var(--card);
 	--lh-field-bg: var(--background);
-	--lh-scrim-bg: color-mix(in oklab, var(--background) 85%, var(--foreground) 15%);
 	--lh-scrim-backdrop: none;
 }
 
@@ -23,8 +22,8 @@
 /* 1-bit dither (--lh-dither-*, src/core/dither.ts) replaces depth and
    translucency. Each tile is a 4x4 mask scaled to 8px, so a dither pixel is
    2px like the borders. Patterns sit behind content (isolated, z-index -1), on
-   the edge of floating chrome, or on a whole disabled control; never behind
-   running text except the faint hover tint. A pseudo-element needs a
+   the edge of floating chrome, or on a whole disabled control (the mask is on the element itself); never behind
+   running text except the faint hover tint. Pseudo-element patterns need a
    positioned host: utilities that already position it are left alone. */
 :root[data-style="brutalist"] {
 	--lh-scrim-bg: transparent;
@@ -120,7 +119,10 @@
 }
 :root[data-style="brutalist"] :is(button, a, [role="menuitem"], [role="option"], [role="tab"], li)[class~="bg-accent"] {
 	background-color: var(--accent);
-	box-shadow: inset 4px 0 0 0 var(--foreground);
+	background-image: linear-gradient(var(--foreground), var(--foreground));
+	background-size: 4px 100%;
+	background-repeat: no-repeat;
+	background-position: left;
 }
 
 /* Disabled controls: a fine 75% screen instead of a faded opacity. */
