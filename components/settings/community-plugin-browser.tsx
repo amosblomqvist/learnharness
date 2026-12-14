@@ -148,13 +148,13 @@ export function CommunityPluginBrowser({ onClose, onInstall, onUninstall, onOpen
 						return <button key={listing.id} type="button" ref={active ? selectedCardRef : undefined} aria-label={`Open ${listing.name}`} aria-describedby={countId} aria-current={active ? "true" : undefined} aria-controls={active ? detailId : undefined}
 							className={cn("flex min-w-0 cursor-pointer flex-col gap-2 rounded-md border p-3 text-left text-sm transition-colors hover:bg-accent/50 focus-visible:outline-2 focus-visible:outline-ring", active ? "border-ring bg-accent/50" : "border-border")}
 							onClick={() => { setSelectedId(listing.id); if (detailRef.current) detailRef.current.scrollTop = 0; }}>
-							<span className="flex items-center gap-2">
-								{/* The visible name and author sit slightly below their line-box midpoint. */}
-								<PluginIcon name={release?.icon} className="size-4 shrink-0 translate-y-px text-muted-foreground" />
-								<span className="min-w-0">
-									<span className="block break-words leading-5 font-semibold">{listing.name}</span>
-									<span className="block break-words text-xs leading-4 text-muted-foreground">{listing.author}</span>
+							<span className="min-w-0">
+								<span className="flex items-start gap-2">
+									{/* Center the icon on the first leading-5 line, even when the name wraps. */}
+									<PluginIcon name={release?.icon} className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+									<span className="min-w-0 break-words leading-5 font-semibold">{listing.name}</span>
 								</span>
+								<span className="block break-words text-xs leading-4 text-muted-foreground">{listing.author}</span>
 							</span>
 							<CatalogDownloads count={listing.downloadCount} descriptionId={countId} />
 							<span className="line-clamp-3 break-words font-prose text-muted-foreground">{listing.description}</span>

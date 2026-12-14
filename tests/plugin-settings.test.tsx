@@ -266,14 +266,24 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		await click(card);
 		const cardIcon = await waitForPluginIcon(() => document.querySelector(`${card} svg.lucide-book-open[aria-hidden="true"]`));
 		assert.ok(cardIcon, "the compatible release supplies the card icon");
-		await t.test("Browse card icons match Installed and center on both name and author", () => {
+		await t.test("Browse icon aligns with the first name line and the author starts below the row", () => {
 			const installedIcon = page()!.querySelector('[data-testid="plugin-managed"] svg.lucide-book-open')!;
 			assert.ok(installedIcon.classList.contains("size-4"));
 			for (const [icon, name] of [[cardIcon, "Synthetic"], [fallbackIcon, "Popular"]] as const) {
 				assert.ok(icon.classList.contains("size-4"), `${name} uses the Installed icon size`);
 				assert.equal(icon.getAttribute("focusable"), "false");
-				assert.ok(icon.parentElement?.matches(".flex.items-center"), "icon is centered against the whole text block");
-				assert.deepEqual([...icon.nextElementSibling!.children].map(node => node.textContent), [name, listing.author]);
+				const nameRow = icon.parentElement!;
+				const nameText = icon.nextElementSibling;
+				assert.ok(nameRow.matches(".flex.items-start"), "the icon must stay at the start of a wrapped name");
+				assert.ok(icon.classList.contains("mt-0.5"), "16px icon is centered on the first 20px line");
+				assert.ok(nameText?.matches(".min-w-0.break-words.leading-5"), "the name wraps beside the icon");
+				assert.equal(nameText!.textContent, name, "only the name belongs in the icon row");
+				const author = nameRow.nextElementSibling;
+				assert.ok(author?.matches(".block"));
+				assert.equal(author!.textContent, listing.author);
+				const identity = nameRow.parentElement!;
+				assert.ok(identity.parentElement?.matches("button") && identity.firstElementChild === nameRow && identity.children.length === 2,
+					"the name row and the flush author form the identity block directly inside the card");
 			}
 		});
 		await t.test("Browse details headings show only the full, truncatable plugin name", () => {
