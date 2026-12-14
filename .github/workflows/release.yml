@@ -252,7 +252,11 @@ jobs:
         env:
           NODE_ENV: test
           ELECTRON_RUN_AS_NODE: "1"
+      # Next type-checks the whole app inside next build; on macos-15 that ran out
+      # of the default ~2 GB heap (0.8.4 release). Linux and Windows fit today.
       - run: npm run build
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
       # Check the fresh trace before any static copying/curation.
       - run: node scripts/smoke-provider-runtime.mjs
       - run: node scripts/build-server.mjs
