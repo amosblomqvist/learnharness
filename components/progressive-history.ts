@@ -66,6 +66,11 @@ export function useProgressiveHistory(messages: readonly Weighted[]) {
 
 const LOAD_OLDER_DISTANCE = 160;
 
+function anchorContentTop(scroller: Element, anchor: Element): number {
+	const scrollerTop = typeof scroller.getBoundingClientRect === "function" ? scroller.getBoundingClientRect().top : 0;
+	return anchor.getBoundingClientRect().top - scrollerTop + scroller.scrollTop;
+}
+
 /** Keep an existing row at the same viewport position when older rows
  * are prepended. At the live end, retain the normal bottom-follow behavior. */
 export function useHistoryViewport({
@@ -78,18 +83,21 @@ export function useHistoryViewport({
 	prepend: () => void;
 }) {
 	const fromRef = useRef(renderFrom);
-	const pending = useRef<{ from: number; anchor: Element | null; top: number } | null>(null);
+	const pending = useRef<{ from: number; anchor: Element | null; contentTop: number; readerInitiated: boolean } | null>(null);
 	// The source navigator already requested the target's history range.
 	const sourceScroll = useRef<number | null>(null);
 	const ignoreScrollEventAt = useCallback((top: number) => { sourceScroll.current = top; }, []);
+	const cancelPendingAnchor = useCallback(() => { pending.current = null; }, []);
 	useLayoutEffect(() => {
 		fromRef.current = renderFrom;
 		const saved = pending.current;
 		if (!saved || saved.from === renderFrom) return;
 		pending.current = null;
-		const scroller = scrollContext.current?.scrollRef.current;
+		const context = scrollContext.current;
+		const scroller = context?.scrollRef.current;
+		if (!saved.readerInitiated && context?.isAtBottom) return;
 		if (!saved.anchor || !scroller?.contains(saved.anchor)) return;
-		const shift = saved.anchor.getBoundingClientRect().top - saved.top;
+		const shift = anchorContentTop(scroller, saved.anchor) - saved.contentTop;
 		if (Math.abs(shift) > 0.5) scroller.scrollTop += shift;
 	}, [renderFrom, scrollContext]);
 
@@ -97,13 +105,18 @@ export function useHistoryViewport({
 		const from = fromRef.current;
 		if (from === 0 || pending.current?.from === from) return;
 		const context = scrollContext.current;
-		const keepPosition = context && (readerInitiated || !context.isAtBottom);
-		const anchor = keepPosition ? loadButton.current?.nextElementSibling ?? null : null;
+		const anchor = loadButton.current?.nextElementSibling ?? null;
+		const scroller = context?.scrollRef.current ?? scrollElement;
 		if (readerInitiated) context?.stopScroll();
-		pending.current = { from, anchor, top: anchor?.getBoundingClientRect().top ?? 0 };
+		pending.current = {
+			from,
+			anchor,
+			contentTop: scroller && anchor ? anchorContentTop(scroller, anchor) : 0,
+			readerInitiated,
+		};
 		if (readerInitiated) prepend();
 		else startTransition(prepend);
-	}, [loadButton, scrollContext, prepend]);
+	}, [loadButton, scrollContext, scrollElement, prepend]);
 	const loadOlder = useCallback(() => requestOlder(false), [requestOlder]);
 	const loadOlderFromScroll = useCallback(() => requestOlder(true), [requestOlder]);
 
@@ -132,5 +145,5 @@ export function useHistoryViewport({
 			scrollElement.removeEventListener("wheel", onWheel);
 		};
 	}, [loadOlderFromScroll, renderFrom, scrollElement]);
-	return { loadOlder, loadOlderFromScroll, ignoreScrollEventAt };
+	return { loadOlder, loadOlderFromScroll, ignoreScrollEventAt, cancelPendingAnchor };
 }

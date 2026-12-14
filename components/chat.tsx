@@ -93,7 +93,7 @@ import { selectionActionsFor } from "@/components/selection-action-registry";
 import { createCiteAction, type CitationEditTarget } from "@/components/citation-actions";
 import { CitationActionsContext, type CitationActions } from "@/components/citation-chip";
 import { CitationCommentPopover } from "@/components/citation-comment-popover";
-import { revealCitationSource } from "@/components/citation-source";
+import { useCitationSourceReveal } from "@/components/citation-source";
 import { createSideQuestionActions, SideThreadBody, SideThreadPanel, SideThreadPopover } from "@/components/side-thread";
 import { useSideThread, type SideThreadOpenArgs } from "@/components/use-side-thread";
 import { useRouter } from "next/navigation";
@@ -378,11 +378,6 @@ export function Chat({
 	const textTarget = (): Extract<PluginSubmissionTarget, { type: "text" }> | undefined => surfaceTarget ? { type: "text", sessionId: chatId, sessionKind: kind === "practice" ? "practice" : "teaching", surfaceTarget, channels: ["content"] } : undefined;
 	const scrollContextRef = useRef<StickToBottomContext | null>(null);
 	const sourceTextParts = useMemo(() => firstSourceTextParts(messages), [messages]);
-	const revealSourceMessage = useCallback((sourceId: string) => {
-		const partId = sourceTextParts.get(sourceId);
-		if (!partId) return;
-		revealMessage(messages.findIndex((m) => m.role === "assistant" && m.parts.some((p) => p.id === partId)));
-	}, [messages, sourceTextParts, revealMessage]);
 	const newestTurnFrom = newestLearnerTurnFrom(messages);
 	const sideEntries = useMemo(() => sideEntryPoints(nativeMessages, messages), [nativeMessages, messages]);
 
@@ -1030,10 +1025,20 @@ export function Chat({
 	// arrives late (StickToBottom attaches it), so it is reported up.
 	const [transcriptElement, setTranscriptElement] = useState<HTMLElement | null>(null);
 	const loadOlderButton = useRef<HTMLButtonElement | null>(null);
-	const { loadOlder, loadOlderFromScroll, ignoreScrollEventAt } = useHistoryViewport({
+	const { loadOlder, loadOlderFromScroll, ignoreScrollEventAt, cancelPendingAnchor } = useHistoryViewport({
 		scrollElement: transcriptElement, scrollContext: scrollContextRef,
 		loadButton: loadOlderButton, renderFrom, prepend: prependHistory,
 	});
+	const revealSourceMessage = useCallback((sourceId: string): boolean => {
+		const partId = sourceTextParts.get(sourceId);
+		const index = partId
+			? messages.findIndex((m) => m.role === "assistant" && m.parts.some((p) => p.id === partId))
+			: messages.findIndex((m) => m.role === "assistant" && m.parts.some((p) => p.type === "text" && textPartMessageId(p.id) === sourceId));
+		if (index < 0 || index >= renderFrom) return false;
+		cancelPendingAnchor();
+		revealMessage(index);
+		return true;
+	}, [messages, sourceTextParts, renderFrom, cancelPendingAnchor, revealMessage]);
 	const [citationEdit, setCitationEdit] = useState<CitationEditTarget | null>(null);
 	const lastCiteInputRef = useRef<HTMLElement | null>(null);
 	const citeInput = useCallback(() => {
@@ -1171,19 +1176,20 @@ export function Chat({
 	const router = useRouter();
 	const transcriptElementRef = useRef<HTMLElement | null>(null);
 	transcriptElementRef.current = transcriptElement;
+	const navigateToCitation = useCallback((href: string) => router.push(href), [router]);
+	const openCitationSource = useCitationSourceReveal({
+		transcriptRef: transcriptElementRef,
+		scrollRef: scrollContextRef,
+		currentChatId: chatId,
+		navigate: navigateToCitation,
+		renderFrom,
+		onMissingTarget: revealSourceMessage,
+		onJumpScroll: ignoreScrollEventAt,
+	});
 	const citationActions = useMemo<CitationActions>(() => ({
 		editComment: (citation, source) => setCitationEdit({ citation, link: source.link, start: source.start, host: source.host, input: source.host.closest<HTMLElement>("[data-file-path-input]") ?? undefined }),
-		openSource: (citation) => {
-			const context = scrollContextRef.current;
-			revealCitationSource({
-				transcript: transcriptElementRef.current,
-				scroll: context ? { scrollRef: context.scrollRef, stopScroll: context.stopScroll } : null,
-				citation,
-				currentChatId: chatId,
-				navigate: (href) => router.push(href),
-			});
-		},
-	}), [chatId, router]);
+		openSource: openCitationSource,
+	}), [openCitationSource]);
 	useEffect(() => {
 		if (dictation.active) {
 			dictationWasActiveRef.current = true;

@@ -9,6 +9,8 @@ import { parseHTML } from "linkedom";
 import type { Root } from "react-dom/client";
 import type { StickToBottomContext } from "use-stick-to-bottom";
 import { FILL_BATCH_PARTS, INITIAL_RECENT_PARTS, initialRenderFrom, nextRenderFrom, renderHistoryWindow, useHistoryViewport, useProgressiveHistory } from "../components/progressive-history.ts";
+import { useCitationSourceReveal } from "../components/citation-source.ts";
+import { messageAnchorId, type TutorCitation } from "../src/core/index.ts";
 
 const { window, document } = parseHTML("<html><body></body></html>");
 Object.assign(globalThis, { window, document, Element: window.Element, HTMLElement: window.HTMLElement });
@@ -69,6 +71,9 @@ afterEach(async () => {
 	if (root) await act(async () => { root!.unmount(); });
 	root = null;
 	releases = 0;
+	scrollContext.isAtBottom = false;
+	Reflect.deleteProperty(host, "scrollTo");
+	Reflect.deleteProperty(host, "getBoundingClientRect");
 });
 
 describe("progressive history", () => {
@@ -152,5 +157,183 @@ describe("progressive history", () => {
 			Reflect.deleteProperty(host, "scrollHeight");
 			Reflect.deleteProperty(host, "clientHeight");
 		}
+	});
+
+	it("keeps an intervening user scroll position when a background prepend commits", async () => {
+		let commitPrepend: (() => void) | null = null;
+		function DeferredProbe({ messages }: { messages: Row[] }) {
+			state = useProgressiveHistory(messages);
+			const control = useRef<HTMLButtonElement>(null);
+			const context = useRef<StickToBottomContext>(scrollContext);
+			viewport = useHistoryViewport({
+				scrollElement: host,
+				scrollContext: context,
+				loadButton: control,
+				renderFrom: state.renderFrom,
+				prepend: () => { commitPrepend = state.loadOlder; },
+			});
+			return <>
+				{state.renderFrom > 0 && <button ref={control} onClick={viewport.loadOlderFromScroll}>Load earlier messages</button>}
+				{messages.slice(state.renderFrom).map((m) => <div key={m.id} data-row={m.id} ref={(el) => {
+					if (el) el.getBoundingClientRect = () => ({ top: Array.from(host.children).indexOf(el) * 300 - host.scrollTop } as DOMRect);
+				}}>{m.id}</div>)}
+			</>;
+		}
+		host.scrollTop = 200;
+		root = (await import("react-dom/client")).createRoot(host);
+		await act(async () => { root!.render(<DeferredProbe messages={sampleHistory()} />); });
+		const anchor = host.querySelector('[data-row="m4"]')!;
+		assert.equal(anchor.getBoundingClientRect().top, 100);
+
+		await act(async () => { viewport.loadOlder(); });
+		assert.ok(commitPrepend);
+		// User scrolls / jumps in Find before the background transition commits.
+		host.scrollTop = 500;
+		assert.equal(anchor.getBoundingClientRect().top, -200);
+
+		await act(async () => { commitPrepend!(); });
+		assert.equal(state.renderFrom, 2);
+		assert.equal(host.scrollTop, 1100);
+		assert.equal(anchor.getBoundingClientRect().top, -200);
+	});
+
+	it("restores the anchor when isAtBottom flips false mid-transition, and keeps bottom-follow when true", async () => {
+		let commitPrepend: (() => void) | null = null;
+		function DeferredProbe({ messages }: { messages: Row[] }) {
+			state = useProgressiveHistory(messages);
+			const control = useRef<HTMLButtonElement>(null);
+			const context = useRef<StickToBottomContext>(scrollContext);
+			viewport = useHistoryViewport({
+				scrollElement: host,
+				scrollContext: context,
+				loadButton: control,
+				renderFrom: state.renderFrom,
+				prepend: () => { commitPrepend = state.loadOlder; },
+			});
+			return <>
+				{state.renderFrom > 0 && <button ref={control} onClick={viewport.loadOlderFromScroll}>Load earlier messages</button>}
+				{messages.slice(state.renderFrom).map((m) => <div key={m.id} data-row={m.id} ref={(el) => {
+					if (el) el.getBoundingClientRect = () => ({ top: Array.from(host.children).indexOf(el) * 300 - host.scrollTop } as DOMRect);
+				}}>{m.id}</div>)}
+			</>;
+		}
+
+		// Case 1: isAtBottom flips true -> false before commit.
+		scrollContext.isAtBottom = true;
+		host.scrollTop = 900;
+		root = (await import("react-dom/client")).createRoot(host);
+		await act(async () => { root!.render(<DeferredProbe messages={sampleHistory()} />); });
+		const anchor = host.querySelector('[data-row="m4"]')!;
+
+		await act(async () => { viewport.loadOlder(); });
+		scrollContext.isAtBottom = false;
+		host.scrollTop = 400;
+		assert.equal(anchor.getBoundingClientRect().top, -100);
+
+		await act(async () => { commitPrepend!(); });
+		assert.equal(state.renderFrom, 2);
+		assert.equal(host.scrollTop, 1000);
+		assert.equal(anchor.getBoundingClientRect().top, -100);
+
+		// Case 2: isAtBottom stays true throughout transition -> keep bottom-follow.
+		await act(async () => { root!.unmount(); });
+		root = null;
+		commitPrepend = null;
+		scrollContext.isAtBottom = true;
+		host.scrollTop = 900;
+		root = (await import("react-dom/client")).createRoot(host);
+		await act(async () => { root!.render(<DeferredProbe messages={sampleHistory()} />); });
+		await act(async () => { viewport.loadOlder(); });
+		await act(async () => { commitPrepend!(); });
+		assert.equal(state.renderFrom, 2);
+		assert.equal(host.scrollTop, 900);
+	});
+
+	it("reveals unmounted same-session citations and ignores the resulting jump scroll", async () => {
+		let openCitation!: (citation: TutorCitation) => string;
+		const navigated: string[] = [];
+		function CitationProbe({ messages }: { messages: Row[] }) {
+			state = useProgressiveHistory(messages);
+			const control = useRef<HTMLButtonElement>(null);
+			const transcript = useRef<HTMLElement | null>(host);
+			const context = useRef<StickToBottomContext>(scrollContext);
+			viewport = useHistoryViewport({
+				scrollElement: host,
+				scrollContext: context,
+				loadButton: control,
+				renderFrom: state.renderFrom,
+				prepend: state.loadOlder,
+			});
+			openCitation = useCitationSourceReveal({
+				transcriptRef: transcript,
+				scrollRef: context,
+				currentChatId: "chat-1",
+				navigate: (href) => { navigated.push(href); },
+				renderFrom: state.renderFrom,
+				onMissingTarget: (sourceId) => {
+					const index = messages.findIndex((m) => m.id === sourceId);
+					if (index < 0 || index >= state.renderFrom) return false;
+					viewport.cancelPendingAnchor();
+					state.revealMessage(index);
+					return true;
+				},
+				onJumpScroll: viewport.ignoreScrollEventAt,
+			});
+			return <>
+				{state.renderFrom > 0 && <button ref={control} onClick={viewport.loadOlderFromScroll}>Load earlier messages</button>}
+				{messages.slice(state.renderFrom).map((m) => (
+					<div
+						key={m.id}
+						id={messageAnchorId(m.id)}
+						data-row={m.id}
+						data-source-message-id={m.id}
+						ref={(el) => {
+							if (el) el.getBoundingClientRect = () => ({ top: Array.from(host.children).indexOf(el) * 100 - host.scrollTop } as DOMRect);
+						}}
+					>
+						{m.id}
+					</div>
+				))}
+			</>;
+		}
+		const cite = (messageId: string): TutorCitation => ({
+			version: 1, chatId: "chat-1", messageId, text: "different text", start: 0, end: 14, prefix: "", suffix: "",
+		});
+		Object.assign(host, {
+			getBoundingClientRect: () => ({ top: 0 } as DOMRect),
+			scrollTo: ({ top = 0 }: ScrollToOptions) => { host.scrollTop = top; },
+		});
+		host.scrollTop = 500;
+		root = (await import("react-dom/client")).createRoot(host);
+		await act(async () => { root!.render(<CitationProbe messages={sampleHistory()} />); });
+		assert.equal(state.renderFrom, 4);
+
+		// Unmounted target m1 (index 1 < renderFrom 4): reveals m1, jumps near top (84 <= 160), flashes it.
+		await act(async () => { assert.equal(openCitation(cite("m1")), "missing"); });
+		assert.equal(state.renderFrom, 1);
+		assert.equal(host.scrollTop, 84);
+		assert.equal(host.querySelector(`#${messageAnchorId("m1")}`)?.classList.contains("lh-source-highlight"), true);
+		assert.equal(releases, 1);
+
+		// Programmatic jump scroll <= 160 must not trigger loadOlderFromScroll.
+		await scroll(84);
+		assert.equal(state.renderFrom, 1);
+		assert.equal(releases, 1);
+
+		// Mounted target near top: jump suppresses loadOlderFromScroll too.
+		host.scrollTop = 400;
+		await act(async () => { assert.equal(openCitation(cite("m1")), "message"); });
+		assert.equal(host.scrollTop, 84);
+		assert.equal(releases, 2);
+		await scroll(84);
+		assert.equal(state.renderFrom, 1);
+		assert.equal(releases, 2);
+
+		// Missing / deleted target: does nothing and stays cleared across later renders.
+		await act(async () => { assert.equal(openCitation(cite("deleted-msg")), "missing"); });
+		assert.equal(state.renderFrom, 1);
+		await act(async () => { root!.render(<CitationProbe messages={[...sampleHistory(), row("m12", 5)]} />); });
+		assert.equal(state.renderFrom, 1);
+		assert.deepEqual(navigated, []);
 	});
 });
