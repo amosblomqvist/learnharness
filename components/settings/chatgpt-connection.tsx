@@ -647,7 +647,6 @@ function ContinueButton({ onClick, disabled, testid = "chatgpt-login" }: { onCli
 			className="cursor-pointer disabled:cursor-not-allowed"
 		>
 			{/* Official unmodified mark; existing secondary button hover/focus treatment. */}
-			{/* eslint-disable-next-line @next/next/no-img-element */}
 			<img src="/siwc/chatgpt-logo-white.svg" width="16" height="16" alt="" aria-hidden="true" />
 			Continue with ChatGPT
 		</Button>

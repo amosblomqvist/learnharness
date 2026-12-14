@@ -115,10 +115,9 @@ test("answered card: stacked until it nears the screen, then the question card's
 		await comeNear();
 		assert.equal(card.getAttribute("data-question-layout"), "columns");
 		const grid = card.querySelector<HTMLElement>(":scope > .grid")!;
-		// Answer column = the question card's (incl. its 28px padding) less
-		// that padding; the question takes the rest, 1.5rem (24px) apart.
-		assert.match(grid.getAttribute("style") ?? "", /grid-template-columns:\s*minmax\(0(px)?, 1fr\) calc\(\d+px - 1\.75rem\)/);
-		assert.match(grid.getAttribute("style") ?? "", /column-gap:\s*1\.5rem/);
+		// The dock reserves 16px on each side of both columns.
+		assert.match(grid.getAttribute("style") ?? "", /grid-template-columns:\s*minmax\(0(px)?, 1fr\) calc\(\d+px - 2rem\)/);
+		assert.match(grid.getAttribute("style") ?? "", /column-gap:\s*2rem/);
 		const [question, answers] = [...grid.children] as HTMLElement[];
 		assert.ok(question!.textContent!.includes("thrown straight up"));
 		assert.ok(answers!.querySelector('[data-testid="answered-confidence"]'), "confidence sits under the options");
@@ -183,10 +182,11 @@ test("the question card stand-in mirrors the pending card: options, I don't know
 	assert.equal(quiz.question.textContent, "PredictionQ");
 	const rows = quiz.options.firstElementChild!.children;
 	assert.equal(rows.length, 3, "two options + I don't know");
-	assert.match(rows[2]!.className, /border-dashed/);
+	assert.ok(quiz.question.lastElementChild!.classList.contains("font-normal"));
+	assert.doesNotMatch(quiz.options.firstElementChild!.className, /divide-|border-/);
 	for (const row of rows) {
-		assert.match(row.className, /items-center/);
-		assert.doesNotMatch(row.firstElementChild!.className, /mt-0\.5/);
+		assert.ok(row.classList.contains("items-start"));
+		assert.doesNotMatch(row.className, /border-dashed/);
 	}
 	assert.ok(quiz.confidence?.textContent?.includes("Confidence"));
 

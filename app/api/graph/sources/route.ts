@@ -1,8 +1,6 @@
 import { deleteSources, readOrganizationAction, sourceDirectory, SourceDeletionError, SourceOrganizationInputError } from "@/src/server";
 import { emit } from "@/src/core";
 
-export const dynamic = "force-dynamic";
-
 export async function GET() {
 	try {
 		return Response.json(sourceDirectory.read());

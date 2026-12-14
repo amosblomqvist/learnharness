@@ -1,10 +1,9 @@
 import React, { act, type ReactNode } from "react";
 (globalThis as Record<string, unknown>).React = React;
+import { RouterContext, PathnameContext } from "../components/navigation.tsx";
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { createRoot } from "react-dom/client";
-import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
-import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime.js";
 import { parseHTML } from "linkedom";
 import { PluginsProvider, createPluginWindowOwner } from "../components/plugins.tsx";
 import { ServerEventsProvider, type NotifySource } from "../components/server-events.tsx";
@@ -71,27 +70,18 @@ it("registered renderers override native plugin dispatch/result bodies; disable 
 	});
 	window.__lhPluginWindow = owner;
 	const root = createRoot(document.querySelector("#test-root")!);
-	const router = {
-		bfcacheId: "fixture",
-		back() {},
-		forward() {},
-		refresh() {},
-		hmrRefresh() {},
-		push() {},
-		replace() {},
-		async prefetch() {},
-	};
+	const router = { push() {} };
 	const connect = (): NotifySource => ({ close() {}, onOpen() {}, onEvent() {} });
 	const render = async (children: ReactNode) => {
 		await act(async () => {
 			root.render(
-				<AppRouterContext.Provider value={router}>
+				<RouterContext.Provider value={router}>
 					<PathnameContext.Provider value="/">
 						<ServerEventsProvider connect={connect}>
 							<PluginsProvider>{children}</PluginsProvider>
 						</ServerEventsProvider>
 					</PathnameContext.Provider>
-				</AppRouterContext.Provider>,
+				</RouterContext.Provider>,
 			);
 		});
 	};

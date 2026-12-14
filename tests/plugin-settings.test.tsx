@@ -5,7 +5,7 @@ import { it } from "node:test";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
-import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
+import { RouterContext } from "../components/navigation.tsx";
 import { createPluginWindowOwner, PluginsProvider } from "../components/plugins.tsx";
 import { ServerEventsProvider } from "../components/server-events.tsx";
 import { SettingsDialogBody, SettingsDialogProvider } from "../components/settings/settings-dialog.tsx";
@@ -233,24 +233,15 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		navigate() {},
 	});
 	window.__lhPluginWindow = owner;
-	const router = {
-		bfcacheId: "fixture",
-		back() {},
-		forward() {},
-		refresh() {},
-		hmrRefresh() {},
-		push() {},
-		replace() {},
-		async prefetch() {},
-	};
+	const router = { push() {} };
 	const connect = () => ({ close() {}, onOpen() {}, onEvent() {} });
 	const shell = (children: React.ReactNode) => (
 		<InteractionLayersProvider>
-			<AppRouterContext.Provider value={router}>
+			<RouterContext.Provider value={router}>
 				<ServerEventsProvider connect={connect}>
 					<PluginsProvider>{children}</PluginsProvider>
 				</ServerEventsProvider>
-			</AppRouterContext.Provider>
+			</RouterContext.Provider>
 		</InteractionLayersProvider>
 	);
 	const root = createRoot(document.querySelector("#root")!);

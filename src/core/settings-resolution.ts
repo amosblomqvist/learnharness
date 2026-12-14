@@ -30,9 +30,7 @@ import {
 	BACKGROUND_MODEL_ROLES,
 	DISCLOSURE_KINDS,
 	FACTORY_SETTINGS,
-	MODEL_SLOTS,
 	ROLE_SLOT,
-	type AgentSettings,
 	type AppearanceSettings,
 	type BackgroundModelRole,
 	type DisclosureKind,
@@ -230,7 +228,8 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 			codeLigatures: appearance.codeLigatures ?? factoryAppearance.codeLigatures,
 			sessionNameSerif: appearance.sessionNameSerif ?? factoryAppearance.sessionNameSerif,
 			compactSessionList: appearance.compactSessionList ?? factoryAppearance.compactSessionList,
-			transcriptMaxWidth: appearance.transcriptMaxWidth ?? factoryAppearance.transcriptMaxWidth,
+			transcriptMaxWidth:
+				appearance.transcriptMaxWidth === undefined ? factoryAppearance.transcriptMaxWidth : appearance.transcriptMaxWidth,
 			adaptiveQuestions: appearance.adaptiveQuestions ?? factoryAppearance.adaptiveQuestions,
 			mdRendering: {
 				headingWeight: md.headingWeight ?? factoryMd.headingWeight,
@@ -274,15 +273,6 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
  */
 export function extractionEnabled(graph: { enabled: boolean }): boolean {
 	return graph.enabled;
-}
-
-/**
- * The RENDERING gate (owner, 2026-10-06): graph off = the home shows the
- * chains view, not the canvas. Display-only by construction — every data
- * path (ledgers, extraction, tools) never consults this.
- */
-export function renderingEnabled(graph: { rendering: boolean }): boolean {
-	return graph.rendering;
 }
 
 /**

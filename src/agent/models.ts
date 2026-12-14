@@ -20,11 +20,21 @@ import packageMetadata from "../../package.json" with { type: "json" };
 import { capturePreparedBackgroundPayload } from "./background-capture.ts";
 import { chatGPTModel } from "./chatgpt-bridge.ts";
 import { chatGPTStream } from "./chatgpt-stream.ts";
-import type { ChatGPTDispatchLifecycle } from "./chatgpt-request-cycle.ts";
+import type { SubscriptionDispatchLifecycle } from "./subscription-request-cycle.ts";
+import { codexPath, codexProvider } from "./codex-cli.ts";
 import { createClaudeCodeProvider } from "./claude-code/provider.ts";
-import { streamClaudeCode } from "./claude-code/stream.ts";
 import { nativeSubscriptionId, nativeSubscriptionModel } from "./subscription-bridge.ts";
 import { nativeSubscriptionStream } from "./subscription-stream.ts";
+
+/** Claude Code's stream and its MCP tool bridge (the MCP SDK, ajv, zod) load on
+ * first use: this module is on the server's start-up path. */
+const streamClaudeCode: StreamFunction<Api, SimpleStreamOptions> = (model, context, options) =>
+	lazyStream(
+		model,
+		async () => (await import("./claude-code/stream.ts")).streamClaudeCode(model, context, options),
+		undefined,
+		options?.signal,
+	);
 
 /** App identity is immutable and shared by Models and every native Agent.
  * Agent's default Pi attribution otherwise overrides the Models identity. */
@@ -123,6 +133,7 @@ export function piModels() {
 			);
 		}
 		collection.setProvider(createClaudeCodeProvider(streamClaudeCode));
+		if (codexPath()) collection.setProvider(codexProvider());
 	}
 	providerSource?.sync(collection);
 	return collection;
@@ -219,7 +230,7 @@ function withGoogleSignatureGuard(model: Model<Api>, requestOptions: SimpleStrea
 export function piEngineForSpec(
 	spec: ResolvedModelSpec,
 	background: boolean | (() => boolean) = true,
-	lifecycle?: ChatGPTDispatchLifecycle,
+	lifecycle?: SubscriptionDispatchLifecycle,
 	cacheRetention?: () => CacheRetention | undefined,
 ): PiEngine {
 	const models: Models = piModels();

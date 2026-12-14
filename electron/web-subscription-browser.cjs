@@ -1,6 +1,6 @@
 "use strict";
 
-/** Desktop-dev has no tabs. Resolve only an opaque action on its own Next
+/** Desktop-dev has no tabs. Resolve only an opaque action on its own
  * server, then open the owner-validated provider page outside the renderer.
  * The caller must authenticate its trusted app main frame first. */
 async function openWebSubscriptionBrowser(action, origin, { fetch: request = globalThis.fetch, openExternal }) {

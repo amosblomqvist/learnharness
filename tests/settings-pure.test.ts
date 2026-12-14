@@ -36,7 +36,7 @@ describe("resolveAppearance — delta over factory", () => {
 		assert.deepEqual(a.colors, {});
 		assert.equal(a.fontFamily, null);
 		assert.equal(a.proseFontSize, 16);
-		assert.equal(a.sessionNameSerif, true);
+		assert.ok(!("sessionNameSerif" in a));
 		assert.deepEqual(a.mdRendering, { headingWeight: 900, boldColor: null, italicColor: null });
 	});
 
@@ -58,12 +58,12 @@ describe("appearanceVars — the mapping the provider applies", () => {
 		assert.equal(vars["--lh-prose-size"], "16px");
 		assert.equal(vars["--lh-heading-weight"], "900");
 		assert.equal(vars["--font-prose"], undefined, "no font override at factory");
-		assert.equal(vars["--font-title"], undefined, "CMU stays");
+		assert.equal(vars["--font-title"], undefined, "titles use the UI font");
 	});
 
 	it("JetBrains Mono renders from the bundled face when it is not installed", () => {
 		const vars = appearanceVars(resolveAppearance({ fontFamily: "JetBrains Mono" }), mocha);
-		assert.equal(vars["--font-prose"], `"JetBrains Mono", var(--font-jetbrains), var(--font-sans3), ui-sans-serif, system-ui, sans-serif`);
+		assert.equal(vars["--font-prose"], `"JetBrains Mono", var(--font-jetbrains), var(--font-geist)`);
 	});
 
 	it("full delta: every knob lands on its token, overrides over the theme", () => {
@@ -81,20 +81,19 @@ describe("appearanceVars — the mapping the provider applies", () => {
 		assert.equal(vars["--background"], "#101820");
 		assert.equal(vars["--card"], mocha.colors.surface, "un-overridden colors stay the theme's");
 		assert.equal(vars["--lh-warning"], "#fab387");
-		assert.equal(vars["--font-prose"], `"Georgia", var(--font-sans3), ui-sans-serif, system-ui, sans-serif`);
+		assert.equal(vars["--font-prose"], `"Georgia", var(--font-geist)`);
 		assert.equal(vars["--lh-prose-size"], "18px");
-		assert.equal(vars["--font-title"], "var(--font-prose)", "serif off → titles follow the prose font");
+		assert.equal(vars["--font-title"], undefined, "reading preferences leave UI titles alone");
 		assert.equal(vars["--lh-heading-weight"], "700");
 		assert.equal(vars["--lh-ink-strong"], "#ff0000");
 		assert.equal(vars["--lh-ink-italic"], "#00ff00");
 	});
 
-	it("sessionNameSerif false alone: only the title token changes", () => {
+	it("legacy serif settings cannot override Geist titles", () => {
 		const factory = appearanceVars(resolveAppearance(undefined), DEFAULT_THEME);
-		assert.deepEqual(appearanceVars(resolveAppearance({ sessionNameSerif: false }), DEFAULT_THEME), {
-			...factory,
-			"--font-title": "var(--font-prose)",
-		});
+		for (const sessionNameSerif of [true, false]) {
+			assert.deepEqual(appearanceVars(resolveAppearance({ sessionNameSerif }), DEFAULT_THEME), factory);
+		}
 	});
 });
 
@@ -112,7 +111,7 @@ describe("staleVarNames — the removal half of application (owner repro: resets
 		const factory = appearanceVars(resolveAppearance(undefined), DEFAULT_THEME);
 		const stale = staleVarNames(Object.keys(fullDelta), factory);
 		assert.ok(stale.includes("--font-prose"));
-		assert.ok(stale.includes("--font-title"), "serif toggle back ON must clear the title override");
+		assert.ok(!stale.includes("--font-title"));
 		assert.ok(!stale.includes("--background"), "a theme always sets every color");
 		assert.equal(factory["--background"], "#141414", "an emptied background is the theme's again");
 		assert.ok(!stale.includes("--lh-prose-size"), "always-applied tokens never go stale");

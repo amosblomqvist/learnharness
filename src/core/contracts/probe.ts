@@ -13,7 +13,7 @@
  * free-form account of the learner's understanding for each.
  */
 
-import { Type, type Static } from "typebox";
+import { Type } from "typebox";
 
 /** One dependency strand the planned lesson will rest on. */
 export interface ProbeStrand {
@@ -66,11 +66,6 @@ export const probeDoneInputSchema = Type.Object({
 		{ description: "The learner assessment — the probe's distilled output." },
 	),
 });
-
-/** Schema ↔ interface lock (the old `satisfies z.ZodType` guarantee): the
- *  declaration and ProbeDoneInput can never drift apart — this only compiles
- *  when the schema's static shape IS the interface. */
-export const probeDoneSchemaLock = (v: Static<typeof probeDoneInputSchema>): ProbeDoneInput => v;
 
 /** probe_done tool output. */
 export interface ProbeDoneResult {

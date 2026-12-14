@@ -1,11 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { NextRequest } from "next/server";
-// Installed Next 16.3.2 retains the old test-helper export despite proxy.md's new name.
-import { unstable_doesMiddlewareMatch as unstable_doesProxyMatch } from "next/experimental/testing/server";
 import { desktopAPIAuthorized } from "../src/server/desktop-access.ts";
-import { proxy, config } from "../proxy.ts";
+import { createApp } from "../src/http/app.ts";
 import { browserServiceSpawnEnv } from "../src/agent/subagents/headless.ts";
 const require = createRequire(import.meta.url);
 const { desktopAPIHeaders, HEADER } = require("../electron/desktop-api.cjs");
@@ -62,7 +59,19 @@ test("desktop capability injects only trusted app mainframe exact-origin API req
 	);
 });
 
-test("all methods fail closed for desktop missing/wrong secret; API-only matcher covers SSE/settings/spending", () => {
+/** The real Hono app with one stub handler behind the access gate. */
+const gatedApp = (env: Record<string, string | undefined>) =>
+	createApp({
+		routes: [
+			{
+				pattern: "/api/[...rest]",
+				load: async () => Object.fromEntries(["GET", "POST", "PUT", "PATCH", "DELETE"].map((method) => [method, () => new Response("ok")])),
+			},
+		],
+		env: () => env,
+	});
+
+test("all methods fail closed for desktop missing/wrong secret; the gate covers SSE/settings/spending and only /api", async () => {
 	assert(desktopAPIAuthorized(new Headers(), {}), "browser-only API-key mode unchanged");
 	assert(
 		!desktopAPIAuthorized(new Headers({ [HEADER]: secret }), { LH_DESKTOP_SERVER: "1" }),
@@ -77,26 +86,20 @@ test("all methods fail closed for desktop missing/wrong secret; API-only matcher
 		);
 	}
 	assert(desktopAPIAuthorized(new Headers({ [HEADER]: secret }), { LH_DESKTOP_SERVER: "1", LH_DESKTOP_API_SECRET: secret }));
-	for (const pathname of ["/api/events", "/api/chat", "/api/settings/models", "/api/chats/scratch/markdown"])
-		assert(unstable_doesProxyMatch({ config, nextConfig: {}, url: origin + pathname }));
-	assert(!unstable_doesProxyMatch({ config, nextConfig: {}, url: origin + "/chat/new" }));
-	const originalMarker = process.env.LH_DESKTOP_SERVER;
-	const originalSecret = process.env.LH_DESKTOP_API_SECRET;
-	try {
-		process.env.LH_DESKTOP_SERVER = "1";
-		process.env.LH_DESKTOP_API_SECRET = secret;
-		for (const method of ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]) {
-			assert.equal(proxy(new NextRequest(origin + "/api/settings", { method })).status, 403);
-			assert.equal(
-				proxy(new NextRequest(origin + "/api/settings", { method, headers: { [HEADER]: secret } })).headers.get("x-middleware-next"),
-				"1",
-			);
-		}
-	} finally {
-		if (originalMarker === undefined) delete process.env.LH_DESKTOP_SERVER;
-		else process.env.LH_DESKTOP_SERVER = originalMarker;
-		if (originalSecret === undefined) delete process.env.LH_DESKTOP_API_SECRET;
-		else process.env.LH_DESKTOP_API_SECRET = originalSecret;
+	const desktop = { LH_DESKTOP_SERVER: "1", LH_DESKTOP_API_SECRET: secret };
+	const app = gatedApp(desktop);
+	for (const pathname of ["/api/events", "/api/chat", "/api/settings/models", "/api/chats/scratch/markdown"]) {
+		assert.equal((await app.request(origin + pathname)).status, 403, pathname);
+	}
+	// Page routes carry no API data and are never gated (unknown here, so a plain 404).
+	assert.equal((await app.request(origin + "/chat/new")).status, 404);
+	for (const method of ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]) {
+		assert.equal((await app.request(origin + "/api/settings", { method })).status, 403, method);
+		assert.equal(
+			(await app.request(origin + "/api/settings", { method, headers: { [HEADER]: secret } })).status,
+			method === "OPTIONS" ? 204 : 200,
+			method,
+		);
 	}
 });
 

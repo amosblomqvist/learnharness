@@ -12,7 +12,6 @@ import { describe, it } from "node:test";
 import {
 	extractionEnabled,
 	graphToolsEnabled,
-	renderingEnabled,
 	resolveConversationSpec,
 	resolveModelSpec,
 	resolveRoleSpec,
@@ -97,7 +96,6 @@ describe("resolveSettings", () => {
 		assert.deepEqual(eff.graph, { enabled: false, rendering: true, extractionChunkTokens: 4096 });
 		// The DISPLAY split (owner, 2026-10-06): extraction off leaves the
 		// rendering switch ON — the data channel and the view are separate.
-		assert.equal(renderingEnabled(eff.graph), true);
 		// The chunk budget rides the same resolution: stored value wins.
 		const budgeted = resolveSettings({ version: 1, graph: { extractionChunkTokens: 2000 } });
 		assert.deepEqual(budgeted.graph, { enabled: true, rendering: true, extractionChunkTokens: 2000 });
@@ -107,7 +105,6 @@ describe("resolveSettings", () => {
 		const eff = resolveSettings({ version: 1, graph: { rendering: false } });
 		assert.equal(eff.graph.rendering, false, "stored off wins");
 		assert.equal(eff.graph.enabled, true, "the data channel is untouched");
-		assert.equal(renderingEnabled(eff.graph), false);
 		assert.equal(extractionEnabled(eff.graph), true);
 		// absent = factory ON (the home defaults to the canvas)
 		assert.equal(resolveSettings({ version: 1, graph: {} }).graph.rendering, true);

@@ -146,7 +146,7 @@ function ownedOutput(root, destination) {
 		relative.startsWith("..") ||
 		path.isAbsolute(relative) ||
 		!relative ||
-		!["dist", ".next", "public"].includes(relative.split(path.sep)[0]) ||
+		!["dist", "dist-server", "public"].includes(relative.split(path.sep)[0]) ||
 		relative.split(path.sep).length < 2
 	)
 		throw Error(`Refusing unsafe authoring output: ${destination}`);
@@ -158,9 +158,10 @@ function ownedOutput(root, destination) {
 }
 
 export function buildPluginAuthoring({ root = path.resolve(import.meta.dirname, ".."), standalone = false } = {}) {
-	const base = standalone ? path.join(root, ".next", "standalone") : root;
+	const base = standalone ? path.join(root, "dist-server", "standalone") : root;
 	const directory = path.join(base, standalone ? "plugin-authoring" : "dist/plugin-authoring");
-	const publicDirectory = path.join(base, "public", "plugin-authoring");
+	// The packaged server serves the built client from dist-client/ (Vite copies public/ there).
+	const publicDirectory = path.join(base, standalone ? "dist-client" : "public", "plugin-authoring");
 	ownedOutput(root, directory);
 	ownedOutput(root, publicDirectory);
 	const app = JSON.parse(fs.readFileSync(sourcePath(root, path.join(root, "package.json"), "file"), "utf8"));

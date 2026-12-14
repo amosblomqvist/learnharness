@@ -1,8 +1,7 @@
 import React, { act, type ReactNode } from "react";
+import { RouterContext, PathnameContext } from "../../components/navigation.tsx";
 import { createRoot } from "react-dom/client";
 import { parseHTML } from "linkedom";
-import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
-import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime.js";
 import { PluginsProvider, createPluginWindowOwner } from "../../components/plugins.tsx";
 import { ServerEventsProvider, type NotifySource } from "../../components/server-events.tsx";
 import type { PluginFrontendModule, PluginInfo } from "../../src/core/plugins.ts";
@@ -102,27 +101,18 @@ export async function mountPluginChrome(
 	});
 	window.__lhPluginWindow = owner;
 	const connect = (): NotifySource => ({ close() {}, onOpen() {}, onEvent() {} });
-	const router = {
-		bfcacheId: "fixture",
-		back() {},
-		forward() {},
-		refresh() {},
-		hmrRefresh() {},
-		push() {},
-		replace() {},
-		async prefetch() {},
-	};
+	const router = { push() {} };
 	const root = createRoot(document.querySelector("#root")!);
 	const render = async (content: ReactNode) => {
 		const tree = (
 			<InteractionLayersProvider>
-				<AppRouterContext.Provider value={router}>
+				<RouterContext.Provider value={router}>
 					<PathnameContext.Provider value={pathname}>
 						<ServerEventsProvider connect={connect}>
 							<PluginsProvider>{content}</PluginsProvider>
 						</ServerEventsProvider>
 					</PathnameContext.Provider>
-				</AppRouterContext.Provider>
+				</RouterContext.Provider>
 			</InteractionLayersProvider>
 		);
 		await act(async () => {

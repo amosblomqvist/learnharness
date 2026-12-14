@@ -38,7 +38,7 @@ import { PathText } from "@/components/file-path-chip";
  *  every row through the disclosure store. */
 
 export function ThinkingBlock({
-	label = "YOUR THINKING",
+	label = "Your thinking",
 	text,
 	images,
 	testId,
@@ -56,16 +56,6 @@ export function ThinkingBlock({
 }) {
 	const [open, setOpen] = useDisclosure("userThinking");
 	return (
-		/* The rail GROUPS and the rail IS THE MISSING CHARACTER (owner
-		   rounds, 2026-10-05): the heading sits INSIDE the rail, and the
-		   rail's full width (border + padding) is exactly THREE CHARACTERS of
-		   the mono heading font — 'YOUR THINKING' is three chars shorter
-		   than 'AGENT'S THINKING', so with the user row offset by the rail
-		   and the agent row flush, the chevrons line up vertically. Three
-		   (not one, owner round 5): the wider gap reads better than the
-		   cramped single-char rail. The heading
-		   register is the card eyebrows' small mono caps (text-xs = the
-		   11px rung). */
 		<div
 			data-testid={testId}
 			data-commit={dataCommit === undefined ? undefined : dataCommit ? "true" : "false"}
@@ -86,7 +76,7 @@ export function ThinkingBlock({
 					blurAfterPointerClick(e);
 				}}
 				aria-expanded={open}
-				className="flex w-full items-center gap-2 font-medium uppercase tracking-wide text-muted-foreground transition-colors hover:text-foreground"
+				className="flex w-full items-center gap-2 font-medium text-muted-foreground transition-colors hover:text-foreground"
 			>
 				{label}
 				<ChevronDownIcon className={cn("size-4 shrink-0 transition-transform", open ? "rotate-180" : "rotate-0")} />

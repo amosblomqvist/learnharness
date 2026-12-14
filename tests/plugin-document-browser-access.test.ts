@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { NextRequest } from "next/server";
-import { proxy } from "../proxy.ts";
+import { createApp } from "../src/http/app.ts";
 import { createPluginDocumentRoute } from "../src/server/plugin-transport.ts";
 
 it("streamed document route shares browser policy before params, plugin work or multipart body access", async (t) => {
@@ -42,10 +41,14 @@ it("streamed document route shares browser policy before params, plugin work or 
 					},
 				};
 				const response = method === "POST" ? await route.POST(request, context) : await route[method](request);
-				const control = proxy(new NextRequest(url, { method, headers }));
+				const control = await createApp({ routes: [{ pattern: "/api/[...rest]", load: async () => ({}) }] }).request(url, {
+					method,
+					headers,
+				});
 				assert.equal(response.status, 403, `${method}: ${host} ${origin}`);
 				assert.equal(response.headers.get("cache-control"), "no-store");
-				assert.deepEqual(await response.json(), await control.json());
+				assert.equal(control.status, response.status);
+				if (method !== "HEAD") assert.deepEqual(await response.json(), await control.json());
 				assert.equal(bodyAccesses, 0);
 				assert.equal(paramsAccesses, 0);
 				assert.equal(request.bodyUsed, false);

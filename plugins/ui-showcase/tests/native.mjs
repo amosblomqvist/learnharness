@@ -1,6 +1,6 @@
 /** Product-only native Chrome proof; run after the parent hands off its build:
  * LH_POLISH_BUILD_READY=1 LH_APPROVED_HOST_DIGEST=<approved-tree-sha256>
- * LH_STANDALONE=/newly-verified/.next/standalone npm run test:native
+ * LH_STANDALONE=/newly-verified/dist-server/standalone npm run test:native
  * This imports only test helpers/browser automation, never checkout host runtime.
  * Microphone recording and OS IME testing are explicitly OUT OF SCOPE.
  */

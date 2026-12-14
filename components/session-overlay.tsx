@@ -300,7 +300,6 @@ export function MermaidOverlay({
 							    its max-width cap so it fills the natural-size box. */}
 								{image ? (
 									// Reuse the figure viewport without re-encoding or inverting raster bytes.
-									// eslint-disable-next-line @next/next/no-img-element
 									<img src={image.src} alt="Submitted image" draggable={false} className="block h-auto w-full" />
 								) : rawSvg !== undefined ? (
 									<div data-lh-overlay-chart className="bg-white" style={inverted ? { filter: "invert(1) hue-rotate(180deg)" } : undefined}>

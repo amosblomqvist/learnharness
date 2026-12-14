@@ -1,4 +1,4 @@
-import React, { Fragment } from "react";
+import { Fragment } from "react";
 import { File, FileArchive, FileAudio, FileCode, FileImage, FileSpreadsheet, FileText, FileVideo, Folder } from "lucide-react";
 import { filePathLabel, isDirectoryReference, parseComposerTokens } from "@/src/core";
 import { CitationChip } from "./citation-chip";

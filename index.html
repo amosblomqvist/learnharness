@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Learning Harness</title>
+		<meta name="description" content="A teacher agent with a memory — sessions, quizzes, and a knowledge graph of what you know." />
+		<script>
+			// The home page's reads start with the page, not after the bundle has run (client/boot.ts earlyFetch).
+			if (location.pathname === "/")
+				window.__lhEarly = Object.fromEntries(
+					["/api/settings", "/api/graph", "/api/graph/costs", "/api/chats"].map((url) => {
+						const response = fetch(url, { cache: "no-store" });
+						response.catch(() => {}); // the reader that takes it fetches afresh
+						return [url, response];
+					}),
+				);
+			setTimeout(() => {
+				delete window.__lhEarly;
+			}, 10_000); // a late reader fetches afresh
+		</script>
+	</head>
+	<body class="min-h-dvh antialiased">
+		<div id="root"></div>
+		<script type="module" src="/client/main.tsx"></script>
+	</body>
+</html>

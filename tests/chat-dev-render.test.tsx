@@ -1,8 +1,7 @@
 import { describe, it } from "node:test";
+import { RouterContext, PathnameContext } from "../components/navigation.tsx";
 import assert from "node:assert/strict";
 import { renderToString } from "react-dom/server";
-import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
-import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime.js";
 import { Chat } from "../components/chat.tsx";
 import { ActivityProvider } from "../components/activity-dock.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
@@ -13,25 +12,16 @@ import { SettingsDialogProvider } from "../components/settings/settings-dialog.t
 import { SidebarProvider } from "../components/sidebar.tsx";
 import { DEFAULT_THEME } from "../src/core/themes.ts";
 
-// `next dev` server-renders every chat page with React's development build,
-// which seals each useRef object (Object.seal). A property assigned to a ref
-// afterwards throws "object is not extensible" and the page returns 500.
-// Production builds skip the seal, so only dev broke. This renders the chat
-// the same way, inside the providers app/layout.tsx and AppShell give it.
+// React's development build seals each useRef object (Object.seal). A
+// property assigned to a ref afterwards throws "object is not extensible"
+// and the render fails. Production builds skip the seal, so only dev broke.
+// This renders the chat the same way, inside the providers client/root.tsx
+// and AppShell give it.
 describe("chat server render (React development build)", () => {
 	it("renders an empty teaching chat without throwing", () => {
-		const router = {
-			bfcacheId: "fixture",
-			back() {},
-			forward() {},
-			refresh() {},
-			hmrRefresh() {},
-			push() {},
-			replace() {},
-			async prefetch() {},
-		};
+		const router = { push() {} };
 		const html = renderToString(
-			<AppRouterContext.Provider value={router}>
+			<RouterContext.Provider value={router}>
 				<PathnameContext.Provider value="/chat/chat_dev_render">
 					<ServerEventsProvider>
 						<PluginsProvider>
@@ -49,7 +39,7 @@ describe("chat server render (React development build)", () => {
 						</PluginsProvider>
 					</ServerEventsProvider>
 				</PathnameContext.Provider>
-			</AppRouterContext.Provider>,
+			</RouterContext.Provider>,
 		);
 		assert.match(html, /Dev render/);
 	});

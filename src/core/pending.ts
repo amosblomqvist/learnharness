@@ -59,9 +59,6 @@ export function toolQuestionKind(tool: string): "quiz" | "ask" | "explain" {
 	return tool === "quiz" || tool === "probe" ? "quiz" : tool === "explain" || tool === "recall" ? "explain" : "ask";
 }
 
-/** Tools fulfilled by background sub-agent jobs (W2/W6). */
-export const JOB_TOOLS = ["research", "demo", "visual"] as const;
-
 // ─── Tool availability (2026-09 settings seam) ─────────────────────────────
 
 /** The tools a user may toggle off in settings — THE DEFINITIVE LIST
@@ -179,15 +176,4 @@ const ACTIVITY_LABELS: Record<string, string> = {
 export function toolActivityLabel(tool: string): string {
 	if ((QUESTION_TOOLS as readonly string[]).includes(tool)) return "Writing a question…";
 	return ACTIVITY_LABELS[tool] ?? "Working…";
-}
-
-export function streamingToolActivity(messages: UIMessage[]): string | null {
-	const last = messages.at(-1);
-	if (!last || last.role !== "assistant") return null;
-	for (const part of last.parts) {
-		if (isToolUIPart(part) && part.state === "input-streaming") {
-			return toolActivityLabel(part.type.slice("tool-".length));
-		}
-	}
-	return null;
 }

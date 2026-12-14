@@ -20,7 +20,6 @@ function StaticMarkdownImage({ className, src, alt, node, onLoad, onError, ...pr
 	return (
 		<div className="group relative my-4 inline-block" data-streamdown="image-wrapper">
 			{/* The Markdown pipeline owns URL sanitization, just as in chat. */}
-			{/* eslint-disable-next-line @next/next/no-img-element */}
 			<img
 				alt={alt}
 				className={cn("max-w-full rounded-lg", fallback && "hidden", className)}

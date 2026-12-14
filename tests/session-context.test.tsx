@@ -31,12 +31,12 @@ describe("SessionRow — the right-click seam", () => {
 });
 
 describe("RenameRow — the inline rename surface", () => {
-	it("renders the draft input with the current title, keeping the meta line", () => {
+	it("renders the draft input with the current title, without a second line", () => {
 		const html = renderToStaticMarkup(<RenameRow chat={chat} onCommit={() => {}} onCancel={() => {}} />);
 		assert.ok(html.includes('data-testid="session-rename-input"'));
 		// controlled draft starts from the current title
 		assert.ok(html.includes(`value="${chat.title}"`));
-		// the meta line rides along (row never changes height mid-edit)
+		assert.doesNotMatch(html, /just now/);
 		assert.ok(html.includes("session-rename-row"));
 		// (owner, polish round) NOTHING MOVES: no status spacer, no input
 		// border/padding — the draft text sits at the idle row's title x,

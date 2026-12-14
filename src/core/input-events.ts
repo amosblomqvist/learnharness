@@ -28,6 +28,9 @@
  * turn rides one composition.
  */
 
+import { isExperienceSnapshot } from "./experience.ts";
+import { isSimulationSnapshot } from "./simulation.ts";
+import { isBoardSnapshot, type ExerciseSnapshot } from "./exercise-board.ts";
 import type { QuestionAnswerData } from "./question-core.ts";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import {
@@ -53,7 +56,7 @@ import {
 	pluginQuestionCallsOf,
 	pendingProblemDismissalOf,
 } from "./native-messages.ts";
-import { QUESTION_TOOLS, toolQuestionKind } from "./pending.ts";
+import { toolQuestionKind } from "./pending.ts";
 import { isPluginQuestionJson, type JsonValue, type PluginQuestionOccurrence } from "./plugin-questions.ts";
 import { preparePluginProblemSubmissionImages, type PluginProblemSubmissionImages } from "./plugin-submissions.ts";
 
@@ -80,7 +83,7 @@ export type DismissPluginQuestionInput = { type: "dismiss-plugin-question"; ques
 export type ChatInput =
 	| PluginQuestionAnswerInput
 	| PluginProblemSubmissionInput
-	| { type: "text"; text: string; images?: ImageContent[] }
+	| { type: "text"; text: string; images?: ImageContent[]; board?: ExerciseSnapshot }
 	| { type: "answer"; toolCallId: string; answer: QuestionAnswerData; occurrence?: PluginSubmissionOccurrence }
 	| { type: "continue" }
 	/** The failed-turn retry (issue #110): the banner's Retry button. */
@@ -155,6 +158,13 @@ export function parseDismissInput(input: unknown): DismissInput {
 	return { type: "dismiss", toolCallId: i.toolCallId, answer };
 }
 
+function boardContext(value: unknown) {
+	if (value === undefined) return {};
+	if (!isBoardSnapshot(value) && !isSimulationSnapshot(value) && !isExperienceSnapshot(value))
+		throw new ChatInputError("Invalid exercise board");
+	return { board: value };
+}
+
 /** A mid-turn steer (owner arc 2026-10-03): the learner's composer message
  *  for a RUNNING turn — queued on pi's steering rail (agent.steer, drained
  *  at the next response boundary INSIDE the same run). NOT a follow-up:
@@ -162,7 +172,7 @@ export function parseDismissInput(input: unknown): DismissInput {
  *  (a send with no live turn is a plain text send, which already exists).
  *  The id is client-minted (steer_<localid>): the queued indicator keys on
  *  it, and the drain's message events upsert the real card by the same id. */
-export type UserSteerInput = { type: "steer"; id: string; text: string; images?: ImageContent[] };
+export type UserSteerInput = { type: "steer"; id: string; text: string; images?: ImageContent[]; board?: ExerciseSnapshot };
 
 /** Parse and validate a steer event off a request body. */
 export function parseUserSteerInput(input: unknown): UserSteerInput {
@@ -176,7 +186,7 @@ export function parseUserSteerInput(input: unknown): UserSteerInput {
 	if (typeof i.text !== "string" || (!i.text.trim() && !images)) {
 		throw new ChatInputError("steer input requires non-empty text or images");
 	}
-	return { type: "steer", id: i.id, text: i.text, ...(images ? { images } : {}) };
+	return { type: "steer", id: i.id, text: i.text, ...boardContext(i.board), ...(images ? { images } : {}) };
 }
 
 /** The native appends a dismissal makes (pure — same orphan discipline
@@ -306,7 +316,7 @@ export function parseChatInput(input: unknown): ChatInput {
 			if (typeof i.text !== "string" || (!i.text.trim() && !images)) {
 				throw new ChatInputError("text input requires non-empty text or images");
 			}
-			return { type: "text", text: i.text, ...(images ? { images } : {}) };
+			return { type: "text", text: i.text, ...boardContext(i.board), ...(images ? { images } : {}) };
 		}
 		case "answer": {
 			if (typeof i.toolCallId !== "string" || i.toolCallId.length === 0) {
@@ -385,7 +395,7 @@ export function inputAppends(record: { messages: LhMessage[]; kind?: string }, i
 		case "plugin-question-answer":
 			throw new ChatInputError("Plugin question answers require canonical server validation");
 		case "text":
-			return [...dismissalConclusion(record), newUserMessage(input.text, input.images)];
+			return [...dismissalConclusion(record), newUserMessage(input.text, input.images, input.board)];
 		case "answer": {
 			const pending = danglingQuestionOf(record.messages);
 			if (!pending || pending.toolCallId !== input.toolCallId) {
@@ -560,9 +570,4 @@ function failedTail(messages: readonly LhMessage[]): { ids: Set<string>; before:
 function dismissalConclusion(record: { messages: LhMessage[] }): LhMessage[] {
 	const problemCallId = pendingProblemDismissalOf(record.messages);
 	return problemCallId ? concludedByDismissalPair(problemCallId) : [];
-}
-
-/** Is this tool name a question tool (dock-owned, answer-gated)? */
-export function isQuestionTool(name: string): boolean {
-	return (QUESTION_TOOLS as readonly string[]).includes(name);
 }

@@ -19,11 +19,10 @@
  * lifts the pick set; the chip opens the overlay in select mode).
  */
 import { useCallback, useEffect, useState } from "react";
-import { ListTreeIcon } from "lucide-react";
 import { ChainTableOverlay } from "@/components/chain-table.tsx";
 import { GraphCostControl } from "@/components/graph-view.tsx";
 import { NotesImportControl, NotesImportErrors, NotesImportNotices, useNotesImport } from "@/components/notes-import.tsx";
-import { Hint } from "@/components/ui/hint";
+import { earlyFetch, useHomeDataMark } from "@/client/boot";
 import type { ChatSummary, GraphCostSummary, GraphSnapshot } from "@/src/core";
 
 /** The quiet centered summary — a pure body (props in, markup out) so
@@ -96,20 +95,24 @@ export function MinimalHome({
 	const [snapshot, setSnapshot] = useState<GraphSnapshot | null>(null);
 	const [costs, setCosts] = useState<GraphCostSummary | null>(null);
 	const [chats, setChats] = useState<ChatSummary[]>([]);
+	const [chatsLoaded, setChatsLoaded] = useState(false);
 	const [chainsOpen, setChainsOpen] = useState(false);
 
 	const readState = useCallback(() => {
-		fetch("/api/graph")
+		earlyFetch("/api/graph")
 			.then((res) => res.json() as Promise<GraphSnapshot>)
 			.then(setSnapshot)
 			.catch(() => {});
-		fetch("/api/graph/costs")
+		earlyFetch("/api/graph/costs")
 			.then((res) => res.json() as Promise<GraphCostSummary>)
 			.then(setCosts)
 			.catch(() => {});
-		fetch("/api/chats")
+		earlyFetch("/api/chats")
 			.then((res) => res.json() as Promise<{ chats: ChatSummary[] }>)
-			.then((body) => setChats(body.chats))
+			.then((body) => {
+				setChats(body.chats);
+				setChatsLoaded(true);
+			})
 			.catch(() => {});
 	}, []);
 	useEffect(() => {
@@ -130,6 +133,7 @@ export function MinimalHome({
 
 	const teachSessions = chats.filter((c) => c.kind === "teach").length;
 	const practiceSessions = chats.filter((c) => c.kind === "practice").length;
+	useHomeDataMark(snapshot !== null && costs !== null && chatsLoaded);
 
 	return (
 		<div className="relative h-full">
@@ -155,20 +159,7 @@ export function MinimalHome({
 			    entry law). */}
 			<div className="lh-no-drag lh-wco-floating absolute right-2 top-2 z-10 flex max-w-[calc(100%-5.5rem)] flex-col items-end gap-2">
 				<div className="flex min-w-0 items-start gap-2">
-					<div className="graph-chrome-fade-in shrink-0 rounded-xl border bg-card/85 px-1 py-[3px] shadow-lg backdrop-blur">
-						<Hint label="Every reasoning chain" side="bottom">
-							<button
-								type="button"
-								onClick={() => setChainsOpen(true)}
-								data-testid="open-chain-table"
-								className="flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs text-muted-foreground transition-colors hover:bg-accent"
-							>
-								<ListTreeIcon className="size-3" />
-								Chains
-							</button>
-						</Hint>
-					</div>
-					<NotesImportControl importing={importing} onImportFiles={onImportFiles} />
+					<NotesImportControl onOpenChains={() => setChainsOpen(true)} importing={importing} onImportFiles={onImportFiles} />
 				</div>
 				<NotesImportErrors errors={notesImport.errors} />
 				<NotesImportNotices notices={notesImport.notices} />

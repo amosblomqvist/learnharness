@@ -12,8 +12,6 @@
 import { BUILTIN_THEMES, isBuiltinThemeId, isThemeId, parseThemeFile, themeIdFromName } from "@/src/core";
 import { themeStore } from "@/src/server";
 
-export const dynamic = "force-dynamic";
-
 export async function GET() {
 	return Response.json({ themes: [...BUILTIN_THEMES, ...themeStore.listThemes()] });
 }

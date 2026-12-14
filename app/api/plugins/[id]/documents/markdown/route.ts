@@ -1,8 +1,5 @@
 import { createPluginDocumentRoute, pluginTransport } from "@/src/server";
 
-export const runtime = "nodejs";
-export const dynamic = "force-dynamic";
-
 // This exact route skips Proxy body cloning, NOT desktop authentication.
 const handlers = createPluginDocumentRoute(pluginTransport);
 export const POST = handlers.POST;

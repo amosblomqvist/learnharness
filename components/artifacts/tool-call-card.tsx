@@ -70,7 +70,9 @@ export function ToolCallCard({ part }: ArtifactPartProps) {
 	return (
 		<details data-testid="tool-call-card" data-tool={tool} className="group my-1 w-full max-w-2xl select-none">
 			<summary className="flex cursor-pointer list-none items-center gap-2 text-xs text-muted-foreground [&::-webkit-details-marker]:hidden">
-				<span className={`font-medium uppercase tracking-wide ${failed ? "text-error" : ""}`}>{tool}</span>
+				<span className={`font-medium uppercase tracking-wide ${failed ? "text-error" : ""}`}>
+					{tool === "experience_preview" ? "Exercise preview" : tool === "experience" ? "Interactive exercise" : tool}
+				</span>
 				{arg && <span className="truncate">{arg}</span>}
 				<ChevronRight className="size-3 shrink-0 opacity-50 transition-transform group-open:rotate-90" />
 			</summary>

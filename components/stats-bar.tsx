@@ -108,7 +108,9 @@ export function StatsBar({
 	const pricedCount = turns.length - unpriced - subscription;
 	const providers = pricing?.subscriptionProviders ?? subscriptionLabels(turns.map((turn) => turn.model));
 	const cliBilled = turns.some((turn) => turn.model.startsWith(`${CLAUDE_CODE_PROVIDER}:`));
-	const costLabel = planCostLabel(pricedCount > 0 ? cost : null, cliBilled ? [...providers, "CLI"] : providers);
+	const dollars = pricedCount > 0 ? cost : null;
+	const summaryCost = cliBilled && dollars === null && providers.length === 0 ? null : planCostLabel(dollars, providers);
+	const costLabel = planCostLabel(dollars, cliBilled ? [...providers, "CLI"] : providers);
 
 	return (
 		<div
@@ -142,8 +144,12 @@ export function StatsBar({
 						className="flex items-center gap-1.5 tabular-nums transition-colors hover:text-foreground"
 					>
 						<span data-testid="stats-context">{contextLabel}</span>
-						<span aria-hidden>·</span>
-						<span data-testid="stats-cost">{costLabel}</span>
+						{summaryCost && (
+							<>
+								<span aria-hidden>·</span>
+								<span data-testid="stats-cost">{summaryCost}</span>
+							</>
+						)}
 					</button>
 					{open && (
 						<div
@@ -152,7 +158,7 @@ export function StatsBar({
 							style={{ zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }}
 							className="absolute bottom-full left-1/2 mb-1.5 w-72 -translate-x-1/2 rounded-xl border bg-card p-3 text-xs shadow-xl"
 						>
-							<div className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">Session stats</div>
+							<div className="mb-2 text-xs font-medium text-muted-foreground">Session stats</div>
 							<div className="flex flex-col gap-1 text-muted-foreground">
 								<div className="flex justify-between gap-2">
 									<span>Context (last call)</span>
@@ -185,7 +191,7 @@ export function StatsBar({
 							</div>
 							{turns.length > 0 && (
 								<>
-									<div className="mb-1 mt-2.5 border-t pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">Turns</div>
+									<div className="mb-1 mt-2.5 border-t pt-2 text-xs font-medium text-muted-foreground">Turns</div>
 									<ul className="flex max-h-56 flex-col gap-1 overflow-y-auto">
 										{turns.map((turn, i) => {
 											const c = pricing?.turnCosts[turn.id] ?? null;
@@ -212,14 +218,12 @@ export function StatsBar({
 					)}
 				</div>
 			)}
-			{/* The middle slot: dictation (owner, 2026-09-17). flex-1 lets the
-			    meter expand into the row's free width; justify-center keeps the
-			    lone idle mic button visually centered. */}
+			{/* Keep the model controls right-aligned even when the meter is idle. */}
 			{dictationSlot && <div className="flex min-w-0 flex-1 items-center justify-center">{dictationSlot}</div>}
 			{/* The model + thinking control — one controller for the conversation
 			    agents (prober/teacher); the record's `turns` above still folds
 			    the ACTUAL models billed, regardless of what the picker says. */}
-			<ModelControl chatId={chatId} onModelChange={modelChanged} />
+			<ModelControl key={chatId} chatId={chatId} onModelChange={modelChanged} />
 		</div>
 	);
 }

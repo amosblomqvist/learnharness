@@ -1,7 +1,5 @@
 import { isTurnRunning, listJobs } from "@/src/server";
 
-export const dynamic = "force-dynamic";
-
 /**
  * Job status endpoint (contracts.ts "THE ASYNC PROTOCOL" §4): the chat
  * view's jobs fetch lands here — once on mount, per jobs-changed

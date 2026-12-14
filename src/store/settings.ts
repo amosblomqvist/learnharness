@@ -22,7 +22,7 @@ import path from "node:path";
 import { SETTINGS_FILE } from "../../config.ts";
 import { sanitizeUserSettings, type UserSettings } from "../core/settings.ts";
 import type { SettingsStore } from "../core/ports.ts";
-import { writeFileAtomicSync } from "./atomic-write.ts";
+import { fileIsAbsent, writeFileAtomicSync } from "./atomic-write.ts";
 import { parseFileAccessSettings, type FileAccessSettingsResult } from "../core/file-access.ts";
 
 const FILE_ACCESS_ERROR =
@@ -45,37 +45,12 @@ function fileAccessFromRecord(raw: unknown): FileAccessSettingsResult {
 	return parsed;
 }
 
-/** ENOENT from a dangling settings/ancestor symlink is NOT first boot.
- * Find the nearest existing entry and verify its directory is usable. */
-function settingsAreAbsent(): boolean {
-	let candidate = SETTINGS_FILE;
-	for (;;) {
-		try {
-			fs.lstatSync(/* turbopackIgnore: true */ candidate);
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") return false;
-			const parent = path.dirname(candidate);
-			if (parent === candidate) return false;
-			candidate = parent;
-			continue;
-		}
-		if (candidate === SETTINGS_FILE) return false;
-		try {
-			if (!fs.statSync(/* turbopackIgnore: true */ candidate).isDirectory()) return false;
-			fs.accessSync(/* turbopackIgnore: true */ candidate, fs.constants.R_OK | fs.constants.X_OK);
-			return true;
-		} catch {
-			return false;
-		}
-	}
-}
-
 export function readFileAccessSettings(): FileAccessSettingsResult {
 	let raw: string;
 	try {
 		raw = fs.readFileSync(SETTINGS_FILE, "utf-8");
 	} catch (error) {
-		return (error as NodeJS.ErrnoException).code === "ENOENT" && settingsAreAbsent()
+		return (error as NodeJS.ErrnoException).code === "ENOENT" && fileIsAbsent(SETTINGS_FILE)
 			? { ok: true, settings: { restricted: false, folders: [] } }
 			: { ok: false, error: FILE_ACCESS_ERROR };
 	}

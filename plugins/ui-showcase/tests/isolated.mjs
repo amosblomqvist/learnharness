@@ -234,7 +234,7 @@ export async function runPackagedProof(verify) {
 	);
 	assert.ok(process.env.LH_STANDALONE, "Supply the newly approved standalone payload; this runner never builds the host.");
 	const source = fs.realpathSync(process.env.LH_STANDALONE);
-	assert.ok(fs.statSync(path.join(source, "server.js")).isFile());
+	assert.ok(fs.statSync(path.join(source, "server.mjs")).isFile());
 	const pluginRoot = fileURLToPath(new URL("../", import.meta.url));
 	const built = path.join(pluginRoot, "dist");
 	const manifest = JSON.parse(fs.readFileSync(path.join(built, "manifest.json"), "utf8"));
@@ -369,9 +369,9 @@ export async function runPackagedProof(verify) {
 			`import {registerHooks} from 'node:module';import {realpathSync} from 'node:fs';import {fileURLToPath} from 'node:url';import path from 'node:path';const roots=${JSON.stringify([standalone, path.join(data, "plugins")])};registerHooks({resolve(s,c,n){const r=n(s,c);if(r.url.startsWith('file:')){const f=realpathSync(fileURLToPath(r.url));if(!roots.some(root=>f===root||f.startsWith(root+path.sep)))throw Error('Import escaped disposable payload: '+f)}return r}});`,
 		);
 		const log = fs.openSync(path.join(scratch, "server.log"), "w");
-		child = spawn(runtime, ["--import", guard, path.join(standalone, "server.js")], {
+		child = spawn(runtime, ["--import", guard, path.join(standalone, "server.mjs")], {
 			cwd: standalone,
-			env: { ...cleanEnv, ELECTRON_RUN_AS_NODE: "1", HOSTNAME: "127.0.0.1", PORT: port },
+			env: { ...cleanEnv, ELECTRON_RUN_AS_NODE: "1", LH_HOST: "127.0.0.1", PORT: port },
 			stdio: ["ignore", log, log],
 		});
 		fs.closeSync(log);

@@ -1,23 +1,23 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter } from "@/components/navigation";
 import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "./plugin-surfaces";
-import { CornerDownLeftIcon, DumbbellIcon } from "lucide-react";
+import { DumbbellIcon } from "lucide-react";
 import { GraphView } from "@/components/graph-view";
 import { MinimalHome } from "@/components/minimal-home";
 import { SetupDialog } from "@/components/setup-dialog";
 import { ComposerActions, NodePickerControl } from "@/components/composer-actions";
-import { useModelSetup, selectedModelUnavailable, openModelPicker, ZeroKeysPill } from "@/components/setup-cta";
+import { useModelSetup, selectedModelUnavailable, openModelPicker } from "@/components/setup-cta";
 import { DictationBar, joinDictation, useDictation } from "@/components/dictation";
 import { useFieldCycle } from "@/components/field-cycle";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
-import { SidebarToggle } from "@/components/sidebar";
+import { ProviderKeyAction, SidebarToggle } from "@/components/sidebar";
 import { StatsBar } from "@/components/stats-bar";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
-import { PathInput } from "@/components/path-input";
-import { AttachFilesButton } from "@/components/attach-files-button";
+import { Composer } from "@/components/composer";
+import { PromptInput } from "@/components/ai-elements/prompt-input";
 import { SessionStarter } from "@/components/start-session";
 import type { TurnUsage } from "@/src/core";
 
@@ -231,19 +231,16 @@ export function Home({
 								)
 							}
 							setup={
-								zeroKeys ? (
-									<ZeroKeysPill inline onOpen={() => setSetupOpen(true)} />
-								) : (
-									!configured && (
-										<button
-											type="button"
-											data-testid="setup-cta"
-											onClick={() => setSetupOpen(true)}
-											className="rounded-sm border border-border bg-card px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent cursor-pointer"
-										>
-											Set up your models
-										</button>
-									)
+								!zeroKeys &&
+								!configured && (
+									<button
+										type="button"
+										data-testid="setup-cta"
+										onClick={() => setSetupOpen(true)}
+										className="rounded-sm border border-border bg-card px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent cursor-pointer"
+									>
+										Set up your models
+									</button>
 								)
 							}
 						/>
@@ -252,55 +249,24 @@ export function Home({
 								{OPENING_PROMPT_FAILURE}
 							</p>
 						)}
-						<form
-							data-attachment-composer=""
-							className="flex items-end gap-1.5 rounded-2xl border bg-card p-1.5 shadow-lg"
-							onSubmit={(e) => {
-								e.preventDefault();
-								void start();
-							}}
-						>
-							<PathInput
-								ref={topicInputRef}
+						<PromptInput>
+							<Composer
+								busy={false}
 								value={topic}
-								onValueChange={(value) => {
+								onChange={(value) => {
 									topicRef.current = value;
 									setTopic(value);
 								}}
-								defaultDropTarget
-								onKeyDown={(e) => {
-									if (!isInteractionScopeEligible(e.currentTarget, controller)) return;
-									// Esc ends dictation (the dictate decisions: click-again or
-									// Esc) — stopPropagation claims it (keyboard wave A) so
-									// the window chain doesn't also abort a turn.
-									if (e.key === "Escape" && dictation.active) {
-										controller?.claimEscape(e);
-										e.preventDefault();
-										e.stopPropagation();
-										dictation.cancel();
-										return;
-									}
-									if (e.key === "Enter" && !e.shiftKey) {
-										e.preventDefault();
-										void start();
-									}
-								}}
-								placeholder={mode === "practice" ? "What do you want to practice?" : "What do you want to learn?"}
+								onSend={start}
+								onStop={() => {}}
+								canSend={!busy && (!!topic.trim() || dictation.active)}
+								sendLabel="Start session"
+								inputRef={topicInputRef}
 								autoFocus
-								className="field-sizing-content lh-input max-h-48 min-h-10 flex-1 resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
+								onEscape={dictation.active ? dictation.cancel : undefined}
+								placeholder={mode === "practice" ? "What do you want to practice?" : "What do you want to learn?"}
 							/>
-							<AttachFilesButton editorRef={topicInputRef} />
-							{/* No tooltip on the start square — the ↵ glyph is the
-					    affordance (owner, subtlety round 2026-09-25). */}
-							<button
-								type="submit"
-								aria-label="Start session"
-								disabled={(!topic.trim() && !dictation.active) || busy}
-								className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-primary text-primary-foreground transition-colors hover:opacity-90 disabled:opacity-40"
-							>
-								<CornerDownLeftIcon className="size-5" />
-							</button>
-						</form>
+						</PromptInput>
 						{/* Same as the chat view's under-composer stats bar (owner) — no
 					    session yet, so the LEFT side renders nothing (wave 7 sweep)
 					    while the RIGHT keeps the strong-slot control (fix wave: the
@@ -320,7 +286,7 @@ export function Home({
 											data-testid={`home-mode-${m}`}
 											onClick={() => setMode(m)}
 											className={
-												"flex items-center gap-1 rounded-sm px-2 py-0.5 text-[11px] uppercase tracking-wider transition-colors " +
+												"flex items-center gap-1 rounded-sm px-2 py-0.5 text-[11px] transition-colors " +
 												(mode === m ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground")
 											}
 										>
@@ -355,6 +321,7 @@ export function Home({
 			    interception's landing surface — stage 1 is the self-contained
 			    first-key screen (zero-keys wave); Save never sends — the
 			    draft stays for the learner to send (owner 2026-10-09). */}
+			{zeroKeys && <ProviderKeyAction onOpen={() => setSetupOpen(true)} />}
 			<SetupDialog
 				open={setupOpen}
 				onClose={() => setSetupOpen(false)}

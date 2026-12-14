@@ -20,17 +20,13 @@
  */
 import { AuthStorageError, isWritableAuthKey, deleteKey, saveKey } from "@/src/server";
 
-export const dynamic = "force-dynamic";
-
 const STORAGE_ERROR = "Authorization storage is unavailable. No changes were saved.";
 
 type Params = { params: Promise<{ id: string }> };
 
 export async function PUT(req: Request, { params }: Params) {
 	const { id } = await params;
-	if (!isWritableAuthKey(id)) {
-		return Response.json({ error: `unknown key "${id}"` }, { status: 404 });
-	}
+	if (!isWritableAuthKey(id)) return Response.json({ error: `unknown key "${id}"` }, { status: 404 });
 	let body: unknown;
 	try {
 		body = await req.json();
@@ -52,9 +48,7 @@ export async function PUT(req: Request, { params }: Params) {
 
 export async function DELETE(_req: Request, { params }: Params) {
 	const { id } = await params;
-	if (!isWritableAuthKey(id)) {
-		return Response.json({ error: `unknown key "${id}"` }, { status: 404 });
-	}
+	if (!isWritableAuthKey(id)) return Response.json({ error: `unknown key "${id}"` }, { status: 404 });
 	try {
 		return Response.json({ status: deleteKey(id) });
 	} catch (error) {

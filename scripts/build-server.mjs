@@ -1,156 +1,162 @@
 /**
- * build-server.mjs — curate the Electron shell's server payload.
+ * build-server.mjs — build and curate the Electron shell's server payload.
  *
- * `next build` (output: "standalone") produces .next/standalone/ with
- * server.js + the traced node_modules subset, but leaves two pieces
- * outside that the docs require us to copy: public/ and .next/static/.
- * This script finishes the job and sanity-checks the result — including
- * the exclusion that keeps the repo's real data/ OUT of the bundle
- * (see next.config.ts outputFileTracingExcludes). It also removes exact
- * build-only paths the tracer sweeps in: plugin authoring projects,
- * old installers and the development Electron runtime. Broad trace exclusions break externals.
+ * Output: dist-server/standalone/, a self-contained directory the shell spawns
+ * as `server.mjs` (electron-builder ships it as Resources/server/standalone).
+ * Its layout mirrors the repository root, because the server anchors runtime
+ * files at config.ts's ROOT and at the working directory:
+ *
+ *   server.mjs, server-chunk-*.mjs   Rolldown bundle of src/http/server.ts (lazy routes split)
+ *   dist-client/                     the Vite build (run `npm run build` first)
+ *   src/agent/prompts/**, system-prompt.md      read from disk per turn
+ *   src/agent/image-processing/*.mjs, LICENSE   unbundled worker threads
+ *   scripts/plugin-loader.cjs        plugins load in native Node, not the bundle
+ *   core-plugins/, plugin-authoring/ app-owned plugin packages and the authoring kit
+ *   node_modules/                    the dependency closure of every package the
+ *                                    bundle leaves external (see server-bundle.mjs)
+ *
+ * The payload is ASSEMBLED from this allow-list, never swept from the
+ * checkout, so the repo's data/, auth.json, credentials and .env* cannot ride
+ * along; the guard at the end still refuses them if a copied tree carries one.
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { pathToFileURL } from "node:url";
 import { validateCorePackages } from "./build-core-plugins.mjs";
 import { buildPluginAuthoring } from "./build-plugin-authoring.mjs";
-
-const ROOT = path.resolve(import.meta.dirname, "..");
-const STANDALONE = path.join(ROOT, ".next", "standalone");
-
-const copyTree = (from, to) => {
-	fs.cpSync(from, to, { recursive: true });
-};
+import { bundleServer, copyRuntimeModules } from "./server-bundle.mjs";
 
 const exists = (p) => fs.existsSync(p);
 
-if (!exists(path.join(STANDALONE, "server.js"))) {
-	console.error("[build-server] .next/standalone/server.js missing — run `next build` first (output: 'standalone').");
-	process.exit(1);
-}
+export class PayloadRefusal extends Error {}
+const refuse = (message) => {
+	throw new PayloadRefusal(`REFUSING: ${message}`);
+};
 
-// 1) Static assets: public/ → standalone/public, .next/static → standalone/.next/static
-const staticFrom = path.join(ROOT, ".next", "static");
-const staticTo = path.join(STANDALONE, ".next", "static");
-if (!exists(staticFrom)) {
-	console.error("[build-server] .next/static missing — the build looks incomplete.");
-	process.exit(1);
-}
-copyTree(staticFrom, staticTo);
-if (exists(path.join(ROOT, "public"))) {
-	copyTree(path.join(ROOT, "public"), path.join(STANDALONE, "public"));
-}
+/** Source files the server reads from disk at run time (relative to the repo root). */
+export const RUNTIME_TREES = [
+	{ from: path.join("src", "agent", "prompts"), filter: (name) => name.endsWith(".md") },
+	{ from: path.join("src", "agent", "image-processing"), filter: (name) => /\.mjs$|^LICENSE$/.test(name) && !name.endsWith(".d.mts") },
+];
+export const RUNTIME_FILES = [path.join("src", "agent", "system-prompt.md"), path.join("scripts", "plugin-loader.cjs")];
 
-// 2) Safety: the repo's real data/ must NEVER ride along in the bundle.
-const leakedData = path.join(STANDALONE, "data");
-if (exists(leakedData)) {
-	console.error("[build-server] REFUSING: standalone contains a data/ directory — repo session data would ship in the app.");
-	console.error("             Check outputFileTracingExcludes in next.config.ts.");
-	process.exit(1);
-}
-
-// 2b) Safety: the repo's dev SECRETS must never ride along either — the
-// same trace sweep that catches data/ shipped the repo-root auth.json
-// (the DEV BYOK key store, 0600) byte-identical into the DMG (caught in
-// the 2026-10-08 payload audit; excluded in next.config.ts — this guard
-// makes a regression loud instead of silent).
-const subscriptionSecrets = fs.readdirSync(STANDALONE).filter((name) => /^(chatgpt|github-copilot|xai)-credentials\.json/.test(name));
-for (const secret of ["auth.json", ...subscriptionSecrets, ".env", ".env.local"]) {
-	if (exists(path.join(STANDALONE, secret))) {
-		console.error(`[build-server] REFUSING: standalone contains ${secret} — dev secrets would ship in the app.`);
-		console.error("             Check outputFileTracingExcludes in next.config.ts.");
-		process.exit(1);
-	}
-}
-
-// Assemble plugin assets only after refusing unsafe traced data/credentials.
-// Runtime native plugin loader is deliberately outside Next's module graph.
-// Copy it explicitly: external plugin entries must be loaded by native Node,
-// not interpreted as build-time imports by webpack/Turbopack.
-copyTree(path.join(ROOT, "scripts", "plugin-loader.cjs"), path.join(STANDALONE, "scripts", "plugin-loader.cjs"));
-try {
-	const core = path.join(ROOT, "core-plugins"),
-		packagedCore = path.join(STANDALONE, "core-plugins");
-	validateCorePackages(ROOT, core);
-	fs.rmSync(packagedCore, { recursive: true, force: true });
-	copyTree(core, packagedCore);
-	validateCorePackages(ROOT, packagedCore);
-} catch (error) {
-	console.error("[build-server] REFUSING: Core plugin payload is missing or unsafe. Run npm run plugins:build-core.", error);
-	process.exit(1);
-}
-
-// Reassemble from current source, never reuse a potentially stale dev download.
-// Ship the complete portable skill plus its static ZIP; no application toolchain.
-buildPluginAuthoring({ root: ROOT, standalone: true });
-
-// 2c) Payload curation (2026-10-11): the trace sweep can copy repo-root
-// plugins/ (authoring sources/tests), dist/ (previous installers), and the development Electron
-// runtime (the demo helper's dev-only require). Neither belongs in the
-// server: packaged helpers use process.execPath, the app's own binary.
-// Remove ONLY these standalone-root paths AFTER tracing — excluding a
-// generic dist/** earlier broke pi-ai / pi-agent-core's runtime dist/.
-// Never touch ROOT/dist or ROOT/node_modules/electron (the running app
-// and the build runtime); native canvas/resvg packages stay untouched.
-for (const extra of ["plugins", "dist", path.join("node_modules", "electron")]) {
-	const target = path.join(STANDALONE, extra);
-	if (exists(target)) {
-		fs.rmSync(target, { recursive: true, force: true });
-		console.log(`[build-server] removed build-only payload: ${extra}`);
-	}
-}
-
-// 2d) External-module links (#897): Next links each externalized server
-// package into .next/node_modules/<name>-<hash>,
-// a symlink to the traced package. The Windows installer copies that link as
-// a plain directory, so the package then finds its dependencies only by
-// walking up to standalone/node_modules. That works when the target is a
-// top-level package there. A nested target (0.7.0: shiki under
-// @streamdown/code/node_modules) loses its sibling dependencies. The server
-// 500s on Windows while every symlink-preserving smoke passes.
-const externalLinks = (directory) =>
-	!exists(directory)
-		? []
-		: fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
-				const full = path.join(directory, entry.name);
-				if (entry.isSymbolicLink()) return [full];
-				return entry.isDirectory() && entry.name.startsWith("@") ? externalLinks(full) : [];
-			});
-const tracedModules = path.join(fs.realpathSync(STANDALONE), "node_modules");
-for (const link of externalLinks(path.join(STANDALONE, ".next", "node_modules"))) {
-	let target;
-	try {
-		target = path.relative(tracedModules, fs.realpathSync(link));
-	} catch {
-		console.error(`[build-server] REFUSING: external module link ${path.relative(STANDALONE, link)} has an unresolvable target.`);
-		process.exit(1);
-	}
-	const parts = target.split(path.sep);
-	const topLevel = !path.isAbsolute(target) && parts[0] !== ".." && parts.length === (parts[0].startsWith("@") ? 2 : 1);
-	if (!topLevel) {
-		console.error(
-			`[build-server] REFUSING: external module link ${path.relative(STANDALONE, link)} → node_modules/${target} is not a top-level package.`,
-		);
-		console.error("             Installers that copy links as directories leave it unable to load its nested dependencies.");
-		console.error("             Make the package resolvable from the project root (e.g. a direct dependency).");
-		process.exit(1);
-	}
-}
-
-// 3) Sanity: the runtime-read prompt assets must be present (the teacher
-//    agent reads them from disk at request time).
-for (const asset of [
+/** Required in the payload; the teacher agent reads the prompts at request time. */
+export const REQUIRED_ASSETS = [
+	"server.mjs",
+	"shell.mjs",
 	path.join("scripts", "plugin-loader.cjs"),
-	path.join("public", "plugin-loader.js"),
+	path.join("dist-client", "index.html"),
+	path.join("dist-client", "plugin-loader.js"),
 	path.join("src", "agent", "system-prompt.md"),
 	path.join("src", "agent", "prompts", "teacher", "20-teaching.md"),
 	path.join("src", "agent", "prompts", "side-chat", "00-base.md"),
 	path.join("src", "agent", "prompts", "side-chat", "90-style.md"),
-]) {
-	if (!exists(path.join(STANDALONE, asset))) {
-		console.error(`[build-server] prompt asset missing from the trace: ${asset}`);
-		process.exit(1);
-	}
+	path.join("src", "agent", "image-processing", "resize-worker.mjs"),
+	path.join("src", "agent", "image-processing", "learner-image-worker.mjs"),
+];
+
+const SECRET_NAME = /^(\.env($|\.)|auth\.json($|\.)|(chatgpt|github-copilot|xai)-credentials\.json)/;
+
+/** Copy the regular files and directories of a tree; symlinks and other entries are skipped. */
+function copyTree(from, to, accept = () => true) {
+	fs.cpSync(from, to, {
+		recursive: true,
+		filter: (source) => {
+			const stat = fs.lstatSync(source);
+			return stat.isDirectory() || (stat.isFile() && accept(path.basename(source)));
+		},
+	});
 }
 
-console.log("[build-server] server payload ready:", STANDALONE);
+/** Refuse developer data, secrets and symlinks anywhere in the application part of the payload. */
+export function assertSafePayload(standalone) {
+	const walk = (dir, relative) => {
+		for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+			const rel = path.join(relative, entry.name),
+				full = path.join(dir, entry.name);
+			if (entry.isSymbolicLink()) refuse(`${rel} is a symlink; installers that copy links as directories break it.`);
+			const vendored = relative === "node_modules" || relative.startsWith("node_modules" + path.sep);
+			if (!vendored && SECRET_NAME.test(entry.name)) refuse(`standalone contains ${rel} — dev secrets would ship in the app.`);
+			if (entry.isDirectory()) {
+				if (entry.name === "data" && !vendored) refuse(`standalone contains ${rel}/ — repo session data would ship in the app.`);
+				walk(full, rel);
+			}
+		}
+	};
+	walk(standalone, "");
+}
+
+/**
+ * @param {{ root?: string, bundle?: (standalone: string) => Promise<{ externals: string[] }> | { externals: string[] } }} [options]
+ *   `bundle` is the seam tests replace: it must write server.mjs (and its chunks) and report the
+ *   packages whose dependency closure the payload carries (the real bundler
+ *   always includes the EXTERNAL_PACKAGES list).
+ */
+export async function buildServer({
+	root = path.resolve(import.meta.dirname, ".."),
+	bundle = (standalone) => bundleServer({ root, outdir: standalone }),
+} = {}) {
+	const standalone = path.join(root, "dist-server", "standalone");
+	if (!exists(path.join(root, "dist-client", "index.html")))
+		refuse("dist-client/index.html missing — run `npm run build` first (the Vite client build).");
+
+	fs.rmSync(path.join(root, "dist-server"), { recursive: true, force: true });
+	fs.mkdirSync(standalone, { recursive: true });
+
+	// 1) The server bundle.
+	const { externals } = await bundle(standalone);
+
+	// 2) The built client. Plugins' UI bundles and the shell's fonts/logos live in it.
+	copyTree(path.join(root, "dist-client"), path.join(standalone, "dist-client"));
+	assertSafePayload(standalone); // fail fast on a client build that swept up secrets or data
+
+	// 3) Files the server reads from disk.
+	for (const source of [...RUNTIME_TREES.map((tree) => tree.from), ...RUNTIME_FILES]) {
+		if (!exists(path.join(root, source))) refuse(`runtime asset missing from the payload: ${source}`);
+	}
+	for (const { from, filter } of RUNTIME_TREES) copyTree(path.join(root, from), path.join(standalone, from), filter);
+	for (const file of RUNTIME_FILES) {
+		fs.mkdirSync(path.dirname(path.join(standalone, file)), { recursive: true });
+		fs.copyFileSync(path.join(root, file), path.join(standalone, file));
+	}
+
+	// 4) Core plugin packages: exactly the catalog, validated before and after the copy.
+	try {
+		const core = path.join(root, "core-plugins"),
+			packagedCore = path.join(standalone, "core-plugins");
+		validateCorePackages(root, core);
+		copyTree(core, packagedCore);
+		validateCorePackages(root, packagedCore);
+	} catch (error) {
+		throw new PayloadRefusal(`REFUSING: Core plugin payload is missing or unsafe. Run npm run plugins:build-core. ${error.message}`, {
+			cause: error,
+		});
+	}
+
+	// 5) The authoring kit and its download, regenerated from current source.
+	buildPluginAuthoring({ root, standalone: true });
+
+	// 6) The runtime dependency closure of the bundle's external imports.
+	const packages = [...new Set(externals)].sort();
+	let copied;
+	try {
+		copied = copyRuntimeModules({ root, standalone, packages });
+	} catch (error) {
+		throw new PayloadRefusal(`REFUSING: ${error.message}`, { cause: error });
+	}
+
+	// 7) Safety and completeness.
+	assertSafePayload(standalone);
+	for (const asset of REQUIRED_ASSETS)
+		if (!exists(path.join(standalone, asset))) refuse(`runtime asset missing from the payload: ${asset}`);
+	console.log(`[build-server] ${copied.length} packages in the runtime closure of ${packages.length} externals`);
+	console.log("[build-server] server payload ready:", standalone);
+	return { standalone, packages, copied };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+	buildServer().catch((error) => {
+		console.error(`[build-server] ${error instanceof PayloadRefusal ? error.message : (error.stack ?? error)}`);
+		process.exit(1);
+	});
+}

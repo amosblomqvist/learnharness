@@ -28,7 +28,6 @@ const {
 	SideChatInputError,
 	sideChatLessonDocument,
 	sideChatModelTurns,
-	anchorPointsAtProse,
 	newCompactionMarker,
 	newUserMessage,
 	newThinkingMessage,
@@ -328,21 +327,6 @@ describe("side lesson document", () => {
 		assert.doesNotMatch(doc, /SUMMARY-TEXT/);
 		assert.match(doc, /KEPT-CONTENT/);
 		assert.doesNotMatch(doc, /OLD-CONTENT/);
-	});
-
-	it("validates anchors against the record's projectView numbering", () => {
-		const msg = assistant([text(""), text("Second part."), call("s1", "send_to_user", { message: "Delivered prose." })]);
-		const messages = [msg, result("s1", "send_to_user", null)];
-		const at = (n: number) => ({ messageId: msg.id, partId: `${msg.id}-t${n}`, blockIndex: 0, blockText: "x" });
-		assert.equal(anchorPointsAtProse(messages, at(0)), true, "empty text blocks still count (view.ts numbering)");
-		assert.equal(anchorPointsAtProse(messages, at(2)), true, "delivered send_to_user prose is a text part");
-		assert.equal(anchorPointsAtProse(messages, at(3)), false);
-		assert.equal(anchorPointsAtProse(messages, { ...at(0), messageId: "msg_nope", partId: "msg_nope-t0" }), false);
-		const streaming = assistant([text("live")], "pending");
-		assert.equal(
-			anchorPointsAtProse([streaming], { messageId: streaming.id, partId: `${streaming.id}-t0`, blockIndex: 0, blockText: "x" }),
-			false,
-		);
 	});
 
 	it("puts the lesson + passage in the first turn and replays answers with notes", () => {

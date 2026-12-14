@@ -1,6 +1,5 @@
 node_modules/
 data/
-.next/
 *.log
 .DS_Store
 *.tsbuildinfo
@@ -29,3 +28,9 @@ xai-credentials.json*
 
 # dev-fresh launcher scratch (fresh-user sim): disposable per launch
 .fresh-data/
+dist-client/
+dist-server/
+
+# Native macOS shell (scripts/build-native-macos.mjs): app output and the Node runtime cache
+/dist-native/
+/.cache/

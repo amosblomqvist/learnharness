@@ -65,6 +65,6 @@ it("production IPC registration supplies the owned windows and exact application
 	const main = readFileSync(new URL("../electron/main.cjs", import.meta.url), "utf8");
 	assert.match(
 		main,
-		/ipcMain\.handle\("lh:attachment:pick", \(event, mode\) =>\s*pickAttachmentPath\(event, mode, \{\s*BrowserWindow,\s*dialog,\s*trustedAppWindows,\s*origin: new URL\(url\)\.origin,/,
+		/ipcMain\.handle\("lh:attachment:pick", \(event, mode\) => pickAttachmentPath\(event, mode, \{\s*BrowserWindow, dialog, trustedAppWindows, origin: new URL\(url\)\.origin,/,
 	);
 });

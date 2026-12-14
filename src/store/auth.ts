@@ -21,7 +21,7 @@ import { AUTH_FILE } from "../../config.ts";
 import type { AuthStore } from "../core/ports.ts";
 import { CUSTOM_PROVIDER } from "../core/auth-keys.ts";
 import { CUSTOM_AUTH_BINDING, parseCustomAuthBinding, type CustomAuthBinding } from "../core/custom-provider-auth.ts";
-import { writeFileAtomicSync } from "./atomic-write.ts";
+import { fileIsAbsent, writeFileAtomicSync } from "./atomic-write.ts";
 
 /** Storage failures happen before the atomic replacement commits. The
  * HTTP adapter may report that no changes were saved without disclosing
@@ -29,32 +29,6 @@ import { writeFileAtomicSync } from "./atomic-write.ts";
 export class AuthStorageError extends Error {
 	constructor(readonly code?: string) {
 		super("Authorization storage unavailable");
-	}
-}
-
-/** ENOENT can also mean a dangling symlink in the file or its ancestors.
- * Confirm that the nearest existing parent is a usable directory, as for
- * the strict settings reader. */
-function authFileIsAbsent(): boolean {
-	let candidate = AUTH_FILE;
-	for (;;) {
-		try {
-			fs.lstatSync(/* turbopackIgnore: true */ candidate);
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") return false;
-			const parent = path.dirname(candidate);
-			if (parent === candidate) return false;
-			candidate = parent;
-			continue;
-		}
-		if (candidate === AUTH_FILE) return false;
-		try {
-			if (!fs.statSync(/* turbopackIgnore: true */ candidate).isDirectory()) return false;
-			fs.accessSync(/* turbopackIgnore: true */ candidate, fs.constants.R_OK | fs.constants.X_OK);
-			return true;
-		} catch {
-			return false;
-		}
 	}
 }
 
@@ -66,7 +40,7 @@ function readStoredMap(): Record<string, unknown> {
 	try {
 		text = fs.readFileSync(AUTH_FILE, "utf8");
 	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT" && authFileIsAbsent()) return {};
+		if ((error as NodeJS.ErrnoException).code === "ENOENT" && fileIsAbsent(AUTH_FILE)) return {};
 		throw new AuthStorageError();
 	}
 	let raw: unknown;

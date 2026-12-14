@@ -1,6 +1,8 @@
+import { existsSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { fileURLToPath } from "node:url";
+import { PATHS } from "../../../config.ts";
+import { bunStandalone } from "../../../lib/bun-standalone.ts";
 import { documentToMarkdown, type PdfPage } from "./pdf-markdown.ts";
 
 /**
@@ -40,10 +42,53 @@ export interface PdfInfo {
 	pages: PdfPageInfo[];
 }
 
-/** Load the legacy pdfjs build (runs headless in plain node, no worker). */
-async function loadPdfjs() {
+/** Load the legacy pdfjs build (runs headless in plain node, no worker).
+ *  Under Node, pdfjs finds @napi-rs/canvas (DOMMatrix, Path2D) and its fake
+ *  worker (pdf.worker.mjs) by runtime-resolved paths. A bundle cannot see those
+ *  (the native macOS app's Bun executable), so load both here with literal
+ *  imports first: pdfjs uses globalThis.DOMMatrix/Path2D and
+ *  globalThis.pdfjsWorker when they are set. */
+export async function loadPdfjs() {
+	const scope = globalThis as { DOMMatrix?: unknown; Path2D?: unknown; pdfjsWorker?: unknown };
+	if (!scope.DOMMatrix || !scope.Path2D) {
+		const canvas = await import("@napi-rs/canvas");
+		scope.DOMMatrix ??= canvas.DOMMatrix;
+		scope.Path2D ??= canvas.Path2D;
+	}
 	const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+	scope.pdfjsWorker ??= await import("pdfjs-dist/legacy/build/pdf.worker.mjs");
 	return pdfjs;
+}
+
+/** pdfjs's Node canvas factory with @napi-rs/canvas imported here, not through
+ *  pdfjs's own runtime require (which a bundle cannot resolve). */
+class SkiaCanvasFactory {
+	create(width: number, height: number) {
+		if (width <= 0 || height <= 0) throw new Error("Invalid canvas size");
+		const canvas = skiaCreateCanvas!(width, height);
+		return { canvas, context: canvas.getContext("2d") };
+	}
+	reset(target: { canvas: { width: number; height: number } | null }, width: number, height: number) {
+		if (!target.canvas) throw new Error("Canvas is not specified");
+		if (width <= 0 || height <= 0) throw new Error("Invalid canvas size");
+		target.canvas.width = width;
+		target.canvas.height = height;
+	}
+	destroy(target: { canvas: { width: number; height: number } | null; context: unknown }) {
+		if (!target.canvas) throw new Error("Canvas is not specified");
+		target.canvas.width = target.canvas.height = 0;
+		target.canvas = null;
+		target.context = null;
+	}
+}
+let skiaCreateCanvas: typeof import("@napi-rs/canvas").createCanvas | undefined;
+
+/** getDocument options shared by text and rendering. In the Bun executable
+ *  pdfjs gets SkiaCanvasFactory; under Node it keeps its own factory. */
+export async function pdfDocumentOptions() {
+	if (!bunStandalone) return { standardFontDataUrl: standardFontsDir(), verbosity: 0 };
+	skiaCreateCanvas ??= (await import("@napi-rs/canvas")).createCanvas;
+	return { standardFontDataUrl: standardFontsDir(), verbosity: 0, CanvasFactory: SkiaCanvasFactory };
 }
 
 /** Standard-font data dir (live-smoke finding 2026-09-19: without it pdfjs
@@ -52,7 +97,9 @@ async function loadPdfjs() {
  *  pdfjs checks endsWith("/") even on Windows: use a literal trailing slash,
  *  NOT path.sep ("\\" on Windows). Node fs accepts this path on every OS. */
 export function standardFontsDir(): string {
-	return path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "node_modules", "pdfjs-dist", "standard_fonts") + "/";
+	// The native macOS app has no node_modules: the fonts ship in vendor/.
+	const vendored = path.join(PATHS.root, "vendor", "pdfjs-dist", "standard_fonts");
+	return (existsSync(vendored) ? vendored : path.join(PATHS.root, "node_modules", "pdfjs-dist", "standard_fonts")) + "/";
 }
 
 async function openDocument(filePath: string) {
@@ -70,7 +117,7 @@ async function loadBytes(data: Uint8Array, signal?: AbortSignal): Promise<PdfLoa
 	// workerSrc needed); teardown is the loading task's destroy().
 	// verbosity 0 = errors only — scanned PDFs (JBIG2 XObjects) otherwise
 	// flood the log with per-page warnings (live-smoke finding 2026-09-19).
-	return pdfjs.getDocument({ data, standardFontDataUrl: standardFontsDir(), verbosity: 0 });
+	return pdfjs.getDocument({ data, ...(await pdfDocumentOptions()) });
 }
 
 /** Open caller-owned bytes (pdfjs may transfer them). The caller owns task destruction. */

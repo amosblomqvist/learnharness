@@ -1,7 +1,7 @@
 import type { Model } from "@earendil-works/pi-ai";
 import { onWebSubscriptionPacket, webSubscriptionRequest, webSubscriptionsEnabled } from "./subscription-runtime.ts";
 import type { ChatGPTStatus } from "../core/contracts/chatgpt.ts";
-import type { AdmissionScope, NoDispatchKind } from "./chatgpt-request-cycle.ts";
+import type { AdmissionScope, NoDispatchKind } from "./subscription-request-cycle.ts";
 export type { ChatGPTStatus } from "../core/contracts/chatgpt.ts";
 export interface Stamp {
 	epoch: number;
@@ -48,7 +48,7 @@ const unavailable = (): ChatGPTStatus => ({
 });
 const validStamp = (s: Stamp) => s && [s.epoch, s.authorityRevision, s.revision].every((v) => Number.isSafeInteger(v) && v >= 0);
 /** Next dev also uses parent/child IPC. IPC alone is not our desktop
- * transport: require the same launch markers set by Electron startServer.
+ * transport: require the same launch markers set by Electron spawnServer.
  * These identify the transport, not a substitute for admission/lease checks. */
 function desktopIPCConnected(): boolean {
 	return (

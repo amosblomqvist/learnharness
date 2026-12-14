@@ -80,7 +80,6 @@ export function ImagePresentation({ image }: { image: ImageSnapshot & Pick<ShowI
 		<figure className="my-4 mx-auto w-fit max-w-full" data-testid="image-card">
 			<div className="w-fit max-w-full overflow-hidden rounded-lg">
 				{/* An in-memory image from the record; no Next image optimization. */}
-				{/* eslint-disable-next-line @next/next/no-img-element */}
 				<img
 					src={`data:${image.mimeType};base64,${image.data}`}
 					alt={image.caption ?? baseName(image.path)}

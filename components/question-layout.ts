@@ -180,22 +180,17 @@ export function solveQuestionLayout(input: LayoutInput, step = WIDTH_STEP): Ques
 
 /** Column classes shared by the live columns and the probe: the probe
  *  must lay content out exactly as the real column does. */
-// 24px between the columns (12px each side), 16px at the card's edges —
-// with no divider, two full 16px paddings read as a doubled gap (owner).
-export const QUESTION_COLUMN_PAD = "pl-4 pr-3 pt-3 pb-2";
+export const QUESTION_COLUMN_PAD = "px-4 pt-3 pb-2";
 /** The stacked card's question area: label, question, options and
  *  confidence share its 16px sides (live area and probe alike). */
 export const STACKED_AREA_PAD = "px-4 pt-3";
 /** The confidence row's vertical rhythm, in either arrangement. */
-export const CONFIDENCE_ROW_PAD = "pt-1.5 pb-3.5";
+export const CONFIDENCE_ROW_PAD = "py-3";
 export const ANSWER_COLUMN_FRAME = "flex flex-col justify-center";
-export const ANSWER_OPTIONS_PAD = "pl-3 pr-4 pt-3";
-/** The confidence row's sides in the answer column (matches the options). */
-/** The answer column's own side padding (pl-3 + pr-4) and the space between
- *  the two columns' contents (pr-3 + pl-3), as CSS lengths: answered cards,
- *  whose padding is the card's, rebuild the same geometry from them. */
-export const ANSWER_COLUMN_INSET_CSS = "1.75rem";
-export const COLUMN_GAP_CSS = "1.5rem";
+export const ANSWER_OPTIONS_PAD = "px-4 pt-3";
+/** Answered cards reconstruct the two 16px insets on each column. */
+export const ANSWER_COLUMN_INSET_CSS = "2rem";
+export const COLUMN_GAP_CSS = "2rem";
 
 /** The root font size (px) the rem-based geometry below scales with. */
 export function rootRem(doc: Document | undefined = typeof document === "undefined" ? undefined : document): number {

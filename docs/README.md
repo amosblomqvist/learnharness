@@ -16,6 +16,7 @@
 - [Prompt composition](../src/agent/prompts/README.md) — source fragments and user overrides.
 - [Tool-content recovery](tool-content-recovery.md) — display-only recovery of model-authored escaping defects.
 - [Desktop builds and releases](desktop-release.md) — packaging, release gates, and updates.
+- [Startup benchmark](perf/benchmark.md) — measure desktop startup; the [Next.js coupling audit](perf/next-coupling-audit.md) sits beside it.
 
 ## Teaching method
 

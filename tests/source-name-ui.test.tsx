@@ -38,7 +38,6 @@ after(() => {
 function overlayDocument(onClose: () => void) {
 	return (
 		<html>
-			{/* eslint-disable-next-line @next/next/no-head-element -- document-root React fixture, not a Next page */}
 			<head />
 			<body>
 				<InteractionLayersProvider>

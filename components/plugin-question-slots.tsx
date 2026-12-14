@@ -146,15 +146,10 @@ export function PluginQuestionAnswered({
 			{/* Reading precedes the question, exactly as in native answered cards.
 		    Presence remains authoritative, including defined empty channels. */}
 			{(answer.readingThinking !== undefined || !!answer.images?.readingThinking?.length) && (
-				<ThinkingBlock
-					testId="reading-thinking-block"
-					label="YOUR THINKING"
-					text={answer.readingThinking ?? ""}
-					images={answer.images?.readingThinking}
-				/>
+				<ThinkingBlock testId="reading-thinking-block" text={answer.readingThinking ?? ""} images={answer.images?.readingThinking} />
 			)}
 			<div data-testid="plugin-question-answered" className="rounded-2xl border bg-card px-4 py-3">
-				<div className="mb-2 flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+				<div className="mb-2 flex items-center gap-2 text-xs font-medium text-muted-foreground">
 					{snapshot.label}
 					<span ref={headerRoot} className="inline-flex items-center" />
 				</div>
@@ -167,13 +162,7 @@ export function PluginQuestionAnswered({
 					footerRoot={footerRoot}
 				/>
 				{(answer.thinking !== undefined || !!answer.images?.thinking?.length) && (
-					<ThinkingBlock
-						testId="your-thinking"
-						label="YOUR THINKING"
-						text={answer.thinking ?? ""}
-						images={answer.images?.thinking}
-						inCard
-					/>
+					<ThinkingBlock testId="your-thinking" text={answer.thinking ?? ""} images={answer.images?.thinking} inCard />
 				)}
 				<div ref={footerRoot} />
 			</div>

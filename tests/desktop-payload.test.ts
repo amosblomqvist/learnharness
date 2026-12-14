@@ -1,16 +1,15 @@
-/** Run the real payload-curation script in throwaway repository fixtures. */
+/** Run the real payload builder (scripts/build-server.mjs) in throwaway repository fixtures. */
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it } from "node:test";
 import { createPluginHost } from "../src/server/plugin-host.ts";
+import { buildServer, PayloadRefusal } from "../scripts/build-server.mjs";
 import { createPluginSmokeFixture } from "../scripts/smoke-plugin-runtime.mjs";
 import { seedAuthoringReferenceFixture } from "./helpers/plugin-authoring-fixture.ts";
 
-const source = fs.readFileSync(new URL("../scripts/build-server.mjs", import.meta.url), "utf8");
-const STANDALONE = path.join(".next", "standalone");
+const STANDALONE = path.join("dist-server", "standalone");
 const PROMPT = path.join("src", "agent", "system-prompt.md");
 const AUTHORING_DOCS = [
 	"plugin-authoring.md",
@@ -24,24 +23,31 @@ const AUTHORING_DOCS = [
 	"plugin-examples.md",
 ];
 
-function withPayload(
-	test: (fixture: { root: string; write: (relative: string, content?: string) => void; run: () => ReturnType<typeof spawnSync> }) => void,
-) {
+interface Fixture {
+	root: string;
+	write: (relative: string, content?: string) => void;
+	/** A package in the fixture's node_modules. */
+	pkg: (name: string, manifest?: Record<string, unknown>, files?: string[]) => void;
+	run: (options?: { externals?: string[] }) => Promise<{ status: number; stdout: string; stderr: string }>;
+}
+
+async function withPayload(test: (fixture: Fixture) => Promise<void> | void) {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-payload-test-"));
 	const write = (relative: string, content = "fixture") => {
 		const target = path.join(root, relative);
 		fs.mkdirSync(path.dirname(target), { recursive: true });
 		fs.writeFileSync(target, content);
 	};
+	const pkg: Fixture["pkg"] = (name, manifest = {}, files = ["index.js"]) => {
+		write(path.join("node_modules", name, "package.json"), JSON.stringify({ name, version: "1.0.0", ...manifest }));
+		for (const file of files) write(path.join("node_modules", name, file));
+	};
 	try {
 		seedAuthoringReferenceFixture(root);
-		write(path.join("scripts", "build-server.mjs"), source);
-		write("scripts/build-plugin-authoring.mjs", fs.readFileSync(new URL("../scripts/build-plugin-authoring.mjs", import.meta.url), "utf8"));
-		write("scripts/install-plugin-local.mjs", fs.readFileSync(new URL("../scripts/install-plugin-local.mjs", import.meta.url), "utf8"));
 		write("package.json", JSON.stringify({ version: "0.4.1" }));
 		write("LICENSE", "AGPL-3.0-only fixture");
 		write("core-plugins.json", fs.readFileSync(new URL("../core-plugins.json", import.meta.url), "utf8"));
-		write("scripts/build-core-plugins.mjs", fs.readFileSync(new URL("../scripts/build-core-plugins.mjs", import.meta.url), "utf8"));
+		write("scripts/install-plugin-local.mjs", fs.readFileSync(new URL("../scripts/install-plugin-local.mjs", import.meta.url), "utf8"));
 		write("src/core/plugins.ts", fs.readFileSync(new URL("../src/core/plugins.ts", import.meta.url), "utf8"));
 		for (const id of JSON.parse(fs.readFileSync(new URL("../core-plugins.json", import.meta.url), "utf8")) as string[]) {
 			write(
@@ -54,12 +60,14 @@ function withPayload(
 		}
 		write(path.join("scripts", "plugin-loader.cjs"), "exports.load = () => {};\n");
 		// Declaration generation is tested separately. This fixture tests payload
-		// curation, not the TypeScript compiler or the full application sources.
+		// assembly, not the TypeScript compiler or the full application sources.
 		write(
 			path.join("scripts", "build-plugin-types.mjs"),
 			`import fs from 'node:fs'; import path from 'node:path'; fs.mkdirSync(process.argv[2], {recursive:true}); fs.writeFileSync(path.join(process.argv[2], 'index.d.ts'), 'export interface Example {}'); fs.writeFileSync(path.join(process.argv[2], 'package.json'), JSON.stringify({version:'1.0.0'}));`,
 		);
-		write(path.join("public", "plugin-loader.js"), "export {};\n");
+		write(path.join("dist-client", "index.html"), "<!doctype html><html><head></head></html>");
+		write(path.join("dist-client", "plugin-loader.js"), "export {};\n");
+		write(path.join("dist-client", "asset.txt"));
 		for (const file of AUTHORING_DOCS) {
 			write(path.join("docs", file), fs.readFileSync(new URL(`../docs/${file}`, import.meta.url), "utf8"));
 		}
@@ -76,35 +84,43 @@ function withPayload(
 				`skills/learnharness-plugins/${file}`,
 				fs.readFileSync(new URL(`../skills/learnharness-plugins/${file}`, import.meta.url), "utf8"),
 			);
-		write(path.join(STANDALONE, "server.js"));
-		write(path.join(".next", "static", "runtime.js"));
-		write(path.join("public", "asset.txt"));
-		write(path.join(STANDALONE, PROMPT));
-		write(path.join(STANDALONE, "src", "agent", "prompts", "teacher", "20-teaching.md"));
-		write(path.join(STANDALONE, "src", "agent", "prompts", "side-chat", "00-base.md"));
-		write(path.join(STANDALONE, "src", "agent", "prompts", "side-chat", "90-style.md"));
-		test({
+		write(PROMPT);
+		for (const prompt of ["teacher/20-teaching.md", "teacher/05-method.md", "side-chat/00-base.md", "side-chat/90-style.md"])
+			write(path.join("src", "agent", "prompts", ...prompt.split("/")));
+		write(path.join("src", "agent", "prompts", "teacher", "notes.txt"), "not a prompt");
+		for (const worker of ["resize-worker.mjs", "learner-image-worker.mjs", "photon.mjs", "LICENSE"])
+			write(path.join("src", "agent", "image-processing", worker));
+		write(path.join("src", "agent", "image-processing", "mime.d.mts"), "declaration");
+		await test({
 			root,
 			write,
-			run: () =>
-				spawnSync(process.execPath, [path.join(root, "scripts", "build-server.mjs")], {
-					cwd: root,
-					encoding: "utf8",
-					timeout: 10_000,
-				}),
+			pkg,
+			run: async ({ externals = [] } = {}) => {
+				const logs: string[] = [];
+				const log = console.log;
+				console.log = (...args: unknown[]) => {
+					logs.push(args.join(" "));
+				};
+				try {
+					await buildServer({
+						root,
+						bundle: (standalone: string) => {
+							for (const entry of ["server.mjs", "shell.mjs"]) fs.writeFileSync(path.join(standalone, entry), "// fixture");
+							return { externals };
+						},
+					});
+					return { status: 0, stdout: logs.join("\n"), stderr: "" };
+				} catch (error) {
+					if (!(error instanceof PayloadRefusal)) throw error;
+					return { status: 1, stdout: logs.join("\n"), stderr: error.message };
+				} finally {
+					console.log = log;
+				}
+			},
 		});
 	} finally {
 		fs.rmSync(root, { recursive: true, force: true });
 	}
-}
-
-/** Mirror Turbopack's .next/node_modules/<name>-<hash> link to a traced server external. */
-function linkExternal(root: string, write: (relative: string, content?: string) => void, name: string, target: string) {
-	const traced = path.join(root, STANDALONE, "node_modules", target);
-	write(path.join(STANDALONE, "node_modules", target, "package.json"), "{}");
-	const link = path.join(root, STANDALONE, ".next", "node_modules", name);
-	fs.mkdirSync(path.dirname(link), { recursive: true });
-	fs.symlinkSync(process.platform === "win32" ? traced : path.relative(path.dirname(link), traced), link, "junction");
 }
 
 describe("desktop standalone payload", () => {
@@ -168,49 +184,45 @@ describe("desktop standalone payload", () => {
 		}
 	});
 
-	it("removes traced authoring sources/installers/dev Electron, preserving runtime modules and native binaries", () => {
-		withPayload(({ root, write, run }) => {
+	it("assembles only the allow-list: repo plugins, installers, dev Electron and data never ride along", () =>
+		withPayload(async ({ root, write, run }) => {
 			for (const extra of [
 				path.join("dist", "old.app", "nested.dmg"),
 				path.join("node_modules", "electron", "dist", "electron.exe"),
 				path.join("plugins", "rich-code-blocks", "tests", "browser.mjs"),
-			]) {
-				// BOTH copies exist: curation must not touch the real repo's build/runtime.
+				path.join("data", "chats", "private.json"),
+				"auth.json",
+				".env.local",
+			])
 				write(extra);
-				write(path.join(STANDALONE, extra));
-			}
-			const runtime = [
-				"node_modules/@earendil-works/pi-ai/dist/index.js",
-				"node_modules/@earendil-works/pi-agent-core/dist/index.js",
-				"node_modules/@napi-rs/canvas-darwin-arm64/skia.darwin-arm64.node",
-				"node_modules/@resvg/resvg-js-win32-x64-msvc/resvgjs.win32-x64-msvc.node",
-				"node_modules/electron-updater/out/main.js",
-			];
-			for (const file of runtime) write(path.join(STANDALONE, file));
-			const result = run();
-			assert.equal(result.status, 0, String(result.stderr));
-			assert.equal(fs.existsSync(path.join(root, STANDALONE, "dist")), false);
-			assert.equal(fs.existsSync(path.join(root, STANDALONE, "plugins")), false);
-			assert.ok(fs.existsSync(path.join(root, "plugins", "rich-code-blocks", "tests", "browser.mjs")));
-			assert.deepEqual(fs.readdirSync(path.join(root, STANDALONE, "core-plugins")).sort(), [
+			const result = await run();
+			assert.equal(result.status, 0, result.stderr);
+			const out = path.join(root, STANDALONE);
+			assert.deepEqual(
+				fs.readdirSync(out).sort(),
+				["core-plugins", "dist-client", "node_modules", "plugin-authoring", "scripts", "server.mjs", "shell.mjs", "src"].filter(
+					(name) => name !== "node_modules" || fs.existsSync(path.join(out, name)),
+				),
+			);
+			assert.deepEqual(fs.readdirSync(path.join(out, "core-plugins")).sort(), [
 				"coding-questions",
 				"drawing-pad",
 				"flashcards",
 				"rich-code-blocks",
 			]);
-			assert.equal(
-				fs.readFileSync(path.join(root, STANDALONE, "core-plugins", "flashcards", "assets", "font.woff"), "utf8"),
-				"bundled-font",
-			);
-			assert.equal(fs.existsSync(path.join(root, STANDALONE, "node_modules", "electron")), false);
-			assert.ok(fs.existsSync(path.join(root, "dist", "old.app", "nested.dmg")));
-			assert.ok(fs.existsSync(path.join(root, "node_modules", "electron", "dist", "electron.exe")));
-			for (const file of runtime) assert.ok(fs.existsSync(path.join(root, STANDALONE, file)), file);
-			assert.ok(fs.existsSync(path.join(root, STANDALONE, ".next", "static", "runtime.js")));
-			assert.ok(fs.existsSync(path.join(root, STANDALONE, "public", "asset.txt")));
+			assert.equal(fs.readFileSync(path.join(out, "core-plugins", "flashcards", "assets", "font.woff"), "utf8"), "bundled-font");
+			assert.equal(fs.readFileSync(path.join(out, "dist-client", "asset.txt"), "utf8"), "fixture");
+			// Only prompt Markdown and the unbundled worker modules under src/agent.
+			assert.deepEqual(fs.readdirSync(path.join(out, "src", "agent", "prompts", "teacher")).sort(), ["05-method.md", "20-teaching.md"]);
+			assert.deepEqual(fs.readdirSync(path.join(out, "src", "agent", "image-processing")).sort(), [
+				"LICENSE",
+				"learner-image-worker.mjs",
+				"photon.mjs",
+				"resize-worker.mjs",
+			]);
 			for (const asset of [
 				"scripts/plugin-loader.cjs",
-				"public/plugin-loader.js",
+				"dist-client/plugin-loader.js",
 				"plugin-authoring/docs/plugin-authoring.md",
 				"plugin-authoring/docs/plugin-question-contract.md",
 				"plugin-authoring/docs/plugin-session-extension-contract.md",
@@ -225,16 +237,77 @@ describe("desktop standalone payload", () => {
 				"plugin-authoring/docs/plugin-api/README.md",
 				"plugin-authoring/plugins/flashcards/src/backend.cjs",
 				"plugin-authoring/plugins/ui-showcase/src/gallery.ts",
-				"public/plugin-authoring/learnharness-plugins.zip",
+				"dist-client/plugin-authoring/learnharness-plugins.zip",
 			]) {
-				assert.ok(fs.existsSync(path.join(root, STANDALONE, asset)), asset);
+				assert.ok(fs.existsSync(path.join(out, asset)), asset);
 			}
-		});
-	});
+			for (const kept of [
+				path.join("dist", "old.app", "nested.dmg"),
+				path.join("node_modules", "electron", "dist", "electron.exe"),
+				path.join("plugins", "rich-code-blocks", "tests", "browser.mjs"),
+				path.join("data", "chats", "private.json"),
+				"auth.json",
+			])
+				assert.ok(fs.existsSync(path.join(root, kept)), `${kept}: the source tree is never modified`);
+		}));
 
-	it("ships complete authoring docs with self-contained relative links and heading anchors", () => {
-		withPayload(({ root, run }) => {
-			const result = run();
+	it("copies the dependency closure of the bundle's externals: nested packages, current-platform optional binaries, no declarations or maps", () =>
+		withPayload(async ({ root, pkg, write, run }) => {
+			pkg(
+				"@scope/engine",
+				{ dependencies: { shared: "1" }, optionalDependencies: { "@scope/engine-here": "1", "@scope/engine-elsewhere": "1" } },
+				["dist/index.js", "dist/index.d.ts", "dist/index.js.map", "dist/providers/data/models.json"],
+			);
+			pkg("@scope/engine-here", {}, ["engine.node"]);
+			pkg("shared", { dependencies: { "only-nested": "1" } }, ["lib.js"]);
+			// A different major of a transitive dependency, nested under the package that needs it.
+			write(
+				path.join("node_modules", "shared", "node_modules", "only-nested", "package.json"),
+				JSON.stringify({ name: "only-nested", version: "2.0.0" }),
+			);
+			write(path.join("node_modules", "shared", "node_modules", "only-nested", "index.js"));
+			pkg("not-a-dependency");
+			const result = await run({ externals: ["@scope/engine"] });
+			assert.equal(result.status, 0, result.stderr);
+			const modules = path.join(root, STANDALONE, "node_modules");
+			for (const file of [
+				"@scope/engine/dist/index.js",
+				"@scope/engine/dist/providers/data/models.json",
+				"@scope/engine-here/engine.node",
+				"shared/lib.js",
+				"shared/node_modules/only-nested/index.js",
+			])
+				assert.ok(fs.existsSync(path.join(modules, file)), file);
+			for (const file of [
+				"@scope/engine/dist/index.d.ts",
+				"@scope/engine/dist/index.js.map",
+				"@scope/engine-elsewhere",
+				"not-a-dependency",
+				"only-nested",
+			])
+				assert.equal(fs.existsSync(path.join(modules, file)), false, file);
+		}));
+
+	it("refuses a missing required dependency of an external, naming who needs it", () =>
+		withPayload(async ({ pkg, run }) => {
+			pkg("engine", { dependencies: { "absent-dependency": "1" } });
+			const result = await run({ externals: ["engine"] });
+			assert.equal(result.status, 1);
+			assert.match(result.stderr, /absent-dependency.*required by engine.*not installed/);
+		}));
+
+	it("refuses a symlink inside a runtime package, which Windows installers copy as a directory", () =>
+		withPayload(async ({ root, pkg, run }) => {
+			pkg("engine");
+			fs.symlinkSync(path.join(root, "node_modules", "engine", "index.js"), path.join(root, "node_modules", "engine", "linked.js"));
+			const result = await run({ externals: ["engine"] });
+			assert.equal(result.status, 1);
+			assert.match(result.stderr, /Refusing non-file in a runtime package.*linked\.js/);
+		}));
+
+	it("ships complete authoring docs with self-contained relative links and heading anchors", () =>
+		withPayload(async ({ root, run }) => {
+			const result = await run();
 			assert.equal(result.status, 0, String(result.stderr));
 			const authoring = path.join(root, STANDALONE, "plugin-authoring");
 			assert.equal(fs.existsSync(path.join(authoring, "docs/archive")), false);
@@ -275,89 +348,77 @@ describe("desktop standalone payload", () => {
 						);
 				}
 			}
-		});
-	});
+		}));
 
-	it("accepts a clean payload and is idempotent", () => {
-		withPayload(({ run }) => {
+	it("accepts a clean payload and is idempotent", () =>
+		withPayload(async ({ run }) => {
 			for (let i = 0; i < 2; i++) {
-				const result = run();
+				const result = await run();
 				assert.equal(result.status, 0, String(result.stderr));
 				assert.match(String(result.stdout), /server payload ready/);
 			}
-		});
-	});
+		}));
 
-	it("still refuses leaked developer data or keys", () => {
-		for (const leaked of ["data/chat.json", "auth.json", ".env", ".env.local"]) {
-			withPayload(({ write, run }) => {
-				write(path.join(STANDALONE, leaked));
-				const result = run();
+	it("still refuses leaked developer data or keys in any copied tree", async () => {
+		for (const leaked of [
+			"data/chat.json",
+			"auth.json",
+			".env",
+			".env.local",
+			"chatgpt-credentials.json",
+			"github-copilot-credentials.json.fixture.tmp",
+			"xai-credentials.json",
+		]) {
+			await withPayload(async ({ write, run }) => {
+				write(path.join("dist-client", leaked));
+				const result = await run();
 				assert.equal(result.status, 1, leaked);
 				assert.match(String(result.stderr), /REFUSING/);
 			});
 		}
 	});
 
-	it("accepts external-module links to top-level packages", () => {
-		withPayload(({ root, write, run }) => {
-			linkExternal(root, write, "pdfjs-dist-29912611d2e8a9df", "pdfjs-dist");
-			linkExternal(root, write, path.join("@earendil-works", "pi-ai-5e96b54476ded9ea"), path.join("@earendil-works", "pi-ai"));
-			const result = run();
-			assert.equal(result.status, 0, String(result.stderr));
-		});
-	});
+	it("allows vendor packages their own data/ and .env.example files", () =>
+		withPayload(async ({ root, pkg, write, run }) => {
+			pkg("engine", {}, ["dist/providers/data/models.json", ".env.example"]);
+			const result = await run({ externals: ["engine"] });
+			assert.equal(result.status, 0, result.stderr);
+			assert.ok(fs.existsSync(path.join(root, STANDALONE, "node_modules", "engine", "dist", "providers", "data", "models.json")));
+			void write;
+		}));
 
-	it("refuses external-module links into a nested node_modules, which Windows installers break (#897)", () => {
-		withPayload(({ root, write, run }) => {
-			linkExternal(root, write, "shiki-6e88fe9ebf9cdd7c", path.join("@streamdown", "code", "node_modules", "shiki"));
-			const result = run();
-			assert.equal(result.status, 1);
-			assert.match(String(result.stderr), /REFUSING.*shiki-6e88fe9ebf9cdd7c.*is not a top-level package/);
-		});
-	});
-
-	for (const [name, target] of [
-		["shiki-6e88fe9ebf9cdd7c", "shiki"],
-		[path.join("@earendil-works", "pi-ai-5e96b54476ded9ea"), path.join("@earendil-works", "pi-ai")],
-	] as const) {
-		it(`refuses an external-module link with a missing target (${name})`, () => {
-			withPayload(({ root, write, run }) => {
-				linkExternal(root, write, name, target);
-				fs.rmSync(path.join(root, STANDALONE, "node_modules", target), { recursive: true });
-				const result = run();
-				assert.equal(result.status, 1, String(result.stderr));
-				assert.match(String(result.stderr), /REFUSING: external module link .* has an unresolvable target/);
-				assert.ok(String(result.stderr).includes(path.join(".next", "node_modules", name)));
-			});
-		});
-	}
-
-	it("refuses user data accidentally placed inside a Core plugin", () => {
-		withPayload(({ write, run }) => {
+	it("refuses user data accidentally placed inside a Core plugin", () =>
+		withPayload(async ({ write, run }) => {
 			write(path.join("core-plugins", "flashcards", "data", "private.json"));
-			const result = run();
+			const result = await run();
 			assert.equal(result.status, 1);
 			assert.match(String(result.stderr), /REFUSING.*Core plugin/);
-		});
-	});
+		}));
 
-	it("refuses missing or extra Core packages instead of shipping an incomplete/stale set", () => {
+	it("refuses missing or extra Core packages instead of shipping an incomplete/stale set", async () => {
 		for (const mode of ["missing", "extra"])
-			withPayload(({ root, write, run }) => {
+			await withPayload(async ({ root, write, run }) => {
 				if (mode === "missing") fs.rmSync(path.join(root, "core-plugins", "flashcards"), { recursive: true });
 				else write("core-plugins/ui-showcase/main.js");
-				assert.equal(run().status, 1);
+				assert.equal((await run()).status, 1);
 			});
 	});
 
-	it("still refuses missing runtime prompt assets, including the side brevity fragment", () => {
+	it("refuses a missing client build", () =>
+		withPayload(async ({ root, run }) => {
+			fs.rmSync(path.join(root, "dist-client"), { recursive: true });
+			const result = await run();
+			assert.equal(result.status, 1);
+			assert.match(String(result.stderr), /dist-client\/index\.html missing/);
+		}));
+
+	it("refuses missing runtime prompt assets, including the side brevity fragment", async () => {
 		for (const asset of [PROMPT, path.join("src", "agent", "prompts", "side-chat", "90-style.md")])
-			withPayload(({ root, run }) => {
-				fs.rmSync(path.join(root, STANDALONE, asset));
-				const result = run();
+			await withPayload(async ({ root, run }) => {
+				fs.rmSync(path.join(root, asset));
+				const result = await run();
 				assert.equal(result.status, 1);
-				assert.match(String(result.stderr), /prompt asset missing/);
+				assert.match(String(result.stderr), /runtime asset missing from the payload/);
 			});
 	});
 });

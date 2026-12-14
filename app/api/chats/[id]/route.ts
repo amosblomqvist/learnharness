@@ -118,22 +118,12 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
 	const { id } = await params;
 	const mode = new URL(req.url).searchParams.get("mode");
 	if (mode !== "preserve-graph" && mode !== "delete-nodes") {
-		return Response.json(
-			{
-				error: 'mode is required and must be "preserve-graph" or "delete-nodes"',
-				code: "bad_mode",
-			},
-			{ status: 400 },
-		);
+		return Response.json({ error: 'mode is required and must be "preserve-graph" or "delete-nodes"', code: "bad_mode" }, { status: 400 });
 	}
 	const outcome = await deleteChatSession(id, mode as ChatDeleteMode);
 	if (!outcome.ok) {
 		return Response.json(
-			{
-				error: outcome.error,
-				code: outcome.code,
-				...("jobIds" in outcome ? { jobIds: outcome.jobIds } : {}),
-			},
+			{ error: outcome.error, code: outcome.code, ...("jobIds" in outcome ? { jobIds: outcome.jobIds } : {}) },
 			{ status: outcome.status },
 		);
 	}

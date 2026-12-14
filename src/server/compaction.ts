@@ -43,7 +43,6 @@ import {
 	type CompactionDetails,
 	type ChatRecord,
 	type LhMessage,
-	type LhMarkerMessage,
 } from "../core/index.ts";
 import { emit } from "../core/events.ts";
 import type { ChatStore } from "../core/ports.ts";

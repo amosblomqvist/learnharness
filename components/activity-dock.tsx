@@ -2,7 +2,6 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIcon, BotIcon, FileTextIcon, PenToolIcon, PlayIcon, SearchIcon, SquareIcon, WaypointsIcon } from "lucide-react";
-import { cn } from "@/lib/utils";
 import type { CallUsage, JobKind, JobRecord } from "@/src/core";
 import { isModelsRefusal, isProviderKeyRefusal, subscriptionLabel, subscriptionLabels } from "@/src/core";
 import { formatTokens, planCostLabel } from "@/components/usage-format";
@@ -26,9 +25,8 @@ import { useServerEvent, useServerResync } from "@/components/server-events";
  * Absent data renders "—", never zero (the doctrine).
  *
  * Quiet/ambient by design: no entry animations, stable keys, updates land
- * in place — refreshes never flicker. ALWAYS present (owner, sidebar round):
- * empty means EMPTY — the header sits alone, nothing hides; it populates and
- * GROWS when processes run (max-h + internal scroll so a pile never crowds
+ * in place — refreshes never flicker. Hidden when idle. The list
+ * grows with active tasks (max-h + internal scroll so a pile never crowds
  * the session list). The sidebar's closed state means the learner opted
  * out — no ambient signal while closed (user decision: invisibility until
  * a clearer observability story wants building). Per blob: kind icon,
@@ -378,37 +376,29 @@ export function ActivitySection({ feed: feedProp }: { feed?: ActivityFeed }) {
 		}
 	}, []);
 
-	// Sidebar-native skin (owner, sidebar round): part of the sidebar's
-	// surface, not a floating card — the border-t separator matches the
-	// sidebar's own edge line, the header matches the "Sessions" label, the
-	// rows match the session rows' hover. Empty means empty: the header sits
-	// alone (the cost span is population, not decoration).
+	if (blobs.length === 0) return null;
 	return (
-		<section data-testid="activity-section" className="border-t border-border px-3 pb-3 pt-2">
-			<div className="mb-1 flex items-center gap-1.5 text-xs uppercase tracking-widest text-muted-foreground/70">
+		<section data-testid="activity-section" className="border-t lh-layout-divider px-3 pb-3 pt-2">
+			<div className="mb-1 flex items-center gap-1.5 text-sm font-medium text-muted-foreground">
 				<ActivityIcon className="size-3" />
-				Background agents
-				{blobs.length > 0 && (
-					<span className="ml-auto tabular-nums" data-testid="activity-total-cost" title="Total running cost (inferred)">
-						{planCostLabel(totalCost, subscriptionLabels(blobs.map((blob) => blob.model)))}
-					</span>
-				)}
+				Background tasks
+				<span className="ml-auto tabular-nums" data-testid="activity-total-cost" title="Total running cost (inferred)">
+					{planCostLabel(totalCost, subscriptionLabels(blobs.map((blob) => blob.model)))}
+				</span>
 			</div>
-			{blobs.length > 0 && (
-				<div className="flex max-h-[40dvh] flex-col gap-1 overflow-y-auto">
-					{blobs.map((blob) => (
-						<ActivityBlobRow
-							key={blob.id}
-							blob={blob}
-							now={now}
-							detailOpen={openBlob === blob.id}
-							onToggleDetail={() => setOpenBlob((id) => (id === blob.id ? null : blob.id))}
-							abortState={abortStates[blob.id]}
-							onAbort={() => void abort(blob)}
-						/>
-					))}
-				</div>
-			)}
+			<div className="flex max-h-[40dvh] flex-col gap-1 overflow-y-auto">
+				{blobs.map((blob) => (
+					<ActivityBlobRow
+						key={blob.id}
+						blob={blob}
+						now={now}
+						detailOpen={openBlob === blob.id}
+						onToggleDetail={() => setOpenBlob((id) => (id === blob.id ? null : blob.id))}
+						abortState={abortStates[blob.id]}
+						onAbort={() => void abort(blob)}
+					/>
+				))}
+			</div>
 		</section>
 	);
 }

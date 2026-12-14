@@ -7,7 +7,7 @@ import {
 	type NativeSubscriptionSnapshot,
 	type NativeSubscriptionStatus,
 } from "../core/contracts/subscriptions.ts";
-import type { AdmissionScope, NoDispatchKind } from "./chatgpt-request-cycle.ts";
+import type { AdmissionScope, NoDispatchKind } from "./subscription-request-cycle.ts";
 
 interface Pending {
 	op: string;

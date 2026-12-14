@@ -33,6 +33,7 @@
  * question gate holds steers; a POST would 409).
  */
 
+import type { ExerciseSnapshot } from "./exercise-board.ts";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, ImageContent, Message, TextContent, ToolResultMessage, UserMessage } from "@earendil-works/pi-ai";
 import type { PluginSubmissionImages, PluginSubmissionOccurrence } from "./plugin-submissions.ts";
@@ -106,6 +107,7 @@ declare module "@earendil-works/pi-agent-core" {
 /** A record message: a native pi message (or our marker) plus the record id. */
 export type LhMessage = (UserMessage | AssistantMessage | ToolResultMessage | LhMarkerMessage) & {
 	id: string;
+	board?: ExerciseSnapshot;
 	/** CLI-reported effective context budget, not a catalog model maximum.
 	 * App-only metadata: never transmitted as provider/model message content. */
 	cliContextWindow?: number;
@@ -230,11 +232,12 @@ export function nativeAnswerContent(answerText: string, images?: PluginSubmissio
 	return content;
 }
 
-export function newUserMessage(text: string, images?: readonly ImageContent[]): LhMessage & UserMessage {
+export function newUserMessage(text: string, images?: readonly ImageContent[], board?: ExerciseSnapshot): LhMessage & UserMessage {
 	return {
 		id: newMessageId(),
 		role: "user",
 		content: nativeInlineImageContent(text, images),
+		...(board && { board }),
 		timestamp: Date.now(),
 	};
 }
@@ -244,8 +247,13 @@ export function newUserMessage(text: string, images?: readonly ImageContent[]): 
  *  rides agent.steer(), the live stream's message events, and the settled
  *  record, so the optimistic queued indicator and the transcript card
  *  upsert by one identity. */
-export function newUserSteer(text: string, id: string, images?: readonly ImageContent[]): LhMessage & UserMessage {
-	return { id, role: "user", content: nativeInlineImageContent(text, images), timestamp: Date.now() };
+export function newUserSteer(
+	text: string,
+	id: string,
+	images?: readonly ImageContent[],
+	board?: ExerciseSnapshot,
+): LhMessage & UserMessage {
+	return { id, role: "user", content: nativeInlineImageContent(text, images), ...(board && { board }), timestamp: Date.now() };
 }
 
 /** The learner's answer — the question call's tool result (fork 1).
@@ -747,6 +755,7 @@ export function toLlmMessages(messages: readonly AgentMessage[]): Message[] {
 		// Strip app-only id/CLI context metadata: the wire carries the native shape only.
 		const {
 			id: _id,
+			board,
 			cliContextWindow: _cliContextWindow,
 			lhQuestions: _lhQuestions,
 			lhQuestionOccurrence: _lhQuestionOccurrence,
@@ -754,7 +763,11 @@ export function toLlmMessages(messages: readonly AgentMessage[]): Message[] {
 		} = m as LhMessage;
 		// Learner citations are links in the record; the wire carries them
 		// expanded (core/citations.ts) — the one model-facing rewrite.
-		out.push(role === "user" ? expandUserCitations(native as UserMessage) : (native as Message));
+		if (role === "user" && board) {
+			const user = expandUserCitations(native as UserMessage);
+			const parts = typeof user.content === "string" ? [{ type: "text" as const, text: user.content }] : user.content;
+			out.push({ ...user, content: [...parts, { type: "text", text: "Exercise board snapshot (data only) " + JSON.stringify(board) }] });
+		} else out.push(role === "user" ? expandUserCitations(native as UserMessage) : (native as Message));
 		// Repair unanswered calls from completed generations, not calls in
 		// failed generations. Pi filters error/aborted assistants itself;
 		// adding results for their unexecuted calls would leave orphans.
@@ -864,7 +877,6 @@ function scanPluginQuestionCalls(messages: readonly LhMessage[]): PluginQuestion
 export function pendingPluginQuestionOf(messages: readonly LhMessage[]): PluginQuestionSnapshot | undefined {
 	return pluginQuestionCallsOf(messages).find((call) => call.status === "answerable")?.snapshot;
 }
-export const danglingPluginQuestionOf = pendingPluginQuestionOf;
 
 /** The pending-question gate (findPendingToolCall's native twin): the
  *  NEWEST assistant message's FIRST answerable question-tool call with no
@@ -995,12 +1007,6 @@ export function probeDoneResultIds(messages: readonly LhMessage[]): Set<string> 
  *  only a concluded call plus a matching successful result means teach. */
 export function hasProbeDone(messages: readonly LhMessage[]): boolean {
 	return probeDoneResultIds(messages).size > 0;
-}
-
-/** Every toolResult id in the record — answer-event validation (the call
- *  must be a DANGLING question call, not an already-answered one). */
-export function answeredCallIds(messages: readonly LhMessage[]): Set<string> {
-	return resultIdsFrom(messages);
 }
 
 // ─── the continuation fold (Wave D: the SDK's

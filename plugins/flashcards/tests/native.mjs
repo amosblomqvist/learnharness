@@ -173,9 +173,9 @@ try {
 		`import {registerHooks} from 'node:module';import {realpathSync} from 'node:fs';import {fileURLToPath} from 'node:url';import path from 'node:path';const roots=${JSON.stringify([standalone, path.join(data, "plugins")])};registerHooks({resolve(s,c,n){const r=n(s,c);if(r.url.startsWith('file:')){const f=realpathSync(fileURLToPath(r.url));if(!roots.some(root=>f===root||f.startsWith(root+path.sep)))throw Error('Import escaped disposable payload: '+f)}return r}});`,
 	);
 	const log = fs.openSync(path.join(scratch, "server.log"), "w");
-	child = spawn(runtime, ["--import", guard, path.join(standalone, "server.js")], {
+	child = spawn(runtime, ["--import", guard, path.join(standalone, "server.mjs")], {
 		cwd: standalone,
-		env: { ...env, ELECTRON_RUN_AS_NODE: "1", PORT: String(port), HOSTNAME: "127.0.0.1" },
+		env: { ...env, ELECTRON_RUN_AS_NODE: "1", PORT: String(port), LH_HOST: "127.0.0.1" },
 		stdio: ["ignore", log, log],
 	});
 	fs.closeSync(log);

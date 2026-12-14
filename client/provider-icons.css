@@ -1,0 +1,101 @@
+/* Bundle only the provider marks we use. The generic server is for
+   custom endpoints and providers without a logo. */
+.lh-provider-icon {
+	display: inline-block;
+	flex-shrink: 0;
+	background: currentColor;
+	mask: var(
+			--provider-icon,
+			url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='black' stroke-width='2' fill='none'%3E%3Crect x='3' y='3' width='18' height='7' rx='2'/%3E%3Crect x='3' y='14' width='18' height='7' rx='2'/%3E%3Cpath d='M6 6.5h2M6 17.5h2'/%3E%3C/svg%3E")
+		)
+		center / contain no-repeat;
+}
+
+[data-provider-icon="anthropic"] {
+	--provider-icon: url("@lobehub/icons-static-svg/icons/anthropic.svg");
+}
+[data-provider-icon="baseten"] {
+	--provider-icon: url("@lobehub/icons-static-svg/icons/baseten.svg");
+}
+[data-provider-icon="cerebras"] {
+	--provider-icon: url("@lobehub/icons-static-svg/icons/cerebras.svg");
+}
+[data-provider-icon="claude-code"] {
+	--provider-icon: url("@lobehub/icons-static-svg/icons/claude.svg");
+}
+[data-provider-icon="deepseek"] {
+	--provider-icon: url("@lobehub/icons-static-svg/icons/deepseek.svg");
+}
+[data-provider-icon="fireworks"] {
+	--provider-icon: url("@lobehub/icons-static-svg/icons/fireworks.svg");
+}
+[data-provider-icon="google"] {
+	--provider-icon: url("@lobehub/icons-static-svg/icons/gemini.svg");
+}
+[data-provider-icon="github-copilot-subscription"] {
+	--provider-icon: url("@lobehub/icons-static-svg/icons/githubcopilot.svg");
+}
+[data-provider-icon="xai-subscription"] {
+	--provider-icon: url("@lobehub/icons-static-svg/icons/grok.svg");
+}
+[data-provider-icon="groq"] {
+	--provider-icon: url("@lobehub/icons-static-svg/icons/groq.svg");
+}
+[data-provider-icon="huggingface"] {
+	--provider-icon: url("@lobehub/icons-static-svg/icons/huggingface.svg");
+}
+[data-provider-icon="kimi-coding"] {
+	--provider-icon: url("@lobehub/icons-static-svg/icons/kimi.svg");
+}
+[data-provider-icon="ant-ling"] {
+	--provider-icon: url("@lobehub/icons-static-svg/icons/ling.svg");
+}
+[data-provider-icon="meta"] {
+	--provider-icon: url("@lobehub/icons-static-svg/icons/meta.svg");
+}
+[data-provider-icon="minimax"],
+[data-provider-icon="minimax-cn"] {
+	--provider-icon: url("@lobehub/icons-static-svg/icons/minimax.svg");
+}
+[data-provider-icon="mistral"] {
+	--provider-icon: url("@lobehub/icons-static-svg/icons/mistral.svg");
+}
+[data-provider-icon="moonshotai"],
+[data-provider-icon="moonshotai-cn"] {
+	--provider-icon: url("@lobehub/icons-static-svg/icons/moonshot.svg");
+}
+[data-provider-icon="nvidia"] {
+	--provider-icon: url("@lobehub/icons-static-svg/icons/nvidia.svg");
+}
+[data-provider-icon="chatgpt"] {
+	--provider-icon: url("@lobehub/icons-static-svg/icons/codex.svg");
+}
+[data-provider-icon="openai"] {
+	--provider-icon: url("@lobehub/icons-static-svg/icons/openai.svg");
+}
+[data-provider-icon="opencode"],
+[data-provider-icon="opencode-go"] {
+	--provider-icon: url("@lobehub/icons-static-svg/icons/opencode.svg");
+}
+[data-provider-icon="openrouter"] {
+	--provider-icon: url("@lobehub/icons-static-svg/icons/openrouter.svg");
+}
+[data-provider-icon^="qwen-token-plan"] {
+	--provider-icon: url("@lobehub/icons-static-svg/icons/qwen.svg");
+}
+[data-provider-icon="together"] {
+	--provider-icon: url("@lobehub/icons-static-svg/icons/together.svg");
+}
+[data-provider-icon="vercel-ai-gateway"] {
+	--provider-icon: url("@lobehub/icons-static-svg/icons/vercel.svg");
+}
+[data-provider-icon="xai"] {
+	--provider-icon: url("@lobehub/icons-static-svg/icons/xai.svg");
+}
+[data-provider-icon^="xiaomi"] {
+	--provider-icon: url("@lobehub/icons-static-svg/icons/xiaomimimo.svg");
+}
+[data-provider-icon="zai"],
+[data-provider-icon="zai-coding-cn"] {
+	--provider-icon: url("@lobehub/icons-static-svg/icons/zai.svg");
+}

@@ -54,7 +54,7 @@ function createPlanMessages(): LhMessage[] {
 	return [...turn, ...planBlocksFor([], turn, TREE, turn)];
 }
 
-test("clicking the Plan chip toggles the plan popup and aria-expanded state", async () => {
+test("the streamlined session header keeps the full plan accessible from the transcript", async () => {
 	const messages = createPlanMessages();
 	const savedObserver = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
 	Object.assign(globalThis, {
@@ -66,7 +66,7 @@ test("clicking the Plan chip toggles the plan popup and aria-expanded state", as
 	});
 	let fixture: Awaited<ReturnType<typeof mountPluginChrome>> | undefined;
 	try {
-		fixture = await mountPluginChrome({ activate() {} }, <Chat chatId="one" title="Plan chip toggle" initialMessages={messages} />, {
+		fixture = await mountPluginChrome({ activate() {} }, <Chat chatId="one" title="Session plan" initialMessages={messages} />, {
 			strictMode: true,
 			pathname: "/chat/one",
 			prepareDom(dom) {
@@ -120,63 +120,35 @@ test("clicking the Plan chip toggles the plan popup and aria-expanded state", as
 		});
 
 		const doc = fixture.document;
-		const chip = () => doc.querySelector<HTMLButtonElement>('[data-testid="plan-chip"]');
 		const popup = () => doc.querySelector<HTMLElement>('[data-testid="plan-popup"]');
 		const closeBtn = () => doc.querySelector<HTMLButtonElement>('[data-testid="plan-popup-close"]');
 		const planBlock = () => doc.querySelector<HTMLButtonElement>('[data-testid="plan-block-full"]');
 
-		// 1. Initial state: plan-chip rendered with aria-expanded="false", popup absent.
-		assert.ok(chip(), "plan-chip should render when planTree exists");
-		assert.equal(chip()!.getAttribute("aria-expanded"), "false");
-		assert.equal(popup(), null, "plan-popup should be absent initially");
-
-		// 2. First click opens plan-popup and sets aria-expanded="true".
-		await fixture.click(chip()!);
-		assert.ok(popup(), "first click on plan-chip should mount plan-popup");
-		assert.equal(chip()!.getAttribute("aria-expanded"), "true");
-
-		// 3. Second click closes plan-popup and sets aria-expanded="false".
-		await fixture.click(chip()!);
-		assert.equal(popup(), null, "second click on plan-chip should unmount plan-popup");
-		assert.equal(chip()!.getAttribute("aria-expanded"), "false");
-
-		// 4. Third click reopens; close button closes and resets aria-expanded="false".
-		await fixture.click(chip()!);
-		assert.ok(popup(), "third click on plan-chip should reopen plan-popup");
-		assert.equal(chip()!.getAttribute("aria-expanded"), "true");
-		assert.ok(closeBtn(), "plan-popup-close button should be present");
-		await fixture.click(closeBtn()!);
-		assert.equal(popup(), null, "clicking plan-popup-close should close plan-popup");
-		assert.equal(chip()!.getAttribute("aria-expanded"), "false");
-
-		// 5. Opening via transcript PlanBlock then clicking plan-chip closes it;
-		//    PlanPopup backdrop click and Escape also still close it.
+		for (const id of ["plan-chip", "coverage-ring", "phase-chip", "dictation-toggle"]) {
+			assert.equal(doc.querySelector(`[data-testid="${id}"]`), null, id);
+		}
+		assert.equal(popup(), null);
 		assert.ok(planBlock(), "transcript PlanBlock should render");
 		await fixture.click(planBlock()!);
 		assert.ok(popup(), "clicking PlanBlock should open plan-popup");
-		assert.equal(chip()!.getAttribute("aria-expanded"), "true");
-
-		await fixture.click(chip()!);
-		assert.equal(popup(), null, "clicking plan-chip should close popup opened from PlanBlock");
-		assert.equal(chip()!.getAttribute("aria-expanded"), "false");
+		await fixture.click(closeBtn()!);
+		assert.equal(popup(), null, "clicking plan-popup-close should close plan-popup");
 
 		// Backdrop click closes popup.
 		await fixture.click(planBlock()!);
 		assert.ok(popup(), "PlanBlock should reopen plan-popup");
 		await fixture.click(popup()!);
 		assert.equal(popup(), null, "clicking plan-popup backdrop should close it");
-		assert.equal(chip()!.getAttribute("aria-expanded"), "false");
 
 		// Escape closes popup.
-		await fixture.click(chip()!);
-		assert.ok(popup(), "plan-chip should reopen plan-popup");
+		await fixture.click(planBlock()!);
+		assert.ok(popup(), "PlanBlock should reopen plan-popup");
 		const escapeEvent = new window.Event("keydown", { bubbles: true, cancelable: true });
 		Object.defineProperty(escapeEvent, "key", { value: "Escape" });
 		await act(async () => {
 			doc.body.dispatchEvent(escapeEvent);
 		});
 		assert.equal(popup(), null, "Escape should close plan-popup");
-		assert.equal(chip()!.getAttribute("aria-expanded"), "false");
 	} finally {
 		await fixture?.close();
 		if (savedObserver) Object.defineProperty(globalThis, "ResizeObserver", savedObserver);

@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 
-/** Browser-only mode: `next dev` / `next start` without the desktop shell's
+/** Browser-only mode: `npm run dev` / `npm start` without the desktop shell's
  * per-launch secret. */
 export function browserOnlyMode(env: Record<string, string | undefined> = process.env): boolean {
 	return env.LH_DESKTOP_SERVER !== "1" && !env.LH_DESKTOP_API_SECRET;

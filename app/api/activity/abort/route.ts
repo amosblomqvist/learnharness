@@ -36,20 +36,16 @@ export async function POST(req: Request) {
 
 	if (kind === "job") {
 		const outcome = abortJob(id);
-		if (!outcome.ok) {
-			const status = outcome.reason === "not_found" ? 404 : 409;
-			return Response.json({ ok: false, reason: outcome.reason }, { status });
-		}
-		return Response.json({ ok: true });
+		return outcome.ok
+			? Response.json({ ok: true })
+			: Response.json({ ok: false, reason: outcome.reason }, { status: outcome.reason === "not_found" ? 404 : 409 });
 	}
 	if (kind === "plugin-worker") {
-		if (!abortPluginWorkerActivity(id)) return Response.json({ ok: false, reason: "not_found" }, { status: 404 });
-		return Response.json({ ok: true });
+		return abortPluginWorkerActivity(id) ? Response.json({ ok: true }) : Response.json({ ok: false, reason: "not_found" }, { status: 404 });
 	}
 	if (kind === "turn") {
 		const outcome = abortTurn(id);
-		if (!outcome.ok) return Response.json({ ok: false, reason: outcome.reason }, { status: 409 });
-		return Response.json({ ok: true });
+		return outcome.ok ? Response.json({ ok: true }) : Response.json({ ok: false, reason: outcome.reason }, { status: 409 });
 	}
 	// kind === "extraction": true cancellation; idempotent (nothing in
 	// flight is success — same dock outcome)

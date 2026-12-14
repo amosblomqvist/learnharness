@@ -48,22 +48,17 @@ import {
 	type SettingsBodyResult,
 } from "@/src/server";
 
-export const dynamic = "force-dynamic";
-
 /** One parser, result type erased to the common envelope. */
 type AnySectionParser = (body: unknown) => SettingsBodyResult<unknown>;
 
 export async function PUT(request: Request, ctx: { params: Promise<{ section: string }> }) {
 	const { section } = await ctx.params;
 	const parser = (SETTINGS_SECTIONS as Record<string, AnySectionParser>)[section];
-	if (!parser) {
+	if (!parser)
 		return Response.json({ error: `unknown settings section "${section}"`, supported: Object.keys(SETTINGS_SECTIONS) }, { status: 404 });
-	}
 	const body = await request.json().catch(() => null);
 	const parsed = parser(body);
-	if (!parsed.ok) {
-		return Response.json({ error: parsed.error }, { status: 400 });
-	}
+	if (!parsed.ok) return Response.json({ error: parsed.error }, { status: 400 });
 	// Compare against the same record that this whole-section write replaces.
 	const record = readSettingsRecord() ?? { version: 1 };
 	let agentHealed: AgentSettings | undefined;
@@ -72,18 +67,14 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 	// store) — the parsers only see shapes.
 	if (section === "chat") {
 		const verdict = validateChatSettings(parsed.settings as ChatSettings);
-		if (!verdict.ok) {
-			return Response.json({ error: verdict.error, supported: verdict.supported }, { status: 400 });
-		}
+		if (!verdict.ok) return Response.json({ error: verdict.error, supported: verdict.supported }, { status: 400 });
 	}
 	// New/replaced slot models pass the catalog gate. Unchanged saved model
 	// references may survive disconnect, including thinking-preference edits,
 	// so each unavailable slot can be repaired independently of the others.
 	if (section === "models") {
 		const verdict = validateModelsSettings(parsed.settings as ModelsSettings, record.models);
-		if (!verdict.ok) {
-			return Response.json({ error: verdict.error, supported: verdict.supported }, { status: 400 });
-		}
+		if (!verdict.ok) return Response.json({ error: verdict.error, supported: verdict.supported }, { status: 400 });
 	}
 	// A newly selected theme must exist. A saved theme whose file vanished
 	// already renders as Default: heal that unchanged reference on write,
@@ -92,9 +83,7 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 		const appearance = parsed.settings as AppearanceSettings;
 		const theme = appearance.theme;
 		if (theme !== undefined && !isBuiltinThemeId(theme) && themeStore.readTheme(theme) === null) {
-			if (theme !== record.appearance?.theme) {
-				return Response.json({ error: `unknown theme "${theme}"` }, { status: 400 });
-			}
+			if (theme !== record.appearance?.theme) return Response.json({ error: `unknown theme "${theme}"` }, { status: 400 });
 			appearance.theme = "default";
 		}
 	}
