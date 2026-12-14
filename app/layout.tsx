@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { NextIntlClientProvider } from "next-intl";
 import { getLocale, getMessages, getTranslations } from "next-intl/server";
 import { JetBrains_Mono, Source_Sans_3 } from "next/font/google";
+import localFont from "next/font/local";
 import { connection } from "next/server";
 import "katex/dist/katex.min.css";
 import "./globals.css";
@@ -17,6 +18,14 @@ import { readThemeBoot } from "@/src/server";
 // Serif (the bundled lh-cmu @font-face in globals.css — no CDN).
 const ui = JetBrains_Mono({ subsets: ["latin"], variable: "--font-jetbrains" });
 const prose = Source_Sans_3({ subsets: ["latin"], variable: "--font-sans3" });
+
+// Korean UI uses Pretendard Variable for proper Hangul rendering (inc-21).
+// Scoped to :lang(ko) so English/Russian/Arabic typography remain untouched.
+const pretendard = localFont({
+	src: "../app/fonts/PretendardVariable.woff2",
+	variable: "--font-pretendard",
+	display: "swap",
+});
 
 // The brand stays untranslated (LearnHarness); the description follows the
 // stored UI language (i18n wave).
@@ -42,15 +51,19 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 	const messages = await getMessages();
 	
 	// Direction follows the active UI locale per inc-20 Google ruling Q5:
-	// Arabic gets rtl, English/Russian get ltr. This sets the inherited default
+	// Arabic gets rtl, English/Russian/Korean get ltr. This sets the inherited default
 	// while inc-19's per-block bidi computation still overrides individual elements.
 	const dir = locale === "ar" ? "rtl" : "ltr";
+	
+	// Korean UI uses Pretendard Variable for proper Hangul rendering (inc-21).
+	// Applied only when lang="ko" so other locales keep their original typography.
+	const fontClass = locale === "ko" ? pretendard.variable : "";
 	
 	return (
 		<html
 			lang={locale}
 			dir={dir}
-			className={`${theme.mode} ${ui.variable} ${prose.variable}`}
+			className={`${theme.mode} ${ui.variable} ${prose.variable} ${fontClass}`}
 			style={vars as React.CSSProperties}
 			suppressHydrationWarning
 		>

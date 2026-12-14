@@ -9,7 +9,7 @@
 
 import en from "../../messages/en.json" with { type: "json" };
 
-export const APP_LOCALES = ["en", "ru", "ar"] as const;
+export const APP_LOCALES = ["en", "ru", "ar", "ko"] as const;
 export type AppLocale = (typeof APP_LOCALES)[number];
 
 /** The factory default: English, the app's original language. An absent or

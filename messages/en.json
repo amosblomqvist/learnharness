@@ -31,7 +31,8 @@
 			"hint": "The app reloads to apply the language change.",
 			"english": "English",
 			"russian": "Русский",
-			"arabic": "العربية"
+			"arabic": "العربية",
+			"korean": "한국어"
 		},
 		"update": {
 			"manualHint": "Checking downloads available updates. Downloaded updates install when you quit the app.",

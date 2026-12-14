@@ -25,6 +25,7 @@ const LANGUAGE_LABEL_KEY: Record<AppLocale, string> = {
 	en: "settings.language.english",
 	ru: "settings.language.russian",
 	ar: "settings.language.arabic",
+	ko: "settings.language.korean",
 };
 
 export function LanguageSetting({
