@@ -82,6 +82,13 @@ function getStoredChat(id: string): StoredChatWithSideResume | null {
 		return null;
 	}
 	const record = parsed as StoredChatWithSideResume;
+	// Refuse malformed side-thread containers before reading resume refs or
+	// letting a read-modify-write silently replace part of the record.
+	const { sideChats } = record;
+	if (sideChats !== undefined && (!Array.isArray(sideChats) || sideChats.some(thread => !thread || typeof thread !== "object" || Array.isArray(thread)))) {
+		console.error(`[chat ${id}] malformed sideChats: expected an array of thread objects — refusing to read it`);
+		return null;
+	}
 	if (!validAntigravityResume(record.antigravityResume, record.messages?.length ?? 0)) delete record.antigravityResume;
 	for (const thread of record.sideChats ?? []) if (!validAntigravityResume(thread.antigravityResume, thread.messages?.length ?? 0)) delete thread.antigravityResume;
 	return record;
@@ -167,15 +174,14 @@ function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMe
 		return fs
 			.readdirSync(/* turbopackIgnore: true */ PATHS.chats)
 			.filter((f) => f.endsWith(".json"))
-			.map((f) => getChat(f.slice(0, -5)))
-			.filter((r): r is StoredChatRecord => r !== null)
-			.map((record) => {
-				const { messages, tree, turns, extractions, imageSnapshots: _imageSnapshots, sideChats: _sideChats, antigravityResume: _antigravityResume, ...summary } = record;
-				// Per-record isolation (Wave B): a record whose messages fail the
-				// projection (e.g. pre-Wave-B UIMessage-format scratch — the
-				// zero-back-compat wipe makes these "corrupt") must not blank the
-				// whole sidebar — same isolation getChat's per-file catch gives.
+			.map((f) => {
+				const id = f.slice(0, -5);
+				// Neither reading one record nor projecting its messages may
+				// blank the whole sidebar.
 				try {
+					const record = getChat(id);
+					if (!record) return null;
+					const { messages, tree, turns, extractions, imageSnapshots: _imageSnapshots, sideChats: _sideChats, antigravityResume: _antigravityResume, ...summary } = record;
 					const projected = projectMessages?.(record) ?? messages;
 					return {
 						// turns and extractions stay out of the list payload (list =
@@ -200,7 +206,7 @@ function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMe
 						pendingProblem: activeProblemOf(projected) !== null,
 					};
 				} catch (err) {
-					console.error(`[chat ${summary.id}] summary projection failed:`, err);
+					console.error(`[chat ${id}] summary read or projection failed:`, err);
 					return null;
 				}
 			})
