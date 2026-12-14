@@ -279,7 +279,7 @@ describe("AgentSection (thin SSR)", () => {
 		}
 	});
 
-	it("shows one Session tools switch between Graph tools and Quizzing with the provider disclosure and stored state", () => {
+	it("shows one Session tools switch between Graph tools and Quizzing with the hint and stored state", () => {
 		for (const value of [undefined, false]) {
 			const { document } = parseHTML(renderToStaticMarkup(<AgentSection agent={value === undefined ? undefined : { tools: { query_sessions: value } }}
 				models={undefined} graph={{ enabled: false }} onSectionChange={() => true} onModelsChange={() => {}} />));
@@ -295,7 +295,7 @@ describe("AgentSection (thin SSR)", () => {
 			assert.equal(switches[0]!.getAttribute("aria-checked"), String(value ?? true));
 			assert.equal(switches[0]!.hasAttribute("disabled"), false, "session tools remain available while graph tools are disabled");
 			assert.ok(!document.querySelector('[data-testid="tool-row-grep_sessions"]'));
-			assert.ok(row.textContent.includes("Lets the main session agent search and query saved learning sessions. Retrieved excerpts can be sent to the model provider you’re using."));
+			assert.equal(row.firstElementChild?.lastElementChild?.textContent, "Lets the main session agent search and query saved learning sessions.");
 		}
 	});
 
