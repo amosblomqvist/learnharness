@@ -134,11 +134,13 @@ A manifest has `apiVersion: 1`, lowercase-hyphen `id` matching the workspace fol
 Entry filenames name files at the root of `dist/` with their required extensions, not
 paths into source or data. Malformed/incompatible packages are reported without evaluation.
 
-Use `"icon": "book-open"` to choose a [Lucide](https://lucide.dev/icons/) icon for a
-Core or community plugin. Use a lowercase kebab-case name (ASCII letters and digits,
-up to 64 characters), not SVG, an image path or a URL. LearnHarness uses the icon pack
-bundled with the app. A missing, malformed or unsupported name displays Puzzle and
-never stops the plugin from loading.
+Set `"icon": "book-open"` to use a [Lucide](https://lucide.dev/icons/) icon as the
+plugin's default identity glyph. Use a lowercase kebab-case name (ASCII letters
+and digits, up to 64 characters), not SVG, an image path or a URL. LearnHarness
+uses the icon pack bundled with the app; missing, malformed or unsupported names
+fall back to Puzzle.
+Some app-owned Core plugins use a built-in Settings glyph instead. This does not
+change the manifest format or affect plugin loading.
 
 - Build directly into the project's `dist/`, not `dist/<id>/`. Bundle JavaScript
   dependencies; leave Node built-ins external in the CommonJS backend. The host does
