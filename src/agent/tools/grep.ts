@@ -31,6 +31,8 @@ import { resolvePolicy } from "./file-access.ts";
 const DEFAULT_LIMIT = 100;
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const EARLY_FILE_LIMIT = 32;
+const EARLY_PROBE_GRACE = 4;
+const EARLY_SKIP_LIMIT = 32;
 
 const grepInput = Type.Object({
 	pattern: Type.String({ minLength: 1, description: "Search pattern (regex or literal string)" }),
@@ -73,21 +75,21 @@ export const grepTool: AgentTool<typeof grepInput> = {
 		let scanTimedOut = false;
 		let aborted = false;
 		type Candidate = { filePath: string; searchPath: string; isDirectory: boolean };
-		async function scanFile({ filePath, searchPath, isDirectory }: Candidate) {
+		async function scanFile({ filePath, searchPath, isDirectory }: Candidate): Promise<"scanned" | "skipped"> {
 			let fileStat;
 			try {
 				fileStat = await fs.stat(filePath);
 			} catch {
-				return;
+				return "skipped";
 			}
-			if (fileStat.size > MAX_FILE_BYTES) return; // rg-style silent skip of huge files
-			if (await isBinaryFile(filePath).catch(() => true)) return;
+			if (fileStat.size > MAX_FILE_BYTES) return "skipped"; // rg-style silent skip of huge files
+			if (await isBinaryFile(filePath).catch(() => true)) return "skipped";
 
 			let content: string;
 			try {
 				content = await fs.readFile(filePath, "utf-8");
 			} catch {
-				return;
+				return "skipped";
 			}
 			const lines = content.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
 			const rel = multiRoot ? filePath : isDirectory
@@ -111,17 +113,20 @@ export const grepTool: AgentTool<typeof grepInput> = {
 					}
 				}
 			}
+			return "scanned";
 		}
 
-		// In a single root, probe the first candidate in the original
-		// visit order. Keep reading during the walk only while this
-		// bounded prefix is on pace to fill the limit; otherwise fall
-		// back to collect-then-scan without rereading any file.
+		// In a single root, probe the first candidates in the original
+		// visit order. Skipped files (binary, >2 MB, or unreadable) do not
+		// count against the text-probe pace, and a small grace window
+		// (EARLY_PROBE_GRACE) applies before falling back to collect-then-scan
+		// without rereading any file.
 		const mayScanEarly = roots.length === 1 && !multiRoot;
 		const files: Candidate[] = [];
 		const deadline = Date.now() + WALK_TIMEOUT_MS;
 		let readTime = 0;
 		let probed = 0;
+		let skipped = 0;
 		for (const searchPath of roots) {
 			let stat;
 			try { stat = await fs.stat(searchPath); }
@@ -130,17 +135,19 @@ export const grepTool: AgentTool<typeof grepInput> = {
 			else {
 				const result = await walkFiles(searchPath, async (filePath) => {
 					if (input.glob && !matchGlob(path.relative(searchPath, filePath).split(path.sep).join("/"), input.glob)) return false;
+					if (ctx?.signal?.aborted) { aborted = true; return true; }
+					if (readTime > WALK_TIMEOUT_MS) { scanTimedOut = true; return true; }
 					const candidate = { filePath, searchPath, isDirectory: true };
-					if (!mayScanEarly || probed >= EARLY_FILE_LIMIT || matchCount * EARLY_FILE_LIMIT < probed * effectiveLimit) {
+					const offPace = probed >= EARLY_PROBE_GRACE && matchCount * EARLY_FILE_LIMIT < probed * effectiveLimit;
+					if (!mayScanEarly || probed >= EARLY_FILE_LIMIT || skipped >= EARLY_SKIP_LIMIT || offPace) {
 						files.push(candidate);
 						return false;
 					}
-					if (ctx?.signal?.aborted) { aborted = true; return true; }
-					if (readTime > WALK_TIMEOUT_MS) { scanTimedOut = true; return true; }
 					const started = Date.now();
-					probed++;
-					await scanFile(candidate);
+					const outcome = await scanFile(candidate);
 					readTime += Math.max(0, Date.now() - started);
+					if (outcome === "scanned") probed++;
+					else skipped++;
 					aborted ||= ctx?.signal?.aborted === true;
 					return aborted || matchCount >= effectiveLimit;
 				}, ctx?.signal, {

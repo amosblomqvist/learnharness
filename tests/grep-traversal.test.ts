@@ -141,3 +141,71 @@ test("restricted multi-root search still validates later roots before its first 
 	});
 	await assert.rejects(() => matches({ limit: 1 }), { message: `Path not found: ${b}` });
 });
+
+test("scan timeout right before fallback stops walking immediately", async t => {
+	const folder = await tree("timeout-before-fallback", 12);
+	let now = 100;
+	let reads = 0;
+	const visited: string[] = [];
+	t.mock.method(Date, "now", () => now);
+	intercept(t, "readdir", (name, forward) => {
+		if (typeof name === "string" && (name === folder || name.startsWith(folder + path.sep))) visited.push(name);
+		return forward();
+	});
+	intercept(t, "readFile", (name, forward) => {
+		if (typeof name === "string" && name.startsWith(folder + path.sep)) {
+			reads++;
+			if (reads === 4) now += WALK_TIMEOUT_MS + 1;
+		}
+		return forward();
+	});
+	assert.equal(
+		await matches({ path: folder, pattern: "not in this file" }),
+		"Search timed out after 10s with no matches yet. Narrow the search to a subdirectory.",
+	);
+	assert.equal(reads, 4);
+	assert.equal(visited.length, 6);
+});
+
+test("skipped binary files do not disable early stopping", async t => {
+	const folder = path.join(home, "leading-binaries");
+	await fs.mkdir(folder);
+	const body = Array.from({ length: 15 }, () => "needle on a line").join("\n");
+	for (let i = 1; i <= 12; i++) {
+		const dir = path.join(folder, `Branch-${i}`);
+		await fs.mkdir(dir);
+		for (let j = 0; j < 10; j++) {
+			await fs.writeFile(path.join(dir, `00-bin-${j}.dat`), Buffer.from([0, 1, 2, 3]));
+		}
+		await fs.writeFile(path.join(dir, "notes.md"), body);
+	}
+	const visited: string[] = [];
+	intercept(t, "readdir", (name, forward) => {
+		if (typeof name === "string" && (name === folder || name.startsWith(folder + path.sep))) visited.push(name);
+		return forward();
+	});
+	const output = await matches({ path: folder, limit: 45 });
+	assert.ok(output.endsWith("\n\n[45 matches limit reached]"));
+	assert.equal(visited.length, 4);
+});
+
+test("leading non-matching text file within grace window does not disable early stopping", async t => {
+	const folder = path.join(home, "leading-miss");
+	await fs.mkdir(folder);
+	const body = Array.from({ length: 100 }, () => "needle on a line").join("\n");
+	for (let i = 1; i <= 12; i++) {
+		const dir = path.join(folder, `Branch-${i}`);
+		await fs.mkdir(dir);
+		await fs.writeFile(path.join(dir, "00-readme.md"), "preface without target\n");
+		await fs.writeFile(path.join(dir, "notes.md"), body);
+	}
+	const visited: string[] = [];
+	intercept(t, "readdir", (name, forward) => {
+		if (typeof name === "string" && (name === folder || name.startsWith(folder + path.sep))) visited.push(name);
+		return forward();
+	});
+	const output = await matches({ path: folder, limit: 100 });
+	assert.ok(output.endsWith("\n\n[100 matches limit reached]"));
+	assert.equal(visited.length, 2);
+});
+
