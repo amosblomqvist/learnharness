@@ -486,3 +486,54 @@ it("server appearance refresh cannot undo a newer canonical live save", async ()
 	await f.render(<AppearanceProvider initialAppearance={{ proseFontSize: 12 }} initialTheme={DEFAULT_THEME}><SettingsDialogProvider><Probe /></SettingsDialogProvider></AppearanceProvider>);
 	assert.equal(input.value, "20"); assert.equal(liveSize, 20);
 }));
+
+it("agent quizzing 3-way control persists adaptive mode and reloads cleanly", async () => fixture(async f => {
+	let settings: UserSettings = { version: 1, agent: { tools: { explain: true, research: true } } };
+	const writes: AgentSettings[] = [];
+	f.setFetch(async (url, init) => {
+		switch (String(url)) {
+			case "/api/settings":
+				return Response.json({ settings });
+			case "/api/settings/agent": {
+				const agent = JSON.parse(String(init?.body)) as AgentSettings;
+				writes.push(agent);
+				settings = { ...settings, agent };
+				return Response.json({ settings });
+			}
+			case "/api/settings/prompts":
+				return Response.json({ prober: [], teacher: [], practice: [] });
+			case "/api/models":
+				return Response.json({ models: [], slots: {}, providers: [] });
+			case "/api/search":
+				return Response.json({ available: false });
+			case "/api/keys":
+				return Response.json({ keys: [] });
+			default:
+				assert.fail(`unexpected fetch: ${url}`);
+		}
+	});
+	const render = () => f.render(<SettingsDialogBody initialSection="agent" onClose={() => {}} />);
+	const button = (id: string) => {
+		const control = document.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`);
+		assert.ok(control, id);
+		return control;
+	};
+	const click = (id: string) => act(async () => button(id).click());
+
+	await render();
+	assert.equal(button("quiz-mechanics-free").getAttribute("aria-checked"), "true");
+	assert.equal(button("quiz-mechanics-adaptive").getAttribute("aria-checked"), "false");
+	await click("quiz-mechanics-adaptive");
+	assert.deepEqual(writes[0], { teachQuestionMode: "adaptive", tools: { explain: false, research: true } });
+
+	// Remount from persisted record -> Adaptive stays selected
+	await f.render(null);
+	await render();
+	assert.equal(button("quiz-mechanics-adaptive").getAttribute("aria-checked"), "true");
+	assert.equal(button("quiz-mechanics-choice").getAttribute("aria-checked"), "false");
+	assert.equal(button("quiz-mechanics-free").getAttribute("aria-checked"), "false");
+
+	// Switching back to Multiple choice removes teachQuestionMode and keeps explain:false
+	await click("quiz-mechanics-choice");
+	assert.deepEqual(writes[1], { tools: { explain: false, research: true } });
+}));

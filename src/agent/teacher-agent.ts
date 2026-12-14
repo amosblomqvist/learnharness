@@ -22,6 +22,7 @@ import {
 	createProberTools,
 	type FreeToolContext,
 	createTeacherTools,
+	teacherQuestionMode,
 	type ProbeDoneContext,
 	type ProberToolContext,
 	type TeacherToolContext,
@@ -37,6 +38,8 @@ import { createQuerySessionsTool } from "./tools/query-sessions.ts";
 import { createGrepSessionsTool, GREP_SESSIONS_TOOL } from "./tools/grep-sessions.ts";
 import type { SessionMemory } from "../core/session-evidence.ts";
 import { makeNarrationGuard, narrationGuardApplies, SEND_TO_USER_DELIVERY_RULE } from "./narration-guard.ts";
+import { makeSingleQuestionGuard } from "./single-question-guard.ts";
+import type { TeacherQuestionMode } from "../core/settings.ts";
 import { createReadTool, readTool } from "./tools/read.ts";
 import { quizInputObject, quizInputProblems } from "../core/question-core.ts";
 import { QUERY_SESSIONS_TOOL, QUESTION_TOOLS, TOGGLEABLE_TOOLS, type EnabledTools } from "../core/pending.ts";
@@ -205,6 +208,9 @@ export interface AgentBuildOptions {
 	toolToggles?: EnabledTools;
 	/** Host read ports supplied together, only for main session turns. */
 	sessionMemory?: SessionMemory;
+	/** Optional Teacher quizzing mode ("choice" | "free" | "adaptive").
+	 *  Absent falls back to toolToggles.explain. Ignored by Prober/Practice. */
+	teachQuestionMode?: TeacherQuestionMode;
 	/** Per-segment system-prompt override SWITCHES (the settings record's
 	 *  agent.prompts map, absent key = off — same keys the settings routes
 	 *  and effectivePromptSegments use). Provided → the prompt composes
@@ -267,7 +273,7 @@ function makeQuestionStopper(kind: AgentKind) {
 		}
 		if (questionCalled.size === 0 && probeDoneCalled.size === 0) return false;
 		const resultsById = new Map(context.toolResults.map((result) => [result.toolCallId, result]));
-		const allQuestionsClean = questionCalled.size > 0 && [...questionCalled].every((id) => {
+		const anyQuestionClean = questionCalled.size > 0 && [...questionCalled].some((id) => {
 			const result = resultsById.get(id);
 			return result !== undefined && !result.isError;
 		});
@@ -275,7 +281,7 @@ function makeQuestionStopper(kind: AgentKind) {
 			const result = resultsById.get(id);
 			return result !== undefined && !result.isError && (result.details as { ok?: unknown } | null | undefined)?.ok !== false;
 		});
-		return allQuestionsClean || anyProbeDoneClean;
+		return anyQuestionClean || anyProbeDoneClean;
 	};
 }
 
@@ -419,6 +425,17 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 		? new PluginQuestionLedger(contributions.questionTypes, opts.chatId, nodeExists) : undefined;
 	const practiceTargets = practice?.targets;
 	const selectedLedger = selectedPractice ? new SelectedPracticeLedger(engine.model.provider === ANTIGRAVITY_PROVIDER) : undefined;
+	const hasQuizAndExplain = phaseTools.some((t) => t.name === "quiz") && phaseTools.some((t) => t.name === "explain");
+	const enforceSingleQuestion =
+		kind === "teacher" &&
+		(hasQuizAndExplain ||
+			(teacherQuestionMode(opts.toolToggles, opts.teachQuestionMode) === "adaptive" &&
+				kindTools === undefined));
+	const singleQuestionHooks = enforceSingleQuestion
+		? makeSingleQuestionGuard(
+			(name) => (QUESTION_TOOLS as readonly string[]).includes(name) || Boolean(questionLedger?.hasTool(name)),
+		)
+		: undefined;
 	const problemTools = kind === "practice" && practice && opts.chatId
 		? pluginProblemTools(contributions?.problemTypes ?? [], opts.chatId, practice.gate, practice.graphNodes, practiceTargets, selectedLedger) : [];
 	const concludeTools = selectedLedger && practice ? pluginConcludeTools(contributions?.concludeTypes ?? [], practice.gate, selectedLedger, practiceTargets) : [];
@@ -444,27 +461,30 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 		},
 		streamFn: guardEmptyLengthStream(engine.streamFn),
 		...(providerEvents ? { onProviderStreamEvent: providerEvents } : {}),
-		// The policies share the SDK hooks: preserve delivered-prose tracking
-		// and bind exact pose occurrences only after any call refusal.
-		...(questionLedger || narrationHooks || practiceTargets || selectedLedger ? {
-			...narrationHooks,
+		// The policies share the SDK hooks: preserve delivered-prose tracking,
+		// single-question gating, and exact pose occurrence binding without
+		// overwriting afterToolCall via object spread.
+		...(questionLedger || narrationHooks || singleQuestionHooks || practiceTargets || selectedLedger ? {
 			beforeToolCall: async (context: BeforeToolCallContext) => {
 				const guarded = await narrationHooks?.beforeToolCall?.(context);
 				if (guarded?.block) return guarded;
+				const duplicated = await singleQuestionHooks?.beforeToolCall?.(context);
+				if (duplicated?.block) return duplicated;
 				questionLedger?.validatedCall(context);
 				practiceTargets?.validatedCall(context);
 				selectedLedger?.validatedCall(context);
 				return undefined;
 			},
+			afterToolCall: async (context: AfterToolCallContext) => {
+				const replacement = await narrationHooks?.afterToolCall?.(context);
+				if (!replacement) {
+					await singleQuestionHooks?.afterToolCall?.(context);
+					practiceTargets?.finalizedCall(context);
+					selectedLedger?.finalizedCall(context);
+				}
+				return replacement;
+			},
 		} : {}),
-		...(practiceTargets || selectedLedger ? { afterToolCall: async (context: AfterToolCallContext) => {
-			const replacement = await narrationHooks?.afterToolCall?.(context);
-			if (!replacement) {
-				practiceTargets?.finalizedCall(context);
-				selectedLedger?.finalizedCall(context);
-			}
-			return replacement;
-		} } : {}),
 		// 0.87.1: shouldStopAfterTurn → finishTurn. Same call point (after
 		// tool results attach, before turn_end) and `{ action: "end" }` still
 		// exits BEFORE the steering poll — the parked-marker stranding our
@@ -570,7 +590,7 @@ export function createTeacherAgent(
 	ctx?: TeacherToolContext,
 	opts: AgentBuildOptions = {},
 ) {
-	const tools = opts.tools ?? (ctx ? createTeacherTools(ctx, opts.toolToggles) : bareQuestionTools());
+	const tools = opts.tools ?? (ctx ? createTeacherTools(ctx, opts.toolToggles, opts.teachQuestionMode) : bareQuestionTools());
 	return baseAgentOptions("teacher", opts, Object.values(tools), ctx
 		? nodeId => ctx.chatStore.getChat(ctx.chatId)?.tree?.nodes.some(node => node.id === nodeId) ?? false
 		: undefined);
