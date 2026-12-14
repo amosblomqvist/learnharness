@@ -16,11 +16,13 @@ function createTrustedIpc({ ipcMain, BrowserWindow, trustedAppWindows, origin, l
 				throw new Error("Untrusted desktop request.");
 			});
 		},
-		/** No reply channel: an untrusted message is dropped and logged. */
-		on(channel, fn) {
+		/** An untrusted message is dropped and logged. A synchronous channel
+		 * passes `onUntrusted` so the renderer still gets a reply. */
+		on(channel, fn, { onUntrusted } = {}) {
 			ipcMain.on(channel, (event, ...args) => {
 				if (trusted(event)) return fn(event, ...args);
 				log(`ipc: dropped ${channel} from an untrusted sender`);
+				onUntrusted?.(event);
 			});
 		},
 	};

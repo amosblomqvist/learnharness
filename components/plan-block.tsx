@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { flushSync } from "react-dom";
-import { MaximizeIcon, MinusIcon, PlusIcon, XIcon } from "lucide-react";
+import { MaximizeIcon, MinusIcon, PlusIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { fitGraphView, fitZoomFor, zoomedGraphView, type Viewport } from "@/components/pan-zoom";
 import {
@@ -21,7 +21,8 @@ import type { PlanBlockData, PlanNodeStatus, PlanTree } from "@/src/core";
 import { derivedNodeStatus, derivePlanStatuses } from "@/src/core";
 import { Hint } from "@/components/ui/hint";
 import { useAppearance } from "@/components/settings/appearance";
-import { InteractionLayerOwner, useInteractionLayer } from "./interaction-layers";
+import { InteractionLayerOwner } from "./interaction-layers";
+import { PageSurfaceFrame, usePageSurfaceLayer } from "./page-surface-frame";
 
 /**
  * PLAN BLOCKS — the plan lives in the chat (wave 4): persisted
@@ -578,8 +579,8 @@ const POPUP_PAD = GLOW_REACH;
 // floor, zoom ceiling 4× for reading node titles closely.
 
 /**
- * The full plan, live: latest tree + statuses derived at click time. Esc,
- * backdrop click, or the X close it; drag pans, wheel zooms to the cursor,
+ * The full plan, live: latest tree + statuses derived at click time. Esc
+ * or the X closes it; drag pans, wheel zooms to the cursor,
  * the zoom floor is the fit (panning locks at it — nothing to move).
  *
  * SESSION-SCOPED since the chrome-melt wave (2026-09-19): it mounts
@@ -598,12 +599,14 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 	const statusOf = (id: string): PlanNodeStatus => (statuses ? derivedNodeStatus(statuses, id) : "upcoming");
 
 	const rootRef = useRef<HTMLDivElement>(null);
-	const layer = useInteractionLayer({
-		kind: "view", enabled: true, rootRef,
+	const layer = usePageSurfaceLayer({
+		enabled: true, rootRef,
 		onClose: () => { onClose(); return "closed"; },
 	});
 
 	// ── pan/zoom viewport (harvested semantics: fit floor = the default) ──
+	// The full canvas owns pan and fit. The close and zoom overlays don't
+	// take space from it.
 	const viewportRef = useRef<HTMLDivElement>(null);
 	const [size, setSize] = useState({ w: 0, h: 0 });
 	useEffect(() => {
@@ -650,20 +653,23 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 	}, [fitZoom, size, box]);
 
 	useEffect(() => {
-		const el = viewportRef.current;
-		if (!el) return;
+		// Listen on this frame to include the sibling corner X, without
+		// receiving wheel from other covers or portals.
+		const frame = rootRef.current;
+		const viewport = viewportRef.current;
+		if (!frame || !viewport) return;
 		const onWheel = (e: WheelEvent) => {
 			e.preventDefault();
 			const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
 			const factor = Math.exp(-dy * 0.0015);
-			const rect = el.getBoundingClientRect();
+			const rect = viewport.getBoundingClientRect();
 			setView((v) =>
 				zoomedGraphView(v, factor, fitZoom, { x: e.clientX - rect.left, y: e.clientY - rect.top }, box, size),
 			);
 			userAdjustedRef.current = true;
 		};
-		el.addEventListener("wheel", onWheel, { passive: false });
-		return () => el.removeEventListener("wheel", onWheel);
+		frame.addEventListener("wheel", onWheel, { passive: false });
+		return () => frame.removeEventListener("wheel", onWheel);
 	}, [fitZoom, box, size]);
 
 	// Smooth zoom: the transform eases between states (CSS retargets from the
@@ -726,40 +732,14 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 
 	return (
 		<InteractionLayerOwner.Provider value={layer.id}>
-		<div
-			ref={rootRef}
-			data-testid="plan-popup"
-			// SESSION-SCOPED (absolute, not fixed): the chat page mounts this
-			// INSIDE the session-area div — below the drag bar, right of the
-			// sidebar. 80% + blur: the transcript ghosts through.
-			className="pointer-events-auto absolute inset-0 z-40 flex flex-col lh-scrim p-4"
-			// Ranked inside the session's bounded view stack, below app modals.
-			style={{ zIndex: 100 + layer.order }}
-			role="region"
-			aria-label="The full plan"
-			onClick={(e) => {
-				if (e.target === e.currentTarget) onClose();
-			}}
-		>
-			<div className="mb-2 flex items-center gap-2">
-				<span className="text-sm font-medium">The plan</span>
-				<span className="text-xs text-muted-foreground">live — statuses derive from your check outcomes</span>
-				<Hint label="Close" binding="escape" side="left">
-<button
-					type="button"
-					onClick={onClose}
-					aria-label="Close"
-					data-testid="plan-popup-close"
-					className="ml-auto rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-				>
-					<XIcon className="size-4" />
-				</button>
-</Hint>
-			</div>
+		<PageSurfaceFrame ref={rootRef} data-testid="plan-popup" zIndex={layer.zIndex}
+			role="region" aria-label="The full plan"
+			cornerClose={{ onClose, testId: "plan-popup-close", wrap: button => <Hint label="Close" binding="escape" side="left">{button}</Hint> }}>
 			<div
 				ref={viewportRef}
+				data-plan-viewport=""
 				className={cn(
-					"relative min-h-0 flex-1 touch-none overflow-hidden rounded-xl border select-none",
+					"relative min-h-0 flex-1 touch-none overflow-hidden select-none",
 					atFloor ? "cursor-default" : "cursor-grab",
 				)}
 				onPointerDown={startDrag}
@@ -798,9 +778,9 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 							/>
 						</div>
 						<PlanLayoutProbe probe={plan.probe} />
-						<div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between p-2">
-							<span className="text-xs text-muted-foreground/60">Drag to pan · scroll to zoom</span>
-							<div className="flex gap-1">
+						<div className="pointer-events-none absolute inset-x-2 bottom-2 flex flex-wrap items-end justify-between gap-2">
+							<span className="min-w-0 text-xs text-muted-foreground/60">Drag to pan · scroll to zoom</span>
+							<div className="ml-auto flex max-w-full flex-wrap justify-end gap-1">
 								<Hint label="Zoom out" side="bottom">
 <button
 									type="button"
@@ -841,7 +821,7 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 					</div>
 				)}
 			</div>
-		</div>
+		</PageSurfaceFrame>
 		</InteractionLayerOwner.Provider>
 	);
 }

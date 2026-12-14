@@ -35,6 +35,7 @@ import {
 } from "react";
 import { BotIcon, CloudIcon, KeyIcon, KeyboardIcon, PaletteIcon, PuzzleIcon, SettingsIcon, WaypointsIcon, Clock3Icon } from "lucide-react";
 import { HostDialog } from "@/components/host-dialog";
+import { PluginIcon } from "@/components/plugin-icon";
 import { useInteractionLayers, type CloseOutcome } from "@/components/interaction-layers";
 import { useOptionalServerEvent } from "@/components/server-events";
 import {

@@ -13,10 +13,13 @@ import { CatalogOperationStatus } from "../components/settings/plugins/catalog.t
 import type { CommunityOffer, PluginFrontendModule, PluginInfo } from "../src/core/index.ts";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { installModalDom } from "./modal-dom.ts";
+import { chooseDropdown, dropdownMenu } from "./helpers/dropdown.ts";
+import { waitForPluginIcon } from "./helpers/plugin-icon.ts";
 
 function info(id: string, enabled = true): PluginInfo {
 	return { id, origin: id === "schema" ? "core" : "community", enabled, status: enabled ? "active" : "disabled", revision: "one", manifest: {
 		apiVersion: 1, id, name: `Plugin ${id}`, version: "1.0.0", minAppVersion: "0.3.7",
+		...(id === "schema" ? { icon: "pencil-ruler" } : id === "managed" ? { icon: "book-open" } : {}),
 		...(id === "backend" ? { backend: "backend.cjs" } : { main: "main.js" }),
 	} };
 }
@@ -27,7 +30,7 @@ it("catalog completion is reflected in plugin controls instead of a success bann
 	assert.match(renderToStaticMarkup(<CatalogOperationStatus operation={{ id: "fixture", phase: "error", message: "Failed" }} />), /role="alert"[^>]*>Failed/);
 });
 
-it("dedicated plugin settings pages cover schema/custom/empty/loading/error, deep links, and removal", async () => {
+it("dedicated plugin settings pages cover schema/custom/empty/loading/error, deep links, and removal", async t => {
 	const dom = parseHTML("<html><head></head><body><div id='root'></div></body></html>");
 	const keys = ["window", "self", "document", "HTMLElement", "Element", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
 	const saved = new Map(keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
@@ -35,10 +38,17 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 	let rejectCore!: (error: Error) => void;
 	const coreSettings = new Promise<Response>((_resolve, reject) => { rejectCore = reject; });
 	const listing = { id: "synthetic", name: "Synthetic", author: "Fixture", description: "Test listing", repository: "fixture/synthetic", releases: [] };
-	const offer: CommunityOffer = { listing, action: "Install", uninstallable: false, release: { version: "1.0.0", apiVersion: 1, minAppVersion: "0.7.0", publishedAt: "2026-10-01T00:00:00Z", tag: "v1.0.0", asset: "fixture.zip", sha256: "a".repeat(64), readme: { commit: "b".repeat(40), path: "docs/README.md" } } };
-	const installedOffer: CommunityOffer = { listing: { ...listing, id: "backend", name: "ZZ Backend" }, release: offer.release, action: null, uninstallable: false };
+	const offer: CommunityOffer = { listing: { ...listing, downloadCount: 1234 }, action: "Install", uninstallable: false, release: { version: "1.0.0", apiVersion: 1, minAppVersion: "0.7.0", publishedAt: "2026-10-01T00:00:00Z", tag: "v1.0.0", asset: "fixture.zip", sha256: "a".repeat(64), icon: "book-open", readme: { commit: "b".repeat(40), path: "docs/README.md" } } };
+	const installedOffer: CommunityOffer = { listing: { ...listing, id: "backend", name: "ZZ Backend", downloadCount: 0 }, release: { ...offer.release!, icon: "unknown-next-pack-icon" }, action: null, uninstallable: false };
 	const managedOffer: CommunityOffer = { listing: { ...listing, id: "managed", name: "ZZZ Managed" }, release: offer.release, action: null, uninstallable: true };
+	const unavailable = (id: string, name: string, downloadCount?: number): CommunityOffer => ({ listing: { ...listing, id, name, downloadCount }, release: null, action: null, uninstallable: false });
+	const popular = unavailable("popular", "Popular", 1234);
+	popular.listing.releases = [{ ...offer.release!, version: "2.0.0", minAppVersion: "1.0.0", tag: "v2.0.0", icon: "telescope" }];
+	const otherOffers = [unavailable("tie", "ZZ Backend", 0), unavailable("unknown", "Alpha unknown"), popular, unavailable("single", "One download", 1)];
 	let communityEnabled = true, catalogReads = 0, managedInstalled = true, catalogUnavailable = false;
+	let updateFailure = false, updateStaged = false, recoveryUnverified = false, automaticUpdates = false;
+	const updatePosts: unknown[] = [], preferenceWrites: unknown[] = [];
+	const pin = { version: "2.0.0", sha256: "c".repeat(64) };
 	const readmeReads: string[] = [];
 	let finishFirstReadme!: (response: Response) => void;
 	const firstReadme = new Promise<Response>(resolve => { finishFirstReadme = resolve; });
@@ -50,8 +60,25 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 	let replyToInstall!: (response: Response) => void;
 	const pendingInstall = new Promise<Response>(resolve => { replyToInstall = resolve; });
 	Object.assign(globalThis, { window: dom.window, self: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement, Element: dom.window.Element,
-		fetch: async (url: string) => {
-			if (url === "/api/plugin-catalog") { catalogReads++; if (catalogUnavailable) return Response.json({ error: "Catalog unavailable" }, { status: 503 }); return Response.json({ offers: [offer, installedOffer, { ...managedOffer, action: managedInstalled ? null : "Install", uninstallable: managedInstalled }] }); }
+		fetch: async (url: string, init?: RequestInit) => {
+			if (url.startsWith("/api/plugin-catalog/") && url.endsWith("/update")) {
+				if (url.includes("/managed/")) {
+					if (init?.method === "PUT") {
+						const preference = JSON.parse(String(init.body));
+						preferenceWrites.push(preference); automaticUpdates = preference.automaticUpdates;
+						return Response.json({ automaticUpdates });
+					}
+					if (init?.method === "POST") {
+						updatePosts.push(JSON.parse(String(init.body)));
+						if (updateFailure) return Response.json({ error: "Fixture package did not verify" }, { status: 409 });
+						updateStaged = true; return Response.json({ ok: true });
+					}
+					if (recoveryUnverified) return Response.json({ source: "unverified", version: null, failure: "Close all hosts before inspecting the retained staging folders and plugin build." });
+					return Response.json({ source: "catalog", version: "1.0.0", repository: "attested/managed", offer: pin, automaticUpdates, pending: updateStaged ? pin : undefined, suppressedVersion: updateStaged ? undefined : pin.version });
+				}
+				return Response.json({ source: url.includes("/backend/") ? "modified" : "manual", version: "1.0.0" });
+			}
+			if (url === "/api/plugin-catalog") { catalogReads++; if (catalogUnavailable) return Response.json({ error: "Catalog unavailable" }, { status: 503 }); return Response.json({ offers: [offer, ...otherOffers, installedOffer, { ...managedOffer, action: managedInstalled ? null : "Install", uninstallable: managedInstalled }] }); }
 			if (url.startsWith("/api/plugin-catalog/") && url.includes("?sha256=")) {
 				readmeReads.push(url);
 				if (readmeReads.length === 1) return firstReadme;
@@ -127,6 +154,9 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		await act(async () => { root.render(shell(<SettingsDialogBody initialSection="plugin:schema" onClose={() => {}} />)); });
 		assert.ok(page()?.textContent?.includes("Feature enabled"), "deep link renders while core settings are pending");
 		assert.ok(removedKeys.includes("learnharness.pluginTrustWarningDismissed"));
+		const updateBlock = () => page()?.querySelector('[data-testid="plugin-update-settings"]');
+		assert.equal(updateBlock()?.textContent, "Version 1.0.0", "Core only gets the installed version");
+		assert.ok(page()?.textContent?.indexOf("Version 1.0.0")! < page()?.textContent?.indexOf("Feature enabled")!, "host details precede author settings");
 		const nav = document.querySelector('[data-testid="settings-nav"]')!;
 		assert.deepEqual([...nav.querySelectorAll("button")].map(button => button.textContent), ["Providers", "Agent", "Appearance", "Graph", "Study time", "Keyboard", "Sync", "Plugins", "General"], "one Plugins entry sits right before General");
 		assert.equal(nav.querySelectorAll("svg").length, 9);

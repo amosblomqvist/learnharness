@@ -20,6 +20,7 @@ import { createPluginUiStore, PluginUiHost } from "../components/plugin-ui-host"
 import { installModalDom } from "./modal-dom";
 import { ReadingThinkingField } from "../components/reading-thinking.tsx";
 import { SessionFind } from "../components/session-find.tsx";
+import { rightPanelState } from "../components/right-panel-state.ts";
 
 let root: Root | undefined;
 let cleanup: (() => void) | undefined;
@@ -219,17 +220,28 @@ it("a walked native question coexists with focused plugin controls without steal
 			assert.equal((await f.key(control, " ")).defaultPrevented, false, id);
 			if (id !== "checkbox") await act(async () => control.click());
 		}
-		for (const id of ["range", "select"]) {
-			const control = get(`plugin-${id}`).querySelector<HTMLElement>("input,select")!; control.focus();
-			for (const command of ["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"]) assert.equal((await f.key(control, command)).defaultPrevented, false, `${id}: ${command}`);
-		}
+		const range = get("plugin-range").querySelector("input")!; range.focus();
+		for (const command of ["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"]) assert.equal((await f.key(range, command)).defaultPrevented, false, command);
+		const select = get("plugin-select").querySelector<HTMLButtonElement>("button[data-thin-select]")!;
+		select.focus();
+		for (const command of [" ", "ArrowLeft", "ArrowRight"]) assert.equal((await f.key(select, command)).defaultPrevented, false, command);
+		assert.equal((await f.key(select, "ArrowDown")).defaultPrevented, true);
+		const popup = document.getElementById(select.getAttribute("aria-controls")!)!;
+		assert.equal(document.activeElement, popup);
+		await f.key(popup, "End");
+		const option = document.activeElement as HTMLButtonElement;
+		assert.equal(option.getAttribute("role"), "menuitemradio");
+		await f.key(option, " "); // Linkedom does not synthesize the native button click.
+		await act(async () => option.click());
+		assert.equal(document.activeElement, select);
+		assert.equal(select.getAttribute("aria-expanded"), "false");
 		const confidence = get("plugin-confidence").querySelector<HTMLElement>("input")!; confidence.focus();
 		await f.key(confidence, "ArrowRight"); assert.equal(changes.at(-1), 70);
 		const segment = get("plugin-segments").querySelector<HTMLElement>("button")!; segment.focus();
 		await f.key(segment, "ArrowRight"); assert.equal(changes.at(-1), "b");
 		assert.equal(nativeRow.getAttribute("aria-checked"), "false"); assert.equal(nativeConfidence.getAttribute("aria-valuetext"), before);
-		// Number hints and shortcuts are exclusively the native dock's feature.
-		assert.equal(nativeRow.querySelector("kbd")?.textContent, "1");
+		// Neither presentation displays number hints; the shortcut still belongs to the native dock.
+		assert.equal(nativeRow.querySelector("kbd"), null);
 		assert.equal(get("plugin-options").querySelector("kbd"), null);
 		const beforeDigits = changes.length;
 		for (const id of ["options", "toggle", "select", "range", "confidence", "segments", "disclosure", "checkbox", "number", "textarea"]) {
@@ -251,6 +263,43 @@ it("a walked native question coexists with focused plugin controls without steal
 		assert.equal((await f.key(arbitrary, "ArrowDown")).defaultPrevented, true);
 	} finally { await act(async () => scope.abort()); }
 });
+
+for (const [source, command] of [["SDK", "Enter"], ["schema", " "], ["schema", "1"]] as const) {
+	it(`the ${source} dropdown keeps ${JSON.stringify(command)} out of a live native question`, async () => {
+		const f = fixture(true), store = createPluginUiStore(), scope = new AbortController();
+		const ui = store.createUi({ signal: scope.signal }), options = { signal: scope.signal };
+		let submits = 0;
+		await f.render(<><QuestionDock toolName="quiz" toolCallId="q" input={{ question: "Pick", options: [{ label: "Yes", value: "yes" }, { label: "No", value: "no" }], correctAnswer: "yes", explanation: "Yes" }} expanded onExpand={() => {}} onSubmit={() => { submits++; }} dictationClaim={false} />
+			<div data-testid="dropdown-target" /><PluginUiHost store={store} /></>);
+		try {
+			const props = { label: "Choice", value: "a", options: [{ value: "a", label: "Alpha" }, { value: "b", label: "Beta" }], onChange() {} };
+			const target = get("dropdown-target"), nativeRow = get("question-dock").querySelector('[data-kbdrow="0"]')!;
+			await act(async () => {
+				if (source === "SDK") ui.mountSelect(target, props, options);
+				else ui.mountSettingsRows(target, { rows: [{ ...props, type: "dropdown", key: "choice" }] }, options);
+			});
+			await f.key(document.body, "ArrowDown");
+			if (command === "Enter") await f.key(document.body, " "); // selected and submittable
+			const selection = command === "Enter" ? "true" : "false";
+			assert.equal(nativeRow.getAttribute("aria-checked"), selection);
+			const trigger = target.querySelector<HTMLButtonElement>("button[data-thin-select]")!;
+			trigger.focus();
+			const event = await f.key(trigger, command);
+			assert.equal(submits, 0, "the dock must not submit its draft");
+			assert.equal(nativeRow.getAttribute("aria-checked"), selection, "the dock must not select a walked row");
+			assert.equal(event.defaultPrevented, false, "the dock must not swallow native button activation");
+			if (command !== "1") {
+				await act(async () => trigger.click()); // native activation is covered in Chromium
+				const menu = document.getElementById(trigger.getAttribute("aria-controls")!)!;
+				assert.equal(document.activeElement, menu);
+				await f.key(menu, "ArrowDown");
+				for (const key of ["Enter", " ", "1", "ArrowRight"]) await f.key(document.activeElement!, key);
+				assert.equal(submits, 0);
+				assert.equal(nativeRow.getAttribute("aria-checked"), selection);
+			} else assert.equal(trigger.getAttribute("aria-expanded"), "false");
+		} finally { await act(async () => scope.abort()); }
+	});
+}
 
 it("ReadingThinking intentionally claims Escape even with no callback, without closing its containing modal", async () => {
 	const f = fixture();
@@ -303,4 +352,87 @@ it("legacy unprovided scopes ignore their containing dialog, but reject hidden f
 	assert.equal(isInteractionScopeEligible(get("own")), false);
 	modal.hidden = true; assert.equal(isInteractionScopeEligible(get("own")), true);
 	get("own").hidden = true; assert.equal(isInteractionScopeEligible(get("own")), false);
+});
+
+it("panel keys are local to the active companion; hidden origins never claim main submit, Tab, dictation or Escape", async () => {
+	const f = fixture(), calls = { submits: 0, fields: 0, dictation: 0, plugin: 0, closes: 0, aborts: 0, sidebar: 0 };
+	function Main() {
+		const scope = useRef<HTMLDivElement>(null);
+		useEnterSubmits(() => { calls.submits++; }, scope);
+		return <div ref={scope} data-testid="main" tabIndex={-1} />;
+	}
+	await f.render(<><Shortcuts /><Main /><aside data-right-panel="" data-testid="panel"><div data-right-panel-entry="" data-testid="first" tabIndex={-1} /><div data-right-panel-entry="" data-testid="second" tabIndex={-1} /></aside></>);
+	const state = rightPanelState(get("panel"), f.controller());
+	state.add({ id: "first", title: "First", root: get("first"), opener: get("main"), close() { calls.closes++; } });
+	state.add({ id: "second", title: "Second", root: get("second"), opener: get("main"), close() { calls.closes++; } });
+	const off = claimPluginInputFocus(get("second"), { toggleDictation: () => { calls.plugin++; } });
+	const listeners = { "lh:kbd-cycle-fields": () => { calls.fields++; }, "lh:kbd-toggle-dictation": () => { calls.dictation++; }, "lh:kbd-abort-turn": () => { calls.aborts++; }, "lh:kbd-toggle-sidebar": () => { calls.sidebar++; } };
+	for (const [event, listener] of Object.entries(listeners)) window.addEventListener(event, listener);
+	try {
+		get("second").focus();
+		await f.key(get("second"), "Enter"); await f.key(get("second"), "Tab"); await f.key(get("second"), "d", { ctrlKey: true });
+		assert.deepEqual(calls, { submits: 0, fields: 0, dictation: 0, plugin: 1, closes: 0, aborts: 0, sidebar: 0 });
+		await f.key(get("first"), "d", { ctrlKey: true }); await f.key(get("first"), "Escape");
+		assert.equal(calls.plugin, 1); assert.equal(calls.closes, 0);
+		await f.key(get("second"), "Escape"); assert.equal(calls.closes, 1); assert.equal(calls.aborts, 0);
+		await f.key(get("second"), "b", { ctrlKey: true }); assert.equal(calls.sidebar, 1, "global app navigation stays available");
+		get("main").focus(); await f.key(get("main"), "Enter"); await f.key(get("main"), "Tab"); await f.key(get("main"), "d", { ctrlKey: true });
+		assert.deepEqual(calls, { submits: 1, fields: 1, dictation: 1, plugin: 1, closes: 1, aborts: 0, sidebar: 1 });
+	} finally {
+		off(); for (const [event, listener] of Object.entries(listeners)) window.removeEventListener(event, listener);
+	}
+});
+
+it("a covered main popup cannot intercept companion Tab or Escape in the document keyboard route", async () => {
+	const f = fixture(); let panelCloses = 0, popupCloses = 0;
+	await f.render(<><Shortcuts /><div data-page-frame=""><main data-page-main-body="">
+		<div data-testid="older"><button data-testid="anchor"/><div data-testid="main-popup" /></div>
+		<div data-testid="cover" />
+	</main><aside data-right-panel="" data-testid="panel"><div data-right-panel-entry="" data-testid="entry"><input data-testid="first" tabIndex={0} /><input data-testid="second" tabIndex={0} /></div></aside></div></>);
+	for (const node of [get("first"), get("second")]) Object.defineProperty(node, "tabIndex", { value: 0 });
+	const controller = f.controller(), state = rightPanelState(get("panel"), controller);
+	state.add({ id: "entry", title: "Entry", root: get("entry"), opener: null, close() { panelCloses++; } });
+	const retireOlder = f.addLayer("older", "view", get("older"));
+	const retirePopup = controller.register({ id: "old-menu", kind: "popup", ownerId: "older", rootRef: { current: get("main-popup") }, anchorRef: { current: get("anchor") }, onClose() { popupCloses++; return "blocked"; } });
+	assert.equal(controller.getTopLayerFor(get("first"))?.id, "old-menu");
+	const retireCover = f.addLayer("cover", "view", get("cover"));
+	get("older").setAttribute("inert", "");
+	try {
+		get("first").focus();
+		await f.key(get("first"), "Tab", { target: get("first") });
+		assert.equal(f.focus(), get("second"));
+		await f.key(get("second"), "Escape", { target: get("second") });
+		assert.equal(panelCloses, 1); assert.equal(popupCloses, 0);
+	} finally { retireCover(); retirePopup(); retireOlder(); }
+});
+
+it("focused right-panel traversal wraps locally, honors host input thinking, and Ctrl+Tab selects only companion tabs", async () => {
+	const f = fixture(); let fields = 0, thinking = 0;
+	await f.render(<><Shortcuts /><input data-testid="outside" /><aside id="fixture-panel" data-right-panel="" data-testid="panel">
+		<button data-testid="resize" tabIndex={0} />
+		<button data-testid="tab-one" data-right-panel-tab="one" id="fixture-panel-tab-one" tabIndex={-1} />
+		<button data-testid="tab-two" data-right-panel-tab="two" id="fixture-panel-tab-two" tabIndex={0} />
+		<div data-right-panel-entry="" data-testid="one" tabIndex={-1}><button data-testid="one-control" tabIndex={0} /></div>
+		<div data-right-panel-entry="" data-testid="two" tabIndex={-1}><input data-testid="input" tabIndex={0} /><button disabled tabIndex={0} /><button data-testid="last" tabIndex={0} /></div>
+	</aside></>);
+	// linkedom reports -1 even for explicit tabindex="0"; exercise the browser contract.
+	for (const node of get("panel").querySelectorAll<HTMLElement>("[tabindex]")) Object.defineProperty(node, "tabIndex", { get: () => Number(node.getAttribute("tabindex")) });
+	const state = rightPanelState(get("panel"), f.controller());
+	for (const id of ["one", "two"]) state.add({ id, title: id, root: get(id), opener: get("outside"), close() {} });
+	const off = claimPluginInputFocus(get("input"), { cycleThinking: () => { thinking++; } });
+	const onFields = () => { fields++; }; window.addEventListener("lh:kbd-cycle-fields", onFields);
+	try {
+		const focused = () => f.focus().dataset.testid;
+		get("resize").focus(); await f.key(get("resize"), "Tab"); assert.equal(focused(), "tab-two");
+		await f.key(get("tab-two"), "Tab"); assert.equal(focused(), "input");
+		await f.key(get("input"), "Tab", { shiftKey: true }); assert.equal(thinking, 1); assert.equal(focused(), "input");
+		await f.key(get("input"), "Tab"); assert.equal(focused(), "last", "skip disabled and inactive controls");
+		await f.key(get("last"), "Tab"); assert.equal(focused(), "resize", "wrap without entering main");
+		await f.key(get("resize"), "Tab", { shiftKey: true }); assert.equal(focused(), "last");
+		await f.key(get("last"), "Tab", { ctrlKey: true }); assert.equal(state.getSnapshot().active, "one"); assert.equal(focused(), "one");
+		await f.key(get("one"), "Tab", { ctrlKey: true, shiftKey: true }); assert.equal(state.getSnapshot().active, "two"); assert.equal(focused(), "two");
+		assert.equal(fields, 0);
+		get("outside").focus(); await f.key(get("outside"), "Tab", { ctrlKey: true }); assert.equal(state.getSnapshot().active, "two");
+		await f.key(get("outside"), "Tab"); assert.equal(fields, 1, "main field cycle remains unchanged");
+	} finally { off(); window.removeEventListener("lh:kbd-cycle-fields", onFields); }
 });

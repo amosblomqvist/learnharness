@@ -501,10 +501,8 @@ function StyleEditorDialog({ editor, styles, onClose, onSaved }: {
 				<div className="flex flex-wrap items-center gap-x-4 gap-y-2">
 					<label className="flex items-center gap-2 font-ui text-xs text-muted-foreground">
 						Start from
-						<ThinSelect value={startFrom} ariaLabel="Start from" testid="teaching-style-start-from" disabled={disabled} onChange={requestStartFrom}>
-							<option value="">Empty</option>
-							{styles.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-						</ThinSelect>
+						<ThinSelect value={startFrom} ariaLabel="Start from" testid="teaching-style-start-from" disabled={disabled} onChange={requestStartFrom}
+							options={[{ value: "", label: "Empty" }, ...styles.map((s) => ({ value: s.id, label: s.name }))]} />
 					</label>
 					<label className="flex cursor-pointer items-center gap-2 font-ui text-xs text-foreground">
 						<input type="checkbox" data-testid="teaching-style-base" checked={base} disabled={disabled} onChange={(e) => setBase(e.target.checked)} className="size-4 accent-primary" />

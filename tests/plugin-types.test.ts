@@ -22,7 +22,7 @@ const FIXTURES: readonly ContractFixture[] = [
 			assert.equal(fs.existsSync(path.join(output, "src", "server")), false, "No server implementation is part of the API tree");
 		},
 		source: `
-import type { PluginBackendContext, PluginFrontendContext, PluginActionShortcut, PluginAgentTool, PluginMarkdownProps, PluginBadgeProps, GraphNode, GraphSnapshot } from "./api/index.d.ts";
+import type { PluginBackendContext, PluginFrontendContext, PluginActionShortcut, PluginSelection, PluginSelectionAction, PluginAgentTool, PluginMarkdownProps, PluginBadgeProps, GraphNode, GraphSnapshot } from "./api/index.d.ts";
 declare const backend: PluginBackendContext;
 declare const frontend: PluginFrontendContext;
 declare const container: HTMLElement;
@@ -101,6 +101,31 @@ frontend.registerAction({ id:"draw", name:"Draw", shortcut, run(context) {
   }
 } });
 frontend.registerAction({ id:"global", name:"Global", shortcut: { scope:"app" }, run() {} });
+frontend.placeAction({ id:"legacy-placement", actionId:"global", location:"sidebar" });
+const selectionAction: PluginSelectionAction = {
+  id:"inspect", name:"Inspect", visible: selection => selection.kind === "teaching",
+  disabledLabel: selection => selection.text.length > 200 ? "Shorten selection" : null,
+  async run(selection: PluginSelection) {
+    const id: string = selection.source.messageId;
+    await frontend.call("inspect", { id, text: selection.text, selector: selection.selector });
+    if (selection.signal.aborted) return;
+    frontend.ui.openSidePanel(selection.surfaceTarget, { title:"Inspect", content: container }, { signal: selection.signal });
+    // @ts-expect-error No live DOM selection range.
+    selection.range;
+    // @ts-expect-error Quote metadata is readonly.
+    selection.selector.start = 0;
+    // @ts-expect-error Source identity is readonly.
+    selection.source.messageId = "different";
+    // @ts-expect-error No wholesale session view in the selection contract.
+    selection.view;
+  }
+};
+const unregisterSelection = frontend.registerSelectionAction(selectionAction);
+frontend.refreshActions(); unregisterSelection();
+// @ts-expect-error Selection predicates must be synchronous.
+frontend.registerSelectionAction({ id:"bad", name:"Bad", visible:async () => true, run() {} });
+// @ts-expect-error No result-controlled keep-open behavior.
+frontend.registerSelectionAction({ id:"bad", name:"Bad", run: () => false });
 // @ts-expect-error No implicit global scope.
 const missingScope: PluginActionShortcut = { defaultBinding:"mod+j" };
 // @ts-expect-error Only native session kinds are accepted.

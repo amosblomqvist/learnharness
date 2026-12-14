@@ -15,7 +15,7 @@ export const pluginInfo = (id = "fixture", origin: PluginInfo["origin"] = "commu
 });
 
 /** In-memory plugins/fetch only: never opens a real data directory or provider. */
-export async function mountPluginChrome(frontend: PluginFrontendModule, children: ReactNode, { strictMode = false, pathname = "/plugins/fixture/overview", fetch: fixtureFetch = async () => { throw new Error("No real requests in chrome fixtures"); }, prepareDom, origin = "community" }: { origin?: PluginInfo["origin"]; strictMode?: boolean; pathname?: string; fetch?: typeof globalThis.fetch; prepareDom?: (dom: ReturnType<typeof parseHTML>) => void | (() => void) } = {}) {
+export async function mountPluginChrome(frontend: PluginFrontendModule, children: ReactNode, { strictMode = false, pathname = "/plugins/fixture/overview", fetch: fixtureFetch = async () => { throw new Error("No real requests in chrome fixtures"); }, catalogFetch, prepareDom, origin = "community" }: { origin?: PluginInfo["origin"]; strictMode?: boolean; pathname?: string; fetch?: typeof globalThis.fetch; catalogFetch?: typeof globalThis.fetch; prepareDom?: (dom: ReturnType<typeof parseHTML>) => void | (() => void) } = {}) {
 	const dom = parseHTML("<html><head></head><body><div id='root'></div></body></html>");
 	const globals = {
 		window: dom.window, self: dom.window, document: dom.document, innerWidth: 900, innerHeight: 700,
@@ -54,7 +54,7 @@ export async function mountPluginChrome(frontend: PluginFrontendModule, children
 	};
 	const restorePreparedDom = prepareDom?.(dom);
 	const owner = createPluginWindowOwner({
-		fetch: async () => Response.json({ plugins: [pluginInfo("fixture", origin)], directory: "/in-memory-plugins" }),
+		fetch: catalogFetch ?? (async () => Response.json({ plugins: [pluginInfo("fixture", origin)], directory: "/in-memory-plugins" })),
 		importModule: async () => frontend, pathname: () => pathname, navigate() {},
 	});
 	window.__lhPluginWindow = owner;

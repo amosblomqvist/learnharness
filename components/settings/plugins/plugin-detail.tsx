@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { HostDialog } from "@/components/host-dialog";
+import { PluginIcon } from "@/components/plugin-icon";
 import type { FrontendPlugin } from "@/components/plugin-manager";
 import { PluginMountPoint, usePlugins } from "@/components/plugins";
 import { PluginSettingsRows } from "@/components/plugin-ui-host";
@@ -28,7 +29,10 @@ export function PluginDetail({ plugin, onEntryPointChange }: {
 	const { restricted } = useRestrictedMode();
 	const locked = community && restricted;
 	return <section data-testid={`section-plugin-${info.id}`} className="px-6 py-5">
-		<h2 tabIndex={-1} className="break-words font-title text-2xl tracking-tight outline-none">{name}</h2>
+		<h2 tabIndex={-1} className="flex items-center gap-2 font-title text-2xl tracking-tight outline-none">
+			<PluginIcon name={info.manifest?.icon} className="size-5 shrink-0 text-muted-foreground" />
+			<span className="min-w-0 break-words">{name}</span>
+		</h2>
 		{(meta || !community) && <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground" data-testid="plugin-detail-meta">
 			{meta && <span>{meta}</span>}
 			{!community && <BuiltInBadge />}

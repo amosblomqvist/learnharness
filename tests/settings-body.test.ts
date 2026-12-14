@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
 	parseAgentSettingsBody,
+	parseAntigravitySettingsBody,
 	parseModelsSettingsBody,
 	parseAppearanceSettingsBody,
 	parseGeneralSettingsBody,
@@ -251,6 +252,15 @@ describe("parseCompactionSettingsBody (owner round 14)", () => {
 		const r = parseCompactionSettingsBody({ thresholdTokens: "big" });
 		assert.ok(!r.ok);
 		assert.match(r.error ?? "", /must be a number/);
+	});
+});
+
+describe("parseAntigravitySettingsBody", () => {
+	it("is an explicit opt-in and accepts only a boolean", () => {
+		assert.deepEqual(parseAntigravitySettingsBody({}), { ok: true, settings: {} });
+		assert.deepEqual(parseAntigravitySettingsBody({ enabled: true }), { ok: true, settings: { enabled: true } });
+		assert.deepEqual(parseAntigravitySettingsBody({ enabled: false }), { ok: true, settings: { enabled: false } });
+		assert.equal(parseAntigravitySettingsBody({ enabled: "true" }).ok, false);
 	});
 });
 
