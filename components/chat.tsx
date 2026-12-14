@@ -73,7 +73,7 @@ import {
 	type LhMessage,
 	type ModelSlotName,
 } from "@/src/core";
-import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
+import { PlanBlock, PlanPopup, SessionPlanPopup, latestTree } from "@/components/plan-block";
 import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
@@ -501,7 +501,7 @@ export function Chat({
 				abortAsk: abortAskRef.current !== null,
 				sideThread: sideThreadOpenRef.current && isInteractionScopeEligible(rightPanelRef.current?.querySelector<HTMLElement>('[data-testid="side-thread"]') ?? sessionFindScopeRef.current?.querySelector<HTMLElement>('[data-testid="side-thread"]') ?? null, controller),
 				mermaidFocus: mermaidFocusRef.current !== null || figureFocusRef.current !== null,
-				planOpen: planOpenRef.current,
+				planOpen: planOpenRef.current && !planDocked.current,
 				setupOpen: setupOpenRef.current,
 				pending: pendingRef.current !== null || pluginQuestion !== null,
 				problem: activeProblemRef.current !== null,
@@ -512,7 +512,7 @@ export function Chat({
 			else if (target === "problem") setAbortAsk("problem");
 			else if (target === "turn") setAbortAsk("turn");
 			else if (target === "mermaid") setMermaidFocus(null);
-			else if (target === "plan") setPlanOpen(false);
+			else if (target === "plan") setPlanOpening(null);
 			// setup closes itself; null = nothing to do — both claimed.
 		};
 		window.addEventListener("lh:kbd-abort-turn", onAbort);
@@ -1332,7 +1332,14 @@ export function Chat({
 
 	// The live plan popup (wave 4): opened by any transcript plan block, the
 	// top-bar plan chip, and the dock band's marginalia.
-	const [planOpen, setPlanOpen] = useState(false);
+	const [planOpening, setPlanOpening] = useState<{ target: typeof surfaceTarget } | null>(null);
+	// Activity can retain this Chat instance; the old live Plan must not
+	// revive when the session re-enters with a different page target.
+	const planOpen = planOpening !== null && planOpening.target === surfaceTarget;
+	const openPlan = () => setPlanOpening({ target: surfaceTarget });
+	const planDocked = useRef(false);
+	const closePlan = useCallback(() => { planDocked.current = false; setPlanOpening(null); }, []);
+	const onPlanDockChange = useCallback((docked: boolean) => { planDocked.current = docked; }, []);
 	// Real plan presence — gates the marginalia's clickable flank. A JSX
 	// element is always truthy; gating on the node alone mounted a phantom
 	// (invisible, clickable) button in the bottom-right whenever a question
@@ -1373,8 +1380,8 @@ export function Chat({
 		const step = planTeachingSteps?.get(nodeId);
 		if (step) return { href: `#${encodeURIComponent(messageAnchorId(step))}`, label: "Go to teaching step" };
 	};
-	const followPlanNode = (href: string) => {
-		setPlanOpen(false);
+	const followPlanNode = (href: string, docked: boolean) => {
+		if (!docked) closePlan();
 		if (window.location.hash === href) window.dispatchEvent(new HashChangeEvent("hashchange"));
 		else window.location.hash = href;
 	};
@@ -1892,7 +1899,7 @@ export function Chat({
 								aria-expanded={planOpen}
 								onClick={(e) => {
 									blurAfterPointerClick(e);
-									setPlanOpen((open) => !open);
+									if (planOpen) closePlan(); else openPlan();
 								}}
 								className={cn(
 									"lh-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium uppercase tracking-wide transition-colors",
@@ -2127,7 +2134,7 @@ export function Chat({
 															<PlanBlock
 																key={pi}
 																data={part.data as PlanBlockData}
-																onOpen={() => setPlanOpen(true)}
+																onOpen={openPlan}
 															/>
 														);
 													case "tool-quiz":
@@ -2266,7 +2273,7 @@ export function Chat({
 					chatId={chatId}
 					onModelChange={recordSelectedModel}
 					plan={hasPlan ? <PlanMarginalia messages={messages} /> : undefined}
-					onOpenPlan={() => setPlanOpen(true)}
+					onOpenPlan={openPlan}
 					requiresReveal={requiresReveal}
 					readingThinking={readingThinkingSeed.value}
 					readingThinkingRevision={readingThinkingSeed.revision}
@@ -2378,7 +2385,9 @@ export function Chat({
 						onClose={() => setFigureFocus(null)}
 					/>
 				)}
-				{planOpen && <PlanPopup messages={messages} onClose={() => setPlanOpen(false)} nodeLink={planNodeLink} onFollowNode={followPlanNode} />}
+				{planOpen && (surfaceTarget
+					? <SessionPlanPopup pageTarget={surfaceTarget} messages={messages} onClose={closePlan} nodeLink={planNodeLink} onFollowNode={followPlanNode} onDockChange={onPlanDockChange} />
+					: <PlanPopup messages={messages} onClose={closePlan} nodeLink={planNodeLink} onFollowNode={followPlanNode} />)}
 				<SelectionToolbar viewport={transcriptElement} pageTarget={surfaceTarget} actions={selectionActions} />
 				{citationEdit && (
 					<CitationCommentPopover

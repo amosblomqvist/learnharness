@@ -1,0 +1,171 @@
+"use client";
+
+import { useSyncExternalStore } from "react";
+import { FloatingPinButton } from "./floating-window";
+import { isInteractionElementVisible, type InteractionLayer } from "./interaction-layers";
+import type { SurfaceBoundary } from "./plugin-surface-targets";
+
+let serial = 0;
+const subscribeEmpty = () => () => {};
+const off = () => false;
+
+function moveConnected(node: HTMLElement, destination: HTMLElement) {
+	const move = (destination as HTMLElement & { moveBefore?: (node: Node, before: Node | null) => void }).moveBefore;
+	// Use a normal move only when the primitive is absent, not when a stale
+	// or otherwise invalid state-preserving move throws.
+	if (typeof move === "function") move.call(destination, node, null);
+	else destination.appendChild(node);
+}
+
+/** Private to page-body covers and floating windows. The moving node is a
+ * portal target, never a DOM element React expects to remove from its JSX parent. */
+export function createDockablePageWidget({ boundary, target, original, signal, opener, title, close, report, expirePopups }: {
+	boundary: SurfaceBoundary;
+	target: HTMLElement;
+	original: HTMLElement;
+	signal: AbortSignal;
+	opener: HTMLElement | null;
+	title(): string;
+	close(): void;
+	report(error: unknown): void;
+	expirePopups?: (roots: readonly HTMLElement[]) => void;
+}) {
+	const panel = boundary.rightPanel;
+	const slot = panel?.region.querySelector<HTMLElement>("[data-right-panel-mounts]");
+	if (!panel || !slot) return undefined;
+	const controller = boundary.controller, doc = target.ownerDocument;
+	const id = `pinned-widget-${++serial}`;
+	const listeners = new Set<() => void>();
+	let entry: HTMLElement | null = null;
+	let disposed = false, moving = false;
+	let remembered: HTMLElement | null = null;
+	let restore: ((fallback: () => void) => void) | undefined;
+	const live = () => !disposed && !signal.aborted && !boundary.signal.aborted && original.isConnected && slot.isConnected &&
+		panel.getPageLifetime() === boundary.signal && panel.region.parentElement === boundary.frame && panel.region.contains(slot) &&
+		boundary.body.contains(original);
+	const remember = (event: FocusEvent) => {
+		const element = event.target as HTMLElement | null;
+		if (element?.closest && !element.closest("[data-page-widget-pin], [data-page-surface-corner-close], [data-floating-window-close]")) remembered = element;
+	};
+	target.addEventListener("focusin", remember);
+
+	const retireChildren = () => {
+		const layers = controller.getSnapshot();
+		const anchorsInside = (layer: InteractionLayer, seen = new Set<InteractionLayer>()): boolean => {
+			if (seen.has(layer)) return false;
+			seen.add(layer);
+			const anchor = layer.anchorRef?.current;
+			if (anchor && target.contains(anchor)) return true;
+			const owner = controller.ownerOf(anchor ?? null) ?? (layer.ownerId ? controller.getLayer(layer.ownerId) : undefined);
+			return !!owner && anchorsInside(owner, seen);
+		};
+		const children = layers.filter(layer => (layer.kind === "popup" || layer.rootRef.current?.hasAttribute("data-plugin-knowledge-picker-pane")) && anchorsInside(layer));
+		const roots = children.flatMap(layer => layer.rootRef.current ?? []);
+		expirePopups?.([target, ...roots]);
+		for (const layer of children.reverse()) if (controller.getLayer(layer.id) === layer) controller.requestClose(layer.id, "dismiss");
+	};
+	const capture = () => {
+		const active = doc.activeElement as HTMLElement | null;
+		const revision = controller.getFocusRevision();
+		const knownLayers = controller.getSnapshot();
+		const inside = !!active && target.contains(active);
+		const candidate = inside && !active?.closest("[data-page-widget-pin]") ? active : remembered;
+		const field = inside && (active?.tagName === "TEXTAREA" || active?.tagName === "INPUT") ? active as HTMLTextAreaElement | HTMLInputElement : null;
+		const textRange = field && field.selectionStart !== null && field.selectionEnd !== null
+			? [field.selectionStart, field.selectionEnd, field.selectionDirection ?? undefined] as const : undefined;
+		const selection = inside && active?.isContentEditable ? doc.getSelection?.() : null;
+		const endpoints = selection?.anchorNode && selection.focusNode && active?.contains(selection.anchorNode) && active.contains(selection.focusNode)
+			? [selection.anchorNode, selection.anchorOffset, selection.focusNode, selection.focusOffset] as const : undefined;
+		const scroll = [target, ...target.querySelectorAll<HTMLElement>("*")].flatMap(element => element.scrollTop || element.scrollLeft
+			? [{ element, x: element.scrollLeft, y: element.scrollTop }] : []);
+		return (fallback: () => void) => {
+			if (!live()) return;
+			const now = doc.activeElement;
+			const authority = !controller.getActiveModal() && controller.getFocusRevision() === revision &&
+				(now === active || now === doc.body || !now) &&
+				!controller.getSnapshot().some(layer => !knownLayers.includes(layer) && !target.contains(layer.rootRef.current));
+			if (authority) {
+				if (candidate && target.contains(candidate) && controller.isElementEligible(candidate)) {
+					if (candidate !== now) candidate.focus({ preventScroll: true });
+				} else fallback();
+				if (active && doc.activeElement === active && controller.isElementEligible(active)) {
+					if (field && textRange) {
+						try { field.setSelectionRange(...textRange); } catch { /* The field type changed. */ }
+					} else if (endpoints && selection && active.contains(endpoints[0]) && active.contains(endpoints[2])) {
+						// Chromium can keep focus but collapse the DOM Selection. Do
+						// not touch other editors' selections or iframe ranges.
+						try { selection.setBaseAndExtent(...endpoints); } catch { /* Endpoints changed during the move. */ }
+					}
+				}
+			}
+			for (const { element, x, y } of scroll) if (target.contains(element)) { element.scrollLeft = x; element.scrollTop = y; }
+		};
+	};
+	const emit = () => { for (const listener of listeners) listener(); };
+	const canMove = (pin: boolean) => live() && !controller.getActiveModal() && (pin
+		? !entry && panel.canPresentPin(boundary.signal) && target.parentElement === original && isInteractionElementVisible(target)
+		: !!entry && panel.getSnapshot().active === id && panel.getSnapshot().visible && target.parentElement === entry);
+	const transition = (pin: boolean) => {
+		if (moving || !canMove(pin)) return;
+		moving = true;
+		try {
+			const finish = capture();
+			retireChildren();
+			if (!canMove(pin)) return;
+			if (pin) {
+				const root = doc.createElement("div");
+				root.dataset.rightPanelEntry = "";
+				root.tabIndex = -1;
+				root.className = "relative flex min-h-0 min-w-0 flex-1 flex-col outline-none";
+				slot.append(root);
+				try {
+					if (!panel.attachPin({ id, title: title(), root, opener, close, unpin: () => transition(false) }, boundary.signal) || !canMove(true) || root.parentElement !== slot) return;
+					moveConnected(target, root);
+					entry = root;
+				} finally { if (entry !== root) { panel.remove(id, false); root.remove(); } }
+			} else {
+				const root = entry!;
+				moveConnected(target, original);
+				entry = null;
+				panel.remove(id, false);
+				root.remove();
+			}
+			restore = finish;
+			emit();
+		} catch (error) { report(error); }
+		finally { moving = false; }
+	};
+	return {
+		getSnapshot: () => !!entry,
+		subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+		subscribeCapacity: panel.subscribe,
+		available: () => live() && panel.canPresentPin(boundary.signal),
+		pin: () => transition(true),
+		updateTitle(next: string) { if (entry) panel.update(id, next); },
+		restoreFocus(focusOriginal: () => void) {
+			const next = restore; restore = undefined;
+			next?.(() => {
+				if (!entry) focusOriginal();
+				else if (controller.isElementEligible(entry)) entry.focus({ preventScroll: true });
+			});
+		},
+		dispose() {
+			if (disposed) return;
+			disposed = true; restore = undefined;
+			target.removeEventListener("focusin", remember);
+			if (entry) {
+				panel.remove(id, !boundary.signal.aborted);
+				entry.remove(); entry = null;
+			}
+		},
+	};
+}
+
+export type DockablePageWidget = NonNullable<ReturnType<typeof createDockablePageWidget>>;
+export const useWidgetDocked = (dock?: DockablePageWidget) => useSyncExternalStore(dock?.subscribe ?? subscribeEmpty, dock?.getSnapshot ?? off, off);
+
+export function PageWidgetPin({ dock, title, corner = false }: { dock: DockablePageWidget; title: string; corner?: boolean }) {
+	const available = useSyncExternalStore(dock.subscribeCapacity, dock.available, off);
+	return <FloatingPinButton preserveFocus unavailable={!available} label={`Pin ${title} to right panel`} title={available ? "Pin to side" : "Not enough room for the right panel"}
+		data-page-widget-pin="" data-page-surface-corner-pin={corner ? "" : undefined} className={corner ? "absolute top-2 z-10" : undefined} onClick={dock.pin} />;
+}

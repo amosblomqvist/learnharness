@@ -486,7 +486,8 @@ plugin owns values and persistence; feed accepted values back through `update`.
 | `openMenu` | `items: [{key,label,onSelect,disabled?}]`; optional `label`, `preferredSide`, `onClose` |
 | `openPopover` | Accessible `title`, `content`; optional `preferredSide`, `align`, `onClose` |
 | `openDialog` | Accessible `title`, `content`, optional `onClose` |
-| `openSurface` | Accessible `title`, `content`; optional `background`, `onClose`; optional explicit native-view target |
+| `openSurface` | Accessible `title`, `content`; optional `background`, `onClose`; optional explicit live-view target and `dockable` opening option |
+| `openFloatingWindow` | Accessible `title` and visible caption, `content`, optional `onClose`; optional explicit live-view target and `dockable` opening option |
 | `openSidePanel` | Ad hoc entry: accessible `title` (tab label), `content`, optional `onClose`; optional explicit live-view target |
 
 Mount methods take a container before props; `openMenu` and `openPopover` take an anchor. See the types
@@ -698,6 +699,21 @@ then fields/headings/frame. No async autofocus retry or focus-on-update is promi
 Shared modal/menu/Escape/focus ownership follows the [interaction contract](dialog-overlay-contract.md);
 Tab/Shift+Tab do not become browser focus navigation. See the [surface contract](plugin-session-extension-contract.md#8-public-surface-contract)
 for lifetime, stacking, close and return-focus rules.
+
+**Floating windows and pinning.** Use `ctx.ui.openFloatingWindow({title, content}, {signal})`
+for a page-owned nonmodal window with a host caption, drag/resize handles and close
+control. It takes the same current-page or exact-target overloads as `openSurface`.
+Opening either with `{signal, dockable: true}` opts in to the host's Pin control;
+it is not a prop you can change with `update`. The host moves the existing content
+to the owning page's right panel and uses the widget's nonblank `title` for its
+tab. Unpin returns to the original presentation. Neither direction calls `onClose` or remounts your content;
+temporary anchored popups may dismiss. On browsers without `Element.moveBefore()`
+(such as Safari, iOS browsers using WebKit, and older browsers), moving the same
+DOM nodes can still reload embedded frames, pause media, or lose editor focus or
+selection. The host restores focus or selection where safe and possible. The X
+on the tab is a real close. Don't add
+a second copy of the widget or its chrome. A pinned instance is temporary, not a
+registered panel; leaving the page or unloading the plugin always disposes it.
 
 #### Right panel
 

@@ -300,6 +300,11 @@ ordinary stack siblings do not acquire each other's lifetimes. Navigation expire
 boundaries; tokens never revive on return. Dialogs/Settings remain in front regardless
 of opening order. Titles are accessible names, not forced visible headings. See the
 [surface contract](plugin-session-extension-contract.md#8-public-surface-contract).
+Plugin floating windows share the native Side Question's floating chrome and geometry.
+A cover or floating window can opt in to a host Pin control. The original widget
+and its mount lifetime stay intact when it moves between that presentation and a
+live-only companion tab. Native Plan uses the same pinning path; remembered native
+Side Questions and registered plugin panels retain their own restoration contract.
 
 Right-panel entries share the same live page boundary but are not interaction layers.
 Actual sibling layout reflows the page body. Inactive content remains mounted but

@@ -222,8 +222,18 @@ interface PluginSurfaceProps {
   content: PluginUiContent;
   onClose?: () => void | Promise<void>;
 }
-openSurface(props: PluginSurfaceProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginSurfaceProps>;
-openSurface(target: PluginSurfaceTarget, props: PluginSurfaceProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginSurfaceProps>;
+interface PluginFloatingWindowProps {
+  title: string; // Accessible name and visible host caption.
+  content: PluginUiContent;
+  onClose?: () => void | Promise<void>;
+}
+interface PluginDockableWidgetOptions extends PluginWidgetOptions {
+  dockable?: boolean;
+}
+openSurface(props: PluginSurfaceProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginSurfaceProps>;
+openSurface(target: PluginSurfaceTarget, props: PluginSurfaceProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginSurfaceProps>;
+openFloatingWindow(props: PluginFloatingWindowProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginFloatingWindowProps>;
+openFloatingWindow(target: PluginSurfaceTarget, props: PluginFloatingWindowProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginFloatingWindowProps>;
 ```
 
 `PluginSurfaceTarget` is opaque host identity, not DOM, a persisted session ID or backend
@@ -261,12 +271,32 @@ On close restore eligible uncovered opener, otherwise the surviving region's rem
 entry target. Covered disposal/page expiry cannot steal focus or restore into departed DOM.
 No focus trap across the exposed top bar/sidebar is added.
 
-Titles are accessible only. A quiet pinned X floats over content without a header row or
+Covering surface titles are accessible only. A quiet X floats over content without a header row or
 inset scrollbar padding. Plugins own visible headings/actions. `dimmed` (default) uses native
 tint/blur; `opaque` is solid background without blur; invalid values reject on mount/update.
 Dialogs share headerless/X presentation within their modal bounds. `onClose` is notification,
 not an async veto. Abort/programmatic disposal follows normal handle cleanup. Shared
 Escape/focus ownership follows the [interaction contract](dialog-overlay-contract.md).
+
+A floating window uses the same page capture, lifetime, content, update and dismissal
+contract, but does not cover the page. Its nonblank title also appears in the host
+caption. The host chooses initial placement; the learner may drag and resize it.
+Its focused controls own their keys. Main covers and global modals stay in front.
+
+`dockable` defaults to false and applies only at open time. The host offers Pin only
+when it can show the exact page's matching companion. Pin moves the live content
+into an ordinary right-panel tab named after its title; Unpin restores the original
+cover or floating window. These moves retain the DOM, mount signal, editor drafts and
+local state; scroll and window geometry are constrained by the available space.
+Transient anchored popups retire with the old presentation. Where the browser
+supports `Element.moveBefore()`, the host uses its state-preserving DOM move.
+On browsers without it (including Safari on macOS and iOS), the host moves the
+same nodes using ordinary DOM insertion. Embedded frames can reload, media can
+pause, and editors can lose focus or selection; the host restores focus or
+selection where safe and possible. No move calls the main widget's `onClose` or cleanup. Hiding or changing tabs, including temporary narrow
+suppression, does not unpin or dispose it. The tab's X really closes the widget and
+calls `onClose` once. Pinned instances do not restore after reload or page departure.
+There is no docking option on dialogs, menus or anchored popovers.
 
 ## 9. Public right-panel contract
 

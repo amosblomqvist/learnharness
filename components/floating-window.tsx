@@ -7,7 +7,11 @@ import { Button } from "./ui/button";
 import { HostCloseButton } from "./host-close-button";
 import { fitFloatingFrame, resizeFloatingFrame, type FloatingFrame, type FloatingPlacement, type FloatingResizeEdge, type FloatingViewport } from "./floating-window-geometry";
 
-export function floatingViewport(win: Window): FloatingViewport {
+function windowControlsOverlay(win: Window) {
+	return (win.navigator as Navigator & { windowControlsOverlay?: EventTarget & { visible: boolean; getTitlebarAreaRect(): DOMRect } }).windowControlsOverlay;
+}
+
+function floatingViewport(win: Window, avoidWindowControls: boolean): FloatingViewport {
 	const viewport: FloatingViewport = { width: win.innerWidth, height: win.innerHeight };
 	const root = win.document.documentElement;
 	if (root.classList.contains("lh-electron") && root.dataset.lhPlatform === "darwin") {
@@ -16,6 +20,11 @@ export function floatingViewport(win: Window): FloatingViewport {
 		const width = Number.parseFloat(css.getPropertyValue("--lh-traffic-lights-width")) / zoom;
 		const height = Number.parseFloat(css.getPropertyValue("--lh-traffic-lights-height")) / zoom;
 		if (Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0) viewport.trafficLights = { width, height };
+	}
+	if (avoidWindowControls && root.classList.contains("lh-electron")) {
+		const overlay = windowControlsOverlay(win);
+		const area = overlay?.visible ? overlay.getTitlebarAreaRect() : undefined;
+		if (area && area.height > 0 && area.right < viewport.width) viewport.windowControls = { width: viewport.width - area.right, height: area.bottom };
 	}
 	return viewport;
 }
@@ -37,12 +46,14 @@ type PlaceWindow = (box: HTMLElement, viewport: FloatingViewport) => FloatingPla
 /** A painted floating frame; placement and the lifetime of its contents are
  * supplied by its caller. The chrome never takes focus on drag or resize. */
 export function FloatingWindow({ boxRef, title, place, observe, watchContent, onPlaced, testId, resizeTestPrefix,
-	zIndex, className, children }: {
+	zIndex, className, avoidWindowControls = false, docked = false, children }: {
 	boxRef: RefObject<HTMLDivElement | null>;
 	title: string;
 	place: PlaceWindow;
 	observe?: (box: HTMLElement) => Element | null | undefined;
 	watchContent?: boolean;
+	avoidWindowControls?: boolean;
+	docked?: boolean;
 	onPlaced?: () => void;
 	testId?: string;
 	resizeTestPrefix?: string;
@@ -57,10 +68,10 @@ export function FloatingWindow({ boxRef, title, place, observe, watchContent, on
 	useLayoutEffect(() => {
 		const box = boxRef.current;
 		const win = box?.ownerDocument.defaultView;
-		if (!box || !win) return;
+		if (!box || !win || docked) return;
 		let raf = 0;
 		const fit = () => {
-			const viewport = floatingViewport(win);
+			const viewport = floatingViewport(win, avoidWindowControls);
 			const frame = frameRef.current;
 			if (frame) {
 				const next = fitFloatingFrame(frame, viewport);
@@ -78,12 +89,15 @@ export function FloatingWindow({ boxRef, title, place, observe, watchContent, on
 		if (anchor) layoutObserver?.observe(anchor);
 		if (watchContent) win.addEventListener("scroll", rePlace, true);
 		win.addEventListener("resize", rePlace);
+		const overlay = avoidWindowControls ? windowControlsOverlay(win) : undefined;
+		overlay?.addEventListener("geometrychange", rePlace);
 		return () => {
+			overlay?.removeEventListener("geometrychange", rePlace);
 			win.cancelAnimationFrame(raf); observer?.disconnect(); chromeObserver.disconnect(); layoutObserver?.disconnect();
 			if (watchContent) win.removeEventListener("scroll", rePlace, true);
 			win.removeEventListener("resize", rePlace);
 		};
-	}, [boxRef, observe, place, watchContent]);
+	}, [avoidWindowControls, boxRef, docked, observe, place, watchContent]);
 	const placed = placement !== null;
 	useEffect(() => { if (placed) placedCallback.current?.(); }, [placed]);
 
@@ -114,27 +128,34 @@ export function FloatingWindow({ boxRef, title, place, observe, watchContent, on
 		setFrame(current);
 		track(event, move => {
 			const travel = { x: move.clientX - origin.x, y: move.clientY - origin.y };
-			const viewport = floatingViewport(win);
+			const viewport = floatingViewport(win, avoidWindowControls);
 			setFrame(edge ? resizeFloatingFrame(current, edge, travel, viewport)
 				: fitFloatingFrame({ ...current, x: current.x + travel.x, y: current.y + travel.y }, viewport));
 		});
 	};
 	const style: React.CSSProperties = frame ? { left: frame.x, top: frame.y, width: frame.width, height: frame.height }
 		: placement ? { ...placement.style, maxHeight: placement.maxHeight } : { left: 0, top: 0, visibility: "hidden" };
-	return <div ref={boxRef} role="dialog" aria-label={title} data-testid={testId} tabIndex={-1}
-		style={{ position: "fixed", zIndex, ...style }} className={cn("lh-no-drag flex flex-col overflow-hidden rounded-xl border bg-background/50 p-3 text-sm shadow-xl outline-none backdrop-blur-[18px]", className)}>
+	return <div ref={boxRef} role={docked ? "region" : "dialog"} aria-label={title} data-testid={testId} tabIndex={-1}
+		style={docked ? undefined : { position: "fixed", zIndex, ...style }} className={cn("lh-no-drag flex min-h-0 flex-col overflow-hidden outline-none",
+			docked ? "relative flex-1" : "rounded-xl border bg-background/50 p-3 text-sm shadow-xl backdrop-blur-[18px]", className)}>
 		{children(start)}
-		{RESIZE_HANDLES.map(({ edge, className }) => <div key={edge} aria-hidden="true" data-floating-resize={edge}
+		{!docked && RESIZE_HANDLES.map(({ edge, className }) => <div key={edge} aria-hidden="true" data-floating-resize={edge}
 			data-testid={resizeTestPrefix && (edge === "s" ? resizeTestPrefix : `${resizeTestPrefix}-${edge}`)} className={`absolute touch-none ${className}`}
 			onPointerDown={event => start(event, edge)} />)}
 	</div>;
 }
 
-export function FloatingPinButton({ onClick, unpin = false, label, title, className, ...props }: {
-	onClick(): void; unpin?: boolean; label: string; title: string; className?: string;
+export function FloatingPinButton({ onClick, unpin = false, preserveFocus = false, label, title, className, unavailable = false, ...props }: {
+	onClick(): void; unpin?: boolean; preserveFocus?: boolean; label: string; title: string; className?: string; unavailable?: boolean;
 	"data-right-panel-native-pin"?: "";
-} & Pick<React.ComponentProps<"button">, "onPointerDown">) {
-	return <Button {...props} type="button" size="icon-xs" variant="ghost" className={className} aria-label={label} title={title} onClick={onClick}>
+	"data-right-panel-unpin"?: "";
+	"data-page-surface-corner-pin"?: "";
+	"data-page-widget-pin"?: "";
+}) {
+	return <Button {...props} type="button" size="icon-xs" variant="ghost" className={cn(className, unavailable && "opacity-40")}
+		aria-label={label} title={title} aria-disabled={unavailable || undefined}
+		onPointerDown={preserveFocus ? event => { if (event.button === 0) event.preventDefault(); } : undefined}
+		onClick={unavailable ? undefined : onClick}>
 		{unpin ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />}
 	</Button>;
 }
@@ -148,6 +169,6 @@ export function FloatingWindowHeader({ title, startDrag, icon, actions, close, c
 		{icon}
 		<span className="min-w-0 flex-1 truncate font-ui text-xs text-muted-foreground">{title}</span>
 		{actions}
-		<HostCloseButton aria-label={closeLabel} title="Close" onClick={close} />
+		<HostCloseButton data-floating-window-close="" aria-label={closeLabel} title="Close" onClick={close} />
 	</div>;
 }

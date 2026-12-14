@@ -7,6 +7,8 @@ export interface RightPanelEntry {
 	root: HTMLElement;
 	opener: HTMLElement | null;
 	close(): void;
+	/** Only a live pinned cover/window has a return presentation. */
+	unpin?(): void;
 	/** Stable layout identity, distinct from this live DOM entry's ID. */
 	identity?: PanelIdentity;
 }
@@ -146,7 +148,8 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		const focused = region.ownerDocument.activeElement;
 		const focusedSlot = (focused as Element | null)?.closest?.<HTMLElement>("[data-right-panel-tab-slot]")?.dataset.rightPanelTabSlot;
 		const disappearingChrome = chromeChanges && region.contains(focused) && (!!focusedSlot && (retireTabsExcept !== undefined ? focusedSlot !== retireTabsExcept : focusedSlot === entry?.id) ||
-			!!(focused as Element | null)?.closest?.("[data-right-panel-more]") || entry?.id === NATIVE_SIDE_PANEL && !!(focused as Element | null)?.closest?.("[data-right-panel-native-pin]"));
+			!!(focused as Element | null)?.closest?.("[data-right-panel-more]") || entry?.id === NATIVE_SIDE_PANEL && !!(focused as Element | null)?.closest?.("[data-right-panel-native-pin]") ||
+			!!entry?.unpin && !!(focused as Element | null)?.closest?.("[data-right-panel-unpin]"));
 		const moveFocus = disappearingChrome || (wholeRegion && region.contains(focused)) || (includeReveal && focused === revealButton && !!revealButton) ||
 			!!entry?.root.contains(focused) || anchoredLayers.some(layer => layer.rootRef.current?.contains(focused));
 		return { layers, anchoredLayers, focused, moveFocus, revision: interaction.getFocusRevision(), lifetime: pageLifetime };
@@ -209,6 +212,7 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		check();
 	};
 	const currentPage = () => !pageLifetime?.aborted;
+	const canPresentPin = (signal: AbortSignal) => pageLifetime === signal && !signal.aborted && region.isConnected && !narrow;
 	const savedMutation = (mutate: (previous: PanelLayout) => PanelLayout) => {
 		if (!layoutKey || !layoutStore || !currentPage()) return;
 		updatingLayout = true;
@@ -217,6 +221,7 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 	};
 	const saveVisibility = (visible: boolean) => savedMutation(previous => ({ ...previous, visible: visible && previous.entries.length > 0 }));
 	const saveSelection = (entry: RightPanelEntry) => {
+		if (entry.unpin) return; // A live pin cannot select or reveal a saved intent.
 		const intent = attachedIntents.get(entryKey(entry));
 		savedMutation(previous => intent ? remember(previous, intent) : { ...previous, visible: previous.entries.length > 0 });
 	};
@@ -277,7 +282,7 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		order = mergeKeys(order, layout.entries.map(entry => panelIdentityKey(entry.id)));
 		recent = mergeKeys(recent, layout.recent.map(panelIdentityKey));
 		if (!widthDirty) preferredWidth = layout.width ?? layoutStore.legacyWidth;
-		if (layout.entries.length || !snapshot.entries.some(entry => !entry.identity)) wantsVisible = layout.visible;
+		if (!snapshot.entries.some(entry => entry.unpin) && (layout.entries.length || !snapshot.entries.some(entry => !entry.identity))) wantsVisible = layout.visible;
 		const active = passiveActiveFor(snapshot.entries);
 		const retirement = active !== snapshot.active || (snapshot.visible && !wantsVisible)
 			? captureRetirement(snapshot.entries.find(item => item.id === snapshot.active), { wholeRegion: !wantsVisible, includeHeader: true, chromeChanges: active !== snapshot.active, retireTabsExcept: active }) : undefined;
@@ -306,14 +311,16 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 			finishMotion(); wantsVisible = true; recent = touch(recent, key);
 			// A legacy opening has no saved identity, but its explicit Show
 			// still wins over an older hidden preference arriving asynchronously.
-			if (!entry.identity) saveVisibility(true);
+			if (!entry.identity && !entry.unpin) saveVisibility(true);
 			if (entry.opener && !region.contains(entry.opener) && interaction.isElementEligible(entry.opener)) lastPageOpener = entry.opener;
 		}
 		const entries = [...snapshot.entries.filter(item => item.id !== entry.id), entry];
 		const active = explicit ? activeFor(entries) : passiveActiveFor(entries);
 		const retirement = active !== snapshot.active ? captureRetirement(snapshot.entries.find(item => item.id === snapshot.active), { chromeChanges: true, includeReveal: !snapshot.visible, includeHeader: true, retireTabsExcept: active }) : undefined;
 		publish(entries, active, wantsVisible);
-		if (retirement) retire(retirement, null, explicit);
+		// A move owns its own focus handoff. Retire the other tab's
+		// popups, but don't jump focus ahead of the moved content.
+		if (retirement) retire(retirement, null, explicit && !entry.unpin);
 	};
 	const rememberIntent = (intent: PanelIntent) => {
 		savedMutation(previous => remember(previous, intent));
@@ -489,7 +496,11 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 			narrow = next;
 			finishMotion();
 			const visible = wantsVisible && !narrow && snapshot.entries.length > 0;
-			if (visible === snapshot.visible) return;
+			if (visible === snapshot.visible) {
+				// The pane can remain closed while the owning cover's Pin becomes available.
+				for (const listener of listeners) listener();
+				return;
+			}
 			const retirement = captureRetirement(snapshot.entries.find(entry => entry.id === snapshot.active), { wholeRegion: !visible, includeReveal: visible });
 			publish(snapshot.entries, snapshot.active, visible);
 			retire(retirement);
@@ -539,6 +550,12 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		},
 		closeActive() { snapshot.entries.find(entry => entry.id === snapshot.active)?.close(); },
 		add(entry: RightPanelEntry) { saveVisibility(true); attach(entry, true); },
+		canPresentPin,
+		attachPin(entry: RightPanelEntry & { unpin(): void }, signal: AbortSignal) {
+			if (!canPresentPin(signal) || !region.contains(entry.root)) return false;
+			attach(entry, true);
+			return snapshot.visible && snapshot.active === entry.id;
+		},
 		update(id: string, title: string) {
 			if (snapshot.entries.some(entry => entry.id === id && entry.title !== title)) publish(snapshot.entries.map(entry => entry.id === id ? { ...entry, title } : entry), snapshot.active);
 		},

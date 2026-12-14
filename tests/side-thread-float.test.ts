@@ -61,6 +61,13 @@ describe("native traffic-light corner", () => {
 	});
 });
 
+it("a host window can clear right-hand desktop controls without reserving the entire top edge", () => {
+	const vp = { width: 900, height: 600, windowControls: { width: 140, height: 36 } };
+	assert.deepEqual(clampDragged({ x: 470, y: 8 }, { width: 416, height: 300 }, vp), { x: 470, y: 36 });
+	assert.deepEqual(clampDragged({ x: 350, y: 8 }, { width: 416, height: 300 }, vp), { x: 344, y: 8 });
+	assert.deepEqual(fitResizableSideThreadFrame({ x: 0, y: 0, width: 1950, height: 1950 }, vp), { x: 8, y: 36, width: 884, height: 556 });
+});
+
 describe("eight-edge/corner resizing", () => {
 	const frame = { x: 400, y: 300, width: 600, height: 300 };
 	it("keeps the opposite edge fixed for every handle", () => {
