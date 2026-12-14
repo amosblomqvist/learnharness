@@ -100,6 +100,10 @@ export interface JobRunnerDeps {
 	 *  Injected because the agent layer may not read the key store; absent
 	 *  in tests that inject engines directly (test engines never owe a key). */
 	providerKeyMissing?: (provider: string, tier: ModelSlotName) => ProviderKeyMissing | null;
+	/** Q4 write-time bake (inc-18): localized default title for demo artifacts;
+	 *  injected from server boundary so src/agent/** stays decoupled from i18n types.
+	 *  Absent in tests → fallback 'Interactive demo' preserves compatibility. */
+	defaultDemoTitle?: () => string;
 }
 
 export interface JobRunner {
@@ -447,7 +451,8 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 		const { job } = ctx;
 
 		const input = (passedInput ?? resolveInput(job, passedInput)) as DemoToolInput | undefined;
-		const title = typeof input?.title === "string" && input.title.trim() ? input.title : "Interactive demo";
+		const fallbackTitle = deps.defaultDemoTitle?.() ?? "Interactive demo";
+		const title = typeof input?.title === "string" && input.title.trim() ? input.title : fallbackTitle;
 		const brief = typeof input?.brief === "string" ? input.brief : "";
 
 		try {
@@ -458,6 +463,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 					engine: model,
 					abortSignal: loop.abortSignal,
 					chatId: loop.chatId,
+					defaultTitle: fallbackTitle,
 					onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),
 					onActivity: (line) => jobStore.updateJob(jobId, { activity: line }),
 				},

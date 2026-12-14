@@ -19,6 +19,8 @@ export function describeSubagentSteer(message: LhViewMessage) {
 	const fullCard = failedBrief || data?.kind === "demo" || data?.kind === "visual";
 	return { data, failedBrief, kind: fullCard ? "block" : "work" } as const;
 }
+import { useAppLocale, useT } from "@/components/i18n";
+import { pluralForm } from "@/src/core";
 
 /**
  * The sub-agent result delivery card (contracts.ts "THE ASYNC PROTOCOL" §4).
@@ -47,6 +49,7 @@ export function SubagentSteerCard({ message, presentation = describeSubagentStee
 	onDemoOpen?(id: string, running: boolean): void;
 }) {
 	const { data, failedBrief } = presentation;
+	const t = useT();
 	// The abort steer (2026-09 dock semantics): its message-type part is
 	// data-subagent-aborted (the custom-message scheme — the part, not
 	// metadata, is the marker) — a quiet chip, mirroring the complete-badge.
@@ -58,14 +61,14 @@ export function SubagentSteerCard({ message, presentation = describeSubagentStee
 		// learner aborts and do not invent an outcome for an unreadable task.
 		if (typeof aborted?.data?.failure === "string") return (
 			<div data-testid="job-delivery-failure" role="alert" className="space-y-1 rounded-xl border bg-card p-4 text-sm">
-				<p className="font-medium">Background job recovery/delivery failed</p>
+				<p className="font-medium">{t("artifacts.backgroundJobRecoveryFailed")}</p>
 				<p className="whitespace-pre-wrap break-words text-muted-foreground">{aborted.data.failure}</p>
 			</div>
 		);
 		if (aborted?.data) return <AbortedBadge kind={aborted.data.kind ?? "job"} />;
 		return (
 				<div className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">
-				A sub-agent finished, but its result could not be displayed.
+				{t("artifacts.subAgentNotDisplayed")}
 			</div>
 		);
 	}
@@ -98,11 +101,12 @@ export function SubagentSteerCard({ message, presentation = describeSubagentStee
  * teacher's wake turn acknowledges the abort in the lesson itself,
  * this just marks what happened. */
 function AbortedBadge({ kind }: { kind: string }) {
+	const t = useT();
 	return (
 		<TranscriptNote testId="job-aborted-badge">
 			<CircleX aria-hidden="true" className="size-3.5 shrink-0" />
 			<span className="font-medium uppercase tracking-wide">{kind}</span>
-			<span>aborted by the learner</span>
+			<span>{t("artifacts.abortedByLearner")}</span>
 		</TranscriptNote>
 	);
 }
@@ -115,13 +119,15 @@ function PdfCompleteBadge({ result }: { result: PdfResult }) {
 	// The honest count is READ pages (extract/render — sources v1 split);
 	// the ?? is runtime tolerance for pre-split persisted steers.
 	const readPages = result.pagesRead ?? result.pagesConsulted;
+	const t = useT();
+	const locale = useAppLocale();
 	return (
 		<WorkerResultDetails testId="pdf-complete-badge" heading={<>
 				<span className="font-medium uppercase tracking-wide">PDF</span>
-				<span>reading complete</span>
+				<span>{t("artifacts.readingComplete")}</span>
 				{readPages.length > 0 && (
 					<span>
-						· read {readPages.length} page{readPages.length === 1 ? "" : "s"}
+						· {t(`artifacts.pdfBadgeReadPages.${pluralForm(locale, readPages.length)}`, { count: readPages.length })}
 					</span>
 				)}
 			</>}>
@@ -136,11 +142,13 @@ function PdfCompleteBadge({ result }: { result: PdfResult }) {
  * affordance): full markdown + sources, one click away, no extra fetch —
  * the artifact part in the record is the single source of truth. */
 function ResearchCompleteBadge({ result }: { result: ResearchResult }) {
+	const t = useT();
+	const locale = useAppLocale();
 	return (
 		<WorkerResultDetails testId="research-complete-badge" heading={<>
-				<span className="font-medium uppercase tracking-wide">Research</span>
-				<span>complete</span>
-				{result.sources.length > 0 && <span>· {result.sources.length} sources</span>}
+				<span className="font-medium uppercase tracking-wide">{t("artifacts.researchKind")}</span>
+				<span>{t("artifacts.completeWord")}</span>
+				{result.sources.length > 0 && <span>· {t(`artifacts.researchSourcesCount.${pluralForm(locale, result.sources.length)}`, { count: result.sources.length })}</span>}
 			</>}>
 			<ResearchBriefCard output={result} />
 		</WorkerResultDetails>

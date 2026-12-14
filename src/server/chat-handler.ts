@@ -188,6 +188,9 @@ const jobRunner = createJobRunner({
 	// with the 503-envelope family instead of dying mid-run.
 	providerKeyMissing: (provider, tier) =>
 		providerKeyPresent(provider) ? null : providerKeyMissingEnvelope(provider, [tier], serverTranslateFor(serverLocale())),
+	// Q4 write-time bake (inc-18): localized default title for demo artifacts;
+	// injected from server boundary so src/agent/** stays decoupled from i18n types.
+	defaultDemoTitle: () => serverTranslate(serverLocale(), "demoCard.interactiveDemo"),
 	// Search port wave (2026-09-20): the researcher's web_search runs on the
 	// injected port — resolved FRESH per job (key rotations land immediately).
 	// null = honestly unavailable; the dispatch-level drop (below) uses the

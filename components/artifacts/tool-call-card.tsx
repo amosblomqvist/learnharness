@@ -8,6 +8,7 @@ import { useMemo, useState, type KeyboardEvent } from "react";
 import type { ArtifactPartProps, LhViewPart } from "@/src/core";
 import { storedReadContent, toolResultImages } from "../stored-read-images";
 import { SubmittedImages } from "../submitted-images";
+import { useT } from "@/components/i18n";
 
 /**
  * The generic tool-call card (sources v1, 2026-09-19): a quiet, collapsed
@@ -136,7 +137,7 @@ function ToolCallTrace({ part: p, tool, arg }: { part: ToolCallPart; tool: strin
 						</div>
 					) : out != null ? <ToolPayload kind="Output">{out}</ToolPayload> : null}
 				</div>}
-				{p.errorText == null && out == null && p.state !== "output-available" && <div className="text-(--lh-transcript-quiet) italic">running…</div>}
+				{p.errorText == null && out == null && p.state !== "output-available" && <div className="text-(--lh-transcript-quiet) italic">{t("artifacts.running")}</div>}
 				{images.length > 0 && <SubmittedImages images={images}
 					labels={images.map((_, index) => images.length === 1 ? filename : `${filename} (${index + 1})`)} />}
 			</div>
