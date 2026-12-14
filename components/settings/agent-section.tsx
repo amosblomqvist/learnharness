@@ -792,6 +792,17 @@ export function AgentSection({
 						</SettingsRow>
 					);
 				})()}
+				<SettingsRow
+					label="Session tools"
+					hint="Lets the main session agent search and query saved learning sessions."
+					testid="session-tools-row"
+				>
+					<Toggle
+						checked={agent?.tools?.[QUERY_SESSIONS_TOOL] ?? true}
+						label="Session tools"
+						onChange={(on) => onSectionChange(composeTool(agent, QUERY_SESSIONS_TOOL, on))}
+					/>
+				</SettingsRow>
 				{/* The quizzing mechanic (owner 2026-09-27): segmented — exactly one
 				    of Multiple choice / Free recall is active; the choice swaps which
 				    quizzing tool BOTH agents carry (prober checks + teach checks).
@@ -810,17 +821,6 @@ export function AgentSection({
 						</SettingsRow>
 					);
 				})()}
-				<SettingsRow
-					label="Query saved sessions"
-					hint="Lets the main session agent query saved learning sessions. Retrieved excerpts can be sent to the model provider you’re using."
-					testid={`tool-row-${QUERY_SESSIONS_TOOL}`}
-				>
-					<Toggle
-						checked={agent?.tools?.[QUERY_SESSIONS_TOOL] ?? true}
-						label="Query saved sessions"
-						onChange={(on) => onSectionChange(composeTool(agent, QUERY_SESSIONS_TOOL, on))}
-					/>
-				</SettingsRow>
 				{TOGGLE_TOOLS.map((id) => (
 					<SettingsRow
 						key={id}

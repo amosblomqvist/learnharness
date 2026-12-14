@@ -63,6 +63,41 @@ export interface SessionQueryResult {
 }
 export type QuerySavedSessions = (sql: string, signal?: AbortSignal) => Promise<SessionQueryResult>;
 
+export interface SessionGrepInput {
+	pattern: string;
+	literal?: boolean;
+	ignoreCase?: boolean;
+	session_id?: string;
+	limit?: number;
+	context?: number;
+}
+
+type GrepRow = { session_id: string; message_index: number } & (
+	| { table: "events"; part_index: number; kind: EvidenceKind }
+	| { table: "side_messages"; thread_id: string; role: SideEvidenceMessage["role"] }
+);
+type GrepField =
+	| { field: "text" | "context" | "other_text" | "thinking" | "reading_thinking" | "reveal_text" }
+	| { field: "options_json" | "choices_json"; entry_index: number };
+export type SessionGrepHit = GrepRow & GrepField & {
+	title: string;
+	snippet: string;
+	/** Character offset for plain fields, one-based like SQLite substr(). */
+	offset?: number;
+	/** Only needed when an embedded NUL interferes with SQLite text slicing. */
+	byte_offset?: number;
+	context?: (GrepRow & { relative: number } & (GrepField & { snippet: string } | { field?: never }))[];
+};
+export interface SessionGrepResult {
+	hits: SessionGrepHit[];
+	truncated: { hits: boolean; excerpts: boolean; bytes: boolean };
+	coverage: SessionQueryCoverage & { scanFinished: boolean };
+}
+export interface SessionMemory {
+	query: QuerySavedSessions;
+	grep: (input: SessionGrepInput, signal?: AbortSignal) => Promise<SessionGrepResult>;
+}
+
 type Assistant = LhMessage & AssistantMessage;
 type Result = LhMessage & ToolResultMessage;
 interface CallOccurrence {

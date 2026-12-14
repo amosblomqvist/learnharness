@@ -2123,12 +2123,15 @@ title?: string;
 Public SDK type, exported as `PluginUi`. Import with `import type`; the SDK has no runtime exports.
 
 Controlled host presentation: plugins own values, persistence and accepted-value
-updates. Every method returns a shallow-update/idempotent-dispose handle and is
-scoped to options.signal plus activation; aborted scopes produce inert handles.
-Async interaction failures are reported by the host, not silently saved.
+updates. Mounts and overlays have shallow-update/idempotent-dispose handles; all
+methods are scoped to options.signal plus activation. Aborted scopes produce inert
+handles. Async interaction failures are reported by the host, not silently saved.
 
 ```ts
 export interface PluginUi {
+    registerEditorTabHandler(editor: HTMLElement, handle: (event: KeyboardEvent) => boolean, options: PluginWidgetOptions): {
+        dispose(): void;
+    };
     mountModelPicker(container: HTMLElement, props: PluginModelPickerProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginModelPickerProps>;
     mountThinkingPicker(container: HTMLElement, props: PluginThinkingPickerProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginThinkingPickerProps>;
     mountKnowledgePicker(container: HTMLElement, props: PluginKnowledgePickerProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginKnowledgePickerProps>;
@@ -2168,6 +2171,8 @@ export interface PluginUi {
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
+- [registerEditorTabHandler](#pluginui-registereditortabhandler)
+- [registerEditorTabHandler.dispose](#pluginui-registereditortabhandlerdispose)
 - [mountModelPicker](#pluginui-mountmodelpicker)
 - [mountThinkingPicker](#pluginui-mountthinkingpicker)
 - [mountKnowledgePicker](#pluginui-mountknowledgepicker)
@@ -2198,6 +2203,36 @@ export interface PluginUi {
 - [openDialog](#pluginui-opendialog)
 - [openSurface](#pluginui-opensurface) — 2 signatures/variants
 - [openSidePanel](#pluginui-opensidepanel) — 2 signatures/variants
+
+### PluginUi registerEditorTabHandler
+
+Offer plain Tab and Shift+Tab to the exact focused editable node in this
+plugin's mount, before any host Tab action. Return true to claim the key;
+preventDefault alone does not claim it. Native traversal remains disabled.
+One live handler per node; expires with the caller signal, mount, activation,
+detachment, or disposal. Feature-detect on older hosts.
+
+```ts
+registerEditorTabHandler(editor: HTMLElement, handle: (event: KeyboardEvent) => boolean, options: PluginWidgetOptions): {
+    dispose(): void;
+};
+```
+
+| Parameter | Type |
+| --- | --- |
+| `editor` | `HTMLElement` |
+| `handle` | `(event: KeyboardEvent) => boolean` |
+| `options` | `PluginWidgetOptions` |
+
+**Returns:** `{         dispose(): void;     }`.
+
+### PluginUi registerEditorTabHandler.dispose
+
+```ts
+dispose(): void;
+```
+
+**Returns:** `void`.
 
 ### PluginUi mountModelPicker
 

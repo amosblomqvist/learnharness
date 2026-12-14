@@ -455,10 +455,10 @@ is scoped to the standard action buttons.
 
 ### Controlled host UI
 
-All 29 `ctx.ui` methods take final `{ signal }` options and return a handle with
-shallow `update(partialProps)` and idempotent `dispose()`. Replace whole nested props
-when updating them. Abort/plugin disable disposes associated mounts/overlays. The
-plugin owns values and persistence; feed accepted values back through `update`.
+`ctx.ui` methods take final `{ signal }` options. Mount and overlay methods return a
+handle with shallow `update(partialProps)` and idempotent `dispose()`. Replace whole
+nested props when updating them. Abort/plugin disable disposes associated mounts/overlays.
+The plugin owns values and persistence; feed accepted values back through `update`.
 
 | Method | Main props |
 | --- | --- |
@@ -520,6 +520,35 @@ veto it. Explicit disposal, abort, scope/owner retirement or a locally unavailab
 anchor (for example, hidden, disabled or detached) expire it silently. A temporary
 host cover can retain the same popover, but the anchor must still be available when
 the cover leaves. For a working example of both APIs, see the UI Showcase calculator.
+
+#### Tab in a custom editor
+
+The host disables browser Tab traversal. To bind Tab and Shift+Tab in your own
+editor (for example, to indent and outdent), register the exact editable node
+that receives focus, not its surrounding widget or panel. Register it after
+attaching it to your plugin's mount, and pass that mount's signal. Older hosts
+lack this method, so feature-detect it if your plugin supports them:
+
+```ts
+// A CodeMirror view configured with keymap.of([indentWithTab]).
+if (typeof ctx.ui.registerEditorTabHandler === "function") {
+  ctx.ui.registerEditorTabHandler(view.contentDOM,
+    event => runScopeHandlers(view, event, "editor"), { signal });
+}
+```
+
+Only one handler may be live for a node. It runs synchronously on the original
+keydown before any host Tab binding, only when the node is focused and eligible.
+Ctrl, Meta, Alt and IME key events are not offered. Return `true` to consume the
+key; return `false` without stopping propagation to let the host handle it.
+Calling `preventDefault()` alone does not claim the key. An exception is reported
+and consumes the key rather than triggering a second action. Regardless of the
+handler's result, the host still cancels native Tab navigation in capture.
+
+The returned handle has an idempotent `dispose()` and no `update()`. Dispose it
+when replacing an editor, or let it expire on detachment, mount/caller abort or
+plugin deactivation. Coverage or hiding makes a retained editor temporarily
+ineligible. This API does not register shortcuts or implement focus traversal.
 
 **Writing controls.** Model/thinking pickers use the host catalog without changing core
 defaults or choosing fallback models. Their compact typography is self-contained. The
