@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { SettingsRow, SettingsSection } from "./controls";
 import { PluginEnableControls } from "./plugin-enable-controls";
 import { CatalogOperationStatus, CommunityPluginBrowser } from "./community-plugin-browser";
-import { communitySource } from "@/src/core";
+import { communitySource, pluginVersionLabel } from "@/src/core";
 
 export const PLUGIN_TRUST_WARNING = "Community plugins run unreviewed third-party code. They are not sandboxed and can read or change local files, including your chats and credentials, and make network requests.";
 
@@ -123,7 +123,7 @@ function PluginRow({ plugin, onSettings }: { plugin: FrontendPlugin; onSettings:
 			<a href={communitySource(info.repository)} target="_blank" rel="noreferrer" aria-label={`Catalog source for ${name}: ${info.repository}`} title={info.repository}><ExternalLink aria-hidden="true" /></a>
 		</Button>}
 		{community && info.repository && <Button variant="outline" size="sm" aria-label={`Uninstall ${name}`} title={info.enabled ? "Disable the plugin before uninstalling" : "Uninstall the build and keep its saved data"} disabled={!manager || !snapshot.catalogUninstallableIds?.includes(info.id) || snapshot.catalogOperation?.phase === "pending" || plugin.busy} onClick={() => void manager?.uninstallFromCatalog(info)}>Uninstall</Button>}
-		<PluginEnableControls plugin={plugin} onSettings={onSettings} />
+		<PluginEnableControls plugin={plugin} onSettings={onSettings} settingsWhenDisabled />
 	</div>;
 	const description = info.manifest?.description;
 	return <div className="border-t border-border/60 pt-3" data-testid={`plugin-${info.id}`}>
@@ -131,7 +131,7 @@ function PluginRow({ plugin, onSettings }: { plugin: FrontendPlugin; onSettings:
 			<div className="min-w-0 font-prose">
 				<div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 break-words" data-testid="community-plugin-metadata">
 					<span className="min-w-0 text-base font-semibold">{nameWithIcon}</span>
-					{info.manifest && <span className="text-sm text-muted-foreground">v{info.manifest.version}</span>}
+					<span className="text-sm text-muted-foreground">{pluginVersionLabel(info.manifest?.version)}</span>
 					{info.manifest?.author && <span className="text-sm text-muted-foreground">{info.manifest.author}</span>}
 				</div>
 				{description && <p className="mt-0.5 break-words text-sm text-muted-foreground">{description}</p>}

@@ -249,13 +249,15 @@ export function SettingsDialogBody({
 		setActive(initialSection);
 	}, [initialSection, navigationRequest]);
 
-	const enabledPlugins = snapshot.plugins.filter(plugin => plugin.info.enabled);
+	const enabledPlugins = snapshot.plugins.filter(plugin => plugin.info.enabled && (plugin.info.origin === "core" || snapshot.communityEnabled));
 	const activePluginId = active.startsWith("plugin:") ? active.slice("plugin:".length) : null;
-	const activePlugin = enabledPlugins.find(plugin => plugin.info.id === activePluginId);
-	// Keep a deep link pending while discovery loads. Once discovery settles,
-	// disabled/uninstalled destinations return to management, never stale DOM.
-	const missingPlugin = activePluginId !== null && !activePlugin && !snapshot.loading;
-	const management = snapshot.plugins.find(plugin => plugin.info.id === activePluginId)?.info.origin === "core" ? "core-plugins" : "plugins";
+	const installedPlugin = snapshot.plugins.find(plugin => plugin.info.id === activePluginId);
+	const restrictedPlugin = installedPlugin?.info.origin === "community" && !snapshot.communityEnabled;
+	const activePlugin = restrictedPlugin ? undefined : installedPlugin;
+	// Keep a deep link pending while discovery loads. Restricted and uninstalled
+	// destinations return to management without retaining the previous page.
+	const missingPlugin = activePluginId !== null && (restrictedPlugin || (!activePlugin && !snapshot.loading));
+	const management = installedPlugin?.info.origin === "core" ? "core-plugins" : "plugins";
 	useEffect(() => {
 		if (missingPlugin) setActive(management);
 	}, [missingPlugin, management]);

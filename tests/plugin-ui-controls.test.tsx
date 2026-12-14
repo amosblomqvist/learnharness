@@ -6,6 +6,7 @@ import { createRoot } from "react-dom/client";
 import { createPluginUiStore, PluginUiHost } from "../components/plugin-ui-host";
 import { InteractionLayersProvider } from "../components/interaction-layers";
 import { installModalDom } from "./modal-dom";
+import { chooseDropdown, dropdownMenu } from "./helpers/dropdown.ts";
 import type { PluginUi, PluginWidgetOptions, PluginUiContent, PluginChoiceOption } from "../src/core/plugin-ui";
 
 async function fixture(run: (f: { ui: PluginUi; target: HTMLElement; options: PluginWidgetOptions; errors: unknown[]; store: ReturnType<typeof createPluginUiStore> }) => Promise<void>, strict = true) {
@@ -53,7 +54,11 @@ test("all standalone mounts render shared native semantics, explicit acknowledge
 	const radios = [...segmentSlot.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
 	const check = checkboxSlot.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
 	assert.equal(button.getAttribute("aria-checked"), "false");
-	assert.ok(selectSlot.querySelector('option[value="b"][disabled]'));
+	const dropdown = selectSlot.querySelector<HTMLButtonElement>('button[data-thin-select]')!;
+	assert.equal(selectSlot.querySelector("select"), null);
+	await act(async () => dropdown.click());
+	assert.equal(dropdownMenu(dropdown).querySelector<HTMLButtonElement>('[value="b"]')?.disabled, true);
+	await act(async () => dropdown.click());
 	assert.equal(radios[1]!.disabled, true);
 	assert.equal(sliderSlot.querySelector('input[type="range"]')?.getAttribute("aria-label"), "Amount"); assert.match(sliderSlot.textContent!, /two/);
 	assert.equal(check.indeterminate, true);
@@ -61,14 +66,19 @@ test("all standalone mounts render shared native semantics, explicit acknowledge
 	assert.equal(numberSlot.querySelector('input[type="number"]')?.getAttribute("step"), "0.5");
 	assert.equal(textareaSlot.querySelector('textarea[data-slot="textarea"]')?.getAttribute("rows"), "3");
 	await act(async () => button.click());
-	assert.deepEqual(values, [true]); assert.equal(button.getAttribute("aria-checked"), "false", "the callback does not change controlled props");
+	assert.deepEqual([...values], [true]); assert.equal(button.getAttribute("aria-checked"), "false", "the callback does not change controlled props");
 	await act(async () => toggle.update({ checked: true, onChange: async () => { throw error; } }));
 	assert.equal(button.getAttribute("aria-checked"), "true"); await act(async () => button.click()); assert.deepEqual(errors, [error]);
 	await act(async () => segment.focus()); assert.equal(document.activeElement, radios[0]);
 	await act(async () => { assert.equal(key(radios[0]!, "ArrowRight").defaultPrevented, true); });
-	assert.equal(document.activeElement, radios[2]); assert.deepEqual(values, [true, "c"]); assert.equal(radios[0]!.getAttribute("aria-checked"), "true");
+	assert.equal(document.activeElement, radios[2]); assert.deepEqual([...values], [true, "c"]); assert.equal(radios[0]!.getAttribute("aria-checked"), "true");
 	await act(async () => segment.update({ value: "c" })); assert.equal(radios[2]!.getAttribute("aria-checked"), "true");
-	for (const [handle, node] of [[toggle, button], [select, selectSlot.querySelector("select")], [slider, sliderSlot.querySelector("input")], [checkbox, check], [input, textSlot.querySelector("input")], [number, numberSlot.querySelector("input")], [textarea, textareaSlot.querySelector("textarea")]] as const) {
+	await act(async () => select.update({ onChange: value => { values.push(`next:${value}`); } }));
+	await chooseDropdown(dropdown, "c"); assert.deepEqual(values, [true, "c", "next:c"]);
+	assert.equal(dropdown.firstElementChild?.textContent, "Alpha", "a proposal does not accept itself");
+	await act(async () => select.update({ value: "c" })); assert.equal(dropdown.firstElementChild?.textContent, "Gamma");
+	await chooseDropdown(dropdown, "c"); assert.deepEqual(values, [true, "c", "next:c"], "selecting the current value is a no-op");
+	for (const [handle, node] of [[toggle, button], [select, selectSlot.querySelector("button[data-thin-select]")], [slider, sliderSlot.querySelector("input")], [checkbox, check], [input, textSlot.querySelector("input")], [number, numberSlot.querySelector("input")], [textarea, textareaSlot.querySelector("textarea")]] as const) {
 		await act(async () => handle.focus()); assert.equal(document.activeElement, node);
 	}
 	const outside = document.getElementById("outside")!; outside.focus(); target.setAttribute("inert", "");
@@ -79,6 +89,24 @@ test("all standalone mounts render shared native semantics, explicit acknowledge
 		input.update({ disabled: true }); input.focus(); assert.ok(document.activeElement === outside);
 	});
 	await act(async () => input.dispose()); input.focus(); assert.equal(document.activeElement, outside); assert.equal(textSlot.children.length, 0);
+}));
+
+test("schema dropdowns ignore extra option metadata and return focus from the open menu on Tab", () => fixture(async ({ ui, target, options }) => {
+	const choices = [{ value: "a", label: "Alpha" }, { value: "b", label: "Beta", disabled: true }];
+	const changes: string[] = [];
+	await mounted(() => ui.mountSettingsRows(target, { rows: [{ type: "dropdown", key: "schema", label: "Schema", value: "a", options: choices, onChange: value => { changes.push(value); } }] }, options));
+	const trigger = target.querySelector<HTMLButtonElement>("button[data-thin-select]")!;
+	await chooseDropdown(trigger, "b");
+	assert.deepEqual(changes, ["b"], "the schema only interprets value and label");
+	for (const shiftKey of [false, true]) {
+		await act(async () => trigger.click());
+		const menu = dropdownMenu(trigger);
+		await act(async () => { key(menu, "ArrowDown"); });
+		assert.equal(document.activeElement?.getAttribute("role"), "menuitemradio");
+		await act(async () => { assert.equal(key(document.activeElement!, "Tab", { shiftKey }).defaultPrevented, true); });
+		assert.equal(menu.isConnected, false);
+		assert.equal(document.activeElement, trigger);
+	}
 }));
 
 test("option selection stays controlled by stable keys, uses local walking, and paints explicit answer states", () => fixture(async ({ ui, target, options }) => {
