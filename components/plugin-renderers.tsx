@@ -19,11 +19,12 @@ export function reservedToolRendererNames(): string[] {
 	return [...new Set([...Object.keys(artifactRenderers), ...QUESTION_TOOLS, "plan_init"])];
 }
 
-function RendererMount({ registration, mount, label, fallback }: {
+function RendererMount({ registration, mount, label, fallback, corner }: {
 	registration: CodeBlockRegistration | ToolRendererRegistration;
 	mount: PluginMount;
 	label: string;
 	fallback: ReactNode;
+	corner?: ReactNode;
 }) {
 	const { manager } = usePlugins();
 	const container = useRef<HTMLDivElement>(null);
@@ -37,16 +38,19 @@ function RendererMount({ registration, mount, label, fallback }: {
 		{failed && <p role="alert" className="text-xs text-destructive">{label}: {failure.error}</p>}
 		{fallback}
 	</>;
-	return <div ref={container} data-plugin-renderer={label} className="min-w-0" />;
+	const body = <div ref={container} data-plugin-renderer={label} className="min-w-0" />;
+	// Use a host-owned column; a floating corner could cover the plugin's
+	// diagram or controls, and a failed renderer has its own fallback copy.
+	return corner ? <div className="group/md grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2">{body}{corner}</div> : body;
 }
 
-export function PluginCodeBlock({ language, source, meta, incomplete, fallback }: Omit<PluginCodeBlockProps, "signal"> & { fallback: ReactNode }) {
+export function PluginCodeBlock({ language, source, meta, incomplete, fallback, corner }: Omit<PluginCodeBlockProps, "signal"> & { fallback: ReactNode; corner?: ReactNode }) {
 	const { snapshot } = usePlugins();
 	const registration = snapshot.codeBlocks.find(entry => entry.renderer.language === language);
 	const mount = useMemo<PluginMount>(() => (container, signal) => registration?.renderer.mount(container, { language, source, meta, incomplete, signal }),
 		[registration, language, source, meta, incomplete]);
 	if (!registration) return <>{fallback}</>;
-	return <RendererMount registration={registration} mount={mount} label={`Plugin code block (${language})`} fallback={fallback} />;
+	return <RendererMount registration={registration} mount={mount} label={`Plugin code block (${language})`} fallback={fallback} corner={corner} />;
 }
 
 /** Preserve native text (and an honest image attachment note) when no details

@@ -93,6 +93,38 @@ describe("shared Markdown renderer dispatch", () => {
 		} finally { await h.close(); }
 	});
 
+	it("copies the original Markdown fence outside the plugin's mount, including meta and literal fence lines", async () => {
+		const h = await harness({ activate(ctx) { ctx.registerCodeBlock({ language: "lesson", mount(container) {
+			container.textContent = "Rendered by the plugin";
+		} }); } });
+		const writes: string[] = [];
+		const previous = Object.getOwnPropertyDescriptor(globalThis, "navigator")!;
+		Object.defineProperty(globalThis, "navigator", {
+			configurable: true,
+			value: { clipboard: { writeText: async (text: string) => { writes.push(text); } } },
+		});
+		try {
+			const fences = [
+				'```lesson title="Proof block"\nfirst source\n\n```',
+				"~~~~lesson title=`proof` path=a\\&amp;b\n  indented code\n~~~\n~~~~",
+			];
+			for (const fence of fences) {
+				await h.render(<MessageResponse>{fence}</MessageResponse>);
+				const mount = document.querySelector("[data-plugin-renderer]")!;
+				const copy = document.querySelector<HTMLButtonElement>('[aria-label="Copy source"]');
+				assert.ok(copy);
+				assert.equal(mount.textContent, "Rendered by the plugin");
+				assert.ok(!mount.contains(copy), "the plugin does not own the host's copy action");
+				assert.equal(document.querySelectorAll('[data-testid="md-copy"]').length, 1);
+				await act(async () => copy.click());
+			}
+			assert.deepEqual(writes, fences);
+		} finally {
+			Object.defineProperty(globalThis, "navigator", previous);
+			await h.close();
+		}
+	});
+
 	it("unknown/uninstalled fences retain ordinary code and inline code is never intercepted", () => {
 		const html = renderToStaticMarkup(<MessageResponse>{"Inline `lesson`\n\n```not_installed\nreadable raw source\n```"}</MessageResponse>);
 		assert.ok(html.includes('data-streamdown="inline-code"'));
@@ -105,6 +137,7 @@ describe("shared Markdown renderer dispatch", () => {
 			await h.render(<MessageResponse>{"```broken\nraw recovery source\n```"}</MessageResponse>);
 			assert.ok(document.querySelector('[role="alert"]')?.textContent?.includes("code renderer exploded"));
 			assert.ok(document.querySelector('[data-testid="md-code"]')?.textContent?.includes("raw recovery source"));
+			assert.equal(document.querySelectorAll('[data-testid="md-copy"]').length, 1, "the ordinary fallback already has a copy action");
 			assert.match(h.manager.getSnapshot().plugins[0]!.error!, /code renderer exploded/);
 		} finally { await h.close(); }
 	});
