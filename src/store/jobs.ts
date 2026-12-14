@@ -139,8 +139,9 @@ function withDeletionJobs<T>(chatIds: readonly string[], run: (jobs: DeletionJob
 	const targets = new Set(chatIds);
 	const processed = new Set<string>();
 	let byChat: ReturnType<typeof listJobsForChats> | undefined;
-	const resolve = (chatId: string): JobRecord[] => {
-		if (!targets.has(chatId) || processed.has(chatId)) return listJobs(chatId);
+	const resolve = (...args: Parameters<JobStore["listJobs"]>): JobRecord[] => {
+		const [chatId] = args;
+		if (chatId === undefined || !targets.has(chatId) || processed.has(chatId)) return listJobs(...args);
 		if (byChat === undefined) byChat = listJobsForChats(targets);
 		return byChat ? byChat.get(chatId) ?? [] : listJobs(chatId);
 	};

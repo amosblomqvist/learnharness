@@ -319,3 +319,48 @@ for (const fault of ["directory", "job file"] as const) {
 		}
 	});
 }
+
+it("reuses one job-directory scan per phase across multiple selected sessions", async () => {
+	const { teach, practice, kept } = setup();
+	const extra1 = stores.chatStore.createChat("Extra 1");
+	const extra2 = stores.chatStore.createChat("Extra 2");
+	sourceDirectory.change({ action: "move", kind: "source", id: extra1.id, parentId: "outer" });
+	sourceDirectory.change({ action: "move", kind: "source", id: extra2.id, parentId: "outer" });
+	const target1 = createJob(teach.id, "target-1");
+	const target2 = createJob(practice.id, "target-2");
+	stores.jobStore.updateJob(target1.id, { status: "done" });
+	stores.jobStore.updateJob(target2.id, { status: "done" });
+	const unrelated = [createJob(kept.id, "other-1"), createJob(kept.id, "other-2"), createJob(kept.id, "other-3")];
+	for (const job of unrelated) stores.jobStore.updateJob(job.id, { status: "done" });
+
+	const reviewed = scopeOf("outer");
+	const jobsDir = path.join(root, "jobs");
+	const readDirectory = fs.readdirSync, readFile = fs.readFileSync;
+	let jobDirReads = 0;
+	let jobFileReads = 0;
+	fs.readdirSync = ((...args: unknown[]) => {
+		if (args[0] === jobsDir) jobDirReads++;
+		return Reflect.apply(readDirectory, fs, args);
+	}) as typeof readDirectory;
+	fs.readFileSync = ((...args: unknown[]) => {
+		if (typeof args[0] === "string" && path.dirname(args[0]) === jobsDir) jobFileReads++;
+		return Reflect.apply(readFile, fs, args);
+	}) as typeof readFile;
+	syncBuiltinESMExports();
+
+	let response: Response;
+	try {
+		response = await remove("outer", "preserve-graph", reviewed);
+	} finally {
+		fs.readdirSync = readDirectory;
+		fs.readFileSync = readFile;
+		syncBuiltinESMExports();
+	}
+
+	assert.equal(response.status, 200);
+	assert.equal(jobDirReads, 4, "1 preflight scan + 1 deletion scan + 2 removeLeftoverTemps checks");
+	assert.equal(jobFileReads, 10, "5 job files read once per phase across 4 target sessions");
+	assert.equal(stores.jobStore.getJob(target1.id), null);
+	assert.equal(stores.jobStore.getJob(target2.id), null);
+	for (const job of unrelated) assert.ok(stores.jobStore.getJob(job.id));
+});
