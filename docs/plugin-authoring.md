@@ -292,7 +292,10 @@ Use `ctx.refreshActions()` when plugin state changes a dynamic predicate.
 Placements have independent IDs/unregister handles: `{ id, actionId, location }`.
 `sidebar` shares the core action area; `graph` uses the graph action strip. `top-bar`
 requires explicit `sessions: ["teaching", "practice"]` (either subset) and/or `views`
-(this plugin's view IDs). Registration alone creates no navigation chrome.
+(this plugin's view IDs). A `top-bar` placement may also set `iconOnly: true` to
+hide its inline text. The action name remains the tooltip and accessible name, and
+**More plugin actions** still shows the icon and name together. Older hosts ignore
+this field and show the labelled button. Registration alone creates no navigation chrome.
 
 | Context `placement` / `surface` | Additional fields |
 | --- | --- |
