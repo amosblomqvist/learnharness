@@ -1,7 +1,9 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
+import osDefault from "node:os";
+import { syncBuiltinESMExports } from "node:module";
 import * as path from "node:path";
-import { after, afterEach, beforeEach, describe, it } from "node:test";
+import { after, afterEach, beforeEach, describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
 
 const testData = fs.mkdtempSync(path.join(os.tmpdir(), "lh-vertex-catalog-"));
@@ -19,6 +21,7 @@ const VERTEX_ENV = [
 	"GCLOUD_PROJECT",
 	"GOOGLE_CLOUD_LOCATION",
 	"GOOGLE_APPLICATION_CREDENTIALS",
+	"GEMINI_API_KEY",
 	"LH_IGNORE_ENV_KEYS",
 	"HOME",
 	"USERPROFILE",
@@ -43,6 +46,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	mock.restoreAll();
+	syncBuiltinESMExports();
 	for (const name of VERTEX_ENV) {
 		if (saved[name] === undefined) delete process.env[name];
 		else process.env[name] = saved[name];
@@ -150,5 +155,21 @@ describe("google-vertex catalog federation", () => {
 		}
 		assert.equal(new Set(ids).size, ids.length, "no duplicate provider rows");
 		assert.equal(providerKeyPresent("google"), false, "GOOGLE_CLOUD_API_KEY does not satisfy the plain google provider");
+	});
+
+	it("reports unavailable instead of throwing when the home directory cannot be resolved", () => {
+		process.env.GOOGLE_CLOUD_PROJECT = "my-project";
+		process.env.GOOGLE_CLOUD_LOCATION = "us-central1";
+		mock.method(osDefault, "homedir", () => {
+			throw new Error("ENOENT: no home directory");
+		});
+		syncBuiltinESMExports();
+		assert.throws(() => os.homedir(), /no home directory/, "the stub is live on the ESM namespace");
+		assert.equal(googleVertexAvailable(), false);
+		assert.equal(vertexRow()?.keyPresent, false);
+		const ids = catalogProviders().map((p) => p.id);
+		for (const id of [CLAUDE_CODE_PROVIDER, ANTIGRAVITY_PROVIDER, "chatgpt", "google", "openrouter"]) {
+			assert.ok(ids.includes(id), `${id} row still listed`);
+		}
 	});
 });

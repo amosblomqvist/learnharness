@@ -102,8 +102,10 @@ export function googleVertexAvailable(): boolean {
 	if (process.env.GOOGLE_CLOUD_API_KEY?.trim()) return true;
 	const project = process.env.GOOGLE_CLOUD_PROJECT || process.env.GCLOUD_PROJECT;
 	if (!project || !process.env.GOOGLE_CLOUD_LOCATION) return false;
-	const adcPath = process.env.GOOGLE_APPLICATION_CREDENTIALS || path.join(/* turbopackIgnore: true */ os.homedir(), ".config", "gcloud", "application_default_credentials.json");
 	try {
+		// Default-path resolution stays inside the guard: os.homedir() can throw
+		// (HOME unset, no passwd entry) and must not take the whole catalog down.
+		const adcPath = process.env.GOOGLE_APPLICATION_CREDENTIALS || path.join(/* turbopackIgnore: true */ os.homedir(), ".config", "gcloud", "application_default_credentials.json");
 		return fs.statSync(/* turbopackIgnore: true */ adcPath).isFile();
 	} catch {
 		return false;
