@@ -403,7 +403,7 @@ function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKe
 				>
 					{/* The donut: track + fill. The whole ring pulses while a run
 					    is in flight (motion = the working-state signal). */}
-					<CoverageRingGlyph fill={fill} running={coverage.running} />
+					<CoverageRingGlyph fill={fill} running={coverage.running} error={!coverage.running && !!coverage.lastError} />
 				</button>
 			</Hint>
 			{open && (
@@ -419,8 +419,10 @@ function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKe
 
 /** The donut itself (exported for static-render tests): a hairline track
  *  plus the fill arc — uncovered/chunk of the circumference, starting at
- *  12 o'clock. The whole ring pulses while a run is in flight. */
-export function CoverageRingGlyph({ fill, running }: { fill: number; running: boolean }) {
+ *  12 o'clock. The whole ring pulses while a run is in flight. With a
+ *  recorded extraction error the arc takes the destructive color the
+ *  popover's error line uses, so the failure shows without opening it. */
+export function CoverageRingGlyph({ fill, running, error = false }: { fill: number; running: boolean; error?: boolean }) {
 	const C = 2 * Math.PI * 6; // r=6 in the 16px viewBox
 	return (
 		<svg
@@ -435,7 +437,7 @@ export function CoverageRingGlyph({ fill, running }: { fill: number; running: bo
 				r="6"
 				fill="none"
 				strokeWidth="2.5"
-				className="stroke-foreground/70"
+				className={error ? "stroke-destructive" : "stroke-foreground/70"}
 				strokeDasharray={`${fill * C} ${C}`}
 				strokeLinecap="round"
 				transform="rotate(-90 8 8)"

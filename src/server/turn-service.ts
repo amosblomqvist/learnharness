@@ -23,7 +23,7 @@ import { QUESTION_TOOLS } from "../core/pending.ts";
 import { planBlocksFor } from "../core/plan-blocks.ts";
 import { coverageOf } from "../core/coverage.ts";
 import type { ChatStore, GraphStore } from "../core/ports.ts";
-import type { ExtractionPipeline } from "../agent/subagents/extraction.ts";
+import { setExtractionError, type ExtractionPipeline } from "../agent/subagents/extraction.ts";
 import { ModelsNotConfiguredError, ProviderKeyMissingError } from "../core/settings.ts";
 
 /** Distinguish a failed canonical save from later bookkeeping failures. */
@@ -123,12 +123,17 @@ export function triggerExtraction(
 			// 2026-09-25): an unconfigured OR keyless write channel SKIPS (the
 			// coverage ledger keeps the messages uncovered — the next trigger
 			// retries once slots/keys are set); only real failures log.
+			// The skip's envelope text becomes the session's lastError so the
+			// coverage ring shows why nothing was extracted (#1167); the next
+			// run's start clears it, as for any other extraction error.
 			if (err instanceof ModelsNotConfiguredError) {
 				console.info(`[chat ${chatId}] extraction skipped — ${err.envelope.error} (missing: ${err.envelope.missing.join(", ")})`);
+				if (deps.chatStore.getChat(chatId)) setExtractionError(chatId, err.envelope.error);
 				return;
 			}
 			if (err instanceof ProviderKeyMissingError) {
 				console.info(`[chat ${chatId}] extraction skipped — ${err.envelope.error} (provider: ${err.envelope.provider})`);
+				if (deps.chatStore.getChat(chatId)) setExtractionError(chatId, err.envelope.error);
 				return;
 			}
 			console.error(`[chat ${chatId}] extraction pipeline failed:`, err);
