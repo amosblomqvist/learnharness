@@ -497,6 +497,29 @@ describe("Practice settings API and effective prompt loading", () => {
 	});
 });
 
+describe("teacher post-plan-approval pacing", () => {
+	it("requires the first teaching turn after plan approval to end with a tagged check (no prose-only stop)", () => {
+		const teachingPath = path.resolve(import.meta.dirname, "../src/agent/prompts/teacher/20-teaching.md");
+		const teachingSource = fs.readFileSync(teachingPath, "utf8");
+		const teacherComposed = teacherAgent.composeInstructions("teacher");
+		const firstTurnRule = /first turn after plan approval[^\n]*opening step[^\n]*tagged check[^\n]*never prose alone[^\n]*predict/i;
+
+		for (const [label, text] of [
+			["teacher/20-teaching.md", teachingSource],
+			["composeInstructions(teacher)", teacherComposed],
+		] as const) {
+			assert.match(text, firstTurnRule, `${label} must require the first turn after plan approval to end with a tagged check (never prose alone unless predicting)`);
+		}
+		for (const kind of ["prober", "practice"] as const) {
+			assert.doesNotMatch(
+				teacherAgent.composeInstructions(kind),
+				firstTurnRule,
+				`${kind} must not inherit the Teacher post-plan-approval pacing rule`,
+			);
+		}
+	});
+});
+
 describe("test isolation (the suite must never touch real user data)", () => {
 	it("every write this suite makes lands under the LH_DATA_DIR seam, not the repo data dir", () => {
 		assert.ok(
