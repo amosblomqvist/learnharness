@@ -195,7 +195,7 @@ function MermaidInline({ chart, getSource }: { chart: string; getSource: () => s
 	return (
 		// data-streamdown="mermaid" keeps the house CSS hook (the svg
 		// width/max-width rules in globals.css) alive for this app-owned block.
-		<div data-testid="md-mermaid" data-streamdown="mermaid" className="group/md relative my-4">
+		<div data-testid="md-mermaid" data-streamdown="mermaid" data-selection-markdown={displayOnly ? undefined : getSource()} className="group/md relative my-4">
 			<div
 				ref={holderRef}
 				className="mx-auto flex w-full justify-center"
@@ -277,7 +277,7 @@ export function MarkdownCode(props: ComponentProps<"code"> & ExtraProps & { pass
 		</div>
 	);
 	return displayOnly || passive ? fallback : <PluginCodeBlock language={language} source={source} meta={meta} incomplete={incomplete} fallback={fallback}
-		corner={<CopyCorner getText={getFence} label="Copy source" />} />;
+		getMarkdown={getFence} corner={<CopyCorner getText={getFence} label="Copy source" />} />;
 }
 
 // ─── Key-idea callouts (the Streamdown `blockquote` override) ────────────────
@@ -520,6 +520,7 @@ export function MarkdownTable(props: ComponentProps<"table"> & ExtraProps) {
 	const displayOnly = useContext(MarkdownDisplayOnlyContext);
 	const { children, node, ...rest } = props;
 	const ref = useRef<HTMLTableElement>(null);
+	const markdown = useMemo(() => !displayOnly && node ? tableNodeToMarkdown(node) : undefined, [displayOnly, node]);
 	return (
 		// The wrapper takes the table's dir too: an RTL table hugs the right
 		// edge and its horizontal scroll starts there.
@@ -532,7 +533,7 @@ export function MarkdownTable(props: ComponentProps<"table"> & ExtraProps) {
 				// corner is fixed to the wrapper, not the scrolling table).
 				className="absolute top-1 right-1 z-10"
 				label="Copy table"
-				getText={() => node ? tableNodeToMarkdown(node) : (ref.current ? tableDataToMarkdown(extractTableDataFromElement(ref.current)) : "")}
+				getText={() => markdown ?? (ref.current ? tableDataToMarkdown(extractTableDataFromElement(ref.current)) : "")}
 			/>}
 			<div className="overflow-x-auto">
 				<table
@@ -544,6 +545,7 @@ export function MarkdownTable(props: ComponentProps<"table"> & ExtraProps) {
 					className="w-full border-collapse"
 					data-streamdown="table"
 					{...rest}
+					data-selection-markdown={markdown}
 				>
 					{children}
 				</table>

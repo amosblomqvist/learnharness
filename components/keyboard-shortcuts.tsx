@@ -36,7 +36,7 @@ import {
 	KEYBOARD_ACTIONS,
 } from "@/src/core";
 import { pluginQuestionKeySuppressed, composingQuestionKey } from "./plugin-question-keys";
-import { closeFocusedRightPanel, cycleRightPanel, rightPanelOrigin } from "./right-panel-state";
+import { closeFocusedRightPanel, cycleRightPanelTabs, rightPanelOrigin } from "./right-panel-state";
 import { isDictationActive } from "@/components/dictation";
 import { dispatchFocusedPluginShortcut, hasLegacyInteractionForeground, isInteractionScopeEligible } from "@/components/plugin-input-focus";
 import { useSettingsDialog } from "@/components/settings/settings-dialog.tsx";
@@ -74,12 +74,10 @@ export function KeyboardShortcuts() {
 			if (e.key === "Tab") {
 				if (!controller) e.preventDefault();
 				if (panel) {
-					// The companion has its own bounded traversal, never the
-					// background page's text-field cycle. Preserve a focused
-					// host widget's explicit Shift+Tab thinking claim.
+					// Never cycle the main page's fields from a companion.
 					if (!e.metaKey && !e.altKey && !controller?.getEventOwner(e)) {
-						if (e.ctrlKey) cycleRightPanel(e.target, e.shiftKey, true);
-						else if (!e.shiftKey || !dispatchFocusedPluginShortcut("cycle-thinking", controller)) cycleRightPanel(e.target, e.shiftKey, false);
+						if (e.ctrlKey) cycleRightPanelTabs(e.target, e.shiftKey);
+						else if (e.shiftKey) dispatchFocusedPluginShortcut("cycle-thinking", controller);
 					}
 					return;
 				}

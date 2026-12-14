@@ -292,7 +292,10 @@ Use `ctx.refreshActions()` when plugin state changes a dynamic predicate.
 Placements have independent IDs/unregister handles: `{ id, actionId, location }`.
 `sidebar` shares the core action area; `graph` uses the graph action strip. `top-bar`
 requires explicit `sessions: ["teaching", "practice"]` (either subset) and/or `views`
-(this plugin's view IDs). Registration alone creates no navigation chrome.
+(this plugin's view IDs). A `top-bar` placement may also set `iconOnly: true` to
+hide its inline text. The action name remains the tooltip and accessible name, and
+**More plugin actions** still shows the icon and name together. Older hosts ignore
+this field and show the labelled button. Registration alone creates no navigation chrome.
 
 | Context `placement` / `surface` | Additional fields |
 | --- | --- |
@@ -341,10 +344,15 @@ not learner inputs, arbitrary page text, side replies, other views or in-progres
 streamed text. One source is one native message; selections spanning messages are
 ineligible. `PluginSelection` contains the exact projected selected text, source
 message ID, session ID/kind and quote selector (UTF-16 offsets in the whitespace-
-normalized rendered message and up to 32 normalized units of prefix/suffix). Block
-breaks and atomic TeX formulas follow native citation semantics, not raw Markdown
-or `Selection.toString()`. No DOM, live Range, native record or hidden transcript
-is supplied. Text/source/selector metadata is detached and frozen.
+normalized projection of the message and up to 32 normalized units of prefix/suffix).
+It uses the same text as Ask and Cite: rendered prose and ordinary code stay plain;
+formulas carry TeX delimiters, and rendered tables, Mermaid and plugin code blocks
+carry their whole Markdown source, even if the selection only touches part of a
+block. Blank lines separate those Markdown blocks from adjacent text. Selecting
+only a diagram with no selectable text remains unsupported. This is not the raw
+Markdown of the entire message or `Selection.toString()`. No DOM, live Range, native
+record or hidden transcript is supplied. Text/source/selector metadata is detached
+and frozen.
 
 An action has `id`, `name`, optional `ariaLabel` (defaults to name), optional trusted
 SVG `icon` (otherwise the manifest icon or Puzzle), `visible` (sync boolean, defaults to true),
@@ -452,10 +460,10 @@ is scoped to the standard action buttons.
 
 ### Controlled host UI
 
-All 29 `ctx.ui` methods take final `{ signal }` options and return a handle with
-shallow `update(partialProps)` and idempotent `dispose()`. Replace whole nested props
-when updating them. Abort/plugin disable disposes associated mounts/overlays. The
-plugin owns values and persistence; feed accepted values back through `update`.
+`ctx.ui` methods take final `{ signal }` options. Mount and overlay methods return a
+handle with shallow `update(partialProps)` and idempotent `dispose()`. Replace whole
+nested props when updating them. Abort/plugin disable disposes associated mounts/overlays.
+The plugin owns values and persistence; feed accepted values back through `update`.
 
 | Method | Main props |
 | --- | --- |
@@ -517,6 +525,35 @@ veto it. Explicit disposal, abort, scope/owner retirement or a locally unavailab
 anchor (for example, hidden, disabled or detached) expire it silently. A temporary
 host cover can retain the same popover, but the anchor must still be available when
 the cover leaves. For a working example of both APIs, see the UI Showcase calculator.
+
+#### Tab in a custom editor
+
+The host disables browser Tab traversal. To bind Tab and Shift+Tab in your own
+editor (for example, to indent and outdent), register the exact editable node
+that receives focus, not its surrounding widget or panel. Register it after
+attaching it to your plugin's mount, and pass that mount's signal. Older hosts
+lack this method, so feature-detect it if your plugin supports them:
+
+```ts
+// A CodeMirror view configured with keymap.of([indentWithTab]).
+if (typeof ctx.ui.registerEditorTabHandler === "function") {
+  ctx.ui.registerEditorTabHandler(view.contentDOM,
+    event => runScopeHandlers(view, event, "editor"), { signal });
+}
+```
+
+Only one handler may be live for a node. It runs synchronously on the original
+keydown before any host Tab binding, only when the node is focused and eligible.
+Ctrl, Meta, Alt and IME key events are not offered. Return `true` to consume the
+key; return `false` without stopping propagation to let the host handle it.
+Calling `preventDefault()` alone does not claim the key. An exception is reported
+and consumes the key rather than triggering a second action. Regardless of the
+handler's result, the host still cancels native Tab navigation in capture.
+
+The returned handle has an idempotent `dispose()` and no `update()`. Dispose it
+when replacing an editor, or let it expire on detachment, mount/caller abort or
+plugin deactivation. Coverage or hiding makes a retained editor temporarily
+ineligible. This API does not register shortcuts or implement focus traversal.
 
 **Writing controls.** Model/thinking pickers use the host catalog without changing core
 defaults or choosing fallback models. Their compact typography is self-contained. The
