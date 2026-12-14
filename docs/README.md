@@ -13,7 +13,7 @@
 
 - [Development](development.md) — setup, configuration, safe local work, debugging, and checks.
 - [Architecture](architecture.md) — runtime flows, storage, and integration boundaries.
-- [Study Hub workspace storage](study-hub-workspaces.md) — Phase 1 host metadata, indexing, and recovery rules.
+- [Activities](activities-workspaces.md) — catalog contents, plugin entry points, workspace storage, and recovery rules.
 - [Prompt composition](../src/agent/prompts/README.md) — source fragments and user overrides.
 - [Tool-content recovery](tool-content-recovery.md) — display-only recovery of model-authored escaping defects.
 - [Desktop builds and releases](desktop-release.md) — packaging, release gates, and updates.

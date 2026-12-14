@@ -1,6 +1,6 @@
 # Managed agent example
 
-Copy this directory into the plugins directory shown in **Settings → Community plugins**,
+Copy this directory into the plugins folder that **Settings → Plugins → ⋯ → Open plugins folder** opens,
 keeping the `managed-agent/` folder and its required `dist/manifest.json`. No build is
 needed. Refresh and enable **Managed agent example**. Edit runtime files in `dist/`
 and restart LearnHarness after changing loaded code. Preserve sibling `managed-agent/data/`

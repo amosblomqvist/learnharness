@@ -59,7 +59,7 @@ import { useInteractionLayers } from "@/components/interaction-layers";
 import { useSettingsSaved } from "@/components/settings-signal";
 import { defaultOrderLevel, populateLevel } from "@/components/thinking-default";
 import { RefreshCw } from "lucide-react";
-import { MODEL_CATALOG_LOAD_ERROR, refreshRemoteModelCatalog, useModelCatalog } from "@/components/model-catalog";
+import { CATALOG_REFRESH_MESSAGES, MODEL_CATALOG_LOAD_ERROR, refreshRemoteModelCatalog, useModelCatalog } from "@/components/model-catalog";
 import type { ModelCatalogRefreshOutcome } from "@/src/core";
 import { Button } from "@/components/ui/button";
 import { Hint } from "@/components/ui/hint";
@@ -98,14 +98,6 @@ const SLOT_META: Record<ModelSlotName, { label: string; roster: string }> = {
 /** The owner's final toggleable-tool list (confirm with the user before
  *  changing — the Teacher stream settled this 2026-09-19). */
 export const TOGGLE_TOOLS = ["research", "visual", "pdf"] as const;
-
-const CATALOG_REFRESH_MESSAGES: Record<ModelCatalogRefreshOutcome | "pending" | "failed", string> = {
-	pending: "Refreshing…",
-	updated: "Model catalog updated.",
-	unchanged: "No catalog changes found.",
-	"no-providers": "No configured providers support catalog refresh.",
-	failed: "Could not refresh. Your current catalog is still available.",
-};
 
 function ModelCatalogRefreshRow() {
 	const [state, setState] = useState<keyof typeof CATALOG_REFRESH_MESSAGES>();
@@ -640,7 +632,7 @@ export function AgentSection({
 			type="button"
 			data-testid={`engine-option-${id}`}
 			onClick={onPick}
-			className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-muted ${
+			className={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted ${
 				active ? "bg-muted/60 text-card-foreground" : "text-card-foreground"
 			}`}
 		>
@@ -847,7 +839,7 @@ export function AgentSection({
 									anchorTestid={`slot-cache-${slot}`}
 									testid={`slot-cache-menu-${slot}`}
 									onClose={() => { setOpenMenu(null); return "closed"; }}
-									menuClass="flex w-80 flex-col gap-0.5 rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
+									menuClass="flex w-80 flex-col gap-0.5 rounded-xl border border-border lh-surface-raised p-2 text-xs"
 								>
 									<CacheRetentionMenu value={override?.cacheRetention} onPick={(value) => {
 										onModelsChange(composeSlotCacheRetention(models, slot, value));
@@ -860,7 +852,7 @@ export function AgentSection({
 											anchorTestid={`slot-model-${slot}`}
 										testid={`slot-model-menu-${slot}`}
 										onClose={() => { setOpenMenu(null); return "closed"; }}
-										menuClass="flex w-[22rem] flex-col rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
+										menuClass="flex w-[22rem] flex-col rounded-xl border border-border lh-surface-raised p-2 text-xs"
 									>
 										<ModelMenuList
 											models={catalog ?? undefined}
@@ -878,7 +870,7 @@ export function AgentSection({
 											footer={
 												catalog && catalog.length === 0
 													? "No models — add a provider key in Providers"
-													: "Runs every agent of this tier"
+													: undefined
 											}
 										/>
 									</MenuShell>
@@ -889,7 +881,7 @@ export function AgentSection({
 											anchorTestid={`slot-thinking-${slot}`}
 										testid={`slot-thinking-menu-${slot}`}
 										onClose={() => { setOpenMenu(null); return "closed"; }}
-										menuClass="flex w-44 flex-col gap-0.5 rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
+										menuClass="flex w-44 flex-col gap-0.5 rounded-xl border border-border lh-surface-raised p-2 text-xs"
 									>
 										<ThinkingMenuList
 											levels={levels.map(String)}
@@ -985,7 +977,7 @@ export function AgentSection({
 							<div
 								role="radiogroup"
 								aria-label="Quizzing mechanics"
-								className="flex rounded-lg border border-border/60 bg-muted/30 p-0.5"
+								className="flex rounded-lg border border-border bg-muted/30 p-0.5"
 								>
 								{(["choice", "free"] as const).map((m) => {
 									const active = m === "free" ? free : !free;
@@ -998,7 +990,7 @@ export function AgentSection({
 											data-testid={`quiz-mechanics-${m}`}
 											onClick={() => onSectionChange(composeQuizMechanics(agent, m))}
 											className={cn(
-												"h-8 rounded-md px-3 text-sm font-medium transition-colors",
+												"h-8 rounded-(--lh-radius-lg-in2) px-3 text-sm font-medium transition-colors",
 												active ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
 											)}
 										>
@@ -1093,7 +1085,7 @@ export function AgentSection({
 											anchorTestid="search-engine-trigger"
 										testid="search-engine-menu"
 										onClose={() => { setOpenMenu(null); return "closed"; }}
-										menuClass="flex w-44 flex-col gap-0.5 rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
+										menuClass="flex w-44 flex-col gap-0.5 rounded-xl border border-border lh-surface-raised p-2 text-xs"
 									>
 										{engineOption("auto", "Automatic", engine === null, null, () => {
 											onSectionChange(composeSearchEngine(agent, null));

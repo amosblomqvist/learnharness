@@ -13,8 +13,8 @@
 
 import path from "node:path";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import { isHexColor, type ChatSettings } from "../core";
-import { COLOR_OVERRIDE_KEYS, isThemeId, type AppearanceColorOverrides, type ColorOverrideKey } from "../core/themes.ts";
+import type { ChatSettings } from "../core";
+import { isThemeId } from "../core/themes.ts";
 import type {
 	AgentSettings,
 	AppearanceSettings,
@@ -104,7 +104,7 @@ function asRecord(body: unknown): Record<string, unknown> | null {
 	return body as Record<string, unknown>;
 }
 
-/** general: { autoUpdate?: boolean; studyHub?: boolean; notes?: boolean } */
+/** general: { autoUpdate?: boolean; activities?: boolean; sidebarPlugins?: string[]; notes?: boolean } */
 export function parseGeneralSettingsBody(body: unknown): SettingsBodyResult<GeneralSettings> {
 	const raw = asRecord(body);
 	if (!raw) return { ok: false, error: "Invalid JSON body" };
@@ -115,11 +115,17 @@ export function parseGeneralSettingsBody(body: unknown): SettingsBodyResult<Gene
 		}
 		settings.autoUpdate = raw.autoUpdate;
 	}
-	if (raw.studyHub !== undefined) {
-		if (typeof raw.studyHub !== "boolean") {
-			return { ok: false, error: "studyHub must be a boolean" };
+	if (raw.activities !== undefined) {
+		if (typeof raw.activities !== "boolean") {
+			return { ok: false, error: "activities must be a boolean" };
 		}
-		settings.studyHub = raw.studyHub;
+		settings.activities = raw.activities;
+	}
+	if (raw.sidebarPlugins !== undefined) {
+		if (!Array.isArray(raw.sidebarPlugins) || raw.sidebarPlugins.some((id) => typeof id !== "string" || id.length === 0)) {
+			return { ok: false, error: "sidebarPlugins must be an array of plugin ids" };
+		}
+		settings.sidebarPlugins = [...new Set(raw.sidebarPlugins as string[])];
 	}
 	if (raw.notes !== undefined) {
 		if (typeof raw.notes !== "boolean") {
@@ -137,6 +143,11 @@ export function parseClaudeCodeSettingsBody(body: unknown): SettingsBodyResult<{
 	if (raw.enabled === undefined) return { ok: true, settings: {} };
 	if (typeof raw.enabled !== "boolean") return { ok: false, error: "enabled must be a boolean" };
 	return { ok: true, settings: { enabled: raw.enabled } };
+}
+
+/** antigravity: explicit app-wide opt-in. Empty section resets to off. */
+export function parseAntigravitySettingsBody(body: unknown): SettingsBodyResult<{ enabled?: boolean }> {
+	return parseClaudeCodeSettingsBody(body);
 }
 
 /** agent.models: only the six known background roles; each override's
@@ -262,19 +273,11 @@ export function parseAgentSettingsBody(body: unknown): SettingsBodyResult<AgentS
 	return { ok: true, settings };
 }
 
-/** A hex-or-null color field (appearance colors): null = default. */
-function parseHexOrNull(value: unknown, field: string): { color?: string | null; error?: string } {
-	if (value === null) return { color: null };
-	if (typeof value !== "string" || !isHexColor(value)) {
-		return { error: `${field} must be a #hex color or null` };
-	}
-	return { color: value };
-}
-
-/** appearance: { theme?, background?, colors?, fontFamily?,
- *  proseFontSize?, codeLigatures?, sessionNameSerif?, compactSessionList?, mdRendering?,
- *  expandByDefault? } —
- *  `theme` is shape-checked here (slug); whether it EXISTS is the route's check. */
+/** appearance: { theme?, proseFontSize?, codeLigatures?, transcriptMaxWidth?,
+ *  adaptiveQuestions?, compactSessionList?, expandByDefault? } —
+ *  `theme` is shape-checked here (slug); whether it EXISTS is the route's check.
+ *  The look (colors, fonts, style) lives in the theme; its old keys are
+ *  ignored like any other unknown key. */
 export function parseAppearanceSettingsBody(body: unknown): SettingsBodyResult<AppearanceSettings> {
 	const raw = asRecord(body);
 	if (!raw) return { ok: false, error: "Invalid JSON body" };
@@ -282,31 +285,6 @@ export function parseAppearanceSettingsBody(body: unknown): SettingsBodyResult<A
 	if (raw.theme !== undefined) {
 		if (!isThemeId(raw.theme)) return { ok: false, error: "theme must be a theme id (lowercase slug)" };
 		settings.theme = raw.theme;
-	}
-	if (raw.background !== undefined) {
-		const parsed = parseHexOrNull(raw.background, "background");
-		if (parsed.error) return { ok: false, error: parsed.error };
-		settings.background = parsed.color ?? null;
-	}
-	if (raw.colors !== undefined) {
-		const colors = asRecord(raw.colors);
-		if (!colors) return { ok: false, error: "colors must be an object" };
-		const out: AppearanceColorOverrides = {};
-		for (const [key, value] of Object.entries(colors)) {
-			if (!(COLOR_OVERRIDE_KEYS as readonly string[]).includes(key)) {
-				return { ok: false, error: `unknown color "${key}" (supported: ${COLOR_OVERRIDE_KEYS.join(", ")})` };
-			}
-			const parsed = parseHexOrNull(value, `colors.${key}`);
-			if (parsed.error) return { ok: false, error: parsed.error };
-			out[key as ColorOverrideKey] = parsed.color ?? null;
-		}
-		settings.colors = out;
-	}
-	if (raw.fontFamily !== undefined) {
-		if (raw.fontFamily !== null && (typeof raw.fontFamily !== "string" || !raw.fontFamily.trim())) {
-			return { ok: false, error: "fontFamily must be a non-empty string or null" };
-		}
-		settings.fontFamily = raw.fontFamily as string | null;
 	}
 	if (raw.proseFontSize !== undefined) {
 		if (
@@ -324,12 +302,6 @@ export function parseAppearanceSettingsBody(body: unknown): SettingsBodyResult<A
 			return { ok: false, error: "codeLigatures must be a boolean" };
 		}
 		settings.codeLigatures = raw.codeLigatures;
-	}
-	if (raw.sessionNameSerif !== undefined) {
-		if (typeof raw.sessionNameSerif !== "boolean") {
-			return { ok: false, error: "sessionNameSerif must be a boolean" };
-		}
-		settings.sessionNameSerif = raw.sessionNameSerif;
 	}
 	if (raw.transcriptMaxWidth !== undefined) {
 		if (!isTranscriptMaxWidth(raw.transcriptMaxWidth)) {
@@ -351,33 +323,6 @@ export function parseAppearanceSettingsBody(body: unknown): SettingsBodyResult<A
 			return { ok: false, error: "compactSessionList must be a boolean" };
 		}
 		settings.compactSessionList = raw.compactSessionList;
-	}
-	if (raw.mdRendering !== undefined) {
-		const md = asRecord(raw.mdRendering);
-		if (!md) return { ok: false, error: "mdRendering must be an object" };
-		const rendering: NonNullable<AppearanceSettings["mdRendering"]> = {};
-		if (md.headingWeight !== undefined) {
-			if (
-				typeof md.headingWeight !== "number" ||
-				!Number.isInteger(md.headingWeight) ||
-				md.headingWeight < 100 ||
-				md.headingWeight > 900
-			) {
-				return { ok: false, error: "mdRendering.headingWeight must be an integer between 100 and 900" };
-			}
-			rendering.headingWeight = md.headingWeight;
-		}
-		if (md.boldColor !== undefined) {
-			const parsed = parseHexOrNull(md.boldColor, "mdRendering.boldColor");
-			if (parsed.error) return { ok: false, error: parsed.error };
-			rendering.boldColor = parsed.color ?? null;
-		}
-		if (md.italicColor !== undefined) {
-			const parsed = parseHexOrNull(md.italicColor, "mdRendering.italicColor");
-			if (parsed.error) return { ok: false, error: parsed.error };
-			rendering.italicColor = parsed.color ?? null;
-		}
-		if (Object.keys(rendering).length) settings.mdRendering = rendering;
 	}
 	if (raw.expandByDefault !== undefined) {
 		const stored = asRecord(raw.expandByDefault);
@@ -683,6 +628,7 @@ export const SETTINGS_SECTIONS = {
 	studyTime: parseStudyTimeSettingsBody,
 	sync: parseSyncSettingsBody,
 	pluginSources: parsePluginSourcesSettingsBody,
+	antigravity: parseAntigravitySettingsBody,
 } as const;
 
 export type SettingsSectionName = keyof typeof SETTINGS_SECTIONS;

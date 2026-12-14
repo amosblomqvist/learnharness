@@ -9,7 +9,7 @@ configured connection and may incur cost when explicitly run.
 
 ## Give it to your coding agent
 
-1. In LearnHarness, open **Settings → Community plugins → Download authoring skill**.
+1. In LearnHarness, open **Settings → Plugins → ⋯ → Advanced settings → Download**.
 2. Extract the ZIP somewhere writable. Keep the entire `learnharness-plugins/` folder.
 3. Give your coding agent the folder path and this instruction:
 

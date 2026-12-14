@@ -46,7 +46,7 @@ describe("resolveSettings", () => {
 				prompts: { "system-prompt.md": true },
 				search: { engine: "tavily" },
 			},
-			appearance: { theme: "rose-pine-dawn", colors: { warning: "#eeeeee" }, proseFontSize: 20, mdRendering: { headingWeight: 600 } },
+			appearance: { theme: "rose-pine-dawn", proseFontSize: 20 },
 			graph: { enabled: false },
 		};
 		const eff = resolveSettings(record);
@@ -62,9 +62,7 @@ describe("resolveSettings", () => {
 		assert.deepEqual(eff.agent.tools, { research: false });
 		assert.deepEqual(eff.agent.prompts, { "system-prompt.md": true });
 		assert.equal(eff.appearance.theme, "rose-pine-dawn");
-		assert.deepEqual(eff.appearance.colors, { warning: "#eeeeee" });
 		assert.equal(eff.appearance.proseFontSize, 20);
-		assert.equal(eff.appearance.mdRendering.headingWeight, 600);
 		// wave 7 collapse: the section IS the master switch (absent budget
 		// field = factory 4096 — a pre-redesign record resolves cleanly).
 		assert.deepEqual(eff.graph, {

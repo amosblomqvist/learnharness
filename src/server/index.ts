@@ -7,6 +7,7 @@
 export * from "./chat-handler.ts";
 export * from "./events-stream.ts";
 export * from "./chats.ts";
+export { projectNativePoseMessages } from "./antigravity-pose.ts";
 export * from "./graph.ts";
 export * from "./source-organization.ts";
 export * from "./references.ts";
@@ -15,6 +16,7 @@ export { readBoundedFormData as readBoundedForm, FormBodyLimitError } from "../.
 export * from "./chat-organization.ts";
 export * from "./directory.ts";
 export * from "./workspaces.ts";
+export * from "./plugin-pages.ts";
 export * from "./source-deletion.ts";
 export { NotesImportError } from "../agent/subagents/extraction.ts";
 export { convertPdf } from "../agent/subagents/pdf-ops.ts";
@@ -40,6 +42,7 @@ export {
 	writePersonalInstructionsFile,
 } from "../store/prompt-overrides.ts";
 export { themeStore } from "../store/themes.ts";
+export { patchTheme, removeTheme } from "./theme-edit.ts";
 export { teachingStyleStore } from "../store/teaching-styles.ts";
 export {
 	deleteBuiltinStyle,
@@ -102,6 +105,7 @@ export { createPluginDocumentRoute } from "./plugin-transport.ts";
 export { pluginProblemAvailabilityOf, type ProblemTypeResolver } from "./plugin-problems.ts";
 export { pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, preparePluginQuestionDismissal, type QuestionTypeResolver } from "./plugin-questions.ts";
 export { claudeCodeInstallationResponse } from "./claude-code.ts";
+export { antigravityInstallationResponse } from "./antigravity.ts";
 // The custom endpoint module (registers into piModels() + probes for models).
 // No import side effects; the boot sync lives in stores.ts.
 export * from "./custom-provider.ts";

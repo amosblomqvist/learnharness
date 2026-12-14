@@ -53,7 +53,7 @@ for (const cacheRetention of CACHE_RETENTIONS) test(`slot ${cacheRetention} surv
 });
 
 test("unset remains absent through storage/resolution; Pi default clears rather than serializes a new default", async () => {
-	const before = { version: 1, models: { strong: { model, thinkingLevel: "high" } } };
+	const before = { version: 2, models: { strong: { model, thinkingLevel: "high" } } };
 	assert.deepEqual(sanitizeUserSettings(before), before);
 	writeSettings(before);
 	assert.deepEqual(readSettings(), before);

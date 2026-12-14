@@ -73,7 +73,7 @@ import {
 	type GraphFilterControls,
 } from "@/components/graph-filter-panel.tsx";
 import { PluginGraphActions } from "@/components/plugin-chrome";
-import { SettingsSlider as SettingSlider } from "@/components/settings/controls";
+import { SettingsSlider as SettingSlider, ThinSelect } from "@/components/settings/controls";
 import Link from "next/link";
 import { FileTextIcon, FunnelIcon, ListTreeIcon, Loader2Icon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
 import { incrementalLayout, propositionSessionHref, type GraphCostSummary, type GraphNode, type GraphSnapshot } from "@/src/core";
@@ -383,7 +383,7 @@ function GraphCostPanel({ costs }: { costs: GraphCostSummary }) {
 	// the pill and this panel must agree).
 	const { unpricedRuns } = displayCostTotals(costs);
 	return (
-		<div className="w-80 max-w-[calc(100vw-1.5rem)] rounded-xl border bg-card/95 p-3 text-xs shadow-lg backdrop-blur">
+		<div className="w-80 max-w-[calc(100vw-1.5rem)] rounded-xl border lh-surface-raised p-3 text-xs shadow-lg">
 			<div className="mb-2 flex items-baseline justify-between">
 				<span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
 					Graph pipeline costs
@@ -473,7 +473,7 @@ function GraphSettingsControl({
 				aria-expanded={open}
 				onClick={() => setOpen((o) => !o)}
 				aria-label={filterActive ? "Graph display settings (filter active)" : undefined}
-				className={`relative flex size-9 items-center justify-center rounded-xl border bg-card/85 shadow-lg backdrop-blur transition-colors hover:bg-accent ${
+				className={`relative flex size-9 items-center justify-center rounded-xl border lh-surface-floating transition-colors hover:bg-accent ${
 					open ? "text-foreground" : "text-muted-foreground hover:text-foreground"
 				}`}
 			>
@@ -500,7 +500,7 @@ function GraphSettingsControl({
 				// (pr-2.5) -> scrollbar -> 10px (p-2.5) -> panel edge. The
 				// scrollbar itself does NOT move: it stays pinned at the same
 				// distance from the panel's right border.
-				<div ref={panelRef} style={{ zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }} className="absolute right-0 top-full mt-2 flex max-h-[60vh] w-72 flex-col rounded-xl border bg-card/85 p-2.5 shadow-lg backdrop-blur">
+				<div ref={panelRef} style={{ zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }} className="absolute right-0 top-full mt-2 flex max-h-[60vh] w-72 flex-col rounded-xl border lh-surface-raised p-2.5 shadow-lg">
 					<div className="flex flex-col gap-2 overflow-y-auto pr-2.5">
 							{filterControls && (
 								<>
@@ -519,7 +519,7 @@ function GraphSettingsControl({
 										}}
 										onRetry={(l) => (l === "org" ? filterControls.data.retryOrg() : filterControls.data.retryTopics())}
 									/>
-									<div className="border-t border-border/60" />
+									<div className="border-t border-border" />
 								</>
 							)}
 							{/* Size/zoom/region sliders: LADDER-mapped 0-100, step 10 (11
@@ -644,28 +644,12 @@ function GraphSettingsControl({
 										regions: { ...cur.regions, edgeAlpha: fromLadderPosition(p, REGION_EDGE_ALPHA_LADDER) },
 									}))}
 							/>
-							<label
-								className={`flex items-center justify-between gap-2 text-[11px] text-muted-foreground${!regionTuning.enabled ? " opacity-40" : ""}`}
-							>
+							<div className={`flex items-center justify-between gap-2 text-[11px] text-muted-foreground${!regionTuning.enabled ? " opacity-40" : ""}`}>
 								<span>Bitmap resolution</span>
-								<select
-									disabled={!regionTuning.enabled}
-									className="rounded-md border bg-background px-1.5 py-0.5 text-xs tabular-nums text-foreground"
-									value={regionTuning.bitmap}
-									onChange={(e) =>
-										changeSettings((cur) => ({
-											...cur,
-											regions: { ...cur.regions, bitmap: Number(e.target.value) },
-										}))
-									}
-								>
-									{REGION_BITMAP_OPTIONS.map((o) => (
-										<option key={o} value={o}>
-											{o}
-										</option>
-									))}
-								</select>
-							</label>
+								<ThinSelect ariaLabel="Bitmap resolution" disabled={!regionTuning.enabled} value={String(regionTuning.bitmap)}
+									options={REGION_BITMAP_OPTIONS.map(o => ({ value: String(o), label: String(o) }))}
+									onChange={value => changeSettings(cur => ({ ...cur, regions: { ...cur.regions, bitmap: Number(value) } }))} />
+							</div>
 							{/* Cluster labels moved here 2026-09-16 (user: cluster
 							    stuff lives in the regions section). Decoupled from
 							    the Background colors switch above — labels follow
@@ -791,23 +775,12 @@ function GraphSettingsControl({
 							    forces first, then the mode + its conditional
 							    controls at the very bottom — the grayed group reads
 							    as a self-contained sub-section. */}
-							<label className="flex items-center justify-between gap-2 text-xs">
+							<div className="flex items-center justify-between gap-2 text-xs">
 								Depth anchor
-								<select
-									className="rounded border bg-background px-1 py-0.5 text-xs"
-									value={physicsTuning.depthMode}
-									onChange={(e) =>
-										changeSettings((cur) => ({
-											...cur,
-											physics: { ...cur.physics, depthMode: e.target.value as GraphRenderSettings["physics"]["depthMode"] },
-										}))
-									}
-								>
-									<option value="off">Off</option>
-									<option value="vertical">Vertical (up)</option>
-									<option value="radial">Radial (outward)</option>
-								</select>
-							</label>
+								<ThinSelect ariaLabel="Depth anchor" value={physicsTuning.depthMode}
+									options={[{ value: "off", label: "Off" }, { value: "vertical", label: "Vertical (up)" }, { value: "radial", label: "Radial (outward)" }]}
+									onChange={depthMode => changeSettings(cur => ({ ...cur, physics: { ...cur.physics, depthMode } }))} />
+							</div>
 							<SettingSlider
 								label="Depth strength"
 								disabled={physicsTuning.depthMode === "off"}
@@ -901,7 +874,7 @@ export function GraphChromeRow({
 	return (
 		<>
 			{!isEmpty && (
-				<div className="graph-chrome-fade-in w-56 min-w-0 shrink rounded-xl border bg-card/85 px-2 py-1 shadow-lg backdrop-blur focus-within:border-ring transition-colors">
+				<div className="graph-chrome-fade-in w-56 min-w-0 shrink rounded-xl border lh-surface-floating px-2 py-1 focus-within:border-ring transition-colors">
 					<Hint
 						// ⌘F focuses node search (surface-scoped registry action).
 						label="Search nodes"
@@ -928,7 +901,7 @@ export function GraphChromeRow({
 			)}
 			{/* The chain table (chains overlay, owner plan 2026-09-29). Own
 			    container (36px band), between the search and Import. */}
-			<div className="graph-chrome-fade-in shrink-0 rounded-xl border bg-card/85 px-1 py-1 shadow-lg backdrop-blur">
+			<div className="graph-chrome-fade-in shrink-0 rounded-xl border lh-surface-floating px-1 py-1">
 					<Hint label="Every reasoning chain" side="bottom">
 						<button
 							type="button"
@@ -966,6 +939,22 @@ export function GraphChromeRow({
  *  overrides are what keep the card's own type. */
 const NODE_CARD_TYPE = "[--font-prose:var(--font-ui)] " +
 	"[&_[data-streamdown=inline-code]]:[font-size:inherit] [&_[data-streamdown=inline-code]]:[color:inherit]";
+/** The empty graph keeps the first action clear without zero-valued statistics. */
+export function GraphEmptyState() {
+	return (
+		<div className="flex h-full w-full items-center justify-center px-4">
+			<div className="flex flex-col items-center gap-3 text-center text-muted-foreground">
+				<WaypointsIcon className="size-10 opacity-40" strokeWidth={1.25} />
+				<div className="text-lg font-medium text-foreground">Knowledge graph</div>
+				<div className="max-w-sm text-sm">
+					<p>Start a session to begin learning.</p>
+					<p className="mt-1 text-xs">Attach your material with the paperclip or drag and drop.</p>
+				</div>
+			</div>
+		</div>
+	);
+}
+
 export function NodeCardText({ name, statement }: Pick<GraphNode, "name" | "statement">) {
 	return (
 		<>
@@ -1034,6 +1023,8 @@ export function GraphView({
 	const cardRef = useRef<HTMLDivElement | null>(null);
 	const { resolvedMode, colors } = useAppearance();
 	const [snapshot, setSnapshot] = useState<GraphSnapshot | null>(null);
+	// Until the first successful /api/graph answer, the graph is unknown, not empty.
+	const [loadFailed, setLoadFailed] = useState(false);
 	const [selected, setSelected] = useState<Selection | null>(null);
 	// The latest snapshot for the renderer's click callbacks (they are
 	// constructed once, so they read through this ref, never a closure).
@@ -1108,6 +1099,7 @@ export function GraphView({
 	// changes (its camera is never reset by either); `posRef` carries the
 	// frozen layout out of the layout effect.
 	const rendererRef = useRef<GraphCanvasRenderer | null>(null);
+	const physicsRendererRef = useRef<GraphCanvasRenderer | null>(null);
 	const posRef = useRef<Map<string, { x: number; y: number }> | null>(null);
 
 	// The id set that survives the current search — consumed by the
@@ -1139,11 +1131,17 @@ export function GraphView({
 	useEffect(() => {
 		let cancelled = false;
 		fetch("/api/graph")
-			.then((res) => res.json() as Promise<GraphSnapshot>)
-			.then((data) => {
-				if (!cancelled) setSnapshot(data);
+			.then((res) => {
+				if (!res.ok) throw new Error(`Graph request failed (${res.status})`);
+				return res.json() as Promise<GraphSnapshot>;
 			})
-			.catch((err) => console.error("[graph] fetch failed:", err));
+			.then((data) => {
+				if (!cancelled) { setSnapshot(data); setLoadFailed(false); }
+			})
+			.catch((err) => {
+				console.error("[graph] fetch failed:", err);
+				if (!cancelled) setLoadFailed(true);
+			});
 		return () => {
 			cancelled = true;
 		};
@@ -1363,6 +1361,7 @@ export function GraphView({
 	// away (the empty-graph placeholder replaces it). The callbacks are
 	// created once and read through refs, so they never go stale.
 	const isEmpty = snapshot === null || snapshot.nodes.length === 0;
+	const loading = snapshot === null && !loadFailed;
 	useEffect(() => {
 		if (isEmpty) return;
 		const canvas = canvasRef.current;
@@ -1453,6 +1452,7 @@ export function GraphView({
 		rendererRef.current = renderer;
 		return () => {
 			rendererRef.current = null;
+			physicsRendererRef.current = null;
 			// Flush a pending camera write so an unmount <250ms after a
 			// move still persists the user's last standpoint.
 			if (cameraTimer && lastCamera) {
@@ -1526,9 +1526,16 @@ export function GraphView({
 
 	// Feed #5 — physics tuning: rebuilds the live sim in place (drag pins
 	// survive; a mid-settle change re-anneals, the honest response). Same
-	// isEmpty dep as Feed #4 — see there.
+	// isEmpty dep as Feed #4 — see there. The initial feed to each renderer
+	// applies tuning without moving the layout, even if controls were touched
+	// before an empty/non-empty transition recreated the canvas. Subsequent
+	// user changes re-anneal; saved tuning arriving on load does not.
 	useEffect(() => {
-		rendererRef.current?.setPhysicsTuning(physicsTuning);
+		const renderer = rendererRef.current;
+		if (!renderer) return;
+		const reheat = physicsRendererRef.current === renderer && userTouched.current;
+		renderer.setPhysicsTuning(physicsTuning, reheat);
+		physicsRendererRef.current = renderer;
 	}, [physicsTuning, isEmpty]);
 
 	// Position the detail card: below the clicked node, flipped above near
@@ -1543,18 +1550,15 @@ export function GraphView({
 
 	return (
 		<div className="relative h-full w-full">
-			{isEmpty ? (
-				// The empty graph keeps the first action clear without zero-valued statistics.
-				<div className="flex h-full w-full items-center justify-center px-4">
-					<div className="flex flex-col items-center gap-3 text-center text-muted-foreground">
-						<WaypointsIcon className="size-10 opacity-40" strokeWidth={1.25} />
-						<div className="text-lg font-medium text-foreground">Knowledge graph</div>
-						<div className="max-w-sm text-sm">
-							<p>Start a session to begin learning.</p>
-							<p className="mt-1 text-xs">Attach your material with the paperclip or drag and drop.</p>
-						</div>
-					</div>
+			{loading ? (
+				// Not loaded yet: the empty-graph prompt would flash over a graph that has nodes.
+				<div className="h-full w-full" aria-busy="true" />
+			) : snapshot === null ? (
+				<div className="flex h-full w-full items-center justify-center px-4 text-center text-sm text-muted-foreground" role="status">
+					Unable to load knowledge graph.
 				</div>
+			) : isEmpty ? (
+				<GraphEmptyState />
 			) : (
 				<div ref={containerRef} className="relative h-full w-full">
 					{/* THE single canvas: every layer (hulls, edges, nodes, both
@@ -1582,7 +1586,7 @@ export function GraphView({
 					onClose={() => { setCtxNode(null); return "closed"; }}
 					testid="node-context-menu"
 					preferredSide="down"
-					menuClass="flex w-fit flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
+					menuClass="flex w-fit flex-col gap-0.5 rounded-xl border lh-surface-raised p-2 text-xs"
 				>
 					<button
 						type="button"
@@ -1591,7 +1595,7 @@ export function GraphView({
 							setAssigningTopicNode({ id: ctxNode.id, name: ctxNode.name });
 							setCtxNode(null);
 						}}
-						className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-muted-foreground/80 transition-colors hover:bg-accent hover:text-foreground"
+						className="flex items-center rounded-md px-2.5 py-1.5 text-left text-muted-foreground/80 transition-colors hover:bg-accent hover:text-foreground"
 					>
 						Assign topic…
 					</button>
@@ -1602,7 +1606,7 @@ export function GraphView({
 							setDeletingNode({ id: ctxNode.id, name: ctxNode.name });
 							setCtxNode(null);
 						}}
-						className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-muted-foreground/80 transition-colors hover:bg-accent hover:text-foreground"
+						className="flex items-center rounded-md px-2.5 py-1.5 text-left text-muted-foreground/80 transition-colors hover:bg-accent hover:text-foreground"
 					>
 						Delete
 					</button>
@@ -1662,7 +1666,7 @@ export function GraphView({
 			    against the full-bleed parent) — the row NEVER wraps (owner
 			    rejected the two-row fold); in narrow windows the search is
 			    the flexible element and shrinks instead. */}
-			<div className="lh-no-drag lh-wco-floating absolute right-2 top-2 z-10 flex max-w-[calc(100%-5.5rem)] flex-col items-end gap-2">
+			<div data-graph-right-chrome="" className="lh-no-drag lh-wco-floating absolute top-2 z-10 flex flex-col items-end gap-2">
 			{/* z-20 (2026-09-20): the row paints above the cost number below
 			    it — without this, the later-in-DOM cost control layered over
 			    the settings/coverage dropdowns (owner report), still hoverable

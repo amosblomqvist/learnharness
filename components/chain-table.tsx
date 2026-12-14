@@ -69,7 +69,6 @@ import {
 	SettingsIcon,
 	PlusIcon,
 	SearchIcon,
-	XIcon,
 } from "lucide-react";
 import { chainsForSelection, chainSourceDirectory, folderEntryCheck, toggleSourceEntries, formatChainLine, fuzzyScore, sourceFileLabel } from "@/src/core";
 import type { GraphChain, GraphNode, SourceDirectory, SourceEntry, SourceFolder, SourceEntrySelection, TopicOrganization, TopicAction } from "@/src/core";
@@ -79,7 +78,9 @@ import { EditableSourceName, SourceDragRow, sourceNameMatches, SourceFolderTree,
 import { chainRow, useChainNavigation } from "./chain-navigation";
 import { useServerEvent, useServerResync } from "./server-events";
 import { TopBar } from "@/components/top-bar";
-import { InteractionLayerOwner, useInteractionLayer } from "./interaction-layers";
+import { InteractionLayerOwner } from "./interaction-layers";
+import { PageSurfaceFrame, usePageSurfaceLayer } from "./page-surface-frame";
+import { HostCloseButton } from "./host-close-button";
 import { DeleteSourceDialog } from "@/components/delete-source-dialog";
 import { LatexGlyph } from "@/components/latex-glyph";
 import { ToolContentResponse } from "@/components/ai-elements/message";
@@ -561,7 +562,7 @@ export function ChainTableBody({
 									))}
 									<span
 										data-testid={`prop-chip-${id}`}
-										className="rounded border border-border/70 bg-muted/30 px-1.5 py-0.5"
+										className="rounded border border-border bg-muted/30 px-1.5 py-0.5"
 									>
 										{nameOf(id)}
 									</span>
@@ -571,7 +572,7 @@ export function ChainTableBody({
 						{mode === "sources" && topicLabel && (
 							<span
 								data-testid={`chain-topic-badge-${chain.id}`}
-								className="ml-2 inline-flex items-center rounded-sm border border-border/50 bg-muted/20 px-1.5 py-0.5 font-ui text-[10px] text-muted-foreground"
+								className="ml-2 inline-flex items-center rounded-sm border border-border bg-muted/20 px-1.5 py-0.5 font-ui text-[10px] text-muted-foreground"
 								title={`Topic: ${topicLabel}`}
 							>
 								{topicLabel}
@@ -580,7 +581,7 @@ export function ChainTableBody({
 						{mode === "topics" && sourceLabel && (
 							<span
 								data-testid={`chain-source-badge-${chain.id}`}
-								className="ml-2 inline-flex items-center rounded-sm border border-border/50 bg-muted/20 px-1.5 py-0.5 font-ui text-[10px] text-muted-foreground"
+								className="ml-2 inline-flex items-center rounded-sm border border-border bg-muted/20 px-1.5 py-0.5 font-ui text-[10px] text-muted-foreground"
 								title={`Source: ${sourceLabel}`}
 							>
 								{sourceLabel}
@@ -702,13 +703,13 @@ export function ChainTableBody({
 						</button>
 					</div>
 				)}
-				<div className="lh-no-drag flex items-center rounded-md border border-border/60 bg-muted/30 p-0.5 text-[11px] font-medium">
+				<div className="lh-no-drag flex items-center rounded-md border border-border bg-muted/30 p-0.5 text-[11px] font-medium">
 					<button
 						type="button"
 						data-testid="chains-group-by-sources"
 						onClick={() => setGroupBy("sources")}
 						className={cn(
-							"flex items-center gap-1.5 rounded px-2 py-1 transition-colors cursor-pointer",
+							"flex items-center gap-1.5 rounded-(--lh-radius-md-in2) px-2 py-1 transition-colors cursor-pointer",
 							groupBy === "sources"
 								? "bg-background text-foreground shadow-xs font-semibold"
 								: "text-muted-foreground hover:text-foreground"
@@ -723,7 +724,7 @@ export function ChainTableBody({
 						data-testid="chains-group-by-topics"
 						onClick={() => setGroupBy("topics")}
 						className={cn(
-							"flex items-center gap-1.5 rounded px-2 py-1 transition-colors cursor-pointer",
+							"flex items-center gap-1.5 rounded-(--lh-radius-md-in2) px-2 py-1 transition-colors cursor-pointer",
 							groupBy === "topics"
 								? "bg-background text-foreground shadow-xs font-semibold"
 								: "text-muted-foreground hover:text-foreground"
@@ -747,15 +748,8 @@ export function ChainTableBody({
 						className="lh-no-drag h-8 w-56 rounded-lg border bg-background pl-8 pr-3 text-xs outline-none placeholder:text-muted-foreground focus:border-ring"
 					/>
 				</div>
-			<button
-					type="button"
-					data-testid="chain-table-close"
-					onClick={onClose}
-					aria-label="Close chains"
-					className="lh-no-drag flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-card/80 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-				>
-					<XIcon className="size-4" />
-				</button>
+				<HostCloseButton data-testid="chain-table-close" aria-label="Close chains" title="Close chains" onClick={onClose}
+					className="size-8 rounded-lg border border-border lh-surface-subtle text-muted-foreground" />
 			</TopBar>
 
 			{/* The list: NO per-row lines (owner ruling) — the ONLY horizontal
@@ -807,7 +801,7 @@ export function ChainTableBody({
 				{creatingTopic && (
 					<div
 						data-testid="new-topic-row"
-						{...treeRowLayout({ className: "border-b border-border/40 bg-muted/15" })}
+						{...treeRowLayout({ className: "border-b border-border bg-muted/15" })}
 					>
 						<TreeSelectionSpacer />
 						<div className="size-3.5 shrink-0" />
@@ -846,7 +840,7 @@ export function ChainTableBody({
 								type="button"
 								onClick={() => void runAutoOrganize()}
 								disabled={refreshingTopics}
-								className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border/70 bg-card/80 px-3 text-xs font-medium text-foreground shadow-xs transition-colors hover:bg-accent disabled:opacity-50 cursor-pointer"
+								className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border lh-surface-subtle px-3 text-xs font-medium text-foreground shadow-xs transition-colors hover:bg-accent disabled:opacity-50 cursor-pointer"
 							>
 								<RefreshCwIcon className={cn("size-3.5 text-muted-foreground", refreshingTopics && "animate-spin text-foreground")} />
 								<span>{refreshingTopics ? "Organizing…" : "Auto-organize topics"}</span>
@@ -854,7 +848,7 @@ export function ChainTableBody({
 							<button
 								type="button"
 								onClick={() => setCreatingTopic(true)}
-								className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border/60 bg-transparent px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
+								className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-transparent px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
 							>
 								<PlusIcon className="size-3.5" />
 								<span>Add topic</span>
@@ -1038,7 +1032,7 @@ export function ChainTableBody({
 								    the destructive action at the bar's right end — the
 								    safe actions and the kill switch never blend. The
 								    full-death confirm dialog catches the misclick. */}
-							<span data-testid="chain-danger-divider" aria-hidden="true" className="h-4 w-px bg-border/70" />
+							<span data-testid="chain-danger-divider" aria-hidden="true" className="h-4 w-px bg-border" />
 							<button
 								type="button"
 								data-testid="chain-delete"
@@ -1240,8 +1234,8 @@ export function ChainTableOverlay({
 
 	const rootRef = useRef<HTMLDivElement>(null);
 	const inheritedOwner = useContext(InteractionLayerOwner);
-	const layer = useInteractionLayer({
-		kind: "view", enabled: open && keyboardActive && registerInteraction, rootRef,
+	const layer = usePageSurfaceLayer({
+		enabled: open && keyboardActive && registerInteraction, rootRef,
 		onClose: () => { onClose(); return "closed"; },
 	});
 
@@ -1264,12 +1258,8 @@ export function ChainTableOverlay({
 
 	return (
 		<InteractionLayerOwner.Provider value={registerInteraction && keyboardActive ? layer.id : inheritedOwner}>
-			<div
-				ref={rootRef}
-				data-testid="chain-table-overlay"
-				className="absolute inset-0 z-40 flex flex-col bg-background/80 backdrop-blur-sm"
-				style={registerInteraction ? { zIndex: 100 + layer.order } : undefined}
-			>
+			<PageSurfaceFrame ref={rootRef} data-testid="chain-table-overlay"
+				zIndex={registerInteraction ? layer.zIndex : undefined}>
 				{directoryFailure && <p role="alert" className="px-3 py-1 text-xs text-error">{directoryFailure}</p>}
 				<ChainTableBody
 					topicOrg={overlayTopicOrg ?? propTopicOrg}
@@ -1312,7 +1302,7 @@ export function ChainTableOverlay({
 					selectMode={selectMode}
 					onSelect={onClose}
 				/>
-			</div>
+			</PageSurfaceFrame>
 			{!selectMode && <DeleteSourceDialog open={deleteOpen}
 				sources={deletion?.sources ?? []}
 				folders={deletion?.folders ?? []}

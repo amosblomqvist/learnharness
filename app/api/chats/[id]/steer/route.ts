@@ -20,9 +20,14 @@ export async function POST(request: Request, ctx: { params: Promise<{ id: string
 		const { id } = await ctx.params;
 		if (!getChat(id)) return Response.json({ error: "unknown chat" }, { status: 404 });
 		if (isChatArchived(stores.chatOrganizationStore.read(), id)) return Response.json({ error: "Archived conversations are read-only" }, { status: 400 });
+		let body: { input?: unknown } | null;
+		try {
+			body = await request.json();
+		} catch {
+			return Response.json({ error: "Invalid JSON body" }, { status: 400 });
+		}
 		let input;
 		try {
-			const body = (await request.json()) as { input?: unknown };
 			input = parseUserSteerInput(body?.input);
 		} catch (err) {
 			if (err instanceof ChatInputError) return Response.json({ error: err.message }, { status: 400 });

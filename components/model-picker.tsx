@@ -273,18 +273,18 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	};
 
 	return (
-		<div ref={containerRef} className="relative flex h-7 items-center rounded-full border border-border/80 bg-card/85 p-0.5 shadow-xs backdrop-blur" data-testid="model-control">
+		<div ref={containerRef} className="relative flex h-7 items-center rounded-full border border-border lh-surface-floating p-0.5 shadow-xs" data-testid="model-control">
 			<Hint
 				label={effectiveId ? `${effectiveProvider ? `${effectiveProvider}:` : ""}${effectiveId}` : "Model selector"}
 				action="open-model-picker"
 				side="top"
 			>
-				<button type="button" data-testid="stats-model" onClick={() => openMenu("model")} aria-expanded={open === "model"} className={cn("lh-pill flex [--bw:0px] [--pill:1.375rem] items-center gap-1 text-xs font-medium transition-[background-color,color,box-shadow,scale] duration-150 ease-out active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100 cursor-pointer focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none", open === "model" ? "bg-accent text-foreground shadow-xs" : "text-card-foreground hover:bg-muted/50 hover:text-foreground")}>
+				<button type="button" data-testid="stats-model" data-glass="segment" onClick={() => openMenu("model")} aria-expanded={open === "model"} className={cn("lh-pill flex [--bw:0px] [--pill:1.375rem] items-center gap-1 text-xs font-medium transition-[background-color,color,box-shadow,scale] duration-(--lh-duration) ease-out active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100 cursor-pointer focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none", open === "model" ? "bg-accent text-foreground shadow-xs" : "text-card-foreground hover:bg-muted/50 hover:text-foreground")}>
 					<span className="truncate max-w-[140px]">{effectiveId ? prettyModel(effectiveId) : "—"}</span>
 					<span aria-hidden className="text-xs text-muted-foreground/80">▾</span>
 				</button>
 			</Hint>
-			<span className="h-3 w-px bg-border/60 mx-0.5" aria-hidden="true" />
+			<span className="h-3 w-px bg-border mx-0.5" aria-hidden="true" />
 			<Hint
 				// "Thinking" + its real shortcut via the registry (owner interlude
 				// 2026-09-25): ⇧⇥ cycles the level, so "Thinking (⇧⇥)" —
@@ -293,7 +293,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 				action="cycle-thinking"
 				side="top"
 			>
-				<button type="button" data-testid="stats-thinking" onClick={() => { if (entry === undefined) return; openMenu("thinking"); }} aria-expanded={open === "thinking"} className={cn("lh-pill flex [--bw:0px] [--pill:1.375rem] items-center gap-1 text-xs font-medium transition-[background-color,color,box-shadow,scale] duration-150 ease-out active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100 cursor-pointer focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none", open === "thinking" ? "bg-accent text-foreground shadow-xs" : "text-card-foreground hover:bg-muted/50 hover:text-foreground")}>
+				<button type="button" data-testid="stats-thinking" data-glass="segment" onClick={() => { if (entry === undefined) return; openMenu("thinking"); }} aria-expanded={open === "thinking"} className={cn("lh-pill flex [--bw:0px] [--pill:1.375rem] items-center gap-1 text-xs font-medium transition-[background-color,color,box-shadow,scale] duration-(--lh-duration) ease-out active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100 cursor-pointer focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none", open === "thinking" ? "bg-accent text-foreground shadow-xs" : "text-card-foreground hover:bg-muted/50 hover:text-foreground")}>
 					<span>{effectiveLevel === undefined ? "—" : (THINKING_LABEL[effectiveLevel] ?? effectiveLevel)}</span>
 					<span aria-hidden className="text-xs text-muted-foreground/80">▾</span>
 				</button>
@@ -307,7 +307,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 					anchorRef={containerRef}
 					testid="model-menu" onClose={() => { setOpen(null); return "closed"; }}
 					preferredSide="up"
-					menuClass="flex w-[22rem] flex-col rounded-xl border bg-card p-2 text-xs shadow-xl"
+					menuClass="flex w-[22rem] flex-col rounded-xl border lh-surface-raised p-2 text-xs"
 				>
 					{error && <div className="mb-1.5 text-destructive">{error}</div>}
 					<ModelMenuList
@@ -318,9 +318,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 						footer={
 							catalog && catalog.models.length === 0
 								? "No models — add a provider key in Providers"
-								: chatId
-									? "This session's model"
-									: "Strong tier — the default for new sessions"
+								: undefined
 						}
 					/>
 				</MenuShell>
@@ -331,14 +329,13 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 					anchorRef={containerRef}
 					testid="thinking-menu" onClose={() => { setOpen(null); return "closed"; }}
 					preferredSide="up"
-					menuClass="flex w-44 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
+					menuClass="flex w-44 flex-col gap-0.5 rounded-xl border lh-surface-raised p-2 text-xs"
 				>
 					<ThinkingMenuList
 						levels={catalog ? levels : []}
 						effectiveLevel={effectiveLevel}
 						onPick={(level) => apply(effectiveProvider ?? "", effectiveId ?? "", level as ThinkingLevel)}
 						empty={catalog ? (effectiveId ? `${prettyModel(effectiveId)} has no thinking levels.` : "Pick a model first.") : "Loading…"}
-						footer="Levels this model actually supports"
 					/>
 					{error && <div className="mt-1 text-destructive">{error}</div>}
 				</MenuShell>

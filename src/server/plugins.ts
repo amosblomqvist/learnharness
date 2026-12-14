@@ -11,6 +11,7 @@ import { createPluginTaskRecordStore, readPluginTaskRecord, recoverPluginTaskRec
 import corePluginIds from "../../core-plugins.json";
 import { assertGraphFormat } from "../store/graph-format.ts";
 import { createPluginLearningData } from "./plugin-learning.ts";
+import { sideChats } from "./side-chat.ts";
 import { createPluginInference } from "./plugin-inference.ts";
 import { createPluginBackgroundTool, recoverPluginBackgroundJob } from "./plugin-background-tools.ts";
 import { registerPluginWorkerActivity } from "./plugin-worker-activity.ts";
@@ -19,7 +20,8 @@ import { createPluginHost, recordTrustedCommunityPlugin, trustedPluginsPathFor }
 import { createCommunityPluginCatalog } from "./community-plugin-catalog.ts";
 import { setRestoreSwapping } from "../core/restore-gate.ts";
 import { writeFileAtomicSync } from "../store/atomic-write.ts";
-import { configureDirectoryAvailabilityResolver, directoryService } from "./directory.ts";
+import { resolvePluginPageAvailability } from "../core/plugin-pages.ts";
+import { configureDirectoryAvailabilityResolver, configurePluginPageAvailabilityResolver, directoryService } from "./directory.ts";
 import { workspaceKey } from "../core/organization.ts";
 import { createPluginTransport } from "./plugin-transport.ts";
 import { createPluginDocumentConverter } from "./plugin-documents.ts";
@@ -50,16 +52,20 @@ function runtime(): Runtime {
 	if (global.__lhPlugins) return global.__lhPlugins;
 	const learning = createPluginLearningData({
 		directory: PATHS.data, chatStore: stores.chatStore, graphStore: stores.graphStore,
-		isBusy: isTurnRunning, isCompacting: compactionInFlight,
+		isBusy: isTurnRunning, isCompacting: compactionInFlight, projectSideThreads: sideChats.projectThreads,
 		readMetadata(name) {
 			assertGraphFormat();
 			try { return JSON.parse(fs.readFileSync(name === "format.json" ? GRAPH_FORMAT_FILE : RENDER_SETTINGS_FILE, "utf8")); }
 			catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
 		},
 	});
-	const installationErrors: Record<string, string> = Object.create(null);
 	const host = createPluginHost({
-		directory: pluginDirectory, core, appVersion: packageJson.version, installationErrors,
+		directory: pluginDirectory, core, appVersion: packageJson.version,
+		// The host first restores any interrupted build swap, then sweeps
+		// task records (including disabled packages), then discovers code.
+		recoverTaskRecords: () => Object.fromEntries(Object.entries(recoverPluginTaskRecords(pluginDirectory, coreData)).map(([id, error]) => [id, `Task recovery failed: ${error}`])),
+		readCommunityCatalog: communityPluginCatalog.readFeed,
+		downloadCommunityUpdate: communityPluginCatalog.downloadUpdate,
 		workspaces: workspaceService,
 		workspaceStateStore: stores.pluginWorkspaceStateStore,
 		onWorkspaceDeleted: (id) => directoryService.removePlacement(workspaceKey(id)),
@@ -139,17 +145,13 @@ function runtime(): Runtime {
 			readTask: (pluginId, taskId, requestId) => readPluginTaskRecord(pluginDirectory, pluginId, taskId, requestId, coreData),
 			registerAbort: registerJobAbort, unregisterAbort: unregisterJobAbort,
 		}));
-		// Exclusive bootstrap sweep, including disabled packages whose services
-		// will not construct. Read-only job recovery never activates plugin code.
-		for (const [id, error] of Object.entries(recoverPluginTaskRecords(pluginDirectory, coreData))) {
-			installationErrors[id] = `Task recovery failed: ${error}`;
-		}
 		// List and Off stay available during asynchronous saved community activation.
 		await host.initialize({ backgroundCommunity: true });
 		// The shared directory resolves workspace availability through the
 		// live host (synchronous once ready; until this line every workspace
 		// reports the conservative "plugin-missing" fallback).
 		configureDirectoryAvailabilityResolver((workspace) => host.workspaceAvailability(workspace));
+		configurePluginPageAvailabilityResolver((page) => resolvePluginPageAvailability(page, host.list()));
 		emit("workspaces-changed", {});
 	});
 	global.__lhPlugins = { host, ready };

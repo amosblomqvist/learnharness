@@ -15,7 +15,7 @@ to the task:
 | Area | Reference |
 | --- | --- |
 | Host boundaries and implementation map | [Architecture](../../docs/plugin-architecture.md) |
-| Workspace modes and Study Hub catalog | [Mode contract](../../docs/plugin-mode-contract.md) |
+| Workspace modes and Activities catalog | [Mode contract](../../docs/plugin-mode-contract.md) |
 | UI/UX design and anti-slop guidelines | [UI/UX design guide](../../docs/plugin-ui-ux-guide.md) |
 | Teaching questions/editors/grading | [Question contract](../../docs/plugin-question-contract.md) |
 | Practice problems/editors/processing | [Problem contract](../../docs/plugin-problem-contract.md) |
@@ -29,8 +29,8 @@ In a checkout, public types are under `src/core/`: `plugins.ts`, `plugin-ui.ts`,
 `plugin-submissions.ts`, `plugin-view-context.ts`, `plugin-tree.ts`.
 These paths are repository-relative. Use **type-only** imports, never private runtime
 modules. Emit portable declarations with `node scripts/build-plugin-types.mjs`.
-Without a checkout, download the complete authoring skill from **Settings → Community
-plugins → Download authoring skill**. Keep its root `SKILL.md`, `docs/`, `examples/`
+Without a checkout, download the complete authoring skill from **Settings → Plugins → ⋯ →
+Advanced settings → Download**. Keep its root `SKILL.md`, `docs/`, `examples/`
 and `types/` together, including the portable `tools/`; use the included SDK rather than running repository build scripts.
 Read `bundle.json` for the producing app/API/SDK versions. API v1 can gain capabilities:
 check actual host compatibility rather than copying a stale `minAppVersion`. Exported
@@ -40,7 +40,7 @@ official source manifests remain unchanged. Older targets need capability verifi
 ## Choose a starting point
 
 Begin with [Hello](../../examples/plugins/hello-plugin/README.md) for the smallest
-view/settings plugin. For Study Hub workspace modes, start with
+view/settings plugin. For Activities workspace modes, start with
 [Study Mode Template](../../examples/plugins/study-mode-template/README.md) for a single
 focused mode, or [Multi Mode](../../examples/plugins/multi-mode/README.md) for declaring
 multiple modes from one plugin backend. The [example reading routes](../../docs/plugin-examples.md)
@@ -55,8 +55,8 @@ not the primary starting points. Model-using recipes may incur cost when explici
 
 Prefer developing directly in `<plugins-directory>/<plugin-id>/`: clone/create the
 project there, install its build dependencies, and run `npm run build`. Its output is
-already the installed `dist/`; no copy step is needed. Find the directory in
-**Settings → Community plugins**. The installed folder must match the manifest ID.
+already the installed `dist/`; no copy step is needed. Open the directory with
+**Settings → Plugins → ⋯ → Open plugins folder**. The installed folder must match the manifest ID.
 
 For an outside workspace, copy the skill's portable installer into the plugin project
 and wire `npm run install:local -- "<plugins-directory>"` as described in the
@@ -81,8 +81,8 @@ The included no-build examples can be copied directly; they do not need npm setu
   `<learning data>/core-plugin-data/<id>/`. Always use `ctx.directory`/`ctx.dataDirectory`,
   never infer sibling paths. Core updates with the app; both origins start disabled and
   retain explicit choices. Core IDs are reserved; community copies are skipped with a
-  diagnostic, not replacements. Use Settings → Community plugins for installations and
-  Settings → Core plugins for shipped features. `plugins:build-core` stages the four
+  diagnostic, not replacements. Settings → Plugins manages both; community
+  installation lives in its Available list. `plugins:build-core` stages the four
   catalog-selected packages; it never installs into learner data.
 - Refresh discovers packages/first builds; admitted code changes need server restart.
   No hot reload, separate development registration or root-manifest fallback exists.
@@ -95,6 +95,13 @@ The included no-build examples can be copied directly; they do not need npm setu
   invocation and an optional default chord; the existing Keyboard page handles rebinding.
   Accept `placement: "keyboard"` when opting in. Use `refreshActions()` for plugin-owned
   dynamic predicates; shortcut scope/default are captured at registration.
+- A community plugin's `sidebar` placements may render as Activities catalog cards
+  instead of sidebar buttons. The user picks this per plugin, and the default is
+  Activities. Open runs the action with the same `sidebar`/`sidebar` context, so never
+  assume a sidebar button or sidebar DOM. The card shows action `name`/`icon`, manifest
+  `description` and the plugin `README.md`. If the action opens a page, call
+  `ctx.app.openView(id)` before `run`'s promise resolves. The host then adds one sidebar
+  list entry for the plugin that reopens its last page without calling `run` again.
 - Use controlled `ctx.ui` helpers, not private imports or DOM-dependent styling. Feed
   accepted values back through shallow handle updates; replace whole nested props.
   Model/thinking controls do not write core settings. Keep host keyboard/IME/focus,

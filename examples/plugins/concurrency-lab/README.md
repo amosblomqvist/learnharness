@@ -1,12 +1,12 @@
 # Concurrency Lab 0.1.0
 
-Plugin Community per LearnHarness Study Hub.
+Plugin Community per LearnHarness Activities.
 
 ## Installazione
 1. Estrai la cartella `concurrency-lab` nella directory dei Community plugins.
 2. Verifica che `manifest.json`, `backend.cjs`, `main.js` e `styles.css` siano direttamente dentro `concurrency-lab/`.
 3. Abilita il plugin in Settings e riavvia il server/app se richiesto dal ciclo di vita dei plugin.
-4. Apri Study Hub e crea un workspace **Concurrency Lab**.
+4. Apri Activities e crea un workspace **Concurrency Lab**.
 
 ## Contenuti inclusi
 - Semaphore Playground: `sem_wait()` / `sem_post()` e contatore negativo nel modello teorico OSTEP §31.1–31.2.

@@ -49,11 +49,14 @@ export async function POST(req: Request) {
 		} catch {
 			return Response.json({ error: "Invalid session request." }, { status: 400 });
 		}
+		if (typeof body !== "object" || body === null || Array.isArray(body)) return Response.json({ error: "Invalid session request." }, { status: 400 });
 		files = form.getAll("files").filter((file): file is File => file instanceof File);
 		if (!files.length) return Response.json({ error: "no files" }, { status: 400 });
 		if (files.reduce((total, file) => total + file.size, 0) > MAX_IMPORT_BYTES) return Response.json({ error: "Session documents are too large. Max 25 MB in total." }, { status: 413 });
 	} else {
-		body = (await req.json().catch(() => ({}))) as typeof body;
+		const parsed = (await req.json().catch(() => ({}))) as typeof body | null;
+		if (parsed === null) return Response.json({ error: "Invalid JSON body" }, { status: 400 });
+		body = parsed;
 	}
 	const title = typeof body.title === "string" ? body.title : "";
 	if (body.folderId !== undefined && body.folderId !== null && typeof body.folderId !== "string") {

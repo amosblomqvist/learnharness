@@ -1,0 +1,260 @@
+/* Style "glass" (Apple Liquid Glass): structure only. Tokens (radii,
+   shadows, blur, motion, fonts) live in src/core/theme-styles.ts; an inline
+   var would win over anything set here. This file sets the surface role
+   variables (docs/themes.md, Surface roles), the page background and the
+   fallbacks for browsers without backdrop-filter. */
+
+:root[data-style="glass"] {
+	--lh-glass-fill: 60%;
+	--lh-glass-blur: blur(var(--lh-blur-md));
+	--lh-glass-raised-blur: var(--lh-glass-blur);
+	/* No drawn rim: the lens bends the edge, a small neutral shadow and a
+	   quiet dark hairline separate the glass from the page. */
+	--lh-glass-edge: 0 0 0 1px color-mix(in oklab, var(--foreground) 7%, transparent);
+	/* Neutral page light: a soft lift at the top left, a soft shade at the
+	   bottom right. */
+	--lh-glass-light: color-mix(in oklab, white 70%, transparent);
+	--lh-glass-shade: color-mix(in oklab, var(--foreground) 10%, transparent);
+
+	/* One material for every pill: controls, chips, segment groups and the
+	   floating role share this fill, shadow and lens. */
+	--lh-glass-pill-bg: color-mix(in oklab, var(--card) 40%, transparent);
+	--lh-glass-pill-shadow: var(--lh-shadow-sm), var(--lh-glass-edge);
+	--lh-glass-pill-hover: color-mix(in oklab, var(--foreground) 5%, var(--lh-glass-pill-bg));
+	/* Selected: one fill step more, no rim, no color. */
+	--lh-glass-selected: color-mix(in oklab, var(--foreground) 10%, var(--lh-glass-pill-bg));
+
+	--lh-surface-floating-bg: var(--lh-glass-pill-bg);
+	--lh-surface-floating-backdrop: var(--lh-glass-blur);
+	--lh-surface-floating-shadow: var(--lh-glass-pill-shadow);
+
+	--lh-surface-raised-bg: color-mix(in oklab, var(--card) calc(var(--lh-glass-fill) + 10%), transparent);
+	--lh-surface-raised-backdrop: var(--lh-glass-raised-blur);
+	--lh-surface-raised-shadow: var(--lh-shadow-xl), var(--lh-glass-edge);
+
+	--lh-surface-subtle-bg: color-mix(in oklab, var(--card) 45%, transparent);
+	--lh-field-bg: color-mix(in oklab, var(--background) 45%, transparent);
+
+	--lh-scrim-bg: color-mix(in oklab, var(--background) 35%, transparent);
+	--lh-scrim-backdrop: blur(var(--lh-blur-sm));
+
+	--lh-glass-panel-bg: color-mix(in oklab, var(--card) 62%, transparent);
+	--lh-glass-side-bg: color-mix(in oklab, white 45%, transparent);
+	--lh-glass-side-edge: inset -1px 0 1px 0 rgb(255 255 255 / 0.9), inset -32px 0 32px -32px rgb(0 0 0 / 0.08);
+	/* The accent stays on the one primary action (send and start). */
+	--lh-glass-primary: color-mix(in oklab, var(--lh-accent) 76%, black);
+}
+
+/* On <html>, so the canvas (scrollbar gutter included) carries it; body,
+   which paints the page elsewhere, turns transparent. */
+:root[data-style="glass"] body {
+	background: transparent;
+	/* Focus rings: a neutral line on the glass, not the accent. On body,
+	   so it wins over the theme's inline --ring on <html>. */
+	--ring: color-mix(in oklab, var(--foreground) 45%, transparent);
+}
+
+:root[data-style="glass"] {
+	background-color: var(--background);
+	/* Neutral gradients only, no hue and no texture: light falls from the
+	   top left and fades to a shade at the bottom right, so the glass has
+	   tone changes to bend. */
+	background-image:
+		radial-gradient(90rem 60rem at 0% 0%, var(--lh-glass-light), transparent 65%),
+		radial-gradient(80rem 55rem at 100% 100%, var(--lh-glass-shade), transparent 65%),
+		linear-gradient(160deg, color-mix(in oklab, var(--foreground) 4%, var(--background)), var(--background) 60%);
+	background-attachment: fixed;
+	/* The page never scrolls; a reserved gutter paints as an opaque strip
+	   over the page background. */
+	scrollbar-gutter: auto;
+}
+
+:root.dark[data-style="glass"] {
+	--lh-glass-fill: 70%;
+	/* No hairline on dark: the fill step and the shadow carry the edge. */
+	--lh-glass-edge: 0 0 0 0 transparent;
+	--lh-glass-light: color-mix(in oklab, white 7%, transparent);
+	--lh-glass-shade: color-mix(in oklab, black 35%, transparent);
+	--lh-glass-panel-bg: color-mix(in oklab, var(--card) 55%, transparent);
+	--lh-glass-pill-bg: color-mix(in oklab, var(--card) 30%, transparent);
+	--lh-glass-pill-hover: color-mix(in oklab, white 6%, var(--lh-glass-pill-bg));
+	--lh-glass-selected: color-mix(in oklab, white 12%, var(--lh-glass-pill-bg));
+	--lh-glass-side-bg: color-mix(in oklab, white 4%, transparent);
+	--lh-glass-side-edge: inset -1px 0 1px 0 rgb(255 255 255 / 0.12), inset -32px 0 32px -32px rgb(0 0 0 / 0.4);
+	--lh-glass-primary: color-mix(in oklab, var(--lh-accent) 62%, black);
+}
+
+/* Lens refraction: Chromium only (components/glass-refraction.tsx sets
+   data-refract and gives each surface a filter for its own shape in
+   --lh-glass-lens). Elsewhere the plain blur above stays. */
+@media (prefers-reduced-transparency: no-preference) {
+	/* Refraction instead of frost: the backdrop stays sharp in the
+	   centre and bends at the edge, so the blur only smooths the displaced
+	   pixels and the fills are thin. */
+	:root[data-style="glass"][data-refract] {
+		--lh-glass-fill: 25%;
+		--lh-surface-raised-bg: color-mix(in oklab, var(--card) 65%, transparent);
+		--lh-glass-panel-bg: color-mix(in oklab, var(--card) 35%, transparent);
+		--lh-glass-pill-bg: color-mix(in oklab, var(--card) 15%, transparent);
+	}
+	:root.dark[data-style="glass"][data-refract] {
+		/* Without a hairline the pill is a light step above the page. */
+		--lh-glass-pill-bg: color-mix(in oklab, white 6%, transparent);
+	}
+	/* The lens var is set on the element, so the chain is written here and
+	   not in a :root variable (which would resolve it on <html>). */
+	:root[data-style="glass"][data-refract] :is([data-glass="panel"], [data-glass="control"], [data-glass="field"], .lh-surface-floating) {
+		-webkit-backdrop-filter: var(--lh-glass-lens,) blur(calc(var(--lh-blur-xs) / 8));
+		backdrop-filter: var(--lh-glass-lens,) blur(calc(var(--lh-blur-xs) / 8));
+	}
+	/* Menus and popovers carry lists of text over other text: same lens,
+	   a medium blur and a fuller fill. */
+	:root[data-style="glass"][data-refract] .lh-surface-raised {
+		-webkit-backdrop-filter: var(--lh-glass-lens,) blur(var(--lh-blur-xs));
+		backdrop-filter: var(--lh-glass-lens,) blur(var(--lh-blur-xs));
+	}
+}
+
+/* Hooks for surfaces whose Default look is opaque, so a surface role would
+   change it. data-glass has no styles outside this style (docs/themes.md,
+   Glass hooks). Unlayered, so it beats the utilities on the same element. */
+:root[data-style="glass"] [data-glass] {
+	-webkit-backdrop-filter: var(--lh-glass-blur);
+	backdrop-filter: var(--lh-glass-blur);
+	border-color: transparent;
+	border-style: solid;
+}
+
+/* Floating and raised roles under glass: shadow and border utilities on
+   the element (shadow-xs, border-border) would break the shared material,
+   so the role's own shadow wins here and the flat border goes (it comes
+   back while a field inside has focus). Unlayered, so it beats the
+   utilities. */
+:root[data-style="glass"] .lh-surface-floating {
+	box-shadow: var(--lh-surface-floating-shadow);
+}
+:root[data-style="glass"] .lh-surface-raised {
+	box-shadow: var(--lh-surface-raised-shadow);
+}
+:root[data-style="glass"] :is(.lh-surface-floating, .lh-surface-raised):not(:focus-within) {
+	border-color: transparent;
+}
+
+:root[data-style="glass"] [data-glass="panel"] {
+	background-color: var(--lh-glass-panel-bg);
+	border-radius: var(--lh-radius-3xl);
+	box-shadow: var(--lh-shadow-lg), var(--lh-glass-edge);
+}
+
+:root[data-style="glass"] [data-glass="control"],
+:root[data-style="glass"] [data-glass="field"] {
+	background-color: var(--lh-glass-pill-bg);
+	border-radius: var(--lh-radius-pill);
+	box-shadow: var(--lh-glass-pill-shadow);
+	transition: background-color var(--lh-duration) var(--lh-ease);
+}
+
+:root[data-style="glass"] [data-glass="field"] {
+	box-shadow: inset 0 1px 3px rgb(0 0 0 / 0.1), var(--lh-glass-edge);
+}
+
+:root[data-style="glass"] [data-glass="control"]:hover,
+:root[data-style="glass"] [data-glass="field"]:hover {
+	background-color: var(--lh-glass-pill-hover);
+}
+
+:root[data-style="glass"] [data-glass="segment"] {
+	background-color: transparent;
+	-webkit-backdrop-filter: none;
+	backdrop-filter: none;
+	border-color: transparent;
+}
+
+:root[data-style="glass"] [data-glass="segment"]:hover {
+	background-color: var(--lh-glass-pill-hover);
+}
+
+:root[data-style="glass"] :is([data-glass="control"], [data-glass="segment"]):is([aria-checked="true"], [aria-expanded="true"]) {
+	background-color: var(--lh-glass-selected);
+	border-color: transparent;
+}
+:root[data-style="glass"] [data-glass="segment"]:is([aria-checked="true"], [aria-expanded="true"]) {
+	box-shadow: var(--lh-shadow-sm);
+}
+
+:root[data-style="glass"] [data-glass="sidebar"] {
+	/* A rectangular pane against the window's left edge, one step lighter
+	   than the page. Its right edge is the cut of a glass slab: a hairline
+	   of light, then a soft shade inward. Both are inset, since the
+	   sidebar column clips anything drawn outside it. */
+	background-color: var(--lh-glass-side-bg);
+	border: 0;
+	border-radius: 0;
+	box-shadow: var(--lh-glass-side-edge);
+}
+
+:root[data-style="glass"] [data-glass="primary"] {
+	background-color: var(--lh-glass-primary);
+	color: white;
+	border-radius: var(--lh-radius-pill);
+	-webkit-backdrop-filter: none;
+	backdrop-filter: none;
+	border: 0;
+	box-shadow: var(--lh-shadow-sm);
+}
+
+:root[data-style="glass"] [data-glass="primary"]:hover {
+	background-color: color-mix(in oklab, var(--lh-glass-primary) 88%, white);
+	opacity: 1;
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+	:root[data-style="glass"] {
+		--lh-surface-floating-bg: var(--card);
+		--lh-surface-raised-bg: var(--card);
+		--lh-surface-subtle-bg: var(--card);
+		--lh-field-bg: var(--background);
+		--lh-scrim-bg: color-mix(in oklab, var(--background) 80%, transparent);
+		--lh-glass-panel-bg: var(--card);
+		--lh-glass-pill-bg: var(--card);
+		--lh-glass-side-bg: var(--background);
+	}
+}
+
+@media (prefers-reduced-transparency: reduce) {
+	:root[data-style="glass"] {
+		--lh-surface-floating-bg: var(--card);
+		--lh-surface-floating-backdrop: none;
+		--lh-surface-raised-bg: var(--card);
+		--lh-surface-raised-backdrop: none;
+		--lh-surface-subtle-bg: var(--card);
+		--lh-field-bg: var(--background);
+		--lh-scrim-bg: color-mix(in oklab, var(--background) 80%, transparent);
+		--lh-scrim-backdrop: none;
+		--lh-glass-panel-bg: var(--card);
+		--lh-glass-pill-bg: var(--card);
+		--lh-glass-side-bg: var(--background);
+	}
+
+	:root[data-style="glass"] [data-glass] {
+		-webkit-backdrop-filter: none;
+		backdrop-filter: none;
+	}
+}
+
+/* The composer dock keeps the Default look: messages fade into a
+   page-colored band (the edge's gradient and the dock's fill), no blur. */
+:root[data-style="glass"] :is([data-glass="edge"], [data-glass="dock"]) {
+	-webkit-backdrop-filter: none;
+	backdrop-filter: none;
+}
+
+/* Specular highlight of the lens (components/glass-refraction.tsx): a
+   thin arc only where the edge faces the top-left light, never an
+   outline. Its strength per theme. */
+:root[data-style="glass"] .lh-glass-specular {
+	flood-opacity: 0.85;
+}
+:root.dark[data-style="glass"] .lh-glass-specular {
+	flood-opacity: 0.35;
+}

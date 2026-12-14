@@ -28,7 +28,7 @@ export type KeyAction =
 	| "jump-graph"
 	| "new-session"
 	| "toggle-archive"
-	| "toggle-study-hub"
+	| "toggle-activities"
 	| "rename-session"
 	| "cheat-sheet"
 	| "find"
@@ -36,6 +36,7 @@ export type KeyAction =
 	| "question-next-row"
 	| "question-prev-row"
 	| "question-pick-row"
+	| "question-pick-number"
 	| "question-submit"
 	| "open-settings"
 	| "toggle-user-thinking"
@@ -74,7 +75,7 @@ export const KEYBOARD_ACTIONS: readonly KeyActionDef[] = [
 	{ id: "jump-graph", label: "Graph view", scope: "global", binding: "mod+g" },
 	{ id: "new-session", label: "New session", scope: "global", binding: "mod+n" },
 	{ id: "toggle-archive", label: "Toggle archive view", scope: "global", binding: "mod+shift+a" },
-	{ id: "toggle-study-hub", label: "Toggle study hub", scope: "global", binding: "mod+shift+h" },
+	{ id: "toggle-activities", label: "Toggle activities", scope: "global", binding: "mod+shift+h" },
 	{ id: "rename-session", label: "Rename session", scope: "chat", binding: "f2" },
 	{ id: "toggle-user-thinking", label: "Toggle all your thinking", scope: "chat", binding: "mod+t" },
 	{ id: "toggle-why", label: "Toggle all Why", scope: "chat", binding: "" },
@@ -95,6 +96,7 @@ export const KEYBOARD_ACTIONS: readonly KeyActionDef[] = [
 	{ id: "question-next-row", label: "Question · next row", scope: "chat", binding: "arrowdown", displayOnly: true },
 	{ id: "question-prev-row", label: "Question · previous row", scope: "chat", binding: "arrowup", displayOnly: true },
 	{ id: "question-pick-row", label: "Question · pick row", scope: "chat", binding: "space", displayOnly: true },
+	{ id: "question-pick-number", label: "Question · select row by number", scope: "chat", binding: "1–9", displayOnly: true },
 	{ id: "question-submit", label: "Question · submit", scope: "chat", binding: "enter", displayOnly: true },
 ];
 
@@ -102,6 +104,24 @@ export type KeymapAction = KeyAction | `plugin:${string}:${string}`;
 export type KeymapOverrides = Partial<Record<KeymapAction, string>>;
 export const KEYMAP_CHANGED_EVENT = "lh:keymap-changed";
 const STORAGE_KEY = "lh:keymap";
+
+/** Action ids that were renamed: a stored override under the old id is read
+ *  as the new one. */
+const RENAMED_ACTIONS: Readonly<Record<string, KeyAction>> = {
+	"toggle-study-hub": "toggle-activities",
+};
+
+/** Map stored override keys through RENAMED_ACTIONS. When the old and new
+ *  id are both stored, the new id wins. */
+function migrateOverrides(raw: Record<string, string>): KeymapOverrides {
+	const out: Record<string, string> = {};
+	for (const [id, binding] of Object.entries(raw)) {
+		const next = RENAMED_ACTIONS[id] ?? id;
+		if (next !== id && next in raw) continue;
+		out[next] = binding;
+	}
+	return out as KeymapOverrides;
+}
 
 /** localStorage overrides ({actionId: binding}) — read once per module
  *  instance; the settings editor will write this key. Guarded: SSR and a
@@ -111,8 +131,8 @@ export function loadOverrides(): KeymapOverrides {
 	try {
 		const raw = window.localStorage.getItem(STORAGE_KEY);
 		if (!raw) return {};
-		const parsed = JSON.parse(raw) as KeymapOverrides;
-		if (parsed && typeof parsed === "object") return parsed;
+		const parsed = JSON.parse(raw) as Record<string, string>;
+		if (parsed && typeof parsed === "object") return migrateOverrides(parsed);
 	} catch {
 		/* corrupt store = defaults */
 	}
@@ -237,14 +257,23 @@ const KEY_GLYPH: Record<string, string> = {
 
 /** Format a binding for display: "mod+shift+f" → "⌘⇧F". */
 export function formatBinding(binding: string): string {
-	const parts = binding.split("+");
-	const key = parts.pop()!; // last part is always the key
+	if (!binding) return "";
 	const glyphs: string[] = [];
-	for (const part of parts) {
-		if (part === "mod") glyphs.push(MOD_GLYPH);
-		else if (part === "alt") glyphs.push(ALT_GLYPH);
-		else if (part === "shift") glyphs.push(SHIFT_GLYPH);
+	let rest = binding;
+	while (true) {
+		if (rest.startsWith("mod+") && rest.length > 4) {
+			glyphs.push(MOD_GLYPH);
+			rest = rest.slice(4);
+		} else if (rest.startsWith("alt+") && rest.length > 4) {
+			glyphs.push(ALT_GLYPH);
+			rest = rest.slice(4);
+		} else if (rest.startsWith("shift+") && rest.length > 6) {
+			glyphs.push(SHIFT_GLYPH);
+			rest = rest.slice(6);
+		} else {
+			break;
+		}
 	}
-	const keyGlyph = KEY_GLYPH[key] ?? key.toUpperCase();
+	const keyGlyph = KEY_GLYPH[rest] ?? rest.toUpperCase();
 	return glyphs.join("") + keyGlyph;
 }

@@ -159,7 +159,8 @@ describe("AppearanceSection (thin SSR)", () => {
 		for (const t of BUILTIN_THEMES.filter((t) => t.id !== "catppuccin-latte")) {
 			assert.ok(tagOf(html, `theme-card-${t.id}`).includes('aria-pressed="false"'), t.id);
 		}
-		assert.equal((html.match(/lucide-check/g) ?? []).length, 1, "one check, on the selected card");
+		const themeRow = html.slice(html.indexOf('data-testid="row-theme"'));
+		assert.equal((themeRow.match(/lucide-check/g) ?? []).length, 1, "one check, on the selected card");
 		assert.match(html, /Catppuccin Latte · light · sets every color below/);
 		assert.ok(html.includes('data-testid="theme-import"'));
 		assert.ok(html.includes('data-testid="theme-export"'));
@@ -179,13 +180,38 @@ describe("AppearanceSection (thin SSR)", () => {
 		assert.match(html, />custom</);
 	});
 
-	it("an override shows in its input and its swatch; the theme stays the hint", () => {
-		const html = renderAppearance({ theme: "catppuccin-mocha", background: "#101010", colors: { warning: "#fab387" } });
-		assert.ok(tagOf(html, "input-background").includes('value="#101010"'));
+	it("the colour rows show the active theme's values; a custom copy names its preset", () => {
+		const mocha = BUILTIN_THEMES.find((t) => t.id === "catppuccin-mocha")!;
+		const custom: Theme = {
+			...mocha, id: "mocha-custom", name: "Mocha (custom)", builtin: false, basedOn: "catppuccin-mocha",
+			colors: { ...mocha.colors, background: "#101010", warning: "#fab387" },
+		};
+		const html = renderAppearance({ theme: "mocha-custom" }, [custom]);
+		assert.ok(tagOf(html, "input-color-background").includes('value="#101010"'));
 		assert.ok(tagOf(html, "input-color-warning").includes('value="#fab387"'));
 		assert.ok(tagOf(html, "swatch-warning").includes("#fab387"));
-		assert.match(html, /Empty = #1e1e2e/, "the background hint is Mocha's, not the override");
+		assert.ok(html.includes('data-testid="reset-color-background"'));
+		assert.ok(!html.includes('data-testid="reset-color-text"'), "only changed rows reset");
+		assert.ok(html.includes('data-testid="colors-reset"'));
+		assert.match(html, /custom · from Catppuccin Mocha/);
+		assert.ok(tagOf(html, "input-theme-name").includes('value="Mocha (custom)"'));
 	});
+
+	it("a preset has no reset, no name field; an imported theme without basedOn has no reset", () => {
+		const preset = renderAppearance({ theme: "catppuccin-mocha" });
+		assert.ok(!preset.includes("reset-color-") && !preset.includes("colors-reset") && !preset.includes("input-theme-name"));
+		assert.match(preset, /Editing a built-in theme saves a copy\./);
+		const imported: Theme = { ...BUILTIN_THEMES[0]!, id: "my-ayu", name: "My Ayu", builtin: false, basedOn: null, colors: { ...BUILTIN_THEMES[0]!.colors, accent: "#ffb454" } };
+		const html = renderAppearance({ theme: "my-ayu" }, [imported]);
+		assert.ok(html.includes('data-testid="input-theme-name"'));
+		assert.ok(!html.includes("reset-color-") && !html.includes("colors-reset"));
+	});
+
+	it("the border row shows auto with the auto swatch", () => {
+		const html = renderAppearance({ theme: "catppuccin-mocha" });
+		assert.ok(tagOf(html, "input-color-border").includes('value="auto"'));
+	});
+
 
 });
 

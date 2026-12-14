@@ -2,12 +2,12 @@
  * THE FIRST-PAINT THEME (theme wave, 2026-11-04): what app/layout.tsx puts
  * on <html> before any client code runs — the record's appearance, the
  * active theme (a preset or an imported file; Default when the id is gone)
- * and its color variables with every override applied. Read the record
+ * its color variables and the personal appearance variables. Read the record
  * and only the selected custom file (the layout calls connection()
  * first, so this never bakes into a prerender).
  */
 
-import { effectiveColors, isBuiltinThemeId, resolveTheme, themeVars, type AppearanceSettings, type Theme } from "../core";
+import { appearanceVars, isBuiltinThemeId, resolveAppearance, resolveTheme, resolveStyle, type AppearanceSettings, type Theme, type ThemeStyle } from "../core";
 import { themeStore } from "../store/themes.ts";
 import { readSettings } from "../store/settings.ts";
 
@@ -15,7 +15,9 @@ import { readSettings } from "../store/settings.ts";
 export interface ThemeBoot {
 	appearance: AppearanceSettings | undefined;
 	theme: Theme;
-	/** The CSS variables for <html style>. */
+	/** The style id for <html data-style>. */
+	style: ThemeStyle;
+	/** The CSS variables for <html style>: the theme's and the personal knobs (prose size, ligatures, transcript width). */
 	vars: Record<string, string>;
 }
 
@@ -25,5 +27,5 @@ export function readThemeBoot(): ThemeBoot {
 	const id = appearance?.theme;
 	const custom = id && !isBuiltinThemeId(id) ? themeStore.readTheme(id) : null;
 	const theme = resolveTheme(id, custom ? [custom] : []);
-	return { appearance, theme, vars: themeVars(effectiveColors(theme, appearance), theme.mode) };
+	return { appearance, theme, style: resolveStyle(theme.style).id, vars: appearanceVars(resolveAppearance(appearance), theme) };
 }

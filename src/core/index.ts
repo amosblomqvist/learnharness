@@ -16,6 +16,7 @@
  */
 
 export * from "./contracts.ts";
+export * from "./plugin-entry-points.ts";
 export * from "./notes.ts";
 export * from "./widgets.ts";
 export * from "./widget-fences.ts";
@@ -25,9 +26,10 @@ export * from "./chains.ts";
 export * from "./source-organization.ts";
 export * from "./chat-organization.ts";
 export * from "./workspaces.ts";
+export * from "./plugin-pages.ts";
 export * from "./directory.ts";
 export type { SiblingEntry, OrganizationV2, ItemKey, OrganizationAction as OrganizationActionV2 } from "./organization.ts";
-export { chatKey, workspaceKey, canMoveFolderV2, folderIsEmpty as folderIsEmptyV2 } from "./organization.ts";
+export { chatKey, workspaceKey, pluginPageKey, canMoveFolderV2, folderIsEmpty as folderIsEmptyV2 } from "./organization.ts";
 export * from "./topic-organization.ts";
 export * from "./graph-filter.ts";
 export * from "./source-selection.ts";
@@ -55,6 +57,7 @@ export * from "./math-delims.ts";
 // and the input-events contract — all
 // pure logic, browser-safe.
 export * from "./native-messages.ts";
+export * from "./random-id.ts";
 export { copyImmutableData } from "./immutable-data.ts";
 export * from "./compaction.ts";
 export * from "./input-events.ts";
@@ -75,7 +78,9 @@ export type { ChatGPTStatus, ChatGPTControlBridge } from "./contracts/chatgpt.ts
 export { NATIVE_SUBSCRIPTIONS } from "./contracts/subscriptions.ts";
 export type { NativeSubscriptionProviderId, NativeSubscriptionLogicalId, NativeSubscriptionStatus, NativeSubscriptionSnapshot, NativeSubscriptionScope, NativeSubscriptionControlBridge, SubscriptionInteraction, SubscriptionPrompt } from "./contracts/subscriptions.ts";
 export * from "./cost-summary.ts";
-export { CLAUDE_CODE_PROVIDER, CLAUDE_CODE_MINIMUM_VERSION, type ClaudeCodeStatus } from "./contracts/claude-code.ts";
+export { CLAUDE_CODE_PROVIDER, CLAUDE_CODE_MINIMUM_VERSION, CLAUDE_CODE_MODEL_ALIASES, type ClaudeCodeStatus } from "./contracts/claude-code.ts";
+export { ANTIGRAVITY_PROVIDER, ANTIGRAVITY_MINIMUM_VERSION, isAntigravitySideContinuationUnavailable, type AntigravityStatus } from "./contracts/antigravity.ts";
+export { parseAntigravityVersion } from "./antigravity-version.ts";
 export * from "./fuzzy.ts";
 // settings.ts + settings-resolution.ts (settings-storage wave, 2026-09-19):
 // the user-settings record's shape/sanitizer (pure) and its fully-resolved
@@ -86,6 +91,9 @@ export * from "./file-access.ts";
 // presets and the theme → CSS-token adapter — pure, shared by the layout,
 // the provider, Settings and the themes API.
 export * from "./themes.ts";
+export * from "./theme-styles.ts";
+export * from "./theme-migration.ts";
+export * from "./theme-patch.ts";
 export * from "./dictation.ts";
 export * from "./local-stt.ts";
 // graph-deletion.ts (wave 6): the whole module is PURE but storage-port
@@ -117,7 +125,9 @@ export * from "./plugins.ts";
 export * from "./plugin-modes.ts";
 export type { StoreCatalogPlugin, StoreCatalogRepository, StoreCatalogResult, StorePluginMode, StoreRegistryPlugin } from "./plugin-store-catalog.ts";
 export * from "./study-time.ts";
+export { normalizePluginIcon } from "./plugin-icon.ts";
 export { COMMUNITY_CREDIT_URL, COMMUNITY_SECURITY_URL, COMMUNITY_README_IMAGE_COUNT, communityListingReport, communityReadmeBase, communityReadmeImagePath, communitySource, type CommunityOffer, type CommunityReadme } from "./community-catalog.ts";
+export { pluginVersionLabel, type PluginUpdateSettings } from "./plugin-update-settings.ts";
 export * from "./plugin-questions.ts";
 export * from "./plugin-problems.ts";
 export * from "./plugin-view-context.ts";
@@ -127,3 +137,6 @@ export type * from "./plugin-tree.ts";
 export * from "./plugin-agents.ts";
 export * from "./sync.ts";
 export * from "./restore-gate.ts";
+export * from "./glass-refraction.ts";
+export * from "./dither.ts";
+export * from "./ascii.ts";

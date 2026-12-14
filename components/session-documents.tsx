@@ -19,6 +19,7 @@ export function ChosenDocumentChip({ name, onRemove }: { name: string; onRemove?
 	return (
 		<span
 			data-testid="chosen-document-chip"
+			data-glass="control"
 			data-icon="start"
 			className={cn("lh-pill flex max-w-56 [--pill:1.5rem] items-center gap-1 border border-border bg-card font-ui text-xs text-foreground", onRemove && "pr-[calc((var(--pill)-1rem)/2-var(--bw))]")}
 		>
@@ -64,7 +65,7 @@ export function SourceDocumentsChips({ documents }: { documents: readonly Source
 					key={doc.sourceId}
 					title={`Source document: ${doc.name} (converted copy: ${doc.path})`}
 					data-icon="start"
-					className="lh-pill flex max-w-40 shrink-0 [--pill:1.25rem] items-center gap-1 border border-border/80 text-xs font-medium tracking-wide text-muted-foreground"
+					className="lh-pill flex max-w-40 shrink-0 [--pill:1.25rem] items-center gap-1 border border-border text-xs font-medium tracking-wide text-muted-foreground"
 				>
 					<FileTextIcon aria-hidden="true" />
 					<span className="min-w-0 truncate">{doc.name}</span>

@@ -55,7 +55,7 @@ import { select } from "d3-selection";
 import { zoom, zoomIdentity, type ZoomBehavior, type ZoomTransform } from "d3-zoom";
 import type { Simulation, SimulationLinkDatum } from "d3-force";
 import { clusterHue, type Pt } from "./cluster-geometry.ts";
-import type { RenderedMode } from "@/src/core";
+import type { ThemeMode } from "@/src/core";
 import {
 	CHARGE_STRENGTH,
 	CLUSTER_PULL_STRENGTH,
@@ -118,10 +118,11 @@ export interface ClusterLightness {
 	label: number;
 }
 
-/** Dark keeps the original 60% regions / 78% labels; light darkens both so
+/** Dark regions sit at 61.5% (was 60%: the Catppuccin Frappé background
+ *  fell under 3:1 at 60%) and labels keep 78%; light darkens both so
  *  the pastel regions and their labels read on the paper background. */
-export const CLUSTER_LIGHTNESS: Record<RenderedMode, ClusterLightness> = {
-	dark: { ring: 60, label: 78 },
+export const CLUSTER_LIGHTNESS: Record<ThemeMode, ClusterLightness> = {
+	dark: { ring: 61.5, label: 78 },
 	light: { ring: 42, label: 30 },
 };
 
@@ -832,15 +833,21 @@ export class GraphCanvasRenderer {
 	 *  node positions (same node objects — x/y and any drag pin fx/fy
 	 *  survive; velocities restart clean, which reads as "re-relax with
 	 *  the new feel"). A mid-settle change re-anneals, which is the
-	 *  honest response to new physics. */
-	setPhysicsTuning(input: Partial<PhysicsTuning>): void {
-		this.physicsTuning = sanitizePhysicsTuning(input);
+	 *  honest response to new physics. An unchanged tuning is a no-op,
+	 *  and `reheat: false` (the saved tuning applied on load) only
+	 *  rebuilds: re-annealing then would move and re-save the layout on
+	 *  every visit. */
+	setPhysicsTuning(input: Partial<PhysicsTuning>, reheat = true): void {
+		const next = sanitizePhysicsTuning(input);
+		const cur = this.physicsTuning;
+		if ((Object.keys(next) as (keyof PhysicsTuning)[]).every((k) => next[k] === cur[k])) return;
+		this.physicsTuning = next;
 		this.buildSim();
 		// Reheat: a tuning change re-anneals the layout from its current
 		// state, so mode toggles (off/vertical/radial) visibly RE-FORM the
 		// graph instead of waiting for the next drag. Mid-drag is safe —
 		// buildSim preserved the pinned node's fx/fy.
-		if (this.sim) {
+		if (this.sim && reheat) {
 			this.sim.alpha(1);
 			this.simActive = true;
 		}
@@ -1528,7 +1535,7 @@ export class GraphCanvasRenderer {
 			// counted spot (user report 2026-09-14). At alpha 1 the alpha
 			// channel is a pure coverage indicator: overlaps of any count
 			// contribute exactly 1.0.
-			rctx.strokeStyle = `hsla(${hue}, 65%, ${data.colors.clusterLightness.ring}%, 1)`;
+			rctx.strokeStyle = `oklch(${data.colors.clusterLightness.ring}% 0.15 ${hue} / 1)`;
 			rctx.beginPath();
 			// Endpoints actually covered by a stroke's round caps.
 			const touched = new Set<string>();
@@ -1557,7 +1564,7 @@ export class GraphCanvasRenderer {
 			// radius as a round cap = dilation) covers exactly the members no
 			// stroke reached: every member is painted by its edges' caps OR
 			// one disc, never both — the no-double-counting rule survives.
-			rctx.fillStyle = `hsla(${hue}, 65%, ${data.colors.clusterLightness.ring}%, 1)`;
+			rctx.fillStyle = `oklch(${data.colors.clusterLightness.ring}% 0.15 ${hue} / 1)`;
 			const discR = dilationW / cell;
 			for (const id of cluster.members) {
 				if (touched.has(id) || !isVisible(id)) continue;
@@ -1748,7 +1755,7 @@ export class GraphCanvasRenderer {
 			const lineH = (settings.clusterLabelSize * REGION_LABEL_LINE_HEIGHT) / k;
 			for (const rm of this.regionMeta) {
 				if (!rm.lines) continue;
-				ctx.fillStyle = `hsla(${rm.hue}, 55%, ${data.colors.clusterLightness.label}%, 0.85)`;
+				ctx.fillStyle = `oklch(${data.colors.clusterLightness.label}% 0.12 ${rm.hue} / 0.85)`;
 				const firstOffset = (-(rm.lines.length - 1) / 2) * lineH;
 				for (let i = 0; i < rm.lines.length; i++) {
 					ctx.fillText(rm.lines[i]!, rm.cx, rm.cy + firstOffset + i * lineH);

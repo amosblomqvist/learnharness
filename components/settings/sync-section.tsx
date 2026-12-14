@@ -421,7 +421,7 @@ export function SyncSection({
 				>
 					<p className="font-medium">Restored community plugins require approval</p>
 					<p className="mt-1 text-muted-foreground">
-						These synced community plugins remain disabled until you review and enable them in Community plugins:
+						These synced community plugins remain disabled until you review and enable them in Plugins:
 					</p>
 					<ul className="mt-1 list-disc pl-4 text-muted-foreground">
 						{status.pendingPluginApprovals.map((plugin) => (
@@ -440,6 +440,7 @@ export function SyncSection({
 						ariaLabel="Cloud provider"
 						testid="sync-provider-select"
 						disabled={busy}
+						options={providers.map((p) => ({ value: p.id, label: p.label }))}
 						onChange={(next) =>
 							void writeSyncSettings({
 								enabled: effectiveEnabled,
@@ -447,13 +448,7 @@ export function SyncSection({
 								autoSync: effectiveAutoSync,
 							})
 						}
-					>
-						{providers.map((p) => (
-							<option key={p.id} value={p.id}>
-								{p.label}
-							</option>
-						))}
-					</ThinSelect>
+					/>
 				</SettingsRow>
 			</SettingsGroup>
 

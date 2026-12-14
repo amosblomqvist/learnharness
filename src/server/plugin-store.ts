@@ -435,20 +435,20 @@ async function inspectAndExtractTarGz(archivePath: string, extractDir: string): 
 }
 
 function locatePluginDirInExtracted(extractDir: string, pluginRelativePath: string): { repoRoot: string; pluginDir: string } {
-	const directCandidate = path.resolve(extractDir, pluginRelativePath);
+	const directCandidate = path.resolve(/* turbopackIgnore: true */ extractDir, pluginRelativePath);
 	let repoRoot = extractDir;
 	if (!fs.existsSync(directCandidate)) {
 		const topEntries = fs.readdirSync(extractDir, { withFileTypes: true }).filter((d) => d.isDirectory());
 		if (topEntries.length === 1) {
-			const nestedRoot = path.join(extractDir, topEntries[0]!.name);
-			if (fs.existsSync(path.resolve(nestedRoot, pluginRelativePath))) {
+			const nestedRoot = path.join(/* turbopackIgnore: true */ extractDir, topEntries[0]!.name);
+			if (fs.existsSync(path.resolve(/* turbopackIgnore: true */ nestedRoot, pluginRelativePath))) {
 				repoRoot = nestedRoot;
 			}
 		}
 	}
 
 	const realRoot = fs.realpathSync(repoRoot);
-	const pluginDir = path.resolve(realRoot, pluginRelativePath);
+	const pluginDir = path.resolve(/* turbopackIgnore: true */ realRoot, pluginRelativePath);
 	if (!fs.existsSync(pluginDir)) {
 		throw new PluginStoreError(404, `Plugin path '${pluginRelativePath}' not found in repository archive`);
 	}
@@ -566,7 +566,7 @@ function collectSafeDistFiles(distDir: string, rootDir = distDir): string[] {
 	}
 	const files: string[] = [];
 	for (const name of fs.readdirSync(distDir).sort()) {
-		const full = path.join(distDir, name);
+		const full = path.join(/* turbopackIgnore: true */ distDir, name);
 		const stat = fs.lstatSync(full);
 		if (stat.isSymbolicLink()) {
 			throw new PluginStoreError(400, `Refusing symlink inside dist/: ${path.relative(rootDir, full)}`);
@@ -645,7 +645,7 @@ function installDistAtomically(sourceDistDir: string, pluginsDir: string, plugin
 
 async function swapDist(sourceDistDir: string, pluginsDir: string, pluginId: string, appVersion: string): Promise<void> {
 	const files = collectSafeDistFiles(sourceDistDir);
-	const manifestPath = path.join(sourceDistDir, "manifest.json");
+	const manifestPath = path.join(/* turbopackIgnore: true */ sourceDistDir, "manifest.json");
 	if (!fs.existsSync(manifestPath)) {
 		throw new PluginStoreError(400, "Plugin dist/manifest.json is missing");
 	}
@@ -657,7 +657,7 @@ async function swapDist(sourceDistDir: string, pluginsDir: string, pluginId: str
 	}
 	for (const entry of [parsedManifest.main, parsedManifest.backend, parsedManifest.styles]) {
 		if (!entry) continue;
-		const entryPath = path.join(sourceDistDir, entry);
+		const entryPath = path.join(/* turbopackIgnore: true */ sourceDistDir, entry);
 		const stat = fs.lstatSync(entryPath, { throwIfNoEntry: false });
 		if (!stat || stat.isSymbolicLink() || !stat.isFile()) {
 			throw new PluginStoreError(400, `Manifest entry '${entry}' is missing or invalid in dist/`);
@@ -674,13 +674,13 @@ async function swapDist(sourceDistDir: string, pluginsDir: string, pluginId: str
 
 	const destDist = path.join(/* turbopackIgnore: true */ pluginRoot, "dist");
 	const hadDist = assertCleanTargetDirectory(destDist, "directory", true);
-	if (fs.lstatSync(path.join(destDist, "data"), { throwIfNoEntry: false })) {
+	if (fs.lstatSync(path.join(/* turbopackIgnore: true */ destDist, "data"), { throwIfNoEntry: false })) {
 		throw new PluginStoreError(400, `Refusing misplaced dist/data in ${destDist}`);
 	}
 
-	const stage = fs.mkdtempSync(path.join(pluginRoot, ".install-"));
-	const next = path.join(stage, "next");
-	const previous = path.join(stage, "previous");
+	const stage = fs.mkdtempSync(path.join(/* turbopackIgnore: true */ pluginRoot, ".install-"));
+	const next = path.join(/* turbopackIgnore: true */ stage, "next");
+	const previous = path.join(/* turbopackIgnore: true */ stage, "previous");
 	let movedOld = false;
 	let installed = false;
 	let keepBackup = false;
@@ -689,7 +689,7 @@ async function swapDist(sourceDistDir: string, pluginsDir: string, pluginId: str
 		fs.mkdirSync(next);
 		for (const file of files) {
 			const rel = path.relative(sourceDistDir, file);
-			const out = path.join(next, rel);
+			const out = path.join(/* turbopackIgnore: true */ next, rel);
 			fs.mkdirSync(path.dirname(out), { recursive: true });
 			fs.copyFileSync(file, out);
 		}
@@ -943,7 +943,7 @@ export function createPluginStoreService(deps: PluginStoreDeps = {}) {
 	}
 
 	async function defaultBuildPlugin(pluginDir: string, signal?: AbortSignal): Promise<void> {
-		const hasLockfile = fs.existsSync(path.join(pluginDir, "package-lock.json"));
+		const hasLockfile = fs.existsSync(path.join(/* turbopackIgnore: true */ pluginDir, "package-lock.json"));
 		await runNpmCommand([hasLockfile ? "ci" : "install"], pluginDir, signal);
 		await runNpmCommand(["run", "build"], pluginDir, signal);
 	}
@@ -980,7 +980,7 @@ export function createPluginStoreService(deps: PluginStoreDeps = {}) {
 		}
 		const wasLoaded = Boolean(existing?.manifest);
 
-		const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-plugin-store-"));
+		const tempDir = fs.mkdtempSync(path.join(/* turbopackIgnore: true */ os.tmpdir(), "lh-plugin-store-"));
 		try {
 			let res = await fetchWithRedirectGuard(tarballUrl, {
 				timeoutMs: INSTALL_FETCH_TIMEOUT_MS,
@@ -1002,22 +1002,22 @@ export function createPluginStoreService(deps: PluginStoreDeps = {}) {
 			}
 
 			const archiveBytes = Buffer.from(await res.arrayBuffer());
-			const archivePath = path.join(tempDir, "archive.tar.gz");
-			const extractDir = path.join(tempDir, "extract");
+			const archivePath = path.join(/* turbopackIgnore: true */ tempDir, "archive.tar.gz");
+			const extractDir = path.join(/* turbopackIgnore: true */ tempDir, "extract");
 			fs.writeFileSync(archivePath, archiveBytes);
 			fs.mkdirSync(extractDir);
 
 			await inspectAndExtractTarGz(archivePath, extractDir);
 			const { pluginDir } = locatePluginDirInExtracted(extractDir, plugin.path);
 
-			const distDir = path.join(pluginDir, "dist");
-			if (!fs.existsSync(path.join(distDir, "manifest.json"))) {
-				if (!fs.existsSync(path.join(pluginDir, "package.json"))) {
+			const distDir = path.join(/* turbopackIgnore: true */ pluginDir, "dist");
+			if (!fs.existsSync(path.join(/* turbopackIgnore: true */ distDir, "manifest.json"))) {
+				if (!fs.existsSync(path.join(/* turbopackIgnore: true */ pluginDir, "package.json"))) {
 					throw new PluginStoreError(400, `Plugin '${input.pluginId}' has neither dist/manifest.json nor package.json`);
 				}
 				const buildFn = deps.buildPlugin ?? defaultBuildPlugin;
 				await buildFn(pluginDir, options.signal);
-				if (!fs.existsSync(path.join(distDir, "manifest.json"))) {
+				if (!fs.existsSync(path.join(/* turbopackIgnore: true */ distDir, "manifest.json"))) {
 					throw new PluginStoreError(502, `Plugin '${input.pluginId}' build did not produce dist/manifest.json`);
 				}
 			}

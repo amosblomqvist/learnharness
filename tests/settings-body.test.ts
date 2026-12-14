@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
 	parseAgentSettingsBody,
+	parseAntigravitySettingsBody,
 	parseModelsSettingsBody,
 	parseAppearanceSettingsBody,
 	parseGeneralSettingsBody,
@@ -19,19 +20,19 @@ import {
 } from "../src/server/settings-body.ts";
 
 describe("parseGeneralSettingsBody", () => {
-	it("parses {}, {autoUpdate}, {studyHub}, and {notes} replace-whole", () => {
+	it("parses {}, {autoUpdate}, {activities}, and {notes} replace-whole", () => {
 		const empty = parseGeneralSettingsBody({});
 		assert.ok(empty.ok);
 		assert.deepEqual(empty.settings, {});
-		const on = parseGeneralSettingsBody({ autoUpdate: true, studyHub: false, notes: false });
+		const on = parseGeneralSettingsBody({ autoUpdate: true, activities: false, notes: false });
 		assert.ok(on.ok);
-		assert.deepEqual(on.settings, { autoUpdate: true, studyHub: false, notes: false });
+		assert.deepEqual(on.settings, { autoUpdate: true, activities: false, notes: false });
 	});
 
 	it("rejects non-objects and non-boolean fields", () => {
 		assert.equal(parseGeneralSettingsBody("x").ok, false);
 		assert.equal(parseGeneralSettingsBody({ autoUpdate: "yes" }).ok, false);
-		assert.equal(parseGeneralSettingsBody({ studyHub: "no" }).ok, false);
+		assert.equal(parseGeneralSettingsBody({ activities: "no" }).ok, false);
 		assert.equal(parseGeneralSettingsBody({ notes: 123 }).ok, false);
 	});
 });
@@ -124,75 +125,43 @@ describe("parseAgentSettingsBody", () => {
 });
 
 describe("parseAppearanceSettingsBody", () => {
-	it("parses every field; hex-or-null colors; clamps happen at sanitize, rejects here", () => {
-		const r = parseAppearanceSettingsBody({
+	it("parses every field; clamps happen at sanitize, rejects here", () => {
+		const body = {
 			theme: "catppuccin-latte",
-			background: "#ffffff",
-			fontFamily: "Some Font",
 			proseFontSize: 20,
-			sessionNameSerif: false,
-			mdRendering: { headingWeight: 700, boldColor: "#ff8800", italicColor: null },
-		});
+			codeLigatures: true,
+			transcriptMaxWidth: 46,
+			adaptiveQuestions: false,
+			compactSessionList: true,
+		};
+		const r = parseAppearanceSettingsBody(body);
 		assert.ok(r.ok);
-		assert.deepEqual(r.settings, {
-			theme: "catppuccin-latte",
-			background: "#ffffff",
-			fontFamily: "Some Font",
-			proseFontSize: 20,
-			sessionNameSerif: false,
-			mdRendering: { headingWeight: 700, boldColor: "#ff8800", italicColor: null },
-		});
+		assert.deepEqual(r.settings, body);
 	});
 
-	it("rejects bad enums, ranges, and colors — with specific messages, never clamps", () => {
-		const cases: unknown[] = [
-			{ theme: "Sepia!" },
-			{ background: "blue" },
-			{ background: 42 },
-			{ fontFamily: "" },
-			{ fontFamily: 12 },
-			{ proseFontSize: 30 },
-			{ proseFontSize: 64.5 },
-			{ sessionNameSerif: 1 },
-			{ mdRendering: { headingWeight: 1000 } },
-			{ mdRendering: { boldColor: "red" } },
-		];
+	it("rejects bad themes and ranges with specific messages, never clamps", () => {
+		const cases: unknown[] = [{ theme: "Sepia!" }, { proseFontSize: 30 }, { proseFontSize: 64.5 }, { codeLigatures: "yes" }];
 		for (const body of cases) {
 			assert.equal(parseAppearanceSettingsBody(body).ok, false, JSON.stringify(body));
 		}
-		// boundary values that MUST pass: 12 and 24, 100 and 900, #fff
-		assert.ok(parseAppearanceSettingsBody({ proseFontSize: 12 }));
-		assert.ok(parseAppearanceSettingsBody({ proseFontSize: 24 }));
-		assert.ok(parseAppearanceSettingsBody({ mdRendering: { headingWeight: 100 } }));
-		assert.ok(parseAppearanceSettingsBody({ mdRendering: { headingWeight: 900 } }));
-		assert.ok(parseAppearanceSettingsBody({ background: "#abc" }));
-		// null = "the theme's color" — explicit, valid
-		assert.ok(parseAppearanceSettingsBody({ background: null, fontFamily: null }));
-	});
-
-	it("accepts a theme id and color overrides, rejects bad values", () => {
-		const ok = parseAppearanceSettingsBody({ theme: "rose-pine-dawn", colors: { warning: "#f0f0f0", error: null } });
-		assert.ok(ok.ok);
-		assert.deepEqual(ok.ok && ok.settings, { theme: "rose-pine-dawn", colors: { warning: "#f0f0f0", error: null } });
+		// boundary values that MUST pass: 12 and 24
+		for (const proseFontSize of [12, 24]) assert.equal(parseAppearanceSettingsBody({ proseFontSize }).ok, true);
 		const badTheme = parseAppearanceSettingsBody({ theme: "Rosé Pine" });
 		assert.equal(badTheme.ok, false);
 		assert.match(!badTheme.ok ? badTheme.error : "", /theme must be a theme id/);
-		const unknownColor = parseAppearanceSettingsBody({ colors: { sepia: "#000000" } });
-		assert.equal(unknownColor.ok, false);
-		assert.match(!unknownColor.ok ? unknownColor.error : "", /unknown color "sepia"/);
-		assert.equal(parseAppearanceSettingsBody({ colors: { error: "red" } }).ok, false);
-		assert.equal(parseAppearanceSettingsBody({ colors: "red" }).ok, false);
 	});
 
-	it("drops the light-mode wave's mode/lightBackground like any unknown key", () => {
-		const ok = parseAppearanceSettingsBody({ mode: "light", lightBackground: "#f0f0f0" });
+	it("drops the old look keys and the light-mode wave's keys like any unknown key, even with bad values", () => {
+		const ok = parseAppearanceSettingsBody({
+			theme: "rose-pine-dawn", mode: "light", lightBackground: "#f0f0f0", style: "neon", background: "blue",
+			colors: { sepia: "#000000" }, fontFamily: 12, sessionNameSerif: 1, mdRendering: "big",
+		});
 		assert.ok(ok.ok);
-		assert.deepEqual(ok.ok && ok.settings, {});
+		assert.deepEqual(ok.ok && ok.settings, { theme: "rose-pine-dawn" });
 	});
 
-	it("rejects non-object bodies and non-object mdRendering", () => {
+	it("rejects non-object bodies", () => {
 		assert.equal(parseAppearanceSettingsBody([1]).ok, false);
-		assert.equal(parseAppearanceSettingsBody({ mdRendering: "big" }).ok, false);
 	});
 });
 
@@ -283,6 +252,15 @@ describe("parseCompactionSettingsBody (owner round 14)", () => {
 		const r = parseCompactionSettingsBody({ thresholdTokens: "big" });
 		assert.ok(!r.ok);
 		assert.match(r.error ?? "", /must be a number/);
+	});
+});
+
+describe("parseAntigravitySettingsBody", () => {
+	it("is an explicit opt-in and accepts only a boolean", () => {
+		assert.deepEqual(parseAntigravitySettingsBody({}), { ok: true, settings: {} });
+		assert.deepEqual(parseAntigravitySettingsBody({ enabled: true }), { ok: true, settings: { enabled: true } });
+		assert.deepEqual(parseAntigravitySettingsBody({ enabled: false }), { ok: true, settings: { enabled: false } });
+		assert.equal(parseAntigravitySettingsBody({ enabled: "true" }).ok, false);
 	});
 });
 

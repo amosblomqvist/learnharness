@@ -136,6 +136,10 @@ const nextConfig: NextConfig = {
 		"p-queue",
 		"p-retry",
 	],
+	// The Study Hub route is now Activities. Old bookmarks and links land on /activities.
+	async redirects() {
+		return [{ source: "/study-hub", destination: "/activities", permanent: true }];
+	},
 };
 
 export default nextConfig;

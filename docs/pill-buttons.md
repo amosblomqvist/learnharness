@@ -11,7 +11,7 @@ The round ends take away visible space, so a numerically equal padding looks tig
 | Value | Definition |
 | --- | --- |
 | `--pill` | Total height: 16, 20, 24, 28 or 40px |
-| `--r` | `--pill / 2` |
+| Radius | `var(--lh-radius-pill)` (`9999px` by default; a theme style may square it) |
 | `--py` | `0` (the explicit height sets the vertical space; a wrapping pill uses `min-height` and a small `--py`) |
 | `--px` | `--pill / 3`, the optical padding |
 | `--edge` | `--pill * (1 - pi / 4) / 4`, the compensation for the curve |
@@ -27,7 +27,7 @@ A trailing round button (a chip's remove button) is also concentric: end padding
 
 ## In the app
 
-Use the `.lh-pill` class from `app/globals.css`. Do not re-implement the formula in components.
+Use the `.lh-pill` class from `app/globals.css`. Do not re-implement the formula in components. Its corner is the style token `--lh-radius-pill` (fully round, `9999px`, in the Default style) and `--bw` is `--lh-border-width`, so a theme style can square pills without touching components.
 
 ## Usage
 
@@ -48,7 +48,6 @@ Runtime plugins ship their own stylesheet. They do not rely on host classes: dec
 ```css
 .my-plugin-root .my-pill {
   --pill: 28px;
-  --r: calc(var(--pill) / 2);
   --py: 0px;
   --px: calc(var(--pill) / 3);
   --edge: calc(var(--pill) * (1 - pi / 4) / 4);
@@ -57,7 +56,7 @@ Runtime plugins ship their own stylesheet. They do not rely on host classes: dec
   align-items: center;
   gap: 6px;
   height: var(--pill);
-  border-radius: var(--r);
+  border-radius: var(--lh-radius-pill, 9999px);
   padding: var(--py) calc(var(--px) + var(--edge) - var(--bw));
 }
 .my-plugin-root .my-pill > svg { width: 1lh; height: 1lh; flex-shrink: 0; }

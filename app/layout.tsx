@@ -7,6 +7,8 @@ import { AppShell, SidebarProvider } from "@/components/sidebar";
 import { ActivityProvider } from "@/components/activity-dock";
 import { ServerEventsProvider } from "@/components/server-events";
 import { AppearanceProvider } from "@/components/settings/appearance";
+import AsciiVideo from "@/components/ascii-video";
+import GlassRefraction from "@/components/glass-refraction";
 import UpdateBanner from "@/components/update-banner";
 import { PluginsProvider } from "@/components/plugins";
 import { readThemeBoot } from "@/src/server";
@@ -27,11 +29,12 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 	// record and the theme files are per-machine disk state — without it a
 	// prerendered route (settings) would bake the BUILD machine's record.
 	await connection();
-	const { appearance, theme, vars } = readThemeBoot();
+	const { appearance, theme, style, vars } = readThemeBoot();
 	return (
 		<html
 			lang="en"
 			className={`${theme.mode} ${ui.variable} ${prose.variable}`}
+			data-style={style}
 			style={vars as React.CSSProperties}
 			suppressHydrationWarning
 		>
@@ -51,6 +54,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 			</ServerEventsProvider>
 			{/* Auto-update banner (Wave C): fixed card, Electron-only pushes. */}
 			<UpdateBanner />
+			<GlassRefraction />
+			<AsciiVideo />
 		</body>
 		</html>
 	);

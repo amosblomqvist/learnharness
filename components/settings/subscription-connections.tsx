@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { notifySettingsSaved } from "@/components/settings-signal";
 import { ConnectionDialog, ConnectionFooter, ConnectionRow } from "./connection-controls";
 import { ChatGPTConnection } from "./chatgpt-connection";
-import { Toggle } from "./controls";
+import { ThinSelect, Toggle } from "./controls";
 import { useNativeSubscriptionBridge } from "./subscription-client";
 import type { CloseOutcome } from "@/components/interaction-layers";
 
@@ -185,7 +185,7 @@ export function NativeSubscriptionUIProvider({ children }: { children: React.Rea
 								Add account
 							</Button>
 						</div>
-						<div className="divide-y divide-border rounded-md border border-border bg-background/50 overflow-hidden">
+						<div className="divide-y divide-border rounded-md border border-border lh-field overflow-hidden">
 							{status.accounts!.map((a) => {
 								const isActive = a.id === (status.activeAccountId ?? status.activeId) || (!status.activeAccountId && !status.activeId && a.active);
 								return <div key={a.id} className="flex items-center justify-between px-3 py-2.5 hover:bg-muted/30 transition-colors">
@@ -228,9 +228,9 @@ export function NativeSubscriptionUIProvider({ children }: { children: React.Rea
 						)}
 						Open browser
 					</Button>}
-					{prompt && <form className="space-y-2 pt-2 border-t border-border/50" onSubmit={(event) => { event.preventDefault(); if (bridge) void bridge.respond(dialog, interaction.attemptId, prompt.id, promptValue).catch(() => setError(CONTROL_ERROR)); }}>
+					{prompt && <form className="space-y-2 pt-2 border-t border-border" onSubmit={(event) => { event.preventDefault(); if (bridge) void bridge.respond(dialog, interaction.attemptId, prompt.id, promptValue).catch(() => setError(CONTROL_ERROR)); }}>
 						<label className="block text-muted-foreground" htmlFor="subscription-auth-prompt">{prompt.message}</label>
-						{prompt.type === "select" ? <select id="subscription-auth-prompt" value={promptValue} onChange={(event) => setPromptValue(event.target.value)} className="w-full rounded-sm border border-border bg-background px-2.5 py-1.5 text-foreground"><option value="" disabled>Select…</option>{prompt.options?.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}</select> : <input id="subscription-auth-prompt" type={prompt.type === "secret" ? "password" : "text"} autoComplete="off" value={promptValue} placeholder={prompt.placeholder} onChange={(event) => setPromptValue(event.target.value)} className="w-full rounded-sm border border-border bg-background px-2.5 py-1.5 text-foreground placeholder:text-muted-foreground/60 font-mono text-[11px]" />}
+						{prompt.type === "select" ? <ThinSelect id="subscription-auth-prompt" ariaLabel={prompt.message} value={promptValue} onChange={setPromptValue} disabled={busy} className="w-full" options={[{ value: "", label: "Select…", disabled: true }, ...(prompt.options ?? []).map(option => ({ value: option.id, label: option.label }))]} /> : <input id="subscription-auth-prompt" type={prompt.type === "secret" ? "password" : "text"} autoComplete="off" value={promptValue} placeholder={prompt.placeholder} onChange={(event) => setPromptValue(event.target.value)} className="w-full rounded-sm border border-border bg-background px-2.5 py-1.5 text-foreground placeholder:text-muted-foreground/60 font-mono text-[11px]" />}
 						<Button type="submit" variant="outline" size="sm" disabled={busy || (prompt.type === "select" && !promptValue)}>Continue</Button>
 					</form>}
 				</div>}

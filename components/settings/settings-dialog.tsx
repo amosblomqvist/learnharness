@@ -33,8 +33,9 @@ import {
 	type ReactNode,
 	type RefObject,
 } from "react";
-import { BotIcon, CloudIcon, KeyIcon, KeyboardIcon, PaletteIcon, PlugIcon, PuzzleIcon, SettingsIcon, WaypointsIcon, Clock3Icon, type LucideIcon } from "lucide-react";
+import { BotIcon, CloudIcon, KeyIcon, KeyboardIcon, PaletteIcon, PuzzleIcon, SettingsIcon, WaypointsIcon, Clock3Icon } from "lucide-react";
 import { HostDialog } from "@/components/host-dialog";
+import { PluginIcon } from "@/components/plugin-icon";
 import { useInteractionLayers, type CloseOutcome } from "@/components/interaction-layers";
 import { useOptionalServerEvent } from "@/components/server-events";
 import {
@@ -61,9 +62,7 @@ import { KeysSection } from "./keys-section.tsx";
 import { Hint } from "@/components/ui/hint";
 import { AppearanceSection, GraphSection, StartExpandedSwitches } from "./appearance-section.tsx";
 import { KeyboardSection } from "./keyboard-section.tsx";
-import { PluginsSection } from "./plugins-section.tsx";
-import { PluginSettingsPage } from "./plugin-settings-page.tsx";
-import { usePlugins } from "@/components/plugins";
+import { PluginsPage, type PluginsView } from "./plugins/plugins-page.tsx";
 import { ChatGPTUIProvider } from "./chatgpt-connection.tsx";
 import { NativeSubscriptionUIProvider } from "./subscription-connections.tsx";
 import { StudyTimeSection } from "./study-time-section.tsx";
@@ -80,9 +79,14 @@ const SECTIONS = [
 	{ id: "studyTime", label: "Study time", icon: Clock3Icon },
 	{ id: "keyboard", label: "Keyboard", icon: KeyboardIcon, hint: "Stored on this device" },
 	{ id: "sync", label: "Sync", icon: CloudIcon },
+	{ id: "plugins", label: "Plugins", icon: PuzzleIcon },
 	{ id: "general", label: "General", icon: SettingsIcon },
 ] as const;
-type SectionId = (typeof SECTIONS)[number]["id"] | "plugins" | "core-plugins" | `plugin:${string}`;
+type SectionId = (typeof SECTIONS)[number]["id"] | "plugins:available" | `plugin:${string}`;
+
+/** Plugin deep links land on the Plugins section with that plugin open. */
+const pluginsViewFor = (section: SectionId): PluginsView => section.startsWith("plugin:") ? { view: "detail", id: section.slice("plugin:".length) } : section === "plugins:available" ? { view: "list", filter: "available" } : { view: "list" };
+const sectionFor = (section: SectionId): SectionId => section.startsWith("plugin:") || section === "plugins:available" ? "plugins" : section;
 
 /** `open(section?, row?)` — the optional ROW deep-links into the Keys
  *  section with that row unfolded (zero-keys wave: the dictation error's
@@ -98,6 +102,7 @@ interface SettingsWriteOrder {
 	pendingWrites: number;
 	inflight: Set<Promise<boolean>>;
 	disclosureSave?: Promise<void>;
+	sidebarSave?: Promise<void>;
 	record?: UserSettings;
 	fileAccessError?: string | null;
 	listeners: Set<(record: UserSettings, fileAccessError: string | null) => void>;
@@ -174,7 +179,7 @@ function SettingsDialog({
 		renderFrame={frame => <HostDialog open layerId={layerId} ownerId={null}
 			onClose={onClose} frame={frame} aria-label="Settings"
 			backdropProps={{
-				className: "fixed inset-0 z-50 flex items-center justify-center bg-background/80",
+				className: "fixed inset-0 z-50 flex items-center justify-center lh-scrim",
 				"data-testid": "settings-backdrop",
 			}}>{frame.props.children}</HostDialog>} />;
 }
@@ -202,7 +207,6 @@ export function SettingsDialogBody({
 	const inheritedWriteOrder = useContext(WriteOrderContext);
 	const standaloneWriteOrder = useRef<SettingsWriteOrder>({ issued: 0, acknowledged: 0, pendingWrites: 0, inflight: new Set(), listeners: new Set() });
 	const writeOrder = inheritedWriteOrder ?? standaloneWriteOrder;
-	const { snapshot } = usePlugins();
 	const [record, setRecord] = useState<UserSettings | null | undefined>(
 		undefined,
 	);
@@ -240,33 +244,21 @@ export function SettingsDialogBody({
 			window.removeEventListener(MENU_CLOSE_EVENT, onClose);
 		};
 	}, []);
-	const [active, setActive] = useState<SectionId>(initialSection);
+	const [active, setActive] = useState<SectionId>(() => sectionFor(initialSection));
+	const [pluginsTarget, setPluginsTarget] = useState<PluginsView>(() => pluginsViewFor(initialSection));
 	// A deep-link fired while the dialog is ALREADY open (first exercised by
 	// the wave-6 embedding picker's "Add a provider key first…" link — the
 	// picker itself died with wave 7, the mechanism is general) changes
 	// initialSection under our feet — follow it, or the link silently does
 	// nothing.
 	useEffect(() => {
-		setActive(initialSection);
+		setActive(sectionFor(initialSection));
+		setPluginsTarget(pluginsViewFor(initialSection));
 	}, [initialSection, navigationRequest]);
-
-	const enabledPlugins = snapshot.plugins.filter(plugin => plugin.info.enabled);
-	const activePluginId = active.startsWith("plugin:") ? active.slice("plugin:".length) : null;
-	const activePlugin = enabledPlugins.find(plugin => plugin.info.id === activePluginId);
-	// Keep a deep link pending while discovery loads. Once discovery settles,
-	// disabled/uninstalled destinations return to management, never stale DOM.
-	const missingPlugin = activePluginId !== null && !activePlugin && !snapshot.loading;
-	const management = snapshot.plugins.find(plugin => plugin.info.id === activePluginId)?.info.origin === "core" ? "core-plugins" : "plugins";
-	useEffect(() => {
-		if (missingPlugin) setActive(management);
-	}, [missingPlugin, management]);
-	const selected = missingPlugin ? management : active;
-	const navSections: { id: SectionId; label: string; icon?: LucideIcon }[] = [
-		...SECTIONS,
-		{ id: "core-plugins", label: "Core plugins", icon: PlugIcon },
-		{ id: "plugins", label: "Community plugins", icon: PuzzleIcon },
-		...enabledPlugins.map(plugin => ({ id: `plugin:${plugin.info.id}` as const, label: plugin.info.manifest?.name ?? plugin.info.id })),
-	];
+	const selectSection = (id: SectionId) => {
+		setActive(id);
+		if (id === "plugins") setPluginsTarget({ view: "list" });
+	};
 
 	// A save may finish after its original dialog closes. Publish its
 	// acknowledged snapshot to whichever Settings instance is mounted now.
@@ -342,7 +334,7 @@ export function SettingsDialogBody({
 				// request body, including when normalization leaves the old value.
 				const reply = (await res.json().catch(() => null)) as { settings?: UserSettings; fileAccessError?: string } | null;
 				const stored = reply?.settings;
-				if (!stored || typeof stored !== "object" || Array.isArray(stored) || stored.version !== 1 ||
+				if (!stored || typeof stored !== "object" || Array.isArray(stored) || !Number.isInteger(stored.version) || stored.version < 1 ||
 					!stored[section] || typeof stored[section] !== "object" || Array.isArray(stored[section])) {
 					if (ticket === writeOrder.current.issued) setError(`${section}: Could not confirm saved settings. Your input has been kept.`);
 					return false;
@@ -395,6 +387,26 @@ export function SettingsDialogBody({
 		authority.disclosureSave = (authority.disclosureSave ?? Promise.resolve()).then(save).catch(() => {});
 	}
 
+	// Every write to the general section goes through one queue. The server
+	// replaces the whole section, so each change is applied to the last
+	// acknowledged record only after the earlier general writes settle. Other
+	// sections never touch general, so their pending saves are not awaited.
+	type GeneralSection = NonNullable<UserSettings["general"]>;
+	function updateGeneral(change: (general: GeneralSection) => GeneralSection) {
+		const authority = writeOrder.current;
+		const save = async () => {
+			await write("general", change((authority.record ?? record)?.general ?? {}));
+		};
+		authority.sidebarSave = (authority.sidebarSave ?? Promise.resolve()).then(save).catch(() => {});
+	}
+
+	function setPluginEntryPoint(pluginId: string, entryPoint: "sidebar" | "activities") {
+		updateGeneral(general => {
+			const others = (general.sidebarPlugins ?? []).filter(id => id !== pluginId);
+			return { ...general, sidebarPlugins: entryPoint === "sidebar" ? [...others, pluginId] : others };
+		});
+	}
+
 	const frame = (
 		<div
 			tabIndex={-1}
@@ -402,7 +414,7 @@ export function SettingsDialogBody({
 			aria-modal="true"
 			aria-label="Settings"
 			data-testid="settings-dialog"
-			className="settings-dialog-pop flex h-[620px] max-h-[85vh] w-[920px] max-w-[90vw] flex-col overflow-clip rounded-md border border-border bg-card shadow-xl"
+			className="settings-dialog-pop flex h-[620px] max-h-[85vh] supports-[height:1dvh]:max-h-[85dvh] w-[920px] max-w-[90vw] flex-col overflow-clip rounded-md border border-border lh-surface-raised"
 			onClick={(e) => e.stopPropagation()}
 		>
 			{/* Header — the app's quiet CMU title language. */}
@@ -442,25 +454,22 @@ export function SettingsDialogBody({
 					data-testid="settings-nav"
 					className="flex min-h-0 w-48 shrink-0 flex-col gap-1 overflow-y-auto overscroll-contain border-r border-border p-2"
 				>
-					{navSections.map((s, index) => (
-						<div key={s.id} className="shrink-0">
-							{index === SECTIONS.length && <hr className="my-2 border-border" />}
-							<button
-								type="button"
-								data-testid={`settings-nav-${s.id}`}
-								aria-current={selected === s.id}
-								className={`flex w-full items-center gap-2 break-words rounded-sm px-3 py-1.5 text-left font-ui text-sm transition-colors ${
-									selected === s.id
-										? "bg-accent text-foreground"
-										: "text-muted-foreground hover:bg-accent hover:text-foreground"
-								}`}
-								onClick={() => setActive(s.id)}
-							>
-								{s.icon && <s.icon aria-hidden="true" focusable="false" className="size-3.5 shrink-0" />}
-								<span className="min-w-0">{s.label}</span>
-							</button>
-							{s.id === "plugins" && <hr className="my-2 border-border" />}
-						</div>
+					{SECTIONS.map((s) => (
+						<button
+							key={s.id}
+							type="button"
+							data-testid={`settings-nav-${s.id}`}
+							aria-current={active === s.id}
+							className={`flex w-full shrink-0 items-center gap-2 break-words rounded-sm px-3 py-1.5 text-left font-ui text-sm transition-colors ${
+								active === s.id
+									? "bg-accent text-foreground"
+									: "text-muted-foreground hover:bg-accent hover:text-foreground"
+							}`}
+							onClick={() => selectSection(s.id)}
+						>
+							{s.icon && <s.icon aria-hidden="true" focusable="false" className="size-3.5 shrink-0" />}
+							<span className="min-w-0">{s.label}</span>
+						</button>
 					))}
 				</nav>
 
@@ -472,10 +481,10 @@ export function SettingsDialogBody({
 				    nothing may shift when the lock engages. */}
 				<div
 					ref={contentRef}
-					className="min-w-0 flex-1 overflow-y-auto overscroll-contain"
+					className="min-w-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable]"
 					data-testid="settings-content"
 				>
-					{error && !activePluginId && selected !== "plugins" && selected !== "core-plugins" && (
+					{error && active !== "plugins" && (
 						<p
 							role="alert"
 							className="m-4 rounded-sm border border-error/40 px-3 py-2 text-xs text-error"
@@ -484,9 +493,7 @@ export function SettingsDialogBody({
 							{error}
 						</p>
 					)}
-					{selected === "plugins" || selected === "core-plugins" ? <PluginsSection origin={selected === "core-plugins" ? "core" : "community"} onOpenSettings={pluginId => setActive(`plugin:${pluginId}`)} />
-						: activePlugin ? <PluginSettingsPage key={`${activePlugin.info.id}/${activePlugin.info.revision}`} plugin={activePlugin} />
-							: activePluginId !== null ? <p role="status" className="px-6 py-5 text-xs text-muted-foreground">Loading plugins…</p>
+					{active === "plugins" ? <PluginsPage target={pluginsTarget} onEntryPointChange={record ? setPluginEntryPoint : undefined} />
 								: record === undefined ? (
 						<p className="px-6 py-5 text-xs text-muted-foreground/70">
 							Loading settings…
@@ -505,19 +512,19 @@ export function SettingsDialogBody({
 									<UpdateSettings
 										autoUpdate={record.general?.autoUpdate ?? true}
 										onAutoUpdateChange={(on) =>
-											void write("general", { ...record.general, autoUpdate: on })
+											updateGeneral(general => ({ ...general, autoUpdate: on }))
 										}
 									/>
 									<SettingsRow
-										label="Study Hub"
-										hint="Show Study Hub in the sidebar and navigation"
-										testid="row-study-hub"
+										label="Activities"
+										hint="Show Activities in the sidebar and navigation"
+										testid="row-activities"
 									>
 										<Toggle
-											checked={record.general?.studyHub ?? true}
-											label="Study Hub"
+											checked={record.general?.activities ?? true}
+											label="Activities"
 											onChange={(on) =>
-												void write("general", { ...record.general, studyHub: on })
+												updateGeneral(general => ({ ...general, activities: on }))
 											}
 										/>
 									</SettingsRow>
@@ -530,7 +537,7 @@ export function SettingsDialogBody({
 											checked={record.general?.notes ?? true}
 											label="Notes"
 											onChange={(on) =>
-												void write("general", { ...record.general, notes: on })
+												updateGeneral(general => ({ ...general, notes: on }))
 											}
 										/>
 									</SettingsRow>

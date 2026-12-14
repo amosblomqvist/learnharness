@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { HostDialog } from "@/components/host-dialog";
 import { MenuShell } from "@/components/menu-shell";
+import { overflowXRef } from "@/components/overflow-x-ref";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { ThinSelect } from "@/components/settings/controls";
 import { cn } from "@/lib/utils";
@@ -123,7 +124,7 @@ export function TeachingStylePicker({ styles, hiddenBuiltins = [], loaded = true
 	};
 
 	return (
-		<div data-testid="teaching-style-picker" className="-mx-1 -mt-1 mb-2 flex gap-2 overflow-x-auto p-1">
+		<div ref={overflowXRef} data-testid="teaching-style-picker" className="lh-fade-x -mx-1 -mt-1 mb-2 flex gap-2 overflow-x-auto p-1">
 			{styles.length > 0 && (
 				<div ref={groupRef} role="radiogroup" aria-label="Teaching style" onKeyDown={move} className="flex gap-2">
 					{styles.map((style) => (
@@ -142,8 +143,9 @@ export function TeachingStylePicker({ styles, hiddenBuiltins = [], loaded = true
 			<button
 				type="button"
 				data-testid="teaching-style-new"
+				data-glass="control"
 				onClick={() => setEditor({ mode: "create" })}
-				className="flex h-10 min-w-36 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed border-border bg-card/60 font-ui text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-foreground/40 focus-visible:outline-none"
+				className="flex h-10 min-w-36 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed border-border lh-surface-subtle font-ui text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-foreground/40 focus-visible:outline-none"
 			>
 				<Plus aria-hidden="true" className="size-4" />New style
 			</button>
@@ -206,7 +208,7 @@ function StyleCard({ style, selected, onSelect, onEdit, onDuplicate, onDelete }:
 		return () => document.removeEventListener("pointerdown", onPointerDown);
 	}, [menuOpen, interactions, menuTestid]);
 
-	const item = "flex w-full cursor-pointer items-center rounded-md px-2.5 py-1.5 text-left text-xs text-card-foreground transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none";
+	const item = "flex w-full cursor-pointer items-center rounded-lg px-2.5 py-1.5 text-left text-xs text-card-foreground transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none";
 	const act = (fn: () => void) => () => { setMenuOpen(false); fn(); };
 
 	return (
@@ -217,10 +219,11 @@ function StyleCard({ style, selected, onSelect, onEdit, onDuplicate, onDelete }:
 				aria-checked={selected}
 				tabIndex={selected ? 0 : -1}
 				data-testid={`teaching-style-${style.id}`}
+				data-glass="control"
 				title={style.description}
 				onClick={onSelect}
 				className={cn(
-					"flex h-10 w-full cursor-pointer flex-col justify-center rounded-xl border bg-card pr-8 pl-3 text-left transition-[background-color,border-color,box-shadow] duration-150 ease-out motion-reduce:transition-none focus-visible:ring-1 focus-visible:ring-foreground/40 focus-visible:outline-none",
+					"flex h-10 w-full cursor-pointer flex-col justify-center rounded-xl border bg-card pr-8 pl-3 text-left transition-[background-color,border-color,box-shadow] duration-(--lh-duration) ease-out motion-reduce:transition-none focus-visible:ring-1 focus-visible:ring-foreground/40 focus-visible:outline-none",
 					selected ? "border-primary bg-accent" : "border-border hover:bg-accent/60",
 				)}
 			>
@@ -247,7 +250,7 @@ function StyleCard({ style, selected, onSelect, onEdit, onDuplicate, onDelete }:
 					testid={menuTestid}
 					preferredSide="up"
 					align="right"
-					menuClass="flex w-36 flex-col rounded-xl border border-border bg-card p-1 shadow-md"
+					menuClass="flex w-36 flex-col rounded-xl border border-border lh-surface-raised p-1 shadow-md"
 					onClose={(reason) => { setMenuOpen(false); if (reason === "escape") triggerRef.current?.focus(); return "closed"; }}
 				>
 					<button type="button" role="menuitem" data-testid="teaching-style-edit" className={item} onClick={act(onEdit)}>Edit</button>
@@ -288,8 +291,8 @@ function DeleteStyleDialog({ style, onClose, onDeleted }: {
 			open
 			aria-label="Delete style"
 			onClose={() => { if (busy) return "blocked"; onClose(); return "closed"; }}
-			backdropProps={{ className: "fixed inset-0 z-50 flex items-center justify-center bg-background/80" }}
-			frame={<div data-testid="teaching-style-delete-dialog" onClick={(e) => e.stopPropagation()} className="w-[28rem] max-w-[calc(100vw-2rem)] rounded-xl border bg-card p-5 shadow-md" />}
+			backdropProps={{ className: "fixed inset-0 z-50 flex items-center justify-center lh-scrim" }}
+			frame={<div data-testid="teaching-style-delete-dialog" onClick={(e) => e.stopPropagation()} className="w-[28rem] max-w-[calc(100vw-2rem)] rounded-xl border lh-surface-raised p-5 shadow-md" />}
 		>
 			<h2 className="text-sm font-medium text-destructive">Delete style?</h2>
 			<p className="mt-1.5 font-ui text-sm font-medium text-foreground">{style.name}</p>
@@ -321,8 +324,8 @@ function ConfirmDialog({ label, title, message, confirmLabel, cancelLabel, onCon
 			open
 			aria-label={label}
 			onClose={() => { onCancel(); return "closed"; }}
-			backdropProps={{ className: "fixed inset-0 z-[60] flex items-center justify-center bg-background/80" }}
-			frame={<div data-testid="teaching-style-confirm-dialog" onClick={(e) => e.stopPropagation()} className="w-[28rem] max-w-[calc(100vw-2rem)] rounded-xl border bg-card p-5 shadow-md" />}
+			backdropProps={{ className: "fixed inset-0 z-[60] flex items-center justify-center lh-scrim" }}
+			frame={<div data-testid="teaching-style-confirm-dialog" onClick={(e) => e.stopPropagation()} className="w-[28rem] max-w-[calc(100vw-2rem)] rounded-xl border lh-surface-raised p-5 shadow-md" />}
 		>
 			<h2 className="text-sm font-medium text-foreground">{title}</h2>
 			<p className="mt-2 text-sm text-muted-foreground">{message}</p>
@@ -454,8 +457,8 @@ function StyleEditorDialog({ editor, styles, onClose, onSaved }: {
 			open
 			aria-label={title}
 			onClose={requestClose}
-			backdropProps={{ className: "fixed inset-0 z-50 flex items-center justify-center bg-background/80" }}
-			frame={<div data-testid="teaching-style-dialog" onClick={(e) => e.stopPropagation()} className="flex max-h-[calc(100dvh-2rem)] w-[40rem] max-w-[calc(100vw-2rem)] flex-col overflow-y-auto rounded-xl border bg-card p-5 shadow-md" />}
+			backdropProps={{ className: "fixed inset-0 z-50 flex items-center justify-center lh-scrim" }}
+			frame={<div data-testid="teaching-style-dialog" onClick={(e) => e.stopPropagation()} className="flex max-h-[calc(100dvh-2rem)] w-[40rem] max-w-[calc(100vw-2rem)] flex-col overflow-y-auto rounded-xl border lh-surface-raised p-5 shadow-md" />}
 		>
 			<h2 className="text-sm font-medium text-foreground">{title}</h2>
 			<div className="mt-4 grid gap-3">
@@ -498,10 +501,8 @@ function StyleEditorDialog({ editor, styles, onClose, onSaved }: {
 				<div className="flex flex-wrap items-center gap-x-4 gap-y-2">
 					<label className="flex items-center gap-2 font-ui text-xs text-muted-foreground">
 						Start from
-						<ThinSelect value={startFrom} ariaLabel="Start from" testid="teaching-style-start-from" disabled={disabled} onChange={requestStartFrom}>
-							<option value="">Empty</option>
-							{styles.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-						</ThinSelect>
+						<ThinSelect value={startFrom} ariaLabel="Start from" testid="teaching-style-start-from" disabled={disabled} onChange={requestStartFrom}
+							options={[{ value: "", label: "Empty" }, ...styles.map((s) => ({ value: s.id, label: s.name }))]} />
 					</label>
 					<label className="flex cursor-pointer items-center gap-2 font-ui text-xs text-foreground">
 						<input type="checkbox" data-testid="teaching-style-base" checked={base} disabled={disabled} onChange={(e) => setBase(e.target.checked)} className="size-4 accent-primary" />

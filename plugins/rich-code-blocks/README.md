@@ -9,8 +9,8 @@ It turns higher-level notation into **static SVG**:
 | Musical notation | `abc` | One complete ABC tune; no audio |
 | Technical diagrams | `tikz` | TikZ, CircuitikZ, tikz-cd and PGFPlots |
 
-Enable the plugin in **Settings → Core plugins**, then enable only the families
-wanted in its dedicated Settings page. Enabled families alone register renderers
+Enable the plugin in **Settings → Plugins**, then enable only the families
+wanted on its detail page. Enabled families alone register renderers
 and add short system instructions to prober, teacher, and practice agents, including
 the probing phase at the start
 of a teaching session. Disabling a family restores ordinary readable

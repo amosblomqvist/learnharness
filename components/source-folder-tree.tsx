@@ -26,7 +26,7 @@ export function SourceDragRow({ kind, id, name, enabled, children, ...props }: H
 				event.dataTransfer.effectAllowed = "move";
 				const preview = event.currentTarget.ownerDocument.createElement("div");
 				preview.dataset.sourceDragPreview = "";
-				preview.className = "pointer-events-none fixed z-50 flex w-max max-w-72 items-center gap-1.5 rounded-md border border-border/70 bg-card px-2 py-1 text-sm font-medium text-foreground shadow-md";
+				preview.className = "pointer-events-none fixed z-50 flex w-max max-w-72 items-center gap-1.5 rounded-md border border-border bg-card px-2 py-1 text-sm font-medium text-foreground shadow-md";
 				preview.style.left = `${event.clientX - 12}px`;
 				preview.style.top = `${event.clientY - 12}px`;
 				preview.style.fontFamily = getComputedStyle(event.currentTarget).fontFamily;

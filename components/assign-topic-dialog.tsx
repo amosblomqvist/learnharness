@@ -83,7 +83,7 @@ export function AssignTopicDialog({
 				aria-label="Assign topic"
 				data-testid="assign-topic-dialog"
 				onClick={(e) => e.stopPropagation()}
-				className="w-96 max-w-[calc(100vw-2rem)] rounded-xl border bg-card p-5 shadow-xl flex flex-col gap-3 text-xs"
+				className="w-96 max-w-[calc(100vw-2rem)] rounded-xl border lh-surface-raised p-5 flex flex-col gap-3 text-xs"
 			>
 				<div>
 					<h2 className="text-sm font-semibold text-foreground">Assign Topic</h2>
@@ -103,7 +103,7 @@ export function AssignTopicDialog({
 						className={`flex items-center gap-2 rounded-lg border px-3 py-2 cursor-pointer transition-colors ${
 							!isNew && selectedTopicId === null
 								? "border-primary bg-primary/5 text-foreground font-medium"
-								: "border-border/60 hover:bg-accent/50 text-muted-foreground"
+								: "border-border hover:bg-accent/50 text-muted-foreground"
 						}`}
 					>
 						<input
@@ -125,7 +125,7 @@ export function AssignTopicDialog({
 							className={`flex items-center justify-between rounded-lg border px-3 py-2 cursor-pointer transition-colors ${
 								!isNew && selectedTopicId === t.id
 									? "border-primary bg-primary/5 text-foreground font-medium"
-									: "border-border/60 hover:bg-accent/50 text-muted-foreground"
+									: "border-border hover:bg-accent/50 text-muted-foreground"
 							}`}
 						>
 							<div className="flex items-center gap-2 min-w-0">
@@ -151,7 +151,7 @@ export function AssignTopicDialog({
 						className={`flex flex-col gap-2 rounded-lg border px-3 py-2 cursor-pointer transition-colors ${
 							isNew
 								? "border-primary bg-primary/5 text-foreground font-medium"
-								: "border-border/60 hover:bg-accent/50 text-muted-foreground"
+								: "border-border hover:bg-accent/50 text-muted-foreground"
 						}`}
 					>
 						<div className="flex items-center gap-2">
@@ -181,7 +181,7 @@ export function AssignTopicDialog({
 					</label>
 				</div>
 
-				<div className="mt-2 flex items-center justify-end gap-2 pt-2 border-t border-border/60">
+				<div className="mt-2 flex items-center justify-end gap-2 pt-2 border-t border-border">
 					<button
 						type="button"
 						onClick={onClose}

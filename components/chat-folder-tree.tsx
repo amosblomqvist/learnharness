@@ -17,6 +17,7 @@ import {
 	fuzzyScore,
 	type ChatDirectoryItem,
 	type WorkspaceDirectoryEntry,
+	type PluginPageDirectoryEntry,
 	type DirectoryEntry,
 	type SiblingEntry,
 	type ChatFolder,
@@ -25,6 +26,7 @@ import {
 } from "@/src/core";
 import { SessionRow, RenameRow } from "@/components/sidebar";
 import { WorkspaceRow, RenameWorkspaceRow } from "@/components/workspace-row";
+import { PluginPageRow, RenamePluginPageRow } from "@/components/plugin-page-row";
 import { cn } from "@/lib/utils";
 import { useAppearance } from "@/components/settings/appearance";
 import {
@@ -39,16 +41,20 @@ import {
 export interface ChatFolderTreeProps {
 	folders: ChatFolder[];
 	chats?: ChatDirectoryItem[];
-	items?: (ChatDirectoryItem | WorkspaceDirectoryEntry)[];
+	items?: (ChatDirectoryItem | WorkspaceDirectoryEntry | PluginPageDirectoryEntry)[];
 	activeChatId: string | null;
 	activeWorkspaceId?: string | null;
+	/** Plugin whose pages are open; highlights its list entry. */
+	activePluginId?: string | null;
 	kbdChatId?: string | null;
 	expandedFolderIds: ReadonlySet<string>;
 	onToggleFolder: (folderId: string) => void;
 	onSelectChat: (chatId: string) => void;
 	onSelectWorkspace?: (workspaceId: string) => void;
+	onSelectPluginPage?: (page: PluginPageDirectoryEntry) => void;
 	onContextMenuChat?: (e: React.MouseEvent<HTMLButtonElement>, chat: ChatDirectoryItem) => void;
 	onContextMenuWorkspace?: (e: React.MouseEvent<HTMLButtonElement>, workspace: WorkspaceDirectoryEntry) => void;
+	onContextMenuPluginPage?: (e: React.MouseEvent<HTMLButtonElement>, page: PluginPageDirectoryEntry) => void;
 	onNewSessionInFolder?: (folderId: string) => void;
 	onFolderContextMenu?: (e: React.MouseEvent<HTMLElement>, folder: ChatFolder) => void;
 	selectedFolderId?: string | null;
@@ -61,14 +67,14 @@ export interface ChatFolderTreeProps {
 	onCommitFolderRename?: (id: string, next: string) => void;
 	onCancelFolderRename?: () => void;
 	onMoveItem?: (
-		kind: "chat" | "workspace" | "folder",
+		kind: "chat" | "workspace" | "plugin-page" | "folder",
 		id: string,
 		targetParentId: string | null,
 		targetOrder?: number,
 	) => void;
 	onReorderSiblings?: (
 		parentId: string | null,
-		kind: "chat" | "workspace" | "folder",
+		kind: "chat" | "workspace" | "plugin-page" | "folder",
 		ids: string[],
 		entries?: SiblingEntry[],
 	) => void;
@@ -316,7 +322,7 @@ export function ChatFolderRow({
 			}}
 			className={cn(
 				"group relative mb-0.5 flex w-full items-center rounded-lg py-1.5 pr-2 transition-colors cursor-pointer select-none text-muted-foreground hover:text-foreground hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-				selected && "bg-muted/20 ring-1 ring-border/50 text-foreground",
+				selected && "bg-muted/20 ring-1 ring-border text-foreground",
 				isOpen && !selected && "text-foreground",
 				dropIndicator === "inside" && "ring-2 ring-primary/80 bg-accent shadow-sm text-foreground",
 				dropIndicator === "before" && "border-t-2 border-primary pt-1 pb-1.5",
@@ -334,9 +340,9 @@ export function ChatFolderRow({
 						e.stopPropagation();
 						onToggle();
 					}}
-					className="flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground/70 transition-transform hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+					className="flex size-4 shrink-0 items-center justify-center rounded-(--lh-radius-md-in2) text-muted-foreground/70 transition-transform hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
 				>
-					<ChevronRightIcon className={cn("size-3.5 transition-transform duration-150", isOpen && "rotate-90")} />
+					<ChevronRightIcon className={cn("size-3.5 transition-transform duration-(--lh-duration)", isOpen && "rotate-90")} />
 				</button>
 
 				<span
@@ -372,7 +378,7 @@ export function ChatFolderRow({
 									e.stopPropagation();
 									onNewSession();
 								}}
-								className="flex size-4 items-center justify-center rounded text-muted-foreground/70 transition-colors hover:bg-accent-foreground/10 hover:text-foreground cursor-pointer"
+								className="flex size-4 items-center justify-center rounded-(--lh-radius-md-in2) text-muted-foreground/70 transition-colors hover:bg-accent-foreground/10 hover:text-foreground cursor-pointer"
 							>
 								<PlusIcon className="size-3" />
 							</button>
@@ -387,7 +393,7 @@ export function ChatFolderRow({
 									e.stopPropagation();
 									onOpenOptions(e);
 								}}
-								className="flex size-4 items-center justify-center rounded text-muted-foreground/70 transition-colors hover:bg-accent-foreground/10 hover:text-foreground cursor-pointer"
+								className="flex size-4 items-center justify-center rounded-(--lh-radius-md-in2) text-muted-foreground/70 transition-colors hover:bg-accent-foreground/10 hover:text-foreground cursor-pointer"
 							>
 								<MoreVerticalIcon className="size-3" />
 							</button>
@@ -437,7 +443,7 @@ export function CollapsibleFolderContent({
 	return (
 		<div
 			className={cn(
-				"overflow-hidden transition-[grid-template-rows,opacity] duration-180",
+				"overflow-hidden transition-[grid-template-rows,opacity] duration-(--lh-duration-180)",
 				animating && open ? "lh-folder-expand" : "lh-folder-collapse",
 			)}
 		>
@@ -455,13 +461,16 @@ export function ChatFolderTree({
 	items,
 	activeChatId,
 	activeWorkspaceId,
+	activePluginId,
 	kbdChatId,
 	expandedFolderIds,
 	onToggleFolder,
 	onSelectChat,
 	onSelectWorkspace,
+	onSelectPluginPage,
 	onContextMenuChat,
 	onContextMenuWorkspace,
+	onContextMenuPluginPage,
 	onNewSessionInFolder,
 	onFolderContextMenu,
 	selectedFolderId,
@@ -487,7 +496,7 @@ export function ChatFolderTree({
 	const [dropTarget, setDropTarget] = useState<DropTargetState | null>(null);
 
 	const allItems = useMemo(() => {
-		return (items ?? chats ?? []) as (ChatDirectoryItem | WorkspaceDirectoryEntry)[];
+		return (items ?? chats ?? []) as (ChatDirectoryItem | WorkspaceDirectoryEntry | PluginPageDirectoryEntry)[];
 	}, [items, chats]);
 
 	// Filter & sort folders and chats
@@ -508,7 +517,7 @@ export function ChatFolderTree({
 	// Drag event handlers
 	const handleDragStart = (
 		e: React.DragEvent,
-		kind: "chat" | "workspace" | "folder",
+		kind: "chat" | "workspace" | "plugin-page" | "folder",
 		id: string,
 		parentId: string | null,
 		title: string,
@@ -615,7 +624,7 @@ export function ChatFolderTree({
 
 	const handleItemDragOver = (
 		e: React.DragEvent<HTMLDivElement>,
-		item: ChatDirectoryItem | WorkspaceDirectoryEntry,
+		item: ChatDirectoryItem | WorkspaceDirectoryEntry | PluginPageDirectoryEntry,
 	) => {
 		if (!e.dataTransfer.types.includes(CHAT_DRAG_TYPE)) return;
 		e.preventDefault();
@@ -630,7 +639,7 @@ export function ChatFolderTree({
 
 		const rect = e.currentTarget.getBoundingClientRect();
 		const offsetY = e.clientY - rect.top;
-		const itemKind = (item.kind === "workspace" ? "workspace" : "chat") as "workspace" | "chat";
+		const itemKind = item.kind === "workspace" || item.kind === "plugin-page" ? item.kind : "chat";
 		const pos = calculateDropPosition(offsetY, rect.height, itemKind);
 
 		e.dataTransfer.dropEffect = "move";
@@ -639,7 +648,7 @@ export function ChatFolderTree({
 
 	const handleItemDrop = (
 		e: React.DragEvent<HTMLDivElement>,
-		item: ChatDirectoryItem | WorkspaceDirectoryEntry,
+		item: ChatDirectoryItem | WorkspaceDirectoryEntry | PluginPageDirectoryEntry,
 	) => {
 		const raw = e.dataTransfer.getData(CHAT_DRAG_TYPE);
 		if (!raw) return;
@@ -679,7 +688,7 @@ export function ChatFolderTree({
 		];
 		const newIds = newItems.map((i) => i.id);
 		const entries: SiblingEntry[] = newItems.map((i) => ({
-			kind: ("kind" in i && i.kind === "workspace") ? "workspace" : "chat",
+			kind: "kind" in i && (i.kind === "workspace" || i.kind === "plugin-page") ? i.kind : "chat",
 			id: i.id,
 		}));
 
@@ -717,16 +726,30 @@ export function ChatFolderTree({
 	};
 
 	const renderItemRow = (
-		item: ChatDirectoryItem | WorkspaceDirectoryEntry,
+		item: ChatDirectoryItem | WorkspaceDirectoryEntry | PluginPageDirectoryEntry,
 		depth?: number,
 	): ReactNode => {
 		const isDrop = dropTarget?.id === item.id;
 		const isActive = item.kind === "workspace"
 			? activeWorkspaceId === item.id
-			: activeChatId === item.id;
+			: item.kind === "plugin-page"
+				? activePluginId === item.pluginId
+				: activeChatId === item.id;
 		const isKbd = kbdChatId === item.id;
 
 		if (renamingId === item.id) {
+			if (item.kind === "plugin-page") {
+				return (
+					<div key={item.id} className="w-full">
+						<RenamePluginPageRow
+							page={item}
+							style={depth !== undefined ? { paddingLeft: `${chatPaddingLeft(depth)}px` } : undefined}
+							onCommit={(next) => onCommitRename?.(item.id, next)}
+							onCancel={() => onCancelRename?.()}
+						/>
+					</div>
+				);
+			}
 			if (item.kind === "workspace") {
 				return (
 					<div key={item.id} className="w-full">
@@ -759,7 +782,7 @@ export function ChatFolderTree({
 				data-drop-position={isDrop ? dropTarget?.position : undefined}
 				draggable={true}
 				onDragStart={(e) =>
-					handleDragStart(e, item.kind === "workspace" ? "workspace" : "chat", item.id, item.folderId, item.title)
+					handleDragStart(e, item.kind === "workspace" || item.kind === "plugin-page" ? item.kind : "chat", item.id, item.folderId, item.title)
 				}
 				onDragEnd={handleDragEnd}
 				onDragOver={(e) => handleItemDragOver(e, item)}
@@ -774,7 +797,21 @@ export function ChatFolderTree({
 					isDrop && dropTarget?.position === "after" && "border-b-2 border-primary -mb-0.5",
 				)}
 			>
-				{item.kind === "workspace" ? (
+				{item.kind === "plugin-page" ? (
+					<PluginPageRow
+						page={item}
+						active={isActive}
+						kbdSelected={isKbd}
+						onOpen={() => onSelectPluginPage?.(item)}
+						onContextMenu={
+							onContextMenuPluginPage
+								? (e) => onContextMenuPluginPage(e, item)
+								: undefined
+						}
+						folderPath={isSearch ? getFolderPathString(item.folderId, folders) : undefined}
+						style={depth !== undefined ? { paddingLeft: `${chatPaddingLeft(depth)}px` } : undefined}
+					/>
+				) : item.kind === "workspace" ? (
 					<WorkspaceRow
 						workspace={item}
 						active={isActive}
@@ -915,7 +952,7 @@ export function ChatFolderTree({
 						>
 							<ChevronRightIcon
 								className={cn(
-									"size-3 transition-transform duration-150",
+									"size-3 transition-transform duration-(--lh-duration)",
 									unorganizedExpanded && "rotate-90",
 								)}
 							/>
@@ -947,7 +984,7 @@ export function ChatFolderTree({
 					className={cn(
 						"transition-[border-color,background-color,color,min-height,opacity]",
 						draggedItem !== null || dropTarget?.id === "root"
-							? "mt-2 min-h-9 flex items-center justify-center rounded-md border-2 border-dashed border-border/80 bg-accent/20 px-3 py-2 text-center text-[11px] text-muted-foreground"
+							? "mt-2 min-h-9 flex items-center justify-center rounded-md border-2 border-dashed border-border bg-accent/20 px-3 py-2 text-center text-[11px] text-muted-foreground"
 							: "h-0 min-h-0 border-0 p-0 m-0 overflow-hidden opacity-0 pointer-events-none",
 						dropTarget?.id === "root" && "border-primary/90 bg-accent/40 text-foreground font-medium",
 					)}
@@ -1019,9 +1056,9 @@ export function ArchiveView({
 								e.stopPropagation();
 								onToggleFolder(folder.id);
 							}}
-							className="flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground/70 transition-transform hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+							className="flex size-4 shrink-0 items-center justify-center rounded-(--lh-radius-md-in2) text-muted-foreground/70 transition-transform hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
 						>
-							<ChevronRightIcon className={cn("size-3.5 transition-transform duration-150", open && "rotate-90")} />
+							<ChevronRightIcon className={cn("size-3.5 transition-transform duration-(--lh-duration)", open && "rotate-90")} />
 						</button>
 
 						<span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground/70">
@@ -1051,7 +1088,7 @@ export function ArchiveView({
 										e.stopPropagation();
 										onRestoreFolder(folder.id);
 									}}
-									className="flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
+									className="flex items-center gap-1 rounded-(--lh-radius-md-in2) px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
 								>
 									<RotateCcwIcon className="size-3" />
 									<span>Restore</span>
@@ -1067,7 +1104,7 @@ export function ArchiveView({
 										e.stopPropagation();
 										onContextMenuFolder(e, folder);
 									}}
-									className="flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
+									className="flex size-4 shrink-0 items-center justify-center rounded-(--lh-radius-md-in2) text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
 								>
 									<MoreVerticalIcon className="size-3" />
 								</button>
@@ -1103,7 +1140,7 @@ export function ArchiveView({
 											e.stopPropagation();
 											onRestoreChat(c.id);
 										}}
-										className="absolute right-2 flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground group-hover:opacity-100 focus:opacity-100"
+										className="absolute right-2 flex items-center gap-1 rounded-(--lh-radius-md-in2) px-1.5 py-0.5 text-[10px] text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground group-hover:opacity-100 focus:opacity-100"
 									>
 										<RotateCcwIcon className="size-3" />
 										<span>Restore</span>
@@ -1129,7 +1166,7 @@ export function ArchiveView({
 	return (
 		<div data-testid="archive-view" className="flex flex-col">
 			{/* Archive Header */}
-			<div className="flex items-center justify-between border-b border-border/40 pb-2 mb-2">
+			<div className="flex items-center justify-between border-b border-border pb-2 mb-2">
 				<button
 					type="button"
 					data-testid="archive-back-button"
@@ -1180,7 +1217,7 @@ export function ArchiveView({
 												e.stopPropagation();
 												onRestoreChat(c.id);
 											}}
-											className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground group-hover:opacity-100 focus:opacity-100"
+											className="flex items-center gap-1 rounded-(--lh-radius-md-in2) px-1.5 py-0.5 text-[10px] text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground group-hover:opacity-100 focus:opacity-100"
 										>
 											<RotateCcwIcon className="size-3" />
 											<span>Restore</span>

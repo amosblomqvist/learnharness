@@ -42,6 +42,7 @@ import {
 	type ChatListItem,
 	type ChatDirectoryItem,
 	type WorkspaceDirectoryEntry,
+	type PluginPageDirectoryEntry,
 	type DirectoryEntry,
 	type ChatFolder,
 	type ChatOrganization,
@@ -52,9 +53,10 @@ import {
 	type ItemKey,
 	chatKey,
 	workspaceKey,
+	pluginPageKey,
 	folderIsEmptyV2 as folderIsEmpty,
 } from "@/src/core";
-import { DeleteSessionDialog, DeleteWorkspaceDialog } from "@/components/delete-session-dialog";
+import { DeleteSessionDialog, DeleteWorkspaceDialog, DeletePluginPageDialog } from "@/components/delete-session-dialog";
 import {
 	MoveDestinationDialog,
 	DeleteFolderDialog,
@@ -100,7 +102,8 @@ const STORAGE_KEY = "lh:sidebar-open";
 import type { ChatGPTControlBridge, NativeSubscriptionControlBridge } from "@/src/core";
 import type { UpdateState } from "@/components/settings/update-settings.tsx";
 import { FilePathDropZone } from "@/components/file-path-drop-zone";
-const SIDEBAR_AUTOCLOSE = 928;
+import type { DesktopUIPreferences } from "@/components/ui-preferences";
+export const SIDEBAR_AUTOCLOSE = 928;
 
 // Module scope, guarded for SSR (the server has no navigator).
 const IS_ELECTRON = typeof navigator !== "undefined" && typeof navigator.userAgent === "string" && navigator.userAgent.includes("Electron");
@@ -117,12 +120,15 @@ declare global {
 			chooseAttachmentFolder?: () => Promise<string | null>;
 			/** Open only the app-owned community plugins directory. */
 			openPluginsFolder?: () => Promise<void>;
+			/** Host-owned device UI preferences. Not a plugin API. */
+			uiPreferences?: DesktopUIPreferences;
 			/** External Next desktop-dev uses the server's web connections. */
 			subscriptionTransport?: "desktop" | "web";
 			openSubscriptionBrowser?: (action: string) => Promise<void>;
 			chatgpt?: ChatGPTControlBridge;
 			subscriptions?: NativeSubscriptionControlBridge;
-			expandWindow: () => void;
+			/** Optional minimum viewport width in CSS pixels; no argument keeps the sidebar behavior. */
+			expandWindow: (minimumCssWidth?: number) => void;
 			/** Native chrome follows the appearance (light-mode wave): main sets
 			 *  themeSource and repaints the window background / overlay. */
 			setAppearance?: (a: { mode: ThemeMode; background: string }) => void;
@@ -140,8 +146,9 @@ declare global {
 	}
 }
 
-const SidebarContext = createContext<{ open: boolean; toggle: () => void }>({
+const SidebarContext = createContext<{ open: boolean; requestedOpen: boolean; toggle: () => void }>({
 	open: false,
+	requestedOpen: false,
 	toggle: () => {},
 });
 
@@ -237,7 +244,7 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 	}, [toggle]);
 
 	return (
-		<SidebarContext.Provider value={{ open: open && !narrow, toggle }}>
+		<SidebarContext.Provider value={{ open: open && !narrow, requestedOpen: open, toggle }}>
 			{/* transitions gated on mount: no slide-in flash on page load */}
 			<div className={cn("flex h-dvh", mounted && "[&_.sidebar-motion]:transition-[width,margin,opacity]")}>{children}</div>
 		</SidebarContext.Provider>
@@ -261,7 +268,7 @@ export function SidebarToggle() {
 	return (
 		<span
 			className={cn(
-				"sidebar-motion lh-no-drag relative flex h-9 shrink-0 overflow-hidden duration-200",
+				"sidebar-motion lh-no-drag relative flex h-9 shrink-0 overflow-hidden duration-(--lh-duration-200)",
 				open ? "w-0 -mr-3" : "w-9 mr-0 lh-closed-toggle",
 			)}
 		>
@@ -273,7 +280,7 @@ export function SidebarToggle() {
 				aria-hidden={open}
 				tabIndex={open ? -1 : 0}
 				onClick={toggle}
-				className={cn("sidebar-motion duration-200", open ? "pointer-events-none opacity-0" : "opacity-100")}
+				className={cn("sidebar-motion duration-(--lh-duration-200)", open ? "pointer-events-none opacity-0" : "opacity-100")}
 			>
 				{/* Owner, round 6: size-4, SAME as the close glyph — the toggle
 				    must not grow when the sidebar is closed (it did: size-5 here).
@@ -436,7 +443,7 @@ export function SessionRow({
 			className={cn(
 				"group relative mb-0.5 flex w-full items-center gap-1.5 rounded-lg py-1.5 pl-2.5 pr-2 text-left transition-colors hover:bg-muted/40 cursor-pointer",
 				active && "bg-accent text-foreground",
-				kbdSelected && !active && "bg-accent/40 ring-1 ring-border/80",
+				kbdSelected && !active && "bg-accent/40 ring-1 ring-border",
 			)}
 			style={style}
 		>
@@ -623,6 +630,13 @@ function useSafeSearchParams() {
 	return null;
 }
 
+function pluginPagePath(page: Pick<PluginPageDirectoryEntry, "pluginId" | "viewId">): string {
+	return `/plugins/${encodeURIComponent(page.pluginId)}/${encodeURIComponent(page.viewId)}`;
+}
+
+/** Everything the sidebar list shows: chats, workspaces and plugin pages. */
+type SidebarItem = ChatDirectoryItem | WorkspaceDirectoryEntry | PluginPageDirectoryEntry;
+
 export function SessionsSidebar({
 	initialArchivedFolders,
 	initialArchivedChats,
@@ -631,25 +645,31 @@ export function SessionsSidebar({
 	initialFolders,
 }: {
 	initialArchivedFolders?: ChatFolder[];
-	initialArchivedChats?: (ChatDirectoryItem | WorkspaceDirectoryEntry)[];
+	initialArchivedChats?: SidebarItem[];
 	initialExpandedFolderIds?: Set<string>;
-	initialChats?: (ChatDirectoryItem | WorkspaceDirectoryEntry)[];
+	initialChats?: SidebarItem[];
 	initialFolders?: ChatFolder[];
 } = {}) {
 	const { open, toggle } = useSidebar();
-	const { studyHub: studyHubEnabled } = useGeneralSettings();
+	const { activities: activitiesEnabled } = useGeneralSettings();
 	const { feed: activityFeed } = useActivity();
 	const hasActiveJobs = (activityFeed?.jobs?.length ?? 0) > 0 || (activityFeed?.extractions?.length ?? 0) > 0;
 	const [organization, setOrganization] = useState<ChatOrganization | OrganizationV2 | null>(null);
 	const [folders, setFolders] = useState<ChatFolder[]>(initialFolders ?? []);
-	const [chats, setChats] = useState<(ChatDirectoryItem | WorkspaceDirectoryEntry)[] | null>(initialChats ?? null);
+	const [chats, setChats] = useState<SidebarItem[] | null>(initialChats ?? null);
 	const [archivedFolders, setArchivedFolders] = useState<ChatFolder[]>(initialArchivedFolders ?? []);
-	const [archivedChats, setArchivedChats] = useState<(ChatDirectoryItem | WorkspaceDirectoryEntry)[]>(initialArchivedChats ?? []);
+	const [archivedChats, setArchivedChats] = useState<SidebarItem[]>(initialArchivedChats ?? []);
 	const pathname = useSafePathname();
 	const searchParams = useSafeSearchParams();
 
 	const isArchiveRoute = pathname === "/archive";
 	const isChatRoute = Boolean(pathname?.startsWith("/chat/"));
+	const activePluginId = useMemo(() => {
+		if (!pathname?.startsWith("/plugins/")) return null;
+		const segment = pathname.slice("/plugins/".length).split("/")[0];
+		if (!segment) return null;
+		try { return decodeURIComponent(segment); } catch { return segment; }
+	}, [pathname]);
 	const currentChatId = isChatRoute ? pathname.replace("/chat/", "").split("/")[0] : null;
 
 	const currentArchivedChat = useMemo(() => {
@@ -917,8 +937,12 @@ export function SessionsSidebar({
 		} else if (pathname?.startsWith("/workspaces/")) {
 			targetId = pathname.replace("/workspaces/", "").split("/")[0] ?? null;
 		}
-		if (!targetId || !chats || folders.length === 0) return;
-		const item = chats.find((c) => c.id === targetId);
+		if (!chats || folders.length === 0) return;
+		const item = targetId
+			? chats.find((c) => c.id === targetId)
+			: activePluginId
+				? chats.find((c): c is PluginPageDirectoryEntry => c.kind === "plugin-page" && c.pluginId === activePluginId)
+				: undefined;
 		if (item?.folderId) {
 			const chain = getChatFolderChain(item.folderId, folders);
 			setExpandedFolderIds((prev) => {
@@ -933,20 +957,20 @@ export function SessionsSidebar({
 				return changed ? next : prev;
 			});
 		}
-	}, [pathname, chats, folders]);
+	}, [pathname, chats, folders, activePluginId]);
 
 	/* FUZZY: subsequence match ranked by fuzzyScore over ACTIVE chats & workspaces */
 	const shown = useMemo(() => {
 		const q = query.trim();
 		let list = activeChats;
 		if (list && kindFilter !== "all") {
-			list = list.filter((c) => c.kind === "workspace" || (("kind" in c && c.kind ? c.kind : "teach") === kindFilter));
+			list = list.filter((c) => c.kind === "workspace" || c.kind === "plugin-page" || (("kind" in c && c.kind ? c.kind : "teach") === kindFilter));
 		}
 		if (!list) return list ?? null;
 		if (!q) return list;
 		return list
 			.map((c) => ({ c, score: fuzzyScore(q, c.title) }))
-			.filter((r): r is { c: ChatDirectoryItem | WorkspaceDirectoryEntry; score: number } => r.score !== null)
+			.filter((r): r is { c: SidebarItem; score: number } => r.score !== null)
 			.sort((a, b) => b.score - a.score)
 			.map((r) => r.c);
 	}, [activeChats, query, kindFilter]);
@@ -963,7 +987,7 @@ export function SessionsSidebar({
 			]);
 
 			if (dirRes && dirRes.ok) {
-				const d = (await dirRes.json()) as { organization: OrganizationV2; folders: ChatFolder[]; items: (ChatDirectoryItem | WorkspaceDirectoryEntry)[] };
+				const d = (await dirRes.json()) as { organization: OrganizationV2; folders: ChatFolder[]; items: SidebarItem[] };
 				let rawItems = d.items ?? [];
 				if (chatsRes && chatsRes.ok) {
 					try {
@@ -971,7 +995,7 @@ export function SessionsSidebar({
 						const busyMap = new Map(cData.chats.map((c) => [c.id, Boolean(c.busy)]));
 						const compactingMap = new Map(cData.chats.map((c) => [c.id, Boolean(c.compacting)]));
 						rawItems = rawItems.map((c) => {
-							if (c.kind === "workspace") return c;
+							if (c.kind === "workspace" || c.kind === "plugin-page") return c;
 							return {
 								...c,
 								busy: busyMap.get(c.id) ?? Boolean(c.busy),
@@ -1014,7 +1038,7 @@ export function SessionsSidebar({
 				const archData = (await archDirRes.json()) as {
 					archivedFolders?: ChatFolder[];
 					folders?: ChatFolder[];
-					items?: (ChatDirectoryItem | WorkspaceDirectoryEntry)[];
+					items?: SidebarItem[];
 					chats?: ChatDirectoryItem[];
 				};
 				setArchivedFolders(archData.archivedFolders ?? archData.folders ?? []);
@@ -1083,7 +1107,9 @@ export function SessionsSidebar({
 		};
 		window.addEventListener("lh:chat-renamed", onRenamed);
 		window.addEventListener("lh:workspace-renamed", onRenamed);
+		window.addEventListener("lh:plugin-page-renamed", onRenamed);
 		return () => {
+			window.removeEventListener("lh:plugin-page-renamed", onRenamed);
 			window.removeEventListener("lh:chat-renamed", onRenamed);
 			window.removeEventListener("lh:workspace-renamed", onRenamed);
 		};
@@ -1149,6 +1175,7 @@ export function SessionsSidebar({
 	const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
 	const [deleting, setDeleting] = useState<Pick<ChatListItem, "id" | "title"> | null>(null);
 	const [deletingWorkspace, setDeletingWorkspace] = useState<WorkspaceDirectoryEntry | null>(null);
+	const [deletingPluginPage, setDeletingPluginPage] = useState<PluginPageDirectoryEntry | null>(null);
 	const [deletingFolder, setDeletingFolder] = useState<ChatFolder | null>(null);
 	const [movingTarget, setMovingTarget] = useState<MoveTargetItem | null>(null);
 	const [feedback, setFeedback] = useState<OrganizationFeedback | null>(null);
@@ -1180,12 +1207,16 @@ export function SessionsSidebar({
 		setCtxChatId(chat.id);
 	};
 
-	const openWorkspaceContext = (e: React.MouseEvent<HTMLButtonElement>, workspace: WorkspaceDirectoryEntry) => {
+	const openWorkspaceContext = (e: React.MouseEvent<HTMLButtonElement>, workspace: WorkspaceDirectoryEntry | PluginPageDirectoryEntry) => {
 		e.preventDefault();
 		closeContextMenus();
 		ctxWorkspaceAnchorRef.current = e.currentTarget;
 		setCtxWorkspaceId(workspace.id);
 	};
+
+	const ctxWorkspaceTarget = ctxWorkspaceId !== null
+		? chats?.find((c): c is WorkspaceDirectoryEntry | PluginPageDirectoryEntry => c.id === ctxWorkspaceId && (c.kind === "workspace" || c.kind === "plugin-page"))
+		: undefined;
 
 	const openFolderContext = (e: React.MouseEvent<HTMLElement>, folder: ChatFolder) => {
 		e.preventDefault();
@@ -1231,7 +1262,7 @@ export function SessionsSidebar({
 	const executeAction = useCallback(
 		async (
 			action: OrganizationAction | ChatOrganizationAction,
-			priorState?: { organization: ChatOrganization | OrganizationV2; chats: (ChatDirectoryItem | WorkspaceDirectoryEntry)[] },
+			priorState?: { organization: ChatOrganization | OrganizationV2; chats: SidebarItem[] },
 		): Promise<boolean> => {
 			let undoPayload: { undoAction: OrganizationAction | ChatOrganizationAction; description: string } | null = null;
 			if (priorState) {
@@ -1239,8 +1270,8 @@ export function SessionsSidebar({
 			}
 			try {
 				const isWorkspaceOp =
-					("kind" in action && action.kind === "workspace") ||
-					("entries" in action && Array.isArray(action.entries) && action.entries.some((e: SiblingEntry) => e?.kind === "workspace")) ||
+					("kind" in action && (action.kind === "workspace" || action.kind === "plugin-page")) ||
+					("entries" in action && Array.isArray(action.entries) && action.entries.some((e: SiblingEntry) => e?.kind === "workspace" || e?.kind === "plugin-page")) ||
 					action.action === "reorder-mixed-siblings";
 				const endpoint = isWorkspaceOp ? "/api/directory" : "/api/chats/organization";
 
@@ -1312,14 +1343,20 @@ export function SessionsSidebar({
 		try {
 			const target = chats?.find((c) => c.id === id);
 			const isWs = target && "kind" in target && target.kind === "workspace";
-			const res = await fetch(isWs ? `/api/workspaces/${encodeURIComponent(id)}` : `/api/chats/${encodeURIComponent(id)}`, {
-				method: "PUT",
+			const isPage = target?.kind === "plugin-page";
+			const res = await fetch(
+				isPage
+					? `/api/plugin-pages/${encodeURIComponent(id)}`
+					: isWs ? `/api/workspaces/${encodeURIComponent(id)}` : `/api/chats/${encodeURIComponent(id)}`,
+				{
+				method: isPage ? "PATCH" : "PUT",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ title: t }),
-			});
+				},
+			);
 			if (!res.ok) throw new Error(`rename failed: ${res.status}`);
 			setChats((prev) => (prev ? prev.map((c) => (c.id === id ? { ...c, title: t } : c)) : prev));
-			const eventName = isWs ? "lh:workspace-renamed" : "lh:chat-renamed";
+			const eventName = isPage ? "lh:plugin-page-renamed" : isWs ? "lh:workspace-renamed" : "lh:chat-renamed";
 			window.dispatchEvent(new CustomEvent(eventName, { detail: { id, title: t } }));
 		} catch (err) {
 			console.error("rename failed:", err);
@@ -1366,28 +1403,28 @@ export function SessionsSidebar({
 				router.push("/archive");
 			}
 		};
-		const onToggleStudyHub = () => {
-			if (!studyHubEnabled) return;
-			if (pathname?.startsWith("/study-hub")) {
+		const onToggleActivities = () => {
+			if (!activitiesEnabled) return;
+			if (pathname?.startsWith("/activities")) {
 				router.push("/");
 			} else {
-				router.push("/study-hub");
+				router.push("/activities");
 			}
 		};
 		window.addEventListener("lh:kbd-toggle-archive", onToggleArchive);
-		window.addEventListener("lh:kbd-toggle-study-hub", onToggleStudyHub);
+		window.addEventListener("lh:kbd-toggle-activities", onToggleActivities);
 		return () => {
 			window.removeEventListener("lh:kbd-toggle-archive", onToggleArchive);
-			window.removeEventListener("lh:kbd-toggle-study-hub", onToggleStudyHub);
+			window.removeEventListener("lh:kbd-toggle-activities", onToggleActivities);
 		};
-	}, [pathname, router, studyHubEnabled]);
+	}, [pathname, router, activitiesEnabled]);
 
 	useEffect(() => {
 		if (kbdIndex === null || !shown || kbdIndex >= shown.length) return;
 		const targetChat = shown[kbdIndex];
 		if (!targetChat) return;
 		const row = listRef.current?.querySelector<HTMLElement>(
-			`[data-session-id="${targetChat.id}"], [data-workspace-id="${targetChat.id}"]`,
+			`[data-session-id="${targetChat.id}"], [data-workspace-id="${targetChat.id}"], [data-plugin-page-id="${targetChat.id}"]`,
 		);
 		row?.scrollIntoView({ block: "nearest" });
 	}, [kbdIndex, shown]);
@@ -1430,10 +1467,10 @@ export function SessionsSidebar({
 								e.stopPropagation();
 								toggleFolder(folder.id);
 							}}
-							className="flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground/70 hover:text-foreground"
+							className="flex size-4 shrink-0 items-center justify-center rounded-(--lh-radius-md-in2) text-muted-foreground/70 hover:text-foreground"
 						>
 							<ChevronRightIcon
-								className={cn("size-3.5 transition-transform duration-150", open && "rotate-90")}
+								className={cn("size-3.5 transition-transform duration-(--lh-duration)", open && "rotate-90")}
 							/>
 						</button>
 					) : (
@@ -1454,7 +1491,7 @@ export function SessionsSidebar({
 
 					<span
 						aria-label={`${count} ${count === 1 ? "item" : "items"}`}
-						className="text-[10px] tabular-nums font-mono text-muted-foreground/60 px-1 py-0.2 rounded bg-muted/30 shrink-0 select-none"
+						className="text-[10px] tabular-nums font-mono text-muted-foreground/60 px-1 py-0.2 rounded-(--lh-radius-md-in2) bg-muted/30 shrink-0 select-none"
 					>
 						{count}
 					</span>
@@ -1467,7 +1504,7 @@ export function SessionsSidebar({
 							e.stopPropagation();
 							openFolderContext(e, folder);
 						}}
-						className="hidden group-hover:flex group-focus-within:flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent/80 hover:text-foreground cursor-pointer ml-1"
+						className="hidden group-hover:flex group-focus-within:flex size-5 shrink-0 items-center justify-center rounded-(--lh-radius-md-in2) text-muted-foreground transition-colors hover:bg-accent/80 hover:text-foreground cursor-pointer ml-1"
 					>
 						<MoreVerticalIcon className="size-3" />
 					</button>
@@ -1484,10 +1521,10 @@ export function SessionsSidebar({
 
 	return (
 		<aside
-			className={cn("sidebar-motion shrink-0 overflow-hidden duration-200", open ? "w-72" : "w-0")}
+			className={cn("sidebar-motion shrink-0 overflow-hidden duration-(--lh-duration-200)", open ? "w-72" : "w-0")}
 			aria-hidden={!open}
 		>
-			<div className="flex h-full w-72 flex-col border-r bg-background">
+			<div data-glass="sidebar" className="flex h-full w-72 flex-col border-r bg-background">
 				{/* Top bar: LearnHarness mark (leads home) + close toggle */}
 				<div className="lh-drag lh-lights-gutter flex h-11 items-center justify-between px-3">
 					<Hint label="Home" action="jump-graph" side="right">
@@ -1517,7 +1554,7 @@ export function SessionsSidebar({
 				{isArchiveMode ? (
 					<div className="px-2 pt-1.5 pb-1 flex flex-col gap-1.5">
 						<div className="flex items-center justify-between px-1">
-							<span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/80">
+							<span className="lh-section-label text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/80">
 								Archive
 							</span>
 							<span className="text-[10px] text-muted-foreground/60 tabular-nums">
@@ -1528,7 +1565,7 @@ export function SessionsSidebar({
 				) : (
 					<div className="px-2 pt-1.5 pb-1 flex flex-col gap-1.5">
 						<div className="flex items-center justify-between px-1">
-							<span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/80">
+							<span className="lh-section-label text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/80">
 								Items
 							</span>
 							<Hint label="New folder" side="bottom">
@@ -1580,7 +1617,9 @@ export function SessionsSidebar({
 										const target = shown![kbdIndex !== null && kbdIndex < n ? kbdIndex : 0];
 										if (!target) return;
 										e.preventDefault();
-										if (target.kind === "workspace") {
+										if (target.kind === "plugin-page") {
+											router.push(pluginPagePath(target));
+										} else if (target.kind === "workspace") {
 											router.push(`/workspaces/${target.id}`);
 										} else {
 											router.push(`/chat/${target.id}`);
@@ -1590,8 +1629,9 @@ export function SessionsSidebar({
 									}
 								}}
 								placeholder="Search items…"
+								data-glass="field"
 								aria-label="Search items"
-								className="h-7 w-full rounded-md border-border/70 bg-background pl-7 pr-14 text-xs placeholder:text-muted-foreground/60 focus-visible:ring-1 focus-visible:ring-ring"
+								className="h-7 w-full rounded-md border-border bg-background pl-7 pr-14 text-xs placeholder:text-muted-foreground/60 focus-visible:ring-1 focus-visible:ring-ring"
 							/>
 							<SearchIcon className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground/70" />
 							{query ? (
@@ -1608,7 +1648,7 @@ export function SessionsSidebar({
 									<XIcon className="size-3" />
 								</button>
 							) : (
-								<kbd className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 rounded border border-border/60 bg-muted/40 px-1 py-0.5 text-[9px] font-mono text-muted-foreground/70 select-none">
+								<kbd className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 rounded border border-border bg-muted/40 px-1 py-0.5 text-[9px] font-mono text-muted-foreground/70 select-none">
 									{formatBinding(bindingForAction("sessions-search"))}
 								</kbd>
 							)}
@@ -1616,7 +1656,7 @@ export function SessionsSidebar({
 
 						{/* Compact Filters: All / Teaching / Practice */}
 						<div
-							className="flex h-7 items-center gap-0.5 rounded-full border border-border/70 bg-card/70 p-0.5 shadow-xs backdrop-blur"
+							className="flex h-7 items-center gap-0.5 rounded-full border border-border lh-surface-floating p-0.5 shadow-xs"
 							data-testid="session-kind-filter"
 							role="radiogroup"
 							aria-label="Filter sessions by kind"
@@ -1626,11 +1666,12 @@ export function SessionsSidebar({
 									key={f}
 									type="button"
 									role="radio"
+									data-glass="segment"
 									aria-checked={kindFilter === f}
 									data-testid={`kind-filter-${f}`}
 									onClick={() => setFilter(f)}
 									className={cn(
-										"lh-pill flex-1 [--bw:0px] [--pill:1.375rem] text-xs font-medium transition-[color,background-color,box-shadow,scale] duration-150 ease-out active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100 cursor-pointer flex items-center justify-center focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+										"lh-pill flex-1 [--bw:0px] [--pill:1.375rem] text-xs font-medium transition-[color,background-color,box-shadow,scale] duration-(--lh-duration) ease-out active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100 cursor-pointer flex items-center justify-center focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
 										kindFilter === f
 											? "bg-accent text-foreground font-semibold shadow-xs"
 											: "text-muted-foreground hover:text-foreground hover:bg-muted/30",
@@ -1662,7 +1703,7 @@ export function SessionsSidebar({
 									<span className="min-w-0 flex-1 truncate">All Archived</span>
 									<span
 										aria-label={`${archivedChats.length} ${archivedChats.length === 1 ? "item" : "items"}`}
-										className="text-xs tabular-nums text-muted-foreground/70 px-1.5 py-0.5 rounded bg-muted/30"
+										className="text-xs tabular-nums text-muted-foreground/70 px-1.5 py-0.5 rounded-(--lh-radius-md-in2) bg-muted/30"
 									>
 										{archivedChats.length}
 									</span>
@@ -1682,7 +1723,7 @@ export function SessionsSidebar({
 									<span className="min-w-0 flex-1 truncate">Unorganized</span>
 									<span
 										aria-label={`${unorganizedArchivedChatsCount} ${unorganizedArchivedChatsCount === 1 ? "item" : "items"}`}
-										className="text-xs tabular-nums text-muted-foreground/70 px-1.5 py-0.5 rounded bg-muted/30"
+										className="text-xs tabular-nums text-muted-foreground/70 px-1.5 py-0.5 rounded-(--lh-radius-md-in2) bg-muted/30"
 									>
 										{unorganizedArchivedChatsCount}
 									</span>
@@ -1711,10 +1752,11 @@ export function SessionsSidebar({
 					) : (
 						<ChatFolderTree
 							folders={activeFolders}
-							chats={shown ? shown.filter((item): item is ChatDirectoryItem => item.kind !== "workspace") : []}
+							chats={shown ? shown.filter((item): item is ChatDirectoryItem => item.kind !== "workspace" && item.kind !== "plugin-page") : []}
 							items={shown ?? []}
 							activeChatId={pathname?.startsWith("/chat/") ? pathname.replace("/chat/", "") : null}
 							activeWorkspaceId={pathname?.startsWith("/workspaces/") ? pathname.replace("/workspaces/", "").split("/")[0] : null}
+							activePluginId={activePluginId}
 							kbdChatId={kbdIndex !== null && shown && kbdIndex < shown.length ? shown[kbdIndex]!.id : null}
 							expandedFolderIds={expandedFolderIds}
 							onToggleFolder={toggleFolder}
@@ -1728,6 +1770,11 @@ export function SessionsSidebar({
 							}}
 							onContextMenuChat={openContext}
 							onContextMenuWorkspace={openWorkspaceContext}
+							onSelectPluginPage={(page) => {
+								setKbdIndex(null);
+								router.push(pluginPagePath(page));
+							}}
+							onContextMenuPluginPage={openWorkspaceContext}
 							onNewSessionInFolder={(fId) => newSession(undefined, fId)}
 							onFolderContextMenu={openFolderContext}
 							selectedFolderId={selectedFolderId}
@@ -1821,7 +1868,7 @@ export function SessionsSidebar({
 							data-testid="new-unified-menu"
 							preferredSide="up"
 							align="left"
-							menuClass="flex w-64 flex-col rounded-xl border border-border bg-card text-xs shadow-2xl overflow-hidden"
+							menuClass="flex w-64 flex-col rounded-xl border border-border lh-surface-raised text-xs shadow-2xl overflow-hidden"
 							onClose={(reason) => {
 								setIsNewMenuOpen(false);
 								if (reason === "escape") newMenuAnchorRef.current?.focus();
@@ -1837,9 +1884,9 @@ export function SessionsSidebar({
 										setIsNewMenuOpen(false);
 										void newSession();
 									}}
-									className="lh-new-session-option group flex items-start gap-2.5 rounded-lg p-2 text-left transition-[background-color,color,scale] duration-150 hover:bg-accent cursor-pointer active:scale-[0.99] motion-reduce:transition-none motion-reduce:active:scale-100"
+									className="lh-new-session-option group flex items-start gap-2.5 rounded-lg p-2 text-left transition-[background-color,color,scale] duration-(--lh-duration) hover:bg-accent cursor-pointer active:scale-[0.99] motion-reduce:transition-none motion-reduce:active:scale-100"
 								>
-									<div className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border/60 bg-muted/40 group-hover:bg-accent-foreground/10 group-hover:border-border transition-colors">
+									<div className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-muted/40 group-hover:bg-accent-foreground/10 transition-colors">
 										<GraduationCapIcon className="size-3.5 text-foreground/80" />
 									</div>
 									<div className="flex flex-col min-w-0">
@@ -1855,9 +1902,9 @@ export function SessionsSidebar({
 										setIsNewMenuOpen(false);
 										router.push("/chat/new?mode=practice");
 									}}
-									className="lh-new-session-option group flex items-start gap-2.5 rounded-lg p-2 text-left transition-[background-color,color,scale] duration-150 hover:bg-accent cursor-pointer active:scale-[0.99] motion-reduce:transition-none motion-reduce:active:scale-100"
+									className="lh-new-session-option group flex items-start gap-2.5 rounded-lg p-2 text-left transition-[background-color,color,scale] duration-(--lh-duration) hover:bg-accent cursor-pointer active:scale-[0.99] motion-reduce:transition-none motion-reduce:active:scale-100"
 								>
-									<div className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border/60 bg-muted/40 group-hover:bg-accent-foreground/10 group-hover:border-border transition-colors">
+									<div className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-muted/40 group-hover:bg-accent-foreground/10 transition-colors">
 										<DumbbellIcon className="size-3.5 text-foreground/80" />
 									</div>
 									<div className="flex flex-col min-w-0">
@@ -1870,20 +1917,20 @@ export function SessionsSidebar({
 					)}
 				</div>
 
-				{studyHubEnabled && (
+				{activitiesEnabled && (
 					<div className="px-2 py-0.5">
-						<Hint label="Study Hub" action="toggle-study-hub" side="right">
+						<Hint label="Activities" action="toggle-activities" side="right">
 							<Link
-								href="/study-hub"
-								data-testid="study-hub-nav-button"
-								aria-label="Study Hub"
+								href="/activities"
+								data-testid="activities-nav-button"
+								aria-label="Activities"
 								className={cn(
 									"inline-flex w-fit items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer",
-									pathname?.startsWith("/study-hub") && "bg-accent text-foreground font-semibold",
+									pathname?.startsWith("/activities") && "bg-accent text-foreground font-semibold",
 								)}
 							>
 								<LayoutGridIcon className="size-3" />
-								<span>Study Hub</span>
+								<span>Activities</span>
 							</Link>
 						</Hint>
 					</div>
@@ -1891,7 +1938,7 @@ export function SessionsSidebar({
 				</PluginSidebarActions>
 
 				{/* Divider above Archive / Settings */}
-				<div className="mx-2 my-1 border-t border-border/40" />
+				<div className="mx-2 my-1 border-t border-border" />
 
 				{/* Archive navigation entry button */}
 				<div className="px-2 py-0.5">
@@ -1935,7 +1982,7 @@ export function SessionsSidebar({
 					anchorRef={ctxAnchorRef}
 					testid="session-context-menu"
 					preferredSide="down"
-					menuClass="flex w-52 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
+					menuClass="flex w-52 flex-col gap-0.5 rounded-xl border lh-surface-raised p-2 text-xs"
 				>
 					<button
 						type="button"
@@ -1944,7 +1991,7 @@ export function SessionsSidebar({
 							setRenamingId(ctxChatId);
 							closeContextMenus();
 						}}
-						className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+						className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 					>
 						Rename
 					</button>
@@ -1963,7 +2010,7 @@ export function SessionsSidebar({
 							}
 							closeContextMenus();
 						}}
-						className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+						className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 					>
 						Move to…
 					</button>
@@ -1987,7 +2034,7 @@ export function SessionsSidebar({
 											}
 											closeContextMenus();
 										}}
-										className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+										className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 									>
 										Move up
 									</button>
@@ -2003,7 +2050,7 @@ export function SessionsSidebar({
 											}
 											closeContextMenus();
 										}}
-										className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+										className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 									>
 										Move down
 									</button>
@@ -2021,7 +2068,7 @@ export function SessionsSidebar({
 								void executeAction({ action: "archive", kind: "chat", id: chatId }, { organization, chats });
 							}
 						}}
-						className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+						className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 					>
 						Archive
 					</button>
@@ -2038,7 +2085,7 @@ export function SessionsSidebar({
 							a.click();
 							a.remove();
 						}}
-						className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+						className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 					>
 						Export as Markdown…
 					</button>
@@ -2050,13 +2097,13 @@ export function SessionsSidebar({
 							if (target) setDeleting(target);
 							closeContextMenus();
 						}}
-						className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-destructive transition-colors hover:bg-destructive/10 hover:text-destructive cursor-pointer"
+						className="flex items-center rounded-md px-2.5 py-1.5 text-left text-destructive transition-colors hover:bg-destructive/10 hover:text-destructive cursor-pointer"
 					>
 						Delete…
 					</button>
 					{chats?.some((c) => c.id === ctxChatId && c.kind !== "practice") && (
 						<>
-							<div className="my-0.5 border-t border-border/60" aria-hidden="true" />
+							<div className="my-0.5 border-t border-border" aria-hidden="true" />
 							<CoverageMenuBlock chatId={ctxChatId} />
 						</>
 					)}
@@ -2067,9 +2114,9 @@ export function SessionsSidebar({
 			{ctxWorkspaceId !== null && (
 				<MenuShell
 					anchorRef={ctxWorkspaceAnchorRef}
-					testid="workspace-context-menu"
+					testid={ctxWorkspaceTarget?.kind === "plugin-page" ? "plugin-page-context-menu" : "workspace-context-menu"}
 					preferredSide="down"
-					menuClass="flex w-52 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
+					menuClass="flex w-52 flex-col gap-0.5 rounded-xl border lh-surface-raised p-2 text-xs"
 				>
 					<button
 						type="button"
@@ -2077,9 +2124,9 @@ export function SessionsSidebar({
 						onClick={() => {
 							const id = ctxWorkspaceId;
 							closeContextMenus();
-							router.push(`/workspaces/${id}`);
+							router.push(ctxWorkspaceTarget?.kind === "plugin-page" ? pluginPagePath(ctxWorkspaceTarget) : `/workspaces/${id}`);
 						}}
-						className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+						className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 					>
 						Open
 					</button>
@@ -2090,7 +2137,7 @@ export function SessionsSidebar({
 							setRenamingId(ctxWorkspaceId);
 							closeContextMenus();
 						}}
-						className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+						className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 					>
 						Rename
 					</button>
@@ -2101,7 +2148,7 @@ export function SessionsSidebar({
 							const target = chats?.find((c) => c.id === ctxWorkspaceId);
 							if (target) {
 								setMovingTarget({
-									kind: "workspace",
+									kind: target.kind === "plugin-page" ? "plugin-page" : "workspace",
 									id: target.id,
 									title: target.title,
 									parentId: target.folderId,
@@ -2109,7 +2156,7 @@ export function SessionsSidebar({
 							}
 							closeContextMenus();
 						}}
-						className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+						className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 					>
 						Move to…
 					</button>
@@ -2128,12 +2175,12 @@ export function SessionsSidebar({
 										data-testid="ctx-move-up"
 										onClick={() => {
 											if (organization && chats) {
-												const action = getSiblingMoveAction("workspace", ctxWorkspaceId, "up", organization, chats);
+												const action = getSiblingMoveAction(ctxWorkspaceTarget?.kind === "plugin-page" ? "plugin-page" : "workspace", ctxWorkspaceId, "up", organization, chats);
 												if (action) void executeAction(action, { organization, chats });
 											}
 											closeContextMenus();
 										}}
-										className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+										className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 									>
 										Move up
 									</button>
@@ -2144,12 +2191,12 @@ export function SessionsSidebar({
 										data-testid="ctx-move-down"
 										onClick={() => {
 											if (organization && chats) {
-												const action = getSiblingMoveAction("workspace", ctxWorkspaceId, "down", organization, chats);
+												const action = getSiblingMoveAction(ctxWorkspaceTarget?.kind === "plugin-page" ? "plugin-page" : "workspace", ctxWorkspaceId, "down", organization, chats);
 												if (action) void executeAction(action, { organization, chats });
 											}
 											closeContextMenus();
 										}}
-										className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+										className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 									>
 										Move down
 									</button>
@@ -2164,10 +2211,10 @@ export function SessionsSidebar({
 							const wsId = ctxWorkspaceId;
 							closeContextMenus();
 							if (organization && chats) {
-								void executeAction({ action: "archive", kind: "workspace", id: wsId }, { organization, chats });
+								void executeAction({ action: "archive", kind: ctxWorkspaceTarget?.kind === "plugin-page" ? "plugin-page" : "workspace", id: wsId }, { organization, chats });
 							}
 						}}
-						className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+						className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 					>
 						Archive
 					</button>
@@ -2177,9 +2224,10 @@ export function SessionsSidebar({
 						onClick={() => {
 							const target = chats?.find((c) => c.id === ctxWorkspaceId);
 							if (target && target.kind === "workspace") setDeletingWorkspace(target);
+							else if (target && target.kind === "plugin-page") setDeletingPluginPage(target);
 							closeContextMenus();
 						}}
-						className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-destructive transition-colors hover:bg-destructive/10 hover:text-destructive cursor-pointer"
+						className="flex items-center rounded-md px-2.5 py-1.5 text-left text-destructive transition-colors hover:bg-destructive/10 hover:text-destructive cursor-pointer"
 					>
 						Delete…
 					</button>
@@ -2192,7 +2240,7 @@ export function SessionsSidebar({
 					anchorRef={ctxFolderAnchorRef}
 					testid="folder-context-menu"
 					preferredSide="down"
-					menuClass="flex w-52 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
+					menuClass="flex w-52 flex-col gap-0.5 rounded-xl border lh-surface-raised p-2 text-xs"
 				>
 					{(() => {
 						const targetFolder =
@@ -2214,7 +2262,7 @@ export function SessionsSidebar({
 												organization && chats ? { organization, chats } : undefined,
 											);
 										}}
-										className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+										className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 									>
 										Restore folder
 									</button>
@@ -2233,7 +2281,7 @@ export function SessionsSidebar({
 											}
 											closeContextMenus();
 										}}
-										className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+										className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 									>
 										Restore to…
 									</button>
@@ -2244,7 +2292,7 @@ export function SessionsSidebar({
 											if (targetFolder) setDeletingFolder(targetFolder);
 											closeContextMenus();
 										}}
-										className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-destructive transition-colors hover:bg-destructive/10 hover:text-destructive cursor-pointer"
+										className="flex items-center rounded-md px-2.5 py-1.5 text-left text-destructive transition-colors hover:bg-destructive/10 hover:text-destructive cursor-pointer"
 									>
 										Delete folder…
 									</button>
@@ -2262,7 +2310,7 @@ export function SessionsSidebar({
 										closeContextMenus();
 										void createFolder("New folder", fId);
 									}}
-									className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+									className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 								>
 									New subfolder…
 								</button>
@@ -2273,7 +2321,7 @@ export function SessionsSidebar({
 										setRenamingFolderId(ctxFolderId);
 										closeContextMenus();
 									}}
-									className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+									className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 								>
 									Rename
 								</button>
@@ -2292,7 +2340,7 @@ export function SessionsSidebar({
 										}
 										closeContextMenus();
 									}}
-									className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+									className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 								>
 									Move to…
 								</button>
@@ -2316,7 +2364,7 @@ export function SessionsSidebar({
 														}
 														closeContextMenus();
 													}}
-													className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+													className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 												>
 													Move up
 												</button>
@@ -2332,7 +2380,7 @@ export function SessionsSidebar({
 														}
 														closeContextMenus();
 													}}
-													className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+													className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 												>
 													Move down
 												</button>
@@ -2350,7 +2398,7 @@ export function SessionsSidebar({
 											void executeAction({ action: "archive", kind: "folder", id: fId }, { organization, chats });
 										}
 									}}
-									className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+									className="flex items-center rounded-md px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 								>
 									Archive folder
 								</button>
@@ -2360,7 +2408,7 @@ export function SessionsSidebar({
 										if (organization.version === 2) {
 											const itemKeys = new Set<ItemKey>(
 												chats?.map((c) =>
-													c.kind === "workspace" ? workspaceKey(c.id) : chatKey(c.id),
+													c.kind === "workspace" ? workspaceKey(c.id) : c.kind === "plugin-page" ? pluginPageKey(c.id) : chatKey(c.id),
 												) ?? [],
 											);
 											isFolderEmpty = folderIsEmpty(organization, ctxFolderId, itemKeys);
@@ -2381,7 +2429,7 @@ export function SessionsSidebar({
 												closeContextMenus();
 											}}
 											className={cn(
-												"flex items-center rounded-lg px-2.5 py-1.5 text-left transition-colors",
+												"flex items-center rounded-md px-2.5 py-1.5 text-left transition-colors",
 												!isFolderEmpty
 													? "opacity-40 cursor-not-allowed text-muted-foreground"
 													: "text-destructive hover:bg-destructive/10 hover:text-destructive cursor-pointer",
@@ -2418,6 +2466,17 @@ export function SessionsSidebar({
 				chat={deleting}
 				onClose={() => setDeleting(null)}
 				onDeleted={onDeleted}
+			/>
+
+			<DeletePluginPageDialog
+				page={deletingPluginPage}
+				onClose={() => setDeletingPluginPage(null)}
+				onDeleted={(id) => {
+					const removed = deletingPluginPage;
+					setDeletingPluginPage(null);
+					setChats((prev) => (prev ? prev.filter((c) => c.id !== id) : prev));
+					if (removed && pathname?.startsWith(`/plugins/${encodeURIComponent(removed.pluginId)}/`)) router.push("/");
+				}}
 			/>
 
 			<DeleteWorkspaceDialog

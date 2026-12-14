@@ -3,7 +3,8 @@ import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { normalizeConcurrency, oomMessage, parseMemoryMax, probeScope, stopScope, takeScopeResult, wrapCommand } from "./lib/test-memory-cap.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -19,21 +20,16 @@ if (!existingNodeOptions.includes("--max-old-space-size")) {
 	process.env.NODE_OPTIONS = `${existingNodeOptions} --max-old-space-size=2048`.trim();
 }
 
-// 3. Concurrency control: default to 2 workers to prevent CPU fan noise and keep RAM usage under ~3GB
-const DEFAULT_CONCURRENCY = 2;
-const rawArgs = process.argv.slice(2);
-const hasConcurrencyArg = rawArgs.some((arg) => arg.startsWith("--test-concurrency"));
-const concurrency = process.env.TEST_CONCURRENCY || DEFAULT_CONCURRENCY;
+// 3. Concurrency control: default to 2 workers to prevent CPU fan noise and keep RAM usage under ~3GB.
+// Resolved once; exactly one --test-concurrency flag is forwarded, so the memory cap and the runner agree.
+const { concurrency: effectiveConcurrency, args: rawArgs } = normalizeConcurrency(process.argv.slice(2), process.env.TEST_CONCURRENCY);
 
 // 4. Test timeout: default to 30s to prevent hung tests from blocking indefinitely
 const DEFAULT_TIMEOUT_MS = 30000;
 const hasTimeoutArg = rawArgs.some((arg) => arg.startsWith("--test-timeout"));
 const timeoutMs = process.env.TEST_TIMEOUT || DEFAULT_TIMEOUT_MS;
 
-const forwardArgs = [];
-if (!hasConcurrencyArg) {
-	forwardArgs.push(`--test-concurrency=${concurrency}`);
-}
+const forwardArgs = [`--test-concurrency=${effectiveConcurrency}`];
 if (!hasTimeoutArg) {
 	forwardArgs.push(`--test-timeout=${timeoutMs}`);
 }
@@ -73,31 +69,67 @@ function cleanup() {
 	}
 }
 
-process.on("SIGINT", () => {
-	cleanup();
-	process.exit(130);
-});
-
-process.on("SIGTERM", () => {
-	cleanup();
-	process.exit(143);
-});
-
 process.on("exit", () => {
 	cleanup();
 });
 
-const child = spawn(process.execPath, [tsxCli, "--test", ...forwardArgs], {
+// Keeps failing assert.* calls on DOM nodes from inspecting the whole document graph.
+const domSafeAssert = pathToFileURL(path.join(ROOT, "tests", "support", "dom-safe-assert.ts")).href;
+
+const nodeArgs = [tsxCli, "--import", domSafeAssert, "--test", ...forwardArgs];
+
+// 5. Hard memory backstop (Linux): the V8 heap cap above does not cover off-heap allocations.
+let command = process.execPath;
+let commandArgs = nodeArgs;
+const { cap: memoryCap, invalid: capInvalid } = parseMemoryMax(process.env.TEST_MEMORY_MAX, effectiveConcurrency);
+let activeCap = null;
+let scopeUnit = null;
+if (process.platform === "linux" && memoryCap) {
+	if (capInvalid) {
+		console.error(`run-tests: ignoring invalid TEST_MEMORY_MAX=${process.env.TEST_MEMORY_MAX} (need at least 256M), using ${memoryCap}`);
+	}
+	if (probeScope(memoryCap)) {
+		scopeUnit = `lh-tests-${process.pid}`;
+		({ command, args: commandArgs } = wrapCommand(memoryCap, process.execPath, nodeArgs, scopeUnit));
+		activeCap = memoryCap;
+	} else {
+		console.error("run-tests: systemd user scope unavailable, running without a memory cap");
+	}
+}
+
+const child = spawn(command, commandArgs, {
 	cwd: ROOT,
 	stdio: "inherit",
 	env: process.env,
 });
 
+// Stop the whole scope (or the bare child) on SIGINT/SIGTERM, then exit once it is gone.
+let pendingSignal = null;
+let killTimer = null;
+function forward(signal) {
+	if (pendingSignal) return;
+	pendingSignal = signal;
+	if (scopeUnit) stopScope(scopeUnit);
+	else child.kill(signal);
+	killTimer = setTimeout(() => child.kill("SIGKILL"), 5000);
+	killTimer.unref();
+}
+process.on("SIGINT", () => forward("SIGINT"));
+process.on("SIGTERM", () => forward("SIGTERM"));
+
 child.on("exit", (code, signal) => {
+	if (killTimer) clearTimeout(killTimer);
+	const failed = Boolean(signal) || (code ?? 0) !== 0;
+	const scopeResult = scopeUnit ? takeScopeResult(scopeUnit) : null;
 	cleanup();
+	if (pendingSignal) process.exit(128 + (os.constants.signals[pendingSignal] ?? 1));
+	// Only the cgroup OOM killer counts; a plain SIGKILL or exit 137 is not a memory-cap kill.
+	if (activeCap && failed && scopeResult === "oom-kill") {
+		console.error(oomMessage(activeCap, effectiveConcurrency));
+		process.exit(137);
+	}
 	if (signal) {
-		const sigCode = os.constants.signals[signal] ?? 1;
-		process.exit(128 + sigCode);
+		process.exit(128 + (os.constants.signals[signal] ?? 1));
 	}
 	process.exit(code ?? 0);
 });

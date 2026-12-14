@@ -2,9 +2,9 @@ import React, { act } from "react";
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { parseHTML } from "linkedom";
-import { DEFAULT_THEME, FACTORY_SETTINGS, resolveSettings, sanitizeUserSettings, type AppearanceSettings, type QuestionAnswerData } from "../src/core/index.ts";
+import { DEFAULT_THEME, FACTORY_SETTINGS, resolveAppearance, resolveSettings, sanitizeUserSettings, type AppearanceSettings, type QuestionAnswerData } from "../src/core/index.ts";
 import { parseAppearanceSettingsBody } from "../src/server/settings-body.ts";
-import { AppearanceProvider, resolveAppearance } from "../components/settings/appearance.tsx";
+import { AppearanceProvider } from "../components/settings/appearance.tsx";
 import { SettingsDialogBody } from "../components/settings/settings-dialog.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { AnsweredCard } from "../components/answered-card.tsx";
@@ -46,7 +46,7 @@ it("the sanitizer keeps known kinds with boolean values and drops everything els
 });
 
 it("the appearance PUT accepts per-kind booleans and rejects unknown kinds and non-booleans", () => {
-	const body = { fontFamily: "Georgia", expandByDefault: { userThinking: true, why: true, agentThinking: true } };
+	const body = { proseFontSize: 20, expandByDefault: { userThinking: true, why: true, agentThinking: true } };
 	const parsed = parseAppearanceSettingsBody(body);
 	assert.ok(parsed.ok);
 	assert.deepEqual(parsed.settings, body);

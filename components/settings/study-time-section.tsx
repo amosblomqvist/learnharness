@@ -51,11 +51,9 @@ export function StudyTimeSection({
 					value={studyTime?.weekStart ?? resolved.weekStart}
 					ariaLabel="week starts on"
 					testid="select-study-week-start"
+					options={[{ value: "monday", label: "Monday" }, { value: "sunday", label: "Sunday" }]}
 					onChange={(next) => onSectionChange({ ...studyTime, weekStart: next === "sunday" ? "sunday" : "monday" })}
-				>
-					<option value="monday">Monday</option>
-					<option value="sunday">Sunday</option>
-				</ThinSelect>
+				/>
 			</SettingsRow>
 		</>
 	);

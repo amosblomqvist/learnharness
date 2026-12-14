@@ -50,6 +50,7 @@ import { emit } from "../core/events.ts";
 import type { ChatStore } from "../core/ports.ts";
 import type { PiEngine } from "../agent/models.ts";
 import { runSubagent } from "../agent/subagents/pi-run.ts";
+import { ANTIGRAVITY_PROVIDER } from "../agent/antigravity/constants.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 
 /** The summarizer's system prompt — server-owned operational framing,
@@ -327,7 +328,9 @@ export async function ensureCompacted(deps: CompactionDeps, chatId: string): Pro
 		await concurrent;
 		return;
 	}
-	if (deps.canStart?.() === false) return;
+	// AGY owns its native history and compaction. Preserve the structural
+	// wait above, but never generate a host summary or cut for this route.
+	if (deps.engine.model.provider === ANTIGRAVITY_PROVIDER || deps.canStart?.() === false) return;
 	const record = deps.chatStore.getChat(chatId);
 	if (!record) return;
 	const model = deps.includeReasoning ? deps.engine.model : undefined;
@@ -358,7 +361,7 @@ export function kickCompaction(buildDeps: () => CompactionDeps | null, chatId: s
 	if (isRestoreBlocked()) return;
 	if (state().inFlight.has(chatId)) return;
 	const deps = buildDeps();
-	if (!deps || deps.canStart?.() === false) return;
+	if (!deps || deps.engine.model.provider === ANTIGRAVITY_PROVIDER || deps.canStart?.() === false) return;
 	const record = deps.chatStore.getChat(chatId);
 	if (!record) return;
 	if (projectedContextTokens(record.messages, deps.systemPromptTokens, deps.includeReasoning ? deps.engine.model : undefined) <= deps.thresholdTokens) return;

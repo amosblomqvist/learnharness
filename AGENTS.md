@@ -18,6 +18,8 @@ Concretely: first investigate and plan rigorously (asking the user design questi
 
 **Pill buttons:** before writing or reviewing any UI with a fully rounded element that holds text (pill, chip, badge, pill segmented control), read and follow [`docs/pill-buttons.md`](docs/pill-buttons.md). It is mandatory: use `.lh-pill`, never equal hand-picked padding.
 
+**Surfaces:** floating chrome, popovers, tinted cards, fields and scrims use the surface roles in [`docs/themes.md`](docs/themes.md#surface-roles) (`.lh-surface-floating`, `-raised`, `-subtle`, `.lh-field`, `.lh-scrim`), never hand-rolled translucent fills or backdrop blur. `lh/surface-roles` enforces it. Style values (radius, shadow, blur, motion) come from the `--lh-*` tokens through `styledThemeVars`, never a literal.
+
 # Electron rules
 
 Only when editing `electron/` or `electron-builder.yml`, read [`docs/electron-security.md`](docs/electron-security.md) first. Skip it for any other change.
@@ -42,7 +44,7 @@ ESLint also lints `electron/**` with security-only rules: no `nodeIntegration: t
 | Settings, models, file access | `npm run test:settings` |
 | Chat, side chat | `npm run test:chat` |
 | Notes | `npm run test:notes` |
-| Workspaces, Study Hub | `npm run test:workspaces` |
+| Workspaces, Activities | `npm run test:workspaces` |
 | Directory, sources | `npm run test:directory` |
 | Plugins | `npm run test:plugins` |
 | Sidebar, archive | `npm run test:sidebar` |
@@ -50,8 +52,17 @@ ESLint also lints `electron/**` with security-only rules: no `nodeIntegration: t
 | Providers, subscriptions | `npm run test:providers` |
 | Graph, topics, chains, layout | `npm run test:graph` |
 
-- `npm run test:e2e` (`tests/e2e/`) is a Puppeteer smoke test of chat, Study Hub and settings. It starts its own `next dev` (the first run includes compile warm-up, so use a long command timeout; interrupted runs clean up automatically). It needs Chrome (set `CHROME_PATH` if it is not found). Next allows one `next dev` per checkout, so stop any dev server running in the same checkout first. Run it after UI, routing or layout changes. It is not part of `verify` (not even with `--full`); CI runs it as a separate job.
+- `npm run test:e2e` (`tests/e2e/`) is a Puppeteer smoke test of chat, Activities and settings. It starts its own `next dev` (the first run includes compile warm-up, so use a long command timeout; interrupted runs clean up automatically). It needs Chrome (set `CHROME_PATH` if it is not found). Next allows one `next dev` per checkout, so stop any dev server running in the same checkout first. Run it after UI, routing or layout changes. It is not part of `verify` (not even with `--full`); CI runs it as a separate job.
 - To see a UI change in the running app, use the project skill in `.claude/skills/run/`. Agents other than Claude: read [`.claude/skills/run/SKILL.md`](.claude/skills/run/SKILL.md) and follow it. Never run against the user's real data or profile.
+
+## Test runner guards
+
+`npm test` and the `test:*` scripts (except `test:e2e`) run through `scripts/run-tests.mjs`, which adds two guards. A failing assertion on a DOM node once used about 50 GB and froze the machine (2026-12-10).
+
+- Memory cap. On Linux with a systemd user manager, the run goes into a transient user scope with no swap and `MemoryMax=max(8G, 3G per worker)`. Workers come from `--test-concurrency` or `TEST_CONCURRENCY` (default 2). `TEST_MEMORY_MAX` sets another cap, `off` or `0` disables it, and values under 256M are rejected with a note and the default is used. OOM kills the whole scope. Only a real cap OOM prints one `run-tests: killed by the ... memory cap` line and exits 137. Ctrl-C and SIGTERM stop the scope. macOS, Windows, and Linux without a user manager run uncapped, and Linux prints one stderr note.
+- DOM-safe asserts. `tests/support/dom-safe-assert.ts` is preloaded with `--import`. It covers `equal`, `strictEqual`, `deepEqual`, `deepStrictEqual`, `partialDeepStrictEqual`, their `not*` forms, and `match`/`doesNotMatch` with a node. Nodes anywhere in the operands (any depth, class instances, symbol keys, Maps, Sets) are found by a fail-safe walk, and Node's own pass/fail logic then runs with a sentinel Error message so no diff is built; a short message replaces it. Other failures keep Node's diff. Nodes hidden behind getters are not seen. Still assert on plain values: `menu() === null`, text content, attributes.
+
+Bypasses: `tsx --test` run directly, `test:e2e`, and the CI `npx electron --import tsx --test ...` steps in `.github/workflows/ci.yml` and `release.yml` skip both guards. Run single files with `node scripts/run-tests.mjs tests/<name>.test.ts`.
 
 ## Automatic checks
 

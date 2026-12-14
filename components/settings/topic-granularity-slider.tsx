@@ -73,10 +73,10 @@ export function TopicGranularitySlider({
 			{/* Interactive Track Area */}
 			<div className="relative flex h-4 items-center">
 				{/* Background track line */}
-				<div className="relative h-1 w-full rounded-full bg-border/80">
+				<div className="relative h-1 w-full rounded-full bg-border">
 					{/* Active progress fill */}
 					<div
-						className="absolute left-0 top-0 h-1 rounded-full bg-foreground/60 transition-[width] duration-200 ease-out"
+						className="absolute left-0 top-0 h-1 rounded-full bg-foreground/60 transition-[width] duration-(--lh-duration-200) ease-out"
 						style={{ width: `${percent}%` }}
 					/>
 
@@ -89,7 +89,7 @@ export function TopicGranularitySlider({
 									key={step.id}
 									style={{ left: `${(idx / (TOPIC_GRANULARITY_STEPS.length - 1)) * 100}%` }}
 									className={cn(
-										"absolute size-1.5 -translate-x-1/2 rounded-full transition-colors duration-200",
+										"absolute size-1.5 -translate-x-1/2 rounded-full transition-colors duration-(--lh-duration-200)",
 										isReached ? "bg-foreground/70" : "bg-border"
 									)}
 								/>
@@ -100,7 +100,7 @@ export function TopicGranularitySlider({
 
 				{/* Tactile Thumb */}
 				<div
-					className="pointer-events-none absolute size-3.5 -translate-x-1/2 rounded-full border border-foreground/30 bg-background shadow-xs transition-[left,border-color,box-shadow] duration-200 ease-out group-focus-within:border-foreground group-focus-within:ring-1 group-focus-within:ring-foreground/40"
+					className="pointer-events-none absolute size-3.5 -translate-x-1/2 rounded-full border border-foreground/30 bg-background shadow-xs transition-[left,border-color,box-shadow] duration-(--lh-duration-200) ease-out group-focus-within:border-foreground group-focus-within:ring-1 group-focus-within:ring-foreground/40"
 					style={{ left: `${percent}%` }}
 				/>
 

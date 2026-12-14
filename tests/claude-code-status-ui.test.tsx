@@ -7,6 +7,9 @@ import { parseHTML } from "linkedom";
 import { ClaudeCodeInstallationStatus } from "../components/settings/claude-code-status.tsx";
 import { useModelCatalog } from "../components/model-catalog.ts";
 import type { ClaudeCodeStatus } from "../src/core/contracts/claude-code.ts";
+import { CLAUDE_CODE_MODELS } from "../src/agent/claude-code/provider.ts";
+
+const supportedLabel = `Version 2.1.310 · ${CLAUDE_CODE_MODELS.length} model aliases`;
 
 const dom = parseHTML("<html><body></body></html>");
 Object.assign(globalThis, { window: dom.window, document: dom.document, Element: dom.window.Element, HTMLElement: dom.window.HTMLElement,
@@ -59,11 +62,12 @@ test("off by default; enabling persists before probing and reveals the version/a
 	assert.match(document.body.textContent ?? "", /no background process required/);
 	assert.match(document.body.textContent ?? "", /not authentication, model access, or quota/);
 	assert.match(document.body.textContent ?? "", /Claude Code controls billing/);
-	assert.match(document.body.textContent ?? "", /Verify AI claims independently—they may be inaccurate, incomplete, misleading, or outdated\./);
+	assert.match(document.body.textContent ?? "", /Independently verify factual AI claims; they may be inaccurate, incomplete, misleading or outdated\./);
 	assert(document.querySelector("strong")?.textContent?.includes("Install and authenticate"));
 	assert.equal(document.querySelector("a")?.getAttribute("href"), "https://code.claude.com/docs/en/setup");
 	await act(async () => toggle().click());
 	assert.equal(toggle().getAttribute("aria-checked"), "false"); assert(!button()); assert.equal(label(), undefined);
+	assert(!(document.body.textContent ?? "").includes("Independently verify"));
 	assert.equal(calls.filter((call) => call === "GET /api/claude-code").length, 1);
 });
 
@@ -71,7 +75,7 @@ test("enabled mount checks once; outlined Check again refreshes without probing 
 	let probes = 0;
 	const calls = fixture(async () => Response.json(++probes === 1 ? status("not-found") : status("meets-minimum", "2.1.310")));
 	await mount(); assert.equal(label(), "Not found");
-	await act(async () => button().click()); assert.equal(label(), "Version 2.1.310 · meets minimum");
+	await act(async () => button().click()); assert.equal(label(), supportedLabel);
 	assert.equal(calls.filter((call) => call === "GET /api/claude-code").length, 2);
 });
 
@@ -99,7 +103,7 @@ for (const failure of ["network", "http", "payload"] as const) test(`${failure} 
 		if (failure === "network") throw new Error("offline");
 		return failure === "http" ? new Response(null, { status: 503 }) : Response.json({ state: "authenticated" });
 	});
-	await mount(); assert.equal(label(), "Version 2.1.310 · meets minimum");
+	await mount(); assert.equal(label(), supportedLabel);
 	await act(async () => button().click()); assert.equal(label(), "Version could not be checked"); assert(!button().disabled);
 });
 

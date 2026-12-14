@@ -794,3 +794,16 @@ test("uninstalling a repository build removes its files and marker but keeps sav
 	await f.host.refresh();
 	assert.deepEqual(f.host.list(), []);
 });
+
+test("an enabled catalog build is removable but not uninstallable, and a modified one is neither", async t => {
+	const f = fixture(t); const root = path.dirname(f.plugin());
+	fs.writeFileSync(path.join(root, ".store-source.json"), JSON.stringify({ sourceUrl: "https://github.com/example/plugins", installedAt: "2026-01-01T00:00:00Z" }));
+	await f.host.initialize();
+	await f.host.setEnabled("example", true);
+	assert.deepEqual(f.host.catalogRemovableIds(), ["example"]);
+	assert.deepEqual(f.host.catalogUninstallableIds(), []);
+	await f.host.setEnabled("example", false);
+	fs.rmSync(path.join(root, "dist"), { recursive: true, force: true });
+	assert.deepEqual(f.host.catalogRemovableIds(), []);
+	assert.deepEqual(f.host.catalogUninstallableIds(), []);
+});

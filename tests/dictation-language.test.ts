@@ -90,12 +90,12 @@ const { readSettings, writeSettings } = await import("../src/store/settings.ts")
 
 it("the section route persists language independently and rejects unsupported values without writing", async () => {
 	const { PUT } = await import("../app/api/settings/[section]/route.ts");
-	writeSettings({ version: 1, general: { autoUpdate: false } });
+	writeSettings({ version: 2, general: { autoUpdate: false } });
 	const put = (language: string) => PUT(new Request("http://localhost/api/settings/dictation", {
 		method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ language }),
 	}), { params: Promise.resolve({ section: "dictation" }) });
 	assert.equal((await put("pl")).status, 200);
-	const saved = { version: 1, dictation: { language: "pl" }, general: { autoUpdate: false } };
+	const saved = { version: 2, dictation: { language: "pl" }, general: { autoUpdate: false } };
 	assert.deepEqual(readSettings(), saved);
 	assert.equal((await put("unsupported")).status, 400);
 	assert.deepEqual(readSettings(), saved);

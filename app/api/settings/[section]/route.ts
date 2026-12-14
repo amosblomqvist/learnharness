@@ -30,7 +30,7 @@
  * lands here.
  */
 
-import { isBuiltinThemeId, tryEnterAdmittedWrite, type AgentSettings, type AppearanceSettings, type ChatSettings, type DictationSettings, type ModelsSettings, type PluginSourcesSettings } from "@/src/core";
+import { CURRENT_SETTINGS_VERSION, isBuiltinThemeId, tryEnterAdmittedWrite, type AgentSettings, type AppearanceSettings, type ChatSettings, type DictationSettings, type ModelsSettings, type PluginSourcesSettings } from "@/src/core";
 import {
 	SETTINGS_SECTIONS,
 	allSegmentPaths,
@@ -74,7 +74,7 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 		return Response.json({ error: parsed.error }, { status: 400 });
 	}
 	// Compare against the same record that this whole-section write replaces.
-	const record = readSettingsRecord() ?? { version: 1 };
+	const record = readSettingsRecord() ?? { version: CURRENT_SETTINGS_VERSION };
 	let agentHealed: AgentSettings | undefined;
 
 	// Section-specific cross-validation (against the catalog / the prompt

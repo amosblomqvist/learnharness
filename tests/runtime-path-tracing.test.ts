@@ -56,10 +56,36 @@ test("independent plugin-data and provider-debug filename producers retain their
 		["src/store/plugin-task-records.ts", (call: ts.CallExpression) => call.arguments.length === 2 && ts.isStringLiteral(call.arguments[1]!) && call.arguments[1]!.text === "tasks", 2],
 		["src/server/plugin-inference.ts", (call: ts.CallExpression) => call.arguments.length === 2 && ts.isStringLiteral(call.arguments[1]!) && call.arguments[1]!.text === "usage.jsonl", 1],
 		["src/agent/provider-events.ts", (call: ts.CallExpression, file: ts.SourceFile) => call.arguments[0]?.getText(file) === "providerEventsDir.current", 1],
+		["src/agent/tools/pdf-read.ts", (call: ts.CallExpression, file: ts.SourceFile) => call.arguments[0]?.getText(file) === "dir", 3],
 	] as const) {
 		const { file, calls, ignored } = paths(relative);
 		const matched = calls.filter(call => matches(call, file));
 		assert.equal(matched.length, count, `${relative}: expected independently traced runtime producers`);
 		for (const call of matched) assert.ok(ignored(call), `${relative}: runtime data must not be traced`);
+	}
+});
+
+test("headless browser-service spawn keeps its turbopackIgnore opt-out", () => {
+	const text = fs.readFileSync(new URL("../src/agent/subagents/headless.ts", import.meta.url), "utf8");
+	const file = ts.createSourceFile("src/agent/subagents/headless.ts", text, ts.ScriptTarget.Latest, true);
+	const spawns: ts.CallExpression[] = [];
+	const visit = (node: ts.Node) => {
+		if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "spawn") spawns.push(node);
+		ts.forEachChild(node, visit);
+	};
+	visit(file);
+	assert.equal(spawns.length, 1);
+	assert.match(text.slice(spawns[0]!.expression.end, spawns[0]!.arguments[0]!.getStart(file)), /\/\*\s*turbopackIgnore:\s*true\s*\*\//);
+});
+
+test("plugin-store, plugin data confinement and session material paths never become deployment assets", () => {
+	for (const [relative, count] of [
+		["src/server/plugin-store.ts", 25],
+		["src/server/plugin-services.ts", 3],
+		["src/server/session-documents.ts", 1],
+	] as const) {
+		const { file, calls, ignored } = paths(relative);
+		assert.equal(calls.length, count, `${relative}: expected independently traced runtime producers`);
+		for (const call of calls) assert.ok(ignored(call), `${relative}: runtime path must not ship: ${call.getText(file)}`);
 	}
 });

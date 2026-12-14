@@ -1,5 +1,7 @@
 @import "tailwindcss";
 @import "./hallmark.css";
+@import "./brutalist.css";
+@import "./glass.css";
 /* The bare .container utility is unused. Its viewport breakpoints still
    trigger document-wide style/layout work on long transcripts. */
 @source not inline("container");
@@ -58,7 +60,49 @@
 :root,
 .dark {
 	color-scheme: dark;
-	--radius: 8px;
+	/* Style tokens (src/core/theme-styles.ts): the active style lands them
+	   inline on <html>; these are the Default style's, pinned equal by
+	   tests/themes.test.ts. Tailwind's radius, shadow, blur, transition and
+	   border-width utilities read them (the @theme inline below). */
+	--lh-radius-xs: 0.125rem;
+	--lh-radius-sm: 4px;
+	--lh-radius-md: 8px;
+	--lh-radius-lg: 12px;
+	--lh-radius-xl: 16px;
+	--lh-radius-2xl: 1rem;
+	--lh-radius-3xl: 1.5rem;
+	--lh-radius-4xl: 2rem;
+	--lh-radius-pill: 9999px;
+	--lh-border-width: 1px;
+	--lh-shadow-2xs: 0 1px rgb(0 0 0 / 0.05);
+	--lh-shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+	--lh-shadow-sm: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
+	--lh-shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+	--lh-shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
+	--lh-shadow-xl: 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);
+	--lh-shadow-2xl: 0 25px 50px -12px rgb(0 0 0 / 0.25);
+	--lh-blur-xs: 4px;
+	--lh-blur-sm: 8px;
+	--lh-blur-md: 12px;
+	--lh-blur-lg: 16px;
+	--lh-blur-xl: 24px;
+	--lh-blur-2xl: 40px;
+	--lh-blur-3xl: 64px;
+	--lh-duration: 150ms;
+	--lh-ease: cubic-bezier(0.4, 0, 0.2, 1);
+	/* Derived from the style tokens, so a square or instant style reaches
+	   them. Radii: <rung>-in<N> is N px tighter than the rung, never below
+	   0 (nested corners). Durations: named by their Default value in ms. */
+	--lh-radius-md-in2: max(0px, calc(var(--lh-radius-md) - 2px));
+	--lh-radius-lg-in2: max(0px, calc(var(--lh-radius-lg) - 2px));
+	--lh-radius-xl-in6: max(0px, calc(var(--lh-radius-xl) - 6px));
+	--lh-radius-2xl-in6: max(0px, calc(var(--lh-radius-2xl) - 6px));
+	--lh-radius-2xl-in10: max(0px, calc(var(--lh-radius-2xl) - 10px));
+	--lh-duration-75: calc(var(--lh-duration) / 2);
+	--lh-duration-120: calc(var(--lh-duration) * 0.8);
+	--lh-duration-180: calc(var(--lh-duration) * 1.2);
+	--lh-duration-200: calc(var(--lh-duration) * 4 / 3);
+	--lh-duration-300: calc(var(--lh-duration) * 2);
 	--background: #141414;
 	--foreground: #e6e6e6;
 	--card: #1c1c1c;
@@ -74,8 +118,9 @@
 	--accent: #2a2a2a;
 	--accent-foreground: #e6e6e6;
 	--destructive: #ef4444;
-	--border: #434343;
-	--input: #434343;
+	--border: color-mix(in oklab, var(--foreground) 12%, transparent);
+	--input: color-mix(in oklab, var(--foreground) 12%, transparent);
+	--input-hover: color-mix(in oklab, var(--foreground) 19%, transparent);
 	--ring: #8d8d8d;
 	/* The theme accent (rings, toggles, the selected theme card). The
 	   shadcn --accent above is the HOVER surface, not this. */
@@ -112,7 +157,7 @@
 	--pele-accent: var(--lh-accent);
 	--pele-font: var(--font-prose);
 	--pele-font-mono: var(--font-mono);
-	--pele-radius: var(--radius);
+	--pele-radius: var(--lh-radius-md);
 }
 
 /* The light variant: the colors come from the active light theme (inline
@@ -133,11 +178,11 @@
 }
 
 @theme inline {
-	/* Chrome/code = JetBrains Mono; sans surfaces follow the reading font
-	   (Source Sans 3 by default). The loading-face variables attach in
-	   app/layout.tsx. Keep the sans alias pointed at the RUNTIME prose token,
-	   not the loading face, so font-sans also honors Appearance changes. */
-	--font-ui: var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace;
+	/* Code = JetBrains Mono, whatever the style's UI font; sans surfaces
+	   follow the reading font (Source Sans 3 by default). The loading-face
+	   variables attach in app/layout.tsx. Keep the sans alias pointed at the
+	   RUNTIME prose token, not the loading face, so font-sans also honors
+	   Appearance changes. --font-ui lives in the NON-inline @theme below. */
 	--font-mono: var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace;
 	--font-sans: var(--font-prose);
 	/* The modular type ladder — each size carries its own line-height.
@@ -149,7 +194,7 @@
 	   --lh-prose-size.) */
 	/* --font-prose and --font-title live in the NON-inline @theme below:
 	   their utilities must read the runtime variables, not bake in the
-	   defaults and bypass the Appearance reading-font/serif overrides. */
+	   defaults and bypass the theme's reading font and title face. */
 	--text-xs: 11px;
 	--text-xs--line-height: 1.4;
 	--text-sm: 12.5px;
@@ -164,12 +209,41 @@
 	--text-2xl--line-height: 1.3;
 	--text-3xl: 32px;
 	--text-3xl--line-height: 1.25;
-	/* Radii ladder — 4/8/12/16 multiples of the 4px base. */
-	--radius-sm: 4px;
-	--radius-md: 8px;
-	--radius-lg: 12px;
-	--radius-xl: 16px;
-	--radius: 8px;
+	/* Shape, depth and motion read the style tokens (:root above), so the
+	   utilities follow the active style. The derived tokens (--lh-radius-*-in*,
+	   --lh-duration-75…300, hallmark's --hm-duration-*) are computed once at
+	   :root and only inherited, so a scoped override of --lh-radius-* or
+	   --lh-duration below :root does not reach them.
+	   Bare `rounded`, `shadow` and `backdrop-blur` are the md/sm rungs;
+	   rounded-full stays a circle (Tailwind hard-codes it). */
+	--radius-xs: var(--lh-radius-xs);
+	--radius-sm: var(--lh-radius-sm);
+	--radius-md: var(--lh-radius-md);
+	--radius-lg: var(--lh-radius-lg);
+	--radius-xl: var(--lh-radius-xl);
+	--radius-2xl: var(--lh-radius-2xl);
+	--radius-3xl: var(--lh-radius-3xl);
+	--radius-4xl: var(--lh-radius-4xl);
+	--radius: var(--lh-radius-md);
+	--shadow-2xs: var(--lh-shadow-2xs);
+	--shadow-xs: var(--lh-shadow-xs);
+	--shadow-sm: var(--lh-shadow-sm);
+	--shadow-md: var(--lh-shadow-md);
+	--shadow-lg: var(--lh-shadow-lg);
+	--shadow-xl: var(--lh-shadow-xl);
+	--shadow-2xl: var(--lh-shadow-2xl);
+	--shadow: var(--lh-shadow-sm);
+	--blur-xs: var(--lh-blur-xs);
+	--blur-sm: var(--lh-blur-sm);
+	--blur-md: var(--lh-blur-md);
+	--blur-lg: var(--lh-blur-lg);
+	--blur-xl: var(--lh-blur-xl);
+	--blur-2xl: var(--lh-blur-2xl);
+	--blur-3xl: var(--lh-blur-3xl);
+	--blur: var(--lh-blur-sm);
+	--default-transition-duration: var(--lh-duration);
+	--default-transition-timing-function: var(--lh-ease);
+	--default-border-width: var(--lh-border-width);
 	--color-background: var(--background);
 	--color-foreground: var(--foreground);
 	--color-card: var(--card);
@@ -187,6 +261,7 @@
 	--color-destructive: var(--destructive);
 	--color-border: var(--border);
 	--color-input: var(--input);
+	--color-input-hover: var(--input-hover);
 	--color-ring: var(--ring);
 	--color-line-strong: var(--lh-line-strong);
 	--color-error: var(--lh-error);
@@ -194,8 +269,12 @@
 	--color-warning: var(--lh-warning);
 }
 
-* {
-	border-color: var(--color-border);
+/* In @layer base, not unlayered: an unlayered rule beats every layered
+   utility, so border-<color> classes never applied. */
+@layer base {
+	* {
+		border-color: var(--color-border);
+	}
 }
 
 @layer base {
@@ -250,6 +329,7 @@ body {
 	height: max-content;
 	margin-top: auto;
 	max-height: calc(100vh - 4rem);
+	max-height: calc(100dvh - 4rem);
 	max-height: stretch;
 	overflow-y: auto;
 }
@@ -323,7 +403,7 @@ body {
 
 ::-webkit-scrollbar-thumb {
 	background: var(--color-border);
-	border-radius: 8px;
+	border-radius: var(--lh-radius-md);
 }
 
 ::-webkit-scrollbar-thumb:hover {
@@ -346,7 +426,7 @@ body {
 }
 
 .dock-variant {
-	animation: dock-variant-in 120ms cubic-bezier(0.2, 0.8, 0.2, 1);
+	animation: dock-variant-in var(--lh-duration-120) cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 /* ============================================================
@@ -488,65 +568,71 @@ body {
 	overflow-y: hidden;
 }
 
-/* Inline code and inline math never wrap on the session page (owner,
- * session-appearance-layout): a split box or formula reads badly. A span
- * moves to the next line whole; one wider than its column scrolls sideways
- * as the last resort (the adaptive question layout widens the card first).
- * inline-block + baseline-source:first keeps the text on the line's
- * baseline; a scroller's baseline would otherwise drop to its bottom edge.
- * (KaTeX's glyph room: below.) */
-[data-session-surface] [data-streamdown="inline-code"],
-[data-session-surface] :not(.katex-display) > .katex {
+/* Amos, 2026-12-11: move session inline code/math to the next line whole
+ * when it fits a full line. When wider, wrap inside the same inline box
+ * instead of scrolling. The first internal line shares the prose baseline.
+ * The collapsed question preview remains a clipped, single-line teaser. */
+[data-session-surface] :is([data-streamdown="inline-code"], :not(.katex-display) > .katex, .lh-nobreak):not(:where([data-question-preview] *)) {
 	display: inline-block;
 	max-width: 100%;
-	overflow-x: auto;
-	overflow-y: hidden;
-	white-space: nowrap;
 	vertical-align: baseline;
 	baseline-source: first;
 }
-/* A table's wrapper scrolls sideways only. Inline formulas' glyph room
- * (the padding above) may reach past the last row by a fraction of a pixel,
- * which would otherwise make the wrapper scroll vertically. */
-[data-session-surface] [data-testid="md-table"] > .overflow-x-auto {
-	overflow-y: hidden;
+[data-session-surface] [data-streamdown="inline-code"]:not(:where([data-question-preview] *)) {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
 }
-
-/* Punctuation touching a span stays on its line (components/md-nobreak.ts):
- * a line may otherwise break between an inline-block and a comma. The glued
- * GROUP is then the unit that moves and, when wider than its column,
- * scrolls — the punctuation included, never clipped outside it. Inside a
- * group the spans themselves neither scroll nor cap their width. */
-[data-session-surface] .lh-nobreak {
-	display: inline-block;
-	max-width: 100%;
+[data-session-surface] :not(.katex-display) > .katex:not(:where([data-question-preview] *)) {
+	/* KaTeX's base spans stay unbreakable; only its own breaks between bases
+	 * (e.g. after + or =) are available. */
+	white-space: normal;
+	overflow-wrap: normal;
+}
+/* Touching punctuation travels with the group (components/md-nobreak.ts).
+ * In an overwide group, lay out the contents inline so the punctuation
+ * participates in the same line breaking instead of following a full-width
+ * inner box. Display formulas are never part of a group. */
+[data-session-surface] .lh-nobreak :is([data-streamdown="inline-code"], .katex) {
+	display: inline;
+}
+/* Amos, 2026-12-11: a single KaTeX base has no native line break. Let only
+ * that inline formula (or its sole-formula punctuation group, possibly
+ * with emphasis/link markup) scroll when it actually exceeds the line.
+ * Padding protects overhanging glyphs at the scrollport; negative margins
+ * keep the normal line spacing and let the padded box hug its content. */
+[data-session-surface] :is(
+	:not(.katex-display) > .katex:not(.lh-nobreak *):has(> .katex-html > .katex-base:only-child),
+	.lh-nobreak:has(> .katex:only-child > .katex-html > .katex-base:only-child, > :only-child .katex > .katex-html > .katex-base:only-child)
+):not(:where([data-question-preview] *)) {
 	overflow-x: auto;
 	overflow-y: hidden;
 	white-space: nowrap;
-	vertical-align: baseline;
-	baseline-source: first;
-}
-[data-session-surface] .lh-nobreak [data-streamdown="inline-code"],
-[data-session-surface] .lh-nobreak .katex {
-	max-width: none;
-	overflow: visible;
-}
-/* KaTeX glyphs overhang their boxes: the padding (cancelled by the negative
- * margin, so lines keep their height) keeps the clip and the scroller off
- * them — on the formula's own scroller, or on its group's. */
-[data-session-surface] :not(.katex-display) > .katex,
-[data-session-surface] .lh-nobreak:has(.katex) {
 	padding: 0.5em 0.2em;
 	margin: -0.5em -0.2em;
-	/* The side margins shrink a shrink-to-fit parent (an option label) by
-	   0.4em; the cap gives that back so a formula never scrolls in its own
-	   label. The margin box still never exceeds the column. */
 	max-width: calc(100% + 0.4em);
+
+	/* The usual inner math rule restores wrapping. Keep it off here too,
+	 * or the closing punctuation can fall onto a separate line. */
+	&.lh-nobreak .katex {
+		white-space: nowrap;
+	}
 }
-/* (Display math is a block, never glued: every formula in a group is inline.) */
-[data-session-surface] .lh-nobreak .katex {
-	padding: 0;
-	margin: 0;
+/* The adaptive question probe still prefers enough width to keep spans whole.
+ * For its hidden width scan only, collect each atom's full overflow locally:
+ * looking at the whole probe would miss overflow absorbed by row padding,
+ * gaps and number hints. Heights and live content always use the rules above. */
+[data-session-surface] [data-question-measure-unwrapped] :is([data-streamdown="inline-code"], :not(.katex-display) > .katex, .lh-nobreak) {
+	overflow-x: auto;
+}
+[data-session-surface] [data-question-measure-unwrapped] :is(.lh-nobreak, :not(.katex-display) > .katex) {
+	white-space: nowrap;
+}
+[data-session-surface] [data-question-measure-unwrapped] [data-streamdown="inline-code"] {
+	white-space: pre;
+}
+/* Tables keep their own sideways scroll when cells cannot fit the column. */
+[data-session-surface] [data-testid="md-table"] > .overflow-x-auto {
+	overflow-y: hidden;
 }
 
 /* ============================================================
@@ -576,7 +662,7 @@ body {
 	background: color-mix(in oklab, var(--background) 86%, black);
 }
 [data-streamdown="code-block"] {
-	border-radius: 0.75rem;
+	border-radius: var(--lh-radius-lg);
 	padding: 0.375rem;
 }
 /* The same well on the light page, gentler: 14% black over #f5f5f3 reads as
@@ -711,7 +797,7 @@ body {
 }
 
 .settings-dialog-pop {
-	animation: settings-pop 150ms ease-out;
+	animation: settings-pop var(--lh-duration) ease-out;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -735,7 +821,7 @@ body {
 }
 
 .graph-chrome-fade-in {
-	animation: chrome-fade-in 200ms ease-out;
+	animation: chrome-fade-in var(--lh-duration-200) ease-out;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -820,17 +906,125 @@ body {
 	--lh-wco-right: max(0px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)));
 }
 .lh-electron .lh-wco-gutter {
+	/* Only the bar's actual overlap with the native controls, never more
+	   than the overlay's width. A transient overflow must not inflate the
+	   padding and feed back into the measured header width. */
+	padding-right: calc(0.75rem + min(var(--lh-wco-right, 0px), max(0px, calc(var(--lh-header-right, 100vw) - 100vw + var(--lh-wco-right, 0px)))));
+}
+/* Panel intent/eligibility changes synchronously. Only explicit Hide/Show
+   enables the sidebar's 200ms width/margin/opacity transition; X, initial
+   opens, resizing, view expiration and desktop suppression never animate.
+   The inner pane stays at its real width, right-anchored and clipped only
+   during motion, so text does not reflow and WCO chrome stays at the edge. */
+.lh-right-panel {
+	width: var(--lh-panel-width);
+}
+/* Tailwind's base [hidden] rule is important. Override it in the same
+   layer for collapsed, retained DOM only; inert/aria-hidden still apply. */
+@layer base {
+	.lh-right-panel[hidden][data-right-panel-retained] { display: flex !important; }
+	[data-right-panel-reveal][hidden][data-right-panel-retained] { display: inline-flex !important; }
+}
+.lh-right-panel[data-right-panel-motion] {
+	overflow: hidden;
+	transition-property: width, margin, opacity;
+	transition-duration: 200ms;
+	transition-timing-function: var(--default-transition-timing-function);
+}
+.lh-right-panel[hidden]:not([data-right-panel-motion]), [data-right-panel-reveal][hidden]:not([data-right-panel-motion]) {
+	visibility: hidden;
+}
+.lh-right-panel[hidden] {
+	overflow: hidden;
+	width: 0;
+	margin-left: -1px;
+	opacity: 0;
+	pointer-events: none;
+}
+[data-right-panel-reveal][data-right-panel-motion] {
+	display: inline-flex;
+	overflow: hidden;
+	transition-property: width, margin, opacity, color, background-color;
+	transition-duration: 200ms;
+	transition-timing-function: var(--default-transition-timing-function);
+}
+[data-right-panel-reveal][hidden] {
+	width: 0;
+	margin-left: -0.75rem;
+	margin-right: 0;
+	padding-inline: 0;
+	opacity: 0;
+	pointer-events: none;
+}
+[data-right-panel-reveal].lh-wco-reveal[hidden] {
+	margin-left: auto;
+	margin-right: -0.5rem;
+}
+.lh-electron [data-right-panel-header] > header {
 	padding-right: calc(0.75rem + var(--lh-wco-right, 0px));
 }
-.lh-electron .lh-wco-floating {
-	right: calc(0.5rem + var(--lh-wco-right, 0px));
-	max-width: max(0px, calc(100% - 5.5rem - var(--lh-wco-right, 0px)));
+/* A visible main-column reveal means the companion is absent and the
+   header reaches the window edge. Reserve the full overlay immediately,
+   including the commit before the ResizeObserver updates a former split. */
+.lh-electron header.lh-wco-gutter:has(> [data-right-panel-reveal]:not([hidden])) {
+	padding-right: calc(0.75rem + var(--lh-wco-right, 0px));
+}
+/* Normally the top-bar contents participate directly in the standard flex
+   row. When the companion reveal is shown, give the rest of the chrome a
+   bounded horizontal rail so its fixed controls cannot push the reveal
+   outside the window. Overflow remains scrollable, rather than losing
+   access to the plan, rename or top-bar actions. */
+header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
+	display: flex;
+	flex: 1 1 0%;
+	min-width: 0;
+	align-items: center;
+	gap: 0.75rem;
+	height: 100%;
+	overflow-x: auto;
+	overscroll-behavior-x: contain;
+	scrollbar-width: thin;
+}
+/* Scrollbar and nonbutton portions of the genuinely overflowing rail are
+   interactive in Electron too; the ordinary blank drag strip is unchanged. */
+.lh-electron .lh-drag:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow][data-top-bar-overflow] {
+	-webkit-app-region: no-drag;
+}
+.lh-wco-floating {
+	right: calc(0.5rem + var(--lh-wco-right, 0px) + var(--lh-panel-reveal-offset, 0px));
+	max-width: max(0px, calc(100% - 5.5rem - var(--lh-wco-right, 0px) - var(--lh-panel-reveal-offset, 0px)));
+}
+/* The reveal control is a flex child, not an absolutely positioned rail.
+   Its own opaque positioned hitbox paints above the Home chrome rail: the
+   graph's deliberately non-wrapping row can overflow its cap at high zoom. */
+.lh-wco-reveal {
+	margin-right: var(--lh-wco-right, 0px);
 }
 
 /* A closed graph rail starts below the floating toggle/native lights band.
    Like the existing light gutter, its physical clearance survives desktop zoom. */
 .lh-electron[data-lh-platform="darwin"] .lh-plugin-graph-closed {
 	top: max(2.75rem, calc(44px / var(--lh-zoom)));
+}
+
+/* The chrome-less Home keeps its existing graph/chain controls beside the
+   main header's reveal button, not underneath it. Reserve nothing when empty. */
+[data-page-frame]:has([data-right-panel-reveal]:not([hidden])) [data-graph-right-chrome] {
+	--lh-panel-reveal-offset: 3rem;
+}
+
+/* A chrome-less Home/Draft cover reaches the window drag band. Its pinned
+   close must clear the native overlay when the companion is absent, and
+   leave the floating reveal its own hit target. During explicit Show the
+   companion becomes eligible before its width expands from zero. Keep
+   both reservations through the motion (including the collapsing reveal)
+   to avoid jumping the X into native controls at the start. Ordinary session
+   covers start below the titlebar; a settled companion owns the right edge. */
+[data-page-frame]:has(> [data-right-panel]:is([hidden], [data-right-panel-motion])):has(.lh-wco-reveal) [data-page-surface-corner-close] {
+	right: calc(0.5rem + var(--lh-wco-right, 0px) + var(--lh-panel-reveal-offset, 0px));
+}
+[data-page-frame]:has(.lh-wco-reveal:is(:not([hidden]), [data-right-panel-motion])) [data-page-surface-corner-close] {
+	--lh-panel-reveal-offset: 3rem;
 }
 
 /* Plugin action lists scroll without adding visible chrome to the graph rail. */
@@ -842,10 +1036,12 @@ body {
 	display: none;
 }
 
-/* Runtime font contracts: Appearance overrides the reading family and,
-   independently, whether titles use serif or the reading family. Non-inline
-   utilities read these vars; Source Sans 3 remains the default/loading face. */
+/* Runtime font contracts: the theme (or its style) may set the UI and
+   reading families and, independently, whether titles use serif or the
+   reading family (docs/themes.md, Fonts). Non-inline utilities read these vars; JetBrains
+   Mono and Source Sans 3 remain the default/loading faces. */
 @theme {
+	--font-ui: var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace;
 	--font-prose: var(--font-sans3), ui-sans-serif, system-ui, sans-serif;
 	--font-title: "lh-cmu", serif;
 }
@@ -867,7 +1063,7 @@ body {
 }
 
 .lh-card-enter {
-	animation: lh-card-enter 120ms ease-out;
+	animation: lh-card-enter var(--lh-duration-120) ease-out;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -876,7 +1072,7 @@ body {
 	}
 }
 
-@keyframes study-hub-card-enter {
+@keyframes activities-card-enter {
 	0% {
 		opacity: 0;
 		transform: translateY(14px) scale(0.975);
@@ -887,17 +1083,17 @@ body {
 	}
 }
 
-.study-hub-card-enter {
-	animation: study-hub-card-enter 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+.activities-card-enter {
+	animation: activities-card-enter calc(var(--lh-duration) * 2.8) cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.study-hub-card-enter {
+	.activities-card-enter {
 		animation: none;
 	}
 }
 
-@keyframes study-hub-popover-enter {
+@keyframes activities-popover-enter {
 	0% {
 		opacity: 0;
 		transform: translateY(6px) scale(0.96);
@@ -908,13 +1104,13 @@ body {
 	}
 }
 
-.study-hub-popover-enter {
+.activities-popover-enter {
 	transform-origin: bottom left;
-	animation: study-hub-popover-enter 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+	animation: activities-popover-enter var(--lh-duration-180) cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.study-hub-popover-enter {
+	.activities-popover-enter {
 		animation: none;
 	}
 }
@@ -933,11 +1129,11 @@ body {
 .lh-source-highlight {
 	background-color: var(--accent);
 	outline: 1px solid var(--border);
-	border-radius: 0.25rem;
+	border-radius: var(--lh-radius-sm);
 }
 
 .sidebar-motion {
-	transition: width 200ms cubic-bezier(0.4, 0, 0.2, 1), margin 200ms cubic-bezier(0.4, 0, 0.2, 1), opacity 200ms cubic-bezier(0.4, 0, 0.2, 1);
+	transition: width var(--lh-duration-200) cubic-bezier(0.4, 0, 0.2, 1), margin var(--lh-duration-200) cubic-bezier(0.4, 0, 0.2, 1), opacity var(--lh-duration-200) cubic-bezier(0.4, 0, 0.2, 1);
 	will-change: width, margin, opacity;
 }
 
@@ -945,24 +1141,25 @@ body {
 	display: flex; height: 100%; align-items: center; justify-content: center;
 	font-size: 11px; font-weight: 500; text-transform: none; letter-spacing: normal;
 	color: var(--muted-foreground); cursor: pointer;
-	transition: background-color 150ms, color 150ms, box-shadow 150ms, transform 100ms;
+	transition: background-color var(--lh-duration), color var(--lh-duration), box-shadow var(--lh-duration), transform calc(var(--lh-duration) * 2 / 3);
 }
-.lh-segmented-item { border-radius: var(--radius-sm, 4px); padding: 0 0.5rem; }
+/* Nested radius: .lh-segmented's radius (0.5rem) minus its padding (0.125rem). */
+.lh-segmented-item { border-radius: var(--lh-radius-md-in2); padding: 0 0.5rem; }
 .lh-segmented-item:active { transform: scale(0.96); }
 .lh-segmented-item:hover { color: var(--foreground); background-color: color-mix(in srgb, var(--muted) 30%, transparent); }
 .lh-segmented-item[aria-checked="true"], .lh-segmented-item[aria-pressed="true"], .lh-segmented-item[data-active="true"] {
 	background-color: var(--accent); color: var(--foreground); font-weight: 600; box-shadow: 0 1px 2px rgb(0 0 0 / 0.05);
 }
 .lh-segmented {
-	display: flex; height: 1.75rem; align-items: center; border-radius: 0.5rem;
-	border: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+	display: flex; height: 1.75rem; align-items: center; border-radius: var(--lh-radius-md);
+	border: 1px solid var(--border);
 	background-color: color-mix(in srgb, var(--muted) 20%, transparent); padding: 0.125rem;
 }
 
 .lh-folder-collapse,
 .lh-folder-expand {
 	display: grid;
-	transition: grid-template-rows 180ms cubic-bezier(0.4, 0, 0.2, 1), opacity 180ms cubic-bezier(0.4, 0, 0.2, 1);
+	transition: grid-template-rows var(--lh-duration-180) cubic-bezier(0.4, 0, 0.2, 1), opacity var(--lh-duration-180) cubic-bezier(0.4, 0, 0.2, 1);
 }
 .lh-folder-collapse { grid-template-rows: 0fr; opacity: 0; pointer-events: none; }
 .lh-folder-expand { grid-template-rows: 1fr; opacity: 1; }
@@ -971,24 +1168,119 @@ body {
 	.lh-folder-collapse, .lh-folder-expand { transition: none; }
 }
 
+/* Default Lucide icons (stroke 2) read heavier than 400/500 UI text; thin
+   them. Icons with any other strokeWidth keep it; the base layer lets
+   Tailwind stroke-* utilities win too. */
+@layer base {
+	.lucide[stroke-width="2"] {
+		stroke-width: 1.75;
+	}
+}
+
+/* Horizontal edge fade, only on a side that has hidden content. CSS cannot
+   detect scroll position: the component sets data-fade-start / data-fade-end
+   on the scroller and removes them otherwise. */
+.lh-fade-x[data-fade-start="true"],
+.lh-fade-x[data-fade-end="true"] {
+	--lh-fade-start: black;
+	--lh-fade-end: black;
+	-webkit-mask: linear-gradient(90deg, var(--lh-fade-start), black 15% 85%, var(--lh-fade-end));
+	mask: linear-gradient(90deg, var(--lh-fade-start), black 15% 85%, var(--lh-fade-end));
+}
+.lh-fade-x[data-fade-start="true"] {
+	--lh-fade-start: transparent;
+}
+.lh-fade-x[data-fade-end="true"] {
+	--lh-fade-end: transparent;
+}
+
+/* Icon swap for action/state toggles: the incoming icon sharpens into place.
+   Applied via useIconSwap only after the state changes, so mount does not
+   animate. Key the icon by state so each change remounts and replays it. */
+@keyframes lh-icon-swap {
+	from {
+		filter: blur(4px);
+		opacity: 0;
+	}
+	to {
+		filter: blur(0);
+		opacity: 1;
+	}
+}
+
+.lh-icon-swap {
+	animation: lh-icon-swap var(--lh-duration-180) ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.lh-icon-swap {
+		animation: none;
+	}
+}
+
 /* Text pills: optical, not geometric, padding. The text side gets --px plus
    --edge, the room the round cap takes away; an icon side (data-icon) is
    concentric with the cap. --edge is r*(1-pi/4)*r/pill with r = pill/2,
    reduced so it never multiplies two lengths (invalid CSS in most engines).
-   Per element: set --pill (height); borderless pills set --bw to 0. */
+   Per element: set --pill (height); borderless pills set --bw to 0. The
+   corner is the style's --lh-radius-pill (Default: fully round, r = pill/2)
+   and --bw follows its --lh-border-width. */
 @layer components {
 	.lh-pill {
 		--pill: 1.75rem;
-		--r: calc(var(--pill) / 2);
 		--py: 0px;
 		--px: calc(var(--pill) / 3);
 		--edge: calc(var(--pill) * (1 - pi / 4) / 4);
-		--bw: 1px;
+		--bw: var(--lh-border-width);
 		height: var(--pill);
-		border-radius: var(--r);
+		border-radius: var(--lh-radius-pill);
 		padding: var(--py) calc(var(--px) + var(--edge) - var(--bw));
 	}
 	.lh-pill > svg { width: 1lh; height: 1lh; flex-shrink: 0; }
 	.lh-pill:is([data-icon="start"], [data-icon="both"]) { padding-inline-start: calc((var(--pill) - 1lh) / 2 - var(--bw)); }
 	.lh-pill:is([data-icon="end"], [data-icon="both"]) { padding-inline-end: calc((var(--pill) - 1lh) / 2 - var(--bw)); }
+}
+
+/* Surface roles (docs/themes.md): what kind of surface an element is, so a
+   theme style restyles every surface of one kind at once. A role owns the
+   background (with its translucency) and backdrop-filter, and for raised
+   and floating surfaces the elevation (--tw-shadow, so rings still compose; a
+   shadow-* utility on the element replaces it). Radius, border width, padding and
+   layout stay utilities on the element and win over the role.
+     .lh-surface-floating  chrome over content: toolbars, docks, floating pills
+     .lh-surface-raised    popovers, menus, dialog and modal shells
+     .lh-surface-subtle    tinted in-flow cards and rows
+     .lh-field             inset wells and input fields
+     .lh-scrim             dims the page behind a modal or an overlay pane
+   A style changes a role by setting its --lh-<role>-* variables (for
+   example under :root[data-style="…"]). Unset, each falls back to the
+   Default look, computed on the element so scoped color overrides apply.
+   lh/surface-roles keeps translucent card/popover/background fills and
+   backdrop-blur out of class lists. */
+@layer components {
+	.lh-surface-floating {
+		background-color: var(--lh-surface-floating-bg, color-mix(in oklab, var(--card) 85%, transparent));
+		-webkit-backdrop-filter: var(--lh-surface-floating-backdrop, blur(var(--lh-blur-sm)));
+		backdrop-filter: var(--lh-surface-floating-backdrop, blur(var(--lh-blur-sm)));
+		--tw-shadow: var(--lh-surface-floating-shadow, var(--lh-shadow-lg));
+		box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
+	}
+	.lh-surface-raised {
+		background-color: var(--lh-surface-raised-bg, var(--card));
+		-webkit-backdrop-filter: var(--lh-surface-raised-backdrop, none);
+		backdrop-filter: var(--lh-surface-raised-backdrop, none);
+		--tw-shadow: var(--lh-surface-raised-shadow, var(--lh-shadow-xl));
+		box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
+	}
+	.lh-surface-subtle {
+		background-color: var(--lh-surface-subtle-bg, color-mix(in oklab, var(--card) 60%, transparent));
+	}
+	.lh-field {
+		background-color: var(--lh-field-bg, color-mix(in oklab, var(--background) 60%, transparent));
+	}
+	.lh-scrim {
+		background-color: var(--lh-scrim-bg, color-mix(in oklab, var(--background) 80%, transparent));
+		-webkit-backdrop-filter: var(--lh-scrim-backdrop, none);
+		backdrop-filter: var(--lh-scrim-backdrop, none);
+	}
 }

@@ -303,7 +303,7 @@ function CriterionSection({
 	const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
 	const panelId = useId();
 	return (
-		<div data-testid={`graph-filter-${title.toLowerCase().replace(/\s+/g, "-")}`} className="border-t border-border/60 pt-1.5 first:border-t-0 first:pt-0">
+		<div data-testid={`graph-filter-${title.toLowerCase().replace(/\s+/g, "-")}`} className="border-t border-border pt-1.5 first:border-t-0 first:pt-0">
 			<button
 				type="button"
 				aria-expanded={open}
@@ -517,7 +517,7 @@ export function GraphFilterSection({
 						<button
 							type="button"
 							onClick={() => onRetry?.(n.list)}
-							className="rounded-md border px-1.5 py-0.5 text-foreground hover:bg-accent"
+							className="rounded-sm border px-1.5 py-0.5 text-foreground hover:bg-accent"
 						>
 							Retry
 						</button>
@@ -622,7 +622,7 @@ export function GraphFilterEmptyState({ onClear }: { onClear: () => void }) {
 			data-testid="graph-filter-empty-overlay"
 			className="pointer-events-none absolute inset-0 z-[5] flex items-center justify-center"
 		>
-			<div className="pointer-events-auto flex flex-col items-center gap-2 rounded-xl border bg-card/85 px-4 py-3 text-xs shadow-lg backdrop-blur">
+			<div className="pointer-events-auto flex flex-col items-center gap-2 rounded-xl border lh-surface-floating px-4 py-3 text-xs">
 				<p className="text-muted-foreground">No nodes match the current filters.</p>
 				<button type="button" onClick={onClear} className="rounded-md border px-2 py-1 text-foreground hover:bg-accent">
 					Clear filters

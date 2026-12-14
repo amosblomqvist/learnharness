@@ -13,7 +13,10 @@
  * records simply lack the new keys. `version` is a PRIVATE schema counter
  * for BREAKING shape changes only (field renamed / meaning changed) —
  * unrelated to the app release version. Migrations live in the adapter
- * (src/store/settings.ts), not here.
+ * (src/store/settings.ts), not here. v2 (theme wave, phase 2): the v1
+ * appearance look overrides fold into a "<Active> (custom)" theme
+ * (core/theme-migration.ts); reads never write, the first save persists,
+ * and a failed theme write keeps the v1 keys for the next read.
  *
  * Sanitizer contract (mirrors render-settings.ts discipline): whatever
  * arrives from disk or the network passes through sanitizeUserSettings
@@ -32,18 +35,19 @@ import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { CacheRetention } from "@earendil-works/pi-ai";
 import { AUTH_PROVIDER_KEYS } from "./auth-keys.ts";
 import { CLAUDE_CODE_PROVIDER } from "./contracts/claude-code.ts";
+import { ANTIGRAVITY_PROVIDER } from "./contracts/antigravity.ts";
 import type { ModelRole } from "../../config.ts";
 import type { ChatSettings } from "./contracts/chat.ts";
 import type { SyncProviderId } from "./contracts/sync.ts";
 import { isSearchEngineId, type SearchEngineId } from "./search.ts";
 import { isDictationLanguage, isDictationEngineId, isGroqDictationModel, type DictationEngineId, type DictationLanguage, type GroqDictationModel } from "./dictation.ts";
 import { parseFileAccessSettings, type FileAccessSettings } from "./file-access.ts";
-import { COLOR_OVERRIDE_KEYS, isThemeId, type AppearanceColorOverrides } from "./themes.ts";
+import { isThemeId } from "./themes.ts";
 import type { KeyAction } from "./keyboard.ts";
 
 /** The schema version this code understands. Bump ONLY for breaking shape
  *  changes (a field renamed/meaning changed); pure additions never bump. */
-export const CURRENT_SETTINGS_VERSION = 1;
+export const CURRENT_SETTINGS_VERSION = 2;
 
 /** The background-agent roles whose models the Agent settings expose.
  *  The conversation pair (prober/teacher) stays out — chat-controlled via
@@ -170,10 +174,15 @@ const PROVIDER_KEY_MISSING_TAIL = "key is set — add one in Settings → Provid
 /** The tail before the section was renamed; job records saved then still carry it. */
 const LEGACY_PROVIDER_KEY_MISSING_TAIL = "key is set — add one in Settings → Keys";
 const CLAUDE_CODE_UNAVAILABLE = "Claude Code is unavailable. Enable and set it up in Settings → Providers.";
+const ANTIGRAVITY_UNAVAILABLE = "Antigravity (ACP) is unavailable. Enable and set it up in Settings → Providers.";
 export function providerKeyMissing(provider: string, slots: ModelSlotName[]): ProviderKeyMissing {
 	const label = AUTH_PROVIDER_KEYS.find((p) => p.id === provider)?.label ?? provider;
 	return {
-		error: provider === CLAUDE_CODE_PROVIDER ? CLAUDE_CODE_UNAVAILABLE : `No ${label} ${PROVIDER_KEY_MISSING_TAIL}`,
+		error: provider === CLAUDE_CODE_PROVIDER
+			? CLAUDE_CODE_UNAVAILABLE
+			: provider === ANTIGRAVITY_PROVIDER
+				? ANTIGRAVITY_UNAVAILABLE
+				: `No ${label} ${PROVIDER_KEY_MISSING_TAIL}`,
 		code: PROVIDER_KEY_MISSING_CODE,
 		provider,
 		slots,
@@ -184,7 +193,7 @@ export function providerKeyMissing(provider: string, slots: ModelSlotName[]): Pr
  * scary-error) — the envelope's home module owns the string so the
  * writer and the matcher can never drift. */
 export function isProviderKeyRefusal(error: string | undefined): boolean {
-	return !!error && (error.endsWith(PROVIDER_KEY_MISSING_TAIL) || error.endsWith(LEGACY_PROVIDER_KEY_MISSING_TAIL) || error === CLAUDE_CODE_UNAVAILABLE);
+	return !!error && (error.endsWith(PROVIDER_KEY_MISSING_TAIL) || error.endsWith(LEGACY_PROVIDER_KEY_MISSING_TAIL) || error === CLAUDE_CODE_UNAVAILABLE || error === ANTIGRAVITY_UNAVAILABLE);
 }
 /** The typed throw for in-process seams (extraction pipeline) — the
  * ProviderKeyMissing sibling of ModelsNotConfiguredError: callers catch
@@ -344,8 +353,10 @@ export const ROLE_SLOT: Readonly<Record<ModelRole, ModelSlotName>> = {
 export interface GeneralSettings {
 	/** Automatic startup/24h update checks (default ON). Manual checks bypass this. */
 	autoUpdate?: boolean;
-	/** Study Hub access and navigation (default ON). */
-	studyHub?: boolean;
+	/** Activities access and navigation (default ON). */
+	activities?: boolean;
+	/** Community plugin ids the user keeps in the sidebar; absent ids appear in Activities. */
+	sidebarPlugins?: string[];
 	/** Session notes panel in chat (default ON). */
 	notes?: boolean;
 }
@@ -417,17 +428,6 @@ export interface AgentSettings {
 	fileAccess?: FileAccessSettings;
 }
 
-/** Markdown-rendering knobs — the bare-bones set (owner decision). */
-export interface MdRenderingSettings {
-	/** Heading font weight (100–900, default 900). CSS resolves the nearest
-	 *  available weight of the chosen font — no font introspection needed. */
-	headingWeight?: number;
-	/** Color for **bold** spans (default #ffffff). */
-	boldColor?: string | null;
-	/** Color for *italic* spans (default #ffffff). */
-	italicColor?: string | null;
-}
-
 /** The collapsible blocks whose starting state Appearance → Start expanded
  *  sets (`expandByDefault` is the factory value) and whose chat shortcut
  *  flips every block of the kind for the page load. The setting only adds
@@ -450,22 +450,11 @@ export interface AppearanceSettings {
 	 *  mode (dark/light) — the old `mode`/`lightBackground` keys are no
 	 *  longer read (theme wave, 2026-11-04). */
 	theme?: string;
-	/** The background override (null = the theme's). Kept at its pre-theme
-	 *  key so existing records keep their color. */
-	background?: string | null;
-	/** Per-color overrides on top of the theme (null/absent = the theme's).
-	 *  Preserved across theme switches. Bold/italic live in mdRendering. */
-	colors?: AppearanceColorOverrides;
-	/** The main reading font (everything that is Source Sans 3 today), by
-	 *  name — user-chosen from installed fonts. null = Source Sans 3. */
-	fontFamily?: string | null;
 	/** Reading font size in px (12–24, default 16). Headings render as
 	 *  multiples of this, so one knob scales the document coherently. */
 	proseFontSize?: number;
 	/** Permit normal font ligatures in code (including inline code and code editors). Default false; prose is unaffected. */
 	codeLigatures?: boolean;
-	/** Session names in CMU Serif (default true — today's look). */
-	sessionNameSerif?: boolean;
 	/** Session transcript maximum width in rem (TRANSCRIPT_WIDTH_MIN_REM–
 	 *  TRANSCRIPT_WIDTH_MAX_REM, even steps). Absent = Full (no cap). Caps
 	 *  everything in the transcript, centered; narrow windows keep the
@@ -476,7 +465,6 @@ export interface AppearanceSettings {
 	adaptiveQuestions?: boolean;
 	/** Single-line monospace rows in the session sidebar. Default false. */
 	compactSessionList?: boolean;
-	mdRendering?: MdRenderingSettings;
 	/** Which DISCLOSURES kinds start expanded; an absent kind takes its
 	 *  factory value. */
 	expandByDefault?: Partial<Record<DisclosureKind, boolean>>;
@@ -750,6 +738,8 @@ export interface UserSettings {
 	dictation?: DictationSettings;
 	/** Explicit app-wide opt-in; absent/invalid is off, including older records. */
 	claudeCode?: { enabled?: boolean };
+	/** Explicit app-wide opt-in for Antigravity ACP CLI; absent/invalid is off. */
+	antigravity?: { enabled?: boolean };
 	agent?: AgentSettings;
 	teaching?: TeachingSettings;
 	/** The strong/cheap/vision model slots (model slots wave, 2026-09-20). */
@@ -777,21 +767,12 @@ export interface FactorySettings {
 	dictation: Required<DictationSettings>;
 	appearance: {
 		theme: string;
-		background: string | null;
-		colors: AppearanceColorOverrides;
-		fontFamily: string | null;
 		proseFontSize: number;
 		codeLigatures: boolean;
-		sessionNameSerif: boolean;
 		/** null = Full (no transcript cap). */
 		transcriptMaxWidth: number | null;
 		adaptiveQuestions: boolean;
 		compactSessionList: boolean;
-		mdRendering: {
-			headingWeight: number;
-			boldColor: string | null;
-			italicColor: string | null;
-		};
 		expandByDefault: Record<DisclosureKind, boolean>;
 	};
 	graph: Required<Omit<GraphSettings, "topics">> & { topics: Required<TopicSettings> };
@@ -804,20 +785,15 @@ export interface FactorySettings {
 export const FACTORY_SETTINGS: FactorySettings = {
 	version: CURRENT_SETTINGS_VERSION,
 	agent: { workerRequestConcurrency: 8 },
-	general: { autoUpdate: true, studyHub: true, notes: true },
+	general: { autoUpdate: true, activities: true, sidebarPlugins: [], notes: true },
 	dictation: { engine: "deepgram", language: "en", customBaseUrl: "", customModel: "", groqModel: "whisper-large-v3-turbo" },
 	appearance: {
 		theme: "default",
-		background: null, // null = the active theme's background
-		colors: {}, // no overrides: every color is the theme's
-		fontFamily: null, // Source Sans 3
 		proseFontSize: 16,
 		codeLigatures: false,
-		sessionNameSerif: true,
 		transcriptMaxWidth: null, // Full
 		adaptiveQuestions: true,
 		compactSessionList: false,
-		mdRendering: { headingWeight: 900, boldColor: null, italicColor: null },
 		expandByDefault: Object.fromEntries(
 			DISCLOSURE_KINDS.map((kind) => [kind, DISCLOSURES[kind].expandByDefault]),
 		) as Record<DisclosureKind, boolean>,
@@ -857,12 +833,6 @@ export function isHexColor(value: string): boolean {
 
 /** Coerce an arbitrary hex-or-null field: null and valid hex pass through,
  *  anything else becomes null (the factory/per-mode default). */
-function sanitizeHexOrNull(value: unknown): string | null {
-	if (value === null) return null;
-	if (typeof value === "string" && isHexColor(value)) return value;
-	return null;
-}
-
 const boolOrDrop = (value: unknown): boolean | undefined =>
 	typeof value === "boolean" ? value : undefined;
 
@@ -870,8 +840,12 @@ function sanitizeGeneral(raw: Record<string, unknown>): GeneralSettings {
 	const out: GeneralSettings = {};
 	const autoUpdate = boolOrDrop(raw.autoUpdate);
 	if (autoUpdate !== undefined) out.autoUpdate = autoUpdate;
-	const studyHub = boolOrDrop(raw.studyHub);
-	if (studyHub !== undefined) out.studyHub = studyHub;
+	const activities = boolOrDrop(raw.activities) ?? boolOrDrop(raw.studyHub);
+	if (activities !== undefined) out.activities = activities;
+	if (Array.isArray(raw.sidebarPlugins)) {
+		const ids = raw.sidebarPlugins.filter((id): id is string => typeof id === "string" && id.length > 0);
+		out.sidebarPlugins = [...new Set(ids)];
+	}
 	const notes = boolOrDrop(raw.notes);
 	if (notes !== undefined) out.notes = notes;
 	return out;
@@ -1060,50 +1034,23 @@ function sanitizeAgent(raw: Record<string, unknown>): AgentSettings {
 	return out;
 }
 
-function sanitizeMdRendering(raw: unknown): MdRenderingSettings {
-	const out: MdRenderingSettings = {};
-	if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return out;
-	const r = raw as Record<string, unknown>;
-	if (typeof r.headingWeight === "number" && Number.isFinite(r.headingWeight)) {
-		out.headingWeight = clamp(Math.round(r.headingWeight), 100, 900);
-	}
-	if (r.boldColor !== undefined) out.boldColor = sanitizeHexOrNull(r.boldColor);
-	if (r.italicColor !== undefined) out.italicColor = sanitizeHexOrNull(r.italicColor);
-	return out;
-}
-
 function sanitizeAppearance(raw: Record<string, unknown>): AppearanceSettings {
 	const out: AppearanceSettings = {};
 	// Theme wave (2026-11-04): `mode`/`lightBackground` (light-mode wave)
 	// are no longer read — the theme declares the mode. Dropped here like
 	// the graph's dead rungs; the next appearance write flushes them.
 	if (isThemeId(raw.theme)) out.theme = raw.theme;
-	if (raw.background !== undefined) out.background = sanitizeHexOrNull(raw.background);
-	if (raw.colors !== null && typeof raw.colors === "object" && !Array.isArray(raw.colors)) {
-		const colors: AppearanceColorOverrides = {};
-		const c = raw.colors as Record<string, unknown>;
-		for (const key of COLOR_OVERRIDE_KEYS) {
-			if (c[key] !== undefined) colors[key] = sanitizeHexOrNull(c[key]);
-		}
-		out.colors = colors;
-	}
-	if (raw.fontFamily !== undefined) {
-		out.fontFamily = typeof raw.fontFamily === "string" && raw.fontFamily.trim() ? raw.fontFamily : null;
-	}
 	if (typeof raw.proseFontSize === "number" && Number.isFinite(raw.proseFontSize)) {
 		out.proseFontSize = clamp(Math.round(raw.proseFontSize), PROSE_FONT_MIN, PROSE_FONT_MAX);
 	}
 	const codeLigatures = boolOrDrop(raw.codeLigatures);
 	if (codeLigatures !== undefined) out.codeLigatures = codeLigatures;
-	const sessionNameSerif = boolOrDrop(raw.sessionNameSerif);
-	if (sessionNameSerif !== undefined) out.sessionNameSerif = sessionNameSerif;
 	// Invalid widths drop on read (= Full); the PUT parser rejects them.
 	if (isTranscriptMaxWidth(raw.transcriptMaxWidth)) out.transcriptMaxWidth = raw.transcriptMaxWidth;
 	const adaptiveQuestions = boolOrDrop(raw.adaptiveQuestions);
 	if (adaptiveQuestions !== undefined) out.adaptiveQuestions = adaptiveQuestions;
 	const compactSessionList = boolOrDrop(raw.compactSessionList);
 	if (compactSessionList !== undefined) out.compactSessionList = compactSessionList;
-	if (raw.mdRendering !== undefined) out.mdRendering = sanitizeMdRendering(raw.mdRendering);
 	if (raw.expandByDefault !== null && typeof raw.expandByDefault === "object" && !Array.isArray(raw.expandByDefault)) {
 		const stored = raw.expandByDefault as Record<string, unknown>;
 		const expandByDefault: NonNullable<AppearanceSettings["expandByDefault"]> = {};
@@ -1270,6 +1217,12 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 			...(typeof lastStyleId === "string" && lastStyleId.trim() ? { lastStyleId } : {}),
 			...(hiddenBuiltinStyles && hiddenBuiltinStyles.length > 0 ? { hiddenBuiltinStyles } : {}),
 		};
+	}
+	if (r.antigravity !== undefined) {
+		const raw = r.antigravity;
+		out.antigravity = raw !== null && typeof raw === "object" && !Array.isArray(raw)
+			&& typeof (raw as Record<string, unknown>).enabled === "boolean"
+			? { enabled: (raw as { enabled: boolean }).enabled } : {};
 	}
 	if (r.agent !== null && typeof r.agent === "object" && !Array.isArray(r.agent)) {
 		out.agent = sanitizeAgent(r.agent as Record<string, unknown>);

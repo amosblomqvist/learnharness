@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { stores } from "./stores.ts";
-import type { ChatStore, WorkspaceStore } from "../core/ports.ts";
+import type { ChatStore, PluginPageStore, WorkspaceStore } from "../core/ports.ts";
 import {
 	parseChatOrganizationAction,
 	type ChatDirectory,
@@ -12,9 +12,11 @@ import {
 	applyOrganizationAction,
 	chatKey,
 	workspaceKey,
+	pluginPageKey,
 	type ItemKey,
 	type OrganizationV2,
 } from "../core/organization.ts";
+import { readPluginPagesTolerant } from "./directory.ts";
 import type { OrganizationV2Store } from "../store/chat-organization.ts";
 
 export class ChatOrganizationInputError extends Error {}
@@ -31,6 +33,8 @@ export interface ChatDirectoryDeps {
 	/** Known workspaces join the shared folder rules (empty checks, subtree
 	 * archive/restore) even on this chat-only surface — risks R3/R4. */
 	workspaceStore: WorkspaceStore;
+	/** Plugin page entries join the shared folder rules too. */
+	pluginPageStore?: PluginPageStore;
 	organizationStore: OrganizationV2Store;
 }
 
@@ -116,6 +120,7 @@ export function createChatDirectory(deps: ChatDirectoryDeps) {
 		const itemKeys = new Set<ItemKey>([
 			...deps.chatStore.listChats().map((s) => chatKey(s.id)),
 			...deps.workspaceStore.list().workspaces.map((w) => workspaceKey(w.id)),
+			...readPluginPagesTolerant(deps.pluginPageStore).pages.map((p) => pluginPageKey(p.id)),
 		]);
 
 		let next: OrganizationV2;
@@ -153,6 +158,7 @@ export function createChatDirectory(deps: ChatDirectoryDeps) {
 export const chatDirectory = createChatDirectory({
 	chatStore: stores.chatStore,
 	workspaceStore: stores.workspaceStore,
+	pluginPageStore: stores.pluginPageStore,
 	organizationStore: stores.organizationV2Store,
 });
 

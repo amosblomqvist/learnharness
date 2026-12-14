@@ -14,6 +14,7 @@ const {
 	clampModelsLevels,
 	modelCatalog,
 	rolePinsFor,
+	toModelDto,
 	validateChatSettings,
 	validateModelsSettings,
 } = await import("../src/server/model-catalog.ts");
@@ -65,9 +66,8 @@ describe("the model catalog projection", () => {
 		assert.ok(glm, "glm-5.3-flash in catalog");
 		assert.deepEqual(glm!.supportedLevels, ["low", "high", "max"]);
 		assert.deepEqual(glm!.input, ["text", "image"]);
-		// pi's current glm price (pi 1.0.2 catalog refresh: cacheRead
-		// corrected 0.05 → 0.03; input/output unchanged since 0.87.1)
-		assert.deepEqual(glm!.cost, { input: 0.15, output: 0.5, cacheRead: 0.03, cacheWrite: 0 });
+		// pi's current glm price (pi 1.10.0 catalog refresh: 0.15/0.5/0.03 → 0.105/0.34/0.02)
+		assert.deepEqual(glm!.cost, { input: 0.105, output: 0.34, cacheRead: 0.02, cacheWrite: 0 });
 		// model slots wave: the providers surface + the resolved slot pins
 		const openrouter = providers.find((p) => p.id === "openrouter");
 		assert.ok(openrouter && openrouter.keyPresent, "openrouter federated (key pinned above)");
@@ -112,6 +112,19 @@ describe("the model catalog projection", () => {
 		// engine build from DEFAULT_THINKING_ORDER).
 		const bare = catalogDefaultsFor({ provider: "openrouter", id: "qwen/qwen3.8-flash" });
 		assert.deepEqual(bare, { model: { provider: "openrouter", id: "qwen/qwen3.8-flash" } });
+	});
+
+	it("ships GPT-6.3 Astra in both openai-codex and openai bundled catalogs (pi-ai 1.10.0)", () => {
+		for (const provider of ["openai-codex", "openai"] as const) {
+			const astra = piModels().getModel(provider, "gpt-6.3-astra");
+			assert.ok(astra, `${provider}:gpt-6.3-astra must exist in bundled catalog`);
+			assert.equal(astra!.name, "GPT-6.3 Astra");
+			assert.equal(astra!.reasoning, true);
+			assert.equal(astra!.api, provider === "openai-codex" ? "openai-codex-responses" : "openai-responses");
+			const dto = toModelDto(astra!);
+			assert.ok(dto.supportedLevels.includes("medium"), `${provider}:gpt-6.3-astra must support medium thinking`);
+			assert.ok(dto.supportedLevels.includes("high"), `${provider}:gpt-6.3-astra must support high thinking`);
+		}
 	});
 });
 

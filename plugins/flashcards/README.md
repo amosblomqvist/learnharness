@@ -4,7 +4,7 @@ A Core LearnHarness plugin: generate fact-recall cues from your graph or uploade
 
 ## Core plugin and source reference
 
-Enable Flashcards in **Settings → Core plugins**. The app supplies and updates its code;
+Enable Flashcards in **Settings → Plugins**. The app supplies and updates its code;
 its writable records live under `<learning data>/core-plugin-data/flashcards/`.
 This source project is reference material, not an installable Community copy:
 `flashcards` is a reserved Core ID even when the Core plugin is disabled or missing.

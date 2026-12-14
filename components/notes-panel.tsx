@@ -37,7 +37,7 @@ export function NotesPanel() {
 			aria-hidden={!visible}
 			inert={!visible}
 			style={{ width: visible ? width : 0 }}
-			className={`relative shrink-0 overflow-hidden ${mounted ? "transition-[width] duration-200" : ""}`}
+			className={`relative shrink-0 overflow-hidden ${mounted ? "transition-[width] duration-(--lh-duration-200)" : ""}`}
 		>
 			<div
 				role="separator"
@@ -109,11 +109,11 @@ export function NotesChip() {
 	return (
 		<div
 			className={cn(
-				"flex items-center shrink-0 overflow-hidden transition-[max-width,opacity,margin] duration-200 ease-in-out",
+				"flex items-center shrink-0 overflow-hidden transition-[max-width,opacity,margin] duration-(--lh-duration-200) ease-in-out",
 				visible ? "max-w-0 opacity-0 pointer-events-none -mr-1" : "max-w-36 opacity-100 mr-0",
 			)}
 		>
-			<div className="h-3.5 w-px bg-border/50 ml-2 mr-2 shrink-0" aria-hidden="true" />
+			<div className="h-3.5 w-px bg-border ml-2 mr-2 shrink-0" aria-hidden="true" />
 			<Hint label={visible ? "Close notes panel" : "Open notes panel"} side="bottom">
 				<button
 					type="button"
@@ -127,8 +127,8 @@ export function NotesChip() {
 					className={
 						"lh-no-drag lh-pill flex shrink-0 cursor-pointer items-center gap-1.5 border text-xs font-medium transition-colors focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none " +
 						(visible
-							? "border-border/90 bg-accent text-foreground shadow-xs font-medium"
-							: "border-border/80 text-muted-foreground hover:border-border hover:text-foreground hover:bg-muted/30")
+							? "border-border bg-accent text-foreground shadow-xs font-medium"
+							: "border-border text-muted-foreground hover:text-foreground hover:bg-muted/30")
 					}
 				>
 					<NotebookPenIcon className="text-muted-foreground/80" aria-hidden="true" />

@@ -18,6 +18,7 @@ import {
 	type ChatOrganization,
 	type ChatOrganizationAction,
 	type WorkspaceDirectoryEntry,
+	type PluginPageDirectoryEntry,
 	type ChatListItem,
 	type OrganizationActionV2 as OrganizationAction,
 	type OrganizationV2,
@@ -30,7 +31,7 @@ import { cn } from "@/lib/utils";
 export const CHAT_DRAG_TYPE = "application/x-learnharness-chat";
 
 export interface DraggedItemPayload {
-	kind: "chat" | "workspace" | "folder";
+	kind: "chat" | "workspace" | "plugin-page" | "folder";
 	id: string;
 	parentId: string | null;
 }
@@ -39,7 +40,7 @@ export type DropPosition = "inside" | "before" | "after" | "root";
 
 export interface DropTargetState {
 	id: string;
-	kind: "folder" | "chat" | "workspace" | "root";
+	kind: "folder" | "chat" | "workspace" | "plugin-page" | "root";
 	position: DropPosition;
 }
 
@@ -50,7 +51,7 @@ export interface OrganizationFeedback {
 }
 
 export interface MoveTargetItem {
-	kind: "chat" | "workspace" | "folder";
+	kind: "chat" | "workspace" | "plugin-page" | "folder";
 	id: string;
 	title: string;
 	parentId: string | null;
@@ -61,7 +62,7 @@ export interface MoveTargetItem {
 export function calculateDropPosition(
 	offsetY: number,
 	height: number,
-	kind: "folder" | "chat" | "workspace",
+	kind: "folder" | "chat" | "workspace" | "plugin-page",
 ): "before" | "after" | "inside" {
 	if (kind === "folder") {
 		if (offsetY < height * 0.25) return "before";
@@ -74,7 +75,22 @@ export function calculateDropPosition(
 export type SupportedOrganizationAction = OrganizationAction | ChatOrganizationAction;
 export interface SupportedOrganizationState {
 	organization: ChatOrganization | OrganizationV2;
-	chats: (ChatDirectoryItem | WorkspaceDirectoryEntry | ChatListItem)[];
+	chats: (ChatDirectoryItem | WorkspaceDirectoryEntry | PluginPageDirectoryEntry | ChatListItem)[];
+}
+
+type ListItemKind = "chat" | "workspace" | "plugin-page";
+
+function actionItemKind(action: { kind?: unknown }): ListItemKind {
+	return action.kind === "workspace" || action.kind === "plugin-page" ? action.kind : "chat";
+}
+
+function entryKindOf(item: { kind?: unknown }): ListItemKind {
+	return item.kind === "workspace" || item.kind === "plugin-page" ? item.kind : "chat";
+}
+
+function itemKindNoun(kind: ListItemKind): string {
+	if (kind === "workspace") return "workspace";
+	return kind === "plugin-page" ? "plugin page" : "session";
 }
 
 /**
@@ -104,9 +120,9 @@ export function computeUndoAction(
 				};
 			}
 			const item = previousState.chats.find((c) => c.id === action.id);
-			const itemKind = "kind" in action && action.kind === "workspace" ? "workspace" : "chat";
+			const itemKind = actionItemKind(action);
 			const placement = "placements" in previousState.organization
-				? (action.kind === "workspace" ? previousState.organization.placements[`workspace:${action.id}`] : previousState.organization.placements[`chat:${action.id}`] ?? previousState.organization.placements[action.id])
+				? (itemKind === "chat" ? previousState.organization.placements[`chat:${action.id}`] ?? previousState.organization.placements[action.id] : previousState.organization.placements[`${itemKind}:${action.id}`])
 				: chatPlacementOf(previousState.organization, action.id);
 			const oldParentId = (item && "folderId" in item ? item.folderId : undefined) ?? placement?.folderId ?? null;
 			const oldOrder = (item && "order" in item ? item.order : undefined) ?? placement?.order;
@@ -118,14 +134,14 @@ export function computeUndoAction(
 					parentId: oldParentId,
 					...(oldOrder !== undefined ? { targetOrder: oldOrder } : {}),
 				},
-				description: `Moved ${itemKind === "workspace" ? "workspace" : "session"} "${item?.title ?? action.id}"`,
+				description: `Moved ${itemKindNoun(itemKind)} "${item?.title ?? action.id}"`,
 			};
 		}
 		case "reorder-siblings":
 		case "reorder-mixed-siblings": {
 			if ("entries" in action && Array.isArray(action.entries)) {
 				const siblings = previousState.chats.filter((c) => ("folderId" in c ? c.folderId : null) === action.parentId);
-				const oldEntries: SiblingEntry[] = siblings.map((s) => ({ kind: ("kind" in s && s.kind === "workspace") ? "workspace" : "chat", id: s.id }));
+				const oldEntries: SiblingEntry[] = siblings.map((s) => ({ kind: entryKindOf(s), id: s.id }));
 				const undoAction: SupportedOrganizationAction =
 					action.action === "reorder-mixed-siblings"
 						? { action: "reorder-mixed-siblings", parentId: action.parentId, entries: oldEntries }
@@ -166,7 +182,7 @@ export function computeUndoAction(
 				};
 			}
 			const item = previousState.chats.find((c) => c.id === action.id);
-			const itemKind = "kind" in action && action.kind === "workspace" ? "workspace" : "chat";
+			const itemKind = actionItemKind(action);
 			return {
 				undoAction: {
 					action: "reorder",
@@ -174,7 +190,7 @@ export function computeUndoAction(
 					id: action.id,
 					targetOrder: (item && "order" in item ? item.order : undefined) ?? 0,
 				},
-				description: `Reordered ${itemKind === "workspace" ? "workspace" : "session"} "${item?.title ?? action.id}"`,
+				description: `Reordered ${itemKindNoun(itemKind)} "${item?.title ?? action.id}"`,
 			};
 		}
 		case "archive": {
@@ -192,9 +208,9 @@ export function computeUndoAction(
 				};
 			}
 			const item = previousState.chats.find((c) => c.id === action.id);
-			const itemKind = "kind" in action && action.kind === "workspace" ? "workspace" : "chat";
+			const itemKind = actionItemKind(action);
 			const placement = "placements" in previousState.organization
-				? (action.kind === "workspace" ? previousState.organization.placements[`workspace:${action.id}`] : previousState.organization.placements[`chat:${action.id}`] ?? previousState.organization.placements[action.id])
+				? (itemKind === "chat" ? previousState.organization.placements[`chat:${action.id}`] ?? previousState.organization.placements[action.id] : previousState.organization.placements[`${itemKind}:${action.id}`])
 				: chatPlacementOf(previousState.organization, action.id);
 			const oldParentId = (item && "folderId" in item ? item.folderId : undefined) ?? placement?.folderId ?? null;
 			return {
@@ -204,7 +220,7 @@ export function computeUndoAction(
 					id: action.id,
 					targetParentId: oldParentId,
 				},
-				description: `Archived ${itemKind === "workspace" ? "workspace" : "session"} "${item?.title ?? action.id}"`,
+				description: `Archived ${itemKindNoun(itemKind)} "${item?.title ?? action.id}"`,
 			};
 		}
 		case "restore": {
@@ -221,9 +237,9 @@ export function computeUndoAction(
 				};
 			}
 			const item = previousState.chats.find((c) => c.id === action.id);
-			const itemKind = "kind" in action && action.kind === "workspace" ? "workspace" : "chat";
+			const itemKind = actionItemKind(action);
 			const placement = "placements" in previousState.organization
-				? (action.kind === "workspace" ? previousState.organization.placements[`workspace:${action.id}`] : previousState.organization.placements[`chat:${action.id}`] ?? previousState.organization.placements[action.id])
+				? (itemKind === "chat" ? previousState.organization.placements[`chat:${action.id}`] ?? previousState.organization.placements[action.id] : previousState.organization.placements[`${itemKind}:${action.id}`])
 				: chatPlacementOf(previousState.organization, action.id);
 			const originalParentId = (item && "folderId" in item ? item.folderId : undefined) ?? placement?.folderId ?? null;
 			if (action.targetParentId !== undefined && action.targetParentId !== originalParentId) return null;
@@ -234,7 +250,7 @@ export function computeUndoAction(
 					kind: itemKind,
 					id: action.id,
 				},
-				description: `Restored ${itemKind === "workspace" ? "workspace" : "session"} "${item?.title ?? action.id}"`,
+				description: `Restored ${itemKindNoun(itemKind)} "${item?.title ?? action.id}"`,
 			};
 		}
 		case "rename-folder": {
@@ -257,11 +273,11 @@ export function computeUndoAction(
 
 /** Pure: helper to generate sibling move actions for keyboard/touch Move Up and Move Down. */
 export function getSiblingMoveAction(
-	kind: "chat" | "workspace" | "folder",
+	kind: "chat" | "workspace" | "plugin-page" | "folder",
 	id: string,
 	direction: "up" | "down",
 	organization: OrganizationV2 | ChatOrganization,
-	chats: readonly (ChatDirectoryItem | WorkspaceDirectoryEntry)[],
+	chats: readonly (ChatDirectoryItem | WorkspaceDirectoryEntry | PluginPageDirectoryEntry)[],
 ): OrganizationAction | ChatOrganizationAction | null {
 	if (kind === "folder") {
 		const target = organization.folders.find((f: ChatFolder) => f.id === id);
@@ -299,15 +315,15 @@ export function getSiblingMoveAction(
 	if (targetIdx < 0 || targetIdx >= siblings.length) return null;
 
 	const entries: SiblingEntry[] = siblings.map((s) => ({
-		kind: ("kind" in s && s.kind === "workspace" ? "workspace" : "chat") as "chat" | "workspace",
+		kind: entryKindOf(s),
 		id: s.id,
 	}));
 	const temp = entries[idx]!;
 	entries[idx] = entries[targetIdx]!;
 	entries[targetIdx] = temp;
 
-	const hasWorkspace = entries.some((e) => e.kind === "workspace");
-	if (hasWorkspace) {
+	const hasNonChat = entries.some((e) => e.kind !== "chat");
+	if (hasNonChat) {
 		return {
 			action: "reorder-siblings",
 			parentId,
@@ -333,7 +349,7 @@ export function setChatDragGhost(
 	const preview = document.createElement("div");
 	preview.dataset.chatDragPreview = "";
 	preview.className =
-		"pointer-events-none fixed z-50 flex w-max max-w-72 items-center gap-1.5 rounded-md border border-border/70 bg-card px-2.5 py-1.5 text-xs font-medium text-foreground shadow-lg";
+		"pointer-events-none fixed z-50 flex w-max max-w-72 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs font-medium text-foreground shadow-lg";
 	preview.style.left = `${event.clientX - 12}px`;
 	preview.style.top = `${event.clientY - 12}px`;
 	if (iconSvg) {
@@ -403,7 +419,7 @@ export function MoveDestinationBody({
 			aria-label={`${item.isRestore ? "Restore" : "Move"} ${item.kind === "folder" ? "folder" : "session"}`}
 			data-testid="move-destination-dialog"
 			onClick={(e) => e.stopPropagation()}
-			className="w-[28rem] max-w-[calc(100vw-2rem)] rounded-xl border bg-card p-5 shadow-xl"
+			className="w-[28rem] max-w-[calc(100vw-2rem)] rounded-xl border lh-surface-raised p-5"
 		>
 			<h2 className="text-sm font-semibold text-foreground">
 				{item.isRestore ? "Restore" : "Move"} {item.kind === "folder" ? "folder" : "session"}
@@ -414,7 +430,7 @@ export function MoveDestinationBody({
 
 			<div
 				data-testid="move-destination-list"
-				className="mt-4 max-h-60 overflow-y-auto rounded-lg border border-border/60 p-1 flex flex-col gap-0.5"
+				className="mt-4 max-h-60 overflow-y-auto rounded-lg border border-border p-1 flex flex-col gap-0.5"
 			>
 				<button
 					type="button"
@@ -544,7 +560,7 @@ export function MoveDestinationDialog({
 
 	return createPortal(
 		<div
-			className="fixed inset-0 z-50 flex items-center justify-center bg-background/80"
+			className="fixed inset-0 z-50 flex items-center justify-center lh-scrim"
 			{...backdropDismiss}
 		>
 			<MoveDestinationBody
@@ -576,7 +592,7 @@ export function DeleteFolderBody({
 			aria-label="Delete folder"
 			data-testid="delete-folder-dialog"
 			onClick={(e) => e.stopPropagation()}
-			className="w-[28rem] max-w-[calc(100vw-2rem)] rounded-xl border bg-card p-5 shadow-xl"
+			className="w-[28rem] max-w-[calc(100vw-2rem)] rounded-xl border lh-surface-raised p-5"
 		>
 			<h2 className="text-sm font-semibold text-destructive">Delete folder?</h2>
 			<div className="mt-1.5">
@@ -649,7 +665,7 @@ export function DeleteFolderDialog({
 
 	return createPortal(
 		<div
-			className="fixed inset-0 z-50 flex items-center justify-center bg-background/80"
+			className="fixed inset-0 z-50 flex items-center justify-center lh-scrim"
 			{...backdropDismiss}
 		>
 			<DeleteFolderBody folder={folder} onClose={onClose} onConfirm={onConfirm} />
@@ -678,7 +694,7 @@ export function OrganizationFeedbackToast({
 				"mx-3 mb-2 flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs shadow-md transition-all",
 				feedback.type === "error"
 					? "border-destructive/50 bg-destructive/10 text-destructive"
-					: "border-border/70 bg-card text-foreground",
+					: "border-border bg-card text-foreground",
 			)}
 		>
 			<div className="flex items-center gap-1.5 min-w-0 flex-1">

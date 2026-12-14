@@ -36,6 +36,7 @@ import {
 	KEYBOARD_ACTIONS,
 } from "@/src/core";
 import { pluginQuestionKeySuppressed, composingQuestionKey } from "./plugin-question-keys";
+import { closeFocusedRightPanel, cycleRightPanel, rightPanelOrigin } from "./right-panel-state";
 import { isDictationActive } from "@/components/dictation";
 import { dispatchFocusedPluginShortcut, hasLegacyInteractionForeground, isInteractionScopeEligible } from "@/components/plugin-input-focus";
 import { useSettingsDialog } from "@/components/settings/settings-dialog.tsx";
@@ -66,10 +67,22 @@ export function KeyboardShortcuts() {
 	useEffect(() => {
 		const onKeyDown = (e: KeyboardEvent) => {
 			if (pluginQuestionKeySuppressed(e) || composingQuestionKey(e)) return;
+			const panel = rightPanelOrigin(e.target);
+			if (panel && (panel.hidden || (e.target as Element).closest?.("[data-right-panel-entry][hidden]"))) return;
 			// Provider capture already suppressed native Tab without stopping
 			// target propagation. Keep the legacy unprovided fixture fallback.
 			if (e.key === "Tab") {
 				if (!controller) e.preventDefault();
+				if (panel) {
+					// The companion has its own bounded traversal, never the
+					// background page's text-field cycle. Preserve a focused
+					// host widget's explicit Shift+Tab thinking claim.
+					if (!e.metaKey && !e.altKey && !controller?.getEventOwner(e)) {
+						if (e.ctrlKey) cycleRightPanel(e.target, e.shiftKey, true);
+						else if (!e.shiftKey || !dispatchFocusedPluginShortcut("cycle-thinking", controller)) cycleRightPanel(e.target, e.shiftKey, false);
+					}
+					return;
+				}
 				if (e.shiftKey) {
 					if (!dispatchFocusedPluginShortcut("cycle-thinking", controller))
 						window.dispatchEvent(new CustomEvent("lh:kbd-cycle-thinking"));
@@ -88,6 +101,7 @@ export function KeyboardShortcuts() {
 				// The provider snapshots before leaf handlers. A closed/blocked
 				// original owner never exposes this fallback to the same event.
 				if (e.defaultPrevented || (controller ? controller.isEscapeOwned(e) : hasLegacyInteractionForeground(document))) return;
+				if (panel && closeFocusedRightPanel(e.target)) { e.preventDefault(); return; }
 				// THE ONE-ESC LAW (owner, keyboard round 2026-10-06): one
 				// Esc, one action, on the topmost active layer. Field-level
 				// handlers claim at their element (focus in a field: the
@@ -136,7 +150,12 @@ export function KeyboardShortcuts() {
 				case "cheat-sheet":
 					handlersRef.current.setCheatOpen(true);
 					break;
+				case "toggle-sidebar":
+				case "sessions-search":
+					window.dispatchEvent(new CustomEvent(kbdEventForAction(action)));
+					break;
 				case "toggle-why":
+					if (panel) break;
 					if (!window.dispatchEvent(new CustomEvent(kbdEventForAction(action), { cancelable: true }))) e.preventDefault();
 					break;
 				case "toggle-question-thread":
@@ -149,10 +168,11 @@ export function KeyboardShortcuts() {
 					// The mounted surface owns Find (session text / graph nodes).
 					// Claim Mod+F so Chromium's whole-window finder cannot open too.
 					e.preventDefault();
-					window.dispatchEvent(new CustomEvent(kbdEventForAction(action)));
+					if (!panel) window.dispatchEvent(new CustomEvent(kbdEventForAction(action)));
 					break;
 				default:
 					if (dispatchFocusedPluginShortcut(action, controller)) break;
+					if (panel) break;
 					// Core dictation is a background-page service, not a modal
 					// command. A foreground plugin gets its focused claim above.
 					if (action === "toggle-dictation" && !isInteractionScopeEligible(document.body, controller)) break;
@@ -182,10 +202,10 @@ function CheatSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
 		<HostDialog open={open} onClose={() => { onClose(); return "closed"; }} aria-labelledby={headingId}
 			backdropProps={{
 				"data-testid": "cheat-sheet",
-				className: "fixed inset-0 z-50 flex items-center justify-center bg-black/50",
+				className: "fixed inset-0 z-50 flex items-center justify-center lh-scrim",
 			}}
 			frame={<div
-				className="max-h-[80vh] w-full max-w-[36rem] overflow-y-auto overscroll-contain rounded-xl border bg-card p-5 shadow-lg"
+				className="max-h-[80vh] supports-[height:1dvh]:max-h-[80dvh] w-full max-w-[36rem] overflow-y-auto overscroll-contain rounded-xl border lh-surface-raised p-5 shadow-lg"
 				onClick={(e) => e.stopPropagation()}
 			/>}
 		>
