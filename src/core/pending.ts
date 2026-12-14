@@ -5,6 +5,8 @@
  * toolCallId. The server-side record scans (danglingQuestionOf over native
  * LhMessage[]) live in native-messages.ts.
  */
+import { translateEn, type Translate } from "./i18n.ts";
+
 interface UIMessage {
 	role?: string;
 	parts: Array<Record<string, unknown> & { type: string }>;
@@ -166,35 +168,41 @@ export function findPendingToolCall(messages: UIMessage[], authority?: string | 
  * now names the actual activity; chat.tsx gates it on `!pending` and
  * renders it as the quiet transcript shimmer.
  */
-const ACTIVITY_LABELS: Record<string, string> = {
-	read: "Reading a file…",
-	ls: "Listing a directory…",
-	find: "Finding files…",
-	grep: "Searching file contents…",
-	research: "Dispatching research…",
-	demo: "Building a demo…",
-	visual: "Making a visual…",
-	pdf: "Reading a PDF…",
-	plan_init: "Drawing up the plan…",
-	probe_done: "Concluding the assessment…",
-};
+/** The tool names that carry a dedicated activity label in the catalog
+ *  (`toolActivity.*`); every other tool falls back to `toolActivity.working`.
+ *  The EN values are verbatim mirrors of the pre-i18n labels — pinned by
+ *  stream-activity.test.ts and render-live-tool-card.test.tsx. */
+const ACTIVITY_TOOLS = new Set([
+	"read",
+	"ls",
+	"find",
+	"grep",
+	"research",
+	"demo",
+	"visual",
+	"pdf",
+	"plan_init",
+	"probe_done",
+]);
 
 /** The activity label for ONE running tool (owner, streaming round
  *  2026-10-01): the live tool-input card carries it inline — spinner +
  *  shimmered label on the card itself, replacing the retired transcript
  *  bottom line. Question tools are excluded here: their input-streaming
- *  part renders in the dock, never a live card. */
-export function toolActivityLabel(tool: string): string {
-	if ((QUESTION_TOOLS as readonly string[]).includes(tool)) return "Writing a question…";
-	return ACTIVITY_LABELS[tool] ?? "Working…";
+ *  part renders in the dock, never a live card. The optional translate
+ *  seam (the subscription-stream precedent) keeps the bare call on the
+ *  EN catalog — byte-identical to the pre-i18n labels. */
+export function toolActivityLabel(tool: string, translate: Translate = translateEn): string {
+	if ((QUESTION_TOOLS as readonly string[]).includes(tool)) return translate("toolActivity.question");
+	return translate(ACTIVITY_TOOLS.has(tool) ? `toolActivity.${tool}` : "toolActivity.working");
 }
 
-export function streamingToolActivity(messages: UIMessage[]): string | null {
+export function streamingToolActivity(messages: UIMessage[], translate: Translate = translateEn): string | null {
 	const last = messages.at(-1);
 	if (!last || last.role !== "assistant") return null;
 	for (const part of last.parts) {
 		if (isToolUIPart(part) && part.state === "input-streaming") {
-			return toolActivityLabel(part.type.slice("tool-".length));
+			return toolActivityLabel(part.type.slice("tool-".length), translate);
 		}
 	}
 	return null;

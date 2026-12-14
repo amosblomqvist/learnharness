@@ -3,7 +3,8 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { AUTH_FILE, PATHS } from "../../../config.ts";
-import { comparisonPath, guardSourcePath, isWithin, realSourcePath as realOrMissing, resolvePolicy, type ResolvedFileAccessPolicy } from "./file-access.ts";
+import { comparisonPath, getFileAccessI18n, guardSourcePath, isWithin, realSourcePath as realOrMissing, resolvePolicy, type ResolvedFileAccessPolicy } from "./file-access.ts";
+import { pluralForm } from "../../core/i18n.ts";
 
 /**
  * Shared plumbing for the learner-filesystem tools (ls / find / grep) —
@@ -179,8 +180,10 @@ function sourcePathCheck(home = os.homedir()): (absolute: string) => boolean {
 
 function checkedSourcePath(absolute: string, denied: (absolute: string) => boolean): string {
 	const refuse = () => {
+		// Composite per Q2/Q3 ruling: localize ONLY the prefix; the model-facing tail stays EN verbatim. The
+		// prefix leaf carries its load-bearing trailing space, so concatenation reproduces the source bytes exactly.
 		throw new Error(
-			`Access denied: ${absolute} is a protected location. Learner file tools cannot open it. ` +
+			getFileAccessI18n().translate("fileAccessErrors.protectedLocationPrefix", { absolute }) +
 			"Do not paste credentials or private transcripts into chat. Use another source or a manually reviewed, non-sensitive excerpt.",
 		);
 	};
@@ -205,15 +208,19 @@ export function resolveSourcePath(p?: string, policy?: ResolvedFileAccessPolicy)
  * restricted mode selects the union of available roots, never home. */
 export function sourceSearchRoots(p?: string, policy: ResolvedFileAccessPolicy = resolvePolicy()): { roots: string[]; notices: string[]; multiRoot: boolean } {
 	if (p || !policy.restricted) return { roots: [resolveSourcePath(p, policy)], notices: [], multiRoot: false };
-	const notices = policy.unavailable.length ? [`Skipped ${policy.unavailable.length} unavailable allowed folder(s). Check File access settings`] : [];
+	// Notices use CLDR plural categories (ruling 46: RU other == many verbatim; EN mirrors one literal across all
+	// four). Placeholder names differ per block ({count} vs {protectedRoots}) exactly as cataloged.
+	const { locale, translate } = getFileAccessI18n();
+	const unavailableCount = policy.unavailable.length;
+	const notices = unavailableCount ? [translate(`fileAccessErrors.noticesUnavailable.${pluralForm(locale, unavailableCount)}`, { count: unavailableCount })] : [];
 	const roots: string[] = [];
 	let protectedRoots = 0;
 	for (const folder of policy.folders) {
 		try { roots.push(resolveSourcePath(folder, policy)); }
 		catch { protectedRoots++; }
 	}
-	if (protectedRoots) notices.push(`Skipped ${protectedRoots} protected allowed folder(s); sensitive-location denials cannot be overridden`);
-	if (!roots.length) throw new Error("Access denied: no accessible allowed folders. Add or repair folders in Settings → Agent → Tools → File access.");
+	if (protectedRoots) notices.push(translate(`fileAccessErrors.noticesProtected.${pluralForm(locale, protectedRoots)}`, { protectedRoots }));
+	if (!roots.length) throw new Error(translate("fileAccessErrors.noAccessibleFolders"));
 	return { roots, notices, multiRoot: true };
 }
 

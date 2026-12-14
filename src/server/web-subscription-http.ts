@@ -1,5 +1,6 @@
 import { NATIVE_SUBSCRIPTIONS } from "../core/contracts/subscriptions.ts";
 import { subscriptionRequestOrigin } from "./desktop-access.ts";
+import { serverLocale, serverTranslate } from "./i18n.ts";
 import { webSubscriptionOwner, webSubscriptionsEnabled, webSubscriptionStatus } from "./web-subscriptions.ts";
 
 // Lives in desktop-access.ts so proxy.ts can share it without loading the
@@ -15,6 +16,10 @@ function authorized(request: Request): boolean {
 	return request.method === "GET" ? !supplied || supplied === origin : supplied === origin;
 }
 function error(message: string, status: number) { return Response.json({ error: message }, { status, headers: HEADERS }); }
+// The controls-route bodies stay EN-only by design: the web client throws its
+// own message on a non-ok response (it never reads these bodies), and every
+// UI call site replaces that with catalog-rendered text, so these raw strings
+// are invisible to the learner. Documented in tests/subscription-browser-i18n.test.ts.
 export async function subscriptionControlsResponse(request: Request): Promise<Response> {
 	if (!webSubscriptionsEnabled()) return error("Web subscription controls are unavailable in desktop-owned mode.", 404);
 	if (!authorized(request)) return error("Subscription controls require a same-origin LearnHarness request.", 403);
@@ -48,14 +53,21 @@ export async function subscriptionControlsResponse(request: Request): Promise<Re
 	}
 }
 /** One-use same-origin navigation. Full provider authorization URLs go only to
- * a top-level browser redirect, never status JSON, the SSE bus or application JS. */
+ * a top-level browser redirect, never status JSON, the SSE bus or application JS.
+ * The error bodies ARE learner-visible (the sign-in tab renders them raw), so
+ * they translate per request from the settings record (variant A): a language
+ * switch needs no restart, and the tab shows the language current when it
+ * loads. The 410 reuses settings.subscriptions.errors.interaction — the SAME
+ * leaf the Electron owner mirror renders (one string, one translation). */
 export async function subscriptionBrowserResponse(request: Request): Promise<Response> {
-	if (!webSubscriptionsEnabled()) return error("Unavailable.", 404);
+	const locale = serverLocale();
+	const t = (key: string) => serverTranslate(locale, key);
+	if (!webSubscriptionsEnabled()) return error(t("subscriptionBrowser.unavailable"), 404);
 	const origin = subscriptionRequestOrigin(request);
-	if (!origin || (request.method === "POST" ? !authorized(request) : request.headers.get("sec-fetch-site") !== "same-origin")) return error("Open sign-in from LearnHarness.", 403);
+	if (!origin || (request.method === "POST" ? !authorized(request) : request.headers.get("sec-fetch-site") !== "same-origin")) return error(t("subscriptionBrowser.openFromLearnHarness"), 403);
 	const id = new URL(request.url).searchParams.get("id");
-	if (!id || !/^[0-9a-f-]{36}$/.test(id)) return error("This sign-in action is no longer available.", 410);
+	if (!id || !/^[0-9a-f-]{36}$/.test(id)) return error(t("settings.subscriptions.errors.interaction"), 410);
 	const target = await webSubscriptionOwner().takeBrowserAction(id, origin);
-	if (!target) return error("This sign-in action is no longer available.", 410);
+	if (!target) return error(t("settings.subscriptions.errors.interaction"), 410);
 	return new Response(null, { status: 303, headers: { ...HEADERS, Location: target } });
 }

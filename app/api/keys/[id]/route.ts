@@ -18,18 +18,17 @@
  * An unreadable or corrupt auth.json fails both methods with a 500 and
  * leaves the file untouched (issue #523): no write starts from {}.
  */
-import { AuthStorageError, isWritableAuthKey, deleteKey, saveKey } from "@/src/server";
+import { AuthStorageError, isWritableAuthKey, deleteKey, saveKey, serverLocale, serverTranslateFor } from "@/src/server";
 
 export const dynamic = "force-dynamic";
-
-const STORAGE_ERROR = "Authorization storage is unavailable. No changes were saved.";
 
 type Params = { params: Promise<{ id: string }> };
 
 export async function PUT(req: Request, { params }: Params) {
+	const t = serverTranslateFor(serverLocale());
 	const { id } = await params;
 	if (!isWritableAuthKey(id)) {
-		return Response.json({ error: `unknown key "${id}"` }, { status: 404 });
+		return Response.json({ error: t("credentialStorageErrors.unknownKey", { id }) }, { status: 404 });
 	}
 	let body: unknown;
 	try {
@@ -46,19 +45,20 @@ export async function PUT(req: Request, { params }: Params) {
 		return Response.json({ status: result.status });
 	} catch (error) {
 		if (!(error instanceof AuthStorageError)) throw error;
-		return Response.json({ error: STORAGE_ERROR }, { status: 500 });
+		return Response.json({ error: t("credentialStorageErrors.storageUnavailable") }, { status: 500 });
 	}
 }
 
 export async function DELETE(_req: Request, { params }: Params) {
+	const t = serverTranslateFor(serverLocale());
 	const { id } = await params;
 	if (!isWritableAuthKey(id)) {
-		return Response.json({ error: `unknown key "${id}"` }, { status: 404 });
+		return Response.json({ error: t("credentialStorageErrors.unknownKey", { id }) }, { status: 404 });
 	}
 	try {
 		return Response.json({ status: deleteKey(id) });
 	} catch (error) {
 		if (!(error instanceof AuthStorageError)) throw error;
-		return Response.json({ error: STORAGE_ERROR }, { status: 500 });
+		return Response.json({ error: t("credentialStorageErrors.storageUnavailable") }, { status: 500 });
 	}
 }

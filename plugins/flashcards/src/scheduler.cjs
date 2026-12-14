@@ -10,22 +10,34 @@ const W = Object.freeze([
 ]);
 const MINUTE = 60000;
 const DAY = 86400000;
+// i18n seam (inc-14-base Option A): local EN fallback so pre-i18n pins stay byte-green.
+const enDefault = (key) => {
+	const templates = {
+		'epochTimestamp': 'Expected a finite epoch-millisecond timestamp',
+		'dayStartInteger': 'dayStart must be an integer from 0 to 23',
+		'retentionInterval': 'retention must be in (0, 1]',
+		'learningStepsArrays': 'Learning steps must be arrays of positive minutes',
+		'ratingRange': 'rating must be 1–4',
+		'invalidScheduleState': 'Invalid schedule state',
+	};
+	return templates[key.replace(/^scheduler\./, '')] ?? key;
+};
 const clamp = (v, min, max) => Math.min(Math.max(v, min), max);
 const round8 = (v) => +v.toFixed(8);
 const DECAY = -W[20];
 const FACTOR = round8(Math.exp(Math.pow(DECAY, -1) * Math.log(0.9)) - 1);
 
-function timestamp(now) {
+function timestamp(now, t = enDefault) {
   if (!Number.isFinite(now) || !Number.isFinite(new Date(now).getTime())) {
-    throw new RangeError('Expected a finite epoch-millisecond timestamp');
+    throw new RangeError(t('scheduler.epochTimestamp'));
   }
   return now;
 }
 
-function dayBounds(now, startHour = 4) {
-  timestamp(now);
+function dayBounds(now, startHour = 4, t = enDefault) {
+  timestamp(now, t);
   if (!Number.isInteger(startHour) || startHour < 0 || startHour > 23) {
-    throw new RangeError('dayStart must be an integer from 0 to 23');
+    throw new RangeError(t('scheduler.dayStartInteger'));
   }
   const start = new Date(now);
   start.setHours(startHour, 0, 0, 0);
@@ -39,38 +51,38 @@ function dayBounds(now, startHour = 4) {
   return { start: +start, end: +end };
 }
 
-function studyDay(now, startHour = 4) {
-  const date = new Date(dayBounds(now, startHour).start);
+function studyDay(now, startHour = 4, t = enDefault) {
+  const date = new Date(dayBounds(now, startHour, t).start);
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
-function ordinal(now, startHour) {
-  const date = new Date(dayBounds(now, startHour).start);
+function ordinal(now, startHour, t = enDefault) {
+  const date = new Date(dayBounds(now, startHour, t).start);
   return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / DAY;
 }
 
-function reviewDue(now, days, dayStart) {
-  const date = new Date(dayBounds(now, dayStart).start);
+function reviewDue(now, days, dayStart, t = enDefault) {
+  const date = new Date(dayBounds(now, dayStart, t).start);
   date.setDate(date.getDate() + days);
   // Restore the requested rollover even if the starting date crossed a DST gap.
   date.setHours(dayStart, 0, 0, 0);
   return +date;
 }
 
-function settingsFor(settings) {
+function settingsFor(settings, t = enDefault) {
   const retention = settings.retention ?? 0.9;
   if (!Number.isFinite(retention) || retention <= 0 || retention > 1) {
-    throw new RangeError('retention must be in (0, 1]');
+    throw new RangeError(t('scheduler.retentionInterval'));
   }
   const learningSteps = settings.learningSteps ?? [1, 10];
   const relearningSteps = settings.relearningSteps ?? [10];
   for (const steps of [learningSteps, relearningSteps]) {
     if (!Array.isArray(steps) || steps.some((step) => !Number.isFinite(step) || step <= 0)) {
-      throw new RangeError('Learning steps must be arrays of positive minutes');
+      throw new RangeError(t('scheduler.learningStepsArrays'));
     }
   }
   const dayStart = settings.dayStart ?? 4;
-  dayBounds(0, dayStart);
+  dayBounds(0, dayStart, t);
   return {
     learningSteps, relearningSteps, dayStart,
     modifier: round8((Math.pow(retention, 1 / DECAY) - 1) / FACTOR),
@@ -132,7 +144,7 @@ function learningInfo(schedule, rating, settings) {
   return { minutes: 0, step: 0 };
 }
 
-function applySteps(next, previous, rating, now, settings) {
+function applySteps(next, previous, rating, now, settings, t = enDefault) {
   const { minutes, step } = learningInfo(previous, rating, settings);
   if (minutes > 0) {
     next.learning_steps = step;
@@ -143,17 +155,17 @@ function applySteps(next, previous, rating, now, settings) {
     next.learning_steps = 0;
     next.state = 2;
     next.scheduled_days = interval(next.stability, settings);
-    next.due = reviewDue(now, next.scheduled_days, settings.dayStart);
+    next.due = reviewDue(now, next.scheduled_days, settings.dayStart, t);
   }
 }
 
-function rate(schedule, rating, now = Date.now(), settings = {}) {
-  timestamp(now);
-  if (!Number.isInteger(rating) || rating < 1 || rating > 4) throw new RangeError('rating must be 1–4');
+function rate(schedule, rating, now = Date.now(), settings = {}, t = enDefault) {
+  timestamp(now, t);
+  if (!Number.isInteger(rating) || rating < 1 || rating > 4) throw new RangeError(t('scheduler.ratingRange'));
   if (!schedule || !Number.isInteger(schedule.state) || schedule.state < 0 || schedule.state > 3) {
-    throw new RangeError('Invalid schedule state');
+    throw new RangeError(t('scheduler.invalidScheduleState'));
   }
-  const options = settingsFor(settings);
+  const options = settingsFor(settings, t);
   const steps = schedule.state === 2 || schedule.state === 3
     ? options.relearningSteps : options.learningSteps;
   if (steps.length && schedule.learning_steps >= steps.length) {
@@ -161,7 +173,7 @@ function rate(schedule, rating, now = Date.now(), settings = {}) {
     schedule = { ...schedule, learning_steps: steps.length - 1 };
   }
   const elapsed = schedule.state === 0 || schedule.last_review == null ? 0 :
-    Math.max(0, ordinal(now, options.dayStart) - ordinal(schedule.last_review, options.dayStart));
+    Math.max(0, ordinal(now, options.dayStart, t) - ordinal(schedule.last_review, options.dayStart, t));
   const next = { ...schedule, elapsed_days: elapsed, reps: schedule.reps + 1, last_review: now };
   if (schedule.state === 0) {
     next.stability = Math.max(W[rating - 1], 0.1);
@@ -173,7 +185,7 @@ function rate(schedule, rating, now = Date.now(), settings = {}) {
   }
   if (schedule.state !== 2 || rating === 1) {
     if (schedule.state === 2) next.lapses += 1;
-    applySteps(next, schedule, rating, now, options);
+    applySteps(next, schedule, rating, now, options, t);
   } else {
     // Compute all passing intervals together to preserve the reference ordering.
     const hard = Math.min(interval(reviewStability(schedule, 2, elapsed), options),
@@ -183,15 +195,15 @@ function rate(schedule, rating, now = Date.now(), settings = {}) {
     next.scheduled_days = { 2: hard, 3: good, 4: easy }[rating];
     next.state = 2;
     next.learning_steps = 0;
-    next.due = reviewDue(now, next.scheduled_days, options.dayStart);
+    next.due = reviewDue(now, next.scheduled_days, options.dayStart, t);
   }
-  if (next.state === 2) next.dueDay = studyDay(next.due, options.dayStart);
+  if (next.state === 2) next.dueDay = studyDay(next.due, options.dayStart, t);
   else delete next.dueDay;
   return next;
 }
 
-function preview(schedule, now = Date.now(), settings = {}) {
-  return Object.fromEntries([1, 2, 3, 4].map((rating) => [rating, rate(schedule, rating, now, settings)]));
+function preview(schedule, now = Date.now(), settings = {}, t = enDefault) {
+  return Object.fromEntries([1, 2, 3, 4].map((rating) => [rating, rate(schedule, rating, now, settings, t)]));
 }
 
 function chooseCue(cues, random = Math.random) {
@@ -206,8 +218,8 @@ function chooseCue(cues, random = Math.random) {
   return cues[cues.length - 1];
 }
 
-function isDue(schedule, now = Date.now(), startHour = 4) {
-  const today = studyDay(now, startHour);
+function isDue(schedule, now = Date.now(), startHour = 4, t = enDefault) {
+  const today = studyDay(now, startHour, t);
   // Logical review dates survive timezone and rollover-setting changes. Older
   // schedules without dueDay retain their original epoch cutoff until graded.
   if (schedule.state === 2 && schedule.dueDay) return today >= schedule.dueDay;

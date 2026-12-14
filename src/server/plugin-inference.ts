@@ -13,6 +13,7 @@ import type { PluginInference, PluginInferenceOptions, PluginInferenceRequest } 
 import type { ModelCatalogResponse } from "../core/contracts/models.ts";
 import { NATIVE_SUBSCRIPTIONS } from "../core/contracts/subscriptions.ts";
 import { providerKeyMissing } from "../core/settings.ts";
+import { serverLocale, serverTranslateFor } from "./i18n.ts";
 import { validatePluginInferenceOptions as optionsFor } from "../core/plugin-validation.ts";
 import { captureRecordExtractAuthority } from "./record-lock.ts";
 import type { PluginStorageAuthority } from "../store/plugin-storage.ts";
@@ -106,7 +107,7 @@ export function createPluginInference(
 		const listing = await bounded(deps.catalog(), caller);
 		if (!listing.providers.some((p) => p.id === spec.provider)) throw new Error(`Unknown model provider: ${spec.provider}`);
 		if (!await bounded(deps.providerKeyPresent(spec.provider), caller)) {
-			const missing = providerKeyMissing(spec.provider, []);
+			const missing = providerKeyMissing(spec.provider, [], serverTranslateFor(serverLocale()));
 			throw Object.assign(new Error(missing.error), missing);
 		}
 		if (!listing.models.some((m) => m.provider === spec.provider && m.id === spec.id)) throw new Error(`Selected model unavailable in host catalog: ${spec.provider}/${spec.id}`);

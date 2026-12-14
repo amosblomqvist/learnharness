@@ -6,6 +6,7 @@ import { PageWidgetPin, useWidgetDocked, type DockablePageWidget } from "./docka
 import { PageSurfaceFrame, usePageSurfaceLayer } from "./page-surface-frame";
 import type { SurfaceBoundary } from "./plugin-surface-targets";
 import type { PluginSurfaceProps } from "@/src/core";
+import { clientTranslate } from "@/components/i18n";
 
 interface SurfaceRuntime {
 	signal: AbortSignal;
@@ -94,7 +95,7 @@ export function PluginSurface({ pluginId, viewId, title, background = "dimmed", 
 	useLayoutEffect(() => {
 		if (runtime.signal.aborted) return;
 		if (boundary.signal.aborted || !boundary.stack?.isConnected || !boundary.body.isConnected) {
-			runtime.report(new Error("Surface target is no longer active")); runtime.dispose(); return;
+			runtime.report(new Error(clientTranslate("pluginChromeMeta.surfaceTargetInactive"))); runtime.dispose(); return;
 		}
 		if (!layer.isTop || entered.current) return;
 		entered.current = true;

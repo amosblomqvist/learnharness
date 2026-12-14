@@ -2,6 +2,8 @@ import type { PluginFrontendContext } from "learnharness-plugin-api";
 import { captureBackground } from "./capture.ts";
 import { mountReference } from "./reference.ts";
 import type { Draft } from "./state.ts";
+import type { Translate } from "learnharness-plugin-api";
+import { enDefault } from "./i18n-defaults.ts";
 
 // Read the selected app palette, not the operating system's color preference.
 const colors = ["--background", "--foreground", "--muted-foreground", "--border", "--lh-ink-strong", "--lh-ink-italic",
@@ -16,6 +18,9 @@ export function appPalette(): { key: string; mode: "dark" | "light" } {
 /** Repaint only the saved original reference, never the current session input.
  * Offscreen mounts are temporary; the sheet's dimensions and camera stay fixed. */
 export async function recolorReference(draft: Draft, ctx: PluginFrontendContext, signal: AbortSignal): Promise<Pick<Draft, "background" | "backgroundColor">> {
+  // i18n seam: scope host-provided translations under this plugin's namespace prefix.
+  const hostT = typeof ctx?.t === 'function' ? ctx.t : undefined;
+  const tr = hostT ? (key: string, values?: Record<string, unknown>) => hostT('pluginDrawingPad.' + key, values) : enDefault;
   const root = document.createElement("div"); root.className = "drawing-pad-root";
   root.style.cssText = "position:fixed;inset:auto;left:-100000px;top:0;pointer-events:none";
   // The original was laid out inside the session page, whose reading rules
@@ -29,7 +34,7 @@ export async function recolorReference(draft: Draft, ctx: PluginFrontendContext,
     reference.style.width = `${draft.wrap ?? draft.width}px`; root.append(reference);
     mounted = mountReference(reference, ctx, draft.reference, signal);
     const captured = await captureBackground(reference, mounted.slots, draft.width, draft.height, backgroundColor, signal,
-      { width: draft.width, height: draft.height, pixelRatio: draft.pixelRatio });
+      { width: draft.width, height: draft.height, pixelRatio: draft.pixelRatio }, tr);
     return { background: captured.background, backgroundColor: captured.backgroundColor };
   } finally { mounted?.dispose(); root.remove(); }
 }

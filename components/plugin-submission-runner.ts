@@ -1,5 +1,6 @@
 import type { LhMessage, PluginSubmission, PluginSubmissionContext, PluginSubmissionInterceptor, PluginSubmissionTarget } from "../src/core/index.ts";
 import { copyPluginSubmissionHistory, copyPluginSubmissionTarget, preparePluginSubmission } from "../src/core/index.ts";
+import { translateEn, type Translate } from "./i18n";
 
 /** Captured registration identity, not just an interceptor ID. */
 export interface SubmissionInterceptorRegistration {
@@ -77,7 +78,7 @@ export class SubmissionAttempt {
 		const result = await abortable(callback(), this.signal);
 		this.check(); return result;
 	}
-	async prepare(input: PluginSubmission, messages: readonly LhMessage[]): Promise<PluginSubmission | null> {
+	async prepare(input: PluginSubmission, messages: readonly LhMessage[], t: Translate = translateEn): Promise<PluginSubmission | null> {
 		this.check();
 		let result = preparePluginSubmission(input, this.target);
 		const history = this.registrations.length ? copyPluginSubmissionHistory(messages) : [];
@@ -98,19 +99,21 @@ export class SubmissionAttempt {
 				open = false;
 				if (this.signal.aborted || !owner.isCurrent() || !this.current()) { this.cancel(); throw aborted(); }
 				owner.report(error); this.cancel();
-				throw new Error(`Could not prepare submission (${owner.pluginName}): ${error instanceof Error ? error.message : String(error)}. Your input has been kept.`);
+				throw new Error(`${t("submission.preparing")} (${owner.pluginName}): ${error instanceof Error ? error.message : String(error)}. ${t("submission.inputKept")}`);
 			}
 		}
 		this.check(); return result;
 	}
-	preparationFailure(error: unknown): Error {
+	preparationFailure(error: unknown, t: Translate = translateEn): Error {
 		const message = error instanceof Error ? error.message : String(error);
-		if (message.startsWith("Could not prepare submission (")) return error as Error;
+		const prefix = t("submission.preparing");
+		if (message.startsWith(`${prefix} (`)) return error as Error;
 		if (this.lastOwner) {
 			this.lastOwner.report(error);
-			return new Error(`Could not prepare submission (${this.lastOwner.pluginName}): ${message}. Your input has been kept.`);
+			return new Error(`${prefix} (${this.lastOwner.pluginName}): ${message}. ${t("submission.inputKept")}`);
 		}
-		return new Error(`${message}${message.includes("Your input has been kept.") ? "" : ". Your input has been kept."}`);
+		const kept = t("submission.inputKept");
+		return new Error(`${message}${message.includes(kept) ? "" : `. ${kept}`}`);
 	}
 	/** Freeze observer registration before the first POST. */
 	deliver() { this.check(); this.phase = "delivering"; this.changed(); }

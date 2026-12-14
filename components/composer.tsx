@@ -10,6 +10,7 @@ import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { useEnterSubmits } from "./enter-submits";
 import { LearnerImageStrip, useLearnerImageClipboard, type LearnerImageClipboard } from "./learner-image-clipboard";
 import type { CaptureClipboardSubmission } from "./plugin-submission-adapters";
+import { useT } from "@/components/i18n";
 
 /**
  * The chat composer — content row ONLY (the persistent rounded shell lives in
@@ -120,11 +121,11 @@ export function Composer({
 	canSend: canSendWithoutImages,
 	sendAllowed = true,
 	starting = false,
-	sendLabel = "Send",
+	sendLabel,
 	autoFocus,
 	inputRef,
 	onEscape,
-	placeholder = "Ask, answer, or steer the lesson…",
+	placeholder,
 	nextProblem = false,
 	onNext,
 	defaultDropTarget = true,
@@ -169,10 +170,12 @@ export function Composer({
 	/** Whether Enter from elsewhere on the page sends from this composer. */
 	mainAction?: boolean;
 }) {
+	const t = useT();
 	const controller = useOptionalInteractionLayers();
 	const local = useLearnerImageClipboard(clipboard === undefined && !starting);
 	const images = clipboard === false ? undefined : clipboard ?? local;
 	const canSend = sendAllowed && (canSendWithoutImages || !!images?.images.length);
+	const effectivePlaceholder = placeholder ?? t("composer.defaultPlaceholder");
 	const act = () => {
 		if (starting) return;
 		const action = enterAction({ busy, canSend, nextProblem });
@@ -231,7 +234,7 @@ export function Composer({
 						act();
 					}
 				}}
-				placeholder={placeholder}
+				placeholder={effectivePlaceholder}
 				autoFocus={autoFocus}
 				className="field-sizing-content lh-input max-h-48 min-h-10 flex-1 resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
 			/>
@@ -254,16 +257,16 @@ export function Composer({
 					<button
 						type="submit"
 						data-testid="next-problem-button"
-						aria-label="Next problem"
+						aria-label={t("composer.nextProblem")}
 						className="flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-[10px] bg-success px-4 font-ui text-xs font-medium uppercase tracking-wide text-background transition-colors hover:bg-success/85"
 					>
-						Next problem
+						{t("composer.nextProblem")}
 						<ArrowRightIcon className="size-4" />
 					</button>
 				) : (
 					<button
 						type="submit"
-						aria-label={busy && !canSend ? "Stop" : sendLabel}
+						aria-label={busy && !canSend ? t("composer.stop") : sendLabel ?? t("composer.send")}
 						disabled={starting || (!busy && !canSend)}
 						className={cn(
 							"flex size-10 shrink-0 items-center justify-center rounded-[10px] transition-colors",

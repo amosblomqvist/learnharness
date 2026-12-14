@@ -53,6 +53,10 @@ files:
   # were only unpacked because their packages were packed.
   - "!**/*"
   - electron/**/*
+  # Learner catalogs (i18n wave): electron main reads messages/<locale>.json
+  # at write time to localize ChatGPT error text. Bundled next to the shell
+  # so main.cjs resolves them via path.join(__dirname, "..", "messages").
+  - messages/**/*
   - package.json
   # Auto-update (Wave C, 2026-10-10): electron-updater + its runtime tree
   # re-included explicitly. The negation above excludes node_modules, and
@@ -125,11 +129,14 @@ mac:
     - target: zip
       arch:
         - arm64
-  # Locale trim (payload wave, 2026-09-24): English-only app — cuts
-  # every non-en .lproj from the frameworks (the STT/mic entitlements
-  # don't depend on locales). Revisit only if localization ever lands.
+  # Locale trim (payload wave, 2026-09-24; revisited by the i18n wave):
+  # keep en + ru .lproj/pak so --lang=ru can localize the native dialogs
+  # (Electron ships ru.pak with the Chromium file-dialog strings). The STT/
+  # mic entitlements don't depend on locales. Revisit only if the locale
+  # set ever changes (APP_LOCALES in src/core/i18n.ts + electron/ui-locale.cjs).
   electronLanguages:
     - en
+    - ru
   category: public.app-category.education
   # Laid for the STT milestone (researcher-verified): the TCC mic prompt
   # reads this string; macOS asks regardless of Electron's own handlers.

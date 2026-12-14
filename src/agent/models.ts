@@ -23,12 +23,14 @@ import { chatGPTStream } from "./chatgpt-stream.ts";
 import type { ChatGPTDispatchLifecycle } from "./chatgpt-request-cycle.ts";
 import { CLAUDE_CODE_API } from "./claude-code/constants.ts";
 import { createClaudeCodeProvider } from "./claude-code/provider.ts";
-import { streamClaudeCode, type ClaudeStreamOptions } from "./claude-code/stream.ts";
+import { claudeCodeStreamFor, streamClaudeCode, type ClaudeStreamOptions } from "./claude-code/stream.ts";
+import { CLAUDE_CODE_PROVIDER } from "../core/contracts/claude-code.ts";
 import { antigravityModel } from "./antigravity/catalog.ts";
 import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
 import { rejectAntigravityStream } from "./antigravity/provider.ts";
 import { nativeSubscriptionId, nativeSubscriptionModel } from "./subscription-bridge.ts";
 import { nativeSubscriptionStream } from "./subscription-stream.ts";
+import { type Translate } from "@/components/i18n";
 
 /** App identity is immutable and shared by Models and every native Agent.
  * Agent's default Pi attribution otherwise overrides the Models identity. */
@@ -227,7 +229,7 @@ function withGoogleSignatureGuard(
  *  key is resolved by pi-ai itself from the environment per request (the
  *  keys seam reflects file-saved keys into env), so the engine never
  *  hardcodes OpenRouter's. */
-export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (() => boolean) = true, lifecycle?: ChatGPTDispatchLifecycle, cacheRetention?: () => CacheRetention | undefined, assertDispatch?: () => void, sessionSignal?: AbortSignal, transportPolicy: DispatchTransportPolicy = "saved-binding"): PiEngine {
+export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (() => boolean) = true, lifecycle?: ChatGPTDispatchLifecycle, cacheRetention?: () => CacheRetention | undefined, assertDispatch?: () => void, sessionSignal?: AbortSignal, transportPolicy: DispatchTransportPolicy = "saved-binding", translate?: Translate): PiEngine {
 	// Subscription adapters can await again after Pi requests a stream. Use
 	// their transport's existing admission hook too, not just the worker gate.
 	const admission = assertDispatch ? {
@@ -318,7 +320,12 @@ export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (
 				);
 			}
 			const purpose = typeof background === "function" ? background : () => background;
-			const stream = spec.provider === "chatgpt" ? chatGPTStream(purpose, admission) : nativeId ? nativeSubscriptionStream(models.getProvider(nativeId)!, purpose, admission) : models.streamSimple.bind(models);
+			// claude-code streams through its OWN locale-keyed instance (the
+			// increment-10b throw-site seam): the module-level registered provider
+			// stays EN-default for every other caller, and piEngineForSpec runs per
+			// request, so the instance must be cached by translate identity to keep
+			// the live-process `owner` stable across requests.
+			const stream = spec.provider === "chatgpt" ? chatGPTStream(purpose, admission, translate) : spec.provider === CLAUDE_CODE_PROVIDER ? claudeCodeStreamFor(translate) : nativeId ? nativeSubscriptionStream(models.getProvider(nativeId)!, purpose, admission, translate) : models.streamSimple.bind(models);
 			// Direct Anthropic auth is resolved per request. Keep full replay: Pi's
 			// message-thread fingerprint does not include that rotating credential.
 			const wireModel = requestModel.provider === "anthropic" && requestModel.api === "anthropic-messages"

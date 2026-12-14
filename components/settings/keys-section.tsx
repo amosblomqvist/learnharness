@@ -7,12 +7,14 @@ import {
 	CUSTOM_MODEL_DEFAULT_MAX_TOKENS,
 	CUSTOM_PROVIDER,
 	normalizeBaseUrl,
+	pluralForm,
 	type AuthKeyStatus,
 	type AuthProviderInfo,
 	type CustomModel,
 	type CustomModelOverride,
 	type DictationEngineId,
 } from "@/src/core";
+import { useAppLocale, useT } from "@/components/i18n";
 import { Button } from "@/components/ui/button";
 import { SettingsGroup, ThinSelect } from "./controls.tsx";
 import { SubscriptionConnections } from "./subscription-connections.tsx";
@@ -135,6 +137,7 @@ function AddProviderMenu({ addable, onPick, search = false }: {
 	onPick: (p: ProviderKeyInfo) => void;
 	search?: boolean;
 }) {
+	const t = useT();
 	const testid = search ? "add-search-provider" : "add-provider";
 	const menuTestid = `${testid}-menu`;
 	const [open, setOpen] = useState(false);
@@ -163,7 +166,7 @@ function AddProviderMenu({ addable, onPick, search = false }: {
 		<div className="relative self-start">
 			<Button ref={anchorRef} type="button" size="xs" variant="outline" aria-expanded={open} data-testid={testid}
 				onClick={() => setOpen(v => !v)} className="font-ui">
-				{search ? "+ Add a search provider" : "+ Add a provider"}
+				{search ? t("settings.providers.addSearchProvider") : t("settings.providers.addProvider")}
 			</Button>
 			{open && (
 				<MenuShell
@@ -207,6 +210,7 @@ export function ProviderSections({ setup, engine, initialRow, navigationRequest,
 	navigationRequest?: number;
 	onClaudeReady?: (ready: boolean) => void;
 }) {
+	const t = useT();
 	const [keys, setKeys] = useState<KeysResponse | null>(null);
 	const [loadFailed, setLoadFailed] = useState(false);
 	const [openRow, setOpenRow] = useState<string | null>(null);
@@ -292,7 +296,7 @@ export function ProviderSections({ setup, engine, initialRow, navigationRequest,
 	}, [initialRow, navigationRequest, keysLoaded]);
 
 	async function saveKey(id: string, value?: string): Promise<string | null> {
-		const error = await changeAuthKey(id, value);
+		const error = await changeAuthKey(id, value, t);
 		if (error) return error;
 		await reload();
 		announceKeys();
@@ -302,7 +306,7 @@ export function ProviderSections({ setup, engine, initialRow, navigationRequest,
 	async function refreshCustom() { await reload(); announceKeys(); }
 	async function disconnectCustom(revision: string): Promise<string | null> {
 		const res = await fetch("/api/custom-provider", { method: "DELETE", headers: { "content-type": "application/json", "if-match": revision }, body: JSON.stringify({}) }).catch(() => null);
-		if (!res?.ok) return res ? ((await res.json().catch(() => ({}))).error ?? "Disconnect failed.") : "Disconnect failed. Check your connection.";
+		if (!res?.ok) return res ? ((await res.json().catch(() => ({}))).error ?? t("settings.providers.disconnectFailed")) : t("settings.providers.disconnectFailedConnection");
 		await refreshCustom();
 		discardCustomEditor();
 		return null;
@@ -317,14 +321,14 @@ export function ProviderSections({ setup, engine, initialRow, navigationRequest,
 	const searchAddable = searchRows.filter(status => !status.present && status.source !== "env");
 
 	return <div ref={editorScopeRef} className="contents">
-		<SettingsGroup label="Subscriptions" testid="group-subscriptions"><SubscriptionConnections /></SettingsGroup>
-		<SettingsGroup label="External CLI" testid="group-external-cli">
+		<SettingsGroup label={t("settings.providers.groups.subscriptions")} testid="group-subscriptions"><SubscriptionConnections /></SettingsGroup>
+		<SettingsGroup label={t("settings.providers.groups.externalCli")} testid="group-external-cli">
 			<ClaudeCodeInstallationStatus onReadyChange={onClaudeReady} />
 			<AntigravityInstallationStatus />
 		</SettingsGroup>
-		<SettingsGroup label="Model API keys" testid="group-provider-keys">
-			{loadFailed ? <p role="alert" className="text-xs text-error">Could not load keys. <button type="button" className="underline" onClick={() => void reload()}>Retry</button></p>
-				: !keys && <p role="status" className="text-xs text-muted-foreground">Loading keys…</p>}
+		<SettingsGroup label={t("settings.providers.groups.modelApiKeys")} testid="group-provider-keys">
+			{loadFailed ? <p role="alert" className="text-xs text-error">{t("settings.providers.loadFailed")} <button type="button" className="underline" onClick={() => void reload()}>{t("settings.providers.retry")}</button></p>
+				: !keys && <p role="status" className="text-xs text-muted-foreground">{t("settings.providers.loadingKeys")}</p>}
 			{modelRows.map(status => renderKey(status, providerKeyLabel(status.id, keys?.providers) ?? status.info?.label ?? status.id,
 				providerRows.includes(status) || openRow === status.id))}
 			{custom?.baseUrl && <CustomEndpointRow status={custom} expanded={customOpen}
@@ -337,9 +341,9 @@ export function ProviderSections({ setup, engine, initialRow, navigationRequest,
 					onReload={async () => { await reload(); discardCustomEditor(); }}
 					onSaved={async () => { await refreshCustom(); discardCustomEditor(); }} onPinsSaved={refreshCustom}
 					onDelete={disconnectCustom} onCancel={discardCustomEditor} /> : <div className="flex flex-wrap gap-2 text-xs">
-					{customFailed ? <p role="alert">Could not load custom configuration. <button type="button" className="underline" onClick={() => void reload()}>Retry</button></p>
-						: <p role="status">Loading custom configuration…</p>}
-					<button type="button" className="underline" onClick={discardCustomEditor}>Cancel</button>
+					{customFailed ? <p role="alert">{t("settings.providers.unableToLoadCustom")} <button type="button" className="underline" onClick={() => void reload()}>{t("settings.providers.retry")}</button></p>
+						: <p role="status">{t("settings.providers.loadingCustom")}</p>}
+					<button type="button" className="underline" onClick={discardCustomEditor}>{t("settings.providers.cancel")}</button>
 				</div>}
 			</div>}
 			{keys?.providers && <AddProviderMenu addable={custom?.baseUrl ? addable : [...addable, CUSTOM_PROVIDER_INFO]} onPick={provider => {
@@ -356,7 +360,7 @@ export function ProviderSections({ setup, engine, initialRow, navigationRequest,
 		{!setup && <>
 			<DictationGroup engine={engine} statuses={keys?.keys ?? null} openRow={openRow}
 				toggleEditor={row => openRow === row ? foldRow(row) : setOpenRow(row)} foldEditor={foldRow} saveKey={saveKey} deleteKey={saveKey} />
-			<SettingsGroup label="Search" testid="group-search">
+			<SettingsGroup label={t("settings.providers.groups.search")} testid="group-search">
 				{keys && searchRows.map(status => renderKey(status, status.info?.label ?? status.id, status.present || openRow === status.id))}
 				{keys && searchAddable.length > 0 && <AddProviderMenu search addable={searchAddable.map(status => ({
 					id: status.id, envVar: status.id, label: status.info?.label ?? status.id,
@@ -376,8 +380,14 @@ function CustomEndpointRow({
 	expanded: boolean;
 	onToggle: () => void;
 }) {
+	const t = useT();
+	const locale = useAppLocale();
 	const count = status.models.length;
-	const line = `${status.baseUrl} · ${count} model${count === 1 ? "" : "s"} · ${status.authMode === "keyless" ? "keyless" : status.keyPresent ? "API key" : "API key missing"}`;
+	const modelsText = t(`settings.providers.models.${pluralForm(locale, count)}`, { count });
+	const authText = status.authMode === "keyless"
+		? t("settings.providers.customStatusKeyless")
+		: status.keyPresent ? t("settings.providers.customStatusApiKey") : t("settings.providers.customStatusApiKeyMissing");
+	const line = `${status.baseUrl} · ${modelsText} · ${authText}`;
 	return (
 		<div data-testid="custom-endpoint-row">
 			<button
@@ -387,7 +397,7 @@ function CustomEndpointRow({
 				onClick={onToggle}
 				className="flex w-full items-center justify-between gap-3 rounded-sm px-1 py-1.5 text-left cursor-pointer transition-colors hover:bg-accent/50"
 			>
-				<span className="font-ui text-xs text-foreground">Custom endpoint</span>
+				<span className="font-ui text-xs text-foreground">{t("settings.providers.customEndpoint")}</span>
 				<span data-testid="custom-endpoint-status" className="max-w-[60%] truncate font-mono text-[11px] text-muted-foreground">
 					{line}
 				</span>
@@ -471,6 +481,7 @@ function CustomEndpointEditor({
 	onCancel: () => void;
 	onDelete?: (revision: string) => Promise<string | null>;
 }) {
+	const t = useT();
 	const baseUrlRef = useRef<HTMLInputElement>(null);
 	const interactions = useOptionalInteractionLayers();
 	useEffect(() => {
@@ -493,7 +504,7 @@ function CustomEndpointEditor({
 			setKeyPresent(status.keyPresent);
 			setKeyReuseRequired(status.keyReuseRequired);
 			if (status.keySource === "env") setKey("");
-		}).catch(() => { if (!cancelled) setError("Unable to inspect effective key. Reload configuration and retry."); })
+		}).catch(() => { if (!cancelled) setError(t("settings.providers.unableToInspectKey")); })
 			.finally(() => { if (!cancelled) setAuthLoading(false); });
 		return () => { cancelled = true; };
 	}, [authMode]);
@@ -529,7 +540,7 @@ function CustomEndpointEditor({
 		}).catch(() => null);
 		if (!res || !res.ok) {
 			const b = (await res?.json().catch(() => ({}))) as { error?: string } | undefined;
-			setPinsError(res ? (b?.error ?? `Save failed (${res.status})`) : "Save failed. Check your connection.");
+			setPinsError(res ? (b?.error ?? t("settings.providers.saveFailedStatus", { status: res.status })) : t("settings.providers.saveFailedConnection"));
 			setPinsBusy(false);
 			return;
 		}
@@ -554,7 +565,7 @@ function CustomEndpointEditor({
 		}).catch(() => null);
 		if (!res || !res.ok) {
 			const b = (await res?.json().catch(() => ({}))) as { error?: string } | undefined;
-			setError(res ? (b?.error ?? `Connect failed (${res.status})`) : "Connect failed. Check your connection.");
+			setError(res ? (b?.error ?? t("settings.providers.connectFailedStatus", { status: res.status })) : t("settings.providers.connectFailedConnection"));
 			setBusy(false);
 			return;
 		}
@@ -565,14 +576,14 @@ function CustomEndpointEditor({
 	return (
 		<div data-testid="custom-endpoint-editor" className="flex flex-col gap-2 rounded-sm px-1 py-1.5">
 			<div className="flex items-center gap-2">
-				<span className="shrink-0 font-ui text-xs text-foreground">Custom endpoint</span>
+				<span className="shrink-0 font-ui text-xs text-foreground">{t("settings.providers.customEndpoint")}</span>
 				<input
 					ref={baseUrlRef}
 					type="text"
 					value={baseUrl}
 					onChange={(e) => setBaseUrl(e.target.value)}
-					placeholder="Base URL, e.g. http://localhost:11434/v1"
-					aria-label="Custom endpoint base URL"
+					placeholder={t("settings.providers.baseUrlPlaceholder")}
+					aria-label={t("settings.providers.baseUrlAria")}
 					data-testid="custom-baseurl-input"
 					disabled={busy}
 					autoFocus={active}
@@ -583,19 +594,19 @@ function CustomEndpointEditor({
 				type="text"
 				value={manualModels}
 				onChange={(e) => setManualModels(e.target.value)}
-				placeholder="Model IDs, comma-separated — optional, needed when the endpoint has no /models list"
-				aria-label="Custom endpoint model IDs"
+				placeholder={t("settings.providers.modelIdsPlaceholder")}
+				aria-label={t("settings.providers.modelIdsAria")}
 				data-testid="custom-models-input"
 				disabled={busy}
 				className="h-7 min-w-0 rounded-sm border border-border bg-background px-1.5 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground/60 focus:border-muted-foreground/50"
 			/>
-			<div className="flex items-center gap-2 text-xs">Authentication
-				<ThinSelect ariaLabel="Custom endpoint authentication" testid="custom-auth-mode" value={authMode} disabled={busy || pinsBusy}
-					options={[{ value: "keyless", label: "Keyless" }, { value: "apiKey", label: "API key" }]}
+			<div className="flex items-center gap-2 text-xs">{t("settings.providers.authentication")}
+				<ThinSelect ariaLabel={t("settings.providers.authenticationAria")} testid="custom-auth-mode" value={authMode} disabled={busy || pinsBusy}
+					options={[{ value: "keyless", label: t("settings.providers.keyless") }, { value: "apiKey", label: t("settings.providers.apiKey") }]}
 					onChange={value => { setAuthMode(value); setReuseKey(false); }} />
 			</div>
-			{authMode === "apiKey" && keySource === "env" && <p className="text-[11px] text-muted-foreground" data-testid="custom-env-owned">Environment supplies the effective key. Change the environment to replace it.</p>}
-			{authMode === "apiKey" && keyPresent && (changedTarget || keyReuseRequired) && <label className="text-[11px]"><input type="checkbox" data-testid="custom-reuse-key" checked={reuseKey} onChange={(e) => setReuseKey(e.target.checked)} /> Allow reuse of the effective existing key for this URL</label>}
+			{authMode === "apiKey" && keySource === "env" && <p className="text-[11px] text-muted-foreground" data-testid="custom-env-owned">{t("settings.providers.envOwnedHint")}</p>}
+			{authMode === "apiKey" && keyPresent && (changedTarget || keyReuseRequired) && <label className="text-[11px]"><input type="checkbox" data-testid="custom-reuse-key" checked={reuseKey} onChange={(e) => setReuseKey(e.target.checked)} />{t("settings.providers.allowReuse")}</label>}
 			<div className="flex items-center gap-2">
 				{authMode === "apiKey" && keySource !== "env" && <input
 					type="password"
@@ -604,8 +615,8 @@ function CustomEndpointEditor({
 						setKey(e.target.value);
 						setKeyTouched(true);
 					}}
-					placeholder={keyPresent ? "••••••••" : "Paste key…"}
-					aria-label="Custom endpoint API key"
+					placeholder={keyPresent ? t("settings.providers.leaveBlankKeepKey") : t("settings.providers.pasteKey")}
+					aria-label={t("settings.providers.customApiKeyAria")}
 					data-testid="custom-key-input"
 					disabled={busy || pinsBusy}
 					className="h-7 min-w-0 flex-1 rounded-sm border border-border bg-background px-1.5 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground/60 focus:border-muted-foreground/50"
@@ -617,7 +628,7 @@ function CustomEndpointEditor({
 					data-testid="custom-save"
 					className="shrink-0 text-xs text-foreground underline-offset-2 hover:underline disabled:text-muted-foreground/40 disabled:no-underline"
 				>
-					{busy ? "Connecting…" : "Connect"}
+					{busy ? t("settings.providers.connecting") : t("settings.providers.connect")}
 				</button>
 				<button
 					type="button"
@@ -626,7 +637,7 @@ function CustomEndpointEditor({
 					data-testid="custom-cancel"
 					className="shrink-0 text-xs text-muted-foreground/70 underline-offset-2 hover:text-foreground hover:underline"
 				>
-					Cancel
+					{t("settings.providers.cancel")}
 				</button>
 				{/* Disconnect rides beside Connect, exactly the stored-key rows' Delete:
 				    quiet text, one click, no confirm — and only once there IS an
@@ -639,7 +650,7 @@ function CustomEndpointEditor({
 						data-testid="custom-delete"
 						className="shrink-0 text-xs text-muted-foreground/70 underline-offset-2 hover:text-error hover:underline"
 					>
-						Disconnect
+						{t("settings.providers.disconnect")}
 					</button>
 				)}
 			</div>
@@ -652,7 +663,7 @@ function CustomEndpointEditor({
 								<div key={m.id} className="flex items-center gap-2" data-testid={pinTestid("custom-pin-row", m.id)}>
 									<span className="min-w-0 flex-1 truncate font-mono text-[11px] text-foreground" title={m.id}>
 										{m.id}
-										<span className="block text-[10px] text-muted-foreground">Context: {d.context.trim() ? "user pin" : m.context ? `reported ${m.context}` : `fallback ${CUSTOM_MODEL_DEFAULT_CONTEXT_WINDOW}`} · Output: {d.maxTokens.trim() ? "user pin" : m.maxTokens ? `reported ${m.maxTokens}` : `fallback ${CUSTOM_MODEL_DEFAULT_MAX_TOKENS}`}</span>
+										<span className="block text-[10px] text-muted-foreground">{t("settings.providers.contextLabel")}{d.context.trim() ? t("settings.providers.userPin") : m.context ? t("settings.providers.reportedValue", { value: m.context }) : t("settings.providers.fallbackValue", { value: CUSTOM_MODEL_DEFAULT_CONTEXT_WINDOW })}{t("settings.providers.outputLabel")}{d.maxTokens.trim() ? t("settings.providers.userPin") : m.maxTokens ? t("settings.providers.reportedValue", { value: m.maxTokens }) : t("settings.providers.fallbackValue", { value: CUSTOM_MODEL_DEFAULT_MAX_TOKENS })}</span>
 									</span>
 									<input
 										type="text"
@@ -660,7 +671,7 @@ function CustomEndpointEditor({
 										value={d.context}
 										onChange={(e) => setDraft(m, { context: e.target.value })}
 										placeholder={String(m.context ?? CUSTOM_MODEL_DEFAULT_CONTEXT_WINDOW)}
-										aria-label={`${m.id} context window in tokens`}
+										aria-label={t("settings.providers.contextAria", { id: m.id })}
 										data-testid={pinTestid("custom-pin-context", m.id)}
 										disabled={pinsBusy}
 										className="h-7 w-20 shrink-0 rounded-sm border border-border bg-background px-1.5 text-right font-mono text-[11px] text-foreground outline-none placeholder:text-muted-foreground/60 focus:border-muted-foreground/50"
@@ -671,14 +682,14 @@ function CustomEndpointEditor({
 										value={d.maxTokens}
 										onChange={(e) => setDraft(m, { maxTokens: e.target.value })}
 										placeholder={String(m.maxTokens ?? CUSTOM_MODEL_DEFAULT_MAX_TOKENS)}
-										aria-label={`${m.id} max output tokens`}
+										aria-label={t("settings.providers.maxOutputAria", { id: m.id })}
 										data-testid={pinTestid("custom-pin-maxtokens", m.id)}
 										disabled={pinsBusy}
 										className="h-7 w-20 shrink-0 rounded-sm border border-border bg-background px-1.5 text-right font-mono text-[11px] text-foreground outline-none placeholder:text-muted-foreground/60 focus:border-muted-foreground/50"
 									/>
 									<ThinSelect value={d.reasoning} onChange={reasoning => setDraft(m, { reasoning })}
-										ariaLabel={`${m.id} reasoning effort support`} testid={pinTestid("custom-pin-reasoning", m.id)} disabled={pinsBusy}
-										options={[{ value: "", label: "Reasoning effort: Use reported" }, { value: "on", label: "Reasoning effort: Supported" }, { value: "off", label: "Reasoning effort: Not supported" }]} />
+										ariaLabel={t("settings.providers.reasoningAria", { id: m.id })} testid={pinTestid("custom-pin-reasoning", m.id)} disabled={pinsBusy}
+										options={[{ value: "", label: t("settings.providers.reasoningUseReported") }, { value: "on", label: t("settings.providers.reasoningSupported") }, { value: "off", label: t("settings.providers.reasoningNotSupported") }]} />
 								</div>
 							);
 						})}
@@ -696,16 +707,16 @@ function CustomEndpointEditor({
 							data-testid="custom-pins-save"
 							className="ml-auto shrink-0 text-xs text-foreground underline-offset-2 hover:underline disabled:text-muted-foreground/40 disabled:no-underline"
 						>
-							{pinsBusy ? "Saving…" : "Save limits"}
+							{pinsBusy ? t("settings.providers.savingLimits") : t("settings.providers.saveLimits")}
 						</button>
 					</div>
 				</div>
 			)}
 			<div className="flex flex-col gap-1 text-[11px] text-muted-foreground" data-testid="custom-help">
-				{models.length > 0 && <p data-testid="custom-budget-help">Budget pins do not resize backend context. Blank uses reported limits, then fallback (8192 context / 4096 output). Custom pricing is unknown.</p>}
-				<p data-testid="custom-reasoning-help">Reasoning support is a capability declaration. The effort picker’s Off may not disable a custom backend’s default thinking.</p>
+				{models.length > 0 && <p data-testid="custom-budget-help">{t("settings.providers.budgetHelp")}</p>}
+				<p data-testid="custom-reasoning-help">{t("settings.providers.reasoningHelp")}</p>
 			</div>
-			{(error || pinsError) && <button type="button" data-testid="custom-reload" onClick={() => void onReload()} className="text-left text-xs underline">Reload configuration</button>}
+			{(error || pinsError) && <button type="button" data-testid="custom-reload" onClick={() => void onReload()} className="text-left text-xs underline">{t("settings.providers.reloadConfiguration")}</button>}
 			{error && (
 				<p role="alert" data-testid="custom-error" className="text-xs text-error">
 					{error}

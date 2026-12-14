@@ -1,17 +1,23 @@
-import type { PluginFrontendContext, PluginSettingsSchema, PluginWidgetHandle } from "learnharness-plugin-api";
-import { FAMILIES, LABELS, LANGUAGES, parseSettings, type Family, type Settings } from "./contract.ts";
+import type { PluginFrontendContext, PluginSettingsSchema, PluginWidgetHandle, Translate } from "learnharness-plugin-api";
+import { FAMILIES, LANGUAGES, parseSettings, type Family, type Settings } from "./contract.ts";
 import { RenderService } from "./render.ts";
+import { enDefault } from "./i18n-defaults.ts";
 
 export async function activate(ctx: PluginFrontendContext): Promise<() => void> {
-  const rendering = new RenderService();
+  // i18n seam: scope host-provided translations under this plugin's namespace prefix.
+  const hostT = typeof ctx?.t === 'function' ? ctx.t : undefined;
+  const tr = hostT ? (key: string, values?: Record<string, unknown>) => hostT('pluginRichCodeBlocks.' + key, values) : enDefault;
+  const rendering = new RenderService(tr, ctx.locale, ctx.pluralForm);
   let current: Settings | undefined;
   let registration: PluginWidgetHandle<PluginSettingsSchema> | undefined;
   const renderers = new Map<Family, () => void>();
   const subscriptions: (() => void)[] = [];
   let disposed = false;
   let resync: Promise<void> = Promise.resolve();
+  // Explicit per-family resolution keeps every catalog key statically scannable.
+  const labelFor = (family: Family): string => family === "chemicalStructures" ? tr("labels.chemicalStructures") : family === "musicalNotation" ? tr("labels.musicalNotation") : tr("labels.technicalDiagrams");
   const rows = (settings: Settings): PluginSettingsSchema["rows"] => FAMILIES.map(family => ({
-    key: family, type: "toggle" as const, label: LABELS[family], value: settings[family],
+    key: family, type: "toggle" as const, label: labelFor(family), value: settings[family],
     async onChange(enabled: boolean) {
       const accepted = await ctx.call("set-family", { family, enabled });
       if (!disposed && !ctx.signal.aborted) apply(accepted);
@@ -19,7 +25,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
   }));
   function apply(value: unknown): void {
     if (disposed || ctx.signal.aborted) return;
-    const next = parseSettings(value);
+    const next = parseSettings(value, tr);
     if (current && next.revision <= current.revision) return;
     const familiesChanged = !current || FAMILIES.some(family => current![family] !== next[family]);
     current = next;

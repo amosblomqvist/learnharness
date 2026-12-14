@@ -8,6 +8,7 @@ import { randomHex, serializeCitation, sideSegmentId, type LhMessage, type TextS
 import { useServerEvent, useServerResync } from "./server-events";
 import type { FloatingFrame } from "./floating-window-geometry";
 import { sessionKindRefusal, type SessionKindAdmission } from "./session-kind-admission";
+import { translateEn, useT, type Translate } from "./i18n";
 
 export type SideThreadAnchor = { kind: "range"; range: Range } | { kind: "element"; element: HTMLElement } | { kind: "composer" };
 export interface SidePassage { text: string; sourceMessageId: string; selector?: Omit<TextSelector, "text"> }
@@ -94,19 +95,20 @@ export function sideThreadReducer(state: SideThreadState | null, action: SideThr
 }
 
 interface SideThreadList { threads: SideChatThread[]; answering: Record<string, string> }
-async function readThreads(chatId: string, signal?: AbortSignal): Promise<SideThreadList> {
+async function readThreads(chatId: string, signal?: AbortSignal, translate: Translate = translateEn): Promise<SideThreadList> {
 	const response = await fetch(`/api/chats/${chatId}/side-chats`, { cache: "no-store", signal });
-	if (!response.ok) throw new Error("The side conversations could not be read.");
+	if (!response.ok) throw new Error(translate("sideThread.conversationsNotReadable"));
 	const payload = await response.json() as SideThreadList;
 	if (!Array.isArray(payload?.threads) || !payload.answering || typeof payload.answering !== "object" || Array.isArray(payload.answering) ||
 		Object.values(payload.answering).some((text) => typeof text !== "string") ||
 		payload.threads.some((thread) => typeof thread?.id !== "string" || !thread.id || typeof thread.anchor?.messageId !== "string" || !Array.isArray(thread.messages))) {
-		throw new Error("Invalid side conversation list.");
+		throw new Error(translate("sideThread.invalidConversationList"));
 	}
 	return payload;
 }
 
 export function useSideThread(chatId: string, messages: readonly LhMessage[], getWorking?: () => string, restoreHistory?: SideThreadRestoreHistory, kindAdmission?: SessionKindAdmission) {
+	const t = useT();
 	const [state, setState] = useState<SideThreadState | null>(null);
 	const [threads, setThreads] = useState<SideChatThread[]>([]);
 	const stateRef = useRef(state);
@@ -162,7 +164,7 @@ export function useSideThread(chatId: string, messages: readonly LhMessage[], ge
 		const view = serial.current;
 		const previousThreadId = stateRef.current?.threadId;
 		try {
-			const payload = await readThreads(chatId);
+			const payload = await readThreads(chatId, undefined, t);
 			if (chatRef.current !== chatId || request !== refreshSerial.current || before !== revision.current) return;
 			replaceThreads(payload.threads);
 			const current = stateRef.current;
@@ -173,7 +175,7 @@ export function useSideThread(chatId: string, messages: readonly LhMessage[], ge
 			if (thread) dispatch({ type: "snapshot", thread,
 				answering: Object.hasOwn(payload.answering, thread.id), text: payload.answering[thread.id] ?? "" });
 		} catch { /* a later change/resync retries a detached view's read */ }
-	}, [chatId, dispatch, replaceThreads]);
+	}, [chatId, dispatch, replaceThreads, t]);
 	const cancelRestore = useCallback(() => {
 		invalidateRestore();
 		if (refreshDeferred.current) void refresh();
@@ -188,17 +190,17 @@ export function useSideThread(chatId: string, messages: readonly LhMessage[], ge
 		if (!currentConnection(token)) { await response.body?.cancel(); return; }
 		if (!response.ok) {
 			const body = await response.json().catch(() => null) as { error?: string | { message?: string } } | null;
-			throw new Error(typeof body?.error === "string" ? body.error : body?.error?.message ?? "The side conversation could not be reached.");
+			throw new Error(typeof body?.error === "string" ? body.error : body?.error?.message ?? t("sideThread.conversationUnreachable"));
 		}
 		const reader = response.body?.getReader();
-		if (!reader) throw new Error("The side answer had no response stream.");
+		if (!reader) throw new Error(t("sideThread.answerNoStream"));
 		const decoder = new TextDecoder(); let buffer = ""; let terminal = false;
 		const apply = (line: string) => {
 			if (!line.trim() || !currentConnection(token)) return;
 			const event = JSON.parse(line) as { type: string; thread?: SideChatThread; text?: string; error?: string };
 			if (event.type === "done" || event.type === "error") terminal = true;
 			if (event.thread) {
-				if (event.thread.id !== threadId || event.thread.anchor.messageId !== segmentId) throw new Error("The side conversation no longer matches this teaching segment.");
+				if (event.thread.id !== threadId || event.thread.anchor.messageId !== segmentId) throw new Error(t("sideThread.conversationSegmentMismatch"));
 				adopt(event.thread);
 				dispatch({ type: event.type === "done" ? "done" : "snapshot", thread: event.thread });
 				uncertain.current = null;
@@ -206,7 +208,7 @@ export function useSideThread(chatId: string, messages: readonly LhMessage[], ge
 				revision.current++; // an older GET must not rewind a newer stream tail
 				dispatch({ type: "text", threadId, text: event.text ?? "" });
 			}
-			else if (event.type === "error") throw new Error(event.error ?? "The side answer failed.");
+			else if (event.type === "error") throw new Error(event.error ?? t("sideThread.answerFailed"));
 		};
 		try {
 			for (;;) {
@@ -217,9 +219,9 @@ export function useSideThread(chatId: string, messages: readonly LhMessage[], ge
 				let newline: number;
 				while ((newline = buffer.indexOf("\n")) >= 0) { apply(buffer.slice(0, newline)); buffer = buffer.slice(newline + 1); }
 			}
-			if (!terminal && currentConnection(token)) throw new Error("The side answer disconnected. Reopen the conversation to reconnect.");
+			if (!terminal && currentConnection(token)) throw new Error(t("sideThread.answerDisconnected"));
 		} finally { reader.releaseLock(); }
-	}, [adopt, currentConnection, dispatch]);
+	}, [adopt, currentConnection, dispatch, t]);
 
 	const attach = useCallback((thread: SideChatThread) => {
 		detach();
@@ -240,7 +242,7 @@ export function useSideThread(chatId: string, messages: readonly LhMessage[], ge
 		const request = refreshSerial.current;
 		const before = revision.current;
 		try {
-			const payload = await readThreads(chatId, attempt.signal);
+			const payload = await readThreads(chatId, attempt.signal, t);
 			if (expired()) return "expired";
 			// A later side read/adoption may know more; never restore (or prune)
 			// based on an obsolete list.

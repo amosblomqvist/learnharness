@@ -1,5 +1,8 @@
 /** Adapted from hrdkj/learnharness, codex/handwriting-contribution (48dd022).
  * See THIRD-PARTY.md. Coordinates and pressure remain in unrestricted world space. */
+import type { Translate } from "learnharness-plugin-api";
+import { enDefault } from "./i18n-defaults.ts";
+
 export interface Point { x: number; y: number; pressure: number }
 /** A "clear" entry has no points: it hides everything before it, and Undo removes it. */
 export interface Stroke { tool: "pen" | "eraser" | "clear"; points: Point[] }
@@ -162,8 +165,8 @@ export function paintStrokes(context: CanvasRenderingContext2D, width: number, h
   for (const stroke of visible) paintStroke(context, stroke, color);
 }
 export function paintInk(canvas: HTMLCanvasElement, width: number, height: number, strokes: readonly Stroke[], color: string,
-  origin: { x: number; y: number } = { x: 0, y: 0 }): void {
+  origin: { x: number; y: number } = { x: 0, y: 0 }, t: Translate = enDefault): void {
   const context = canvas.getContext("2d", { willReadFrequently: true });
-  if (!context) throw new Error("Could not create the drawing canvas.");
+  if (!context) throw new Error(t("capture.createCanvas"));
   paintStrokes(context, width, height, visibleStrokes(strokes), color, origin);
 }

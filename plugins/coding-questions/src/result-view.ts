@@ -1,15 +1,17 @@
 import type { PluginBadgeProps, PluginFrontendContext } from "learnharness-plugin-api";
+import type { Translate } from "learnharness-plugin-api";
 import { mountDisclosure } from "./disclosure.ts";
 import type { CodingTestResult } from "./test-result.ts";
+import { enDefault } from "./i18n-defaults.ts";
 
-export function testResultBadge({ status }: CodingTestResult): PluginBadgeProps {
-  if (status === "passed") return { text: "Tests passed", color: "var(--lh-success)" };
-  if (status === "failed") return { text: "Tests failed", color: "var(--lh-error)" };
-  return { text: "Could not run tests" };
+export function testResultBadge({ status }: CodingTestResult, t: Translate = enDefault): PluginBadgeProps {
+  if (status === "passed") return { text: t("badges.testsPassed"), color: "var(--lh-success)" };
+  if (status === "failed") return { text: t("badges.testsFailed"), color: "var(--lh-error)" };
+  return { text: t("badges.couldNotRunTests") };
 }
 
 /** Output stays in the provided footer/body. Only legacy hosts need us to mount the badge. */
-export function mountTestResult(container: HTMLElement, ui: Pick<PluginFrontendContext["ui"], "mountBadge">, result: CodingTestResult, signal: AbortSignal, legacyBadge?: { headerContainer?: HTMLElement }): () => void {
+export function mountTestResult(container: HTMLElement, ui: Pick<PluginFrontendContext["ui"], "mountBadge">, result: CodingTestResult, signal: AbortSignal, legacyBadge?: { headerContainer?: HTMLElement }, t: Translate = enDefault): () => void {
   if (signal.aborted) return () => {};
   const document = container.ownerDocument;
   const root = document.createElement("div");
@@ -38,11 +40,11 @@ export function mountTestResult(container: HTMLElement, ui: Pick<PluginFrontendC
   signal.addEventListener("abort", dispose, { once: true });
   try {
     if (badgeRoot) {
-      badge = ui.mountBadge(badgeRoot, testResultBadge(result), { signal });
+      badge = ui.mountBadge(badgeRoot, testResultBadge(result, t), { signal });
       if (disposed) { badge.dispose(); return dispose; }
     }
     if (result.stdout !== "" || result.stderr !== "" || result.message || result.stdoutTruncated || result.stderrTruncated) {
-      outputCleanup = mountDisclosure(root, "test-output", "Test output", signal, body => {
+      outputCleanup = mountDisclosure(root, "test-output", t("disclosures.testOutput"), signal, body => {
         if (result.message) {
           const message = document.createElement("p");
           message.textContent = result.message;
@@ -62,11 +64,11 @@ export function mountTestResult(container: HTMLElement, ui: Pick<PluginFrontendC
           }
           if (truncated) {
             const notice = document.createElement("p");
-            notice.textContent = `${label} truncated at 64 KiB.`;
+            notice.textContent = t("results.truncatedAtLimit", { label });
             body.append(notice);
           }
         }
-      });
+      }, t("disclosures.hideTestOutput"));
       if (disposed) outputCleanup();
     }
   } catch (error) { dispose(); throw error; }

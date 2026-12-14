@@ -336,6 +336,9 @@ export interface PluginBackendContext {
     readonly dataDirectory: string;
     readonly storage: PluginStorage;
     readonly signal: AbortSignal;
+    readonly locale: AppLocale;
+    readonly t: Translate;
+    readonly pluralForm: (count: number) => PluralCategory;
     cleanup(dispose: PluginCleanup): void;
     learning: PluginLearningData;
     inference: PluginInference;
@@ -369,6 +372,9 @@ export interface PluginBackendContext {
 - [dataDirectory](#pluginbackendcontext-datadirectory)
 - [storage](#pluginbackendcontext-storage)
 - [signal](#pluginbackendcontext-signal)
+- [locale](#pluginbackendcontext-locale)
+- [t](#pluginbackendcontext-t)
+- [pluralForm](#pluginbackendcontext-pluralform)
 - [cleanup](#pluginbackendcontext-cleanup)
 - [learning](#pluginbackendcontext-learning)
 - [inference](#pluginbackendcontext-inference)
@@ -426,6 +432,40 @@ plugin-owned side effects; abort does not force-stop arbitrary code.
 ```ts
 readonly signal: AbortSignal;
 ```
+
+### PluginBackendContext locale
+
+The learner's UI language captured at activation. Language switching
+requires an app restart, so this stays fixed for the activation's life.
+
+```ts
+readonly locale: AppLocale;
+```
+
+### PluginBackendContext t
+
+Look up UI strings in the learner's catalog: dot-path keys with `{param}`
+interpolation. Missing keys return the raw key (loud). Pair with
+pluralForm for CLDR-correct word forms.
+
+```ts
+readonly t: Translate;
+```
+
+### PluginBackendContext pluralForm
+
+CLDR cardinal-plural category for an integer count, bound to locale.
+Catalogs encode forms as `.one`/`.few`/`.many`/`.other` key suffixes.
+
+```ts
+readonly pluralForm: (count: number) => PluralCategory;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `count` | `number` |
+
+**Returns:** `PluralCategory`.
 
 ### PluginBackendContext cleanup
 
@@ -990,6 +1030,9 @@ subscriptions and UI expire with this activation; backend work is server-owned.
 export interface PluginFrontendContext {
     readonly manifest: PluginManifest;
     readonly signal: AbortSignal;
+    readonly locale: AppLocale;
+    readonly t: Translate;
+    readonly pluralForm: (count: number) => PluralCategory;
     cleanup(dispose: PluginCleanup): void;
     registerView(view: PluginView): () => void;
     registerRecordView(view: PluginRecordView): () => void;
@@ -1043,6 +1086,9 @@ export interface PluginFrontendContext {
 
 - [manifest](#pluginfrontendcontext-manifest)
 - [signal](#pluginfrontendcontext-signal)
+- [locale](#pluginfrontendcontext-locale)
+- [t](#pluginfrontendcontext-t)
+- [pluralForm](#pluginfrontendcontext-pluralform)
 - [cleanup](#pluginfrontendcontext-cleanup)
 - [registerView](#pluginfrontendcontext-registerview)
 - [registerRecordView](#pluginfrontendcontext-registerrecordview)
@@ -1090,6 +1136,41 @@ for view widgets and cooperative async work.
 ```ts
 readonly signal: AbortSignal;
 ```
+
+### PluginFrontendContext locale
+
+The learner's UI language captured at activation. Language switching
+requires an app restart (and a page reload), so this stays fixed for the
+activation's life.
+
+```ts
+readonly locale: AppLocale;
+```
+
+### PluginFrontendContext t
+
+Look up UI strings in the learner's catalog: dot-path keys with `{param}`
+interpolation. Missing keys return the raw key (loud). Pair with
+pluralForm for CLDR-correct word forms.
+
+```ts
+readonly t: Translate;
+```
+
+### PluginFrontendContext pluralForm
+
+CLDR cardinal-plural category for an integer count, bound to locale.
+Catalogs encode forms as `.one`/`.few`/`.many`/`.other` key suffixes.
+
+```ts
+readonly pluralForm: (count: number) => PluralCategory;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `count` | `number` |
+
+**Returns:** `PluralCategory`.
 
 ### PluginFrontendContext cleanup
 

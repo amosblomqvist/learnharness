@@ -2,6 +2,7 @@ import type { PluginSidePanelContext, PluginSurfaceTarget } from "@/src/core";
 import type { PanelViewKey } from "./right-panel-layout";
 import type { InteractionLayersController } from "./interaction-layers";
 import { rightPanelState, type RightPanelState } from "./right-panel-state";
+import { clientTranslate } from "@/components/i18n";
 
 /** Private, live view-instance registry. Tokens carry no serializable routing data. */
 export interface SurfaceBoundary {
@@ -57,6 +58,6 @@ export function findCurrentSurfaceBoundary(document: Document): SurfaceBoundary 
 
 export function requireSurfaceBoundary(target: PluginSurfaceTarget | undefined): SurfaceBoundary {
 	const boundary = findSurfaceBoundary(target);
-	if (!boundary?.stack?.isConnected) throw new Error("Surface target is no longer active");
+	if (!boundary?.stack?.isConnected) throw new Error(clientTranslate("pluginChromeMeta.surfaceTargetInactive"));
 	return boundary;
 }

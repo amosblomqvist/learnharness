@@ -2,6 +2,7 @@
 
 import type { CompactionDetails } from "@/src/core";
 import { TranscriptCut, TranscriptNote } from "@/components/transcript-entry";
+import { useT } from "@/components/i18n";
 
 /** What one divider carries: the marker's full model-facing content (the
  *  [SESSION HISTORY COMPACTED] header + the summary) and its details.
@@ -19,7 +20,8 @@ export interface CompactionDividerData {
  *  history was just summarized; the cut divider below carries the seam.
  *  Inert since release polish 2026-10-06 — plain text, no affordance. */
 export function CompactionMomentDivider({ data: _data }: { data: CompactionDividerData }) {
-	return <TranscriptNote align="center" testId="compaction-divider">Context compacted</TranscriptNote>;
+	const t = useT();
+	return <TranscriptNote align="center" testId="compaction-divider">{t("transcriptDocks.contextCompacted")}</TranscriptNote>;
 }
 
 /** The cut divider (owner round 14): the LONGER divider at the actual
@@ -29,6 +31,7 @@ export function CompactionMomentDivider({ data: _data }: { data: CompactionDivid
  *  since release polish 2026-10-06 — the token count stays, the summary
  *  is inspectable only in provider logs. */
 export function CompactionCutDivider({ data }: { data: CompactionDividerData }) {
-	const kTok = data.details.tokensBefore > 0 ? ` · ${Math.round(data.details.tokensBefore / 1000)}k tok` : "";
-	return <TranscriptCut testId="compaction-cut-divider">History compacted{kTok}</TranscriptCut>;
+	const t = useT();
+	const kTok = data.details.tokensBefore > 0 ? t("transcriptDocks.compactionTokSuffix", { n: Math.round(data.details.tokensBefore / 1000) }) : "";
+	return <TranscriptCut testId="compaction-cut-divider">{t("transcriptDocks.historyCompacted")}{kTok}</TranscriptCut>;
 }

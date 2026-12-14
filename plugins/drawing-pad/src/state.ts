@@ -3,6 +3,8 @@ import { occurrenceIdentity } from "./poses.ts";
 import { DEFAULT_DARK_INK_COLOR, DEFAULT_IMAGE_SCALE } from "./settings.ts";
 import type { Reference } from "./reference.ts";
 import { endsInClear, inkSignature, visibleStrokes, type Stroke, type Tool } from "./strokes.ts";
+import type { Translate } from "learnharness-plugin-api";
+import { enDefault } from "./i18n-defaults.ts";
 
 export interface Draft {
   id: number;
@@ -53,7 +55,7 @@ export class Sheets {
   private readonly listeners = new Set<(reason: PublishReason) => void>();
   private readonly signatures = new WeakMap<Draft, string>();
   constructor(private readonly changed: (reason: PublishReason) => void, private readonly newProblem: (session: SessionSheet) => void,
-    private readonly currentColor: () => string = () => this.color) {}
+    private readonly currentColor: () => string = () => this.color, private readonly translate: Translate = enDefault) {}
   onChange(listener: (reason: PublishReason) => void): () => void { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
   private publish(reason: PublishReason): void { this.changed(reason); for (const listener of this.listeners) listener(reason); }
   session(id: string, kind: SessionSheet["kind"]): SessionSheet {
@@ -62,7 +64,7 @@ export class Sheets {
       state = { id, kind, tool: "pen", pan: { x: 0, y: 0 }, zoom: 1, seenPoses: new Set(), sentSignature: "", readTicket: 0 };
       this.sessions.set(id, state);
     }
-    if (state.kind !== kind) throw new Error("Drawing session kind changed.");
+    if (state.kind !== kind) throw new Error(this.translate("errors.kindChanged"));
     return state;
   }
   setColor(color: string): void {

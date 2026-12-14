@@ -20,6 +20,7 @@ import {
 import { Streamdown } from "streamdown";
 
 import { transformMathDelimiters } from "@/src/core";
+import { useT } from "@/components/i18n";
 import { streamdownPlugins, streamdownRehypePlugins, streamdownRemend } from "./message";
 import { mdComponents } from "@/components/md-blocks";
 
@@ -100,6 +101,7 @@ export const ReasoningTrigger = memo(
     children,
     ...props
   }: ReasoningTriggerProps) => {
+    const t = useT();
     const { isStreaming } = useReasoning();
 
     return (
@@ -122,7 +124,7 @@ export const ReasoningTrigger = memo(
           <>
             {/* A finished row has just text and a chevron, pairing with
                 the learner's "Your thinking" heading. */}
-            {isStreaming ? <TranscriptWorkingLabel label="Thinking" text="Thinking..." /> : <span>AGENT’S THINKING</span>}
+            {isStreaming ? <TranscriptWorkingLabel label={t("spinnerLabels.thinking")} text={t("thinkingBlock.streaming")} /> : <span>{t("thinkingBlock.agentLabel")}</span>}
             <TranscriptChevron />
           </>
         )}

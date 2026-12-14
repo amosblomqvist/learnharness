@@ -3,6 +3,7 @@
 import { TranscriptChevron, transcriptDisclosureTriggerClass } from "@/components/transcript-entry";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { useDisclosure } from "@/components/disclosure-store";
+import { useT } from "@/components/i18n";
 import { cn } from "@/lib/utils";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import type { ComponentProps } from "react";
@@ -68,7 +69,7 @@ export function LearnerAnswer({ text, images }: { text?: string; images?: readon
  *  every row through the disclosure store. */
 
 export function ThinkingBlock({
-	label = "YOUR THINKING",
+	label,
 	text,
 	images,
 	testId,
@@ -76,6 +77,7 @@ export function ThinkingBlock({
 	inCard = false,
 	className,
 }: {
+	/** Pre-translated override; absent → the catalog's learner-row label. */
 	label?: string;
 	text: string;
 	images?: readonly Readonly<ImageContent>[];
@@ -86,6 +88,7 @@ export function ThinkingBlock({
 	inCard?: boolean;
 	className?: string;
 }) {
+	const t = useT();
 	const [open, setOpen] = useDisclosure("userThinking");
 	return (
 		/* The rail GROUPS and the rail IS THE MISSING CHARACTER (owner
@@ -113,7 +116,7 @@ export function ThinkingBlock({
 				aria-expanded={open}
 				className={cn(transcriptDisclosureTriggerClass, "font-medium uppercase tracking-wide")}
 			>
-				{label}
+				{label ?? t("thinkingBlock.yourLabel")}
 				<TranscriptChevron />
 			</button>
 			{open && (

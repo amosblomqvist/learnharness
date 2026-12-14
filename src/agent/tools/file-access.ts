@@ -1,5 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { DEFAULT_APP_LOCALE, translateEn, type AppLocale, type Translate } from "../../core/i18n.ts";
 
 /** Learner-source policy seam, based on lickbot's #157. The server supplies
  * current preferences per operation; agents never import the settings store.
@@ -21,13 +22,22 @@ let currentPolicy: () => FileAccessPolicy = () => OPEN_POLICY;
 
 export function setFileAccessPolicy(provider: () => FileAccessPolicy): void { currentPolicy = provider; }
 
+/** Runtime i18n seam (inc-16 Q-E option ii): mirrors setFileAccessPolicy — the composition root wires a
+ *  provider that reads serverLocale() DYNAMICALLY per call, so live language switches take effect without a
+ *  restart. The default keeps pure-call tests on the factory EN (variant-A invariant). src/agent may never
+ *  import src/server, hence the closure injection instead of a direct serverTranslate call. */
+export interface FileAccessI18n { locale: AppLocale; translate: Translate }
+let currentI18n: () => FileAccessI18n = () => ({ locale: DEFAULT_APP_LOCALE, translate: translateEn });
+export function setFileAccessI18n(provider: () => FileAccessI18n): void { currentI18n = provider; }
+export function getFileAccessI18n(): FileAccessI18n { return currentI18n(); }
+
 export function fileAccessPolicy(): FileAccessPolicy {
 	let policy: FileAccessPolicy;
 	try { policy = currentPolicy(); }
-	catch { throw new Error("File-access configuration error: preferences cannot be read. Repair File access in Settings → Agent → Tools."); }
+	catch { throw new Error(getFileAccessI18n().translate("fileAccessErrors.configErrorUnreadable")); }
 	if (policy?.error) throw new Error(policy.error);
 	if (!policy || typeof policy.restricted !== "boolean" || !Array.isArray(policy.folders) || policy.folders.some((folder) => typeof folder !== "string" || !path.isAbsolute(folder) || folder.includes("\0"))) {
-		throw new Error("File-access configuration error: invalid policy. Repair File access in Settings → Agent → Tools.");
+		throw new Error(getFileAccessI18n().translate("fileAccessErrors.configErrorInvalidPolicy"));
 	}
 	return policy;
 }
@@ -94,8 +104,10 @@ export function resolvePolicy(policy: FileAccessPolicy = fileAccessPolicy()): Re
 export function guardSourcePath(absolute: string, policy: ResolvedFileAccessPolicy = resolvePolicy()): string {
 	const real = realSourcePath(absolute);
 	if (policy.restricted && !policy.folders.some((folder) => isWithin(real, folder))) {
+		// Composite per Q2/Q3 ruling: localize ONLY the prefix; the model-facing tail stays EN verbatim. The
+		// prefix leaf carries its load-bearing trailing space, so concatenation reproduces the source bytes exactly.
 		throw new Error(
-			`Access denied: ${absolute} is outside the allowed folders, or no allowed folders are available. ` +
+			getFileAccessI18n().translate("fileAccessErrors.outsideAllowedPrefix", { absolute }) +
 			"Use ls without a path to list allowed folders, or ask the learner to adjust File access in Settings → Agent → Tools.",
 		);
 	}

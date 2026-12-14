@@ -32,7 +32,7 @@ import {
 } from "./jobs.ts";
 import { runPiTurn } from "./pi/ui-stream.ts";
 import { NativeConfirmedInputs } from "./pi/native-confirmed-inputs.ts";
-import { setFileAccessPolicy } from "../agent/tools/file-access.ts";
+import { setFileAccessI18n, setFileAccessPolicy } from "../agent/tools/file-access.ts";
 import { fileAccessPolicy } from "./file-access.ts";
 import { collectToolCallIds } from "./pi/call-ids.ts";
 import { providerEventNote } from "../agent/provider-events.ts";
@@ -48,6 +48,8 @@ import { searchAvailable, searchProvider } from "./search.ts";
 import { prepareSubmissionImages, prepareSubmissionImageChannels, prepareProblemSubmissionImageChannels, submissionImagePolicyKey } from "./submission-images.ts";
 import { preparePluginProblemSubmission, requirePluginProblemTarget, type ProblemTypeResolver } from "./plugin-problems.ts";
 import { practiceResultOccurrence } from "../core/plugin-problems.ts";
+import { chatInputErrorText, serverLocale, serverTranslate, serverTranslateFor } from "./i18n.ts";
+import { DEFAULT_APP_LOCALE, type AppLocale } from "../core/i18n.ts";
 import { providerKeyPresent } from "./keys.ts";
 import { CLAUDE_CODE_PROVIDER } from "../core/contracts/claude-code.ts";
 import { ANTIGRAVITY_LEARNER_WRITE_FAILED, ANTIGRAVITY_PROVIDER } from "../core/contracts/antigravity.ts";
@@ -118,8 +120,8 @@ function connectionBackgroundAllowed(provider: string): boolean {
 	return subscriptionBackgroundAllowed(provider) && ((provider !== CLAUDE_CODE_PROVIDER && provider !== ANTIGRAVITY_PROVIDER) || providerKeyPresent(provider));
 }
 
-function settlementErrorText(error: unknown): string {
-	return error instanceof TurnPersistenceError || error instanceof NativePoseSettlementError ? error.message : "An error occurred.";
+function settlementErrorText(error: unknown, locale: AppLocale = DEFAULT_APP_LOCALE): string {
+	return error instanceof TurnPersistenceError || error instanceof NativePoseSettlementError ? error.message : serverTranslate(locale, "serverErrors.anErrorOccurred");
 }
 
 /** A final learner result can wake a whole tool batch, not just its call.
@@ -185,7 +187,7 @@ const jobRunner = createJobRunner({
 	// layer may not read the key store); a missing key refuses the spawn
 	// with the 503-envelope family instead of dying mid-run.
 	providerKeyMissing: (provider, tier) =>
-		providerKeyPresent(provider) ? null : providerKeyMissingEnvelope(provider, [tier]),
+		providerKeyPresent(provider) ? null : providerKeyMissingEnvelope(provider, [tier], serverTranslateFor(serverLocale())),
 	// Search port wave (2026-09-20): the researcher's web_search runs on the
 	// injected port — resolved FRESH per job (key rotations land immediately).
 	// null = honestly unavailable; the dispatch-level drop (below) uses the
@@ -225,7 +227,10 @@ export const extraction = createExtractionPipeline({
 	// the job runner gets — a stage engine whose provider key is gone
 	// refuses BEFORE any batch runs (the typed throw), never mid-run.
 	providerKeyMissing: (provider, tier) =>
-		providerKeyPresent(provider) ? null : providerKeyMissingEnvelope(provider, [tier]),
+		providerKeyPresent(provider) ? null : providerKeyMissingEnvelope(provider, [tier], serverTranslateFor(serverLocale())),
+	// Error write-sites (extraction-errors increment): render the pipeline's
+	// failure messages in the learner's locale, read FRESH at write time.
+	errorTranslate: () => serverTranslateFor(serverLocale()),
 });
 
 
@@ -250,7 +255,7 @@ function resolveStageProvider(role: ModelRole): string | undefined {
 
 function resolveEngine(role: ModelRole, assertDispatch?: () => void, sessionSignal?: AbortSignal, transportPolicy?: DispatchTransportPolicy): PiEngine | undefined {
 	const spec = resolveRoleSpec(role, stores.settingsStore.readSettings());
-	return spec ? piEngineForSpec(spec, true, undefined, retentionForSlot(ROLE_SLOT[role]), assertDispatch, sessionSignal, transportPolicy) : undefined;
+	return spec ? piEngineForSpec(spec, true, undefined, retentionForSlot(ROLE_SLOT[role]), assertDispatch, sessionSignal, transportPolicy, serverTranslateFor(serverLocale())) : undefined;
 }
 
 /** Slot policy is independent of model overrides. Read fresh per operation,
@@ -263,7 +268,11 @@ setJobRespawn((jobId, canUseSession, sessionSignal) => void jobRunner.runJob(job
 // The learner-filesystem policy (file-access wave): every tool registry is
 // built in this composition root, so the seam is installed here — the
 // tools read it fresh per call (allowed folders + the app's private paths).
-setFileAccessPolicy(fileAccessPolicy);
+// inc-16: both seams read serverLocale() DYNAMICALLY per call, so a live
+// language switch takes effect without an Electron restart; the policy
+// provider injects the matching translate closure into the store reader.
+setFileAccessPolicy(() => fileAccessPolicy(serverTranslateFor(serverLocale())));
+setFileAccessI18n(() => { const locale = serverLocale(); return { locale, translate: serverTranslateFor(locale) }; });
 
 /** The route-facing entry: parse {chatId, input} and run one turn. */
 export async function handleChatRequest(
@@ -271,21 +280,22 @@ export async function handleChatRequest(
 	buildAgent?: (opts: AgentBuildOptions & { teaching: boolean; phase: ConversationPhase }) => TeachingAgent,
 	sideContext: Pick<SideChatService, "snapshot"> = sideChats,
 ): Promise<Response> {
+	const locale = serverLocale();
 	let body: { chatId?: unknown; input?: unknown } | null;
 	try {
 		body = await req.json();
 	} catch {
-		return Response.json({ error: "Invalid JSON body" }, { status: 400 });
+		return Response.json({ error: serverTranslate(locale, "serverErrors.invalidJsonBody") }, { status: 400 });
 	}
-	if (body === null) return Response.json({ error: "Invalid JSON body" }, { status: 400 });
+	if (body === null) return Response.json({ error: serverTranslate(locale, "serverErrors.invalidJsonBody") }, { status: 400 });
 	const chatId = typeof body.chatId === "string" ? body.chatId : "";
-	if (!chatId) return Response.json({ error: "Unknown chat" }, { status: 404 });
+	if (!chatId) return Response.json({ error: serverTranslate(locale, "serverErrors.unknownChat") }, { status: 404 });
 	let input: TurnInput;
 	try {
 		input = parseChatInput(body.input);
 	} catch (err) {
 		if (err instanceof ChatInputError) {
-			return Response.json({ error: err.message }, { status: 400 });
+			return Response.json({ error: chatInputErrorText(err, locale) }, { status: 400 });
 		}
 		throw err;
 	}
@@ -324,11 +334,12 @@ export async function handleChatInput(
 	sideContext: Pick<SideChatService, "snapshot"> = sideChats,
 	canDeliverWake?: () => boolean,
 ): Promise<Response> {
+	const locale = serverLocale();
 	// READ-ONLY SESSIONS (stage B, owner P5 2026-11-17): a plugin session kind
 	// whose plugin is disabled, missing or no longer registers it refuses ALL
 	// model work here, before any effect (no reconciliation write, no claim).
 	const saved = stores.chatStore.getChat(chatId);
-	const unknownChat = () => Response.json({ error: "Unknown chat" }, { status: 404 });
+	const unknownChat = () => Response.json({ error: serverTranslate(locale, "serverErrors.unknownChat") }, { status: 404 });
 	if (!saved) return unknownChat();
 	if (chatDeletionReserved(chatId)) return deletionPendingResponse();
 	const sessionKind = await resolveChatSessionKind(saved);
@@ -340,7 +351,7 @@ export async function handleChatInput(
 		if (!canUseSession()) throw new DOMException("The saved session binding is no longer available.", "AbortError");
 	});
 	const bindingChanged = () => sessionKind.status === "native"
-		? Response.json({ error: "The saved session changed." }, { status: 409 })
+		? Response.json({ error: serverTranslate(locale, "serverErrors.savedSessionChanged") }, { status: 409 })
 		: sessionKindUnavailableResponse(sessionKind);
 	// The kind's lifecycle shape (fixed at creation): practice builds the
 	// practitioner from turn 1; teaching runs prober → probe_done → teacher;
@@ -370,32 +381,32 @@ export async function handleChatInput(
 	try {
 		assertPluginQuestionInputAllowed(record.messages, input);
 		if (input.type !== "steers") assertNativeSubmissionTarget(record.messages, input);
-		if (input.type === "plugin-problem-submission") requirePluginProblemTarget({ ...record, shape }, input);
+		if (input.type === "plugin-problem-submission") requirePluginProblemTarget({ ...record, shape }, input, locale);
 		if (input.type === "plugin-question-answer") {
 			const pending = pendingPluginQuestionOf(record.messages);
 			if (!pending || pending.questionId !== input.questionId || !samePluginQuestionOccurrence(pending.occurrence, input.occurrence))
-				throw new ChatInputError("This question is no longer pending. Sync the saved session before trying again.");
+				throw new ChatInputError(serverTranslate(locale, "serverErrors.questionNoLongerPending"));
 		}
 	}
 	catch (err) {
-		if (err instanceof ChatInputError) return Response.json({ error: err.message }, { status: 400 });
+		if (err instanceof ChatInputError) return Response.json({ error: chatInputErrorText(err, locale) }, { status: 400 });
 		throw err;
 	}
 	if ((input.type === "plugin-question-answer" || input.type === "plugin-problem-submission") && isTurnRunning(chatId))
-		return Response.json({ error: "A turn is already running for this session" }, { status: 409 });
+		return Response.json({ error: serverTranslate(locale, "serverErrors.turnAlreadyRunning") }, { status: 409 });
 	let questionResolver: QuestionTypeResolver | undefined;
 	let problemResolver: ProblemTypeResolver | undefined;
 	if (input.type === "plugin-problem-submission") {
 		try {
 			const host = await getPluginHost();
 			problemResolver = (pluginId, typeId, version) => host.resolveProblemType(pluginId, typeId, version);
-		} catch { return Response.json({ error: "Problem unavailable" }, { status: 400 }); }
+		} catch { return Response.json({ error: serverTranslate(locale, "serverErrors.problemUnavailable") }, { status: 400 }); }
 	}
 	if (input.type === "plugin-question-answer") {
 		try {
 			const host = await getPluginHost();
 			questionResolver = (pluginId, typeId, version) => host.resolveQuestionType(pluginId, typeId, version);
-		} catch { return Response.json({ error: "Question unavailable" }, { status: 400 }); }
+		} catch { return Response.json({ error: serverTranslate(locale, "question.unavailable") }, { status: 400 }); }
 	}
 
 	// Refuse an ineligible Retry before catalog refresh, compaction, or any
@@ -404,7 +415,7 @@ export async function handleChatInput(
 		try {
 			retryDrops(record.messages);
 		} catch (err) {
-			if (err instanceof ChatInputError) return Response.json({ error: err.message }, { status: 400 });
+			if (err instanceof ChatInputError) return Response.json({ error: chatInputErrorText(err, locale) }, { status: 400 });
 			throw err;
 		}
 	}
@@ -412,7 +423,7 @@ export async function handleChatInput(
 	if (input.type === "retry-question") {
 		try { questionRecoveryAppends(record.messages, input); }
 		catch (err) {
-			if (err instanceof ChatInputError) return Response.json({ error: err.message }, { status: 400 });
+			if (err instanceof ChatInputError) return Response.json({ error: chatInputErrorText(err, locale) }, { status: 400 });
 			throw err;
 		}
 	}
@@ -428,7 +439,7 @@ export async function handleChatInput(
 	const effective = effectiveSettings();
 	const conversation = resolveConversationSpec(record.settings, effective.models.strong);
 	if (!conversation) {
-		const envelope = modelsNotConfigured(["strong"]);
+		const envelope = modelsNotConfigured(["strong"], serverTranslateFor(locale));
 		console.info(`[chat ${chatId}] turn refused — ${JSON.stringify(envelope)}`);
 		return Response.json(envelope, { status: 503 });
 	}
@@ -444,16 +455,16 @@ export async function handleChatInput(
 	// (a chat.model override still resolves through it).
 	if (isSubscriptionProvider(conversation.provider) || conversation.provider === ANTIGRAVITY_PROVIDER) await refreshConnectionCatalog(conversation.provider);
 	const refreshed = stores.chatStore.getChat(chatId);
-	if (!refreshed) return Response.json({ error: "Unknown chat" }, { status: 404 });
+	if (!refreshed) return Response.json({ error: serverTranslate(locale, "serverErrors.unknownChat") }, { status: 404 });
 	const poseError = nativePoseAdmission(refreshed);
 	if (poseError) return Response.json({ error: poseError }, { status: 409 });
 	if (isSubscriptionProvider(conversation.provider)) {
 		if (input.type === "steers" && !connectionBackgroundAllowed(conversation.provider)) {
-			return Response.json({ error: "Background use is off for this connection. Automatic follow-up remains deferred in its queue." }, { status: 403 });
+			return Response.json({ error: serverTranslate(locale, "serverErrors.backgroundOff") }, { status: 403 });
 		}
 	}
 	if (!providerKeyPresent(conversation.provider)) {
-		const envelope = providerKeyMissingEnvelope(conversation.provider, ["strong"]);
+		const envelope = providerKeyMissingEnvelope(conversation.provider, ["strong"], serverTranslateFor(locale));
 		console.info(`[chat ${chatId}] turn refused — ${JSON.stringify(envelope)}`);
 		return Response.json(envelope, { status: 503 });
 	}
@@ -485,29 +496,29 @@ export async function handleChatInput(
 	let conversationEngine: PiEngine;
 	let compactionEngine: PiEngine;
 	try {
-		conversationEngine = piEngineForSpec(conversation, () => callPurpose.background, lifecycle, retentionForSlot("strong"));
-		compactionEngine = conversation.provider === ANTIGRAVITY_PROVIDER ? conversationEngine : piEngineForSpec(conversation, true, undefined, retentionForSlot("strong"), assertSessionDispatch, sessionSignal);
+		conversationEngine = piEngineForSpec(conversation, () => callPurpose.background, lifecycle, retentionForSlot("strong"), undefined, undefined, undefined, serverTranslateFor(locale));
+		compactionEngine = conversation.provider === ANTIGRAVITY_PROVIDER ? conversationEngine : piEngineForSpec(conversation, true, undefined, retentionForSlot("strong"), assertSessionDispatch, sessionSignal, undefined, serverTranslateFor(locale));
 	}
-	catch { return Response.json({ error: conversation.provider === "chatgpt" ? chatGPTStreamError("model catalog") : isSubscriptionProvider(conversation.provider) ? nativeSubscriptionError(conversation.provider, "model catalog") : "The selected model is unavailable." }, { status: 503 }); }
+	catch { return Response.json({ error: conversation.provider === "chatgpt" ? chatGPTStreamError("model catalog", (key, values) => serverTranslate(locale, key, values)) : isSubscriptionProvider(conversation.provider) ? nativeSubscriptionError(conversation.provider, "model catalog", (key, values) => serverTranslate(locale, key, values)) : serverTranslate(locale, "serverErrors.modelUnavailable") }, { status: 503 }); }
 	const capturedPolicy = submissionImagePolicyKey(conversationEngine);
 	const capturedConversation = JSON.stringify(conversation);
 	try {
 		switch (input.type) {
 			case "text": case "thinking":
-				input = { ...input, images: await prepareSubmissionImages(input.images, conversationEngine) };
+				input = { ...input, images: await prepareSubmissionImages(input.images, conversationEngine, locale) };
 				break;
 			case "answer":
-				input = { ...input, answer: { ...input.answer, images: await prepareSubmissionImageChannels(input.answer.images, conversationEngine) } };
+				input = { ...input, answer: { ...input.answer, images: await prepareSubmissionImageChannels(input.answer.images, conversationEngine, locale) } };
 				break;
 			case "plugin-problem-submission":
-				input = { ...input, images: await prepareProblemSubmissionImageChannels(input.images, conversationEngine) };
+				input = { ...input, images: await prepareProblemSubmissionImageChannels(input.images, conversationEngine, locale) };
 				break;
 			case "plugin-question-answer":
-				input = { ...input, images: await prepareSubmissionImageChannels(input.images, conversationEngine) };
+				input = { ...input, images: await prepareSubmissionImageChannels(input.images, conversationEngine, locale) };
 				break;
 		}
 	} catch (err) {
-		if (err instanceof ChatInputError) return Response.json({ error: err.message }, { status: 400 });
+		if (err instanceof ChatInputError) return Response.json({ error: chatInputErrorText(err, locale) }, { status: 400 });
 		throw err;
 	}
 	const modelIdForCompaction = `${conversationEngine.model.provider}:${conversationEngine.model.id}`;
@@ -546,7 +557,7 @@ export async function handleChatInput(
 		const budget = window === undefined ? thresholdTokens : Math.max(1, window - Math.min(COMPACTION_RESERVE_TOKENS, conversationEngine.model.maxTokens));
 		return projectedContextTokens(live, systemPromptTokens, estimateModel) <= budget;
 	};
-	const sideBudgetError = () => new Error(nativeConversation ? ANTIGRAVITY_SIDE_CONTEXT_BUDGET_ERROR : SIDE_CONTEXT_BUDGET_ERROR);
+	const sideBudgetError = () => new Error(serverTranslate(locale, nativeConversation ? "sideContextBudget.antigravityBudget" : "sideContextBudget.modelBudget"));
 	const beforeCompaction = record.messages;
 	await ensureCompacted(
 		{
@@ -612,7 +623,7 @@ export async function handleChatInput(
 	// Final admission seam: every image/preflight await is over. Resolve via
 	// the SAME conversation chain, never a parallel role catalog. No await
 	// may intervene before the save-only write or beginTurn/write below.
-	const staleSubmission = () => Response.json({ code: "submission-stale", error: "The submission target or selected model changed. Your input has been kept." }, { status: 412 });
+	const staleSubmission = () => Response.json({ code: "submission-stale", error: serverTranslate(locale, "serverErrors.submissionStale") }, { status: 412 });
 	const submissionIsCurrent = (checkModel = true) => {
 		if (!freshSubmission) return true;
 		if (record.createdAt !== capturedSession.createdAt || record.kind !== capturedSession.kind || nativePoseAdmission(record)) return false;
@@ -620,12 +631,12 @@ export async function handleChatInput(
 			if (checkModel) {
 				const spec = resolveConversationSpec(record.settings, effectiveSettings().models.strong);
 				if (!spec || JSON.stringify(spec) !== capturedConversation) return false;
-				const checked = piEngineForSpec(spec, () => callPurpose.background, lifecycle, retentionForSlot("strong"));
+				const checked = piEngineForSpec(spec, () => callPurpose.background, lifecycle, retentionForSlot("strong"), undefined, undefined, undefined, serverTranslateFor(locale));
 				if (submissionImagePolicyKey(checked) !== capturedPolicy || checked.level !== conversationEngine.level) return false;
 			}
 			assertPluginQuestionInputAllowed(record.messages, input);
 			if (input.type !== "steers") assertNativeSubmissionTarget(record.messages, input);
-			if (input.type === "plugin-problem-submission") requirePluginProblemTarget({ ...record, shape }, input);
+			if (input.type === "plugin-problem-submission") requirePluginProblemTarget({ ...record, shape }, input, locale);
 			if (input.type === "plugin-question-answer") {
 				const pending = pendingPluginQuestionOf(record.messages);
 				if (!pending || pending.questionId !== input.questionId || !samePluginQuestionOccurrence(pending.occurrence, input.occurrence)) return false;
@@ -642,7 +653,7 @@ export async function handleChatInput(
 		try {
 			retryOmissions = sideBudgetRetryDrops(beforeCompaction, record.messages) ?? retryDrops(record.messages);
 		} catch (err) {
-			if (err instanceof ChatInputError) return Response.json({ error: err.message }, { status: 400 });
+			if (err instanceof ChatInputError) return Response.json({ error: chatInputErrorText(err, locale) }, { status: 400 });
 			throw err;
 		}
 	}
@@ -673,17 +684,17 @@ export async function handleChatInput(
 		// or the save-only sibling branch below.
 		if (chatDeletionReserved(chatId)) return deletionPendingResponse();
 		if (compactionInFlight(chatId))
-			return Response.json({ error: "A turn is already running for this session" }, { status: 409 });
+			return Response.json({ error: serverTranslate(locale, "serverErrors.turnAlreadyRunning") }, { status: 409 });
 		if ((input.type === "plugin-question-answer" || input.type === "plugin-problem-submission") && isTurnRunning(chatId))
-			return Response.json({ error: "A turn is already running for this session" }, { status: 409 });
+			return Response.json({ error: serverTranslate(locale, "serverErrors.turnAlreadyRunning") }, { status: 409 });
 		if (input.type === "plugin-question-answer" || input.type === "plugin-problem-submission") {
-			const questionSubmission = input.type === "plugin-question-answer" ? preparePluginQuestionSubmission({ id: chatId, messages: record.messages }, input, questionResolver!) : undefined;
-			const problemSubmission = input.type === "plugin-problem-submission" ? preparePluginProblemSubmission({ ...record, shape }, input, problemResolver!) : undefined;
+			const questionSubmission = input.type === "plugin-question-answer" ? preparePluginQuestionSubmission({ id: chatId, messages: record.messages }, input, questionResolver!, locale) : undefined;
+			const problemSubmission = input.type === "plugin-problem-submission" ? preparePluginProblemSubmission({ ...record, shape }, input, problemResolver!, locale) : undefined;
 			const submission = questionSubmission ?? problemSubmission!;
 			const work = questionSubmission?.grade ?? problemSubmission?.process;
 			if (work) {
 				const claim = claimPreparingTurn(chatId);
-				if (!claim) return Response.json({ error: "A turn is already running for this session" }, { status: 409 });
+				if (!claim) return Response.json({ error: serverTranslate(locale, "serverErrors.turnAlreadyRunning") }, { status: 409 });
 				preparation = claim;
 				turnClaimed = true;
 				const outcome = await work(preparation.signal);
@@ -703,7 +714,7 @@ export async function handleChatInput(
 			: inputAppends({ ...record, shape }, input);
 	} catch (err) {
 		if (err instanceof ChatInputError) {
-			return Response.json({ error: err.message }, { status: 400 });
+			return Response.json({ error: chatInputErrorText(err, locale) }, { status: 400 });
 		}
 		throw err;
 	}
@@ -723,7 +734,7 @@ export async function handleChatInput(
 		try { stores.chatStore.saveMessages(chatId, merged, writeOptions); inputSaved = true; }
 		catch (err) {
 			console.error(`[chat ${chatId}] write-ahead persist failed:`, err);
-			return new Response("Your input could not be saved. Please try again.", { status: 500 });
+			return new Response(serverTranslate(locale, "serverErrors.inputCouldNotBeSaved"), { status: 500 });
 		}
 		emit("record-changed", { chatId });
 		return settledTurnResponse(); // the cheap terminal — no beginTurn, no turn
@@ -733,10 +744,10 @@ export async function handleChatInput(
 	// an overlapping lesson refused replay. Gate both at actual turn entry.
 	const automaticTurn = input.type === "steers" || input.type === "continue";
 	if (automaticTurn && turnRequiresForeground(chatId)) {
-		if (input.type === "steers") return Response.json({ error: "Automatic follow-up remains deferred in its queue." }, { status: 403 });
+		if (input.type === "steers") return Response.json({ error: serverTranslate(locale, "serverErrors.automaticDeferred") }, { status: 403 });
 		const saved = stores.chatStore.getChat(chatId);
 		const refusal = saved && failedResponseAtEnd(saved.messages)?.errorMessage;
-		return new Response(refusal ?? turnFailure(chatId) ?? "Switch this lesson to another provider to continue.", { status: 403 });
+		return new Response(refusal ?? turnFailure(chatId) ?? serverTranslate(locale, "serverErrors.switchProvider"), { status: 403 });
 	}
 
 	// One turn per chat, ever. A second request while a turn runs means a
@@ -744,7 +755,7 @@ export async function handleChatInput(
 	// double-run the teacher and clobber the first turn's persist.
 	if (!preparation && !beginTurn(chatId)) {
 		console.info(`[chat ${chatId}] turn already in flight — request rejected`);
-		return Response.json({ error: "A turn is already running for this session" }, { status: 409 });
+		return Response.json({ error: serverTranslate(locale, "serverErrors.turnAlreadyRunning") }, { status: 409 });
 	}
 
 	turnClaimed = true;
@@ -801,7 +812,7 @@ export async function handleChatInput(
 		}
 	} catch (err) {
 		console.error(`[chat ${chatId}] write-ahead persist failed:`, err);
-		return new Response("Your input could not be saved. Please try again.", { status: 500 });
+		return new Response(serverTranslate(locale, "serverErrors.inputCouldNotBeSaved"), { status: 500 });
 	}
 	// Visibility bookkeeping is not the canonical save. Its failure must
 	// neither misreport a saved input as lost nor prevent the turn running.
@@ -1175,12 +1186,12 @@ export async function handleChatInput(
 			// route through here: they ride the error-result path and reach the
 			// transcript directly (the retry context the model saw).
 			onError: (error) => {
-				if (conversation.provider === "chatgpt") return chatGPTStreamError(String(error));
-				if (isSubscriptionProvider(conversation.provider)) return nativeSubscriptionError(conversation.provider, String(error));
+				if (conversation.provider === "chatgpt") return chatGPTStreamError(String(error), (key, values) => serverTranslate(locale, key, values));
+				if (isSubscriptionProvider(conversation.provider)) return nativeSubscriptionError(conversation.provider, String(error), (key, values) => serverTranslate(locale, key, values));
 				console.error(`[chat ${chatId}] turn error:`, error);
-				return "An error occurred.";
+				return serverTranslate(locale, "serverErrors.anErrorOccurred");
 			},
-			onSettleError: settlementErrorText,
+			onSettleError: (err) => settlementErrorText(err, locale),
 			onSettleFailure: (error, reportedErrorText) => {
 				if (preparation && !preparation.isCurrent()) return;
 				if (!allowNativePublication()) { settleRevokedNativeWork(); return; }
@@ -1190,11 +1201,11 @@ export async function handleChatInput(
 					void closeLiveAcpSession(chatId);
 					try { stores.chatStore.saveAntigravityResume(chatId); }
 					catch (cacheError) { console.error("Could not invalidate Antigravity resume cache", cacheError); }
-					nativeFailures = error instanceof NativePoseSettlementError ? error.nativeFailures : markUnsynchronizedNativePose(stores.chatStore, chatId, stampedThisTurn).nativeFailures;
+					nativeFailures = error instanceof NativePoseSettlementError ? error.nativeFailures : markUnsynchronizedNativePose(stores.chatStore, chatId, stampedThisTurn, locale).nativeFailures;
 				}
 				// POST only acknowledges acceptance; the submitter may attach
 				// after this turn has already failed and left the registry.
-				rememberTurnFailure(chatId, reportedErrorText ?? settlementErrorText(error), nativeFailures);
+				rememberTurnFailure(chatId, reportedErrorText ?? settlementErrorText(error, locale), nativeFailures);
 				try { settleDismissal(); }
 				catch (dismissalError) { console.error(`[chat ${chatId}] parked dismissal failed:`, dismissalError); }
 				finally { releaseOwnership(); unregisterLiveAgent(chatId); }
@@ -1290,14 +1301,14 @@ export async function handleChatInput(
 				try {
 					if (nativeAcp) {
 						const selection = { modelId: engine.model.id, thinkingLevel: engine.level ?? "off" } as const;
-						if (!selectedPracticeSession) settleNativeResume(stores.chatStore, chatId, selection, isAborted, stamped);
+						if (!selectedPracticeSession) settleNativeResume(stores.chatStore, chatId, selection, isAborted, stamped, undefined, locale);
 						else {
 							// Selected ACKs were verified above; the old warm fingerprint
 							// does not bind them. Native poses still get the usual
 							// transport check, but nothing here publishes a warm hint.
 							const saved = stores.chatStore.getChat(chatId)?.messages ?? [];
 							const nativePose = nativePoseSources(saved).some(pose => stamped.some(message => message.id === pose.id));
-							if (nativePose) settleNativeResume(stores.chatStore, chatId, selection, isAborted, stamped, true);
+							if (nativePose) settleNativeResume(stores.chatStore, chatId, selection, isAborted, stamped, true, locale);
 							else void closeLiveAcpSession(chatId);
 						}
 					}
@@ -1337,7 +1348,7 @@ export async function handleChatInput(
 						const spec = resolveConversationSpec(stores.chatStore.getChat(chatId)?.settings, fresh.models.strong);
 						if (!spec || spec.provider === ANTIGRAVITY_PROVIDER || !connectionBackgroundAllowed(spec.provider)) return null;
 						let kickEngine: PiEngine;
-						try { kickEngine = piEngineForSpec(spec, true, undefined, retentionForSlot("strong"), assertSessionDispatch, sessionSignal); } catch { return null; }
+						try { kickEngine = piEngineForSpec(spec, true, undefined, retentionForSlot("strong"), assertSessionDispatch, sessionSignal, undefined, serverTranslateFor(locale)); } catch { return null; }
 						const kickModelId = `${kickEngine.model.provider}:${kickEngine.model.id}`;
 						const freshRecord = stores.chatStore.getChat(chatId);
 						if (!freshRecord || !bindingCurrent(freshRecord)) return null;
@@ -1378,31 +1389,31 @@ export async function handleChatInput(
 		// turn itself is a server-side process (ruling 2026-09-25) — it never
 		// needed this connection, only a view did.
 		const stagedAdmission = stagedAutomatic ? requestCycle?.admission : nativeAdmission?.promise;
-		if (stagedAdmission && !(await stagedAdmission)) return Response.json({ error: "Automatic follow-up remains deferred in its queue." }, { status: 403 });
+		if (stagedAdmission && !(await stagedAdmission)) return Response.json({ error: serverTranslate(locale, "serverErrors.automaticDeferred") }, { status: 403 });
 		return Response.json({ ok: true });
 	} catch (err) {
 		console.error(`[chat ${chatId}] turn failed to start:`, err);
 		if (preparation && inputSaved) {
 			// The answer and outcome are already durable. Report the later
 			// teacher failure through the existing retained stream notice.
-			rememberTurnFailure(chatId, "Failed to start the turn");
+			rememberTurnFailure(chatId, serverTranslate(locale, "serverErrors.failedToStart"));
 			return Response.json({ ok: true });
 		}
-		return Response.json({ error: "Failed to start the turn" }, { status: 500 });
+		return Response.json({ error: serverTranslate(locale, "serverErrors.failedToStart") }, { status: 500 });
 	}
 	} catch (err) {
 		if (preparation && inputSaved) {
 			console.error(`[chat ${chatId}] accepted answer continuation failed:`, err);
-			rememberTurnFailure(chatId, "Failed to start the turn");
+			rememberTurnFailure(chatId, serverTranslate(locale, "serverErrors.failedToStart"));
 			return Response.json({ ok: true });
 		}
-		if (err instanceof ChatInputError) return Response.json({ error: err.message }, { status: 400 });
+		if (err instanceof ChatInputError) return Response.json({ error: chatInputErrorText(err, locale) }, { status: 400 });
 		if (preparation?.signal.aborted) {
-			return Response.json({ error: preparation.signal.reason instanceof Error ? preparation.signal.reason.message : "Question unavailable" }, { status: 409 });
+			return Response.json({ error: preparation.signal.reason instanceof Error ? preparation.signal.reason.message : serverTranslate(locale, "question.unavailable") }, { status: 409 });
 		}
 		if (turnClaimed) {
 			console.error(`[chat ${chatId}] turn failed to start:`, err);
-			return Response.json({ error: "Failed to start the turn" }, { status: 500 });
+			return Response.json({ error: serverTranslate(locale, "serverErrors.failedToStart") }, { status: 500 });
 		}
 		throw err;
 	} finally {

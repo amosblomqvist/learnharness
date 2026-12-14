@@ -1,5 +1,20 @@
 // Library-wide scheduling summaries, rendered only from the backend snapshot.
 const states = [['new', 'New'], ['learning', 'Learning'], ['review', 'Review'], ['relearning', 'Relearning']];
+// i18n seam (inc-14-base Option A): local EN fallback so pre-i18n pins stay byte-green.
+const enDefault = (key) => {
+	const templates = {
+		'spacedRepetition': 'Spaced repetition',
+		'stateNew': 'New', 'stateLearning': 'Learning', 'stateReview': 'Review', 'stateRelearning': 'Relearning',
+		'loadingStatistics': 'Loading statistics\u2026',
+		'currentStates': 'Current states',
+		'statesCaption': 'Active propositions with at least one cue.',
+		'scheduledDue': 'Scheduled due', 'scheduledDueCaption': 'Current scheduled due dates.',
+		'scheduledReviews': 'Scheduled reviews', 'scheduledReviewsCaption': 'Scheduled review ratings recorded each day.',
+		'overdue': 'Overdue', 'today': 'Today',
+		'noDataAvailable': 'No data available.',
+	};
+	return templates[key.replace(/^dashboard\./, '')] ?? key;
+};
 const svgNamespace = 'http://www.w3.org/2000/svg';
 const count = value => Number.isFinite(value) && value > 0 ? value : 0;
 function element(tag, className, text) {
@@ -26,20 +41,20 @@ function dateLabels(day) {
   };
 }
 
-export function mountDashboard({ container, signal }) {
-  const root = element('section', 'fc-dashboard'); root.setAttribute('aria-label', 'Spaced repetition');
-  const heading = element('h2', 'fc-dashboard-heading', 'Spaced repetition');
-  const loading = element('p', 'fc-muted', 'Loading statistics…'); loading.setAttribute('role', 'status');
-  const stateTitle = element('h3', '', 'Current states');
+export function mountDashboard({ container, signal, t = enDefault }) {
+  const root = element('section', 'fc-dashboard'); root.setAttribute('aria-label', t('dashboard.spacedRepetition'));
+  const heading = element('h2', 'fc-dashboard-heading', t('dashboard.spacedRepetition'));
+  const loading = element('p', 'fc-muted', t('dashboard.loadingStatistics')); loading.setAttribute('role', 'status');
+  const stateTitle = element('h3', '', t('dashboard.currentStates'));
   const stateBar = element('div', 'fc-state-bar'); stateBar.setAttribute('aria-hidden', 'true');
   const legend = element('ul', 'fc-state-legend');
-  const stateCaption = element('p', 'fc-chart-caption', 'Active propositions with at least one cue.');
+  const stateCaption = element('p', 'fc-chart-caption', t('dashboard.statesCaption'));
   const charts = element('div', 'fc-chart-grid');
   root.append(heading, loading, stateTitle, stateBar, legend, stateCaption, charts);
   const stateNodes = states.map(([key, label]) => {
     const segment = element('span', 'fc-state-segment'); segment.dataset.state = key; stateBar.append(segment);
     const item = element('li'); item.dataset.state = key;
-    const name = element('span', '', label), value = element('strong', '', '0');
+    const name = element('span', '', t(`dashboard.state${label.charAt(0).toUpperCase() + label.slice(1)}`)), value = element('strong', '', '0');
     item.append(name, document.createTextNode(' '), value); legend.append(item);
     return { key, label, segment, value };
   });
@@ -51,8 +66,8 @@ export function mountDashboard({ container, signal }) {
     scroll.append(svg); figure.append(chartTitle, scroll, element('figcaption', 'fc-chart-caption', caption)); charts.append(figure);
     return { title, svg };
   }
-  const due = chart('due', 'Scheduled due', 'Current scheduled due dates.');
-  const activity = chart('activity', 'Scheduled reviews', 'Scheduled review ratings recorded each day.');
+  const due = chart('due', t('dashboard.scheduledDue'), t('dashboard.scheduledDueCaption'));
+  const activity = chart('activity', t('dashboard.scheduledReviews'), t('dashboard.scheduledReviewsCaption'));
   let disposed = false;
   function renderChart(chart, values, kind, width) {
     const rows = Array.isArray(values) ? values : [];
@@ -62,13 +77,18 @@ export function mountDashboard({ container, signal }) {
     const descriptions = [];
     for (const [index, row] of rows.entries()) {
       const labels = dateLabels(row.day);
-      const special = kind === 'due' && row.day === null ? 'Overdue' : (kind === 'due' && index === 1) || (kind === 'activity' && index === rows.length - 1) ? 'Today' : '';
+      // Category booleans drive BOTH the display label and the palette bucket:
+      // comparing translated strings against EN literals would misclassify every
+      // bar under a non-EN locale.
+      const overdue = kind === 'due' && row.day === null;
+      const today = (kind === 'due' && index === 1) || (kind === 'activity' && index === rows.length - 1);
+      const special = overdue ? t('dashboard.overdue') : today ? t('dashboard.today') : '';
       const label = special || (kind === 'due' ? labels.weekday : labels.date);
       const detail = special || labels.full, value = count(row.count);
       descriptions.push(`${detail}: ${value}`);
       const group = svgElement('g', { 'data-day': row.day ?? 'overdue' });
       const x = step * (index + .5), height = Math.max(1, value / maximum * 104);
-      const bucket = kind === 'activity' ? 'activity' : special === 'Overdue' ? 'overdue' : special === 'Today' ? 'today' : 'future';
+      const bucket = kind === 'activity' ? 'activity' : overdue ? 'overdue' : today ? 'today' : 'future';
       // Palette hooks belong to bars, never their groups or foreground labels.
       group.append(svgElement('rect', { class: 'fc-chart-bar', 'data-bucket': bucket, x: x - step * .3, y: baseline - height, width: step * .6, height, fill: 'currentColor', opacity: '.6', rx: 2 }));
       group.append(svgElement('text', { class: 'fc-chart-count', x, y: baseline - height - 6, 'text-anchor': 'middle', 'font-size': 12, fill: 'currentColor' }, String(value)));
@@ -77,7 +97,7 @@ export function mountDashboard({ container, signal }) {
       if (kind === 'due' && !special) dateText.append(svgElement('tspan', { class: 'fc-chart-date', x, dy: 15 }, labels.date));
       group.append(dateText); chart.svg.append(group);
     }
-    const accessible = `${chart.title}: ${descriptions.length ? descriptions.join('; ') : 'No data available.'}`;
+    const accessible = `${chart.title}: ${descriptions.length ? descriptions.join('; ') : t('dashboard.noDataAvailable')}`;
     chart.svg.setAttribute('aria-label', accessible);
   }
   function update(statistics) {

@@ -2,6 +2,7 @@ import { Quote } from "lucide-react";
 import { CITATION_MAX_TEXT_LENGTH, serializeCitation, type TutorCitation } from "@/src/core";
 import { INSERT_CITATION_EVENT, type CitationInsertedRange, type InsertCitationDetail } from "./path-input";
 import { nativeSelectionAction, type SelectionAction } from "./selection-action-registry";
+import { translateEn, type Translate } from "./i18n";
 
 /** A citation chip in the composer whose comment is being edited. `fresh`
  *  marks one inserted just now: Cancel removes it with the spaces it added. */
@@ -16,19 +17,22 @@ export interface CitationEditTarget {
 }
 
 /** The toolbar's Cite button: quote the selection into the composer and
- *  open the comment editor on the new chip. */
+ *  open the comment editor on the new chip. The optional translate parameter
+ *  defaults to EN (the no-provider test path); the component injects the
+ *  hook's t. The "Shorten selection" wording REUSES the sideThread anchor —
+ *  the same UX concept, one catalog value. */
 export function createCiteAction({ chatId, composer, openEditor }: {
 	chatId: string;
 	/** The intended editable root: composer or the active thinking field. */
 	composer: () => HTMLElement | null;
 	openEditor: (target: CitationEditTarget) => void;
-}): SelectionAction {
+}, translate: Translate = translateEn): SelectionAction {
 	return nativeSelectionAction({
 		id: "cite",
-		name: "Cite",
-		ariaLabel: "Cite selection in your input",
+		name: translate("selectionToolbar.citeActionName"),
+		ariaLabel: translate("selectionToolbar.citeActionAria"),
 		icon: Quote,
-		disabledLabel: (capture) => (capture.selector.text.length > CITATION_MAX_TEXT_LENGTH ? "Shorten selection" : null),
+		disabledLabel: (capture) => (capture.selector.text.length > CITATION_MAX_TEXT_LENGTH ? translate("sideThread.shortenSelection") : null),
 		visible: () => composer() !== null,
 		onSelect: (capture) => {
 			const root = composer();

@@ -28,9 +28,10 @@ const { app, BrowserWindow, Menu, ipcMain, nativeTheme, session, shell, dialog, 
 const { expandAppWindow } = require("./window-expansion.cjs");
 const { pickAttachmentPath } = require("./attachment-picker.cjs");
 const { attachContextMenu } = require("./context-menu.cjs");
-const { createChatGPT, fileStore } = require("./chatgpt.cjs");
+const { createChatGPT, fileStore, makeChatGPTTranslate } = require("./chatgpt.cjs");
 const { attachChatGPTChild, trustedSender, chatGPTControl } = require("./chatgpt-ipc.cjs");
-const { createSubscriptions, loadSubscriptionSDK } = require("./subscriptions.cjs");
+const { uiLocale, catalogLookup, handlerText } = require("./ui-locale.cjs");
+const { createSubscriptions, loadSubscriptionSDK, makeSubscriptionTranslate } = require("./subscriptions.cjs");
 const { attachSubscriptionChild, subscriptionControl } = require("./subscription-ipc.cjs");
 const { desktopAPIHeaders } = require("./desktop-api.cjs");
 const { repointDesktopEntries } = require("./desktop-entry.cjs");
@@ -133,6 +134,22 @@ if (process.argv.includes("--browser-service")) {
 	if (process.env.LH_DEV_URL) {
 		app.setPath("userData", `${app.getPath("userData")}-dev`);
 	}
+
+	// Chromium UI locale (i18n wave): the native file/folder dialogs and the
+	// context menus render from Electron's bundled locale pak (en-US.pak /
+	// ru.pak). --lang pins that pak to the learner's saved language — the
+	// same settings record the server reads (src/store/settings.ts). Read at
+	// startup ONLY: switching the language in Settings needs an Electron
+	// restart for the dialogs to follow. The data dir is the SERVER's (dev:
+	// repoRoot/data or LH_DATA_DIR; packaged: userData/data) — the same
+	// serverDataDir() the shell uses for appearance, NOT the shell's -dev
+	// userData. EN pins "en-US" (Electron's default) so the English UI is
+	// byte-identical to the pre-i18n shell.
+	const localeDataDir = serverDataDir({
+		devUrl: process.env.LH_DEV_URL, env: process.env,
+		packagedDataDir: DATA_DIR(), repoRoot: path.join(__dirname, ".."),
+	});
+	app.commandLine.appendSwitch("lang", uiLocale(localeDataDir) === "ru" ? "ru" : "en-US");
 
 	// The whole normal boot — lock included — lives in this else: a helper is
 	// a SECOND instance of this very binary on purpose (the running app owns
@@ -258,7 +275,7 @@ function startServer(port) {
 			},
 		);
 		serverProcess = child;
-		chatgptChild = attachChatGPTChild(child, chatgpt);
+		chatgptChild = attachChatGPTChild(child, chatgpt, chatGPTTranslate());
 		subscriptionChild = attachSubscriptionChild(child, subscriptions);
 		const fwd = (buf) => buf.toString().trimEnd().split("\n").forEach((l) => l && log(`server: ${l}`));
 		child.stdout.on("data", fwd);
@@ -524,6 +541,25 @@ function automaticUpdatesEnabled() {
 	}
 }
 
+/** Learner-facing ChatGPT text (i18n wave): resolves error codes and control
+ * keys through makeChatGPTTranslate against the bundled learner catalog in
+ * the locale the learner last saved. Locale and catalog are re-read per call,
+ * so switching the language in Settings needs no shell restart; an unusable
+ * catalog falls back to the EN mirrors — loud, never a raw key. */
+function chatGPTTranslate() {
+	return makeChatGPTTranslate((key) => catalogLookup(uiLocale(DATA_DIR()), key));
+}
+
+/** Learner-facing native-subscription text (i18n wave): resolves error codes
+ * and login-progress kinds through makeSubscriptionTranslate against the
+ * bundled learner catalog in the locale the learner last saved. Locale and
+ * catalog are re-read per call, so switching the language in Settings needs no
+ * shell restart; an unusable catalog falls back to the EN mirrors — loud,
+ * never a raw key. */
+function subscriptionTranslate() {
+	return makeSubscriptionTranslate((key) => catalogLookup(uiLocale(DATA_DIR()), key));
+}
+
 function checkForUpdates({ manual = false } = {}) {
 	if (!autoUpdater) return;
 	if (!manual && !automaticUpdatesEnabled()) {
@@ -738,6 +774,7 @@ async function main() {
 		chatgpt = createChatGPT({
 			store: fileStore(path.join(app.getPath("userData"), "chatgpt-credentials.json")),
 			openExternal: (target) => shell.openExternal(target),
+			translate: chatGPTTranslate(),
 			onChange: (value) => {
 				chatgptChild?.send(value);
 				for (const win of BrowserWindow.getAllWindows()) win.webContents.send("lh:chatgpt:changed", value.notifyCatalogReaders);
@@ -747,6 +784,7 @@ async function main() {
 			directory: app.getPath("userData"),
 			loadSDK: () => loadSubscriptionSDK(path.dirname(serverEntry())),
 			openExternal: (target) => shell.openExternal(target),
+			translate: subscriptionTranslate(),
 			onChange: (snapshot) => {
 				subscriptionChild?.send(snapshot);
 				for (const win of BrowserWindow.getAllWindows()) win.webContents.send("lh:subscriptions:changed");
@@ -784,9 +822,10 @@ async function main() {
 	// Renderer controls contain no token/URL/code operation. The separate server
 	// child is the only recipient of credential leases over inherited IPC.
 	ipcMain.handle("lh:chatgpt:control", async (event, command) => {
-		if (!trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, new URL(url).origin, BrowserWindow)) return { error: "Untrusted desktop request." };
-		if (!chatgpt || !serverProcess?.connected) return { available: false, pending: false, activeId: null, accounts: [], error: "ChatGPT sign-in requires the desktop app's private server connection. Browser-only and externally launched development servers keep API-key connections." };
-		return chatGPTControl(command, chatgpt);
+		const translate = chatGPTTranslate();
+		if (!trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, new URL(url).origin, BrowserWindow)) return { error: handlerText(DATA_DIR(), "settings.chatgpt.untrustedRequest") };
+		if (!chatgpt || !serverProcess?.connected) return { available: false, pending: false, activeId: null, accounts: [], error: handlerText(DATA_DIR(), "settings.chatgpt.privateServerRequired") };
+		return chatGPTControl(command, chatgpt, translate);
 	});
 
 	ipcMain.handle("lh:subscriptions:control", async (event, command) => {

@@ -7,7 +7,6 @@ import type { TestContext } from "node:test";
 import { Type } from "typebox";
 import { createFauxCore, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
-import { createPluginHost } from "../src/server/plugin-host.ts";
 import type { PluginBackendContext, PluginInference, PluginLearningData, PluginToolContext } from "../src/core/plugins.ts";
 import type { PluginAgentService } from "../src/core/plugin-agents.ts";
 import type { PluginWorkerService } from "../src/core/plugin-workers.ts";
@@ -17,12 +16,17 @@ import type { PiEngine } from "../src/agent/models.ts";
 
 // Agent/server imports happen only after redirecting all app storage to a fresh
 // directory. Every inference call below uses the native SDK's in-process faux.
+// i18n-wave addition: plugin-host now reaches store/settings → config (which
+// resolves LH_DATA_DIR once at module load), so its import MUST stay dynamic
+// and follow the env setup below — otherwise serverLocale() reads the machine
+// settings record and EN pins resolve RU (chat-flow.test.ts idiom).
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), "plugin-contributions-data-"));
 process.env.LH_DATA_DIR = DATA;
 process.env.LH_AUTH_FILE = path.join(DATA, "auth.json");
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async () => { throw Error("Unexpected network request in plugin contribution tests"); };
 after(() => { globalThis.fetch = originalFetch; fs.rmSync(DATA, { recursive: true, force: true }); });
+const { createPluginHost } = await import("../src/server/plugin-host.ts");
 const { createTeacherAgent, createProberAgent, createPracticeAgent, composeInstructions, CONVERSATION_TOOL_NAMES } = await import("../src/agent/teacher-agent.ts");
 
 const textResult = (text = "native"): AgentToolResult => ({ content: [{ type: "text", text }], details: undefined });

@@ -7,7 +7,8 @@ import { PluginMountPoint } from "@/components/plugins";
 import { PluginSettingsRows } from "@/components/plugin-ui-host";
 import { useNotifyHub } from "@/components/server-events";
 import { Button } from "@/components/ui/button";
-import { communitySource, pluginVersionLabel, recordExtractionEnabled, type PluginUpdateSettings, type RecordsSettings } from "@/src/core";
+import { communitySource, pluginDisplayName, pluginVersionLabel, recordExtractionEnabled, type PluginUpdateSettings, type RecordsSettings } from "@/src/core";
+import { useT } from "@/components/i18n";
 import { SettingsRow, SettingsSection, Toggle } from "./controls";
 
 /**
@@ -22,16 +23,17 @@ export function RecordExtractionRows({ plugin, records, onChange }: {
 	records: RecordsSettings | undefined;
 	onChange: (next: RecordsSettings) => void;
 }) {
+	const t = useT();
 	const kinds = plugin.info.recordKinds ?? [];
 	if (kinds.length === 0) return null;
 	return <div data-testid="record-extraction-rows" className="flex flex-col gap-2">
 		{kinds.map((kind) => {
 			const on = recordExtractionEnabled(records ? { records } : null, kind.id);
-			return <SettingsRow key={kind.id} label={`Extraction into ${kind.label}`} hint={`Off = ${kind.label} stops growing`} testid={`record-extraction-${kind.id}`} dimmed={records === undefined}>
+			return <SettingsRow key={kind.id} label={t("settings.plugins.extractionInto", { label: kind.label })} hint={t("settings.plugins.extractionOffHint", { label: kind.label })} testid={`record-extraction-${kind.id}`} dimmed={records === undefined}>
 				<Toggle
 					checked={on}
 					disabled={records === undefined}
-					label={`${kind.label} extraction enabled`}
+					label={t("settings.plugins.extractionEnabled", { label: kind.label })}
 					onChange={(next) => {
 						if (!records) return;
 						const { [kind.id]: current, ...rest } = records;
@@ -51,7 +53,7 @@ export function PluginSettingsPage({ plugin, records, onRecordsChange }: {
 	onRecordsChange?: (next: RecordsSettings) => void;
 }) {
 	const { info, settings } = plugin;
-	const name = info.manifest?.name ?? info.id;
+	const name = pluginDisplayName(info, t);
 	const hostRows = (info.recordKinds?.length ?? 0) > 0;
 	return <SettingsSection title={name} testid={`section-plugin-${info.id}`}>
 		<div className="space-y-2" data-testid="plugin-update-settings">
@@ -60,10 +62,10 @@ export function PluginSettingsPage({ plugin, records, onRecordsChange }: {
 		</div>
 		{plugin.error && <p role="alert" className="break-words text-xs text-destructive">{plugin.error}</p>}
 		{hostRows && <RecordExtractionRows plugin={plugin} records={records} onChange={(next) => onRecordsChange?.(next)} />}
-		{info.enabled && (plugin.phase === "loading" ? <p role="status" className="text-xs text-muted-foreground">Loading plugin settings…</p>
-			: plugin.phase === "error" ? !plugin.error && <p role="alert" className="text-xs text-destructive">Plugin settings could not be loaded.</p>
-				: !settings ? !hostRows && <p className="text-xs text-muted-foreground">No settings available.</p>
-					: typeof settings === "function" ? <PluginMountPoint pluginId={info.id} mount={settings} label={`${name} settings`} />
+		{info.enabled && (plugin.phase === "loading" ? <p role="status" className="text-xs text-muted-foreground">{t("settings.plugins.loadingSettings")}</p>
+			: plugin.phase === "error" ? !plugin.error && <p role="alert" className="text-xs text-destructive">{t("settings.plugins.settingsCouldNotLoad")}</p>
+				: !settings ? !hostRows && <p className="text-xs text-muted-foreground">{t("settings.plugins.noSettingsAvailable")}</p>
+					: typeof settings === "function" ? <PluginMountPoint pluginId={info.id} mount={settings} label={t("settings.plugins.nameSettingsAria", { name })} />
 						: <PluginSettingsRows schema={settings} />)}
 	</SettingsSection>;
 }

@@ -29,6 +29,7 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 - [contracts-models](contracts-models.md)
 - [contracts-plan](contracts-plan.md)
 - [events](events.md)
+- [i18n](i18n.md)
 - [native-messages](native-messages.md)
 - [phases](phases.md)
 - [plugin-agents](plugin-agents.md)
@@ -50,6 +51,7 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 
 | Type | Module |
 | --- | --- |
+| [AppLocale](i18n.md#applocale) | `i18n` |
 | [ChatKind](contracts-chat.md#chatkind) | `contracts-chat` |
 | [ChatListItem](contracts-chat.md#chatlistitem) | `contracts-chat` |
 | [ChatRecord](contracts-chat.md#chatrecord) | `contracts-chat` |
@@ -276,8 +278,10 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginWorkerService](plugin-workers.md#pluginworkerservice) | `plugin-workers` |
 | [PluginWorkerStartOptions](plugin-workers.md#pluginworkerstartoptions) | `plugin-workers` |
 | [PluginWriteScope](plugins.md#pluginwritescope) | `plugins` |
+| [PluralCategory](i18n.md#pluralcategory) | `i18n` |
 | [Position](contracts-graph.md#position) | `contracts-graph` |
 | [SessionCheckpoint](contracts-graph.md#sessioncheckpoint) | `contracts-graph` |
+| [Translate](i18n.md#translate) | `i18n` |
 
 ## Supporting declarations
 
@@ -309,6 +313,7 @@ These are reachable through public data, event, inheritance or helper-type relat
 - [ServerEvent](events.md#serverevent) — `events`
 - [ServerEvents](events.md#serverevents) — `events`
 - [ServerEventType](events.md#servereventtype) — `events`
+- [APP_LOCALES](i18n.md#app_locales) — `i18n`
 - [LhMarkerMessage](native-messages.md#lhmarkermessage) — `native-messages`
 - [PracticeTargetAnnotation](native-messages.md#practicetargetannotation) — `native-messages`
 - [Phase3](phases.md#phase3) — `phases`

@@ -15,12 +15,33 @@ import { TranscriptNote } from "@/components/transcript-entry";
  * call settles the card first. Otherwise, the jobs snapshot/feed provides
  * live or terminal status. If neither knows, the card is static.
  */
-const KIND_LABEL: Record<JobKind, string> = {
-	research: "Research agent",
-	demo: "Demo agent",
-	visual: "Figure agent",
-	pdf: "PDF reader",
-	plugin: "Plugin worker",
+// The kind labels render through the catalog; the EN mirror stays exported
+// as a drift-guard fixture (the chatgpt-ui-i18n pattern).
+export const DISPATCH_CARD_EN: Record<string, string> = {
+	"dispatchCard.kindResearch": "Research agent",
+	"dispatchCard.kindDemo": "Demo agent",
+	"dispatchCard.kindVisual": "Figure agent",
+	"dispatchCard.kindPdf": "PDF reader",
+	"dispatchCard.kindPlugin": "Plugin worker",
+	"dispatchCard.needsModelSetup": "needs model setup",
+	"dispatchCard.setupModels": "Set up models",
+	"dispatchCard.needsProviderKey": "needs a provider key",
+	"dispatchCard.addKey": "Add a key",
+	"dispatchCard.failed": "failed",
+	"dispatchCard.finished": "finished",
+	"dispatchCard.statusUnavailable": "Status unavailable",
+	"dispatchCard.runningAria": "{kind} running",
+	"dispatchCard.dispatched": "Dispatched…",
+	"dispatchCard.elapsedSeconds": "{count}s",
+};
+
+/** JobKind → catalog key (the id→key map pattern, like errorCode). */
+const KIND_KEY: Record<JobKind, string> = {
+	research: "dispatchCard.kindResearch",
+	demo: "dispatchCard.kindDemo",
+	visual: "dispatchCard.kindVisual",
+	pdf: "dispatchCard.kindPdf",
+	plugin: "dispatchCard.kindPlugin",
 };
 
 export function showsToolDispatch(part: { state?: string }): boolean {
@@ -28,10 +49,11 @@ export function showsToolDispatch(part: { state?: string }): boolean {
 }
 
 export function DispatchCard({ toolCallId, kind }: { toolCallId: string; kind: JobKind }) {
+	const t = useT();
 	const jobs = useContext(JobsContext);
 	const saved = useContext(SavedDispatchReturnsContext).get(toolCallId);
 	const job = jobs.find((j) => j.toolCallId === toolCallId);
-	const label = kind === "plugin" ? job?.plugin?.label || job?.plugin?.toolName || KIND_LABEL.plugin : KIND_LABEL[kind];
+	const label = kind === "plugin" ? job?.plugin?.label || job?.plugin?.toolName || t(KIND_KEY.plugin) : t(KIND_KEY[kind]);
 
 	if (saved?.kind === kind) return <DispatchStatusLine label={label} outcome={saved.outcome} />;
 	if (!job) return <DispatchStatusLine label={label} />;
@@ -43,21 +65,22 @@ export function DispatchCard({ toolCallId, kind }: { toolCallId: string; kind: J
 	// whose key is gone reads as the key being needed — the deep-link
 	// lands on the SetupDialog's first-key stage on its own.
 	if (isModelsRefusal(job.error)) {
-		return <DispatchRefusedCard label={label} line="needs model setup" button="Set up models" />;
+		return <DispatchRefusedCard label={label} line={t("dispatchCard.needsModelSetup")} button={t("dispatchCard.setupModels")} />;
 	}
 	if (isProviderKeyRefusal(job.error)) {
-		return <DispatchRefusedCard label={label} line="needs a provider key" button="Add a key" />;
+		return <DispatchRefusedCard label={label} line={t("dispatchCard.needsProviderKey")} button={t("dispatchCard.addKey")} />;
 	}
 	return <DispatchStatusLine label={label} outcome={job.status} />;
 }
 
 function DispatchStatusLine({ label, outcome }: { label: string; outcome?: DispatchOutcome }) {
+	const t = useT();
 	const Icon = outcome === "error" ? XIcon : outcome === "done" ? CheckIcon : CircleHelpIcon;
 	return (
 		<TranscriptNote testId={outcome ? "dispatch-settled" : "dispatch-unavailable"} className="whitespace-nowrap">
 			<Icon aria-hidden="true" className={outcome === "error" ? "size-3.5 shrink-0 text-error" : "size-3.5 shrink-0"} />
 			<span className="min-w-0 truncate font-medium uppercase tracking-wide">{label}</span>
-			<span>{outcome === "error" ? "failed" : outcome === "done" ? "finished" : "Status unavailable"}</span>
+			<span>{outcome === "error" ? t("dispatchCard.failed") : outcome === "done" ? t("dispatchCard.finished") : t("dispatchCard.statusUnavailable")}</span>
 		</TranscriptNote>
 	);
 }
@@ -85,6 +108,7 @@ function DispatchRefusedCard({ label, line, button }: { label: string; line: str
 }
 
 function DispatchActivityCard({ job, label }: { job: DispatchJobStatus; label: string }) {
+	const t = useT();
 	const createdAt = job.createdAt;
 	const createdMs = createdAt ? Date.parse(createdAt) : Number.NaN;
 	// Start the clock after hydration; the initial snapshot can include running jobs.
@@ -101,9 +125,9 @@ function DispatchActivityCard({ job, label }: { job: DispatchJobStatus; label: s
 	return (
 		<TranscriptNote testId="dispatch-card">
 			{/* Keep the label at the same x-position when the spinner becomes the settled icon. */}
-			<span className="flex w-3.5 shrink-0 justify-center"><BrailleSpinner label={`${label} running`} /></span>
+			<span className="flex w-3.5 shrink-0 justify-center"><BrailleSpinner label={t("dispatchCard.runningAria", { kind: label })} /></span>
 			<span className="min-w-0 truncate font-medium uppercase tracking-wide">{label}</span>
-			{elapsed !== null && <span className="shrink-0">· {elapsed}s</span>}
+			{elapsed !== null && <span className="shrink-0">· {t("dispatchCard.elapsedSeconds", { count: elapsed })}</span>}
 			{job.activity && <span data-testid="dispatch-activity-line" className="min-w-0 truncate">· {job.activity}</span>}
 		</TranscriptNote>
 	);

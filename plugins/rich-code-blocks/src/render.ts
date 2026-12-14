@@ -1,7 +1,9 @@
 import type { PluginCodeBlockProps } from "learnharness-plugin-api";
-import { CACHE_BYTES, CACHE_ENTRIES, LABELS, checkSource, checkSvgSize, type Language } from "./contract.ts";
+import type { AppLocale, PluralCategory, Translate } from "learnharness-plugin-api";
+import { CACHE_BYTES, CACHE_ENTRIES, checkSource, checkSvgSize, TEX_TIMEOUT_MS, type Language } from "./contract.ts";
 import { sanitizeSvg } from "./svg.ts";
-import { TexRunner } from "./tex-runner.ts";
+import { TexRunner, enCategoryFallback } from "./tex-runner.ts";
+import { enDefault } from "./i18n-defaults.ts";
 
 export class RenderCache {
   private entries = new Map<string, { svg: string; bytes: number }>();
@@ -26,12 +28,12 @@ export class RenderCache {
   clear(): void { this.entries.clear(); this.bytes = 0; }
 }
 
-async function smiles(source: string, signal: AbortSignal): Promise<string> {
+async function smiles(source: string, signal: AbortSignal, t: Translate = enDefault): Promise<string> {
   const { default: SmilesDrawer } = await import("rich-code-blocks-smiles");
   signal.throwIfAborted();
   // One molecule, not a reaction, disconnected fragment list, or multiline prose.
   const molecule = source.trim();
-  if (/[\s.>]/.test(molecule)) throw new Error("Use one SMILES molecule per block, without prose or reaction notation.");
+  if (/[\s.>]/.test(molecule)) throw new Error(t("render.smilesSingleMolecule"));
   return new Promise((resolve, reject) => SmilesDrawer.parse(molecule, tree => {
     try {
       const drawer = new SmilesDrawer.SvgDrawer({ scale: 1 });
@@ -48,19 +50,19 @@ async function smiles(source: string, signal: AbortSignal): Promise<string> {
   }, reject));
 }
 
-async function abc(source: string, signal: AbortSignal): Promise<string> {
+async function abc(source: string, signal: AbortSignal, t: Translate = enDefault): Promise<string> {
   // Import only the visual rendering entry, not synth/MIDI/editor APIs. The build
   // omits its unused viewport resize listeners (documented in THIRD-PARTY.md).
   const { default: renderAbc } = await import("abcjs/src/api/abc_tunebook_svg.js");
   signal.throwIfAborted();
   for (const header of ["X", "M", "L", "K"]) if (!new RegExp(`^${header}:[\\t ]*\\S`, "m").test(source)) {
-    throw new Error("ABC requires X:, M:, L: and K: headers.");
+    throw new Error(t("render.abcHeaders"));
   }
-  if ((source.match(/^X:/gm) ?? []).length !== 1) throw new Error("Use one ABC tune per block.");
+  if ((source.match(/^X:/gm) ?? []).length !== 1) throw new Error(t("render.abcSingleTune"));
   const target = document.createElement("div");
   const tunes = renderAbc(target, source, { staffwidth: 700, add_classes: false, selectTypes: false, dragging: false });
   const svg = target.querySelector("svg");
-  if (tunes.length !== 1 || !svg || !svg.querySelector("path")) throw new Error("ABC did not produce a score.");
+  if (tunes.length !== 1 || !svg || !svg.querySelector("path")) throw new Error(t("render.abcNoScore"));
   return new XMLSerializer().serializeToString(svg);
 }
 
@@ -69,6 +71,11 @@ export class RenderService {
   private tex?: TexRunner;
   private disposed = false;
   private readonly lifetimes = new Set<() => void>();
+  constructor(
+    private readonly translate: Translate = enDefault,
+    private readonly locale: AppLocale = "en",
+    private readonly pluralForm: (count: number) => PluralCategory = enCategoryFallback,
+  ) {}
   stopTex(): void { this.tex?.dispose(); this.tex = undefined; }
   clearCache(): void { this.cache.clear(); }
 
@@ -93,21 +100,21 @@ export class RenderService {
     if (block.incomplete) return dispose;
     try {
       const language = block.language as Language;
-      checkSource(language, block.source);
+      checkSource(language, block.source, this.translate);
       const key = language + "\0" + block.source;
       let output = this.cache.get(key);
       if (!output) {
-        if (language === "smiles") output = await smiles(block.source, controller.signal);
-        else if (language === "abc") output = await abc(block.source, controller.signal);
+        if (language === "smiles") output = await smiles(block.source, controller.signal, this.translate);
+        else if (language === "abc") output = await abc(block.source, controller.signal, this.translate);
         else if (language === "tikz") {
-          this.tex ??= new TexRunner(new URL("./assets/tex-worker.js", import.meta.url), new URL("./assets/tex/", import.meta.url));
+          this.tex ??= new TexRunner(new URL("./assets/tex-worker.js", import.meta.url), new URL("./assets/tex/", import.meta.url), undefined, TEX_TIMEOUT_MS, this.locale, this.translate, this.pluralForm);
           output = await this.tex.render(block.source, controller.signal);
-        } else throw new Error("Unsupported code-block language.");
+        } else throw new Error(this.translate("render.unsupportedLanguage"));
       }
       if (this.disposed || controller.signal.aborted) { dispose(); return dispose; }
-      checkSvgSize(output);
-      const label = language === "smiles" ? LABELS.chemicalStructures : language === "abc" ? LABELS.musicalNotation : LABELS.technicalDiagrams;
-      const safe = sanitizeSvg(output, label, language);
+      checkSvgSize(output, this.translate);
+      const label = language === "smiles" ? this.translate("labels.chemicalStructures") : language === "abc" ? this.translate("labels.musicalNotation") : this.translate("labels.technicalDiagrams");
+      const safe = sanitizeSvg(output, label, language, this.translate);
       this.cache.set(key, output);
       root.classList.add("rich-code-blocks--rendered");
       root.replaceChildren(safe);

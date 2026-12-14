@@ -5,11 +5,12 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { AUTH_FILE } from "../../config.ts";
-import { createChatGPT, fileStore } from "../../electron/chatgpt.cjs";
-import { createSubscriptions } from "../../electron/subscriptions.cjs";
+import { createChatGPT, fileStore, makeChatGPTTranslate } from "../../electron/chatgpt.cjs";
+import { createSubscriptions, makeSubscriptionTranslate } from "../../electron/subscriptions.cjs";
 import { chatGPTControl } from "../../electron/chatgpt-ipc.cjs";
 import { subscriptionControl } from "../../electron/subscription-ipc.cjs";
 import { emit } from "../core/events.ts";
+import { serverLocale, serverTranslate } from "./i18n.ts";
 import type { ChatGPTStatus } from "../core/contracts/chatgpt.ts";
 import type { NativeSubscriptionSnapshot } from "../core/contracts/subscriptions.ts";
 import { configureWebSubscriptionRuntime, publishWebSubscriptionPacket, webSubscriptionsEnabled, type SubscriptionRuntimeChannel as Channel, type SubscriptionRuntimePacket as Packet } from "../agent/subscription-runtime.ts";
@@ -36,6 +37,25 @@ async function loadSDK() {
 	return { ...sdk, ...copilot, ...xai };
 }
 
+// The ChatGPT error-code → learner-text translator. serverTranslate returns the
+// raw key on a miss; makeChatGPTTranslate needs `undefined` to fall back to the
+// learner's "failed" entry, so a miss maps back to undefined here. Unknown codes
+// therefore render the learner's "failed" text, never a raw key. The locale is
+// read per call (serverLocale), so a settings change needs no owner restart.
+const chatGPTTranslate = makeChatGPTTranslate((key: string): string | undefined => {
+	const text = serverTranslate(serverLocale(), key);
+	return text === key ? undefined : text;
+});
+
+// The native-subscription error-code / progress-kind → learner-text translator.
+// Same miss→undefined mapping as chatGPTTranslate (so an unknown code renders
+// the learner's "unavailable" entry, never a raw key); the locale is read per
+// call, so a settings change needs no owner restart.
+const subscriptionTranslate = makeSubscriptionTranslate((key: string): string | undefined => {
+	const text = serverTranslate(serverLocale(), key);
+	return text === key ? undefined : text;
+});
+
 /** Injectable factories/stores keep all test authentication offline. */
 export function createWebSubscriptionOwner(options: {
 	directory: string;
@@ -56,9 +76,11 @@ export function createWebSubscriptionOwner(options: {
 		store: options.chatgptStore ?? fileStore(path.join(options.directory, "chatgpt-credentials.json")),
 		openExternal,
 		onChange: (packet?: Packet) => { if (packet) notify("lh:chatgpt", packet); },
+		translate: chatGPTTranslate,
 	});
 	const native = createSubscriptions({
 		directory: options.directory, sdk: options.sdk, loadSDK, openExternal,
+		translate: subscriptionTranslate,
 		onChange: (snapshot: NativeSubscriptionSnapshot) => notify("lh:subscriptions", { channel: "lh:subscriptions", op: "changed", snapshot }),
 	});
 	return {
@@ -66,7 +88,7 @@ export function createWebSubscriptionOwner(options: {
 		async control(providerId: string, command: Record<string, unknown>, origin: string) {
 			const targets: string[] = [];
 			const value = await launches.run(targets, () => providerId === "chatgpt"
-				? chatGPTControl(command, chatgpt)
+				? chatGPTControl(command, chatgpt, chatGPTTranslate)
 				: subscriptionControl({ ...command, providerId }, native));
 			let browserAction: string | undefined;
 			const target = targets[0];

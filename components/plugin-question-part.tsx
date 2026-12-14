@@ -6,8 +6,9 @@ import { usePlugins } from "./plugins";
 import { SubmittedImages } from "./submitted-images";
 import { PluginQuestionAnswered, questionRendererMatches } from "./plugin-question-slots";
 import { DismissedQuestionCard } from "./dismissed-question-card";
+import { translateEn, useT, type Translate } from "@/components/i18n";
 
-export function pluginQuestionTranscript(part: LhViewPart, shownInDock: boolean) {
+export function pluginQuestionTranscript(part: LhViewPart, shownInDock: boolean, translate: Translate = translateEn) {
 	const annotation = part.pluginQuestion;
 	if (!annotation) return { kind: "hidden" as const };
 	const details = part.result?.details ?? part.output;
@@ -24,7 +25,7 @@ export function pluginQuestionTranscript(part: LhViewPart, shownInDock: boolean)
 		// The view binds plugin cancellations to their exact occurrence. An
 		// explicit dismissal still belongs in history; don't recover its text
 		// from untrusted tool arguments when the saved prompt is unreadable.
-		if (readPluginQuestionCancellation(details)?.reason === "dismissed") return { kind: "dismissed" as const, label: "Question", question: undefined };
+		if (readPluginQuestionCancellation(details)?.reason === "dismissed") return { kind: "dismissed" as const, label: translate("transcriptDocks.dismissedQuestionLabel"), question: undefined };
 	}
 	return { kind: "status" as const, unavailable: annotation.status === "unreadable" || part.state === "output-error" };
 }
@@ -33,8 +34,9 @@ export function pluginQuestionTranscript(part: LhViewPart, shownInDock: boolean)
  *  `shownInDock`: this part is the pending question the dock is showing.
  *  The dock then carries it, so the transcript shows nothing for it. */
 export function PluginQuestionPart({ part, chatId, shownInDock = false }: { part: LhViewPart; chatId: string; shownInDock?: boolean }) {
+	const t = useT();
 	const { snapshot: plugins } = usePlugins();
-	const presentation = pluginQuestionTranscript(part, shownInDock);
+	const presentation = pluginQuestionTranscript(part, shownInDock, t);
 	if (presentation.kind === "hidden") return null;
 	if (presentation.kind === "answered") {
 		const { snapshot, answer } = presentation;
@@ -45,5 +47,5 @@ export function PluginQuestionPart({ part, chatId, shownInDock = false }: { part
 		</>;
 	}
 	if (presentation.kind === "dismissed") return <DismissedQuestionCard label={presentation.label} question={presentation.question} />;
-	return <p role="status" className="py-1 text-xs text-muted-foreground">{presentation.unavailable ? "Question unavailable" : "Preparing question…"}</p>;
+	return <p role="status" className="py-1 text-xs text-muted-foreground">{presentation.unavailable ? t("pluginChromeMeta.questionUnavailable") : t("pluginChromeMeta.preparingQuestion")}</p>;
 }

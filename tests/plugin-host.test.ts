@@ -2,16 +2,25 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import type { TestContext } from "node:test";
-import { createPluginHost, isPluginHostError, PluginHostError } from "../src/server/plugin-host.ts";
 import type { PluginHostDependencies } from "../src/server/plugin-host.ts";
 import type { PluginBackendContext, PluginLearningData, PluginInference } from "../src/core/plugins.ts";
 import type { PluginAgentService } from "../src/core/plugin-agents.ts";
 import type { PluginWorkerService } from "../src/core/plugin-workers.ts";
 import type { ServerEvent } from "../src/core/events.ts";
-import { createPluginWorkerService } from "../src/agent/plugin-workers.ts";
-import { createPluginTaskRecordStore } from "../src/store/plugin-task-records.ts";
+
+// i18n-wave isolation: serverLocale() reads general.locale from the settings
+// record under the LH_DATA_DIR seam, and config.ts resolves DATA_ROOT once at
+// module load. Point storage at a fresh scratch dir BEFORE the first app
+// import so EN pins resolve against an empty record (chat-flow.test.ts idiom).
+const DATA = fs.mkdtempSync(path.join(os.tmpdir(), "lh-plugin-host-data-"));
+process.env.LH_DATA_DIR = DATA;
+process.env.LH_AUTH_FILE = path.join(DATA, "auth.json");
+after(() => fs.rmSync(DATA, { recursive: true, force: true }));
+const { createPluginHost, isPluginHostError, PluginHostError } = await import("../src/server/plugin-host.ts");
+const { createPluginWorkerService } = await import("../src/agent/plugin-workers.ts");
+const { createPluginTaskRecordStore } = await import("../src/store/plugin-task-records.ts");
 
 function fixture(t: TestContext, authPath?: (root: string) => string) {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "plugin-host-"));

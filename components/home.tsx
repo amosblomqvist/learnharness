@@ -26,6 +26,7 @@ import { MenuShell } from "@/components/menu-shell";
 import { PluginMountPoint, usePlugins } from "@/components/plugins";
 import { SessionKindIcon } from "@/components/session-kind-icon";
 import { GRAPH_RECORD_ID, kindCatalog, kindsForRecord, type HomeRecord } from "@/components/session-kind-catalog";
+import { useT } from "@/components/i18n";
 
 /** Home's shown record, persisted client-side (stage C, owner C2). */
 const HOME_RECORD_KEY = "lh:home-record";
@@ -123,6 +124,7 @@ export function Home({
 	 * changing the setting applies on the next visit home. */
 	rendering?: boolean;
 }) {
+	const t = useT();
 	const controller = useOptionalInteractionLayers();
 	const router = useRouter();
 	const pathname = usePathname();
@@ -376,7 +378,7 @@ export function Home({
 									onClick={() => setSetupOpen(true)}
 									className="rounded-sm border border-border bg-card px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent cursor-pointer"
 								>
-									Set up your models
+									{t("setupCta.setupYourModels")}
 								</button>
 							)
 						)}
@@ -395,9 +397,9 @@ export function Home({
 							busy={false}
 							starting={busy}
 							canSend={!!topic.trim() || dictation.active}
-							sendLabel="Start session"
+							sendLabel={t("home.startSession")}
 							onEscape={dictation.active ? dictation.cancel : undefined}
-							placeholder={shape === "free" ? "Ask anything…" : practiceShaped ? "What do you want to practice?" : "What do you want to learn?"}
+							placeholder={shape === "free" ? t("home.placeholder.free") : practiceShaped ? t("home.placeholder.practice") : t("home.placeholder.teach")}
 							autoFocus
 						/>
 					</div>

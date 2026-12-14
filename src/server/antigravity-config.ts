@@ -4,6 +4,7 @@ import { inspectAntigravityInstallation } from "../agent/antigravity/installatio
 import { ANTIGRAVITY_MINIMUM_VERSION, type AntigravityStatus } from "../core/contracts/antigravity.ts";
 import { settingsStore } from "../store/settings.ts";
 import { initAuthEnv } from "./keys.ts";
+import { serverLocale, serverTranslate } from "./i18n.ts";
 
 /** Fresh admission state, not a process-wide cache. */
 export function antigravityEnabled(): boolean {
@@ -51,7 +52,9 @@ export function antigravityCatalogError(): string | undefined {
 
 const SUCCESS_TTL_MS = 5 * 60_000;
 const FAILURE_TTL_MS = 15_000;
-const DISCOVERY_ERROR = "Could not discover Antigravity models. Check that the installed CLI is signed in, then try again.";
+/** EN mirror of the discovery catalogError (drift guard); the rendered value
+ *  resolves through the learner's locale at write time (variant A). */
+export const ANTIGRAVITY_DISCOVERY_ERROR_EN = "Could not discover Antigravity models. Check that the installed CLI is signed in, then try again.";
 
 /** Only an enabled provider can initiate discovery. Keep credentials and
  * metadata in their owning CLI; this process caches only the advertised
@@ -88,7 +91,11 @@ export async function refreshAntigravityCatalog({ force = false }: { force?: boo
 				if (!models.length) throw new Error("No models");
 				status = { ...status, modelCount: models.length };
 			} catch (error) {
-				status = { ...status, catalogError: error instanceof AntigravityCatalogRetirementError ? error.message : DISCOVERY_ERROR };
+				// Code-first: the retirement class identity maps to its catalog
+				// key; every other failure is the discovery key. The learner's
+				// locale is read per refresh (variant A).
+				const key = error instanceof AntigravityCatalogRetirementError ? "settings.antigravity.catalogError.retired" : "settings.antigravity.catalogError.discovery";
+				status = { ...status, catalogError: serverTranslate(serverLocale(), key) };
 			}
 		}
 		// A disabled or changed installation must not publish a late result.

@@ -49,16 +49,27 @@ function migrate(state) {
   return changed;
 }
 const defaults = () => ({ retention: 0.9, learningSteps: [1, 10], relearningSteps: [10], dayStart: 4, fuzz: false, chunkBudget: 4000, modelOverride: null });
-function openStore(directory) {
+// i18n seam (inc-14-base Option A): local EN fallback so pre-i18n pins stay byte-green.
+const enDefault = (key, values) => {
+	const templates = {
+		'dataReadFailed': 'Could not read Flashcards data: {error}',
+		'dataInvalid': 'Unsupported or invalid Flashcards data. No data was changed.',
+		'invalidFileSourceId': 'Invalid file source ID.',
+	};
+	const tpl = templates[key.replace(/^store\./, '')];
+	if (tpl === undefined) return key;
+	return tpl.replace(/\{(\w+)\}/g, (_, name) => String(values?.[name] ?? `{${name}}`));
+};
+function openStore(directory, t = enDefault) {
   fs.mkdirSync(directory, { recursive: true });
   const file = path.join(directory, 'flashcards.json');
   let state;
   try { state = JSON.parse(fs.readFileSync(file, 'utf8')); }
   catch (error) {
-    if (error.code !== 'ENOENT') throw new Error(`Could not read Flashcards data: ${error.message}`);
+    if (error.code !== 'ENOENT') throw new Error(t('store.dataReadFailed', { error: error.message }));
     state = { version: 1, revision: 0, settings: defaults(), decks: [], propositions: {}, reviews: [], batches: [] };
   }
-  if (state.version !== 1 || !Number.isSafeInteger(state.revision) || !Array.isArray(state.decks) || !Array.isArray(state.reviews) || !Array.isArray(state.batches) || !state.propositions || !state.settings) throw new Error('Unsupported or invalid Flashcards data. No data was changed.');
+  if (state.version !== 1 || !Number.isSafeInteger(state.revision) || !Array.isArray(state.decks) || !Array.isArray(state.reviews) || !Array.isArray(state.batches) || !state.propositions || !state.settings) throw new Error(t('store.dataInvalid'));
   const migrated = structuredClone(state);
   if (migrate(migrated)) {
     migrated.revision++;
@@ -66,7 +77,7 @@ function openStore(directory) {
     state = migrated;
   }
   const sourceFile = id => {
-    if (typeof id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new Error('Invalid file source ID.');
+    if (typeof id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new Error(t('store.invalidFileSourceId'));
     return path.join(directory, 'sources', `${id}.md`);
   };
   return {

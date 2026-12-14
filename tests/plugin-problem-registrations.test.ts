@@ -2,13 +2,24 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { test, type TestContext } from "node:test";
+import { after, test, type TestContext } from "node:test";
 import { Type } from "typebox";
 import type { PluginBackendContext } from "../src/core/plugins.ts";
-import { createPluginHost } from "../src/server/plugin-host.ts";
-import { pluginProblemTools } from "../src/agent/plugin-problem-tools.ts";
-import { problemTool, concludeTool } from "../src/agent/tools/practice.ts";
-import { activeProblemOf, type LhMessage } from "../src/core/native-messages.ts";
+import type { LhMessage } from "../src/core/native-messages.ts";
+
+// i18n-wave isolation: serverLocale() reads general.locale from the settings
+// record under the LH_DATA_DIR seam, and config.ts resolves DATA_ROOT once at
+// module load. Point storage at a fresh scratch dir BEFORE importing any app
+// module that reaches plugin-host (→ ./i18n → store/settings → config), so EN
+// pins resolve against an empty record (chat-flow.test.ts idiom).
+const DATA = fs.mkdtempSync(path.join(os.tmpdir(), "lh-plugin-problems-data-"));
+process.env.LH_DATA_DIR = DATA;
+process.env.LH_AUTH_FILE = path.join(DATA, "auth.json");
+after(() => fs.rmSync(DATA, { recursive: true, force: true }));
+const { createPluginHost } = await import("../src/server/plugin-host.ts");
+const { pluginProblemTools } = await import("../src/agent/plugin-problem-tools.ts");
+const { problemTool, concludeTool } = await import("../src/agent/tools/practice.ts");
+const { activeProblemOf } = await import("../src/core/native-messages.ts");
 
 async function fixture(t: TestContext) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "plugin-problems-")), directory = path.join(root, "plugins"), dist = path.join(directory, "example", "dist");

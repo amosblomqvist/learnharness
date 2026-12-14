@@ -1,13 +1,15 @@
 import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import type { Translate } from "learnharness-plugin-api";
 import type { CodingTestResult, CodingTests } from "./test-result.ts";
+import { enDefault } from "./i18n-defaults.ts";
 
 const TIMEOUT_MS = 30_000;
 const OUTPUT_LIMIT = 64 * 1024;
 
-function checkAbort(signal?: AbortSignal): void {
-  if (signal?.aborted) throw new DOMException("Test run aborted", "AbortError");
+function checkAbort(signal?: AbortSignal, t: Translate = enDefault): void {
+  if (signal?.aborted) throw new DOMException(t("runner.aborted"), "AbortError");
 }
 
 function capture() {
@@ -49,8 +51,9 @@ async function observeProcess(
   cwd: string,
   tests: CodingTests,
   signal?: AbortSignal,
+  t: Translate = enDefault,
 ): Promise<CodingTestResult> {
-  checkAbort(signal);
+  checkAbort(signal, t);
   const stdout = capture();
   const stderr = capture();
   const result = (status: CodingTestResult["status"], exitCode: number | null, message?: string): CodingTestResult => ({
@@ -71,8 +74,8 @@ async function observeProcess(
       stdio: ["pipe", "pipe", "pipe"],
     });
   } catch (error) {
-    checkAbort(signal);
-    return result("error", null, `Could not launch test process: ${errorMessage(error)}`);
+    checkAbort(signal, t);
+    return result("error", null, t("runner.launchFailed", { detail: errorMessage(error) }));
   }
 
   return new Promise<CodingTestResult>((resolve, reject) => {
@@ -112,11 +115,11 @@ async function observeProcess(
       void (async () => {
         try {
           await terminate();
-          checkAbort(signal);
-          if (timedOut) resolve(result("error", exitCode, "Test process exceeded the 30 second timeout"));
-          else if (launchError) resolve(result("error", null, `Could not launch test process: ${launchError.message}`));
-          else if (exitSignal !== null) resolve(result("error", exitCode, `Test process terminated by signal ${exitSignal}`));
-          else if (exitCode === null) resolve(result("error", null, "Test process exited without an exit code"));
+          checkAbort(signal, t);
+          if (timedOut) resolve(result("error", exitCode, t("runner.timeoutExceeded")));
+          else if (launchError) resolve(result("error", null, t("runner.launchFailed", { detail: launchError.message })));
+          else if (exitSignal !== null) resolve(result("error", exitCode, t("runner.signalTerminated", { signal: exitSignal })));
+          else if (exitCode === null) resolve(result("error", null, t("runner.noExitCode")));
           else resolve(result(exitCode === 0 ? "passed" : "failed", exitCode));
         } catch (error) { reject(error); }
         finally { signal?.removeEventListener("abort", onAbort); }
@@ -168,34 +171,35 @@ async function observeProcess(
 }
 
 /** Run the teacher's process recipe verbatim, without interpreting its language. */
-export async function runTests({ dataDirectory, questionId, answer, tests, signal }: {
+export async function runTests({ dataDirectory, questionId, answer, tests, signal, t: translate = enDefault }: {
   dataDirectory: string;
   questionId: string;
   answer: string;
   tests: CodingTests;
   signal?: AbortSignal;
+  t?: Translate;
 }): Promise<CodingTestResult> {
-  checkAbort(signal);
+  checkAbort(signal, translate);
   if (!questionId || questionId === "." || questionId === ".." || /[/\\\0]/u.test(questionId) || path.isAbsolute(questionId)) {
-    throw new Error("questionId must be a single safe path segment");
+    throw new Error(translate("runner.unsafeQuestionId"));
   }
   const runsDirectory = path.resolve(dataDirectory, "test-runs");
   const questionDirectory = path.resolve(runsDirectory, questionId);
   if (path.dirname(questionDirectory) !== runsDirectory) {
-    throw new Error("questionId must be a single safe path segment");
+    throw new Error(translate("runner.unsafeQuestionId"));
   }
   let workspace: string | undefined;
   try {
     await mkdir(questionDirectory, { recursive: true });
-    checkAbort(signal);
+    checkAbort(signal, translate);
     workspace = await mkdtemp(path.join(questionDirectory, "attempt-"));
-    checkAbort(signal);
+    checkAbort(signal, translate);
     await writeFile(path.join(workspace, "answer.txt"), answer, "utf8");
-    checkAbort(signal);
-    return await observeProcess(workspace, tests, signal);
+    checkAbort(signal, translate);
+    return await observeProcess(workspace, tests, signal, translate);
   } finally {
     try {
       if (workspace !== undefined) await rm(workspace, { recursive: true, force: true });
-    } finally { checkAbort(signal); }
+    } finally { checkAbort(signal, translate); }
   }
 }

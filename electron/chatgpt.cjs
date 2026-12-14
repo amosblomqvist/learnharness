@@ -13,14 +13,15 @@ const AUTHORIZE = `${ISSUER}/api/accounts/authorize`;
 const TOKEN = `${ISSUER}/api/accounts/oauth/token`;
 const JWKS = `${ISSUER}/.well-known/jwks.json`;
 const SCOPES = ["openid", "profile", "email", "offline_access", "resource.invoke", "chatgpt.tokens.use.direct"];
-const REVOCATION_WARNING = "Account disconnected locally. Remote revocation could not be confirmed.";
 const random = () => crypto.randomBytes(32).toString("base64url");
 const fail = (code) => Object.assign(new Error(code), { code });
 const TRANSIENT_TRANSPORT_CODES = new Set([
 	"ECONNRESET", "ETIMEDOUT", "EAI_AGAIN", "ECONNREFUSED", "EPIPE",
 	"ENETUNREACH", "EHOSTUNREACH", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_SOCKET",
 ]);
-const publicError = (err) => ({
+// THE EN MIRROR of the catalog block settings.chatgpt.errors.* (+ revocationWarning).
+// messages/en.json must stay byte-identical to these maps — drift-guard pinned.
+const PUBLIC_ERROR_EN = {
 	cancelled: "ChatGPT sign-in cancelled.",
 	timeout: "ChatGPT sign-in timed out. Try again.",
 	storage: "ChatGPT credentials could not be read or saved. Check local file access, then reconnect before making requests.",
@@ -33,7 +34,29 @@ const publicError = (err) => ({
 	network: "ChatGPT could not be reached. Check your connection and try again.",
 	pending: "A ChatGPT sign-in is already pending.",
 	unavailable: "ChatGPT sign-in is unavailable in browser-only mode.",
-}[err?.code] || "ChatGPT sign-in failed. Try again; no API-key fallback was used.");
+	failed: "ChatGPT sign-in failed. Try again; no API-key fallback was used.",
+};
+const REVOCATION_WARNING_EN = "Account disconnected locally. Remote revocation could not be confirmed.";
+// The historical EN-only projection; unchanged behaviour for every caller
+// that injects no translate (tests, web default, dev shell).
+const publicError = (err) => PUBLIC_ERROR_EN[err?.code] || PUBLIC_ERROR_EN.failed;
+/** Map an error code to its catalog key. THE single code→key definition the
+ *  web server (serverTranslate) and electron main (bundled catalog) both use,
+ *  so both hosts resolve codes identically. */
+const chatGPTErrorKey = (code) =>
+	code === "unsupportedControl" ? "settings.chatgpt.unsupportedControl"
+	: code === "revocation" ? "settings.chatgpt.revocationWarning"
+	: `settings.chatgpt.errors.${code}`;
+/** Build the code→text translator the injecting hosts share. `lookup` returns
+ *  the learner catalog's value for a key, or undefined when the key is absent:
+ *  unknown codes then fall back to the learner's "failed" entry, and an
+ *  unusable catalog to the EN mirror — loud, never a raw key. */
+const makeChatGPTTranslate = (lookup) => (code) => {
+	const text = lookup(chatGPTErrorKey(code));
+	if (typeof text === "string") return text;
+	const fallback = lookup("settings.chatgpt.errors.failed");
+	return typeof fallback === "string" ? fallback : code === "revocation" ? REVOCATION_WARNING_EN : PUBLIC_ERROR_EN[code] || PUBLIC_ERROR_EN.failed;
+};
 
 const nonempty = (v) => typeof v === "string" && v.length > 0 && !/[\x00-\x20\x7f]/.test(v);
 const planScopes = (tokens) => !!tokens?.accessToken && SCOPES.every((scope) => tokens.scopes.includes(scope));
@@ -99,7 +122,10 @@ function allowedAuthEndpoint(value) {
 	} catch { return false; }
 }
 
-function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch, onChange = () => {}, timeoutMs = 180000 }) {
+/**
+ * @param {{ store: unknown, openExternal: (url: string) => unknown, fetch?: typeof globalThis.fetch, onChange?: (packet?: any) => void, timeoutMs?: number, translate?: ((code: string) => string) | null }} options
+ */
+function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch, onChange = () => {}, timeoutMs = 180000, translate = null }) {
 	let state;
 	let init;
 	let queue = Promise.resolve();
@@ -114,6 +140,14 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 	let catalog = [];
 	let catalogError = null;
 	let lastError = null;
+	let lastErrorCode = null;
+	// Learner-facing error text. The injected translate (electron main reads the
+	// bundled catalog; the web server uses serverTranslate) localizes by code;
+	// with no translate the EN mirror stays verbatim — tests and pure calls
+	// keep their pins. "revocation" resolves to the revocation warning, every
+	// other code to its errors.* entry, unknown codes to the EN fallback.
+	const errorText = (code) => translate ? translate(code) : code === "revocation" ? REVOCATION_WARNING_EN : publicError(fail(code));
+	const failWithError = (code) => { lastErrorCode = code ?? null; lastError = code === null ? null : errorText(code); };
 	let closed = false;
 	let paused = false;
 	let suspended = false;
@@ -172,13 +206,13 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 		try { await init; } catch (err) { denyStorage(err); throw err; }
 	}
 	function denyStorage(err) {
-		if (!storageDenied) { storageDenied = true; lastError = publicError(err); stop(); }
+		if (!storageDenied) { storageDenied = true; failWithError(err?.code); stop(); }
 	}
 	async function save(next) {
 		try { validateState(next); await store.write(next); } catch (err) {
 			// A rotated token may already have invalidated its predecessor. Fail closed.
 			denyStorage(err);
-			lastError = publicError(err);
+			failWithError(err?.code);
 			notify();
 			throw err;
 		}
@@ -207,11 +241,12 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 				};
 			}),
 			error: lastError,
+			errorCode: lastErrorCode,
 			catalogError,
 		};
 	}
 	async function status() {
-		try { await ready(); } catch (err) { return { ...snapshot(), available: false, error: publicError(err) }; }
+		try { await ready(); } catch (err) { return { ...snapshot(), available: false, error: errorText(err?.code), errorCode: err?.code ?? null }; }
 		return snapshot();
 	}
 	async function json(url, options = {}) {
@@ -283,12 +318,13 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 			abort.abort();
 			cleanup();
 			if (pending?.abort === abort) pending = null;
-			lastError = publicError(fail(code));
+			failWithError(code);
 			finish();
 			notify();
 		};
 		pending = { abort, cancel };
 		lastError = null;
+		lastErrorCode = null;
 		notify();
 		try {
 			await new Promise((resolve, reject) => {
@@ -342,8 +378,8 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 						suspended = false;
 						retryRegistration = undefined;
 					});
-					lastError = planScopes(tokens) ? null : publicError(fail("scope"));
-				} catch (err) { if (!abort.signal.aborted) lastError = publicError(err); }
+					if (planScopes(tokens)) { lastError = null; lastErrorCode = null; } else failWithError("scope");
+				} catch (err) { if (!abort.signal.aborted) failWithError(err?.code); }
 				finally { if (pending?.abort === abort) pending = null; finish(); notify(); }
 			});
 			timer = setTimeout(() => cancel("timeout"), timeoutMs);
@@ -407,7 +443,7 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 					record.reconnectRequired = true;
 					if (nonempty(body.refresh_token)) record.tokens.refreshToken = body.refresh_token;
 					await save(restricted);
-					lastError = publicError(fail("identity")); notify();
+					failWithError("identity"); notify();
 					throw err;
 				}
 				// A successful remote rotation must be durably retained even when
@@ -460,7 +496,7 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 		} catch {
 			if (sequence === catalogSequence) {
 				if (catalog.length) { catalog = []; authorityRevision++; }
-				catalogError = publicError(fail("catalog"));
+				catalogError = errorText("catalog");
 				notify("none", notifyCatalogReaders);
 			}
 			return modelValue();
@@ -478,6 +514,7 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 			if (epoch !== selectionIntent || closed || paused || storageDenied) throw fail("disconnected");
 			suspended = false;
 			lastError = null;
+			lastErrorCode = null;
 			notify();
 			return snapshot();
 		});
@@ -537,7 +574,7 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 			await save(next);
 			if (members.some((r) => r.clientId === retryRegistration?.clientId)) retryRegistration = undefined;
 			if (stopped && !closed && epoch === disconnectEpoch) suspended = false;
-			lastError = revoked ? null : REVOCATION_WARNING;
+			failWithError(revoked ? null : "revocation");
 			notify();
 			return snapshot();
 		});
@@ -556,7 +593,7 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 			const logoutEpoch = epoch;
 			await save(next);
 			if (!closed && epoch === logoutEpoch) suspended = false;
-			lastError = revoked ? null : REVOCATION_WARNING;
+			failWithError(revoked ? null : "revocation");
 			notify();
 			return snapshot();
 		});
@@ -567,4 +604,4 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 	return { status, login, cancelLogin, lease, models, select, consent, disconnect, logout, close, pause, resume, stamp };
 }
 
-module.exports = { createChatGPT, fileStore, publicError, allowedAuthEndpoint, SCOPES, validateState };
+module.exports = { createChatGPT, fileStore, publicError, allowedAuthEndpoint, SCOPES, validateState, PUBLIC_ERROR_EN, REVOCATION_WARNING_EN, chatGPTErrorKey, makeChatGPTTranslate };

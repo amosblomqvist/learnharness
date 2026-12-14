@@ -21,12 +21,13 @@
  * the current saved occurrence, then park and abort the owner here.
  */
 import { assertPluginQuestionInputAllowed, ChatInputError, dismissAppends, emit, parseDismissInput } from "@/src/core";
-import { abortTurn, chatDeletionReserved, deletionPendingResponse, getChat, isTurnRunning, parkDismissal, stores, preparePluginQuestionDismissal, reconcilePluginQuestionCompatibility, resolveChatSessionKind, sessionKindStillCurrent, sessionKindUnavailableResponse } from "@/src/server";
+import { abortTurn, chatDeletionReserved, chatInputErrorText, deletionPendingResponse, getChat, isTurnRunning, parkDismissal, serverLocale, serverTranslate, stores, preparePluginQuestionDismissal, reconcilePluginQuestionCompatibility, resolveChatSessionKind, sessionKindStillCurrent, sessionKindUnavailableResponse } from "@/src/server";
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
+	const locale = serverLocale();
 	const { id } = await ctx.params;
 	const initial = getChat(id);
-	if (!initial) return Response.json({ error: "Unknown chat" }, { status: 404 });
+	if (!initial) return Response.json({ error: serverTranslate(locale, "serverErrors.unknownChat") }, { status: 404 });
 	if (chatDeletionReserved(id)) return deletionPendingResponse();
 	const session = await resolveChatSessionKind(initial);
 	if (chatDeletionReserved(id)) return deletionPendingResponse();
@@ -41,7 +42,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 		const body = (await req.json().catch(() => null)) as { input?: unknown } | null;
 		input = parseDismissInput(body?.input ?? null);
 	} catch (err) {
-		if (err instanceof ChatInputError) return Response.json({ error: err.message }, { status: 400 });
+		if (err instanceof ChatInputError) return Response.json({ error: chatInputErrorText(err, locale) }, { status: 400 });
 		throw err;
 	}
 
@@ -49,7 +50,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 	// never overwrite entries appended while this body was arriving. Plugin
 	// targets additionally require exact saved-occurrence authority below.
 	const chat = getChat(id);
-	if (!chat) return Response.json({ error: "Unknown chat" }, { status: 404 });
+	if (!chat) return Response.json({ error: serverTranslate(locale, "serverErrors.unknownChat") }, { status: 404 });
 	if (chatDeletionReserved(id)) return deletionPendingResponse();
 	if (session.status === "plugin" && !bindingCurrent(chat)) return sessionKindUnavailableResponse(session);
 
@@ -59,7 +60,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 		if (input.type === "dismiss-plugin-question") appends = preparePluginQuestionDismissal(chat, input);
 		else if (input.type === "dismiss-problem" && input.selected) appends = dismissAppends(chat, input);
 	} catch (err) {
-		if (err instanceof ChatInputError) return Response.json({ error: err.message }, { status: 400 });
+		if (err instanceof ChatInputError) return Response.json({ error: chatInputErrorText(err, locale) }, { status: 400 });
 		throw err;
 	}
 
@@ -77,7 +78,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 	try {
 		appends ??= dismissAppends(chat, input);
 	} catch (err) {
-		if (err instanceof ChatInputError) return Response.json({ error: err.message }, { status: 400 });
+		if (err instanceof ChatInputError) return Response.json({ error: chatInputErrorText(err, locale) }, { status: 400 });
 		throw err;
 	}
 

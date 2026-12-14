@@ -18,6 +18,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import type { ChatInput, LhMessage, QuestionAnswerData } from "@/src/core";
 import { SessionModel, type SessionState } from "@/components/session-core";
 import type { SessionKindAdmission } from "./session-kind-admission";
+import { useT } from "@/components/i18n";
 
 export interface UseChatSessionOptions {
 	chatId: string;
@@ -34,11 +35,15 @@ export interface UseChatSessionOptions {
 }
 
 export function useChatSession({ chatId, initialMessages, initialError, initiallyInFlight, pluginRecordBoundPractice, kindAdmission, selectedModel }: UseChatSessionOptions) {
+	// The translation seam for the model's error fallbacks. Per-mount (the app
+	// reloads on a language change), so the locale is fixed for this hook's
+	// lifetime; the model is created once below with this seam.
+	const t = useT();
 	// The model is per-mount (chatId-keyed component); onChange forces the
 	// re-render. The ref pattern keeps it stable across renders.
 	const modelRef = useRef<SessionModel | null>(null);
 	if (modelRef.current === null) {
-		modelRef.current = new SessionModel({ chatId, initialMessages, initialError, pluginRecordBoundPractice, kindAdmission });
+		modelRef.current = new SessionModel({ chatId, initialMessages, initialError, pluginRecordBoundPractice, kindAdmission, translate: t });
 	}
 	const model = modelRef.current;
 	// The render VERSION — bumped by every model change, so the state memo

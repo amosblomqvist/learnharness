@@ -28,22 +28,21 @@ import type { SettingsStore } from "../core/ports.ts";
 import { isDictationEngineId } from "../core/dictation.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
 import { parseFileAccessSettings, type FileAccessSettingsResult } from "../core/file-access.ts";
-
-const FILE_ACCESS_ERROR = "File-access configuration cannot be read reliably. Learner-file access is blocked. Repair File access in Settings → Agent → Tools.";
+import { translateEn, type Translate } from "../core/i18n.ts";
 
 /** Separate strict view: the ordinary settings API keeps its historical
  * null/default behavior, but source access must distinguish absent prefs
  * from existing corrupt/unreadable settings. Never expose raw JSON/errors. */
-function fileAccessFromRecord(raw: unknown): FileAccessSettingsResult {
-	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, error: FILE_ACCESS_ERROR };
+function fileAccessFromRecord(raw: unknown, translate: Translate = translateEn): FileAccessSettingsResult {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, error: translate("fileAccessErrors.fileAccessBlocked") };
 	const agent = (raw as Record<string, unknown>).agent;
 	if (agent === undefined) return { ok: true, settings: { restricted: false, folders: [] } };
-	if (!agent || typeof agent !== "object" || Array.isArray(agent)) return { ok: false, error: FILE_ACCESS_ERROR };
+	if (!agent || typeof agent !== "object" || Array.isArray(agent)) return { ok: false, error: translate("fileAccessErrors.fileAccessBlocked") };
 	const value = (agent as Record<string, unknown>).fileAccess;
 	if (value === undefined) return { ok: true, settings: { restricted: false, folders: [] } };
 	const parsed = parseFileAccessSettings(value);
 	if (!parsed.ok || parsed.settings.folders.some((folder) => folder !== "~" && !folder.startsWith("~/") && !path.isAbsolute(folder))) {
-		return { ok: false, error: FILE_ACCESS_ERROR };
+		return { ok: false, error: translate("fileAccessErrors.fileAccessBlocked") };
 	}
 	return parsed;
 }
@@ -70,16 +69,16 @@ function settingsAreAbsent(): boolean {
 	}
 }
 
-export function readFileAccessSettings(): FileAccessSettingsResult {
+export function readFileAccessSettings(translate: Translate = translateEn): FileAccessSettingsResult {
 	let raw: string;
 	try { raw = fs.readFileSync(SETTINGS_FILE, "utf-8"); }
 	catch (error) {
 		return (error as NodeJS.ErrnoException).code === "ENOENT" && settingsAreAbsent()
 			? { ok: true, settings: { restricted: false, folders: [] } }
-			: { ok: false, error: FILE_ACCESS_ERROR };
+			: { ok: false, error: translate("fileAccessErrors.fileAccessBlocked") };
 	}
-	try { return fileAccessFromRecord(JSON.parse(raw)); }
-	catch { return { ok: false, error: FILE_ACCESS_ERROR }; }
+	try { return fileAccessFromRecord(JSON.parse(raw), translate); }
+	catch { return { ok: false, error: translate("fileAccessErrors.fileAccessBlocked") }; }
 }
 
 /** Validate the unsanitized routing choice: a genuinely absent engine is

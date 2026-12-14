@@ -1,9 +1,13 @@
-import type { Phase3 } from "@/src/core";
+import { pluralForm, type Phase3 } from "@/src/core";
 import { TranscriptCut } from "@/components/transcript-entry";
+import { useAppLocale, useT } from "@/components/i18n";
 
-const DIVIDER_LABEL = {
-	plan: "Planning",
-	teach: "Teaching",
+/** Transcript-seam labels as catalog keys under `phaseDivider` (the EN
+ *  values are verbatim mirrors of the pre-i18n labels, pinned by the
+ *  phase guards). */
+const DIVIDER_LABEL: Record<"plan" | "teach", string> = {
+	plan: "planning",
+	teach: "teaching",
 };
 
 /**
@@ -15,11 +19,13 @@ const DIVIDER_LABEL = {
  * after the start).
  */
 export function PhaseDivider({ phase, nodeCount }: { phase: Phase3; nodeCount?: number }) {
+	const t = useT();
+	const locale = useAppLocale();
 	if (phase === "probe") return null;
 	const label =
 		phase === "plan" && nodeCount
-			? `Plan · ${nodeCount} node${nodeCount === 1 ? "" : "s"}`
-			: DIVIDER_LABEL[phase];
+			? t(`phaseDivider.planSeam.${pluralForm(locale, nodeCount)}`, { count: nodeCount })
+			: t(`phaseDivider.${DIVIDER_LABEL[phase]}`);
 	return <TranscriptCut testId={`phase-divider-${phase}`}>{label}</TranscriptCut>;
 }
 

@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import type { NextConfig } from "next";
+import createNextIntlPlugin from "next-intl/plugin";
 import { MAX_IMPORT_BODY_BYTES } from "./lib/notes-import-limits.ts";
 
 const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as { version: string; homepage: string };
@@ -131,4 +132,10 @@ const nextConfig: NextConfig = {
 	],
 };
 
-export default nextConfig;
+// The i18n plugin wraps the config (i18n wave): it wires the request
+// config (src/i18n/request.ts) into the build — the locale is read from
+// the settings record on disk, server-side, per request. No locale
+// segments: the app has no URL routing per language.
+const withNextIntl = createNextIntlPlugin("./src/i18n/request.ts");
+
+export default withNextIntl(nextConfig);

@@ -1,4 +1,5 @@
-import type { PluginSubmissionOccurrence } from "learnharness-plugin-api";
+import type { PluginSubmissionOccurrence, Translate } from "learnharness-plugin-api";
+import { enDefault } from "./i18n-defaults.ts";
 
 // Read only the small acknowledgment vocabulary; do not instantiate arbitrary
 // recursively immutable custom payload/solution types while inspecting identity.
@@ -64,9 +65,9 @@ export function acceptedPoseKeys(messages: History): string[] {
   });
   return poses;
 }
-export function parsePoseResponse(value: unknown, sessionId: string): string[] {
+export function parsePoseResponse(value: unknown, sessionId: string, t: Translate = enDefault): string[] {
   const input = object(value);
   if (!input || input.sessionId !== sessionId || !Array.isArray(input.poses) || !input.poses.every(pose => typeof pose === "string"))
-    throw new Error("Could not confirm the current practice problem. Your drawing has been kept.");
+    throw new Error(t("capture.poseConfirmFailed"));
   return input.poses as string[];
 }

@@ -7,6 +7,7 @@ import { useNotifyHub } from "@/components/server-events";
 import { PluginFrontendManager, type PluginHost, type PluginMount, type PluginSnapshot } from "@/components/plugin-manager";
 import { createPluginUiStore, PluginUiHost } from "@/components/plugin-ui-host";
 import { BUILTIN_MERMAID_LANGUAGE, reservedToolRendererNames } from "@/components/plugin-renderers";
+import { clientTranslate } from "@/components/i18n";
 import { rightPanelLayouts } from "./right-panel-layout";
 import { openRegisteredSidePanel } from "./right-panel-restoration";
 import { closeRegisteredPageWindow, openRegisteredPageWindow } from "./registered-page-windows";
@@ -71,9 +72,9 @@ export async function importPluginModule(url: string): Promise<PluginFrontendMod
 			script.src = "/plugin-loader.js";
 			script.onload = () => {
 				if (window.__lhImportPlugin) resolve();
-				else reject(new Error("Plugin module loader did not initialize"));
+				else reject(new Error(clientTranslate("pluginChromeMeta.loaderDidNotInitialize")));
 			};
-			script.onerror = () => { script.remove(); reject(new Error("Plugin module loader could not be loaded")); };
+			script.onerror = () => { script.remove(); reject(new Error(clientTranslate("pluginChromeMeta.loaderCouldNotLoad"))); };
 			document.head.appendChild(script);
 		}).catch(error => { window.__lhPluginLoader = undefined; throw error; });
 		await window.__lhPluginLoader;

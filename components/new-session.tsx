@@ -17,7 +17,7 @@ import { useModelSetup, selectedModelUnavailable, openModelPicker, ZeroKeysPill 
 import { StatsBar } from "@/components/stats-bar";
 import { ChainTableOverlay } from "@/components/chain-table.tsx";
 import { ComposerActions, NodePickerControl } from "@/components/composer-actions";
-import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
+import { useT } from "@/components/i18n";
 import { SessionStarter } from "@/components/start-session";
 import type { CaptureClipboardSubmission } from "./plugin-submission-adapters";
 import type { ChatKind, ChatSettings, GraphSnapshot, PluginSessionKindId, PluginSessionShape } from "@/src/core";
@@ -132,6 +132,7 @@ export function DraftShell({
 	 *  Passed as a node so the pick state stays in NewSession. */
 	overlay?: ReactNode;
 }) {
+	const t = useT();
 	const controller = useOptionalInteractionLayers();
 	const pathname = usePathname();
 	const bodyRef = useRef<HTMLDivElement>(null);
@@ -204,13 +205,13 @@ export function DraftShell({
 						<Conversation className="h-full min-w-0 flex-1" initial="instant">
 							<ConversationContent className="min-h-full gap-0 p-0">
 								<ConversationEmptyState
-									title={pluginKind ? (pluginKind.available && pluginKind.label ? `New ${pluginKind.label} session` : "New session") : mode === "practice" ? "New practice session" : "New session"}
+									title={pluginKind ? (pluginKind.available && pluginKind.label ? t("newSession.titlePluginKind", { label: pluginKind.label }) : t("newSession.titleTeach")) : mode === "practice" ? t("newSession.titlePractice") : t("newSession.titleTeach")}
 									description={
 										mode === "free" ? undefined
-											: mode === "teach" ? "The teacher will open by probing what you already know."
+											: mode === "teach" ? t("newSession.descriptionTeach")
 											: graphPicks
-												? "Pick nodes from your knowledge graph, describe what you want to practice, or bring your own problem."
-												: "Describe what you want to practice, or bring your own problem."
+												? t("newSession.descriptionPractice")
+												: t("newSession.descriptionPracticePlain")
 									}
 								/>
 							</ConversationContent>
@@ -225,10 +226,10 @@ export function DraftShell({
 									)}
 									setup={setupCta}
 								/>
-								{startError && <p role="alert" className="pointer-events-auto mb-2 text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
+								{startError && <p role="alert" className="pointer-events-auto mb-2 text-sm text-destructive">{t("newSession.startFailure")}</p>}
 								{pluginKind && !pluginKind.available ? (
 									<p role="status" data-testid="session-kind-unavailable" className="pointer-events-auto rounded-sm border border-border bg-card px-4 py-3 font-ui text-sm text-muted-foreground">
-										This kind of session needs the &ldquo;{pluginKind.pluginName}&rdquo; plugin, which is disabled or not installed.
+										{t("newSession.kindUnavailable", { pluginName: pluginKind.pluginName })}
 									</p>
 								) : (
 								<div data-attachment-composer="" className="pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg">
@@ -247,7 +248,7 @@ export function DraftShell({
 										// input (owner refinement round, 2026-09-24) — no lesson has
 										// started yet, so the composer must not read like one is in
 										// flight.
-										placeholder={mode === "free" ? "Ask anything…" : mode === "practice" ? "What do you want to practice?" : "What do you want to learn?"}
+										placeholder={mode === "free" ? t("home.placeholder.free") : mode === "practice" ? t("home.placeholder.practice") : t("home.placeholder.teach")}
 									/>
 								</div>
 								)}
@@ -285,6 +286,7 @@ export function NewSession({ initialConfigured, mode = "teach", initialKind }: {
 	/** Plugin kinds: the server's first-paint resolution (page.tsx). */
 	initialKind?: DraftKind;
 }) {
+	const t = useT();
 	const router = useRouter();
 	const kindCatalog = useKindCatalog();
 	const pluginKindId = isPluginSessionKindId(mode) ? mode as PluginSessionKindId : null;
@@ -444,7 +446,7 @@ export function NewSession({ initialConfigured, mode = "teach", initialKind }: {
 								onClick={() => setSetupOpen(true)}
 								className="rounded-sm border border-border bg-card px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent cursor-pointer"
 							>
-								Set up your models
+								{t("setupCta.setupYourModels")}
 							</button>
 						)
 					)

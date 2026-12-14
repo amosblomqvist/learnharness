@@ -11,7 +11,7 @@ import { prettyModel } from "@/components/usage-format";
 import { ModelMenuList } from "@/components/settings/model-menu";
 import { MenuShell } from "@/components/menu-shell";
 import { notifySettingsSaved } from "@/components/settings-signal";
-import { MODEL_CATALOG_LOAD_ERROR, useModelCatalog } from "@/components/model-catalog";
+import { useModelCatalog } from "@/components/model-catalog";
 import { savedSlotsConfigured } from "@/components/setup-cta";
 import { Hint } from "@/components/ui/hint";
 import { ProviderSections } from "@/components/settings/keys-section";
@@ -19,14 +19,44 @@ import { ChatGPTBackgroundAccess } from "@/components/settings/chatgpt-connectio
 import { NativeSubscriptionBackgroundAccess } from "@/components/settings/subscription-connections";
 import { defaultOrderLevel, populateLevel, THINKING_LABEL } from "@/components/thinking-default";
 import { ThinkingMenuList } from "@/components/settings/model-menu";
+import { useT } from "@/components/i18n";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 
-/** The pickers' slot identity — same roster language as the Agent
- *  section's slot rows. */
-const SLOT_META: Record<ModelSlotName, { label: string; roster: string }> = {
-	strong: { label: "Strong", roster: "Prober, teacher" },
-	cheap: { label: "Cheap", roster: "Researcher, demo builder, extractor, auditor" },
-	vision: { label: "Vision", roster: "Visual maker + PDF reader" },
+/** EN mirror of every setupDialog.* catalog key this file renders —
+ *  byte-identical to messages/en.json (drift-guard pinned). The punctuation
+ *  keys (noModel/noLevel) carry the U+2014 em-dash and U+2026 ellipsis the
+ *  triggers show for an empty model / unset level. */
+export const SETUP_DIALOG_EN: Record<string, string> = {
+	"setupDialog.titleProviders": "Set up your providers",
+	"setupDialog.saveFailedTryAgain": "Save failed. Check your connection and try again.",
+	"setupDialog.saveFailedDetail": "Save failed: {detail}",
+	"setupDialog.retry": "Retry",
+	"setupDialog.loading": "Loading models\u2026",
+	"setupDialog.done": "Done",
+	"setupDialog.next": "Next",
+	"setupDialog.pickersIntro": "Pick the model for each tier. All three are required before chats can start.",
+	"setupDialog.needed": "needed",
+	"setupDialog.pickModel": "Pick a model\u2026",
+	"setupDialog.noVisionModels": "No image-capable models. Add a provider key with access to a vision model.",
+	"setupDialog.noModel": "\u2014",
+	"setupDialog.noLevel": "\u2026",
+	"setupDialog.saving": "Saving\u2026",
+	"setupDialog.saveModels": "Save models",
+	"setupDialog.rosterStrong": "Prober, teacher",
+	"setupDialog.rosterCheap": "Researcher, demo builder, extractor, auditor",
+	"setupDialog.rosterVision": "Visual maker + PDF reader",
+};
+
+/** The pickers' slot identity — catalog KEYS, not literals (the i18n
+ *  wave): the labels reuse the Agent section's slot labels (EN-byte-
+ *  identical), and the rosters are the setup-dialog's OWN role-list
+ *  wording — it diverges from the Agent section's rosters, so it keeps
+ *  its own setupDialog.roster* keys (EN-byte-identical to the pre-i18n
+ *  strings; the wording drift is flagged at the final RU review). */
+const SLOT_META: Record<ModelSlotName, { labelKey: string; rosterKey: string }> = {
+	strong: { labelKey: "settings.agent.slots.strong", rosterKey: "setupDialog.rosterStrong" },
+	cheap: { labelKey: "settings.agent.slots.cheap", rosterKey: "setupDialog.rosterCheap" },
+	vision: { labelKey: "settings.agent.slots.vision", rosterKey: "setupDialog.rosterVision" },
 };
 const SLOT_ORDER: readonly ModelSlotName[] = ["strong", "cheap", "vision"];
 
@@ -101,10 +131,11 @@ export function SetupDialog(props: SetupDialogProps) {
 }
 
 function OpenSetupDialog({ onClose, onDone, returnFocusFallback }: SetupDialogProps) {
+	const t = useT();
 	const controller = useInteractionLayers();
 	const { catalog, failed, refresh } = useModelCatalog();
 	const catalogFailure = failed
-		? MODEL_CATALOG_LOAD_ERROR
+		? t("settings.agent.catalogLoadError")
 		: catalog?.providers.find((provider) => provider.catalogError)?.catalogError;
 	const [onProviderScreen, setOnProviderScreen] = useState(false);
 	const [lastConfigured, setLastConfigured] = useState(() => savedSlotsConfigured(catalog?.slots));
@@ -158,7 +189,7 @@ function OpenSetupDialog({ onClose, onDone, returnFocusFallback }: SetupDialogPr
 	if (stage !== "pickers" && openMenu !== null) setOpenMenu(null);
 	const alreadyConfigured = catalog ? savedSlotsConfigured(catalog.slots) : lastConfigured;
 	const canContinue = !failed && hasConnectedModels(catalog, claudeReady);
-	const title = stage === "providers" ? "Set up your providers" : "Set up your models";
+	const title = stage === "providers" ? t("setupDialog.titleProviders") : t("setupCta.setupYourModels");
 
 	function closeMenu(restoreFocus: boolean) {
 		const trigger = controller.getTopLayer()?.anchorRef?.current ?? null;
@@ -207,7 +238,7 @@ function OpenSetupDialog({ onClose, onDone, returnFocusFallback }: SetupDialogPr
 		}).catch(() => null);
 		if (!res || !res.ok) {
 			setSaving(false);
-			setError(res ? `Save failed: ${(await res.json().catch(() => ({}))).error ?? res.status}` : "Save failed. Check your connection and try again.");
+			setError(res ? t("setupDialog.saveFailedDetail", { detail: (await res.json().catch(() => ({}))).error ?? res.status }) : t("setupDialog.saveFailedTryAgain"));
 			return;
 		}
 		notifySettingsSaved("models");
@@ -218,17 +249,17 @@ function OpenSetupDialog({ onClose, onDone, returnFocusFallback }: SetupDialogPr
 			<SetupDialogBody key={stage}>
 				{catalogFailure && (
 					<p role="alert" data-testid="setup-catalog-error" className="mb-3 text-sm text-foreground">
-						{catalogFailure} <button type="button" data-testid="setup-retry" className="underline" onClick={refresh}>Retry</button>
+						{catalogFailure} <button type="button" data-testid="setup-retry" className="underline" onClick={refresh}>{t("setupDialog.retry")}</button>
 					</p>
 				)}
 				{stage === "loading" ? (
-					!failed && <p data-testid="setup-stage-loading" role="status" className="text-xs text-muted-foreground">Loading models…</p>
+					!failed && <p data-testid="setup-stage-loading" role="status" className="text-xs text-muted-foreground">{t("setupDialog.loading")}</p>
 				) : stage === "providers" ? (
 					<div data-testid="setup-stage-keys"><ProviderSections setup onClaudeReady={setClaudeReady} /></div>
 				) : (
 					<div className="flex flex-col gap-4" data-testid="setup-stage-pickers">
 						<p className="text-xs text-muted-foreground">
-							Pick the model for each tier. All three are required before chats can start.
+							{t("setupDialog.pickersIntro")}
 						</p>
 						{SLOT_ORDER.map((slot) => {
 							const entry = picked[slot];
@@ -243,30 +274,30 @@ function OpenSetupDialog({ onClose, onDone, returnFocusFallback }: SetupDialogPr
 							return (
 								<div key={slot} data-testid={`setup-slot-${slot}`} className="flex flex-col gap-1.5">
 									<span className="flex items-center gap-1.5">
-										<span className="font-ui text-sm text-foreground">{SLOT_META[slot].label}</span>
+										<span className="font-ui text-sm text-foreground">{t(SLOT_META[slot].labelKey)}</span>
 										{!catalog?.slots?.[slot]?.model && !picked[slot] && (
 											<span
 												data-testid={`setup-needed-${slot}`}
 												className="rounded-sm border border-border px-1 py-0.5 text-[10px] font-normal tracking-wide text-muted-foreground"
 											>
-												needed
+												{t("setupDialog.needed")}
 											</span>
 										)}
 									</span>
-									<span className="text-xs text-muted-foreground/70">{SLOT_META[slot].roster}</span>
+									<span className="text-xs text-muted-foreground/70">{t(SLOT_META[slot].rosterKey)}</span>
 									{slot !== "strong" && <><ChatGPTBackgroundAccess provider={entry?.provider} /><NativeSubscriptionBackgroundAccess provider={entry?.provider} /></>}
 									<div className="flex items-center gap-2">
 										<div className="relative min-w-0 flex-1">
-											<Hint label={entry ? `${entry.provider}:${entry.id}` : "Pick a model…"}>
+											<Hint label={entry ? `${entry.provider}:${entry.id}` : t("setupDialog.pickModel")}>
 											<button
 												type="button"
-												aria-label={`${SLOT_META[slot].label} model`}
+												aria-label={t("settings.agent.slots.modelAria", { slot: t(SLOT_META[slot].labelKey) })}
 												data-testid={`setup-trigger-${slot}`}
 												aria-expanded={openMenu?.slot === slot && openMenu.kind === "model"}
 												onClick={() => setOpenMenu(openMenu?.slot === slot && openMenu.kind === "model" ? null : { slot, kind: "model" })}
 												className="flex h-7 w-full items-center gap-1 rounded-sm border border-border bg-background px-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50"
 											>
-												<span className="min-w-0 flex-1 truncate">{entry ? prettyModel(entry.id) : "Pick a model…"}</span>
+												<span className="min-w-0 flex-1 truncate">{entry ? prettyModel(entry.id) : t("setupDialog.pickModel")}</span>
 												<span aria-hidden className="text-muted-foreground">
 													▾
 												</span>
@@ -308,7 +339,7 @@ function OpenSetupDialog({ onClose, onDone, returnFocusFallback }: SetupDialogPr
 															}));
 															closeMenu(true);
 														}}
-														footer={slotCatalog && slotCatalog.length === 0 && slot === "vision" ? "No image-capable models. Add a provider key with access to a vision model." : undefined}
+														footer={slotCatalog && slotCatalog.length === 0 && slot === "vision" ? t("setupDialog.noVisionModels") : undefined}
 													/>
 												</MenuShell>
 											)}
@@ -318,7 +349,7 @@ function OpenSetupDialog({ onClose, onDone, returnFocusFallback }: SetupDialogPr
 										<div className="relative">
 											<button
 												type="button"
-												aria-label={`${SLOT_META[slot].label} thinking`}
+												aria-label={t("settings.agent.slots.thinkingAria", { slot: t(SLOT_META[slot].labelKey) })}
 												data-testid={`setup-thinking-${slot}`}
 												aria-expanded={openMenu?.slot === slot && openMenu.kind === "thinking"}
 												disabled={!entry}
@@ -326,7 +357,7 @@ function OpenSetupDialog({ onClose, onDone, returnFocusFallback }: SetupDialogPr
 												className="flex h-7 w-24 items-center gap-1 rounded-sm border border-border bg-background px-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 disabled:cursor-not-allowed disabled:opacity-40"
 											>
 												<span className="min-w-0 flex-1 truncate text-left">
-													{entry ? (level ? THINKING_LABEL[level] ?? level : "…") : "—"}
+													{entry ? (level ? THINKING_LABEL[level] ?? level : t("setupDialog.noLevel")) : t("setupDialog.noModel")}
 												</span>
 												<span aria-hidden className="text-muted-foreground">
 													▾
@@ -362,10 +393,10 @@ function OpenSetupDialog({ onClose, onDone, returnFocusFallback }: SetupDialogPr
 			</SetupDialogBody>
 			{stage === "providers" && <SetupDialogFooter testid="setup-next" disabled={!canContinue}
 				onConfirm={() => { if (canContinue) { if (alreadyConfigured) onClose(); else setOnProviderScreen(false); } }}>
-				{alreadyConfigured ? "Done" : "Next"}
+				{alreadyConfigured ? t("setupDialog.done") : t("setupDialog.next")}
 			</SetupDialogFooter>}
 			{stage === "pickers" && <SetupDialogFooter testid="setup-save" disabled={!allPicked || saving} error={error} onConfirm={() => void save()}>
-				{saving ? "Saving…" : "Save models"}
+				{saving ? t("setupDialog.saving") : t("setupDialog.saveModels")}
 			</SetupDialogFooter>}
 		</SetupDialogFrame>;
 }

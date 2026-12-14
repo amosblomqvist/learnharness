@@ -75,6 +75,10 @@ export function capturePluginSessionView(source: SessionViewSource): PluginSessi
   if (input.type === "unavailable") return freeze(structuredClone(source)) as unknown as PluginSessionViewContext;
   const { surfaceTarget, ...data } = input;
   const copy = freeze(structuredClone({ ...rest, input: data }));
+  // The double cast mirrors the unavailable branch above: asserting directly
+  // against PluginSessionViewContext forces a deep comparability walk over
+  // the recursive Immutable<> chains, which TS2589 flags once the program
+  // grows (Next's build-time check includes generated route types).
   return Object.freeze({ ...copy, input: Object.freeze({ ...copy.input, surfaceTarget }) }) as unknown as PluginSessionViewContext;
 }
 /** Lazy for render-time disabled predicates; the chrome forces a fresh capture on click. */

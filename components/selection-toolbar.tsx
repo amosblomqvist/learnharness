@@ -11,6 +11,7 @@ import { findCurrentSurfaceBoundary, findSurfaceBoundary } from "./plugin-surfac
 import { captureSelection, sameSelection, type CapturedSelection } from "./selection-text";
 import { ownToolbarTab } from "./plugin-editor-tab";
 import type { SelectionAction } from "./selection-action-registry";
+import { useT } from "./i18n";
 import {
 	isSelectionRectVisible, observeSelectionActions, resolveSelectionActionPosition,
 	type RectLike, type SelectionActionPoint,
@@ -114,6 +115,7 @@ function selectionKeyOrigin(event: KeyboardEvent, viewport: HTMLElement, toolbar
 
 /** The floating toolbar over a tutor-text selection inside `viewport`. */
 export function SelectionToolbar({ viewport, pageTarget, actions }: { viewport: HTMLElement | null; pageTarget: PluginSurfaceTarget | undefined; actions: readonly SelectionAction[] }) {
+	const t = useT();
 	const controller = useOptionalInteractionLayers();
 	const [state, setState] = useState<ToolbarState | null>(null);
 	const stateRef = useRef<ToolbarState | null>(null);
@@ -219,7 +221,7 @@ export function SelectionToolbar({ viewport, pageTarget, actions }: { viewport: 
 		if (live && sameSelection(selected, live)) doc.defaultView!.getSelection()?.removeAllRanges();
 		observerRef.current?.cancel(); replaceState(null);
 	};
-	return createPortal(<div ref={toolbarRef} role="toolbar" aria-label="Selection actions" data-testid="selection-toolbar"
+	return createPortal(<div ref={toolbarRef} role="toolbar" aria-label={t("selectionToolbar.toolbarAria")} data-testid="selection-toolbar"
 		className="fixed z-50 flex max-h-[calc(100vh-1rem)] max-w-[calc(100vw-1rem)] flex-wrap gap-1 overflow-y-auto"
 		style={{ left: current.position.x, top: current.position.y }}
 		onKeyDown={event => {

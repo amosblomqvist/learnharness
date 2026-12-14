@@ -1,3 +1,6 @@
+import type { Translate } from "learnharness-plugin-api";
+import { enDefault } from "./i18n-defaults.ts";
+
 export const FAMILIES = ["chemicalStructures", "musicalNotation", "technicalDiagrams"] as const;
 export type Family = typeof FAMILIES[number];
 export type Language = "smiles" | "abc" | "tikz";
@@ -14,6 +17,8 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
 export const LANGUAGES: Record<Family, Language> = {
   chemicalStructures: "smiles", musicalNotation: "abc", technicalDiagrams: "tikz",
 };
+// VERBATIM EN mirror of pluginRichCodeBlocks.labels.* — kept exported for drift-guard
+// pinning; rendered surfaces resolve labels through the injected translator instead.
 export const LABELS: Record<Family, string> = {
   chemicalStructures: "Chemical structures", musicalNotation: "Musical notation", technicalDiagrams: "Technical diagrams",
 };
@@ -36,13 +41,13 @@ export const TEX_QUEUE_LIMIT = 16;
 export const CACHE_ENTRIES = 32;
 export const CACHE_BYTES = 8 * 1024 * 1024;
 
-export function parseSettings(value: unknown): Settings {
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid Rich code blocks settings.");
+export function parseSettings(value: unknown, t: Translate = enDefault): Settings {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(t("settings.invalidSettings"));
   const record = value as Record<string, unknown>;
-  if (record.version !== 1) throw new Error("Unsupported Rich code blocks settings version; the saved file has not been changed.");
-  if (Object.keys(record).some(key => !["version", "revision", "inkColor", ...FAMILIES].includes(key))) throw new Error("Unknown Rich code blocks settings fields.");
+  if (record.version !== 1) throw new Error(t("settings.unsupportedVersion"));
+  if (Object.keys(record).some(key => !["version", "revision", "inkColor", ...FAMILIES].includes(key))) throw new Error(t("settings.unknownFields"));
   if (!Number.isSafeInteger(record.revision) || (record.revision as number) < 0 || FAMILIES.some(key => typeof record[key] !== "boolean")) {
-    throw new Error("Invalid Rich code blocks settings.");
+    throw new Error(t("settings.invalidSettings"));
   }
   // Legacy v1 inkColor is accepted above but deliberately omitted: theme Text
   // now owns neutral ink. Reads never rewrite disk; normal saves drop the key.
@@ -50,20 +55,20 @@ export function parseSettings(value: unknown): Settings {
     musicalNotation: record.musicalNotation as boolean, technicalDiagrams: record.technicalDiagrams as boolean };
 }
 
-export function parseChange(value: unknown): { family: Family; enabled: boolean } {
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("A family and boolean enabled value are required.");
+export function parseChange(value: unknown, t: Translate = enDefault): { family: Family; enabled: boolean } {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(t("settings.changeMissingBoth"));
   const record = value as Record<string, unknown>;
   if (Object.keys(record).length !== 2 || !FAMILIES.includes(record.family as Family) || typeof record.enabled !== "boolean") {
-    throw new Error("A known family and boolean enabled value are required.");
+    throw new Error(t("settings.changeUnknownFamily"));
   }
   return { family: record.family as Family, enabled: record.enabled };
 }
 
-export function checkSource(language: Language, source: string): void {
-  if (new TextEncoder().encode(source).byteLength > SOURCE_LIMITS[language]) throw new Error(`${language} source exceeds the ${SOURCE_LIMITS[language] / 1024} KiB limit.`);
-  if (!source.trim()) throw new Error(`Empty ${language} source.`);
+export function checkSource(language: Language, source: string, t: Translate = enDefault): void {
+  if (new TextEncoder().encode(source).byteLength > SOURCE_LIMITS[language]) throw new Error(t("limits.sourceExceedsKiB", { language, limit: SOURCE_LIMITS[language] / 1024 }));
+  if (!source.trim()) throw new Error(t("limits.emptySource", { language }));
 }
 
-export function checkSvgSize(svg: string): void {
-  if (new TextEncoder().encode(svg).byteLength > SVG_LIMIT) throw new Error("Rendered SVG exceeds the 2 MiB limit.");
+export function checkSvgSize(svg: string, t: Translate = enDefault): void {
+  if (new TextEncoder().encode(svg).byteLength > SVG_LIMIT) throw new Error(t("limits.svgTooLarge"));
 }

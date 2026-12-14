@@ -20,7 +20,7 @@ import {
 describe("FACTORY_SETTINGS (the compiled factory layer)", () => {
 	it("pins the owner-decided defaults", () => {
 		assert.equal(CURRENT_SETTINGS_VERSION, 1);
-		assert.deepEqual(FACTORY_SETTINGS.general, { autoUpdate: true });
+		assert.deepEqual(FACTORY_SETTINGS.general, { autoUpdate: true, locale: "en" });
 		assert.deepEqual(FACTORY_SETTINGS.agent, { workerRequestConcurrency: 8 });
 		// wave 7 collapse: the master switch ONLY + the extraction-UX
 		// redesign's chunk budget (2026-09-24); doubled to 8192 with the
@@ -122,6 +122,15 @@ describe("sanitizeUserSettings", () => {
 		assert.deepEqual(out.agent, {});
 		assert.deepEqual(out.appearance, {});
 		assert.deepEqual(out.graph, {});
+
+		// i18n wave: locale follows the same discipline — a supported id
+		// survives, anything else drops (resolves to the factory default).
+		const kept = sanitizeUserSettings({ general: { locale: "ru" } });
+		assert.ok(kept);
+		assert.deepEqual(kept.general, { locale: "ru" });
+		const dropped = sanitizeUserSettings({ general: { locale: "de" } });
+		assert.ok(dropped);
+		assert.deepEqual(dropped.general, {});
 
 		// extractionChunkTokens (extraction-UX redesign, 2026-09-24):
 		// clamp-never-reject — a finite positive value survives (fractions

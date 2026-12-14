@@ -6,6 +6,7 @@ import { downloadFile } from "@/components/artifacts/download";
 import { ToolCallCard } from "@/components/artifacts/tool-call-card";
 import type { ArtifactPartProps, ImageSnapshot, ShowImageDetails } from "@/src/core";
 import { useImageSnapshot } from "./use-image-snapshot";
+import { useT } from "@/components/i18n";
 
 /**
  * The show_image card (issue #363): one of the learner's own images, as
@@ -51,12 +52,13 @@ export function showsImageArtifact(part: { state?: string }): boolean {
 }
 
 export function ImageCard({ part }: ArtifactPartProps) {
+	const t = useT();
 	if (!showsImageArtifact(part)) return <ToolCallCard part={part} />;
 	const image = part.output;
 	if (!isShowImageDetails(image)) {
 		return (
 			<div className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">
-				Image shown, but it could not be displayed.
+				{t("artifacts.imageShownNotDisplayed")}
 			</div>
 		);
 	}
@@ -64,8 +66,9 @@ export function ImageCard({ part }: ArtifactPartProps) {
 }
 
 function StoredImageCard({ details }: { details: ShowImageDetails }) {
+	const t = useT();
 	const { image, failed } = useImageSnapshot(details.snapshotId);
-	if (!image) return <div className="text-sm text-muted-foreground" role="status">{failed ? "Image snapshot could not be loaded." : "Loading image…"}</div>;
+	if (!image) return <div className="text-sm text-muted-foreground" role="status">{failed ? t("artifacts.snapshotNotLoaded") : t("artifacts.loadingImage")}</div>;
 	return <ImagePresentation image={{ ...image, path: details.path, caption: details.caption }} />;
 }
 
