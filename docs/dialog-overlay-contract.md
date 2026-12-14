@@ -71,6 +71,8 @@ Modal focus scopes do not add boundary looping. Covered fields and thinking cont
 cannot receive these actions. Native-default prevention does not suppress target handlers.
 Browse community plugins has its own Tab/Shift+Tab cycle over eligible local controls,
 including Search, the sort dropdown trigger, and visible actions in the list and details.
+The list header cycle follows its visual order: Search, Sort, and Close or Back on one
+row when wide; Search and Close or Back on the first row, then full-width Sort when narrow.
 When the sort dropdown is open, arrows navigate the menu and Escape returns focus to
 its trigger without closing Browse. Tab and Shift+Tab close the sort menu and continue
 the cycle from the trigger. Other shared settings dropdowns close on Tab or Shift+Tab
