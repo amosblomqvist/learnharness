@@ -35,7 +35,7 @@ export function sourceIdForFile(filePath: string): string {
 
 /** The converted material's stable home: data/graph/materials/<id>.md. */
 export function materialPathFor(sourceId: string): string {
-	return path.join(PATHS.materials, `${sourceId}.md`);
+	return path.join(/* turbopackIgnore: true */ PATHS.materials, `${sourceId}.md`);
 }
 
 /** A staged document: the record's reference plus the converted text (the

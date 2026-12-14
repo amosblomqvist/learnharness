@@ -20,8 +20,8 @@ export function confineDataPath(dataDirectory: string, inputPath: string): strin
 	if (typeof inputPath !== "string" || !inputPath.trim()) {
 		throw new Error("Path must be a non-empty string");
 	}
-	const resolved = path.resolve(dataDirectory, inputPath);
-	const preRel = path.relative(path.resolve(dataDirectory), resolved);
+	const resolved = path.resolve(/* turbopackIgnore: true */ dataDirectory, inputPath);
+	const preRel = path.relative(path.resolve(/* turbopackIgnore: true */ dataDirectory), resolved);
 	if (preRel === "" || preRel.startsWith("..") || path.isAbsolute(preRel)) {
 		throw new Error(`Path escapes plugin data directory: ${inputPath}`);
 	}
@@ -136,7 +136,7 @@ export function createPluginSubagentService(deps: PluginSubagentServiceDeps): Pl
 			}
 			const engine = await deps.engineFor(spec, "background");
 			abortSignal.throwIfAborted();
-			const pdfDir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-plugin-research-"));
+			const pdfDir = fs.mkdtempSync(path.join(/* turbopackIgnore: true */ os.tmpdir(), "lh-plugin-research-"));
 			const fetchedUrls: string[] = [];
 			try {
 				const prompt = [

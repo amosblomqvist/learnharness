@@ -77,3 +77,15 @@ test("headless browser-service spawn keeps its turbopackIgnore opt-out", () => {
 	assert.equal(spawns.length, 1);
 	assert.match(text.slice(spawns[0]!.expression.end, spawns[0]!.arguments[0]!.getStart(file)), /\/\*\s*turbopackIgnore:\s*true\s*\*\//);
 });
+
+test("plugin-store, plugin data confinement and session material paths never become deployment assets", () => {
+	for (const [relative, count] of [
+		["src/server/plugin-store.ts", 25],
+		["src/server/plugin-services.ts", 3],
+		["src/server/session-documents.ts", 1],
+	] as const) {
+		const { file, calls, ignored } = paths(relative);
+		assert.equal(calls.length, count, `${relative}: expected independently traced runtime producers`);
+		for (const call of calls) assert.ok(ignored(call), `${relative}: runtime path must not ship: ${call.getText(file)}`);
+	}
+});
