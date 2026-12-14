@@ -134,3 +134,6 @@ export * from "./plugin-agents.ts";
 export * from "./sync.ts";
 export * from "./restore-gate.ts";
 export * from "./glass-refraction.ts";
+// dither.ts + ascii.ts (Brutalist theme): pure tone helpers, browser-safe.
+export * from "./dither.ts";
+export * from "./ascii.ts";
