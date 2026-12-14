@@ -92,6 +92,60 @@ function getChat(id: string): StoredChatRecord | null {
 	return record && publicChat(record);
 }
 
+/** Read canonical saved records for session evidence, without the list view's
+ * mkdir, UI folds, or second read. Null is a coverage gap, not an empty chat.
+ * Do not follow links to other files or read anything named in a record. */
+export async function* readSavedChatsForEvidence(maxFileBytes: number, signal: AbortSignal): AsyncGenerator<ChatRecord | null> {
+	signal.throwIfAborted();
+	let directory: fs.Dir;
+	try {
+		const info = await fs.promises.lstat(/* turbopackIgnore: true */ PATHS.chats);
+		if (!info.isDirectory()) throw new Error("Saved sessions path is not a directory");
+		directory = await fs.promises.opendir(/* turbopackIgnore: true */ PATHS.chats);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+		throw error;
+	}
+	for await (const entry of directory) {
+		signal.throwIfAborted();
+		if (!entry.name.endsWith(".json")) continue;
+		const id = entry.name.slice(0, -5);
+		yield entry.isFile() && /^[A-Za-z0-9_-]+$/.test(id) ? await readEvidenceFile(id, maxFileBytes, signal) : null;
+	}
+}
+
+async function readEvidenceFile(id: string, maxFileBytes: number, signal: AbortSignal): Promise<ChatRecord | null> {
+	try {
+		const file = await fs.promises.open(/* turbopackIgnore: true */ chatFile(id), fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0));
+		try {
+			const stat = await file.stat();
+			if (!stat.isFile() || stat.size > maxFileBytes) return null;
+			const bytes = Buffer.allocUnsafe(stat.size + 1);
+			let length = 0;
+			while (length < bytes.length) {
+				signal.throwIfAborted();
+				const { bytesRead } = await file.read(bytes, length, bytes.length - length, length);
+				if (!bytesRead) break;
+				length += bytesRead;
+			}
+			// Store writes normally rename. An in-place change in length is not
+			// a complete observation and must not grow an unbounded allocation.
+			if (length !== stat.size) return null;
+			signal.throwIfAborted();
+			const record = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, length))) as ChatRecord | null;
+			if (!record || record.id !== id || typeof record.title !== "string" || typeof record.createdAt !== "string" ||
+				typeof record.updatedAt !== "string" || !Array.isArray(record.messages) ||
+				(record.version !== undefined && (!Number.isInteger(record.version) || record.version < 1 || record.version > CURRENT_CHAT_VERSION))) return null;
+			return record;
+		} finally {
+			await file.close();
+		}
+	} catch {
+		signal.throwIfAborted();
+		return null;
+	}
+}
+
 function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMessage[]): ChatSummary[] {
 	try {
 		fs.mkdirSync(PATHS.chats, { recursive: true });
