@@ -341,10 +341,15 @@ not learner inputs, arbitrary page text, side replies, other views or in-progres
 streamed text. One source is one native message; selections spanning messages are
 ineligible. `PluginSelection` contains the exact projected selected text, source
 message ID, session ID/kind and quote selector (UTF-16 offsets in the whitespace-
-normalized rendered message and up to 32 normalized units of prefix/suffix). Block
-breaks and atomic TeX formulas follow native citation semantics, not raw Markdown
-or `Selection.toString()`. No DOM, live Range, native record or hidden transcript
-is supplied. Text/source/selector metadata is detached and frozen.
+normalized projection of the message and up to 32 normalized units of prefix/suffix).
+It uses the same text as Ask and Cite: rendered prose and ordinary code stay plain;
+formulas carry TeX delimiters, and rendered tables, Mermaid and plugin code blocks
+carry their whole Markdown source, even if the selection only touches part of a
+block. Blank lines separate those Markdown blocks from adjacent text. Selecting
+only a diagram with no selectable text remains unsupported. This is not the raw
+Markdown of the entire message or `Selection.toString()`. No DOM, live Range, native
+record or hidden transcript is supplied. Text/source/selector metadata is detached
+and frozen.
 
 An action has `id`, `name`, optional `ariaLabel` (defaults to name), optional trusted
 SVG `icon` (otherwise the manifest icon or Puzzle), `visible` (sync boolean, defaults to true),

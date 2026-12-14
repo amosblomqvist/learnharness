@@ -4,9 +4,8 @@ import { createTextSelector, findCitationText, type TextSelector } from "@/src/c
  * TUTOR TEXT SELECTION (2026-10-31; rules follow T3 Code's assistant text
  * selection, MIT): one source unit is one native tutor message — every
  * element carrying its `data-source-message-id`, in DOM order. The message
- * text is a stable model of what the learner sees: controls and hidden
- * nodes are skipped, block boundaries become one "\n", and a KaTeX formula
- * is one atomic chunk reading as its TeX source.
+ * text follows the rendered prose, skipping controls and hidden nodes. TeX
+ * formulas and rendered Markdown blocks read as atomic source chunks.
  */
 
 export const SOURCE_ATTRIBUTE = "data-source-message-id";
@@ -15,12 +14,12 @@ const EXCLUDED = "button, input, textarea, select, [role=button], [contenteditab
 const BLOCKS = new Set(["ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "DD", "DIV", "DL", "DT", "FIGCAPTION", "FIGURE", "FOOTER", "H1", "H2", "H3", "H4", "H5", "H6", "HEADER", "HR", "LI", "MAIN", "NAV", "OL", "P", "PRE", "SECTION", "TABLE", "TD", "TH", "TR", "UL"]);
 const LEGACY_TEX = 'annotation[encoding="application/x-tex"]';
 
-/** A run of the message text: a text node, or an atomic formula element. */
+/** A run of message text: a text node, an atomic formula or a Markdown block. */
 export interface TextChunk {
 	node: Node;
 	start: number;
 	end: number;
-	atomic?: boolean;
+	atomic?: true | "markdown-block";
 }
 export type BoundaryPoint = { node: Node; offset: number };
 
@@ -43,15 +42,21 @@ export function sourceElements(viewport: ParentNode, messageId: string): Element
 	return Array.from(viewport.querySelectorAll(`[${SOURCE_ATTRIBUTE}]`)).filter((element) => element.getAttribute(SOURCE_ATTRIBUTE) === messageId);
 }
 
-export function readSourceText(sources: readonly Element[]): { text: string; chunks: TextChunk[] } {
+export function readSourceText(sources: readonly Element[]) {
+	return projectSourceText(sources, true);
+}
+
+/** Without Markdown blocks this must reproduce the pre-block citation text
+ * byte for byte, including its single line breaks. */
+function projectSourceText(sources: readonly Element[], markdownBlocks: boolean): { text: string; chunks: TextChunk[] } {
 	let text = "";
 	const chunks: TextChunk[] = [];
-	let pendingBreak = false;
-	const add = (node: Node, value: string, atomic?: boolean) => {
+	let pendingBreak = 0;
+	const lineBreak = (lines = 1) => { pendingBreak = Math.max(pendingBreak, lines); };
+	const add = (node: Node, value: string, atomic?: TextChunk["atomic"]) => {
 		if (!value) return;
-		// One "\n" between content only — never leading, never doubled.
-		if (pendingBreak && text.length > 0) text += "\n";
-		pendingBreak = false;
+		if (text.length > 0) text += "\n".repeat(pendingBreak);
+		pendingBreak = 0;
 		chunks.push({ node, start: text.length, end: text.length + value.length, ...(atomic ? { atomic } : {}) });
 		text += value;
 	};
@@ -71,21 +76,28 @@ export function readSourceText(sources: readonly Element[]): { text: string; chu
 			return;
 		}
 		if (element.matches(EXCLUDED)) return;
-		if (element.tagName === "BR") { pendingBreak = true; return; }
+		const md = markdownBlocks ? element.getAttribute("data-selection-markdown") : null;
+		if (md) {
+			lineBreak(2);
+			add(element, md, "markdown-block");
+			lineBreak(2);
+			return;
+		}
+		if (element.tagName === "BR") { lineBreak(); return; }
 		const block = isBlock(element);
-		if (block) pendingBreak = true;
+		if (block) lineBreak();
 		for (const child of Array.from(element.childNodes)) walk(child);
-		if (block) pendingBreak = true;
+		if (block) lineBreak();
 	};
 	for (const source of sources) {
-		pendingBreak = true;
+		lineBreak();
 		walk(source);
 	}
 	return { text, chunks };
 }
 
 /** The raw text offset of a DOM boundary, or null when it is not in the
- *  message. A boundary inside a formula widens to the whole formula. */
+ *  message. A boundary inside an atomic chunk widens to the whole chunk. */
 function rawOffset(chunks: readonly TextChunk[], point: BoundaryPoint, side: "start" | "end"): number | null {
 	for (const chunk of chunks) {
 		if (chunk.atomic) {
@@ -97,7 +109,7 @@ function rawOffset(chunks: readonly TextChunk[], point: BoundaryPoint, side: "st
 	return null;
 }
 
-/** The selector for a selection already tightened to text/formula boundaries. */
+/** The selector for a selection already tightened to chunk boundaries. */
 export function selectorFromBoundaries(text: string, chunks: readonly TextChunk[], start: BoundaryPoint, end: BoundaryPoint): TextSelector | null {
 	const rawStart = rawOffset(chunks, start, "start");
 	const rawEnd = rawOffset(chunks, end, "end");
@@ -150,7 +162,7 @@ export function sameSelection(a: CapturedSelection, b: CapturedSelection): boole
 		a.selector.end === b.selector.end && a.selector.prefix === b.selector.prefix && a.selector.suffix === b.selector.suffix;
 }
 
-function selectableSlice(chunk: TextChunk, range: Range): boolean {
+function selectableSlice(chunk: TextChunk, range: Range, requireText = false): boolean {
 	if (!range.intersectsNode(chunk.node)) return false;
 	const element = chunk.node.nodeType === 1 ? (chunk.node as Element) : chunk.node.parentElement;
 	const view = element?.ownerDocument.defaultView;
@@ -159,7 +171,7 @@ function selectableSlice(chunk: TextChunk, range: Range): boolean {
 	const length = chunk.end - chunk.start;
 	const from = chunk.node === range.startContainer ? range.startOffset : 0;
 	const to = chunk.node === range.endContainer ? range.endOffset : length;
-	return to > from;
+	return to > from && (!requireText || /\S/.test((chunk.node as Text).data.slice(from, to)));
 }
 
 export function captureSelection(viewport: Element, selection: Selection | null): CapturedSelection | null {
@@ -178,11 +190,17 @@ export function captureSelection(viewport: Element, selection: Selection | null)
 	const messageId = source.getAttribute(SOURCE_ATTRIBUTE);
 	// Live (still streaming) messages carry c_ ids replaced at persist.
 	if (!messageId || messageId.startsWith("c_")) return null;
-	const { text, chunks } = readSourceText(sourceElements(viewport, messageId));
+	const sources = sourceElements(viewport, messageId);
+	const { text, chunks } = readSourceText(sources);
 	const selected = chunks.filter((chunk) => selectableSlice(chunk, range));
 	const first = selected[0];
 	const last = selected.at(-1);
 	if (!first || !last) return null;
+	// Atomic source does not make an SVG-only selection eligible. A partial
+	// table cell (or a plugin rendering with selectable text) still counts.
+	if (selected.some(chunk => chunk.atomic === "markdown-block") &&
+		!selected.some(chunk => chunk.atomic !== "markdown-block" && selectableSlice(chunk, range, true)) &&
+		!projectSourceText(sources, false).chunks.some(chunk => selectableSlice(chunk, range, true))) return null;
 	// The end must not leave this message (another message or the page).
 	const endElement = range.endContainer.nodeType === 1 ? (range.endContainer as Element) : range.endContainer.parentElement;
 	const endSource = endElement?.closest(`[${SOURCE_ATTRIBUTE}]`);
@@ -207,14 +225,22 @@ export function captureSelection(viewport: Element, selection: Selection | null)
 export function resolveCitationRange(viewport: Element, messageId: string, selector: TextSelector): Range | null {
 	const sources = sourceElements(viewport, messageId);
 	if (sources.length === 0) return null;
-	const { text, chunks } = readSourceText(sources);
-	const raw = rawRangeFor(text, selector);
-	if (!raw) return null;
-	const start = chunkPoint(chunks, raw.start, "start");
-	const end = chunkPoint(chunks, raw.end, "end");
-	if (!start || !end) return null;
-	const range = viewport.ownerDocument.createRange();
-	if (start.atomic) range.setStartBefore(start.atomic); else range.setStart(start.node, start.offset);
-	if (end.atomic) range.setEndAfter(end.atomic); else range.setEnd(end.node, end.offset);
-	return range;
+	for (const markdownBlocks of [true, false]) {
+		const { text, chunks } = projectSourceText(sources, markdownBlocks);
+		const raw = rawRangeFor(text, selector);
+		if (!raw) continue;
+		// A new citation cannot begin or end inside a Markdown block. For
+		// instance, an old single-cell quote can match inside the GFM; map
+		// that hit using legacy text instead of expanding it to the table.
+		if (markdownBlocks && chunks.some(chunk => chunk.atomic === "markdown-block" &&
+			((chunk.start < raw.start && raw.start < chunk.end) || (chunk.start < raw.end && raw.end < chunk.end)))) continue;
+		const start = chunkPoint(chunks, raw.start, "start");
+		const end = chunkPoint(chunks, raw.end, "end");
+		if (!start || !end) continue;
+		const range = viewport.ownerDocument.createRange();
+		if (start.atomic) range.setStartBefore(start.atomic); else range.setStart(start.node, start.offset);
+		if (end.atomic) range.setEndAfter(end.atomic); else range.setEnd(end.node, end.offset);
+		return range;
+	}
+	return null;
 }

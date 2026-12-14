@@ -1975,7 +1975,9 @@ export interface PluginSelection {
 
 ### PluginSelection text
 
-Rendered source text, including block breaks and atomic TeX formulas.
+Selected text as used by Ask and Cite: rendered prose and ordinary code,
+TeX formulas, GFM tables, and full Mermaid and plugin Markdown fences.
+A selection touching part of one of those rendered blocks includes it all.
 
 ```ts
 readonly text: string;
@@ -1989,7 +1991,7 @@ readonly source: PluginSelectionSource;
 
 ### PluginSelection selector
 
-UTF-16 offsets into the whitespace-normalized rendered message, with
+UTF-16 offsets into the whitespace-normalized projected message text, with
 up to 32 normalized units of context on each side.
 
 ```ts
