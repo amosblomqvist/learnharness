@@ -264,6 +264,11 @@ export interface PluginBackendContext {
     readonly signal: AbortSignal;
     cleanup(dispose: PluginCleanup): void;
     learning: PluginLearningData;
+    readonly sessionData: {
+        read(sessionId: string): JsonValue | undefined;
+        write(sessionId: string, value: JsonValue): void;
+        delete(sessionId: string): void;
+    };
     inference: PluginInference;
     agents: PluginAgentService;
     workers: PluginWorkerService;
@@ -280,7 +285,7 @@ export interface PluginBackendContext {
 }
 ```
 
-**Related types:** [PluginAgentService](plugin-agents.md#pluginagentservice), [PluginBackgroundTool](plugin-workers.md#pluginbackgroundtool), [PluginCleanup](plugins.md#plugincleanup), [PluginInference](plugins.md#plugininference), [PluginInstructions](plugins.md#plugininstructions), [PluginLearningData](plugins.md#pluginlearningdata), [PluginManifest](plugins.md#pluginmanifest), [PluginProblemTypeDefinition](plugin-problems.md#pluginproblemtypedefinition), [PluginQuestionTypeDefinition](plugin-questions.md#pluginquestiontypedefinition), [PluginToolContext](plugins.md#plugintoolcontext), [PluginTools](plugins.md#plugintools), [PluginWorkerService](plugin-workers.md#pluginworkerservice), [ServerEvent](events.md#serverevent).
+**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginAgentService](plugin-agents.md#pluginagentservice), [PluginBackgroundTool](plugin-workers.md#pluginbackgroundtool), [PluginCleanup](plugins.md#plugincleanup), [PluginInference](plugins.md#plugininference), [PluginInstructions](plugins.md#plugininstructions), [PluginLearningData](plugins.md#pluginlearningdata), [PluginManifest](plugins.md#pluginmanifest), [PluginProblemTypeDefinition](plugin-problems.md#pluginproblemtypedefinition), [PluginQuestionTypeDefinition](plugin-questions.md#pluginquestiontypedefinition), [PluginToolContext](plugins.md#plugintoolcontext), [PluginTools](plugins.md#plugintools), [PluginWorkerService](plugin-workers.md#pluginworkerservice), [ServerEvent](events.md#serverevent).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -290,6 +295,10 @@ export interface PluginBackendContext {
 - [signal](#pluginbackendcontext-signal)
 - [cleanup](#pluginbackendcontext-cleanup)
 - [learning](#pluginbackendcontext-learning)
+- [sessionData](#pluginbackendcontext-sessiondata)
+- [sessionData.read](#pluginbackendcontext-sessiondataread)
+- [sessionData.write](#pluginbackendcontext-sessiondatawrite)
+- [sessionData.delete](#pluginbackendcontext-sessiondatadelete)
 - [inference](#pluginbackendcontext-inference)
 - [agents](#pluginbackendcontext-agents)
 - [workers](#pluginbackendcontext-workers)
@@ -356,6 +365,58 @@ Read-only native learning records; not a programmable core-data write API.
 ```ts
 learning: PluginLearningData;
 ```
+
+### PluginBackendContext sessionData
+
+One synchronous JSON record per plugin and live saved session.
+Reads return a copy; only a missing record yields undefined. Atomic
+writes are limited to a 12 MiB UTF-8 envelope and 64 nesting levels.
+Invalid sessions, expired activations or unsafe records throw.
+
+```ts
+readonly sessionData: {
+    read(sessionId: string): JsonValue | undefined;
+    write(sessionId: string, value: JsonValue): void;
+    delete(sessionId: string): void;
+};
+```
+
+### PluginBackendContext sessionData.read
+
+```ts
+read(sessionId: string): JsonValue | undefined;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `sessionId` | `string` |
+
+**Returns:** `JsonValue \| undefined`.
+
+### PluginBackendContext sessionData.write
+
+```ts
+write(sessionId: string, value: JsonValue): void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `sessionId` | `string` |
+| `value` | `JsonValue` |
+
+**Returns:** `void`.
+
+### PluginBackendContext sessionData.delete
+
+```ts
+delete(sessionId: string): void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `sessionId` | `string` |
+
+**Returns:** `void`.
 
 ### PluginBackendContext inference
 

@@ -206,12 +206,13 @@ const version = (value: unknown): value is number => typeof value === "number" &
 const variantOf = (value: unknown): value is PluginQuestionVariant => value === "probe" || value === "teach";
 
 /** Copy only finite JSON, without invoking getters, toJSON, or coercion. */
-export function clonePluginQuestionJson(value: unknown): JsonValue {
-	return cloneJson(value);
+export function clonePluginQuestionJson(value: unknown, maxDepth?: number): JsonValue {
+	return cloneJson(value, undefined, maxDepth);
 }
-function cloneJson(value: unknown, schemaNodes?: Set<object>): JsonValue {
+function cloneJson(value: unknown, schemaNodes?: Set<object>, maxDepth = Infinity): JsonValue {
 	const active = new Set<object>();
-	function copy(item: unknown): JsonValue {
+	function copy(item: unknown, depth = 0): JsonValue {
+		if (depth > maxDepth) throw new Error("JSON nesting exceeds " + maxDepth);
 		if (item === null || typeof item === "string" || typeof item === "boolean") return item;
 		if (typeof item === "number" && Number.isFinite(item)) return item;
 		if (typeof item !== "object" || item === null || (!Array.isArray(item) && !record(item)) || active.has(item)) throw new Error("Plugin question data must be finite JSON");
@@ -225,7 +226,7 @@ function cloneJson(value: unknown, schemaNodes?: Set<object>): JsonValue {
 				for (let i = 0; i < item.length; i++) {
 					const descriptor = descriptors[String(i)];
 					if (!descriptor || !own(descriptor, "value") || !descriptor.enumerable) throw new Error("Plugin question arrays must contain JSON values");
-					result.push(copy(descriptor.value));
+					result.push(copy(descriptor.value, depth + 1));
 				}
 				return result;
 			}
@@ -239,7 +240,7 @@ function cloneJson(value: unknown, schemaNodes?: Set<object>): JsonValue {
 					((key === "~optional" || key === "~readonly") && typeof descriptor.value === "boolean") ||
 					(key === "~unsafe" && descriptor.value === null))) continue;
 				if (typeof key !== "string" || !own(descriptor, "value") || !descriptor.enumerable) throw new Error("Plugin question objects must have ordinary JSON properties");
-				Object.defineProperty(result, key, { value: copy(descriptor.value), enumerable: true, configurable: true, writable: true });
+				Object.defineProperty(result, key, { value: copy(descriptor.value, depth + 1), enumerable: true, configurable: true, writable: true });
 			}
 			return result;
 		} finally { active.delete(item); }

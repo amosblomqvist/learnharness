@@ -27,7 +27,7 @@ function fixture(t: TestContext) {
 		directory, appVersion: "0.3.7",
 		createServices() {
 			servicesCreated++;
-			return { learning: { directory: root, history } as unknown as PluginLearningData, inference: {} as PluginInference,
+			return { learning: { directory: root, history , getSession: (id: string) => id === "chat_live" ? { id } : null } as unknown as PluginLearningData, inference: {} as PluginInference,
 				agents: { dispose: async () => { history.push("agents"); } } as PluginAgentService,
 				workers: { dispose: async () => { history.push("workers"); } } as PluginWorkerService,
 				createBackgroundTool() { throw new Error("Unexpected background tool in host fixture"); } };
@@ -46,6 +46,23 @@ function fixture(t: TestContext) {
 	return { root, directory, host, deps, plugin, history, notifications, listeners, servicesCreated: () => servicesCreated };
 }
 const status = (expected: number) => (e: unknown) => isPluginHostError(e) && e.status === expected;
+
+test("backend session data is bound to the plugin, native session and live activation", async t => {
+	const f = fixture(t);
+	f.plugin("one");
+	f.plugin("two");
+	await f.host.initialize();
+	await f.host.setEnabled("one", true);
+	await f.host.setEnabled("two", true);
+	const one = await f.host.call("one", "context") as PluginBackendContext;
+	const two = await f.host.call("two", "context") as PluginBackendContext;
+	one.sessionData.write("chat_live", ["one"]);
+	assert.deepEqual(one.sessionData.read("chat_live"), ["one"]);
+	assert.equal(two.sessionData.read("chat_live"), undefined);
+	assert.throws(() => one.sessionData.write("chat_missing", 1), /Unknown session/);
+	await f.host.setEnabled("one", false);
+	assert.throws(() => one.sessionData.read("chat_live"), /no longer active/);
+});
 
 test("host error brand is process-stable, shape-checked and rejects arbitrary numeric status", () => {
 	assert.equal(isPluginHostError(new PluginHostError(404, "missing")), true);

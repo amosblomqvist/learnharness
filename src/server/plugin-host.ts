@@ -14,6 +14,7 @@ import type { PluginAgentKind, PluginBackendContext, PluginBackendModule, Plugin
 import type { PluginAgentService } from "../core/plugin-agents.ts";
 import type { PluginWorkerService } from "../core/plugin-workers.ts";
 import type { ServerEvent } from "../core/events.ts";
+import { createPluginSessionData } from "../store/plugin-session-data.ts";
 import { safePluginDataDirectory } from "../store/plugin-data-paths.ts";
 import { compareCommunityVersions, compatibleCommunityRelease, REPOSITORY_PATTERN, SHA256_PATTERN, type CommunityFeed, type CommunityListing, type CommunityRelease } from "../core/community-catalog.ts";
 import type { PluginUpdateSettings } from "../core/plugin-update-settings.ts";
@@ -379,6 +380,8 @@ export function createPluginHost(deps: PluginHostDependencies) {
 				cleanup(() => services.workers.dispose());
 				const ctx: PluginBackendContext = {
 					manifest, directory: pkg.directory, dataDirectory, signal: activation.controller.signal, cleanup, ...services,
+					sessionData: createPluginSessionData(directory, manifest.id, coreData, requireLive,
+						id => services.learning.getSession(id)?.id === id),
 					createBackgroundTool(context, definition) { requireLive(); return services.createBackgroundTool(context, definition); },
 					registerInstructions(contribution: PluginInstructions) {
 						requireLive();

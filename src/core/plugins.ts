@@ -14,7 +14,7 @@ import type { ServerEvent } from "./events.ts";
 import type { PluginAgentService, PluginCallPurpose, PluginModelSpec } from "./plugin-agents.ts";
 import type { PluginBackgroundMeta, PluginBackgroundTool, PluginWorkerService } from "./plugin-workers.ts";
 export type * from "./plugin-workers.ts";
-import type { PluginQuestionRenderer, PluginQuestionTypeDefinition } from "./plugin-questions.ts";
+import type { JsonValue, PluginQuestionRenderer, PluginQuestionTypeDefinition } from "./plugin-questions.ts";
 export type * from "./plugin-questions.ts";
 import type { PluginProblemTypeDefinition, PluginProblemRenderer } from "./plugin-problems.ts";
 export type * from "./plugin-problems.ts";
@@ -155,6 +155,15 @@ export interface PluginBackendContext {
 	cleanup(dispose: PluginCleanup): void;
 	/** Read-only native learning records; not a programmable core-data write API. */
 	learning: PluginLearningData;
+	/** One synchronous JSON record per plugin and live saved session.
+	 * Reads return a copy; only a missing record yields undefined. Atomic
+	 * writes are limited to a 12 MiB UTF-8 envelope and 64 nesting levels.
+	 * Invalid sessions, expired activations or unsafe records throw. */
+	readonly sessionData: {
+		read(sessionId: string): JsonValue | undefined;
+		write(sessionId: string, value: JsonValue): void;
+		delete(sessionId: string): void;
+	};
 	/** Host-authenticated raw model requests, scoped to activation; can incur cost. */
 	inference: PluginInference;
 	/** Persistent plugin conversations, not native data/chats sessions. */

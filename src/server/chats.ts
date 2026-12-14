@@ -17,6 +17,7 @@ import { discardChatDeliveries } from "./jobs.ts";
 import { sideChats } from "./side-chat.ts";
 import { closeLiveAcpSession } from "../agent/antigravity/acp-agent.ts";
 import { projectNativePoseMessages } from "./antigravity-pose.ts";
+import { pluginSessionCleanup } from "./plugins.ts";
 
 /**
  * Server-side chat entries for the transport layer (app/api/chats*,
@@ -45,8 +46,9 @@ const WIND_DOWN_POLL_MS = 50;
 /** What deleteChatSession did — the route maps it straight to HTTP. */
 export type ChatDeleteOutcome =
 	| { ok: false; status: 404; code: "not_found"; error: string }
-	| { ok: false; status: 409; code: "turn_in_flight" | "jobs_running"; error: string; jobIds: string[] }
+	| { ok: false; status: 409; code: "turn_in_flight" | "jobs_running" | "session_cleanup_conflict"; error: string; jobIds: string[] }
 	| { ok: false; status: 503; code: "extraction_winding_down"; error: string }
+	| { ok: false; status: 500; code: "session_delete_failed" | "plugin_session_data_cleanup_failed"; error: string }
 	| {
 			ok: true;
 			mode: ChatDeleteMode;
@@ -105,8 +107,37 @@ export function runningWorkBlocker(chatId: string): Extract<ChatDeleteOutcome, {
 	return null;
 }
 
+type DeletionFailure = Extract<ChatDeleteOutcome, { ok: false }>;
+
+function cleanupFailure(chatId: string, error: unknown, deleted = false): Extract<ChatDeleteOutcome, { status: 500 }> {
+	console.error(`[chat ${chatId}] Plugin session data cleanup failed`, error);
+	return { ok: false, status: 500, code: "plugin_session_data_cleanup_failed", error: deleted
+		? "The session was deleted, but some plugin data could not be removed. Fix the storage problem and try again."
+		: "Could not finish plugin data cleanup. Check the server log, then try again." };
+}
+
+/** A matching receipt can authorize only a plugin retry. Never repeat the
+ * graph purge, delete a restored chat, or reinterpret a checkbox change. */
+export function retryChatCleanup(chatId: string, mode?: ChatDeleteMode): DeletionFailure | "cleaned" | "none" {
+	try {
+		const result = pluginSessionCleanup.retry(chatId, mode);
+		if (result === "restored" || result === "mode_changed") {
+			return { ok: false, status: 409, code: "session_cleanup_conflict", jobIds: [], error: result === "restored"
+				? "The session exists again. Nothing was deleted. Review it before trying again."
+				: "The session was already deleted. Retry with the original graph option to finish plugin cleanup." };
+		}
+		return result;
+	} catch (error) { return cleanupFailure(chatId, error); }
+}
+
 export async function deleteChatSession(chatId: string, mode: ChatDeleteMode): Promise<ChatDeleteOutcome> {
-	if (!stores.chatStore.getChat(chatId)) {
+	const retry = retryChatCleanup(chatId, mode);
+	if (retry === "cleaned") return {
+		ok: true, mode, jobsRemoved: 0, graphRevision: graphRevision(),
+		stats: { nodesRemoved: 0, chainsRemoved: 0, coverageRemoved: 0, checkpointsRemoved: 0 },
+	};
+	if (retry !== "none") return retry;
+	if (stores.chatStore.getChat(chatId)?.id !== chatId) {
 		return { ok: false, status: 404, code: "not_found", error: "No such session" };
 	}
 	const blocker = runningWorkBlocker(chatId);
@@ -162,37 +193,52 @@ export async function settleChatsForDeletion(chatIds: readonly string[]):
 /** Source deletion has already purged the selected batch's graph traces.
  * Remove the remaining session data with the same gates/cleanup and no await. */
 export function deleteIdleChatRecord(chatId: string): Extract<ChatDeleteOutcome, { ok: false }> | { ok: true } {
-	if (!stores.chatStore.getChat(chatId)) return { ok: false, status: 404, code: "not_found", error: "No such session" };
+	if (stores.chatStore.getChat(chatId)?.id !== chatId) return { ok: false, status: 404, code: "not_found", error: "No such session" };
 	const blocker = runningWorkBlocker(chatId);
 	if (blocker) return blocker;
 	if (extractionStatuses().some((run) => run.chatId === chatId)) return { ok: false, status: 503, code: "extraction_winding_down", error: "The session's extraction is still winding down — try again in a moment" };
-	finishChatRecordDeletion(chatId);
-	// ChatStore can swallow unlink failures. Do not tell source deletion to
-	// discard placement/folders while the conversation still exists.
-	if (stores.chatStore.getChat(chatId)) throw new Error("Could not remove the selected session record.");
-	return { ok: true };
+	const result = finishChatRecordDeletion(chatId, "delete-nodes");
+	if (result.ok) return { ok: true };
+	// Preserve the source/folder boundary's partial-failure handling.
+	if (result.code === "session_delete_failed") throw new Error(result.error);
+	return result;
 }
 
-function finishChatDeletion(chatId: string, mode: ChatDeleteMode): Extract<ChatDeleteOutcome, { ok: true }> {
+function finishChatDeletion(chatId: string, mode: ChatDeleteMode): ChatDeleteOutcome {
 	// THE SYNC BLOCK — no awaits below (see the doc comment). Order:
-	// ledgers → jobs → the chat record.
+	// ledgers → jobs → the chat record → its plugin data.
 	const stats = deleteChatTraces(stores.graphStore, chatId, mode);
-	const jobsRemoved = finishChatRecordDeletion(chatId);
-	return { ok: true, mode, stats, jobsRemoved, graphRevision: graphRevision() };
+	const result = finishChatRecordDeletion(chatId, mode);
+	if (!result.ok) return result;
+	return { ok: true, mode, stats, jobsRemoved: result.jobsRemoved, graphRevision: graphRevision() };
 }
 
-function finishChatRecordDeletion(chatId: string): number {
+function finishChatRecordDeletion(chatId: string, mode: ChatDeleteMode):
+	Extract<ChatDeleteOutcome, { status: 500 }> | { ok: true; jobsRemoved: number } {
 	const jobsRemoved = stores.jobStore.deleteJobsForChat(chatId);
-	if (stores.chatStore.deleteChat(chatId)) {
-		// Retire only our local runtime/cache. The native CLI history belongs
-		// to the user's account and is never deleted with a LearnHarness chat.
-		void closeLiveAcpSession(chatId);
-		discardChatDeliveries(chatId);
-		clearTurnFailure(chatId);
-		clearExtractionError(chatId);
-		sideChats.stopAll(chatId); // a running side answer has nowhere left to land
+	let removed = false;
+	try {
+		const finish = pluginSessionCleanup.removeAndConfirm(chatId, mode, () => {
+			removed = stores.chatStore.deleteChat(chatId);
+			return removed;
+		});
+		if (!finish) return { ok: false, status: 500, code: "session_delete_failed", error: "Could not remove the selected session record." };
+		finish();
+	} catch (error) {
+		if (removed) return cleanupFailure(chatId, error, true);
+		console.error(`[chat ${chatId}] Could not prepare plugin cleanup`, error);
+		return { ok: false, status: 500, code: "session_delete_failed", error: "Could not prepare plugin cleanup. The session record was not removed." };
+	} finally {
+		if (removed) {
+			// Retire only our local runtime/cache. Never delete native CLI history.
+			void closeLiveAcpSession(chatId);
+			discardChatDeliveries(chatId);
+			clearTurnFailure(chatId);
+			clearExtractionError(chatId);
+			sideChats.stopAll(chatId);
+		}
 	}
-	return jobsRemoved;
+	return { ok: true, jobsRemoved };
 }
 
 /** One session's coverage read (extraction-UX redesign, owner dispatch

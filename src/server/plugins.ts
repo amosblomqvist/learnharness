@@ -8,6 +8,8 @@ import { createPluginWorkerService } from "../agent/plugin-workers.ts";
 import { registerJobAbort, unregisterJobAbort } from "../agent/subagents/aborts.ts";
 import { createPluginAgentRecordStore } from "../store/plugin-agent-records.ts";
 import { createPluginTaskRecordStore, readPluginTaskRecord, recoverPluginTaskRecords } from "../store/plugin-task-records.ts";
+import { deletePluginSessionData } from "../store/plugin-session-data.ts";
+import { createPluginSessionCleanup } from "../store/plugin-session-cleanup.ts";
 import corePluginIds from "../../core-plugins.json";
 import { assertGraphFormat } from "../store/graph-format.ts";
 import { createPluginLearningData } from "./plugin-learning.ts";
@@ -33,6 +35,9 @@ const core = {
 	ids: corePluginIds,
 };
 const coreData = { directory: core.dataDirectory, ids: core.ids };
+/** A confirmed session deletion never has to initialize or activate plugins. */
+export const pluginSessionCleanup = createPluginSessionCleanup(PATHS,
+	id => deletePluginSessionData(pluginDirectory, id, coreData));
 type Host = ReturnType<typeof createPluginHost>;
 interface Runtime { host: Host; ready: Promise<void> }
 interface PluginGlobal { __lhPlugins?: Runtime }
@@ -98,6 +103,7 @@ function runtime(): Runtime {
 			readTask: (pluginId, taskId, requestId) => readPluginTaskRecord(pluginDirectory, pluginId, taskId, requestId, coreData),
 			registerAbort: registerJobAbort, unregisterAbort: unregisterJobAbort,
 		}));
+		pluginSessionCleanup.recover();
 		// List and Off stay available during asynchronous saved community activation.
 		await host.initialize({ backgroundCommunity: true });
 	});
