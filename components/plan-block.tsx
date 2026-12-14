@@ -319,7 +319,7 @@ export function PlanDiagram({
 	monochrome,
 	fill,
 	nodeLink,
-	onFollowNode,
+	onNodeClick,
 }: {
 	/** usePlanLayout's result for these same nodes + edges. */
 	layout: PlanLayout;
@@ -351,7 +351,7 @@ export function PlanDiagram({
 	fill?: boolean;
 	/** Only the live popup provides navigation; frozen plan blocks stay diagrams. */
 	nodeLink?: (id: string) => { href: string; label: string } | undefined;
-	onFollowNode?: (href: string) => void;
+	onNodeClick?: (href: string, event: React.MouseEvent<Element>) => void;
 }) {
 	// Pad only the full-extent render — the plan window's override viewBox is
 	// a deliberate viewport crop, and the popup keeps its own fit margins.
@@ -506,11 +506,7 @@ export function PlanDiagram({
 					</g>
 				);
 				return link ? <a key={n.id} href={link.href} aria-label={`${n.title}: ${link.label}`} className="group/plan-node cursor-pointer"
-					onClick={event => {
-						if (!onFollowNode || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-						event.preventDefault();
-						onFollowNode(link.href);
-					}}>{node}</a> : node;
+					onClick={event => onNodeClick?.(link.href, event)}>{node}</a> : node;
 			})}
 		</svg>
 	);
@@ -693,32 +689,54 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode }: {
 	// current computed value, so chained wheel ticks stay fluid). Panning is
 	// per-frame — the transition is off while dragging or it rubber-bands.
 	const [panning, setPanning] = useState(false);
-	const dragRef = useRef<{ px: number; py: number; x: number; y: number; moved: boolean } | null>(null);
+	const dragRef = useRef<{ pointerId: number; px: number; py: number; x: number; y: number; link: Element | null; moved: boolean } | null>(null);
+	const draggedLinkRef = useRef<Element | null>(null);
 	const startDrag = (e: React.PointerEvent<HTMLDivElement>) => {
 		if (e.button !== 0) return;
-		if ((e.target as Element).closest("button, a")) return;
-		if (atFloor) return;
-		dragRef.current = { px: e.clientX, py: e.clientY, x: view.x, y: view.y, moved: false };
-		setPanning(true);
-		e.currentTarget.classList.add("cursor-grabbing");
-		e.currentTarget.setPointerCapture(e.pointerId);
+		const target = e.target as Element;
+		if (target.closest("button")) return;
+		draggedLinkRef.current = null;
+		const link = target.closest("a");
+		// At fit there is nothing to pan, but a drag still isn't a link click.
+		if (atFloor && !link) return;
+		dragRef.current = { pointerId: e.pointerId, px: e.clientX, py: e.clientY, x: view.x, y: view.y, link, moved: false };
+		if (!atFloor) {
+			setPanning(true);
+			e.currentTarget.classList.add("cursor-grabbing");
+		}
+		// Capture on the link so a stationary click still targets it.
+		// Its pointer events bubble to the viewport just like other pans.
+		(link ?? e.currentTarget).setPointerCapture(e.pointerId);
 	};
 	const moveDrag = (e: React.PointerEvent<HTMLDivElement>) => {
 		const d = dragRef.current;
-		if (!d) return;
+		if (!d || d.pointerId !== e.pointerId) return;
+		const dx = e.clientX - d.px, dy = e.clientY - d.py;
+		if (d.link && !d.moved && dx === 0 && dy === 0) return;
 		d.moved = true;
-		setView((v) =>
-			v.zoom <= fitZoom + 1e-9 ? v : { ...v, x: d.x + (e.clientX - d.px), y: d.y + (e.clientY - d.py) },
-		);
+		setView((v) => v.zoom <= fitZoom + 1e-9 ? v : { ...v, x: d.x + dx, y: d.y + dy });
 	};
 	const endDrag = (e: React.PointerEvent<HTMLDivElement>) => {
 		const d = dragRef.current;
-		if (d) {
-			dragRef.current = null;
-			if (d.moved) userAdjustedRef.current = true;
+		if (!d || d.pointerId !== e.pointerId) return;
+		dragRef.current = null;
+		if (d.moved) {
+			draggedLinkRef.current = d.link;
+			if (!atFloor) userAdjustedRef.current = true;
 		}
 		setPanning(false);
 		e.currentTarget.classList.remove("cursor-grabbing");
+	};
+	const clickNode = (href: string, e: React.MouseEvent<Element>) => {
+		// Keyboard activation has no click count and is never part of a drag.
+		if (e.detail !== 0 && draggedLinkRef.current === e.currentTarget) {
+			draggedLinkRef.current = null;
+			e.preventDefault();
+			return;
+		}
+		if (!onFollowNode || e.button !== 0 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+		e.preventDefault();
+		onFollowNode(href);
 	};
 	const stepZoom = (factor: number) => {
 		userAdjustedRef.current = true;
@@ -776,7 +794,7 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode }: {
 								markerId={markerId}
 								pad={POPUP_PAD}
 								nodeLink={nodeLink}
-								onFollowNode={onFollowNode}
+								onNodeClick={clickNode}
 								naturalSize
 							/>
 						</div>
