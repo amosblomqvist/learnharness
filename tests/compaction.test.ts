@@ -2,17 +2,26 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
 	activeCompactionOf,
+	ANTIGRAVITY_PROVIDER,
 	calculateContextTokens,
+	buildProbeHandoffSteer,
+	dismissedAnswer,
+	endsInDismissal,
+	endsInQuestionRecovery,
 	estimateContextTokens,
 	estimateMessageTokens,
 	buildCompactionPrompt,
 	compactionCutIndex,
 	estimateTokens,
 	keptIndexFor,
+	needsContinuation,
+	newAnswerResult,
 	newCompactionMarker,
+	newPlanBlockMessage,
 	newUserMessage,
 	newUserSteer,
 	planTreeToText,
+	probeHandoffOwed,
 	serializeForSummary,
 	serializeCitation,
 	toLlmMessages,
@@ -20,7 +29,7 @@ import {
 	type LhMessage,
 	type LhMarkerMessage,
 } from "../src/core/index.ts";
-import type { AssistantMessage, ToolResultMessage } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, Model, ToolResultMessage } from "@earendil-works/pi-ai";
 import { projectView } from "../src/core/view.ts";
 
 /**
@@ -111,6 +120,24 @@ describe("estimateContextTokens (usage-anchored, pi's law)", () => {
 		const msgs = [usageAssistant("a1", 500_000), marker as LhMessage, newUserMessage("kept tail")] as LhMessage[];
 		const est = estimateContextTokens(msgs);
 		assert.equal(est.lastUsageIndex, null, "the marker invalidates every anchor behind it");
+	});
+
+	it("native Antigravity tool-heavy turn anchors on used context, not summed prompt usage", () => {
+		const agy = { ...usageAssistant("agy", 350_000), provider: ANTIGRAVITY_PROVIDER, cliContextUsed: 35_000 } as LhMessage;
+		const tail = newUserMessage("y".repeat(4_000));
+		const native = { provider: ANTIGRAVITY_PROVIDER } as Model<Api>;
+		assert.equal(estimateContextTokens([agy, tail]).usageTokens, 350_000, "ordinary projection uses the same buckets as 0.8.0");
+		const est = estimateContextTokens([agy, tail], native);
+		assert.equal(est.usageTokens, 35_000);
+		assert.equal(est.tokens, 36_000);
+		assert.equal((agy as AssistantMessage).usage.totalTokens, 350_000, "accounting is not rewritten");
+		for (const used of [undefined, 0, -1, 1.5, NaN]) {
+			const missing = { ...agy, cliContextUsed: used };
+			const estimate = estimateContextTokens([missing, tail], native);
+			assert.equal(estimate.lastUsageIndex, null);
+			assert.equal(estimate.tokens, estimateTokens([missing, tail], native));
+		}
+		assert.equal(estimateContextTokens([{ ...agy, stopReason: "error" } as LhMessage], native).lastUsageIndex, null);
 	});
 
 	it("unanchored (no usage at all): the plain heuristic over everything", () => {
@@ -516,5 +543,98 @@ describe("tutor citations leaving the record", () => {
 		assert.ok(text.includes("[LEARNER] [image]"));
 		assert.ok(text.includes("[LEARNER] check\n[image]"));
 		assert.ok(!text.includes("BASE64DATA"));
+	});
+});
+
+describe("continuation and dismissal state across compaction and plan-block markers", () => {
+	const marker = (firstKeptMessageId = "a1") =>
+		newCompactionMarker("SUMMARY", { firstKeptMessageId, tokensBefore: 200_000, at: "t" }) as unknown as LhMessage;
+	const learnerAnswer = (callId: string) => newAnswerResult(callId, "quiz", {
+		kind: "quiz", questionText: "Q?", dontKnow: true, answers: [], answeredAt: "fixture",
+	});
+
+	it("preserves needsContinuation when compaction lands between a posed quiz and the learner's answer", () => {
+		const posed = assistantWithCall("a1", "call_q1");
+		const answered = learnerAnswer("call_q1");
+		assert.equal(needsContinuation([posed, marker(), answered]), true);
+	});
+
+	it("preserves needsContinuation when plan-block and compaction markers sit inside a mixed plan_init + quiz batch", () => {
+		const mixed: LhMessage = {
+			id: "a_mix",
+			role: "assistant",
+			content: [
+				{ type: "toolCall", id: "call_plan", name: "plan_init", arguments: { nodes: [] } },
+				{ type: "toolCall", id: "call_quiz", name: "quiz", arguments: { question: "Q?" } },
+			],
+			timestamp: 1,
+		} as never;
+		const planResult: LhMessage = {
+			id: "r_plan",
+			role: "toolResult",
+			toolCallId: "call_plan",
+			toolName: "plan_init",
+			content: [{ type: "text", text: "Plan created." }],
+			isError: false,
+			timestamp: 2,
+		} as never;
+		const planBlock = newPlanBlockMessage("call_plan", { nodes: [] }) as unknown as LhMessage;
+		const quizResult = learnerAnswer("call_quiz");
+		assert.equal(needsContinuation([mixed, planResult, planBlock, marker("a_mix"), quizResult]), true);
+	});
+
+	it("preserves needsContinuation when compaction appends at the tail after an answered quiz", () => {
+		const posed = assistantWithCall("a1", "call_q2");
+		const answered = learnerAnswer("call_q2");
+		assert.equal(needsContinuation([posed, answered, marker()]), true);
+	});
+
+	it("keeps dismissal pause and probe-handoff ownership intact when compaction appends after them", () => {
+		const posed = assistantWithCall("a1", "call_q3");
+		const dismissed = newAnswerResult("call_q3", "quiz", dismissedAnswer("quiz", "Q?"));
+		assert.equal(endsInDismissal([posed, dismissed, marker()]), true);
+		assert.equal(needsContinuation([posed, dismissed, marker()]), false);
+
+		const probeAssistant: Extract<LhMessage, { role: "assistant" }> = {
+			id: "a_probe",
+			role: "assistant",
+			content: [{ type: "toolCall", id: "call_probe", name: "probe_done", arguments: {} }],
+			stopReason: "toolUse",
+			timestamp: 1,
+		} as never;
+		const probeResult: LhMessage = {
+			id: "r_probe",
+			role: "toolResult",
+			toolCallId: "call_probe",
+			toolName: "probe_done",
+			content: [{ type: "text", text: "done" }],
+			details: { ok: true },
+			isError: false,
+			timestamp: 2,
+		} as never;
+		assert.equal(probeHandoffOwed([probeAssistant, probeResult, marker("a_probe")]), true);
+		assert.equal(needsContinuation([probeAssistant, probeResult, marker("a_probe")]), false);
+		assert.equal(probeHandoffOwed([probeAssistant, marker("a_probe"), probeResult]), true);
+
+		const delivered = [probeAssistant, probeResult, buildProbeHandoffSteer("fixture-chat"), marker("a_probe")];
+		assert.equal(probeHandoffOwed(delivered), false, "a delivered handoff is not a neutral marker");
+		assert.equal(needsContinuation(delivered), false);
+
+		const mixed = { ...probeAssistant, content: [
+			...probeAssistant.content,
+			{ type: "toolCall" as const, id: "sibling_quiz", name: "quiz", arguments: { question: "Q?" } },
+		] };
+		const answered = [mixed, probeResult, marker("a_probe"), learnerAnswer("sibling_quiz")];
+		assert.equal(probeHandoffOwed(answered), false, "the later learner answer owns the reaction");
+		assert.equal(needsContinuation(answered), true);
+	});
+
+	it("keeps a question-recovery pause when compaction appends after its error result", () => {
+		const posed = assistantWithCall("a1", "malformed_quiz");
+		const replacement = { ...resultFor("malformed_quiz", "The learner requested a replacement."),
+			isError: true, details: { questionRecovery: true } };
+		const record = [posed, replacement, marker()];
+		assert.equal(endsInQuestionRecovery(record), true);
+		assert.equal(needsContinuation(record), false);
 	});
 });
