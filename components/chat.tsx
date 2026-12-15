@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { useChatSession } from "@/components/session";
 import { usePlugins } from "./plugins";
@@ -33,7 +33,7 @@ import { PathText } from "@/components/file-path-chip";
 import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/ai-elements/reasoning";
 import { Shimmer } from "@/components/ai-elements/shimmer";
 import { BrailleSpinner } from "@/components/braille-spinner";
-import { ToolPartRenderer } from "@/components/plugin-renderers";
+import { ToolPartRenderer, transcriptToolDisplay } from "@/components/plugin-renderers";
 import { Separator } from "@/components/ui/separator";
 import { AnsweredCard } from "@/components/answered-card";
 import { MalformedQuestion } from "@/components/malformed-question";
@@ -71,6 +71,7 @@ import {
 	type ChatInput,
 	type ChatSettings,
 	type LhMessage,
+	type LhViewMessage,
 	type ModelSlotName,
 } from "@/src/core";
 import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
@@ -81,7 +82,7 @@ import { ArrowRightIcon, DumbbellIcon, MessageCircleQuestionIcon, WaypointsIcon 
 import type { PlanBlockData } from "@/src/core";
 import { QuestionDock } from "@/components/question-dock";
 import { PluginQuestionDockContent } from "./plugin-question-dock";
-import { PluginQuestionPart } from "./plugin-question-part";
+import { PluginQuestionPart, pluginQuestionTranscript } from "./plugin-question-part";
 import { pluginQuestionKeySuppressed, composingQuestionKey } from "./plugin-question-keys";
 import { capturePluginQuestionDismissal, confirmPluginQuestionDismissal, type PluginQuestionDismissalTarget } from "./plugin-question-dismissal";
 import { pendingPluginQuestionOf, pluginQuestionCallsOf } from "@/src/core";
@@ -112,6 +113,7 @@ import { createPluginSessionActionContext, type PluginPageActionContext, type Pl
 import type { SessionInputViewReader, SessionViewTargets, NativeQuestionViewState, ViewReaderRef } from "./session-view-readers";
 import type { JobRecord, Phase3, QuestionAnswerData, QuestionFormDraft, TurnUsage, SessionPricing } from "@/src/core";
 import { isSubagentSteer, newestLearnerTurnFrom } from "./transcript-rows";
+import { transcriptStepDividers, type TranscriptPartDisplay } from "./transcript-step-dividers";
 import { PhaseChip, PhaseDivider } from "@/components/phase-divider";
 import {
 	CompactionCutDivider,
@@ -1775,6 +1777,84 @@ export function Chat({
 	panelContextReader.current = captureActionContext;
 	usePluginShortcutPage(`/chat/${encodeURIComponent(chatId)}`, captureActionContext);
 
+	const renderAssistantParts = (m: LhViewMessage, mi: number) => {
+		const entries = sideEntries.get(m.id);
+		// A phase flip within the group replaces that step's plain hairline.
+		const teach = mi > 0 && phases[mi] === "teach" && phases[mi - 1] !== "teach" ? teachStepIndex(m.parts) : -1;
+		const rendered = (node: ReactNode, display: TranscriptPartDisplay = "visible") => ({ node, display });
+		const parts = m.parts.map((part, pi) => {
+			if (part.pluginProblem) return rendered(<ProblemCard key={pi} part={{ ...part, state: part.state ?? "input-available", toolCallId: part.toolCallId ?? "" }} />);
+			if (part.pluginQuestion) {
+				const shownInDock = part.pluginQuestion.status === "posed" && part.pluginQuestion.snapshot.questionId === pendingPlugin?.questionId;
+				return rendered(<PluginQuestionPart key={pi} part={part} chatId={chatId} shownInDock={shownInDock} />,
+					pluginQuestionTranscript(part, shownInDock).kind === "hidden" ? "plain-tool" : "visible");
+			}
+			const streamingMarkdown = part.id !== undefined && part.id === activeMarkdownPartId;
+			// This quiet retry line is the failed tool's trace, not a new block.
+			if (part.state === "output-error" && part.type.startsWith("tool-") && part.errorText !== "Operation aborted") {
+				return rendered(<SystemLine key={`retry-${pi}`} testId="tool-retry">Retrying…</SystemLine>, "plain-tool");
+			}
+			switch (part.type) {
+				case "text": {
+					const sourceId = textPartMessageId(part.id);
+					const jumpId = sourceTextJumpId(part, sourceTextParts);
+					return rendered(
+						<div key={part.id || pi} id={jumpId ? messageAnchorId(jumpId) : undefined} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
+							<MessageResponse streaming={streamingMarkdown}>{part.text}</MessageResponse>
+						</div>, part.text?.trim() ? "visible" : "plain-tool",
+					);
+				}
+				case "reasoning":
+					// The empty Thinking indicator should not split a plain tool run
+					// before the first tool arrives. Real thinking still breaks it.
+					return rendered(
+						<Reasoning key={pi} isStreaming={streamingMarkdown} className="mb-2">
+							<ReasoningTrigger />
+							<ReasoningContent>{part.text ?? ""}</ReasoningContent>
+						</Reasoning>, part.text?.trim() ? "visible" : "plain-tool",
+					);
+				case "step-start":
+					return rendered(null, teach === pi ? "teach" : entries?.get(pi) ? "side-entry" : "step");
+				case "data-plan-block":
+					// A frozen snapshot — rendered as carried, never re-derived.
+					return rendered(<PlanBlock key={pi} data={part.data as PlanBlockData} onOpen={() => setPlanOpen(true)} />);
+				case "tool-quiz":
+				case "tool-probe":
+				case "tool-ask_user_question":
+				case "tool-explain":
+				case "tool-recall": {
+					const malformed = !busy && malformedQuestions.find(call => call.messageId === part.sourceMessageId && call.contentIndex === part.sourceContentIndex && call.toolCallId === part.toolCallId);
+					if (malformed) return rendered(<MalformedQuestion key={pi} disabled={!!pending || compacting}
+						reason={pending ? "Answer or discard the remaining question first." : undefined}
+						onRetry={() => {
+							draftRef.current = null;
+							void send({ type: "retry-question", messageId: malformed.messageId, contentIndex: malformed.contentIndex, toolCallId: malformed.toolCallId });
+						}} />);
+					// Pending/streaming questions live in the dock; answered ones
+					// appear inline as graded records.
+					if (part.state === "output-available") {
+						return rendered(<AnsweredCard key={pi} answer={part.output as QuestionAnswerData} input={part.input} toolCallId={part.toolCallId} />);
+					}
+					return rendered(null, "plain-tool");
+				}
+				default:
+					if (part.type.startsWith("tool-")) return rendered(<ToolPartRenderer key={pi} part={part} />, transcriptToolDisplay(part, pluginSnapshot.toolRenderers, jobs));
+					return rendered(null, "plain-tool");
+			}
+		});
+		const liveTail = status === "streaming" && mi === messages.length - 1;
+		const dividers = transcriptStepDividers(parts.map(({ display }) => display), liveTail);
+		return parts.map(({ node }, pi) => {
+			const part = m.parts[pi]!;
+			if (part.type !== "step-start") return node;
+			return <Fragment key={`step-${pi}`}>
+				{part.sourceMessageId && !sourceTextParts.has(part.sourceMessageId) && <span id={messageAnchorId(part.sourceMessageId)} />}
+				{renderSideEntry(entries?.get(pi))}
+				{teach === pi ? <PhaseDivider phase="teach" /> : dividers.has(pi) ? <Separator className="my-3" /> : null}
+			</Fragment>;
+		});
+	};
+
 	return (
 		<ChatActionsContext.Provider
 			value={{
@@ -2066,99 +2146,7 @@ export function Chat({
 									) : (
 									<Message from="assistant" className="max-w-full" data-transcript-row="" data-older-transcript-row={mi < newestTurnFrom ? "" : undefined}>
 									<MessageContent className="w-full">
-											{m.parts.map((part, pi) => {
-												if (part.pluginProblem) return <ProblemCard key={pi} part={{ ...part, state: part.state ?? "input-available", toolCallId: part.toolCallId ?? "" }} />;
-												if (part.pluginQuestion) return <PluginQuestionPart key={pi} part={part} chatId={chatId} shownInDock={part.pluginQuestion.status === "posed" && part.pluginQuestion.snapshot.questionId === pendingPlugin?.questionId} />;
-												const streamingMarkdown = part.id !== undefined && part.id === activeMarkdownPartId;
-												// The step boundary where teaching begins (round 8): when
-												// the teach flip happens in a LATER step, its PhaseDivider
-												// replaces this boundary's plain hairline.
-												const teachBoundary =
-													m.role === "assistant" &&
-													mi > 0 &&
-													phases[mi] === "teach" &&
-													phases[mi - 1] !== "teach" &&
-													teachStepIndex(m.parts) === pi;
-												// A tool call that errored BACK TO THE AGENT (validation
-												// failure, malformed args) is invisible work — the agent
-												// reads the error and retries. Owner ruling 2026-09-26:
-												// surface the retry loop as one quiet line, any tool,
-												// instead of silence (question tools used to render null,
-												// so a flailing quiz loop read as a stall). Aborts are
-												// terminal — nothing retries — so they stay silent.
-												if (
-													part.state === "output-error" &&
-													part.type.startsWith("tool-") &&
-													part.errorText !== "Operation aborted"
-												) {
-													return (
-														<SystemLine key={`retry-${pi}`} testId="tool-retry">
-															Retrying…
-														</SystemLine>
-													);
-												}
-												switch (part.type) {
-													case "text": {
-														const sourceId = textPartMessageId(part.id);
-														const jumpId = sourceTextJumpId(part, sourceTextParts);
-														return (
-															<div key={part.id || pi} id={jumpId ? messageAnchorId(jumpId) : undefined} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
-																<MessageResponse streaming={streamingMarkdown}>{part.text}</MessageResponse>
-															</div>
-														);
-													}
-													case "reasoning":
-														return (
-															<Reasoning key={pi} isStreaming={streamingMarkdown} className="mb-2">
-																<ReasoningTrigger />
-																<ReasoningContent>{part.text ?? ""}</ReasoningContent>
-															</Reasoning>
-														);
-													case "step-start":
-														return <Fragment key={`step-${pi}`}>
-															{part.sourceMessageId && !sourceTextParts.has(part.sourceMessageId) && <span id={messageAnchorId(part.sourceMessageId)} />}
-															{renderSideEntry(sideEntries.get(m.id)?.get(pi))}
-															{teachBoundary ? <PhaseDivider phase="teach" /> : pi > 0 ? <Separator className="my-3" /> : null}
-														</Fragment>;
-													case "data-plan-block":
-														// The plan in the chat (wave 4): a frozen snapshot
-														// block — rendered as carried, never re-derived.
-														return (
-															<PlanBlock
-																key={pi}
-																data={part.data as PlanBlockData}
-																onOpen={() => setPlanOpen(true)}
-															/>
-														);
-													case "tool-quiz":
-													case "tool-probe":
-													case "tool-ask_user_question":
-													case "tool-explain":
-													case "tool-recall": {
-														const malformed = !busy && malformedQuestions.find(call => call.messageId === part.sourceMessageId && call.contentIndex === part.sourceContentIndex && call.toolCallId === part.toolCallId);
-														if (malformed) return <MalformedQuestion key={pi} disabled={!!pending || compacting}
-															reason={pending ? "Answer or discard the remaining question first." : undefined}
-															onRetry={() => {
-																draftRef.current = null;
-																void send({ type: "retry-question", messageId: malformed.messageId, contentIndex: malformed.contentIndex, toolCallId: malformed.toolCallId });
-															}} />;
-														// Pending/streaming questions live in the dock, not the
-														// transcript; answered ones render as graded records.
-														if (part.state === "output-available") {
-															return (
-																<AnsweredCard key={pi} answer={part.output as QuestionAnswerData} input={part.input} toolCallId={part.toolCallId} />
-															);
-														}
-														return null;
-													}
-													default: {
-														// Built-in presentation stays authoritative; plugin renderers
-														// extend only the generic native-tool fallback slot.
-														if (part.type.startsWith("tool-")) return <ToolPartRenderer key={pi} part={part} />;
-														return null;
-													}
-												}
-											})}
+											{renderAssistantParts(m, mi)}
 										</MessageContent>
 										{m.role === "assistant" && renderSideEntry(sideEntries.get(m.id)?.get(m.parts.length))}
 									</Message>
