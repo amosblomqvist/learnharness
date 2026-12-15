@@ -151,8 +151,11 @@ function optionBody(answer: SavedAnswer | undefined, kind: QuestionKind, input: 
 	const correct = new Set(kind === "quiz" && !answer?.dismissed && Array.isArray(projected?.correctIndices) ? projected.correctIndices : []);
 	if (options.length > 0) body.push("**Options:**", (projected?.options ?? options).map(option => {
 		const letter = letters.get(option.index);
+		const annotation = [letter && `${letter}.`, selected.has(option.index) && "*(chosen)*", correct.has(option.index) && "*(correct)*"].filter(Boolean).join(" ");
 		const label = option.label.replace(/\r\n?|\n/g, "\n  ");
-		return `- ${letter ? `${letter}. ` : ""}${selected.has(option.index) ? "*(chosen)* " : ""}${correct.has(option.index) ? "*(correct)* " : ""}${label}`;
+		// Give annotations their own paragraph; the label's opening Markdown
+		// still starts a block, indented to stay inside the same list item.
+		return annotation ? `- ${annotation}${label ? `\n\n  ${label}` : ""}` : `- ${label}`;
 	}).join("\n"));
 	if (unbound.length > 0) body.push("**Chosen options (recorded text):**", ...unbound.map(quotedText => ({ quotedText })));
 	return body;

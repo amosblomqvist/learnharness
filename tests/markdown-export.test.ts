@@ -69,7 +69,7 @@ describe("GET /api/chats/:id/markdown", () => {
 		assertCreationTime(body, chat.createdAt);
 		assert.match(body, /### Learner · 2026-12-08T10:00:00\+02:00/);
 		assert.match(body, /\*\*Confidence:\*\* 90%/);
-		assert.match(body, /- A\. \*\(chosen\)\* \*\(correct\)\* Rows/);
+		assert.match(body, /- A\. \*\(chosen\)\* \*\(correct\)\*\n\n  Rows/);
 		assert.match(body, /\*\*Explanation:\*\*\n\n> A join combines matching rows from its input relations\./);
 		assert.match(body, /I pictured matching rows\./);
 		assert.match(body, /The key connects them\./);
