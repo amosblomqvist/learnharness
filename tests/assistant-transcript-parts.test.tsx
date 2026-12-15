@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { createRoot, type Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
+import { ToolPartRenderer } from "../components/plugin-renderers.tsx";
 import { AssistantTranscriptParts } from "../components/assistant-transcript-parts.tsx";
 import type { LhViewPart } from "../src/core/view.ts";
 import { installModalDom } from "./modal-dom.ts";
@@ -27,7 +28,9 @@ async function render(parts: LhViewPart[], activeMarkdownPartId?: string, bounda
 	await act(async () => {
 		root!.render(<AssistantTranscriptParts parts={parts} activeMarkdownPartId={activeMarkdownPartId}
 			hasStepBoundary={index => index === boundary}
-			renderPart={(part, index) => <div key={index} data-part={index}>{part.text ?? part.type}</div>}
+			renderPart={(part, index) => part.type === "tool-read" || part.type === "tool-ls"
+				? <ToolPartRenderer key={index} part={part} />
+				: <div key={index} data-part={index}>{part.text ?? part.type}</div>}
 		/>);
 	});
 }

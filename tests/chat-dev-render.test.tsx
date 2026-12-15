@@ -14,6 +14,7 @@ import { AppearanceProvider } from "../components/settings/appearance.tsx";
 import { SettingsDialogProvider } from "../components/settings/settings-dialog.tsx";
 import { SidebarProvider } from "../components/sidebar.tsx";
 import { DEFAULT_THEME } from "../src/core/themes.ts";
+import { messageAnchorId } from "../src/core/session-navigation.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
 
 // `next dev` server-renders every chat page with React's development build,
@@ -21,19 +22,19 @@ import type { LhMessage } from "../src/core/native-messages.ts";
 // afterwards throws "object is not extensible" and the page returns 500.
 // Production builds skip the seal, so only dev broke. This renders the chat
 // the same way, inside the providers app/layout.tsx and AppShell give it.
-function renderChat(initialMessages: LhMessage[] = []) {
+function renderChat(messages: LhMessage[], expandThinking = false) {
 	const router = { bfcacheId: "fixture", back() {}, forward() {}, refresh() {}, hmrRefresh() {}, push() {}, replace() {}, async prefetch() {} };
 	return renderToString(
-		<AppRouterContext.Provider value={router}>
+			<AppRouterContext.Provider value={router}>
 			<PathnameContext.Provider value="/chat/chat_dev_render">
 			<ServerEventsProvider>
 				<PluginsProvider>
-					<AppearanceProvider initialAppearance={undefined} initialTheme={DEFAULT_THEME}>
+					<AppearanceProvider initialAppearance={{ expandByDefault: { agentThinking: expandThinking } }} initialTheme={DEFAULT_THEME}>
 						<SidebarProvider>
 							<ActivityProvider>
 								<InteractionLayersProvider>
 									<SettingsDialogProvider>
-										<Chat chatId="chat_dev_render" title="Dev render" kind="teach" initialMessages={initialMessages} initialConfigured={false} />
+										<Chat chatId="chat_dev_render" title="Dev render" kind="teach" initialMessages={messages} initialConfigured={false} />
 									</SettingsDialogProvider>
 								</InteractionLayersProvider>
 							</ActivityProvider>
@@ -42,13 +43,75 @@ function renderChat(initialMessages: LhMessage[] = []) {
 				</PluginsProvider>
 			</ServerEventsProvider>
 			</PathnameContext.Provider>
-		</AppRouterContext.Provider>,
+			</AppRouterContext.Provider>,
 	);
 }
 
+const assistant = (id: string, content: Extract<LhMessage, { role: "assistant" }>["content"], stopReason: "stop" | "toolUse" = "stop"): LhMessage => ({
+	id, role: "assistant", content, api: "openai-completions", provider: "openai", model: "fixture", stopReason, timestamp: 2,
+	usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+});
+const prose = (id: string, text: string) => assistant(id, [{ type: "text", text }]);
+const toolStep = (toolName: string): LhMessage[] => [
+	assistant(toolName, [{ type: "toolCall", id: `call-${toolName}`, name: toolName, arguments: {} }], "toolUse"),
+	{ id: `result-${toolName}`, role: "toolResult", toolName, toolCallId: `call-${toolName}`, content: [{ type: "text", text: "Fixture result" }], details: null, isError: false, timestamp: 3 },
+];
+// Read the actual tool sequence and its separators inside expanded groups.
+const renderExpanded = (messages: LhMessage[]) => renderChat(messages, true);
+const stepsInOrder = (html: string) => [...html.matchAll(/data-slot="separator"|data-tool="([^"]+)"|fixture prose (?:before|after)/g)].map(match => match[1] ?? match[0]);
+
 describe("chat server render (React development build)", () => {
 	it("renders an empty teaching chat without throwing", () => {
-		assert.match(renderChat(), /Dev render/);
+		assert.match(renderChat([]), /Dev render/);
+	});
+
+	it("keeps dividers by prose but not between three consecutive plain tool steps", () => {
+		const tools = ["query_sessions", "grep_sessions", "read"];
+		const html = renderExpanded([
+			prose("intro", "fixture prose before"), ...tools.flatMap(toolStep), prose("lesson", "fixture prose after"),
+		]);
+		assert.deepEqual(stepsInOrder(html), ["fixture prose before", 'data-slot="separator"', ...tools, 'data-slot="separator"', "fixture prose after"]);
+		for (const tool of tools) assert.ok(html.includes(`<span id="${messageAnchorId(tool)}"></span>`), `step anchor for ${tool}`);
+	});
+
+	it("skips a settled blank text block between plain tool calls", () => {
+		const html = renderExpanded([
+			...toolStep("ls"), prose("blank", " \n"), ...toolStep("read"),
+		]);
+		assert.deepEqual(stepsInOrder(html), ["ls", "read"]);
+	});
+
+	it("draws one rule when a settled invisible step follows prose before a plain tool", () => {
+		const html = renderExpanded([
+			prose("intro", "fixture prose before"), ...toolStep("plan_init"), ...toolStep("read"),
+		]);
+		assert.deepEqual(stepsInOrder(html), ["fixture prose before", 'data-slot="separator"', "read"]);
+	});
+
+	it("keeps actual reasoning separate while the invisible plan call stays in the plain run", () => {
+		const html = renderExpanded([
+			...toolStep("query_sessions"), ...toolStep("plan_init"), ...toolStep("grep_sessions"),
+			assistant("think", [{ type: "thinking", thinking: "A real reasoning block" }, { type: "toolCall", id: "call-read", name: "read", arguments: {} }], "toolUse"),
+		]);
+		assert.deepEqual(stepsInOrder(html), ["query_sessions", "grep_sessions", 'data-slot="separator"', "read"]);
+		assert.match(html, /AGENT’S THINKING/);
+	});
+
+	it("folds internal rules with their group without changing the rules bordering prose", () => {
+		const messages = [
+			prose("intro", "fixture prose before"), ...toolStep("ls"), ...toolStep("read"),
+			assistant("thinking", [{ type: "thinking", thinking: "Inspecting the result" }]),
+			prose("lesson", "fixture prose after"),
+		];
+		for (const expanded of [false, true]) {
+			const { document } = parseHTML(renderChat(messages, expanded));
+			const groups = document.querySelectorAll('[data-slot="collapsible-content"]');
+			assert.equal(groups.length, 1, "both plain tools and the thought share one disclosure");
+			const inside = groups[0]!.querySelectorAll('[data-slot="separator"]').length;
+			assert.equal(inside, expanded ? 1 : 0, "a rule before real thinking, never between plain tools");
+			assert.equal(document.querySelectorAll('[data-slot="separator"]').length - inside, 2, "both prose boundaries remain");
+			assert.ok(document.querySelector("#message-read"), "internal step stays reachable");
+		}
 	});
 
 	it("keeps file read retries visible outside thinking without announcing aborted reads as retries", () => {
@@ -67,24 +130,20 @@ describe("chat server render (React development build)", () => {
 	});
 
 	it("keeps tool work in one collapsed thinking block until visible tutor text", () => {
-		const assistant = {
-			role: "assistant", api: "openai-completions", provider: "fixture", model: "fixture", timestamp: 1,
-			stopReason: "stop", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-		} as const;
 		const html = renderChat([
-			{ ...assistant, id: "first", stopReason: "toolUse", content: [
+			assistant("first", [
 				{ type: "thinking", thinking: "First segment" },
 				{ type: "thinking", thinking: "Second segment" },
 				{ type: "toolCall", id: "read-fixture", name: "read", arguments: { path: "fixture-notes.md" } },
-			] },
+			], "toolUse"),
 			{ id: "read-result", role: "toolResult", toolCallId: "read-fixture", toolName: "read",
 				content: [{ type: "text", text: "Fixture notes" }], details: null, isError: false, timestamp: 2 },
-			{ ...assistant, id: "inner", content: [{ type: "thinking", thinking: "Intermediate step" }] },
-			{ ...assistant, id: "second", content: [
+			assistant("inner", [{ type: "thinking", thinking: "Intermediate step" }]),
+			assistant("second", [
 				{ type: "thinking", thinking: "After reading" },
 				{ type: "text", text: "Visible explanation" },
-			] },
-			{ ...assistant, id: "third", content: [{ type: "thinking", thinking: "Following step" }] },
+			]),
+			assistant("third", [{ type: "thinking", thinking: "Following step" }]),
 		]);
 		const { document } = parseHTML(html);
 		const triggers = [...document.querySelectorAll("button")].filter(button => button.textContent === "AGENT’S THINKING");

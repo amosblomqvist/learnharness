@@ -27,6 +27,10 @@ const KIND_LABEL: Record<JobKind, string> = {
 	plugin: "Plugin worker",
 };
 
+export function showsToolDispatch(part: { state?: string }): boolean {
+	return part.state === "output-available";
+}
+
 export function DispatchCard({ toolCallId, kind }: { toolCallId: string; kind: JobKind }) {
 	const jobs = useContext(JobsContext);
 	const job = jobs.find((j) => j.toolCallId === toolCallId) ?? null;
