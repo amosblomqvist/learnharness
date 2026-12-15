@@ -39,7 +39,7 @@ interface CachedJob {
 const jobCache = new Map<string, CachedJob>();
 
 function cloneJob(record: JobRecord): JobRecord {
-	return { ...record };
+	return structuredClone(record);
 }
 
 function writeJob(record: JobRecord): void {
