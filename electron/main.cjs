@@ -162,7 +162,7 @@ const trustedAppWindows = new Set();
 // anything main-side is recoverable by logging it. Log-and-continue.
 process.on("uncaughtException", (err) => {
 	try {
-		log(`uncaught: ${err?.stack ?? err}`);
+		log(`uncaught: ${err?.stack ?? err}`, { sync: true });
 	} catch {
 		/* nothing left to write to */
 	}
@@ -191,10 +191,26 @@ function freePort() {
 
 let logStream = null;
 let logFilePath = null;
+const pendingLogEntries = [];
+
+function resolveLogFilePath() {
+	try {
+		return path.join(app.getPath("userData"), "logs", "main.log");
+	} catch {
+		return logFilePath;
+	}
+}
+
+function pruneFlushedLogEntries() {
+	while (pendingLogEntries.length > 0 && pendingLogEntries[0].flushed) {
+		pendingLogEntries.shift();
+	}
+}
 
 function getLogStream() {
 	try {
-		const file = path.join(app.getPath("userData"), "logs", "main.log");
+		const file = resolveLogFilePath();
+		if (!file) return null;
 		if (logStream && logFilePath === file && !logStream.destroyed) return logStream;
 		logStream?.end();
 		fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -210,7 +226,33 @@ function getLogStream() {
 	}
 }
 
-function log(line) {
+/** Synchronously flush any buffered async log lines to disk so fatal errors
+ *  and abrupt exits (app.exit / process exit / uncaughtException) never drop logs. */
+function flushLogsSync() {
+	const stream = logStream;
+	logStream = null;
+	if (stream && !stream.destroyed) {
+		try {
+			stream.destroy();
+		} catch {
+			/* best effort */
+		}
+	}
+	if (pendingLogEntries.length === 0) return;
+	const buffered = pendingLogEntries.filter((e) => !e.flushed).map((e) => e.text).join("");
+	pendingLogEntries.length = 0;
+	if (!buffered) return;
+	try {
+		const file = resolveLogFilePath();
+		if (!file) return;
+		fs.mkdirSync(path.dirname(file), { recursive: true });
+		fs.appendFileSync(file, buffered);
+	} catch {
+		/* best effort */
+	}
+}
+
+function log(line, { sync = false } = {}) {
 	const stamp = new Date().toISOString();
 	// The stdout write is guarded (EPIPE hardening, 2026-10-10): a packaged
 	// app launched with a consumer-owned pipe (a launcher that exits, a
@@ -223,8 +265,29 @@ function log(line) {
 	}
 	// Belt and braces: also append to userData/logs so a misbehaving child
 	// can be diagnosed after the window is gone. Best effort only.
+	const entry = `[${stamp}] ${line}\n`;
+	if (sync) {
+		flushLogsSync();
+		try {
+			const file = resolveLogFilePath();
+			if (file) {
+				fs.mkdirSync(path.dirname(file), { recursive: true });
+				fs.appendFileSync(file, entry);
+			}
+		} catch {
+			/* best effort */
+		}
+		return;
+	}
 	try {
-		getLogStream()?.write(`[${stamp}] ${line}\n`);
+		const stream = getLogStream();
+		if (!stream) return;
+		const pending = { text: entry, flushed: false };
+		pendingLogEntries.push(pending);
+		stream.write(entry, () => {
+			pending.flushed = true;
+			pruneFlushedLogEntries();
+		});
 	} catch {
 		/* best effort */
 	}
@@ -701,8 +764,12 @@ async function main() {
 
 	// The child must not outlive us — cover every quit path.
 	app.on("before-quit", killServer);
+	app.on("before-quit", flushLogsSync);
+	app.on("will-quit", flushLogsSync);
 	process.on("exit", killServer);
+	process.on("exit", flushLogsSync);
 	process.on("SIGHUP", killServer);
+	process.on("SIGHUP", flushLogsSync);
 
 	await app.whenReady();
 
@@ -760,7 +827,7 @@ async function main() {
 			log(`dev server ready: ${devUrl}`);
 		} catch (error) {
 			if (!startup.signal.aborted) {
-				log(`dev server startup failed: ${error?.message ?? error}`);
+				log(`dev server startup failed: ${error?.message ?? error}`, { sync: true });
 				app.exit(1);
 			}
 			return;
