@@ -451,7 +451,7 @@ try {
   const beforeTallFind = writes;
   await page.$eval(edit, el => { el.closest(".cm-scroller").scrollTop = 0; });
   await settlePaint();
-  await click('[aria-label="Find in notes"]');
+  await click(findToggle);
   await focused(notesFind);
   await page.type(notesFind, "Line 60 of the tall block");
   await checkTally("1/1");
