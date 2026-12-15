@@ -41,36 +41,21 @@ describe("selectedHtmlToMarkdown", () => {
 	});
 
 	it("keeps checked and unchecked task items alongside ordinary bullets", () => {
-		const [list] = read(convert(`<ul class="contains-task-list">
-			<li data-selection-task="checked">Erledigt</li>
-			<li data-selection-task="unchecked">Offen</li>
+		const [list] = read(convert(`<ol start="4">
+			<li><span data-selection-task="checked">task</span>Erledigt</li>
+			<li><p><span data-selection-task="unchecked">task</span>Offen</p><ul><li>Unterpunkt</li></ul></li>
 			<li>Hinweis</li>
-		</ul>`));
-		assert.ok(list?.type === "list");
+		</ol>`));
+		assert.ok(list?.type === "list" && list.ordered && list.start === 4);
 		assert.deepEqual(list.children.map(item => item.checked), [true, false, null]);
+		assert.equal(list.children[1]?.children[1]?.type, "list");
 	});
 
-	it("keeps formatting, alignment and pipes inside a table", () => {
-		const [table] = read(convert(`<table>
-			<thead><tr><th style="text-align: center">Ausdruck</th><th align="right">Ergebnis</th></tr></thead>
-			<tbody><tr><td><code>a|b</code></td><td><strong>x | y</strong></td></tr></tbody>
-		</table>`));
-		assert.ok(table?.type === "table");
-		assert.deepEqual(table.align, ["center", "right"]);
-		const [expression, result] = table.children[1]?.children ?? [];
-		const code = expression?.children[0];
-		assert.ok(code?.type === "inlineCode");
-		assert.equal(code.value, "a|b");
-		const strong = result?.children[0];
-		assert.ok(strong?.type === "strong" && strong.children[0]?.type === "text");
-		assert.equal(strong.children[0].value, "x | y");
-	});
-
-	it("retains a body-only table with empty header and unselected cells", () => {
-		const [table] = read(convert('<table><tbody><tr><td></td><td>Treffer</td></tr></tbody></table>'));
-		assert.ok(table?.type === "table");
-		assert.deepEqual(table.children[0]?.children.map(cell => cell.children.length), [0, 0]);
-		assert.deepEqual(table.children[1]?.children.map(cell => cell.children.length), [0, 1]);
+	it("passes through a table's original atomic Markdown, including pipes and math", () => {
+		const table = "| Norm   | Ausdruck |\n| :---: | -------: |\n" + String.raw`| $\left\|x\right\|$ | **stark** |`;
+		const { document } = parseHTML("<html><body><div>table placeholder</div></body></html>");
+		document.body.firstElementChild!.setAttribute("data-selection-markdown", table);
+		assert.equal(selectedHtmlToMarkdown(document.body), table);
 	});
 
 	it("round-trips fenced code indentation, blank lines and backticks", () => {
@@ -96,22 +81,12 @@ describe("selectedHtmlToMarkdown", () => {
 	});
 
 	it("round-trips ordinary punctuation without inventing Markdown formatting", () => {
-		const text = "[Text] *wörtlich*, ~~Text~~, a_b, 3 > 2 & 1 < 3.";
-		const [paragraph] = read(convert("<p>[Text] *wörtlich*, ~~Text~~, a_b, 3 &gt; 2 &amp; 1 &lt; 3.</p>"));
+		const text = "[Text] *wörtlich*, ~~Text~~, a_b, 3 > 2 & 1 < 3 &copy;.";
+		const [paragraph] = read(convert("<p>[Text] *wörtlich*, ~~Text~~, a_b, 3 &gt; 2 &amp; 1 &lt; 3 &amp;copy;.</p>"));
 		assert.ok(paragraph?.type === "paragraph");
 		assert.equal(paragraph.children.length, 1);
 		const [literal] = paragraph.children;
 		assert.ok(literal?.type === "text");
 		assert.equal(literal.value, text);
 	});
-});
-
-// GFM's escaped pipe reaches math as \|, a norm delimiter. Re-escaping it
-// must not turn it into a TeX row break followed by another pipe.
-it("preserves a rendered norm formula inside a table", () => {
-	const [table] = read(convert(String.raw`<table><tr><th>Norm</th></tr><tr><td><span data-selection-tex="\left\|x\right\|">formula</span></td></tr></table>`));
-	assert.ok(table?.type === "table");
-	const formula = table.children[1]?.children[0]?.children[0];
-	assert.ok(formula?.type === "inlineMath");
-	assert.equal(formula.value, String.raw`\left\Vert x\right\Vert `);
 });

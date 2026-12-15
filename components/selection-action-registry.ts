@@ -69,8 +69,8 @@ export function selectionActionsFor(core: readonly SelectionAction[], plugins: r
 					if (!selection) return false;
 					return manager.tryRunSelectionAction(plugin.info.id, registration, selection, () => {
 						const boundary = findSurfaceBoundary(selection.surfaceTarget);
-						return boundary && findCurrentSurfaceBoundary(boundary.body.ownerDocument) === boundary
-							? selectionToMarkdown(capture, boundary.body) : undefined;
+						return boundary && boundary.body.contains(capture.viewport) && findCurrentSurfaceBoundary(boundary.body.ownerDocument) === boundary
+							? selectionToMarkdown(capture) : undefined;
 					});
 				},
 			};

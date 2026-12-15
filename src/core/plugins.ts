@@ -265,9 +265,10 @@ export interface PluginAction {
 export type PluginSelectionSource = { readonly kind: "message"; readonly messageId: string };
 /** Detached tutor-text selection. No live DOM or browser range is exposed. */
 export interface PluginSelection {
-	/** The selected passage reconstructed as Markdown when the learner invokes
-	 * an admitted action. Omitted from predicates and when conversion is uncertain.
-	 * Atomic Markdown blocks are the same as in text. Prose links keep only labels. */
+	/** The selected passage reconstructed as Markdown for an admitted run.
+	 * Omitted from predicates and when conversion is uncertain; fall back to text.
+	 * Atomic Markdown blocks are the same as in text. Prose links keep only labels.
+	 * run may receive a different frozen object than the selection predicates. */
 	readonly markdown?: string;
 	/** Selected text as used by Ask and Cite: rendered prose and ordinary code,
 	 * TeX formulas, GFM tables, and full Mermaid and plugin Markdown fences.

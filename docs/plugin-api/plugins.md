@@ -1987,9 +1987,10 @@ export interface PluginSelection {
 
 ### PluginSelection markdown
 
-The selected passage reconstructed as Markdown when the learner invokes
-an admitted action. Omitted from predicates and when conversion is uncertain.
+The selected passage reconstructed as Markdown for an admitted run.
+Omitted from predicates and when conversion is uncertain; fall back to text.
 Atomic Markdown blocks are the same as in text. Prose links keep only labels.
+run may receive a different frozen object than the selection predicates.
 
 ```ts
 readonly markdown?: string;

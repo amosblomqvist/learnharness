@@ -11,7 +11,7 @@ import { citationTextMatches, createTextSelector, findCitationText, type TextSel
 export const SOURCE_ATTRIBUTE = "data-source-message-id";
 
 const NON_CONTENT = "button, input, textarea, select, [role=button], [contenteditable], [hidden], [aria-hidden=true], script, style, template, noscript";
-const EXCLUDED = `${NON_CONTENT}, svg`;
+export const SOURCE_NON_CONTENT = `${NON_CONTENT}, svg`;
 const BLOCKS = new Set(["ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "DD", "DIV", "DL", "DT", "FIGCAPTION", "FIGURE", "FOOTER", "H1", "H2", "H3", "H4", "H5", "H6", "HEADER", "HR", "LI", "MAIN", "NAV", "OL", "P", "PRE", "SECTION", "TABLE", "TD", "TH", "TR", "UL"]);
 const LEGACY_TEX = 'annotation[encoding="application/x-tex"]';
 
@@ -26,6 +26,10 @@ export type BoundaryPoint = { node: Node; offset: number };
 
 function isFormula(element: Element): boolean {
 	return element.classList.contains("katex");
+}
+
+function isDisplayFormula(element: Element): boolean {
+	return !!element.parentElement?.closest(".katex-display");
 }
 
 function isBlock(element: Element): boolean {
@@ -73,10 +77,10 @@ function projectSourceText(sources: readonly Element[], markdownBlocks: boolean)
 		const element = node as Element;
 		if (isFormula(element)) {
 			const tex = element.getAttribute("data-tex") ?? element.querySelector(LEGACY_TEX)?.textContent;
-			if (tex) add(element, element.parentElement?.closest(".katex-display") ? `$$${tex}$$` : `$${tex}$`, true);
+			if (tex) add(element, isDisplayFormula(element) ? `$$${tex}$$` : `$${tex}$`, true);
 			return;
 		}
-		if (element.matches(EXCLUDED)) return;
+		if (element.matches(SOURCE_NON_CONTENT)) return;
 		const md = markdownBlocks ? element.getAttribute("data-selection-markdown") : null;
 		if (md) {
 			lineBreak(2);
@@ -160,14 +164,16 @@ export function chunkPoint(chunks: readonly TextChunk[], offset: number, side: "
 // ─── browser-only: live selections and ranges ────────────────────────────────
 
 export interface CapturedSelection {
+	viewport: Element;
 	messageId: string;
 	range: Range;
 	selector: TextSelector;
 }
 
+type QuoteIdentity = Pick<CapturedSelection, "messageId" | "selector">;
 /** Compare detached identity, not the live Range object (which the browser
  * can adjust when nodes change). A later selection must never retarget a click. */
-export function sameSelection(a: CapturedSelection, b: CapturedSelection): boolean {
+export function sameSelection(a: QuoteIdentity, b: QuoteIdentity): boolean {
 	return a.messageId === b.messageId && a.selector.text === b.selector.text && a.selector.start === b.selector.start &&
 		a.selector.end === b.selector.end && a.selector.prefix === b.selector.prefix && a.selector.suffix === b.selector.suffix;
 }
@@ -200,9 +206,7 @@ function touchesMarkdownText(block: Element, range: Range): boolean {
 	return false;
 }
 
-export function captureSelection(viewport: Element, selection: Selection | null): CapturedSelection | null {
-	if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
-	const range = selection.getRangeAt(0).cloneRange();
+function projectSelection(viewport: Element, range: Range) {
 	if (!viewport.contains(range.startContainer) || !viewport.contains(range.endContainer)) return null;
 	const startElement = range.startContainer.nodeType === 1 ? (range.startContainer as Element) : range.startContainer.parentElement;
 	// The start decides the source, like T3; a selection that begins outside
@@ -240,11 +244,47 @@ export function captureSelection(viewport: Element, selection: Selection | null)
 	const start: BoundaryPoint = first.node === range.startContainer ? { node: first.node, offset: range.startOffset } : { node: first.node, offset: 0 };
 	const end: BoundaryPoint = last.node === range.endContainer ? { node: last.node, offset: range.endOffset } : { node: last.node, offset: last.end - last.start };
 	const selector = selectorFromBoundaries(text, chunks, start, end);
-	if (!selector) return null;
+	return selector && { messageId, selector, text, chunks, sources, selected, first, last, start, end };
+}
+
+export function captureSelection(viewport: Element, selection: Selection | null): CapturedSelection | null {
+	if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
+	const range = selection.getRangeAt(0).cloneRange();
+	const projected = projectSelection(viewport, range);
+	if (!projected) return null;
+	const { first, last, start, end, messageId, selector } = projected;
 	const tight = range.cloneRange();
 	if (first.atomic) tight.setStartBefore(first.node); else tight.setStart(start.node, start.offset);
 	if (last.atomic) tight.setEndAfter(last.node); else tight.setEnd(end.node, end.offset);
-	return { messageId, range: tight, selector };
+	return { viewport, messageId, range: tight, selector };
+}
+
+type SelectedContent = { node: Node; value: string } & (
+	{ kind: "text" | "markdown-block" } | { kind: "formula"; display: boolean }
+);
+
+/** The rich serializer uses the same content and boundaries as the quote.
+ * A live Range may move after capture: revalidate even identical quote text
+ * at a different location before letting the serializer see it. */
+export function selectedContent(capture: CapturedSelection): { sources: Element[]; parts: SelectedContent[] } | null {
+	const projected = projectSelection(capture.viewport, capture.range);
+	if (!projected || !sameSelection(projected, capture)) return null;
+	const { chunks, selected, sources, text, first, last, start, end } = projected;
+	// The legacy quote is a contiguous text slice. Don't claim a rich match
+	// if it crosses a chunk the browser couldn't select (e.g. user-select: none).
+	if (chunks.indexOf(last) - chunks.indexOf(first) + 1 !== selected.length) return null;
+	return { sources, parts: selected.map(chunk => {
+		const { node } = chunk;
+		if (chunk.atomic === "markdown-block") return { node, kind: "markdown-block", value: text.slice(chunk.start, chunk.end) };
+		if (chunk.atomic) {
+			const display = isDisplayFormula(node as Element);
+			const delimiter = display ? 2 : 1;
+			return { node, kind: "formula", display, value: text.slice(chunk.start + delimiter, chunk.end - delimiter) };
+		}
+		const from = chunk === first ? start.offset : 0;
+		const to = chunk === last ? end.offset : chunk.end - chunk.start;
+		return { node, kind: "text", value: text.slice(chunk.start + from, chunk.start + to) };
+	}) };
 }
 
 type RangePoints = { start: BoundaryPoint; end: BoundaryPoint };
