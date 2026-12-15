@@ -20,6 +20,10 @@ import { sideChatLessonDocument } from "../src/core/side-chat.ts";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { mathFromMarkdown } from "mdast-util-math";
 import { math } from "micromark-extension-math";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { parseHTML } from "linkedom";
+import { Streamdown } from "streamdown";
 
 // Each test file runs in its own process. Pin the server's local time zone.
 process.env.TZ = "Europe/Helsinki";
@@ -346,6 +350,33 @@ describe("learner record exports", () => {
 		assert.equal(list?.spread, false);
 		assert.deepEqual(list?.children.map(item => item.children.map(node => node.type)), [["paragraph"], ["paragraph"]]);
 		assert.ok(md.includes("- A. *(chosen)* *(correct)* **Formula**\n- B. Next option"));
+	});
+
+	function renderOptionLabel(label: string) {
+		const md = exportSession([result("r1", "q1", "quiz", {
+			questionText: "Which?", options: [{ index: 1, label }, { index: 2, label: "Next option" }],
+			optionOrder: { A: 1, B: 2 }, answers: [{ index: 1, label }], correctIndices: [1], correct: true,
+		})]);
+		return parseHTML(renderToStaticMarkup(createElement(Streamdown, {
+			mode: "static", children: md, linkSafety: { enabled: false },
+		}))).document;
+	}
+
+	it("preserves a leading GFM footnote definition and its reference", () => {
+		const document = renderOptionLabel("[^n]: supporting detail\n\nSee [^n].");
+		const option = document.querySelector("ul > li");
+		assert.equal(option?.querySelector("sup a")?.textContent, "1", "the reference renders inside the option");
+		assert.match(document.querySelector("section[data-footnotes] ol > li")?.textContent ?? "", /supporting detail/);
+		assert.equal(option?.querySelector("p")?.textContent, "A. (chosen) (correct)");
+	});
+
+	it("keeps pipe-only GFM prose compact without turning it into a table", () => {
+		const document = renderOptionLabel("|\n| --- |\nData");
+		const option = document.querySelector("ul > li");
+		assert.ok(option);
+		assert.ok(!option.querySelector("table"), "prose does not become a table");
+		assert.ok(!option.querySelector("p"), "prose stays in the same paragraph as the markers");
+		assert.match(option.textContent ?? "", /^A\. \(chosen\) \(correct\) \|\s+\| --- \|\s+Data$/);
 	});
 
 	it("shows confidence including zero, without inventing confidence for old answers", () => {

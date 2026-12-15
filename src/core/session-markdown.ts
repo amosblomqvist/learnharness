@@ -134,16 +134,30 @@ const optionMarkdown = { extensions: [math()], mdastExtensions: [mathFromMarkdow
  * separately: a header and delimiter must offer the same number of cells. */
 function startsWithTable(source: string): boolean {
 	const [header, delimiter] = source.split(/\r\n?|\n/, 2);
-	if (!header || !delimiter || !/[|:]/.test(delimiter) || /^(?: {4}| {0,3}\t)/.test(delimiter)) return false;
+	// A single pipe by itself is prose, not an empty table header.
+	if (!header || /^[ \t]*\|[ \t]*$/.test(header) || !delimiter || !/[|:]/.test(delimiter) || /^(?: {4}| {0,3}\t)/.test(delimiter)) return false;
 	const cells = (row: string) => row.replace(/^[ \t]*\|?|\|?[ \t]*$/g, "").split("|");
 	const separators = cells(delimiter);
 	return separators.every(cell => /^[ \t]*:?-+:?[ \t]*$/.test(cell)) &&
 		cells(header.replace(/\\[\\|]/g, "x")).length === separators.length;
 }
 
+/** GFM treats this prefix as a block even when the definition text makes
+ * CommonMark see a paragraph. Brackets and backslashes can be escaped. */
+function startsWithFootnote(source: string): boolean {
+	const name = /^\[\^((?:\\(?:[\\[\]]|(?![\\[\]]))|[^\\[\] \t\r\n])+)\]:/.exec(source)?.[1];
+	return name !== undefined && name.length <= 999;
+}
+
 function markedOption(label: string, annotation: string): string {
 	const first = fromMarkdown(label, optionMarkdown).children[0];
-	const separated = first && (first.type !== "paragraph" || startsWithTable(label.slice(first.position?.start.offset ?? 0)));
+	const start = label.slice(first?.position?.start.offset ?? 0);
+	const separated = first && (first.type !== "paragraph" || startsWithFootnote(start) || startsWithTable(start));
+	// A marker can supply a missing table header (e.g. "|" above "| --- |").
+	// Escape the delimiter as prose without changing its rendered text.
+	if (!separated && startsWithTable(`${annotation} ${label}`)) {
+		label = label.replace(/^([^\r\n]*(?:\r\n?|\n) {0,3})([-|:])/, "$1\\$2");
+	}
 	// CommonMark tabs advance to four-column stops. Use a whole tab stop
 	// for the list prefix when indenting blocks or tabbed continuation lines.
 	const indent = separated || /[\r\n][^\r\n]*\t/.test(label) ? "    " : "  ";
