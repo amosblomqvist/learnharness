@@ -19,7 +19,9 @@ for (const [mode, selector, messages] of [
 	["composer", '[data-testid="composer"]', [explanation]],
 	["quiz", '[data-testid="question-dock"]', [explanation, quiz]],
 	["practice", '[data-testid="practice-dock"]', [explanation, problem, ack]],
-] as const) test(`Mod+J positions and focuses the side question when ${mode} owns the dock`, async () => {
+] as const) test(`Mod+J positions, focuses and reopens the side question when ${mode} owns the dock`, async () => {
+	const modeKey = "lh:side-thread-mode";
+	const storage = new Map<string, string>();
 	const shellSelector = "[data-attachment-composer]";
 	const rect = (left: number, top: number, width: number, height: number) => ({
 		x: left, y: top, left, top, width, height, right: left + width, bottom: top + height, toJSON() {},
@@ -38,7 +40,8 @@ for (const [mode, selector, messages] of [
 			const original = proto.getBoundingClientRect;
 			const descriptors = new Map<string, PropertyDescriptor | undefined>();
 			for (const [key, value] of Object.entries({ React, location: new URL("http://fixture/chat/one"),
-				localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+				localStorage: { getItem: (key: string) => storage.get(key) ?? null,
+					setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key) },
 				DOMRect: function (x: number, y: number, width: number, height: number) { return rect(x, y, width, height); },
 				ResizeObserver: class {
 					private targets = new Set<Element>();
@@ -88,10 +91,13 @@ for (const [mode, selector, messages] of [
 		const field = f.document.querySelector<HTMLElement>(`${selector} [data-file-path-input]`);
 		assert.ok(field, `${mode} field mounted`);
 		assert.equal(!!f.document.querySelector('[data-testid="composer"]'), mode === "composer");
-		field.focus();
-		const event = Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), { key: "j", code: "KeyJ", metaKey: true });
-		await act(async () => { field.dispatchEvent(event); });
-		assert.equal(event.defaultPrevented, true);
+		const reopen = async () => {
+			field.focus();
+			const event = Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), { key: "j", code: "KeyJ", metaKey: true });
+			await act(async () => { field.dispatchEvent(event); });
+			assert.equal(event.defaultPrevented, true);
+		};
+		await reopen();
 		const popover = f.document.querySelector<HTMLElement>('[data-testid="side-thread-popover"]');
 		const input = popover?.querySelector('[data-testid="side-thread-input"]');
 		assert.ok(popover && input);
@@ -127,5 +133,33 @@ for (const [mode, selector, messages] of [
 			assert.equal(f.document.querySelector('[data-testid="side-conversation-button"]'), entry);
 			assert.equal(Number.parseFloat(fromTranscript.style.left), left + 60);
 		}
+
+		const click = async (label: string) => {
+			const button = f.document.querySelector<HTMLElement>(`[aria-label="${label}"]`);
+			assert.ok(button, label);
+			await f.click(button);
+		};
+		const docked = () => f.document.querySelector('[data-testid="side-thread-panel"]');
+		const floating = () => f.document.querySelector('[data-testid="side-thread-popover"]');
+		const close = async () => {
+			await click("Close side conversation");
+			assert.equal(docked(), null);
+			assert.equal(floating(), null);
+		};
+		await click("Dock side conversation");
+		assert.ok(docked());
+		await close();
+		assert.equal(storage.get(modeKey), "panel");
+		await reopen();
+		assert.ok(docked(), "remembered Pin opens as a panel after closing");
+		assert.equal(floating(), null);
+
+		await click("Float side conversation");
+		assert.ok(floating());
+		await close();
+		assert.equal(storage.get(modeKey), "popover");
+		await reopen();
+		assert.ok(floating(), "remembered Unpin opens as a popover after closing");
+		assert.equal(docked(), null);
 	} finally { await f.close(); }
 });
