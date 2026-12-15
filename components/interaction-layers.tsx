@@ -6,6 +6,7 @@ import {
 } from "react";
 
 import { capturePluginQuestionKey, composingQuestionKey, pluginQuestionKeySuppressed } from "./plugin-question-keys";
+import { claimEditorTab } from "./plugin-editor-tab";
 
 export type LayerKind = "modal" | "popup" | "view";
 export type CloseReason = "escape" | "backdrop" | "outside" | "return-to" | "action" | "dismiss";
@@ -422,22 +423,32 @@ export function createInteractionLayers() {
 			// Observe original ownership for action shortcuts too: a leaf closing
 			// a foreground must not expose the background to the same key.
 			snapshotEscape(event);
-			// An open editor suggestion list owns its keys before the host's
-			// capture-time question cycling/submit and popup Escape.
-			const target = event.target as HTMLElement | null;
-			const editorKey = target && editorKeys.get(target);
 			const composing = composingQuestionKey(event);
-			if (event.key === "Enter" && !composing) {
-				// A held Enter must not submit through the field exposed by its command.
-				if (event.repeat && editorEnterConsumed) { event.preventDefault(); event.stopPropagation(); return; }
-				editorEnterConsumed = false;
+			try {
+				// One gate before any host Tab action, including capture and
+				// delegated handlers. A claim consumes this physical keydown.
+				if (event.key === "Tab" && !event.ctrlKey && !event.metaKey && !event.altKey && !composing && claimEditorTab(event)) {
+					event.stopImmediatePropagation();
+					return;
+				}
+				// An open editor suggestion list owns its keys before the host's
+				// capture-time question cycling/submit and popup Escape.
+				const target = event.target as HTMLElement | null;
+				const editorKey = target && editorKeys.get(target);
+				if (event.key === "Enter" && !composing) {
+					// A held Enter must not submit through the field exposed by its command.
+					if (event.repeat && editorEnterConsumed) { event.preventDefault(); event.stopPropagation(); return; }
+					editorEnterConsumed = false;
+				}
+				if (editorKey && !composing && target.ownerDocument.activeElement === target && elementEligible(target) && editorKey(event)) {
+					if (event.key === "Enter") editorEnterConsumed = true;
+					return;
+				}
+				capturePluginQuestionKey(event);
+			} finally {
+				// Never rely on the event bubbling to cancel native traversal.
+				if (event.key === "Tab") event.preventDefault();
 			}
-			if (editorKey && !composing && target.ownerDocument.activeElement === target && elementEligible(target) && editorKey(event)) {
-				if (event.key === "Enter") editorEnterConsumed = true;
-				return;
-			}
-			capturePluginQuestionKey(event);
-			if (event.key === "Tab") event.preventDefault();
 		},
 		getEventOwner(event: KeyEvent): InteractionLayer | null { return snapshotEscape(event).owner; },
 		isEscapeOwned(event: KeyEvent): boolean {
