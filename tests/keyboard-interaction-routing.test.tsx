@@ -22,6 +22,7 @@ import { installModalDom } from "./modal-dom";
 import { ReadingThinkingField } from "../components/reading-thinking.tsx";
 import { SessionFind } from "../components/session-find.tsx";
 import { rightPanelState } from "../components/right-panel-state.ts";
+import { registerSurfaceBoundary } from "../components/plugin-surface-targets.ts";
 import { bindPluginContentScope } from "../components/plugin-content-scope";
 import { ownPluginQuestionKeys } from "../components/plugin-question-keys";
 
@@ -110,12 +111,14 @@ it("one Escape closes only the cheat sheet's original owner and cannot reach abo
 	} finally { window.removeEventListener("lh:kbd-abort-turn", onAbort); }
 });
 
-it("the cheat sheet lists Toggle all Why on its key and an unbound core action as Unbound", async () => {
+it("the cheat sheet lists right-panel defaults, Toggle all Why and unbound core actions", async () => {
 	const f = fixture();
 	await f.render(<Shortcuts />);
 	await f.key(document.body, "?", { code: "Slash" });
 	const keyFor = (label: string) => [...document.querySelectorAll("[data-testid='cheat-sheet'] div")]
 		.find(row => row.firstElementChild?.textContent === label)?.querySelector("kbd")?.textContent;
+	assert.equal(keyFor("Toggle right panel"), formatBinding("mod+shift+b"));
+	assert.equal(keyFor("Close right panel tab"), formatBinding("mod+w"));
 	assert.equal(keyFor("Toggle all Why"), formatBinding("mod+y"));
 	assert.equal(keyFor("Toggle all agent thinking"), "Unbound");
 });
@@ -492,6 +495,74 @@ it("panel keys are local to the active companion; hidden origins never claim mai
 	} finally {
 		off(); for (const [event, listener] of Object.entries(listeners)) window.removeEventListener(event, listener);
 	}
+});
+
+it("the right-panel toggle preserves entries, moves focus like Hide/Show, and ignores empty panels", async () => {
+	const f = fixture(), lifetime = new AbortController();
+	await f.render(<><Shortcuts /><div data-page-frame="" data-testid="frame">
+		<main data-page-main-body="" data-testid="main"><input data-testid="outside" /><button data-testid="reveal" /></main>
+		<aside data-right-panel="" data-testid="panel"><div data-right-panel-entry="" data-testid="entry" tabIndex={-1}><textarea data-testid="draft" /></div></aside>
+	</div></>);
+	const state = registerSurfaceBoundary(get("main"), lifetime.signal, f.controller(), get("frame"), get("panel")).rightPanel!;
+	const unbindReveal = state.bindRevealButton(get("reveal") as HTMLButtonElement);
+	const toggle = (target: HTMLElement, mods: { metaKey?: boolean; ctrlKey?: boolean } = { metaKey: true }, repeat = false) => f.key(target, "B", { shiftKey: true, repeat, ...mods });
+	try {
+		get("outside").focus();
+		assert.equal((await toggle(get("outside"))).defaultPrevented, false);
+		assert.equal(state.getSnapshot().visible, false);
+		state.add({ id: "entry", title: "Entry", root: get("entry"), opener: get("outside"), close() { assert.fail("Hide is not Close"); } });
+		get("draft").focus();
+		assert.equal((await toggle(get("draft"))).defaultPrevented, true);
+		assert.equal(state.getSnapshot().visible, false);
+		assert.equal(f.focus(), get("reveal"));
+		await toggle(get("reveal"), { metaKey: true }, true);
+		assert.equal(state.getSnapshot().visible, false, "holding the chord must not toggle again");
+		await toggle(get("reveal"), { ctrlKey: true });
+		assert.equal(state.getSnapshot().visible, true);
+		assert.equal(f.focus(), get("entry"));
+		assert.equal(state.getSnapshot().entries[0]?.root, get("entry"));
+		get("outside").focus();
+		await toggle(get("outside"));
+		assert.equal(state.getSnapshot().visible, false);
+		assert.equal(f.focus(), get("outside"));
+		await toggle(get("outside"));
+		assert.equal(state.getSnapshot().visible, true);
+		assert.equal(f.focus(), get("outside"));
+	} finally { unbindReveal(); lifetime.abort(); }
+});
+
+it("Mod+W claims only an eligible right-panel tab and returns focus through the entry's close action", async () => {
+	const f = fixture(), lifetime = new AbortController(), closed: string[] = [];
+	await f.render(<><Shortcuts /><div data-page-frame="" data-testid="frame">
+		<main data-page-main-body="" data-testid="main"><input data-testid="outside" /></main>
+		<aside data-right-panel="" data-testid="panel">
+			<div data-right-panel-tab-strip="" role="tablist"><div data-right-panel-tab-slot="first"><button role="tab" data-testid="tab" /></div></div>
+			<div data-right-panel-entry="" data-testid="first" tabIndex={-1}><input data-testid="inactive" /></div>
+			<div data-right-panel-entry="" data-testid="second" tabIndex={-1}><textarea data-testid="editor" /></div>
+		</aside>
+	</div></>);
+	const state = registerSurfaceBoundary(get("main"), lifetime.signal, f.controller(), get("frame"), get("panel")).rightPanel!;
+	for (const id of ["first", "second"]) state.add({ id, title: id, root: get(id), opener: get("outside"), close() { closed.push(id); state.remove(id); } });
+	const press = async (id: string, mods: { metaKey?: boolean; ctrlKey?: boolean; repeat?: boolean } = { ctrlKey: true }) => {
+		get(id).focus();
+		return f.key(get(id), "w", mods);
+	};
+	try {
+		assert.equal((await press("outside")).defaultPrevented, false, "outside the panel a native Close accelerator remains unclaimed");
+		assert.equal((await press("inactive")).defaultPrevented, false, "an inactive entry cannot close the active one");
+		get("outside").focus();
+		assert.equal((await f.key(get("editor"), "w", { ctrlKey: true })).defaultPrevented, false, "an event target alone is not focus");
+		assert.deepEqual(closed, []);
+		assert.equal((await press("editor")).defaultPrevented, true);
+		assert.deepEqual(closed, ["second"]);
+		assert.equal(f.focus(), get("first"));
+		assert.equal((await press("first", { ctrlKey: true, repeat: true })).defaultPrevented, true);
+		assert.deepEqual(closed, ["second"], "holding the chord must not close the next tab");
+		assert.equal((await press("tab", { metaKey: true })).defaultPrevented, true);
+		assert.deepEqual(closed, ["second", "first"]);
+		assert.equal(f.focus(), get("outside"));
+		assert.equal((await press("outside")).defaultPrevented, false);
+	} finally { lifetime.abort(); }
 });
 
 it("a covered main popup cannot intercept companion Tab or Escape in the document keyboard route", async () => {

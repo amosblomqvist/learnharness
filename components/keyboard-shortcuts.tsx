@@ -37,6 +37,7 @@ import {
 } from "@/src/core";
 import { pluginQuestionKeySuppressed, composingQuestionKey } from "./plugin-question-keys";
 import { closeFocusedRightPanel, cycleRightPanelTabs, rightPanelOrigin } from "./right-panel-state";
+import { findCurrentSurfaceBoundary } from "./plugin-surface-targets";
 import { isDictationActive } from "@/components/dictation";
 import { dispatchFocusedPluginShortcut, hasLegacyInteractionForeground, isInteractionScopeEligible } from "@/components/plugin-input-focus";
 import { useSettingsDialog } from "@/components/settings/settings-dialog.tsx";
@@ -152,6 +153,26 @@ export function KeyboardShortcuts() {
 				case "sessions-search":
 					window.dispatchEvent(new CustomEvent(kbdEventForAction(action)));
 					break;
+				case "toggle-right-panel": {
+					const state = findCurrentSurfaceBoundary(document)?.rightPanel;
+					if (!state) break;
+					const { entries, visible } = state.getSnapshot();
+					if (!entries.length) break;
+					e.preventDefault();
+					if (!e.repeat) {
+						if (visible) state.hide();
+						else state.show();
+					}
+					break;
+				}
+				case "close-right-panel-tab": {
+					const state = findCurrentSurfaceBoundary(document)?.rightPanel;
+					if (!state || panel !== state.region || !state.hasTabFocus()) break;
+					// Elsewhere the native Close accelerator, if present, must still run.
+					e.preventDefault();
+					if (!e.repeat) state.closeActive();
+					break;
+				}
 				case "toggle-why":
 					if (panel) break;
 					if (!window.dispatchEvent(new CustomEvent(kbdEventForAction(action), { cancelable: true }))) e.preventDefault();
@@ -190,9 +211,10 @@ export function KeyboardShortcuts() {
 function CheatSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
 	const headingId = useId();
 	const { rows: pluginRows } = usePluginShortcutRows();
-	const scopes = ["global", "chat", "graph"] as const;
+	const scopes = ["global", "right-panel", "chat", "graph"] as const;
 	const scopeLabels: Record<(typeof scopes)[number], string> = {
 		global: "Global",
+		"right-panel": "Right panel",
 		chat: "Chat",
 		graph: "Graph view",
 	};
