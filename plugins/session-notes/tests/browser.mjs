@@ -356,11 +356,9 @@ try {
     const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range);
   });
   await click('[data-testid="selection-toolbar"] button[aria-label="Add to Notes"]');
+  // The editor can render the append before the ordered backend save finishes.
+  await saved(practice, "Practice note\n\n" + formattedPassage);
   await page.waitForFunction(selector => document.querySelector(selector)?.textContent.includes("second = 2"), {}, edit);
-  const formattedNote = fs.readFileSync(practice, "utf8");
-  assert.match(formattedNote, /Keep \*\*bold\*\* and \*slanted\* with \x60limit = 3\x60\./);
-  assert.ok(formattedNote.includes(fence + "python\nfirst = 1\n    second = 2\n" + fence), "the visible code lines stay separate and indented");
-  assert.ok(!formattedNote.includes("This other message"), "Add to Notes never imports an adjacent learner message");
 
   const parity = [String.raw`Legacy \(a+b\), &alpha;, \* escaped.`, "`two\nlines`", String.raw`\[z^2\]`,
     "![Missing](https://example.test/blocked.png)", "> Quote **bold** and $x$.\n>\n> - Second **more** with `part`."].join("\n\n");
