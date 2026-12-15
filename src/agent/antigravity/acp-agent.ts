@@ -2,7 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 import type { Agent, AgentContext, AgentEvent, AgentMessage, AgentState, ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { Api, AssistantMessage, ImageContent, JsonValue, Model, StopReason, ToolCall, ToolResultMessage } from "@earendil-works/pi-ai";
@@ -747,24 +747,38 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			let mutationStarted = false;
 			const openSession = async (target?: AntigravityResumeReference): Promise<LiveAcpChatSession> => {
 				if (chatId && (await retiringSessions.get(chatId) === false || liveChatSessions.has(chatId))) throw new Error("The previous Antigravity process did not stop; its session cannot be safely resumed");
-				await mkdir(tempDir, { mode: 0o700 });
+				try { await mkdir(tempDir, { mode: 0o700 }); }
+				catch (error) {
+					if ((error as NodeJS.ErrnoException)?.code !== "EEXIST") throw error;
+					throw new Error(`Antigravity's temporary working folder already exists (${basename(tempDir)}). Quit LearnHarness and stop any running Antigravity CLI sessions. In your system's temporary directory, remove that folder only if it is empty, then reopen LearnHarness and retry.`);
+				}
 				let client: AcpClient | undefined;
 				let mcp: DirectMcpServer | null = null;
 				let cleanPromise: Promise<boolean> | undefined;
 				const cleanup = () => {
 					if (cleanPromise) return cleanPromise;
 					const retiring = Promise.resolve().then(async () => client ? client.closeAndWait() : true);
-					if (chatId) {
-						retiringSessions.set(chatId, retiring);
-						void retiring.then(stopped => { if (stopped && retiringSessions.get(chatId) === retiring) retiringSessions.delete(chatId); });
-					}
-					cleanPromise = Promise.resolve().then(async () => {
+					const cleaned = cleanPromise = Promise.resolve().then(async () => {
 						await mcp?.close().catch(() => {});
 						const stopped = await retiring;
-						if (stopped) await rm(tempDir, { recursive: true, force: true }).catch(() => {});
+						if (stopped) {
+							// The filesystem can keep the cwd busy briefly after close
+							// on Windows. Retry only removal of the directory we created,
+							// never acquisition of a leftover. A cleanup error does not
+							// undo a successfully settled response or its native reference.
+							try { await rm(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+							catch (error) {
+								const code = (error as NodeJS.ErrnoException)?.code;
+								agyDiagnostic("acp.scratch_cleanup_failed", { code: typeof code === "string" && /^E[A-Z0-9]{2,19}$/.test(code) ? code : null });
+							}
+						}
 						return stopped;
 					});
-					return cleanPromise;
+					if (chatId) {
+						retiringSessions.set(chatId, cleaned);
+						void cleaned.then(stopped => { if (stopped && retiringSessions.get(chatId) === cleaned) retiringSessions.delete(chatId); });
+					}
+					return cleaned;
 				};
 				try {
 					if (tools.length) mcp = await createDirectMcpServer(tools);
