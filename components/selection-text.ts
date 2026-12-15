@@ -163,6 +163,8 @@ export interface CapturedSelection {
 	messageId: string;
 	range: Range;
 	selector: TextSelector;
+	/** Host-only source for revalidating formatting just before invocation. */
+	transcript?: Element;
 }
 
 /** Compare detached identity, not the live Range object (which the browser
@@ -200,7 +202,7 @@ function touchesMarkdownText(block: Element, range: Range): boolean {
 	return false;
 }
 
-export function captureSelection(viewport: Element, selection: Selection | null): CapturedSelection | null {
+function transcriptSelection(viewport: Element, selection: Selection | null) {
 	if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
 	const range = selection.getRangeAt(0).cloneRange();
 	if (!viewport.contains(range.startContainer) || !viewport.contains(range.endContainer)) return null;
@@ -239,12 +241,29 @@ export function captureSelection(viewport: Element, selection: Selection | null)
 	}
 	const start: BoundaryPoint = first.node === range.startContainer ? { node: first.node, offset: range.startOffset } : { node: first.node, offset: 0 };
 	const end: BoundaryPoint = last.node === range.endContainer ? { node: last.node, offset: range.endOffset } : { node: last.node, offset: last.end - last.start };
-	const selector = selectorFromBoundaries(text, chunks, start, end);
-	if (!selector) return null;
+	const from = rawOffset(chunks, start, "start");
+	const to = rawOffset(chunks, end, "end");
+	const selector = from !== null && to !== null && to > from ? createTextSelector(text, from, to) : null;
+	if (!selector || from === null || to === null) return null;
 	const tight = range.cloneRange();
 	if (first.atomic) tight.setStartBefore(first.node); else tight.setStart(start.node, start.offset);
 	if (last.atomic) tight.setEndAfter(last.node); else tight.setEnd(end.node, end.offset);
-	return { messageId, range: tight, selector };
+	const capture: CapturedSelection = { messageId, range: tight, selector, transcript: viewport };
+	return { capture, text, chunks, from, to };
+}
+
+export function captureSelection(viewport: Element, selection: Selection | null): CapturedSelection | null {
+	return transcriptSelection(viewport, selection)?.capture ?? null;
+}
+
+/** Re-read exactly the selected text chunks, not a quotation match elsewhere
+ * in the transcript. A plugin predicate or subscriber could have changed the
+ * live selection since the toolbar admitted this click. */
+export function currentSelectionSource(capture: CapturedSelection) {
+	const viewport = capture.transcript;
+	if (!viewport) return undefined;
+	const fresh = transcriptSelection(viewport, viewport.ownerDocument.defaultView?.getSelection() ?? null);
+	return fresh && sameSelection(capture, fresh.capture) ? fresh : null;
 }
 
 type RangePoints = { start: BoundaryPoint; end: BoundaryPoint };

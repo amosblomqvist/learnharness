@@ -915,7 +915,8 @@ export class PluginFrontendManager {
 	}
 	/** Synchronous admission; the toolbar closes on acceptance, not settlement.
 	 * A pending run cannot claim its registration again (even before React paints). */
-	tryRunSelectionAction(id: string, registration: SelectionActionRegistration, pageSelection: PluginSelection): boolean {
+	tryRunSelectionAction(id: string, registration: SelectionActionRegistration, pageSelection: PluginSelection,
+		readMarkdown?: () => string | null | undefined): boolean {
 		const life = this.selectionOwner(id, registration);
 		if (!life || life.selectionBusy.has(registration) || !this.selectionPageCurrent(pageSelection)) return false;
 		const selection = this.selectionContext(registration, pageSelection);
@@ -929,7 +930,11 @@ export class PluginFrontendManager {
 		try {
 			this.publish();
 			if (!this.selectionOwner(id, registration) || !this.selectionPageCurrent(selection)) { finish(); return false; }
-			const result = registration.action.run(selection);
+			// Formatting is only projected for an admitted click, never for a
+			// visibility/disabled predicate. null means the source went stale.
+			const markdown = readMarkdown?.();
+			if (markdown === null) { finish(); return false; }
+			const result = registration.action.run(markdown === undefined ? selection : Object.freeze({ ...selection, markdown }));
 			if (result === undefined) finish();
 			else void Promise.resolve(result).then(finish, error => { failed(error); finish(); });
 		} catch (error) { failed(error); finish(); }

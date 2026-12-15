@@ -29,10 +29,16 @@ try {
   const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
   const at = "2026-12-01T00:00:00.000Z";
   const passage = "A native passage for the notes proof.";
+  const fence = "\x60".repeat(3);
+  const formattedPassage = "Keep **bold** and *slanted* with \x60limit = 3\x60.\n\n" + fence + "python\nfirst = 1\n    second = 2\n" + fence;
   for (const [id, kind] of [["chat_notes_teach", "teach"], ["chat_notes_practice", "practice"]]) {
     fs.writeFileSync(path.join(data, "chats", `${id}.json`), JSON.stringify({ version: 1, id, kind, title: `Notes ${kind}`, createdAt: at, updatedAt: at, tree: { nodes: [], edges: [], version: 1 }, messages: [
       { id: "u", role: "user", content: "Synthetic lesson", timestamp: 1 },
       { id: "a", role: "assistant", api: "openai-completions", provider: "custom", model: "synthetic", usage, stopReason: "stop", timestamp: 2, content: [{ type: "text", text: passage }] },
+      ...(kind === "practice" ? [
+        { id: "u-rich", role: "user", content: "This other message does not belong in Notes.", timestamp: 3 },
+        { id: "a-rich", role: "assistant", api: "openai-completions", provider: "custom", model: "synthetic", usage, stopReason: "stop", timestamp: 4, content: [{ type: "text", text: formattedPassage }] },
+      ] : []),
     ] }));
   }
   const teach = path.join(notesData, "chat_notes_teach.md"), practice = path.join(notesData, "chat_notes_practice.md");
@@ -340,6 +346,22 @@ try {
   assert.equal(await page.$eval(edit, node => document.activeElement === node), true);
   assert.deepEqual(await tabEvents.evaluate(({ controller, events }) => { controller.abort(); return events; }), [], "editor Tab must not cycle host fields or thinking");
   await tabEvents.dispose();
+  await page.evaluate(() => {
+    const para = [...document.querySelectorAll("[data-source-message-id] p")].find(p => p.textContent.startsWith("Keep bold and slanted"));
+    const block = para.closest("[data-source-message-id]");
+    const pre = block.querySelector("pre");
+    para.scrollIntoView({ block: "start" });
+    const range = document.createRange();
+    range.setStart(para.firstChild, 0); range.setEndAfter(pre);
+    const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range);
+  });
+  await click('[data-testid="selection-toolbar"] button[aria-label="Add to Notes"]');
+  await page.waitForFunction(selector => document.querySelector(selector)?.textContent.includes("second = 2"), {}, edit);
+  const formattedNote = fs.readFileSync(practice, "utf8");
+  assert.match(formattedNote, /Keep \*\*bold\*\* and \*slanted\* with \x60limit = 3\x60\./);
+  assert.ok(formattedNote.includes(fence + "python\nfirst = 1\n    second = 2\n" + fence), "the visible code lines stay separate and indented");
+  assert.ok(!formattedNote.includes("This other message"), "Add to Notes never imports an adjacent learner message");
+
   const parity = [String.raw`Legacy \(a+b\), &alpha;, \* escaped.`, "`two\nlines`", String.raw`\[z^2\]`,
     "![Missing](https://example.test/blocked.png)", "> Quote **bold** and $x$.\n>\n> - Second **more** with `part`."].join("\n\n");
   await replaceNote(parity);

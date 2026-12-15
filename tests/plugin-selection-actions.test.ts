@@ -154,6 +154,36 @@ describe("shared selection action registration", () => {
 		} finally { await f.close(); }
 	});
 
+	it("resolves optional Markdown only for an admitted action, and refuses a stale source", async () => {
+		const seen: PluginSelection[] = [], predicates: PluginSelection[] = [];
+		let disabled = true, read = 0;
+		const f = await fixture(ctx => ctx.registerSelectionAction(action("notes", {
+			visible(selection) { predicates.push(selection); return true; },
+			disabledLabel() { return disabled ? "Not available" : null; },
+			run(selection) { seen.push(selection); },
+		})));
+		try {
+			const registration = f.plugins()[0]!.selectionActions[0]!;
+			const input: PluginSelection = { ...f.page, surfaceTarget: f.page.surfaceTarget, signal: f.pageLife.signal,
+				text: "你好", source: { kind: "message", messageId: "m1" }, selector: { start: 4, end: 6, prefix: "Say ", suffix: " now." } };
+			const invoke = (markdown: string | null | undefined) => f.manager.tryRunSelectionAction("fixture", registration, input, () => { read++; return markdown; });
+			assert.equal(invoke("**你好**"), false);
+			assert.equal(read, 0, "disabled actions must not request formatting");
+			disabled = false;
+			assert.equal(invoke(null), false, "click whose range changed must not be forwarded");
+			assert.equal(seen.length, 0);
+			assert.equal(invoke("**你好**"), true);
+			assert.ok(Object.isFrozen(seen[0]));
+			assert.equal(seen[0]!.markdown, "**你好**");
+			assert.equal(seen[0]!.text, input.text);
+			assert.deepEqual(seen[0]!.selector, input.selector);
+			assert.ok(predicates.every(selection => !Object.hasOwn(selection, "markdown")));
+			assert.equal(invoke(undefined), true, "unsupported selections still reach the action");
+			assert.ok(!Object.hasOwn(seen[1]!, "markdown"));
+			assert.equal(read, 3);
+		} finally { await f.close(); }
+	});
+
 	it("fails closed for bad predicates, reports once outside render and leaves neighboring/native actions available", async () => {
 		const f = await fixture(ctx => {
 			ctx.registerSelectionAction(action("throws", { visible() { throw Error("broken predicate"); }, run() { assert.fail(); } }));

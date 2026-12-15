@@ -2,6 +2,7 @@ import type { LucideIcon } from "lucide-react";
 import type { PluginSelection, PluginSurfaceTarget } from "@/src/core";
 import type { FrontendPlugin, PluginFrontendManager, SelectionActionAvailability } from "./plugin-manager";
 import { findCurrentSurfaceBoundary, findSurfaceBoundary } from "./plugin-surface-targets";
+import { formatSelectionMarkdown } from "./selection-markdown";
 import type { CapturedSelection } from "./selection-text";
 
 /** The single host toolbar entry. Only native adapters receive a live range;
@@ -65,7 +66,12 @@ export function selectionActionsFor(core: readonly SelectionAction[], plugins: r
 				},
 				invoke(capture: CapturedSelection) {
 					const selection = pageSelection(capture, page);
-					return !!selection && manager.tryRunSelectionAction(plugin.info.id, registration, selection);
+					return !!selection && manager.tryRunSelectionAction(plugin.info.id, registration, selection, () => {
+						const boundary = findSurfaceBoundary(selection.surfaceTarget);
+						if (!boundary || findCurrentSurfaceBoundary(boundary.body.ownerDocument) !== boundary ||
+							(capture.transcript && !boundary.body.contains(capture.transcript))) return null;
+						return formatSelectionMarkdown(capture);
+					});
 				},
 			};
 		});

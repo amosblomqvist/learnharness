@@ -1957,6 +1957,7 @@ Detached tutor-text selection. No live DOM or browser range is exposed.
 ```ts
 export interface PluginSelection {
     readonly text: string;
+    readonly markdown?: string;
     readonly source: PluginSelectionSource;
     readonly selector: Readonly<{
         start: number;
@@ -1976,6 +1977,7 @@ export interface PluginSelection {
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
 - [text](#pluginselection-text)
+- [markdown](#pluginselection-markdown)
 - [source](#pluginselection-source)
 - [selector](#pluginselection-selector)
 - [sessionId](#pluginselection-sessionid)
@@ -1991,6 +1993,16 @@ A selection touching part of one of those rendered blocks includes it all.
 
 ```ts
 readonly text: string;
+```
+
+### PluginSelection markdown
+
+When recoverable, a Markdown version of this same quote with inline
+emphasis and code. Supplied only to run, never the toolbar predicates.
+Fall back to text; selectors always refer to the original projection.
+
+```ts
+readonly markdown?: string;
 ```
 
 ### PluginSelection source

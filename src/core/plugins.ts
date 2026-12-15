@@ -269,6 +269,10 @@ export interface PluginSelection {
 	 * TeX formulas, GFM tables, and full Mermaid and plugin Markdown fences.
 	 * A selection touching part of one of those rendered blocks includes it all. */
 	readonly text: string;
+	/** When recoverable, a Markdown version of this same quote with inline
+	 * emphasis and code. Supplied only to run, never the toolbar predicates.
+	 * Fall back to text; selectors always refer to the original projection. */
+	readonly markdown?: string;
 	readonly source: PluginSelectionSource;
 	/** UTF-16 offsets into the whitespace-normalized projected message text, with
 	 * up to 32 normalized units of context on each side. */
