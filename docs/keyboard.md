@@ -44,7 +44,8 @@ and their drafts and does nothing if there are no tabs.
 
 **Mod+W** closes the active right-panel tab, just like its X, when keyboard
 focus is in the tab strip or the active tab's content (including an editor or
-side-question composer). Elsewhere it leaves the existing window shortcut alone.
+side-question composer). A new press elsewhere leaves the existing window
+shortcut alone.
 Chrome reserves **Mod+W** for closing the browser tab; use the right-panel tab's
 X or rebind the action to an available chord in **Settings → Keyboard**.
 

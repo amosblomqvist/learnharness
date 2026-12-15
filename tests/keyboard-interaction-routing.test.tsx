@@ -51,17 +51,24 @@ function fixture(withNativeFocusEvents = false) {
 	const saved = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
 	Object.assign(globalThis, globals);
 	Object.assign(dom.window, { getComputedStyle: style, innerWidth: 1200 });
-	// Linkedom invokes window capture listeners during bubbling. Simulate
-	// provider capture in key() instead of running the same listener twice.
-	const addWindowListener = dom.window.addEventListener;
+	// Linkedom invokes window capture listeners during bubbling. Run the
+	// real capture listeners before target dispatch in key() instead.
+	const keydownCapture = new Set<EventListenerOrEventListenerObject>();
+	const { addEventListener: addWindowListener, removeEventListener: removeWindowListener } = dom.window;
 	dom.window.addEventListener = (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => {
-		if (type !== "keydown" || options !== true) addWindowListener(type, listener, options);
+		if (type === "keydown" && options === true) keydownCapture.add(listener);
+		else addWindowListener(type, listener, options);
+	};
+	dom.window.removeEventListener = (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions) => {
+		if (type === "keydown" && options === true) keydownCapture.delete(listener);
+		else removeWindowListener(type, listener, options);
 	};
 	const restoreModalDom = withNativeFocusEvents ? installModalDom(dom) : undefined;
 	if (withNativeFocusEvents) Object.assign(dom.window, { getSelection: () => ({ anchorNode: null, anchorOffset: 0, focusNode: null, focusOffset: 0 }) });
 	cleanup = () => {
 		restoreModalDom?.();
 		dom.window.addEventListener = addWindowListener;
+		dom.window.removeEventListener = removeWindowListener;
 		proto.focus = originalFocus; proto.blur = originalBlur; proto.scrollIntoView = originalScroll;
 		for (const [key, descriptor] of saved) {
 			if (descriptor) Object.defineProperty(globalThis, key, descriptor);
@@ -78,8 +85,12 @@ function fixture(withNativeFocusEvents = false) {
 		const event = new dom.window.Event("keydown", { bubbles: true, cancelable: true });
 		Object.assign(event, { key, target, ...extra });
 		await act(async () => {
-			controller?.captureKeyDown(event as unknown as KeyboardEvent);
-			if (!event.cancelBubble) target.dispatchEvent(event);
+			for (const listener of keydownCapture) {
+				if (typeof listener === "function") listener.call(dom.window, event);
+				else listener.handleEvent(event);
+				if (event.cancelBubble) return;
+			}
+			target.dispatchEvent(event);
 		});
 		return event;
 	}
@@ -562,6 +573,42 @@ it("Mod+W claims only an eligible right-panel tab and returns focus through the 
 		assert.deepEqual(closed, ["second", "first"]);
 		assert.equal(f.focus(), get("outside"));
 		assert.equal((await press("outside")).defaultPrevented, false);
+	} finally { lifetime.abort(); }
+});
+
+it("a held Ctrl+W stays claimed after the last right-panel tab closes, until release, blur or a new press", async () => {
+	const f = fixture(), lifetime = new AbortController();
+	await f.render(<><Shortcuts /><div data-page-frame="" data-testid="frame">
+		<main data-page-main-body="" data-testid="main"><input data-testid="outside" /></main>
+		<aside data-right-panel="" data-testid="panel"><div data-right-panel-entry="" data-testid="entry" tabIndex={-1}><textarea data-testid="editor" /></div></aside>
+	</div></>);
+	const state = registerSurfaceBoundary(get("main"), lifetime.signal, f.controller(), get("frame"), get("panel")).rightPanel!;
+	const press = (repeat = false) => f.key(f.focus(), "w", { code: "KeyW", ctrlKey: true, repeat });
+	const release = (key: string, code: string) => {
+		get("outside").dispatchEvent(Object.assign(new window.Event("keyup", { bubbles: true }), { key, code }));
+	};
+	let outsideKeydowns = 0;
+	get("outside").addEventListener("keydown", () => { outsideKeydowns++; });
+	try {
+		for (const [end, finish] of [
+			["W keyup", () => release("w", "KeyW")],
+			["modifier keyup", () => release("Control", "ControlLeft")],
+			["window blur", () => window.dispatchEvent(new window.Event("blur"))],
+			["new keydown", async () => assert.equal((await press()).defaultPrevented, false)],
+		] as const) {
+			state.add({ id: "last", title: "Last", root: get("entry"), opener: get("outside"), close() { state.remove("last"); } });
+			get("editor").focus();
+			assert.equal((await press()).defaultPrevented, true);
+			assert.equal(state.getSnapshot().entries.length, 0);
+			assert.equal(f.focus(), get("outside"));
+			const before = outsideKeydowns;
+			assert.equal((await press(true)).defaultPrevented, true, "the repeat must not reach the native Close accelerator");
+			assert.equal(outsideKeydowns, before, "the repeat must not reach a newly focused leaf handler");
+			await finish();
+			assert.equal((await press(true)).defaultPrevented, false, `${end} ends the old claim`);
+			assert.equal((await press()).defaultPrevented, false, "a fresh outside press is unclaimed");
+			assert.equal((await press(true)).defaultPrevented, false, "repeating a fresh outside press is also unclaimed");
+		}
 	} finally { lifetime.abort(); }
 });
 

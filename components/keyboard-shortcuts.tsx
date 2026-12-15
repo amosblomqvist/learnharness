@@ -17,12 +17,12 @@
  *   overrides), the ONE table the settings milestone will render as its
  *   editor.
  *
- * Listeners attach at the WINDOW level (bubble's last stop) so every
- * component-level handler — popovers' own Esc, the composer's Esc — gets the
- * event first and can claim it with stopPropagation.
+ * Dispatch runs in window bubble (its last stop), so leaf handlers get
+ * first refusal. Only repeats of an already claimed panel-close press
+ * are consumed earlier, in capture.
  */
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { HostDialog } from "@/components/host-dialog";
 import { useOptionalInteractionLayers } from "@/components/interaction-layers";
 import { useRouter } from "next/navigation";
@@ -49,12 +49,15 @@ import { dispatchPluginActionShortcut, pluginShortcutScopeLabel, usePluginShortc
 // spelling here is how the ⌘B bug happened.
 export { kbdEventForAction };
 
+const physicalKey = (event: KeyboardEvent) => event.code || event.key.toLowerCase();
+
 export function KeyboardShortcuts() {
 	const router = useRouter();
 	const [cheatOpen, setCheatOpen] = useState(false);
 	const { open: openSettings } = useSettingsDialog();
 	const controller = useOptionalInteractionLayers();
 	const { manager } = usePlugins();
+	const heldPanelCloseKey = useRef<string | null>(null);
 
 	// Router + cheat + settings state inside a ref so the keydown listener
 	// (attached once) never goes stale.
@@ -64,6 +67,33 @@ export function KeyboardShortcuts() {
 		openSettings: () => void;
 	}>({ router, setCheatOpen, openSettings });
 	handlersRef.current = { router, setCheatOpen, openSettings };
+
+	useLayoutEffect(() => {
+		const releaseClosePress = () => { heldPanelCloseKey.current = null; };
+		const onPress = (e: KeyboardEvent) => {
+			if (!e.repeat) releaseClosePress();
+			else if (heldPanelCloseKey.current !== null && heldPanelCloseKey.current === physicalKey(e)) {
+				// Closing the last tab can return focus to the main page. The
+				// same held press must not become a native window Close there.
+				e.preventDefault();
+				e.stopImmediatePropagation();
+			}
+		};
+		const onRelease = (e: KeyboardEvent) => {
+			if (heldPanelCloseKey.current !== null && (heldPanelCloseKey.current === physicalKey(e) ||
+				e.key === "Control" || e.key === "Meta" || e.key === "Alt" || e.key === "Shift")) releaseClosePress();
+		};
+		// Claim only repeats of a press already handled in bubble. Capture
+		// keeps them from the new focus target and the parent layer's keys.
+		window.addEventListener("keydown", onPress, true);
+		window.addEventListener("keyup", onRelease, true);
+		window.addEventListener("blur", releaseClosePress);
+		return () => {
+			window.removeEventListener("keydown", onPress, true);
+			window.removeEventListener("keyup", onRelease, true);
+			window.removeEventListener("blur", releaseClosePress);
+		};
+	}, []);
 
 	useEffect(() => {
 		const onKeyDown = (e: KeyboardEvent) => {
@@ -167,10 +197,10 @@ export function KeyboardShortcuts() {
 				}
 				case "close-right-panel-tab": {
 					const state = findCurrentSurfaceBoundary(document)?.rightPanel;
-					if (!state || panel !== state.region || !state.hasTabFocus()) break;
-					// Elsewhere the native Close accelerator, if present, must still run.
+					if (e.repeat || !state || panel !== state.region || !state.hasTabFocus()) break;
+					heldPanelCloseKey.current = physicalKey(e);
 					e.preventDefault();
-					if (!e.repeat) state.closeActive();
+					state.closeActive();
 					break;
 				}
 				case "toggle-why":
