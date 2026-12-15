@@ -18,7 +18,7 @@ export function assistantAnswerActionsFor(plugins: readonly FrontendPlugin[], ki
 			if (placement.location !== "assistant-answer" || !placement.sessions.includes(kind)) return [];
 			const action = plugin.actions.find(candidate => candidate.id === placement.actionId);
 			return action ? [{ key: `${plugin.info.id}/${placement.id}`, placement, pluginId: plugin.info.id,
-				pluginIcon: plugin.info.manifest?.icon, action, busy: plugin.actionBusy.includes(action.id) }] : [];
+				pluginIcon: plugin.info.manifest?.icon, action, busy: plugin.actionBusy.includes(action.id), iconOnlyInTopBar: false }] : [];
 		});
 	});
 }

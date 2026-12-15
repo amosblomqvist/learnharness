@@ -283,10 +283,12 @@ export interface PluginAction {
 export type PluginSelectionSource = { readonly kind: "message"; readonly messageId: string };
 /** Detached tutor-text selection. No live DOM or browser range is exposed. */
 export interface PluginSelection {
-	/** Rendered source text, including block breaks and atomic TeX formulas. */
+	/** Selected text as used by Ask and Cite: rendered prose and ordinary code,
+	 * TeX formulas, GFM tables, and full Mermaid and plugin Markdown fences.
+	 * A selection touching part of one of those rendered blocks includes it all. */
 	readonly text: string;
 	readonly source: PluginSelectionSource;
-	/** UTF-16 offsets into the whitespace-normalized rendered message, with
+	/** UTF-16 offsets into the whitespace-normalized projected message text, with
 	 * up to 32 normalized units of context on each side. */
 	readonly selector: Readonly<{ start: number; end: number; prefix: string; suffix: string }>;
 	readonly sessionId: string;
@@ -342,7 +344,9 @@ export interface PluginTopBarItem {
 export type PluginActionPlacement =
 	| { id: string; actionId: string; location: "assistant-answer"; sessions: readonly ("teaching" | "practice")[] }
 	| { id: string; actionId: string; location: "sidebar" | "graph" }
-	| { id: string; actionId: string; location: "top-bar"; sessions?: ("teaching" | "practice")[]; views?: string[] };
+	| { id: string; actionId: string; location: "top-bar"; sessions?: ("teaching" | "practice")[]; views?: string[];
+		/** Hide the inline label only. The accessible name, tooltip and More menu still use the action name. Older hosts ignore this flag. */
+		iconOnly?: boolean };
 export type PluginSettingsRegistration = PluginView["mount"] | import("./plugin-ui.ts").PluginSettingsSchema;
 export interface PluginCodeBlockProps {
 	language: string;
