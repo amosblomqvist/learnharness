@@ -408,7 +408,8 @@ describe("learner record exports", () => {
 	}
 
 	it("keeps long tilde fences and prompt lists separate from answer choices, even without a closing fence", () => {
-		const opener = "\r\n  ~~~~text\r\nalpha\r\n~~~";
+		// The short and tab-indented delimiter lines are both literal code.
+		const opener = "\r\n  ~~~~text\r\nalpha\r\n~~~\r\n\t~~~~";
 		for (const suffix of ["\r\n  ~~~~\r\n\r\n- Read the example\r\n- Pick an answer", ""]) {
 			const messages = [
 				result("r1", "q1", "quiz", {
@@ -421,7 +422,8 @@ describe("learner record exports", () => {
 			assert.deepEqual(children.map(node => node.type), ["heading", "paragraph", "blockquote", "paragraph", "list", "heading", "blockquote"]);
 			const question = children.find(node => node.type === "blockquote");
 			assert.deepEqual(question?.children.map(node => node.type), suffix ? ["code", "list"] : ["code"]);
-			assert.equal(question?.children.find(node => node.type === "code")?.value, "alpha\n~~~");
+			const originalCode = fromMarkdown((opener + suffix).replace(/\r\n/g, "\n")).children.find(node => node.type === "code");
+			assert.equal(question?.children.find(node => node.type === "code")?.value, originalCode?.value);
 			assert.equal(children.find(node => node.type === "list")?.children.length, 2);
 			assert.equal(sessionMarkdown(messages.slice(0, 1), { anchors: false }), `### Quiz\n\n**Q:** ${opener}${suffix}`);
 		}

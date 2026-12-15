@@ -79,13 +79,15 @@ function outcomeLabel(outcome: string): string {
 	return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
 
-type BodyLine = string | { quotedText: string };
+type BodyLine = string | { quotedText: string; preserveTabStops?: true };
 
 /** Keep learner and reveal Markdown readable but contained: a heading or
  * unclosed fence in quoted text cannot become a transcript-level block.
  * Expand citations BEFORE quoting, since that expansion adds newlines. */
-function quotedMarkdown(text: string): string {
-	return citationsToReadableText(text).split(/\r\n?|\n/).map(line => `> ${line}`).join("\n");
+function quotedMarkdown(text: string, preserveTabStops = false): string {
+	// A four-column prefix keeps tabs in fenced questions at their original offsets.
+	const prefix = preserveTabStops ? "  > " : "> ";
+	return citationsToReadableText(text).split(/\r\n?|\n/).map(line => prefix + line).join("\n");
 }
 
 function questionBody(question: unknown, learnerRecord: boolean): BodyLine[] {
@@ -94,7 +96,7 @@ function questionBody(question: unknown, learnerRecord: boolean): BodyLine[] {
 		const firstLine = text.split(/\r\n?|\n/).find(line => /[^ \t]/.test(line)) ?? "";
 		// A leading fence needs its own line. Backtick fence info cannot contain backticks.
 		// Quoting confines even an unclosed fence without changing ordinary prompt layout.
-		if (/^ {0,3}(?:`{3,}[^`]*$|~{3,})/.test(firstLine)) return ["**Q:**", { quotedText: text }];
+		if (/^ {0,3}(?:`{3,}[^`]*$|~{3,})/.test(firstLine)) return ["**Q:**", { quotedText: text, preserveTabStops: true }];
 	}
 	return [`**Q:** ${text}`];
 }
@@ -331,7 +333,7 @@ export function messageMarkdown(
 		if (result.isError || result.toolName === SEND_TO_USER_TOOL) return null; // retry context or output ack, not learning evidence
 		const { heading, body } = toolResultBody(result, ctx);
 		const rendered = learnerRecord
-			? body.map(line => typeof line === "string" ? citationsToReadableText(line) : quotedMarkdown(line.quotedText)).join("\n\n")
+			? body.map(line => typeof line === "string" ? citationsToReadableText(line) : quotedMarkdown(line.quotedText, line.preserveTabStops)).join("\n\n")
 			: citationsToReadableText(body.join("\n\n"));
 		parts.push(`### ${heading}${anchor}\n\n${rendered}`);
 	}
