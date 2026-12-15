@@ -4,11 +4,12 @@ import { PassThrough } from "node:stream";
 import test from "node:test";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 
-import { buildAcpPromptBlocks, isLearnHarnessPermissionRequest } from "../src/agent/antigravity/acp-agent.ts";
+import { ACP_ARGS, buildAcpPromptBlocks, isLearnHarnessPermissionRequest } from "../src/agent/antigravity/acp-agent.ts";
 import { AcpClient } from "../src/agent/antigravity/acp-client.ts";
 import { resolveAntigravityBinary } from "../src/agent/antigravity/binary.ts";
 import { inspectAntigravityInstallation } from "../src/agent/antigravity/installation.ts";
-import { modelFromAntigravityOffer } from "../src/agent/antigravity/catalog.ts";
+import { modelFromAntigravityOffer, probeAntigravityModels } from "../src/agent/antigravity/catalog.ts";
+import { ANTIGRAVITY_APP_DATA_DIR } from "../src/agent/antigravity/constants.ts";
 import { ensureNonEmptyAcpPrompt, hasAcpPromptContent, toAcpPromptBlocks } from "../src/agent/antigravity/transcript.ts";
 import { ANTIGRAVITY_MINIMUM_VERSION } from "../src/core/contracts/antigravity.ts";
 
@@ -232,4 +233,49 @@ test("runVisualMaker routes Antigravity provider through ACP MCP tools instead o
 	assert.equal(result.svg, sampleSvg);
 	assert.equal(result.notes, "Verified circle diagram.");
 	assert.equal(renderCalls, 1);
+});
+
+test("ACP_ARGS and catalog probe isolate agy app-data-dir from interactive history", async () => {
+	const flagIndex = ACP_ARGS.indexOf("--app-data-dir");
+	assert.notEqual(flagIndex, -1);
+	assert.equal(ACP_ARGS[flagIndex + 1], ANTIGRAVITY_APP_DATA_DIR);
+
+	let capturedArgs: string[] = [];
+	const fakeCatalogScript = `
+		const readline = require("node:readline");
+		const rl = readline.createInterface({ input: process.stdin });
+		rl.on("line", (line) => {
+			if (!line.trim()) return;
+			const msg = JSON.parse(line);
+			if (msg.method === "initialize") {
+				process.stdout.write(JSON.stringify({
+					jsonrpc: "2.0",
+					id: msg.id,
+					result: {
+						protocolVersion: 1,
+						agentInfo: { name: "Antigravity ACP Server", version: "1.5.31" },
+						agentCapabilities: { promptCapabilities: { image: true } },
+					},
+				}) + "\\n");
+			} else if (msg.method === "session/new") {
+				process.stdout.write(JSON.stringify({
+					jsonrpc: "2.0",
+					id: msg.id,
+					result: {
+						sessionId: "cat-1",
+						configOptions: [{ id: "model", type: "select", currentValue: "gemini-4-neon", options: [{ value: "gemini-4-neon", name: "Gemini Neon" }] }],
+					},
+				}) + "\\n");
+				setTimeout(() => process.exit(0), 20);
+			}
+		});
+	`;
+	const models = await probeAntigravityModels("agy", (_binary, args, options) => {
+		capturedArgs = args;
+		return spawn(process.execPath, ["-e", fakeCatalogScript], { cwd: options.cwd, env: options.env, stdio: ["pipe", "pipe", "pipe"] });
+	});
+	const catalogFlagIndex = capturedArgs.indexOf("--app-data-dir");
+	assert.notEqual(catalogFlagIndex, -1);
+	assert.equal(capturedArgs[catalogFlagIndex + 1], ANTIGRAVITY_APP_DATA_DIR);
+	assert.equal(models.length, 1);
 });
