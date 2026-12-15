@@ -31,10 +31,12 @@ try {
   const passage = "A native passage for the notes proof.";
   const richPassage = "## Reusable notes\n\nKeep this **emphasis** and *stress*.\n\n4. First item\n5. Second item";
   const copiedRichPassage = richPassage.replace(/^([45]\.) /gm, "$1  ");
+  const footnote = "This has a footnote[^one].\n\n[^one]: Visible footnote paragraph.";
+  const footnoteQuote = "This has a footnote.\nFootnotes\nVisible footnote paragraph.";
   for (const [id, kind] of [["chat_notes_teach", "teach"], ["chat_notes_practice", "practice"]]) {
     fs.writeFileSync(path.join(data, "chats", `${id}.json`), JSON.stringify({ version: 1, id, kind, title: `Notes ${kind}`, createdAt: at, updatedAt: at, tree: { nodes: [], edges: [], version: 1 }, messages: [
       { id: "u", role: "user", content: "Synthetic lesson", timestamp: 1 },
-      { id: "a", role: "assistant", api: "openai-completions", provider: "custom", model: "synthetic", usage, stopReason: "stop", timestamp: 2, content: [{ type: "text", text: `${richPassage}\n\n${passage}` }] },
+      { id: "a", role: "assistant", api: "openai-completions", provider: "custom", model: "synthetic", usage, stopReason: "stop", timestamp: 2, content: [{ type: "text", text: `${richPassage}\n\n${passage}\n\n${footnote}` }] },
     ] }));
   }
   const teach = path.join(notesData, "chat_notes_teach.md"), practice = path.join(notesData, "chat_notes_practice.md");
@@ -245,7 +247,7 @@ try {
     const heading = [...document.querySelectorAll('[data-source-message-id] h2')].find(h => h.textContent === "Reusable notes");
     const source = heading.closest('[data-source-message-id]');
     heading.scrollIntoView({ block: "center" });
-    const last = [...source.querySelectorAll('li')].at(-1);
+    const last = [...source.querySelectorAll('li')].find(item => item.textContent === "Second item");
     const range = document.createRange(); range.setStart(heading.firstChild, 0); range.setEndAfter(last);
     const selected = getSelection(); selected.removeAllRanges(); selected.addRange(range);
     heading.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
@@ -254,6 +256,21 @@ try {
   await (await visible(addAction)).click();
   const afterRich = `${edited}\n\n${copiedRichPassage}`;
   await saved(teach, afterRich);
+  const clip = await page.evaluate(() => {
+    const heading = document.querySelector('[data-source-message-id] h2.sr-only');
+    const source = heading.closest('[data-source-message-id]');
+    const start = [...source.querySelectorAll('p')].find(p => p.textContent.startsWith('This has a footnote'));
+    const end = [...source.querySelectorAll('li p')].find(p => p.textContent.startsWith('Visible footnote paragraph.'));
+    start.scrollIntoView({ block: "center" });
+    const range = document.createRange(); range.setStart(start.firstChild, 0); range.setEnd(end.firstChild, 'Visible footnote paragraph.'.length);
+    const selected = getSelection(); selected.removeAllRanges(); selected.addRange(range);
+    start.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    return getComputedStyle(heading).clipPath;
+  });
+  assert.equal(clip, "inset(50%)", "Streamdown's footnote heading is visually clipped");
+  await (await visible(addAction)).click();
+  const afterFootnote = `${afterRich}\n\n${footnoteQuote}`;
+  await saved(teach, afterFootnote);
   await page.evaluate(passage => {
     const para = [...document.querySelectorAll('p')].find(p => p.textContent === passage);
     const range = document.createRange(); range.selectNodeContents(para);
@@ -263,8 +280,8 @@ try {
   const addToNotes = await visible(addAction);
   assert.deepEqual(await addToNotes.evaluate(svgPaths), notebookPen, "Add to Notes uses the same icon");
   await addToNotes.click();
-  const afterBoth = `${afterRich}\n\n${passage}`;
-  await saved(teach, afterBoth);
+  const afterSelections = `${afterFootnote}\n\n${passage}`;
+  await saved(teach, afterSelections);
   assert.equal(await page.$(edit), null, "selection action should not open Notes");
 
   const settings = '[data-testid="settings-dialog"]';
@@ -336,7 +353,7 @@ try {
   await page.keyboard.type("Practice note");
   await click('[data-session-id="chat_notes_teach"]'); await page.waitForFunction(() => location.pathname.endsWith("_teach"));
   await saved(practice, "Practice note"); await visible(heading); await lineIncludes(passage);
-  assert.equal(fs.readFileSync(teach, "utf8"), afterBoth);
+  assert.equal(fs.readFileSync(teach, "utf8"), afterSelections);
 
   await click('[data-session-id="chat_notes_practice"]'); await page.waitForFunction(() => location.pathname.endsWith("_practice")); await visible(edit);
   const tabEvents = await page.evaluateHandle(() => {

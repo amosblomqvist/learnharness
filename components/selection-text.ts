@@ -11,7 +11,7 @@ import { citationTextMatches, createTextSelector, findCitationText, type TextSel
 export const SOURCE_ATTRIBUTE = "data-source-message-id";
 
 const NON_CONTENT = "button, input, textarea, select, [role=button], [contenteditable], [hidden], [aria-hidden=true], script, style, template, noscript";
-export const SOURCE_NON_CONTENT = `${NON_CONTENT}, svg`;
+const SOURCE_NON_CONTENT = `${NON_CONTENT}, svg`;
 const BLOCKS = new Set(["ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "DD", "DIV", "DL", "DT", "FIGCAPTION", "FIGURE", "FOOTER", "H1", "H2", "H3", "H4", "H5", "H6", "HEADER", "HR", "LI", "MAIN", "NAV", "OL", "P", "PRE", "SECTION", "TABLE", "TD", "TH", "TR", "UL"]);
 const LEGACY_TEX = 'annotation[encoding="application/x-tex"]';
 
@@ -263,6 +263,20 @@ type SelectedContent = { node: Node; value: string } & (
 	{ kind: "text" | "markdown-block" } | { kind: "formula"; display: boolean }
 );
 
+const RICH_NON_CONTENT = `${SOURCE_NON_CONTENT}, img, iframe, object, embed, video, audio, source, [data-streamdown="code-block-header"]`;
+
+/** Rich reconstruction must not turn nonvisible DOM into visible prose.
+ * Include screen-reader-only clipping (e.g. Streamdown's footnote heading),
+ * but not ordinary text outside the scroll viewport. */
+export function excludesSelectionMarkdown(element: Element): boolean {
+	if (element.matches(RICH_NON_CONTENT)) return true;
+	const style = element.ownerDocument.defaultView?.getComputedStyle(element);
+	return !!style && (style.userSelect === "none" || style.display === "none" ||
+		style.visibility === "hidden" || style.visibility === "collapse" ||
+		style.opacity === "0" || style.contentVisibility === "hidden" ||
+		style.clipPath === "inset(50%)" || style.clip === "rect(0px, 0px, 0px, 0px)");
+}
+
 /** The rich serializer uses the same content and boundaries as the quote.
  * A live Range may move after capture: revalidate even identical quote text
  * at a different location before letting the serializer see it. */
@@ -273,6 +287,16 @@ export function selectedContent(capture: CapturedSelection): { sources: Element[
 	// The legacy quote is a contiguous text slice. Don't claim a rich match
 	// if it crosses a chunk the browser couldn't select (e.g. user-select: none).
 	if (chunks.indexOf(last) - chunks.indexOf(first) + 1 !== selected.length) return null;
+	// Validate the projected chunks themselves, not all DOM inside their
+	// range. In particular, formula/block internals are not projected chunks.
+	const checked = new Set<Element>();
+	for (const { node } of selected) {
+		for (let element = node.nodeType === 1 ? node as Element : node.parentElement;
+			element && !checked.has(element); element = element.parentElement) {
+			if (excludesSelectionMarkdown(element)) return null;
+			checked.add(element);
+		}
+	}
 	return { sources, parts: selected.map(chunk => {
 		const { node } = chunk;
 		if (chunk.atomic === "markdown-block") return { node, kind: "markdown-block", value: text.slice(chunk.start, chunk.end) };

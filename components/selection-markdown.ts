@@ -1,14 +1,8 @@
 import TurndownService from "turndown";
-import { selectedContent, SOURCE_NON_CONTENT, type CapturedSelection } from "./selection-text";
+import { excludesSelectionMarkdown, selectedContent, type CapturedSelection } from "./selection-text";
 
-const STRUCTURE = /^(P|DIV|SECTION|H[1-6]|UL|OL|LI|PRE|CODE|BR|HR|EM|I|STRONG|B|DEL|S|BLOCKQUOTE)$/;
-const EXCLUDED = `${SOURCE_NON_CONTENT}, img, iframe, object, embed, video, audio, source, [data-streamdown="code-block-header"]`;
-
-function isExcluded(element: Element): boolean {
-	if (element.matches(EXCLUDED)) return true;
-	const style = element.ownerDocument.defaultView?.getComputedStyle(element);
-	return style?.userSelect === "none" || style?.display === "none" || style?.visibility === "hidden" || style?.visibility === "collapse";
-}
+const BLOCK_STRUCTURE = /^(P|DIV|SECTION|H[1-6]|UL|OL|LI|PRE|BR|HR|BLOCKQUOTE)$/;
+const INLINE_STRUCTURE = /^(CODE|EM|I|STRONG|B|DEL|S)$/;
 
 /** Retain formatting ancestors of the selected chunks, not their live DOM.
  * In particular, do not copy attributes like link destinations or titles. */
@@ -33,10 +27,9 @@ function selectedHtml(capture: CapturedSelection): HTMLElement | undefined {
 		const element = node as Element;
 		if (!included.has(node)) {
 			// These breaks have no text chunk but may be inside the quote.
-			return /^(BR|HR)$/.test(element.tagName) && capture.range.intersectsNode(node) && !isExcluded(element)
+			return /^(BR|HR)$/.test(element.tagName) && capture.range.intersectsNode(node) && !excludesSelectionMarkdown(element)
 				? doc.createElement(element.tagName.toLowerCase()) : null;
 		}
-		if (isExcluded(element)) throw new Error("Unselectable Markdown fragment");
 		if (part?.kind === "formula") {
 			const formula = doc.createElement("span");
 			formula.setAttribute("data-selection-tex", part.value);
@@ -53,7 +46,7 @@ function selectedHtml(capture: CapturedSelection): HTMLElement | undefined {
 		// Tables belong to the shared atomic projection. Do not invent a
 		// partial GFM table if the host didn't supply its Markdown source.
 		if (element.tagName === "TABLE") throw new Error("No Markdown source for table");
-		const copy = doc.createElement(STRUCTURE.test(element.tagName) ? element.tagName.toLowerCase() : "span");
+		const copy = doc.createElement(BLOCK_STRUCTURE.test(element.tagName) || INLINE_STRUCTURE.test(element.tagName) ? element.tagName.toLowerCase() : "span");
 		let beforeFirstItem = 0;
 		for (const child of Array.from(element.childNodes)) {
 			const selected = clone(child);
@@ -88,22 +81,50 @@ function selectedHtml(capture: CapturedSelection): HTMLElement | undefined {
 	const root = doc.createElement("div");
 	for (const source of sources) {
 		if (!included.has(source)) continue;
-		for (let parent = source.parentElement; parent; parent = parent.parentElement) {
-			if (isExcluded(parent)) return;
-			if (parent === capture.viewport) break;
-		}
 		const fragment = clone(source);
 		if (fragment) root.append(fragment);
 	}
 	return root;
 }
 
+/** Closing and opening runs of the same delimiter can fuse when Turndown
+ * joins adjacent inline nodes. Check the sanitized fragment's boundaries,
+ * not the output string: nested emphasis and opaque blocks may legitimately
+ * contain those same runs. Don't insert a space or other separator. */
+function checkInlineBoundaries(root: HTMLElement): void {
+	let closing = "";
+	const visit = (node: Node) => {
+		if (node.nodeType === 3 && node.nodeValue) { closing = ""; return; }
+		if (node.nodeType !== 1) return;
+		const element = node as Element;
+		if (element.hasAttribute("data-selection-markdown") || element.hasAttribute("data-selection-display") || element.matches("pre, br, hr")) {
+			closing = "";
+			return;
+		}
+		if (element.matches("img")) return;
+		const delimiter = element.hasAttribute("data-selection-tex") ? "$"
+			: element.matches("em, i, strong, b") ? "*"
+			: element.matches("del, s") ? "~"
+			: element.matches("code") ? "`" : "";
+		const block = BLOCK_STRUCTURE.test(element.tagName);
+		// Turndown puts flanking whitespace outside emphasis/strike markers,
+		// but space inside code or TeX does not separate adjacent markers.
+		const text = delimiter === "*" || delimiter === "~" ? element.textContent ?? "" : "";
+		if (delimiter && delimiter === closing && !/^\s/.test(text)) throw new Error("Ambiguous Markdown delimiter boundary");
+		if (block || delimiter) closing = "";
+		if (delimiter !== "$" && delimiter !== "`") for (const child of node.childNodes) visit(child);
+		if (block || delimiter) closing = /\s$/.test(text) ? "" : delimiter;
+	};
+	visit(root);
+}
+
 /** Convert a sanitized selection with the project's existing converter. */
 export function selectedHtmlToMarkdown(root: HTMLElement): string {
 	root.normalize(); // Escaping must see adjacent text nodes as one run.
+	checkInlineBoundaries(root);
 	const converter = new TurndownService({ headingStyle: "atx", codeBlockStyle: "fenced", bulletListMarker: "-", emDelimiter: "*", preformattedCode: true });
 	const escape = converter.escape.bind(converter);
-	converter.escape = text => escape(text).replace(/&(?=(?:#\d+|#x[\da-f]+|[a-z][\da-z]+);)/gi, "&amp;").replace(/[$~<]/g, character => "\\" + character);
+	converter.escape = text => escape(text).replace(/&(?=(?:#\d+|#x[\da-f]+|[a-z][\da-z]+);)/gi, "&amp;").replace(/[$~<|]/g, character => "\\" + character);
 	converter.addRule("label-only", { filter: "a", replacement: content => content });
 	converter.addRule("omit-image", { filter: "img", replacement: () => "" });
 	converter.addRule("atomic-markdown", {
