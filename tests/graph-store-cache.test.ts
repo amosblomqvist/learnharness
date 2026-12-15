@@ -31,9 +31,18 @@ describe("graphStore stat-validated read cache", () => {
 		assert.equal(nodes1.length, 1);
 		assert.equal(nodes1[0]?.id, "n1");
 
-		// Caller array mutation must not corrupt cached array.
+		// Caller mutations (array, object, and nested fields) must not corrupt cached ledgers.
+		if (nodes1[0]) {
+			nodes1[0].name = "Mutated";
+			nodes1[0].aliases.push("bad-alias");
+			nodes1[0].provenance.push({ chatId: "c999", messageId: "m999" });
+		}
 		nodes1.pop();
-		assert.equal(graphStore.readNodes().length, 1);
+		const nodes2 = graphStore.readNodes();
+		assert.equal(nodes2.length, 1);
+		assert.equal(nodes2[0]?.name, "Alpha");
+		assert.deepEqual(nodes2[0]?.aliases, []);
+		assert.equal(nodes2[0]?.provenance.length, 1);
 
 		graphStore.writePositions({ n1: { x: 10, y: 20 } });
 		const pos1 = graphStore.readPositions();
@@ -41,8 +50,16 @@ describe("graphStore stat-validated read cache", () => {
 		if (pos1.n1) pos1.n1.x = 999;
 		assert.equal(graphStore.readPositions().n1?.x, 10);
 
-		graphStore.upsertSource({ id: "s1", filePath: "/tmp/a.md", importedAt: "2026-01-01T00:00:00.000Z" });
-		assert.equal(graphStore.readSources().length, 1);
+		graphStore.upsertSource({
+			id: "s1",
+			filePath: "/tmp/a.md",
+			importedAt: "2026-01-01T00:00:00.000Z",
+			extractions: [{ startedAt: 1, at: "2026-01-01T00:00:00.000Z", durationMs: 10, stages: {} as never }],
+		});
+		const sources1 = graphStore.readSources();
+		assert.equal(sources1.length, 1);
+		sources1[0]?.extractions?.pop();
+		assert.equal(graphStore.readSources()[0]?.extractions?.length, 1);
 
 		graphStore.rewriteLedgers({ nodes: [] });
 		assert.equal(graphStore.readNodes().length, 0);

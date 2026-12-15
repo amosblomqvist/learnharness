@@ -107,11 +107,11 @@ function readValid<T>(file: string, isValid: (v: unknown) => v is T): T[] {
 	}
 	const cached = ledgerCache.get(file);
 	if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
-		return [...(cached.value as T[])];
+		return structuredClone(cached.value as T[]);
 	}
 	const rows = readRawLines(file).filter(isValid);
 	ledgerCache.set(file, { mtimeMs: stat.mtimeMs, size: stat.size, value: rows });
-	return [...rows];
+	return structuredClone(rows);
 }
 
 /** Provenance points are (chatId, messageId) pairs — message-granular. */
@@ -315,9 +315,7 @@ const isPosition = (v: unknown): v is Position =>
 /** sources.json — { id: NotesSource }. Read-modify-write, NOT append-only:
  *  the usage log lives inside the record (like a chat's JSON file). */
 function cloneSourceMap(map: Record<string, NotesSource>): Record<string, NotesSource> {
-	const copy: Record<string, NotesSource> = {};
-	for (const [id, src] of Object.entries(map)) copy[id] = { ...src };
-	return copy;
+	return structuredClone(map);
 }
 
 function readSourceMap(): Record<string, NotesSource> {
