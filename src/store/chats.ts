@@ -12,7 +12,7 @@ import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { PATHS } from "../../config.ts";
 import { emit } from "../core/events.ts";
-import type { ChatStore } from "../core/ports.ts";
+import type { ChatStore, ChatWriteOptions } from "../core/ports.ts";
 import type { ChatRecord, ChatSettings, ChatSummary, ExtractionRunUsage, ImageSnapshot, PlanTree, SideChatThread, TurnUsage } from "../core/contracts.ts";
 import { CURRENT_CHAT_VERSION } from "../core/contracts.ts";
 import { sameAntigravityResume, validAntigravityResume, type AntigravityResumeReference, type StoredChatRecord, type StoredSideChatThread } from "../core/antigravity-resume.ts";
@@ -63,7 +63,7 @@ function publicChat(record: StoredChatWithSideResume): StoredChatRecord {
 	return { ...record, ...(record.sideChats ? { sideChats: record.sideChats.map(publicSide) } : {}) };
 }
 // Ordinary saves keep the Windows in-place fallback even if they carry a
-// resume reference forward. Native settlement and reference barriers can opt out.
+// resume reference forward. Native input, settlement and reference barriers do not.
 function writeChat(record: StoredChatWithSideResume, requireAtomic = false): void {
 	writeFileAtomicSync(chatFile(record.id), JSON.stringify({ ...record, version: CURRENT_CHAT_VERSION }, null, "\t"), { allowInPlaceFallback: !requireAtomic });
 }
@@ -216,7 +216,7 @@ function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMe
 /** Persist the full native message list (the record IS the agent state —
  *  Wave B: replay is state.messages = record.messages). SILENT by the
  *  events law — see the SILENCE LAW comment at createChat. */
-function saveMessages(id: string, messages: LhMessage[], options?: { nativeSettlement?: boolean }): void {
+function saveMessages(id: string, messages: LhMessage[], options?: ChatWriteOptions): void {
 	const record = getStoredChat(id);
 	if (!record) throw new Error(`Chat not found: ${id}`);
 	// Invalidate a synchronized prefix on rewrite/truncation or compaction.
@@ -236,7 +236,7 @@ function saveMessages(id: string, messages: LhMessage[], options?: { nativeSettl
 	}
 	record.messages = messages;
 	record.updatedAt = new Date().toISOString();
-	writeChat(record, options?.nativeSettlement === true && hasSideResume);
+	writeChat(record, options?.nativeSettlement === true);
 }
 
 /** Persist only a verified native reference, never a transcript or prompt.
@@ -275,13 +275,13 @@ function saveImageSnapshot(id: string, snapshotId: string, image: ImageSnapshot)
  * turn id: each REQUEST carries its own id, so a replay of the same turn's
  * persist appends once, while continuation turns (which share a response
  *  message id) each keep their usage. */
-function appendTurnUsage(id: string, entry: TurnUsage): void {
+function appendTurnUsage(id: string, entry: TurnUsage, options?: ChatWriteOptions): void {
 	const record = getStoredChat(id);
 	if (!record) throw new Error(`Chat not found: ${id}`);
 	record.turns = record.turns?.some((t) => t.id === entry.id)
 		? record.turns
 		: [...(record.turns ?? []), entry];
-	writeChat(record);
+	writeChat(record, options?.nativeSettlement === true);
 }
 
 /** Append one extraction-run usage entry to the record's extractions
@@ -353,7 +353,7 @@ function saveTree(id: string, tree: PlanTree): void {
  *  loses a thread and a thread write never loses messages. Null when the
  *  chat is gone (a side answer finishing after session deletion). Silent
  *  and not conversation activity, like saveSettings. */
-function updateSideChats(id: string, update: (threads: SideChatThread[]) => SideChatThread[], options?: { nativeSettlement?: boolean }): SideChatThread[] | null {
+function updateSideChats(id: string, update: (threads: SideChatThread[]) => SideChatThread[], options?: ChatWriteOptions): SideChatThread[] | null {
 	const record = getStoredChat(id);
 	if (!record) return null;
 	const previous = record.sideChats ?? [];
@@ -366,7 +366,7 @@ function updateSideChats(id: string, update: (threads: SideChatThread[]) => Side
 	});
 	if (stored.length > 0) record.sideChats = stored;
 	else delete record.sideChats;
-	writeChat(record, options?.nativeSettlement === true && previous.some(thread => thread.antigravityResume));
+	writeChat(record, options?.nativeSettlement === true);
 	return next;
 }
 

@@ -138,6 +138,22 @@ test("modeled Windows: native transcript settlement still fails closed with a re
 	assert.equal(readFileSync(file, "utf8"), before, "neither the transcript nor the retained reference changes");
 });
 
+for (const kind of ["main", "side"] as const) test(`modeled Windows: native ${kind} settlement fails closed without a side ref`, (t) => {
+	const { chat, input, thread } = chatWithSideResume();
+	chatStore.saveSideAntigravityResume(chat.id, thread, reference);
+	assert.equal(chatStore.getSideAntigravityResume(chat.id, thread.id), undefined);
+	if (kind === "main") chatStore.saveAntigravityResume(chat.id, reference);
+	const file = holdChatRename(t, chat.id);
+	const before = readFileSync(file, "utf8");
+	if (kind === "main") {
+		assert.throws(() => chatStore.saveMessages(chat.id, [input, userMessage("m2", "Native turn output")], { nativeSettlement: true }), { code: "EPERM" });
+	} else {
+		const answer = { id: "a1", role: "assistant" as const, text: "Native side answer", at: chat.createdAt };
+		assert.throws(() => chatStore.updateSideChats(chat.id, () => [{ ...thread, messages: [...thread.messages, answer] }], { nativeSettlement: true }), { code: "EPERM" });
+	}
+	assert.equal(readFileSync(file, "utf8"), before);
+});
+
 test("modeled Windows: native resume invalidation and side settlement still require atomic writes", (t) => {
 	const { chat, thread } = chatWithSideResume();
 	chatStore.saveAntigravityResume(chat.id, reference);
