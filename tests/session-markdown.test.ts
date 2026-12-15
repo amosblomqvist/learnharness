@@ -400,9 +400,38 @@ describe("learner record exports", () => {
 			const code = question?.children.find(node => node.type === "code");
 			assert.equal(code?.lang, "python");
 			assert.equal(code?.value, "print(2 + 2)");
+			const trailingQuestion = question?.children[1];
+			assert.ok(trailingQuestion?.type === "paragraph" && trailingQuestion.children[0]?.type === "text");
+			assert.equal(trailingQuestion.children[0].value, "What is printed?");
 			assert.equal(children.find(node => node.type === "list")?.children.length, 2, "both choices render outside the question");
 		});
 	}
+
+	it("keeps long tilde fences and prompt lists separate from answer choices, even without a closing fence", () => {
+		const opener = "\r\n  ~~~~text\r\nalpha\r\n~~~";
+		for (const suffix of ["\r\n  ~~~~\r\n\r\n- Read the example\r\n- Pick an answer", ""]) {
+			const messages = [
+				result("r1", "q1", "quiz", {
+					questionText: opener + suffix,
+					options: [{ index: 1, label: "First" }, { index: 2, label: "Second" }],
+				}),
+				user("u1", "Next lesson, please."),
+			];
+			const { children } = fromMarkdown(exportSession(messages));
+			assert.deepEqual(children.map(node => node.type), ["heading", "paragraph", "blockquote", "paragraph", "list", "heading", "blockquote"]);
+			const question = children.find(node => node.type === "blockquote");
+			assert.deepEqual(question?.children.map(node => node.type), suffix ? ["code", "list"] : ["code"]);
+			assert.equal(question?.children.find(node => node.type === "code")?.value, "alpha\n~~~");
+			assert.equal(children.find(node => node.type === "list")?.children.length, 2);
+			assert.equal(sessionMarkdown(messages.slice(0, 1), { anchors: false }), `### Quiz\n\n**Q:** ${opener}${suffix}`);
+		}
+	});
+
+	it("keeps ordinary multiline prompts with leading inline code in their existing layout", () => {
+		const questionText = "```x``` or `y`?\r\n\r\n- First\n- Second";
+		const md = exportSession([result("r1", "q1", "quiz", { questionText })]);
+		assert.equal(md.slice(md.indexOf("\n\n") + 2), `**Q:** ${questionText}`);
+	});
 
 	it("includes practice thinking in order without marker ids, private marker text, or model reasoning", () => {
 		const note = newThinkingMessage("private-problem-id", "my working");

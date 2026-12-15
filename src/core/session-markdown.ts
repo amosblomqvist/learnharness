@@ -90,8 +90,13 @@ function quotedMarkdown(text: string): string {
 
 function questionBody(question: unknown, learnerRecord: boolean): BodyLine[] {
 	const text = typeof question === "string" && question ? question : "(no question text)";
-	// A leading fence needs its own line. Quoting keeps open blocks within the question.
-	return learnerRecord && /[\r\n]/.test(text) ? ["**Q:**", { quotedText: text }] : [`**Q:** ${text}`];
+	if (learnerRecord) {
+		const firstLine = text.split(/\r\n?|\n/).find(line => /[^ \t]/.test(line)) ?? "";
+		// A leading fence needs its own line. Backtick fence info cannot contain backticks.
+		// Quoting confines even an unclosed fence without changing ordinary prompt layout.
+		if (/^ {0,3}(?:`{3,}[^`]*$|~{3,})/.test(firstLine)) return ["**Q:**", { quotedText: text }];
+	}
+	return [`**Q:** ${text}`];
 }
 
 function formattedTime(value: string | number | undefined): string {
