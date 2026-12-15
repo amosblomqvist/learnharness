@@ -54,6 +54,13 @@ describe("transcript step dividers", () => {
 		}
 	});
 
+	it("classifies show_image as plain while live and executing, then separates the image", () => {
+		const states = ["input-streaming", "input-available", "output-available"];
+		const rules = (previous: TranscriptPartDisplay) => states.map(state => dividers([previous, "step", display("show_image", state)]).length);
+		assert.deepEqual(rules(plain), [0, 0, 1]);
+		assert.deepEqual(rules(prose), [1, 1, 1]);
+	});
+
 	it("keeps the rule at a side entry and lets a teach divider replace the plain rule", () => {
 		assert.deepEqual(dividers([plain, "side-entry", plain]), [1]);
 		assert.deepEqual(dividers([plain, "teach", plain]), []);
