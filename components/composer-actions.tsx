@@ -1,18 +1,34 @@
 "use client";
 
 import type { ReactNode, Ref } from "react";
-import { DumbbellIcon } from "lucide-react";
+import { BookOpenIcon, CheckIcon, DumbbellIcon } from "lucide-react";
 
 /** Home and the draft share one wrapping action row. Picker controls lead;
  * setup is centered only when it is the sole action. */
-export function ComposerActions({ picker, setup }: { picker?: ReactNode; setup?: ReactNode }) {
-	if (!picker && !setup) return null;
+export function ComposerActions({ picker, setup, teaching }: {
+	picker?: ReactNode;
+	setup?: ReactNode;
+	teaching?: { explainFirst: boolean; onChange: (value: boolean) => void; disabled: boolean };
+}) {
+	if (!picker && !setup && !teaching) return null;
 	return (
 		<div
 			data-testid="composer-actions"
-			className={`pointer-events-auto mb-2 flex flex-wrap items-center gap-2 ${picker ? "justify-start" : "justify-center"}`}
+			className={`pointer-events-auto mb-2 flex flex-wrap items-center gap-2 ${picker || teaching ? "justify-start" : "justify-center"}`}
 		>
 			{picker}
+			{teaching && (
+				<button
+					type="button"
+					aria-pressed={teaching.explainFirst}
+					disabled={teaching.disabled}
+					onClick={() => teaching.onChange(!teaching.explainFirst)}
+					className="flex cursor-pointer items-center gap-1.5 rounded-full border border-border/80 px-3 py-1.5 font-ui text-xs text-muted-foreground transition-colors hover:bg-accent aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:text-foreground disabled:opacity-50"
+				>
+					{teaching.explainFirst ? <CheckIcon aria-hidden className="size-3.5" /> : <BookOpenIcon aria-hidden className="size-3.5" />}
+					Explain first
+				</button>
+			)}
 			{setup}
 		</div>
 	);

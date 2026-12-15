@@ -1,7 +1,7 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { serverExecute } from "../tool-execute.ts";
 import { probeDoneInputSchema, PROBE_DONE_ACK_TEXT } from "../../core/contracts.ts";
-import { hasUnresolvedQuestion, hasProbeDone, type LhMessage } from "../../core/native-messages.ts";
+import { hasUnresolvedQuestion, teacherSelected } from "../../core/native-messages.ts";
 import type { ChatStore } from "../../core/ports.ts";
 import { buildProbeHandoffSteer, type SteerMessage } from "../../core/contracts.ts";
 
@@ -13,13 +13,6 @@ export interface ProbeDoneContext {
 	/** Queue the handoff steer (the wake pipeline — src/server/jobs.ts).
 	 *  Injected so this module never imports the server seam. */
 	deliver: (steer: SteerMessage) => void;
-}
-
-/** Does the transcript already carry a concluded probe (any state)?
- *  Wave B: the native scan (any probe_done tool call, any state) — same
- *  semantics the UIMessage part scan had. */
-function probeConcluded(messages: readonly LhMessage[]): boolean {
-	return hasProbeDone(messages);
 }
 
 /**
@@ -75,7 +68,7 @@ export function probeDoneTool(ctx: ProbeDoneContext): Record<string, AgentTool<a
 							"probe_done only fires with no question outstanding.",
 					};
 				}
-				if (probeConcluded(record.messages)) {
+				if (teacherSelected(record.messages)) {
 					return { ok: false, error: "The probe is already concluded — probe_done fires exactly once." };
 				}
 				try {

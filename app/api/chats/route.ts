@@ -1,5 +1,5 @@
 import { chainsForSelection, formatChainLine } from "@/src/core";
-import { newGraphContextMessage, type GraphContextPick } from "@/src/core";
+import { newExplainFirstMessage, newGraphContextMessage, type GraphContextPick } from "@/src/core";
 import { compactionInFlight, createChat, isTurnRunning, listChats, readSettingsRecord, stores, titleFromPrompt } from "@/src/server";
 import type { ChatListItem } from "@/src/core";
 
@@ -20,7 +20,7 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
-	const body = (await req.json().catch(() => ({}))) as { title?: unknown; kind?: unknown; graphContext?: unknown } | null;
+	const body = (await req.json().catch(() => ({}))) as { title?: unknown; kind?: unknown; explainFirst?: unknown; graphContext?: unknown } | null;
 	if (body === null) return Response.json({ error: "Invalid JSON body" }, { status: 400 });
 	const title = typeof body.title === "string" ? body.title : "";
 	// Practice sessions (owner, 2026-10-04): kind "practice" marks the
@@ -60,13 +60,16 @@ export async function POST(req: Request) {
 					)
 					.slice(0, 64)
 			: [];
+	const initialMessages = [];
 	if (picks.length > 0) {
 		const byId = new Map(stores.graphStore.readNodes().map((n) => [n.id, n]));
 		const pickedNodes = picks.map((p) => byId.get(p.id)).filter((n) => n !== undefined);
 		const chainLines = chainsForSelection(pickedNodes, stores.graphStore.readChains()).map((c) =>
 			formatChainLine(c, Object.fromEntries(byId)),
 		);
-		stores.chatStore.saveMessages(chat.id, [newGraphContextMessage(picks, chainLines)]);
+		initialMessages.push(newGraphContextMessage(picks, chainLines));
 	}
+	if (!kind && body.explainFirst === true) initialMessages.push(newExplainFirstMessage(true));
+	if (initialMessages.length) stores.chatStore.saveMessages(chat.id, initialMessages);
 	return Response.json({ id: chat.id, title: chat.title });
 }

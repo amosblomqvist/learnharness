@@ -229,3 +229,20 @@ test("phaseAt3 + phaseAt3Lh: a tagged explain CALL is the plan→teach seam too"
 		"the two folds agree on the explain mechanic",
 	);
 });
+
+test("a learner request goes directly from probing to teaching without a probe assessment", async () => {
+	const { newUserMessage, hasProbeDone, reconstructRequestCause, probeHandoffOwed } = await import("../src/core/native-messages.ts");
+	const { phaseAt3Lh } = await import("../src/core/phases.ts");
+	const { projectView } = await import("../src/core/view.ts");
+	const topic = newUserMessage("Explain first");
+	const marker = { id: "choice", role: "custom", customType: "explain-first", details: { atStart: false }, display: true, content: "Start explaining", timestamp: 1 } as const;
+	const history = [topic, marker];
+	assert.equal(phaseAt3Lh(history, 0), "probe", "prose cannot impersonate intent");
+	assert.equal(phaseAt3Lh(history), "teach");
+	assert.deepEqual(phaseTimeline(projectView(history)), ["probe", "teach"]);
+	assert.equal(phaseAt3(projectView([marker, topic])), "teach");
+	assert.equal(hasProbeDone(history), false);
+	assert.equal(probeHandoffOwed(history), false);
+	assert.equal(reconstructRequestCause([marker]), "foreground");
+	assert.equal(reconstructRequestCause([{ ...marker, details: { atStart: true } }]), "ambiguous");
+});

@@ -307,7 +307,7 @@ test("custom key is bound, hidden from generic inventory, and permanently cleare
 	assert.deepEqual(await put.json(), { keyPresent: true });
 	assert.deepEqual(await getKey().json(), { keyPresent: true });
 	assert.deepEqual(authStore.authVars(), { OPENAI_API_KEY: "fake-openai", GROQ_API_KEY: "fake-groq" });
-	assert.equal((fs.statSync(authFile).mode & 0o777), 0o600);
+	if (process.platform !== "win32") assert.equal((fs.statSync(authFile).mode & 0o777), 0o600);
 	assert.deepEqual(JSON.parse(fs.readFileSync(authFile, "utf8")).unknown, { preserve: true });
 	for (const url of [`${base}/other`, base]) {
 		assert.equal((await putSettings(new Request("http://localhost/api/settings/dictation", {

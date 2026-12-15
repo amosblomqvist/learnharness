@@ -254,3 +254,19 @@ describe("the practice draft (?mode=practice, 2026-10-04)", () => {
 		assert.deepEqual(body, { title: "orbital mechanics" });
 	});
 });
+
+it("offers Explain first only for teaching and preserves the opening topic", async () => {
+	const props = { busy: false, text: "Rational equations", onChange() {}, onSend() {}, onExplainFirst() {} };
+	const normal = renderToStaticMarkup(<DraftShell {...props} />);
+	assert.match(normal, /aria-pressed="false"[^>]*>.*?Explain first/s);
+	const selected = renderToStaticMarkup(<DraftShell {...props} explainFirst />);
+	assert.match(selected, /aria-pressed="true"[^>]*>.*?Explain first/s);
+	assert.doesNotMatch(selected, /open by probing/);
+	assert.doesNotMatch(renderToStaticMarkup(<DraftShell {...props} mode="practice" explainFirst />), /Explain first/);
+	for (const mode of [undefined, "practice"] as const) {
+		const { f, calls } = fakeFetch("chosen");
+		await startDraftSession(props.text, f, mode, undefined, undefined, undefined, true);
+		assert.deepEqual(calls[0]!.body, mode ? { title: props.text, kind: mode } : { title: props.text, explainFirst: true });
+		assert.equal(readOpeningPrompt("chosen"), props.text);
+	}
+});

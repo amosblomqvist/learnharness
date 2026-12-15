@@ -18,8 +18,7 @@
 import type { PlanBlockData, PlanTree } from "./contracts.ts";
 import { derivePlanStatusesLh } from "./contracts.ts";
 import type { LhMessage } from "./native-messages.ts";
-import { newPlanBlockMessage } from "./native-messages.ts";
-import type { ToolResultMessage } from "@earendil-works/pi-ai";
+import { hasExplainFirst, newPlanBlockMessage } from "./native-messages.ts";
 
 /** The message part the chat renderer consumes (TeacherUIDataParts key
  *  "plan-block" — the SDK strips the `data-` prefix). Kept for the client
@@ -63,6 +62,11 @@ export function emittedPlanBlockCalls(messages: readonly LhMessage[]): Set<strin
 	return out;
 }
 
+function successfulPlan(m: LhMessage): m is Extract<LhMessage, { role: "toolResult" }> {
+	return m.role === "toolResult" && m.toolName === "plan_init" && !m.isError &&
+		(m.details as { ok?: unknown } | undefined)?.ok === true;
+}
+
 /**
  * The native emission seam (pure): ONE plan-block marker per TURN — for
  *  the turn's LAST successful plan_init call (a same-turn rewrite presents
@@ -82,14 +86,15 @@ export function planBlocksFor(
 	const emitted = emittedPlanBlockCalls(record);
 	let last: { toolCallId: string } | null = null;
 	for (const m of newMessages) {
-		if ((m as { role?: string }).role !== "toolResult") continue;
-		const result = m as ToolResultMessage & { id: string };
-		if (result.toolName !== "plan_init") continue;
-		const ok = (result.details as { ok?: unknown } | undefined)?.ok;
-		if (ok !== true) continue;
-		if (emitted.has(result.toolCallId)) continue;
-		last = { toolCallId: result.toolCallId };
+		if (!successfulPlan(m) || emitted.has(m.toolCallId)) continue;
+		last = m;
 	}
 	if (!last) return [];
+	// The Plan button reads the saved tool result. Keep the first explanation
+	// in view and preserve normal inline snapshots for later map rewrites.
+	if (hasExplainFirst(record)) {
+		const previous = record.filter(successfulPlan);
+		if (!previous.length || previous.some(m => m.toolCallId === last.toolCallId)) return [];
+	}
 	return [newPlanBlockMessage(last.toolCallId, snapshot(tree, transcript))];
 }

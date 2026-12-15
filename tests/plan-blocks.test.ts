@@ -11,7 +11,7 @@
 import assert from "node:assert";
 import test from "node:test";
 import type { PlanTree } from "../src/core/contracts.ts";
-import type { LhMessage } from "../src/core/native-messages.ts";
+import { newExplainFirstMessage, type LhMessage } from "../src/core/native-messages.ts";
 import { planBlocksFor } from "../src/core/plan-blocks.ts";
 import { projectView as projectNative } from "../src/core/view.ts";
 import type { PlanBlockData } from "../src/core/contracts.ts";
@@ -110,6 +110,22 @@ test("a successful plan_init turn gains ONE full block (all nodes, statuses from
 	assert.equal(data.nodes.length, 5);
 	assert.ok(data.nodes.every((n) => n.status === "upcoming"));
 	assert.equal(data.edges.length, 4);
+});
+
+test("explanation first keeps the opening map in Plan, including on replay, and shows later rewrites", () => {
+	const choice = newExplainFirstMessage(true);
+	const first = [
+		assistantWithCall("first", "plan_init", { tree: TREE }),
+		resultOf("first", "plan_init", { ok: true, tree: TREE }),
+	];
+	const record = [choice, ...first];
+	assert.equal(blocksOf(projectAfter([choice], first, TREE)).length, 0);
+	assert.equal(planBlocksFor(record, first, TREE, [...record, ...first]).length, 0);
+	const rewrite = [
+		assistantWithCall("update", "plan_init", { tree: TREE2 }),
+		resultOf("update", "plan_init", { ok: true, tree: TREE2 }),
+	];
+	assert.deepEqual(blocksOf(projectAfter(record, rewrite, TREE2)).map(b => b.nodes.length), [3]);
 });
 
 test("a FAILED plan_init gains nothing", () => {
