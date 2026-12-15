@@ -286,11 +286,14 @@ describe("learner record exports", () => {
 	});
 
 	for (const [kind, label] of [
-		["fenced code", "```python\r\nprint(2 + 2)\r\n```"],
+		["fenced code", "```python\r\nif True:\r\n\tprint(2 + 2)\r\n```"],
 		["table source", "| Step | Result |\n| --- | --- |\n| Add | 4 |"],
+		["single-cell table source", "Step\n:---:\nAdd"],
 		["list", "- First step\n- Second step"],
 		["heading", "## A method"],
 		["display math", "$$\nx^2 + y^2 = z^2\n$$"],
+		["tab-indented code", "\treturn 4;\n\treturn 9;"],
+		["space-and-tab-indented code", "   \tindented code example"],
 	] as const) {
 		it(`preserves ${kind} at the start of a marked option`, () => {
 			const md = exportSession([
@@ -309,10 +312,41 @@ describe("learner record exports", () => {
 			const list = children.find(node => node.type === "list");
 			assert.equal(list?.children.length, 2, "both options remain in the outer list");
 			const [annotation, ...content] = list!.children[0]!.children;
-			assert.equal(structure(content), structure(parse(label).children), "the label parses as it would on its own");
+			assert.equal(structure(content), structure(parse(label.replace(/\r\n?/g, "\n")).children), "the label parses as it would on its own");
 			assert.equal(structure(annotation), structure(parse("A. *(chosen)* *(correct)*").children[0]));
+			assert.match(md, /^- B\. Next option$/m);
 		});
 	}
+
+	it("keeps interior tab-indented code in a normally submitted option", () => {
+		const label = "Explanation.\n\n\treturn 4;\n\treturn 9;";
+		const input = { question: "Which?", options: [{ label, value: "code" }, { label: "Next option", value: "next" }] };
+		const q: QuestionData = {
+			id: "q1", kind: "ask", question: input.question, mode: "single-select",
+			...questionDisplayOptions(input.options, "ask", false, "q1"), createdAt: "2026-01-01",
+		};
+		const answer = buildAnswer(q, { values: ["code"] }, "ask_user_question");
+		assert.equal(answer.answers[0]?.label, label);
+		const md = exportSession([callMsg("a1", q.id, "ask_user_question", input), newAnswerResult(q.id, "ask_user_question", answer)]);
+		const list = fromMarkdown(md).children.find(node => node.type === "list");
+		const item = list?.children[answer.answers[0]!.index - 1];
+		assert.deepEqual(item?.children.map(node => node.type), ["paragraph", "code"]);
+		const [prose, code] = item!.children;
+		assert.ok(prose?.type === "paragraph" && prose.children.some(node => node.type === "text" && node.value === " Explanation."));
+		assert.ok(code?.type === "code");
+		assert.equal(code.value, "return 4;\nreturn 9;");
+	});
+
+	it("keeps inline-leading options as a compact list", () => {
+		const md = exportSession([result("r1", "q1", "quiz", {
+			questionText: "Which?", options: [{ index: 1, label: "**Formula**" }, { index: 2, label: "Next option" }],
+			optionOrder: { A: 1, B: 2 }, answers: [{ index: 1, label: "**Formula**" }], correctIndices: [1], correct: true,
+		})]);
+		const list = fromMarkdown(md).children.find(node => node.type === "list");
+		assert.equal(list?.spread, false);
+		assert.deepEqual(list?.children.map(item => item.children.map(node => node.type)), [["paragraph"], ["paragraph"]]);
+		assert.ok(md.includes("- A. *(chosen)* *(correct)* **Formula**\n- B. Next option"));
+	});
 
 	it("shows confidence including zero, without inventing confidence for old answers", () => {
 		const md = exportSession([
@@ -330,7 +364,7 @@ describe("learner record exports", () => {
 			answers: [{ index: 2, label: "Heavy object", value: "private-value" }],
 			correct: false,
 		})]);
-		assert.match(md, /- A\.\n\n  Neither\n- B\. \*\(chosen\)\*\n\n  Heavy object\n- C\.\n\n  Light object/);
+		assert.match(md, /- A\. Neither\n- B\. \*\(chosen\)\* Heavy object\n- C\. Light object/);
 		assert.doesNotMatch(md, /private-value/);
 	});
 
@@ -343,10 +377,10 @@ describe("learner record exports", () => {
 			result("r2", "p2", "quiz", { questionText: "Old?", options: [{ index: 1, label: "Old first" }, { index: 2, label: "Old second" }], answers: ["Old second"] }),
 			result("r3", "p3", "quiz", { questionText: "Older?", answers: ["No snapshot", { label: "Another choice" }] }),
 		]);
-		assert.match(md, /- \*\(chosen\)\*\n\n  First\n- Second\n- \*\(chosen\)\*\n\n  Third/);
-		assert.match(md, /- Old first\n- \*\(chosen\)\*\n\n  Old second/);
+		assert.match(md, /- \*\(chosen\)\* First\n- Second\n- \*\(chosen\)\* Third/);
+		assert.match(md, /- Old first\n- \*\(chosen\)\* Old second/);
 		assert.match(md, /\*\*Chosen options \(recorded text\):\*\*\n\n> No snapshot\n\n> Another choice/);
-		assert.doesNotMatch(md, /^- [A-Z]\.(?: |$)/m);
+		assert.doesNotMatch(md, /- [A-Z]\. /);
 	});
 
 	it("does not invent a choice when legacy labels are ambiguous or the learner didn't know", () => {
@@ -355,7 +389,7 @@ describe("learner record exports", () => {
 			result("r2", "q2", "quiz", { questionText: "Unknown?", options: [{ index: 1, label: "One" }, { index: 2, label: "Two" }], optionOrder: { A: 2, B: 1 }, answers: [], dontKnow: true, correct: false }),
 		]);
 		assert.match(md, /- Same\n- Same[\s\S]*\*\*Chosen options \(recorded text\):\*\*\n\n> Same/);
-		assert.match(md, /- A\.\n\n  One\n- B\.\n\n  Two[\s\S]*The learner did not know\./);
+		assert.match(md, /- A\. One\n- B\. Two[\s\S]*The learner did not know\./);
 		assert.doesNotMatch(md, /\*\(chosen\)\*|Confidence/);
 	});
 
@@ -379,13 +413,13 @@ describe("learner record exports", () => {
 			return [callMsg("a1", q.id, "ask_user_question", input), newAnswerResult(q.id, "ask_user_question", buildAnswer(q, request, "ask_user_question"))];
 		}
 		const duplicate = makeAnswer(false, { values: ["second"] });
-		assert.match(exportSession(duplicate), /- A\.\n\n  Same\n- B\. \*\(chosen\)\*\n\n  Same\n- C\.\n\n  A, B/);
+		assert.match(exportSession(duplicate), /- A\. Same\n- B\. \*\(chosen\)\* Same\n- C\. A, B/);
 		assert.equal(sessionMarkdown(duplicate, { anchors: false }), "### Question\n\n**Q:** Which?\n\nThe learner chose: Same");
 		const other = exportSession(makeAnswer(false, { other: "A, B" }));
-		assert.match(other, /- A\.\n\n  Same\n- B\.\n\n  Same\n- C\.\n\n  A, B\n\n\*\*Other:\*\*\n\n> A, B/);
+		assert.match(other, /- A\. Same\n- B\. Same\n- C\. A, B\n\n\*\*Other:\*\*\n\n> A, B/);
 		assert.doesNotMatch(other, /\*\(chosen\)\*/);
 		const multi = makeAnswer(true, { values: ["first", "third"], other: "A" });
-		assert.match(exportSession(multi), /- \*\(chosen\)\*\n\n  Same\n- Same\n- \*\(chosen\)\*\n\n  A, B\n\n\*\*Other:\*\*\n\n> A/);
+		assert.match(exportSession(multi), /- \*\(chosen\)\* Same\n- Same\n- \*\(chosen\)\* A, B\n\n\*\*Other:\*\*\n\n> A/);
 		assert.equal(sessionMarkdown(multi, { anchors: false }), "### Question\n\n**Q:** Which?\n\nThe learner chose: Same, A, B, A");
 	});
 
@@ -399,11 +433,11 @@ describe("learner record exports", () => {
 			const answer = newAnswerResult(q.id, tool, buildAnswer(q, { values: ["v"] }, tool));
 			const single = callMsg("a1", q.id, tool, args);
 			const multi = callMsg("a2", q.id, tool, { ...args, multiSelect: "true" });
-			const lines = q.options.map((o, i) => `- ${String.fromCharCode(65 + i)}.${o.value === "v" ? " *(chosen)*" : ""}\n\n  ${o.label}`).join("\n");
+			const lines = q.options.map((o, i) => `- ${String.fromCharCode(65 + i)}. ${o.value === "v" ? "*(chosen)* " : ""}${o.label}`).join("\n");
 			assert.ok(exportSession([single, answer, multi]).includes(lines));
-			assert.doesNotMatch(exportSession([multi, answer, single]), /^- [A-Z]\.(?: |$)/m);
-			assert.doesNotMatch(exportSession([answer, single]), /^- [A-Z]\.(?: |$)/m);
-			assert.doesNotMatch(exportSession([callMsg("wrong", q.id, "other_tool", args), answer, single]), /^- [A-Z]\.(?: |$)/m);
+			assert.doesNotMatch(exportSession([multi, answer, single]), /^- [A-Z]\. /m);
+			assert.doesNotMatch(exportSession([answer, single]), /^- [A-Z]\. /m);
+			assert.doesNotMatch(exportSession([callMsg("wrong", q.id, "other_tool", args), answer, single]), /^- [A-Z]\. /m);
 		});
 	}
 
@@ -411,7 +445,7 @@ describe("learner record exports", () => {
 		const md = exportSession([result("r1", "q1", "quiz", {
 			questionText: "Which?", options: [{ index: 1, label: "**Formula**\n\n```\nx = 1" }, { index: 2, label: "Next option" }], optionOrder: { A: 1, B: 2 }, answers: [{ index: 1, label: "**Formula**\n\n```\nx = 1" }], correct: true,
 		})]);
-		assert.match(md, /- A\. \*\(chosen\)\*\n\n  \*\*Formula\*\*\n  \n  ```\n  x = 1\n- B\.\n\n  Next option/);
+		assert.match(md, /- A\. \*\(chosen\)\* \*\*Formula\*\*\n  \n  ```\n  x = 1\n- B\. Next option/);
 		assert.equal(fromMarkdown(md).children.filter(node => node.type === "heading").length, 1);
 	});
 
@@ -469,15 +503,14 @@ describe("learner record exports", () => {
 			const answer = newAnswerResult(q.id, tool, buildAnswer(q, { values: ["m", "v"] }, tool));
 			const md = exportSession([call, answer]);
 			assert.equal(sessionMarkdown([call, answer], { anchors: false }), `### ${tool === "quiz" ? "Quiz" : "Probe"}\n\n**Q:** Which planets?\n\nThe learner answered incorrectly.`);
-			const entries: Record<string, string> = { m: "- *(chosen)*\n\n  Mercury", v: "- *(chosen)* *(correct)*\n\n  Venus", e: "- *(correct)*\n\n  Earth" };
-			assert.ok(md.includes(displayed.options.map(o => entries[o.value]).join("\n")));
+			assert.ok(md.includes(displayed.options.map(o => `- ${o.value !== "e" ? "*(chosen)* " : ""}${o.value !== "m" ? "*(correct)* " : ""}${o.label}`).join("\n")));
 			assert.match(md, /\*\*Explanation:\*\*\n\n> The displayed explanation\./);
 			assert.doesNotMatch(md, /Old snapshot explanation/);
 			assert.match(exportSession([answer]), /Old snapshot explanation\./);
 			const unknown = newAnswerResult(q.id, tool, buildAnswer(q, { dontKnow: true }, tool));
 			const unknownMd = exportSession([call, unknown]);
 			assert.match(unknownMd, /The learner did not know/);
-			assert.match(unknownMd, /\*\(correct\)\*\n\n  Venus/);
+			assert.match(unknownMd, /\*\(correct\)\* Venus/);
 			assert.match(unknownMd, /The displayed explanation/);
 			assert.doesNotMatch(unknownMd, /\*\(chosen\)\*|Confidence/);
 			// The card cannot mark a key from missing historical correctIndices,
@@ -529,7 +562,7 @@ describe("learner record exports", () => {
 		const args = { question: "Which?", options: [{ label: a, value: "a" }, { label: b, value: "b" }], correctAnswer: "a", explanation: a };
 		const call = callMsg("a1", "q1", "quiz", args);
 		const md = exportSession([call, result("r1", "q1", "quiz", { questionText: "Which?", options: [{ index: 1, label: brokenB }, { index: 2, label: a }], answers: [brokenB], correctIndices: [2], correct: false })]);
-		assert.ok(md.includes(`- A. *(chosen)*\n\n  ${b}\n- B. *(correct)*\n\n  ${a}`));
+		assert.ok(md.includes(`- A. *(chosen)* ${b}\n- B. *(correct)* ${a}`));
 		assert.ok(md.includes(`**Explanation:**\n\n> ${a}`));
 	});
 
@@ -543,7 +576,7 @@ describe("learner record exports", () => {
 		const answer = newAnswerResult("q1", "quiz", { kind: "quiz", questionText: brokenA, options: [{ index: 1, label: brokenB }, { index: 2, label: brokenA }],
 			answers: [{ index: 1, label: brokenB, value: "b" }], correct: false, correctIndices: [2], dontKnow: false, explanation: brokenA, confidence: 70, answeredAt: "2026-01-01" });
 		assert.ok(exportSession([call, answer]).includes(`**Q:** ${a}\n\n`));
-		assert.ok(exportSession([call, answer]).includes(`- A. *(chosen)*\n\n  ${b}\n- B. *(correct)*\n\n  ${a}`));
+		assert.ok(exportSession([call, answer]).includes(`- A. *(chosen)* ${b}\n- B. *(correct)* ${a}`));
 		assert.ok(exportSession([call, answer]).includes(`**Explanation:**\n\n> ${a}`));
 		assert.ok(exportSession([answer]).includes(`**Q:** ${brokenA}\n\n`));
 		assert.ok(exportSession([callMsg("bad", "q1", "quiz", { question: a }), answer]).includes(`**Q:** ${brokenA}\n\n`));
