@@ -364,7 +364,7 @@ async function compact(deps: CompactionDeps, chatId: string, announce: () => voi
 				},
 			],
 		};
-		deps.chatStore.saveMessages(chatId, next, turn);
+		deps.chatStore.saveMessages(chatId, next, { usage: turn });
 		// Notify-then-fetch: the record gained the marker (the client's
 		// dividers appear) and the status event ends the send gate.
 		emit("record-changed", { chatId });

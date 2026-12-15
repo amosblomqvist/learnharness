@@ -515,20 +515,6 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 			}
 			if (narrow) expandWindow?.();
 		},
-		/** Keep traversal entirely inside this split, including its host controls.
-		 * Background entries remain mounted but are never eligible candidates. */
-		cycleFocus(backwards: boolean) {
-			const current = region.ownerDocument.activeElement;
-			if (!region.contains(current) || !interaction.isElementEligible(current as HTMLElement)) return;
-			const candidates = Array.from(region.querySelectorAll<HTMLElement>("a[href], area[href], button, input, select, textarea, summary, iframe, audio[controls], video[controls], [contenteditable], [tabindex]"))
-				.filter(element => element.tabIndex >= 0 && interaction.isElementEligible(element))
-				.sort((a, b) => (a.tabIndex || Infinity) - (b.tabIndex || Infinity));
-			const index = candidates.indexOf(current as HTMLElement);
-			for (let step = 1; step <= candidates.length; step++) {
-				const next = index < 0 ? (backwards ? candidates.length - step : step - 1) : (index + (backwards ? -step : step) + candidates.length) % candidates.length;
-				if (focus(candidates[next] ?? null)) break;
-			}
-		},
 		cycleTab(backwards: boolean) {
 			const current = region.ownerDocument.activeElement;
 			if (!region.contains(current) || !interaction.isElementEligible(current as HTMLElement) || snapshot.entries.length < 2) return;
@@ -552,12 +538,9 @@ export function rightPanelOrigin(target: EventTarget | null): HTMLElement | null
 	return (target as Element | null)?.closest?.<HTMLElement>("[data-right-panel]") ?? null;
 }
 
-export function cycleRightPanel(target: EventTarget | null, backwards: boolean, tabs: boolean): void {
+export function cycleRightPanelTabs(target: EventTarget | null, backwards: boolean): void {
 	const root = rightPanelOrigin(target);
-	const state = root && regions.get(root);
-	if (!state || root.hidden || !(target as Element).closest || (target as Element).closest("[data-right-panel-entry][hidden]")) return;
-	if (tabs) state.cycleTab(backwards);
-	else state.cycleFocus(backwards);
+	if (root && !root.hidden && !(target as Element).closest("[data-right-panel-entry][hidden]")) regions.get(root)?.cycleTab(backwards);
 }
 
 export function closeFocusedRightPanel(target: EventTarget | null): boolean {
