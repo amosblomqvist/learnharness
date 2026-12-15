@@ -24,10 +24,14 @@ for (const [mode, selector, messages] of [
 	const rect = (left: number, top: number, width: number, height: number) => ({
 		x: left, y: top, left, top, width, height, right: left + width, bottom: top + height, toJSON() {},
 	});
-	let shell = rect(160, mode === "quiz" ? 55 : 470, 560, 600 - (mode === "quiz" ? 55 : 470));
+	const shellTop = mode === "quiz" ? 55 : 470;
+	let shell = rect(160, shellTop, 560, 600 - shellTop);
+	let entryRect = rect(500, 220, 26, 26);
 	const reports = new Map<(entries: ResizeObserverEntry[]) => void, Set<Element>>();
-	const f = await mountPluginChrome({}, <><KeyboardShortcuts /><Chat chatId="one" title="Synthetic lesson" kind={mode === "practice" ? "practice" : "teach"}
-		initialMessages={[...messages]} initialConfigured={false} /></>, {
+	const history = [...messages];
+	const view = (title: string) => <><KeyboardShortcuts /><Chat chatId="one" title={title} kind={mode === "practice" ? "practice" : "teach"}
+		initialMessages={history} initialConfigured={false} /></>;
+	const f = await mountPluginChrome({}, view("Synthetic lesson"), {
 		pathname: "/chat/one",
 		prepareDom(dom) {
 			const proto = dom.window.HTMLElement.prototype;
@@ -48,6 +52,7 @@ for (const [mode, selector, messages] of [
 			}
 			proto.getBoundingClientRect = function () {
 				if (this.matches(shellSelector)) return shell;
+				if (this.matches('[data-testid="side-conversation-button"]')) return entryRect;
 				if (this.firstElementChild?.matches('[data-testid="composer"]')) return rect(161, 500, 558, 100);
 				return original.call(this);
 			};
@@ -90,6 +95,8 @@ for (const [mode, selector, messages] of [
 		assert.equal(popover.style.width, mode === "composer" ? "558px" : "560px");
 		assert.ok(Number.parseFloat(popover.style.maxHeight) >= 150, "enough room above or overlapping the dock to use the editor");
 		if (mode === "quiz") {
+			const inset = window.innerHeight - Number.parseFloat(popover.style.bottom) - Number.parseFloat(popover.style.maxHeight);
+			assert.ok(inset >= 8, "the tall dock's editor has room without starting offscreen");
 			// Simulate a fold/reflow of the shell while the window and main column stay put.
 			field.focus();
 			const dock = f.document.querySelector(shellSelector)!;
@@ -101,6 +108,19 @@ for (const [mode, selector, messages] of [
 			assert.equal(popover.style.bottom, `${window.innerHeight - shell.top + 8}px`);
 			assert.equal(popover.style.left, "190px");
 			assert.equal(f.document.activeElement, field, "placement updates must not steal focus");
+		} else if (mode === "composer") {
+			const close = popover.querySelector<HTMLElement>('[aria-label="Close side conversation"]')!;
+			await f.click(close);
+			const entry = f.document.querySelector<HTMLElement>('[data-testid="side-conversation-button"]')!;
+			await f.click(entry);
+			const fromTranscript = f.document.querySelector<HTMLElement>('[data-testid="side-thread-popover"]')!;
+			const left = Number.parseFloat(fromTranscript.style.left);
+			// A Chat commit can move a visible transcript anchor without scrolling
+			// or resizing the main column. No synthetic browser event is sent.
+			entryRect = rect(560, 240, 26, 26);
+			await f.render(view("Updated lesson"));
+			assert.equal(f.document.querySelector('[data-testid="side-conversation-button"]'), entry);
+			assert.equal(Number.parseFloat(fromTranscript.style.left), left + 60);
 		}
 	} finally { await f.close(); }
 });
