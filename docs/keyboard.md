@@ -28,9 +28,10 @@ in-app cheat sheet. See [Getting started](getting-started.md) for setup.
 Surface-specific actions require their surface to be mounted. Bare shortcuts
 such as **?** and **F2** do not fire while typing; modifier shortcuts still do.
 
-In an active lesson, **Mod+J** opens the side-question editor above the composer,
-or above the question or practice dock that replaces it. If the dock leaves too
-little room above, the floating editor can overlap it to stay usable.
+In an active lesson, **Mod+J** opens the side-question editor. Reopening remembers
+your last Pin or Unpin choice in browser storage; quitting the desktop app clears
+that choice. When floating, the editor opens above the composer or the question
+or practice dock that replaces it, overlapping the dock if space is tight.
 
 In an active chat, **Mod+Y** also toggles Why from the composer. **Mod+Shift+Z**
 redoes a composer edit. Rebinding Why frees **Mod+Y** for composer redo.
