@@ -167,6 +167,9 @@ export interface CapturedSelection {
 	viewport: Element;
 	messageId: string;
 	range: Range;
+	/** Only rich reconstruction consults the original selection before the
+	 * legacy projection tightens it past excluded content at the ends. */
+	originalRange?: Range;
 	selector: TextSelector;
 }
 
@@ -256,7 +259,7 @@ export function captureSelection(viewport: Element, selection: Selection | null)
 	const tight = range.cloneRange();
 	if (first.atomic) tight.setStartBefore(first.node); else tight.setStart(start.node, start.offset);
 	if (last.atomic) tight.setEndAfter(last.node); else tight.setEnd(end.node, end.offset);
-	return { viewport, messageId, range: tight, selector };
+	return { viewport, messageId, range: tight, originalRange: range, selector };
 }
 
 type SelectedContent = { node: Node; value: string } & (
@@ -265,16 +268,47 @@ type SelectedContent = { node: Node; value: string } & (
 
 const RICH_NON_CONTENT = `${SOURCE_NON_CONTENT}, img, iframe, object, embed, video, audio, source, [data-streamdown="code-block-header"]`;
 
-/** Rich reconstruction must not turn nonvisible DOM into visible prose.
- * Include screen-reader-only clipping (e.g. Streamdown's footnote heading),
- * but not ordinary text outside the scroll viewport. */
-export function excludesSelectionMarkdown(element: Element): boolean {
-	if (element.matches(RICH_NON_CONTENT)) return true;
+// The UA hides every direct child of a closed details except its first
+// summary element. Descendants can still report visible computed styles.
+function isClosedDetailsBody(node: Node): boolean {
+	const parent = node.parentElement;
+	return !!parent?.matches("details:not([open])") && parent.querySelector(":scope > summary") !== node;
+}
+
+/** Recognize hidden styles, including Streamdown's screen-reader clipping,
+ * without mistaking offscreen scroller content for hidden text. */
+function isHiddenForSelectionMarkdown(element: Element): boolean {
 	const style = element.ownerDocument.defaultView?.getComputedStyle(element);
 	return !!style && (style.userSelect === "none" || style.display === "none" ||
 		style.visibility === "hidden" || style.visibility === "collapse" ||
 		style.opacity === "0" || style.contentVisibility === "hidden" ||
 		style.clipPath === "inset(50%)" || style.clip === "rect(0px, 0px, 0px, 0px)");
+}
+
+export function excludesSelectionMarkdown(element: Element): boolean {
+	return element.matches(RICH_NON_CONTENT) || isClosedDetailsBody(element) || isHiddenForSelectionMarkdown(element);
+}
+
+/** Native Streamdown link safety renders a label as a button. It is not in
+ * the legacy quote, so a selected label cannot claim a rich match either.
+ * Check text slices, not whether the Range touches the button element. */
+function selectsUnprojectedLink(sources: Element[], selected: TextChunk[], range: Range): boolean {
+	const atomic = selected.filter(chunk => chunk.atomic);
+	for (const source of sources) {
+		for (const link of source.querySelectorAll('button[data-streamdown="link"]')) {
+			if (!range.intersectsNode(link) || atomic.some(chunk => chunk.node.contains(link))) continue;
+			const walker = link.ownerDocument.createTreeWalker(link, 4 /* SHOW_TEXT */);
+			for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+				if (!selectableSlice({ node: text, start: 0, end: (text as Text).length }, range, true)) continue;
+				let node: Node | null = text;
+				for (; node; node = node.parentElement) {
+					if (isClosedDetailsBody(node) || (node.nodeType === 1 && isHiddenForSelectionMarkdown(node as Element))) break;
+				}
+				if (!node) return true;
+			}
+		}
+	}
+	return false;
 }
 
 /** The rich serializer uses the same content and boundaries as the quote.
@@ -289,14 +323,14 @@ export function selectedContent(capture: CapturedSelection): { sources: Element[
 	if (chunks.indexOf(last) - chunks.indexOf(first) + 1 !== selected.length) return null;
 	// Validate the projected chunks themselves, not all DOM inside their
 	// range. In particular, formula/block internals are not projected chunks.
-	const checked = new Set<Element>();
-	for (const { node } of selected) {
-		for (let element = node.nodeType === 1 ? node as Element : node.parentElement;
-			element && !checked.has(element); element = element.parentElement) {
-			if (excludesSelectionMarkdown(element)) return null;
-			checked.add(element);
+	const checked = new Set<Node>();
+	for (const chunk of selected) {
+		for (let node: Node | null = chunk.node; node && !checked.has(node); node = node.parentElement) {
+			if (node.nodeType === 1 ? excludesSelectionMarkdown(node as Element) : isClosedDetailsBody(node)) return null;
+			checked.add(node);
 		}
 	}
+	if (selectsUnprojectedLink(sources, selected, capture.originalRange ?? capture.range)) return null;
 	return { sources, parts: selected.map(chunk => {
 		const { node } = chunk;
 		if (chunk.atomic === "markdown-block") return { node, kind: "markdown-block", value: text.slice(chunk.start, chunk.end) };

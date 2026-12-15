@@ -124,7 +124,11 @@ export function selectedHtmlToMarkdown(root: HTMLElement): string {
 	checkInlineBoundaries(root);
 	const converter = new TurndownService({ headingStyle: "atx", codeBlockStyle: "fenced", bulletListMarker: "-", emDelimiter: "*", preformattedCode: true });
 	const escape = converter.escape.bind(converter);
-	converter.escape = text => escape(text).replace(/&(?=(?:#\d+|#x[\da-f]+|[a-z][\da-z]+);)/gi, "&amp;").replace(/[$~<|]/g, character => "\\" + character);
+	converter.escape = text => escape(text)
+		.replace(/&(?=(?:#\d+|#x[\da-f]+|[a-z][\da-z]+);)/gi, "&amp;")
+		.replace(/[$~<|]/g, character => "\\" + character)
+		// Turndown escapes the period form, but CommonMark also accepts 7).
+		.replace(/^( {0,3}\d{1,9})\)(?=[ \t]|$)/gm, "$1\\)");
 	converter.addRule("label-only", { filter: "a", replacement: content => content });
 	converter.addRule("omit-image", { filter: "img", replacement: () => "" });
 	converter.addRule("atomic-markdown", {

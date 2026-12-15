@@ -33,10 +33,13 @@ try {
   const copiedRichPassage = richPassage.replace(/^([45]\.) /gm, "$1  ");
   const footnote = "This has a footnote[^one].\n\n[^one]: Visible footnote paragraph.";
   const footnoteQuote = "This has a footnote.\nFootnotes\nVisible footnote paragraph.";
+  const details = "Detail start.\n\n<details><summary>Visible summary</summary><p>Closed detail text</p></details>\n\nDetail end.";
+  const orderedProse = String.raw`7\) literal prose`;
+  const labeledLink = "Link start [visible **bold** label](https://example.test/private) link end.";
   for (const [id, kind] of [["chat_notes_teach", "teach"], ["chat_notes_practice", "practice"]]) {
     fs.writeFileSync(path.join(data, "chats", `${id}.json`), JSON.stringify({ version: 1, id, kind, title: `Notes ${kind}`, createdAt: at, updatedAt: at, tree: { nodes: [], edges: [], version: 1 }, messages: [
       { id: "u", role: "user", content: "Synthetic lesson", timestamp: 1 },
-      { id: "a", role: "assistant", api: "openai-completions", provider: "custom", model: "synthetic", usage, stopReason: "stop", timestamp: 2, content: [{ type: "text", text: `${richPassage}\n\n${passage}\n\n${footnote}` }] },
+      { id: "a", role: "assistant", api: "openai-completions", provider: "custom", model: "synthetic", usage, stopReason: "stop", timestamp: 2, content: [{ type: "text", text: [richPassage, passage, details, orderedProse, labeledLink, footnote].join("\n\n") }] },
     ] }));
   }
   const teach = path.join(notesData, "chat_notes_teach.md"), practice = path.join(notesData, "chat_notes_practice.md");
@@ -243,10 +246,11 @@ try {
   await click(close);
   const edited = `${source} Pasted学`;
   await saved(teach, edited);
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     const heading = [...document.querySelectorAll('[data-source-message-id] h2')].find(h => h.textContent === "Reusable notes");
     const source = heading.closest('[data-source-message-id]');
-    heading.scrollIntoView({ block: "center" });
+    heading.scrollIntoView({ block: "center", behavior: "instant" });
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const last = [...source.querySelectorAll('li')].find(item => item.textContent === "Second item");
     const range = document.createRange(); range.setStart(heading.firstChild, 0); range.setEndAfter(last);
     const selected = getSelection(); selected.removeAllRanges(); selected.addRange(range);
@@ -256,12 +260,13 @@ try {
   await (await visible(addAction)).click();
   const afterRich = `${edited}\n\n${copiedRichPassage}`;
   await saved(teach, afterRich);
-  const clip = await page.evaluate(() => {
+  const clip = await page.evaluate(async () => {
     const heading = document.querySelector('[data-source-message-id] h2.sr-only');
     const source = heading.closest('[data-source-message-id]');
     const start = [...source.querySelectorAll('p')].find(p => p.textContent.startsWith('This has a footnote'));
     const end = [...source.querySelectorAll('li p')].find(p => p.textContent.startsWith('Visible footnote paragraph.'));
-    start.scrollIntoView({ block: "center" });
+    start.scrollIntoView({ block: "center", behavior: "instant" });
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const range = document.createRange(); range.setStart(start.firstChild, 0); range.setEnd(end.firstChild, 'Visible footnote paragraph.'.length);
     const selected = getSelection(); selected.removeAllRanges(); selected.addRange(range);
     start.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
@@ -271,8 +276,33 @@ try {
   await (await visible(addAction)).click();
   const afterFootnote = `${afterRich}\n\n${footnoteQuote}`;
   await saved(teach, afterFootnote);
-  await page.evaluate(passage => {
+  let afterReviewedPassages = afterFootnote;
+  for (const [startText, endText, expected] of [
+    ["Detail start.", "Detail end.", "Detail start.\nVisible summary\nClosed detail text\nDetail end."],
+    ["7) literal prose", null, orderedProse],
+    ["Link start", null, "Link start  link end."],
+  ]) {
+    await page.evaluate(async ({ startText, endText }) => {
+      const paragraphs = [...document.querySelectorAll('[data-source-message-id] p')];
+      const start = paragraphs.find(p => p.textContent.startsWith(startText));
+      start.scrollIntoView({ block: "center", behavior: "instant" });
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const range = document.createRange();
+      if (endText) {
+        const end = paragraphs.find(p => p.textContent === endText);
+        range.setStart(start.firstChild, 0); range.setEnd(end.firstChild, endText.length);
+      } else range.selectNodeContents(start);
+      const selected = getSelection(); selected.removeAllRanges(); selected.addRange(range);
+      start.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    }, { startText, endText });
+    await (await visible(addAction)).click();
+    afterReviewedPassages += `\n\n${expected}`;
+    await saved(teach, afterReviewedPassages);
+  }
+  await page.evaluate(async passage => {
     const para = [...document.querySelectorAll('p')].find(p => p.textContent === passage);
+    para.scrollIntoView({ block: "center", behavior: "instant" });
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const range = document.createRange(); range.selectNodeContents(para);
     const selected = getSelection(); selected.removeAllRanges(); selected.addRange(range);
     para.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
@@ -280,7 +310,7 @@ try {
   const addToNotes = await visible(addAction);
   assert.deepEqual(await addToNotes.evaluate(svgPaths), notebookPen, "Add to Notes uses the same icon");
   await addToNotes.click();
-  const afterSelections = `${afterFootnote}\n\n${passage}`;
+  const afterSelections = `${afterReviewedPassages}\n\n${passage}`;
   await saved(teach, afterSelections);
   assert.equal(await page.$(edit), null, "selection action should not open Notes");
 
