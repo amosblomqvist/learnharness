@@ -28,6 +28,11 @@ describe("selectedHtmlToMarkdown", () => {
 		assert.equal(markdown, "***Teil*** Quelle ~~alt~~");
 	});
 
+	it("escapes a prose run split across nested transparent wrappers and link labels", () => {
+		const markdown = convert('<p>Split: &amp;<span><a href="https://example.test">#41;</a></span></p><p><span>7</span><span>)</span> literal prose.</p>');
+		assert.equal(markdown, "Split: &#38;#41;\n\n7&#41; literal prose.");
+	});
+
 	it("keeps a selected ordered list's numbering and nested bullets", () => {
 		const [list] = read(convert('<ol start="4"><li>Vierter<ul><li><em>Unterpunkt</em></li></ul></li><li>Fünfter</li></ol>'));
 		assert.ok(list?.type === "list" && list.ordered);
@@ -66,6 +71,11 @@ describe("selectedHtmlToMarkdown", () => {
 		assert.ok(code?.type === "code");
 		assert.equal(code.lang, "javascript");
 		assert.equal(code.value, source);
+	});
+
+	it("retains Streamdown code-line wrappers instead of joining their text", () => {
+		const markdown = convert('<pre><code data-selection-lines=""><span><span>&amp;</span><span>#41;</span></span><span>\n</span><span>7) literal code</span></code></pre>');
+		assert.equal(markdown, "```\n&#41;\n\n7) literal code\n```");
 	});
 
 	it("does not escape inline code as prose", () => {

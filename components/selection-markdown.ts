@@ -118,9 +118,25 @@ function checkInlineBoundaries(root: HTMLElement): void {
 	visit(root);
 }
 
+/** Sanitization represents unsupported wrappers as spans; anchors likewise
+ * contribute only their labels. Remove those wrappers before escaping so
+ * characters Turndown would join (e.g. & and #41;) are escaped together. */
+function coalesceProseRuns(root: HTMLElement): void {
+	const visit = (parent: Element) => {
+		for (const child of Array.from(parent.children)) {
+			// These subtrees carry literal source or internal converter markers.
+			if (child.matches("pre, code, [data-selection-markdown], [data-selection-tex], [data-selection-task]")) continue;
+			visit(child);
+			if (child.matches("span, a")) child.replaceWith(...child.childNodes);
+		}
+	};
+	visit(root);
+	root.normalize();
+}
+
 /** Convert a sanitized selection with the project's existing converter. */
 export function selectedHtmlToMarkdown(root: HTMLElement): string {
-	root.normalize(); // Escaping must see adjacent text nodes as one run.
+	coalesceProseRuns(root);
 	checkInlineBoundaries(root);
 	const converter = new TurndownService({ headingStyle: "atx", codeBlockStyle: "fenced", bulletListMarker: "-", emDelimiter: "*", preformattedCode: true });
 	const escape = converter.escape.bind(converter);

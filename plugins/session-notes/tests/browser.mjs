@@ -37,7 +37,7 @@ try {
   // Both the legacy Turndown punctuation escapes and the selection-specific
   // escapes must paint as literal characters when the Notes line is inactive.
   const escapeCases = [
-    ["7) literal prose", "7&#41; literal prose"],
+    ["7) literal prose", "7&#41; literal prose", String.raw`7\) literal prose`],
     ["8. literal period", "8&#46; literal period"],
     ["- literal dash", "&#45; literal dash"],
     ["+ literal plus", "&#43; literal plus"],
@@ -47,14 +47,20 @@ try {
     ["~~~ literal tilde fence", "&#126;&#126;&#126; literal tilde fence"],
     ["Marks: `ticks` *stars* _underscores_ [brackets] and $ < ~", "Marks: &#96;ticks&#96; &#42;stars&#42; &#95;underscores&#95; &#91;brackets&#93; and &#36; &#60; &#126;"],
     ["| Key |\n| --- |\n| Value |", "&#124; Key &#124;  \n&#124; --- &#124;  \n&#124; Value &#124;"],
+    ["Split: &#41; and &amp;.", "Split: &#38;#41; and &#38;amp;.", "Split: &amp;<span>#41;</span> and &amp;<span>amp;</span>."],
+    ["7) split-marker literal prose.", "7&#41; split-marker literal prose.", "7<span>)</span> split-marker literal prose."],
+    ["Format keeps nested bold, nested stress and nested() code.",
+      "Format keeps **nested bold**, *nested stress* and `nested()` code.",
+      "Format <span>keeps <strong><span>nested bold</span></strong></span>, *<span>nested stress</span>* and <span><code>nested()</code></span> code."],
     [String.raw`Escapes: \[x\], \(y\), &copy; &#42; &#x2a;`, "Escapes: &#92;&#91;x&#92;&#93;, &#92;(y&#92;), &#38;copy; &#38;#42; &#38;#x2a;"],
   ];
   const escapedProse = escapeCases.map(([, markdown]) => markdown).join("\n\n");
+  const nativeProse = escapeCases.map(([, markdown, source = markdown]) => source).join("\n\n");
   const labeledLink = "Link start [visible **bold** label](https://example.test/private) link end.";
   for (const [id, kind] of [["chat_notes_teach", "teach"], ["chat_notes_practice", "practice"]]) {
     fs.writeFileSync(path.join(data, "chats", `${id}.json`), JSON.stringify({ version: 1, id, kind, title: `Notes ${kind}`, createdAt: at, updatedAt: at, tree: { nodes: [], edges: [], version: 1 }, messages: [
       { id: "u", role: "user", content: "Synthetic lesson", timestamp: 1 },
-      { id: "a", role: "assistant", api: "openai-completions", provider: "custom", model: "synthetic", usage, stopReason: "stop", timestamp: 2, content: [{ type: "text", text: [richPassage, passage, details, escapedProse.replace("7&#41;", String.raw`7\)`), labeledLink, footnote].join("\n\n") }] },
+      { id: "a", role: "assistant", api: "openai-completions", provider: "custom", model: "synthetic", usage, stopReason: "stop", timestamp: 2, content: [{ type: "text", text: [richPassage, passage, details, nativeProse, labeledLink, footnote].join("\n\n") }] },
     ] }));
   }
   const teach = path.join(notesData, "chat_notes_teach.md"), practice = path.join(notesData, "chat_notes_practice.md");
@@ -365,6 +371,11 @@ try {
   }
   assert.equal(await page.$eval(edit, editor => editor.contains(document.activeElement)), false);
   assert.deepEqual(literalLines.filter(line => !painted.includes(line)), [], `Unfocused Notes lines: ${JSON.stringify(painted)}`);
+  const formatted = await page.$$eval(`${edit} .cm-line`, lines => {
+    const line = lines.find(line => line.innerText.startsWith("Format keeps nested bold"));
+    return [...line.querySelectorAll('strong, em, code')].map(mark => [mark.localName, mark.textContent]);
+  });
+  assert.deepEqual(formatted, [["strong", "nested bold"], ["em", "nested stress"], ["code", "nested()"]]);
   await click('[data-session-id="chat_notes_practice"]'); await page.waitForFunction(() => location.pathname.endsWith("_practice"));
   const slowRead = pauseNextRead();
   await click(action);
