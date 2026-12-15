@@ -14,10 +14,11 @@ function isThinkingPart(part: LhViewPart): boolean {
 	);
 }
 
-export function AssistantTranscriptParts({ parts, activeMarkdownPartId, hasStepBoundary, renderPart }: {
+export function AssistantTranscriptParts({ parts, activeMarkdownPartId, hasStepBoundary, renderStepAnchor, renderPart }: {
 	parts: readonly LhViewPart[];
 	activeMarkdownPartId?: string;
 	hasStepBoundary: (index: number) => boolean;
+	renderStepAnchor?: (sourceMessageId: string) => ReactNode;
 	renderPart: (part: LhViewPart, index: number) => ReactNode;
 }) {
 	let lastThinkingIndex = -1;
@@ -45,8 +46,17 @@ export function AssistantTranscriptParts({ parts, activeMarkdownPartId, hasStepB
 				: <ToolPartRenderer key={nextIndex} part={next} />);
 		}
 
+		// Fold internal dividers, not their navigation targets. Keep these
+		// anchors outside the disclosure so they work while it is closed.
+		const anchors: ReactNode[] = [];
+		for (let i = index + 1; i < lastThinkingIndex; i++) {
+			const step = parts[i]!;
+			if (step.type === "step-start" && step.sourceMessageId) anchors.push(renderStepAnchor?.(step.sourceMessageId));
+		}
+
 		return (
 			<Reasoning key={`thinking-${index}`} isStreaming={isStreaming} className="mb-2">
+				{anchors}
 				<ReasoningTrigger />
 				<ReasoningContent>{steps}</ReasoningContent>
 			</Reasoning>

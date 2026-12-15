@@ -2,7 +2,7 @@
 
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, CornerDownLeft, GripVertical, MessageCircleQuestion, Mic, Pin, PinOff, Square } from "lucide-react";
-import { actionForBinding, ANTIGRAVITY_PROVIDER, collectCitations, eventBinding, isAntigravitySideContinuationUnavailable, SIDE_QUOTE_MAX_CHARS, SIDE_QUESTION_MAX_CHARS, type TextSelector, type TutorCitation } from "@/src/core";
+import { actionForBinding, collectCitations, eventBinding, isAntigravitySideContinuationUnavailable, SIDE_QUOTE_MAX_CHARS, SIDE_QUESTION_MAX_CHARS, type TextSelector, type TutorCitation } from "@/src/core";
 import { rmsToMeter, type DictationPhase } from "./dictation";
 import { CitationActionsContext } from "./citation-chip";
 import { MessageResponse } from "./ai-elements/message";
@@ -110,8 +110,6 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 		if (await onAsk(sent) && (readDraft?.() ?? draftRef.current) === sent) changeDraft("");
 	};
 	const last = state.messages.at(-1);
-	const latestAssistant = state.messages.findLast(message => message.role === "assistant");
-	const continuationUnavailable = latestAssistant?.model?.startsWith(`${ANTIGRAVITY_PROVIDER}:`) && isAntigravitySideContinuationUnavailable(latestAssistant.error);
 	return (
 		<div className="flex min-h-0 flex-1 flex-col gap-3" data-testid="side-thread" onKeyDown={(event) => {
 				if (!isInteractionScopeEligible(event.currentTarget, controller)) return;
@@ -140,16 +138,16 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 						{message.quotes?.map((quote, index) => <Passage key={index} text={quote} citation={collectCitations(message.quoteCitations?.[index] ?? "")[0]?.citation} />)}
 						{message.role === "user" ? <p className="whitespace-pre-wrap font-medium">{message.text}</p> : <MessageResponse>{message.text}</MessageResponse>}
 						{message.stopped && <span className="font-ui text-xs text-muted-foreground">Stopped</span>}
-						{message.error && <span role="alert" className="text-xs text-destructive">{message.error}</span>}
+						{message.error && <span role="alert" className="text-xs text-destructive">{isAntigravitySideContinuationUnavailable(message.error)
+							? "This answer could not be linked to a reusable Antigravity session."
+							: message.error}</span>}
 					</div>
 				))}
 				{state.answering && <div data-testid="side-streaming-answer" className="text-sm">
 					{state.streamText ? <MessageResponse streaming>{state.streamText}</MessageResponse> : <BrailleSpinner label="Answering" />}
 				</div>}
 				{state.error && <p role="alert" className="text-xs text-destructive">{state.error}</p>}
-				{!state.answering && continuationUnavailable ? (
-					<p className="font-ui text-xs text-muted-foreground">Refresh the model catalog and reload this side conversation, or switch to another model.</p>
-				) : !state.answering && (last?.role === "user" || (last?.role === "assistant" && last.error !== undefined)) && (
+				{!state.answering && (last?.role === "user" || (last?.role === "assistant" && last.error !== undefined)) && (
 					<button type="button" className="self-start font-ui text-xs text-muted-foreground hover:text-foreground" onClick={() => void onAsk("", true)}>Retry answer</button>
 				)}
 			</div>

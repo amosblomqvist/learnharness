@@ -79,6 +79,7 @@ describe("chat server render (React development build)", () => {
 			] },
 			{ id: "read-result", role: "toolResult", toolCallId: "read-fixture", toolName: "read",
 				content: [{ type: "text", text: "Fixture notes" }], details: null, isError: false, timestamp: 2 },
+			{ ...assistant, id: "inner", content: [{ type: "thinking", thinking: "Intermediate step" }] },
 			{ ...assistant, id: "second", content: [
 				{ type: "thinking", thinking: "After reading" },
 				{ type: "text", text: "Visible explanation" },
@@ -89,6 +90,10 @@ describe("chat server render (React development build)", () => {
 		const triggers = [...document.querySelectorAll("button")].filter(button => button.textContent === "AGENT’S THINKING");
 		assert.deepEqual(triggers.map(button => button.getAttribute("aria-expanded")), ["false", "false"]);
 		assert.equal(document.querySelector('[data-testid="tool-call-card"]'), null);
+		for (const id of ["first", "inner", "second", "third"]) {
+			assert.equal(document.querySelectorAll(`#message-${id}`).length, 1, "every step keeps one navigation target");
+		}
+		assert.ok(document.querySelector("#message-second.lh-source-passage"), "prose owns the jump when present");
 		const labelPositions = [...html.matchAll(/AGENT’S THINKING/g)].map(match => match.index);
 		const explanation = html.indexOf("Visible explanation");
 		assert.ok(labelPositions[0]! < explanation && explanation < labelPositions[1]!);
