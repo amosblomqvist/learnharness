@@ -124,23 +124,48 @@ test("Retrying replaces a plain live tool trace without introducing a divider", 
 	});
 });
 
-test("an empty Thinking row already has its divider when the first token arrives", async () => {
+for (const previous of ["plain tool", "prose"] as const) {
+	test(`an empty Thinking row after ${previous} has the same divider as the plain tool that replaces it`, async () => {
+		const history = previous === "plain tool" ? settledTool : [{ ...fauxAssistantMessage("Fixture prose"), id: "earlier-prose" }];
+		const separators = previous === "plain tool" ? 0 : 1;
+		await withStreamingTranscript(history, async (document, emit) => {
+			const read = toolStep("read");
+			const placeholder = '[data-slot="collapsible-trigger"]';
+			await emit({ type: "message_start", message: { ...read, content: [] } });
+			assert.match(document.querySelector(placeholder)?.textContent ?? "", /Thinking/);
+			assert.equal(countDividers(document), separators, "while the Thinking row is empty");
+			await emit({ type: "message_update", message: read });
+			assert.equal(document.querySelector(placeholder), null);
+			assert.ok(document.querySelector('[data-testid="live-tool-card"][data-tool="read"]'));
+			assert.equal(countDividers(document), separators, "when the tool replaces the placeholder");
+			await emit({ type: "message_end", message: read });
+			await emit(reportExecution("read", false));
+			assert.ok(document.querySelector('[data-testid="tool-call-card"][data-tool="read"]'));
+			assert.equal(countDividers(document), separators, "after the tool finishes");
+		});
+	});
+}
+
+test("a divider appears once real thinking arrives after a plain tool", async () => {
 	await withStreamingTranscript(settledTool, async (document, emit) => {
 		const empty = { ...fauxAssistantMessage([]), id: "thinking" };
 		await emit({ type: "message_start", message: empty });
 		assert.match(document.querySelector('[data-slot="collapsible-trigger"]')?.textContent ?? "", /Thinking/);
-		assert.equal(countDividers(document), 1, "while the Thinking row is empty");
-		await emit({ type: "message_update", message: { ...empty, content: [fauxThinking("First thought")] } });
+		assert.equal(countDividers(document), 0, "while the Thinking row is empty");
+		const thought = { ...empty, content: [fauxThinking("First thought")] };
+		await emit({ type: "message_update", message: thought });
 		assert.equal(countDividers(document), 1, "after the first thinking token");
+		await emit({ type: "message_end", message: thought });
+		assert.equal(countDividers(document), 1, "after the reasoning finishes");
 	});
 });
 
-test("an empty prose passage already has its divider when the first token arrives", async () => {
+test("a blank text part does not draw a divider until prose arrives", async () => {
 	await withStreamingTranscript(settledTool, async (document, emit) => {
 		const empty = { ...fauxAssistantMessage([fauxText("")]), id: "prose" };
 		await emit({ type: "message_start", message: empty });
-		assert.ok(sourceElements(document, empty.id)[0], "the empty passage still renders a transcript row");
-		assert.equal(countDividers(document), 1, "while the prose row is empty");
+		assert.ok(sourceElements(document, empty.id)[0], "the source passage anchor is already present");
+		assert.equal(countDividers(document), 0, "while the prose row is empty");
 		await emit({ type: "message_update", message: { ...empty, content: [fauxText("First prose token")] } });
 		assert.equal(readSourceText(sourceElements(document, empty.id)).text, "First prose token");
 		assert.equal(countDividers(document), 1, "after the first prose token");

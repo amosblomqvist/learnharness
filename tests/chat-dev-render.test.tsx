@@ -70,6 +70,13 @@ describe("chat server render (React development build)", () => {
 		for (const tool of tools) assert.ok(html.includes(`<span id="${messageAnchorId(tool)}"></span>`), `step anchor for ${tool}`);
 	});
 
+	it("skips a settled blank text block between plain tool calls", () => {
+		const html = renderChat([
+			...toolStep("ls"), prose("blank", " \n"), ...toolStep("read"),
+		]);
+		assert.deepEqual(stepsInOrder(html), ["ls", "read"]);
+	});
+
 	it("keeps actual reasoning separate and skips the hidden plan call", () => {
 		const html = renderChat([
 			...toolStep("query_sessions"), ...toolStep("plan_init"), ...toolStep("grep_sessions"),

@@ -1801,15 +1801,17 @@ export function Chat({
 					return rendered(
 						<div key={part.id || pi} id={jumpId ? messageAnchorId(jumpId) : undefined} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
 							<MessageResponse streaming={streamingMarkdown}>{part.text}</MessageResponse>
-						</div>,
+						</div>, part.text?.trim() ? "visible" : "hidden",
 					);
 				}
 				case "reasoning":
+					// The empty Thinking indicator should not split a plain tool run
+					// before the first tool arrives. Real thinking still breaks it.
 					return rendered(
 						<Reasoning key={pi} isStreaming={streamingMarkdown} className="mb-2">
 							<ReasoningTrigger />
 							<ReasoningContent>{part.text ?? ""}</ReasoningContent>
-						</Reasoning>,
+						</Reasoning>, part.text?.trim() ? "visible" : "plain-tool",
 					);
 				case "step-start":
 					return rendered(null, teach === pi ? "teach" : entries?.get(pi) ? "side-entry" : "step");
