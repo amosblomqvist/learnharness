@@ -34,12 +34,27 @@ try {
   const footnote = "This has a footnote[^one].\n\n[^one]: Visible footnote paragraph.";
   const footnoteQuote = "This has a footnote.\nFootnotes\nVisible footnote paragraph.";
   const details = "Detail start.\n\n<details><summary>Visible summary</summary><p>Closed detail text</p></details>\n\nDetail end.";
-  const orderedProse = String.raw`7\) literal prose`;
+  // Both the legacy Turndown punctuation escapes and the selection-specific
+  // escapes must paint as literal characters when the Notes line is inactive.
+  const escapeCases = [
+    ["7) literal prose", "7&#41; literal prose"],
+    ["8. literal period", "8&#46; literal period"],
+    ["- literal dash", "&#45; literal dash"],
+    ["+ literal plus", "&#43; literal plus"],
+    ["= literal equals", "&#61; literal equals"],
+    ["# literal hash", "&#35; literal hash"],
+    ["> literal quote", "&#62; literal quote"],
+    ["~~~ literal tilde fence", "&#126;&#126;&#126; literal tilde fence"],
+    ["Marks: `ticks` *stars* _underscores_ [brackets] and $ < ~", "Marks: &#96;ticks&#96; &#42;stars&#42; &#95;underscores&#95; &#91;brackets&#93; and &#36; &#60; &#126;"],
+    ["| Key |\n| --- |\n| Value |", "&#124; Key &#124;  \n&#124; --- &#124;  \n&#124; Value &#124;"],
+    [String.raw`Escapes: \[x\], \(y\), &copy; &#42; &#x2a;`, "Escapes: &#92;&#91;x&#92;&#93;, &#92;(y&#92;), &#38;copy; &#38;#42; &#38;#x2a;"],
+  ];
+  const escapedProse = escapeCases.map(([, markdown]) => markdown).join("\n\n");
   const labeledLink = "Link start [visible **bold** label](https://example.test/private) link end.";
   for (const [id, kind] of [["chat_notes_teach", "teach"], ["chat_notes_practice", "practice"]]) {
     fs.writeFileSync(path.join(data, "chats", `${id}.json`), JSON.stringify({ version: 1, id, kind, title: `Notes ${kind}`, createdAt: at, updatedAt: at, tree: { nodes: [], edges: [], version: 1 }, messages: [
       { id: "u", role: "user", content: "Synthetic lesson", timestamp: 1 },
-      { id: "a", role: "assistant", api: "openai-completions", provider: "custom", model: "synthetic", usage, stopReason: "stop", timestamp: 2, content: [{ type: "text", text: [richPassage, passage, details, orderedProse, labeledLink, footnote].join("\n\n") }] },
+      { id: "a", role: "assistant", api: "openai-completions", provider: "custom", model: "synthetic", usage, stopReason: "stop", timestamp: 2, content: [{ type: "text", text: [richPassage, passage, details, escapedProse.replace("7&#41;", String.raw`7\)`), labeledLink, footnote].join("\n\n") }] },
     ] }));
   }
   const teach = path.join(notesData, "chat_notes_teach.md"), practice = path.join(notesData, "chat_notes_practice.md");
@@ -279,7 +294,7 @@ try {
   let afterReviewedPassages = afterFootnote;
   for (const [startText, endText, expected] of [
     ["Detail start.", "Detail end.", "Detail start.\nVisible summary\nClosed detail text\nDetail end."],
-    ["7) literal prose", null, orderedProse],
+    [escapeCases[0][0], escapeCases.at(-1)[0], escapedProse],
     ["Link start", null, "Link start  link end."],
   ]) {
     await page.evaluate(async ({ startText, endText }) => {
@@ -339,6 +354,17 @@ try {
   assert.deepEqual(await page.evaluate(() => [getSelection().isCollapsed, getSelection().focusNode?.textContent, getSelection().focusOffset]),
     [true, passage, passage.length], "Notes receives the caret at the end after Settings closes");
   await visible(heading); await lineIncludes(passage);
+  await page.$eval(edit, editor => editor.blur());
+  const literalLines = escapeCases.flatMap(([literal]) => literal.split("\n"));
+  // Ignore the trailing spaces in Markdown's hard-break syntax, not any
+  // punctuation or whitespace within the rendered prose.
+  const paintedLines = () => page.$$eval(`${edit} .cm-line`, lines => lines.filter(line => line.getClientRects().length).map(line => line.innerText.trimEnd()));
+  let painted = await paintedLines();
+  for (let i = 0; i < 80 && literalLines.some(line => !painted.includes(line)); i++) {
+    await delay(50); painted = await paintedLines();
+  }
+  assert.equal(await page.$eval(edit, editor => editor.contains(document.activeElement)), false);
+  assert.deepEqual(literalLines.filter(line => !painted.includes(line)), [], `Unfocused Notes lines: ${JSON.stringify(painted)}`);
   await click('[data-session-id="chat_notes_practice"]'); await page.waitForFunction(() => location.pathname.endsWith("_practice"));
   const slowRead = pauseNextRead();
   await click(action);

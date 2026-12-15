@@ -59,13 +59,18 @@ describe("selectedHtmlToMarkdown", () => {
 	});
 
 	it("round-trips fenced code indentation, blank lines and backticks", () => {
-		const source = '  vorher\n\n    console.log(`innen`);\n```\n  ````\nnachher';
+		const source = '  vorher\n\n    console.log(`innen`);\n```\n  ````\nnachher \\[literal\\] |';
 		const blocks = read(convert(`<pre><code class="language-javascript">${source}\n</code></pre>`));
 		assert.equal(blocks.length, 1);
 		const [code] = blocks;
 		assert.ok(code?.type === "code");
 		assert.equal(code.lang, "javascript");
 		assert.equal(code.value, source);
+	});
+
+	it("does not escape inline code as prose", () => {
+		const code = String.raw`\[x\] | $ &copy;`;
+		assert.equal(convert(String.raw`<p><code>\[x\] | $ &amp;copy;</code></p>`), "`" + code + "`");
 	});
 
 	it("renders inline and display math while keeping literal dollar signs as text", () => {
@@ -81,8 +86,10 @@ describe("selectedHtmlToMarkdown", () => {
 	});
 
 	it("round-trips ordinary punctuation without inventing Markdown formatting", () => {
-		const text = "[Text] *wörtlich*, ~~Text~~, a_b, 3 > 2 & 1 < 3 &copy;.";
-		const [paragraph] = read(convert("<p>[Text] *wörtlich*, ~~Text~~, a_b, 3 &gt; 2 &amp; 1 &lt; 3 &amp;copy;.</p>"));
+		const text = String.raw`[Text] *wörtlich*, ~~Text~~, a_b, 3 > 2 & 1 < 3 &copy; &#42; &#x2a; \[x\] \(y\).`;
+		const markdown = convert(String.raw`<p>[Text] *wörtlich*, ~~Text~~, a_b, 3 &gt; 2 &amp; 1 &lt; 3 &amp;copy; &amp;#42; &amp;#x2a; \[x\] \(y\).</p>`);
+		assert.doesNotMatch(markdown, /\\/);
+		const [paragraph] = read(markdown);
 		assert.ok(paragraph?.type === "paragraph");
 		assert.equal(paragraph.children.length, 1);
 		const [literal] = paragraph.children;

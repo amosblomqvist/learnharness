@@ -124,11 +124,16 @@ export function selectedHtmlToMarkdown(root: HTMLElement): string {
 	checkInlineBoundaries(root);
 	const converter = new TurndownService({ headingStyle: "atx", codeBlockStyle: "fenced", bulletListMarker: "-", emDelimiter: "*", preformattedCode: true });
 	const escape = converter.escape.bind(converter);
+	const entity = (character: string) => `&#${character.charCodeAt(0)};`;
+	// Turndown calls escape only for literal prose, not generated delimiters
+	// or code. Encode its escapes as entities too: both Streamdown and the
+	// inactive Notes editor paint these as the literal character.
 	converter.escape = text => escape(text)
-		.replace(/&(?=(?:#\d+|#x[\da-f]+|[a-z][\da-z]+);)/gi, "&amp;")
-		.replace(/[$~<|]/g, character => "\\" + character)
+		.replace(/&(?=(?:#\d+|#x[\da-f]+|[a-z][\da-z]+);)/gi, entity)
+		.replace(/\\([!-\/:-@[-`{-~])/g, (_match, character) => entity(character))
+		.replace(/[$~<|]/g, entity)
 		// Turndown escapes the period form, but CommonMark also accepts 7).
-		.replace(/^( {0,3}\d{1,9})\)(?=[ \t]|$)/gm, "$1\\)");
+		.replace(/^( {0,3}\d{1,9})\)(?=[ \t]|$)/gm, (_match, number) => number + entity(")"));
 	converter.addRule("label-only", { filter: "a", replacement: content => content });
 	converter.addRule("omit-image", { filter: "img", replacement: () => "" });
 	converter.addRule("atomic-markdown", {
