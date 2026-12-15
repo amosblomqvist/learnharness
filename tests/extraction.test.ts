@@ -2543,8 +2543,8 @@ describe("chain simplification (the merger's maintenance pass, owner 2026-09-30 
 		ledgers.appendChain(original);
 		const deps = { chatStore, graphStore: { ...ledgers, rewriteLedgers: () => assert.fail("unexpected chain-ledger rewrite") } };
 		const findings: SessionFindings = { propositions: [], chains: [{ premises: ["n_a"], conclusion: "n_y" }] };
-		const first = { chatId: source, fp: "first", tokens: 10 };
-		const second = { chatId: source, fp: "second", tokens: 10 };
+		const first = { chatId: source, fp: "first", tokens: 10, foldedAt };
+		const second = { chatId: source, fp: "second", tokens: 10, foldedAt };
 		assert.deepEqual(mergeFindings(source, findings, { links: [] }, deps, { foldedAt, coverage: [first] }), { nodes: 0, chains: 1 });
 		assert.deepEqual(mergeFindings(source, findings, { links: [] }, deps, { foldedAt, coverage: [second] }), { nodes: 0, chains: 0 });
 		const assertions = ledgers.readChains().filter((c) => c.id === original.id);
