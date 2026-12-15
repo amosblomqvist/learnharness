@@ -26,9 +26,11 @@ export interface UseChatSessionOptions {
 	initialError?: string;
 	/** Reattach on mount: a turn is running server-side with no live view. */
 	initiallyInFlight?: boolean;
+	/** The effective conversation model reported by the model picker. */
+	selectedModel?: string;
 }
 
-export function useChatSession({ chatId, initialMessages, initialError, initiallyInFlight }: UseChatSessionOptions) {
+export function useChatSession({ chatId, initialMessages, initialError, initiallyInFlight, selectedModel }: UseChatSessionOptions) {
 	// The model is per-mount (chatId-keyed component); onChange forces the
 	// re-render. The ref pattern keeps it stable across renders.
 	const modelRef = useRef<SessionModel | null>(null);
@@ -73,8 +75,8 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 		};
 	}, [initiallyInFlight, model]);
 
-	// The view + state, derived per model change from the model.
-	const state = useMemo<SessionState>(() => model.getState(), [model, version] as const);
+	// A picker change also reinterprets the context meter without a new turn.
+	const state = useMemo<SessionState>(() => model.getState(selectedModel), [model, selectedModel, version]);
 
 	// THE TURN-STATE BROADCAST (owner, sidebar round 2026-10-02): the same
 	// optimistic machine, propagated — the instant a turn starts locally

@@ -65,15 +65,18 @@ describe("md-blocks — code", () => {
 });
 
 describe("md-blocks — mermaid", () => {
-	it("renders synchronously as an app-owned SVG block, never a code block, source never leaks", () => {
-		const html = render("```mermaid\ngraph TD\nA --> B\n```");
+	it("renders synchronously as an app-owned SVG block, never a code block or visible chart source", () => {
+		const markdown = "```mermaid\ngraph TD\nA --> B\n```";
+		const html = render(markdown);
 		assert.ok(html.includes('data-testid="md-mermaid"'), "the app-owned mermaid block mounts");
 		assert.ok(html.includes("pele-flowchart"), "renders SVG synchronously via Pele");
 		assert.ok(
 			!html.includes('data-streamdown="code-block"'),
 			"mermaid fences must not render as code blocks",
 		);
-		assert.ok(!html.includes("graph TD"), "chart source is not leaked as text");
+		const { document } = parseHTML(`<html><body>${html}</body></html>`);
+		assert.doesNotMatch(document.body.textContent ?? "", /graph TD/, "chart source is not rendered as text");
+		assert.equal(document.querySelector('[data-testid="md-mermaid"]')?.getAttribute("data-selection-markdown"), markdown);
 		// No chat page mounted → no overlay context → no expand button.
 		assert.ok(!html.includes('data-testid="md-mermaid-expand"'), "expand hidden without a session context");
 	});
@@ -476,7 +479,8 @@ describe("session-scoped overlays (chrome-melt wave, 2026-09-19)", () => {
 		assert.ok(html.includes("backdrop-blur"), "blur surface");
 		assert.ok(!html.includes("fixed inset-0"), "never fixed — the drag bar stays uncovered");
 		assert.ok(html.includes('data-testid="mermaid-overlay-close"'), "the close X is present");
-		assert.match(html, /role="region"/, "nonmodal content-area semantics");
+		assert.match(html, /role="region" aria-label="Diagram focus"/, "named, nonmodal content-area semantics");
+		assert.doesNotMatch(html, />from this lesson</, "the cover no longer renders a title row");
 		assert.ok(!html.includes("aria-modal"), "does not claim viewport-modal isolation");
 	});
 
@@ -498,6 +502,20 @@ describe("session-scoped overlays (chrome-melt wave, 2026-09-19)", () => {
 		assert.ok(html.includes('data-testid="mermaid-overlay-close"'), "overlay shell renders");
 		assert.ok(html.includes("pele-flowchart"), "overlay renders Pele SVG synchronously");
 		assert.ok(html.includes("opacity:0"), "diagram wrapper stays hidden until fit applies");
+	});
+
+	it("keeps the expanded diagram error and pending states usable without media controls", () => {
+		const invalid = renderToStaticMarkup(<MermaidOverlay chart="not a Mermaid diagram" onClose={() => {}} />);
+		assert.match(invalid, /Diagram failed to render/);
+		assert.match(invalid, />Retry</);
+		assert.match(invalid, /Show diagram source/);
+		const pending = renderToStaticMarkup(<MermaidOverlay onClose={() => {}} />);
+		assert.match(pending, /Rendering diagram…/);
+		for (const state of [invalid, pending]) {
+			assert.match(state, /aria-label="Diagram focus"/);
+			assert.match(state, /data-testid="mermaid-overlay-close"/);
+			assert.doesNotMatch(state, /aria-label="Zoom in"/);
+		}
 	});
 
 	it("chartSize reads the viewBox from a rendered svg (fallback for degenerate ones)", () => {

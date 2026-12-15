@@ -134,11 +134,13 @@ A manifest has `apiVersion: 1`, lowercase-hyphen `id` matching the workspace fol
 Entry filenames name files at the root of `dist/` with their required extensions, not
 paths into source or data. Malformed/incompatible packages are reported without evaluation.
 
-Use `"icon": "book-open"` to choose a [Lucide](https://lucide.dev/icons/) icon for a
-Core or community plugin. Use a lowercase kebab-case name (ASCII letters and digits,
-up to 64 characters), not SVG, an image path or a URL. LearnHarness uses the icon pack
-bundled with the app. A missing, malformed or unsupported name displays Puzzle and
-never stops the plugin from loading.
+Set `"icon": "book-open"` to use a [Lucide](https://lucide.dev/icons/) icon as the
+plugin's default identity glyph. Use a lowercase kebab-case name (ASCII letters
+and digits, up to 64 characters), not SVG, an image path or a URL. LearnHarness
+uses the icon pack bundled with the app; missing, malformed or unsupported names
+fall back to Puzzle.
+Some app-owned Core plugins use a built-in Settings glyph instead. This does not
+change the manifest format or affect plugin loading.
 
 - Build directly into the project's `dist/`, not `dist/<id>/`. Bundle JavaScript
   dependencies; leave Node built-ins external in the CommonJS backend. The host does
@@ -290,7 +292,10 @@ Use `ctx.refreshActions()` when plugin state changes a dynamic predicate.
 Placements have independent IDs/unregister handles: `{ id, actionId, location }`.
 `sidebar` shares the core action area; `graph` uses the graph action strip. `top-bar`
 requires explicit `sessions: ["teaching", "practice"]` (either subset) and/or `views`
-(this plugin's view IDs). Registration alone creates no navigation chrome.
+(this plugin's view IDs). A `top-bar` placement may also set `iconOnly: true` to
+hide its inline text. The action name remains the tooltip and accessible name, and
+**More plugin actions** still shows the icon and name together. Older hosts ignore
+this field and show the labelled button. Registration alone creates no navigation chrome.
 
 | Context `placement` / `surface` | Additional fields |
 | --- | --- |
@@ -339,10 +344,15 @@ not learner inputs, arbitrary page text, side replies, other views or in-progres
 streamed text. One source is one native message; selections spanning messages are
 ineligible. `PluginSelection` contains the exact projected selected text, source
 message ID, session ID/kind and quote selector (UTF-16 offsets in the whitespace-
-normalized rendered message and up to 32 normalized units of prefix/suffix). Block
-breaks and atomic TeX formulas follow native citation semantics, not raw Markdown
-or `Selection.toString()`. No DOM, live Range, native record or hidden transcript
-is supplied. Text/source/selector metadata is detached and frozen.
+normalized projection of the message and up to 32 normalized units of prefix/suffix).
+It uses the same text as Ask and Cite: rendered prose and ordinary code stay plain;
+formulas carry TeX delimiters, and rendered tables, Mermaid and plugin code blocks
+carry their whole Markdown source, even if the selection only touches part of a
+block. Blank lines separate those Markdown blocks from adjacent text. Selecting
+only a diagram with no selectable text remains unsupported. This is not the raw
+Markdown of the entire message or `Selection.toString()`. No DOM, live Range, native
+record or hidden transcript is supplied. Text/source/selector metadata is detached
+and frozen.
 
 An action has `id`, `name`, optional `ariaLabel` (defaults to name), optional trusted
 SVG `icon` (otherwise the manifest icon or Puzzle), `visible` (sync boolean, defaults to true),
@@ -450,10 +460,10 @@ is scoped to the standard action buttons.
 
 ### Controlled host UI
 
-All 29 `ctx.ui` methods take final `{ signal }` options and return a handle with
-shallow `update(partialProps)` and idempotent `dispose()`. Replace whole nested props
-when updating them. Abort/plugin disable disposes associated mounts/overlays. The
-plugin owns values and persistence; feed accepted values back through `update`.
+`ctx.ui` methods take final `{ signal }` options. Mount and overlay methods return a
+handle with shallow `update(partialProps)` and idempotent `dispose()`. Replace whole
+nested props when updating them. Abort/plugin disable disposes associated mounts/overlays.
+The plugin owns values and persistence; feed accepted values back through `update`.
 
 | Method | Main props |
 | --- | --- |
@@ -516,6 +526,35 @@ anchor (for example, hidden, disabled or detached) expire it silently. A tempora
 host cover can retain the same popover, but the anchor must still be available when
 the cover leaves. For a working example of both APIs, see the UI Showcase calculator.
 
+#### Tab in a custom editor
+
+The host disables browser Tab traversal. To bind Tab and Shift+Tab in your own
+editor (for example, to indent and outdent), register the exact editable node
+that receives focus, not its surrounding widget or panel. Register it after
+attaching it to your plugin's mount, and pass that mount's signal. Older hosts
+lack this method, so feature-detect it if your plugin supports them:
+
+```ts
+// A CodeMirror view configured with keymap.of([indentWithTab]).
+if (typeof ctx.ui.registerEditorTabHandler === "function") {
+  ctx.ui.registerEditorTabHandler(view.contentDOM,
+    event => runScopeHandlers(view, event, "editor"), { signal });
+}
+```
+
+Only one handler may be live for a node. It runs synchronously on the original
+keydown before any host Tab binding, only when the node is focused and eligible.
+Ctrl, Meta, Alt and IME key events are not offered. Return `true` to consume the
+key; return `false` without stopping propagation to let the host handle it.
+Calling `preventDefault()` alone does not claim the key. An exception is reported
+and consumes the key rather than triggering a second action. Regardless of the
+handler's result, the host still cancels native Tab navigation in capture.
+
+The returned handle has an idempotent `dispose()` and no `update()`. Dispose it
+when replacing an editor, or let it expire on detachment, mount/caller abort or
+plugin deactivation. Coverage or hiding makes a retained editor temporarily
+ineligible. This API does not register shortcuts or implement focus traversal.
+
 **Writing controls.** Model/thinking pickers use the host catalog without changing core
 defaults or choosing fallback models. Their compact typography is self-contained. The
 standalone composer is a bare input; the standard preset frames only text entry, with
@@ -552,7 +591,7 @@ text and a `color-mix(in oklab, color 15%, transparent)` background; omission is
 Invalid types/color syntax (including CSS-wide keywords) reject atomically. No scoring,
 persistence, click behavior or live announcement is implied.
 
-**Standalone controls.** Use the native switches, thin select, segmented radios,
+**Standalone controls.** Use the native switches, app dropdown, segmented radios,
 range, checkbox, text/number input, textarea and disclosure directly in views, dialogs,
 or editor bodies. They are not settings rows: no validation callback, automatic save,
 commit-on-blur, normalization, pending lock or inline error message is implied. Supply
@@ -665,6 +704,54 @@ plugin fence renderers do not run. It omits auxiliary copy/download/retry/expand
 disclosure controls. Links retain native new-tab behavior with `noopener noreferrer`;
 invalid Mermaid shows its error/source directly. Do not fabricate a worker result just
 to obtain Markdown styling or import a private renderer.
+
+**Code in an editor.** Use `ctx.ui.highlightCode({ text, language }, { signal })` for
+an editor that owns the actual text and selection. Unlike `mountMarkdown`, this does
+not render or mount anything. It returns sorted, nonoverlapping `[from, to)` UTF-16
+ranges into the **exact** `text` passed (no normalization, including CRLF and tabs).
+Use `light` or `dark` for the current host mode; both use the same syntax palettes as
+native code fences. Gaps and `null` colors inherit your editor's text color. The API
+supplies foreground colors only, not HTML, fonts, backgrounds or custom grammars.
+
+```ts
+if (typeof ctx.ui.highlightCode === "function") {
+  try {
+    const result = await ctx.ui.highlightCode({ text: snapshot, language: "js" }, { signal });
+    if (!signal.aborted && !ctx.signal.aborted && isCurrentSnapshot(snapshot)) {
+      setEditorMarks(result.status === "highlighted" ? result.ranges : []);
+    }
+  } catch (error) {
+    if (!signal.aborted && !ctx.signal.aborted) throw error;
+  }
+}
+```
+
+This is additive to API v1. Older hosts may not have the method; feature-detect it
+and leave the source readable without marks. Keep text and selection in your editor,
+not in an HTML replacement. Use an editor/mount signal, cancel superseded work, and
+check snapshot identity before applying any result. Either caller or activation abort
+rejects with the signal's reason; handle cancellation as normal. Invalid argument
+types reject with `TypeError`.
+
+Empty source and plain text (`text`, `txt`, `plain`, `plaintext`, or `""` as the
+language) return `highlighted` with no ranges. Bundled grammar names and aliases are
+case-insensitive. A `plain` result leaves all text unstyled: `unsupported-language`
+for unknown grammars, `too-large` for input or token limits, `unavailable` for busy,
+failed, or slow highlighting. The host currently admits at most 24,000 UTF-16 units
+of source, 400 lines, 2,000 UTF-16 units per line, 64 units of language name, and
+4,000 output tokens. There are up to four concurrent plugin requests and four new
+grammar loads started by plugins in flight per app window. Readiness waits up to five
+seconds for grammar loading. Ready calls run in separate tasks so the browser has a
+chance to paint between them. The first use of a grammar may need to compile regular
+expressions. Tokenization falls back to plain after a soft 150 ms budget on first use
+or 40 ms on later uses. A synchronous regex cannot be interrupted mid-scan, so these
+are not hard wall-clock limits. Debounce edits and use
+bounded code regions rather than submitting a whole document on every keystroke.
+Highlighting does not log source, send it to a service, or write it to disk. This
+API and plugin Markdown do not use the native transcript token cache. They discard
+their mutable tokenizer state after each call, sharing only bundled grammar and
+palette assets and compiled literal bundled patterns. This describes the host's
+caches, not browser isolation. Host grammar chunks may load on demand.
 
 **Trees.** `mountTree` is controlled presentation, not a file/deck controller. Own the
 hierarchy, selection, actions, storage and scroll container. Use globally unique row
@@ -866,6 +953,8 @@ HTMLElement and return cleanup; replacement/unregister/disable aborts its signal
 Async cleanup is supported. Errors/missing renderers fall back to readable source/results.
 
 Fence hooks participate in shared extensible Markdown, but not `mountMarkdown`.
+The host adds a **Copy source** corner outside the plugin mount in the transcript.
+It copies the complete Markdown fence, including its language and metadata.
 Built-in Mermaid/dedicated/hidden tool claims stay reserved; collisions report errors.
 Producer identity is metadata, not a sandbox preventing cross-plugin tool presentation.
 Use safe text/trusted assets, never unsanitized model HTML. A renderer does not create
