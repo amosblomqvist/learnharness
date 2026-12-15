@@ -20,7 +20,7 @@ it("generated plugin API declarations are portable and usable as type-only impor
 		fs.symlinkSync(path.join(root, "node_modules"), path.join(home, "node_modules"), "dir");
 		const consumer = path.join(home, "consumer.mts");
 		fs.writeFileSync(consumer, `
-import type { PluginBackendContext, PluginFrontendContext, PluginActionShortcut, PluginSelection, PluginSelectionAction, PluginAgentTool, PluginMarkdownProps, PluginBadgeProps, GraphNode, GraphSnapshot } from "./api/index.d.ts";
+import type { PluginBackendContext, PluginFrontendContext, PluginActionShortcut, PluginSelection, PluginSelectionAction, PluginAgentTool, PluginMarkdownProps, PluginHighlightCodeProps, PluginHighlightCodeResult, PluginBadgeProps, GraphNode, GraphSnapshot } from "./api/index.d.ts";
 declare const backend: PluginBackendContext;
 declare const frontend: PluginFrontendContext;
 declare const container: HTMLElement;
@@ -34,6 +34,26 @@ frontend.ui.mountMarkdown(container, { text: 123 }, { signal: frontend.signal })
 frontend.ui.mountMarkdown(container, markdownProps);
 // @ts-expect-error Static rendering exposes no streaming or interactive-control options.
 markdown.update({ streaming: true });
+const code: PluginHighlightCodeProps = { text: "const x = 1", language: "js" };
+const highlighting: PluginHighlightCodeResult = await frontend.ui.highlightCode(code, { signal: frontend.signal });
+if (highlighting.status === "highlighted") {
+    const range = highlighting.ranges[0];
+    const color: string | null = range.light;
+    void color;
+    // @ts-expect-error The ranges are readonly, source-relative data.
+    highlighting.ranges.push(range);
+    // @ts-expect-error Each range is readonly.
+    range.from = 1;
+    // @ts-expect-error Highlighting does not return HTML.
+    highlighting.html;
+} else {
+    const reason: "unsupported-language" | "too-large" | "unavailable" = highlighting.reason;
+    void reason;
+}
+// @ts-expect-error A caller lifetime is required.
+frontend.ui.highlightCode(code);
+// @ts-expect-error Themes are host-owned.
+frontend.ui.highlightCode({ ...code, theme: "custom" }, { signal: frontend.signal });
 const badgeProps: PluginBadgeProps = { text: "Tests passed", color: "var(--plugin-accent)" };
 const badge = frontend.ui.mountBadge(container, badgeProps, { signal: frontend.signal });
 badge.update({ text: "Anything", color: "#123456" });

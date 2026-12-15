@@ -93,6 +93,51 @@ describe("shared Markdown renderer dispatch", () => {
 		} finally { await h.close(); }
 	});
 
+	for (const { name, markdown, ...expected } of [
+		{ name: "ordinary metadata", markdown: '```lesson title="Proof block"\nfirst source\n\n```',
+			language: "lesson", meta: 'title="Proof block"', source: "first source\n\n" },
+		{ name: "literal fence lines", markdown: "~~~~lesson title=`proof` path=a\\&amp;b\n  indented code\n~~~\n~~~~",
+			language: "lesson", meta: "title=`proof` path=a&amp;b", source: "  indented code\n~~~\n" },
+		{ name: "a language starting with the fence marker", markdown: "~~~ ~lesson title=`proof`\nfirst source\n~~~",
+			language: "~lesson", meta: "title=`proof`", source: "first source\n" },
+		{ name: "decoded line endings in metadata", markdown: "```lesson title=proof&#13;&#10;next&#10;last\nfirst source\n```",
+			language: "lesson", meta: "title=proof\r\nnext\nlast", source: "first source\n" },
+	]) {
+		it(`copies and re-renders the plugin fence with ${name}`, async () => {
+			const seen: Array<Pick<PluginCodeBlockProps, "language" | "meta" | "source">> = [];
+			const h = await harness({ activate(ctx) {
+				for (const id of ["lesson", "~lesson"]) ctx.registerCodeBlock({ language: id, mount(container, { language, meta, source }) {
+					seen.push({ language, meta, source });
+					container.textContent = "Rendered by the plugin";
+				} });
+			} });
+			const writes: string[] = [];
+			const previous = Object.getOwnPropertyDescriptor(globalThis, "navigator")!;
+			Object.defineProperty(globalThis, "navigator", {
+				configurable: true,
+				value: { clipboard: { writeText: async (text: string) => { writes.push(text); } } },
+			});
+			try {
+				await h.render(<MessageResponse>{markdown}</MessageResponse>);
+				assert.deepEqual(seen, [expected]);
+				const mount = document.querySelector("[data-plugin-renderer]")!;
+				const copy = document.querySelector<HTMLButtonElement>('[aria-label="Copy source"]');
+				assert.ok(copy);
+				assert.equal(mount.textContent, "Rendered by the plugin");
+				assert.ok(!mount.contains(copy), "the plugin does not own the host's copy action");
+				assert.equal(document.querySelectorAll('[data-testid="md-copy"]').length, 1);
+				await act(async () => copy.click());
+				assert.equal(writes.length, 1);
+				await h.render(<MessageResponse key="pasted">{writes[0]}</MessageResponse>);
+				assert.deepEqual(seen, [expected, expected]);
+				assert.equal(writes[0], markdown);
+			} finally {
+				Object.defineProperty(globalThis, "navigator", previous);
+				await h.close();
+			}
+		});
+	}
+
 	it("unknown/uninstalled fences retain ordinary code and inline code is never intercepted", () => {
 		const html = renderToStaticMarkup(<MessageResponse>{"Inline `lesson`\n\n```not_installed\nreadable raw source\n```"}</MessageResponse>);
 		assert.ok(html.includes('data-streamdown="inline-code"'));
@@ -105,6 +150,7 @@ describe("shared Markdown renderer dispatch", () => {
 			await h.render(<MessageResponse>{"```broken\nraw recovery source\n```"}</MessageResponse>);
 			assert.ok(document.querySelector('[role="alert"]')?.textContent?.includes("code renderer exploded"));
 			assert.ok(document.querySelector('[data-testid="md-code"]')?.textContent?.includes("raw recovery source"));
+			assert.equal(document.querySelectorAll('[data-testid="md-copy"]').length, 1, "the ordinary fallback already has a copy action");
 			assert.match(h.manager.getSnapshot().plugins[0]!.error!, /code renderer exploded/);
 		} finally { await h.close(); }
 	});
