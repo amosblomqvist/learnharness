@@ -523,6 +523,13 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 			const fromTab = (current as HTMLElement)?.hasAttribute("data-right-panel-tab");
 			select(next.id, fromTab);
 		},
+		hasTabFocus() {
+			if (!currentPage() || !snapshot.visible) return false;
+			const focused = region.ownerDocument.activeElement as HTMLElement | null;
+			const active = snapshot.entries.find(entry => entry.id === snapshot.active);
+			return !!active && region.contains(focused) && interaction.isElementEligible(focused) &&
+				(active.root.contains(focused) || !!focused?.closest("[data-right-panel-tab-strip]"));
+		},
 		closeActive() { snapshot.entries.find(entry => entry.id === snapshot.active)?.close(); },
 		add(entry: RightPanelEntry) { saveVisibility(true); attach(entry, true); },
 		update(id: string, title: string) {
