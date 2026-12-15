@@ -12,6 +12,7 @@ import { seedAuthoringReferenceFixture } from "./helpers/plugin-authoring-fixtur
 const source = fs.readFileSync(new URL("../scripts/build-server.mjs", import.meta.url), "utf8");
 const STANDALONE = path.join(".next", "standalone");
 const PROMPT = path.join("src", "agent", "system-prompt.md");
+const SESSION_QUERY_ASSETS = ["worker.cjs", "sqlite.cjs", "grep.cjs"].map(file => `src/server/session-query/${file}`);
 const NATIVE_VARIANT = `${process.platform}-${process.arch}${process.platform === "win32" ? "-msvc" : process.platform === "linux" ? "-gnu" : ""}`;
 const CANVAS_BINARY = `node_modules/@napi-rs/canvas-${NATIVE_VARIANT}/skia.${NATIVE_VARIANT}.node`;
 const RESVG_BINARY = `node_modules/@resvg/resvg-js-${NATIVE_VARIANT}/resvgjs.${NATIVE_VARIANT}.node`;
@@ -91,6 +92,7 @@ function withPayload(test: (fixture: {
 			...["package.json", "index.js", "js-binding.js", "geometry.js", "load-image.js"].map((name) => `node_modules/@napi-rs/canvas/${name}`),
 			...["package.json", "index.js", "js-binding.js"].map((name) => `node_modules/@resvg/resvg-js/${name}`),
 			"src/agent/image-processing/LICENSE",
+			...SESSION_QUERY_ASSETS,
 			...["package.json", "photon_rs.js", "photon_rs_bg.wasm"].map((name) => `node_modules/@silvia-odwyer/photon-node/${name}`),
 			...["load", "github-copilot", "xai", "device-code", "trusted-url"].map((name) => `node_modules/@earendil-works/pi-ai/dist/auth/oauth/${name}.js`),
 			"node_modules/@earendil-works/pi-ai/dist/utils/sleep.js",
@@ -199,7 +201,7 @@ describe("desktop standalone payload", () => {
 			assert.equal(fs.existsSync(path.join(root, STANDALONE, "dist")), false);
 			assert.equal(fs.existsSync(path.join(root, STANDALONE, "plugins")), false);
 			assert.ok(fs.existsSync(path.join(root, "plugins", "rich-code-blocks", "tests", "browser.mjs")));
-			assert.deepEqual(fs.readdirSync(path.join(root, STANDALONE, "core-plugins")).sort(), ["coding-questions", "drawing-pad", "flashcards", "rich-code-blocks"]);
+			assert.deepEqual(fs.readdirSync(path.join(root, STANDALONE, "core-plugins")).sort(), ["coding-questions", "drawing-pad", "flashcards", "rich-code-blocks", "session-notes"]);
 			assert.equal(fs.readFileSync(path.join(root, STANDALONE, "core-plugins", "flashcards", "assets", "font.woff"), "utf8"), "bundled-font");
 			assert.equal(fs.existsSync(path.join(root, STANDALONE, "node_modules", "electron")), false);
 			assert.ok(fs.existsSync(path.join(root, "dist", "old.app", "nested.dmg")));
@@ -337,6 +339,7 @@ describe("desktop standalone payload", () => {
 			...["jbig2.wasm", "openjpeg.wasm", "qcms_bg.wasm"].map((file) => `node_modules/pdfjs-dist/wasm/${file}`),
 			"node_modules/pdfjs-dist/standard_fonts/FoxitFixed.pfb",
 			"src/agent/image-processing/learner-image-worker.mjs",
+			...SESSION_QUERY_ASSETS,
 			"node_modules/@silvia-odwyer/photon-node/photon_rs_bg.wasm",
 			"node_modules/@earendil-works/pi-ai/dist/providers/data/google.json",
 			CANVAS_BINARY,

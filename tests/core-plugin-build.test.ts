@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
-import { buildCorePlugins, validateCorePackages } from "../scripts/build-core-plugins.mjs";
+import { buildCorePlugins, readCoreCatalog, validateCorePackages } from "../scripts/build-core-plugins.mjs";
 
 function fixture(run: (root: string, calls: string[]) => void) {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-core-build-"));
@@ -62,6 +62,24 @@ test("payload validation requires the exact catalog and compatible manifests", (
 	fs.mkdirSync(path.join(out, "ui-showcase")); assert.throws(() => validateCorePackages(root, out), /catalog/);
 	fs.rmSync(path.join(out, "ui-showcase"), { recursive: true });
 	fs.rmSync(path.join(out, "one", "manifest.json")); assert.throws(() => validateCorePackages(root, out), /manifest/);
+}));
+
+test("Core Session Notes is staged at 0.9.0, not before the app version bump", () => fixture(root => {
+	const id = "session-notes";
+	assert.ok(readCoreCatalog(path.resolve(import.meta.dirname, "..")).includes(id));
+	const manifest = fs.readFileSync(new URL("../plugins/session-notes/manifest.json", import.meta.url), "utf8");
+	const { main, backend, styles } = JSON.parse(manifest);
+	const code = path.join(root, "plugins", id, "dist");
+	fs.mkdirSync(code, { recursive: true });
+	fs.writeFileSync(path.join(code, "manifest.json"), manifest);
+	for (const entry of [main, backend, styles]) fs.writeFileSync(path.join(code, entry), "fixture asset");
+	fs.writeFileSync(path.join(root, "core-plugins.json"), JSON.stringify([id]));
+	fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ version: "0.8.0" }));
+	assert.throws(() => buildCorePlugins(root, { run() {} }), /Requires LearnHarness 0\.9\.0/);
+	assert.equal(fs.existsSync(path.join(root, "core-plugins")), false);
+	fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ version: "0.9.0" }));
+	buildCorePlugins(root, { run() {} });
+	assert.equal(fs.readFileSync(path.join(root, "core-plugins", id, "manifest.json"), "utf8"), manifest);
 }));
 
 test("all supported development/build entry points stage core packages", () => {
