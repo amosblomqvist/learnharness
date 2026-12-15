@@ -10,7 +10,8 @@ import type { Root } from "react-dom/client";
 import type { StickToBottomContext } from "use-stick-to-bottom";
 import { FILL_BATCH_PARTS, INITIAL_RECENT_PARTS, initialRenderFrom, nextRenderFrom, renderHistoryWindow, useHistoryViewport, useProgressiveHistory } from "../components/progressive-history.ts";
 import { useCitationSourceReveal } from "../components/citation-source.ts";
-import { messageAnchorId, type TutorCitation } from "../src/core/index.ts";
+import { historyTargetIndex } from "../components/session-navigation.tsx";
+import { firstSourceTextParts, messageAnchorId, type LhViewMessage, type TutorCitation } from "../src/core/index.ts";
 
 const { window, document } = parseHTML("<html><body></body></html>");
 Object.assign(globalThis, { window, document, Element: window.Element, HTMLElement: window.HTMLElement });
@@ -26,6 +27,24 @@ it("renders only the window and hands row renderers absolute transcript indexes"
 		return visible.map((message, index) => [message.id, index]);
 	});
 	assert.deepEqual(rendered, [["m9", 9], ["m10", 10], ["m11", 11]]);
+});
+
+it("reveals unmounted Plan anchors for later prose and steps without text", () => {
+	const messages: LhViewMessage[] = [
+		{ role: "user", id: "ask", parts: [{ type: "text", text: "Question", id: "ask-t0" }] },
+		{ role: "assistant", id: "group", parts: [
+			{ type: "step-start", sourceMessageId: "mixed" },
+			{ type: "text", id: "mixed-t0", text: "Intro" },
+			{ type: "text", id: "mixed-t1", text: "Teaching" },
+			{ type: "step-start", sourceMessageId: "legacy" },
+			{ type: "tool-quiz", sourceMessageId: "legacy" },
+		] },
+		{ role: "assistant", id: "recent", parts: Array.from({ length: INITIAL_RECENT_PARTS }, () => ({ type: "reasoning" })) },
+	];
+	assert.equal(initialRenderFrom(messages), 2);
+	const first = firstSourceTextParts(messages);
+	for (const target of ["mixed", "plan:mixed-t1", "legacy"]) assert.equal(historyTargetIndex(messages, first, target), 1);
+	for (const target of ["ask", "plan:mixed-t0", "missing"]) assert.equal(historyTargetIndex(messages, first, target), -1);
 });
 
 let state: ReturnType<typeof useProgressiveHistory>;

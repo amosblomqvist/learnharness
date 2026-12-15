@@ -195,7 +195,7 @@ describe("explicit plugin chrome", () => {
 			ctx.registerAction({ id: "unplaced", name: "Invisible action", run() {} });
 			for (let i = 0; i < 3; i++) ctx.placeAction({ id: `sidebar-${i}`, actionId: "run", location: "sidebar" });
 			ctx.placeAction({ id: "graph", actionId: "run", location: "graph" });
-			ctx.placeAction({ id: "top", actionId: "run", location: "top-bar", sessions: ["teaching"] });
+			ctx.placeAction({ id: "top", actionId: "run", location: "top-bar", sessions: ["teaching"], iconOnly: true });
 			ctx.registerAction({ id: "fallback", name: "Uses manifest icon", run() {} });
 			ctx.placeAction({ id: "fallback", actionId: "fallback", location: "top-bar", sessions: ["teaching"] });
 		} }, <><PluginSidebarActions><button>Teaching</button><button>Practice</button></PluginSidebarActions><PluginGraphActions /><TopBar><h1 data-plugin-chrome-title>Session</h1><div className="min-w-4 flex-1" aria-hidden="true" /><PluginTopBarActions context={session} /></TopBar></>,
@@ -222,9 +222,20 @@ describe("explicit plugin chrome", () => {
 			assert.ok(await waitForPluginIcon(() => f.document.querySelector('[data-plugin-action="fixture/fallback"] .lucide-layers')));
 			assert.ok(graphButton.querySelector("[data-fixture-svg]"));
 			assert.equal(graphButton.querySelector(".lucide-layers"), null, "explicit action SVG wins over the manifest icon");
+			const inline = f.document.querySelector<HTMLButtonElement>('[data-plugin-action="fixture/top"]')!;
+			assert.ok(inline.querySelector("[data-fixture-svg]"));
+			assert.equal(inline.textContent, "", "only the icon is visible in the top bar");
+			assert.equal(inline.getAttribute("aria-label"), "Fixture action");
+			assert.equal(inline.title, "Fixture action");
+			assert.equal(f.document.querySelector('[data-plugin-action="fixture/fallback"]')?.textContent, "Uses manifest icon");
+			assert.equal(f.document.querySelector('[data-testid="plugin-top-bar-actions"] > [aria-hidden="true"]')?.textContent, "Uses manifest icon",
+				"overflow measures the actual inline presentation");
+			assert.throws(() => context.placeAction({ id: "invalid", actionId: "run", location: "top-bar", sessions: ["teaching"], iconOnly: "true" as unknown as boolean }), /iconOnly must be a boolean/);
 			await f.click(graphButton);
 			assert.deepEqual(runs, [{ placement: "graph", surface: "graph" }]);
 			assert.equal(graphButton.disabled, true);
+			assert.equal(inline.disabled, true);
+			assert.equal(inline.getAttribute("aria-busy"), "true");
 			assert.equal(grid().querySelectorAll("button[disabled]").length, 10, "same action busy across every placement");
 			await f.click(graphButton); assert.equal(runs.length, 1);
 			await act(async () => { release(); });
@@ -234,7 +245,10 @@ describe("explicit plugin chrome", () => {
 			assert.ok(trigger, "overflow trigger survives when the title consumes the available width");
 			await f.click(trigger);
 			assert.ok(f.document.querySelector('[data-testid="plugin-top-bar-menu"] [role="menu"][aria-label="More plugin actions"]'));
-			assert.equal(f.document.querySelector('[data-testid="plugin-top-bar-menu"] [data-plugin-action="fixture/top"]')?.getAttribute("role"), "menuitem");
+			const overflow = f.document.querySelector('[data-testid="plugin-top-bar-menu"] [data-plugin-action="fixture/top"]')!;
+			assert.equal(overflow.getAttribute("role"), "menuitem");
+			assert.equal(overflow.textContent, "Fixture action", "the More menu still shows the action name");
+			assert.ok(overflow.querySelector("[data-fixture-svg]"));
 			assert.ok(await waitForPluginIcon(() => f.document.querySelector('[data-testid="plugin-top-bar-menu"] [data-plugin-action="fixture/fallback"] .lucide-layers')));
 			await f.click(f.document.querySelector<HTMLButtonElement>('[data-testid="plugin-top-bar-menu"] button')!);
 			assert.deepEqual(runs[1], session);
