@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { parseHTML } from "linkedom";
-import { fromMarkdown } from "mdast-util-from-markdown";
+import { fromMarkdown, type Options } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { mathFromMarkdown } from "mdast-util-math";
 import { gfm } from "micromark-extension-gfm";
@@ -15,7 +15,9 @@ function convert(html: string): string {
 
 function read(markdown: string) {
 	return fromMarkdown(markdown, {
-		extensions: [gfm(), math()],
+		// Core plugins can install another copy of micromark's types, with
+		// different compile-time token augmentations but the same runtime API.
+		extensions: [gfm(), math()] as unknown as NonNullable<Options["extensions"]>,
 		mdastExtensions: [gfmFromMarkdown(), mathFromMarkdown()],
 	}).children;
 }
