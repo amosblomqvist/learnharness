@@ -178,8 +178,9 @@ The app-owned Flashcards plugin uses its own Settings glyph.
 
 Ordinary and selection actions inherit the manifest icon or Puzzle unless they supply
 their own optional trusted SVG `icon` in code. That registration field is different from
-the manifest's Lucide name. Browse uses separate catalog metadata, so don't assume the
-manifest icon will appear on the Browse card. Icons do not affect package admission.
+the manifest's Lucide name. Browse reads an optional icon from the listed release, not
+from the installed manifest. Automatic discovery does not copy the manifest icon into
+that release metadata. Icons do not affect package admission.
 
 ### Install a prebuilt package
 
@@ -263,10 +264,12 @@ or executing your code:
 Put **the contents of `dist/`** at the ZIP root: `manifest.json`, the declared entries
 and any packaged assets. The other accepted layout puts those same files in an exact
 `<plugin-id>/dist/` wrapper, where `<plugin-id>` matches the manifest. Use one layout,
-not both. A ZIP containing a bare `dist/` directory or GitHub's generated source wrapper
-will not work. Only built root files and the `assets/` tree are installed. Bundle runtime
-dependencies; don't include loose `node_modules/`, source trees, `data/`, secrets or
-learner records. The app does not run npm or build anything at install time.
+not both. A manifest found only inside bare `dist/` or GitHub's generated source wrapper
+is not recognized. The installer copies every regular file at the selected package root
+and under `assets/`, even if the manifest does not reference it. Don't include stray
+root files. Bundle runtime dependencies; don't include loose `node_modules/`, source
+trees, `data/`, secrets or learner records. The app does not run npm or build anything
+at install time.
 
 - Use a single-volume, stored or deflated ZIP with regular files and directories only:
   no symlinks, encryption, ZIP64 or duplicate/conflicting paths (including case collisions).
@@ -313,23 +316,26 @@ learner records. The app does not run npm or build anything at install time.
 
 ### What happens next
 
-Discovery finds eligible repositories and releases. Static checks verify the exact ZIP
-against GitHub's asset SHA-256 and check the archive, identity, version and built entries
-without running or building the plugin. A passing release still needs maintainer
-approval for those bytes before it can appear in **Settings → Community plugins → Browse**
-(with Restricted mode off). There is no guaranteed listing or timeline. A listing is
-not a security endorsement or a sandbox. The app offers the highest compatible listed
-release, verifies its ZIP again and leaves a new installation disabled.
+When enabled, catalog discovery runs daily and selects at most one eligible release
+per repository per run. Intermediate releases may be skipped. Static checks verify the
+exact ZIP against GitHub's asset SHA-256 and check the archive, identity, version and
+built entries without building or running the plugin. A maintainer screens those exact
+bytes for signs of malicious behavior or a seriously broken plugin. This is a limited
+screen, not a security endorsement or a sandbox.
+
+Each listed release must pass the checks and be approved separately before it can appear
+in **Settings → Community plugins → Browse** (with Restricted mode off). The discovery
+schedule does not guarantee listing or when it will happen. The app offers the highest
+compatible listed release, verifies its ZIP again and leaves a new installation disabled.
 
 For an update, keep the same repository and plugin ID, bump the manifest `version`,
 and build, preflight and publish a new matching tag, release and ZIP. Do not move an
-existing tag or replace its asset. Each new release goes through the same checks and
-approval; a new app release is not required. For an unchanged catalog install,
-**Update now** or the per-plugin, opt-in **Automatic updates** setting can stage a
-newer listed compatible release. On a subsequent permitted cold start, the app applies it only if
-that exact release is still listed and the old build and staged ZIP still pass
-verification. It preserves `data/` and enablement. Manual or locally modified builds
-are not managed by catalog updates.
+existing tag or replace its asset. A new app release is not required. For an unchanged
+catalog install, **Update now** or the per-plugin, opt-in **Automatic updates** setting
+can stage a newer listed compatible release. On a subsequent permitted cold start, the
+app applies it only if that exact release is still listed and the old build and staged
+ZIP still pass verification. It preserves `data/` and enablement. Manual or locally
+modified builds are not managed by catalog updates.
 
 ## Good plugin practices
 

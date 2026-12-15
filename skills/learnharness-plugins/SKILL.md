@@ -70,9 +70,10 @@ for exact name, path and archive limits. Before publishing:
    `version` and the real minimum `minAppVersion`. Declare nonempty root entries:
    `main` (`.js`) and/or `backend` (`.cjs`); `styles` (`.css`) needs `main`.
 2. ZIP the **built contents** with `manifest.json` at the archive root (or in the exact
-   `<plugin-id>/dist/` wrapper), not inside bare `dist/`. Bundle dependencies; ship no
-   loose `node_modules/`, secrets or learner data. Keep within **16 MiB ZIP, 48 MiB
-   expanded total, 16 MiB expanded per file and 32 KiB manifest**. List/test the ZIP,
+   `<plugin-id>/dist/` wrapper). A manifest found only in bare `dist/` is not recognized.
+   Bundle dependencies; ship no loose `node_modules/`, stray root files, secrets or
+   learner data. Keep within **16 MiB ZIP, 48 MiB expanded total, 16 MiB expanded per
+   file and 32 KiB manifest**. List/test the ZIP,
    inspect the archived manifest and entries, and manually install those extracted files
    into a disposable profile. The local installer checks a build, not a release ZIP;
    the skill includes no catalog validator.
@@ -82,15 +83,18 @@ for exact name, path and archive limits. Before publishing:
    future releases. To update, keep the same repo and ID, bump the version and publish
    a new matching tag, release and ZIP rather than replacing old bytes.
 
-Automatic discovery and passing static checks do not guarantee approval or a Browse
-listing. There is no promised timeline. Publishing a release is separate from preparing
-and testing it; get explicit approval before taking release actions for the author.
+When enabled, discovery runs daily and selects at most one eligible release per repo
+per run, so intermediate releases may be skipped. A Browse listing requires passing
+static checks and maintainer approval after a limited screen of the exact ZIP. Listing
+is not endorsement; neither listing nor timing is guaranteed. Get explicit approval
+from the author before publishing or changing a release.
 
 **Icon:** Add a Lucide name such as `"icon": "book-open"` to `manifest.json` on
 LearnHarness 0.9.0 or later. Missing, invalid or unavailable names fall back to Puzzle.
 Optional action icons are trusted SVG in the action registration, not a manifest name.
-Test the [installed icon](../../docs/plugin-authoring.md#choose-a-plugin-icon); Browse
-uses separate catalog metadata.
+Test the [installed icon](../../docs/plugin-authoring.md#choose-a-plugin-icon). Browse
+reads an optional icon from the listed release; discovery does not copy the manifest
+icon into that metadata.
 
 ## Guardrails
 
