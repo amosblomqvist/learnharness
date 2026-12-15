@@ -250,7 +250,32 @@ try {
   await addToNotes.click();
   await saved(teach, `${edited}\n\n${passage}`);
   assert.equal(await page.$(edit), null, "selection action should not open Notes");
-  await openWithShortcut(); await visible(heading); await lineIncludes(passage);
+
+  const settings = '[data-testid="settings-dialog"]';
+  await visible(composer); await page.focus(composer);
+  await chord(","); await visible(settings);
+  const handoffRead = pauseNextRead();
+  // Dispatch after Settings unmounts and before its deferred focus return.
+  const accepted = await page.evaluate(settings => new Promise(resolve => {
+    const observer = new MutationObserver(() => {
+      if (document.querySelector(settings)) return;
+      observer.disconnect();
+      queueMicrotask(() => resolve(!document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {
+        key: "N", code: "KeyN", shiftKey: true, metaKey: true, bubbles: true, cancelable: true,
+      }))));
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    document.querySelector('[data-testid="settings-close"]').click();
+  }), settings);
+  assert.equal(accepted, true, "the shortcut is accepted as Settings closes");
+  const pendingRead = await handoffRead;
+  await focused(composer); // Settings' own focus return, without learner input.
+  await pendingRead.continue();
+  await visible(edit); await settlePaint();
+  assert.equal(await page.$eval(edit, node => document.activeElement === node), true, "Settings' delayed return must not cancel an accepted Open Notes");
+  assert.deepEqual(await page.evaluate(() => [getSelection().isCollapsed, getSelection().focusNode?.textContent, getSelection().focusOffset]),
+    [true, passage, passage.length], "Notes receives the caret at the end after Settings closes");
+  await visible(heading); await lineIncludes(passage);
   await click('[data-session-id="chat_notes_practice"]'); await page.waitForFunction(() => location.pathname.endsWith("_practice"));
   const slowRead = pauseNextRead();
   await click(action);
@@ -258,8 +283,18 @@ try {
   await click(composer);
   await read.continue();
   await visible(edit); await settlePaint();
-  assert.equal(await page.$eval(composer, node => document.activeElement === node), true, "a late read does not steal focus after the user goes back to the composer");
+  assert.equal(await page.$eval(composer, node => document.activeElement === node), true, "a late read does not steal focus after the user clicks back to the composer");
   assert.equal(fs.existsSync(practice), false, "visiting an empty note must not create one");
+
+  await click(close);
+  const readBeforeTyping = pauseNextRead();
+  await click(action);
+  const typingRead = await readBeforeTyping;
+  await page.focus(composer); // No pointer input; typing must cancel on its own.
+  await page.keyboard.type("x"); await page.keyboard.press("Backspace");
+  await typingRead.continue();
+  await visible(edit); await settlePaint();
+  assert.equal(await page.$eval(composer, node => document.activeElement === node), true, "a late read does not steal focus after the user types elsewhere");
 
   await click(close);
   const readBeforeSwitch = pauseNextRead();

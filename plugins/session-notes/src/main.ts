@@ -125,9 +125,9 @@ function mountNotes(container: HTMLElement, ui: PluginUi, note: NoteDocument, si
       const lifetime = new AbortController();
       focusRequest = { lifetime };
       const options = { capture: true, signal: lifetime.signal };
-      // Neither a slow read nor a later successful Retry load inherits the
-      // action's authority after the learner moves on.
-      for (const event of ["pointerdown", "keydown", "focusin"]) doc.addEventListener(event, cancelFocus, options);
+      // New learner input supersedes this request; a programmatic focus
+      // change (such as the host returning focus after Settings) does not.
+      for (const event of ["pointerdown", "keydown"]) doc.addEventListener(event, cancelFocus, options);
       win.addEventListener("blur", cancelFocus, { signal: lifetime.signal });
       focusWhenReady();
     },
