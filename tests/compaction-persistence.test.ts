@@ -158,8 +158,8 @@ test("a modeled Windows sharing violation cannot fall back to mutating a combine
 test("a combined save deduplicates by request id, not message id, and preserves earlier usage", () => {
 	const { chat, messages, existing } = setup();
 	const entry: TurnUsage = { ...existing, id: "first", messageId: messages[1]!.id };
-	chatStore.saveMessages(chat.id, messages, entry);
-	chatStore.saveMessages(chat.id, messages, { ...entry, steps: [] });
+	chatStore.saveMessages(chat.id, messages, { usage: entry });
+	chatStore.saveMessages(chat.id, messages, { usage: { ...entry, steps: [] } });
 	chatStore.appendTurnUsage(chat.id, { ...entry, id: "continuation" });
 	assert.deepEqual(chatStore.getChat(chat.id)?.turns, [existing, entry, { ...entry, id: "continuation" }]);
 });

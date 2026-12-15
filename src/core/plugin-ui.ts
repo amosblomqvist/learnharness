@@ -218,6 +218,19 @@ export interface PluginBadgeProps {
 export type PluginUiContent = HTMLElement | ((container: HTMLElement, signal: AbortSignal) => void | (() => void) | Promise<void | (() => void)>);
 /** Built-in host Markdown rendering without auxiliary controls or plugin code-block widgets. */
 export interface PluginMarkdownProps { text: string }
+/** One exact source snapshot and its code-fence language or alias. */
+export interface PluginHighlightCodeProps { text: string; language: string }
+/** A half-open UTF-16 range into the original source. Null inherits the editor's ink. */
+export interface PluginCodeHighlightRange {
+	readonly from: number;
+	readonly to: number;
+	readonly light: string | null;
+	readonly dark: string | null;
+}
+/** Highlighted ranges are sorted and nonoverlapping. Gaps are unstyled. */
+export type PluginHighlightCodeResult =
+	| { readonly status: "highlighted"; readonly ranges: readonly PluginCodeHighlightRange[] }
+	| { readonly status: "plain"; readonly reason: "unsupported-language" | "too-large" | "unavailable" };
 export interface PluginWorkerResultProps {
 	label: string;
 	status: "succeeded" | "failed" | "cancelled" | "interrupted";
@@ -296,10 +309,16 @@ export type PluginSettingsRow =
 	| (PluginSettingsRowBase<number> & { type: "number" | "slider"; min?: number; max?: number; step?: number });
 export interface PluginSettingsSchema { rows: PluginSettingsRow[] }
 /** Controlled host presentation: plugins own values, persistence and accepted-value
- * updates. Every method returns a shallow-update/idempotent-dispose handle and is
- * scoped to options.signal plus activation; aborted scopes produce inert handles.
- * Async interaction failures are reported by the host, not silently saved. */
+ * updates. Mounts and overlays have shallow-update/idempotent-dispose handles; all
+ * methods are scoped to options.signal plus activation. Aborted scopes produce inert
+ * handles. Async interaction failures are reported by the host, not silently saved. */
 export interface PluginUi {
+	/** Offer plain Tab and Shift+Tab to the exact focused editable node in this
+	 * plugin's mount, before any host Tab action. Return true to claim the key;
+	 * preventDefault alone does not claim it. Native traversal remains disabled.
+	 * One live handler per node; expires with the caller signal, mount, activation,
+	 * detachment, or disposal. Feature-detect on older hosts. */
+	registerEditorTabHandler(editor: HTMLElement, handle: (event: KeyboardEvent) => boolean, options: PluginWidgetOptions): { dispose(): void };
 	/** Mount host-catalog model selection; returns a controlled picker handle.
 	 * Does not change core defaults, silently refresh accounts or choose a fallback. */
 	mountModelPicker(container: HTMLElement, props: PluginModelPickerProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginModelPickerProps>;
@@ -362,6 +381,8 @@ export interface PluginUi {
 	 * without auxiliary controls or registered plugin fence renderers. Returns a
 	 * text-update/dispose handle; no model, storage or worker work is started. */
 	mountMarkdown(container: HTMLElement, props: PluginMarkdownProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginMarkdownProps>;
+	/** Host light/dark syntax colors, not DOM or HTML. Rejects on caller or activation abort. */
+	highlightCode(props: PluginHighlightCodeProps, options: PluginWidgetOptions): Promise<PluginHighlightCodeResult>;
 	/** Mount a controlled accessible hierarchy, not a file/deck controller. Returns
 	 * a handle; invalid trees throw on mount/update. Collapse/removal/replacement
 	 * cleans affected content mounts, so retain drafts in plugin state. */

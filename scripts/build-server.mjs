@@ -167,6 +167,7 @@ const photon = "node_modules/@silvia-odwyer/photon-node";
 const pi = "node_modules/@earendil-works/pi-ai/dist";
 for (const asset of [
 	"scripts/plugin-loader.cjs",
+	"src/server/session-query/worker.cjs", "src/server/session-query/sqlite.cjs", "src/server/session-query/grep.cjs",
 	"public/plugin-loader.js",
 	"public/fonts/cmunbx.ttf",
 	"public/siwc/chatgpt-logo-white.svg",
