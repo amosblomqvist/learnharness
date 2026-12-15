@@ -7,7 +7,7 @@ import { InvertDiscIcon } from "@/components/artifacts/invert-disc";
 import { Toggle } from "@/components/settings/controls";
 import { useSessionMermaid } from "@/components/session-overlay";
 import { downloadFile } from "@/components/artifacts/download";
-import { DispatchCard } from "@/components/artifacts/dispatch-card";
+import { DispatchCard, showsToolDispatch } from "@/components/artifacts/dispatch-card";
 import { SvgImage } from "@/components/artifacts/svg-image";
 import { embedLearnerImage, type ArtifactPartProps, type VisualResult } from "@/src/core";
 import { useImageSnapshot } from "./use-image-snapshot";
@@ -37,7 +37,7 @@ export function svgNaturalWidth(svg: string): number | null {
 }
 
 export function VisualCard({ part }: ArtifactPartProps) {
-	if (part.state !== "output-available") return null;
+	if (!showsToolDispatch(part)) return null;
 	return <DispatchCard toolCallId={part.toolCallId} kind="visual" />;
 }
 
