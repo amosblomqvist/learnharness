@@ -50,6 +50,7 @@ import { dispatchPluginActionShortcut, pluginShortcutScopeLabel, usePluginShortc
 export { kbdEventForAction };
 
 const physicalKey = (event: KeyboardEvent) => event.code || event.key.toLowerCase();
+const isComposingKey = (event: KeyboardEvent) => composingQuestionKey(event) || event.key === "Process";
 
 export function KeyboardShortcuts() {
 	const router = useRouter();
@@ -72,7 +73,7 @@ export function KeyboardShortcuts() {
 		const releaseClosePress = () => { heldPanelCloseKey.current = null; };
 		const onPress = (e: KeyboardEvent) => {
 			if (!e.repeat) releaseClosePress();
-			else if (heldPanelCloseKey.current !== null && heldPanelCloseKey.current === physicalKey(e)) {
+			else if (heldPanelCloseKey.current !== null && !isComposingKey(e) && heldPanelCloseKey.current === physicalKey(e)) {
 				// Closing the last tab can return focus to the main page. The
 				// same held press must not become a native window Close there.
 				e.preventDefault();
@@ -97,7 +98,7 @@ export function KeyboardShortcuts() {
 
 	useEffect(() => {
 		const onKeyDown = (e: KeyboardEvent) => {
-			if (pluginQuestionKeySuppressed(e) || composingQuestionKey(e)) return;
+			if (pluginQuestionKeySuppressed(e) || isComposingKey(e)) return;
 			const panel = rightPanelOrigin(e.target);
 			if (panel && (panel.hidden || (e.target as Element).closest?.("[data-right-panel-entry][hidden]"))) return;
 			// Provider capture already suppressed native Tab without stopping

@@ -595,12 +595,23 @@ it("a held Ctrl+W stays claimed after the last right-panel tab closes, until rel
 			["modifier keyup", () => release("Control", "ControlLeft")],
 			["window blur", () => window.dispatchEvent(new window.Event("blur"))],
 			["new keydown", async () => assert.equal((await press()).defaultPrevented, false)],
+			["new composing keydown", async () => assert.equal((await f.key(f.focus(), "Process", { code: "KeyW", isComposing: true })).defaultPrevented, false)],
 		] as const) {
 			state.add({ id: "last", title: "Last", root: get("entry"), opener: get("outside"), close() { state.remove("last"); } });
 			get("editor").focus();
 			assert.equal((await press()).defaultPrevented, true);
 			assert.equal(state.getSnapshot().entries.length, 0);
 			assert.equal(f.focus(), get("outside"));
+			for (const [label, key, flags] of [
+				["isComposing", "w", { isComposing: true }],
+				["keyCode 229", "w", { keyCode: 229 }],
+				["Process", "Process", {}],
+			] as const) {
+				const before = outsideKeydowns;
+				const repeat = await f.key(f.focus(), key, { code: "KeyW", ctrlKey: true, repeat: true, ...flags });
+				assert.equal(repeat.defaultPrevented, false, `${label} repeat must stay uncanceled`);
+				assert.equal(outsideKeydowns, before + 1, `${label} repeat must reach the focused leaf`);
+			}
 			const before = outsideKeydowns;
 			assert.equal((await press(true)).defaultPrevented, true, "the repeat must not reach the native Close accelerator");
 			assert.equal(outsideKeydowns, before, "the repeat must not reach a newly focused leaf handler");
