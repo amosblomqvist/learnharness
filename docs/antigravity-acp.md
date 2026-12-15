@@ -40,7 +40,7 @@ The runtime integrates with Google Antigravity strictly as a **third-party ACP (
 LearnHarness speaks standard ACP JSON-RPC 2.0 over `stdin`/`stdout`:
 1. `initialize` (`protocolVersion: 1`, `clientInfo: { name: "learnharness", version }`)
 2. `session/new` or verified `session/resume` (`cwd`, `mcpServers: [learnharnessMcpConfig]`, `_meta.antigravity.systemPrompt.append` and, for tool-bearing sessions, `_meta.antigravity.eagerMcpServers: ["learnharness"]`; resume also takes the saved session ID)
-3. `session/set_config_option` for the advertised model ID, then its advertised thinking level, and default permission mode where offered. Model/effort selections are confirmed by the runtime's response. Legacy `session/set_model` is used only for an exact ID offered by the legacy model list. The CLI's own default is retained where no supported effort option is advertised; no fabricated model suffix is sent.
+3. `session/set_config_option` for the advertised model ID, then its advertised thinking level, and default permission mode where offered. Model/effort selections are confirmed by the runtime's response. A permission-mode or effort acknowledgment may omit the active model; if it explicitly reports a different model from the selected one, setup fails before dispatch. Legacy `session/set_model` is used only for an exact ID offered by the legacy model list. The CLI's own default is retained where no supported effort option is advertised; no fabricated model suffix is sent.
 4. `session/prompt` (`sessionId`, `prompt` content blocks — text + images)
 5. `session/cancel` on user abort
 
