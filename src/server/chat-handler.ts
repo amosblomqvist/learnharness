@@ -56,6 +56,7 @@ import { claimPreparingTurn, type TurnPreparation } from "./turn-preparation.ts"
 import { applyParkedDismissal } from "./dismissal-park.ts";
 import { sideConversationEntries } from "../core/side-chat.ts";
 import { sideChats, type SideChatService } from "./side-chat.ts";
+import { savedSessionMemory } from "./session-query/evidence.ts";
 import { ANTIGRAVITY_SIDE_CONTEXT_BUDGET_ERROR, SIDE_CONTEXT_BUDGET_ERROR, nativeSideBudget, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
 import { registerTurn, rememberTurnFailure, unregisterTurn } from "./turn-runs.ts";
 import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
@@ -68,7 +69,7 @@ import { catalogContextLimits, refreshConnectionCatalog } from "./model-catalog.
 import { emit } from "../core/events.ts";
 import { settledTurnResponse } from "./turn-runs.ts";
 import { asAgentMessages, type LhMessage } from "../core/native-messages.ts";
-import { QUESTION_TOOLS } from "../core/pending.ts";
+import { QUERY_SESSIONS_TOOL, QUESTION_TOOLS } from "../core/pending.ts";
 import {
 	ChatInputError,
 	assertPluginQuestionInputAllowed,
@@ -452,9 +453,11 @@ export async function handleChatInput(
 	const modelIdForCompaction = `${conversationEngine.model.provider}:${conversationEngine.model.id}`;
 	const contextWindow = catalogContextLimits().get(modelIdForCompaction);
 	const thresholdTokens = effectiveThresholdTokens(effective.compaction?.thresholdTokens, contextWindow);
-	const systemPromptTokens = Math.ceil(composeInstructions(record.kind === "practice" ? "practice" : "teacher").length / 4);
+	const systemPromptTokens = Math.ceil(composeInstructions(record.kind === "practice" ? "practice" : "teacher",
+		undefined, effective.agent.tools[QUERY_SESSIONS_TOOL] !== false).length / 4);
 	const estimateModel = effective.compaction.includeReasoning ? conversationEngine.model : undefined;
 	const nativeConversation = !buildAgent && conversation.provider === ANTIGRAVITY_PROVIDER;
+	const writeOptions = nativeConversation ? { nativeSettlement: true } : undefined;
 	let nativePromptAdmitted = false;
 	const nativeBudget = (messages: readonly LhMessage[]) => {
 		const live = messages.filter(message => (message as { role: string }).role !== "system");
@@ -649,7 +652,7 @@ export async function handleChatInput(
 	// the composer gates), so adjacency holds by construction.
 	if ((input.type === "answer" || input.type === "plugin-question-answer") && hasUnresolvedQuestion([...record.messages, ...appends])) {
 		const merged = [...record.messages, ...appends];
-		try { stores.chatStore.saveMessages(chatId, merged); inputSaved = true; }
+		try { stores.chatStore.saveMessages(chatId, merged, writeOptions); inputSaved = true; }
 		catch (err) {
 			console.error(`[chat ${chatId}] write-ahead persist failed:`, err);
 			return new Response("Your input could not be saved. Please try again.", { status: 500 });
@@ -707,7 +710,7 @@ export async function handleChatInput(
 		// native session. Keep the saved hint; AGY re-proves it before reuse.
 		if (!buildAgent && conversation.provider !== ANTIGRAVITY_PROVIDER) void closeLiveAcpSession(chatId);
 		if (!stagedAutomatic) {
-			stores.chatStore.saveMessages(chatId, merged);
+			stores.chatStore.saveMessages(chatId, merged, writeOptions);
 			inputSaved = true;
 		}
 	} catch (err) {
@@ -760,9 +763,8 @@ export async function handleChatInput(
 	// the record's id field strips at the wire in toLlmMessages).
 	// CROSS-STREAM SEAM (P2 reconciliation, 2026-09-19): `toolToggles`
 	// rides the build opts as the user-level DELTA map (absent key =
-	// enabled). The definitive toggleable set is TOGGLEABLE_TOOLS — the
-	// sub-agent JOB tools (research/demo/visual/pdf; adjudicated with the
-	// user: quiz/ask/fs/plan/probe_done are always-on).
+	// enabled). The main-session query port is injected here, never in the
+	// side-chat or background composition paths.
 	if (isSubscriptionProvider(conversation.provider)) requestCycle = new SubscriptionRequestCycle({
 		initialMessages: asAgentMessages(agentMessages),
 		staged: stagedAutomatic ? asAgentMessages(appends) : undefined,
@@ -770,7 +772,7 @@ export async function handleChatInput(
 		purpose: callPurpose,
 		scopeCurrent: (scope) => connectionScopeCurrent(conversation.provider, scope),
 		commitStaged: () => {
-			stores.chatStore.saveMessages(chatId, merged);
+			stores.chatStore.saveMessages(chatId, merged, writeOptions);
 			persistBaseCount = merged.length;
 			noteSteersDurable(chatId, merged);
 		},
@@ -862,6 +864,7 @@ export async function handleChatInput(
 		},
 		onUsage: collectUsage,
 		toolToggles: effective.agent.tools,
+		sessionMemory: savedSessionMemory,
 		// Debug (owner, 2026-10-04): teacher/prober raw provider events under
 		// LH_PROVIDER_EVENTS=1 (provider-events.ts); no-op otherwise.
 		chatId,
@@ -999,7 +1002,7 @@ export async function handleChatInput(
 				// POST only acknowledges acceptance; the submitter may attach
 				// after this turn has already failed and left the registry.
 				rememberTurnFailure(chatId, reportedErrorText ?? settlementErrorText(error), nativeFailures);
-				try { applyParkedDismissal(stores.chatStore, chatId); }
+				try { applyParkedDismissal(stores.chatStore, chatId, writeOptions); }
 				catch (dismissalError) { console.error(`[chat ${chatId}] parked dismissal failed:`, dismissalError); }
 				finally { releaseOwnership(); unregisterLiveAgent(chatId); }
 				// The canonical save may have succeeded before later bookkeeping
@@ -1022,7 +1025,7 @@ export async function handleChatInput(
 					// entry pending rather than stamping it into the saved record.
 					return nativeInputs?.retain(message) ?? true;
 				});
-				const stamped = persistTurn(stores.chatStore, chatId, persistBaseCount, admittedMessages, isAborted);
+				const stamped = persistTurn(stores.chatStore, chatId, persistBaseCount, admittedMessages, isAborted, writeOptions);
 				stampedThisTurn = stamped;
 				noteSteersDurable(chatId, stores.chatStore.getChat(chatId)?.messages ?? stamped);
 				// usage log append (idempotent per turn id) — the stats bar
@@ -1036,7 +1039,7 @@ export async function handleChatInput(
 						at: new Date().toISOString(),
 						model: modelId,
 						steps,
-					});
+					}, writeOptions);
 				}
 				// GRAPH GATE (settings-storage wave, 2026-09-19): the write channel —
 				// extraction, its auditor — dies with the master switch.
@@ -1055,7 +1058,7 @@ export async function handleChatInput(
 				// real truth — BEFORE endTurn, so "turn-settled" guarantees a
 				// subsequent fetch reads the dismissal already in the record
 				// (the same ordering law as persistTurn itself).
-				applyParkedDismissal(stores.chatStore, chatId);
+				applyParkedDismissal(stores.chatStore, chatId, writeOptions);
 				// A warm ACP session is only a cache of the canonical transcript.
 				// Publish its verified identity after every durable settlement write
 				// and before relinquishing turn ownership.
@@ -1108,7 +1111,8 @@ export async function handleChatInput(
 								fresh.compaction?.thresholdTokens,
 								catalogContextLimits().get(kickModelId),
 							),
-							systemPromptTokens: Math.ceil(composeInstructions(freshRecord.kind === "practice" ? "practice" : "teacher").length / 4),
+							systemPromptTokens: Math.ceil(composeInstructions(freshRecord.kind === "practice" ? "practice" : "teacher",
+								undefined, fresh.agent.tools[QUERY_SESSIONS_TOOL] !== false).length / 4),
 						};
 					}, chatId);
 			},
@@ -1161,7 +1165,7 @@ export async function handleChatInput(
 	} finally {
 		if (turnClaimed && !handedOff) {
 			try {
-				if (!preparation || preparation.isCurrent()) applyParkedDismissal(stores.chatStore, chatId);
+				if (!preparation || preparation.isCurrent()) applyParkedDismissal(stores.chatStore, chatId, writeOptions);
 			} catch (err) { console.error(`[chat ${chatId}] parked dismissal failed:`, err); }
 			finally {
 				if (!preparation || preparation.isCurrent()) unregisterLiveAgent(chatId);

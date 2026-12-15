@@ -14,13 +14,15 @@ import { DictationBar, joinDictation, useDictation } from "@/components/dictatio
 import { useFieldCycle } from "@/components/field-cycle";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
-import { SidebarToggle } from "@/components/sidebar";
+import { SidebarToggle, SidebarToggleSpacer } from "@/components/sidebar";
 import { StatsBar } from "@/components/stats-bar";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
 import { SessionStarter } from "@/components/start-session";
 import type { TurnUsage } from "@/src/core";
+
+const TOP_ROW = "pointer-events-none absolute inset-x-0 top-0 flex items-center gap-2 px-3 py-2";
 
 /**
  * Home — the knowledge graph is the main view, full-bleed edge to edge
@@ -212,7 +214,6 @@ export function Home({
 				)}
 			</main>
 
-
 			{/* New session — same floating blob as the chat composer, docked
 			    OVER the graph (no gradient: the graph runs clean under it to the
 			    bottom edge). Matches chat.tsx's DOCK geometry (max-w-[46rem]
@@ -331,22 +332,24 @@ export function Home({
 				</div>
 			</div>
 
+			{/* Match the header's geometry and paint order over the composer,
+			    without raising the trigger above native graph overlays. */}
+			{rendering && (
+				<div className={TOP_ROW}>
+					<SidebarToggleSpacer />
+					<div ref={setFolderFilterSlot} data-testid="graph-folder-filter-slot" className="pointer-events-auto empty:hidden" />
+				</div>
+			)}
 			</div>
 			<SurfaceRegion target={surfaceTarget} />
 			</div>
 			{/* Floating host chrome stays outside page-content coverage, after
 			    the region at the same owned-surface rank. The drag mask remains
 			    first so later controls retain their Electron no-drag carve-outs. */}
-			<header style={chromeStyle} className="pointer-events-none absolute inset-x-0 top-0 flex items-center gap-2 px-3 py-2">
-				{/* `contents`: the toggle's own collapse margin (w-0 -mr-3 while
-				    the sidebar is open) must act in THIS row, so the next control
-				    sits the header's top gap from the left edge. */}
+			<header style={chromeStyle} className={TOP_ROW}>
 				<div className="pointer-events-auto contents">
 					<SidebarToggle />
 				</div>
-				{/* The graph's folder filter portals here (view only; graph
-				    rendering on). Empty when GraphView renders no control. */}
-				<div ref={setFolderFilterSlot} data-testid="graph-folder-filter-slot" className="pointer-events-auto empty:hidden" />
 				<RightPanelRevealButton target={surfaceTarget} floating />
 			</header>
 			</div>

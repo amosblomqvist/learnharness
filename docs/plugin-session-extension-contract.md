@@ -405,12 +405,11 @@ option, arbitrary tab-order manipulation or global live panel lifetime is provid
 
 Opening a panel does not globally take focus or own Escape; the page remains interactive.
 Panel-focused keys cannot reach the main question/submit or field-cycle fallbacks. Tab and
-Shift+Tab wrap through the active entry's same-document controls and host panel controls
-(subject to the focused host input's own thinking shortcut); nested documents own their
-own key events. Ctrl+Tab/Ctrl+Shift+Tab switch entries only inside the panel when those
-chords reach the renderer; browser chrome can reserve them, so clicking a tab or using
-Left/Right/Home/End on focused tabs remains available. Neither host traversal can enter
-or exit the split. Eligible app/page-scoped plugin action shortcuts retain their existing
+Shift+Tab do not traverse controls in the panel. A focused host input can still claim its
+own Shift+Tab thinking shortcut; nested documents own their own key events.
+Ctrl+Tab/Ctrl+Shift+Tab switch entries only inside the panel when those chords reach the
+renderer; browser chrome can reserve them, so clicking a tab or using Left/Right/Home/End
+on focused tabs remains available. Eligible app/page-scoped plugin action shortcuts retain their existing
 scope even with panel focus. Escape in the active panel closes its entry after eligible
 leaf handlers and higher modal/popup layers. Native side-question actions retain their existing thread and dictation destinations.
 Owned menus and knowledge-picker origins expire on tab or whole-panel hide. Global

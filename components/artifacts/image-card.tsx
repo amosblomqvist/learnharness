@@ -46,8 +46,12 @@ export function imageSvgDocument(image: ImageSnapshot): string {
 	return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><image href="data:${image.mimeType};base64,${image.data}" width="${width}" height="${height}"/></svg>`;
 }
 
+export function showsImageArtifact(part: { state?: string }): boolean {
+	return part.state === "output-available";
+}
+
 export function ImageCard({ part }: ArtifactPartProps) {
-	if (part.state !== "output-available") return <ToolCallCard part={part} />;
+	if (!showsImageArtifact(part)) return <ToolCallCard part={part} />;
 	const image = part.output;
 	if (!isShowImageDetails(image)) {
 		return (
