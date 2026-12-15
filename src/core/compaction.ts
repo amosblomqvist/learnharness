@@ -154,6 +154,7 @@ function textCharsOfContent(content: unknown): number {
  * null. */
 export function lastAssistantUsageIndex(
 	messages: readonly (LhMessage | AgentMessage)[],
+	requestProvider?: string,
 ): number | null {
 	for (let i = messages.length - 1; i >= 0; i--) {
 		const m = messages[i]!;
@@ -161,14 +162,16 @@ export function lastAssistantUsageIndex(
 		if ((m as { role?: string }).role !== "assistant") continue;
 		const a = m as AssistantMessage & Pick<LhMessage, "cliContextUsed">;
 		if (a.stopReason === "aborted" || a.stopReason === "error") continue;
-		if (assistantContextTokens(a) === 0) continue;
+		if (assistantContextTokens(a, requestProvider) === 0) continue;
 		return i;
 	}
 	return null;
 }
 
-function assistantContextTokens(message: AssistantMessage & Pick<LhMessage, "cliContextUsed">): number {
-	return message.provider === ANTIGRAVITY_PROVIDER
+function assistantContextTokens(message: AssistantMessage & Pick<LhMessage, "cliContextUsed">, requestProvider?: string): number {
+	// Native occupancy describes ACP's own history, not another request's
+	// replay. All other routes use the original usage-bucket estimator.
+	return requestProvider === ANTIGRAVITY_PROVIDER && message.provider === ANTIGRAVITY_PROVIDER
 		? antigravityContextUsed(message) ?? 0
 		: calculateContextTokens(message.usage ?? {});
 }
@@ -195,14 +198,14 @@ export function estimateContextTokens(
 	messages: readonly (LhMessage | AgentMessage)[],
 	model?: Model<Api>,
 ): ContextTokenEstimate {
-	const anchor = lastAssistantUsageIndex(messages);
+	const anchor = lastAssistantUsageIndex(messages, model?.provider);
 	if (anchor === null) {
 		let trailing = 0;
 		for (const m of messages) trailing += estimateMessageTokens(m, model);
 		return { tokens: trailing, usageTokens: 0, trailingTokens: trailing, lastUsageIndex: null };
 	}
 	const anchored = messages[anchor]! as AssistantMessage & Pick<LhMessage, "cliContextUsed">;
-	const usageTokens = assistantContextTokens(anchored);
+	const usageTokens = assistantContextTokens(anchored, model?.provider);
 	let trailing = 0;
 	for (let i = anchor + 1; i < messages.length; i++) trailing += estimateMessageTokens(messages[i]!, model);
 	return { tokens: usageTokens + trailing, usageTokens, trailingTokens: trailing, lastUsageIndex: anchor };

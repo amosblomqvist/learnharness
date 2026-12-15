@@ -51,7 +51,7 @@ export class NativePoseSettlementError extends Error {
 function recordNativeFailures(store: ChatStore, record: StoredChatRecord, failures: NativeSettlementFailure[]): readonly NativeSettlementFailure[] {
 	const messages = blockedPoseMessages(record, failures);
 	if (messages === record.messages) return [];
-	try { store.saveMessages(record.id, messages); return []; }
+	try { store.saveMessages(record.id, messages, { nativeSettlement: true }); return []; }
 	catch (error) {
 		console.error(`[chat ${record.id}] could not record native continuation failure`, error);
 		return failures;
