@@ -86,8 +86,10 @@ for exact name, path and archive limits. Before publishing:
 When enabled, discovery runs daily and selects at most one eligible release per repo
 per run, so intermediate releases may be skipped. A Browse listing requires passing
 static checks and maintainer approval after a limited screen of the exact ZIP. Listing
-is not endorsement; neither listing nor timing is guaranteed. Get explicit approval
-from the author before publishing or changing a release.
+is not endorsement; neither listing nor timing is guaranteed.
+
+Publishing is separate from preparing and testing. Get the author’s explicit approval
+before taking release actions, including pushing a release tag.
 
 **Icon:** Add a Lucide name such as `"icon": "book-open"` to `manifest.json` on
 LearnHarness 0.9.0 or later. Missing, invalid or unavailable names fall back to Puzzle.
