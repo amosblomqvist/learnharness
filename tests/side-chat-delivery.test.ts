@@ -241,6 +241,28 @@ describe("reasoning option × side-request composition", () => {
 });
 
 describe("append-only main-request delivery", () => {
+	for (const nativeUnderestimates of [false, true]) {
+		it(`the first ordinary request after Antigravity uses legacy side-cargo admission (native occupancy ${nativeUnderestimates ? "too low" : "too high"})`, async () => {
+			const f = fixture();
+			const window = catalogContextLimits().get("openrouter:z-ai/glm-5.3-flash")!;
+			const past = fauxAssistantMessage("Explanation about continuity.");
+			const input = nativeUnderestimates ? window + 1000 : 2000;
+			const agy: LhMessage = { ...past, id: f.anchor.messageId, provider: "antigravity", api: "antigravity-acp", model: "fixture", cliContextWindow: window * 2,
+				usage: { ...past.usage, input, totalTokens: input }, cliContextUsed: nativeUnderestimates ? 2000 : window + 1000 };
+			chatStore.saveMessages(f.chatId, [newUserMessage("Earlier lesson"), agy]);
+			const response = await f.service.ask(f.chatId, { anchor: f.anchor, text: "Pending question for the next tutor", quotes: [] });
+			const reader = await seenPartial(response);
+			f.finish("Saved clarification"); await f.service.settled(f.chatId, "side_explanation"); await reader.cancel();
+			const result = await mainInput(f.chatId, { type: "text", text: "First non-native request" }, f.service);
+			assert.equal(result.contexts.length, nativeUnderestimates ? 0 : 1);
+			if (nativeUnderestimates) {
+				assert.equal(sideConversationEntries(chatStore.getChat(f.chatId)!).length > 0, true, "over-budget cargo remains pending");
+			} else {
+				assert.match(JSON.stringify(result.contexts), /Saved clarification/);
+			}
+		});
+	}
+
 	it("keeps a local budget Retry eligible across only its own preflight compaction, without changing ordinary retry policy", () => {
 		const user = newUserMessage("Saved input");
 		const failure = { ...fauxAssistantMessage("", { stopReason: "error" }), id: "budget_failure", errorMessage: SIDE_CONTEXT_BUDGET_ERROR };

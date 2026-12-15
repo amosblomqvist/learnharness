@@ -10,11 +10,16 @@ import { createPluginWindowOwner, PluginsProvider } from "../components/plugins.
 import { ServerEventsProvider } from "../components/server-events.tsx";
 import { SettingsDialogBody, SettingsDialogProvider } from "../components/settings/settings-dialog.tsx";
 import { CatalogOperationStatus } from "../components/settings/community-plugin-browser.tsx";
+import { PluginSidebarActions } from "../components/plugin-chrome.tsx";
+import flashcardsManifest from "../plugins/flashcards/manifest.json";
+import { activate as activateFlashcards } from "../plugins/flashcards/src/main.js";
 import type { CommunityOffer, PluginFrontendModule, PluginInfo } from "../src/core/index.ts";
+import { parsePluginManifestStructure } from "../src/core/plugins.ts";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { installModalDom } from "./modal-dom.ts";
 import { chooseDropdown, dropdownMenu } from "./helpers/dropdown.ts";
 import { waitForPluginIcon } from "./helpers/plugin-icon.ts";
+import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
 
 function info(id: string, enabled = true): PluginInfo {
 	return { id, origin: id === "schema" ? "core" : "community", enabled, status: enabled ? "active" : "disabled", revision: "one", manifest: {
@@ -28,6 +33,32 @@ it("catalog completion is reflected in plugin controls instead of a success bann
 	assert.equal(renderToStaticMarkup(<CatalogOperationStatus operation={{ id: "fixture", phase: "success", message: "Installed" }} />), "");
 	assert.match(renderToStaticMarkup(<CatalogOperationStatus operation={{ id: "fixture", phase: "pending", message: "Installing" }} />), /role="status"[^>]*>Installing/);
 	assert.match(renderToStaticMarkup(<CatalogOperationStatus operation={{ id: "fixture", phase: "error", message: "Failed" }} />), /role="alert"[^>]*>Failed/);
+});
+
+it("Flashcards uses its sidebar glyph in both Core Settings identity slots", async () => {
+	const flashcards: PluginInfo = { ...info("flashcards"), origin: "core", manifest: parsePluginManifestStructure(flashcardsManifest, "flashcards") };
+	const f = await mountPluginChrome({ activate: activateFlashcards }, <>
+		<PluginSidebarActions><button>Teaching</button><button>Practice</button></PluginSidebarActions>
+		<SettingsDialogBody initialSection="core-plugins" onClose={() => {}} />
+	</>, {
+		pathname: "/",
+		fetch: async () => Response.json({ settings: null }),
+		catalogFetch: async () => Response.json({ plugins: [flashcards], directory: "/in-memory-plugins" }),
+	});
+	try {
+		const sidebar = f.document.querySelector('[data-plugin-action="flashcards/open-sidebar"]')!;
+		assert.equal(sidebar.getAttribute("aria-label"), "Flashcards");
+		const glyph = sidebar.querySelector("svg")!;
+		assert.equal(glyph.getAttribute("aria-hidden"), "true");
+		assert.equal(glyph.querySelector("rect")?.getAttribute("rx"), "2", "the existing stacked-card glyph is still in the sidebar");
+		for (const [selector, size] of [["plugin-flashcards", "size-4"], ["settings-nav-plugin:flashcards", "size-3.5"]] as const) {
+			const entry = f.document.querySelector(`[data-testid="${selector}"]`)!;
+			assert.ok(entry.textContent?.includes("Flashcards"));
+			const identity = entry.querySelector("svg")!;
+			assert.equal(identity.outerHTML, glyph.outerHTML, selector);
+			assert.ok(identity.parentElement?.classList.contains(size), selector);
+		}
+	} finally { await f.close(); }
 });
 
 it("dedicated plugin settings pages cover schema/custom/empty/loading/error, deep links, and removal", async t => {
@@ -205,7 +236,29 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		const detailHeader = `${dialog} [data-testid="community-plugin-detail-header"]`;
 		const detailScroll = `${dialog} [data-testid="community-plugin-detail-scroll"]`;
 		const credit = `${dialog} [data-testid="community-plugin-credit"]`;
-		assert.ok(document.querySelector(`${listHeader} [aria-label="Close Browse"]`));
+		await t.test("Browse keeps the compact header layout without cycling its controls on Tab", async () => {
+			const header = document.querySelector(listHeader)!;
+			const input = document.querySelector<HTMLInputElement>(search)!;
+			const trigger = sortTrigger();
+			assert.ok(!input.parentElement?.classList.contains("col-span-2"), "Search leaves room for the action on the first compact row");
+			for (const rule of ["order-last", "col-span-2", "@xs/catalog-list:order-none", "@xs/catalog-list:col-span-1"]) {
+				assert.ok(trigger.classList.contains(rule), `sort placement owns its responsive rule: ${rule}`);
+			}
+			const popular = `${dialog} [aria-label="Open Popular"]`;
+			for (const label of ["Close Browse", "Back to catalog"]) {
+				if (label === "Back to catalog") await click(popular);
+				const action = header.querySelector<HTMLElement>(`[aria-label="${label}"]`);
+				assert.ok(action && header.lastElementChild === action, "the wide grid keeps its trailing action");
+				for (const control of [input, trigger, action]) {
+					control.focus();
+					await key("Tab"); assert.equal(document.activeElement, control);
+					await key("Tab", true); assert.equal(document.activeElement, control);
+				}
+			}
+			await click(`${listHeader} [aria-label="Back to catalog"]`);
+			assert.equal(document.activeElement, document.querySelector(popular));
+			input.focus();
+		});
 		assert.ok(document.querySelector(credit)?.classList.contains("mt-auto"));
 		const byDownload = ["Popular", "Synthetic", "One download", "ZZ Backend", "ZZ Backend", "Alpha unknown", "ZZZ Managed"];
 		assert.equal(sortTrigger().firstElementChild?.textContent, "Most downloaded");
@@ -241,7 +294,7 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 			assert.ok(row.previousElementSibling?.textContent?.includes(name), "count is below the name and author");
 			assert.equal(row.nextElementSibling?.textContent, listing.description, "count is above the description");
 		}
-		await key("Tab"); assert.equal(document.activeElement, sortTrigger());
+		sortTrigger().focus();
 		await key("ArrowDown");
 		const sortMenu = dropdownMenu(sortTrigger());
 		assert.equal(sortMenu.closest('[role="dialog"]'), sortTrigger().closest('[role="dialog"]'));
@@ -257,8 +310,7 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 			const openMenu = dropdownMenu(sortTrigger());
 			await key("End"); assert.equal(document.activeElement?.getAttribute("role"), "menuitemradio");
 			await key("Tab", backwards); assert.equal(openMenu.isConnected, false);
-			assert.equal(document.activeElement, document.querySelector(backwards ? search : `${listHeader} [aria-label="Close Browse"]`));
-			await key("Tab", !backwards); assert.equal(document.activeElement, sortTrigger());
+			assert.equal(document.activeElement, sortTrigger(), "Tab dismisses Sort and returns to its trigger");
 		}
 		assert.equal(sortTrigger().getAttribute("aria-label"), "Sort plugins");
 		assert.equal(sortTrigger().getAttribute("aria-description"), null, "the visible choice is not also an accessible description");
@@ -272,9 +324,6 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		await setSearch("backend"); assert.deepEqual(cardOrder(), ["ZZ Backend", "ZZ Backend"]);
 		await setSearch(""); assert.deepEqual(cardOrder(), byDownload);
 		assert.equal(catalogReads, 1, "search and sort reuse the fetched offers");
-		await key("Tab"); assert.equal(document.activeElement, document.querySelector(sort));
-		await key("Tab"); assert.equal(document.activeElement, document.querySelector(`${listHeader} [aria-label="Close Browse"]`));
-		await key("Tab"); assert.equal(document.activeElement?.getAttribute("aria-label"), "Open Popular");
 		const popularCard = `${dialog} [aria-label="Open Popular"]`;
 		await click(popularCard);
 		const fallbackIcon = document.querySelector(`${popularCard} svg.lucide-puzzle[aria-hidden="true"]`);
@@ -331,15 +380,11 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		assert.equal(reported.labelNode.hasAttribute("id"), false, "the details label is standalone, unlike the card description");
 		assert.equal(reported.labelNode.hasAttribute("aria-hidden"), false, "the standalone details label is exposed directly");
 		assert.ok(reported.row.parentElement?.querySelector("time"), "the download count is release-adjacent metadata, not heading text");
-		(document.querySelector(search) as HTMLElement).focus();
-		await key("Tab"); assert.equal(document.activeElement, document.querySelector(sort));
 		await setSort("name");
 		assert.equal(document.querySelector(card)?.getAttribute("aria-current"), "true");
 		assert.equal(document.querySelector(`${detailHeader} h3`)?.textContent, "Synthetic");
 		assert.equal(readmeReads.length, 1, "sorting in split Browse does not remount selected details");
 		assert.equal(catalogReads, 1);
-		await key("Tab"); assert.equal(document.activeElement, document.querySelector(`${listHeader} [aria-label="Back to catalog"]`));
-		await key("Tab", true); assert.equal(document.activeElement, document.querySelector(sort));
 		await click(`${dialog} [aria-label="Back to catalog"]`);
 		assert.equal(document.querySelector(detail), null);
 		assert.equal(document.activeElement, document.querySelector(card));
@@ -354,7 +399,7 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		await act(async () => { finishFirstReadme(readmeResponse("Obsolete response")); });
 		assert.doesNotMatch(document.querySelector(readme)!.textContent!, /Obsolete response/);
 		(document.querySelector(install) as HTMLElement).focus();
-		await key("Tab"); assert.equal(document.activeElement?.textContent, "Source");
+		await key("Tab"); assert.equal(document.activeElement, document.querySelector(install));
 		await key("Tab", true); assert.equal(document.activeElement, document.querySelector(install));
 		await click(install);
 		assert.match(document.querySelector(`${dialog} [role="status"]`)!.textContent!, /Installing Synthetic/);

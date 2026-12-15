@@ -17,6 +17,7 @@ export function antigravityContextUsed(message: AssistantMessage & Pick<LhMessag
 export function measuredContextTokens(
 	messages: readonly LhMessage[],
 	incompleteIds: ReadonlySet<string> = new Set(),
+	useAntigravityOccupancy = false,
 ): number | null {
 	for (let i = messages.length - 1; i >= 0; i--) {
 		const message = messages[i]!;
@@ -24,7 +25,7 @@ export function measuredContextTokens(
 		if (message.role !== "assistant" || incompleteIds.has(message.id)) continue;
 		const assistant = message as AssistantMessage;
 		if (!["stop", "length", "toolUse"].includes(assistant.stopReason)) continue;
-		if (assistant.provider === ANTIGRAVITY_PROVIDER) {
+		if (useAntigravityOccupancy && assistant.provider === ANTIGRAVITY_PROVIDER) {
 			const used = antigravityContextUsed(message as AssistantMessage & Pick<LhMessage, "cliContextUsed">);
 			if (used !== null) return used;
 			continue;
