@@ -3,8 +3,8 @@
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { QUESTION_TOOLS, type ArtifactPartProps, type LhViewPart, type PluginCodeBlockProps, type PluginToolRenderProps } from "@/src/core";
 import { usePlugins } from "@/components/plugins";
-import { type CodeBlockRegistration, type ToolRendererRegistration, type PluginMount } from "@/components/plugin-manager";
-import { artifactRenderers } from "@/components/artifacts";
+import { type CodeBlockRegistration, type PluginSnapshot, type ToolRendererRegistration, type PluginMount } from "@/components/plugin-manager";
+import { artifactRenderers, artifactToolDisplay } from "@/components/artifacts";
 import { LiveToolCard } from "@/components/artifacts/live-tool-card";
 import { ToolCallCard } from "@/components/artifacts/tool-call-card";
 import { DispatchCard } from "@/components/artifacts/dispatch-card";
@@ -81,7 +81,7 @@ export function PluginToolRenderer({ part, fallback: suppliedFallback }: { part:
 	const toolName = part.type.slice("tool-".length);
 	const background = part.background as PluginToolRenderProps["background"];
 	const pluginId = background?.pluginId, taskId = background?.taskId, status = background?.status;
-	const registration = snapshot.toolRenderers.find(entry => entry.renderer.toolName === toolName);
+	const { registration, dispatched } = pluginToolPresentation(part, snapshot.toolRenderers, jobs);
 	const content = part.result?.content, details = part.result?.details, isError = part.result?.isError;
 	const mount = useMemo<PluginMount>(() => (container, signal) => {
 		if (!registration || !isToolState(part.state)) return;
@@ -92,13 +92,6 @@ export function PluginToolRenderer({ part, fallback: suppliedFallback }: { part:
 			...(pluginId !== undefined && taskId !== undefined && status !== undefined ? { background: { pluginId, taskId, status } } : {}), signal,
 		});
 	}, [registration, toolName, part.toolCallId, part.input, part.state, part.output, part.errorText, content, details, isError, pluginId, taskId, status]);
-	// Native ACK details identify dispatch even before the jobs feed catches up.
-	// A later synthetic result must not turn back into its original dispatch.
-	const ack = details as { jobId?: unknown; dispatched?: unknown } | null | undefined;
-	const dispatched = !background && part.state === "output-available" && !isError && (
-		jobs.some(job => job.kind === "plugin" && job.toolCallId === part.toolCallId) ||
-		(ack !== null && typeof ack === "object" && typeof ack.jobId === "string" && ack.dispatched === true)
-	);
 	if (part.pluginQuestion) return <p role="status" className="text-xs text-muted-foreground">Question unavailable</p>;
 	const fallback = suppliedFallback ?? (dispatched
 		? <DispatchCard kind="plugin" toolCallId={part.toolCallId ?? ""} />
@@ -107,8 +100,43 @@ export function PluginToolRenderer({ part, fallback: suppliedFallback }: { part:
 	return <RendererMount registration={registration} mount={mount} label={`Plugin tool (${toolName})`} fallback={fallback} />;
 }
 
+function pluginToolPresentation(part: LhViewPart, registrations: PluginSnapshot["toolRenderers"], jobs: React.ContextType<typeof JobsContext>) {
+	const registration = isToolState(part.state)
+		? registrations.find(entry => entry.renderer.toolName === part.type.slice("tool-".length))
+		: undefined;
+	// Native ACK details identify dispatch even before the jobs feed catches up.
+	// A later synthetic result must not turn back into its original dispatch.
+	const ack = part.result?.details as { jobId?: unknown; dispatched?: unknown } | null | undefined;
+	const dispatched = !part.background && part.state === "output-available" && !part.result?.isError && (
+		jobs.some(job => job.kind === "plugin" && job.toolCallId === part.toolCallId) ||
+		(ack !== null && typeof ack === "object" && typeof ack.jobId === "string" && ack.dispatched === true)
+	);
+	return { registration, dispatched };
+}
+
 function isToolState(state: unknown): state is PluginToolRenderProps["state"] {
 	return state === "input-streaming" || state === "input-available" || state === "output-available" || state === "output-error";
+}
+
+function builtinToolPresentation(part: LhViewPart) {
+	const toolName = part.type.slice("tool-".length);
+	const Builtin = Object.hasOwn(artifactRenderers, toolName) ? artifactRenderers[toolName] : undefined;
+	const reserved = Builtin || toolName === "plan_init" || (QUESTION_TOOLS as readonly string[]).includes(toolName);
+	if (reserved && part.state === "input-streaming") {
+		// The live trace for a plain tool belongs to the same run as its
+		// settled trace; don't add or remove a rule on ordinary completion.
+		return { Renderer: LiveToolCard, display: Builtin === ToolCallCard ? "plain-tool" as const : "visible" as const };
+	}
+	if (Builtin) return { Renderer: Builtin, display: artifactToolDisplay(Builtin, part) };
+	if (reserved) return { Renderer: null, display: "hidden" as const };
+}
+
+export function transcriptToolDisplay(part: LhViewPart, registrations: PluginSnapshot["toolRenderers"], jobs: React.ContextType<typeof JobsContext>) {
+	if (part.pluginQuestion) return "visible";
+	const builtin = builtinToolPresentation(part);
+	if (builtin) return builtin.display;
+	const { registration, dispatched } = pluginToolPresentation(part, registrations, jobs);
+	return registration || dispatched ? "visible" : "plain-tool";
 }
 
 /** Called by chat's default tool branch AFTER its explicit question/dock
@@ -118,11 +146,7 @@ export function ToolPartRenderer({ part }: { part: LhViewPart }) {
 	// Attempts/unreadable metadata must never fall through to raw payloads or
 	// validator error text, including when the renderer is missing.
 	if (part.pluginQuestion) return <p role="status" className="text-xs text-muted-foreground">Question unavailable</p>;
-	const toolName = part.type.slice("tool-".length);
-	const Builtin = Object.hasOwn(artifactRenderers, toolName) ? artifactRenderers[toolName] : undefined;
-	const reserved = Builtin || toolName === "plan_init" || (QUESTION_TOOLS as readonly string[]).includes(toolName);
-	if (reserved && part.state === "input-streaming") return <LiveToolCard part={part as ArtifactPartProps["part"]} />;
-	if (Builtin) return <Builtin part={part as ArtifactPartProps["part"]} />;
-	if (reserved) return null;
+	const builtin = builtinToolPresentation(part);
+	if (builtin) return builtin.Renderer ? <builtin.Renderer part={part as ArtifactPartProps["part"]} /> : null;
 	return <PluginToolRenderer part={part} />;
 }
