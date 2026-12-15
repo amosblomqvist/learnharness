@@ -16,6 +16,7 @@
 import type { AgentEvent } from "@earendil-works/pi-agent-core";
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
 import {
+	ANTIGRAVITY_PROVIDER,
 	needsContinuation,
 	activeProblemOf,
 	activeProblemOccurrenceOf,
@@ -44,6 +45,9 @@ import { copyImmutableData, pendingPluginQuestionOf, pluginQuestionCallsOf } fro
 import { pluginQuestionOccurrenceKey, samePluginQuestionOccurrence, type PluginQuestionAnswerState, type PluginQuestionSnapshot, type PluginQuestionOccurrence } from "../src/core/index.ts";
 
 import type { PluginProblemSnapshot, PluginProblemSubmissionState } from "../src/core/index.ts";
+import { ClipboardImageDraft } from "./clipboard-images";
+
+type NativeQuestionDraft = QuestionDraft & { clipboard?: ClipboardImageDraft };
 
 export interface PluginProblemAvailability { problemId: string; status: "available" | "unavailable" }
 export interface PluginProblemDraft { submission: PluginProblemSubmissionState; thinking: string }
@@ -309,7 +313,7 @@ export class SessionModel {
 	// at every full sync; the write-ahead absorbs the optimistic entries.
 	private base: LhMessage[];
 	private tail: LhMessage[] = [];
-	private questionDrafts = new Map<string, QuestionDraft>();
+	private questionDrafts = new Map<string, NativeQuestionDraft>();
 	private pluginQuestionDrafts = new Map<string, PluginQuestionDraft>();
 	private pluginProblemDrafts = new Map<string, PluginProblemDraft>();
 	private pluginProblemAvailability?: PluginProblemAvailability;
@@ -392,7 +396,7 @@ export class SessionModel {
 		return messages;
 	}
 
-	getState(): SessionState {
+	getState(selectedModel?: string): SessionState {
 		const live =
 			this.statusValue === "submitted" || this.statusValue === "streaming"
 				? { executions: this.executions, inFlight: true, streamingIds: this.streamingIds }
@@ -416,7 +420,7 @@ export class SessionModel {
 			nativeMessages: messages,
 			canonicalMessages: this.base,
 			hasConfirmedConversation: this.base.some(m => m.role === "user" || m.role === "assistant"),
-			contextTokens: measuredContextTokens(messages, this.incompleteUsageIds),
+			contextTokens: measuredContextTokens(messages, this.incompleteUsageIds, selectedModel?.startsWith(`${ANTIGRAVITY_PROVIDER}:`)),
 			status: this.statusValue,
 			evaluating: this.statusValue === "submitted" && this.evaluationOwner !== null && this.evaluationOwner === this.consumeAbort,
 			reconciliation: this.reconciliationValue,
@@ -1220,10 +1224,18 @@ export class SessionModel {
 		this.questionDrafts.set(questionKey, { ...this.questionDrafts.get(questionKey), ...draft });
 	}
 
-	private forgetResolvedDrafts(record: readonly LhMessage[]): void {
+	/** Same lifetime and question key as the existing in-memory form draft. */
+	questionImageDraft(questionKey: string): ClipboardImageDraft {
+		const draft = this.questionDrafts.get(questionKey) ?? {};
+		const clipboard = draft.clipboard ??= new ClipboardImageDraft();
+		this.questionDrafts.set(questionKey, draft);
+		return clipboard;
+	}
+
+	private forgetResolvedDrafts(record: readonly LhMessage[], livePendingKey?: string): void {
 		const pendingKey = pendingQuestionOf(record)?.key;
 		for (const key of this.questionDrafts.keys()) {
-			if (key !== pendingKey) this.questionDrafts.delete(key);
+			if (key !== pendingKey && key !== livePendingKey) this.questionDrafts.delete(key);
 		}
 		for (const [id, key] of this.unconfirmedAnswers) {
 			if (key !== pendingKey) this.unconfirmedAnswers.delete(id);
@@ -1280,8 +1292,9 @@ export class SessionModel {
 		this.mutate(() => {
 			this.base = record;
 			if (updateAvailability) { this.pluginQuestionAvailability = availability; this.pluginProblemAvailability = problemAvailability; }
-			this.forgetResolvedDrafts(record);
 			this.tail = this.tail.filter((m) => !(typeof m.id === "string" && recordIds.has(m.id)) && !absorbed(m, record));
+			// Append-only refreshes can precede a live question's durable pose.
+			this.forgetResolvedDrafts(record, pendingQuestionOf(this.nativeHistory())?.key);
 		});
 		return true;
 	}
