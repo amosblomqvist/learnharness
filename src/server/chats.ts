@@ -17,6 +17,8 @@ import { discardChatDeliveries } from "./jobs.ts";
 import { sideChats } from "./side-chat.ts";
 import { closeLiveAcpSession } from "../agent/antigravity/acp-agent.ts";
 import { projectNativePoseMessages } from "./antigravity-pose.ts";
+import { PATHS } from "../../config.ts";
+import { prepareSessionNoteCleanup, sessionNoteCleanupWarning, type SessionNoteCleanup } from "../store/session-notes-cleanup.ts";
 
 /**
  * Server-side chat entries for the transport layer (app/api/chats*,
@@ -47,12 +49,14 @@ export type ChatDeleteOutcome =
 	| { ok: false; status: 404; code: "not_found"; error: string }
 	| { ok: false; status: 409; code: "turn_in_flight" | "jobs_running"; error: string; jobIds: string[] }
 	| { ok: false; status: 503; code: "extraction_winding_down"; error: string }
+	| { ok: false; status: 500; code: "session_delete_failed"; error: string }
 	| {
 			ok: true;
 			mode: ChatDeleteMode;
 			stats: ChatDeletionStats;
 			jobsRemoved: number;
 			graphRevision: number;
+			notesCleanupWarning?: string;
 	  };
 
 /**
@@ -71,9 +75,9 @@ export type ChatDeleteOutcome =
  *      no extraction append can interleave (the event loop never yields
  *      mid-block), so the read-filter-write of the ledger rewrites is
  *      atomic against the pipeline. Ledgers first, jobs next, the chat
- *      record LAST (a crash mid-block leaves a deletable chat with a
- *      purged graph — re-running DELETE fixes it — never a deleted chat
- *      with live traces). The pipeline's per-batch liveness guard
+ *      record before its notes (a crash before the chat unlink leaves a
+ *      deletable chat with a purged graph, never a deleted chat with live
+ *      traces). The pipeline's per-batch liveness guard
  *      (extraction.ts) closes the last window: a run that slipped past
  *      the wind-down finds the chat gone at its merge and aborts with
  *      nothing merged.
@@ -106,9 +110,8 @@ export function runningWorkBlocker(chatId: string): Extract<ChatDeleteOutcome, {
 }
 
 export async function deleteChatSession(chatId: string, mode: ChatDeleteMode): Promise<ChatDeleteOutcome> {
-	if (!stores.chatStore.getChat(chatId)) {
-		return { ok: false, status: 404, code: "not_found", error: "No such session" };
-	}
+	let saved = /^[A-Za-z0-9_-]+$/.test(chatId) ? stores.chatStore.getChat(chatId) : null;
+	if (saved?.id !== chatId) return { ok: false, status: 404, code: "not_found", error: "No such session" };
 	const blocker = runningWorkBlocker(chatId);
 	if (blocker) return blocker;
 	if (extractionStatuses().some((run) => run.chatId === chatId)) {
@@ -125,6 +128,8 @@ export async function deleteChatSession(chatId: string, mode: ChatDeleteMode): P
 			}
 			await new Promise((resolve) => setTimeout(resolve, WIND_DOWN_POLL_MS));
 		}
+		saved = stores.chatStore.getChat(chatId);
+		if (saved?.id !== chatId) return { ok: false, status: 404, code: "not_found", error: "No such session" };
 	}
 
 	// A result wake or a worker may have started during extraction wind-down.
@@ -132,7 +137,7 @@ export async function deleteChatSession(chatId: string, mode: ChatDeleteMode): P
 	const lateBlocker = runningWorkBlocker(chatId);
 	if (lateBlocker) return lateBlocker;
 
-	return finishChatDeletion(chatId, mode);
+	return finishChatDeletion(saved, mode);
 }
 
 /** Folder deletion's gates and wind-down for several sessions at once —
@@ -161,38 +166,45 @@ export async function settleChatsForDeletion(chatIds: readonly string[]):
 
 /** Source deletion has already purged the selected batch's graph traces.
  * Remove the remaining session data with the same gates/cleanup and no await. */
-export function deleteIdleChatRecord(chatId: string): Extract<ChatDeleteOutcome, { ok: false }> | { ok: true } {
-	if (!stores.chatStore.getChat(chatId)) return { ok: false, status: 404, code: "not_found", error: "No such session" };
+export function deleteIdleChatRecord(chatId: string): Extract<ChatDeleteOutcome, { ok: false }> | { ok: true; noteCleanup?: SessionNoteCleanup } {
+	const saved = stores.chatStore.getChat(chatId);
+	if (saved?.id !== chatId) return { ok: false, status: 404, code: "not_found", error: "No such session" };
 	const blocker = runningWorkBlocker(chatId);
 	if (blocker) return blocker;
 	if (extractionStatuses().some((run) => run.chatId === chatId)) return { ok: false, status: 503, code: "extraction_winding_down", error: "The session's extraction is still winding down — try again in a moment" };
-	finishChatRecordDeletion(chatId);
-	// ChatStore can swallow unlink failures. Do not tell source deletion to
-	// discard placement/folders while the conversation still exists.
-	if (stores.chatStore.getChat(chatId)) throw new Error("Could not remove the selected session record.");
-	return { ok: true };
+	const result = finishChatRecordDeletion(saved);
+	// Preserve source/folder placement if the saved record wasn't removed.
+	if (!result) throw new Error("Could not remove the selected session record.");
+	return { ok: true, noteCleanup: result.noteCleanup };
 }
 
-function finishChatDeletion(chatId: string, mode: ChatDeleteMode): Extract<ChatDeleteOutcome, { ok: true }> {
+type SavedLesson = NonNullable<ReturnType<typeof getChat>>;
+
+function finishChatDeletion(saved: SavedLesson, mode: ChatDeleteMode): ChatDeleteOutcome {
 	// THE SYNC BLOCK — no awaits below (see the doc comment). Order:
-	// ledgers → jobs → the chat record.
-	const stats = deleteChatTraces(stores.graphStore, chatId, mode);
-	const jobsRemoved = finishChatRecordDeletion(chatId);
-	return { ok: true, mode, stats, jobsRemoved, graphRevision: graphRevision() };
+	// ledgers → jobs → the chat record → its exact Session Notes file.
+	const stats = deleteChatTraces(stores.graphStore, saved.id, mode);
+	const result = finishChatRecordDeletion(saved);
+	if (!result) return { ok: false, status: 500, code: "session_delete_failed", error: "Could not remove the session. Its Session Notes were kept. The graph or background jobs may already have changed." };
+	return { ok: true, mode, stats, jobsRemoved: result.jobsRemoved, graphRevision: graphRevision(),
+		notesCleanupWarning: sessionNoteCleanupWarning(result.noteCleanup ? [result.noteCleanup] : []) };
 }
 
-function finishChatRecordDeletion(chatId: string): number {
+function finishChatRecordDeletion({ id: chatId, kind }: SavedLesson) {
+	// Only sessions supported by the native Notes backend own a note.
+	const removeNote = kind === undefined || kind === "practice" || (kind as string) === "teach"
+		? prepareSessionNoteCleanup(PATHS, chatId) : undefined;
 	const jobsRemoved = stores.jobStore.deleteJobsForChat(chatId);
-	if (stores.chatStore.deleteChat(chatId)) {
-		// Retire only our local runtime/cache. The native CLI history belongs
-		// to the user's account and is never deleted with a LearnHarness chat.
-		void closeLiveAcpSession(chatId);
-		discardChatDeliveries(chatId);
-		clearTurnFailure(chatId);
-		clearExtractionError(chatId);
-		sideChats.stopAll(chatId); // a running side answer has nowhere left to land
-	}
-	return jobsRemoved;
+	if (!stores.chatStore.deleteChat(chatId)) return null;
+	const noteCleanup = removeNote?.();
+	// Retire only our local runtime/cache. The native CLI history belongs
+	// to the user's account and is never deleted with a LearnHarness chat.
+	void closeLiveAcpSession(chatId);
+	discardChatDeliveries(chatId);
+	clearTurnFailure(chatId);
+	clearExtractionError(chatId);
+	sideChats.stopAll(chatId); // a running side answer has nowhere left to land
+	return { jobsRemoved, noteCleanup };
 }
 
 /** One session's coverage read (extraction-UX redesign, owner dispatch

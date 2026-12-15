@@ -6,6 +6,7 @@ import { stores } from "./stores.ts";
 import { sourceDirectory } from "./source-organization.ts";
 import { deleteIdleChatRecord, runningWorkBlocker, settleChatsForDeletion } from "./chats.ts";
 import { graphRevision } from "./graph.ts";
+import { sessionNoteCleanupWarning, type SessionNoteCleanup } from "../store/session-notes-cleanup.ts";
 
 export class SourceDeletionError extends Error {
 	constructor(message: string, public status = 400, public code = "invalid_source_deletion") { super(message); }
@@ -27,7 +28,7 @@ export function parseSourceDeletion(raw: unknown): SourceDeletionRequest {
 /** A single synchronous deletion stretch, after the same global extraction
  * refusal as the old chains-view deletion. No imports or turns are cancelled.
  * Missing entries are harmless on retry after a partially completed I/O failure. */
-export function deleteSources(raw: unknown): SourceDirectory & { graphRevision: number } {
+export function deleteSources(raw: unknown): SourceDirectory & { graphRevision: number; notesCleanupWarning?: string } {
 	const request = parseSourceDeletion(raw);
 	const directory = sourceDirectory.read(); // validate organization before any destructive write
 	const targets = directory.sources.filter((s) => request.sourceIds.includes(s.id));
@@ -41,10 +42,12 @@ export function deleteSources(raw: unknown): SourceDirectory & { graphRevision: 
 	deleteSourcesTraces(stores.graphStore, new Set(targets.map((s) => s.id)), "delete-nodes");
 	stores.graphStore.deleteSources(new Set(targets.filter((s) => s.kind === "notes").map((s) => s.id)));
 	const removed = new Set(request.sourceIds.filter((id) => !directory.sources.some((s) => s.id === id)));
+	const noteCleanup: SessionNoteCleanup[] = [];
 	for (const entry of targets) {
 		if (entry.kind === "chat" && request.deleteSessions) {
 			const outcome = deleteIdleChatRecord(entry.id);
 			if (!outcome.ok) throw new SourceDeletionError(outcome.error, outcome.status, outcome.code);
+			if (outcome.noteCleanup) noteCleanup.push(outcome.noteCleanup);
 			removed.add(entry.id);
 		} else if (entry.kind !== "chat") removed.add(entry.id);
 	}
@@ -65,7 +68,7 @@ export function deleteSources(raw: unknown): SourceDirectory & { graphRevision: 
 		}
 	}
 	if (JSON.stringify(state) !== JSON.stringify(directory.organization)) stores.sourceOrganizationStore.write(state);
-	return { ...sourceDirectory.read(), graphRevision: graphRevision() };
+	return { ...sourceDirectory.read(), graphRevision: graphRevision(), notesCleanupWarning: sessionNoteCleanupWarning(noteCleanup) };
 }
 
 function parseFolderDeletionScope(raw: unknown): FolderDeletionScope {
@@ -113,7 +116,7 @@ function blockedIn(title: string | null, code: string, error: string): SourceDel
  * the session records, then the organization). Chains' source deletion is
  * unchanged.
  */
-export async function deleteFolderWithSessions(folderId: string, mode: ChatDeleteMode, rawScope: unknown): Promise<SourceDirectory & { graphRevision: number; deletedChatIds: string[] }> {
+export async function deleteFolderWithSessions(folderId: string, mode: ChatDeleteMode, rawScope: unknown): Promise<SourceDirectory & { graphRevision: number; deletedChatIds: string[]; notesCleanupWarning?: string }> {
 	if (mode !== "preserve-graph" && mode !== "delete-nodes") throw new SourceDeletionError('mode must be "preserve-graph" or "delete-nodes"', 400, "bad_mode");
 	const expected = parseFolderDeletionScope(rawScope);
 	const initial = sourceDirectory.read();
@@ -139,9 +142,11 @@ export async function deleteFolderWithSessions(folderId: string, mode: ChatDelet
 	}
 	const chatIds = new Set(targets.chatIds);
 	deleteSourcesTraces(stores.graphStore, chatIds, mode);
+	const noteCleanup: SessionNoteCleanup[] = [];
 	for (const id of chatIds) {
 		const outcome = deleteIdleChatRecord(id);
 		if (!outcome.ok) throw new SourceDeletionError(outcome.error, outcome.status, outcome.code);
+		if (outcome.noteCleanup) noteCleanup.push(outcome.noteCleanup);
 	}
 	const state = structuredClone(directory.organization);
 	const folderIds = new Set(targets.folderIds);
@@ -153,5 +158,5 @@ export async function deleteFolderWithSessions(folderId: string, mode: ChatDelet
 		return [[id, placement]];
 	}));
 	stores.sourceOrganizationStore.write(state);
-	return { ...sourceDirectory.read(), graphRevision: graphRevision(), deletedChatIds: [...chatIds] };
+	return { ...sourceDirectory.read(), graphRevision: graphRevision(), deletedChatIds: [...chatIds], notesCleanupWarning: sessionNoteCleanupWarning(noteCleanup) };
 }
