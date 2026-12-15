@@ -8,6 +8,7 @@ import { finishDictation, isDictationActive, joinDictation, useDictationTarget }
 import { useEnterSubmits } from "@/components/enter-submits";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible, isPluginWidgetLocalKey } from "./plugin-input-focus";
+import { isFocusedThinSelectKey } from "./thin-select-keys";
 import { composingQuestionKey, pluginQuestionKeySuppressed } from "./plugin-question-keys";
 import { rightPanelOrigin } from "./right-panel-state";
 import { PathInput, pathInputClassName } from "@/components/path-input";
@@ -47,7 +48,7 @@ import type { PrepareBuiltinSubmission } from "./plugin-submission-adapters";
 import { LearnerImageStrip, useLearnerImageClipboard } from "./learner-image-clipboard";
 import type { ClipboardImageDraft } from "./clipboard-images";
 import { ConfidenceControl, QC_CONFIDENCE_ROW, QC_CONFIDENCE_LABEL, QC_CONFIDENCE_TRACK, QC_CONFIDENCE_VALUE } from "@/components/confidence-rail";
-import { QuestionOptionRow, QuestionOptionMark, QC_OPTION_LIST, QC_OPTION_ROW, QC_OPTION_MARK, QC_OPTION_LABEL, QC_OPTION_LETTER, QC_NUMBER_HINT } from "@/components/question-option-presentation";
+import { QuestionOptionRow, QuestionOptionMark, QC_OPTION_LIST, QC_OPTION_ROW, QC_OPTION_MARK, QC_OPTION_LABEL, QC_OPTION_LETTER } from "@/components/question-option-presentation";
 import {
 	ANSWER_COLUMN_FRAME,
 	ANSWER_OPTIONS_PAD,
@@ -117,25 +118,18 @@ export function questionCardStandIn(doc: Document, c: QuestionCardContent): { qu
 	if (c.context) question.append(el("div", QC_CONTEXT, ...contents(c.context)));
 	const mark = (round: boolean) => el("span", cn(QC_OPTION_MARK, round ? "rounded-full" : "rounded-sm", "border-muted-foreground/40"));
 	const list = el("div", QC_OPTION_LIST);
-	// Number hints mirror the live rows exactly: the same classes, one per
-	// option up to 9, and the trailing rows only while options are under 9.
-	const hint = (n: number, last: boolean) => el("kbd", cn(last && "order-last", QC_NUMBER_HINT), String(n));
-	const trailingHint = c.options.length < 9;
 	for (const [i, option] of c.options.entries()) {
 		const icon = mark(!c.multiSelect);
 		const letter = c.optionLetters?.[i];
 		if (letter) icon.append(el("span", QC_OPTION_LETTER, letter));
-		const numbered = i < 9 ? [hint(i + 1, true)] : [];
-		list.append(el("button", QC_OPTION_ROW, icon, ...numbered, el("span", QC_OPTION_LABEL, ...contents(option))));
+		list.append(el("button", QC_OPTION_ROW, icon, el("span", QC_OPTION_LABEL, ...contents(option))));
 	}
-	if (c.kind === "quiz") list.append(el("button", cn(QC_OPTION_ROW, "border-dashed"), mark(true), el("span", "", "I don't know"),
-		...(trailingHint ? [hint(c.options.length + 1, false)] : [])));
+	if (c.kind === "quiz") list.append(el("button", cn(QC_OPTION_ROW, "border-dashed"), mark(true), el("span", "", "I don't know")));
 	if (c.kind === "ask") {
 		const input = el("div", cn(pathInputClassName(true), QC_OTHER_INPUT));
 		input.dataset.empty = "true";
 		input.dataset.placeholder = OTHER_PLACEHOLDER;
-		list.append(el("div", cn(QC_OPTION_ROW, "border-dashed"), mark(!c.multiSelect),
-			...(trailingHint ? [hint(c.options.length + 1, true)] : []), input));
+		list.append(el("div", cn(QC_OPTION_ROW, "border-dashed"), mark(!c.multiSelect), input));
 	}
 	const options = el("div", "", list);
 	const confidence = c.kind === "quiz"
@@ -707,7 +701,7 @@ function QuestionDockForm({
 			}
 			// Keys from a typing surface keep their meaning (arrows move
 			// the caret, space types).
-			if (typing || modded || e.isComposing || isPluginWidgetLocalKey(e)) return;
+			if (typing || modded || e.isComposing || isFocusedThinSelectKey(e, controller) || isPluginWidgetLocalKey(e)) return;
 			if (/^[1-9]$/.test(e.key)) {
 				// Number keys pick the row at that on-screen position; Enter still submits.
 				// Respect leaf claims and the shared IME fallback, just like global shortcuts.
@@ -891,7 +885,7 @@ function QuestionDockForm({
 					const letter = displayedOptionLetter(qd.optionOrder, i + 1);
 					return (
 						<QuestionOptionRow key={opt.value} multiple={qd.mode === "multi-select"} selected={isSel}
-							highlighted={i === kbdIdx} letter={letter} numberHint={i < 9 ? i + 1 : undefined} data-kbdrow={i} onClick={() => toggle(i)}>
+							highlighted={i === kbdIdx} letter={letter} data-kbdrow={i} onClick={() => toggle(i)}>
 								<ToolContentResponse>{opt.label}</ToolContentResponse>
 								{kind !== "quiz" && opt.description && (
 									// Option subtext renders in Source Sans 3 (owner's mockup);
@@ -927,7 +921,6 @@ function QuestionDockForm({
 					>
 						<QuestionOptionMark multiple={false} selected={sel.dontKnow} />
 						<span>I don't know</span>
-						{optionCount < 9 && <kbd aria-hidden="true" className={QC_NUMBER_HINT}>{optionCount + 1}</kbd>}
 					</button>
 				)}
 
@@ -945,7 +938,6 @@ function QuestionDockForm({
 						)}
 					>
 						<QuestionOptionMark multiple={qd.mode === "multi-select"} selected={sel.otherSelected} />
-						{optionCount < 9 && <kbd aria-hidden="true" className={cn("order-last", QC_NUMBER_HINT)}>{optionCount + 1}</kbd>}
 						<PathInput
 							ref={otherInputRef}
 							singleLine
