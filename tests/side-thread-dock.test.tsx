@@ -1,14 +1,14 @@
 import React, { act } from "react";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, type JsonObject } from "@earendil-works/pi-ai";
 import { Chat } from "../components/chat.tsx";
 import { KeyboardShortcuts } from "../components/keyboard-shortcuts.tsx";
 import type { LhMessage } from "../src/core/index.ts";
 import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
 
 const explanation = { ...fauxAssistantMessage("A short synthetic lesson."), id: "explanation" };
-const call = (name: string, args: Record<string, unknown>): LhMessage => ({ ...explanation, id: name, stopReason: "toolUse",
+const call = (name: string, args: JsonObject): LhMessage => ({ ...explanation, id: name, stopReason: "toolUse",
 	content: [{ type: "toolCall", id: "call", name, arguments: args }] });
 const quiz = call("quiz", { question: "Which number is even?", options: [{ label: "2", value: "two" }, { label: "3", value: "three" }], correctAnswer: "two", explanation: "Two is even." });
 const problem = call("problem", { statement: "Find the next even number.", mode: "recall", modelSolution: "Four." });
@@ -31,13 +31,14 @@ for (const [mode, selector, messages] of [
 	const history = [...messages];
 	const view = (title: string) => <><KeyboardShortcuts /><Chat chatId="one" title={title} kind={mode === "practice" ? "practice" : "teach"}
 		initialMessages={history} initialConfigured={false} /></>;
-	const f = await mountPluginChrome({}, view("Synthetic lesson"), {
+	const f = await mountPluginChrome({ activate() {} }, view("Synthetic lesson"), {
 		pathname: "/chat/one",
 		prepareDom(dom) {
 			const proto = dom.window.HTMLElement.prototype;
 			const original = proto.getBoundingClientRect;
 			const descriptors = new Map<string, PropertyDescriptor | undefined>();
 			for (const [key, value] of Object.entries({ React, location: new URL("http://fixture/chat/one"),
+				localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
 				DOMRect: function (x: number, y: number, width: number, height: number) { return rect(x, y, width, height); },
 				ResizeObserver: class {
 					private targets = new Set<Element>();
@@ -56,10 +57,14 @@ for (const [mode, selector, messages] of [
 				if (this.firstElementChild?.matches('[data-testid="composer"]')) return rect(161, 500, 558, 100);
 				return original.call(this);
 			};
+			const dimensions = Object.getOwnPropertyDescriptor(proto, "offsetWidth");
 			const animations = Object.getOwnPropertyDescriptor(proto, "getAnimations");
+			Object.defineProperty(proto, "offsetWidth", { configurable: true, get(this: HTMLElement) { return this.clientWidth; } });
 			Object.defineProperty(proto, "getAnimations", { configurable: true, value: () => [] });
 			return () => {
 				proto.getBoundingClientRect = original;
+				if (dimensions) Object.defineProperty(proto, "offsetWidth", dimensions);
+				else Reflect.deleteProperty(proto, "offsetWidth");
 				if (animations) Object.defineProperty(proto, "getAnimations", animations);
 				else Reflect.deleteProperty(proto, "getAnimations");
 				for (const [key, descriptor] of descriptors) {
