@@ -16,6 +16,7 @@ import type { ChatStore } from "../core/ports.ts";
 import type { ChatRecord, ChatSettings, ChatSummary, ExtractionRunUsage, ImageSnapshot, PlanTree, SessionReference, SideChatThread, TurnUsage, WidgetId, WidgetRecord } from "../core/contracts.ts";
 import { CURRENT_CHAT_VERSION } from "../core/contracts.ts";
 import { sameAntigravityResume, validAntigravityResume, type AntigravityResumeReference, type StoredChatRecord, type StoredSideChatThread } from "../core/antigravity-resume.ts";
+import type { ChatCut } from "../core/chat-cut.ts";
 import type { LhMessage } from "../core/native-messages.ts";
 import { activeProblemOf, danglingQuestionOf } from "../core/native-messages.ts";
 import { phaseAt3Lh } from "../core/phases.ts";
@@ -26,8 +27,12 @@ function chatFile(id: string): string {
 	return path.join(/* turbopackIgnore: true */ PATHS.chats, `${id}.json`);
 }
 
+function newChatId(): string {
+	return `chat_${Date.now().toString(36)}_${crypto.randomUUID().slice(0, 8)}`;
+}
+
 /** THE SILENCE LAW (push S6, 2026-10-02): chats-changed announces ONLY
- *  list-SHAPE mutations — createChat, renameChat, deleteChat (below,
+ *  list-SHAPE mutations — createChat, branchChat, renameChat, deleteChat (below,
  *  each emits post-write). The content writers (saveMessages,
  *  appendTurnUsage, appendExtractionUsage, saveSettings, saveTree) are
  *  DELIBERATELY SILENT: saveMessages fires per turn-persist and would
@@ -38,7 +43,7 @@ function chatFile(id: string): string {
 function createChat(title: string, kind?: "practice", sourceDocuments?: ChatRecord["sourceDocuments"], teachingStyle?: ChatRecord["teachingStyle"]): ChatRecord {
 	const now = new Date().toISOString();
 	const record: ChatRecord = {
-		id: `chat_${Date.now().toString(36)}_${crypto.randomUUID().slice(0, 8)}`,
+		id: newChatId(),
 		title: title.trim() || "Untitled session",
 		createdAt: now,
 		updatedAt: now,
@@ -168,6 +173,33 @@ function saveMessages(id: string, messages: LhMessage[]): void {
 	record.messages = messages;
 	record.updatedAt = new Date().toISOString();
 	writeChat(record, hasSideResume);
+}
+
+/** Replace the history with a cut of it, in one write. Native resume
+ * references are dropped: they vouch for a history that no longer exists. */
+function rewindChat(id: string, cut: ChatCut): void {
+	const record = getStoredChat(id);
+	if (!record) throw new Error(`Chat not found: ${id}`);
+	const { antigravityResume: _resume, ...kept } = record;
+	writeChat({ ...kept, ...cutFields(cut), updatedAt: new Date().toISOString() }, true);
+}
+
+/** Copy a session up to a cut, in one write. Usage logs stay behind (that
+ * money was spent by the source), and so do native resume references. */
+function branchChat(sourceId: string, title: string, cut: ChatCut): ChatRecord {
+	const source = getChat(sourceId);
+	if (!source) throw new Error(`Chat not found: ${sourceId}`);
+	const { turns: _turns, extractions: _extractions, antigravityResume: _resume, visualArtifacts: _legacy, ...copied } = source;
+	const now = new Date().toISOString();
+	const record: ChatRecord = { ...copied, ...cutFields(cut), id: newChatId(), title, createdAt: now, updatedAt: now };
+	writeChat(record);
+	emit("chats-changed", {});
+	return record;
+}
+
+function cutFields({ messages, tree, sideChats }: ChatCut): Pick<ChatRecord, "messages" | "tree" | "sideChats"> {
+	// Undefined keys are not serialized, so an emptied field leaves the file.
+	return { messages, tree, sideChats: sideChats.length ? sideChats.map(publicSide) : undefined };
 }
 
 /** Persist only a verified native reference, never a transcript or prompt.
@@ -360,6 +392,8 @@ export const chatStore: ChatStore = {
 	listChats,
 	saveAntigravityResume,
 	saveMessages,
+	rewindChat,
+	branchChat,
 	saveImageSnapshot,
 	getWidget,
 	putWidget,

@@ -8,7 +8,7 @@ import { PluginSubmissionRunner, SubmissionModelEpoch, type SubmissionAttempt } 
 import { assertClipboardSubmissionFits, builtinClipboardSubmission, encodeClipboardImages, submissionImages, type BuiltinSubmissionCapture, type CaptureClipboardSubmission, type PrepareBuiltinSubmission, type PrepareThinkingSubmission, type PreparePluginQuestionSubmission, type PreparePluginProblemSubmission } from "./plugin-submission-adapters";
 import type { ClipboardImageDraft } from "./clipboard-images";
 import { useLearnerImageClipboard } from "./learner-image-clipboard";
-import { SubmittedImages } from "./submitted-images";
+import { UserMessage } from "./user-message";
 import { usePageSurfaceBoundary, SurfaceRegion } from "./plugin-surfaces";
 import { findSurfaceBoundary } from "./plugin-surface-targets";
 import { RightPanelRegion, RightPanelRevealButton } from "./right-panel";
@@ -29,7 +29,6 @@ import {
 	ConversationScrollButton,
 } from "@/components/ai-elements/conversation";
 import { Message, MessageContent, MessageResponse } from "@/components/ai-elements/message";
-import { PathText } from "@/components/file-path-chip";
 import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/ai-elements/reasoning";
 import { Shimmer } from "@/components/ai-elements/shimmer";
 import { BrailleSpinner } from "@/components/braille-spinner";
@@ -61,6 +60,8 @@ import {
 	messageAnchorId,
 	sideEntryPoints,
 	sideSegmentId,
+	rewindableMessageIds,
+	stepBefore,
 	textPartMessageId,
 	kbdEventForAction as kbdEventForChat,
 	DISCLOSURE_KINDS,
@@ -68,6 +69,7 @@ import {
 	type ChatInput,
 	type ChatSettings,
 	type LhMessage,
+	type LhViewPart,
 	type ModelSlotName,
 	chatHasStarted,
 	numberWidgetFences,
@@ -77,7 +79,8 @@ import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
 import { ChatWidgetsContext, WidgetSourceContext } from "@/components/widgets/inline-widget";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
-import { ArchiveIcon, ArrowRightIcon, DumbbellIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
+import type { ImageContent } from "@earendil-works/pi-ai";
+import { ArchiveIcon, ArrowRightIcon, DumbbellIcon, GitBranchIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
 import type { PlanBlockData } from "@/src/core";
 import type { SessionReference, SourceDocumentRef, WidgetRecord } from "@/src/core";
 import { SourcesChip } from "@/components/sources-panel";
@@ -271,6 +274,10 @@ export function PendingTurnIndicator({ evaluating }: { evaluating: boolean }) {
 	);
 }
 
+function imagesOfParts(parts: readonly LhViewPart[]): ImageContent[] {
+	return parts.filter((part) => part.type === "image").map((part) => ({ type: "image", data: part.data as string, mimeType: part.mimeType as string }));
+}
+
 function useSafeRouter() {
 	try {
 		return useRouter();
@@ -372,7 +379,7 @@ export function Chat({
 	// (core/view.ts projectView); sends are ONE explicit input event each
 	// ({chatId, input} — the stash indirection died with the SDK), and the
 	// turn stream is the VERBATIM AgentEvent passthrough the server emits.
-	const { canonicalMessages, reconciliation, reconcile, pluginQuestionAvailability, pluginQuestionDraft, pluginProblemAvailability, pluginProblemDraft, dismissPluginQuestion, readRecord, readStats, messages, activeMarkdownPartId, nativeMessages, hasConfirmedConversation, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, questionDraft, questionImageDraft, saveQuestionDraft, status, evaluating, error, stop, clearError, resumeStream, setReattachSettled } =
+	const { canonicalMessages, reconciliation, reconcile, rewind, pluginQuestionAvailability, pluginQuestionDraft, pluginProblemAvailability, pluginProblemDraft, dismissPluginQuestion, readRecord, readStats, messages, activeMarkdownPartId, nativeMessages, hasConfirmedConversation, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, questionDraft, questionImageDraft, saveQuestionDraft, status, evaluating, error, stop, clearError, resumeStream, setReattachSettled } =
 		useChatSession({ chatId, initialMessages, initialError, initiallyInFlight });
 	useStudyTracker(chatId, !isArchived && chatHasStarted(nativeMessages));
 
@@ -1182,10 +1189,60 @@ export function Chat({
 			toggle: () => recording.toggleFor({ id: destinationId, append: (text) => sideThread.saveDraft(id, joinDictation(sideThread.draftFor(id), text), true) }),
 			finish: () => recording.finishFor(destinationId) };
 	};
-	const renderSideEntry = (sourceMessageId?: string) => {
+	// Compaction (owner round 14): the RUNNING state — compaction-changed
+	// flips it; the send paths, canSend, and the docks gate on it (the
+	// server's registry mutex is the structural gate; this is the
+	// affordance).
+	const [compacting, setCompacting] = useState(initiallyCompacting);
+	const rewindable = useMemo(() => rewindableMessageIds(canonicalMessages), [canonicalMessages]);
+	const cutLocked = busy || compacting || submissionRunner.occupied;
+	const rewindTo = async (messageId: string, intent: "edit" | "delete") => {
+		const removed = nativeMessages.slice(nativeMessages.findIndex((message) => message.id === messageId));
+		const failure = await rewind(messageId, intent);
+		if (failure === null && removed.some((message) => message.id === sideThread.state?.segmentId)) closeSideThread();
+		return failure;
+	};
+	const editMessage = async (messageId: string, text: string, images: ImageContent[]) => {
+		const failure = await rewindTo(messageId, "edit");
+		if (failure !== null) return failure;
+		// The old message is already gone, so an unsent edit must land in the composer.
+		draftRef.current = text;
+		void send({ type: "text", text, ...(images.length ? { images } : {}) }, () => { draftRef.current = null; }).then((accepted) => {
+			if (accepted || draftRef.current === null || !submissionMounted.current) return;
+			draftRef.current = null;
+			applyText([textRef.current, text].filter(Boolean).join("\n\n"));
+		});
+		return null;
+	};
+	const deleteMessage = async (messageId: string) => {
+		const failure = await rewindTo(messageId, "delete");
+		if (failure === null) composerInputRef.current?.focus();
+		return failure;
+	};
+	const [branching, setBranching] = useState(false);
+	const branchFrom = async (messageId: string) => {
+		setBranching(true);
+		setPreparationError(undefined);
+		try {
+			const response = await fetch(`/api/chats/${encodeURIComponent(chatId)}/branch`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ messageId }) });
+			const body = await response.json().catch(() => null) as { id?: string; error?: string } | null;
+			if (!response.ok || !body?.id) throw new Error(body?.error);
+			router.push(`/chat/${encodeURIComponent(body.id)}`);
+		} catch (error) {
+			setPreparationError((error as Error).message || "Could not branch the session. Try again.");
+		} finally {
+			setBranching(false);
+		}
+	};
+	const renderSideEntry = (sourceMessageId?: string, stepId?: string) => {
 		if (!sourceMessageId) return null;
 		const hasHistory = sideThread.threads.some((thread) => thread.anchor.messageId === sourceMessageId && thread.messages.length > 0);
-		return <div className="mt-1 flex justify-end">
+		return <div className="mt-1 flex justify-end gap-1">
+			{stepId && !isArchived && <Button type="button" variant="ghost" size="icon-xs" data-testid="branch-session-button"
+				aria-label="Branch into a new session from here" title="Branch into a new session" disabled={cutLocked || branching}
+				className="text-muted-foreground/40 hover:text-muted-foreground" onClick={() => void branchFrom(stepId)}>
+				<GitBranchIcon aria-hidden className="size-3.5" />
+			</Button>}
 			<Button type="button" variant="ghost" size="icon-xs" data-testid="side-conversation-button" data-side-segment-id={sourceMessageId}
 				data-has-history={hasHistory} aria-label={hasHistory ? "Open side conversation" : "Ask a side question"}
 				title={hasHistory ? "Open side conversation" : "Ask a side question"}
@@ -1253,11 +1310,6 @@ export function Chat({
 	// a pending question still owns the interaction (the dock replaces the
 	// composer, and there is no live turn to steer anyway — questions end
 	// turns).
-	// Compaction (owner round 14): the RUNNING state — compaction-changed
-	// flips it; the send paths, canSend, and the docks gate on it (the
-	// server's registry mutex is the structural gate; this is the
-	// affordance).
-	const [compacting, setCompacting] = useState(initiallyCompacting);
 	submissionLive.current.ready = !compacting && reconciliation === "ready";
 	// A failed model response (issue #110): Retry keeps the saved input
 	// and completed work, without another learner message. Offered from
@@ -2028,36 +2080,17 @@ export function Chat({
 										<PhaseDivider key={`teach-${m.id || `m-${mi}`}`} phase="teach" />
 									) : null}
 									{m.role === "user" ? (
-										/* THE DOCUMENT ROW (owner round, 2026-10-05): no right-aligned
-										    bubble — the transcript reads as a document. User text is a
-										    full-width quote block: muted "You" label, muted rail,
-										    FULL-opacity text (learner words are content, not whisper).
-										    Distinguished from user thinking at a glance: thinking is
-										    collapsed + 50% italic; this is upright and present.
-										    User text renders plain — the model's LaTeX pipeline is not
-										    applied to learner-authored text ($ stays $, no surprises).
-										    Rendered WITHOUT the Message wrapper — that is the bubble. */
-											<div
-										data-testid="user-message" data-learner-passage=""
-										data-older-transcript-row={mi < newestTurnFrom ? "" : undefined}
-										/* THE DOCUMENT, ALL-IN (owner rounds two+three, 2026-10-07):
-										    no chat side — the user message is a full-width card-color
-										    BAND, the IDENTICAL geometry as the thinking rows: 5px band
-										    padding, the left gap matches it, the rail fills the 3ch
-										    inset (the band is the authorship mark against the agent's
-										    transparent prose). The "You" label stays — one register
-										    with the thinking labels. */
-										className="my-2 w-full border-l-[calc(3ch-14px)] border-muted-foreground/30 bg-card py-1 pl-[14px] pr-4 font-ui text-xs"
-									>
-												{/* The rail GROUPS (owner round 4, 2026-10-05): the YOU heading
-												    sits INSIDE the rail, same mono-xs register and same 1ch
-												    rail as the thinking rows — one quote geometry. */}
-												<div className="font-medium uppercase tracking-wide text-muted-foreground">You</div>
-												<div className="lh-prose whitespace-pre-wrap text-foreground">
-													<PathText text={m.parts.filter((p) => p.type === "text").map((p) => p.text).join("\n")} />
-												</div>
-												<SubmittedImages images={m.parts.filter((part) => part.type === "image").map(part => ({ type: "image" as const, data: part.data as string, mimeType: part.mimeType as string }))} />
-											</div>
+										<UserMessage
+											text={m.parts.filter((p) => p.type === "text").map((p) => p.text).join("\n")}
+											images={imagesOfParts(m.parts)}
+											older={mi < newestTurnFrom}
+											hasFollowing={mi < messages.length - 1}
+											locked={cutLocked}
+											actions={!isArchived && rewindable.has(m.id) ? {
+												edit: (text) => editMessage(m.id, text, imagesOfParts(m.parts)),
+												remove: () => deleteMessage(m.id),
+											} : undefined}
+										/>
 									) : (
 									<Message from="assistant" className="max-w-full" data-older-transcript-row={mi < newestTurnFrom ? "" : undefined}>
 									<MessageContent className="w-full">
@@ -2115,7 +2148,7 @@ export function Chat({
 														);
 													case "step-start":
 														return <Fragment key={`step-${pi}`}>
-															{renderSideEntry(sideEntries.get(m.id)?.get(pi))}
+															{renderSideEntry(sideEntries.get(m.id)?.get(pi), stepBefore(m.parts, pi))}
 															{teachBoundary ? <PhaseDivider phase="teach" /> : pi > 0 ? <Separator className="my-3" /> : null}
 														</Fragment>;
 													case "data-plan-block":
@@ -2158,7 +2191,7 @@ export function Chat({
 												}
 											})}
 										</MessageContent>
-										{m.role === "assistant" && renderSideEntry(sideEntries.get(m.id)?.get(m.parts.length))}
+										{m.role === "assistant" && renderSideEntry(sideEntries.get(m.id)?.get(m.parts.length), stepBefore(m.parts, m.parts.length))}
 									</Message>
 									)}
 								</Fragment>

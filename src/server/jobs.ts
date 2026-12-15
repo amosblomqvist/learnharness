@@ -227,6 +227,16 @@ export function discardChatDeliveries(chatId: string): void {
 	for (const entry of queue) entry.resolve();
 }
 
+/** A cut removed these tool calls: results still owed to them must never
+ * wake the shorter chat. Results owed to surviving calls stay queued. */
+export function discardCutDeliveries(chatId: string, removedCalls: ReadonlySet<string>): void {
+	for (const entry of [...(state().queues.get(chatId) ?? [])]) {
+		const callId = (entry.steer.details as { toolCallId?: unknown } | undefined)?.toolCallId;
+		if (entry.steer.customType === "probe-handoff" || (typeof callId === "string" && removedCalls.has(callId))) completeEntry(chatId, entry);
+	}
+	for (const job of stores.jobStore.listJobs(chatId)) if (removedCalls.has(job.toolCallId)) finalizeJob(job.id);
+}
+
 /** Finalize a delivered steer's job bookkeeping — job steers only. */
 function finalizeSteer(steer: SteerMessage): void {
 	const jobId = jobIdOf(steer);

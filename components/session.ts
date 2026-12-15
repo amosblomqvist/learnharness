@@ -122,6 +122,7 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 	const questionImageDraft = useCallback((questionKey: string) => model.questionImageDraft(questionKey), [model]);
 	const saveQuestionDraft = useCallback((questionKey: string, draft: Parameters<SessionModel["saveQuestionDraft"]>[1]) => model.saveQuestionDraft(questionKey, draft), [model]);
 	const setMessages = useCallback((record: LhMessage[], turnError?: string, availability?: Parameters<SessionModel["setMessages"]>[2], problemAvailability?: Parameters<SessionModel["setMessages"]>[3]) => model.setMessages(record, turnError, availability, problemAvailability), [model]);
+	const rewind = useCallback((messageId: string, intent: "edit" | "delete") => model.rewind(messageId, intent), [model]);
 	const reconcile = useCallback(() => model.reconcile(), [model]);
 	const readRecord = useCallback((options?: Parameters<SessionModel["readRecord"]>[0]) => model.readRecord(options), [model]);
 	const readStats = useCallback((signal?: AbortSignal) => model.readStats(signal), [model]);
@@ -140,6 +141,7 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 		canonicalMessages: state.canonicalMessages,
 		reconciliation: state.reconciliation,
 		reconcile,
+		rewind,
 		readRecord,
 		readStats,
 		pluginQuestionAvailability: state.pluginQuestionAvailability,

@@ -598,6 +598,24 @@ export class SessionModel {
 		finally { this.setStatus("ready"); }
 	}
 
+	/** Remove a learner message and everything after it, then adopt the shorter
+	 * record. Resolves to the reason nothing changed, or null once it is cut. */
+	async rewind(messageId: string, intent: "edit" | "delete"): Promise<string | null> {
+		if (this.statusValue === "submitted" || this.statusValue === "streaming") return "Wait for the reply to finish.";
+		try {
+			const response = await this.fetch(`/api/chats/${encodeURIComponent(this.chatId)}/rewind`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ messageId, intent }) });
+			const body = await response.json().catch(() => null) as { error?: unknown } | null;
+			if (!response.ok) return typeof body?.error === "string" && body.error ? body.error : "Could not change the session. Try again.";
+		} catch { return "Could not reach LearnHarness. Try again."; }
+		this.invalidateCanonicalReads();
+		// A read issued before the cut can only report the old history.
+		await this.reconciliationTask;
+		this.setError(null);
+		if (this.statusValue === "error") this.setStatus("ready");
+		await this.reconcile();
+		return null;
+	}
+
 	/** The 409 identity-retry fetch (the Wave B contract): the event was
 	 *  never persisted (write-ahead happens only on acceptance), so the
 	 *  retry waits out the running turn and re-POSTs the SAME body. Plugin

@@ -152,7 +152,15 @@ export function createChatDirectory(deps: ChatDirectoryDeps) {
 		}
 	}
 
-	return { read, readArchived, change, removeChatPlacement };
+	/** Put a new chat in the same folder as another one. */
+	function placeChatBeside(chatId: string, siblingId: string): void {
+		const org = deps.organizationStore.read();
+		const folderId = org.placements[chatKey(siblingId)]?.folderId;
+		if (!folderId) return;
+		deps.organizationStore.write({ ...org, placements: { ...org.placements, [chatKey(chatId)]: { folderId } } });
+	}
+
+	return { read, readArchived, change, removeChatPlacement, placeChatBeside };
 }
 
 export const chatDirectory = createChatDirectory({
