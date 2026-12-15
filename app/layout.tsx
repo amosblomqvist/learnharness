@@ -3,7 +3,9 @@ import { JetBrains_Mono, Source_Sans_3 } from "next/font/google";
 import { connection } from "next/server";
 import "katex/dist/katex.min.css";
 import "./globals.css";
+import "./mobile.css";
 import { AppShell, SidebarProvider } from "@/components/sidebar";
+import { MobileRuntime } from "@/components/mobile-runtime";
 import { ActivityProvider } from "@/components/activity-dock";
 import { ServerEventsProvider } from "@/components/server-events";
 import { AppearanceProvider } from "@/components/settings/appearance";
@@ -50,6 +52,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 				</PluginsProvider>
 			</ServerEventsProvider>
 			{/* Auto-update banner (Wave C): fixed card, Electron-only pushes. */}
+			<MobileRuntime />
 			<UpdateBanner />
 		</body>
 		</html>

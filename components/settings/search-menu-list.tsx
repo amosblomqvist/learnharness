@@ -41,7 +41,9 @@ export function SearchMenuList<T>({
 	const listRef = useRef<HTMLUListElement>(null);
 	const focusSearch = () => searchRef.current?.focus();
 
-	useEffect(() => { searchRef.current?.focus(); }, []);
+	useEffect(() => {
+		if (!document.documentElement.hasAttribute("data-lh-mobile")) searchRef.current?.focus();
+	}, []);
 	useEffect(() => {
 		if (menuIdx === null) return;
 		listRef.current?.querySelector(`[data-idx="${menuIdx}"]`)?.scrollIntoView({ block: "nearest" });
