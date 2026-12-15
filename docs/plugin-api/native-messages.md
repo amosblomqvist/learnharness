@@ -99,6 +99,7 @@ A record message: a native pi message (or our marker) plus the record id.
 export type LhMessage = (UserMessage | AssistantMessage | ToolResultMessage | LhMarkerMessage) & {
     id: string;
     cliContextWindow?: number;
+    cliContextUsed?: number;
     lhQuestions?: PluginQuestionOccurrenceMap;
     lhQuestionOccurrence?: PluginQuestionOccurrence;
 };
@@ -110,6 +111,7 @@ export type LhMessage = (UserMessage | AssistantMessage | ToolResultMessage | Lh
 
 - [id](#lhmessage-id)
 - [cliContextWindow](#lhmessage-clicontextwindow)
+- [cliContextUsed](#lhmessage-clicontextused)
 - [lhQuestions](#lhmessage-lhquestions)
 - [lhQuestionOccurrence](#lhmessage-lhquestionoccurrence)
 
@@ -126,6 +128,15 @@ App-only metadata: never transmitted as provider/model message content.
 
 ```ts
 cliContextWindow?: number;
+```
+
+### LhMessage cliContextUsed
+
+Antigravity ACP usage_update.used: actual context occupancy, separate
+from cumulative prompt usage. App-only metadata; not model input.
+
+```ts
+cliContextUsed?: number;
 ```
 
 ### LhMessage lhQuestions

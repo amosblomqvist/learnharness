@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import type { ModelCatalogHttpRefreshResponse, ModelCatalogHttpResponse, ModelCatalogRefreshOutcome } from "@/src/core";
+import { ANTIGRAVITY_MINIMUM_VERSION, parseAntigravityVersion, type AntigravityStatus, type ModelCatalogHttpRefreshResponse, type ModelCatalogHttpResponse, type ModelCatalogRefreshOutcome } from "@/src/core";
 import { onSettingsSaved } from "@/components/settings-signal";
 
 export const MODEL_CATALOG_LOAD_ERROR = "Model catalog could not be loaded. Check the connection and retry.";
@@ -16,7 +16,41 @@ let stopCatalogSignals: (() => void) | undefined;
 const catalogReaders = new Set<() => void>();
 const publishCatalog = () => { for (const reader of catalogReaders) reader(); };
 
-function fetchCatalog(revalidate = false): void {
+let antigravityStatusInflight: Promise<AntigravityStatus> | undefined;
+
+/** Native metadata checks are separate from the shared picker GET. One
+ * cold-start check can hydrate its cache without holding up other providers;
+ * Settings and picker readers share the check already in flight. */
+export function checkAntigravityStatus(force = true): Promise<AntigravityStatus> {
+	return antigravityStatusInflight ??= fetch(force ? "/api/antigravity" : "/api/antigravity?refresh=cached", {
+		cache: "no-store", headers: { "x-learnharness-antigravity": "1" },
+	}).then(async (response) => {
+		if (!response.ok) throw new Error("Antigravity status unavailable");
+		const value = await response.json() as AntigravityStatus;
+		if (!["not-found", "meets-minimum", "update-required", "version-unchecked"].includes(value.state)
+			|| value.minimumVersion !== ANTIGRAVITY_MINIMUM_VERSION
+			|| (value.version !== null && !parseAntigravityVersion(value.version))
+			|| (value.modelCount !== undefined && (!Number.isSafeInteger(value.modelCount) || value.modelCount <= 0))
+			|| (value.catalogError !== undefined && typeof value.catalogError !== "string")) throw new Error("Invalid Antigravity status");
+		return value;
+	}).finally(() => {
+		antigravityStatusInflight = undefined;
+		if (catalogReaders.size) fetchCatalog(true, false);
+		else { catalogGeneration++; catalogInflight = undefined; catalogCache = undefined; }
+	});
+}
+
+function acceptCatalog(catalog: ModelCatalogHttpResponse, discoverAntigravity = true): void {
+	// A completed check which could not hydrate (e.g. a changed installation)
+	// is no longer pending in this window. Do not repeat the probe from its GET.
+	catalogCache = !discoverAntigravity && catalog.antigravityDiscoveryNeeded
+		? { ...catalog, antigravityDiscoveryNeeded: undefined } : catalog;
+	catalogError = false;
+	publishCatalog();
+	if (discoverAntigravity && catalog.antigravityDiscoveryNeeded) void checkAntigravityStatus(false).catch(() => {});
+}
+
+function fetchCatalog(revalidate = false, discoverAntigravity = true): void {
 	if (revalidate) { catalogGeneration++; catalogInflight = undefined; }
 	if (catalogInflight) return;
 	const generation = catalogGeneration;
@@ -25,7 +59,7 @@ function fetchCatalog(revalidate = false): void {
 	catalogInflight = fetch("/api/models")
 		.then((r) => { if (!r.ok) throw new Error(`catalog request failed: ${r.status}`); return r.json() as Promise<ModelCatalogHttpResponse>; })
 		.then((c) => {
-			if (generation === catalogGeneration) { catalogCache = c; catalogError = false; publishCatalog(); }
+			if (generation === catalogGeneration) acceptCatalog(c, discoverAntigravity);
 		})
 		.catch(() => {
 			if (generation === catalogGeneration) { catalogError = true; publishCatalog(); }
@@ -53,9 +87,7 @@ export async function refreshRemoteModelCatalog() {
 	if (generation === catalogGeneration) {
 		catalogGeneration++;
 		catalogInflight = undefined;
-		catalogCache = catalog;
-		catalogError = false;
-		publishCatalog();
+		acceptCatalog(catalog);
 	} else {
 		// A settings/connection change superseded this response. Re-read the
 		// local catalog instead of reviving a stale selection or connection.
@@ -72,7 +104,7 @@ export function useModelCatalog(): { catalog: ModelCatalogHttpResponse | undefin
 		catalogReaders.add(read);
 		if (first) {
 			stopCatalogSignals = onSettingsSaved((section) => {
-				if (section === "keys" || section === "claudeCode") {
+				if (section === "keys" || section === "claudeCode" || section === "antigravity") {
 					catalogGeneration++; catalogInflight = undefined; catalogCache = undefined;
 					fetchCatalog();
 				} else if (section === "models") fetchCatalog(true);

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
 	activeCompactionOf,
+	ANTIGRAVITY_PROVIDER,
 	calculateContextTokens,
 	buildProbeHandoffSteer,
 	dismissedAnswer,
@@ -28,7 +29,7 @@ import {
 	type LhMessage,
 	type LhMarkerMessage,
 } from "../src/core/index.ts";
-import type { AssistantMessage, ToolResultMessage } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, Model, ToolResultMessage } from "@earendil-works/pi-ai";
 import { projectView } from "../src/core/view.ts";
 
 /**
@@ -119,6 +120,24 @@ describe("estimateContextTokens (usage-anchored, pi's law)", () => {
 		const msgs = [usageAssistant("a1", 500_000), marker as LhMessage, newUserMessage("kept tail")] as LhMessage[];
 		const est = estimateContextTokens(msgs);
 		assert.equal(est.lastUsageIndex, null, "the marker invalidates every anchor behind it");
+	});
+
+	it("native Antigravity tool-heavy turn anchors on used context, not summed prompt usage", () => {
+		const agy = { ...usageAssistant("agy", 350_000), provider: ANTIGRAVITY_PROVIDER, cliContextUsed: 35_000 } as LhMessage;
+		const tail = newUserMessage("y".repeat(4_000));
+		const native = { provider: ANTIGRAVITY_PROVIDER } as Model<Api>;
+		assert.equal(estimateContextTokens([agy, tail]).usageTokens, 350_000, "ordinary projection uses the same buckets as 0.8.0");
+		const est = estimateContextTokens([agy, tail], native);
+		assert.equal(est.usageTokens, 35_000);
+		assert.equal(est.tokens, 36_000);
+		assert.equal((agy as AssistantMessage).usage.totalTokens, 350_000, "accounting is not rewritten");
+		for (const used of [undefined, 0, -1, 1.5, NaN]) {
+			const missing = { ...agy, cliContextUsed: used };
+			const estimate = estimateContextTokens([missing, tail], native);
+			assert.equal(estimate.lastUsageIndex, null);
+			assert.equal(estimate.tokens, estimateTokens([missing, tail], native));
+		}
+		assert.equal(estimateContextTokens([{ ...agy, stopReason: "error" } as LhMessage], native).lastUsageIndex, null);
 	});
 
 	it("unanchored (no usage at all): the plain heuristic over everything", () => {

@@ -91,12 +91,16 @@ it("opening and recreating the canvas preserve saved positions; a physics edit m
 
 		const gear = dom.document.querySelector(".lucide-settings")!.closest("button")!;
 		await act(async () => gear.click());
-		const depth = [...dom.document.querySelectorAll("select")].find(select => select.parentElement?.textContent?.includes("Depth anchor"))!;
+		const depth = dom.document.querySelector<HTMLButtonElement>('button[aria-label="Depth anchor"]')!;
 		assert.ok(depth, "physics control is available");
+		await act(async () => depth.click());
+		const menu = dom.document.getElementById(depth.getAttribute("aria-controls")!)!;
+		const radial = menu.querySelector<HTMLButtonElement>('[role="menuitemradio"][value="radial"]')!;
 		await act(async () => {
-			for (const option of depth.querySelectorAll("option")) option.toggleAttribute("selected", option.value === "radial");
-			depth.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+			radial.dispatchEvent(new dom.window.Event("pointerdown", { bubbles: true }));
+			radial.click();
 		});
+		assert.equal(depth.isConnected, true, "clicking the portaled menu leaves graph settings open");
 		await drain();
 		assert.notDeepEqual(currentPositions(), positions, "a deliberate physics edit moves the graph");
 		assert.deepEqual(commits, [currentPositions()], "only the edited layout is saved");

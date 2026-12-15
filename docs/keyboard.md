@@ -57,7 +57,9 @@ handling; this is not a guarantee for every OS/IME or layout-specific key.
   including only fields currently mounted. From elsewhere it enters the first
   field. The expanded select-question dock has its own rows↔thinking cycle below.
 - **Shift+Tab** cycles the model's thinking level, including while typing; it is
-  not backward focus traversal. Connection dialogs can own their own Tab trap.
+  not backward focus traversal. Dialogs contain focus without adding a Tab loop.
+- A focused plugin editor can claim **Tab** and **Shift+Tab** for its own binding,
+  such as indentation, instead of a host field, row, or thinking action.
 - **Esc** acts on the active field or topmost surfaced layer first: for example,
   leave a field, dismiss a menu/dialog, or close Find. Handlers claim the event
   so one Esc does not also act on lower layers. With no layer claiming it, the
@@ -68,6 +70,26 @@ handling; this is not a guarantee for every OS/IME or layout-specific key.
 
 To keep dictated text, stop dictation with **Mod+D** / Stop rather than the
 fallback Esc cancellation.
+
+Tab and Shift+Tab do not move focus in the right panel. A focused host input can
+still use its own Shift+Tab thinking shortcut. Inactive tabs cannot receive focus.
+An embedded document (such as an iframe) owns its own key events.
+Ctrl+Tab/Ctrl+Shift+Tab switch companion entries while focus is inside the panel
+and the chords reach the app renderer; ordinary Chrome/Chromium browser chrome
+reserves them for browser-tab navigation. Click a companion tab, or use Left/Right/
+Home/End while a companion tab is focused, as the browser fallback.
+Model/dictation shortcuts never fall through to the main page's input; an eligible
+unhandled Esc closes the active entry rather than aborting a turn. Sidebar/app
+navigation and eligible registered app/page-scoped plugin action shortcuts remain
+available under their existing scope rules. Native Side Questions retain their own
+close and dictation behavior. The separator uses Left/Right to resize.
+
+With eligible tutor text selected and the selection toolbar visible, plain Tab from
+the transcript (or neutral document focus) enters its first enabled action. Left/Right,
+Up/Down and Home/End move between enabled native and plugin buttons; Enter/Space
+activate the focused action. Escape dismisses the toolbar without falling through to
+turn abort or dictation cancellation. A foreground dialog/view/menu still takes
+precedence; focused fields and the right panel retain their own bindings.
 
 ## Enter and submission
 
@@ -88,7 +110,8 @@ fallback Esc cancellation.
   hidden answer. In **Thinking while reading**, Enter / Mod+Enter opens that
   waiting check; otherwise Enter makes a newline and Mod+Enter leaves the field.
 - The single-line **Other…** answer submits on Enter, including Shift+Enter.
-- Search/menu fields own their Enter; Find navigation never submits an answer.
+- Search/menu fields and the nonmodal right panel own their Enter (including
+  Mod+Enter); these keys never submit or advance the main session from a companion.
 
 ## Question dock
 
