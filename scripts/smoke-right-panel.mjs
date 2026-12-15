@@ -1,6 +1,7 @@
 /** Keyless browser proof of real sibling layout and native/plugin coexistence.
  * First run plugins:build-core and build plugins/ui-showcase. No model calls,
  * real profile, external browser traffic, or microphone capture.
+ * Set LH_RIGHT_PANEL_SMOKE_PORT to use a specific loopback port.
  * Set LH_PLAN_SCREENSHOTS_DIR to capture optional Plan screenshots. */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -30,7 +31,12 @@ try {
 	const fixtureDir = path.join(data, "plugins/panel-proof/dist");
 	fs.mkdirSync(fixtureDir, { recursive: true });
 	fs.writeFileSync(path.join(fixtureDir, "manifest.json"), JSON.stringify({ apiVersion: 1, id: "panel-proof", name: "Panel proof", version: "0.1.0", minAppVersion: "0.4.1", main: "main.js" }));
-	fs.writeFileSync(path.join(fixtureDir, "main.js"), `export function activate(ctx) {
+	const codingPlugin = path.join(root, "plugins/coding-questions");
+	const { build } = createRequire(path.join(codingPlugin, "package.json"))("esbuild");
+	await build({ entryPoints: [path.join(codingPlugin, "tests/editor-tab-fixture.ts")], outfile: path.join(fixtureDir, "assets/editor-tab.js"), bundle: true, format: "esm" });
+	fs.writeFileSync(path.join(fixtureDir, "main.js"), `import { mountEditorTabFixture } from './assets/editor-tab.js';
+export function activate(ctx) {
+  ctx.registerView({id:'editor-tab',name:'Editor Tab proof',mount:(root,signal)=>mountEditorTabFixture(root,ctx.ui,signal)});
   let count=0;
   ctx.registerAction({id:'open',name:'Panel proof',run(){const n=++count;ctx.ui.openSidePanel({title:'Proof '+n+' — long reference title',content(container){const input=document.createElement('input');input.setAttribute('aria-label','Proof draft '+n);container.append(input)}},{signal:ctx.signal})}});
   ctx.placeAction({id:'open',actionId:'open',location:'sidebar'});
@@ -64,6 +70,10 @@ try {
 	fs.writeFileSync(path.join(data, "plugins-state.json"), JSON.stringify({ version: 1, enabled: { "ui-showcase": true, "panel-proof": true }, communityEnabled: true }));
 	fs.writeFileSync(path.join(data, "settings.json"), JSON.stringify({ version: 1, graph: { rendering: true } }));
 	const at = "2026-11-01T00:00:00.000Z";
+	// One proposition is enough to mount the graph's folder filter.
+	fs.mkdirSync(path.join(data, "graph"));
+	fs.writeFileSync(path.join(data, "graph/nodes.jsonl"), JSON.stringify({ id: "n_panel_proof", name: "Synthetic node", statement: "A known proposition", aliases: [], createdAt: at, provenance: [] }) + "\n");
+	fs.writeFileSync(path.join(data, "graph/positions.json"), JSON.stringify({ positions: { n_panel_proof: { x: 0, y: 0 } }, updatedAt: at }));
 	const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
 	for (const [id, kind] of [["chat_panel_teach", "teach"], ["chat_panel_practice", "practice"]]) {
 		fs.writeFileSync(path.join(data, "chats", id + ".json"), JSON.stringify({ version: 1, id, title: `Panel ${kind}`, kind, createdAt: at, updatedAt: at, tree: { nodes: [], edges: [], version: 1 }, messages: [
@@ -93,9 +103,10 @@ try {
 	const { getGoogleFontsUrl } = require("next/dist/compiled/@next/font/dist/google/get-google-fonts-url.js");
 	const fonts = Object.fromEntries(["JetBrains Mono", "Source Sans 3"].map(family => [getGoogleFontsUrl(family, getFontAxes(family, ["variable"], ["normal"]), "swap"), `@font-face { font-family:'${family}';src:local('Arial');font-weight:100 900; }`]));
 	fs.writeFileSync(path.join(home, "fonts.cjs"), `module.exports=${JSON.stringify(fonts)};`);
-	const listener = net.createServer(); listener.listen(0, "127.0.0.1"); await once(listener, "listening");
+	const requestedPort = Number(process.env.LH_RIGHT_PANEL_SMOKE_PORT ?? 0);
+	assert.ok(![3000, 3100, 3111, 3114].includes(requestedPort) && (requestedPort < 3102 || requestedPort > 3109), "Smoke must stay off reserved app ports");
+	const listener = net.createServer(); listener.listen(requestedPort, "127.0.0.1"); await once(listener, "listening");
 	const port = listener.address().port; await new Promise(resolve => listener.close(resolve));
-	assert.ok(port !== 3000 && port !== 3100 && (port < 3102 || port > 3109), "Smoke must stay off reserved app ports");
 	const origin = `http://127.0.0.1:${port}`;
 	const env = { PATH: process.env.PATH, HOME: home, TMPDIR: home, LH_DATA_DIR: data, LH_AUTH_FILE: auth, LH_IGNORE_ENV_KEYS: "1", NODE_ENV: "development", NEXT_TELEMETRY_DISABLED: "1", NEXT_FONT_GOOGLE_MOCKED_RESPONSES: path.join(home, "fonts.cjs") };
 	server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "dev", "--hostname", "127.0.0.1", "--port", String(port)], { cwd: root, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
@@ -104,7 +115,7 @@ try {
 	const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 	const deadline = Date.now() + 60_000;
 	while (!logs.includes("Ready in")) { if (startupError) throw startupError; if (server.exitCode !== null || Date.now() > deadline) throw new Error("Development server did not start"); await delay(100); }
-	browser = await puppeteer.launch({ executablePath: chrome, headless: true, userDataDir: path.join(home, "browser"), env, args: ["--disable-background-networking", "--disable-sync", "--no-first-run", "--disable-default-apps"] });
+	browser = await puppeteer.launch({ executablePath: chrome, headless: true, pipe: true, userDataDir: path.join(home, "browser"), env, args: ["--disable-background-networking", "--disable-sync", "--no-first-run", "--disable-default-apps"] });
 	const page = await browser.newPage(); page.setDefaultTimeout(30_000);
 	await page.setViewport({ width: 1440, height: 900 });
 	const errors = [], forbidden = [];
@@ -323,6 +334,26 @@ try {
 		} else console.log(`${label} corner clear throughout ${samples.length} motion samples, no rightward Show jump`);
 	};
 	// Keep the anchor's size, viewport and page size stable: only its x moves.
+	await goto('/plugins/panel-proof/editor-tab');
+	const tabEditor = '[data-tab-editor]', plainTab = '[data-plain-tab]';
+	await visible(tabEditor); await page.focus(tabEditor);
+	const tabCounts = () => page.$eval('[data-field-cycles]', e => [Number(e.dataset.fieldCycles), Number(e.dataset.thinkingCycles)]);
+	const editorText = () => page.$eval(tabEditor, e => e.textContent);
+	await tabChord(); assert.equal(await editorText(), '  word');
+	await tabChord('Shift'); assert.equal(await editorText(), 'word');
+	assert.ok(await page.$eval(tabEditor, e => document.activeElement === e));
+	assert.deepEqual(await tabCounts(), [0, 0], 'CodeMirror claims both keys before any host Tab action');
+	for (const mode of ['unclaimed', 'stop', 'stop-immediate', 'cancel-bubble', 'claim', 'throw', 'prevent-only']) {
+		const beforeCounts = await tabCounts();
+		await page.$eval(plainTab, (e, mode) => { e.dataset.mode = mode; e.focus(); }, mode);
+		for (const modifiers of [[], ['Shift']]) {
+			await tabChord(...modifiers);
+			assert.ok(await page.$eval(plainTab, e => e === document.activeElement), `${mode}: native ${modifiers.length ? 'Shift+Tab' : 'Tab'} cannot move focus`);
+		}
+		const fallsThrough = mode === 'unclaimed' || mode === 'prevent-only';
+		assert.deepEqual(await tabCounts(), beforeCounts.map(count => count + Number(fallsThrough)), `${mode}: correct host dispatch`);
+	}
+	console.log('Editor Tab proof: CodeMirror indent/outdent and 14 native traversal assertions passed');
 	await goto('/plugins/panel-proof/anchors');
 	const anchorFixture = '[data-anchor-proof]', exactAnchor = '[data-anchor-button]';
 	const anchorPopup = '[data-testid="plugin-popover"][aria-label="Anchor position proof"]';
@@ -535,8 +566,8 @@ try {
 	await page.keyboard.press("2");
 	assert.equal(await page.$eval(`${dock} [data-kbdrow="1"]`, row => row.getAttribute('aria-checked')), "true", "native number selection remains available beside the panel");
 	assert.deepEqual(await panelState(), { checked: true, selected: ["b"], confidence: 70 }, "native keys leave the panel's controlled values untouched");
-	// The cover actually paints only the main body; panel-origin traversal and
-	// Escape remain local even with a main view registered in the global stack.
+	// The cover paints only the main body. Tab does not move panel focus,
+	// and Escape stays local even with a main view in the global stack.
 	await click('[aria-label="UI Showcase surface"]');
 	const cover = '[data-plugin-session-surface-frame][aria-label="UI Showcase surface"]';
 	await visible(cover);
@@ -547,7 +578,7 @@ try {
 	await page.focus(`${panelControl('panel-toggle')} [role="switch"]`); await page.keyboard.press('Space');
 	assert.equal((await panelState()).checked, false);
 	await page.keyboard.press('Tab');
-	assert.ok(await page.evaluate(() => !!document.activeElement.closest('[data-right-panel]')), 'Tab remains inside active panel beside main cover');
+	assert.ok(await page.$eval(`${panelControl('panel-toggle')} [role="switch"]`, e => document.activeElement === e), 'Tab leaves panel focus alone beside main cover');
 	await page.keyboard.press('Escape'); await page.waitForSelector(panel, { hidden: true });
 	assert.ok(await page.$(cover), 'panel Escape cannot close main cover');
 	await click(`${cover} [aria-label="Close"]`); await page.waitForSelector(cover, { hidden: true });
@@ -611,9 +642,9 @@ try {
 	assert.equal(await page.$eval(helper, e => e.value), 'Native retained draft');
 	await page.focus('[aria-label="Resize right panel"]');
 	await page.keyboard.press("Tab");
-	assert.ok(await page.evaluate(() => document.activeElement.closest('[data-right-panel-header]') !== null), "forward traversal wraps locally");
+	assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "Resize right panel", "Tab does not move focus into the header");
 	await tabChord("Shift");
-	assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "Resize right panel", "backward traversal wraps locally");
+	assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "Resize right panel", "Shift+Tab does not move focus either");
 	await page.focus('[role="tab"][aria-selected="true"]');
 	await tabChord("Control"); await visible(helper);
 	assert.equal(await page.$eval(helper, e => e.value), "Native retained draft");
@@ -703,7 +734,76 @@ try {
 	assert.equal(await page.$eval(activeDraft, e => e.value), 'Retained local text');
 	await click('[aria-label="Close Showcase reader"]');
 	console.log('Showcase restores exact per-view tabs and fresh content, keeps same-visit drafts, and forgets temporary/closed tabs');
-	await click('a[href="/"]'); await page.waitForFunction(() => location.pathname === "/"); await clickPanelAction(); await check("Graph split");
+	const folderFilter = '[data-testid="graph-folder-filter"]', filterPanel = '[data-testid="graph-folder-filter-panel"]';
+	const camera = { x: 120, y: 10, k: 1 };
+	// At this camera position the real node card overlaps the filter trigger
+	// and dropdown. Mount with the sidebar closed so its initial reveal can't
+	// move the canvas center away from the fixture's camera position.
+	await page.evaluate(camera => {
+		localStorage.setItem('lh:sidebar-open', '0');
+		localStorage.setItem('lh.graph.camera.v1', JSON.stringify(camera));
+	}, camera);
+	await goto('/'); await visible(folderFilter);
+	const nodePoint = await page.$eval('main canvas', (canvas, camera) => {
+		const rect = canvas.getBoundingClientRect();
+		return { x: rect.x + camera.x, y: rect.y + camera.y };
+	}, camera);
+	await page.mouse.move(nodePoint.x, nodePoint.y);
+	await page.waitForFunction(() => document.querySelector('main canvas').style.cursor === 'pointer');
+	await page.mouse.click(nodePoint.x, nodePoint.y);
+	await page.waitForFunction(() => [...document.querySelectorAll('main .lh-no-drag')].some(card => card.textContent.includes('Synthetic node')));
+	const triggerHits = (selector, text) => page.$eval(folderFilter, (trigger, selector, text) => {
+		const r = trigger.getBoundingClientRect();
+		const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest(selector);
+		return !!hit && (!text || hit.textContent.includes(text));
+	}, selector, text);
+	const cardWins = await triggerHits('main .lh-no-drag', 'Synthetic node');
+	await page.focus(folderFilter); await page.keyboard.press('ArrowDown'); await visible(filterPanel);
+	assert.ok(await page.$eval(filterPanel, popup => {
+		const r = popup.getBoundingClientRect();
+		return popup.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+	}), 'the open folder popup still wins hits over the node card');
+	await page.keyboard.press('Escape'); await page.waitForSelector(filterPanel, { hidden: true });
+	await page.mouse.click(nodePoint.x + 400, nodePoint.y + 200);
+	// The macOS traffic-light gutter moves the trigger into Search nodes
+	// at narrow widths. The synthetic window chrome must not change who wins.
+	await page.setViewport({ width: 560, height: 720 });
+	await page.evaluate(() => {
+		document.documentElement.classList.add('lh-electron');
+		document.documentElement.dataset.lhPlatform = 'darwin';
+	});
+	const search = '[aria-label="Search nodes"]';
+	await visible(search);
+	await delay(250); // The synthetic gutter animates in with the toggle's margin.
+	const searchWins = await triggerHits(search);
+	assert.deepEqual({ cardWins, searchWins }, { cardWins: true, searchWins: true }, 'the filter trigger yields hits to the node card and narrow graph search');
+	await page.evaluate(() => {
+		document.documentElement.classList.remove('lh-electron');
+		delete document.documentElement.dataset.lhPlatform;
+	});
+	await page.setViewport({ width: 1440, height: 900 });
+	await click('[aria-label="Open sidebar"]');
+	await clickPanelAction(); await check('Graph split');
+	await click(folderFilter); await visible(filterPanel);
+	// Open without pointerdown so the filter panel isn't already dismissed
+	// by an outside click. A painted cover must win both hit tests.
+	await page.$eval('[aria-label="Panel proof cover"]', button => button.click()); await visible(bodyCover);
+	const filterPoint = await page.$eval(folderFilter, (trigger, panel, cover) => {
+		const underneath = node => {
+			const rect = node.getBoundingClientRect();
+			const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
+			return { x, y, covered: !!document.elementFromPoint(x, y)?.closest(cover) };
+		};
+		trigger.focus();
+		return { ...underneath(trigger), panelCovered: underneath(document.querySelector(panel)).covered, focused: document.activeElement === trigger };
+	}, filterPanel, bodyCover);
+	assert.ok(filterPoint.covered && filterPoint.panelCovered && !filterPoint.focused, 'graph filter and open panel stay behind the cover, without focus');
+	await page.mouse.click(filterPoint.x, filterPoint.y);
+	await visible(bodyCover);
+	assert.equal(await page.$eval(folderFilter, trigger => trigger.getAttribute('aria-expanded')), 'true', 'covered click cannot toggle the filter');
+	await page.keyboard.press('Escape'); await page.waitForSelector(bodyCover, { hidden: true });
+	await click(folderFilter); await page.waitForSelector(filterPanel, { hidden: true });
+	console.log('Graph folder filter and open panel yield paint, clicks and focus to the page cover');
 	await syntheticWco(138);
 	await click('[aria-label="Hide right panel"]'); await page.waitForSelector(panel, { hidden: true });
 	await assertRevealClear(138, true);

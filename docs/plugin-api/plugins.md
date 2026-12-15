@@ -188,6 +188,7 @@ export type PluginActionPlacement = {
     location: "top-bar";
     sessions?: ("teaching" | "practice")[];
     views?: string[];
+    iconOnly?: boolean;
 };
 ```
 
@@ -198,6 +199,7 @@ export type PluginActionPlacement = {
 - [location](#pluginactionplacement-location) — 2 signatures/variants
 - [sessions](#pluginactionplacement-sessions)
 - [views](#pluginactionplacement-views)
+- [iconOnly](#pluginactionplacement-icononly)
 
 ### PluginActionPlacement id
 
@@ -239,6 +241,14 @@ sessions?: ("teaching" | "practice")[];
 
 ```ts
 views?: string[];
+```
+
+### PluginActionPlacement iconOnly
+
+Hide the inline label only. The accessible name, tooltip and More menu still use the action name. Older hosts ignore this flag.
+
+```ts
+iconOnly?: boolean;
 ```
 
 ## PluginAgentKind
@@ -1979,7 +1989,7 @@ export interface PluginSelection {
 
 The selected passage reconstructed as Markdown when the learner invokes
 an admitted action. Omitted from predicates and when conversion is uncertain.
-The exact source spelling and hidden link destinations are not included.
+Atomic Markdown blocks are the same as in text. Prose links keep only labels.
 
 ```ts
 readonly markdown?: string;
@@ -1987,7 +1997,9 @@ readonly markdown?: string;
 
 ### PluginSelection text
 
-Rendered source text, including block breaks and atomic TeX formulas.
+Selected text as used by Ask and Cite: rendered prose and ordinary code,
+TeX formulas, GFM tables, and full Mermaid and plugin Markdown fences.
+A selection touching part of one of those rendered blocks includes it all.
 
 ```ts
 readonly text: string;
@@ -2001,7 +2013,7 @@ readonly source: PluginSelectionSource;
 
 ### PluginSelection selector
 
-UTF-16 offsets into the whitespace-normalized rendered message, with
+UTF-16 offsets into the whitespace-normalized projected message text, with
 up to 32 normalized units of context on each side.
 
 ```ts

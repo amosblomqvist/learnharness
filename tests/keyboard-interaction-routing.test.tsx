@@ -22,6 +22,8 @@ import { installModalDom } from "./modal-dom";
 import { ReadingThinkingField } from "../components/reading-thinking.tsx";
 import { SessionFind } from "../components/session-find.tsx";
 import { rightPanelState } from "../components/right-panel-state.ts";
+import { bindPluginContentScope } from "../components/plugin-content-scope";
+import { ownPluginQuestionKeys } from "../components/plugin-question-keys";
 
 let root: Root | undefined;
 let cleanup: (() => void) | undefined;
@@ -48,10 +50,17 @@ function fixture(withNativeFocusEvents = false) {
 	const saved = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
 	Object.assign(globalThis, globals);
 	Object.assign(dom.window, { getComputedStyle: style, innerWidth: 1200 });
+	// Linkedom invokes window capture listeners during bubbling. Simulate
+	// provider capture in key() instead of running the same listener twice.
+	const addWindowListener = dom.window.addEventListener;
+	dom.window.addEventListener = (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => {
+		if (type !== "keydown" || options !== true) addWindowListener(type, listener, options);
+	};
 	const restoreModalDom = withNativeFocusEvents ? installModalDom(dom) : undefined;
 	if (withNativeFocusEvents) Object.assign(dom.window, { getSelection: () => ({ anchorNode: null, anchorOffset: 0, focusNode: null, focusOffset: 0 }) });
 	cleanup = () => {
 		restoreModalDom?.();
+		dom.window.addEventListener = addWindowListener;
 		proto.focus = originalFocus; proto.blur = originalBlur; proto.scrollIntoView = originalScroll;
 		for (const [key, descriptor] of saved) {
 			if (descriptor) Object.defineProperty(globalThis, key, descriptor);
@@ -66,11 +75,10 @@ function fixture(withNativeFocusEvents = false) {
 	}
 	async function key(target: HTMLElement, key: string, extra: Record<string, unknown> = {}) {
 		const event = new dom.window.Event("keydown", { bubbles: true, cancelable: true });
-		Object.assign(event, { key, ...extra });
+		Object.assign(event, { key, target, ...extra });
 		await act(async () => {
-			// linkedom lacks window capture: invoke the provider's exact step.
 			controller?.captureKeyDown(event as unknown as KeyboardEvent);
-			target.dispatchEvent(event);
+			if (!event.cancelBubble) target.dispatchEvent(event);
 		});
 		return event;
 	}
@@ -127,6 +135,98 @@ it("Shift+Tab resolves a portaled plugin origin, while rebinding still receives 
 		const tab = await f.key(get("search"), "Tab");
 		assert.equal(tab.defaultPrevented, true); assert.equal(candidates, 1); assert.equal(fields, 0);
 	} finally { window.removeEventListener("lh:kbd-cycle-fields", onFields); off(); remove(); }
+});
+
+it("a focused editor claim consumes Tab before capture and bubble host actions", async () => {
+	const f = fixture(true), store = createPluginUiStore();
+	const activation = new AbortController(), mount = new AbortController();
+	const reported: unknown[] = [];
+	const ui = store.createUi({ signal: activation.signal, onError: error => reported.push(error) });
+	const failure = new Error("Synthetic editor failure");
+	let offers = 0, result: boolean | Error = true, questionActions = 0, thinking = 0, fields = 0;
+	await f.render(<><Shortcuts /><div data-testid="mount"><div contentEditable suppressContentEditableWarning tabIndex={0} data-testid="editor"><span data-testid="child" /></div></div><PluginUiHost store={store} /></>);
+	const editor = get("editor"); editor.focus();
+	const unbind = bindPluginContentScope(get("mount"), mount.signal, activation.signal);
+	ui.registerEditorTabHandler(editor, event => {
+		offers++;
+		assert.equal(event.target, editor);
+		assert.equal(event.defaultPrevented, false, "editor gets the original event before host cancellation");
+		if (result instanceof Error) throw result;
+		event.preventDefault();
+		return result;
+	}, { signal: mount.signal });
+	const release = ownPluginQuestionKeys({ eligible: key => key === "Tab", contains: () => false, key: () => "pass", submit() {}, cycle() { questionActions++; } });
+	const countThinking = () => { thinking++; }, countFields = () => { fields++; };
+	window.addEventListener("lh:kbd-cycle-thinking", countThinking);
+	window.addEventListener("lh:kbd-cycle-fields", countFields);
+	const tab = (extra: Record<string, unknown> = {}) => f.key(editor, "Tab", { target: editor, ...extra });
+	try {
+		assert.equal((await tab()).defaultPrevented, true);
+		assert.equal((await tab({ shiftKey: true })).defaultPrevented, true);
+		assert.deepEqual([offers, questionActions, thinking, fields], [2, 0, 0, 0]);
+		result = failure;
+		assert.equal((await tab()).defaultPrevented, true);
+		assert.deepEqual(reported, [failure], "a throw is reported and consumes the key");
+		assert.deepEqual([offers, questionActions, thinking, fields], [3, 0, 0, 0]);
+		result = false;
+		await tab(); await tab({ shiftKey: true });
+		assert.deepEqual([offers, questionActions, thinking, fields], [5, 1, 1, 0], "preventDefault alone does not claim either key");
+		release();
+		await tab(); assert.equal(fields, 1, "unclaimed Tab reaches the field action when no question owns it");
+		for (const extra of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { isComposing: true }, { keyCode: 229 }]) {
+			assert.equal((await tab(extra)).defaultPrevented, true);
+		}
+		await f.key(get("child"), "Tab", { target: get("child") });
+		assert.equal(offers, 6, "modifiers, IME and descendant targets do not reach the handler");
+	} finally {
+		window.removeEventListener("lh:kbd-cycle-thinking", countThinking);
+		window.removeEventListener("lh:kbd-cycle-fields", countFields);
+		release(); mount.abort(); unbind();
+	}
+});
+
+it("editor Tab registration requires an exact owned mount and expires on every retirement path", async () => {
+	const f = fixture(true), store = createPluginUiStore();
+	const activation = new AbortController(), otherActivation = new AbortController(), mount = new AbortController(), caller = new AbortController();
+	const ui = store.createUi({ signal: activation.signal });
+	const other = store.createUi({ signal: otherActivation.signal });
+	await f.render(<><div data-testid="mount"><input data-testid="disposed" /><input data-testid="aborted" /><input data-testid="detached" /><input data-testid="mounted" /><input data-testid="activation" /><button data-testid="not-editor" /></div><div data-testid="modal" /><input data-testid="outside" /><PluginUiHost store={store} /></>);
+	const root = get("mount"), unbind = bindPluginContentScope(root, mount.signal, activation.signal);
+	const options = { signal: caller.signal };
+	let calls = 0;
+	const claim = () => { calls++; return true; };
+	const tab = async (target: HTMLElement) => {
+		target.focus();
+		assert.equal((await f.key(target, "Tab", { target })).defaultPrevented, true);
+	};
+	try {
+		assert.throws(() => ui.registerEditorTabHandler(get("outside"), claim, options), /this plugin's mount/);
+		assert.throws(() => ui.registerEditorTabHandler(get("not-editor"), claim, options), /editable node/);
+		assert.throws(() => other.registerEditorTabHandler(get("disposed"), claim, options), /this plugin's mount/);
+		const dispose = ui.registerEditorTabHandler(get("disposed"), claim, options).dispose;
+		assert.throws(() => ui.registerEditorTabHandler(get("disposed"), claim, options), /already has a Tab handler/);
+		await tab(get("disposed")); assert.equal(calls, 1);
+		const remove = f.addLayer("modal", "modal", get("modal"));
+		await tab(get("disposed")); assert.equal(calls, 1, "covered editor does not receive Tab"); remove();
+		root.setAttribute("inert", ""); await tab(get("disposed")); assert.equal(calls, 1);
+		root.removeAttribute("inert");
+		dispose(); dispose(); await tab(get("disposed")); assert.equal(calls, 1);
+		ui.registerEditorTabHandler(get("aborted"), claim, options);
+		caller.abort(); await tab(get("aborted")); assert.equal(calls, 1);
+		const liveOptions = { signal: new AbortController().signal }, detached = get("detached");
+		ui.registerEditorTabHandler(detached, claim, liveOptions);
+		detached.remove(); root.append(detached);
+		await tab(detached); assert.equal(calls, 1, "the same node reattached does not regain a retired claim");
+		ui.registerEditorTabHandler(get("mounted"), claim, liveOptions);
+		mount.abort(); await tab(get("mounted")); assert.equal(calls, 1);
+		unbind();
+		const replacement = new AbortController();
+		const release = bindPluginContentScope(root, replacement.signal, activation.signal);
+		try {
+			ui.registerEditorTabHandler(get("activation"), claim, liveOptions);
+			activation.abort(); await tab(get("activation")); assert.equal(calls, 1);
+		} finally { replacement.abort(); release(); }
+	} finally { activation.abort(); otherActivation.abort(); mount.abort(); unbind(); }
 });
 
 it("field cycling skips hidden, disabled and modal/popup/view-covered fields, while eligible explicit cycling wraps", async () => {
@@ -410,16 +510,20 @@ it("a covered main popup cannot intercept companion Tab or Escape in the documen
 	get("older").setAttribute("inert", "");
 	try {
 		get("first").focus();
-		await f.key(get("first"), "Tab", { target: get("first") });
-		assert.equal(f.focus(), get("second"));
-		await f.key(get("second"), "Escape", { target: get("second") });
+		assert.equal((await f.key(get("first"), "Tab", { target: get("first") })).defaultPrevented, true);
+		assert.equal(f.focus().dataset.testid, "first");
+		await f.key(get("first"), "Escape", { target: get("first") });
 		assert.equal(panelCloses, 1); assert.equal(popupCloses, 0);
 	} finally { retireCover(); retirePopup(); retireOlder(); }
 });
 
-it("focused right-panel traversal wraps locally, honors host input thinking, and Ctrl+Tab selects only companion tabs", async () => {
+it("Tab does not move panel focus; thinking and Ctrl+Tab switch only their existing targets", async () => {
 	const f = fixture(); let fields = 0, thinking = 0;
-	await f.render(<><Shortcuts /><input data-testid="outside" /><aside id="fixture-panel" data-right-panel="" data-testid="panel">
+	function MainFields() {
+		useFieldCycle(useCallback(() => [get("outside"), get("next-field")], []));
+		return <><input data-testid="outside" /><textarea data-testid="next-field" /></>;
+	}
+	await f.render(<><Shortcuts /><MainFields /><aside id="fixture-panel" data-right-panel="" data-testid="panel">
 		<button data-testid="resize" tabIndex={0} />
 		<button data-testid="tab-one" data-right-panel-tab="one" id="fixture-panel-tab-one" tabIndex={-1} />
 		<button data-testid="tab-two" data-right-panel-tab="two" id="fixture-panel-tab-two" tabIndex={0} />
@@ -434,16 +538,19 @@ it("focused right-panel traversal wraps locally, honors host input thinking, and
 	const onFields = () => { fields++; }; window.addEventListener("lh:kbd-cycle-fields", onFields);
 	try {
 		const focused = () => f.focus().dataset.testid;
-		get("resize").focus(); await f.key(get("resize"), "Tab"); assert.equal(focused(), "tab-two");
-		await f.key(get("tab-two"), "Tab"); assert.equal(focused(), "input");
-		await f.key(get("input"), "Tab", { shiftKey: true }); assert.equal(thinking, 1); assert.equal(focused(), "input");
-		await f.key(get("input"), "Tab"); assert.equal(focused(), "last", "skip disabled and inactive controls");
-		await f.key(get("last"), "Tab"); assert.equal(focused(), "resize", "wrap without entering main");
-		await f.key(get("resize"), "Tab", { shiftKey: true }); assert.equal(focused(), "last");
+		for (const id of ["resize", "tab-two", "input", "last"]) {
+			get(id).focus();
+			for (const shiftKey of [false, true]) {
+				assert.equal((await f.key(get(id), "Tab", { shiftKey })).defaultPrevented, true);
+				assert.equal(focused(), id, `${shiftKey ? "Shift+Tab" : "Tab"} must not move focus`);
+			}
+		}
+		assert.equal(thinking, 1, "only the focused panel host input claims Shift+Tab");
 		await f.key(get("last"), "Tab", { ctrlKey: true }); assert.equal(state.getSnapshot().active, "one"); assert.equal(focused(), "one");
 		await f.key(get("one"), "Tab", { ctrlKey: true, shiftKey: true }); assert.equal(state.getSnapshot().active, "two"); assert.equal(focused(), "two");
 		assert.equal(fields, 0);
 		get("outside").focus(); await f.key(get("outside"), "Tab", { ctrlKey: true }); assert.equal(state.getSnapshot().active, "two");
 		await f.key(get("outside"), "Tab"); assert.equal(fields, 1, "main field cycle remains unchanged");
+		assert.equal(focused(), "next-field", "Tab in a plain text field focuses the next field");
 	} finally { off(); window.removeEventListener("lh:kbd-cycle-fields", onFields); }
 });

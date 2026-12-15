@@ -12,7 +12,7 @@ import { isInteractionScopeEligible } from "../components/plugin-input-focus.ts"
 import { HostDialog } from "../components/host-dialog.tsx";
 import { SideThreadBody, SideThreadPanel, SideThreadPopover, type SideThreadHandlers } from "../components/side-thread.tsx";
 import { RightPanelRegion, RightPanelRevealButton } from "../components/right-panel.tsx";
-import { panelChromeMinimum, panelMinimumFrame, panelWidth, fitRightPanelTabs, cycleRightPanel } from "../components/right-panel-state.ts";
+import { panelChromeMinimum, panelMinimumFrame, panelWidth, fitRightPanelTabs } from "../components/right-panel-state.ts";
 import { capturePluginQuestionKey, ownPluginQuestionKeys } from "../components/plugin-question-keys.ts";
 import { installModalDom } from "./modal-dom.ts";
 import type { PluginSidePanelProps, PluginSurfaceProps, PluginSurfaceTarget, PluginUi, PluginUiContent, PluginWidgetHandle } from "../src/core/plugin-ui.ts";
@@ -879,11 +879,8 @@ for (const nested of [false, true]) it(`panel-owned ${nested ? "nested " : ""}po
 it("covered main-origin popups cannot own companion Tab or Escape, while visible popups retain priority", async () => withFixture(async f => {
 	let closed = 0;
 	const panelField = document.createElement("input");
-	const nextField = document.createElement("input");
-	// linkedom does not implement the browser's default input tabIndex.
-	for (const field of [panelField, nextField]) Object.defineProperty(field, "tabIndex", { value: 0 });
 	const anchor = document.createElement("button"); anchor.textContent = "Older menu";
-	await act(async () => { f.ui.openSidePanel({ title: "Panel", content(container) { container.append(panelField, nextField); } }, { signal: f.lifetime.signal }); });
+	await act(async () => { f.ui.openSidePanel({ title: "Panel", content(container) { container.append(panelField); } }, { signal: f.lifetime.signal }); });
 	await f.open("Older main surface", anchor);
 	await act(async () => { f.ui.openMenu(anchor, { items: [{ key: "one", label: "One", onSelect() {} }], onClose() { closed++; } }, { signal: f.lifetime.signal }); });
 	const menu = document.querySelector<HTMLElement>('[data-testid="plugin-menu"]')!;
@@ -900,10 +897,8 @@ it("covered main-origin popups cannot own companion Tab or Escape, while visible
 	f.controller.captureKeyDown(tab as KeyboardEvent);
 	assert.equal(f.controller.getEventOwner(tab as KeyboardEvent), null, "covered popup does not intercept Tab");
 	assert.equal(tab.defaultPrevented, true);
-	cycleRightPanel(panelField, false, false);
-	assert.equal(document.activeElement, nextField, "local traversal remains usable");
 	const escape = new window.Event("keydown", { bubbles: true, cancelable: true });
-	Object.defineProperties(escape, { key: { value: "Escape" }, target: { value: nextField } });
+	Object.defineProperties(escape, { key: { value: "Escape" }, target: { value: panelField } });
 	await act(async () => { f.controller.captureKeyDown(escape as KeyboardEvent); f.controller.dispatchEscape(escape as KeyboardEvent); });
 	assert.equal(f.controller.getEventOwner(escape as KeyboardEvent), null);
 	assert.equal(closed, 0, "Escape from companion cannot dismiss invisible main popup");

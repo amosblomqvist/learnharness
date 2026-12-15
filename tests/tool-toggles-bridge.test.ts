@@ -90,6 +90,7 @@ describe("parseAgentSettingsBody: tool keys validate at write time", () => {
 		const r = parse({ query_sessions: false, explain: true });
 		assert.equal(r.ok, true);
 		assert.deepEqual(r.ok && r.settings.tools, { query_sessions: false, explain: true });
+		assert.equal(parse({ grep_sessions: false }).ok, false, "both retrieval tools share query_sessions, not a second switch");
 	});
 
 	it("unknown keys are rejected with the supported list (the quiz wedge never persists)", () => {

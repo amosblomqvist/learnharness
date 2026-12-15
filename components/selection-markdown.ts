@@ -38,6 +38,15 @@ function selectedNode(node: Node, range: Range): Node | null {
 		formula.textContent = "formula";
 		return formula;
 	}
+	// Reuse the same atomic GFM tables and fences as Ask and Cite. The
+	// captured quote must still match this projection before conversion.
+	const markdown = element.getAttribute("data-selection-markdown");
+	if (markdown) {
+		const block = document.createElement("div");
+		block.setAttribute("data-selection-markdown", markdown);
+		block.textContent = "block";
+		return block;
+	}
 	// Keep structure, never page metadata (e.g. href, title, private data
 	// attributes, or converter markers that did not originate here).
 	const clone = document.createElement(STRUCTURE.test(element.tagName) ? element.tagName.toLowerCase() : "span");
@@ -86,6 +95,10 @@ export function selectedHtmlToMarkdown(root: HTMLElement): string {
 	converter.escape = text => escape(text).replace(/[$~<]/g, character => "\\" + character);
 	converter.addRule("label-only", { filter: "a", replacement: content => content });
 	converter.addRule("omit-image", { filter: "img", replacement: () => "" });
+	converter.addRule("atomic-markdown", {
+		filter: node => node.hasAttribute("data-selection-markdown"),
+		replacement: (_content, node) => "\n\n" + node.getAttribute("data-selection-markdown") + "\n\n",
+	});
 	converter.addRule("selected-code", {
 		filter: node => node.nodeName === "PRE" && node.firstChild?.nodeName === "CODE",
 		replacement: (_content, node) => {

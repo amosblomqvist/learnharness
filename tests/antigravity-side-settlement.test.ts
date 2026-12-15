@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { createFauxCore, fauxAssistantMessage, type TranscriptContext } from "@earendil-works/pi-ai";
 import type { SideChatThread } from "../src/core/contracts/chat.ts";
 import type { RunAcpBinary } from "../src/agent/antigravity/acp-agent.ts";
+import { withHeldChatRename } from "./helpers/held-chat-rename.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "lh-agy-side-settle-"));
 process.env.LH_DATA_DIR = scratch;
@@ -56,6 +57,34 @@ function doneFrom(wire: string): SideChatThread {
 	assert(done, wire);
 	return done.thread;
 }
+
+test("native side follow-up refuses a held write-ahead rename and preserves the verified prefix", { timeout: 15_000 }, async (t) => {
+	const { chat, anchor } = session();
+	let launches = 0;
+	const run = fixture();
+	const side = service(chatStore, (...args) => { launches++; return run(...args); });
+	const first = doneFrom(await (await side.ask(chat.id, { anchor, text: "Initial question", quotes: [] })).text());
+	assert.equal(first.messages.at(-1)?.error, undefined);
+	const ref = chatStore.getSideAntigravityResume(chat.id, first.id);
+	assert(ref, "the first run published a verified side reference");
+	const file = join(scratch, "chats", `${chat.id}.json`);
+	const before = readFileSync(file, "utf8");
+	const update = chatStore.updateSideChats;
+	let writeAhead = true;
+	t.mock.method(chatStore, "updateSideChats", (...args: Parameters<typeof update>) => {
+		if (args[0] !== chat.id || !writeAhead) return update(...args);
+		writeAhead = false;
+		return withHeldChatRename(file, () => update(...args));
+	});
+	await assert.rejects(async () => {
+		const response = await side.ask(chat.id, { threadId: first.id, text: "Follow-up question", quotes: [] });
+		await response.text(); // drain on regression, too
+	}, { code: "EPERM" });
+	assert.equal(writeAhead, false, "the write-ahead attempted to save");
+	assert.equal(launches, 1, "no second native process starts");
+	assert.equal(readFileSync(file, "utf8"), before);
+	assert.deepEqual(chatStore.getSideAntigravityResume(chat.id, first.id), ref);
+});
 
 for (const failTerminalWrite of [false, true]) test(`native side ref publication failure keeps text and visible terminal error${failTerminalWrite ? " even when error save fails" : ""}`, { timeout: 15_000 }, async (t) => {
 	const { chat, anchor } = session();

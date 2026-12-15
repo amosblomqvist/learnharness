@@ -635,7 +635,11 @@ test("generated website verifier shares package acceptance, metadata, errors and
 	assert.deepEqual(parseWebsiteCommunityFeed(JSON.parse(publicFeed)).plugins, [listing]);
 	const malformedFeed = { schemaVersion: 1, plugins: [{ ...listing, downloadCount: "unknown", releases: [{ ...candidate, icon: "book-open\n" }] }] };
 	assert.deepEqual(parseWebsiteCommunityFeed(malformedFeed), parseCommunityFeed(malformedFeed, coreIds));
-	assert.throws(() => parseWebsiteCommunityFeed({ schemaVersion: 1, plugins: [{ ...listing, id: coreIds[0] }] }), /Invalid community catalog listing/);
+	for (const coreId of coreIds) {
+		const reserved = { schemaVersion: 1, plugins: [{ ...listing, id: coreId }] };
+		assert.equal(parseCommunityFeed(reserved, []).plugins[0]?.id, coreId, "the listing is otherwise valid");
+		assert.throws(() => parseWebsiteCommunityFeed(reserved), /Invalid community catalog listing/, `${coreId} is reserved in the generated website contract`);
+	}
 	const generated: { verifyCommunityPluginPackage: typeof verifyCommunityPluginPackage } = await import(pathToFileURL(path.join(site, "plugins/catalog/package-verifier.js")).href);
 	const valid = (prefix = "", fields = {}) => zip([[`${prefix}manifest.json`, manifest("1.0.0", { backend: undefined, ...fields })], [`${prefix}main.js`, "// inert fixture"], [`${prefix}assets/example.txt`, "asset"], [`${prefix}docs/example.txt`, "documentation"]]);
 	const root = valid(), wrapped = valid(`${id}/dist/`);
