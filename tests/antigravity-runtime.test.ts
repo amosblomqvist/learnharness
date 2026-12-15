@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { EventEmitter, once } from "node:events";
-import { createHash } from "node:crypto";
-import { rm } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import fsPromises from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import { basename, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { createInterface } from "node:readline";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
@@ -21,7 +24,7 @@ import { rejectAntigravityStream } from "../src/agent/antigravity/provider.ts";
 const model = modelFromAntigravityOffer({ id: "gemini-4-neon", name: "Gemini Neon" });
 const offer = { configOptions: [{ id: "model", type: "select", currentValue: model.id, options: [{ value: model.id, name: model.name }] }] };
 type Request = { id?: number; method: string; params?: Record<string, unknown> };
-function fakeAgy(handle: (message: Request, respond: (result: unknown, id?: number) => void, update: (update: unknown, sessionId?: string) => void) => void | Promise<void>, sessionId = "native-session", initialize = true, capabilities: object = { mcpCapabilities: { http: true }, sessionCapabilities: { resume: {}, close: {} } }, list = true, version = "1.5.28", faults: { earlyCall?: "valid" | "missing-id"; closeResponse?: unknown; closeFault?: "eof" | "timeout" | "error"; cancelFault?: "eof" | "error"; lateCloseUpdate?: boolean; eofAfterPrompt?: boolean; stubborn?: boolean } = {}) {
+function fakeAgy(handle: (message: Request, respond: (result: unknown, id?: number) => void, update: (update: unknown, sessionId?: string) => void) => void | Promise<void>, sessionId = "native-session", initialize = true, capabilities: object = { mcpCapabilities: { http: true }, sessionCapabilities: { resume: {}, close: {} } }, list = true, version = "1.5.28", faults: { earlyCall?: "valid" | "missing-id"; closeResponse?: unknown; closeFault?: "eof" | "timeout" | "error"; cancelFault?: "eof" | "error"; lateCloseUpdate?: boolean; eofAfterPrompt?: boolean; stubborn?: boolean; initialConfigOptions?: readonly object[] } = {}) {
 	const observed: Request[] = [];
 	const events = new EventEmitter();
 	let processes = 0;
@@ -70,7 +73,7 @@ function fakeAgy(handle: (message: Request, respond: (result: unknown, id?: numb
 						assert.ok(Array.isArray((await response.json()).result?.tools));
 					}
 				}
-				if (message.method === "session/new") respond({ sessionId, ...offer });
+				if (message.method === "session/new") respond({ sessionId, configOptions: faults.initialConfigOptions ?? offer.configOptions });
 				else if (message.method === "session/close") {
 					settlement.push("close-request");
 					if (faults.lateCloseUpdate) update(text("late during close"));
@@ -94,6 +97,104 @@ const user = (content: string): AgentMessage => ({ role: "user", timestamp: Date
 const text = (text: string) => ({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
 const transcript = (messages: readonly AgentMessage[]) => messages.filter(message => message.role !== "system");
 const prompts = (fixture: ReturnType<typeof fakeAgy>) => fixture.observed.filter(request => request.method === "session/prompt");
+const rm = fsPromises.rm;
+
+for (const transient of [true, false]) test(`native scratch cleanup ${transient ? "retries a transient Windows sharing violation across turns" : "preserves the answer and refuses an occupied folder before launch"}`, { timeout: 5000 }, async (t) => {
+	const fixture = fakeAgy((message, respond, update) => {
+		if (message.method === "session/resume") respond({ sessionId: "native-session", ...offer });
+		if (message.method === "session/prompt") { update(text("Fixture output")); respond({ stopReason: "end_turn" }); }
+	});
+	const chatId = `scratch-cleanup-${randomUUID()}`;
+	let removals = 0;
+	let invalidations = 0;
+	const remove = t.mock.method(fsPromises, "rm", async (path: Parameters<typeof rm>[0], options?: Parameters<typeof rm>[1]) => {
+		if (path !== fixture.workdirs[0]) return rm(path, options);
+		removals++;
+		assert.deepEqual(fixture.settlement.slice(-2), ["close-ack", "retire"], "only a stopped writer's directory may be removed");
+		assert.equal(options?.recursive, true);
+		// Model the documented fs.rm retry contract: the directory unlocks
+		// on the third attempt, or stays busy through the entire retry window.
+		if (transient && (options?.maxRetries ?? 0) >= 2 && (options?.retryDelay ?? 0) > 0) return rm(path, options);
+		throw Object.assign(new Error("fixture directory is busy"), { code: "EBUSY" });
+	});
+	syncBuiltinESMExports();
+	try {
+		const options = { chatId, runAcp: fixture.run, invalidateResume() { invalidations++; } };
+		const first = agent(options);
+		await first.prompt("first question");
+		let saved = transcript(first.state.messages);
+		let reference = commitLiveAcpSession(chatId, saved);
+		assert(reference, "directory cleanup does not erase the successful first reply's continuation");
+		const cwd = fixture.workdirs[0]!;
+		if (!transient) {
+			assert(existsSync(cwd));
+			const occupant = join(cwd, "keep.txt");
+			await fsPromises.writeFile(occupant, "existing data");
+			const second = agent({ ...options, resume: reference }, [...saved, user("follow-up")]);
+			await second.continue();
+			const error = second.state.messages.at(-1);
+			assert(error?.role === "assistant" && error.stopReason === "error");
+			assert.match(error.errorMessage ?? "", /Antigravity.*temporary working folder already exists/);
+			assert(error.errorMessage?.includes(basename(cwd)) && !error.errorMessage.includes(cwd), "only name the folder, not the user's full path");
+			assert.equal(await fsPromises.readFile(occupant, "utf8"), "existing data");
+			assert.equal(fixture.processes(), 1);
+			assert.equal(invalidations, 1, "the refused start must not consume the saved reference");
+			assert.equal(removals, 1, "the occupied directory is never taken over");
+			return;
+		}
+		for (const input of ["second question", "third question"]) {
+			assert.equal(existsSync(cwd), false, "transient lock did not leave a remnant");
+			const next = agent({ ...options, resume: reference }, [...saved, user(input)]);
+			await next.continue();
+			saved = transcript(next.state.messages);
+			reference = commitLiveAcpSession(chatId, saved);
+			assert(reference, "every follow-up settles with a verified resume reference");
+		}
+		assert.equal(existsSync(cwd), false);
+		assert.equal(removals, 3);
+		assert.deepEqual(fixture.workdirs, [cwd, cwd, cwd]);
+		assert.equal(fixture.observed.filter(r => r.method === "session/resume").length, 2);
+		assert.equal(prompts(fixture).length, 3);
+	} finally {
+		remove.mock.restore();
+		syncBuiltinESMExports();
+		await closeLiveAcpSession(chatId);
+		await Promise.all(fixture.workdirs.map(cwd => rm(cwd, { force: true, recursive: true })));
+	}
+});
+
+for (const [label, setting, currentValue, requested] of [
+	["permission mode", "mode", "yolo", "default"],
+	["thinking level", "effort", "high", "off"],
+] as const) {
+	test(`rejects model drift in the ${label} ACK before sending a prompt`, { timeout: 5000 }, async () => {
+		const option = { id: setting, type: "select", currentValue, options: [{ value: currentValue }, { value: requested }] };
+		const fixture = fakeAgy((message, respond, update) => {
+			if (message.method === "session/set_config_option") {
+				assert.deepEqual(message.params, { sessionId: "native-session", configId: setting, value: requested });
+				respond({ configOptions: [
+					{ ...offer.configOptions[0]!, currentValue: "unexpected-model" },
+					{ ...option, currentValue: requested },
+				] });
+			}
+			if (message.method === "session/prompt") {
+				update(text("Unexpected inference"));
+				respond({ stopReason: "end_turn" });
+			}
+		}, "native-session", true, undefined, false, undefined, { initialConfigOptions: [...offer.configOptions, option] });
+		const dispatched: (readonly AgentMessage[])[] = [];
+		const wrapped = agent({ runAcp: fixture.run, onPromptDispatched: messages => dispatched.push(messages) });
+		await wrapped.prompt("Synthetic learner input");
+		await wrapped.waitForIdle();
+		assert.ok(fixture.observed.some(request => request.method === "session/set_config_option"), "exercise the configuration ACK");
+		assert.equal(prompts(fixture).length, 0);
+		assert.deepEqual(dispatched, []);
+		const final = wrapped.state.messages.at(-1);
+		assert.ok(final?.role === "assistant" && final.stopReason === "error");
+		assert.match(final.errorMessage ?? "", /did not confirm the selected model/);
+		assert.equal(fixture.killed(), 1);
+	});
+}
 
 // AGY native steer: original request's response ends only that request, not
 // the run. Await listeners and expose the same state/signal/queue contract.
@@ -1034,6 +1135,7 @@ test("durable handoff cannot fall back after an unconfirmed resume process retir
 		assert.ok(final?.role === "assistant" && final.stopReason === "error");
 		assert.match(final.errorMessage ?? "", /process retirement could not be confirmed/);
 		assert.equal(commitLiveAcpSession(chatId, second.state.messages), undefined);
+		assert(existsSync(stubborn.workdirs[0]!), "cleanup never removes the directory of an unconfirmed writer");
 	} finally {
 		await closeLiveAcpSession(chatId);
 		// The stubborn process is a PassThrough fixture, not an OS writer.
