@@ -16,6 +16,7 @@
 import type { AgentEvent } from "@earendil-works/pi-agent-core";
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
 import {
+	ANTIGRAVITY_PROVIDER,
 	needsContinuation,
 	activeProblemOf,
 	activeProblemOccurrenceOf,
@@ -395,7 +396,7 @@ export class SessionModel {
 		return messages;
 	}
 
-	getState(): SessionState {
+	getState(selectedModel?: string): SessionState {
 		const live =
 			this.statusValue === "submitted" || this.statusValue === "streaming"
 				? { executions: this.executions, inFlight: true, streamingIds: this.streamingIds }
@@ -419,7 +420,7 @@ export class SessionModel {
 			nativeMessages: messages,
 			canonicalMessages: this.base,
 			hasConfirmedConversation: this.base.some(m => m.role === "user" || m.role === "assistant"),
-			contextTokens: measuredContextTokens(messages, this.incompleteUsageIds),
+			contextTokens: measuredContextTokens(messages, this.incompleteUsageIds, selectedModel?.startsWith(`${ANTIGRAVITY_PROVIDER}:`)),
 			status: this.statusValue,
 			evaluating: this.statusValue === "submitted" && this.evaluationOwner !== null && this.evaluationOwner === this.consumeAbort,
 			reconciliation: this.reconciliationValue,

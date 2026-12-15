@@ -80,6 +80,21 @@ const depsOf = (chatId: string, thresholdTokens: number): CompactionDeps => ({
 // ── the laws ────────────────────────────────────────────────────────────────
 
 describe("the compaction service", () => {
+	for (const includeReasoning of [false, true]) for (const nativeUnderestimates of [false, true]) {
+		it(`ordinary preflight after Antigravity uses the legacy usage anchor (reasoning=${includeReasoning}, native occupancy ${nativeUnderestimates ? "below" : "above"} threshold)`, async () => {
+			const chat = chatStore.createChat("Context after Antigravity");
+			const input = nativeUnderestimates ? 100_000 : 2_000;
+			const agy: LhMessage = { ...fauxAssistantMessage("Reported native context"), id: "former-native", provider: "antigravity", api: "antigravity-acp", model: "fixture",
+				usage: { ...fauxAssistantMessage("").usage, input, totalTokens: input }, cliContextUsed: nativeUnderestimates ? 2_000 : 100_000, cliContextWindow: 200_000 };
+			chatStore.saveMessages(chat.id, [big("earliest"), big("second"), agy]);
+			const deps = depsOf(chat.id, 50_000);
+			const before = summarizeCalls;
+			await ensureCompacted({ ...deps, includeReasoning }, chat.id);
+			assert.equal(summarizeCalls - before, Number(nativeUnderestimates));
+			assert.equal(activeCompactionOf(chatStore.getChat(chat.id)!.messages)?.details.tokensBefore, nativeUnderestimates ? input : undefined);
+		});
+	}
+
 	it("compares identical pre-compaction snapshots with reasoning accounting off and on", async (t) => {
 		// A controlled comparison, not a claim about actual provider input tokens.
 		// Both modes compact; the snapshot, model, threshold and summary are fixed.
