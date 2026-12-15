@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState, type ComponentProps } from "react";
 import type { ExtraProps } from "streamdown";
-import { ToolContentResponse } from "@/components/ai-elements/message";
+import { ToolContentResponse, streamdownPlugins } from "@/components/ai-elements/message";
+import { uncachedMarkdownCode } from "@/components/code-highlighting";
 import { MarkdownDisplayOnlyContext, mdComponents } from "@/components/md-blocks";
 import { cn } from "@/lib/utils";
 
@@ -43,16 +44,30 @@ let components: typeof mdComponents & { img: typeof StaticMarkdownImage };
 function getComponents() {
 	return components ??= { ...mdComponents, img: StaticMarkdownImage };
 }
+// A selectable option is already a button. Its Markdown may show links,
+// but must never create a second interactive target inside that button.
+let passiveComponents: ReturnType<typeof getComponents> & { a: typeof PassiveMarkdownLink };
+function PassiveMarkdownLink({ children, className }: ComponentProps<"a"> & ExtraProps) {
+	return <span className={cn("text-primary underline underline-offset-4", className)}>{children}</span>;
+}
+function getPassiveComponents() {
+	return passiveComponents ??= { ...getComponents(), a: PassiveMarkdownLink };
+}
 const linkSafety = { enabled: false };
+let plugins: typeof streamdownPlugins;
+function getPlugins() {
+	// Plugin-fed fences must not read or populate the native adapter's cache.
+	return plugins ??= { ...streamdownPlugins, code: uncachedMarkdownCode };
+}
 
 /** Complete, display-only Markdown snapshots through the actual host message
  * pipeline, including its presentation-only tool-math recovery. The local
  * profile never changes transcript controls or plugin renderers. A new snapshot
  * retires the old async code/diagram subtree. */
-export function HostMarkdown({ text }: { text: string }) {
+export function HostMarkdown({ text, passiveLinks = false }: { text: string; passiveLinks?: boolean }) {
 	return (
 		<MarkdownDisplayOnlyContext.Provider value={true}>
-			<ToolContentResponse key={text} mode="static" isAnimating={false} controls={false} components={getComponents()} linkSafety={linkSafety}>
+			<ToolContentResponse key={text} mode="static" isAnimating={false} controls={false} components={passiveLinks ? getPassiveComponents() : getComponents()} plugins={getPlugins()} linkSafety={linkSafety}>
 				{text}
 			</ToolContentResponse>
 		</MarkdownDisplayOnlyContext.Provider>
