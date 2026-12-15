@@ -322,8 +322,7 @@ describe("learner record exports", () => {
 		});
 	}
 
-	it("keeps interior tab-indented code in a normally submitted option", () => {
-		const label = "Explanation.\n\n\treturn 4;\n\treturn 9;";
+	function exportSelectedAskLabel(label: string) {
 		const input = { question: "Which?", options: [{ label, value: "code" }, { label: "Next option", value: "next" }] };
 		const q: QuestionData = {
 			id: "q1", kind: "ask", question: input.question, mode: "single-select",
@@ -332,8 +331,13 @@ describe("learner record exports", () => {
 		const answer = buildAnswer(q, { values: ["code"] }, "ask_user_question");
 		assert.equal(answer.answers[0]?.label, label);
 		const md = exportSession([callMsg("a1", q.id, "ask_user_question", input), newAnswerResult(q.id, "ask_user_question", answer)]);
+		return { md, index: answer.answers[0]!.index - 1 };
+	}
+
+	it("keeps interior tab-indented code in a normally submitted option", () => {
+		const { md, index } = exportSelectedAskLabel("Explanation.\n\n\treturn 4;\n\treturn 9;");
 		const list = fromMarkdown(md).children.find(node => node.type === "list");
-		const item = list?.children[answer.answers[0]!.index - 1];
+		const item = list?.children[index];
 		assert.deepEqual(item?.children.map(node => node.type), ["paragraph", "code"]);
 		const [prose, code] = item!.children;
 		assert.ok(prose?.type === "paragraph" && prose.children.some(node => node.type === "text" && node.value === " Explanation."));
@@ -352,15 +356,40 @@ describe("learner record exports", () => {
 		assert.ok(md.includes("- A. *(chosen)* *(correct)* **Formula**\n- B. Next option"));
 	});
 
+	function renderMarkdown(md: string, gfm = true) {
+		return parseHTML(renderToStaticMarkup(createElement(Streamdown, {
+			mode: "static", children: md, linkSafety: { enabled: false }, remarkPlugins: gfm ? undefined : [],
+		}))).document;
+	}
+
 	function renderOptionLabel(label: string) {
 		const md = exportSession([result("r1", "q1", "quiz", {
 			questionText: "Which?", options: [{ index: 1, label }, { index: 2, label: "Next option" }],
 			optionOrder: { A: 1, B: 2 }, answers: [{ index: 1, label }], correctIndices: [1], correct: true,
 		})]);
-		return parseHTML(renderToStaticMarkup(createElement(Streamdown, {
-			mode: "static", children: md, linkSafety: { enabled: false },
-		}))).document;
+		return renderMarkdown(md);
 	}
+
+	for (const [kind, label, expected] of [
+		["two-column delimiter", "| `start\n| --- | --- |\nstop`", "start | --- | --- | stop"],
+		["colon delimiters", "| `start\n| :--- | ---: |\nstop`", "start | :--- | ---: | stop"],
+		["CRLF", "| `start\r\n| --- | --- |\r\nstop`", "start | --- | --- | stop"],
+	] as const) {
+		it(`preserves the literal code text in a pipe-leading Ask label with ${kind}`, () => {
+			const { md, index } = exportSelectedAskLabel(label);
+			const option = renderMarkdown(md).querySelectorAll("ul > li")[index];
+			assert.equal(option?.querySelector("code")?.textContent, expected);
+		});
+	}
+
+	it("preserves a pipe-leading span that GFM interprets as a one-column table", () => {
+		const { md, index } = exportSelectedAskLabel("| `x\n| --- |\ny`");
+		const option = renderMarkdown(md).querySelectorAll("ul > li")[index];
+		assert.equal(option?.querySelector("th")?.textContent, "`x");
+		assert.equal(option?.querySelector("td")?.textContent, "y`");
+		const commonMarkOption = renderMarkdown(md, false).querySelectorAll("ul > li")[index];
+		assert.equal(commonMarkOption?.querySelector("code")?.textContent, "x | --- | y");
+	});
 
 	it("preserves a leading GFM footnote definition and its reference", () => {
 		const document = renderOptionLabel("[^n]: supporting detail\n\nSee [^n].");
@@ -370,13 +399,16 @@ describe("learner record exports", () => {
 		assert.equal(option?.querySelector("p")?.textContent, "A. (chosen) (correct)");
 	});
 
-	it("keeps pipe-only GFM prose compact without turning it into a table", () => {
-		const document = renderOptionLabel("|\n| --- |\nData");
-		const option = document.querySelector("ul > li");
-		assert.ok(option);
-		assert.ok(!option.querySelector("table"), "prose does not become a table");
-		assert.ok(!option.querySelector("p"), "prose stays in the same paragraph as the markers");
-		assert.match(option.textContent ?? "", /^A\. \(chosen\) \(correct\) \|\s+\| --- \|\s+Data$/);
+	it("keeps pipe-only GFM prose from turning into a table", () => {
+		for (const prefix of ["", "   "]) {
+			const document = renderOptionLabel(`${prefix}|\n| --- |\nData`);
+			const option = document.querySelector("ul > li");
+			assert.ok(option);
+			assert.ok(!option.querySelector("table"), "prose does not become a table");
+			assert.deepEqual([...option.querySelectorAll("p")].map(p => p.textContent), [
+				"A. (chosen) (correct)", "|\n| --- |\nData",
+			]);
+		}
 	});
 
 	it("shows confidence including zero, without inventing confidence for old answers", () => {

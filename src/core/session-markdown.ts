@@ -152,12 +152,11 @@ function startsWithFootnote(source: string): boolean {
 function markedOption(label: string, annotation: string): string {
 	const first = fromMarkdown(label, optionMarkdown).children[0];
 	const start = label.slice(first?.position?.start.offset ?? 0);
-	const separated = first && (first.type !== "paragraph" || startsWithFootnote(start) || startsWithTable(start));
-	// A marker can supply a missing table header (e.g. "|" above "| --- |").
-	// Escape the delimiter as prose without changing its rendered text.
-	if (!separated && startsWithTable(`${annotation} ${label}`)) {
-		label = label.replace(/^([^\r\n]*(?:\r\n?|\n) {0,3})([-|:])/, "$1\\$2");
-	}
+	// Putting a marker before an opening pipe can turn it into a cell
+	// boundary. Separate the marker without escaping any label text:
+	// the would-be table punctuation may belong to a multiline code span.
+	const separated = /^ {0,3}\|/.test(label) ||
+		(first !== undefined && (first.type !== "paragraph" || startsWithFootnote(start) || startsWithTable(start)));
 	// CommonMark tabs advance to four-column stops. Use a whole tab stop
 	// for the list prefix when indenting blocks or tabbed continuation lines.
 	const indent = separated || /[\r\n][^\r\n]*\t/.test(label) ? "    " : "  ";
