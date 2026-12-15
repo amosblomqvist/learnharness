@@ -164,8 +164,41 @@ try {
   const tally = '.lh-notes-find-count';
   const currentHit = '.lh-notes-find-current';
   const checkTally = async value => page.waitForFunction((selector, text) => document.querySelector(selector)?.textContent === text, {}, tally, value);
+
+  const findToggle = '.lh-notes-find-toggle';
+  const geometry = () => page.evaluate(selector => {
+    const button = document.querySelector(selector);
+    const shell = button.closest('.lh-notes-find');
+    const scroller = shell.parentElement.querySelector('.cm-scroller').getBoundingClientRect();
+    const box = button.getBoundingClientRect();
+    return { right: box.right, top: box.top, width: box.width, height: box.height,
+      scroller: [scroller.top, scroller.right, scroller.width, scroller.height],
+      shellWidth: shell.getBoundingClientRect().width, label: button.getAttribute("aria-label"),
+      expanded: button.getAttribute("aria-expanded"), glyph: button.textContent, count: document.querySelectorAll(selector).length };
+  }, findToggle);
+  const closedFind = await geometry();
+  assert.equal(closedFind.expanded, "false");
+  assert.equal(closedFind.label, "Find in notes");
+  await click(findToggle);
+  await focused(notesFind);
+  const openFind = await geometry();
+  assert.equal(openFind.glyph, "?");
+  assert.equal(closedFind.glyph, "?");
+  assert.equal(openFind.count, 1, "the same question-mark control replaces the separate close button");
+  assert.equal(openFind.expanded, "true");
+  assert.equal(openFind.label, "Close note Find");
+  assert.ok(openFind.shellWidth > closedFind.shellWidth + 100);
+  for (const key of ["right", "top", "width", "height", "scroller"]) assert.deepEqual(openFind[key], closedFind[key],
+    "Find expands left without shifting the anchor or reserving note space: " + key);
+  await click(findToggle);
+  await focused(edit);
+  assert.equal((await geometry()).expanded, "false");
   await chord("f");
   await focused(notesFind);
+  await page.type(notesFind, "?");
+  await checkTally("0/0");
+  assert.equal(await page.$eval(notesFind, input => input.value), "?");
+  await chord("f");
   assert.equal(await page.$('[data-testid="session-find"]'), null, "Notes owns Mod+F only at its focus");
   await page.type(notesFind, "proof");
   await checkTally("1/2");
@@ -195,12 +228,12 @@ try {
   assert.equal(await page.$(currentHit), null, "search does not include chat prose");
   await page.keyboard.press("Escape");
   await focused(edit);
-  assert.equal(await page.$('.lh-notes-find:not([hidden])'), null);
+  assert.equal(await page.$('.lh-notes-find-field:not([hidden])'), null);
   await visible(table); await visible(math);
   await page.focus(composer);
   await chord("f");
   await focused('[aria-label="Find in session"]');
-  assert.equal(await page.$('.lh-notes-find:not([hidden])'), null, "chat Find stays independent even with Notes mounted");
+  assert.equal(await page.$('.lh-notes-find-field:not([hidden])'), null, "chat Find stays independent even with Notes mounted");
   await page.keyboard.press("Escape");
   await focused(composer);
   assert.equal(writes, 0, "searching and changing focus does not save notes");
@@ -428,6 +461,14 @@ try {
     const rect = mark.getBoundingClientRect();
     const viewport = mark.closest(".cm-scroller").getBoundingClientRect();
     return rect.top >= viewport.top && rect.bottom <= viewport.bottom;
+  }, {}, currentHit);
+  await chord("f");
+  await page.type(notesFind, "Line 10 of the tall block");
+  await checkTally("1/1");
+  await page.waitForFunction(selector => {
+    const mark = document.querySelector(selector);
+    const pill = document.querySelector('.lh-notes-find[data-open=true]');
+    return mark?.textContent === "Line 10 of the tall block" && mark.getBoundingClientRect().top >= pill.getBoundingClientRect().bottom;
   }, {}, currentHit);
   await page.keyboard.press("Escape");
   await focused(edit);

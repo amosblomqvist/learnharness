@@ -58,7 +58,7 @@ export function activeNoteMatch(state: EditorState): Match | undefined {
 
 const matchMark = Decoration.mark({ class: "lh-notes-find-match" });
 const currentMark = Decoration.mark({ class: "lh-notes-find-current" });
-export const noteFindHighlights = ViewPlugin.fromClass(class {
+const noteFindHighlights = ViewPlugin.fromClass(class {
   decorations = Decoration.none;
   constructor(view: EditorView) { this.paint(view); }
   update(update: ViewUpdate) {
@@ -82,11 +82,19 @@ export const noteFindHighlights = ViewPlugin.fromClass(class {
   }
 }, { decorations: plugin => plugin.decorations });
 
+export const noteFindExtensions = [noteFindField, noteFindHighlights, EditorView.scrollMargins.of(view => {
+  const panel = view.dom.parentElement?.querySelector<HTMLElement>(":scope > .lh-notes-find[data-open=true]");
+  if (!panel) return null;
+  // Account for the pill only when scrolling, never by padding or resizing
+  // the notes. Scrolling still clamps at the beginning of the document.
+  const top = panel.getBoundingClientRect().bottom - view.scrollDOM.getBoundingClientRect().top;
+  return { top: Math.max(0, top) };
+})];
+
 // Small, static geometric icons; no external resources or user-provided HTML.
-const search = "M 19 19 L 14.5 14.5 M 16 10 A 6 6 0 1 1 4 10 A 6 6 0 1 1 16 10";
 const up = "M 7 14 L 12 9 L 17 14";
 const down = "M 7 10 L 12 15 L 17 10";
-const x = "M 7 7 L 17 17 M 17 7 L 7 17";
+let nextFindId = 0;
 
 export function mountNoteFind(container: HTMLElement, view: EditorView) {
   const doc = container.ownerDocument;
@@ -107,11 +115,16 @@ export function mountNoteFind(container: HTMLElement, view: EditorView) {
     el.append(svg);
     return el;
   };
-  const toggle = button("Find in notes", search, "Find in notes (Ctrl/⌘+F)");
-  toggle.classList.add("lh-notes-find-toggle");
-  toggle.setAttribute("aria-keyshortcuts", "Control+F Meta+F");
+  const shell = doc.createElement("div");
+  shell.className = "lh-notes-find";
+  const toggle = doc.createElement("button");
+  toggle.type = "button";
+  toggle.className = "lh-notes-find-button lh-notes-find-toggle";
+  toggle.textContent = "?";
   const panel = doc.createElement("div");
-  panel.className = "lh-notes-find";
+  panel.id = "lh-notes-find-" + String(++nextFindId);
+  panel.className = "lh-notes-find-field";
+  toggle.setAttribute("aria-controls", panel.id);
   panel.setAttribute("role", "search");
   panel.setAttribute("aria-label", "Notes Find");
   panel.hidden = true;
@@ -131,9 +144,18 @@ export function mountNoteFind(container: HTMLElement, view: EditorView) {
   status.setAttribute("aria-live", "polite");
   const previous = button("Previous note match", up, "Previous match (Shift+Enter)");
   const next = button("Next note match", down, "Next match (Enter)");
-  const closeButton = button("Close note Find", x, "Close Find (Esc)");
-  panel.append(input, count, status, previous, next, closeButton);
-  container.prepend(toggle, panel);
+  panel.append(input, count, status, previous, next);
+  shell.append(panel, toggle);
+  container.prepend(shell);
+  const show = (open: boolean) => {
+    panel.hidden = !open;
+    shell.dataset.open = String(open);
+    toggle.setAttribute("aria-expanded", String(open));
+    toggle.setAttribute("aria-label", open ? "Close note Find" : "Find in notes");
+    toggle.setAttribute("aria-keyshortcuts", open ? "Escape" : "Control+F Meta+F");
+    toggle.title = open ? "Close Find (Esc)" : "Find in notes (Ctrl/⌘+F)";
+  };
+  show(false);
 
   const refresh = () => {
     const { query, matches, index } = view.state.field(noteFindField);
@@ -156,16 +178,15 @@ export function mountNoteFind(container: HTMLElement, view: EditorView) {
   };
   const open = () => {
     if (panel.hidden) {
-      panel.hidden = false;
-      toggle.hidden = true;
-      query();
+      show(true);
+      // Reopening retains the query, but doesn't yank the reading position.
+      view.dispatch({ effects: setNoteFind.of(input.value) });
     }
     input.focus({ preventScroll: true });
     input.select();
   };
   const close = () => {
-    panel.hidden = true;
-    toggle.hidden = false;
+    show(false);
     view.dispatch({ effects: setNoteFind.of("") });
     view.focus();
   };
@@ -185,18 +206,22 @@ export function mountNoteFind(container: HTMLElement, view: EditorView) {
     } else if (event.target === input && event.key === "Enter" && !modified && !event.altKey) {
       claim(event);
       step(event.shiftKey ? -1 : 1);
+    } else if (event.target instanceof Node && shell.contains(event.target) && event.target !== input &&
+      !modified && !event.altKey && (event.key === "Enter" || event.key === " ")) {
+      // Keep native button activation without letting the note control's
+      // keyboard event fall through to the lesson.
+      event.stopPropagation();
     }
   };
   input.addEventListener("input", query, options);
-  toggle.addEventListener("click", open, options);
+  toggle.addEventListener("click", () => { if (panel.hidden) open(); else close(); }, options);
   previous.addEventListener("click", () => step(-1), options);
   next.addEventListener("click", () => step(1), options);
-  closeButton.addEventListener("click", close, options);
   for (const control of [previous, next]) {
     control.addEventListener("mousedown", event => event.preventDefault(), options); // Keep the search caret.
   }
   container.addEventListener("keydown", keydown, options);
   container.addEventListener("keyup", event => { if (event.key === "Escape") escapeHeld = false; }, options);
   refresh();
-  return { refresh, dispose() { lifetime.abort(); toggle.remove(); panel.remove(); } };
+  return { refresh, dispose() { lifetime.abort(); shell.remove(); } };
 }

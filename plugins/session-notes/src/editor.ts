@@ -2,7 +2,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory } 
 import { EditorSelection, EditorState, StateEffect, StateField, Text, Transaction, type Range } from "@codemirror/state";
 import { Decoration, EditorView, keymap, runScopeHandlers, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import type { PluginUi } from "learnharness-plugin-api";
-import { activeNoteMatch, mountNoteFind, noteFindField, noteFindHighlights } from "./find.ts";
+import { activeNoteMatch, mountNoteFind, noteFindExtensions, noteFindField } from "./find.ts";
 import { codeHighlighting, type CodeSource } from "./highlighting.ts";
 import { projectMarkdown, type CaretText, type RenderSpan } from "./markdown.ts";
 
@@ -355,7 +355,7 @@ export function mountEditor(container: HTMLElement, ui: EditorUi, text: string, 
         }
       });
     } }),
-    noteFindField, noteFindHighlights, liveMarkdown(ui, signal),
+    noteFindExtensions, liveMarkdown(ui, signal),
     EditorView.updateListener.of(update => {
       if (update.startState.field(noteFindField) !== update.state.field(noteFindField)) find?.refresh();
       if (!update.docChanged) return;
