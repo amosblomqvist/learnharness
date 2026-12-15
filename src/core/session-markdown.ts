@@ -152,10 +152,10 @@ function startsWithFootnote(source: string): boolean {
 function markedOption(label: string, annotation: string): string {
 	const first = fromMarkdown(label, optionMarkdown).children[0];
 	const start = label.slice(first?.position?.start.offset ?? 0);
-	// Putting a marker before an opening pipe can turn it into a cell
-	// boundary; putting it on a saved label's blank first line can supply a
-	// table header. Move the marker rather than escaping label punctuation.
-	const separated = /^ {0,3}\|/.test(label) ||
+	// Putting a marker on a blank first line or before an opening pipe can
+	// change the label's block syntax. Move the marker rather than escaping
+	// label punctuation.
+	const separated = /^[^\S\r\n]*(?:[\r\n]|$)/.test(label) || /^ {0,3}\|/.test(label) ||
 		(first !== undefined && (first.type !== "paragraph" || startsWithFootnote(start) || startsWithTable(start))) ||
 		startsWithTable(`${annotation} ${label}`);
 	// CommonMark tabs advance to four-column stops. Use a whole tab stop

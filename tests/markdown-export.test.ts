@@ -80,10 +80,12 @@ describe("GET /api/chats/:id/markdown", () => {
 	});
 
 	for (const [kind, label, expected] of [
-		["pipe", "\n| --- |\nData", "| --- |\nData"],
-		["colon and CRLF", "\r\n:---:\r\nData", ":---:\nData"],
+		["pipe delimiter", "\n| --- |\nData", "| --- |\nData"],
+		["colon delimiter with CRLF", "\r\n:---:\r\nData", ":---:\nData"],
+		["Setext underline", "\n===\nData", "===\nData"],
+		["Setext underline after spaces and a tab", " \t\n===\nData", "===\nData"],
 	] as const) {
-		it(`preserves saved prose with a blank first line and ${kind} delimiter`, async () => {
+		it(`preserves saved prose with a blank first line and ${kind}`, async () => {
 			const chat = createChat("Saved quiz");
 			saveMessages(chat.id, [{
 				id: "m1", role: "toolResult", toolName: "quiz", toolCallId: "q1", isError: false, timestamp: 1796716800000,
