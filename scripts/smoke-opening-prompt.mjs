@@ -58,7 +58,7 @@ try {
 	});
 	browser = await puppeteer.launch({
 		executablePath: process.env.LH_TEST_CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-		headless: true, userDataDir: path.join(home, "browser"), env,
+		headless: true, pipe: true, userDataDir: path.join(home, "browser"), env,
 		args: ["--disable-background-networking", "--disable-sync", "--no-first-run", "--disable-default-apps"],
 	});
 	page = await browser.newPage();
@@ -73,12 +73,20 @@ try {
 	const accepted = new Map();
 	let mode = "accepted";
 	let held = [];
+	let rejectOpeningRsc = false;
+	const rejectedRsc = [];
 	await page.setRequestInterception(true);
 	page.on("request", async request => {
 		try {
 			const url = new URL(request.url());
 			if (url.origin !== origin) { await request.abort(); return; }
 			const pathname = url.pathname;
+			// Simulate failure of just the client transition. Next falls back
+			// to a document GET, which is deliberately allowed to succeed.
+			if (rejectOpeningRsc && /^\/chat\/chat_/.test(pathname) && request.headers().rsc === "1") {
+				rejectedRsc.push(pathname);
+				return await request.abort();
+			}
 			const respond = body => request.respond({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
 			if (pathname === "/api/models") return await respond(catalog);
 			// Notifications are outside this handover check. 204 tells native
@@ -176,6 +184,84 @@ try {
 		assert.equal(creates.length, createCount + 1, "unchanged retry reuses creation");
 		assert.equal(posts.at(-1).input.text, long);
 		checks.push(`${route}: quota failure preserved visible draft/no navigation; retry reused creation`);
+	}
+
+	async function pasteImage(text = "") {
+		await page.$eval('[data-testid="composer"] [data-file-path-input]', async (editor, text) => {
+			const canvas = document.createElement("canvas");
+			canvas.width = canvas.height = 2;
+			const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+			const clipboardData = new DataTransfer();
+			clipboardData.items.add(new File([blob], "opening.png", { type: "image/png" }));
+			if (text) clipboardData.setData("text/plain", text);
+			editor.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
+		}, text);
+		await page.waitForSelector('[data-testid="pending-images"] img');
+	}
+	const fallbackWarnings = [];
+	for (const [route, text] of [["/", "Mixed draft after failed transition"], ["/chat/new?mode=practice", ""]]) {
+		await open(route);
+		const n = creates.length, sent = posts.length;
+		await page.evaluate(() => { window.openingSourceDocument = true; });
+		await pasteImage(text);
+		rejectOpeningRsc = true;
+		await submit();
+		await page.waitForFunction(() => /^\/chat\/chat_/.test(location.pathname) && !window.openingSourceDocument);
+		const destination = new URL(page.url()).pathname;
+		assert.ok(rejectedRsc.includes(destination), "this is a document fallback from a failed RSC request");
+		rejectOpeningRsc = false;
+		await assertDraft(text);
+		const warning = await page.waitForFunction(() => [...document.querySelectorAll('[role="alert"]')].some(el => /pasted images? (didn’t|didn't) carry over.*paste (it|them) again/i.test(el.textContent)), { timeout: 3000 }).then(() => true, () => false);
+		fallbackWarnings.push({ route, warning });
+		assert.equal(creates.length, n + 1);
+		assert.deepEqual(creates.at(-1), text ? { title: text } : { title: "", kind: "practice" });
+		assert.equal(posts.length, sent, "the incomplete draft must not be sent");
+		assert.equal(await page.$('[data-testid="pending-images"] img'), null);
+		if (warning) {
+			const id = destination.split("/").at(-1);
+			assert.deepEqual(JSON.parse(await stash(id)), { text, attempted: true, imageCount: 1 });
+			await pasteImage(); await submit();
+			await page.waitForFunction(id => !sessionStorage.getItem(`lh.openingPrompt.${id}`), {}, id);
+			assert.equal(creates.length, n + 1);
+			assert.equal(posts.length, sent + 1);
+			assert.equal(posts.at(-1).chatId, id);
+			assert.equal(posts.at(-1).input.text, text);
+			assert.equal(posts.at(-1).input.images.length, 1);
+			checks.push(`${route}: failed RSC → new document, draft not sent, loss explained, repaste sends on existing session`);
+		}
+	}
+	assert.deepEqual(fallbackWarnings, [{ route: "/", warning: true }, { route: "/chat/new?mode=practice", warning: true }]);
+
+	for (const [source, route, link] of [["/", "/chat/new", '[data-testid="new-session"]'], ["/chat/new", "/", 'a[aria-label="Home"]']]) {
+		await open(source);
+		const posted = posts.length;
+		await page.evaluate(() => {
+			const fetch = window.fetch;
+			window.fetch = async (input, init) => {
+				const response = await fetch(input, init);
+				if (input === "/api/chats" && init?.method === "POST") {
+					const { id } = await response.clone().json();
+					// Simulate a success already received from the server, but
+					// not delivered to the composer until after it goes away.
+					await new Promise(release => { window.heldOpeningCreate = { id, release, signal: init.signal }; });
+				}
+				return response;
+			};
+		});
+		await pasteImage(); await submit();
+		await page.waitForFunction(() => window.heldOpeningCreate);
+		await page.locator(link).click();
+		await page.waitForFunction(route => location.pathname === route, {}, route);
+		const { id, aborted } = await page.evaluate(() => {
+			const { id, release, signal } = window.heldOpeningCreate;
+			release();
+			return { id, aborted: signal?.aborted };
+		});
+		assert.equal(aborted, true);
+		assert.equal(await stash(id), null);
+		assert.equal(new URL(page.url()).pathname, route);
+		assert.equal(posts.length, posted);
+		checks.push(`${source}: leaving during create retires the handoff even if a success arrives later`);
 	}
 
 	for (const failure of ["lost-ack", "refused", "held-post"]) {

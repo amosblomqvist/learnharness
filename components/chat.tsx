@@ -42,7 +42,7 @@ import { ChatSessionComposer } from "@/components/composer";
 import { useEnterSubmits } from "@/components/enter-submits";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { dockStateKey } from "@/components/dock-state-key";
-import { clearOpeningPrompt, readOpeningPromptEntry, stashOpeningPrompt, OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
+import { clearOpeningPrompt, readOpeningPromptEntry, stashOpeningPrompt, OPENING_IMAGES_LOST, OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { forwardDockWheel, useDockHeight } from "@/components/dock-height";
 import { createDockMorph, createDockWidthMorph } from "@/components/dock-morph";
 import { useAppearance } from "@/components/settings/appearance";
@@ -743,7 +743,7 @@ export function Chat({
 	// mounting. Neither the server render nor hydration reads browser state.
 	const [composerImageDraft, setComposerImageDraft] = useState(() => new ClipboardImageDraft());
 	const composerClipboard = useLearnerImageClipboard(true, composerImageDraft);
-	const [openingError, setOpeningError] = useState(false);
+	const [openingError, setOpeningError] = useState<string>();
 
 	const builtinTarget = (question: QuestionData): Extract<PluginSubmissionTarget, { type: "answer" }> | undefined => {
 		if (!surfaceTarget || !pending) return;
@@ -879,10 +879,10 @@ export function Chat({
 		// must not race or replay the still-arriving request.
 		const stashAttempt = (text: string) => stashOpeningPrompt(chatId, text, true, options.imageDraft);
 		if (!stashAttempt(prompt)) {
-			setOpeningError(true);
+			setOpeningError(OPENING_PROMPT_FAILURE);
 			return;
 		}
-		setOpeningError(false);
+		setOpeningError(undefined);
 		draftRef.current = prompt; // The existing 503 flow must restore it too.
 		void prepareText(options.captureNative ? undefined : prompt, () => {
 			clearOpeningPrompt(chatId);
@@ -891,7 +891,7 @@ export function Chat({
 		}, captured => {
 			submitted = captured; openingDraftRef.current = captured;
 			const saved = stashAttempt(captured);
-			if (!saved) setOpeningError(true);
+			if (!saved) setOpeningError(OPENING_PROMPT_FAILURE);
 			return saved;
 		}, options.captureImages);
 	};
@@ -905,14 +905,19 @@ export function Chat({
 				sentInitial.current = true;
 				const entry = readOpeningPromptEntry(chatId);
 				const imageDraft = entry?.imageDraft;
-				const prompt = imageDraft ? entry.text : initialPrompt || entry?.text || ""; // Legacy links still work.
-				if (!initialPromptOwed(initialMessages, prompt, !!imageDraft?.images.length)) {
+				const missingImages = !imageDraft && !!entry?.imageCount;
+				const prompt = entry && (imageDraft || missingImages) ? entry.text : initialPrompt || entry?.text || "";
+				if (!initialPromptOwed(initialMessages, prompt, missingImages || !!imageDraft?.images.length)) {
 					if (initialMessages.some(m => m.role === "user" || m.role === "assistant")) clearOpeningPrompt(chatId);
 					return;
 				}
 				openingDraftRef.current = prompt;
 				applyText(prompt);
 				if (imageDraft) setComposerImageDraft(imageDraft);
+				if (missingImages) {
+					setOpeningError(OPENING_IMAGES_LOST);
+					return; // A document fallback must not send an incomplete draft.
+				}
 				if (entry?.attempted || initiallyInFlight) return; // Explicit resend only.
 				// Automatic opening sends only the source snapshot. It must not
 				// pick up the learner's subsequent edits on the destination page.
@@ -931,7 +936,7 @@ export function Chat({
 		if (opening !== null && textRef.current === opening) applyText("");
 		if (draftRef.current === opening) draftRef.current = null;
 		openingDraftRef.current = null;
-		setOpeningError(false);
+		setOpeningError(undefined);
 	}, [chatId, hasConfirmedConversation, applyText]);
 
 	// THE BYOK REFUSAL (owner, 2026-09-22): a send that lands the server's
@@ -2185,7 +2190,7 @@ export function Chat({
 							{(status === "submitted" || turnInFlight) && (
 								<PendingTurnIndicator evaluating={evaluating} />
 							)}
-							{openingError && <p role="alert" className="text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
+							{openingError && <p role="alert" className="text-sm text-destructive">{openingError}</p>}
 							{error && (
 								<div className="flex items-center justify-between gap-3 rounded-lg border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm">
 									<span>Something went wrong: {error.message}</span>

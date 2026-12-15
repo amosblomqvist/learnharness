@@ -90,7 +90,7 @@ for (const surface of ["Home", "New teaching", "New practice"] as const) test(`$
 			await submit();
 		}
 		assert.deepEqual(writes, [{ title: text, ...(kind ? { kind } : {}) }], "retry uses the existing creation; bytes do not enter /api/chats");
-		assert.deepEqual([...session.values()].map(entry => JSON.parse(entry)), text ? [{ text, attempted: true }] : [], "storage can recover text but must never auto-send it without the in-memory image");
+		assert.deepEqual([...session.values()].map(entry => JSON.parse(entry)), [{ text, attempted: true, imageCount: 1 }], "storage records the missing-image warning even for an image-only draft, never the bytes");
 		const destination = <PathnameContext.Provider value={target}><Chat chatId={chatId} title="Fixture" kind={kind} initialConfigured initialMessages={[]} /></PathnameContext.Provider>;
 		await fixture.render(destination);
 		assert.deepEqual(openings, [{ chatId, input: { type: "text", text, images: [image] } }]);

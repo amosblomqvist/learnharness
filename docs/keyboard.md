@@ -156,10 +156,12 @@ images with **Mod+V**. Remove an attachment with its thumbnail's X. A select
 question's images accompany its thinking, not its selection. Accepted
 submissions clear their captured attachments; unaccepted submissions keep
 them for retry. Images require an image-capable model. Opening attachments
-travel in memory to the new session with the opening message. Unsent images
-are not saved on reload or restart. Side questions, reading-thinking and
-plugin editors do not have this clipboard feature. File-path attachment chips
-and drag-and-drop keep their existing behavior.
+travel in memory to the new session with the opening message. If the browser
+loads a new document instead, the composer keeps any opening text and asks
+you to paste the images again; it does not send the incomplete message.
+Unsent images are not saved on reload or restart. Side questions,
+reading-thinking and plugin editors do not have this clipboard feature.
+File-path attachment chips and drag-and-drop keep their existing behavior.
 
 ## Chains view
 

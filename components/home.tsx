@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "./plugin-surfaces";
 import { RightPanelRegion, RightPanelRevealButton } from "./right-panel";
@@ -74,7 +74,8 @@ export function Home({
 		},
 	});
 	const [busy, setBusy] = useState(false);
-	const startingRef = useRef(false);
+	const startingRef = useRef<AbortController | null>(null);
+	useLayoutEffect(() => () => startingRef.current?.abort(), []);
 	const starterRef = useRef(new SessionStarter());
 	const [startError, setStartError] = useState(false);
 	/* Run end focuses the topic input (owner, 2026-10-01): the hands are on
@@ -149,7 +150,8 @@ export function Home({
 			openModelPicker();
 			return; // Preserve the draft and never create an orphan session.
 		}
-		startingRef.current = true;
+		const start = new AbortController();
+		startingRef.current = start;
 		setBusy(true);
 		setStartError(false);
 		try {
@@ -162,12 +164,13 @@ export function Home({
 				title: t,
 				...(mode === "practice" ? { kind: "practice" } : {}),
 				...(practiceProps.length > 0 ? { graphContext: { propositions: practiceProps } } : {}),
-			}, fetch, JSON.stringify(catalog?.slots.strong), files);
+			}, fetch, JSON.stringify(catalog?.slots.strong), files, start.signal);
+			start.signal.throwIfAborted();
 			router.push(target);
 		} catch {
-			startingRef.current = false;
+			startingRef.current = null;
 			setBusy(false);
-			setStartError(true);
+			if (!start.signal.aborted) setStartError(true);
 		}
 	};
 

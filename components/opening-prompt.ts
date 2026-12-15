@@ -2,16 +2,19 @@ import type { ClipboardImageDraft } from "./clipboard-images";
 
 /**
  * Same-tab handover of the opening draft. Keep text off the URL and image
- * bytes out of sessionStorage. The latter is a text-only recovery fallback:
- * if the document reloads, it must never auto-send without its attachments.
+ * bytes out of sessionStorage. The fallback keeps text and an attachment
+ * count so a new document can explain the loss without sending a partial draft.
  */
 export const OPENING_PROMPT_FAILURE = "Couldn’t open the session. Your message is still here. Try sending again.";
+export const OPENING_IMAGES_LOST = "Your pasted images didn’t carry over. Paste them again to include them in your message.";
 
 export interface OpeningPrompt {
 	text: string;
 	/** Written BEFORE sending. A later mount restores a draft, never reposts. */
 	attempted: boolean;
 	imageDraft?: ClipboardImageDraft;
+	/** Only a storage fallback has a count without the actual draft. */
+	imageCount?: number;
 }
 
 const imageHandoffs = new Map<string, OpeningPrompt>();
@@ -19,17 +22,14 @@ const keyFor = (id: string) => `lh.openingPrompt.${id}`;
 
 export function stashOpeningPrompt(id: string, text: string, attempted = false, imageDraft?: ClipboardImageDraft): boolean {
 	try {
-		// The fallback keeps the existing format and restores text for an
-		// explicit retry after a reload; it cannot replay an incomplete draft.
 		const storage = globalThis.sessionStorage;
-		if (imageDraft && !text) {
-			storage.removeItem(keyFor(id));
-			if (storage.getItem(keyFor(id)) !== null) return false;
-		} else {
-			const value = JSON.stringify({ text, attempted: attempted || !!imageDraft });
-			storage.setItem(keyFor(id), value);
-			if (storage.getItem(keyFor(id)) !== value) return false;
-		}
+		const imageCount = imageDraft?.images.length || undefined;
+		// Even an image-only draft needs a fallback marker. A new document
+		// (including Next's recovery from a failed client navigation) must
+		// not mistake lost attachments for either Send or a fresh composer.
+		const value = JSON.stringify({ text, attempted: attempted || !!imageCount, imageCount });
+		storage.setItem(keyFor(id), value);
+		if (storage.getItem(keyFor(id)) !== value) return false;
 		if (imageDraft) imageHandoffs.set(id, { text, attempted, imageDraft });
 		else imageHandoffs.delete(id);
 		return true;
@@ -47,8 +47,12 @@ export function readOpeningPromptEntry(id: string): OpeningPrompt | undefined {
 		try {
 			const entry: unknown = JSON.parse(value);
 			if (entry && typeof entry === "object" && "text" in entry && typeof entry.text === "string" &&
-				entry.text.length > 0 && "attempted" in entry && typeof entry.attempted === "boolean") {
-				return { text: entry.text, attempted: entry.attempted };
+				"attempted" in entry && typeof entry.attempted === "boolean") {
+				const count = "imageCount" in entry ? entry.imageCount : undefined;
+				if (typeof count === "number" && Number.isSafeInteger(count) && count > 0) {
+					return { text: entry.text, attempted: true, imageCount: count };
+				}
+				if (entry.text) return { text: entry.text, attempted: entry.attempted };
 			}
 		} catch { /* Old raw-text stashes have no proof that sending never began. */ }
 		return { text: value, attempted: true };

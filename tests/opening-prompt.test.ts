@@ -35,6 +35,11 @@ describe("opening message storage", () => {
 		assert.equal(readOpeningPrompt("c1"), undefined);
 	});
 
+	it("reads a count-only image handoff as incomplete even without opening text", () => {
+		data.set("lh.openingPrompt.c1", JSON.stringify({ text: "", attempted: true, imageCount: 2 }));
+		assert.deepEqual(readOpeningPromptEntry("c1"), { text: "", attempted: true, imageCount: 2 });
+	});
+
 	it("treats a legacy raw-text stash conservatively as a possibly attempted send", () => {
 		data.set("lh.openingPrompt.old", "teach me logic");
 		assert.deepEqual(readOpeningPromptEntry("old"), { text: "teach me logic", attempted: true });
@@ -112,6 +117,20 @@ describe("new-session create and handover", () => {
 		await starter.start(picked, fetchLike, "model-b");
 		assert.equal(bodies.length, 5);
 		assert.equal(readOpeningPrompt("chat_1"), undefined);
+	});
+	it("does not hand off a late creation after its composer has left", async () => {
+		const controller = new AbortController();
+		const starter = new SessionStarter();
+		let release!: (response: Response) => void;
+		const fetchLike: typeof fetch = async (_url, init) => {
+			assert.equal(init?.signal, controller.signal);
+			return new Promise(resolve => { release = resolve; });
+		};
+		const start = starter.start({ title: "old opening" }, fetchLike, undefined, [], controller.signal);
+		controller.abort();
+		release(Response.json({ id: "chat_abandoned" }));
+		await assert.rejects(start, { name: "AbortError" });
+		assert.equal(readOpeningPromptEntry("chat_abandoned"), undefined);
 	});
 	it("does not stash or navigate on a refused creation or invalid ID", async () => {
 		for (const response of [new Response("unavailable", { status: 503 }), Response.json({}), Response.json({ id: "../bad?prompt=leak" })]) {
