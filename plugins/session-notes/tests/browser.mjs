@@ -29,10 +29,12 @@ try {
   const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
   const at = "2026-12-01T00:00:00.000Z";
   const passage = "A native passage for the notes proof.";
+  const richPassage = "## Reusable notes\n\nKeep this **emphasis** and *stress*.\n\n4. First item\n5. Second item";
+  const copiedRichPassage = richPassage.replace(/^([45]\.) /gm, "$1  ");
   for (const [id, kind] of [["chat_notes_teach", "teach"], ["chat_notes_practice", "practice"]]) {
     fs.writeFileSync(path.join(data, "chats", `${id}.json`), JSON.stringify({ version: 1, id, kind, title: `Notes ${kind}`, createdAt: at, updatedAt: at, tree: { nodes: [], edges: [], version: 1 }, messages: [
       { id: "u", role: "user", content: "Synthetic lesson", timestamp: 1 },
-      { id: "a", role: "assistant", api: "openai-completions", provider: "custom", model: "synthetic", usage, stopReason: "stop", timestamp: 2, content: [{ type: "text", text: passage }] },
+      { id: "a", role: "assistant", api: "openai-completions", provider: "custom", model: "synthetic", usage, stopReason: "stop", timestamp: 2, content: [{ type: "text", text: `${richPassage}\n\n${passage}` }] },
     ] }));
   }
   const teach = path.join(notesData, "chat_notes_teach.md"), practice = path.join(notesData, "chat_notes_practice.md");
@@ -239,16 +241,30 @@ try {
   await click(close);
   const edited = `${source} Pasted学`;
   await saved(teach, edited);
+  await page.evaluate(() => {
+    const heading = [...document.querySelectorAll('[data-source-message-id] h2')].find(h => h.textContent === "Reusable notes");
+    const source = heading.closest('[data-source-message-id]');
+    heading.scrollIntoView({ block: "center" });
+    const last = [...source.querySelectorAll('li')].at(-1);
+    const range = document.createRange(); range.setStart(heading.firstChild, 0); range.setEndAfter(last);
+    const selected = getSelection(); selected.removeAllRanges(); selected.addRange(range);
+    heading.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  });
+  const addAction = '[data-testid="selection-toolbar"] button[aria-label="Add to Notes"]';
+  await (await visible(addAction)).click();
+  const afterRich = `${edited}\n\n${copiedRichPassage}`;
+  await saved(teach, afterRich);
   await page.evaluate(passage => {
     const para = [...document.querySelectorAll('p')].find(p => p.textContent === passage);
     const range = document.createRange(); range.selectNodeContents(para);
     const selected = getSelection(); selected.removeAllRanges(); selected.addRange(range);
     para.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
   }, passage);
-  const addToNotes = await visible('[data-testid="selection-toolbar"] button[aria-label="Add to Notes"]');
+  const addToNotes = await visible(addAction);
   assert.deepEqual(await addToNotes.evaluate(svgPaths), notebookPen, "Add to Notes uses the same icon");
   await addToNotes.click();
-  await saved(teach, `${edited}\n\n${passage}`);
+  const afterBoth = `${afterRich}\n\n${passage}`;
+  await saved(teach, afterBoth);
   assert.equal(await page.$(edit), null, "selection action should not open Notes");
 
   const settings = '[data-testid="settings-dialog"]';
@@ -320,7 +336,7 @@ try {
   await page.keyboard.type("Practice note");
   await click('[data-session-id="chat_notes_teach"]'); await page.waitForFunction(() => location.pathname.endsWith("_teach"));
   await saved(practice, "Practice note"); await visible(heading); await lineIncludes(passage);
-  assert.equal(fs.readFileSync(teach, "utf8"), `${edited}\n\n${passage}`);
+  assert.equal(fs.readFileSync(teach, "utf8"), afterBoth);
 
   await click('[data-session-id="chat_notes_practice"]'); await page.waitForFunction(() => location.pathname.endsWith("_practice")); await visible(edit);
   const tabEvents = await page.evaluateHandle(() => {
