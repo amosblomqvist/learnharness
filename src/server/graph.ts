@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { LEDGER_FILES, PATHS, POSITIONS_FILE } from "../../config.ts";
+import { subscribe } from "../core/events.ts";
 import type { ExtractionRunUsage, GraphSnapshot } from "../core/contracts.ts";
 import type { GraphCostSummary } from "../core/cost-summary.ts";
 import { graphCostSummary } from "../core/cost-summary.ts";
@@ -35,10 +36,20 @@ export function graphView(): GraphSnapshot {
 interface CachedChatExtraction {
 	mtimeMs: number;
 	size: number;
+	updatedAt: string;
+	title: string;
 	entry: { title: string; extractions: ExtractionRunUsage[] } | null;
 }
 
 const chatExtractionCache = new Map<string, CachedChatExtraction>();
+
+subscribe((event) => {
+	if (event.type === "chats-changed" || event.type === "activity-changed") {
+		chatExtractionCache.clear();
+	} else if (event.type === "record-changed" || event.type === "turn-settled") {
+		chatExtractionCache.delete(path.join(/* turbopackIgnore: true */ PATHS.chats, `${event.chatId}.json`));
+	}
+});
 
 export function graphCosts(): GraphCostSummary {
 	const summaries = stores.chatStore.listChats();
@@ -46,6 +57,7 @@ export function graphCosts(): GraphCostSummary {
 	const chats: { title: string; extractions: ExtractionRunUsage[] }[] = [];
 	for (const summary of summaries) {
 		const file = path.join(/* turbopackIgnore: true */ PATHS.chats, `${summary.id}.json`);
+		const title = summary.title ?? summary.id;
 		seen.add(file);
 		let stat: fs.Stats | null = null;
 		try {
@@ -55,7 +67,13 @@ export function graphCosts(): GraphCostSummary {
 		}
 		if (stat) {
 			const cached = chatExtractionCache.get(file);
-			if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+			if (
+				cached &&
+				cached.mtimeMs === stat.mtimeMs &&
+				cached.size === stat.size &&
+				cached.updatedAt === summary.updatedAt &&
+				cached.title === title
+			) {
 				if (cached.entry) chats.push(cached.entry);
 				continue;
 			}
@@ -65,7 +83,13 @@ export function graphCosts(): GraphCostSummary {
 			? { title: record.title ?? summary.id, extractions: record.extractions }
 			: null;
 		if (stat) {
-			chatExtractionCache.set(file, { mtimeMs: stat.mtimeMs, size: stat.size, entry });
+			chatExtractionCache.set(file, {
+				mtimeMs: stat.mtimeMs,
+				size: stat.size,
+				updatedAt: summary.updatedAt,
+				title,
+				entry,
+			});
 		}
 		if (entry) chats.push(entry);
 	}

@@ -33,6 +33,10 @@ describe("graphCosts per-chat extraction cache", () => {
 		assert.equal(afterAppend.runs.length, 1);
 		assert.equal(afterAppend.runs[0]?.title, "Physics notes");
 
+		// Same-length rename (same byte size, potentially same mtime tick on NTFS) must invalidate.
+		chatStore.renameChat(chat.id, "Biology notes");
+		assert.equal(graphCosts().runs[0]?.title, "Biology notes");
+
 		chatStore.renameChat(chat.id, "Quantum Mechanics");
 		assert.equal(graphCosts().runs[0]?.title, "Quantum Mechanics");
 
