@@ -56,8 +56,8 @@ export const artifactRenderers: Record<string, ComponentType<ArtifactPartProps>>
 	list_propositions: ToolCallCard,
 };
 
-export function artifactToolDisplay(Builtin: ComponentType<ArtifactPartProps>, part: LhViewPart): "plain-tool" | "visible" | "hidden" {
-	if (Builtin === ToolCallCard || (Builtin === ImageCard && !showsImageArtifact(part))) return "plain-tool";
-	if ((Builtin === JobCard || Builtin === PdfJobCard || Builtin === DemoCard || Builtin === VisualCard) && !showsToolDispatch(part)) return "hidden";
+export function artifactToolDisplay(Builtin: ComponentType<ArtifactPartProps>, part: LhViewPart): "plain-tool" | "visible" {
+	if (Builtin === ToolCallCard || (Builtin === ImageCard && part.state !== "input-streaming" && !showsImageArtifact(part))) return "plain-tool";
+	if ((Builtin === JobCard || Builtin === PdfJobCard || Builtin === DemoCard || Builtin === VisualCard) && !showsToolDispatch(part)) return "plain-tool";
 	return "visible";
 }

@@ -122,15 +122,10 @@ function builtinToolPresentation(part: LhViewPart) {
 	const toolName = part.type.slice("tool-".length);
 	const Builtin = Object.hasOwn(artifactRenderers, toolName) ? artifactRenderers[toolName] : undefined;
 	const reserved = Builtin || toolName === "plan_init" || (QUESTION_TOOLS as readonly string[]).includes(toolName);
-	if (reserved && part.state === "input-streaming") {
-		// A plain trace or a live-only trace (e.g. plan_init) shouldn't
-		// introduce a rule that vanishes on completion. Cards with a
-		// dedicated settled presentation remain distinct while live.
-		const plain = !Builtin || Builtin === ToolCallCard;
-		return { Renderer: LiveToolCard, display: plain ? "plain-tool" as const : "visible" as const };
-	}
-	if (Builtin) return { Renderer: Builtin, display: artifactToolDisplay(Builtin, part) };
-	if (reserved) return { Renderer: null, display: "hidden" as const };
+	if (!reserved) return;
+	const display = Builtin ? artifactToolDisplay(Builtin, part) : "plain-tool";
+	const Renderer = part.state === "input-streaming" ? LiveToolCard : Builtin ?? null;
+	return { Renderer, display };
 }
 
 export function transcriptToolDisplay(part: LhViewPart, registrations: PluginSnapshot["toolRenderers"], jobs: React.ContextType<typeof JobsContext>) {

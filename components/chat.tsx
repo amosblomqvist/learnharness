@@ -1787,7 +1787,7 @@ export function Chat({
 			if (part.pluginQuestion) {
 				const shownInDock = part.pluginQuestion.status === "posed" && part.pluginQuestion.snapshot.questionId === pendingPlugin?.questionId;
 				return rendered(<PluginQuestionPart key={pi} part={part} chatId={chatId} shownInDock={shownInDock} />,
-					pluginQuestionTranscript(part, shownInDock).kind === "hidden" ? "hidden" : "visible");
+					pluginQuestionTranscript(part, shownInDock).kind === "hidden" ? "plain-tool" : "visible");
 			}
 			const streamingMarkdown = part.id !== undefined && part.id === activeMarkdownPartId;
 			// This quiet retry line is the failed tool's trace, not a new block.
@@ -1801,7 +1801,7 @@ export function Chat({
 					return rendered(
 						<div key={part.id || pi} id={jumpId ? messageAnchorId(jumpId) : undefined} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
 							<MessageResponse streaming={streamingMarkdown}>{part.text}</MessageResponse>
-						</div>, part.text?.trim() ? "visible" : "hidden",
+						</div>, part.text?.trim() ? "visible" : "plain-tool",
 					);
 				}
 				case "reasoning":
@@ -1835,11 +1835,11 @@ export function Chat({
 					if (part.state === "output-available") {
 						return rendered(<AnsweredCard key={pi} answer={part.output as QuestionAnswerData} input={part.input} toolCallId={part.toolCallId} />);
 					}
-					return rendered(null, "hidden");
+					return rendered(null, "plain-tool");
 				}
 				default:
 					if (part.type.startsWith("tool-")) return rendered(<ToolPartRenderer key={pi} part={part} />, transcriptToolDisplay(part, pluginSnapshot.toolRenderers, jobs));
-					return rendered(null, "hidden");
+					return rendered(null, "plain-tool");
 			}
 		});
 		const liveTail = status === "streaming" && mi === messages.length - 1;

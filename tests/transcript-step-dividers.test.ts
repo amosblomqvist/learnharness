@@ -36,28 +36,38 @@ describe("transcript step dividers", () => {
 		}
 	});
 
-	it("looks past parts and anchors that render nothing", () => {
-		const hidden = display("plan_init");
-		const hiddenDispatch = display("research", "input-available");
-		assert.equal(hidden, "hidden");
-		assert.equal(hiddenDispatch, "hidden");
-		assert.deepEqual(dividers([plain, hidden, "step", hiddenDispatch, "step", plain]), []);
-		assert.deepEqual(dividers([prose, hidden, "step", hiddenDispatch, plain]), [2]);
+	it("counts invisible parts as plain traces instead of skipping them", () => {
+		const plan = display("plan_init");
+		const waitingForDispatch = display("research", "input-available");
+		assert.equal(plan, "plain-tool");
+		assert.equal(waitingForDispatch, "plain-tool");
+		assert.deepEqual(dividers([plain, plan, "step", waitingForDispatch, "step", plain]), []);
+		assert.deepEqual(dividers([prose, "step", plan, "step", plain]), [1]);
+		assert.deepEqual(dividers([prose, plan, "step", waitingForDispatch, plain]), []);
+	});
+
+	it("treats background artifacts as plain until a dispatch card appears", () => {
+		for (const tool of ["research", "pdf", "demo", "visual"]) {
+			assert.equal(display(tool, "input-streaming"), "plain-tool", tool);
+			assert.equal(display(tool, "input-available"), "plain-tool", tool);
+			assert.deepEqual(dividers([plain, "step", display(tool)]), [1], tool);
+		}
 	});
 
 	it("keeps the rule at a side entry and lets a teach divider replace the plain rule", () => {
 		assert.deepEqual(dividers([plain, "side-entry", plain]), [1]);
 		assert.deepEqual(dividers([plain, "teach", plain]), []);
-		assert.deepEqual(dividers([plain, "step", "hidden", "teach", "step", plain]), [1, 4]);
+		assert.deepEqual(dividers([plain, "step", plain, "teach", thinking, "step", plain]), [5]);
 	});
 
 	it("does not paint a provisional divider as a plain tool step starts streaming", () => {
 		assert.deepEqual(dividers([plain, "step"], true), []);
-		assert.deepEqual(dividers([plain, "step", "hidden"], true), []);
+		assert.deepEqual(dividers([prose, "step"], true), []);
+		assert.deepEqual(dividers([prose, "step", display("plan_init")], true), [1]);
 		assert.deepEqual(dividers([plain, "step", display("read", "input-streaming")], true), []);
 		assert.deepEqual(dividers([plain, "step", display("read")], true), []);
 		assert.deepEqual(dividers([plain, "step", display("read")]), []);
 		assert.deepEqual(dividers([plain, "step", prose], true), [1]);
-		assert.deepEqual(dividers([plain, "step", "hidden"]), [1], "an already settled dock-only step keeps its divider");
+		assert.deepEqual(dividers([plain, "step", display("plan_init")]), [], "an invisible settled step follows the same rule");
 	});
 });

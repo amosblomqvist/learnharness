@@ -85,6 +85,7 @@ const toolStep = (toolName: string) => ({
 const settledTool: LhMessage[] = [toolStep("ls"), {
 	id: "result-ls", role: "toolResult", toolName: "ls", toolCallId: "call-ls", content: [fauxText("fixture.txt")], details: null, isError: false, timestamp: 2,
 }];
+const earlierProse: LhMessage[] = [{ ...fauxAssistantMessage("Fixture prose"), id: "earlier-prose" }];
 const countDividers = (document: Document) => document.querySelectorAll('[data-session-find-root] [data-slot="separator"]').length;
 const reportExecution = (toolName: string, isError: boolean) => ({
 	type: "tool_execution_end", toolName, toolCallId: `call-${toolName}`, isError,
@@ -108,6 +109,23 @@ test("live plan_init, its hidden ACK, and the next plain tool don't flash a divi
 	});
 });
 
+test("the rule after prose survives a plan ACK without adding another rule before the next plain tool", async () => {
+	await withStreamingTranscript(earlierProse, async (document, emit) => {
+		const plan = toolStep("plan_init");
+		const livePlan = '[data-testid="live-tool-card"][data-tool="plan_init"]';
+		await emit({ type: "message_start", message: plan });
+		assert.ok(document.querySelector(livePlan));
+		assert.equal(countDividers(document), 1, "while receiving plan arguments");
+		await emit({ type: "message_end", message: plan });
+		await emit(reportExecution("plan_init", false));
+		assert.equal(document.querySelector(livePlan), null);
+		assert.equal(countDividers(document), 1, "after the plan ACK");
+		await emit({ type: "message_start", message: toolStep("read") });
+		assert.ok(document.querySelector('[data-testid="live-tool-card"][data-tool="read"]'));
+		assert.equal(countDividers(document), 1, "when the next plain tool appears");
+	});
+});
+
 test("Retrying replaces a plain live tool trace without introducing a divider", async () => {
 	await withStreamingTranscript(settledTool, async (document, emit) => {
 		const read = toolStep("read");
@@ -124,9 +142,27 @@ test("Retrying replaces a plain live tool trace without introducing a divider", 
 	});
 });
 
+test("a divider can change when a special live tool becomes a plain retry trace", async () => {
+	await withStreamingTranscript(settledTool, async (document, emit) => {
+		const probe = toolStep("probe_done");
+		const liveProbe = '[data-testid="live-tool-card"][data-tool="probe_done"]';
+		await emit({ type: "message_start", message: { ...probe, content: [] } });
+		assert.equal(countDividers(document), 0, "while the Thinking row is empty");
+		await emit({ type: "message_update", message: probe });
+		assert.ok(document.querySelector(liveProbe));
+		assert.equal(countDividers(document), 1, "when the special card appears");
+		await emit({ type: "message_end", message: probe });
+		assert.equal(countDividers(document), 1, "while the tool is executing");
+		await emit(reportExecution("probe_done", true));
+		assert.equal(document.querySelector(liveProbe), null);
+		assert.equal(document.querySelector('[data-testid="tool-retry"]')?.textContent?.trim(), "Retrying…");
+		assert.equal(countDividers(document), 0, "when the special card becomes a plain retry trace");
+	});
+});
+
 for (const previous of ["plain tool", "prose"] as const) {
 	test(`an empty Thinking row after ${previous} has the same divider as the plain tool that replaces it`, async () => {
-		const history = previous === "plain tool" ? settledTool : [{ ...fauxAssistantMessage("Fixture prose"), id: "earlier-prose" }];
+		const history = previous === "plain tool" ? settledTool : earlierProse;
 		const separators = previous === "plain tool" ? 0 : 1;
 		await withStreamingTranscript(history, async (document, emit) => {
 			const read = toolStep("read");
@@ -160,7 +196,24 @@ test("a divider appears once real thinking arrives after a plain tool", async ()
 	});
 });
 
-test("a blank text part does not draw a divider until prose arrives", async () => {
+test("the rule after prose stays as Thinking becomes a blank text frame and then prose", async () => {
+	await withStreamingTranscript(earlierProse, async (document, emit) => {
+		const empty = { ...fauxAssistantMessage([]), id: "next-prose" };
+		const placeholder = '[data-slot="collapsible-trigger"]';
+		await emit({ type: "message_start", message: empty });
+		assert.match(document.querySelector(placeholder)?.textContent ?? "", /Thinking/);
+		assert.equal(countDividers(document), 1, "while the Thinking row is empty");
+		await emit({ type: "message_update", message: { ...empty, content: [fauxText("")] } });
+		assert.equal(document.querySelector(placeholder), null);
+		assert.equal(readSourceText(sourceElements(document, empty.id)).text, "");
+		assert.equal(countDividers(document), 1, "while the prose part is blank");
+		await emit({ type: "message_update", message: { ...empty, content: [fauxText("Next prose token")] } });
+		assert.equal(readSourceText(sourceElements(document, empty.id)).text, "Next prose token");
+		assert.equal(countDividers(document), 1, "after the first prose token");
+	});
+});
+
+test("a blank text part does not draw a divider until prose arrives after a plain tool", async () => {
 	await withStreamingTranscript(settledTool, async (document, emit) => {
 		const empty = { ...fauxAssistantMessage([fauxText("")]), id: "prose" };
 		await emit({ type: "message_start", message: empty });

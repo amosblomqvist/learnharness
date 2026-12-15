@@ -77,7 +77,14 @@ describe("chat server render (React development build)", () => {
 		assert.deepEqual(stepsInOrder(html), ["ls", "read"]);
 	});
 
-	it("keeps actual reasoning separate and skips the hidden plan call", () => {
+	it("draws one rule when a settled invisible step follows prose before a plain tool", () => {
+		const html = renderChat([
+			prose("intro", "fixture prose before"), ...toolStep("plan_init"), ...toolStep("read"),
+		]);
+		assert.deepEqual(stepsInOrder(html), ["fixture prose before", 'data-slot="separator"', "read"]);
+	});
+
+	it("keeps actual reasoning separate while the invisible plan call stays in the plain run", () => {
 		const html = renderChat([
 			...toolStep("query_sessions"), ...toolStep("plan_init"), ...toolStep("grep_sessions"),
 			assistant("think", [{ type: "thinking", thinking: "A real reasoning block" }, { type: "toolCall", id: "call-read", name: "read", arguments: {} }], "toolUse"),

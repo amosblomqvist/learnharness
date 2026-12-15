@@ -1,34 +1,20 @@
-export type TranscriptPartDisplay = "plain-tool" | "visible" | "hidden" | "step" | "side-entry" | "teach";
+export type TranscriptPartDisplay = "plain-tool" | "visible" | "step" | "side-entry" | "teach";
 
-/** Step anchors have no visual weight. Find the nearest rendered content on
- * either side, with phase and side entries counting as visible content. The
- * live tail cannot decide until content arrives; do not paint a provisional rule. */
+/** Every content part counts; invisible parts count as plain so they do not
+ * reopen a decided boundary. Wait only for a live tail with no part at all.
+ * Once a part exists, the tail rule changes only when real content first
+ * arrives after a plain run (e.g. thinking, prose or an answered question), or
+ * when a tool changes between a special card and a plain trace (e.g. retry or
+ * dispatch). The phase rule is separate; a side entry always keeps its rule. */
 export function transcriptStepDividers(parts: readonly TranscriptPartDisplay[], liveTail: boolean): ReadonlySet<number> {
 	const dividers = new Set<number>();
-	let afterPlain = false;
-	const waiting: number[] = [];
-	const resolve = (beforePlain: boolean) => {
-		if (!afterPlain || !beforePlain) {
-			for (const index of waiting) dividers.add(index);
-		}
-		waiting.length = 0;
-		afterPlain = beforePlain;
-	};
-	for (const [index, part] of parts.entries()) {
-		switch (part) {
-			case "hidden": break;
-			case "step":
-				if (index > 0) waiting.push(index);
-				break;
-			case "side-entry":
-				if (index > 0) dividers.add(index);
-				resolve(false);
-				break;
-			case "plain-tool": resolve(true); break;
-			case "teach":
-			case "visible": resolve(false); break;
-		}
+	for (let index = 1; index < parts.length; index++) {
+		const part = parts[index];
+		if (part === "side-entry") dividers.add(index);
+		if (part !== "step") continue;
+		const next = parts[index + 1];
+		if (next === undefined && liveTail) continue;
+		if (parts[index - 1] !== "plain-tool" || next !== "plain-tool") dividers.add(index);
 	}
-	if (!liveTail) resolve(false);
 	return dividers;
 }
