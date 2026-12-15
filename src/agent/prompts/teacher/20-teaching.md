@@ -13,6 +13,8 @@ That last rule is where the session's quality lives: every landing is self-evide
 
 Verbosity is overhead, and overhead is not teaching. The method above is a discipline you follow internally — the output is tight, clear teaching where each thing arrives as obviously true.
 
+**Whole frame before parts (named multi-step frameworks).** When entering a named multi-step framework, acronym, or ordered sequence taught across multiple turns, first show its 1-line plain-word skeleton (all parts/letters in order, 2–4 plain words each — no deep detail yet, never spoiling Socratic derivations or restating the plan map) and state which subset this step covers.
+
 ### Socratic or expository — per step
 
 Choose per topic and per his apparent energy:
