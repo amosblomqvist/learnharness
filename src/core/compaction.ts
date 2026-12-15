@@ -220,9 +220,9 @@ export function estimateTokens(messages: readonly (LhMessage | AgentMessage)[], 
 
 // ─── the cut walk ────────────────────────────────────────────────────────────
 
-/** Failed/aborted assistant responses are skipped by pi-ai's provider
- * conversion and omitted by Retry's temporary prefix, so they are neither
- * valid compaction cut boundaries nor model-visible kept-tail budget. */
+/** Ignore incomplete generations when choosing and sizing a new cut.
+ * Pi's provider conversion skips them, and Retry can omit eligible errors
+ * from its temporary prefix. This does not change any provider's replay. */
 function isFailedAssistant(message: LhMessage): boolean {
 	return message.role === "assistant" && (message.stopReason === "error" || message.stopReason === "aborted");
 }
