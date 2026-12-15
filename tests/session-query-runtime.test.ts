@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { runSessionSql, type SessionSqlBatch } from "../src/server/session-query/runtime.ts";
+import { setTimeout as delay } from "node:timers/promises";
+import { runSessionGrep, runSessionSql, type SavedEvidence, type SessionSqlBatch } from "../src/server/session-query/runtime.ts";
 
 const setup = {
 	schema: "CREATE TABLE fixture (id INTEGER PRIMARY KEY, body TEXT); CREATE TABLE internal (value TEXT); INSERT INTO internal VALUES ('not evidence');",
@@ -75,4 +76,38 @@ test("cancellation while loading frees the worker slot", async () => {
 	}
 	await assert.rejects(runSessionSql(setup, cancelled, "SELECT 1", controller.signal), /cancelled/);
 	assert.deepEqual((await ask("SELECT 4")).rows, [[4]]);
+});
+
+const slowRegex = { pattern: "^(a+)+b$" };
+const grepRecord: SavedEvidence = {
+	id: "chat_regex", title: "Synthetic pathological-pattern fixture", kind: "teach", createdAt: "", updatedAt: "",
+	events: [{ messageId: "msg_regex", messageIndex: 0, partIndex: 0, atMs: null, kind: "learner_text", text: "a".repeat(128) + "!" }],
+	sideMessages: [],
+};
+
+test("pathological regex runs off the server thread, times out and releases the shared worker slot", async () => {
+	const loaded = Promise.withResolvers<void>();
+	async function* records() { loaded.resolve(); yield grepRecord; }
+	const running = runSessionGrep(records, slowRegex, undefined, 900);
+	const timedOut = assert.rejects(running, /search timed out/);
+	await Promise.race([loaded.promise, running]);
+	// Let the child begin the synchronous match. The parent still runs its own
+	// timer and refuses competing SQLite work while that child holds the slot.
+	await delay(80);
+	await assert.rejects(ask("SELECT 1"), /already running/);
+	await timedOut;
+	assert.deepEqual((await ask("SELECT 5")).rows, [[5]]);
+});
+
+test("explicit cancellation kills an in-flight grep and leaves later searches usable", async () => {
+	const controller = new AbortController();
+	const loaded = Promise.withResolvers<void>();
+	async function* records() { loaded.resolve(); yield grepRecord; }
+	const running = runSessionGrep(records, slowRegex, controller.signal);
+	const cancelled = assert.rejects(running, /search cancelled/);
+	await Promise.race([loaded.promise, running]);
+	await delay(80);
+	controller.abort();
+	await cancelled;
+	assert.equal((await runSessionGrep(records, { pattern: "!", literal: true })).hits.length, 1);
 });

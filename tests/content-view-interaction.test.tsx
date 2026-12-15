@@ -98,6 +98,52 @@ for (const kind of ["chains", "diagram", "plan"] as const) {
 	});
 }
 
+it("pans from a linked Plan node without following the click at the end of the drag", async () => {
+	const messages = [{ parts: [{ type: "tool-plan_init", state: "output-available",
+		output: { ok: true, tree: { nodes: [{ id: "a", title: "Alpha" }], edges: [], version: 1 } },
+	}] }];
+	const href = "#message-teaching";
+	let followed: string | undefined;
+	function LinkedPlan() {
+		const [open, setOpen] = useState(true);
+		return open && <PlanPopup messages={messages} onClose={() => setOpen(false)}
+			nodeLink={() => ({ href, label: "Go to teaching step" })}
+			onFollowNode={target => { followed = target; setOpen(false); }} />;
+	}
+	await mount(<LinkedPlan />);
+	const popup = () => document.querySelector('[data-testid="plan-popup"]');
+	const viewport = popup()!.querySelector('[data-plan-viewport]')!;
+	const graph = viewport.firstElementChild as HTMLElement;
+	const link = graph.querySelector("a")!;
+	const node = link.querySelector("[data-testid=plan-node-a] rect")!;
+	// Linkedom doesn't implement capture or synthesize the pointer's click.
+	Object.assign(viewport, { setPointerCapture() {} });
+	Object.assign(link, { setPointerCapture() {} });
+	const fire = async (type: string, x: number, detail = 0) => {
+		const event = new dom.window.Event(type, { bubbles: true, cancelable: true });
+		Object.assign(event, { button: 0, pointerId: 1, clientX: x, clientY: 10, detail });
+		await act(async () => { node.dispatchEvent(event); });
+	};
+
+	const fit = graph.style.transform;
+	await act(async () => { popup()!.querySelector<HTMLButtonElement>('[aria-label="Zoom in"]')!.click(); });
+	const zoomed = graph.style.transform;
+	assert.notEqual(zoomed, fit, "zooming above fit enables panning");
+	await fire("pointerdown", 10);
+	await fire("pointermove", 32);
+	await fire("pointerup", 32);
+	await fire("click", 32, 1);
+	assert.notEqual(graph.style.transform, zoomed, "dragging the linked node pans the canvas");
+	assert.ok(popup(), "the synthesized click after a drag does not close Plan");
+	assert.equal(followed, undefined);
+
+	await fire("pointerdown", 32);
+	await fire("pointerup", 32);
+	await fire("click", 32, 1);
+	assert.equal(followed, href, "a stationary click still follows the link");
+	assert.equal(popup(), null);
+});
+
 it("a child popup owns one Escape; a refusing child consumes it without closing the content view", async () => {
 	let closes = 0, popupCloses = 0;
 	await mount(<PlanPopup messages={[]} onClose={() => { closes++; }} />);

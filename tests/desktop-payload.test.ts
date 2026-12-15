@@ -12,7 +12,7 @@ import { seedAuthoringReferenceFixture } from "./helpers/plugin-authoring-fixtur
 const source = fs.readFileSync(new URL("../scripts/build-server.mjs", import.meta.url), "utf8");
 const STANDALONE = path.join(".next", "standalone");
 const PROMPT = path.join("src", "agent", "system-prompt.md");
-const SESSION_QUERY_ASSETS = ["src/server/session-query/worker.cjs", "src/server/session-query/sqlite.cjs"];
+const SESSION_QUERY_ASSETS = ["worker.cjs", "sqlite.cjs", "grep.cjs"].map(file => `src/server/session-query/${file}`);
 const NATIVE_VARIANT = `${process.platform}-${process.arch}${process.platform === "win32" ? "-msvc" : process.platform === "linux" ? "-gnu" : ""}`;
 const CANVAS_BINARY = `node_modules/@napi-rs/canvas-${NATIVE_VARIANT}/skia.${NATIVE_VARIANT}.node`;
 const RESVG_BINARY = `node_modules/@resvg/resvg-js-${NATIVE_VARIANT}/resvgjs.${NATIVE_VARIANT}.node`;
@@ -201,7 +201,7 @@ describe("desktop standalone payload", () => {
 			assert.equal(fs.existsSync(path.join(root, STANDALONE, "dist")), false);
 			assert.equal(fs.existsSync(path.join(root, STANDALONE, "plugins")), false);
 			assert.ok(fs.existsSync(path.join(root, "plugins", "rich-code-blocks", "tests", "browser.mjs")));
-			assert.deepEqual(fs.readdirSync(path.join(root, STANDALONE, "core-plugins")).sort(), ["coding-questions", "drawing-pad", "flashcards", "rich-code-blocks"]);
+			assert.deepEqual(fs.readdirSync(path.join(root, STANDALONE, "core-plugins")).sort(), ["coding-questions", "drawing-pad", "flashcards", "rich-code-blocks", "session-notes"]);
 			assert.equal(fs.readFileSync(path.join(root, STANDALONE, "core-plugins", "flashcards", "assets", "font.woff"), "utf8"), "bundled-font");
 			assert.equal(fs.existsSync(path.join(root, STANDALONE, "node_modules", "electron")), false);
 			assert.ok(fs.existsSync(path.join(root, "dist", "old.app", "nested.dmg")));

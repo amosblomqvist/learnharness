@@ -29,7 +29,8 @@ import { pluginProblemTools, isPluginProblemPoseAcknowledgment, type NativePlugi
 import { healToolRecord, withArgumentHeal } from "./tools/heal.ts";
 import { sendToUserApplies, sendToUserTool } from "./tools/send-to-user.ts";
 import { createQuerySessionsTool } from "./tools/query-sessions.ts";
-import type { QuerySavedSessions } from "../core/session-evidence.ts";
+import { createGrepSessionsTool, GREP_SESSIONS_TOOL } from "./tools/grep-sessions.ts";
+import type { SessionMemory } from "../core/session-evidence.ts";
 import { makeNarrationGuard, narrationGuardApplies, SEND_TO_USER_DELIVERY_RULE } from "./narration-guard.ts";
 import { createReadTool, readTool } from "./tools/read.ts";
 import { quizInputObject, quizInputProblems } from "../core/question-core.ts";
@@ -71,7 +72,7 @@ export type AgentKind = "prober" | "teacher" | "practice";
 /** Reserve conversation builtins even when role/mechanics/settings gates hide them.
  * New builtin names must join this catalog; actual turn tools are reserved too. */
 export const CONVERSATION_TOOL_NAMES = Object.freeze([
-	...QUESTION_TOOLS, ...TOGGLEABLE_TOOLS, QUERY_SESSIONS_TOOL, "probe_done", "read", "ls", "find", "grep",
+	...QUESTION_TOOLS, ...TOGGLEABLE_TOOLS, QUERY_SESSIONS_TOOL, GREP_SESSIONS_TOOL, "probe_done", "read", "ls", "find", "grep",
 	"plan_init", "list_sessions", "list_propositions", "problem", "conclude", sendToUserTool.name,
 ] as const);
 
@@ -82,10 +83,10 @@ export const CONVERSATION_TOOL_NAMES = Object.freeze([
 
 /** Compose source/override segments in discovery order. Tool-gated doctrine
  * follows actual registration, including any override at that segment key. */
-export function composeInstructions(kind: AgentKind, switches?: Record<string, boolean>, hasSessionQuery = false): string {
+export function composeInstructions(kind: AgentKind, switches?: Record<string, boolean>, hasSessionMemory = false): string {
 	const segments = effectivePromptSegments(kind, switches ?? {});
 	return segments
-		.filter(segment => hasSessionQuery || segment.path !== SAVED_SESSION_EVIDENCE_SEGMENT)
+		.filter(segment => hasSessionMemory || segment.path !== SAVED_SESSION_EVIDENCE_SEGMENT)
 		.map((s) => (s.enabled ? s.overrideText! : s.sourceText))
 		.map((t) => t.trim())
 		.filter(Boolean)
@@ -93,7 +94,7 @@ export function composeInstructions(kind: AgentKind, switches?: Record<string, b
 }
 
 // Cache bare source composition per kind. Live turns re-read override files;
-// any agent with the session query tool also composes the gated fragment.
+// any agent with the session memory tools also composes the gated fragment.
 const composedInstructions: Record<AgentKind, string> = {
 	prober: composeInstructions("prober"),
 	teacher: composeInstructions("teacher"),
@@ -140,10 +141,10 @@ export interface AgentBuildOptions {
 		problemTypes?: readonly NativePluginProblemContribution[];
 	};
 	/** Per-user tool settings from chat-handler. An explicit false hides
-	 *  the affected builtin; the main-session memory tool is on when absent. */
+	 *  the affected builtin; the main-session memory tools share one switch. */
 	toolToggles?: EnabledTools;
-	/** Host read port supplied only for main session turns. */
-	querySessions?: QuerySavedSessions;
+	/** Host read ports supplied together, only for main session turns. */
+	sessionMemory?: SessionMemory;
 	/** Per-segment system-prompt override SWITCHES (the settings record's
 	 *  agent.prompts map, absent key = off — same keys the settings routes
 	 *  and effectivePromptSegments use). Provided → the prompt composes
@@ -322,6 +323,8 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const narrationHooks = narrationGuard ? makeNarrationGuard() : undefined;
 	// Bind native read and preserve the kind/model-aware Claude output gate
 	// before resolving additive plugins. Explicit registries remain caller-owned.
+	const memory = opts.tools === undefined && opts.chatId && opts.toolToggles?.[QUERY_SESSIONS_TOOL] !== false
+		? opts.sessionMemory : undefined;
 	const builtinTools = [
 		...tools.map((tool) => tool.name === "read" && tool.execute === readTool.execute
 			? { ...tool, execute: createReadTool(engine.model).execute as AgentTool<any>["execute"] }
@@ -329,13 +332,10 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 		...(sendToUserApplies(kind, engine.model, opts.tools !== undefined)
 			? [withArgumentHeal(sendToUserTool)]
 			: []),
-		...(opts.tools === undefined && opts.chatId && opts.querySessions && opts.toolToggles?.[QUERY_SESSIONS_TOOL] !== false
-			? [createQuerySessionsTool(opts.querySessions)]
-			: []),
+		...(memory ? [createQuerySessionsTool(memory.query), createGrepSessionsTool(memory.grep)] : []),
 	];
-	const hasSessionQuery = builtinTools.some(tool => tool.name === QUERY_SESSIONS_TOOL);
-	const composedPrompt = opts.promptSwitches || hasSessionQuery
-		? composeInstructions(kind, opts.promptSwitches, hasSessionQuery)
+	const composedPrompt = opts.promptSwitches || memory
+		? composeInstructions(kind, opts.promptSwitches, !!memory)
 		: composedInstructions[kind]!;
 	const builtinPrompt = narrationGuard ? `${composedPrompt}\n\n---\n\n${SEND_TO_USER_DELIVERY_RULE}` : composedPrompt;
 	const contributions = opts.tools === undefined && opts.chatId && opts.pluginContributions
