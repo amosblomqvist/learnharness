@@ -159,6 +159,53 @@ try {
   await openWithShortcut();
   assert.equal(await page.evaluate(() => getSelection().toString()), ".", "the shortcut does not reset a mounted editor's selection");
   assert.equal(writes, 0, "opening and focusing do not save");
+  // Find belongs to the mounted note, not the underlying lesson, and never saves.
+  const notesFind = '.lh-notes-find input';
+  const tally = '.lh-notes-find-count';
+  const currentHit = '.lh-notes-find-current';
+  const checkTally = async value => page.waitForFunction((selector, text) => document.querySelector(selector)?.textContent === text, {}, tally, value);
+  await chord("f");
+  await focused(notesFind);
+  assert.equal(await page.$('[data-testid="session-find"]'), null, "Notes owns Mod+F only at its focus");
+  await page.type(notesFind, "proof");
+  await checkTally("1/2");
+  assert.equal(await (await visible(currentHit)).evaluate(mark => mark.textContent), "Proof");
+  await page.keyboard.press("Enter");
+  await checkTally("2/2");
+  await page.waitForFunction(selector => document.querySelector(selector)?.closest(".cm-line")?.textContent.includes("| Proof |"), {}, currentHit);
+  assert.equal(await page.$(table), null, "the exact active table hit exposes its otherwise-hidden source");
+  // Escape during IME must not close Find or the parent notes tab.
+  await page.$eval(notesFind, input => input.dispatchEvent(new KeyboardEvent("keydown", {
+    key: "Escape", isComposing: true, cancelable: true, bubbles: true,
+  })));
+  await visible(notesFind);
+  await page.keyboard.press("Enter");
+  await checkTally("1/2");
+  await visible(table);
+  await page.keyboard.down("Shift");
+  try { await page.keyboard.press("Enter"); } finally { await page.keyboard.up("Shift"); }
+  await checkTally("2/2");
+  await chord("f");
+  await page.type(notesFind, "x^2"); // Reopening Find selects the previous query.
+  await checkTally("1/1");
+  await page.waitForFunction(selector => document.querySelector(selector)?.textContent === "x^2", {}, currentHit);
+  await chord("f");
+  await page.type(notesFind, "A native passage");
+  await checkTally("0/0");
+  assert.equal(await page.$(currentHit), null, "search does not include chat prose");
+  await page.keyboard.press("Escape");
+  await focused(edit);
+  assert.equal(await page.$('.lh-notes-find:not([hidden])'), null);
+  await visible(table); await visible(math);
+  await page.focus(composer);
+  await chord("f");
+  await focused('[aria-label="Find in session"]');
+  assert.equal(await page.$('.lh-notes-find:not([hidden])'), null, "chat Find stays independent even with Notes mounted");
+  await page.keyboard.press("Escape");
+  await focused(composer);
+  assert.equal(writes, 0, "searching and changing focus does not save notes");
+  await openWithShortcut();
+
   await page.waitForFunction(selector => [...document.querySelectorAll(`${selector} .lh-notes-token`)].some(node => node.textContent === "const"), {}, code);
   const initial = await page.evaluate(({ edit, heading, math, code, codeEnd, displayMath, table }) => {
     const inline = document.querySelector(math), lead = inline.closest(".cm-line").firstChild;
@@ -368,6 +415,24 @@ try {
   await replaceNote(tall);
   await codeAndAnchor();
   await saved(practice, tall); await noError();
+  const beforeTallFind = writes;
+  await page.$eval(edit, el => { el.closest(".cm-scroller").scrollTop = 0; });
+  await settlePaint();
+  await click('[aria-label="Find in notes"]');
+  await focused(notesFind);
+  await page.type(notesFind, "Line 60 of the tall block");
+  await checkTally("1/1");
+  await page.waitForFunction(selector => {
+    const mark = document.querySelector(selector);
+    if (!mark) return false;
+    const rect = mark.getBoundingClientRect();
+    const viewport = mark.closest(".cm-scroller").getBoundingClientRect();
+    return rect.top >= viewport.top && rect.bottom <= viewport.bottom;
+  }, {}, currentHit);
+  await page.keyboard.press("Escape");
+  await focused(edit);
+  assert.equal(writes, beforeTallFind, "scrolling to an offscreen match never saves a note");
+
 
   rejectSaves = true;
   await replaceNote("Unsaved text");

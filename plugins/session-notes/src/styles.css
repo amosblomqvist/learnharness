@@ -8,12 +8,15 @@
 }
 
 .lh-session-notes-editor {
+  display: flex;
+  flex-direction: column;
+  position: relative;
   flex: 1;
   min-height: 0;
   min-width: 0;
 }
 
-.lh-session-notes .cm-editor { height: 100%; }
+.lh-session-notes .cm-editor { flex: 1; min-height: 0; }
 .lh-session-notes .cm-editor.cm-focused { outline: none; }
 .lh-session-notes .cm-scroller {
   overflow: auto;
@@ -65,3 +68,50 @@
   width: 100%; min-height: 9rem; padding: .5rem; border: 1px solid var(--border);
   font-family: var(--font-mono); background: var(--background); color: var(--foreground);
 }
+
+.lh-notes-find:not([hidden]) {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: .25rem;
+  padding: .25rem .5rem;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted-foreground);
+  font-family: var(--font-ui);
+  font-size: .75rem;
+}
+.lh-notes-find input {
+  flex: 1;
+  min-width: 0;
+  padding: .25rem .375rem;
+  background: transparent;
+  color: var(--foreground);
+  font-family: inherit;
+  font-size: .875rem;
+}
+.lh-notes-find input::placeholder { color: var(--muted-foreground); }
+.lh-notes-find-count { flex: none; font-variant-numeric: tabular-nums; }
+.lh-notes-find-button {
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: var(--radius-md);
+  color: var(--muted-foreground);
+}
+.lh-notes-find-button:not([hidden]) { display: inline-flex; }
+.lh-notes-find-button:not(:disabled):hover { background: var(--accent); color: var(--foreground); }
+.lh-notes-find-button:disabled { opacity: .4; }
+.lh-notes-find :focus-visible, .lh-notes-find-toggle:focus-visible { outline: 1px solid var(--ring); outline-offset: -1px; }
+.lh-notes-find-button svg { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.lh-notes-find-toggle {
+  position: absolute;
+  inset-block-start: .25rem;
+  inset-inline-end: .625rem;
+  z-index: 1;
+  border: 1px solid var(--input);
+  background: var(--background);
+}
+.lh-notes-find-match { background: color-mix(in oklab, var(--primary) 25%, transparent); }
+.lh-notes-find-current { background: var(--primary); color: var(--primary-foreground); }
