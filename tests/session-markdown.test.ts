@@ -587,3 +587,42 @@ describe("practice history with per-response call IDs", () => {
 		});
 	}
 });
+
+describe("practice conclusion reveal with per-response call IDs", () => {
+	const problem = (id: string, statement: string, modelSolution: string) => callMsg(id, "call_0", "problem", { statement, modelSolution });
+	for (const learnerRecord of [true, false]) {
+		it(`reveals the accepted pose, never a rejected one that reuses its ID (learnerRecord=${learnerRecord})`, () => {
+			const messages = [
+				problem("a1", "Accepted problem", "KEEP"),
+				result("r1", "call_0", "problem", null),
+				problem("a2", "Rejected problem", "REFUSED"),
+				result("r2", "call_0", "problem", null, true),
+				callMsg("a3", "call_0", "conclude", { outcome: "solved", verdict: "Done" }),
+				result("r3", "call_0", "conclude", null),
+			];
+			const md = sessionMarkdown(messages, { learnerRecord });
+			assert.match(md, /Model solution[\s\S]*KEEP/);
+			assert.doesNotMatch(md, /REFUSED/);
+			assert.equal(md.match(/Model solution/g)?.length, 1);
+			if (!learnerRecord) {
+				const lesson = sideChatLessonDocument(messages);
+				assert.match(lesson, /Model solution[\s\S]*KEEP/);
+				assert.doesNotMatch(lesson, /REFUSED/);
+			}
+		});
+
+		it(`still skips a rejected pose that has its own ID (learnerRecord=${learnerRecord})`, () => {
+			const messages = [
+				callMsg("a1", "call_a", "problem", { statement: "Accepted problem", modelSolution: "KEEP" }),
+				result("r1", "call_a", "problem", null),
+				callMsg("a2", "call_b", "problem", { statement: "Rejected problem", modelSolution: "REFUSED" }),
+				result("r2", "call_b", "problem", null, true),
+				callMsg("a3", "call_c", "conclude", { outcome: "solved", verdict: "Done" }),
+				result("r3", "call_c", "conclude", null),
+			];
+			const md = sessionMarkdown(messages, { learnerRecord });
+			assert.match(md, /Model solution[\s\S]*KEEP/);
+			assert.doesNotMatch(md, /REFUSED/);
+		});
+	}
+});
