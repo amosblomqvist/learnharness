@@ -2,20 +2,18 @@ import React, { act } from "react";
 (globalThis as Record<string, unknown>).React = React;
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxText, fauxThinking, fauxToolCall } from "@earendil-works/pi-ai";
 import { Chat } from "../components/chat.tsx";
 import { readSourceText, sourceElements } from "../components/selection-text.ts";
 import type { LhMessage } from "../src/core/index.ts";
 import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
 
-test("the real transcript repairs only the arriving Markdown part, and finishes it before the turn settles", async () => {
-	const previous: LhMessage = { ...fauxAssistantMessage("before **literal"), id: "previous" };
-	const messages = [previous];
+async function withStreamingTranscript(messages: LhMessage[], check: (document: Document, emit: (event: object) => Promise<void>) => Promise<void>) {
 	let writer!: ReadableStreamDefaultController<Uint8Array>;
 	const stream = new ReadableStream<Uint8Array>({ start(controller) { writer = controller; } });
-	const frame = (type: string, message: LhMessage) => act(async () => {
-		writer.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ type, message })}\n\n`));
-	});
+	const emit = async (event: object) => {
+		await act(async () => { writer.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`)); });
+	};
 	const savedObserver = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
 	Object.assign(globalThis, { ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
 	let fixture: Awaited<ReturnType<typeof mountPluginChrome>> | undefined;
@@ -44,7 +42,19 @@ test("the real transcript repairs only the arriving Markdown part, and finishes 
 				assert.fail(`Unexpected fixture request: ${url}`);
 			},
 		});
-		const { document } = fixture;
+		await check(fixture.document, emit);
+	} finally {
+		await fixture?.close();
+		// The fixture unmount detaches the consume; unblock the synthetic reader.
+		try { writer.close(); } catch { /* already cancelled by the reader */ }
+		if (savedObserver) Object.defineProperty(globalThis, "ResizeObserver", savedObserver); else Reflect.deleteProperty(globalThis, "ResizeObserver");
+	}
+}
+
+test("the real transcript repairs only the arriving Markdown part, and finishes it before the turn settles", async () => {
+	const previous: LhMessage = { ...fauxAssistantMessage("before **literal"), id: "previous" };
+	await withStreamingTranscript([previous], async (document, emit) => {
+		const frame = (type: string, message: LhMessage) => emit({ type, message });
 		const source = () => sourceElements(document, "active");
 		const partial = { ...fauxAssistantMessage("a **bold"), id: "active" };
 		assert.equal(readSourceText(sourceElements(document, "previous")).text, "before **literal");
@@ -66,10 +76,73 @@ test("the real transcript repairs only the arriving Markdown part, and finishes 
 		// No [DONE] or canonical GET yet: this is the same native-source wrapper.
 		assert.equal(source()[1]?.querySelector("strong"), null);
 		assert.equal(readSourceText(source()).text, "a **bold\nnext **emphasis");
-	} finally {
-		await fixture?.close();
-		// The fixture unmount detaches the consume; unblock the synthetic reader.
-		try { writer.close(); } catch { /* already cancelled by the reader */ }
-		if (savedObserver) Object.defineProperty(globalThis, "ResizeObserver", savedObserver); else Reflect.deleteProperty(globalThis, "ResizeObserver");
-	}
+	});
+});
+
+const toolStep = (toolName: string) => ({
+	...fauxAssistantMessage([fauxToolCall(toolName, {}, { id: `call-${toolName}` })], { stopReason: "toolUse" }), id: `step-${toolName}`,
+});
+const settledTool: LhMessage[] = [toolStep("ls"), {
+	id: "result-ls", role: "toolResult", toolName: "ls", toolCallId: "call-ls", content: [fauxText("fixture.txt")], details: null, isError: false, timestamp: 2,
+}];
+const countDividers = (document: Document) => document.querySelectorAll('[data-session-find-root] [data-slot="separator"]').length;
+const reportExecution = (toolName: string, isError: boolean) => ({
+	type: "tool_execution_end", toolName, toolCallId: `call-${toolName}`, isError,
+	result: { content: [fauxText(isError ? "Invalid fixture input" : "Accepted")], details: isError ? null : { ok: true } },
+});
+
+test("live plan_init, its hidden ACK, and the next plain tool don't flash a divider", async () => {
+	await withStreamingTranscript(settledTool, async (document, emit) => {
+		const plan = toolStep("plan_init");
+		const livePlan = '[data-testid="live-tool-card"][data-tool="plan_init"]';
+		await emit({ type: "message_start", message: plan });
+		assert.ok(document.querySelector(livePlan));
+		assert.equal(countDividers(document), 0, "while receiving plan arguments");
+		await emit({ type: "message_end", message: plan });
+		await emit(reportExecution("plan_init", false));
+		assert.equal(document.querySelector(livePlan), null);
+		assert.equal(countDividers(document), 0, "after the plan ACK");
+		await emit({ type: "message_start", message: toolStep("read") });
+		assert.ok(document.querySelector('[data-testid="live-tool-card"][data-tool="read"]'));
+		assert.equal(countDividers(document), 0, "when the next plain tool appears");
+	});
+});
+
+test("Retrying replaces a plain live tool trace without introducing a divider", async () => {
+	await withStreamingTranscript(settledTool, async (document, emit) => {
+		const read = toolStep("read");
+		await emit({ type: "message_start", message: read });
+		assert.ok(document.querySelector('[data-testid="live-tool-card"][data-tool="read"]'));
+		assert.equal(countDividers(document), 0);
+		await emit({ type: "message_end", message: read });
+		await emit(reportExecution("read", true));
+		assert.equal(document.querySelector('[data-testid="tool-retry"]')?.textContent?.trim(), "Retrying…");
+		assert.equal(countDividers(document), 0, "after a plain tool fails");
+		await emit({ type: "message_start", message: toolStep("find") });
+		assert.ok(document.querySelector('[data-testid="live-tool-card"][data-tool="find"]'));
+		assert.equal(countDividers(document), 0, "when the next plain tool appears");
+	});
+});
+
+test("an empty Thinking row already has its divider when the first token arrives", async () => {
+	await withStreamingTranscript(settledTool, async (document, emit) => {
+		const empty = { ...fauxAssistantMessage([]), id: "thinking" };
+		await emit({ type: "message_start", message: empty });
+		assert.match(document.querySelector('[data-slot="collapsible-trigger"]')?.textContent ?? "", /Thinking/);
+		assert.equal(countDividers(document), 1, "while the Thinking row is empty");
+		await emit({ type: "message_update", message: { ...empty, content: [fauxThinking("First thought")] } });
+		assert.equal(countDividers(document), 1, "after the first thinking token");
+	});
+});
+
+test("an empty prose passage already has its divider when the first token arrives", async () => {
+	await withStreamingTranscript(settledTool, async (document, emit) => {
+		const empty = { ...fauxAssistantMessage([fauxText("")]), id: "prose" };
+		await emit({ type: "message_start", message: empty });
+		assert.ok(sourceElements(document, empty.id)[0], "the empty passage still renders a transcript row");
+		assert.equal(countDividers(document), 1, "while the prose row is empty");
+		await emit({ type: "message_update", message: { ...empty, content: [fauxText("First prose token")] } });
+		assert.equal(readSourceText(sourceElements(document, empty.id)).text, "First prose token");
+		assert.equal(countDividers(document), 1, "after the first prose token");
+	});
 });

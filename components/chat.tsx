@@ -1790,9 +1790,9 @@ export function Chat({
 					pluginQuestionTranscript(part, shownInDock).kind === "hidden" ? "hidden" : "visible");
 			}
 			const streamingMarkdown = part.id !== undefined && part.id === activeMarkdownPartId;
-			// Validation failures are visible as a quiet retry line. Aborts don't retry.
+			// This quiet retry line is the failed tool's trace, not a new block.
 			if (part.state === "output-error" && part.type.startsWith("tool-") && part.errorText !== "Operation aborted") {
-				return rendered(<SystemLine key={`retry-${pi}`} testId="tool-retry">Retrying…</SystemLine>);
+				return rendered(<SystemLine key={`retry-${pi}`} testId="tool-retry">Retrying…</SystemLine>, "plain-tool");
 			}
 			switch (part.type) {
 				case "text": {
@@ -1801,17 +1801,15 @@ export function Chat({
 					return rendered(
 						<div key={part.id || pi} id={jumpId ? messageAnchorId(jumpId) : undefined} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
 							<MessageResponse streaming={streamingMarkdown}>{part.text}</MessageResponse>
-						</div>, part.text?.trim() ? "visible" : "hidden",
+						</div>,
 					);
 				}
 				case "reasoning":
-					// The empty live reasoning row is a waiting indicator, not yet
-					// content. Keep the row, but wait before drawing its divider.
 					return rendered(
 						<Reasoning key={pi} isStreaming={streamingMarkdown} className="mb-2">
 							<ReasoningTrigger />
 							<ReasoningContent>{part.text ?? ""}</ReasoningContent>
-						</Reasoning>, part.text?.trim() ? "visible" : "hidden",
+						</Reasoning>,
 					);
 				case "step-start":
 					return rendered(null, teach === pi ? "teach" : entries?.get(pi) ? "side-entry" : "step");

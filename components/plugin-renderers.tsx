@@ -8,7 +8,7 @@ import { artifactRenderers, artifactToolDisplay } from "@/components/artifacts";
 import { LiveToolCard } from "@/components/artifacts/live-tool-card";
 import { ToolCallCard } from "@/components/artifacts/tool-call-card";
 import { DispatchCard } from "@/components/artifacts/dispatch-card";
-import { JobsContext } from "@/components/jobs-context";
+import { JobsContext, pluginJobCallIds } from "@/components/jobs-context";
 
 /** The Markdown dispatch uses this same exclusive built-in language. */
 export const BUILTIN_MERMAID_LANGUAGE = "mermaid";
@@ -108,8 +108,8 @@ function pluginToolPresentation(part: LhViewPart, registrations: PluginSnapshot[
 	// A later synthetic result must not turn back into its original dispatch.
 	const ack = part.result?.details as { jobId?: unknown; dispatched?: unknown } | null | undefined;
 	const dispatched = !part.background && part.state === "output-available" && !part.result?.isError && (
-		jobs.some(job => job.kind === "plugin" && job.toolCallId === part.toolCallId) ||
-		(ack !== null && typeof ack === "object" && typeof ack.jobId === "string" && ack.dispatched === true)
+		(ack !== null && typeof ack === "object" && typeof ack.jobId === "string" && ack.dispatched === true) ||
+		(part.toolCallId !== undefined && pluginJobCallIds(jobs).has(part.toolCallId))
 	);
 	return { registration, dispatched };
 }
@@ -123,9 +123,11 @@ function builtinToolPresentation(part: LhViewPart) {
 	const Builtin = Object.hasOwn(artifactRenderers, toolName) ? artifactRenderers[toolName] : undefined;
 	const reserved = Builtin || toolName === "plan_init" || (QUESTION_TOOLS as readonly string[]).includes(toolName);
 	if (reserved && part.state === "input-streaming") {
-		// The live trace for a plain tool belongs to the same run as its
-		// settled trace; don't add or remove a rule on ordinary completion.
-		return { Renderer: LiveToolCard, display: Builtin === ToolCallCard ? "plain-tool" as const : "visible" as const };
+		// A plain trace or a live-only trace (e.g. plan_init) shouldn't
+		// introduce a rule that vanishes on completion. Cards with a
+		// dedicated settled presentation remain distinct while live.
+		const plain = !Builtin || Builtin === ToolCallCard;
+		return { Renderer: LiveToolCard, display: plain ? "plain-tool" as const : "visible" as const };
 	}
 	if (Builtin) return { Renderer: Builtin, display: artifactToolDisplay(Builtin, part) };
 	if (reserved) return { Renderer: null, display: "hidden" as const };

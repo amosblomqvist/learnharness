@@ -55,7 +55,7 @@ Disconnecting a browser detaches a view, not the agent. Explicit abort is separa
 
 Question drafts survive optimistic unmount in memory. Uncertain submissions reconcile the saved record and running state before resending, scoped to the same question occurrence. Provider-response retry is explicit: it preserves failed attempts on disk while omitting the eligible failed tail from temporary model context. It is not mount-time replay or automatic retry of arbitrary failures. A teacher, prober, or practice model response that stops at the output limit with neither nonblank text nor tool calls is treated as a failed response, preserving its content and usage while exposing the existing error and Retry behavior. Partial text and truncated tool-call recovery retain their existing behavior.
 
-The transcript omits a plain step rule between two adjacent default tool traces. Prose, agent thinking, custom cards/renderers, retry notices, and side-question entries break that run. Phase dividers are unchanged. At the streaming tail an empty placeholder does not decide the rule for the incoming step.
+The transcript omits the step rule between adjacent plain tool traces, including retry notices and live-only tool cards. Prose, visible thinking rows, custom cards/renderers, and side-question entries break that run. Phase dividers are unchanged. At the streaming tail the step rule waits for a rendered row.
 
 ### Side questions
 
