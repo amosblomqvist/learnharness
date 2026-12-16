@@ -27,8 +27,8 @@ export function installAgyHostFixture(bin: string, script: string) {
 			return Reflect.apply(target, receiver, args);
 		},
 	} satisfies ProxyHandler<typeof spawn | typeof execFile>;
-	childProcess.spawn = new Proxy(spawn, runFixture);
-	childProcess.execFile = new Proxy(execFile, runFixture);
+	childProcess.spawn = new Proxy<typeof spawn>(spawn, runFixture);
+	childProcess.execFile = new Proxy<typeof execFile>(execFile, runFixture);
 	syncBuiltinESMExports();
 	after(() => {
 		Object.assign(childProcess, { spawn, execFile });
