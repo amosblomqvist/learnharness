@@ -68,9 +68,6 @@ import {
 	kbdEventForAction as kbdEventForChat,
 	DISCLOSURE_KINDS,
 	DISCLOSURES,
-	ANTIGRAVITY_PROVIDER,
-	ANTIGRAVITY_TOOL_REQUEST_UNANSWERED,
-	failedResponseAtEnd,
 	type ChatInput,
 	type ChatSettings,
 	type LhMessage,
@@ -1216,8 +1213,6 @@ export function Chat({
 	// "error" too: a dropped stream leaves the model there, and send()
 	// recovers from it. Later compaction requires new input instead.
 	const retryable = !pluginOwnsDock && (status === "ready" || status === "error") && !busy && !compacting && endsInFailedTurn(nativeMessages);
-	const unansweredToolRequest = error?.message === ANTIGRAVITY_TOOL_REQUEST_UNANSWERED
-		&& failedResponseAtEnd(nativeMessages)?.provider === ANTIGRAVITY_PROVIDER;
 	const retryFailedTurn = () => retryFailedResponse(send, draftRef);
 	const sendAllowed = !pluginOwnsDock && reconciliation === "ready" && !pending && !activeProblem && !compacting && !submissionRunner.occupied;
 	const pendingTextTarget = textTarget();
@@ -2202,8 +2197,8 @@ export function Chat({
 							)}
 							{openingError && <p role="alert" className="text-sm text-destructive">{openingError}</p>}
 							{error && (
-								<div className={cn("flex items-center justify-between gap-3 rounded-lg border px-3 py-2 text-sm", unansweredToolRequest ? "bg-muted/50" : "border-destructive/50 bg-destructive/10")}>
-									<span role={unansweredToolRequest ? "status" : undefined}>{!unansweredToolRequest && "Something went wrong: "}{error.message}</span>
+								<div className="flex items-center justify-between gap-3 rounded-lg border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm">
+									<span>Something went wrong: {error.message}</span>
 									{retryable && (
 										<Button variant="outline" size="xs" data-testid="retry-failed-turn" onClick={retryFailedTurn}>
 											Retry
