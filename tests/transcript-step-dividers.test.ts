@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { transcriptToolDisplay } from "../components/plugin-renderers.tsx";
+import { transcriptToolPresentation } from "../components/plugin-renderers.tsx";
 import type { ToolRendererRegistration } from "../components/plugin-manager.ts";
 import { transcriptStepDividers, type TranscriptPartDisplay } from "../components/transcript-step-dividers.ts";
 import type { LhViewPart } from "../src/core/view.ts";
 
 const display = (name: string, state = "output-available", renderers: readonly ToolRendererRegistration[] = [], extra?: Partial<LhViewPart>) =>
-	transcriptToolDisplay({ type: `tool-${name}`, state, ...extra }, renderers, []);
+	transcriptToolPresentation({ type: `tool-${name}`, state, ...extra }, renderers, []).display;
 const dividers = (parts: TranscriptPartDisplay[], live = false) => [...transcriptStepDividers(parts, live)];
 const plain = display("query_sessions");
 const prose = "visible";

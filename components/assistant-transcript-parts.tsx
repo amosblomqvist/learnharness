@@ -1,37 +1,29 @@
 import type { ReactNode } from "react";
 import type { LhViewPart } from "@/src/core";
 import { Reasoning, ReasoningContent, ReasoningText, ReasoningTrigger } from "@/components/ai-elements/reasoning";
-import { artifactRenderers } from "@/components/artifacts";
-import { ToolCallCard } from "@/components/artifacts/tool-call-card";
 
-function isThinkingPart(part: LhViewPart): boolean {
-	return part.type === "reasoning" || (
-		// Failed tools must reach the transcript's existing retry/abort renderer.
-		part.type.startsWith("tool-") && part.state !== "output-error" &&
-		!part.pluginQuestion && !part.pluginProblem &&
-		artifactRenderers[part.type.slice("tool-".length)] === ToolCallCard
-	);
-}
-
-export function AssistantTranscriptParts({ parts, activeMarkdownPartId, hasStepBoundary, renderStepAnchor, renderStepDivider, renderPart }: {
+export function AssistantTranscriptParts({ parts, activeMarkdownPartId, isThinkingTool, hasStepBoundary, renderStepAnchor, renderStepDivider, renderPart }: {
 	parts: readonly LhViewPart[];
 	activeMarkdownPartId?: string;
+	isThinkingTool: (index: number) => boolean;
 	hasStepBoundary: (index: number) => boolean;
 	renderStepAnchor?: (sourceMessageId: string) => ReactNode;
 	renderStepDivider?: (index: number) => ReactNode;
 	renderPart: (part: LhViewPart, index: number) => ReactNode;
 }) {
+	const isThinkingPart = (index: number) => parts[index]!.type === "reasoning" || isThinkingTool(index);
 	let lastThinkingIndex = -1;
 	return parts.map((part, index) => {
 		if (index <= lastThinkingIndex) return null;
-		if (!isThinkingPart(part)) return renderPart(part, index);
+		if (!isThinkingPart(index)) return renderPart(part, index);
 
 		// Provider step markers can sit between a tool call and the next
 		// thought. Phase dividers and side questions keep their own positions.
-		for (let nextIndex = index; nextIndex < parts.length; nextIndex++) {
+		lastThinkingIndex = index;
+		for (let nextIndex = index + 1; nextIndex < parts.length; nextIndex++) {
 			const next = parts[nextIndex]!;
 			if (next.type === "step-start" && !hasStepBoundary(nextIndex)) continue;
-			if (!isThinkingPart(next)) break;
+			if (!isThinkingPart(nextIndex)) break;
 			lastThinkingIndex = nextIndex;
 		}
 

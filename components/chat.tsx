@@ -33,7 +33,7 @@ import { PathText } from "@/components/file-path-chip";
 import { AssistantTranscriptParts } from "@/components/assistant-transcript-parts";
 import { Shimmer } from "@/components/ai-elements/shimmer";
 import { BrailleSpinner } from "@/components/braille-spinner";
-import { ToolPartRenderer, transcriptToolDisplay } from "@/components/plugin-renderers";
+import { ToolPartRenderer, transcriptToolPresentation } from "@/components/plugin-renderers";
 import { Separator } from "@/components/ui/separator";
 import { AnsweredCard } from "@/components/answered-card";
 import { MalformedQuestion } from "@/components/malformed-question";
@@ -1781,7 +1781,7 @@ export function Chat({
 		const entries = sideEntries.get(m.id);
 		// A phase flip within the group replaces that step's plain hairline.
 		const teach = mi > 0 && phases[mi] === "teach" && phases[mi - 1] !== "teach" ? teachStepIndex(m.parts) : -1;
-		const rendered = (node: ReactNode, display: TranscriptPartDisplay = "visible") => ({ node, display });
+		const rendered = (node: ReactNode, display: TranscriptPartDisplay = "visible", groupable = false) => ({ node, display, groupable });
 		const parts = m.parts.map((part, pi) => {
 			if (part.pluginProblem) return rendered(<ProblemCard key={pi} part={{ ...part, state: part.state ?? "input-available", toolCallId: part.toolCallId ?? "" }} />);
 			if (part.pluginQuestion) {
@@ -1833,7 +1833,10 @@ export function Chat({
 					return rendered(null, "plain-tool");
 				}
 				default:
-					if (part.type.startsWith("tool-")) return rendered(<ToolPartRenderer key={pi} part={part} />, transcriptToolDisplay(part, pluginSnapshot.toolRenderers, jobs));
+					if (part.type.startsWith("tool-")) {
+						const { display, groupable } = transcriptToolPresentation(part, pluginSnapshot.toolRenderers, jobs);
+						return rendered(<ToolPartRenderer key={pi} part={part} />, display, groupable);
+					}
 					return rendered(null, "plain-tool");
 			}
 		});
@@ -1844,6 +1847,7 @@ export function Chat({
 		return <AssistantTranscriptParts
 			parts={m.parts}
 			activeMarkdownPartId={activeMarkdownPartId}
+			isThinkingTool={pi => parts[pi]!.groupable}
 			hasStepBoundary={pi => parts[pi]!.display !== "step"}
 			renderStepAnchor={renderStepAnchor}
 			renderStepDivider={renderStepDivider}

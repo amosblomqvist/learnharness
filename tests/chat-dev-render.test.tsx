@@ -13,6 +13,7 @@ import { ServerEventsProvider } from "../components/server-events.tsx";
 import { AppearanceProvider } from "../components/settings/appearance.tsx";
 import { SettingsDialogProvider } from "../components/settings/settings-dialog.tsx";
 import { SidebarProvider } from "../components/sidebar.tsx";
+import { buildSubagentSteer } from "../src/core/contracts/jobs.ts";
 import { DEFAULT_THEME } from "../src/core/themes.ts";
 import { messageAnchorId } from "../src/core/session-navigation.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
@@ -82,6 +83,7 @@ describe("chat server render (React development build)", () => {
 	});
 
 	it("draws one rule when a settled invisible step follows prose before a plain tool", () => {
+		assert.doesNotMatch(renderChat(toolStep("plan_init")), /AGENT’S THINKING/, "no empty disclosure for a hidden tool");
 		const html = renderExpanded([
 			prose("intro", "fixture prose before"), ...toolStep("plan_init"), ...toolStep("read"),
 		]);
@@ -97,16 +99,20 @@ describe("chat server render (React development build)", () => {
 		assert.match(html, /AGENT’S THINKING/);
 	});
 
-	it("folds internal rules with their group without changing the rules bordering prose", () => {
+	it("folds plugin traces with built-ins and reasoning without changing the rules bordering prose", () => {
 		const messages = [
-			prose("intro", "fixture prose before"), ...toolStep("ls"), ...toolStep("read"),
+			prose("intro", "fixture prose before"), ...toolStep("ls"), ...toolStep("plugin_lookup"), ...toolStep("read"),
 			assistant("thinking", [{ type: "thinking", thinking: "Inspecting the result" }]),
 			prose("lesson", "fixture prose after"),
 		];
 		for (const expanded of [false, true]) {
 			const { document } = parseHTML(renderChat(messages, expanded));
 			const groups = document.querySelectorAll('[data-slot="collapsible-content"]');
-			assert.equal(groups.length, 1, "both plain tools and the thought share one disclosure");
+			assert.equal(groups.length, 1);
+			assert.deepEqual([...groups[0]!.querySelectorAll("[data-tool]")].map(node => node.getAttribute("data-tool")),
+				expanded ? ["ls", "plugin_lookup", "read"] : []);
+			assert.equal(document.querySelectorAll("[data-tool]").length, expanded ? 3 : 0);
+			assert.ok(document.querySelector("#message-plugin_lookup"), "the plugin step stays reachable when collapsed");
 			const inside = groups[0]!.querySelectorAll('[data-slot="separator"]').length;
 			assert.equal(inside, expanded ? 1 : 0, "a rule before real thinking, never between plain tools");
 			assert.equal(document.querySelectorAll('[data-slot="separator"]').length - inside, 2, "both prose boundaries remain");
@@ -114,11 +120,29 @@ describe("chat server render (React development build)", () => {
 		}
 	});
 
-	it("keeps file read retries visible outside thinking without announcing aborted reads as retries", () => {
-		const call = fauxToolCall("read", { path: "fixture-notes.md" }, { id: "read-fixture" });
+	it("keeps the plugin dispatch and later worker result outside thinking", () => {
+		const call = fauxToolCall("plugin_note", {}, { id: "note-call" });
+		const { document } = parseHTML(renderChat([
+			...toolStep("read"),
+			assistant("start-note", [call], "toolUse"),
+			{ id: "ack", role: "toolResult", toolCallId: call.id, toolName: call.name, isError: false, timestamp: 3,
+				content: [], details: { dispatched: true, jobId: "job" } },
+			...toolStep("ls"),
+			buildSubagentSteer({ id: "job", kind: "plugin", toolCallId: call.id }, {
+				pluginId: "fixture", toolName: call.name, input: {}, text: "Worker output",
+				outcome: { id: "task", status: "succeeded", result: "Worker output" },
+			}),
+		]));
+		assert.equal(document.querySelectorAll('[data-slot="collapsible-trigger"]').length, 2);
+		assert.ok(document.querySelector('[data-testid="dispatch-card"]'));
+		assert.match(document.querySelector('[data-testid="plugin-worker-card"]')?.textContent ?? "", /Worker output/);
+	});
+
+	for (const toolName of ["read", "plugin_lookup"]) it(`keeps ${toolName} retries visible without announcing aborted calls as retries`, () => {
+		const call = fauxToolCall(toolName, { path: "fixture-notes.md" }, { id: "call-fixture" });
 		const renderFailure = (text: string) => renderChat([
 			{ ...fauxAssistantMessage([{ type: "thinking", thinking: "Looking up notes" }, call], { stopReason: "toolUse" }), id: "first" },
-			{ id: "read-result", role: "toolResult", toolCallId: call.id, toolName: "read",
+			{ id: "result", role: "toolResult", toolCallId: call.id, toolName,
 				content: [{ type: "text", text }], details: null, isError: true, timestamp: 2 },
 		]);
 		const html = renderFailure("Fixture failure");

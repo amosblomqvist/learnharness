@@ -125,15 +125,22 @@ function builtinToolPresentation(part: LhViewPart) {
 	if (!reserved) return;
 	const display = Builtin ? artifactToolDisplay(Builtin, part) : "plain-tool";
 	const Renderer = part.state === "input-streaming" ? LiveToolCard : Builtin ?? null;
-	return { Renderer, display };
+	return { Renderer, display, trace: Builtin === ToolCallCard };
 }
 
-export function transcriptToolDisplay(part: LhViewPart, registrations: PluginSnapshot["toolRenderers"], jobs: React.ContextType<typeof JobsContext>) {
-	if (part.pluginQuestion) return "visible";
+/** Divider rules also count invisible calls as plain. Only actual technical
+ * traces belong inside Thinking, never a renderer, dispatch or retry line. */
+export function transcriptToolPresentation(part: LhViewPart, registrations: PluginSnapshot["toolRenderers"], jobs: React.ContextType<typeof JobsContext>): {
+	display: "plain-tool" | "visible";
+	groupable: boolean;
+} {
+	if (!part.type.startsWith("tool-") || part.pluginQuestion || part.pluginProblem) return { display: "visible", groupable: false };
+	const groupable = isToolState(part.state) && part.state !== "output-error" &&
+		!part.result?.isError && typeof part.errorText !== "string" && !part.background;
 	const builtin = builtinToolPresentation(part);
-	if (builtin) return builtin.display;
+	if (builtin) return { display: builtin.display, groupable: groupable && builtin.trace };
 	const { registration, dispatched } = pluginToolPresentation(part, registrations, jobs);
-	return registration || dispatched ? "visible" : "plain-tool";
+	return registration || dispatched ? { display: "visible", groupable: false } : { display: "plain-tool", groupable };
 }
 
 /** Called by chat's default tool branch AFTER its explicit question/dock

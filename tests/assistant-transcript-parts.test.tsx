@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { createRoot, type Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
-import { ToolPartRenderer } from "../components/plugin-renderers.tsx";
+import { ToolPartRenderer, transcriptToolPresentation } from "../components/plugin-renderers.tsx";
 import { AssistantTranscriptParts } from "../components/assistant-transcript-parts.tsx";
 import type { LhViewPart } from "../src/core/view.ts";
 import { installModalDom } from "./modal-dom.ts";
@@ -27,8 +27,9 @@ async function render(parts: LhViewPart[], activeMarkdownPartId?: string, bounda
 	}
 	await act(async () => {
 		root!.render(<AssistantTranscriptParts parts={parts} activeMarkdownPartId={activeMarkdownPartId}
+			isThinkingTool={index => transcriptToolPresentation(parts[index]!, [], []).groupable}
 			hasStepBoundary={index => index === boundary}
-			renderPart={(part, index) => part.type === "tool-read" || part.type === "tool-ls"
+			renderPart={(part, index) => part.type === "tool-read" || part.type === "tool-ls" || part.type === "tool-lookup"
 				? <ToolPartRenderer key={index} part={part} />
 				: <div key={index} data-part={index}>{part.text ?? part.type}</div>}
 		/>);
@@ -65,6 +66,43 @@ test("one initially closed section contains thoughts and expandable tool details
 	await act(async () => { trigger!.click(); });
 	assert.equal(trigger!.getAttribute("aria-expanded"), "false");
 	assert.equal(section.querySelector("details"), null);
+});
+
+test("a plugin trace stays with the same thought as it streams, runs and completes", async () => {
+	const lookup = { type: "tool-lookup", toolCallId: "lookup-1", input: { subject: "algebra" } };
+	const before = [reasoning("Looking up notes"), step];
+	await render([...before, { ...lookup, state: "input-streaming" }]);
+	const [trigger] = triggers();
+	assert.ok(trigger?.querySelector('[aria-label="Thinking"]'));
+	await render([...before, { ...lookup, state: "input-available" }]);
+	assert.deepEqual(triggers(), [trigger]);
+	assert.equal(document.querySelector("[data-tool]"), null);
+
+	await render([...before, { ...lookup, state: "output-available",
+		result: { isError: false, content: [{ type: "text", text: "Native plugin result" }] } }]);
+	assert.deepEqual(triggers(), [trigger]);
+	assert.doesNotMatch(document.body.textContent ?? "", /Native plugin result/);
+	await act(async () => { trigger!.click(); });
+	assert.match(document.querySelector('details[data-tool="lookup"]')?.textContent ?? "", /algebra.*Native plugin result/s);
+});
+
+test("only generic traces can fold, never a custom UI, assessment or failed tool", () => {
+	const tool = { type: "tool-lookup", state: "output-available" };
+	const registration = { pluginId: "fixture", renderer: { toolName: "lookup", mount() {} } };
+	assert.equal(transcriptToolPresentation(tool, [registration], []).groupable, false);
+	assert.equal(transcriptToolPresentation(tool, [], []).groupable, true, "unregistered tools use the generic card");
+	const exceptions: LhViewPart[] = [
+		{ ...tool, pluginQuestion: { status: "unreadable" } },
+		{ ...tool, pluginProblem: {
+			protocolVersion: 1, problemId: "p", pluginId: "fixture", typeId: "code", label: "Code", contractVersion: 1,
+			input: { statement: "Write f", mode: "composition", modelSolution: "private", payload: {} },
+			problemSchema: { type: "object" }, submissionSchema: { type: "string" }, requiresProcessing: false, requiresSubmissionRefinement: false,
+		} },
+		{ ...tool, state: "output-error" },
+		{ ...tool, result: { content: [], isError: true } },
+		{ ...tool, errorText: "Failed" },
+	];
+	for (const part of exceptions) assert.equal(transcriptToolPresentation(part, [], []).groupable, false, JSON.stringify(part));
 });
 
 test("learner content and visible step boundaries retain their original order", async () => {
