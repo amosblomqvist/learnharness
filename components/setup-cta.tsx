@@ -50,13 +50,14 @@ export function useModelSetup(initialConfigured: boolean) {
 	const [lastConfigured, setLastConfigured] = useState(initialConfigured);
 	const configured = catalog ? savedSlotsConfigured(catalog.slots) : lastConfigured;
 	useEffect(() => { if (catalog) setLastConfigured(savedSlotsConfigured(catalog.slots)); }, [catalog]);
-	return { catalog, configured, zeroKeys: catalog ? !catalog.antigravityDiscoveryNeeded && !catalog.providers.some((p) => p.keyPresent) : false };
+	return { catalog, configured, zeroKeys: catalog ? !catalog.antigravityDiscoveryNeeded && !catalog.codexDiscoveryNeeded && !catalog.providers.some((p) => p.keyPresent) : false };
 }
 
 /** A known unavailable route needs an explicit replacement, never an
  * automatic provider/model substitution. Unknown metadata defers to the
  * server's admission gate instead of declaring a route disconnected. */
 export function selectedModelUnavailable(catalog: ModelCatalogHttpResponse | undefined, selected: string | undefined): boolean {
+	if (catalog?.codexDiscoveryNeeded && selected?.startsWith("codex-cli:")) return false;
 	if (catalog?.antigravityDiscoveryNeeded && selected?.startsWith(`${ANTIGRAVITY_PROVIDER}:`)) return false;
 	return !!catalog && !!selected && !catalog.models.some((m) => `${m.provider}:${m.id}` === selected);
 }
@@ -73,7 +74,7 @@ export function openModelPicker(): void {
  *  leans on). Re-reads on the keys signal. */
 export function useZeroKeys(): boolean {
 	const { catalog } = useModelCatalog();
-	return catalog ? !catalog.antigravityDiscoveryNeeded && !catalog.providers.some((provider) => provider.keyPresent) : false;
+	return catalog ? !catalog.antigravityDiscoveryNeeded && !catalog.codexDiscoveryNeeded && !catalog.providers.some((provider) => provider.keyPresent) : false;
 }
 
 /** The pill itself — the models CTA's chrome and placement, the keys
@@ -102,6 +103,7 @@ export function ZeroKeysPill({ onOpen, inline = false }: { onOpen: () => void; i
  *  belt). Exported for pins. */
 export function strongKeyless(catalog: ModelCatalogHttpResponse | undefined): boolean {
 	const strong = catalog?.slots.strong;
+	if (catalog?.codexDiscoveryNeeded && strong?.model.provider === "codex-cli") return false;
 	if (!strong || (catalog?.antigravityDiscoveryNeeded && strong.model.provider === ANTIGRAVITY_PROVIDER)) return false;
 	return !catalog.providers.some((p) => p.id === strong.model.provider && p.keyPresent);
 }

@@ -1,3 +1,4 @@
+import { codexAvailable, codexInstalled, codexDiscoveryNeeded, codexCatalogError, discoverCodex } from "./local-cli.ts";
 /**
  * The model catalog's server surface (model-control wave, 2026-09-12;
  * federated since the model-slots wave, 2026-09-20): pi-ai's catalog for
@@ -34,9 +35,11 @@ export async function refreshConnectionCatalog(provider?: string, { notifyCatalo
 		// AGY discovery can cold-start slowly. Only an explicit native admission
 		// or its dedicated status route waits for it, never the shared picker.
 		provider === ANTIGRAVITY_PROVIDER ? refreshAntigravityCatalog() : Promise.resolve(),
+		provider === "codex-cli" && codexInstalled() ? discoverCodex() : Promise.resolve(),
 	]);
 }
 function connectionModel(provider: string, id: string): Model<Api> | undefined {
+	if (provider === "codex-cli" && !codexAvailable()) return undefined;
 	if (provider === CLAUDE_CODE_PROVIDER && !claudeCodeAvailable()) return undefined;
 	if (provider === ANTIGRAVITY_PROVIDER) return antigravityAvailable() ? antigravityModel(id) : undefined;
 	return provider === "chatgpt" ? chatGPTModel(id) : nativeSubscriptionId(provider) ? nativeSubscriptionModel(provider, id) : piModels().getModel(provider, id);
@@ -165,6 +168,7 @@ export function catalogProviders(): CatalogProvider[] {
 	})).concat([
 		{ id: "chatgpt", envVar: "", keyPresent: chatGPTConnected() },
 		{ id: CLAUDE_CODE_PROVIDER, envVar: "", keyPresent: claudeCodeAvailable() },
+		{ id: "codex-cli", envVar: "", keyPresent: codexAvailable() },
 		{ id: ANTIGRAVITY_PROVIDER, envVar: "", keyPresent: antigravityAvailable() },
 		...NATIVE_SUBSCRIPTIONS.map((p) => ({ id: p.logicalId, envVar: "", keyPresent: nativeSubscriptionConnected(p.providerId) })),
 		// The custom endpoint: a row only when usable (base URL set). keyPresent
@@ -191,14 +195,14 @@ export function toModelDto(model: Model<Api>): ModelDto {
 		reasoning: model.reasoning,
 		input: [...model.input],
 		supportedLevels: getSupportedThinkingLevels(model),
-		cost: model.provider === CLAUDE_CODE_PROVIDER || model.provider === ANTIGRAVITY_PROVIDER || model.provider === CUSTOM_PROVIDER.id ? null : {
+		cost: model.provider === "codex-cli" || model.provider === CLAUDE_CODE_PROVIDER || model.provider === ANTIGRAVITY_PROVIDER || model.provider === CUSTOM_PROVIDER.id ? null : {
 			input: model.cost.input,
 			output: model.cost.output,
 			cacheRead: model.cost.cacheRead,
 			cacheWrite: model.cost.cacheWrite,
 		},
-		contextWindow: model.provider === CLAUDE_CODE_PROVIDER || model.provider === ANTIGRAVITY_PROVIDER ? null : model.contextWindow,
-		maxTokens: model.provider === CLAUDE_CODE_PROVIDER || model.provider === ANTIGRAVITY_PROVIDER ? null : model.maxTokens,
+		contextWindow: model.provider === "codex-cli" || model.provider === CLAUDE_CODE_PROVIDER || model.provider === ANTIGRAVITY_PROVIDER ? null : model.contextWindow,
+		maxTokens: model.provider === "codex-cli" || model.provider === CLAUDE_CODE_PROVIDER || model.provider === ANTIGRAVITY_PROVIDER ? null : model.maxTokens,
 	};
 }
 
@@ -214,7 +218,7 @@ export function catalogContextLimits(): Map<string, number> {
 	const keyed = keyedProviderIds();
 	const index = new Map<string, number>();
 	for (const provider of piModels().getProviders()) {
-		if (!keyed.has(provider.id) || provider.id === CLAUDE_CODE_PROVIDER || provider.id === ANTIGRAVITY_PROVIDER) continue;
+		if (!keyed.has(provider.id) || provider.id === "codex-cli" || provider.id === CLAUDE_CODE_PROVIDER || provider.id === ANTIGRAVITY_PROVIDER) continue;
 		for (const model of piModels().getModels(provider.id)) {
 			index.set(`${provider.id}:${model.id}`, model.contextWindow);
 		}
@@ -253,8 +257,9 @@ export function modelCatalogHttp(): ModelCatalogHttpResponse {
 	return {
 		...catalog,
 		...(antigravityDiscoveryNeeded() ? { antigravityDiscoveryNeeded: true } : {}),
+		...(codexDiscoveryNeeded() ? { codexDiscoveryNeeded: true } : {}),
 		providers: catalog.providers.map((provider) => {
-			const error = provider.id === "chatgpt" ? catalogError : provider.id === ANTIGRAVITY_PROVIDER ? antigravityCatalogError() : undefined;
+			const error = provider.id === "codex-cli" ? codexCatalogError() : provider.id === "chatgpt" ? catalogError : provider.id === ANTIGRAVITY_PROVIDER ? antigravityCatalogError() : undefined;
 			return error ? { ...provider, catalogError: error } : provider;
 		}),
 	};

@@ -197,13 +197,15 @@ export const extraction = createExtractionPipeline({
 		const chatGPT = providers.includes("chatgpt");
 		const native = providers.find((provider) => provider !== "chatgpt" && isSubscriptionProvider(provider));
 		const antigravity = providers.includes(ANTIGRAVITY_PROVIDER);
-		if (!chatGPT && !native && !antigravity) return undefined;
+		const codex = providers.includes("codex-cli");
+		if (!chatGPT && !native && !antigravity && !codex) return undefined;
 		// Native subscription IDs share one snapshot transport. Refresh only
 		// the selected transports; AGY has its own on-demand local discovery.
 		return Promise.all([
 			...(chatGPT ? [refreshConnectionCatalog("chatgpt")] : []),
 			...(native ? [refreshConnectionCatalog(native)] : []),
 			...(antigravity ? [refreshConnectionCatalog(ANTIGRAVITY_PROVIDER)] : []),
+			...(codex ? [refreshConnectionCatalog("codex-cli")] : []),
 		]).then(() => undefined);
 	},
 	// BYOK (owner, 2026-09-22): the extraction stages resolve the chain —

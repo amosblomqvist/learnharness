@@ -1,3 +1,6 @@
+import { codexAvailable } from "./local-cli.ts";
+import { configureLocalCliOptions } from "../agent/local-cli-options.ts";
+import { settingsStore as cliSettingsStore } from "../store/settings.ts";
 /**
  * The auth/keys composition (auth-keys wave, 2026-09-19): the server-side
  * key manager behind GET/PUT/DELETE /api/keys.
@@ -203,6 +206,7 @@ export function providerKeyPresent(provider: string): boolean {
 	// Native CLI availability is checked at admission, not in running loops.
 	// Claude Code uses installation/opt-in; Antigravity also requires a
 	// discovered model list. Neither constitutes a quota/billing verdict.
+	if (provider === "codex-cli") return codexAvailable();
 	if (provider === CLAUDE_CODE_PROVIDER) return claudeCodeAvailable();
 	if (provider === ANTIGRAVITY_PROVIDER) return antigravityAvailable();
 	if (isSubscriptionProvider(provider)) return subscriptionConnected(provider);
@@ -251,3 +255,5 @@ export function deleteKey(id: string): AuthKeyStatus {
 // imported by every route/handler path that touches keys).
 initAuthEnv();
 installCustomProviderSource();
+
+configureLocalCliOptions(id => cliSettingsStore.readSettings()?.localCli?.[id] ?? {});

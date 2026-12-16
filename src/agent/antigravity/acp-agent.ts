@@ -1,3 +1,6 @@
+import type { LocalCliOptions } from "../../core/local-cli.ts";
+import { localCliOptions } from "../local-cli-options.ts";
+import { prepareAntigravityArgs } from "./local-options.ts";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, rm } from "node:fs/promises";
@@ -97,6 +100,7 @@ interface LiveAcpChatSession {
 	thinkingLevel: ThinkingLevel;
 	systemPrompt: string;
 	toolSignature: string;
+	cliOptions?: LocalCliOptions;
 	invalidated?: boolean;
 	cleanup(): Promise<boolean>;
 }
@@ -104,7 +108,7 @@ interface LiveAcpChatSession {
 type PendingQuestion = { toolCallId: string; tool: string };
 /** Host-only proof for the managed plugin input tool contract. */
 export type AcpPendingExternalInput = { toolCallId: string; toolName: string };
-type ResumeConfig = Pick<LiveAcpChatSession, "modelId" | "thinkingLevel" | "systemPrompt" | "toolSignature"> & { cwd: string };
+type ResumeConfig = Pick<LiveAcpChatSession, "modelId" | "thinkingLevel" | "systemPrompt" | "toolSignature" | "cliOptions"> & { cwd: string };
 interface ResumeCandidate extends ResumeConfig {
 	/** Stable host resume identity; in-memory ownership is still the map key. */
 	resumeOwner?: string;
@@ -196,8 +200,8 @@ function resumeScratchCwd(owner: string): string {
 	const scratchId = createHash("sha256").update(JSON.stringify([PATHS.data, owner])).digest("hex");
 	return join(tmpdir(), `lh-agy-acp-${scratchId}`);
 }
-function resumeBinding(chatId: string, sessionId: string, config: Pick<ResumeConfig, "cwd" | "modelId" | "thinkingLevel">, messages: readonly AgentMessage[], promptHash: string, toolsHash: string, annotations: readonly unknown[]): string {
-	return hash({ version: annotations.length ? 4 : 3, chatId, sessionId, cwd: config.cwd, model: config.modelId, thinking: config.thinkingLevel, promptHash, toolsHash, messageCount: canonicalMessages(messages).length, messages: nativeProjection(messages), ...(annotations.length ? { annotations } : {}) });
+function resumeBinding(chatId: string, sessionId: string, config: Pick<ResumeConfig, "cwd" | "modelId" | "thinkingLevel" | "cliOptions">, messages: readonly AgentMessage[], promptHash: string, toolsHash: string, annotations: readonly unknown[]): string {
+	return hash({ version: annotations.length ? 4 : 3, chatId, sessionId, cwd: config.cwd, model: config.modelId, thinking: config.thinkingLevel, promptHash, toolsHash, cli: config.cliOptions ?? localCliOptions("antigravity"), messageCount: canonicalMessages(messages).length, messages: nativeProjection(messages), ...(annotations.length ? { annotations } : {}) });
 }
 function projectionFingerprint(chatId: string, sessionId: string, config: ResumeConfig, messages: readonly AgentMessage[]): string {
 	const promptHash = hash(config.systemPrompt), toolsHash = hash(config.toolSignature);
@@ -640,6 +644,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			const resumeOwner = opts.resumeOwner ?? chatId;
 			await applyPreparation();
 			const tools = state.tools;
+			const cli = localCliOptions("antigravity");
 			const externalNames = (opts.externalInputToolNames ?? []).filter(name => tools.some(tool => tool.name === name) && !(QUESTION_TOOLS as readonly string[]).includes(name));
 			const annotatedNames = (opts.annotatedQuestionToolNames ?? []).filter(name => tools.some(tool => tool.name === name) && !(QUESTION_TOOLS as readonly string[]).includes(name) && !externalNames.includes(name));
 			const toolSignature = JSON.stringify(tools.map(t => ({ name: t.name, description: t.description, parameters: t.parameters, outputSchema: t.outputSchema })));
@@ -648,7 +653,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			// reused from disk: an existing directory (including a symlink or
 			// crash remnant) causes exclusive mkdir to fail closed.
 			const tempDir = resumeScratchCwd(resumeOwner ?? randomUUID());
-			const config = { modelId: model.id, thinkingLevel: level, systemPrompt, toolSignature, cwd: tempDir };
+			const config = { modelId: model.id, thinkingLevel: level, systemPrompt, toolSignature, cwd: tempDir, cliOptions: cli };
 			const canonical = canonicalMessages(state.messages);
 			const handoff = opts.historyHandoff;
 			if (handoff && (!chatId || !opts.invalidateResume || !Number.isSafeInteger(handoff.inputStart) || handoff.inputStart < 0 || handoff.inputStart > canonical.length)) throw new Error("Antigravity history handoff requires a durable owner and exact input boundary");
@@ -802,7 +807,8 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 						invalidate(durableAnswerAccepted);
 						mutationStarted = true;
 					}
-					const child = runAcp([...ACP_ARGS], { cwd: tempDir, env });
+					const args = await prepareAntigravityArgs(tempDir, cli);
+					const child = runAcp(args, { cwd: tempDir, env });
 					if (!child) throw new Error(AntigravityError.NotInstalled);
 					client = new AcpClient(child, undefined, runAcp === defaultRunAcp && process.platform !== "win32");
 					const initialized = await client.request<{ agentCapabilities?: { mcpCapabilities?: { http?: boolean }; sessionCapabilities?: { resume?: object; close?: object } } }>("initialize", { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: packageMetadata.name, version: packageMetadata.version } }, { signal, timeoutMs: 90_000 });
@@ -813,7 +819,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					if (chatId && !canCloseSession) throw new Error("Antigravity does not advertise native session close required for resume");
 					// AGY defaults to lazy MCP discovery; request only our configured
 					// server eagerly on both new and resume, not global eager loading.
-					const setup = { cwd: tempDir, mcpServers: mcp ? [mcp.mcpServer] : [], ...(systemPrompt || mcp ? { _meta: { antigravity: { ...(systemPrompt ? { systemPrompt: { append: systemPrompt } } : {}), ...(mcp ? { eagerMcpServers: [ACP_MCP_SERVER_NAME] } : {}) } } } : {}) };
+					const setup = { cwd: cli.nativeTools && cli.cwd ? cli.cwd : tempDir, mcpServers: mcp ? [mcp.mcpServer] : [], ...(systemPrompt || mcp ? { _meta: { antigravity: { ...(systemPrompt ? { systemPrompt: { append: systemPrompt } } : {}), ...(mcp ? { eagerMcpServers: [ACP_MCP_SERVER_NAME] } : {}) } } } : {}) };
 					let created: { sessionId?: string };
 					if (target) {
 						// Resume restores native history and reconnects the current MCP
@@ -832,6 +838,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					if (typeof created?.sessionId !== "string" || !created.sessionId) throw new Error("agy acp returned no session id");
 					if (chatId && (created.sessionId.length > 1024 || /[\u0000-\u001f\u007f]/.test(created.sessionId))) throw new Error("agy acp returned an invalid session id");
 					await selectAntigravityModel(client, created, model.id, level, { signal });
+					if (cli.nativeTools && cli.permissionMode && cli.permissionMode !== "default") await client.request("session/set_mode", { sessionId: created.sessionId, modeId: cli.permissionMode === "acceptEdits" ? "accept-edits" : cli.permissionMode }, { signal });
 					// A fresh native setup must complete authenticated discovery of
 					// this run's exact registry before any prompt can be admitted.
 					await mcp?.waitForToolList(signal);

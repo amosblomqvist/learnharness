@@ -1,3 +1,5 @@
+import { localCliOptions } from "../local-cli-options.ts";
+import type { LocalCliOptions } from "../../core/local-cli.ts";
 import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -86,6 +88,7 @@ type ClaudeArgsInput = {
 	systemPromptFile: string;
 	mcpConfigFile: string;
 	allowedTools: string[];
+	cli?: LocalCliOptions;
 };
 
 export function toClaudeArgs(input: ClaudeArgsInput): string[] {
@@ -104,7 +107,8 @@ export function toClaudeArgs(input: ClaudeArgsInput): string[] {
 		"--system-prompt-file",
 		input.systemPromptFile,
 		"--tools",
-		"",
+		input.cli?.nativeTools ? "default" : "",
+		...(input.cli?.nativeTools ? ["--permission-mode", input.cli.permissionMode ?? "default", ...(input.cli.additionalDirectories ?? []).flatMap(dir => ["--add-dir", dir])] : []),
 		"--strict-mcp-config",
 		"--mcp-config",
 		input.mcpConfigFile,
@@ -185,6 +189,7 @@ class ClaudeTurn {
 	skippedBareCall = false;
 	/** The current message called a harness tool with input that is not JSON; the CLI rejects that call itself. */
 	skippedUnparsedCall = false;
+	skippedNativeCall = false;
 	/** The CLI abandoned the last message and has not started its retry yet. */
 	awaitingRetry = false;
 	started = false;
@@ -194,6 +199,7 @@ class ClaudeTurn {
 		private readonly stream: AssistantMessageEventStream,
 		model: Model<Api>,
 		private readonly harnessToolNames: ReadonlySet<string>,
+		private readonly nativeTools = false,
 	) {
 		this.output = createOutput(model);
 	}
@@ -213,6 +219,7 @@ class ClaudeTurn {
 				this.messageOpen = true;
 				this.skippedBareCall = false;
 				this.skippedUnparsedCall = false;
+				this.skippedNativeCall = false;
 				this.awaitingRetry = false;
 				this.refusalDetails = undefined;
 				this.messageStart = {
@@ -399,6 +406,7 @@ class ClaudeTurn {
 						if (block.name === SEND_TO_USER_TOOL) this.rejectedSendToUser = "bare-name";
 						return;
 					}
+					if (this.nativeTools) { this.skippedNativeCall = true; return; } // Native execution stays inside the explicitly enabled CLI policy.
 					this.fail("claude CLI emitted an unsupported native tool call", "error");
 					return;
 				}
@@ -734,7 +742,7 @@ class ClaudeProcess implements LiveProcess {
 		if (event.type === "messageStop" && this.turn.waitingForAdmission) {
 			const intents = this.turn.getIntents();
 			// Only calls the CLI rejects itself: keep the turn open for the CLI's next message.
-			if (intents.length === 0 && (this.turn.skippedBareCall || this.turn.skippedUnparsedCall)) return;
+			if (intents.length === 0 && (this.turn.skippedBareCall || this.turn.skippedUnparsedCall || this.turn.skippedNativeCall)) return;
 			if (intents.length === 0 || new Set(intents.map((call) => call.id)).size !== intents.length) {
 				this.fail("claude CLI emitted an invalid tool batch");
 				return;
@@ -803,6 +811,7 @@ async function startProcess(
 	owner: symbol,
 	configuration: unknown,
 	env: NodeJS.ProcessEnv,
+	cli: LocalCliOptions,
 ): Promise<void> {
 	if (options?.signal?.aborted) { turn.fail(ABORT_MESSAGE, "aborted"); return; }
 	const input = toClaudeInput(context.messages);
@@ -833,8 +842,9 @@ async function startProcess(
 			systemPromptFile: files.systemPromptFile,
 			mcpConfigFile: files.mcpConfigFile,
 			allowedTools: bridge.allowedTools,
+			cli,
 		});
-		child = await runClaude(args, { cwd: files.cwd, env, signal: options?.signal });
+		child = await runClaude(args, { cwd: cli.nativeTools && cli.cwd ? cli.cwd : files.cwd, env, signal: options?.signal });
 	} catch (error) {
 		await removeTurnResources(bridge, files);
 		throw error;
@@ -854,14 +864,15 @@ export function createClaudeCodeStreamFunction(runClaude: RunClaude): StreamFunc
 	const owner = Symbol("claude-code stream owner");
 	return (model, context, options) => {
 		const stream = createAssistantMessageEventStream();
-		const turn = new ClaudeTurn(stream, model, new Set(getCurrentTools(context.messages).map((tool) => tool.name)));
+		const cli = localCliOptions("claude-code");
+		const turn = new ClaudeTurn(stream, model, new Set(getCurrentTools(context.messages).map((tool) => tool.name)), cli.nativeTools === true);
 
 		const env = toClaudeEnv();
 		// An existing child must not retain stale authentication/routing after env changes.
-		const configuration = { request: configurationForReuse(model, context, toEffort(options?.reasoning)), env };
+		const configuration = { request: configurationForReuse(model, context, toEffort(options?.reasoning)), env, cli };
 		if (continueLiveProcess(turn, owner, options?.sessionId, configuration, context.messages, options?.signal)) return stream;
 
-		startProcess(runClaude, turn, model, context, options, owner, configuration, env).catch((error: unknown) => {
+		startProcess(runClaude, turn, model, context, options, owner, configuration, env, cli).catch((error: unknown) => {
 			console.error("claude CLI turn failed:", error);
 			turn.fail(options?.signal?.aborted ? ABORT_MESSAGE : error instanceof ClaudeLaunchError ? error.message : START_FAILED_MESSAGE, options?.signal?.aborted ? "aborted" : "error");
 		});

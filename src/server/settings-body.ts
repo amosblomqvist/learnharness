@@ -1,3 +1,4 @@
+import { parseLocalCliSettings } from "../core/local-cli.ts";
 /**
  * The shared settings-PUT body parsers — one seam per settings surface.
  * Extracted verbatim from the per-chat route (default-settings wave,
@@ -544,6 +545,8 @@ export const SETTINGS_SECTIONS = {
 	dictation: parseDictationSettingsBody,
 	claudeCode: parseClaudeCodeSettingsBody,
 	antigravity: parseAntigravitySettingsBody,
+	codexCli: parseClaudeCodeSettingsBody,
+	localCli: parseLocalCliSettings,
 } as const;
 
 export type SettingsSectionName = keyof typeof SETTINGS_SECTIONS;

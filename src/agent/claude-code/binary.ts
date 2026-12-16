@@ -1,3 +1,4 @@
+import { localCliOptions } from "../local-cli-options.ts";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -122,9 +123,11 @@ function getClaudeLookup(): BinaryLookup {
 }
 
 export function getClaudeBinaryCandidates(): IterableIterator<string> {
+	const explicit = localCliOptions("claude-code").executable;
+	if (explicit) return (isExecutableFile(explicit) ? [explicit] : [])[Symbol.iterator]();
 	return iterateClaudeBinaries(getClaudeLookup());
 }
 
 export function getClaudeBinary(): string | null {
-	return resolveClaudeBinary(getClaudeLookup());
+	return getClaudeBinaryCandidates().next().value ?? null;
 }

@@ -38,7 +38,7 @@ export const SIDE_CONTEXT_BUDGET_ERROR = "New side-chat exchanges exceed the sel
  * recognizable local pre-dispatch failures, but never through a real response
  * without metadata or a compaction boundary. This does not change UI statistics. */
 export function sideContextWindow(messages: readonly LhMessage[], selected: { provider: string; id: string }, catalogWindow: number | undefined, retry: boolean): number | undefined {
-	if (selected.provider !== CLAUDE_CODE_PROVIDER && selected.provider !== ANTIGRAVITY_PROVIDER) return catalogWindow;
+	if (selected.provider !== CLAUDE_CODE_PROVIDER && selected.provider !== ANTIGRAVITY_PROVIDER && selected.provider !== "codex-cli") return catalogWindow;
 	const report = cliContextWindowOf(retry ? messages.filter((message) => !isLocalSideBudgetFailure(message, selected.provider, selected.id)) : messages);
 	return report?.model === `${selected.provider}:${selected.id}` ? report.tokens : undefined;
 }
@@ -47,7 +47,7 @@ export function sideContextWindow(messages: readonly LhMessage[], selected: { pr
  * exact SDK failure shape, identity, empty output and ALL zero usage; a matching
  * error string alone must not erase a potentially real provider response. */
 function isLocalSideBudgetFailure(message: LhMessage, provider: string, model: string): boolean {
-	const expectedApi = provider === ANTIGRAVITY_PROVIDER ? ANTIGRAVITY_API : CLAUDE_CODE_API;
+	const expectedApi = provider === "codex-cli" ? "codex-app-server" : provider === ANTIGRAVITY_PROVIDER ? ANTIGRAVITY_API : CLAUDE_CODE_API;
 	if (message.role !== "assistant" || message.provider !== provider || message.api !== expectedApi || message.model !== model ||
 		message.stopReason !== "error" || message.errorMessage !== SIDE_CONTEXT_BUDGET_ERROR || message.responseId !== undefined || message.cliContextWindow !== undefined ||
 		!message.content.every((block) => block.type === "text" && block.text === "")) return false;

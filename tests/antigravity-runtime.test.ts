@@ -273,8 +273,8 @@ test("native session resume requires a durable, exact synchronized projection an
 		assert.match(reference.fingerprint, /^v3:[a-f0-9]{64}:[a-f0-9]{64}:[a-f0-9]{64}$/);
 		const [, promptHash, toolsHash] = reference.fingerprint.split(":");
 		const messages = toLlmMessages(saved).map(message => { if (message.role !== "assistant") return message; const { usage: _usage, ...rest } = message; return rest; });
-		const encoded = JSON.stringify({ version: 3, chatId, sessionId: reference.sessionId, cwd: fixture.observed.find(request => request.method === "session/new")!.params!.cwd, model: model.id, thinking: "off", promptHash, toolsHash, messageCount: saved.length, messages }, (_key, entry) => entry && typeof entry === "object" && !Array.isArray(entry) ? Object.fromEntries(Object.keys(entry).sort().map(key => [key, entry[key]])) : entry);
-		assert.equal(reference.fingerprint, `v3:${promptHash}:${toolsHash}:${createHash("sha256").update(encoded).digest("hex")}`, "ordinary v3 binding bytes are unchanged by annotated v4 support");
+		const encoded = JSON.stringify({ version: 3, chatId, sessionId: reference.sessionId, cwd: fixture.observed.find(request => request.method === "session/new")!.params!.cwd, model: model.id, thinking: "off", promptHash, toolsHash, cli: {}, messageCount: saved.length, messages }, (_key, entry) => entry && typeof entry === "object" && !Array.isArray(entry) ? Object.fromEntries(Object.keys(entry).sort().map(key => [key, entry[key]])) : entry);
+		assert.equal(reference.fingerprint, `v3:${promptHash}:${toolsHash}:${createHash("sha256").update(encoded).digest("hex")}`, "resume binding includes the local CLI permission configuration");
 		const assistant = saved.at(-1) as { cliContextUsed?: number; cliContextWindow?: number };
 		assert.equal(assistant.cliContextUsed, 120);
 		assert.equal(assistant.cliContextWindow, 1000);

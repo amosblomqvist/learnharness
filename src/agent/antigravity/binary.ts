@@ -1,3 +1,4 @@
+import { localCliOptions } from "../local-cli-options.ts";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -82,6 +83,8 @@ function isExecutableFile(filePath: string): boolean {
 }
 
 export function getAntigravityBinary(): string | null {
+	const explicit = localCliOptions("antigravity").executable;
+	if (explicit) return isExecutableFile(explicit) ? explicit : null;
 	return resolveAntigravityBinary({
 		env: process.env,
 		platform: process.platform,

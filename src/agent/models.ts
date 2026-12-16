@@ -1,3 +1,5 @@
+import { createCodexProvider } from "./codex/provider.ts";
+import { streamCodex } from "./codex/stream.ts";
 import {
 	clampThinkingLevel,
 	createModels,
@@ -122,6 +124,7 @@ export function piModels() {
 				: provider));
 		}
 		collection.setProvider(createClaudeCodeProvider(streamClaudeCode));
+		collection.setProvider(createCodexProvider(streamCodex));
 	}
 	providerSource?.sync(collection);
 	return collection;
