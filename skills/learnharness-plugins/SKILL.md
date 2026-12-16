@@ -83,10 +83,19 @@ for exact name, path and archive limits. Before publishing:
    future releases. To update, keep the same repo and ID, bump the version and publish
    a new matching tag, release and ZIP rather than replacing old bytes.
 
-When enabled, discovery runs daily and selects at most one eligible release per repo
-per run, so intermediate releases may be skipped. A Browse listing requires passing
-static checks and maintainer approval after a limited screen of the exact ZIP. Listing
-is not endorsement; neither listing nor timing is guaranteed.
+When enabled, first-time topic discovery runs daily and selects at most one eligible
+release per repo per run. A first Browse listing requires passing static checks and
+maintainer approval after a limited screen of the exact ZIP. Listing is not endorsement;
+neither listing nor timing is guaranteed.
+
+A separate hourly check, when enabled, can list an eligible newer stable release
+without another human screen. It requires the same reviewed numeric GitHub repository
+and owner IDs, the same manifest ID, and the same static checks (README optional).
+Older compatible releases remain listed; not every intermediate version is checked.
+Changed or missing reviewed tags/ZIPs and transfers block this path; archiving or
+removing the discovery topic can pause it. Catalog listing does not install an update:
+**Update now** or opt-in **Automatic updates** can stage an eligible version. The app
+verifies it and applies it at a permitted cold start, keeping plugin data.
 
 Publishing is separate from preparing and testing. Get the author’s explicit approval
 before taking release actions, including pushing a release tag.

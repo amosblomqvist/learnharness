@@ -316,21 +316,37 @@ at install time.
 
 ### What happens next
 
-When enabled, catalog discovery runs daily and selects at most one eligible release
-per repository per run. Intermediate releases may be skipped. Static checks verify the
-exact ZIP against GitHub's asset SHA-256 and check the archive, identity, version and
-built entries without building or running the plugin. A maintainer screens those exact
-bytes for signs of malicious behavior or a seriously broken plugin. This is a limited
-screen, not a security endorsement or a sandbox.
+**First-time listings.** When enabled, topic discovery runs daily and selects at most
+one eligible release per repository per run, so intermediate releases may be skipped.
+Static checks verify the exact ZIP against GitHub's asset SHA-256 and check the archive,
+manifest identity, version and built entries without building or running the plugin.
+A first listing requires maintainer approval after a limited screen of those exact
+bytes for signs of malicious behavior or a seriously broken plugin. Listing is not a
+security endorsement or a sandbox. The schedule does not guarantee a listing or its timing.
 
-Each listed release must pass the checks and be approved separately before it can appear
-in **Settings → Community plugins → Browse** (with Restricted mode off). The discovery
-schedule does not guarantee listing or when it will happen. The app offers the highest
-compatible listed release, verifies its ZIP again and leaves a new installation disabled.
+**New releases for listed plugins.** When enabled, a separate hourly check can list
+an eligible newer stable release without another human screen. It checks the highest
+newer stable version, not every intermediate release. The GitHub repository and owner
+must match their previously reviewed numeric IDs, and the manifest must keep the same
+plugin ID. Listings without a reviewed identity binding are not enrolled automatically.
+The same static package checks apply, along with checks on the README from the tagged
+commit if available. A README is optional. The hourly schedule does not guarantee that
+a release will be listed. Adding a new version keeps older compatible versions listed
+and does not require an app release.
 
-For an update, keep the same repository and plugin ID, bump the manifest `version`,
-and build, preflight and publish a new matching tag, release and ZIP. Do not move an
-existing tag or replace its asset. A new app release is not required. For an unchanged
+Keep the same repository and plugin ID, bump manifest `version`, and build, preflight
+and publish a new matching tag, release and ZIP. Don't move or delete the tag for the
+reviewed release or replace its ZIP: missing or changed tag or ZIP evidence blocks
+automatic listing of updates. A change of repository or owner identity (such as a
+transfer) also blocks it. The catalog does not adopt changed reviewed evidence or
+identity without maintainer review. Restoring the reviewed tag to its original commit
+and restoring the exact ZIP can make that evidence valid again. Archiving the repo,
+or removing the topic from a repo discovered by topic, pauses automatic listings while
+that condition lasts.
+
+**Installing and updating in the app.** With Restricted mode off, users can find listed plugins in
+**Settings → Community plugins → Browse**. The app offers the highest compatible listed
+release, verifies its ZIP again and leaves a new installation disabled. For an unchanged
 catalog install, **Update now** or the per-plugin, opt-in **Automatic updates** setting
 can stage a newer listed compatible release. On a subsequent permitted cold start, the
 app applies it only if that exact release is still listed and the old build and staged

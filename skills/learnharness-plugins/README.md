@@ -19,8 +19,9 @@ configured connection and may incur cost when explicitly run.
 
 Start with [the skill instructions](SKILL.md), then the authoring guide's documentation
 map. It links the complete API reference, task guides and source-example reading routes.
-The skill's release checklist links to the full ZIP preflight and Community catalog
-**plugin** discovery guide.
+The skill's release checklist links to the full ZIP preflight guide and explains
+first-time Community catalog discovery and how newer releases of listed plugins can
+be listed automatically.
 
 To make this **skill** discoverable by your coding agent, put the **whole folder** in your
 coding agent's supported skills directory, following that agent's documentation.
