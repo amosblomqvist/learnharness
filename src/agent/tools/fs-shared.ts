@@ -384,5 +384,8 @@ export async function isBinaryFile(filePath: string): Promise<boolean> {
 /** pi's GREP_MAX_LINE_LENGTH line truncation (no mid-word care, hard cap). */
 export function truncateGrepLine(line: string): { text: string; wasTruncated: boolean } {
 	if (line.length <= GREP_MAX_LINE_LENGTH) return { text: line, wasTruncated: false };
-	return { text: `${line.slice(0, GREP_MAX_LINE_LENGTH)}… [truncated]`, wasTruncated: true };
+	// Keep the UTF-16 cap, but never leave half a surrogate pair before the ellipsis.
+	let end = GREP_MAX_LINE_LENGTH;
+	if (line.codePointAt(end - 1)! > 0xffff) end--;
+	return { text: `${line.slice(0, end)}… [truncated]`, wasTruncated: true };
 }
