@@ -24,6 +24,8 @@ export type KeyAction =
 	| "open-model-picker"
 	| "cycle-thinking"
 	| "toggle-sidebar"
+	| "toggle-right-panel"
+	| "close-right-panel-tab"
 	| "sessions-search"
 	| "jump-graph"
 	| "new-session"
@@ -42,9 +44,9 @@ export type KeyAction =
 	| "toggle-agent-thinking"
 	| "toggle-question-thread";
 
-/** Where the cheat sheet groups an action (display only — dispatch is
- *  global; a seam that isn't mounted simply no-ops). */
-export type KeyScope = "global" | "chat" | "graph";
+/** Where Settings and the cheat sheet group an action. The dispatcher and
+ *  mounted surfaces enforce each action's runtime scope. */
+export type KeyScope = "global" | "chat" | "graph" | "right-panel";
 
 export interface KeyActionDef {
 	id: KeyAction;
@@ -65,6 +67,8 @@ export const KEYBOARD_ACTIONS: readonly KeyActionDef[] = [
 	{ id: "open-model-picker", label: "Model selector", scope: "global", binding: "mod+k" },
 	{ id: "cycle-thinking", label: "Cycle thinking level", scope: "global", binding: "shift+tab" },
 	{ id: "toggle-sidebar", label: "Toggle sessions sidebar", scope: "global", binding: "mod+b" },
+	{ id: "toggle-right-panel", label: "Toggle right panel", scope: "global", binding: "mod+shift+b" },
+	{ id: "close-right-panel-tab", label: "Close right panel tab", scope: "right-panel", binding: "mod+w" },
 	{ id: "sessions-search", label: "Search sessions", scope: "global", binding: "mod+shift+f" },
 	// (The Alt+↑/↓/↵ session cycle was RETIRED, owner 2026-10-10: barely
 	// used, felt laggy. Session navigation lives IN the search now — ↑/↓

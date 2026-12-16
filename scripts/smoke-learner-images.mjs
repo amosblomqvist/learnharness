@@ -1,5 +1,6 @@
 /** Offline synthetic browser smoke: shared snapshots, cards, fullscreen and downloads.
  * No inference, private files or ambient credentials; fresh HOME/data/browser profile.
+ * Set LH_MEDIA_SCREENSHOTS_DIR to capture optional expanded-media screenshots.
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -63,11 +64,16 @@ for (const [name, width, height] of [["portrait", 600, 1600], ["landscape", 1600
 	const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><image href="learner-image" width="${width}" height="${height}"/><circle cx="${width / 2}" cy="${height / 2}" r="40" stroke="red" stroke-width="16" fill="none"/></svg>`;
 	messages.push({ id: `steer_${name}`, role: "custom", customType: "subagent-steer", content: "Figure delivered.", display: true, details: { jobId: `job_${name}`, kind: "visual", toolCallId: name, result: { svg, image: { path: source, snapshotId: id } } }, timestamp: 4 });
 }
-messages.push(assistant("finished", [{ type: "text", text: "The annotated image and ordinary figure are already displayed." }]));
+const submitted = Object.values(imageSnapshots).find(image => image.width === 600);
+messages.push({ id: 'submitted', role: 'user', timestamp: 5, content: [
+	{ type: 'text', text: 'Here is an example image.' }, { type: 'image', mimeType: submitted.mimeType, data: submitted.data },
+] });
+messages.push(assistant("finished", [{ type: "text", text: "The annotated image and ordinary figure are already displayed.\n\n```mermaid\ngraph TD\n  A[Input] --> B[Measure]\n  B --> C[Result]\n```" }]));
 const chatId = "chat_synthetic_images";
 fs.writeFileSync(path.join(data, "chats", `${chatId}.json`), JSON.stringify({ id: chatId, title: "Synthetic learner images", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), messages, imageSnapshots }));
 const listener = net.createServer(); listener.listen(0, "127.0.0.1"); await once(listener, "listening");
 const port = listener.address().port; await new Promise(resolve => listener.close(resolve));
+assert.ok(port !== 3000 && port !== 3100 && (port < 3102 || port > 3109), "Smoke must stay off reserved app ports");
 const origin = `http://127.0.0.1:${port}`;
 const env = { PATH: process.env.PATH, HOME: home, TMPDIR: home, LH_DATA_DIR: data, LH_AUTH_FILE: path.join(home, "auth.json"), NODE_ENV: "development", NEXT_TELEMETRY_DISABLED: "1", NEXT_FONT_GOOGLE_MOCKED_RESPONSES: path.join(home, "fonts.cjs") };
 const server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "dev", "--hostname", "127.0.0.1", "--port", String(port)], { cwd: root, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
@@ -89,7 +95,9 @@ try {
 	page.on("request", async request => {
 		const url = new URL(request.url());
 		if (url.origin !== origin) return request.abort();
-		if (url.pathname === "/api/chat") { errors.push("Unexpected inference request"); return request.abort(); }
+		if (url.pathname === "/api/chat" || (request.method() === 'POST' && /\/side-chats$/.test(url.pathname))) {
+			errors.push("Unexpected inference request"); return request.abort();
+		}
 		if (url.pathname === "/api/events") return request.respond({ status: 204 });
 		return request.continue();
 	});
@@ -182,9 +190,155 @@ try {
 		await page.waitForFunction(() => document.querySelector('[data-testid="mermaid-overlay"] img').getBoundingClientRect().height > innerHeight * 0.6);
 		await page.locator('[data-testid="mermaid-overlay-close"]').click();
 	}
+	const overlay = '[data-testid="mermaid-overlay"]', viewport = `${overlay} [data-media-viewport]`, close = '[data-testid="mermaid-overlay-close"]';
+	const hint = 'Drag to pan · scroll to zoom';
+	const openDiagram = () => page.$eval('[data-testid="md-mermaid-expand"]', button => button.click());
+	const openSubmitted = async () => {
+		const trigger = '[aria-label="Open submitted image fullscreen"]';
+		await page.waitForFunction(selector => document.querySelector(`${selector} img`)?.naturalWidth > 0, {}, trigger);
+		await page.$eval(trigger, button => button.click());
+	};
+	const closeMedia = async () => { await page.locator(close).click(); await page.waitForSelector(overlay, { hidden: true }); };
+	const assertFullMedia = async (label, inverted = false) => {
+		await page.waitForFunction(selector => {
+			const viewport = document.querySelector(selector);
+			const drawing = viewport?.firstElementChild, media = drawing?.querySelector('img,svg');
+			if (!media || media.tagName === 'IMG' && !media.naturalWidth || getComputedStyle(drawing).opacity !== '1' || drawing.getAnimations().some(animation => animation.playState === 'running')) return false;
+			const r = media.getBoundingClientRect(), v = viewport.getBoundingClientRect();
+			return r.width > 0 && r.height > 0 && Math.abs(r.x + r.width / 2 - v.x - v.width / 2) < 1 && Math.abs(r.y + r.height / 2 - v.y - v.height / 2) < 1;
+		}, {}, viewport);
+		const result = await page.$eval(viewport, (canvas, hint, label, inverted) => {
+			const frame = canvas.parentElement, outer = frame.getBoundingClientRect(), v = canvas.getBoundingClientRect();
+			const media = canvas.firstElementChild.querySelector('img,svg'), r = media.getBoundingClientRect();
+			const inside = b => b.left >= v.left && b.right <= v.right && b.top >= v.top && b.bottom <= v.bottom;
+			const text = [...canvas.querySelectorAll('span')].find(node => node.textContent === hint);
+			const buttons = [...frame.querySelectorAll('button')];
+			const backing = media.closest('div[data-lh-overlay-chart].bg-white');
+			return { edges: ['top','right','bottom','left'].every(edge => Math.abs(outer[edge] - v[edge]) < 0.5),
+				fit: inside(r) && r.top > v.top && r.bottom < v.bottom && r.left > v.left && r.right < v.right,
+				name: frame.getAttribute('aria-label') === (label === 'image' ? 'Image focus' : 'Diagram focus'),
+				headerless: !frame.textContent.includes('from this lesson'), unboxed: getComputedStyle(canvas).borderWidth === '0px',
+				controls: buttons.length === 4 && buttons.every(button => {
+					const b = button.getBoundingClientRect();
+					return inside(b) && button.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
+				}), passiveHint: !!text && inside(text.getBoundingClientRect()) && getComputedStyle(text).pointerEvents === 'none',
+				figure: label !== 'figure' || !!backing && getComputedStyle(backing).backgroundColor === 'rgb(255, 255, 255)' && getComputedStyle(backing).filter.startsWith(inverted ? 'invert(1)' : 'none'),
+				frame: outer.toJSON(), viewport: v.toJSON(), ink: r.toJSON() };
+		}, hint, label, inverted);
+		assert.ok(result.edges && result.fit && result.name && result.headerless && result.unboxed && result.controls && result.passiveHint && result.figure,
+			`${label} fits an edge-to-edge canvas with hittable overlays: ${JSON.stringify(result)}`);
+	};
+	await page.waitForSelector('[data-testid="md-mermaid-expand"]');
+	await openDiagram(); await assertFullMedia('diagram');
+	const transform = () => page.$eval(viewport, canvas => {
+		const { a, e, f } = new DOMMatrix(getComputedStyle(canvas.firstElementChild).transform);
+		return [a, e, f];
+	});
+	const floor = await transform();
+	const fit = `${overlay} [aria-label="Fit diagram to view"]`;
+	const wheelPoints = await page.$eval(viewport, (canvas, hint) => {
+		const points = [canvas.parentElement.querySelector('[data-page-surface-corner-close]'),
+			[...canvas.querySelectorAll('span')].find(node => node.textContent === hint), canvas.querySelector('[aria-label="Fit diagram to view"]')];
+		const v = canvas.getBoundingClientRect();
+		return points.map(node => {
+			const r = node.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
+			return { x, y, localX: x - v.left, localY: y - v.top };
+		});
+	}, hint);
+	for (const [i, point] of wheelPoints.entries()) {
+		const label = ['X', 'hint', 'fit button'][i];
+		const before = await transform();
+		await page.mouse.move(point.x, point.y); await page.mouse.wheel({ deltaY: -120 });
+		await page.waitForFunction((selector, previous) => new DOMMatrix(getComputedStyle(document.querySelector(selector).firstElementChild).transform).a > previous + 0.05, {}, viewport, before[0]);
+		await new Promise(resolve => setTimeout(resolve, 220));
+		const [k, x, y] = await transform(), ratio = k / before[0];
+		assert.ok(k > before[0] && Math.abs(x - (point.localX - (point.localX - before[1]) * ratio)) < 1 && Math.abs(y - (point.localY - (point.localY - before[2]) * ratio)) < 1,
+			`wheel over ${label} zooms around the cursor in viewport coordinates`);
+	}
+	const beforeDrag = await transform();
+	for (const [i, point] of wheelPoints.entries()) {
+		if (i === 1) continue; // the passive hint is deliberately draggable.
+		await page.mouse.move(point.x, point.y); await page.mouse.down();
+		await page.mouse.move(point.x - 40, point.y + (i === 0 ? 40 : -40), { steps: 5 }); await page.mouse.up();
+		assert.deepEqual(await transform(), beforeDrag, 'dragging from an overlay control does not pan');
+	}
+	const edge = await page.$eval(viewport, canvas => {
+		const r = canvas.getBoundingClientRect();
+		return { x: r.x + 2, y: r.y + 2 };
+	});
+	await page.mouse.click(edge.x, edge.y);
+	assert.ok(await page.$(overlay), 'edge click does not dismiss');
+	await page.mouse.move(edge.x, edge.y); await page.mouse.down();
+	await page.mouse.move(edge.x + 40, edge.y + 40, { steps: 5 }); await page.mouse.up();
+	const panned = await transform();
+	assert.ok(panned[1] > beforeDrag[1] + 30 && panned[2] > beforeDrag[2] + 30, 'dragging from the edge pans without closing');
+	await page.focus(fit); await page.keyboard.press('Enter'); await assertFullMedia('diagram');
+	assert.ok((await transform()).every((value, i) => Math.abs(value - floor[i]) < 0.5), 'keyboard Fit returns to the full-surface floor');
+	await page.keyboard.press('Escape'); await page.waitForSelector(overlay, { hidden: true });
+	await openSubmitted(); await assertFullMedia('image'); await closeMedia();
+	console.log('Expanded diagram and submitted image fit edge to edge. Cursor-anchored wheel over X, hint and Fit, edge pan, keyboard Fit and Escape passed.');
 	assert.deepEqual(JSON.parse(fs.readFileSync(path.join(data, 'chats', `${chatId}.json`), 'utf8')).imageSnapshots, imageSnapshots, 'display sizing never rewrites snapshots');
 	await page.reload({ waitUntil: "domcontentloaded" });
 	await page.waitForFunction(() => document.querySelectorAll('[data-testid="image-card"]').length === 4 && document.querySelectorAll('[data-testid="visual-card"]').length === 4);
+	const screenshotDir = process.env.LH_MEDIA_SCREENSHOTS_DIR;
+	if (screenshotDir) {
+		fs.mkdirSync(screenshotDir, { recursive: true });
+		const panel = '[data-right-panel]:not([hidden])';
+		const show = '[aria-label="Show right panel"]:not([hidden])';
+		const nativeSide = '[data-testid="side-conversation-button"]';
+		const invert = '[aria-label="Invert figure brightness"]';
+		const ordinaryFigure = `[data-testid="visual-card"]:has(${invert})`;
+		for (const [mode, theme] of [['dark', 'default'], ['light', 'ivory']]) {
+			assert.equal(await page.evaluate(async theme => (await fetch('/api/settings/appearance', {
+				method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ theme }),
+			})).status, theme), 200);
+			await page.setViewport({ width: 1440, height: 900 });
+			await page.reload({ waitUntil: 'domcontentloaded' });
+			await page.waitForSelector(`html.${mode}`);
+			await page.waitForSelector('[data-testid="md-mermaid-expand"]');
+			await page.waitForNetworkIdle();
+			if (mode === 'light') {
+				// The previous pass left a docked tab. Wait for its restore to finish
+				// before hiding, rather than mistaking the pre-hydration gap for hidden.
+				await page.waitForSelector(panel, { visible: true });
+				await page.locator('[aria-label="Hide right panel"]').click();
+				await page.waitForSelector(panel, { hidden: true });
+			}
+			for (const open of [false, true]) {
+				if (open) {
+					await page.setViewport({ width: 1440, height: 900 });
+					if (await page.$(show)) await page.locator(show).click();
+					else {
+						await page.$eval(nativeSide, button => button.click());
+						await page.locator('[aria-label="Dock side conversation"]').click();
+					}
+					await page.waitForSelector(panel, { visible: true });
+				}
+				for (const [width, height] of [[1440, 900], [640, 750]]) {
+					await page.setViewport({ width, height });
+					await page.waitForFunction(() => !document.querySelector('[data-right-panel-motion]'));
+					assert.equal(!!await page.$(panel), open);
+					const capture = async (label, inverted = false) => {
+						await page.mouse.move(0, 0); await assertFullMedia(label, inverted);
+						const subject = inverted ? 'figure-inverted' : label;
+						await page.screenshot({ path: path.join(screenshotDir, `${subject}-${mode}-${width}x${height}-panel-${open ? 'open' : 'closed'}.png`) });
+						await closeMedia();
+					};
+					await openDiagram(); await capture('diagram');
+					await openSubmitted(); await capture('image');
+					for (const inverted of [false, true]) {
+						await page.$eval(ordinaryFigure, (card, invert, inverted) => {
+							const toggle = card.querySelector(invert);
+							if (getComputedStyle(card.querySelector('[data-testid="visual-svg"]')).filter.startsWith('invert(') !== inverted) toggle.click();
+						}, invert, inverted);
+						await page.$eval(`${ordinaryFigure} [data-testid="visual-open"]`, button => button.click());
+						await capture('figure', inverted);
+					}
+				}
+			}
+		}
+		console.log('Expanded-media screenshots:', screenshotDir);
+	}
 	assert.deepEqual(errors, []);
 	console.log("PASS: learner images and annotations obey 60vh across portrait/landscape/small/viewport resize, preserve aspect/corners/mark alignment and caption sizing; ordinary SVG, fullscreen, downloads, snapshots and reload unchanged.");
 } catch (error) {

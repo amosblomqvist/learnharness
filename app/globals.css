@@ -267,9 +267,44 @@ body {
    [li_&]). 24px — the same measure as that nested-case pl-6 — pulls
    the whole list right as a block. Unlayered CSS beats the utility
    layer; :where keeps specificity zero. */
-.lh-prose :where(ul, ol) {
-	padding-left: 1.5rem;
+.lh-prose :where(ul, ol, [data-lh-md-list]) {
+	--lh-md-list-inset: 1.5rem;
+	padding-left: var(--lh-md-list-inset);
 }
+
+/* A flat editable line carries its parser-proven container depth instead of
+   multiple nested HTML boxes. Keep the same list item rules in both surfaces. */
+.lh-prose :where(li[data-streamdown="list-item"]),
+.lh-prose.cm-content [data-lh-md-list] {
+	padding-block: calc(var(--spacing) * var(--lh-md-item-start, 1)) calc(var(--spacing) * var(--lh-md-item-end, 1));
+}
+
+.lh-prose.cm-content :is([data-lh-md-list], [data-lh-md-quote]) {
+	padding-right: 0;
+	padding-left: calc(var(--lh-md-list-inset, 0px) * var(--lh-md-list-depth, 0) + var(--lh-md-quote-inset, 0px) * var(--lh-md-quote-depth, 0));
+}
+
+.lh-prose :where(ol, ul, [data-lh-md-marker]) { list-style-position: inside; }
+.lh-prose.cm-content [data-lh-md-marker] { display: list-item; }
+.lh-prose.cm-content [data-lh-md-marker="bullet"] { list-style-type: disc; }
+.lh-prose.cm-content [data-lh-md-marker]:not([data-lh-md-marker="bullet"]) {
+	list-style-type: decimal;
+	counter-set: list-item attr(data-lh-md-marker type(<integer>), 1);
+}
+
+/* Reasoning also renders host Markdown without an lh-prose wrapper. */
+blockquote[data-streamdown="blockquote"],
+.lh-prose.cm-content [data-lh-md-quote] {
+	@apply border-l-4 text-muted-foreground italic;
+	border-left-color: var(--border);
+	--lh-md-quote-inset: calc(var(--spacing) * 4);
+}
+blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset); }
+/* Same spacing scale as Streamdown's mb-2 / my-4 / mt-6. In an editable
+   source, the existing blank row supplies the gap and remains caret-reachable. */
+.lh-prose :where([data-lh-md-gap="after-heading"]) { line-height: calc(var(--spacing) * 2); }
+.lh-prose :where([data-lh-md-gap="quote"]) { line-height: calc(var(--spacing) * 4); }
+.lh-prose :where([data-lh-md-gap="before-heading"]) { line-height: calc(var(--spacing) * 6); }
 
 /* Markdown headings render at the font's BLACK weight (owner ask,
    2026-09-19) — 900, not streamdown's font-semibold 600. The variable
@@ -277,9 +312,18 @@ body {
    900 draws the real Black cut. Unlayered CSS beats the utility layer;
    :where keeps specificity zero. Chrome titles (CMU Serif) don't live
    under .lh-prose and stay untouched. */
-.lh-prose :where(h1, h2, h3, h4, h5, h6) {
+.lh-prose :where(h1, h2, h3, h4, h5, h6, [data-lh-md-heading]) {
 	font-weight: var(--lh-heading-weight, 900);
 }
+
+/* Size by heading level on both surfaces. Editable lines keep their own
+   blank-line spacing; this only shares font size and leading. */
+.lh-prose :where([data-streamdown="heading-1"], [data-lh-md-heading="1"]) { @apply text-3xl; }
+.lh-prose :where([data-streamdown="heading-2"], [data-lh-md-heading="2"]) { @apply text-2xl; }
+.lh-prose :where([data-streamdown="heading-3"], [data-lh-md-heading="3"]) { @apply text-xl; }
+.lh-prose :where([data-streamdown="heading-4"], [data-lh-md-heading="4"]) { @apply text-lg; }
+.lh-prose :where([data-streamdown="heading-5"], [data-lh-md-heading="5"]) { @apply text-base; }
+.lh-prose :where([data-streamdown="heading-6"], [data-lh-md-heading="6"]) { @apply text-sm; }
 
 /* lh-input (owner, typography round 2): lh-prose's 1.5 READING leading
    makes typing carets tower over the glyphs — the caret fills the line
@@ -560,26 +604,44 @@ body {
    consume this token. The fallback also disables code ligatures before the
    Appearance provider loads an existing profile. */
 [data-streamdown="inline-code"],
-[data-streamdown="code-block"] :is(pre, code) {
+[data-streamdown="code-block"] :is(pre, code),
+[data-lh-md-code] {
 	font-variant-ligatures: var(--lh-code-ligatures, none);
 }
+/* Keep shared defaults below caller utilities passed to MarkdownCode. */
+@layer components {
+	code[data-streamdown="inline-code"] {
+		@apply rounded px-1.5 py-0.5 font-mono text-sm;
+		color: var(--lh-ink-code);
+	}
+}
+.lh-prose [data-lh-md-code] { @apply font-mono text-sm; }
 /* Inline code shares only the block surface, keeping its inline geometry. */
 [data-streamdown="inline-code"],
-[data-streamdown="code-block"] {
+[data-streamdown="code-block"],
+[data-lh-md-code] {
+	--lh-md-code-radius: 0.75rem;
 	border: 1px solid var(--border);
 	background: color-mix(in oklab, var(--background) 86%, black);
 }
 [data-streamdown="code-block"] {
-	border-radius: 0.75rem;
+	border-radius: var(--lh-md-code-radius);
 	padding: 0.375rem;
 }
 /* The same well on the light page, gentler: 14% black over #f5f5f3 reads as
    a heavy gray slab, 4% keeps it just darker than the page. Inline code
    shares the well, so it takes the gentler tint too. */
 .light [data-streamdown="inline-code"],
-.light [data-streamdown="code-block"] {
+.light [data-streamdown="code-block"],
+.light [data-lh-md-code] {
 	background: color-mix(in oklab, var(--background) 96%, black);
 }
+.lh-prose.cm-content [data-lh-md-code] { padding-inline: calc(var(--spacing) * 1.5); }
+.lh-prose [data-lh-md-code="open"], .lh-prose [data-lh-md-code="body"] { border-bottom: 0; }
+.lh-prose [data-lh-md-code="body"], .lh-prose [data-lh-md-code="close"] { border-top: 0; }
+.lh-prose [data-lh-md-code="open"] { border-start-start-radius: var(--lh-md-code-radius); border-start-end-radius: var(--lh-md-code-radius); }
+.lh-prose [data-lh-md-code="close"] { border-end-start-radius: var(--lh-md-code-radius); border-end-end-radius: var(--lh-md-code-radius); }
+.lh-prose [data-lh-md-code-fence] { line-height: calc(var(--spacing) * 3); }
 [data-streamdown="code-block-header"] {
 	display: none;
 }
@@ -987,11 +1049,16 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 	}
 }
 
-/* Preview estimate: Chromium remembers the measured height once a row is
-   shown. Don't contain the newest turn or the question dock. */
+/* Let Chromium remember a row's measured height before it becomes older.
+   Adding the estimate only at that transition can use the 800px fallback
+   for a frame and clamp the transcript's scroll position. */
+[data-transcript-row] {
+	contain-intrinsic-block-size: auto 800px;
+}
+
+/* The latest learner turn and the question dock stay fully laid out. */
 [data-older-transcript-row] {
 	content-visibility: auto;
-	contain-intrinsic-block-size: auto 800px;
 }
 
 /* Source-message arrival: a brief, static theme-colored spotlight. */

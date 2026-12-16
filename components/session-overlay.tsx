@@ -181,20 +181,23 @@ export function MermaidOverlay({
 	}, [fitZoom, size, box, svg, image]);
 
 	useEffect(() => {
-		const el = viewportRef.current;
-		if (!el) return;
+		// The shared corner X is a sibling of the viewport. Listen on the frame
+		// so wheel zoom works there too, but keep the anchor viewport-relative.
+		const frame = rootRef.current;
+		const viewport = viewportRef.current;
+		if (!frame || !viewport || !box.w || !box.h) return;
 		const onWheel = (e: WheelEvent) => {
 			e.preventDefault();
 			const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
 			const factor = Math.exp(-dy * 0.0015);
-			const rect = el.getBoundingClientRect();
+			const rect = viewport.getBoundingClientRect();
 			setView((v) =>
 				zoomedGraphView(v, factor, fitZoom, { x: e.clientX - rect.left, y: e.clientY - rect.top }, box, size),
 			);
 			userAdjustedRef.current = true;
 		};
-		el.addEventListener("wheel", onWheel, { passive: false });
-		return () => el.removeEventListener("wheel", onWheel);
+		frame.addEventListener("wheel", onWheel, { passive: false });
+		return () => frame.removeEventListener("wheel", onWheel);
 	}, [fitZoom, box, size]);
 
 	const dragRef = useRef<{ px: number; py: number; x: number; y: number; moved: boolean } | null>(null);
@@ -236,17 +239,15 @@ export function MermaidOverlay({
 
 	return (
 		<InteractionLayerOwner.Provider value={layer.id}>
-		<PageSurfaceFrame ref={rootRef} data-testid="mermaid-overlay" className="p-4" zIndex={layer.zIndex}
+		<PageSurfaceFrame ref={rootRef} data-testid="mermaid-overlay" zIndex={layer.zIndex}
 			role="region" aria-label={`${mediaName} focus`}
 			cornerClose={{ onClose, testId: "mermaid-overlay-close", wrap: button => <Hint label="Close" binding="escape" side="left">{button}</Hint> }}>
-			<div className="mb-2 flex min-h-7 items-center gap-2 pr-6">
-				<span className="text-sm font-medium">{mediaName}</span>
-				<span className="text-xs text-muted-foreground">from this lesson</span>
-			</div>
 			<div
 				ref={viewportRef}
+				data-media-viewport=""
 				className={cn(
-					"relative min-h-0 flex-1 touch-none overflow-hidden rounded-xl border select-none",
+					"relative min-h-0 flex-1 overflow-hidden select-none",
+					(svg || image) && "touch-none",
 					atFloor ? "cursor-default" : "cursor-grab",
 				)}
 				onPointerDown={startDrag}
@@ -255,8 +256,8 @@ export function MermaidOverlay({
 				onPointerCancel={endDrag}
 			>
 				{error ? (
-					<div className="flex h-full items-center justify-center p-4">
-						<MermaidError chart={chart ?? ""} error={error} retry={() => setAttempt((a) => a + 1)} />
+					<div className="flex h-full flex-col overflow-auto p-4">
+						<MermaidError className="mx-auto my-auto max-w-full" chart={chart ?? ""} error={error} retry={() => setAttempt((a) => a + 1)} />
 					</div>
 				) : (svg || image) ? (
 					<>
@@ -300,9 +301,9 @@ export function MermaidOverlay({
 								/>
 							)}
 						</div>
-						<div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between p-2">
-							<span className="text-xs text-muted-foreground/60">Drag to pan · scroll to zoom</span>
-							<div className="flex gap-1">
+						<div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-wrap items-end justify-between gap-2 p-2">
+							<span className="min-w-0 text-xs text-muted-foreground/60">Drag to pan · scroll to zoom</span>
+							<div className="ml-auto flex max-w-full flex-wrap justify-end gap-1">
 								<Hint label="Zoom out" side="bottom">
 <button
 									type="button"

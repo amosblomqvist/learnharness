@@ -44,6 +44,7 @@ const SWAP_ENTER_LABEL = "Swap Enter and Shift+Enter";
 
 const SCOPES: { scope: KeyScope; label: string }[] = [
 	{ scope: "global", label: "Global" },
+	{ scope: "right-panel", label: "Right panel" },
 	{ scope: "chat", label: "Chat" },
 	{ scope: "graph", label: "Graph" },
 ];
