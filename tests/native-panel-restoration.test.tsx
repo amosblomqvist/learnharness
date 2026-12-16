@@ -107,7 +107,10 @@ test("side-question buttons follow the matching passage, outside selectable tuto
 		const buttons = [...document.querySelectorAll<HTMLButtonElement>('[data-testid="side-conversation-button"]')];
 		assert.deepEqual(buttons.map(b => b.dataset.sideSegmentId), ["earlier", "current"]);
 		assert.deepEqual(buttons.map(b => b.getAttribute("aria-label")), ["Open side conversation", "Ask a side question"]);
+		assert.deepEqual(buttons.map(b => b.querySelector("svg")?.getAttribute("fill-opacity")), ["0.12", "0"]);
 		for (const button of buttons) {
+			assert.equal(button.dataset.variant, "ghost");
+			assert.equal(button.classList.contains("border"), false, "a saved thread must not add a frame");
 			assert.equal(button.closest("[data-source-message-id]"), null);
 			const entry = button.closest("[data-session-find-exclude]");
 			assert.equal(entry?.previousElementSibling?.getAttribute("data-source-message-id"), button.dataset.sideSegmentId);
