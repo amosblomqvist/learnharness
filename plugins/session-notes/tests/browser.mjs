@@ -170,11 +170,13 @@ try {
     const button = document.querySelector(selector);
     const shell = button.closest('.lh-notes-find');
     const frame = getComputedStyle(shell);
+    const bounds = shell.getBoundingClientRect(), editor = shell.parentElement.getBoundingClientRect();
     const scroller = shell.parentElement.querySelector('.cm-scroller').getBoundingClientRect();
     const box = button.getBoundingClientRect();
     return { right: box.right, top: box.top, width: box.width, height: box.height,
       scroller: [scroller.top, scroller.right, scroller.width, scroller.height],
-      shellWidth: shell.getBoundingClientRect().width, label: button.getAttribute("aria-label"),
+      shellWidth: bounds.width, label: button.getAttribute("aria-label"),
+      topGap: bounds.top - editor.top, rightGap: editor.right - bounds.right,
       frame: [frame.border, frame.borderRadius],
       expanded: button.getAttribute("aria-expanded"), glyph: button.querySelector('svg path')?.getAttribute("d"),
       count: document.querySelectorAll(selector).length };
@@ -195,6 +197,10 @@ try {
   await click(findToggle);
   await focused(notesFind);
   const openFind = await geometry();
+  for (const { topGap, rightGap } of [closedFind, openFind]) {
+    assert.ok(rightGap > 0 && Math.abs(topGap - rightGap) < .05,
+      `Find keeps equal top and right gaps inside Notes: ${topGap}, ${rightGap}`);
+  }
   assert.equal(closedFind.glyph, "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6", "the Cheat Sheets magnifier");
   assert.equal(openFind.glyph, closedFind.glyph);
   assert.equal(openFind.count, 1, "the same magnifier closes Find");

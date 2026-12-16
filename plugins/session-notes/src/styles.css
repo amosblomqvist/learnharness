@@ -70,9 +70,10 @@
 /* Like Cheat Sheets, keep the trigger anchored while Find expands left.
    Neither state reserves a toolbar row or takes width from the editor. */
 .lh-notes-find {
+  --lh-notes-find-inset: .65rem;
   position: absolute;
-  inset-block-start: .125rem;
-  inset-inline-end: .65rem;
+  inset-block-start: var(--lh-notes-find-inset);
+  inset-inline-end: var(--lh-notes-find-inset);
   z-index: 3;
   box-sizing: border-box;
   display: flex;
@@ -85,7 +86,7 @@
   color: var(--muted-foreground);
   font: .875rem/1.35 var(--font-ui, ui-monospace, monospace);
 }
-.lh-notes-find[data-open=true] { inline-size: min(20rem, calc(100% - .65rem)); }
+.lh-notes-find[data-open=true] { inline-size: min(20rem, calc(100% - var(--lh-notes-find-inset))); }
 .lh-notes-find-field:not([hidden]) {
   display: flex;
   flex: 1;
