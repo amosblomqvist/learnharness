@@ -384,6 +384,57 @@ describe("learner record exports", () => {
 		assert.equal(fromMarkdown(md).children.filter(node => node.type === "heading").length, 1);
 	});
 
+	for (const tool of ["quiz", "ask_user_question"]) {
+		it(`${tool}: contains a leading code fence in the exported question`, () => {
+			const md = exportSession([
+				result("r1", "q1", tool, {
+					questionText: "```python\nprint(2 + 2)\n```\n\nWhat is printed?",
+					options: [{ index: 1, label: "4" }, { index: 2, label: "22" }],
+					answers: [{ index: 1, label: "4" }],
+				}),
+				user("u1", "Next lesson, please."),
+			]);
+			const { children } = fromMarkdown(md);
+			assert.equal(children.filter(node => node.type === "heading").length, 2, "the next turn keeps its own heading");
+			const question = children.find(node => node.type === "blockquote");
+			const code = question?.children.find(node => node.type === "code");
+			assert.equal(code?.lang, "python");
+			assert.equal(code?.value, "print(2 + 2)");
+			const trailingQuestion = question?.children[1];
+			assert.ok(trailingQuestion?.type === "paragraph" && trailingQuestion.children[0]?.type === "text");
+			assert.equal(trailingQuestion.children[0].value, "What is printed?");
+			assert.equal(children.find(node => node.type === "list")?.children.length, 2, "both choices render outside the question");
+		});
+	}
+
+	it("keeps long tilde fences and prompt lists separate from answer choices, even without a closing fence", () => {
+		// The short and tab-indented delimiter lines are both literal code.
+		const opener = "\r\n  ~~~~text\r\nalpha\r\n~~~\r\n\t~~~~";
+		for (const suffix of ["\r\n  ~~~~\r\n\r\n- Read the example\r\n- Pick an answer", ""]) {
+			const messages = [
+				result("r1", "q1", "quiz", {
+					questionText: opener + suffix,
+					options: [{ index: 1, label: "First" }, { index: 2, label: "Second" }],
+				}),
+				user("u1", "Next lesson, please."),
+			];
+			const { children } = fromMarkdown(exportSession(messages));
+			assert.deepEqual(children.map(node => node.type), ["heading", "paragraph", "blockquote", "paragraph", "list", "heading", "blockquote"]);
+			const question = children.find(node => node.type === "blockquote");
+			assert.deepEqual(question?.children.map(node => node.type), suffix ? ["code", "list"] : ["code"]);
+			const originalCode = fromMarkdown((opener + suffix).replace(/\r\n/g, "\n")).children.find(node => node.type === "code");
+			assert.equal(question?.children.find(node => node.type === "code")?.value, originalCode?.value);
+			assert.equal(children.find(node => node.type === "list")?.children.length, 2);
+			assert.equal(sessionMarkdown(messages.slice(0, 1), { anchors: false }), `### Quiz\n\n**Q:** ${opener}${suffix}`);
+		}
+	});
+
+	it("keeps ordinary multiline prompts with leading inline code in their existing layout", () => {
+		const questionText = "```x``` or `y`?\r\n\r\n- First\n- Second";
+		const md = exportSession([result("r1", "q1", "quiz", { questionText })]);
+		assert.equal(md.slice(md.indexOf("\n\n") + 2), `**Q:** ${questionText}`);
+	});
+
 	it("includes practice thinking in order without marker ids, private marker text, or model reasoning", () => {
 		const note = newThinkingMessage("private-problem-id", "my working");
 		note.content = "private model-facing marker";
