@@ -2,14 +2,14 @@
 
 import { useSyncExternalStore } from "react";
 import {
-	FACTORY_SETTINGS, sanitizeDictationSettings, sanitizeUserSettings, isDictationEngineId,
-	type DictationEngineId, type DictationLanguage, type DictationSettings, type UserSettings,
+	FACTORY_SETTINGS, sanitizeDictationSettings, sanitizeUserSettings, isDictationEngine,
+	type DictationEngine, type DictationLanguage, type DictationSettings, type UserSettings,
 } from "@/src/core";
 import { notifySettingsSaved, onSettingsSaved } from "@/components/settings-signal";
 
 export type DictationRunConfig = Required<DictationSettings>;
 const resolve = (section: DictationSettings): DictationRunConfig => ({ ...FACTORY_SETTINGS.dictation, ...section });
-const INITIAL = { section: undefined as DictationSettings | undefined, language: undefined as DictationLanguage | undefined, selectedEngine: undefined as DictationEngineId | null | undefined, saving: false, error: null as string | null };
+const INITIAL = { section: undefined as DictationSettings | undefined, language: undefined as DictationLanguage | undefined, selectedEngine: undefined as DictationEngine | null | undefined, saving: false, error: null as string | null };
 
 /** One confirmed section and one write in flight, shared by every surface. */
 export function createDictationLanguageStore(request: typeof fetch, saved: () => void = () => {}) {
@@ -43,7 +43,7 @@ export function createDictationLanguageStore(request: typeof fetch, saved: () =>
 				const section = record?.dictation ?? {};
 				needsRead = false;
 				unconfirmedSelection = false;
-				const selectedEngine = isDictationEngineId(body.dictationEngine) || body.dictationEngine === null ? body.dictationEngine : undefined;
+				const selectedEngine = isDictationEngine(body.dictationEngine) || body.dictationEngine === null ? body.dictationEngine : undefined;
 				publish({ section, language: resolve(section).language, selectedEngine, error: preserveSaveError && snapshot.error === "Could not save dictation settings. Try again." ? snapshot.error : null });
 				return resolve(section);
 			} catch {

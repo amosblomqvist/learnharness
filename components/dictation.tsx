@@ -6,11 +6,12 @@ import { useSettingsDialog } from "@/components/settings/settings-dialog";
 import { Hint } from "@/components/ui/hint";
 import { DICTATION_SAMPLE_RATE } from "@/src/core";
 import { useDictationLanguage } from "@/components/dictation-preference";
+import { usePlugins } from "@/components/plugins";
 import { setDictationActive } from "@/components/dictation-state";
 import { dispatchFocusedPluginShortcut } from "@/components/plugin-input-focus";
 import { DICTATION_KEYLESS, DictationSetupError, DictationTransportError, startDictationSession, warmDeepgram, type DictationSession } from "@/components/dictation-engines";
 export { isDictationActive } from "@/components/dictation-state";
-export { DICTATION_KEYLESS, WARM_TOKEN_TTL_MS, createWarmMinter, type WarmMinter } from "@/components/dictation-engines";
+export { DICTATION_KEYLESS, WARM_TOKEN_TTL_MS, ENGINE_START_TIMEOUT_MS, ENGINE_FINISH_TIMEOUT_MS, createWarmMinter, type WarmMinter } from "@/components/dictation-engines";
 
 /** Shared recorder: one mic, a fixed destination, meter-only feedback, and
  * one deferred append. Engine sessions own transport and transcription, never
@@ -135,6 +136,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 	const primary = destination === "primary";
 	const owner = useRef(Symbol("dictation")).current;
 	const { confirmRecordingConfig, selectedEngine } = useDictationLanguage();
+	const installedEngines = usePlugins().snapshot.dictationEngines ?? [];
 	const [phase, setPhaseState] = useState<DictationPhase>("idle");
 	const phaseRef = useRef<DictationPhase>("idle");
 	const setPhase = useCallback((next: DictationPhase) => { phaseRef.current = next; setPhaseState(next); }, []);
@@ -261,7 +263,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 			const session = await startDictationSession(config, {
 				ready: () => { if (gen === genRef.current && phaseRef.current === "connecting") setPhase("recording"); },
 				limit: () => { if (gen === genRef.current) stop(); },
-			}, controller.signal);
+			}, controller.signal, installedEngines.map(row => row.engine));
 			if (gen !== genRef.current) { session.cancel(); return; }
 			sessionRef.current = session;
 			void session.result.then(text => {
@@ -301,7 +303,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 				? "Microphone permission denied" : error instanceof Error ? error.message : "Dictation unavailable";
 			cleanup("", { error: new Error(message) });
 		}
-	}, [confirmRecordingConfig, cleanup, owner, primary, setPhase, stop]);
+	}, [confirmRecordingConfig, cleanup, owner, primary, setPhase, stop, installedEngines]);
 
 	const cancel = useCallback(() => { if (phaseRef.current !== "idle") cleanup(); }, [cleanup]);
 	const finishCurrent = useCallback((): Promise<void> => new Promise((resolve, reject) => {
