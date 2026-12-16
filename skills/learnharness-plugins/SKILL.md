@@ -92,10 +92,8 @@ A separate hourly check, when enabled, can list an eligible newer stable release
 without another human screen. It requires the same reviewed numeric GitHub repository
 and owner IDs, the same manifest ID, and the same static checks (README optional).
 Older compatible releases remain listed; not every intermediate version is checked.
-A missing or changed reviewed baseline tag/ZIP, a detected change to the tag or ZIP
-of the same listed version, or a transfer blocks this path. Archiving or removing
-an applicable discovery topic can pause a bound plugin; unarchiving does not enroll
-an unbound listing. Catalog listing does not install an update:
+See [what can pause automatic publication and how it can resume](../../docs/plugin-authoring.md#if-automatic-publication-pauses).
+Catalog listing does not install an update:
 **Update now** or opt-in **Automatic updates** can stage an eligible version. The app
 verifies it and applies it at a permitted cold start, keeping plugin data.
 

@@ -330,19 +330,25 @@ newer stable version, not every intermediate release. The GitHub repository and 
 must match their previously reviewed numeric IDs, and the manifest must keep the same
 plugin ID. Listings without a reviewed identity binding are not enrolled automatically.
 The same static package checks apply, along with checks on the README from the tagged
-commit if available. A README is optional. The hourly schedule does not guarantee that
-a release will be listed. Adding a new version keeps older compatible versions listed
+commit if available. A README is optional. When the hourly check is enabled, it usually
+picks up a qualifying release on the next run. That is not a deadline for appearing in
+Browse or being installed. Adding a new version keeps older compatible versions listed
 and does not require an app release.
 
 Keep the same repository and plugin ID, bump manifest `version`, and build, preflight
-and publish a new matching tag, release and ZIP. Automatic publication stops if the
+and publish a new matching tag, release and ZIP.
+
+#### If automatic publication pauses
+
+Automatic publication stops if the
 reviewed baseline release's tag or ZIP is missing or changed, or if the check finds a
 changed tag or ZIP for the same version of any listed release. A missing older release
 other than the reviewed baseline does not by itself block publication. A change of
-repository or owner identity (such as a transfer) also blocks it. The catalog does not
-adopt changed reviewed evidence or identity without maintainer review. Restoring the
-reviewed tag to its original commit and restoring the exact ZIP can make that evidence
-valid again.
+repository or owner identity (such as a transfer) also blocks it. Changed baseline
+evidence can be accepted through a guarded replacement: a maintainer reviews the exact
+replacement tag, commit and ZIP. A changed repository or owner identity requires a
+separately reviewed identity binding. If you restore the reviewed tag to its original
+commit and restore the exact ZIP, no new review of that evidence is needed.
 
 Archiving the repo, or removing the topic from a repo discovered by topic, pauses
 automatic publication for a bound plugin while that condition lasts. Unarchiving does
