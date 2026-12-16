@@ -17,8 +17,12 @@ export interface PluginRendererRegistration<T> {
 }
 export type CodeBlockRegistration = PluginRendererRegistration<PluginCodeBlockRenderer>;
 export type ToolRendererRegistration = PluginRendererRegistration<PluginToolRenderer>;
-export type QuestionRendererRegistration = PluginRendererRegistration<import("@/src/core").PluginQuestionRenderer>;
-export type ProblemRendererRegistration = PluginRendererRegistration<import("@/src/core").PluginProblemRenderer>;
+interface SavedRendererRegistration<T> extends PluginRendererRegistration<T> {
+	readonly isCurrent?: () => boolean;
+	readonly report?: (error: unknown) => void;
+}
+export type QuestionRendererRegistration = SavedRendererRegistration<import("@/src/core").PluginQuestionRenderer>;
+export type ProblemRendererRegistration = SavedRendererRegistration<import("@/src/core").PluginProblemRenderer>;
 export interface SelectionActionRegistration {
 	readonly key: string;
 	readonly action: Readonly<PluginSelectionAction>;
@@ -129,7 +133,23 @@ export function pluginViewPath(pluginId: string, viewId: string): string {
 export function pluginAssetUrl(info: PluginInfo, path: string): string {
 	return `/api/plugins/${encodeURIComponent(info.id)}/assets/${encodeURIComponent(path)}?revision=${encodeURIComponent(info.revision)}`;
 }
-const message = (error: unknown) => error instanceof Error ? error.message : String(error);
+function message(error: unknown, fallback = "Unknown plugin error"): string {
+	try {
+		const detail = error instanceof Error ? error.message : String(error);
+		return typeof detail === "string" ? detail : fallback;
+	} catch { return fallback; }
+}
+
+function bindBadgeFormatter<T extends (...args: never[]) => unknown>(renderer: object, read: () => T | undefined, name: string): { format?: T; failure?: { error: unknown } } {
+	try {
+		const format = read();
+		if (format === undefined) return {};
+		if (typeof format !== "function") throw new TypeError(`${name} must be a function`);
+		const bound = format.bind(renderer) as T;
+		if (typeof bound !== "function") throw new TypeError(`${name} could not be bound`);
+		return { format: bound };
+	} catch (error) { return { failure: { error } }; }
+}
 
 function validateSettingsSchema(value: unknown): asserts value is import("@/src/core/plugin-ui").PluginSettingsSchema {
 	const invalid = (detail: string): never => { throw new Error(`Plugin settings mount must be a function or a valid row schema: ${detail}`); };
@@ -217,6 +237,21 @@ export class PluginFrontendManager {
 		if (!this.current(life)) return;
 		life.error = message(error);
 		this.publish();
+	}
+	private registerSavedRenderer<T extends { id: string }>(life: Lifecycle, entries: Map<string, SavedRendererRegistration<T>>, renderer: T, failure?: { error: unknown }): () => void {
+		// Optional lookup/binding can run plugin code before we publish the registration.
+		if (!this.current(life) || entries.has(renderer.id)) return () => {};
+		const isCurrent = () => this.current(life) && entries.get(renderer.id) === registration;
+		const report = (error: unknown) => {
+			if (!isCurrent()) return;
+			const detail = message(error, "");
+			// Error coercion can itself unregister this renderer.
+			if (isCurrent()) this.report(life, detail.trim() ? `Badge formatter failed: ${detail}` : "Badge formatter failed.");
+		};
+		const registration: SavedRendererRegistration<T> = Object.freeze({ pluginId: life.id, renderer, isCurrent, report });
+		entries.set(renderer.id, registration);
+		if (failure) report(failure.error); else this.publish();
+		return () => { if (entries.get(renderer.id) === registration) { entries.delete(renderer.id); this.publish(); } };
 	}
 	private disposeCallback(life: Lifecycle, cleanup: PluginCleanup) {
 		const failed = (error: unknown) => {
@@ -426,6 +461,12 @@ export class PluginFrontendManager {
 				dispose,
 			};
 		}) as PluginFrontendContext["registerSettings"];
+		const ownedEditorMount = <Props extends { signal: AbortSignal }, Result>(mount: (container: HTMLElement, props: Props) => Result) =>
+			(container: HTMLElement, props: Props): Result => {
+				const unbind = bindPluginContentScope(container, props.signal, life.controller.signal, false);
+				props.signal.addEventListener("abort", unbind, { once: true });
+				return mount(container, props);
+			};
 		const thisManager = this;
 		let ui: import("@/src/core/plugin-ui").PluginUi | undefined;
 		const context: PluginFrontendContext = {
@@ -479,6 +520,7 @@ export class PluginFrontendManager {
 				if (!life.actions.has(placement.actionId)) throw new Error("Plugin placement must reference a registered action");
 				if (!["top-bar", "sidebar", "graph"].includes(placement.location)) throw new Error("Unknown plugin action placement");
 				if (placement.location === "top-bar") {
+					if (placement.iconOnly !== undefined && typeof placement.iconOnly !== "boolean") throw new Error("Plugin top-bar placement iconOnly must be a boolean");
 					if (placement.sessions !== undefined && (!Array.isArray(placement.sessions) || placement.sessions.some(kind => kind !== "teaching" && kind !== "practice"))) throw new Error("Invalid plugin top-bar session targets");
 					if (placement.views !== undefined && (!Array.isArray(placement.views) || placement.views.some(id => typeof id !== "string" || !id))) throw new Error("Invalid plugin top-bar view targets");
 					if (!placement.sessions?.length && !placement.views?.length) throw new Error("Plugin top-bar placement requires explicit session or view targets");
@@ -511,7 +553,7 @@ export class PluginFrontendManager {
 						if (!current() || page.signal.aborted) return () => {};
 						const off = this.mount(life.id, (child, signal) => {
 							if (!current() || signal.aborted || page.signal.aborted) return;
-							const unbind = bindPluginContentScope(child, signal);
+							const unbind = bindPluginContentScope(child, signal, life.controller.signal);
 							signal.addEventListener("abort", unbind, { once: true });
 							return mount(child, Object.freeze({ signal, surfaceTarget: page.target,
 								readContext: () => !signal.aborted && !page.signal.aborted && current() ? readContext() : undefined }));
@@ -567,10 +609,10 @@ export class PluginFrontendManager {
 				if (!Array.isArray(renderer.supportedContractVersions) || !renderer.supportedContractVersions.length || renderer.supportedContractVersions.some(v => !Number.isSafeInteger(v) || v < 1) || new Set(renderer.supportedContractVersions).size !== renderer.supportedContractVersions.length) rejectRenderer("Invalid question renderer contract versions");
 				if (typeof renderer.mountAnswerEditor !== "function" || (renderer.mountQuestion !== undefined && typeof renderer.mountQuestion !== "function") || (renderer.mountAnswered !== undefined && typeof renderer.mountAnswered !== "function")) rejectRenderer("Invalid question renderer mount");
 				if (life.questionRenderers.has(renderer.id)) rejectRenderer(`Duplicate question renderer: ${renderer.id}`);
-				const owned = Object.freeze({ id: renderer.id, supportedContractVersions: Object.freeze([...renderer.supportedContractVersions]) as unknown as number[], mountAnswerEditor: renderer.mountAnswerEditor.bind(renderer), ...(renderer.mountQuestion ? { mountQuestion: renderer.mountQuestion.bind(renderer) } : {}), ...(renderer.mountAnswered ? { mountAnswered: renderer.mountAnswered.bind(renderer) } : {}) });
-				const registration = Object.freeze({ pluginId: life.id, renderer: owned });
-				life.questionRenderers.set(owned.id, registration); this.publish();
-				return () => { if (life.questionRenderers.get(owned.id) === registration) { life.questionRenderers.delete(owned.id); this.publish(); } };
+				const legacy = { id: renderer.id, supportedContractVersions: Object.freeze([...renderer.supportedContractVersions]) as unknown as number[], mountAnswerEditor: ownedEditorMount(renderer.mountAnswerEditor.bind(renderer)), ...(renderer.mountQuestion ? { mountQuestion: renderer.mountQuestion.bind(renderer) } : {}), ...(renderer.mountAnswered ? { mountAnswered: renderer.mountAnswered.bind(renderer) } : {}) };
+				const { format, failure } = bindBadgeFormatter(renderer, () => renderer.formatGradingBadge, "formatGradingBadge");
+				const owned = Object.freeze({ ...legacy, ...(format ? { formatGradingBadge: format } : {}) });
+				return this.registerSavedRenderer(life, life.questionRenderers, owned, failure);
 			},
 			registerProblemRenderer: renderer => {
 				if (!this.current(life)) return () => {};
@@ -578,10 +620,10 @@ export class PluginFrontendManager {
 				if (!Array.isArray(renderer.supportedContractVersions) || !renderer.supportedContractVersions.length || renderer.supportedContractVersions.some(v => !Number.isSafeInteger(v) || v < 1) || new Set(renderer.supportedContractVersions).size !== renderer.supportedContractVersions.length) rejectRenderer("Invalid problem renderer contract versions");
 				if (typeof renderer.mountSubmissionEditor !== "function" || (renderer.mountSubmitted !== undefined && typeof renderer.mountSubmitted !== "function")) rejectRenderer("Invalid problem renderer mount");
 				if (life.problemRenderers.has(renderer.id)) rejectRenderer(`Duplicate problem renderer: ${renderer.id}`);
-				const owned = Object.freeze({ id: renderer.id, supportedContractVersions: Object.freeze([...renderer.supportedContractVersions]) as unknown as number[], mountSubmissionEditor: renderer.mountSubmissionEditor.bind(renderer), ...(renderer.mountSubmitted ? { mountSubmitted: renderer.mountSubmitted.bind(renderer) } : {}) });
-				const registration = Object.freeze({ pluginId: life.id, renderer: owned });
-				life.problemRenderers.set(owned.id, registration); this.publish();
-				return () => { if (life.problemRenderers.get(owned.id) === registration) { life.problemRenderers.delete(owned.id); this.publish(); } };
+				const legacy = { id: renderer.id, supportedContractVersions: Object.freeze([...renderer.supportedContractVersions]) as unknown as number[], mountSubmissionEditor: ownedEditorMount(renderer.mountSubmissionEditor.bind(renderer)), ...(renderer.mountSubmitted ? { mountSubmitted: renderer.mountSubmitted.bind(renderer) } : {}) };
+				const { format, failure } = bindBadgeFormatter(renderer, () => renderer.formatProcessingBadge, "formatProcessingBadge");
+				const owned = Object.freeze({ ...legacy, ...(format ? { formatProcessingBadge: format } : {}) });
+				return this.registerSavedRenderer(life, life.problemRenderers, owned, failure);
 			},
 			registerSettings,
 			call: async <T>(operation: string, input?: unknown) => {
@@ -873,7 +915,7 @@ export class PluginFrontendManager {
 	}
 	/** Synchronous admission; the toolbar closes on acceptance, not settlement.
 	 * A pending run cannot claim its registration again (even before React paints). */
-	tryRunSelectionAction(id: string, registration: SelectionActionRegistration, pageSelection: PluginSelection): boolean {
+	tryRunSelectionAction(id: string, registration: SelectionActionRegistration, pageSelection: PluginSelection, getMarkdown?: () => string | undefined): boolean {
 		const life = this.selectionOwner(id, registration);
 		if (!life || life.selectionBusy.has(registration) || !this.selectionPageCurrent(pageSelection)) return false;
 		const selection = this.selectionContext(registration, pageSelection);
@@ -887,7 +929,8 @@ export class PluginFrontendManager {
 		try {
 			this.publish();
 			if (!this.selectionOwner(id, registration) || !this.selectionPageCurrent(selection)) { finish(); return false; }
-			const result = registration.action.run(selection);
+			const markdown = getMarkdown?.();
+			const result = registration.action.run(markdown ? Object.freeze({ ...selection, markdown }) : selection);
 			if (result === undefined) finish();
 			else void Promise.resolve(result).then(finish, error => { failed(error); finish(); });
 		} catch (error) { failed(error); finish(); }
@@ -955,8 +998,9 @@ export class PluginFrontendManager {
 		const child = container.ownerDocument.createElement("div");
 		child.className = "min-h-0 min-w-0 flex-1";
 		container.appendChild(child);
+		const unbind = bindPluginContentScope(child, controller.signal, life.controller.signal, false);
 		const off = this.addCleanup(life, () => {
-			alive = false; controller.abort(); child.remove();
+			alive = false; controller.abort(); unbind(); child.remove();
 			if (returned) { const cleanup = returned; returned = undefined; this.disposeCallback(life, cleanup); }
 		});
 		// Deferring to a microtask makes StrictMode's probe an inert mount.

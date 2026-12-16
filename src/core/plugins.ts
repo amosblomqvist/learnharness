@@ -20,6 +20,7 @@ import type { PluginProblemTypeDefinition, PluginProblemRenderer } from "./plugi
 export type * from "./plugin-problems.ts";
 import type { PluginSubmissionInterceptor } from "./plugin-submissions.ts";
 export type * from "./plugin-submissions.ts";
+import { normalizePluginIcon } from "./plugin-icon.ts";
 
 export const PLUGIN_API_VERSION = 1 as const;
 export const PLUGIN_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -35,6 +36,8 @@ export interface PluginManifest {
 	minAppVersion: string;
 	description?: string;
 	author?: string;
+	/** Optional Lucide kebab-case name; missing or unsupported names display Puzzle. */
+	icon?: string;
 	/** Bundled browser ES module. Entry paths must not address plugin data. */
 	main?: string;
 	/** Bundled Node CommonJS module. Node builtins are available. */
@@ -248,7 +251,7 @@ export type PluginActionContext =
 export interface PluginAction {
 	id: string;
 	name: string;
-	/** Trusted plugin SVG markup. The host still renders the surrounding button. */
+	/** Trusted plugin SVG markup. If absent, the host uses the manifest icon or Puzzle. */
 	icon?: string;
 	/** Opt in without creating chrome. Scope/default are captured at registration. */
 	readonly shortcut?: import("./plugin-shortcuts.ts").PluginActionShortcut;
@@ -262,10 +265,17 @@ export interface PluginAction {
 export type PluginSelectionSource = { readonly kind: "message"; readonly messageId: string };
 /** Detached tutor-text selection. No live DOM or browser range is exposed. */
 export interface PluginSelection {
-	/** Rendered source text, including block breaks and atomic TeX formulas. */
+	/** The selected passage reconstructed as Markdown for an admitted run.
+	 * Omitted from predicates and when conversion is uncertain; fall back to text.
+	 * Atomic Markdown blocks are the same as in text. Prose links keep only labels.
+	 * run may receive a different frozen object than the selection predicates. */
+	readonly markdown?: string;
+	/** Selected text as used by Ask and Cite: rendered prose and ordinary code,
+	 * TeX formulas, GFM tables, and full Mermaid and plugin Markdown fences.
+	 * A selection touching part of one of those rendered blocks includes it all. */
 	readonly text: string;
 	readonly source: PluginSelectionSource;
-	/** UTF-16 offsets into the whitespace-normalized rendered message, with
+	/** UTF-16 offsets into the whitespace-normalized projected message text, with
 	 * up to 32 normalized units of context on each side. */
 	readonly selector: Readonly<{ start: number; end: number; prefix: string; suffix: string }>;
 	readonly sessionId: string;
@@ -282,7 +292,7 @@ export interface PluginSelectionAction {
 	name: string;
 	/** Defaults to name. */
 	ariaLabel?: string;
-	/** Trusted plugin SVG markup; defaults to the puzzle icon. */
+	/** Trusted plugin SVG markup. If absent, the host uses the manifest icon or Puzzle. */
 	icon?: string;
 	/** Pure synchronous availability predicate; defaults to true. */
 	visible?: (selection: PluginSelection) => boolean;
@@ -320,7 +330,9 @@ export interface PluginTopBarItem {
 /** Registration alone never creates chrome. Each placement is explicit. */
 export type PluginActionPlacement =
 	| { id: string; actionId: string; location: "sidebar" | "graph" }
-	| { id: string; actionId: string; location: "top-bar"; sessions?: ("teaching" | "practice")[]; views?: string[] };
+	| { id: string; actionId: string; location: "top-bar"; sessions?: ("teaching" | "practice")[]; views?: string[];
+		/** Hide the inline label only. The accessible name, tooltip and More menu still use the action name. Older hosts ignore this flag. */
+		iconOnly?: boolean };
 export type PluginSettingsRegistration = PluginView["mount"] | import("./plugin-ui.ts").PluginSettingsSchema;
 export interface PluginCodeBlockProps {
 	language: string;
@@ -511,7 +523,8 @@ function parsePluginManifestFields(value: unknown, folder: string, compatibility
 	}
 	if (!m.main && !m.backend) throw new Error("A plugin needs a main or backend entry");
 	if (m.styles && !m.main) throw new Error("styles requires a frontend main entry");
+	const icon = normalizePluginIcon(m.icon);
 	return { apiVersion: 1, id: folder, name: m.name as string, version: m.version as string, minAppVersion: m.minAppVersion as string,
-		...(m.description !== undefined ? { description: m.description as string } : {}), ...(m.author !== undefined ? { author: m.author as string } : {}),
+		...(m.description !== undefined ? { description: m.description as string } : {}), ...(m.author !== undefined ? { author: m.author as string } : {}), ...(icon ? { icon } : {}),
 		...(m.main ? { main: m.main as string } : {}), ...(m.backend ? { backend: m.backend as string } : {}), ...(m.styles ? { styles: m.styles as string } : {}) };
 }
