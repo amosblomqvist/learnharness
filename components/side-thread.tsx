@@ -1,6 +1,6 @@
 "use client";
 
-import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, CornerDownLeft, GripVertical, MessageCircleQuestion, Mic, Pin, PinOff, Square } from "lucide-react";
 import { actionForBinding, collectCitations, eventBinding, isAntigravitySideContinuationUnavailable, SIDE_QUOTE_MAX_CHARS, SIDE_QUESTION_MAX_CHARS, type TextSelector, type TutorCitation } from "@/src/core";
 import { rmsToMeter, type DictationPhase } from "./dictation";
@@ -187,13 +187,18 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 	);
 }
 
-function anchorRect(anchor: SideThreadAnchor, composer: () => HTMLElement | null) {
+function anchorPlacement(anchor: SideThreadAnchor, composer: () => HTMLElement | null, dockAnchor?: () => HTMLElement | null): Pick<Parameters<typeof placeSideThread>[0], "kind" | "rect"> {
 	if (anchor.kind === "range") {
 		const lines = Array.from(anchor.range.getClientRects()).filter((rect) => rect.width || rect.height);
-		if (lines.length) return lines.at(-1)!;
+		if (lines.length) return { kind: "rect", rect: lines.at(-1)! };
 	}
-	const element = anchor.kind === "element" ? anchor.element : composer()?.closest('[data-testid="composer"]')?.parentElement ?? composer();
-	return element?.isConnected ? element.getBoundingClientRect() : new DOMRect(Math.max(8, window.innerWidth - 440), 80, 400, 0);
+	const input = anchor.kind === "element" ? null : composer();
+	const element = anchor.kind === "element" ? anchor.element : input?.closest('[data-testid="composer"]')?.parentElement ?? input;
+	const kind = anchor.kind === "composer" ? "composer" : "rect";
+	if (element?.isConnected) return { kind, rect: element.getBoundingClientRect() };
+	const dock = kind === "composer" ? dockAnchor?.() : null;
+	if (dock?.isConnected) return { kind: "dock", rect: dock.getBoundingClientRect() };
+	return { kind, rect: new DOMRect(Math.max(8, window.innerWidth - 440), 80, 400, 0) };
 }
 
 function sideThreadViewport(): SideThreadViewport {
@@ -224,47 +229,62 @@ const RESIZE_HANDLES: { edge: SideThreadResizeEdge; className: string }[] = [
  * borders/corners resize the floating window without changing the dock.
  * Render as native session content, not a body portal: whole-session surfaces
  * must cover/inactivate this companion without closing it or losing its draft. */
-export function SideThreadPopover({ state, chatId, composer, ...handlers }: { state: SideThreadState; chatId: string; composer: () => HTMLElement | null } & SideThreadHandlers) {
+export function SideThreadPopover({ state, chatId, composer, dockAnchor, ...handlers }: {
+	state: SideThreadState; chatId: string; composer: () => HTMLElement | null; dockAnchor?: () => HTMLElement | null;
+} & SideThreadHandlers) {
 	const controller = useOptionalInteractionLayers();
 	const boxRef = useRef<HTMLDivElement>(null);
 	const [placement, setPlacement] = useState<SideThreadPlacement | null>(null);
 	const [frame, setFrame] = useState<SideThreadFrame | null>(null);
 	const frameRef = useRef(frame); frameRef.current = frame;
-	const stateRef = useRef(state); stateRef.current = state;
+	const { anchor } = state;
+	const anchored = frame === null;
+	const place = useCallback(() => {
+		const box = boxRef.current;
+		if (!box) return;
+		const viewport = sideThreadViewport();
+		const frame = frameRef.current;
+		if (frame) {
+			const next = fitResizableSideThreadFrame(frame, viewport);
+			if (next.x !== frame.x || next.y !== frame.y || next.width !== frame.width || next.height !== frame.height) setFrame(next);
+			return;
+		}
+		const content = box.firstElementChild as HTMLElement | null;
+		const scroller = box.querySelector<HTMLElement>("[data-side-scroll]");
+		const natural = (content?.scrollHeight ?? 0) + (scroller ? scroller.scrollHeight - scroller.clientHeight : 0);
+		const next = placeSideThread({ ...anchorPlacement(anchor, composer, dockAnchor), viewport, contentHeight: natural + 26 });
+		const { left, width, top, bottom } = next.style;
+		setPlacement(previous => previous?.maxHeight === next.maxHeight && previous.style.left === left && previous.style.width === width
+			&& previous.style.top === top && previous.style.bottom === bottom ? previous : next);
+	}, [anchor, composer, dockAnchor]);
+	// Chat can move a transcript anchor on a commit without changing the
+	// column's size or scroll position. Reread it without rebinding observers.
+	useLayoutEffect(() => { if (anchored) place(); });
 	useLayoutEffect(() => {
 		let raf = 0;
-		const place = () => {
-			const box = boxRef.current;
-			if (!box) return;
-			const viewport = sideThreadViewport();
-			const frame = frameRef.current;
-			if (frame) {
-				const next = fitResizableSideThreadFrame(frame, viewport);
-				if (next.x !== frame.x || next.y !== frame.y || next.width !== frame.width || next.height !== frame.height) setFrame(next);
-				return;
-			}
-			const current = stateRef.current;
-			const rect = anchorRect(current.anchor, composer);
-			const content = box.firstElementChild as HTMLElement | null;
-			const scroller = box.querySelector<HTMLElement>("[data-side-scroll]");
-			const natural = (content?.scrollHeight ?? 0) + (scroller ? scroller.scrollHeight - scroller.clientHeight : 0);
-			setPlacement(placeSideThread({ kind: current.anchor.kind === "composer" ? "composer" : "rect", rect,
-				viewport, contentHeight: natural + 26 }));
-		};
 		const rePlace = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(place); };
-		place();
 		const observer = new MutationObserver(rePlace);
-		if (boxRef.current) observer.observe(boxRef.current, { childList: true, subtree: true, characterData: true });
 		const chromeObserver = new MutationObserver(rePlace);
 		chromeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["style", "class", "data-lh-platform"] });
-		// The floating companion is a sibling of the main session column. Its
-		// anchor can move when a right tab opens/resizes without a window resize.
-		const main = boxRef.current?.parentElement?.firstElementChild;
-		const mainObserver = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(rePlace);
-		if (main && main !== boxRef.current) mainObserver?.observe(main);
-		window.addEventListener("scroll", rePlace, true); window.addEventListener("resize", rePlace);
-		return () => { cancelAnimationFrame(raf); observer.disconnect(); chromeObserver.disconnect(); mainObserver?.disconnect(); window.removeEventListener("scroll", rePlace, true); window.removeEventListener("resize", rePlace); };
-	}, [composer]);
+		const sizeObserver = anchored && typeof ResizeObserver !== "undefined" ? new ResizeObserver(rePlace) : null;
+		if (anchored) {
+			const box = boxRef.current;
+			if (box) observer.observe(box, { childList: true, subtree: true, characterData: true });
+			// The main column moves when a right tab opens/resizes; the shell also
+			// changes size on its own (fold/reveal, draft growth and dock morphs).
+			const main = box?.parentElement?.firstElementChild;
+			if (main && main !== box) sizeObserver?.observe(main);
+			const dock = anchor.kind === "composer" ? dockAnchor?.() : null;
+			if (dock) {
+				sizeObserver?.observe(dock, { box: "border-box" });
+				// Catch composer/variant replacement even if the shell size is unchanged.
+				observer.observe(dock, { childList: true });
+			}
+			window.addEventListener("scroll", rePlace, true);
+		}
+		window.addEventListener("resize", rePlace);
+		return () => { cancelAnimationFrame(raf); observer.disconnect(); chromeObserver.disconnect(); sizeObserver?.disconnect(); window.removeEventListener("scroll", rePlace, true); window.removeEventListener("resize", rePlace); };
+	}, [anchor.kind, anchored, dockAnchor, place]);
 	const placed = placement !== null;
 	useEffect(() => {
 		if (placed && isInteractionScopeEligible(boxRef.current, controller)) boxRef.current?.querySelector<HTMLElement>('[data-testid="side-thread-input"]')?.focus({ preventScroll: true });
