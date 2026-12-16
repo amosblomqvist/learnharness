@@ -224,23 +224,28 @@ export function useDictation({ append, destination = "primary", disabled = false
 		const gen = genRef.current;
 		const session = sessionRef.current;
 		const worklet = workletRef.current;
-		stopMic();
 		// A pending permission/setup with no capture graph has no audio to keep.
 		if (!session || !worklet) { cleanup(); return; }
-		// Drain messages already posted by the worklet and its final short frame.
-		// Cancel releases the flush waiter too, but the generation is then stale.
+		// Ask the worklet to drain its final short frame while the source is
+		// still live; stopping the track first races the flush handshake. If the
+		// acknowledgement never arrives, finish the session with the audio and
+		// finalized transcript already received instead of canceling it.
+		let finished = false;
 		const finish = () => {
+			if (finished) return;
+			finished = true;
 			flushRef.current = null;
 			if (gen !== genRef.current) return;
-			worklet.disconnect(); workletRef.current = null;
+			stopMic();
+			worklet.disconnect();
+			if (workletRef.current === worklet) workletRef.current = null;
 			session.finish();
 		};
 		if (typeof worklet.port.postMessage !== "function") { finish(); return; }
-		const timer = setTimeout(() => {
-			if (gen === genRef.current) cleanup("", { error: new Error("Could not finish audio capture") });
-		}, 1000);
+		const timer = setTimeout(finish, 1000);
 		flushRef.current = () => { clearTimeout(timer); finish(); };
-		worklet.port.postMessage({ type: "flush" });
+		try { worklet.port.postMessage({ type: "flush" }); }
+		catch { clearTimeout(timer); finish(); }
 	}, [cleanup, setPhase, stopMic]);
 
 	const start = useCallback(async (destination?: DictationDestination) => {

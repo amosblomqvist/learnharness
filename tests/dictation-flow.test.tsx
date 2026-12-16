@@ -34,25 +34,36 @@ class Socket extends EventTarget {
 }
 
 class AudioGraph {
+	static sourceDisconnects = 0;
 	state = "running";
 	destination = {};
 	audioWorklet = { addModule: async () => {} };
-	createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
+	createMediaStreamSource() {
+		return { connect() {}, disconnect() { AudioGraph.sourceDisconnects++; } };
+	}
 }
 class Worklet {
 	static current: Worklet;
+	autoFlush = true;
+	flushes = 0;
+	disconnects = 0;
 	constructor() { Worklet.current = this; }
 	port = {
 		onmessage: (_event: { data: unknown }) => {},
 		postMessage: (message: { type: string }) => {
 			if (message.type === "flush") {
-				this.audio(new Int16Array([9]));
-				this.port.onmessage({ data: { type: "flushed" } });
+				this.flushes++;
+				if (this.autoFlush) this.acknowledgeFlush();
 			}
 		},
 	};
+	acknowledgeFlush() {
+		this.audio(new Int16Array([9]));
+		this.port.onmessage({ data: { type: "flushed" } });
+	}
 	audio(buffer: Int16Array) { this.port.onmessage({ data: { type: "audio", buffer } }); }
-	connect() {} disconnect() {}
+	connect() {}
+	disconnect() { this.disconnects++; }
 }
 
 const globals = globalThis as Record<string, unknown>;
@@ -81,6 +92,7 @@ async function fixture(language: "pl" | "en" = "pl", delayedRead?: Promise<Respo
 	let initialRead = delayedRead;
 	if (initialRead) void initialRead.then(() => { initialRead = undefined; });
 	Socket.all = [];
+	AudioGraph.sourceDisconnects = 0;
 	const previous = new Map<string, PropertyDescriptor | undefined>();
 	for (const [key, value] of Object.entries({
 		React, window: dom.window, document: dom.document, CustomEvent: dom.window.CustomEvent,
@@ -187,6 +199,78 @@ for (const engine of ["parakeet", "custom", "openai", "groq"] as const) {
 		assert.equal(f.state.uploads.length, 1);
 	});
 }
+
+test("stop flushes the live source before stopping the mic and finishes after the drained tail", async () => {
+	const f = await fixture(); await f.mount();
+	await act(async () => { f.dictation.toggle(); });
+	const socket = Socket.all[0]!;
+	await act(async () => { socket.open(); socket.final("opening words"); });
+	Worklet.current.autoFlush = false;
+	await act(async () => { f.dictation.stop(); });
+	assert.equal(f.dictation.phase, "stopping");
+	assert.equal(Worklet.current.flushes, 1);
+	assert.equal(f.state.stops, 0, "the microphone stays live until the worklet drains");
+	assert.equal(AudioGraph.sourceDisconnects, 0, "the source disconnects only after the flush");
+	assert.equal(socket.sent.includes(JSON.stringify({ type: "CloseStream" })), false);
+	await act(async () => { Worklet.current.acknowledgeFlush(); });
+	assert.equal(f.state.stops, 1);
+	assert.equal(AudioGraph.sourceDisconnects, 1);
+	assert.equal(Worklet.current.disconnects, 1);
+	assert.equal(socket.sent.at(-1), JSON.stringify({ type: "CloseStream" }));
+	await act(async () => { socket.final("tail words"); socket.end(); });
+	assert.deepEqual(f.state.appends, ["opening words tail words"]);
+	assert.equal(f.dictation.error, null);
+	assert.equal(f.dictation.phase, "idle");
+});
+
+test("flush timeout finishes the session with finalized speech instead of canceling it", async (t) => {
+	const f = await fixture(); await f.mount();
+	await act(async () => { f.dictation.toggle(); });
+	const socket = Socket.all[0]!;
+	await act(async () => { socket.open(); socket.final("already finalized"); });
+	Worklet.current.autoFlush = false;
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	try {
+		let finished!: Promise<unknown>;
+		await act(async () => {
+			finished = f.dictation.finish().then(() => "resolved", (error: unknown) => error);
+		});
+		assert.equal(f.dictation.phase, "stopping");
+		await act(async () => { t.mock.timers.tick(1000); });
+		assert.equal(f.state.stops, 1);
+		assert.equal(AudioGraph.sourceDisconnects, 1);
+		assert.equal(Worklet.current.disconnects, 1);
+		assert.equal(socket.readyState, Socket.OPEN);
+		assert.equal(socket.sent.at(-1), JSON.stringify({ type: "CloseStream" }));
+		await act(async () => { socket.final("drained tail"); socket.end(); });
+		assert.equal(await finished, "resolved");
+		assert.deepEqual(f.state.appends, ["already finalized drained tail"]);
+		assert.equal(f.dictation.error, null);
+		assert.equal(f.dictation.phase, "idle");
+	} finally {
+		t.mock.timers.reset();
+	}
+});
+
+test("cancel during a pending flush discards buffered speech and cancels the session", async () => {
+	const f = await fixture(); await f.mount();
+	await act(async () => { f.dictation.toggle(); });
+	const socket = Socket.all[0]!;
+	await act(async () => { socket.open(); socket.final("discard me"); });
+	Worklet.current.autoFlush = false;
+	await act(async () => { f.dictation.stop(); });
+	assert.equal(f.dictation.phase, "stopping");
+	await act(async () => { f.dictation.cancel(); });
+	assert.equal(f.dictation.phase, "idle");
+	assert.equal(f.state.stops, 1);
+	assert.equal(AudioGraph.sourceDisconnects, 1);
+	assert.equal(Worklet.current.disconnects, 1);
+	assert.equal(socket.readyState, 3);
+	assert.equal(socket.sent.includes(JSON.stringify({ type: "CloseStream" })), false);
+	await act(async () => { Worklet.current.acknowledgeFlush(); socket.final("late words"); });
+	assert.deepEqual(f.state.appends, []);
+	assert.equal(f.dictation.error, null);
+});
 
 test("cancel during batch transcription aborts the upload and ignores late text", async () => {
 	const f = await fixture(); f.state.record.dictation = { engine: "parakeet" }; await f.mount();
