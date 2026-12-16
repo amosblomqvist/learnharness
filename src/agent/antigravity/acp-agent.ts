@@ -119,11 +119,13 @@ const LIVE_SESSIONS_KEY = Symbol.for("lh.antigravity.live-acp-sessions");
 const RETIRING_SESSIONS_KEY = Symbol.for("lh.antigravity.retiring-acp-sessions");
 const CANDIDATES_KEY = Symbol.for("lh.antigravity.resume-candidates");
 const EPHEMERAL_KEY = Symbol.for("lh.antigravity.ephemeral-resume");
-const globalSessions = globalThis as typeof globalThis & { [LIVE_SESSIONS_KEY]?: Map<string, LiveAcpChatSession>; [RETIRING_SESSIONS_KEY]?: Map<string, Promise<boolean>>; [CANDIDATES_KEY]?: Map<string, ResumeCandidate>; [EPHEMERAL_KEY]?: Map<string, AntigravityResumeReference> };
+const WORKSPACES_KEY = Symbol.for("lh.antigravity.claimed-workspaces");
+const globalSessions = globalThis as typeof globalThis & { [LIVE_SESSIONS_KEY]?: Map<string, LiveAcpChatSession>; [RETIRING_SESSIONS_KEY]?: Map<string, Promise<boolean>>; [CANDIDATES_KEY]?: Map<string, ResumeCandidate>; [EPHEMERAL_KEY]?: Map<string, AntigravityResumeReference>; [WORKSPACES_KEY]?: Set<string> };
 const liveChatSessions = globalSessions[LIVE_SESSIONS_KEY] ??= new Map();
 const retiringSessions = globalSessions[RETIRING_SESSIONS_KEY] ??= new Map();
 const candidates = globalSessions[CANDIDATES_KEY] ??= new Map();
 const ephemeralReferences = globalSessions[EPHEMERAL_KEY] ??= new Map();
+const claimedWorkspaces = globalSessions[WORKSPACES_KEY] ??= new Set();
 
 function canonicalMessages(messages: readonly AgentMessage[]): AgentMessage[] {
 	return messages.filter(message => message.role !== "system");
@@ -489,6 +491,8 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 		let promptAdmitted = false;
 		let candidate: ResumeCandidate | undefined;
 		let retired: boolean | undefined;
+		let claimedWorkspace: string | undefined;
+		let workspaceMayHaveWriter = false;
 		let uncertain = false;
 		let releasePermit: (() => void) | undefined;
 		let cancelTimer: ReturnType<typeof setTimeout> | undefined;
@@ -644,9 +648,14 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			const annotatedNames = (opts.annotatedQuestionToolNames ?? []).filter(name => tools.some(tool => tool.name === name) && !(QUESTION_TOOLS as readonly string[]).includes(name) && !externalNames.includes(name));
 			const toolSignature = JSON.stringify(tools.map(t => ({ name: t.name, description: t.description, parameters: t.parameters, outputSchema: t.outputSchema })));
 			const systemPrompt = state.systemPrompt;
-			// The native session's workspace is stable across resumes, but each
-			// run starts with an exclusively created directory, never a reused one.
 			const tempDir = resumeScratchCwd(resumeOwner ?? randomUUID());
+			// A runtime chat ID can change while the durable owner's cwd stays
+			// the same. Claim before opening ACP, across fallback and retirement.
+			if (resumeOwner) {
+				if (claimedWorkspaces.has(tempDir)) throw new Error("Antigravity's working folder is in use, or a previous process could not be confirmed stopped");
+				claimedWorkspaces.add(tempDir);
+				claimedWorkspace = tempDir;
+			}
 			const config = { modelId: model.id, thinkingLevel: level, systemPrompt, toolSignature, cwd: tempDir };
 			const canonical = canonicalMessages(state.messages);
 			const handoff = opts.historyHandoff;
@@ -746,17 +755,20 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			let mutationStarted = false;
 			const openSession = async (target?: AntigravityResumeReference): Promise<LiveAcpChatSession> => {
 				if (chatId && (await retiringSessions.get(chatId) === false || liveChatSessions.has(chatId))) throw new Error("The previous Antigravity process did not stop; its session cannot be safely resumed");
-				const removeScratchDirectory = await createAcpScratchDirectory(tempDir);
+				const removeScratchDirectory = await createAcpScratchDirectory(tempDir, !!resumeOwner);
 				let client: AcpClient | undefined;
 				let mcp: DirectMcpServer | null = null;
 				let cleanPromise: Promise<boolean> | undefined;
 				const cleanup = () => {
 					if (cleanPromise) return cleanPromise;
-					const retiring = Promise.resolve().then(async () => client ? client.closeAndWait() : true);
+					const retiring = Promise.resolve().then(async () => client ? client.closeAndWait() : !workspaceMayHaveWriter);
 					const cleaned = cleanPromise = Promise.resolve().then(async () => {
 						await mcp?.close().catch(() => {});
 						const stopped = await retiring;
-						if (stopped) await removeScratchDirectory();
+						if (stopped) {
+							workspaceMayHaveWriter = false;
+							await removeScratchDirectory?.();
+						}
 						return stopped;
 					});
 					if (chatId) {
@@ -789,6 +801,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					}
 					const child = runAcp([...ACP_ARGS], { cwd: tempDir, env });
 					if (!child) throw new Error(AntigravityError.NotInstalled);
+					workspaceMayHaveWriter = true;
 					client = new AcpClient(child, undefined, runAcp === defaultRunAcp && process.platform !== "win32");
 					const initialized = await client.request<{ agentCapabilities?: { mcpCapabilities?: { http?: boolean }; sessionCapabilities?: { resume?: object; close?: object } } }>("initialize", { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: packageMetadata.name, version: packageMetadata.version } }, { signal, timeoutMs: 90_000 });
 					assertAntigravityRuntime(initialized);
@@ -1089,6 +1102,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				liveChatSessions.delete(chatId);
 				if (retired && candidate) candidates.set(chatId, candidate);
 			}
+			if (claimedWorkspace && !workspaceMayHaveWriter) claimedWorkspaces.delete(claimedWorkspace);
 			if (actionDiagnostics) agyDiagnostic("acp.turn", { ...actionDiagnostics.summary(), toolStarts, candidate: !!candidate, retired: retired ?? false });
 		}
 		await emit({ type: "agent_end", messages: state.messages.slice(initialCount) });
