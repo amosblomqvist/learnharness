@@ -132,8 +132,9 @@
 .lh-notes-find-button:focus-visible { outline: 1px solid var(--ring); outline-offset: -2px; }
 .lh-notes-find-button svg { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .lh-notes-find-toggle {
-  inline-size: calc(2rem - 2px);
-  block-size: calc(2rem - 2px);
+  inline-size: auto;
+  block-size: 100%;
+  aspect-ratio: 1;
 }
 .lh-notes-find-toggle svg { stroke-width: 1.8; }
 .lh-notes-find-toggle[aria-expanded=true] { color: var(--foreground); }

@@ -179,6 +179,16 @@ try {
       expanded: button.getAttribute("aria-expanded"), glyph: button.querySelector('svg path')?.getAttribute("d"),
       count: document.querySelectorAll(selector).length };
   }, findToggle);
+  // At fractional scale the frame's 1px border can round to less than one CSS pixel.
+  const hoverInsets = await page.$eval(findToggle, button => {
+    const shell = button.closest('.lh-notes-find');
+    shell.style.zoom = "1.75";
+    const frame = shell.getBoundingClientRect(), box = button.getBoundingClientRect();
+    shell.style.removeProperty("zoom");
+    return [box.left - frame.left, frame.right - box.right, box.top - frame.top, frame.bottom - box.bottom];
+  });
+  assert.ok(Math.max(...hoverInsets) - Math.min(...hoverInsets) < .05,
+    "the collapsed Find hover fills the frame evenly: " + hoverInsets);
   const closedFind = await geometry();
   assert.equal(closedFind.expanded, "false");
   assert.equal(closedFind.label, "Find in notes");
