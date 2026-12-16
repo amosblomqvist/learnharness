@@ -97,6 +97,7 @@ try {
 				if (mode === "held-post") { held.push(request); return; }
 				if (mode === "lost-ack") return await request.abort("failed");
 				if (mode === "refused") return await request.respond({ status: 503, contentType: "application/json", body: JSON.stringify({ code: "models_not_configured", missing: ["strong"] }) });
+				if (mode === "image-refused") return await request.respond({ status: 400, body: "Fixture image model refusal" });
 				accepted.set(body.chatId, [{ id: "saved_user", role: "user", content: body.input.text, timestamp: Date.now() }]);
 				return await respond({ ok: true });
 			}
@@ -186,17 +187,17 @@ try {
 		checks.push(`${route}: quota failure preserved visible draft/no navigation; retry reused creation`);
 	}
 
-	async function pasteImage(text = "") {
-		await page.$eval('[data-testid="composer"] [data-file-path-input]', async (editor, text) => {
+	async function pasteImage(text = "", name = "opening.png") {
+		await page.$eval('[data-testid="composer"] [data-file-path-input]', async (editor, { text, name }) => {
 			const canvas = document.createElement("canvas");
 			canvas.width = canvas.height = 2;
 			const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
 			const clipboardData = new DataTransfer();
-			clipboardData.items.add(new File([blob], "opening.png", { type: "image/png" }));
+			clipboardData.items.add(new File([blob], name, { type: "image/png" }));
 			if (text) clipboardData.setData("text/plain", text);
 			editor.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
-		}, text);
-		await page.waitForSelector('[data-testid="pending-images"] img');
+		}, { text, name });
+		await page.waitForSelector(`[data-testid="pending-images"] img[alt="${name}"]`);
 	}
 	const fallbackWarnings = [];
 	for (const [route, text] of [["/", "Mixed draft after failed transition"], ["/chat/new?mode=practice", ""]]) {
@@ -231,6 +232,67 @@ try {
 		}
 	}
 	assert.deepEqual(fallbackWarnings, [{ route: "/", warning: true }, { route: "/chat/new?mode=practice", warning: true }]);
+
+	const removals = [];
+	for (const text of ["", "Keep this opening text"]) {
+		mode = "image-refused";
+		await open("/chat/new?mode=practice");
+		await pasteImage(text);
+		if (text) await pasteImage("", "extra.png");
+		await submit();
+		await page.waitForFunction(() => document.body.textContent.includes("Fixture image model refusal"));
+		const id = new URL(page.url()).pathname.split("/").at(-1);
+		const count = posts.length;
+		let remaining;
+		if (text) {
+			await page.locator('button[aria-label="Remove extra.png"]').click();
+			remaining = JSON.parse(await stash(id)).imageCount;
+		}
+		await page.locator('button[aria-label="Remove opening.png"]').click();
+		const stored = JSON.parse(await stash(id));
+		await page.reload({ waitUntil: "domcontentloaded" });
+		await assertDraft(text);
+		const warning = await page.waitForFunction(() => [...document.querySelectorAll('[role="alert"]')].some(el => el.textContent.includes("didn’t carry over")), { timeout: 1500 }).then(() => true, () => false);
+		assert.equal(posts.length, count);
+		removals.push({ remaining, stored, warning });
+	}
+	mode = "accepted";
+
+	await open("/chat/new?mode=practice");
+	const beforeDelete = posts.length;
+	await page.evaluate(() => { window.openingSourceDocument = true; });
+	await pasteImage();
+	rejectOpeningRsc = true;
+	await submit();
+	await page.waitForFunction(() => /^\/chat\/chat_/.test(location.pathname) && !window.openingSourceDocument);
+	rejectOpeningRsc = false;
+	const deletePath = new URL(page.url()).pathname;
+	assert.ok(rejectedRsc.includes(deletePath));
+	const deleteId = deletePath.split("/").at(-1);
+	assert.deepEqual(JSON.parse(await stash(deleteId)), { text: "", attempted: true, imageCount: 1 });
+	await page.locator('a[aria-label="Home"]').click();
+	await page.waitForFunction(() => location.pathname === "/");
+	assert.ok(await stash(deleteId), "ordinary navigation must keep the handoff");
+	const row = `[data-session-id="${deleteId}"]`;
+	await page.waitForSelector(row, { visible: true });
+	await page.click(row);
+	await page.waitForFunction(path => location.pathname === path, {}, deletePath);
+	await page.click(row, { button: "right" });
+	await page.locator('[data-testid="ctx-delete"]').click();
+	const deleted = page.waitForResponse(response => response.request().method() === "DELETE" && new URL(response.url()).pathname === `/api/chats/${deleteId}`);
+	await page.locator('[data-testid="delete-confirm"]').click();
+	assert.equal((await deleted).status(), 200);
+	await page.waitForFunction(() => location.pathname === "/");
+	assert.equal(posts.length, beforeDelete);
+	assert.deepEqual({ removals, afterDelete: await stash(deleteId) }, {
+		removals: [
+			{ remaining: undefined, stored: null, warning: false },
+			{ remaining: 1, stored: { text: "Keep this opening text", attempted: true }, warning: false },
+		],
+		afterDelete: null,
+	});
+	checks.push("removing some or all opening images updates the stash; reload preserves remaining text without a false warning or send");
+	checks.push("ordinary navigation preserves an incomplete opening; successful session delete clears it");
 
 	for (const [source, route, link] of [["/", "/chat/new", '[data-testid="new-session"]'], ["/chat/new", "/", 'a[aria-label="Home"]']]) {
 		await open(source);

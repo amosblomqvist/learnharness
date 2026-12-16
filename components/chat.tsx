@@ -42,7 +42,7 @@ import { ChatSessionComposer } from "@/components/composer";
 import { useEnterSubmits } from "@/components/enter-submits";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { dockStateKey } from "@/components/dock-state-key";
-import { clearOpeningPrompt, readOpeningPromptEntry, stashOpeningPrompt, OPENING_IMAGES_LOST, OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
+import { clearOpeningPrompt, readOpeningPromptEntry, stashOpeningPrompt, updateOpeningPromptAfterImageRemoval, OPENING_IMAGES_LOST, OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { forwardDockWheel, useDockHeight } from "@/components/dock-height";
 import { createDockMorph, createDockWidthMorph } from "@/components/dock-morph";
 import { useAppearance } from "@/components/settings/appearance";
@@ -742,7 +742,9 @@ export function Chat({
 	// Stay above the morphing dock, and adopt a handed-off draft only after
 	// mounting. Neither the server render nor hydration reads browser state.
 	const [composerImageDraft, setComposerImageDraft] = useState(() => new ClipboardImageDraft());
-	const composerClipboard = useLearnerImageClipboard(true, composerImageDraft);
+	const composerClipboard = useLearnerImageClipboard(true, composerImageDraft, () => {
+		updateOpeningPromptAfterImageRemoval(chatId, textRef.current.trim(), composerImageDraft);
+	});
 	const [openingError, setOpeningError] = useState<string>();
 
 	const builtinTarget = (question: QuestionData): Extract<PluginSubmissionTarget, { type: "answer" }> | undefined => {

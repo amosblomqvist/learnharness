@@ -21,9 +21,10 @@ const imageHandoffs = new Map<string, OpeningPrompt>();
 const keyFor = (id: string) => `lh.openingPrompt.${id}`;
 
 export function stashOpeningPrompt(id: string, text: string, attempted = false, imageDraft?: ClipboardImageDraft): boolean {
+	const imageCount = imageDraft?.images.length || undefined;
+	if (!text && !imageCount) return clearOpeningPrompt(id);
 	try {
 		const storage = globalThis.sessionStorage;
-		const imageCount = imageDraft?.images.length || undefined;
 		// Even an image-only draft needs a fallback marker. A new document
 		// (including Next's recovery from a failed client navigation) must
 		// not mistake lost attachments for either Send or a fresh composer.
@@ -36,6 +37,12 @@ export function stashOpeningPrompt(id: string, text: string, attempted = false, 
 	} catch {
 		return false;
 	}
+}
+
+/** An explicit removal updates only the draft that owns this handoff. Keep
+ * the recoverable text; an emptied image-only draft needs no handoff at all. */
+export function updateOpeningPromptAfterImageRemoval(id: string, text: string, imageDraft: ClipboardImageDraft): void {
+	if (imageHandoffs.get(id)?.imageDraft === imageDraft) stashOpeningPrompt(id, text, true, imageDraft);
 }
 
 export function readOpeningPromptEntry(id: string): OpeningPrompt | undefined {

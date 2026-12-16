@@ -9,7 +9,7 @@ import { useSessionMermaid } from "./session-overlay";
 
 /** Native field owners choose the draft lifetime; the hook only binds the
  * eligible editor, rendering and acknowledgment to that draft. */
-export function useLearnerImageClipboard(enabled: boolean, owner?: ClipboardImageDraft) {
+export function useLearnerImageClipboard(enabled: boolean, owner?: ClipboardImageDraft, onRemove?: () => void) {
 	const controller = useOptionalInteractionLayers();
 	const [local] = useState(() => new ClipboardImageDraft());
 	const draft = owner ?? local;
@@ -18,7 +18,7 @@ export function useLearnerImageClipboard(enabled: boolean, owner?: ClipboardImag
 		images: draft.images,
 		notice: draft.notice,
 		capture: () => draft.capture(refresh),
-		remove: (id: number) => { draft.remove(new Set([id])); refresh(); },
+		remove: (id: number) => { draft.remove(new Set([id])); onRemove?.(); refresh(); },
 		onPasteImages(event: ClipboardEvent) {
 			if (enabled && isInteractionScopeEligible(event.currentTarget as HTMLElement, controller)) {
 				claimClipboardImages(event, files => { draft.add(files); refresh(); });
