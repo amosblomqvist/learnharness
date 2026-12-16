@@ -1,16 +1,14 @@
 import assert from "node:assert/strict";
 import { EventEmitter, once } from "node:events";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
-import fsPromises from "node:fs/promises";
-import { syncBuiltinESMExports } from "node:module";
+import { existsSync, mkdtempSync } from "node:fs";
+import { lstat, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { createInterface } from "node:readline";
-import { fileURLToPath } from "node:url";
-import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import test, { type TestContext } from "node:test";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import test, { after } from "node:test";
 import { Agent, type AgentMessage } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";
 import { askUserQuestionTool } from "../src/agent/tools.ts";
@@ -24,12 +22,22 @@ import { AcpClient } from "../src/agent/antigravity/acp-client.ts";
 import { rejectAntigravityStream } from "../src/agent/antigravity/provider.ts";
 import { PATHS } from "../config.ts";
 
+// Resumable workdirs outlive individual runs but must not outlive this suite.
+const tmpEnv = process.platform === "win32" ? "TEMP" : "TMPDIR";
+const previousTmp = process.env[tmpEnv];
+const workdirRoot = mkdtempSync(join(tmpdir(), "lh-agy-runtime-"));
+process.env[tmpEnv] = workdirRoot;
+after(async () => {
+	if (previousTmp === undefined) delete process.env[tmpEnv];
+	else process.env[tmpEnv] = previousTmp;
+	await rm(workdirRoot, { recursive: true, force: true });
+});
 
 const model = modelFromAntigravityOffer({ id: "gemini-4-neon", name: "Gemini Neon" });
 const offer = { configOptions: [{ id: "model", type: "select", currentValue: model.id, options: [{ value: model.id, name: model.name }] }] };
 type Request = { id?: number; method: string; params?: Record<string, unknown> };
 type RequestPermission = (toolCall: object, sessionId?: string) => Promise<unknown>;
-function fakeAgy(handle: (message: Request, respond: (result: unknown, id?: number) => void, update: (update: unknown, sessionId?: string) => void, requestPermission: RequestPermission) => void | Promise<void>, sessionId = "native-session", initialize = true, capabilities: object = { mcpCapabilities: { http: true }, sessionCapabilities: { resume: {}, close: {} } }, list = true, version = "1.5.28", faults: { earlyCall?: "valid" | "missing-id"; closeResponse?: unknown; closeFault?: "eof" | "timeout" | "error"; cancelFault?: "eof" | "error"; lateCloseUpdate?: boolean; eofAfterPrompt?: boolean; stubborn?: boolean; initialConfigOptions?: readonly object[] } = {}) {
+function fakeAgy(handle: (message: Request, respond: (result: unknown, id?: number) => void, update: (update: unknown, sessionId?: string) => void, requestPermission: RequestPermission) => void | Promise<void>, sessionId = "native-session", initialize: boolean | Promise<void> = true, capabilities: object = { mcpCapabilities: { http: true }, sessionCapabilities: { resume: {}, close: {} } }, list = true, version = "1.5.28", faults: { earlyCall?: "valid" | "missing-id"; closeResponse?: unknown; closeFault?: "eof" | "timeout" | "error"; cancelFault?: "eof" | "error"; lateCloseUpdate?: boolean; eofAfterPrompt?: boolean; stubborn?: boolean; initialConfigOptions?: readonly object[] } = {}) {
 	const observed: Request[] = [];
 	const events = new EventEmitter();
 	let processes = 0;
@@ -67,8 +75,14 @@ function fakeAgy(handle: (message: Request, respond: (result: unknown, id?: numb
 				if (message.method === "session/prompt" && faults.eofAfterPrompt) setImmediate(exit);
 			};
 			const update = (update: unknown, id = sessionId) => send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: id, update } });
-			if (message.method === "initialize") { if (initialize) respond({ protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version }, agentCapabilities: capabilities }); }
-			else void (async () => {
+			void (async () => {
+				if (message.method === "initialize") {
+					if (initialize) {
+						if (initialize !== true) await initialize;
+						respond({ protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version }, agentCapabilities: capabilities });
+					}
+					return;
+				}
 				if (list && (message.method === "session/new" || message.method === "session/resume")) {
 					for (const server of message.params?.mcpServers as Array<{ url: string; headers: Array<{ name: string; value: string }> }>) {
 						const headers = { "Content-Type": "application/json", ...Object.fromEntries(server.headers.map(header => [header.name, header.value])) };
@@ -110,241 +124,63 @@ const user = (content: string): AgentMessage => ({ role: "user", timestamp: Date
 const text = (text: string) => ({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
 const transcript = (messages: readonly AgentMessage[]) => messages.filter(message => message.role !== "system");
 const prompts = (fixture: ReturnType<typeof fakeAgy>) => fixture.observed.filter(request => request.method === "session/prompt");
-const rm = fsPromises.rm;
-
-for (const transient of [true, false]) test(`native scratch cleanup ${transient ? "retries a transient Windows sharing violation across turns" : "preserves the answer and refuses an occupied folder before launch"}`, { timeout: 5000 }, async (t) => {
-	const fixture = fakeAgy((message, respond, update) => {
-		if (message.method === "session/resume") respond({ sessionId: "native-session", ...offer });
-		if (message.method === "session/prompt") { update(text("Fixture output")); respond({ stopReason: "end_turn" }); }
-	});
-	const chatId = `scratch-cleanup-${randomUUID()}`;
-	let removals = 0;
-	let invalidations = 0;
-	const windows = process.platform === "win32";
-	const remove = t.mock.method(fsPromises, "rm", async (path: Parameters<typeof rm>[0], options?: Parameters<typeof rm>[1]) => {
-		if (path !== fixture.workdirs[0]) return rm(path, options);
-		removals++;
-		assert.deepEqual(fixture.settlement.slice(-2), ["close-ack", "retire"], "only a stopped writer's directory may be removed");
-		assert.equal(options?.recursive, true);
-		// The directory unlocks on the third attempt, whether retries are
-		// delegated to fs.rm or applied to each complete removal.
-		if (transient && (windows ? removals % 3 === 0 : (options?.maxRetries ?? 0) >= 2 && (options?.retryDelay ?? 0) > 0)) return rm(path, options);
-		throw Object.assign(new Error("fixture directory is busy"), { code: "EBUSY" });
-	});
-	syncBuiltinESMExports();
-	try {
-		const options = { chatId, runAcp: fixture.run, invalidateResume() { invalidations++; } };
-		const first = agent(options);
-		await first.prompt("first question");
-		let saved = transcript(first.state.messages);
-		let reference = commitLiveAcpSession(chatId, saved);
-		assert(reference, "directory cleanup does not erase the successful first reply's continuation");
-		const cwd = fixture.workdirs[0]!;
-		if (!transient) {
-			assert(existsSync(cwd));
-			const occupant = join(cwd, "keep.txt");
-			await fsPromises.writeFile(occupant, "existing data");
-			const second = agent({ ...options, resume: reference }, [...saved, user("follow-up")]);
-			await second.continue();
-			const error = second.state.messages.at(-1);
-			assert(error?.role === "assistant" && error.stopReason === "error");
-			assert.match(error.errorMessage ?? "", /Antigravity.*temporary working folder already exists/);
-			assert(error.errorMessage?.includes(basename(cwd)) && !error.errorMessage.includes(cwd), "only name the folder, not the user's full path");
-			assert.equal(await fsPromises.readFile(occupant, "utf8"), "existing data");
-			assert.equal(fixture.processes(), 1);
-			assert.equal(invalidations, 1, "the refused start must not consume the saved reference");
-			assert.equal(removals, windows ? 6 : 1, "the occupied directory is never taken over");
-			return;
-		}
-		for (const input of ["second question", "third question"]) {
-			assert.equal(existsSync(cwd), false, "transient lock did not leave a remnant");
-			const next = agent({ ...options, resume: reference }, [...saved, user(input)]);
-			await next.continue();
-			saved = transcript(next.state.messages);
-			reference = commitLiveAcpSession(chatId, saved);
-			assert(reference, "every follow-up settles with a verified resume reference");
-		}
-		assert.equal(existsSync(cwd), false);
-		assert.equal(removals, windows ? 9 : 3);
-		assert.deepEqual(fixture.workdirs, [cwd, cwd, cwd]);
-		assert.equal(fixture.observed.filter(r => r.method === "session/resume").length, 2);
-		assert.equal(prompts(fixture).length, 3);
-	} finally {
-		remove.mock.restore();
-		syncBuiltinESMExports();
-		await closeLiveAcpSession(chatId);
-		await Promise.all(fixture.workdirs.map(cwd => rm(cwd, { force: true, recursive: true })));
-	}
-});
-
-const rmdir = fsPromises.rmdir;
-const lstat = fsPromises.lstat;
-function modelWindows(t: TestContext) {
-	const original = Object.getOwnPropertyDescriptor(process, "platform")!;
-	Object.defineProperty(process, "platform", { ...original, value: "win32" });
-	t.after(() => { Object.defineProperty(process, "platform", original); });
+function scratchPath(owner: string): string {
+	return join(tmpdir(), `lh-agy-acp-${createHash("sha256").update(JSON.stringify([PATHS.data, owner])).digest("hex")}`);
 }
-function scratchPath(chatId: string): string {
-	return join(tmpdir(), `lh-agy-acp-${createHash("sha256").update(JSON.stringify([PATHS.data, chatId])).digest("hex")}`);
-}
-const otherProcessChatId = process.env.LH_AGY_TEST_UNTRACKED_CHAT;
-test("scratch leftover in fresh process", { skip: !otherProcessChatId, timeout: 5000 }, async t => {
-	modelWindows(t);
-	const fixture = fakeAgy(() => {});
-	const wrapped = agent({ chatId: otherProcessChatId!, runAcp: fixture.run });
-	await wrapped.prompt("do not launch");
-	const last = wrapped.state.messages.at(-1);
-	assert(last?.role === "assistant" && last.stopReason === "error");
-	assert.match(last.errorMessage ?? "", /temporary working folder already exists/);
-	assert.doesNotMatch(last.errorMessage ?? "", /EBUSY/);
-	assert.equal(fixture.processes(), 0);
-	assert(existsSync(scratchPath(otherProcessChatId!)));
-});
 
-for (const kind of ["settlement retry", "recovery", "preflight", "concurrent", "unknown", "nonempty", "replaced", "link", "missing identity", "unusable identity", "busy", "different process"] as const) test(`Windows scratch leftover: ${kind}`, { timeout: 15000 }, async t => {
-	modelWindows(t);
-	const chatId = `scratch-leftover-${randomUUID()}`;
-	const cwd = scratchPath(chatId), savedPath = `${cwd}-original`, target = `${cwd}-link-target`;
+test("native resume refuses a file or junction at its cwd before invalidating the reference", { timeout: 5000 }, async () => {
 	const fixture = fakeAgy((message, respond, update) => {
-		if (message.method === "session/resume") respond({ sessionId: "native-session", ...offer });
-		if (message.method === "session/prompt") { update(text("Fixture output")); respond({ stopReason: "end_turn" }); }
+		if (message.method === "session/prompt") { update(text("answer")); respond({ stopReason: "end_turn" }); }
 	});
-	let invalidations = 0;
-	let reacquisitions = 0;
-	let settlementAttempts = 0;
-	let preflightFailed = false;
-	const previousEnv = process.env.LH_AGY_DIAGNOSTICS;
-	process.env.LH_AGY_DIAGNOSTICS = "1";
-	t.after(() => { if (previousEnv === undefined) delete process.env.LH_AGY_DIAGNOSTICS; else process.env.LH_AGY_DIAGNOSTICS = previousEnv; });
-	const logs = t.mock.method(console, "error", () => {});
-	const cleanupDiagnostics = () => logs.mock.calls.map(call => String(call.arguments[0])).filter(line => line.includes("acp.scratch_cleanup_failed"));
-	const removing = Promise.withResolvers<void>();
-	const proceed = Promise.withResolvers<void>();
-	const options = { chatId, runAcp: fixture.run, invalidateResume() { invalidations++; } };
-	const busyError = () => Object.assign(new Error("unreportable fixture path"), { code: "EBUSY" });
-	const remove = t.mock.method(fsPromises, "rm", async (path: Parameters<typeof rm>[0], options?: Parameters<typeof rm>[1]) => {
-		if (path !== cwd || fixture.processes() !== 1) return rm(path, options);
-		assert.deepEqual(fixture.settlement.slice(-2), ["close-ack", "retire"]);
-		settlementAttempts++;
-		if (kind === "settlement retry" && settlementAttempts === 3) return rm(path, options);
-		throw busyError(); // Model fs.rm rejecting before its internal retries.
-	});
-	const removeEmpty = t.mock.method(fsPromises, "rmdir", async (path: Parameters<typeof rmdir>[0]) => {
-		if (path !== cwd) return rmdir(path);
-		reacquisitions++;
-		if (kind === "busy" || (kind === "recovery" && reacquisitions <= 2)) throw busyError();
-		if (kind === "concurrent") {
-			removing.resolve();
-			await proceed.promise;
-		}
-		return rmdir(path);
-	});
-	const stat = t.mock.method(fsPromises, "lstat", async (path: Parameters<typeof lstat>[0], options: { bigint: true }) => {
-		if (kind === "preflight" && path === cwd && fixture.processes() === 1 && !preflightFailed) {
-			preflightFailed = true;
-			throw busyError();
-		}
-		if (path === cwd && fixture.processes() === 0) {
-			if (kind === "missing identity") throw Object.assign(new Error("unreportable fixture path"), { code: "ENOENT" });
-			if (kind === "unusable identity") return Object.assign(await lstat(path, options), { ino: 0n });
-		}
-		return lstat(path, options);
-	});
-	syncBuiltinESMExports();
+	const chatId = "runtime-unsafe-cwd";
+	const cwd = scratchPath(chatId), target = `${cwd}-target`;
 	try {
-		if (kind === "unknown") {
-			await fsPromises.mkdir(cwd);
-			const wrapped = agent(options);
-			await wrapped.prompt("must not acquire an unknown empty folder");
-			const last = wrapped.state.messages.at(-1);
-			assert(last?.role === "assistant" && last.stopReason === "error");
-			assert.match(last.errorMessage ?? "", /temporary working folder already exists/);
-			assert(existsSync(cwd));
-			assert.equal(fixture.processes(), 0);
-			assert.equal(invalidations, 0);
-			assert.equal(reacquisitions, 0);
-			return;
-		}
-		const first = agent(options);
-		await first.prompt("first question");
+		const first = agent({ chatId, runAcp: fixture.run });
+		await first.prompt("one");
 		const saved = transcript(first.state.messages);
 		const reference = commitLiveAcpSession(chatId, saved);
-		assert(reference, "settled output remains resumable after cleanup failure");
-		if (kind === "settlement retry") {
-			assert.equal(settlementAttempts, 3, "retry the complete removal even if Node exits before its internal retries");
-			assert(!existsSync(cwd));
-			assert.deepEqual(cleanupDiagnostics(), []);
-			const second = agent({ ...options, resume: reference }, [...saved, user("follow-up")]);
-			await second.continue();
-			assert.equal(prompts(fixture).length, 2);
-			assert.equal(reacquisitions, 0, "successful settlement cleanup needs no next-turn recovery");
-			return;
+		assert.ok(reference);
+		await rm(cwd, { force: true, recursive: true });
+		await mkdir(target, { mode: 0o700 });
+		const sentinel = join(target, "keep.txt");
+		await writeFile(sentinel, "target contents");
+
+		for (const kind of ["file", "junction"] as const) {
+			if (kind === "file") await writeFile(cwd, "occupant");
+			else await symlink(target, cwd, "junction");
+			let invalidated = false;
+			const next = agent({ chatId, resume: reference, runAcp: fixture.run, invalidateResume() { invalidated = true; } }, [...saved, user("two")]);
+			await next.continue();
+			const final = next.state.messages.at(-1);
+			assert.ok(final?.role === "assistant" && final.stopReason === "error", kind);
+			assert.match(final.errorMessage ?? "", /Antigravity.*working folder/);
+			assert.equal(invalidated, false, kind);
+			assert.equal(fixture.processes(), 1, kind);
+			if (kind === "file") assert.equal(await readFile(cwd, "utf8"), "occupant");
+			else assert.ok((await lstat(cwd)).isSymbolicLink());
+			assert.equal(await readFile(sentinel, "utf8"), "target contents");
+			await rm(cwd);
 		}
-		assert.equal(settlementAttempts, 6, "initial cleanup plus at most five complete retries");
-		assert.deepEqual(cleanupDiagnostics(), ['[agy-diag] acp.scratch_cleanup_failed {"code":"EBUSY"}']);
-		assert.deepEqual(await fsPromises.readdir(cwd), []);
-		if (kind === "nonempty") await fsPromises.writeFile(join(cwd, "keep.txt"), "preserve me");
-		if (kind === "replaced" || kind === "link") {
-			await fsPromises.rename(cwd, savedPath);
-			if (kind === "replaced") await fsPromises.mkdir(cwd);
-			else {
-				await fsPromises.mkdir(target);
-				await fsPromises.symlink(target, cwd, "junction");
-			}
+	} finally { await closeLiveAcpSession(chatId); }
+});
+
+test("ownerless native one-shots get separate scratch directories removed after retirement", { timeout: 5000 }, async () => {
+	const fixture = fakeAgy(async (message, respond, update) => {
+		if (message.method === "session/prompt") {
+			await writeFile(join(fixture.workdirs.at(-1)!, "fixture.txt"), "one-shot contents");
+			update(text("answer"));
+			respond({ stopReason: "end_turn" });
 		}
-		if (kind === "different process") {
-			const env: NodeJS.ProcessEnv = { ...process.env, LH_AGY_TEST_UNTRACKED_CHAT: chatId };
-			delete env.NODE_TEST_CONTEXT;
-			const output = execFileSync(process.execPath, ["--import", "tsx", "--test", "--test-name-pattern=^scratch leftover in fresh process$", fileURLToPath(import.meta.url)], {
-				env, timeout: 8000, encoding: "utf8",
-			});
-			assert.match(output, /scratch leftover in fresh process/);
-			assert(existsSync(cwd));
-			return;
-		}
-		const second = agent({ ...options, resume: reference }, [...saved, user("follow-up")]);
-		const running = second.continue();
-		if (kind === "concurrent") {
-			try {
-				await Promise.race([removing.promise, running.then(() => assert.fail("the owner never reached removal"))]);
-				const competitor = agent({ ...options, chatId: `${chatId}-other-scope`, resumeOwner: chatId });
-				await competitor.prompt("do not start another recovery for this directory");
-				const last = competitor.state.messages.at(-1);
-				assert(last?.role === "assistant" && last.stopReason === "error");
-				assert.match(last.errorMessage ?? "", /temporary working folder already exists.*EBUSY/);
-				assert.equal(reacquisitions, 1);
-				assert.equal(fixture.processes(), 1);
-			} finally { proceed.resolve(); }
-		}
-		await running;
-		if (kind === "recovery" || kind === "preflight" || kind === "concurrent") {
-			assert.equal(prompts(fixture).length, 2, "no manual removal should be necessary before the next prompt");
-			assert.equal(reacquisitions, kind === "recovery" ? 3 : 1);
-			if (kind === "preflight") assert(preflightFailed, "identity lookup failures need the same retry window");
-			assert.equal(fixture.observed.filter(r => r.method === "session/resume").length, 1);
-			assert.deepEqual(fixture.workdirs, [cwd, cwd]);
-			assert.equal(invalidations, 2);
-			assert.ok(commitLiveAcpSession(chatId, transcript(second.state.messages)));
-			assert(!existsSync(cwd));
-			return;
-		}
-		const last = second.state.messages.at(-1);
-		assert(last?.role === "assistant" && last.stopReason === "error");
-		assert.match(last.errorMessage ?? "", /temporary working folder already exists.*EBUSY/);
-		assert.doesNotMatch(last.errorMessage ?? "", /unreportable fixture path/);
-		assert.equal(fixture.processes(), 1);
-		assert.equal(invalidations, 1, "refusal occurs before the resume reference is consumed");
-		assert(existsSync(cwd));
-		if (kind === "nonempty") assert.equal(await fsPromises.readFile(join(cwd, "keep.txt"), "utf8"), "preserve me");
-		if (kind === "link") assert((await fsPromises.lstat(cwd)).isSymbolicLink() && existsSync(target));
-		if (kind === "replaced" || kind === "link" || kind === "missing identity" || kind === "unusable identity") assert.equal(reacquisitions, 0);
-		if (kind === "busy") assert.equal(reacquisitions, 6, "initial attempt plus at most five retries");
-	} finally {
-		remove.mock.restore(); removeEmpty.mock.restore(); stat.mock.restore();
-		syncBuiltinESMExports();
-		await closeLiveAcpSession(chatId);
-		await Promise.all([cwd, savedPath, target].map(path => rm(path, { force: true, recursive: true })));
+	});
+	for (const input of ["one", "two"]) {
+		const wrapped = agent({ runAcp: fixture.run });
+		await wrapped.prompt(input);
+		const final = wrapped.state.messages.at(-1);
+		assert.ok(final?.role === "assistant" && final.stopReason === "stop");
+		assert.deepEqual(fixture.settlement.slice(-2), ["close-ack", "retire"]);
+		await assert.rejects(lstat(fixture.workdirs.at(-1)!), { code: "ENOENT" });
 	}
+	assert.equal(new Set(fixture.workdirs).size, 2);
 });
 
 for (const [label, setting, currentValue, requested] of [
@@ -447,9 +283,14 @@ test("native session resume requires a durable, exact synchronized projection an
 		if (message.method === "session/prompt") { update(text("answer")); update({ sessionUpdate: "usage_update", size: 1000, used: 120 }); respond({ stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 2 } }); }
 	});
 	const chatId = "runtime-resume-test";
+	const cwd = scratchPath(chatId), sentinel = join(cwd, "keep.txt");
+	await mkdir(cwd, { mode: 0o700 });
+	await writeFile(sentinel, "left over from an earlier process");
 	try {
 		const first = agent({ chatId, runAcp: fixture.run });
 		await first.prompt("one");
+		assert.equal(fixture.observed.find(request => request.method === "session/new")?.params?.cwd, cwd);
+		assert.equal(await readFile(sentinel, "utf8"), "left over from an earlier process");
 		const saved = transcript(first.state.messages);
 		const reference = commitLiveAcpSession(chatId, saved);
 		assert.ok(reference);
@@ -457,7 +298,7 @@ test("native session resume requires a durable, exact synchronized projection an
 		assert.match(reference.fingerprint, /^v3:[a-f0-9]{64}:[a-f0-9]{64}:[a-f0-9]{64}$/);
 		const [, promptHash, toolsHash] = reference.fingerprint.split(":");
 		const messages = toLlmMessages(saved).map(message => { if (message.role !== "assistant") return message; const { usage: _usage, ...rest } = message; return rest; });
-		const encoded = JSON.stringify({ version: 3, chatId, sessionId: reference.sessionId, cwd: fixture.observed.find(request => request.method === "session/new")!.params!.cwd, model: model.id, thinking: "off", promptHash, toolsHash, messageCount: saved.length, messages }, (_key, entry) => entry && typeof entry === "object" && !Array.isArray(entry) ? Object.fromEntries(Object.keys(entry).sort().map(key => [key, entry[key]])) : entry);
+		const encoded = JSON.stringify({ version: 3, chatId, sessionId: reference.sessionId, cwd, model: model.id, thinking: "off", promptHash, toolsHash, messageCount: saved.length, messages }, (_key, entry) => entry && typeof entry === "object" && !Array.isArray(entry) ? Object.fromEntries(Object.keys(entry).sort().map(key => [key, entry[key]])) : entry);
 		assert.equal(reference.fingerprint, `v3:${promptHash}:${toolsHash}:${createHash("sha256").update(encoded).digest("hex")}`, "ordinary v3 binding bytes are unchanged by annotated v4 support");
 		const assistant = saved.at(-1) as { cliContextUsed?: number; cliContextWindow?: number };
 		assert.equal(assistant.cliContextUsed, 120);
@@ -473,8 +314,13 @@ test("native session resume requires a durable, exact synchronized projection an
 		const savedSecond = transcript(second.state.messages);
 		const next = commitLiveAcpSession(chatId, savedSecond);
 		assert.ok(next);
+		assert.equal(await readFile(sentinel, "utf8"), "left over from an earlier process");
+		await rm(cwd, { recursive: true }); // The temp directory can disappear between runs.
 		const third = agent({ chatId, runAcp: fixture.run, resume: next, invalidateResume: () => {} }, [...savedSecond, user("three")], "New teacher instructions");
 		await third.continue();
+		assert.ok((await lstat(cwd)).isDirectory(), "resume recreates and keeps a missing workdir");
+		assert.deepEqual(fixture.workdirs, [cwd, cwd, cwd]);
+		assert.deepEqual(fixture.observed.filter(request => request.method === "session/resume").map(request => request.params?.cwd), [cwd, cwd]);
 		assert.equal(fixture.processes(), 3, "every run retires its prior process and resumes with fresh admission");
 		assert.equal(fixture.killed(), 3);
 		assert.equal(fixture.observed.filter(request => request.method === "session/resume").length, 2);
@@ -515,16 +361,29 @@ test("native session resume requires a durable, exact synchronized projection an
 	} finally { await closeLiveAcpSession(chatId); }
 });
 
-test("stable durable owner resumes across new runtime map scope without sharing candidate authority", { timeout: 5000 }, async () => {
+test("stable durable owner excludes a competing runtime scope during startup, then resumes across scopes", { timeout: 5000 }, async t => {
+	const ready = Promise.withResolvers<void>();
 	const fixture = fakeAgy((message, respond, update) => {
 		if (message.method === "session/resume") respond(offer);
 		if (message.method === "session/prompt") { update(text("answer")); respond({ stopReason: "end_turn" }); }
-	});
+	}, "native-session", ready.promise);
 	const owner = "plugin:stable-namespace:record";
 	const firstScope = "plugin-runtime-instance-1", secondScope = "plugin-runtime-instance-2";
 	try {
 		const first = agent({ chatId: firstScope, resumeOwner: owner, runAcp: fixture.run, invalidateResume() {} });
-		await first.prompt("one");
+		const initializing = once(fixture.events, "initialize", { signal: t.signal });
+		const running = first.prompt("one");
+		try {
+			await Promise.race([initializing, running.then(() => assert.fail("the first run never reached initialize"))]);
+			let invalidated = false, launches = 0;
+			const competitor = agent({ chatId: secondScope, resumeOwner: owner, runAcp() { launches++; return null; }, invalidateResume() { invalidated = true; } });
+			await competitor.prompt("overlap");
+			const final = competitor.state.messages.at(-1);
+			assert.ok(final?.role === "assistant" && final.stopReason === "error");
+			assert.match(final.errorMessage ?? "", /working folder is in use/);
+			assert.equal(invalidated, false);
+			assert.equal(launches, 0);
+		} finally { ready.resolve(); await running; }
 		const saved = transcript(first.state.messages);
 		assert.equal(commitLiveAcpSession(secondScope, saved), undefined, "stable owner does not share map authority");
 		const reference = commitLiveAcpSession(firstScope, saved);
@@ -546,7 +405,7 @@ test("stable durable owner resumes across new runtime map scope without sharing 
 		await restored.continue();
 		assert.equal(fixture.processes(), 2);
 		assert.deepEqual(prompts(fixture).at(-1)?.params?.prompt, [{ type: "text", text: "two" }]);
-		assert.equal(fixture.workdirs[0], fixture.workdirs[1]);
+		assert.deepEqual(fixture.workdirs, [scratchPath(owner), scratchPath(owner)]);
 		assert.ok(commitLiveAcpSession(secondScope, restored.state.messages));
 	} finally { await closeLiveAcpSession(firstScope); await closeLiveAcpSession(secondScope); }
 });
@@ -1417,6 +1276,12 @@ test("durable handoff cannot fall back after an unconfirmed resume process retir
 		assert.match(final.errorMessage ?? "", /process retirement could not be confirmed/);
 		assert.equal(commitLiveAcpSession(chatId, second.state.messages), undefined);
 		assert(existsSync(stubborn.workdirs[0]!), "cleanup never removes the directory of an unconfirmed writer");
+		const competitor = agent({ chatId: `${chatId}-other-scope`, resumeOwner: chatId, runAcp: fixture.run });
+		await competitor.prompt("try the same cwd after uncertain retirement");
+		const refusal = competitor.state.messages.at(-1);
+		assert.ok(refusal?.role === "assistant" && refusal.stopReason === "error");
+		assert.match(refusal.errorMessage ?? "", /previous process could not be confirmed stopped/);
+		assert.equal(fixture.processes(), 1, "uncertain retirement blocks other runtime scopes too");
 	} finally {
 		await closeLiveAcpSession(chatId);
 		// The stubborn process is a PassThrough fixture, not an OS writer.
