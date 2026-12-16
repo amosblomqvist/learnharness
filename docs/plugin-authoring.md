@@ -335,14 +335,18 @@ a release will be listed. Adding a new version keeps older compatible versions l
 and does not require an app release.
 
 Keep the same repository and plugin ID, bump manifest `version`, and build, preflight
-and publish a new matching tag, release and ZIP. Don't move or delete the tag for the
-reviewed release or replace its ZIP: missing or changed tag or ZIP evidence blocks
-automatic listing of updates. A change of repository or owner identity (such as a
-transfer) also blocks it. The catalog does not adopt changed reviewed evidence or
-identity without maintainer review. Restoring the reviewed tag to its original commit
-and restoring the exact ZIP can make that evidence valid again. Archiving the repo,
-or removing the topic from a repo discovered by topic, pauses automatic listings while
-that condition lasts.
+and publish a new matching tag, release and ZIP. Automatic publication stops if the
+reviewed baseline release's tag or ZIP is missing or changed, or if the check finds a
+changed tag or ZIP for the same version of any listed release. A missing older release
+other than the reviewed baseline does not by itself block publication. A change of
+repository or owner identity (such as a transfer) also blocks it. The catalog does not
+adopt changed reviewed evidence or identity without maintainer review. Restoring the
+reviewed tag to its original commit and restoring the exact ZIP can make that evidence
+valid again.
+
+Archiving the repo, or removing the topic from a repo discovered by topic, pauses
+automatic publication for a bound plugin while that condition lasts. Unarchiving does
+not enroll a listing that was left out of the reviewed bindings.
 
 **Installing and updating in the app.** With Restricted mode off, users can find listed plugins in
 **Settings → Community plugins → Browse**. The app offers the highest compatible listed
