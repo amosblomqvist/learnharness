@@ -102,6 +102,7 @@ export function TopBar({
 	return (
 		<header
 			ref={header}
+			data-lh-topbar=""
 			onMouseDown={onMouseDown}
 			className={`${drag ? "lh-drag " : ""}${sidebarToggle ? "" : "lh-native-window-clearance "}lh-wco-gutter flex h-15 shrink-0 select-none items-center gap-3 border-b border-border px-3${companionReveal ? " w-full min-w-0 max-w-full" : ""}`}
 		>

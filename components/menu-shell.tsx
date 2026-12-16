@@ -5,6 +5,7 @@ import { computePopupPlacement, popupAnchorRect, useAnchoredPlacement, type Popu
 import { createPortal } from "react-dom";
 import { INTERACTION_LAYER_Z_BASE } from "./host-dialog";
 import { InteractionLayerOwner, useInteractionLayer, useInteractionLayers, type CloseOutcome, type CloseReason } from "./interaction-layers";
+import { useMobileLayout } from "./mobile-runtime";
 
 /**
  * THE shared menu shell (menu standardization, fix wave chunk B): one
@@ -105,7 +106,9 @@ export function MenuShell({
 	highlightOptions?: boolean;
 }) {
 	const menuRef = useRef<HTMLDivElement>(null);
-	const placed = useAnchoredPlacement({ root: menuRef, content: fitViewport ? menuRef : undefined, anchorRef, anchorTestid, getAnchorRect, preferredSide, align });
+	const mobile = useMobileLayout();
+	// Phone menus use the shared viewport clamp so a wide menu stays on screen.
+	const placed = useAnchoredPlacement({ root: menuRef, content: fitViewport || mobile ? menuRef : undefined, anchorRef, anchorTestid, getAnchorRect, preferredSide, align });
 	const focusedOnceRef = useRef(false);
 	const controller = useInteractionLayers();
 	const anchor = () => {
@@ -139,7 +142,9 @@ export function MenuShell({
 		focusedOnceRef.current = true;
 		const el = menuRef.current;
 		if (!el) return;
-		const input = el.querySelector<HTMLElement>("input, textarea");
+		const input = document.documentElement.hasAttribute("data-lh-mobile")
+			? null
+			: el.querySelector<HTMLElement>("input, textarea");
 		(input ?? el).focus();
 	}, [placed, layer.isTop]);
 
