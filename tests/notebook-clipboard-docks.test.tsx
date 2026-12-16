@@ -5,7 +5,8 @@ import { createRoot } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { QuestionDock } from "../components/question-dock.tsx";
 import { Chat } from "../components/chat.tsx";
-import { ChatSessionComposer, Composer } from "../components/composer.tsx";
+import { ChatSessionComposer } from "../components/composer.tsx";
+import { PluginComposer } from "../components/plugin-composer.tsx";
 import { useLearnerImageClipboard } from "../components/learner-image-clipboard.tsx";
 import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
@@ -174,7 +175,7 @@ test("native practice captures images after finalization and clears only accepte
 	} finally { await f.close(); }
 });
 
-test("only the opted-in session composer treats images as sendable content rather than Next or Stop", async () => {
+test("learner composers treat images as sendable content rather than Next or Stop; plugin composers stay text-only", async () => {
 	const f = fixture();
 	let sends = 0, stops = 0, advances = 0;
 	function Session({ busy }: { busy: boolean }) {
@@ -195,8 +196,9 @@ test("only the opted-in session composer treats images as sendable content rathe
 		await act(async () => f.host.querySelector<HTMLButtonElement>('[aria-label="Remove steps.gif"]')!.click());
 		assert.equal(submitButton(f.host).getAttribute("aria-label"), "Stop");
 		await submit(); assert.equal(stops, 1);
-		await act(async () => f.root.render(<Composer value="" busy={false} canSend={false} onChange={() => {}} onSend={() => assert.fail("text-only composer")} onStop={() => {}} />));
-		await f.paste(editor(f.host), photo("ignored.gif"));
+		await act(async () => f.root.render(<PluginComposer value="" onChange={() => {}} onSend={() => assert.fail("text-only composer")} />));
+		const pluginField = f.host.querySelector('[role="textbox"]'); assert.ok(pluginField);
+		await f.paste(pluginField, photo("ignored.gif"));
 		assert.deepEqual(thumbLabels(f.host), []);
 		assert.equal(submitButton(f.host).disabled, true);
 	} finally { await f.close(); }

@@ -115,8 +115,8 @@ precedence; focused fields and the right panel retain their own bindings.
 - In the **chat composer**, **question answer/thinking fields**, and **practice
   thinking field**, **Enter submits**; **Shift+Enter** inserts a newline;
   **Mod+Enter** also submits. Select questions still need a valid selection,
-  Other answer or I don't know, as applicable. In-session chat, text answers
-  and native practice thinking can submit text, pasted images, or both.
+  Other answer or I don't know, as applicable. Chat and opening messages,
+  text answers and native practice thinking can submit text, pasted images, or both.
   Submission is disabled during compaction.
 - The composer's action follows its state: send text/images (or steer a running
   turn), Stop when busy with no sendable content, or **Next problem** when empty
@@ -155,15 +155,18 @@ submission conventions above.
 
 ## Pasting learner images
 
-In the in-session chat composer and native question and practice editors,
-paste PNG, JPEG, WebP or GIF clipboard images with **Mod+V**. Remove an
-attachment with its thumbnail's X. A select question's images accompany its
-thinking, not its selection. Accepted submissions clear their captured
-attachments; unaccepted submissions keep them for retry. Images require an
-image-capable model. The attachments are in-memory drafts, not saved across
-navigation or restart. Opening prompts, side questions, reading-thinking and
-plugin editors do not have this clipboard feature. File-path attachment chips
-and drag-and-drop keep their existing behavior.
+In the learner composer (Home, New session and an ongoing session) and in
+native question and practice editors, paste PNG, JPEG, WebP or GIF clipboard
+images with **Mod+V**. Remove an attachment with its thumbnail's X. A select
+question's images accompany its thinking, not its selection. Accepted
+submissions clear their captured attachments; unaccepted submissions keep
+them for retry. Images require an image-capable model. Opening attachments
+travel in memory to the new session with the opening message. If the browser
+loads a new document instead, the composer keeps any opening text and asks
+you to paste the images again; it does not send the incomplete message.
+Unsent images are not saved on reload or restart. Side questions,
+reading-thinking and plugin editors do not have this clipboard feature.
+File-path attachment chips and drag-and-drop keep their existing behavior.
 
 ## Chains view
 
