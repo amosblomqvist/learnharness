@@ -165,7 +165,7 @@ export function PluginQuestionDockContent({ viewReader, widthPreference, snapsho
 						}} className="field-sizing-content lh-input max-h-48 min-h-10 w-full resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground/70" placeholder="Your thinking" />
 					</>}
 					<div className="flex items-center justify-between gap-2 p-1">
-						<span aria-hidden className="pl-1.5 text-xs text-muted-foreground">{snapshot.showThinking && shiftSubmits ? `In Your thinking: ${multilineSubmitHint(true)}` : multilineSubmitHint(false)}</span>
+						<span aria-hidden className="pl-1.5 text-xs text-muted-foreground">{multilineSubmitHint(snapshot.showThinking && shiftSubmits)}</span>
 						{unavailable && <Button type="button" variant="ghost" disabled={!ready || submitting} onClick={() => { if (latch.current) return; latch.current = true; void finishDictation().then(dismiss).catch(() => {}).finally(() => { latch.current = false; }); }}>Dismiss question</Button>}
 						<Button type="submit" disabled={!canSubmit} className="ml-auto h-9 rounded-[6px] px-3.5 text-sm font-medium">Submit answer</Button>
 					</div>

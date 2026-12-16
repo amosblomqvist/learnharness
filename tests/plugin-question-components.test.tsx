@@ -14,7 +14,7 @@ import { DictationBar, useDictation, type Dictation } from "../components/dictat
 import { capturePluginQuestionKey, pluginQuestionKeySuppressed } from "../components/plugin-question-keys.ts";
 import type { PluginQuestionDraft } from "../components/session-core.ts";
 import type { QuestionRendererRegistration } from "../components/plugin-manager.ts";
-import type { ChatInput } from "../src/core/index.ts";
+import { saveOverrides, SHIFT_ENTER_SUBMIT, type ChatInput } from "../src/core/index.ts";
 import type { PluginQuestionEditorProps, PluginQuestionEditorHandle, PluginQuestionSnapshot, PluginQuestionRenderer } from "../src/core/plugin-questions.ts";
 
 const saved: PluginQuestionSnapshot = { protocolVersion: 1, pluginId: "fixture", typeId: "code", label: "Code", variant: "probe", questionId: "q1", contractVersion: 1, occurrence: { messageId: "a", contentIndex: 0, toolCallId: "call", toolName: "code" }, input: { question: "Public question", payload: { reference: "PRIVATE_REFERENCE" } }, questionSchema: { type: "object" }, answerSchema: { type: "string" }, showThinking: false, requiresAnswerRefinement: false };
@@ -41,7 +41,9 @@ async function fixture(options: { prepareSubmission?: PreparePluginQuestionSubmi
 	dom.window.HTMLElement.prototype.focus = function () { active = this; };
 	dom.window.HTMLElement.prototype.blur = function () { if (active === this) active = dom.document.body; };
 	const previous = new Map<string, PropertyDescriptor | undefined>();
+	const storage = new Map<string, string>();
 	for (const [key, value] of Object.entries({ React, window: dom.window, document: dom.document, Node: dom.window.Node, HTMLElement: dom.window.HTMLElement, CustomEvent: dom.window.CustomEvent, IS_REACT_ACT_ENVIRONMENT: true, ResizeObserver: class { observe() {} disconnect() {} },
+		localStorage: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key) },
 		navigator: { userAgent: "", platform: "", mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } }, WebSocket: Socket, AudioContext: AudioGraph, AudioWorkletNode: Worklet,
 		fetch: async (url: string) => { if (url === "/api/stt/token") return Response.json({ token: "fake" }); assert.equal(url, "/api/settings"); return Response.json({ settings: { version: 1, dictation: { language: "en" } }, dictationEngine: "deepgram" }); },
 	})) { previous.set(key, Object.getOwnPropertyDescriptor(globalThis, key)); Object.defineProperty(globalThis, key, { configurable: true, writable: true, value }); }
@@ -212,6 +214,26 @@ async function pressQuestionKey(key: string, extra = {}) {
 	await act(async () => { capturePluginQuestionKey(event as unknown as KeyboardEvent); target.dispatchEvent(event); });
 	return event;
 }
+
+test("plugin shortcut hint follows the thinking field without repeating its label", async () => {
+	const f = await fixture({ thinking: true });
+	const hint = () => document.querySelector("form span[aria-hidden]")?.textContent;
+	const thinking = document.querySelector<HTMLElement>('[data-testid="thinking-field"] [data-file-path-input]')!;
+	Object.defineProperty(thinking, "isContentEditable", { configurable: true, value: true });
+	thinking.focus();
+	assert.equal(hint(), "↵ submits · ⇧↵ newline");
+	assert.equal((await pressQuestionKey("Enter", { shiftKey: true })).defaultPrevented, false);
+	await pressQuestionKey("Enter");
+	assert.equal(f.state.sent.length, 1);
+	await act(async () => saveOverrides({ "question-submit": SHIFT_ENTER_SUBMIT }));
+	assert.equal(hint(), "⇧↵ submits · ↵ newline");
+	assert.equal((await pressQuestionKey("Enter")).defaultPrevented, false);
+	await pressQuestionKey("Enter", { shiftKey: true });
+	assert.equal(f.state.sent.length, 2);
+	f.state.snapshot = { ...f.state.snapshot, showThinking: false };
+	await f.render();
+	assert.equal(hint(), "↵ submits · ⇧↵ newline");
+});
 
 test("native plugin question editor uses controlled option UI without bypassing capture, field cycle or host submission", async () => {
 	const calls: string[] = [];
