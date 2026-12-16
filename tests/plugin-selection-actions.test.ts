@@ -23,12 +23,18 @@ async function fixture(activate: (ctx: PluginFrontendContext) => void, ids = ["f
 	const records = ids.map(info);
 	manager.reconcile(records); await tick();
 	const { document } = parseHTML('<html><body><section><p data-source-message-id="m1">Say 你好 now.</p></section></body></html>');
+	Object.defineProperty(document.defaultView, "getComputedStyle", { configurable: true, value: (element: HTMLElement) => element.style });
 	const pageLife = new AbortController();
 	const controller = createInteractionLayers();
 	const body = document.querySelector<HTMLElement>("section")!;
 	const boundary = registerSurfaceBoundary(body, pageLife.signal, controller);
 	const node = body.querySelector("p")!.firstChild!;
-	const capture = { messageId: "m1", range: { startContainer: node, endContainer: node, cloneRange() { return this; } } as unknown as Range,
+	const capture = { viewport: body, messageId: "m1", range: {
+		startContainer: node, endContainer: node, startOffset: 4, endOffset: 6,
+		intersectsNode(this: Pick<Range, "startContainer" | "endContainer">, element: Node) {
+			return [this.startContainer, this.endContainer].some(point => point === element || element.contains(point));
+		},
+	} as unknown as Range,
 		selector: { text: "你好", start: 4, end: 6, prefix: "Say ", suffix: " now." } } satisfies CapturedSelection;
 	const page = { sessionId: "lesson", kind: "teaching" as const, surfaceTarget: boundary.target };
 	const cite = createCiteAction({ chatId: "lesson", composer: () => body, openEditor() {} });
@@ -40,6 +46,66 @@ async function fixture(activate: (ctx: PluginFrontendContext) => void, ids = ["f
 }
 
 describe("shared selection action registration", () => {
+	it("only serializes selected formatting for the admitted action", async () => {
+		const seen: PluginSelection[] = [];
+		const f = await fixture(ctx => ctx.registerSelectionAction(action("md", {
+			visible(selection) { assert.equal(selection.markdown, undefined); return true; },
+			run(selection) { seen.push(selection); },
+		})));
+		try {
+			const node = f.capture.range.startContainer;
+			const bold = f.body.ownerDocument.createElement("strong");
+			node.parentNode!.appendChild(bold);
+			bold.appendChild(node);
+			const button = f.list().at(-1)!;
+			const intersects = f.capture.range.intersectsNode.bind(f.capture.range);
+			let walked = false;
+			f.capture.range.intersectsNode = element => { walked = true; return intersects(element); };
+			assert.ok(button.availability(f.capture));
+			assert.equal(walked, false);
+			assert.equal(button.invoke(f.capture), true);
+			assert.equal(walked, true);
+			assert.equal(seen[0]?.markdown, "**你好**");
+			assert.equal(seen[0]?.text, "你好");
+		} finally { await f.close(); }
+	});
+	it("only sends the selected label and falls back to text on a changed quote, a retargeted matching quote or failed conversion", async () => {
+		const seen: PluginSelection[] = [];
+		const f = await fixture(ctx => ctx.registerSelectionAction(action("md", {
+			disabledLabel(selection) { assert.ok(!("markdown" in selection)); return null; },
+			run(selection) { seen.push(selection); },
+		})));
+		try {
+			const node = f.capture.range.startContainer as Text;
+			const link = f.body.ownerDocument.createElement("a");
+			link.href = "https://example.test/unselected";
+			link.title = "unselected";
+			link.setAttribute("data-selection-tex", "not a formula");
+			node.parentNode!.appendChild(link);
+			link.appendChild(node);
+			const button = f.list().at(-1)!;
+			assert.ok(button.invoke(f.capture));
+			assert.equal(seen[0]?.markdown, "你好");
+
+			node.data = "Say 私密 now.";
+			assert.ok(button.invoke(f.capture));
+			node.data = "Say 你好 now.";
+			const extra = link.parentElement!.cloneNode(true);
+			f.body.appendChild(extra);
+			const duplicate = extra.firstChild!.firstChild!;
+			Object.assign(f.capture.range, { startContainer: duplicate, endContainer: duplicate });
+			assert.ok(button.invoke(f.capture));
+			Object.assign(f.capture.range, { startContainer: node, endContainer: node });
+			f.body.removeChild(extra);
+			f.capture.range.intersectsNode = () => { throw new Error("stale range"); };
+			assert.ok(button.invoke(f.capture));
+			assert.equal(seen.length, 4);
+			for (const selection of seen.slice(1)) {
+				assert.equal(selection.text, "你好");
+				assert.ok(!("markdown" in selection));
+			}
+		} finally { await f.close(); }
+	});
 	it("keeps native Cite and Ask first, then explicit registrations in host and registration order; legacy placements are unchanged", async () => {
 		const f = await fixture(ctx => {
 			ctx.registerView({ id: "view", name: "View", mount() {} });
@@ -112,7 +178,13 @@ describe("shared selection action registration", () => {
 			const previousSnapshot = f.manager.getSnapshot(); ctx.refreshActions(); assert.notEqual(f.manager.getSnapshot(), previousSnapshot);
 			assert.equal(entry.availability(f.capture)?.disabledLabel, "Shorten selection");
 			disabled = false; assert.equal(entry.invoke(f.capture), true); assert.equal(runs, 1);
-			assert.equal(seen.at(-3), seen.at(-1), "admission predicates and run share the fresh detached context");
+			const predicate = seen.at(-3)!;
+			const { markdown, ...run } = seen.at(-1)!;
+			assert.ok(!("markdown" in predicate));
+			assert.equal(markdown, "你好");
+			assert.deepEqual(run, predicate);
+			for (const key of ["source", "selector", "surfaceTarget", "signal"] as const) assert.equal(run[key], predicate[key]);
+			assert.ok(Object.isFrozen(seen.at(-1)));
 			assert.equal(seen.at(-1)!.signal.aborted, false, "not tied to toolbar or promise settlement");
 			f.capture.selector.text = "new selection";
 			assert.equal(seen.at(-1)!.text, "你好", "no live capture mutation");

@@ -484,6 +484,15 @@ Markdown of the entire message or `Selection.toString()`. No DOM, live Range, na
 record or hidden transcript is supplied. Text/source/selector metadata is detached
 and frozen.
 
+To retain formatting (for example when appending to a Markdown note), use
+`selection.markdown ?? selection.text` in `run`. The optional `markdown` is
+reconstructed from the selected passage: it keeps headings, emphasis, lists and
+other supported Markdown structure, but link labels do not include destinations.
+Tables, Mermaid and plugin fences carry the same atomic Markdown as in `text`.
+The host omits `markdown` from `visible` and `disabledLabel`, on older hosts and
+when it cannot reliably reconstruct the selection. `run` may receive a different
+frozen object than the predicates; the quote, page target and signal are unchanged.
+
 An action has `id`, `name`, optional `ariaLabel` (defaults to name), optional trusted
 SVG `icon` (otherwise the manifest icon or Puzzle), `visible` (sync boolean, defaults to true),
 `disabledLabel` (sync string or null; a nonblank reason replaces the button label
