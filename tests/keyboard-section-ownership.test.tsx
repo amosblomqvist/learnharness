@@ -5,15 +5,18 @@ import { createRoot, type Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { HostDialog } from "../components/host-dialog.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
+import { useShiftEnterSubmits } from "../components/multiline-submit.ts";
+import type { DesktopUIPreferences } from "../components/ui-preferences.ts";
 import { KeyboardSection } from "../components/settings/keyboard-section.tsx";
 import { actionForBinding, bindingForAction, loadOverrides, saveOverrides } from "../src/core/keyboard.ts";
 import { installModalDom } from "./modal-dom.ts";
 
 let root: Root | undefined, cleanup: (() => void) | undefined;
-function fixture() {
+function fixture(uiPreferences?: DesktopUIPreferences) {
 	const dom = parseHTML("<html><head></head><body><div id='root'></div></body></html>");
 	const storage = new Map<string, string>();
 	const globals = {
+		lh: uiPreferences && { uiPreferences },
 		React, window: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement,
 		Element: dom.window.Element, IS_REACT_ACT_ENVIRONMENT: true,
 	};
@@ -148,4 +151,55 @@ it("the Chat multiline toggle preserves other overrides and never rebinds Enter 
 	await act(async () => byTest("kbd-reset-all").click());
 	assert.equal(toggle.getAttribute("aria-checked"), "false");
 	assert.deepEqual(loadOverrides(), {});
+});
+
+it("desktop Settings and mounted text fields share one read, preserve other shortcuts and reset the profile", async () => {
+	let reads = 0;
+	const writes: string[] = [];
+	const f = fixture({
+		read: key => { assert.equal(key, "lh:shift-enter-submits"); reads++; return "false"; },
+		write: async (key, value) => { assert.equal(key, "lh:shift-enter-submits"); writes.push(value); },
+	});
+	const legacy = { "question-submit": "shift+enter", "toggle-sidebar": "mod+shift+b", "plugin:one:test": "" };
+	saveOverrides(legacy);
+	function Field() { return <span data-testid="field">{String(useShiftEnterSubmits())}</span>; }
+	await f.render(<><KeyboardSection /><Field /></>);
+	const toggle = byTest("toggle-swap-enter-and-shift-enter");
+	assert.equal(toggle.getAttribute("aria-checked"), "false", "the desktop preference beats this origin's old keymap");
+	assert.deepEqual(writes, []);
+	await act(async () => toggle.click());
+	assert.equal(byTest("field").textContent, "true");
+	assert.deepEqual(loadOverrides(), legacy);
+	assert.equal(actionForBinding("shift+enter"), undefined);
+	await arm(); await f.key("k");
+	assert.deepEqual(writes, ["true"], "rebinding another action must not write the profile");
+	await act(async () => byTest("kbd-reset-all").click());
+	assert.equal(toggle.getAttribute("aria-checked"), "false");
+	assert.equal(byTest("field").textContent, "false");
+	assert.deepEqual(loadOverrides(), {});
+	assert.deepEqual(writes, ["true", "false"]);
+	assert.equal(reads, 1);
+});
+
+it("an empty desktop profile adopts a visible legacy swap just once, even if saving fails", async () => {
+	const writes: string[] = [];
+	const f = fixture({ read: () => null, write: async (_, value) => { writes.push(value); throw Error("read-only"); } });
+	saveOverrides({ "question-submit": "shift+enter" });
+	await f.render(<React.StrictMode><KeyboardSection /></React.StrictMode>);
+	const toggle = byTest("toggle-swap-enter-and-shift-enter");
+	assert.equal(toggle.getAttribute("aria-checked"), "true");
+	assert.deepEqual(writes, ["true"]);
+	await act(async () => toggle.click());
+	assert.equal(toggle.getAttribute("aria-checked"), "false");
+	assert.deepEqual(writes, ["true", "false"]);
+});
+
+it("an unreadable desktop profile stays untouched while the toggle works in memory", async () => {
+	let writes = 0;
+	const f = fixture({ read: () => { throw Error("unavailable"); }, write: async () => { writes++; } });
+	await f.render(<KeyboardSection />);
+	const toggle = byTest("toggle-swap-enter-and-shift-enter");
+	await act(async () => toggle.click());
+	assert.equal(toggle.getAttribute("aria-checked"), "true");
+	assert.equal(writes, 0);
 });

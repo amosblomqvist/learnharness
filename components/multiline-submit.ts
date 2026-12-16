@@ -1,9 +1,11 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
-import { KEYMAP_CHANGED_EVENT, shiftEnterSubmits } from "@/src/core";
+import { KEYMAP_CHANGED_EVENT } from "@/src/core";
+import { getSubmitPreference, migrateSubmitPreference } from "./submit-preference";
 
 function subscribe(changed: () => void): () => void {
+	migrateSubmitPreference();
 	window.addEventListener(KEYMAP_CHANGED_EVENT, changed);
 	window.addEventListener("storage", changed);
 	return () => {
@@ -13,5 +15,5 @@ function subscribe(changed: () => void): () => void {
 }
 
 export function useShiftEnterSubmits(): boolean {
-	return useSyncExternalStore(subscribe, shiftEnterSubmits, () => false);
+	return useSyncExternalStore(subscribe, getSubmitPreference, () => false);
 }

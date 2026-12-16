@@ -6,7 +6,12 @@ const { replaceWithOwnedTemp } = require("./owned-temp-file.cjs");
 const { RIGHT_PANEL_LAYOUT_KEY, readViews, writeViews } = require("./right-panel-layout-codec.cjs");
 
 const MAX_FILE_BYTES = 1024 * 1024;
+const SUBMIT_KEY = "lh:shift-enter-submits";
 const codecs = new Map([
+	[SUBMIT_KEY, raw => {
+		if (raw !== "true" && raw !== "false") throw new Error("Invalid UI preference value.");
+		return raw;
+	}],
 	[RIGHT_PANEL_LAYOUT_KEY, raw => {
 		const views = typeof raw === "string" && readViews(raw);
 		if (!views) throw new Error("Invalid UI preference value.");
@@ -17,6 +22,12 @@ function codecFor(key) {
 	const codec = codecs.get(key);
 	if (!codec) throw new Error("Unknown UI preference key.");
 	return codec;
+}
+
+// Earlier apps reject *all* values in a profile containing an unknown key.
+// Keep their right-panel layouts readable when switching back to those builds.
+function fileFor(key) {
+	return key === SUBMIT_KEY ? "keyboard-preferences.json" : "ui-preferences.json";
 }
 
 function readProfile(file, io) {
@@ -39,32 +50,40 @@ function readProfile(file, io) {
 		const value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, size)));
 		if (value?.version !== 1 || Object.keys(value).some(key => key !== "version" && key !== "values") ||
 			!value.values || typeof value.values !== "object" || Array.isArray(value.values)) throw new Error("Invalid UI preference profile.");
-		return new Map(Object.entries(value.values).map(([key, data]) => [key, codecFor(key)(JSON.stringify(data))]));
+		return new Map(Object.entries(value.values).map(([key, data]) => {
+			if (fileFor(key) !== path.basename(file)) throw new Error("Invalid UI preference profile.");
+			return [key, codecFor(key)(JSON.stringify(data))];
+		}));
 	} finally { io.closeSync(fd); }
 }
 
 function desktopUIPreferences(profile, { io = fs, uuid } = {}) {
-	const file = path.join(profile, "ui-preferences.json");
 	// Missing is an empty store. A corrupt, future or unreadable file blocks
-	// all writes for this process, even if the learner changes their layout.
-	let values;
-	function load() {
-		if (values === undefined) {
-			try { values = readProfile(file, io); }
-			catch { values = null; }
+	// writes to that file for this process, without affecting other stores.
+	const stores = new Map();
+	function load(file) {
+		if (!stores.has(file)) {
+			try { stores.set(file, readProfile(file, io)); }
+			catch { stores.set(file, null); }
 		}
+		const values = stores.get(file);
 		if (!values) throw new Error("UI preference profile unavailable.");
 		return values;
 	}
 	return {
-		prime() { try { load(); } catch { /* Memory-only renderer. */ } },
+		prime() {
+			for (const key of codecs.keys()) {
+				try { load(path.join(profile, fileFor(key))); } catch { /* Memory-only renderer. */ }
+			}
+		},
 		read(key) {
 			codecFor(key);
-			return load().get(key) ?? null;
+			return load(path.join(profile, fileFor(key))).get(key) ?? null;
 		},
 		write(key, raw) {
 			const next = codecFor(key)(raw);
-			const current = load();
+			const file = path.join(profile, fileFor(key));
+			const current = load(file);
 			if (current.get(key) === next) return;
 			// With two trusted windows, the last accepted complete value wins
 			// for this key. Other keys survive; there is no cross-window merge.
@@ -76,7 +95,7 @@ function desktopUIPreferences(profile, { io = fs, uuid } = {}) {
 				io.writeFileSync(fd, body, "utf8");
 				io.fsyncSync(fd);
 			}, undefined, { io, uuid });
-			values = updated;
+			stores.set(file, updated);
 		},
 	};
 }
@@ -84,7 +103,7 @@ function desktopUIPreferences(profile, { io = fs, uuid } = {}) {
 function registerUIPreferences({ ipcMain, BrowserWindow, trustedAppWindows, origin, profile }) {
 	const store = desktopUIPreferences(profile);
 	// Prime the profile before the first window can run any renderer JS. The
-	// one synchronous read per document below serves memory only; even its
+	// one synchronous read per preference per document below serves memory only; even its
 	// first explicit open must be able to commit without awaiting hydration.
 	store.prime();
 	const requireTrusted = event => {

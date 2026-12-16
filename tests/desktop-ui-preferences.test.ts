@@ -180,3 +180,33 @@ test("atomic commit flushes before rename, dedupes the same value and never unli
 	assert.equal(desktopUIPreferences(profile).read(key), raw);
 	assert.deepEqual(fs.readdirSync(profile).sort(), [".learnharness-collision.tmp", fileName]);
 });
+
+test("the Enter swap accepts only booleans and survives port changes independently of older layout profiles", t => {
+	const { profile, file } = scratch(t);
+	const swap = "lh:shift-enter-submits";
+	const keyboardFile = path.join(profile, "keyboard-preferences.json");
+	const first = start(profile, "http://127.0.0.1:41421");
+	first.write(first.event, key, raw);
+	const layout = fs.readFileSync(file, "utf8");
+	assert.equal(first.read(first.event, swap), null);
+	for (const value of [true, null, "1", '"true"', " true ", raw]) {
+		assert.throws(() => first.write(first.event, swap, value), /Invalid UI preference value/);
+	}
+	assert.equal(fs.existsSync(keyboardFile), false);
+	first.write(first.event, swap, "true");
+	assert.deepEqual(JSON.parse(fs.readFileSync(keyboardFile, "utf8")), { version: 1, values: { [swap]: true } });
+	assert.equal(fs.readFileSync(file, "utf8"), layout);
+	const second = start(profile, "http://127.0.0.1:41422");
+	assert.equal(second.read(second.event, swap), "true");
+	assert.equal(second.read(second.event, key), raw);
+	assert.throws(() => second.write(first.event, swap, "false"), /Untrusted/);
+	second.write(second.event, swap, "false");
+	assert.equal(desktopUIPreferences(profile).read(swap), "false");
+	assert.equal(desktopUIPreferences(scratch(t).profile).read(swap), null);
+
+	fs.writeFileSync(keyboardFile, layout);
+	const broken = desktopUIPreferences(profile);
+	assert.throws(() => broken.write(swap, "true"), /profile unavailable/);
+	assert.equal(broken.read(key), raw);
+	assert.equal(fs.readFileSync(keyboardFile, "utf8"), layout);
+});

@@ -33,9 +33,9 @@ import {
 	type KeyScope,
 	isPluginShortcutBinding,
 	resolvePluginShortcuts,
-	SHIFT_ENTER_SUBMIT,
-	shiftEnterSubmits,
 } from "@/src/core";
+import { useShiftEnterSubmits } from "../multiline-submit";
+import { resetKeyboardPreferences, setSubmitPreference } from "../submit-preference";
 import { SettingsRow, Toggle } from "./controls.tsx";
 import { coreShortcutBindings, pluginShortcutScopeLabel, useKeymapRevision, usePluginShortcutRows } from "../plugin-shortcuts";
 
@@ -70,6 +70,7 @@ export function KeyboardSection() {
 	const [rebindError, setRebindError] = useState<string | null>(null);
 	const [nonce, setNonce] = useState(0);
 	const revision = useKeymapRevision();
+	const shiftSubmits = useShiftEnterSubmits();
 	const { candidates, rows: pluginRows } = usePluginShortcutRows();
 	const beginRebind = (id: KeymapAction) => { setRebindError(null); setRebinding(id); };
 
@@ -118,7 +119,7 @@ export function KeyboardSection() {
 	}
 
 	function resetAll() {
-		saveOverrides({});
+		resetKeyboardPreferences();
 		setNonce((n) => n + 1);
 	}
 
@@ -139,10 +140,7 @@ export function KeyboardSection() {
 									label={<span aria-hidden="true">Swap <kbd className="font-ui">{enterKey.symbol}</kbd> and <kbd className="font-ui">{shiftEnterKey.symbol}</kbd></span>}
 									testid="row-shift-enter-submits"
 								>
-									<Toggle checked={shiftEnterSubmits(overrides)} label={SWAP_ENTER_LABEL} onChange={(on) => {
-										saveOverrides(nextOverrides(loadOverrides(), "question-submit", on ? SHIFT_ENTER_SUBMIT : null));
-										setNonce((n) => n + 1);
-									}} />
+									<Toggle checked={shiftSubmits} label={SWAP_ENTER_LABEL} onChange={setSubmitPreference} />
 								</SettingsRow>
 							)}
 							{actions.map((def) => {
@@ -211,7 +209,7 @@ export function KeyboardSection() {
 				</SettingsRow>)}</div>
 			</div>)}
 			<div className="mt-1 flex items-center justify-between">
-				<span className="text-xs text-muted-foreground/70">Stored on this device (lh:keymap) — overrides only.</span>
+				<span className="text-xs text-muted-foreground/70">Stored on this device — overrides only.</span>
 				<button
 					type="button"
 					onClick={resetAll}
