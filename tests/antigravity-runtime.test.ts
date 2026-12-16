@@ -723,7 +723,7 @@ test("main visible reply guard rejects empty, thinking-only, whitespace and nati
 	assert.equal(assistant.stopReason, "stop");
 });
 
-for (const kind of ["denied", "denied then reply", "different session", "denied after real read", "approved MCP permission only"] as const) test(`native tool permission at turn end: ${kind}`, { timeout: 5000 }, async () => {
+for (const kind of ["denied", "denied then reply", "different session", "denied after real read", "permission after response", "denied then bad close", "denied then native error", "approved MCP permission only"] as const) test(`native tool permission at turn end: ${kind}`, { timeout: 5000 }, async () => {
 	let readStarts = 0;
 	const read = { name: "read", label: "Read", description: "Fixture file reader", parameters: Type.Object({}), execute: async () => {
 		readStarts++;
@@ -744,13 +744,23 @@ for (const kind of ["denied", "denied then reply", "different session", "denied 
 		update({ sessionUpdate: "tool_call_update", toolCallId: "fixture-read", status: "completed" });
 		const own = kind === "approved MCP permission only";
 		const nativeTool = { toolCallId: "fixture-command", title: "Run private-fixture-command", rawInput: { path: "private-fixture-path.docx" } };
+		if (kind === "permission after response") {
+			// Provider observers may still be awaiting work when this arrives.
+			respond({ stopReason: "end_turn" });
+			await requestPermission(nativeTool);
+			return;
+		}
 		const permission = await requestPermission(own ? { name: "mcp_learnharness_read" } : nativeTool, kind === "different session" ? "another-session" : undefined);
 		assert.deepEqual(permission, { outcome: { outcome: "selected", optionId: own ? "allow" : "deny" } });
 		update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Thinking" } });
-		if (kind === "denied then reply") update(text("I couldn't read the file. Could you paste the text?"));
-		respond({ stopReason: "end_turn" });
-	});
-	const makeAgent = (messages: AgentMessage[] = [], resume?: AcpFrontendOptions["resume"]) => createAcpFrontendAgent(new Agent({ initialState: { model, systemPrompt: "Tutor", messages, tools: [read], thinkingLevel: "off" }, streamFn: rejectAntigravityStream }), { chatId, runAcp: fixture.run, requireVisibleReply: true, resume });
+		if (kind === "denied then reply") update(text("I couldn’t read the file. Could you upload a supported format?"));
+		respond({ stopReason: kind === "denied then native error" ? "native_error" : "end_turn" });
+	}, "native-session", true, undefined, true, undefined, kind === "denied then bad close" ? { closeFault: "error" } : {});
+	const makeAgent = (messages: AgentMessage[] = [], resume?: AcpFrontendOptions["resume"]) => createAcpFrontendAgent(new Agent({ initialState: { model, systemPrompt: "Tutor", messages, tools: [read], thinkingLevel: "off" }, streamFn: rejectAntigravityStream,
+		onProviderStreamEvent: async event => {
+			if (kind === "permission after response" && (event as { stopReason?: string }).stopReason === "end_turn") await new Promise(resolve => setImmediate(resolve));
+		},
+	}), { chatId, runAcp: fixture.run, requireVisibleReply: true, resume });
 	try {
 		const wrapped = makeAgent();
 		await wrapped.prompt("Read the fixture Word document and tell me what it covers");
@@ -761,7 +771,9 @@ for (const kind of ["denied", "denied then reply", "different session", "denied 
 		if (kind === "denied") {
 			assert.match(assistant.errorMessage ?? "", /stopped without replying after requesting a tool LearnHarness couldn.t approve/);
 			assert.doesNotMatch(assistant.errorMessage ?? "", /private-fixture-/);
-		} else assert.equal(assistant.errorMessage, successful ? undefined : "Antigravity ended the turn without a reply or question");
+		} else if (kind === "denied then native error") assert.equal(assistant.errorMessage, "Antigravity did not complete the request");
+		else if (kind === "denied then bad close") assert.equal(assistant.errorMessage, "Antigravity did not acknowledge native session close");
+		else assert.equal(assistant.errorMessage, successful ? undefined : "Antigravity ended the turn without a reply or question");
 		const saved = transcript(wrapped.state.messages);
 		const reference = commitLiveAcpSession(chatId, saved);
 		assert.equal(!!reference, successful);
@@ -777,6 +789,35 @@ for (const kind of ["denied", "denied then reply", "different session", "denied 
 			assert.match(JSON.stringify(setups[0]?.params?._meta), /Tutor.*For learner files, use the LearnHarness file tools/);
 		}
 	} finally { await closeLiveAcpSession(chatId); }
+});
+
+for (const timing of ["replaced prompt", "overlap", "current prompt"] as const) test(`native tool notice after steering uses only an attributable request: ${timing}`, { timeout: 5000 }, async () => {
+	const first = Promise.withResolvers<void>();
+	let original: number | undefined;
+	const toolCall = { toolCallId: "fixture-command", name: "run_command" };
+	const fixture = fakeAgy(async (message, respond, _update, requestPermission) => {
+		if (message.method !== "session/prompt") return;
+		if (original === undefined) {
+			original = message.id;
+			if (timing === "replaced prompt") await requestPermission(toolCall);
+			first.resolve();
+			return;
+		}
+		if (timing === "overlap") await requestPermission(toolCall);
+		respond({ stopReason: "cancelled" }, original);
+		if (timing === "current prompt") await requestPermission(toolCall);
+		respond({ stopReason: "end_turn" });
+	});
+	const wrapped = agent({ runAcp: fixture.run, requireVisibleReply: true });
+	const running = wrapped.prompt("initial input");
+	await first.promise;
+	wrapped.steer(user("follow-up"));
+	await running;
+	const last = wrapped.state.messages.at(-1);
+	assert(last?.role === "assistant" && last.stopReason === "error");
+	assert.equal(prompts(fixture).length, 2);
+	if (timing === "current prompt") assert.match(last.errorMessage ?? "", /stopped without replying after requesting a tool/);
+	else assert.equal(last.errorMessage, "Antigravity ended the turn without a reply or question");
 });
 
 test("native readiness requires a fresh authenticated list of every registered tool before prompt", { timeout: 8000 }, async () => {

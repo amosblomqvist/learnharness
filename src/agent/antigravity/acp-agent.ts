@@ -47,7 +47,7 @@ const RUNTIME_UNAVAILABLE = "Antigravity is not enabled or the native model cata
 const RETIREMENT_FAILED = "Antigravity process retirement could not be confirmed; its native session cannot be safely resumed";
 const APP_STOP_UNCONFIRMED = "Antigravity did not confirm the application-ended native turn; its session cannot be safely resumed";
 const UNSYNCHRONIZED_END = "Antigravity finished with an unsynchronized native session; its session cannot be safely resumed";
-const FILE_TOOL_GUIDANCE = "For learner files, use the LearnHarness file tools. If a tool can’t read the file or returns unreadable content, tell the learner what happened and ask for the text or a supported format. Don’t use a shell command to work around it.";
+const FILE_TOOL_GUIDANCE = "For learner files, use the LearnHarness file tools. If no LearnHarness file tool can read it or the result is unreadable, tell the learner what happened and ask for the file in a supported format. Don’t use a shell command to work around it.";
 class NativeResumeUnavailable extends Error {}
 
 export function defaultRunAcp(args: string[], options: RunAcpBinaryOptions): ChildProcessWithoutNullStreams | null {
@@ -508,6 +508,8 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 		const connection = new AbortController();
 		let latest: Promise<AcpPromptResult> | undefined;
 		const outstanding = new Set<Promise<AcpPromptResult>>();
+		let latestWirePrompt: symbol | undefined;
+		const wirePending = new Set<symbol>();
 		const serialize = <T>(work: () => Promise<T>): Promise<T> => {
 			const task = updateTail.then(work);
 			updateTail = task.then(() => {}, error => { updateError = error; live?.client.close(); });
@@ -587,8 +589,11 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			unapprovedToolRequest = false;
 			dispatched = true;
 			const source = [...state.messages];
+			const wirePrompt = latestWirePrompt = Symbol();
+			wirePending.add(wirePrompt);
 			const request = live.client.request<AcpPromptResult>("session/prompt", { sessionId: live.sessionId, prompt: ensureNonEmptyAcpPrompt(blocks) }, {
 				onSent: () => { promptAdmitted = true; opts.onPromptDispatched?.(source); },
+				onResponseReceived: () => { wirePending.delete(wirePrompt); },
 			}).then(async result => {
 				// Superseded prompt responses do not end the run; their usage, if
 				// actually reported, is still accounted for once per response.
@@ -598,7 +603,8 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			});
 			latest = request;
 			outstanding.add(request);
-			void request.then(() => { outstanding.delete(request); }, () => { outstanding.delete(request); });
+			const forget = () => { outstanding.delete(request); wirePending.delete(wirePrompt); };
+			void request.then(forget, forget);
 			return request;
 		};
 		const scheduleSteer = () => {
@@ -850,7 +856,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				const allowed = isLearnHarnessPermissionRequest(params, tools);
 				// ACP does not identify which prompt sent the request when a steer
 				// overlaps the replaced prompt. Omit the specific notice if ambiguous.
-				if (!allowed && outstanding.size === 1 && isRecord(params.toolCall)) unapprovedToolRequest = true;
+				if (!allowed && latestWirePrompt && wirePending.size === 1 && wirePending.has(latestWirePrompt) && isRecord(params.toolCall)) unapprovedToolRequest = true;
 				return allowed;
 			});
 			signal.throwIfAborted();

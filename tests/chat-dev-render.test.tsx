@@ -68,10 +68,12 @@ describe("chat server render (React development build)", () => {
 		const failed = { ...assistant("tool-refusal", [], "error"), provider: "antigravity", errorMessage: ANTIGRAVITY_TOOL_REQUEST_UNANSWERED };
 		const html = renderChat([request, failed]);
 		assert.ok(html.includes(ANTIGRAVITY_TOOL_REQUEST_UNANSWERED));
+		assert.match(html, /<div class="[^"]* bg-muted\/50"><span role="status">Antigravity stopped without replying/);
 		assert.match(html, /data-testid="retry-failed-turn"/);
 		assert.doesNotMatch(html, /Something went wrong/);
-		const ordinary = renderChat([request, { ...failed, provider: "openai", errorMessage: "Other provider error" }]);
+		const ordinary = renderChat([request, { ...failed, errorMessage: "Other provider error" }]);
 		assert.match(ordinary, /Something went wrong:.*Other provider error/);
+		assert.match(renderChat([request, { ...failed, provider: "openai" }]), /Something went wrong:.*Antigravity stopped without replying/);
 	});
 
 	it("keeps dividers by prose but not between three consecutive plain tool steps", () => {
