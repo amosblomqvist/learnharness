@@ -3,14 +3,14 @@ import assert from "node:assert/strict";
 import { type spawn } from "node:child_process";
 import { accessSync, constants, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { resolveClaudeBinary } from "../src/agent/claude-code/binary.ts";
-import { readClaudeVersion } from "../src/agent/claude-code/installation.ts";
+import { resolveClaudeBinaries, resolveClaudeBinary } from "../src/agent/claude-code/binary.ts";
+import { inspectClaudeInstallation, readClaudeVersion } from "../src/agent/claude-code/installation.ts";
 import { createClaudeLauncher } from "../src/agent/claude-code/launch.ts";
 
 const unsupportedShebang = process.platform === "win32" || /\s/.test(process.execPath);
-function fixture(t: TestContext, mode: "normal" | "oversize" | "hang" | "env-check", name = "claude") {
+function fixture(t: TestContext, mode: "normal" | "oversize" | "hang" | "env-check", name = "claude", version = "2.1.310") {
 	const dir = mkdtempSync(join(tmpdir(), "lh-version-runner-"));
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
 	const bin = join(dir, "bin"); mkdirSync(bin);
@@ -26,7 +26,7 @@ ${mode === "env-check" ? `
 if (process.env.LH_DESKTOP_API_SECRET !== undefined || process.env.LH_DESKTOP_SERVER !== undefined) process.exit(3);
 if (process.env.ANTHROPIC_AUTH_TOKEN !== "synthetic-version-token") process.exit(4);
 ` : ""}
-process.stdout.write("2.1.310 (Claude Code)\\n");
+process.stdout.write("${version} (Claude Code)\\n");
 `;
 	writeFileSync(binary, `#!${process.execPath}\n${body}`, { mode: 0o755 });
 	return { dir, binary };
@@ -81,4 +81,27 @@ test("relative PATH is resolved at server cwd and stays the same for probe and m
 	});
 	await launch(["-p"], { cwd: tmpdir(), env: { NODE_ENV: "test" } });
 	assert(spawned, "same verified absolute identity passed to the model launcher");
+});
+
+test("real version probes find the qualifying executable behind an older PATH hit", { skip: unsupportedShebang }, async (t) => {
+	const older = fixture(t, "normal", "claude", "2.1.74");
+	const newer = fixture(t, "normal", "claude", "2.1.318");
+	const findBinary = () => resolveClaudeBinaries({
+		env: { PATH: [join(older.dir, "bin"), join(newer.dir, "bin")].join(delimiter) },
+		homeDir: older.dir, platform: process.platform,
+		isExecutable: (path) => {
+			if (path !== older.binary && path !== newer.binary) return false;
+			try { accessSync(path, constants.X_OK); return statSync(path).isFile(); } catch { return false; }
+		},
+	});
+	assert.deepEqual(findBinary(), [older.binary, newer.binary]);
+	assert.deepEqual(await inspectClaudeInstallation(findBinary), {
+		state: "meets-minimum", version: "2.1.318", minimumVersion: "2.1.259",
+	});
+	const spawned: string[] = [];
+	const launch = createClaudeLauncher({ findBinary,
+		spawnProcess: ((path: string) => { spawned.push(path); return null; }) as unknown as typeof spawn,
+	});
+	await launch(["-p"], { cwd: tmpdir(), env: { NODE_ENV: "test" } });
+	assert.deepEqual(spawned, [newer.binary]);
 });

@@ -3,11 +3,14 @@ import { test } from "node:test";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { sideChatLessonDocument, sideEntryPoints, sideSegmentId } from "../src/core/side-chat.ts";
+import { sessionMarkdown } from "../src/core/session-markdown.ts";
 import { newCompactionMarker } from "../src/core/compaction.ts";
 import { projectView } from "../src/core/view.ts";
 import type { LhMarkerMessage, LhMessage } from "../src/core/native-messages.ts";
 import type { PluginQuestionSnapshot } from "../src/core/plugin-questions.ts";
 import type { PluginProblemSnapshot } from "../src/core/plugin-problems.ts";
+
+process.env.TZ = "Europe/Helsinki";
 
 const at = "2026-11-08T00:00:00.000Z";
 const question: PluginQuestionSnapshot = {
@@ -72,6 +75,19 @@ test("plugin practice keeps the statement and bound plain-text Thinking, creates
 	const forged = { ...submission(), details: { ...submission().details as object, problemId: "another-problem" } } as LhMessage;
 	assert.doesNotMatch(sideChatLessonDocument([...messages, forged]), /Public practice thinking/);
 	assert.equal(sideSegmentId([...messages, forged, teacher("same-problem", "Still working")]), "problem-pose");
+});
+
+test("the learner-record export retains plugin practice submissions and the displayed statement", () => {
+	const messages = [...problemMessages(), submission()];
+	const legacy = sessionMarkdown(messages, { anchors: false });
+	const exported = sessionMarkdown(messages, { anchors: false, learnerRecord: true });
+	assert.match(exported, /### Learner · 1970-01-01T02:00:00\+02:00/);
+	assert.match(exported, /Solve the public practice statement/);
+	assert.match(exported, /Public practice thinking/);
+	assert.match(exported, /SECRET-SUBMISSION/);
+	assert.match(exported, /SECRET-PROCESSING/);
+	assert.doesNotMatch(exported, /SECRET-SOLUTION|SECRET-PROBLEM-PAYLOAD|SECRET-MARKER-CONTENT|SECRET-ACK/);
+	assert.equal(exported.replace(/ · \d{4}-\d{2}-\d{2}T[^\n]+/g, ""), legacy);
 });
 
 test("compaction preserves common text for still-open plugin assessments without recovering private summaries or completed history", () => {
