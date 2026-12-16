@@ -28,7 +28,7 @@
 import { ChatInputError, dismissAppends, emit } from "../core";
 import { assertPluginQuestionInputAllowed } from "../core/input-events.ts";
 import { preparePluginQuestionDismissal, type PluginQuestionDismissInput } from "./plugin-questions.ts";
-import type { ChatStore } from "../core/ports.ts";
+import type { ChatStore, ChatWriteOptions } from "../core/ports.ts";
 
 /** The parked dismissal body — exactly the parsed input the dismiss route
  *  accepted ({type:"dismiss", toolCallId, answer} or
@@ -66,7 +66,7 @@ export function takeParkedDismissal(chatId: string): ParkedDismissal | null {
  *  ChatInputError means the dismissed thing never materialized — the park
  *  is dropped, silence is the correct outcome. Emits "record-changed"
  *  exactly when something was written. */
-export function applyParkedDismissal(chatStore: ChatStore, chatId: string): void {
+export function applyParkedDismissal(chatStore: ChatStore, chatId: string, options?: ChatWriteOptions): void {
 	const input = takeParkedDismissal(chatId);
 	if (input === null) return;
 	const record = chatStore.getChat(chatId);
@@ -78,7 +78,7 @@ export function applyParkedDismissal(chatStore: ChatStore, chatId: string): void
 			: dismissAppends(record, input as Parameters<typeof dismissAppends>[1]);
 		// Settlement/dismissal does not run another model call. Keep new
 		// side exchanges pending until that call's context-budget gate.
-		chatStore.saveMessages(chatId, [...record.messages, ...appends]);
+		chatStore.saveMessages(chatId, [...record.messages, ...appends], options);
 		emit("record-changed", { chatId });
 	} catch (err) {
 		if (err instanceof ChatInputError) return; // never materialized — drop

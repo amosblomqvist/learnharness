@@ -1,9 +1,10 @@
 import type { ComponentType } from "react";
-import type { ArtifactPartProps } from "@/src/core";
+import type { ArtifactPartProps, LhViewPart } from "@/src/core";
+import { showsToolDispatch } from "@/components/artifacts/dispatch-card";
 import { DemoCard } from "@/components/artifacts/demo-card";
 import { JobCard, PdfJobCard } from "@/components/artifacts/job-card";
 import { VisualCard } from "@/components/artifacts/visual-card";
-import { ImageCard } from "@/components/artifacts/image-card";
+import { ImageCard, showsImageArtifact } from "@/components/artifacts/image-card";
 import { ProbeDoneCard } from "@/components/artifacts/probe-done-card";
 import { ToolCallCard } from "@/components/artifacts/tool-call-card";
 import { ProblemCard, ConcludeCard } from "@/components/practice-cards";
@@ -54,3 +55,9 @@ export const artifactRenderers: Record<string, ComponentType<ArtifactPartProps>>
 	list_sessions: ToolCallCard,
 	list_propositions: ToolCallCard,
 };
+
+export function artifactToolDisplay(Builtin: ComponentType<ArtifactPartProps>, part: LhViewPart): "plain-tool" | "visible" {
+	if (Builtin === ToolCallCard || (Builtin === ImageCard && !showsImageArtifact(part))) return "plain-tool";
+	if ((Builtin === JobCard || Builtin === PdfJobCard || Builtin === DemoCard || Builtin === VisualCard) && !showsToolDispatch(part)) return "plain-tool";
+	return "visible";
+}

@@ -21,6 +21,8 @@ The launcher removes credentials injected **only by LearnHarness's key store**. 
 
 Each child runs without a shell in an empty temporary working directory. LearnHarness disables built-in tools, hooks, slash commands, CLI session persistence, and permission prompts, and exposes its own declared tools through a token-protected loopback MCP bridge. Streamed tool intent is insufficient: execution requires an authenticated MCP request whose unique identity, name, and arguments match the stream. There is no stdout-only fallback.
 
+LearnHarness starts its Claude Code sessions in Manual mode (`default`), overriding the CLI's `permissions.defaultMode` for those sessions only. Explicit permission rules and managed policies still apply. Standalone Claude Code sessions are unaffected.
+
 These are integration boundaries, **not an OS sandbox or a provider-policy certification**. User settings/authentication remain available. Managed settings still take precedence where the CLI defines them. Bounded CLI stderr is logged when the process closes, so server logs can contain CLI diagnostics.
 
 ### Instruction loading
