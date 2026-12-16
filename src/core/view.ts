@@ -35,6 +35,7 @@
 import type { AssistantMessage, ImageContent, ToolResultMessage } from "@earendil-works/pi-ai";
 import type { LhMarkerMessage, LhMessage } from "./native-messages.ts";
 import { modelSolutionForConclude, nativePoseBlocked, PRACTICE_CONCLUDE_TOOL, problemInputForConclude, SEND_TO_USER_TOOL, sendToUserText, pluginQuestionResultMatches } from "./native-messages.ts";
+import { toolResultDisplayOutput } from "./tool-result-output.ts";
 import { readPluginQuestionMessageAnnotation, readPluginQuestionCancellation, type PluginQuestionAnnotationRead } from "./plugin-questions.ts";
 import { pluginProblemForCall, type PluginProblemSnapshot } from "./plugin-problems.ts";
 import { activeCompactionOf, type CompactionDetails } from "./compaction.ts";
@@ -122,7 +123,7 @@ function applyResult(part: LhViewPart, result: ToolResultMessage): void {
 		part.errorText = text && text.type === "text" ? text.text : "The tool call failed.";
 	} else {
 		part.state = "output-available";
-		part.output = result.details;
+		part.output = toolResultDisplayOutput(result, result.toolName);
 	}
 }
 

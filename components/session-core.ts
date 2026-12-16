@@ -29,6 +29,7 @@ import {
 	newThinkingMessage,
 	newUserMessage,
 	projectView,
+	toolResultDisplayOutput,
 	sendToUserText,
 	type ChatInput,
 	type LhMarkerMessage,
@@ -733,7 +734,7 @@ export class SessionModel {
 				this.mutate(() => {
 					this.executions = new Map(this.executions).set(agent.toolCallId, {
 						isError: agent.isError,
-						output: result?.details,
+						output: toolResultDisplayOutput(result, agent.toolName),
 						errorText: text,
 						...(result ? { result: { content: result.content, details: result.details, isError: agent.isError } } : {}),
 					});
