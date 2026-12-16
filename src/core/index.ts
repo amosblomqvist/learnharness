@@ -66,7 +66,9 @@ export type { ChatGPTStatus, ChatGPTControlBridge } from "./contracts/chatgpt.ts
 export { NATIVE_SUBSCRIPTIONS } from "./contracts/subscriptions.ts";
 export type { NativeSubscriptionProviderId, NativeSubscriptionLogicalId, NativeSubscriptionStatus, NativeSubscriptionSnapshot, NativeSubscriptionScope, NativeSubscriptionControlBridge, SubscriptionInteraction, SubscriptionPrompt } from "./contracts/subscriptions.ts";
 export * from "./cost-summary.ts";
-export { CLAUDE_CODE_PROVIDER, CLAUDE_CODE_MINIMUM_VERSION, type ClaudeCodeStatus } from "./contracts/claude-code.ts";
+export { CLAUDE_CODE_PROVIDER, CLAUDE_CODE_MINIMUM_VERSION, CLAUDE_CODE_MODEL_ALIASES, type ClaudeCodeStatus } from "./contracts/claude-code.ts";
+export { ANTIGRAVITY_PROVIDER, ANTIGRAVITY_MINIMUM_VERSION, isAntigravitySideContinuationUnavailable, type AntigravityStatus } from "./contracts/antigravity.ts";
+export { parseAntigravityVersion } from "./antigravity-version.ts";
 export * from "./fuzzy.ts";
 // settings.ts + settings-resolution.ts (settings-storage wave, 2026-09-19):
 // the user-settings record's shape/sanitizer (pure) and its fully-resolved
@@ -106,7 +108,9 @@ export * from "./session-markdown.ts";
 // thread lookup and the side model's lesson document. Pure, browser-safe.
 export * from "./side-chat.ts";
 export * from "./plugins.ts";
+export { normalizePluginIcon } from "./plugin-icon.ts";
 export { COMMUNITY_CREDIT_URL, COMMUNITY_SECURITY_URL, COMMUNITY_README_IMAGE_COUNT, communityListingReport, communityReadmeBase, communityReadmeImagePath, communitySource, type CommunityOffer, type CommunityReadme } from "./community-catalog.ts";
+export { pluginVersionLabel, type PluginUpdateSettings } from "./plugin-update-settings.ts";
 export * from "./plugin-questions.ts";
 export * from "./plugin-problems.ts";
 export * from "./plugin-view-context.ts";

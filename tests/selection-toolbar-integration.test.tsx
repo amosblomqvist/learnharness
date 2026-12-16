@@ -4,11 +4,20 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { Quote } from "lucide-react";
 import { SelectionToolbar } from "../components/selection-toolbar.tsx";
+import { MessageResponse } from "../components/ai-elements/message.tsx";
+import { createCiteAction } from "../components/citation-actions.ts";
+import { createSideQuestionActions, SideThreadBody } from "../components/side-thread.tsx";
+import { CitationActionsContext } from "../components/citation-chip.tsx";
+import { resolveCitationRange } from "../components/selection-text.ts";
+import { INSERT_CITATION_EVENT } from "../components/path-input.tsx";
+import { collectCitations, createTextSelector, serializeCitation, type TutorCitation } from "../src/core/citations.ts";
+import type { SideThreadOpenArgs } from "../components/use-side-thread.ts";
 import { nativeSelectionAction, selectionActionsFor } from "../components/selection-action-registry.ts";
 import { usePageSurfaceBoundary } from "../components/plugin-surfaces.tsx";
 import { useInteractionLayers, type InteractionLayersController } from "../components/interaction-layers.tsx";
 import { usePlugins } from "../components/plugins.tsx";
-import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
+import { mountPluginChrome, pluginInfo } from "./helpers/plugin-chrome.tsx";
+import { waitForPluginIcon } from "./helpers/plugin-icon.ts";
 import type { PluginFrontendContext, PluginSelection } from "../src/core/plugins.ts";
 import type { parseHTML } from "linkedom";
 
@@ -18,13 +27,16 @@ import type { parseHTML } from "linkedom";
 function selectionDom(dom: ReturnType<typeof parseHTML>) {
 	const doc = dom.document;
 	const rect = { left: 4, top: 4, right: 20, bottom: 16, width: 16, height: 12, x: 4, y: 4, toJSON() {} };
-	const range = (start?: Node, from = 0, end = start, to = from) => ({
+	const range = (start?: Node, from = 0, end = start, to = from, between: Node[] = []) => ({
 		startContainer: start!, startOffset: from, endContainer: end!, endOffset: to,
 		get commonAncestorContainer() { return this.startContainer === this.endContainer ? this.startContainer : doc.body; },
-		cloneRange() { return range(this.startContainer, this.startOffset, this.endContainer, this.endOffset); },
-		intersectsNode(node: Node) { return node === this.startContainer || node.contains(this.startContainer) || node === this.endContainer || node.contains(this.endContainer); },
+		cloneRange() { return range(this.startContainer, this.startOffset, this.endContainer, this.endOffset, between); },
+		intersectsNode(node: Node) {
+			return [this.startContainer, ...between, this.endContainer].some(point => node === point || node.contains(point));
+		},
 		setStart(node: Node, offset: number) { this.startContainer = node; this.startOffset = offset; },
 		setEnd(node: Node, offset: number) { this.endContainer = node; this.endOffset = offset; },
+		setStartBefore(node: Node) { this.setStart(node.parentNode!, Array.from(node.parentNode!.childNodes).indexOf(node as ChildNode)); },
 		selectNodeContents(node: Node) { this.setStart(node, 0); this.setEnd(node, node.textContent?.length ?? 0); },
 		toString() { return this.startContainer.textContent?.slice(this.startOffset, this.endOffset) ?? ""; },
 		getBoundingClientRect() { return rect; }, getClientRects() { return [rect]; },
@@ -37,7 +49,7 @@ function selectionDom(dom: ReturnType<typeof parseHTML>) {
 	const style = (element: Element) => ({ ...old(element), overflowX: "visible", overflowY: "visible", userSelect: "text" });
 	Object.assign(globalThis, { getComputedStyle: style, NodeFilter: { ...globalThis.NodeFilter, SHOW_TEXT: 4 } });
 	Object.assign(dom.window, { getComputedStyle: style });
-	return { select(node: Node, from: number, to: number, end = node) { selected = range(node, from, end, to); }, clear: () => { selected = null; }, selected: () => selected?.toString() ?? "" };
+	return { select(node: Node, from: number, to: number, end = node, ...between: Node[]) { selected = range(node, from, end, to, between); }, clear: () => { selected = null; }, selected: () => selected?.toString() ?? "" };
 }
 
 it("the real shared toolbar admits only current selection/page/action, owns local keys and closes immediately without clearing a newer selection", async () => {
@@ -62,8 +74,9 @@ it("the real shared toolbar admits only current selection/page/action, owns loca
 		ctx = value;
 		ctx.registerSelectionAction({ id: "read", name: "Read aloud", visible: () => readVisible, disabledLabel: () => readDisabled ? "Shorten selection" : null,
 			run(selection) { runs.push(selection); return new Promise<void>(resolve => { resolveRun = resolve; }); } });
-		ctx.registerSelectionAction({ id: "never", name: "Disabled", disabledLabel: () => "Unavailable", run() { assert.fail("disabled"); } });
-	}}, <Page />, { pathname: "/chat/lesson", prepareDom: value => { dom = selectionDom(value); } });
+		ctx.registerSelectionAction({ id: "never", name: "Disabled", icon: '<svg data-selection-icon="true" />', disabledLabel: () => "Unavailable", run() { assert.fail("disabled"); } });
+	}}, <Page />, { pathname: "/chat/lesson", prepareDom: value => { dom = selectionDom(value); },
+		catalogFetch: async () => { const info = pluginInfo(); return Response.json({ plugins: [{ ...info, manifest: { ...info.manifest!, icon: "book-open" } }], directory: "/in-memory-plugins" }); } });
 	const toolbar = () => f.document.querySelector<HTMLElement>('[data-testid="selection-toolbar"]');
 	const buttons = () => [...(toolbar()?.querySelectorAll("button") ?? [])] as HTMLButtonElement[];
 	const text = (id = "m1") => f.document.querySelector(`[data-source-message-id="${id}"]`)!.firstChild!;
@@ -82,6 +95,9 @@ it("the real shared toolbar admits only current selection/page/action, owns loca
 	try {
 		await show();
 		assert.deepEqual(buttons().map(button => button.textContent), ["Cite", "Ask", "Read aloud", "Unavailable"]);
+		assert.ok(await waitForPluginIcon(() => buttons()[2]?.querySelector(".lucide-book-open")), "selection actions inherit the owner's manifest icon");
+		assert.ok(buttons()[0]?.querySelector(".lucide-quote"), "native icon is unchanged");
+		assert.ok(buttons()[3]?.querySelector("[data-selection-icon]"), "explicit selection SVG wins over the manifest icon");
 		const transcript = f.document.querySelector<HTMLElement>('[data-testid="transcript"]')!;
 		const tab = await key(transcript, "Tab");
 		assert.ok(tab.defaultPrevented, "provider prevents native Tab");
@@ -149,5 +165,86 @@ it("the real shared toolbar admits only current selection/page/action, owns loca
 		assert.ok(!toolbar()); assert.equal(runs[0]!.signal.aborted, true);
 		await f.render(<Page keyName="lesson" />);
 		assert.ok(!toolbar(), "re-entering retained page never revives prior toolbar");
+	} finally { await f.close(); }
+});
+
+it("passes the same pasteable block Markdown and selector to real Ask, Cite and plugin actions", async () => {
+	const table = "| Key | Value |\n| --- | --- |\n| entry | **highlight** |";
+	const diagram = "```mermaid title=source\nflowchart LR\nAlpha --> Beta\n```";
+	const plugin = "```lesson title=source\nfirst line\n```";
+	const markdown = ["Opening", table, diagram, plugin, "Ending"].join("\n\n");
+	const wanted = ["ening", table, diagram, plugin, "Ending"].join("\n\n");
+	let dom!: ReturnType<typeof selectionDom>;
+	let passage: SideThreadOpenArgs["passage"];
+	let cited: ReturnType<typeof collectCitations>[number]["citation"] | undefined;
+	let pluginRun: PluginSelection | undefined;
+	const shown: Array<Range | null> = [];
+	function Page({ saved = [] }: { saved?: TutorCitation[] }) {
+		const { manager, snapshot } = usePlugins();
+		const bodyRef = useRef<HTMLDivElement>(null);
+		const composer = useRef<HTMLDivElement>(null);
+		const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
+		const target = usePageSurfaceBoundary({ active: true, viewKey: "lesson", bodyRef });
+		const core = [createCiteAction({ chatId: "lesson", composer: () => composer.current, openEditor() {} }),
+			...createSideQuestionActions({ open(args) { passage = args.passage; } })];
+		return <div ref={bodyRef}>
+			<div ref={setViewport} tabIndex={-1}><div data-source-message-id="m1"><MessageResponse>{markdown}</MessageResponse></div></div>
+			<div ref={composer} id="citation-composer" />
+			<SelectionToolbar viewport={viewport} pageTarget={target} actions={selectionActionsFor(core, snapshot.plugins, manager, { sessionId: "lesson", kind: "teaching", surfaceTarget: target })} />
+			{saved.length > 0 && <CitationActionsContext.Provider value={{ openSource: citation => shown.push(resolveCitationRange(viewport!, citation.messageId, citation)) }}>
+				<SideThreadBody state={{ threadId: "side", segmentId: "m1", answering: false, streamText: "", mode: "panel", anchor: { kind: "composer" }, messages: [
+					{ id: "question", role: "user", text: "Why?", at: "", quotes: saved.map(q => q.text), quoteCitations: saved.map(serializeCitation) },
+				] }} onAsk={async () => false} onStop={() => {}} onExpand={() => {}} onFloat={() => {}} onClose={() => {}} />
+			</CitationActionsContext.Provider>}
+		</div>;
+	}
+	const f = await mountPluginChrome({ activate(ctx) {
+		ctx.registerCodeBlock({ language: "lesson", mount(container) { container.textContent = "Plugin preview"; } });
+		ctx.registerSelectionAction({ id: "save", name: "Save selection", run(selection) { pluginRun = selection; } });
+	} }, <Page />, { pathname: "/chat/lesson", prepareDom: value => { dom = selectionDom(value); } });
+	try {
+		const composer = f.document.querySelector("#citation-composer")!;
+		composer.addEventListener(INSERT_CITATION_EVENT, event => { cited = collectCitations((event as CustomEvent).detail.link)[0]?.citation; });
+		const message = f.document.querySelector('[data-source-message-id="m1"]')!;
+		const cell = message.querySelector("td strong")!.firstChild!;
+		const prose = (value: string) => [...message.querySelectorAll("p")].find(p => p.textContent === value)!.firstChild!;
+		const mermaid = message.querySelector('[data-testid="md-mermaid"]')!;
+		const mounted = message.querySelector('[data-plugin-renderer="Plugin code block (lesson)"]')!;
+		for (const name of ["Ask", "Cite", "Save selection"]) {
+			await act(async () => {
+				dom.select(prose("Opening"), 2, 6, prose("Ending"), cell, mermaid, mounted);
+				f.document.dispatchEvent(new window.Event("selectionchange"));
+				await new Promise(resolve => setTimeout(resolve, 20));
+			});
+			const button = [...f.document.querySelectorAll<HTMLButtonElement>('[data-testid="selection-toolbar"] button')].find(button => button.textContent === name);
+			assert.ok(button, name);
+			await f.click(button);
+		}
+		assert.ok(passage && cited && pluginRun);
+		assert.equal(passage.text, wanted);
+		assert.equal(cited.text, wanted);
+		assert.equal(pluginRun.text, wanted);
+		assert.equal(pluginRun.markdown, wanted);
+		const { start, end: stop, prefix, suffix } = cited;
+		assert.deepEqual(passage.selector, { start, end: stop, prefix, suffix });
+		assert.deepEqual(pluginRun.selector, passage.selector);
+		assert.equal(start, 2);
+		assert.equal(prefix, "Op");
+		assert.equal(suffix, "");
+		const legacyText = ["Opening", "Key", "Value", "entry", "highlight", "Plugin preview", "Ending"].join("\n");
+		const idx = legacyText.indexOf("highlight");
+		const legacy = { version: 1 as const, chatId: "lesson", messageId: "m1", ...createTextSelector(legacyText, idx, idx + 4)! };
+		await f.render(<Page saved={[legacy, cited]} />);
+		const links = [...f.document.querySelectorAll<HTMLButtonElement>('[data-testid="side-passage-link"]')];
+		assert.deepEqual(links.map(link => link.title), ["Show in the lesson", "Show in the lesson"]);
+		for (const link of links) await f.click(link);
+		assert.deepEqual(shown.map(range => range && [range.startContainer, range.startOffset, range.endContainer, range.endOffset]), [
+			[cell, 0, cell, 4], [prose("Opening"), 2, prose("Ending"), 6],
+		]);
+		await f.render(<div id="pasted"><MessageResponse>{pluginRun.text}</MessageResponse></div>);
+		const pasted = f.document.querySelector("#pasted")!;
+		assert.ok(pasted.querySelector("table td strong"));
+		assert.ok(pasted.querySelector('[data-testid="md-mermaid"] svg.pele'));
+		assert.equal(pasted.querySelector("[data-plugin-renderer]")?.textContent, "Plugin preview");
 	} finally { await f.close(); }
 });

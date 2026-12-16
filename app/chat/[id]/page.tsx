@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { Chat } from "@/components/chat";
-import { CLAUDE_CODE_PROVIDER, cliContextWindowOf, coverageBasisOf, measuredContextTokens, resolveSettings, sessionCacheHitRate, sideChatHistoryIds, slotsConfigured } from "@/src/core";
-import { catalogEntryForSelection, catalogProviders, compactionInFlight, getChat, getChatOpening, isTurnRunning, readSettingsRecord, sessionCost, sessionCoverage, turnFailure } from "@/src/server";
+import { ANTIGRAVITY_PROVIDER, CLAUDE_CODE_PROVIDER, cliContextWindowOf, coverageBasisOf, measuredContextTokens, resolveSettings, sessionCacheHitRate, sideChatHistoryIds, slotsConfigured } from "@/src/core";
+import { antigravityDiscoveryNeeded, catalogEntryForSelection, catalogProviders, compactionInFlight, getChat, getChatOpening, isTurnRunning, readSettingsRecord, sessionCost, sessionCoverage, turnFailure } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
@@ -23,7 +23,7 @@ export default async function ChatPage({
 	const record = readSettingsRecord();
 	const initialConfigured = slotsConfigured(record?.models);
 	const providers = catalogProviders();
-	const initialZeroKeys = !providers.some(provider => provider.keyPresent);
+	const initialZeroKeys = !antigravityDiscoveryNeeded() && !providers.some(provider => provider.keyPresent);
 	const strong = record?.models?.strong;
 	const selection = chat.settings?.model ?? strong?.model;
 	const { turnCosts: _turnCosts, ...pricing } = sessionCost(chat);
@@ -56,7 +56,7 @@ export default async function ChatPage({
 				model: { settings: chat.settings, strong, entry: selection && catalogEntryForSelection(selection, providers) },
 				pricing, turnCount: chat.turns?.length ?? 0,
 				cacheHitRate: sessionCacheHitRate(chat),
-				cliBilled: chat.turns?.some(turn => turn.model.startsWith(`${CLAUDE_CODE_PROVIDER}:`)) ?? false,
+				cliBilled: chat.turns?.some(turn => turn.model.startsWith(`${CLAUDE_CODE_PROVIDER}:`) || turn.model.startsWith(`${ANTIGRAVITY_PROVIDER}:`)) ?? false,
 			}}
 			initialPrompt={prompt}
 			// A teacher turn that outlived its client: the remounted view must

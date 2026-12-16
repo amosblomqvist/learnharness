@@ -16,7 +16,7 @@
  */
 
 import { useEffect, useState } from "react";
-import { CUSTOM_PROVIDER, MODEL_SLOTS, type AuthKeyStatus, type ModelCatalogResponse } from "@/src/core";
+import { ANTIGRAVITY_PROVIDER, CUSTOM_PROVIDER, MODEL_SLOTS, type AuthKeyStatus, type ModelCatalogHttpResponse, type ModelCatalogResponse } from "@/src/core";
 import { classifyKeys, type ProviderKeyInfo } from "@/components/settings/keys-section";
 import { useModelCatalog } from "@/components/model-catalog";
 
@@ -50,19 +50,20 @@ export function useModelSetup(initialConfigured: boolean, initialZeroKeys = fals
 	const [lastConfigured, setLastConfigured] = useState(initialConfigured);
 	const [lastZeroKeys, setLastZeroKeys] = useState(initialZeroKeys);
 	const configured = catalog ? savedSlotsConfigured(catalog.slots) : lastConfigured;
-	const zeroKeys = catalog ? !catalog.providers.some((p) => p.keyPresent) : lastZeroKeys;
+	const zeroKeys = catalog ? !catalog.antigravityDiscoveryNeeded && !catalog.providers.some((p) => p.keyPresent) : lastZeroKeys;
 	useEffect(() => {
 		if (!catalog) return;
 		setLastConfigured(savedSlotsConfigured(catalog.slots));
-		setLastZeroKeys(!catalog.providers.some((p) => p.keyPresent));
-	}, [catalog]);
+		setLastZeroKeys(zeroKeys);
+	}, [catalog, zeroKeys]);
 	return { catalog, configured, zeroKeys };
 }
 
 /** A known unavailable route needs an explicit replacement, never an
  * automatic provider/model substitution. Unknown metadata defers to the
  * server's admission gate instead of declaring a route disconnected. */
-export function selectedModelUnavailable(catalog: ModelCatalogResponse | undefined, selected: string | undefined): boolean {
+export function selectedModelUnavailable(catalog: ModelCatalogHttpResponse | undefined, selected: string | undefined): boolean {
+	if (catalog?.antigravityDiscoveryNeeded && selected?.startsWith(`${ANTIGRAVITY_PROVIDER}:`)) return false;
 	return !!catalog && !!selected && !catalog.models.some((m) => `${m.provider}:${m.id}` === selected);
 }
 
@@ -78,7 +79,7 @@ export function openModelPicker(): void {
  *  leans on). Re-reads on the keys signal. */
 export function useZeroKeys(): boolean {
 	const { catalog } = useModelCatalog();
-	return catalog ? !catalog.providers.some((provider) => provider.keyPresent) : false;
+	return catalog ? !catalog.antigravityDiscoveryNeeded && !catalog.providers.some((provider) => provider.keyPresent) : false;
 }
 
 /** The pill itself — the models CTA's chrome and placement, the keys
@@ -105,9 +106,9 @@ export function ZeroKeysPill({ onOpen, inline = false }: { onOpen: () => void; i
  *  (the models guard owns that case — this check only runs when slots ARE
  *  configured) or the catalog hasn't loaded (the server gate remains the
  *  belt). Exported for pins. */
-export function strongKeyless(catalog: ModelCatalogResponse | undefined): boolean {
+export function strongKeyless(catalog: ModelCatalogHttpResponse | undefined): boolean {
 	const strong = catalog?.slots.strong;
-	if (!strong) return false;
+	if (!strong || (catalog?.antigravityDiscoveryNeeded && strong.model.provider === ANTIGRAVITY_PROVIDER)) return false;
 	return !catalog.providers.some((p) => p.id === strong.model.provider && p.keyPresent);
 }
 

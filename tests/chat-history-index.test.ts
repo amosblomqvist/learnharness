@@ -116,7 +116,7 @@ test("a warm preview carries earlier phase, plan progress, side badges, and exac
 
 test("old files backfill the index without rewriting the original", async () => {
 	const chat = chatStore.createChat("Legacy");
-	const legacy = JSON.stringify({ ...chat, version: 1, messages, sideChats: ["nested JSON \" ], {"] });
+	const legacy = JSON.stringify({ ...chat, version: 1, messages, sideChats: [{ id: "legacy", anchor: { messageId: "older" }, messages: [{ role: "user", text: "nested JSON \" ], {" }] }] });
 	fs.writeFileSync(fileFor(chat.id), legacy);
 	assert.deepEqual(getChatOpening(chat.id)?.messages, messages);
 	await rebuildChatHistoryIndex(fileFor(chat.id));
