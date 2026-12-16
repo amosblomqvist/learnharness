@@ -294,6 +294,44 @@ try {
 	checks.push("removing some or all opening images updates the stash; reload preserves remaining text without a false warning or send");
 	checks.push("ordinary navigation preserves an incomplete opening; successful session delete clears it");
 
+	mode = "image-refused";
+	await open("/chat/new");
+	const quotaText = "Keep this opening text";
+	await pasteImage(quotaText); await submit();
+	await page.waitForFunction(() => document.body.textContent.includes("Fixture image model refusal"));
+	const quotaId = new URL(page.url()).pathname.split("/").at(-1);
+	assert.deepEqual(JSON.parse(await stash(quotaId)), { text: quotaText, attempted: true, imageCount: 1 });
+	const quotaFill = "fixture-opening-removal-quota";
+	await page.evaluate(key => {
+		function fits(length) {
+			try { sessionStorage.setItem(key, "x".repeat(length)); return true; }
+			catch (error) { if (error.name === "QuotaExceededError") return false; throw error; }
+		}
+		// Use Chrome's actual quota; leave less than a character of headroom.
+		let low = 0, high = 8 * 1024 * 1024;
+		if (fits(high)) throw new Error("fixture failed to reach the storage quota");
+		while (high - low > 1) {
+			const size = (low + high) >>> 1;
+			if (fits(size)) low = size;
+			else high = size;
+		}
+	}, quotaFill);
+	const longerText = `${quotaText} ${"with unsaved edits ".repeat(10).trim()}`;
+	const quotaPosts = posts.length;
+	await fill(longerText);
+	await page.locator('button[aria-label="Remove opening.png"]').click();
+	await assertDraft(longerText);
+	const quotaStored = JSON.parse(await stash(quotaId));
+	await page.evaluate(key => sessionStorage.removeItem(key), quotaFill);
+	await page.reload({ waitUntil: "domcontentloaded" });
+	await assertDraft(quotaText);
+	const quotaWarning = await page.waitForFunction(() => [...document.querySelectorAll('[role="alert"]')].some(el => el.textContent.includes("didn’t carry over")), { timeout: 1500 }).then(() => true, () => false);
+	assert.deepEqual({ stored: quotaStored, warning: quotaWarning, posts: posts.length }, {
+		stored: { text: quotaText, attempted: true }, warning: false, posts: quotaPosts,
+	});
+	checks.push("real sessionStorage quota: removal keeps the visible edit, preserves older recoverable text, and clears the image warning without replay");
+	mode = "accepted";
+
 	for (const [source, route, link] of [["/", "/chat/new", '[data-testid="new-session"]'], ["/chat/new", "/", 'a[aria-label="Home"]']]) {
 		await open(source);
 		const posted = posts.length;

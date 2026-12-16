@@ -42,12 +42,21 @@ export function stashOpeningPrompt(id: string, text: string, attempted = false, 
 /** An explicit removal updates only the draft that owns this handoff. Keep
  * the recoverable text; an emptied image-only draft needs no handoff at all. */
 export function updateOpeningPromptAfterImageRemoval(id: string, text: string, imageDraft: ClipboardImageDraft): void {
-	if (imageHandoffs.get(id)?.imageDraft === imageDraft) stashOpeningPrompt(id, text, true, imageDraft);
+	if (imageHandoffs.get(id)?.imageDraft !== imageDraft || stashOpeningPrompt(id, text, true, imageDraft)) return;
+
+	// The edited text may exceed quota. Keep the text already in storage
+	// and lower only the count: this write doesn't need more space.
+	const stored = readStoredOpeningPrompt(id);
+	if (stored?.imageCount && imageDraft.images.length < stored.imageCount && stashOpeningPrompt(id, stored.text, true, imageDraft)) {
+		imageHandoffs.set(id, { text, attempted: true, imageDraft });
+	}
 }
 
 export function readOpeningPromptEntry(id: string): OpeningPrompt | undefined {
-	const handoff = imageHandoffs.get(id);
-	if (handoff) return handoff;
+	return imageHandoffs.get(id) ?? readStoredOpeningPrompt(id);
+}
+
+function readStoredOpeningPrompt(id: string): OpeningPrompt | undefined {
 	try {
 		const value = globalThis.sessionStorage.getItem(keyFor(id));
 		if (!value) return undefined;

@@ -61,6 +61,33 @@ describe("opening message storage", () => {
 		assert.equal(readOpeningPromptEntry("c1"), undefined, "a deleted handoff cannot be recreated by a stale owner");
 	});
 
+	it("at quota, removal saves the lower count without replacing the recoverable text", () => {
+		const draft = new ClipboardImageDraft();
+		const image = new File(["fixture"], "diagram.png", { type: "image/png" });
+		draft.add([image, image]);
+		const [first, second] = draft.images;
+		assert.ok(first && second);
+		const key = "lh.openingPrompt.c1";
+		const text = "recoverable text";
+		const latest = "a longer edited opening text ".repeat(8).trim();
+		assert.equal(stashOpeningPrompt("c1", text, true, draft), true);
+		try {
+			storage.setItem = (key, value) => {
+				if (value.length > (data.get(key)?.length ?? 0)) throw new DOMException("fixture quota", "QuotaExceededError");
+				data.set(key, value);
+			};
+			draft.remove(new Set([first.id]));
+			updateOpeningPromptAfterImageRemoval("c1", latest, draft);
+			assert.deepEqual(JSON.parse(data.get(key)!), { text, attempted: true, imageCount: 1 });
+			draft.remove(new Set([second.id]));
+			updateOpeningPromptAfterImageRemoval("c1", latest, draft);
+			assert.deepEqual(JSON.parse(data.get(key)!), { text, attempted: true });
+			assert.equal(readOpeningPrompt("c1"), latest, "the latest text remains in the same-document handoff");
+		} finally {
+			clearOpeningPrompt("c1");
+		}
+	});
+
 	it("treats a legacy raw-text stash conservatively as a possibly attempted send", () => {
 		data.set("lh.openingPrompt.old", "teach me logic");
 		assert.deepEqual(readOpeningPromptEntry("old"), { text: "teach me logic", attempted: true });
