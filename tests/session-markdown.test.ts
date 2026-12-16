@@ -18,6 +18,12 @@ import { newThinkingMessage, newAnswerResult } from "../src/core/native-messages
 import { buildAnswer, questionDisplayOptions, resolveCorrect, dismissedAnswer, type AnswerRequest, type QuestionData } from "../src/core/question-core.ts";
 import { sideChatLessonDocument } from "../src/core/side-chat.ts";
 import { fromMarkdown } from "mdast-util-from-markdown";
+import { mathFromMarkdown } from "mdast-util-math";
+import { math } from "micromark-extension-math";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { parseHTML } from "linkedom";
+import { Streamdown } from "streamdown";
 
 // Each test file runs in its own process. Pin the server's local time zone.
 process.env.TZ = "Europe/Helsinki";
@@ -283,6 +289,128 @@ describe("learner record exports", () => {
 		assert.match(md, /\*\*Thinking:\*\*\n\n> drafted thought/);
 	});
 
+	for (const [kind, label] of [
+		["fenced code", "```python\r\nif True:\r\n\tprint(2 + 2)\r\n```"],
+		["table source", "| Step | Result |\n| --- | --- |\n| Add | 4 |"],
+		["single-cell table source", "Step\n:---:\nAdd"],
+		["list", "- First step\n- Second step"],
+		["heading", "## A method"],
+		["display math", "$$\nx^2 + y^2 = z^2\n$$"],
+		["tab-indented code", "\treturn 4;\n\treturn 9;"],
+		["space-and-tab-indented code", "   \tindented code example"],
+	] as const) {
+		it(`preserves ${kind} at the start of a marked option`, () => {
+			const md = exportSession([
+				result("r1", "q1", "quiz", {
+					questionText: "Which?",
+					options: [{ index: 1, label }, { index: 2, label: "Next option" }],
+					optionOrder: { A: 1, B: 2 },
+					answers: [{ index: 1, label }], correct: true, correctIndices: [1],
+				}),
+				user("u1", "Next lesson, please."),
+			]);
+			const parse = (source: string) => fromMarkdown(source, { extensions: [math()], mdastExtensions: [mathFromMarkdown()] });
+			const structure = (nodes: unknown) => JSON.stringify(nodes, (key, value: unknown) => key === "position" ? undefined : value);
+			const { children } = parse(md);
+			assert.equal(children.filter(node => node.type === "heading").length, 2, "the next turn stays outside the option list");
+			const list = children.find(node => node.type === "list");
+			assert.equal(list?.children.length, 2, "both options remain in the outer list");
+			const [annotation, ...content] = list!.children[0]!.children;
+			assert.equal(structure(content), structure(parse(label.replace(/\r\n?/g, "\n")).children), "the label parses as it would on its own");
+			assert.equal(structure(annotation), structure(parse("A. *(chosen)* *(correct)*").children[0]));
+			assert.match(md, /^- B\. Next option$/m);
+		});
+	}
+
+	function exportSelectedAskLabel(label: string) {
+		const input = { question: "Which?", options: [{ label, value: "code" }, { label: "Next option", value: "next" }] };
+		const q: QuestionData = {
+			id: "q1", kind: "ask", question: input.question, mode: "single-select",
+			...questionDisplayOptions(input.options, "ask", false, "q1"), createdAt: "2026-01-01",
+		};
+		const answer = buildAnswer(q, { values: ["code"] }, "ask_user_question");
+		assert.equal(answer.answers[0]?.label, label);
+		const md = exportSession([callMsg("a1", q.id, "ask_user_question", input), newAnswerResult(q.id, "ask_user_question", answer)]);
+		return { md, index: answer.answers[0]!.index - 1 };
+	}
+
+	it("keeps interior tab-indented code in a normally submitted option", () => {
+		const { md, index } = exportSelectedAskLabel("Explanation.\n\n\treturn 4;\n\treturn 9;");
+		const list = fromMarkdown(md).children.find(node => node.type === "list");
+		const item = list?.children[index];
+		assert.deepEqual(item?.children.map(node => node.type), ["paragraph", "code"]);
+		const [prose, code] = item!.children;
+		assert.ok(prose?.type === "paragraph" && prose.children.some(node => node.type === "text" && node.value === " Explanation."));
+		assert.ok(code?.type === "code");
+		assert.equal(code.value, "return 4;\nreturn 9;");
+	});
+
+	it("keeps inline-leading options as a compact list", () => {
+		const md = exportSession([result("r1", "q1", "quiz", {
+			questionText: "Which?", options: [{ index: 1, label: "**Formula**" }, { index: 2, label: "Next option" }],
+			optionOrder: { A: 1, B: 2 }, answers: [{ index: 1, label: "**Formula**" }], correctIndices: [1], correct: true,
+		})]);
+		const list = fromMarkdown(md).children.find(node => node.type === "list");
+		assert.equal(list?.spread, false);
+		assert.deepEqual(list?.children.map(item => item.children.map(node => node.type)), [["paragraph"], ["paragraph"]]);
+		assert.ok(md.includes("- A. *(chosen)* *(correct)* **Formula**\n- B. Next option"));
+	});
+
+	function renderMarkdown(md: string, gfm = true) {
+		return parseHTML(renderToStaticMarkup(createElement(Streamdown, {
+			mode: "static", children: md, linkSafety: { enabled: false }, remarkPlugins: gfm ? undefined : [],
+		}))).document;
+	}
+
+	function renderOptionLabel(label: string) {
+		const md = exportSession([result("r1", "q1", "quiz", {
+			questionText: "Which?", options: [{ index: 1, label }, { index: 2, label: "Next option" }],
+			optionOrder: { A: 1, B: 2 }, answers: [{ index: 1, label }], correctIndices: [1], correct: true,
+		})]);
+		return renderMarkdown(md);
+	}
+
+	for (const [kind, label, expected] of [
+		["two-column delimiter", "| `start\n| --- | --- |\nstop`", "start | --- | --- | stop"],
+		["colon delimiters", "| `start\n| :--- | ---: |\nstop`", "start | :--- | ---: | stop"],
+		["CRLF", "| `start\r\n| --- | --- |\r\nstop`", "start | --- | --- | stop"],
+	] as const) {
+		it(`preserves the literal code text in a pipe-leading Ask label with ${kind}`, () => {
+			const { md, index } = exportSelectedAskLabel(label);
+			const option = renderMarkdown(md).querySelectorAll("ul > li")[index];
+			assert.equal(option?.querySelector("code")?.textContent, expected);
+		});
+	}
+
+	it("preserves a pipe-leading span that GFM interprets as a one-column table", () => {
+		const { md, index } = exportSelectedAskLabel("| `x\n| --- |\ny`");
+		const option = renderMarkdown(md).querySelectorAll("ul > li")[index];
+		assert.equal(option?.querySelector("th")?.textContent, "`x");
+		assert.equal(option?.querySelector("td")?.textContent, "y`");
+		const commonMarkOption = renderMarkdown(md, false).querySelectorAll("ul > li")[index];
+		assert.equal(commonMarkOption?.querySelector("code")?.textContent, "x | --- | y");
+	});
+
+	it("preserves a leading GFM footnote definition and its reference", () => {
+		const document = renderOptionLabel("[^n]: supporting detail\n\nSee [^n].");
+		const option = document.querySelector("ul > li");
+		assert.equal(option?.querySelector("sup a")?.textContent, "1", "the reference renders inside the option");
+		assert.match(document.querySelector("section[data-footnotes] ol > li")?.textContent ?? "", /supporting detail/);
+		assert.equal(option?.querySelector("p")?.textContent, "A. (chosen) (correct)");
+	});
+
+	it("keeps pipe-only GFM prose from turning into a table", () => {
+		for (const prefix of ["", "   "]) {
+			const document = renderOptionLabel(`${prefix}|\n| --- |\nData`);
+			const option = document.querySelector("ul > li");
+			assert.ok(option);
+			assert.ok(!option.querySelector("table"), "prose does not become a table");
+			assert.deepEqual([...option.querySelectorAll("p")].map(p => p.textContent), [
+				"A. (chosen) (correct)", "|\n| --- |\nData",
+			]);
+		}
+	});
+
 	it("shows confidence including zero, without inventing confidence for old answers", () => {
 		const md = exportSession([
 			...[0, 50, 100, undefined].map(confidence => result("r", "q", "quiz", { questionText: "Q?", correct: false, confidence })),
@@ -382,6 +510,57 @@ describe("learner record exports", () => {
 		})]);
 		assert.match(md, /- A\. \*\(chosen\)\* \*\*Formula\*\*\n  \n  ```\n  x = 1\n- B\. Next option/);
 		assert.equal(fromMarkdown(md).children.filter(node => node.type === "heading").length, 1);
+	});
+
+	for (const tool of ["quiz", "ask_user_question"]) {
+		it(`${tool}: contains a leading code fence in the exported question`, () => {
+			const md = exportSession([
+				result("r1", "q1", tool, {
+					questionText: "```python\nprint(2 + 2)\n```\n\nWhat is printed?",
+					options: [{ index: 1, label: "4" }, { index: 2, label: "22" }],
+					answers: [{ index: 1, label: "4" }],
+				}),
+				user("u1", "Next lesson, please."),
+			]);
+			const { children } = fromMarkdown(md);
+			assert.equal(children.filter(node => node.type === "heading").length, 2, "the next turn keeps its own heading");
+			const question = children.find(node => node.type === "blockquote");
+			const code = question?.children.find(node => node.type === "code");
+			assert.equal(code?.lang, "python");
+			assert.equal(code?.value, "print(2 + 2)");
+			const trailingQuestion = question?.children[1];
+			assert.ok(trailingQuestion?.type === "paragraph" && trailingQuestion.children[0]?.type === "text");
+			assert.equal(trailingQuestion.children[0].value, "What is printed?");
+			assert.equal(children.find(node => node.type === "list")?.children.length, 2, "both choices render outside the question");
+		});
+	}
+
+	it("keeps long tilde fences and prompt lists separate from answer choices, even without a closing fence", () => {
+		// The short and tab-indented delimiter lines are both literal code.
+		const opener = "\r\n  ~~~~text\r\nalpha\r\n~~~\r\n\t~~~~";
+		for (const suffix of ["\r\n  ~~~~\r\n\r\n- Read the example\r\n- Pick an answer", ""]) {
+			const messages = [
+				result("r1", "q1", "quiz", {
+					questionText: opener + suffix,
+					options: [{ index: 1, label: "First" }, { index: 2, label: "Second" }],
+				}),
+				user("u1", "Next lesson, please."),
+			];
+			const { children } = fromMarkdown(exportSession(messages));
+			assert.deepEqual(children.map(node => node.type), ["heading", "paragraph", "blockquote", "paragraph", "list", "heading", "blockquote"]);
+			const question = children.find(node => node.type === "blockquote");
+			assert.deepEqual(question?.children.map(node => node.type), suffix ? ["code", "list"] : ["code"]);
+			const originalCode = fromMarkdown((opener + suffix).replace(/\r\n/g, "\n")).children.find(node => node.type === "code");
+			assert.equal(question?.children.find(node => node.type === "code")?.value, originalCode?.value);
+			assert.equal(children.find(node => node.type === "list")?.children.length, 2);
+			assert.equal(sessionMarkdown(messages.slice(0, 1), { anchors: false }), `### Quiz\n\n**Q:** ${opener}${suffix}`);
+		}
+	});
+
+	it("keeps ordinary multiline prompts with leading inline code in their existing layout", () => {
+		const questionText = "```x``` or `y`?\r\n\r\n- First\n- Second";
+		const md = exportSession([result("r1", "q1", "quiz", { questionText })]);
+		assert.equal(md.slice(md.indexOf("\n\n") + 2), `**Q:** ${questionText}`);
 	});
 
 	it("includes practice thinking in order without marker ids, private marker text, or model reasoning", () => {
