@@ -680,6 +680,26 @@ describe("the compaction service", () => {
 		assert.equal(measuredContextTokens(chatStore.getChat(chat.id)!.messages), 120_001);
 	});
 
+	it("does not replace a checkpoint when an oversized completed exchange pins the cut before a failure", async () => {
+		const chat = chatStore.createChat("pinned compaction fixture");
+		const call = {
+			...fauxAssistantMessage([{ type: "toolCall", id: "read", name: "offline_read", arguments: {} }], { stopReason: "toolUse" }),
+			id: "caller",
+		};
+		const marker = newCompactionMarker("Prior summary", { firstKeptMessageId: call.id, tokensBefore: 100_000, at: "fixture" });
+		chatStore.saveMessages(chat.id, [big("summarized lesson"), call, {
+			id: "read_result", role: "toolResult", toolCallId: "read", toolName: "offline_read",
+			content: [{ type: "text", text: "r".repeat(180_000) }], details: null, isError: false, timestamp: 2,
+		}, marker, { ...fauxAssistantMessage("", { stopReason: "error" }), id: "failed" }]);
+		const before = chatStore.getChat(chat.id)!;
+		const deps = depsOf(chat.id, 40_000);
+		assert.ok(projectedContextTokens(before.messages, deps.systemPromptTokens) > deps.thresholdTokens);
+		const calls = summarizeCalls;
+		await ensureCompacted(deps, chat.id);
+		assert.equal(summarizeCalls, calls, "do not summarize if only an errored assistant could advance the cut");
+		assert.deepEqual(chatStore.getChat(chat.id), before, "preserve the existing marker, transcript, and usage");
+	});
+
 	it("starting/failing compaction preserves the meter; committing its marker clears it, regardless of summary usage", async () => {
 		const id = overThresholdChat("meter validity fixture");
 		const assistant = { id: "measured", role: "assistant", content: [{ type: "text", text: "ok" }], stopReason: "stop", usage: { input: 120_000, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 120_001 }, timestamp: 1 } as LhMessage;
