@@ -45,6 +45,25 @@ export function isSelectionRectVisible(rect: RectLike, clips: readonly RectLike[
 	return right > left && bottom > top;
 }
 
+const keyCaptures = new WeakMap<Document, Set<(event: KeyboardEvent) => boolean | void>>();
+
+export function bindSelectionActionKeys(doc: Document, capture: (event: KeyboardEvent) => boolean | void): () => void {
+	let entries = keyCaptures.get(doc);
+	if (!entries) keyCaptures.set(doc, entries = new Set());
+	entries.add(capture);
+	return () => { entries.delete(capture); };
+}
+
+/** The active toolbar takes its local key before an unrelated dock owner
+ * cycles its fields. Native editor Tab claim and foreground still take priority. */
+export function claimSelectionActionKey(event: KeyboardEvent): boolean {
+	const target = event.target as (Node & { document?: Document }) | null;
+	const doc = target?.ownerDocument ?? target?.document ?? (target?.nodeType === 9 ? target as unknown as Document : undefined);
+	if (!doc) return false;
+	for (const claim of keyCaptures.get(doc) ?? []) if (claim(event)) return true;
+	return false;
+}
+
 export function observeSelectionActions({ element, getActionElement, restoreAfterScroll, onSelection, onDismiss }: {
 	element: HTMLElement;
 	getActionElement: () => HTMLElement | null;

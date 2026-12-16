@@ -5,6 +5,8 @@
 [API index](README.md) · [Question lifecycle](../plugin-question-contract.md)
 
 - [JsonValue](#jsonvalue)
+- [PluginEditorSelection](#plugineditorselection)
+- [PluginEditorSelectionHandle](#plugineditorselectionhandle) — supporting declaration
 - [PluginQuestionAnnotationRead](#pluginquestionannotationread)
 - [PluginQuestionAnswer](#pluginquestionanswer)
 - [PluginQuestionAnswerState](#pluginquestionanswerstate)
@@ -26,6 +28,7 @@
 - [PluginQuestionValidationContext](#pluginquestionvalidationcontext)
 - [PluginQuestionValidationResult](#pluginquestionvalidationresult)
 - [PluginQuestionVariant](#pluginquestionvariant)
+- [PluginRegisterEditorSelection](#pluginregistereditorselection)
 
 ## JsonValue
 
@@ -46,6 +49,131 @@ export type JsonValue = null | boolean | number | string | JsonValue[] | {
 ```ts
 [key: string]: JsonValue;
 ```
+
+## PluginEditorSelection
+
+Public SDK type, exported as `PluginEditorSelection`. Import with `import type`; the SDK has no runtime exports.
+
+One exact, nonempty logical editor selection and its visible anchor in
+viewport CSS pixels. Offsets measure UTF-16 code units in the editor value.
+
+```ts
+export interface PluginEditorSelection {
+    readonly text: string;
+    readonly from: number;
+    readonly to: number;
+    readonly rect: {
+        readonly left: number;
+        readonly right: number;
+        readonly top: number;
+        readonly bottom: number;
+    };
+    readonly language?: string;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [text](#plugineditorselection-text)
+- [from](#plugineditorselection-from)
+- [to](#plugineditorselection-to)
+- [rect](#plugineditorselection-rect)
+- [rect.left](#plugineditorselection-rectleft)
+- [rect.right](#plugineditorselection-rectright)
+- [rect.top](#plugineditorselection-recttop)
+- [rect.bottom](#plugineditorselection-rectbottom)
+- [language](#plugineditorselection-language)
+
+### PluginEditorSelection text
+
+```ts
+readonly text: string;
+```
+
+### PluginEditorSelection from
+
+```ts
+readonly from: number;
+```
+
+### PluginEditorSelection to
+
+```ts
+readonly to: number;
+```
+
+### PluginEditorSelection rect
+
+```ts
+readonly rect: {
+    readonly left: number;
+    readonly right: number;
+    readonly top: number;
+    readonly bottom: number;
+};
+```
+
+### PluginEditorSelection rect.left
+
+```ts
+readonly left: number;
+```
+
+### PluginEditorSelection rect.right
+
+```ts
+readonly right: number;
+```
+
+### PluginEditorSelection rect.top
+
+```ts
+readonly top: number;
+```
+
+### PluginEditorSelection rect.bottom
+
+```ts
+readonly bottom: number;
+```
+
+### PluginEditorSelection language
+
+```ts
+readonly language?: string;
+```
+
+## PluginEditorSelectionHandle
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+```ts
+interface PluginEditorSelectionHandle {
+    changed(): void;
+    dispose(): void;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [changed](#plugineditorselectionhandle-changed)
+- [dispose](#plugineditorselectionhandle-dispose)
+
+### PluginEditorSelectionHandle changed
+
+```ts
+changed(): void;
+```
+
+**Returns:** `void`.
+
+### PluginEditorSelectionHandle dispose
+
+```ts
+dispose(): void;
+```
+
+**Returns:** `void`.
 
 ## PluginQuestionAnnotationRead
 
@@ -751,10 +879,11 @@ export interface PluginQuestionMountContext<Q = JsonValue> {
     readonly contractVersion: number;
     readonly variant: PluginQuestionVariant;
     readonly signal: AbortSignal;
+    readonly registerEditorSelection?: PluginRegisterEditorSelection;
 }
 ```
 
-**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginQuestionInput](plugin-questions.md#pluginquestioninput), [PluginQuestionVariant](plugin-questions.md#pluginquestionvariant).
+**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginQuestionInput](plugin-questions.md#pluginquestioninput), [PluginQuestionVariant](plugin-questions.md#pluginquestionvariant), [PluginRegisterEditorSelection](plugin-questions.md#pluginregistereditorselection).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -764,6 +893,7 @@ export interface PluginQuestionMountContext<Q = JsonValue> {
 - [contractVersion](#pluginquestionmountcontext-contractversion)
 - [variant](#pluginquestionmountcontext-variant)
 - [signal](#pluginquestionmountcontext-signal)
+- [registerEditorSelection](#pluginquestionmountcontext-registereditorselection)
 
 ### PluginQuestionMountContext input
 
@@ -799,6 +929,14 @@ readonly variant: PluginQuestionVariant;
 
 ```ts
 readonly signal: AbortSignal;
+```
+
+### PluginQuestionMountContext registerEditorSelection
+
+Optional host capability for a bundled editor. Feature-detect on older hosts.
+
+```ts
+readonly registerEditorSelection?: PluginRegisterEditorSelection;
 ```
 
 ## PluginQuestionOccurrence
@@ -1299,3 +1437,16 @@ Public SDK type, exported as `PluginQuestionVariant`. Import with `import type`;
 ```ts
 export type PluginQuestionVariant = "probe" | "teach";
 ```
+
+## PluginRegisterEditorSelection
+
+Public SDK type, exported as `PluginRegisterEditorSelection`. Import with `import type`; the SDK has no runtime exports.
+
+Opt in from inside a live renderer mount. The host can read only the current
+selected fragment; neither the editor instance nor the full draft is sent.
+
+```ts
+export type PluginRegisterEditorSelection = (element: HTMLElement, read: () => PluginEditorSelection | null) => PluginEditorSelectionHandle;
+```
+
+**Related types:** [PluginEditorSelection](plugin-questions.md#plugineditorselection), [PluginEditorSelectionHandle](plugin-questions.md#plugineditorselectionhandle).

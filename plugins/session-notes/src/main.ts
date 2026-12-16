@@ -180,6 +180,7 @@ export function activate(ctx: PluginFrontendContext): void {
   });
   ctx.placeAction({ id: "open-notes", actionId: "open-notes", location: "top-bar", sessions: [...sessions], iconOnly: true });
   ctx.registerSelectionAction({ id: "add-to-notes", name: "Add to Notes", icon,
+    sources: ["message", "side-message", "plugin-question", "plugin-problem"],
     run: selection => notes(selection.sessionId).append(selection.markdown ?? selection.text),
   });
 }

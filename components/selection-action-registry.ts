@@ -1,9 +1,11 @@
 import type { LucideIcon } from "lucide-react";
 import type { PluginSelection, PluginSurfaceTarget } from "@/src/core";
 import type { FrontendPlugin, PluginFrontendManager, SelectionActionAvailability } from "./plugin-manager";
-import { findCurrentSurfaceBoundary, findSurfaceBoundary } from "./plugin-surface-targets";
+import { findCurrentSurfaceBoundary, findSurfaceBoundary, type SurfaceBoundary } from "./plugin-surface-targets";
 import { selectionToMarkdown } from "./selection-markdown";
-import type { CapturedSelection } from "./selection-text";
+import { selectionScopeCurrent, type CapturedSelection, type SessionSelection } from "./selection-text";
+import { NATIVE_SIDE_PANEL } from "./right-panel-state";
+import { isInteractionScopeEligible } from "./plugin-input-focus";
 
 /** The single host toolbar entry. Only native adapters receive a live range;
  * plugin adapters project it to the detached public selection before callbacks. */
@@ -13,9 +15,9 @@ export interface SelectionAction {
 	ariaLabel?: string;
 	icon?: LucideIcon | string;
 	pluginIcon?: string;
-	availability(capture: CapturedSelection): SelectionActionAvailability | null;
+	availability(capture: SessionSelection): SelectionActionAvailability | null;
 	/** Synchronous admission. True dismisses the matching selection. */
-	invoke(capture: CapturedSelection): boolean;
+	invoke(capture: SessionSelection, isCurrent?: () => boolean): boolean;
 }
 
 /** Native actions have the same availability/admission contract. Their private
@@ -26,10 +28,10 @@ export function nativeSelectionAction({ id, visible, disabledLabel, onSelect, ..
 	disabledLabel?: (capture: CapturedSelection) => string | null;
 	onSelect: (capture: CapturedSelection) => boolean;
 }): SelectionAction {
-	const availability = (capture: CapturedSelection) => visible && !visible(capture) ? null : { disabledLabel: disabledLabel?.(capture) ?? null, busy: false };
+	const availability = (capture: SessionSelection) => !("range" in capture) || capture.scope || (visible && !visible(capture)) ? null : { disabledLabel: disabledLabel?.(capture) ?? null, busy: false };
 	return { ...chrome, key: `core/${id}`, availability, invoke: capture => {
 		const state = availability(capture);
-		return !!state && !state.disabledLabel && onSelect(capture);
+		return "range" in capture && !!state && !state.disabledLabel && onSelect(capture);
 	} };
 }
 
@@ -39,14 +41,29 @@ interface SelectionPage {
 	surfaceTarget: PluginSurfaceTarget | undefined;
 }
 
+/** A scope may live in the body's native content or its exact active native
+ * companion, never in another retained tab or in arbitrary app chrome. */
+export function selectionCaptureEligible(capture: SessionSelection, boundary: SurfaceBoundary): boolean {
+	const element = capture.viewport as HTMLElement;
+	if (findCurrentSurfaceBoundary(element.ownerDocument) !== boundary ||
+		!isInteractionScopeEligible(element, boundary.controller)) return false;
+	const scope = capture.scope;
+	if (scope && (scope.root !== element || !selectionScopeCurrent(scope))) return false;
+	if (boundary.body.contains(element)) return true;
+	const panel = boundary.rightPanel?.getSnapshot();
+	return scope?.source.kind === "side-message" && !!panel?.visible && panel.active === NATIVE_SIDE_PANEL &&
+		panel.entries.some(entry => entry.id === NATIVE_SIDE_PANEL && entry.root.contains(element));
+}
+
 /** The exact page-instance target, never a lookup of whichever page is active
  * after a callback awaits. Only the manager adds plugin/registration lifetime. */
-function pageSelection(capture: CapturedSelection, page: SelectionPage): PluginSelection | undefined {
+function pageSelection(capture: SessionSelection, page: SelectionPage): PluginSelection | undefined {
 	const boundary = findSurfaceBoundary(page.surfaceTarget);
-	if (!boundary || findCurrentSurfaceBoundary(boundary.body.ownerDocument) !== boundary ||
-		!boundary.body.contains(capture.range.startContainer) || !boundary.body.contains(capture.range.endContainer)) return;
+	if (!boundary || !selectionCaptureEligible(capture, boundary) ||
+		(capture.scope && capture.scope.sessionId !== page.sessionId) ||
+		("range" in capture && (!capture.viewport.contains(capture.range.startContainer) || !capture.viewport.contains(capture.range.endContainer)))) return;
 	const { text, start, end, prefix, suffix } = capture.selector;
-	return { text, source: { kind: "message", messageId: capture.messageId }, selector: { start, end, prefix, suffix },
+	return { text, source: capture.scope?.source ?? { kind: "message", messageId: capture.messageId }, selector: { start, end, prefix, suffix },
 		sessionId: page.sessionId, kind: page.kind, surfaceTarget: boundary.target, signal: boundary.signal };
 }
 
@@ -60,18 +77,18 @@ export function selectionActionsFor(core: readonly SelectionAction[], plugins: r
 			const { action, key } = registration;
 			return {
 				key, name: action.name, ariaLabel: action.ariaLabel, icon: action.icon, pluginIcon: plugin.info.manifest?.icon,
-				availability(capture: CapturedSelection) {
+				availability(capture: SessionSelection) {
 					const selection = pageSelection(capture, page);
 					return selection ? manager.selectionActionAvailability(plugin.info.id, registration, selection) : null;
 				},
-				invoke(capture: CapturedSelection) {
+				invoke(capture: SessionSelection, isCurrent?: () => boolean) {
 					const selection = pageSelection(capture, page);
 					if (!selection) return false;
 					return manager.tryRunSelectionAction(plugin.info.id, registration, selection, () => {
 						const boundary = findSurfaceBoundary(selection.surfaceTarget);
-						return boundary && boundary.body.contains(capture.viewport) && findCurrentSurfaceBoundary(boundary.body.ownerDocument) === boundary
+						return boundary && selectionCaptureEligible(capture, boundary)
 							? selectionToMarkdown(capture) : undefined;
-					});
+					}, capture.scope ? () => !!pageSelection(capture, page) && isCurrent?.() !== false : undefined);
 				},
 			};
 		});

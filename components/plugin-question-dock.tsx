@@ -17,6 +17,7 @@ import { createQuestionEditorLease, type QuestionEditorLease } from "./plugin-qu
 import { PluginQuestionPresentation, questionMountContext } from "./plugin-question-slots";
 import type { PreparePluginQuestionSubmission } from "./plugin-submission-adapters";
 import { Button } from "./ui/button";
+import { editorSelectionRegistration } from "./selection-text";
 
 const keyOf = (snapshot: PluginQuestionSnapshot) => pluginQuestionOccurrenceKey(snapshot.occurrence);
 
@@ -64,6 +65,11 @@ export function PluginQuestionDockContent({ viewReader, widthPreference, snapsho
 		editor.current.append(container);
 		const generation = createQuestionEditorLease({
 			props: { ...questionMountContext(snapshot, chatId, new AbortController().signal), answer: draft.answer, active: expanded && canonicalReady && ready && !reveal, onChange() {} },
+			selection: mountRegistration.allowEditorSelection ? signal => editorSelectionRegistration({ container, signal, sessionId: chatId,
+				scope: { kind: "plugin-question", pluginId: snapshot.pluginId, questionId: snapshot.questionId, messageId: snapshot.occurrence.messageId },
+				current: () => { const now = current.current; return now.registration === mountRegistration && mountRegistration.isCurrent?.() !== false &&
+					keyOf(now.snapshot) === key && now.expanded && now.ready && !now.reveal && now.reconciliation === "ready" && now.available && !now.failed; },
+			}) : undefined,
 			publish: answer => { const now = current.current; if (now.registration === registration && keyOf(now.snapshot) === key && now.available) draft.answer = answer; }, changed: render, failed: () => setFailed(true),
 		});
 		lease.current = generation;

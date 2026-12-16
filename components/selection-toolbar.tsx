@@ -7,17 +7,17 @@ import type { PluginSurfaceTarget } from "@/src/core";
 import { Button } from "./ui/button";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
-import { findCurrentSurfaceBoundary, findSurfaceBoundary } from "./plugin-surface-targets";
-import { captureSelection, sameSelection, type CapturedSelection } from "./selection-text";
-import type { SelectionAction } from "./selection-action-registry";
+import { findCurrentSurfaceBoundary, findSurfaceBoundary, type SurfaceBoundary } from "./plugin-surface-targets";
+import { captureEditorSelection, captureSelection, EDITOR_SELECTION_CHANGED, sameSelection, type SelectionScope, type SessionSelection } from "./selection-text";
+import { selectionCaptureEligible, type SelectionAction } from "./selection-action-registry";
 import {
-	isSelectionRectVisible, observeSelectionActions, resolveSelectionActionPosition,
+	bindSelectionActionKeys, isSelectionRectVisible, observeSelectionActions, resolveSelectionActionPosition,
 	type RectLike, type SelectionActionPoint,
 } from "./selection-actions";
 
 /** Resolve availability once per action per render. Native and plugin entries
  * share rendering; their adapters own synchronous admission on a fresh capture. */
-export function resolveSelectionButtons(actions: readonly SelectionAction[], capture: CapturedSelection) {
+export function resolveSelectionButtons(actions: readonly SelectionAction[], capture: SessionSelection) {
 	return actions.flatMap(action => {
 		const state = action.availability(capture);
 		return state ? [{ action, ...state }] : [];
@@ -87,31 +87,44 @@ function selectionVisible(range: Range, viewport: HTMLElement): boolean {
 	return false;
 }
 
-type ToolbarState = { viewport: HTMLElement; pageTarget: PluginSurfaceTarget; capture: CapturedSelection; position: SelectionActionPoint };
+type ToolbarState = { viewport: HTMLElement; pageTarget: PluginSurfaceTarget; capture: SessionSelection; position: SelectionActionPoint };
 
-/** A visible, current native page instance is required for all actions. */
-function activeTranscript(viewport: HTMLElement | null, pageTarget: PluginSurfaceTarget | undefined, controller: ReturnType<typeof useOptionalInteractionLayers>): viewport is HTMLElement {
+function currentPage(viewport: HTMLElement | null, pageTarget: PluginSurfaceTarget | undefined): SurfaceBoundary | undefined {
 	const boundary = findSurfaceBoundary(pageTarget);
-	return !!boundary && isInteractionScopeEligible(viewport, controller) && !!viewport &&
-		boundary.body.contains(viewport) && findCurrentSurfaceBoundary(viewport.ownerDocument) === boundary;
+	return boundary && viewport && boundary.body.contains(viewport) && findCurrentSurfaceBoundary(viewport.ownerDocument) === boundary
+		? boundary : undefined;
 }
 
-function visibleCapture(viewport: HTMLElement): CapturedSelection | null {
-	const capture = captureSelection(viewport, viewport.ownerDocument.defaultView!.getSelection());
-	return capture && isSelectionRectVisible(capture.range.getBoundingClientRect(), [viewport.getBoundingClientRect()]) && selectionVisible(capture.range, viewport) ? capture : null;
+function liveCapture(viewport: HTMLElement, boundary: SurfaceBoundary, retained?: SelectionScope): SessionSelection | null {
+	const selection = viewport.ownerDocument.defaultView!.getSelection();
+	return captureSelection(viewport, selection, boundary.frame) ?? captureEditorSelection(boundary.frame, selection, retained);
 }
 
-/** Only the selected transcript (or neutral document focus) can enter the
+function visibleCapture(viewport: HTMLElement, boundary: SurfaceBoundary, retained?: SelectionScope): SessionSelection | null {
+	const capture = liveCapture(viewport, boundary, retained);
+	if (!capture || !selectionCaptureEligible(capture, boundary)) return null;
+	const clip = capture.scope ? boundary.frame : viewport;
+	if ("editor" in capture) return isSelectionRectVisible(capture.editor.rect, clipsFor(capture.viewport, clip)) ? capture : null;
+	return isSelectionRectVisible(capture.range.getBoundingClientRect(), [clip.getBoundingClientRect()]) &&
+		selectionVisible(capture.range, clip) ? capture : null;
+}
+
+function selectionBounds(capture: SessionSelection, viewport: HTMLElement, boundary: SurfaceBoundary): HTMLElement {
+	if (!capture.scope || viewport.contains(capture.scope.root)) return viewport;
+	return capture.scope.root.closest<HTMLElement>("[data-side-scroll], [data-dock-viewport]") ?? boundary.body;
+}
+
+/** Only the selected surface (or neutral document focus) can enter the
  * toolbar. Never intercept keys from a companion or another live field. */
-function selectionKeyOrigin(event: KeyboardEvent, viewport: HTMLElement, toolbar: HTMLElement) {
+function selectionKeyOrigin(event: KeyboardEvent, viewport: HTMLElement, toolbar: HTMLElement, capture?: SessionSelection) {
 	const doc = viewport.ownerDocument;
 	const target = event.target;
 	if (target === doc || target === doc.body || target === doc.documentElement) return true;
 	if (!(target instanceof doc.defaultView!.Element)) return false;
-	return toolbar.contains(target) || (viewport.contains(target) && !target.closest("button, input, textarea, select, [role=button], [contenteditable]"));
+	return (capture && "editor" in capture && capture.viewport.contains(target)) || toolbar.contains(target) || (viewport.contains(target) && !target.closest("button, input, textarea, select, [role=button], [contenteditable]"));
 }
 
-/** The floating toolbar over a tutor-text selection inside `viewport`. */
+/** One floating toolbar for the current lesson and its registered companions. */
 export function SelectionToolbar({ viewport, pageTarget, actions }: { viewport: HTMLElement | null; pageTarget: PluginSurfaceTarget | undefined; actions: readonly SelectionAction[] }) {
 	const controller = useOptionalInteractionLayers();
 	const [state, setState] = useState<ToolbarState | null>(null);
@@ -122,7 +135,9 @@ export function SelectionToolbar({ viewport, pageTarget, actions }: { viewport: 
 	const actionsRef = useRef(actions);
 	actionsRef.current = actions;
 	const replaceState = (next: ToolbarState | null) => { stateRef.current = next; setState(next); };
-	const current = state && state.viewport === viewport && state.pageTarget === pageTarget && activeTranscript(viewport, pageTarget, controller) ? state : null;
+	const page = currentPage(viewport, pageTarget);
+	const current = state && state.viewport === viewport && state.pageTarget === pageTarget && page &&
+		selectionCaptureEligible(state.capture, page) ? state : null;
 	const buttons = current ? resolveSelectionButtons(actions, current.capture) : [];
 
 	// Re-clamp after a refresh or new registration changes the actual toolbar size.
@@ -141,86 +156,113 @@ export function SelectionToolbar({ viewport, pageTarget, actions }: { viewport: 
 		if (!boundary) return;
 		const doc = viewport.ownerDocument, view = doc.defaultView!;
 		const clear = () => replaceState(null);
-		const eligible = () => activeTranscript(viewport, pageTarget, controller);
+		const eligible = (capture: SessionSelection) => currentPage(viewport, pageTarget) === boundary && selectionCaptureEligible(capture, boundary);
 		const update = (pointer: SelectionActionPoint | null) => {
-			if (!eligible()) { clear(); return; }
-			const capture = visibleCapture(viewport);
+			if (currentPage(viewport, pageTarget) !== boundary) { clear(); return; }
+			const last = stateRef.current?.capture;
+			const retained = toolbarRef.current?.contains(doc.activeElement) && last && "editor" in last ? last.scope : undefined;
+			const capture = visibleCapture(viewport, boundary, retained);
 			if (!capture) { clear(); return; }
-			const viewportRect = viewport.getBoundingClientRect();
-			const lines = Array.from(capture.range.getClientRects());
+			const viewportRect = selectionBounds(capture, viewport, boundary).getBoundingClientRect();
+			const lines = "editor" in capture ? [capture.editor.rect] : Array.from(capture.range.getClientRects());
 			const onText = pointer !== null && lines.some((line) => pointer.x >= line.left - 8 && pointer.x <= line.right + 8 && pointer.y >= line.top - 8 && pointer.y <= line.bottom + 8);
 			replaceState({ viewport, pageTarget, capture, position: resolveSelectionActionPosition({
-				bounds: viewportRect, selectionRect: lines.at(-1) ?? capture.range.getBoundingClientRect(), pointer: onText ? pointer : null,
+				bounds: viewportRect, selectionRect: lines.at(-1) ?? ("range" in capture ? capture.range.getBoundingClientRect() : capture.editor.rect), pointer: onText ? pointer : null,
 				viewport: { width: view.innerWidth, height: view.innerHeight },
 			}) });
 		};
-		const observer = observeSelectionActions({ element: viewport, getActionElement: () => toolbarRef.current,
+		const observer = observeSelectionActions({ element: boundary.frame, getActionElement: () => toolbarRef.current,
 			restoreAfterScroll: true, onSelection: update, onDismiss: clear });
 		observerRef.current = observer;
 		const invalidate = () => { observer.cancel(); clear(); };
-		const unsubscribe = controller?.subscribe(() => { if (!eligible()) invalidate(); });
+		const onScopeChange = () => { if (stateRef.current && !eligible(stateRef.current.capture)) invalidate(); };
+		const unsubscribe = controller?.subscribe(onScopeChange);
+		const unsubscribePanel = boundary.rightPanel?.subscribe(onScopeChange);
 		boundary.signal.addEventListener("abort", invalidate, { once: true });
 		// The toolbar is transient chrome, not a modal or a blocking menu: a
 		// popup layer would make Cite's destination field ineligible. Claim
 		// only its actual local keys and defer to every foreground owner.
 		const keys = (event: KeyboardEvent) => {
 			const toolbar = toolbarRef.current;
-			if (event.isComposing) return;
+			const capture = stateRef.current?.capture;
+			const authorized = capture && eligible(capture);
+			const keyScope = capture ? selectionBounds(capture, viewport, boundary) : viewport;
+			if (event.isComposing || event.keyCode === 229) return;
+			if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && toolbar?.contains(event.target as Node)) {
+				event.preventDefault(); return true;
+			}
 			if (event.key === "Escape") {
 				// A focused toolbar gets its leaf handler. From selected text,
 				// the local binding claims Escape only if no foreground owns it.
 				if (toolbar?.contains(event.target as Node)) return;
 				observer.cancel(); // also cancel a not-yet-shown toolbar
-				const owns = toolbar && stateRef.current && eligible() && selectionKeyOrigin(event, viewport, toolbar) && !event.defaultPrevented;
+				const owns = toolbar && authorized && selectionKeyOrigin(event, keyScope, toolbar, capture) && !event.defaultPrevented;
 				clear();
 				if (!owns || controller?.getEventOwner(event)) return;
 				controller?.claimEscape(event);
 				event.preventDefault(); event.stopPropagation();
-				return;
+				return true;
 			}
 			// Provider capture always prevents native Tab. This is an explicit
 			// local binding, not native tab traversal.
-			if (event.key !== "Tab" || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || !toolbar || !eligible() ||
-				toolbar.contains(event.target as Node) || !selectionKeyOrigin(event, viewport, toolbar)) return;
-			const fresh = visibleCapture(viewport);
+			if (event.key === "Tab" && toolbar?.contains(event.target as Node)) return true;
+			if (event.key !== "Tab" || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || !toolbar || !authorized ||
+				toolbar.contains(event.target as Node) || !selectionKeyOrigin(event, keyScope, toolbar, capture)) return;
+			const fresh = visibleCapture(viewport, boundary);
 			if (!fresh || !stateRef.current || !sameSelection(stateRef.current.capture, fresh)) { invalidate(); return; }
 			const first = toolbar.querySelector<HTMLButtonElement>("button:not([disabled])");
 			if (!first) return;
 			event.preventDefault(); event.stopPropagation();
 			openerRef.current = doc.activeElement instanceof view.HTMLElement ? doc.activeElement : null;
-			first.focus({ preventScroll: true });
+			first.focus({ preventScroll: true }); return true;
 		};
+		const releaseKeyCapture = bindSelectionActionKeys(doc, keys);
 		doc.addEventListener("keydown", keys, true);
 		doc.addEventListener("selectionchange", observer.selectionChanged);
+		doc.addEventListener(EDITOR_SELECTION_CHANGED, observer.selectionChanged);
 		return () => {
-			unsubscribe?.(); boundary.signal.removeEventListener("abort", invalidate);
+			unsubscribe?.(); unsubscribePanel?.(); releaseKeyCapture(); boundary.signal.removeEventListener("abort", invalidate);
 			doc.removeEventListener("keydown", keys, true); doc.removeEventListener("selectionchange", observer.selectionChanged);
+			doc.removeEventListener(EDITOR_SELECTION_CHANGED, observer.selectionChanged);
 			observer.dispose(); observerRef.current = null; stateRef.current = null; openerRef.current = null;
 		};
 	}, [viewport, pageTarget, controller]);
 
-	if (!current || !buttons.length) return null;
+	if (!current || !page || !buttons.length) return null;
 	const doc = current.viewport.ownerDocument;
 	const invoke = (displayed: SelectionAction) => {
 		const shown = stateRef.current;
-		const selected = shown === current && activeTranscript(viewport, pageTarget, controller) ? visibleCapture(viewport) : null;
+		const fresh = () => {
+			const boundary = currentPage(viewport, pageTarget);
+			const retained = "editor" in current.capture && toolbarRef.current?.contains(doc.activeElement) ? current.capture.scope : undefined;
+			return boundary && viewport ? visibleCapture(viewport, boundary, retained) : null;
+		};
+		const selected = shown === current ? fresh() : null;
 		const action = actionsRef.current.find(action => action.key === displayed.key);
 		if (!selected || !sameSelection(current.capture, selected)) {
 			observerRef.current?.cancel(); replaceState(null); return;
 		}
-		if (!action?.invoke(selected)) { replaceState({ ...current, capture: selected }); return; }
+		const isCurrent = () => {
+			const live = fresh();
+			return !!live && sameSelection(selected, live);
+		};
+		if (!action?.invoke(selected, isCurrent)) {
+			if (selected.scope && !isCurrent()) replaceState(null);
+			else replaceState({ ...current, capture: selected });
+			return;
+		}
 		// Synchronous actions can focus another field/open a dialog, and async
 		// work may settle long after another selection. Clear only this quote.
-		const live = captureSelection(current.viewport, doc.defaultView!.getSelection());
-		if (live && sameSelection(selected, live)) doc.defaultView!.getSelection()?.removeAllRanges();
+		const live = liveCapture(current.viewport, page);
+		if ("range" in selected && live && sameSelection(selected, live)) doc.defaultView!.getSelection()?.removeAllRanges();
 		observerRef.current?.cancel(); replaceState(null);
 	};
 	return createPortal(<div ref={toolbarRef} role="toolbar" aria-label="Selection actions" data-testid="selection-toolbar"
 		className="fixed z-50 flex max-h-[calc(100vh-1rem)] max-w-[calc(100vw-1rem)] flex-wrap gap-1 overflow-y-auto"
-		style={{ left: current.position.x, top: current.position.y }}
+		style={{ left: current.position.x, top: current.position.y, zIndex: current.capture.scope?.source.kind === "side-message" ? 61 : undefined }}
 		onKeyDown={event => {
 			if (event.key === "Escape") {
-				if (event.nativeEvent.isComposing || event.defaultPrevented || controller?.getEventOwner(event) || !activeTranscript(viewport, pageTarget, controller)) return;
+				if (event.nativeEvent.isComposing || event.defaultPrevented || controller?.getEventOwner(event) || !selectionCaptureEligible(current.capture, page)) return;
 				controller?.claimEscape(event);
 				event.preventDefault(); event.stopPropagation();
 				observerRef.current?.cancel(); replaceState(null);
@@ -237,5 +279,5 @@ export function SelectionToolbar({ viewport, pageTarget, actions }: { viewport: 
 			if (next) { event.preventDefault(); next.focus({ preventScroll: true }); }
 		}}>
 		<SelectionToolbarButtons buttons={buttons} onInvoke={invoke} />
-	</div>, controller?.getPortalContainer(current.viewport) ?? doc.body);
+	</div>, controller?.getPortalContainer(current.capture.viewport) ?? doc.body);
 }

@@ -1,4 +1,4 @@
-import React, { act, useRef, useState } from "react";
+import React, { act, useCallback, useRef, useState } from "react";
 (globalThis as Record<string, unknown>).React = React;
 import assert from "node:assert/strict";
 import { it } from "node:test";
@@ -8,7 +8,7 @@ import { MessageResponse } from "../components/ai-elements/message.tsx";
 import { createCiteAction } from "../components/citation-actions.ts";
 import { createSideQuestionActions, SideThreadBody } from "../components/side-thread.tsx";
 import { CitationActionsContext } from "../components/citation-chip.tsx";
-import { resolveCitationRange } from "../components/selection-text.ts";
+import { editorSelectionRegistration, resolveCitationRange } from "../components/selection-text.ts";
 import { INSERT_CITATION_EVENT } from "../components/path-input.tsx";
 import { collectCitations, createTextSelector, serializeCitation, type TutorCitation } from "../src/core/citations.ts";
 import type { SideThreadOpenArgs } from "../components/use-side-thread.ts";
@@ -17,6 +17,7 @@ import { usePageSurfaceBoundary } from "../components/plugin-surfaces.tsx";
 import { useInteractionLayers, type InteractionLayersController } from "../components/interaction-layers.tsx";
 import { usePlugins } from "../components/plugins.tsx";
 import { mountPluginChrome, pluginInfo } from "./helpers/plugin-chrome.tsx";
+import { ownPluginQuestionKeys } from "../components/plugin-question-keys.ts";
 import { waitForPluginIcon } from "./helpers/plugin-icon.ts";
 import type { PluginFrontendContext, PluginSelection } from "../src/core/plugins.ts";
 import type { parseHTML } from "linkedom";
@@ -247,4 +248,81 @@ it("passes the same pasteable block Markdown and selector to real Ask, Cite and 
 		assert.ok(pasted.querySelector('[data-testid="md-mermaid"] svg.pele'));
 		assert.equal(pasted.querySelector("[data-plugin-renderer]")?.textContent, "Plugin preview");
 	} finally { await f.close(); }
+});
+
+it("a selected editor fragment uses the shared toolbar without cycling or submitting the question", async () => {
+	let context: ReturnType<ReturnType<typeof editorSelectionRegistration>>;
+	let controller!: InteractionLayersController;
+	const runs: PluginSelection[] = [];
+	let nativePredicateCalls = 0, cycles = 0, submits = 0;
+	let text = "first";
+	function Page() {
+		controller = useInteractionLayers();
+		const { manager, snapshot } = usePlugins();
+		const body = useRef<HTMLDivElement>(null);
+		const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
+		const target = usePageSurfaceBoundary({ active: true, viewKey: "lesson", bodyRef: body });
+		const editorRef = useCallback((root: HTMLDivElement | null) => {
+			if (!root?.parentElement) return;
+			const mount = new AbortController();
+			context = editorSelectionRegistration({
+				container: root.parentElement, scope: { kind: "plugin-question", pluginId: "coding-questions", questionId: "q", messageId: "m" },
+				sessionId: "lesson", signal: mount.signal, current: () => true,
+			})(root, () => ({ text, from: 6, to: 6 + text.length, rect: { left: 3, top: 3, right: 12, bottom: 12 }, language: "js" }));
+			return () => mount.abort();
+		}, []);
+		return <div ref={body}>
+			<div ref={setViewport}><p data-source-message-id="m">Tutor prose</p></div>
+			<div><div ref={editorRef} data-testid="code-editor"><div contentEditable tabIndex={0} data-testid="code-input" /></div></div>
+			<SelectionToolbar viewport={viewport} pageTarget={target} actions={selectionActionsFor([
+				nativeSelectionAction({ id: "cite", name: "Cite", icon: Quote, onSelect: () => assert.fail("not a tutor quote") }),
+			], snapshot.plugins, manager, { sessionId: "lesson", kind: "teaching", surfaceTarget: target })} />
+		</div>;
+	}
+	const fixture = await mountPluginChrome({ activate(ctx) {
+		ctx.registerSelectionAction({ id: "legacy", name: "Legacy", visible() { nativePredicateCalls++; return true; }, run() {} });
+		ctx.registerSelectionAction({ id: "notes", name: "Add to Notes", sources: ["message", "plugin-question"], run(selection) { runs.push(selection); } });
+	}}, <Page />, { pathname: "/chat/lesson", prepareDom: dom => { selectionDom(dom); } });
+	const releaseOwner = ownPluginQuestionKeys({
+		eligible: () => true, contains: () => false, key: () => "pass", submit() { submits++; }, cycle() { cycles++; },
+	});
+	const toolbar = () => fixture.document.querySelector<HTMLElement>('[data-testid="selection-toolbar"]');
+	const input = fixture.document.querySelector<HTMLElement>('[data-testid="code-input"]')!;
+	const button = () => toolbar()?.querySelector<HTMLButtonElement>("button")!;
+	const captureKey = async (target: EventTarget, key: string, ctrlKey = false) => {
+		const event = Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }),
+			{ key, ctrlKey, shiftKey: false, altKey: false, metaKey: false, isComposing: false });
+		Object.defineProperty(event, "target", { value: target });
+		await act(async () => { controller.captureKeyDown(event as KeyboardEvent); });
+		return event;
+	};
+	const highlight = async () => {
+		await act(async () => {
+			input.focus();
+			context.changed();
+			await new Promise(resolve => setTimeout(resolve, 20));
+		});
+	};
+	try {
+		await highlight();
+		assert.equal(button()?.textContent, "Add to Notes");
+		assert.equal(nativePredicateCalls, 0);
+		assert.ok((await captureKey(input, "Tab")).defaultPrevented);
+		assert.equal(fixture.document.activeElement, button(), "same physical Tab enters the toolbar before the dock cycles");
+		assert.equal(cycles, 0);
+		await captureKey(button(), "Enter", true);
+		assert.equal(submits, 0);
+		// If the editor's range changed after paint, the old action cannot
+		// append either its own stale text or the replacement selection.
+		text = "second";
+		await fixture.click(button());
+		assert.equal(runs.length, 0);
+		assert.equal(toolbar(), null);
+		await highlight();
+		await fixture.click(button());
+		assert.equal(runs.length, 1);
+		assert.equal(runs[0]?.markdown, "\x60\x60\x60js\nsecond\n\x60\x60\x60");
+		assert.deepEqual(runs[0]?.selector, { start: 6, end: 12, prefix: "", suffix: "" });
+		assert.equal(submits, 0);
+	} finally { releaseOwner(); await fixture.close(); }
 });
