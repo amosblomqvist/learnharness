@@ -4,11 +4,13 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import fsPromises from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
+import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { createInterface } from "node:readline";
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import test, { type TestContext } from "node:test";
 import { Agent, type AgentMessage } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";
 import { askUserQuestionTool } from "../src/agent/tools.ts";
@@ -19,6 +21,7 @@ import { createAcpFrontendAgent, closeLiveAcpSession, commitLiveAcpSession, hasE
 import { modelFromAntigravityOffer } from "../src/agent/antigravity/catalog.ts";
 import { AcpClient } from "../src/agent/antigravity/acp-client.ts";
 import { rejectAntigravityStream } from "../src/agent/antigravity/provider.ts";
+import { PATHS } from "../config.ts";
 
 
 const model = modelFromAntigravityOffer({ id: "gemini-4-neon", name: "Gemini Neon" });
@@ -160,6 +163,153 @@ for (const transient of [true, false]) test(`native scratch cleanup ${transient 
 		syncBuiltinESMExports();
 		await closeLiveAcpSession(chatId);
 		await Promise.all(fixture.workdirs.map(cwd => rm(cwd, { force: true, recursive: true })));
+	}
+});
+
+const rmdir = fsPromises.rmdir;
+const lstat = fsPromises.lstat;
+function modelWindows(t: TestContext) {
+	const original = Object.getOwnPropertyDescriptor(process, "platform")!;
+	Object.defineProperty(process, "platform", { ...original, value: "win32" });
+	t.after(() => { Object.defineProperty(process, "platform", original); });
+}
+function scratchPath(chatId: string): string {
+	return join(tmpdir(), `lh-agy-acp-${createHash("sha256").update(JSON.stringify([PATHS.data, chatId])).digest("hex")}`);
+}
+const otherProcessChatId = process.env.LH_AGY_TEST_UNTRACKED_CHAT;
+test("scratch leftover in fresh process", { skip: !otherProcessChatId, timeout: 5000 }, async t => {
+	modelWindows(t);
+	const fixture = fakeAgy(() => {});
+	const wrapped = agent({ chatId: otherProcessChatId!, runAcp: fixture.run });
+	await wrapped.prompt("do not launch");
+	const last = wrapped.state.messages.at(-1);
+	assert(last?.role === "assistant" && last.stopReason === "error");
+	assert.match(last.errorMessage ?? "", /temporary working folder already exists/);
+	assert.doesNotMatch(last.errorMessage ?? "", /EBUSY/);
+	assert.equal(fixture.processes(), 0);
+	assert(existsSync(scratchPath(otherProcessChatId!)));
+});
+
+for (const kind of ["recovery", "preflight", "concurrent", "unknown", "nonempty", "replaced", "link", "busy", "different process"] as const) test(`Windows scratch leftover: ${kind}`, { timeout: 15000 }, async t => {
+	modelWindows(t);
+	const chatId = `scratch-leftover-${randomUUID()}`;
+	const cwd = scratchPath(chatId), savedPath = `${cwd}-original`, target = `${cwd}-link-target`;
+	const fixture = fakeAgy((message, respond, update) => {
+		if (message.method === "session/resume") respond({ sessionId: "native-session", ...offer });
+		if (message.method === "session/prompt") { update(text("Fixture output")); respond({ stopReason: "end_turn" }); }
+	});
+	let invalidations = 0;
+	let reacquisitions = 0;
+	let preflightFailed = false;
+	const removing = Promise.withResolvers<void>();
+	const proceed = Promise.withResolvers<void>();
+	const options = { chatId, runAcp: fixture.run, invalidateResume() { invalidations++; } };
+	const busyError = () => Object.assign(new Error("unreportable fixture path"), { code: "EBUSY" });
+	const remove = t.mock.method(fsPromises, "rm", async (path: Parameters<typeof rm>[0], options?: Parameters<typeof rm>[1]) => {
+		if (path !== cwd || fixture.processes() !== 1) return rm(path, options);
+		assert.deepEqual(fixture.settlement.slice(-2), ["close-ack", "retire"]);
+		assert.deepEqual(options, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+		throw busyError(); // The first cleanup has exhausted its retries.
+	});
+	const removeEmpty = t.mock.method(fsPromises, "rmdir", async (path: Parameters<typeof rmdir>[0]) => {
+		if (path !== cwd) return rmdir(path);
+		reacquisitions++;
+		if (kind === "busy" || (kind === "recovery" && reacquisitions <= 2)) throw busyError();
+		if (kind === "concurrent") {
+			removing.resolve();
+			await proceed.promise;
+		}
+		return rmdir(path);
+	});
+	const stat = t.mock.method(fsPromises, "lstat", async (path: Parameters<typeof lstat>[0], options: { bigint: true }) => {
+		if (kind === "preflight" && path === cwd && fixture.processes() === 1 && !preflightFailed) {
+			preflightFailed = true;
+			throw busyError();
+		}
+		return lstat(path, options);
+	});
+	syncBuiltinESMExports();
+	try {
+		if (kind === "unknown") {
+			await fsPromises.mkdir(cwd);
+			const wrapped = agent(options);
+			await wrapped.prompt("must not acquire an unknown empty folder");
+			const last = wrapped.state.messages.at(-1);
+			assert(last?.role === "assistant" && last.stopReason === "error");
+			assert.match(last.errorMessage ?? "", /temporary working folder already exists/);
+			assert(existsSync(cwd));
+			assert.equal(fixture.processes(), 0);
+			assert.equal(invalidations, 0);
+			assert.equal(reacquisitions, 0);
+			return;
+		}
+		const first = agent(options);
+		await first.prompt("first question");
+		const saved = transcript(first.state.messages);
+		const reference = commitLiveAcpSession(chatId, saved);
+		assert(reference, "settled output remains resumable after cleanup failure");
+		assert.deepEqual(await fsPromises.readdir(cwd), []);
+		if (kind === "nonempty") await fsPromises.writeFile(join(cwd, "keep.txt"), "preserve me");
+		if (kind === "replaced" || kind === "link") {
+			await fsPromises.rename(cwd, savedPath);
+			if (kind === "replaced") await fsPromises.mkdir(cwd);
+			else {
+				await fsPromises.mkdir(target);
+				await fsPromises.symlink(target, cwd, "junction");
+			}
+		}
+		if (kind === "different process") {
+			const env: NodeJS.ProcessEnv = { ...process.env, LH_AGY_TEST_UNTRACKED_CHAT: chatId };
+			delete env.NODE_TEST_CONTEXT;
+			const output = execFileSync(process.execPath, ["--import", "tsx", "--test", "--test-name-pattern=^scratch leftover in fresh process$", fileURLToPath(import.meta.url)], {
+				env, timeout: 8000, encoding: "utf8",
+			});
+			assert.match(output, /scratch leftover in fresh process/);
+			assert(existsSync(cwd));
+			return;
+		}
+		const second = agent({ ...options, resume: reference }, [...saved, user("follow-up")]);
+		const running = second.continue();
+		if (kind === "concurrent") {
+			try {
+				await Promise.race([removing.promise, running.then(() => assert.fail("the owner never reached removal"))]);
+				const competitor = agent({ ...options, chatId: `${chatId}-other-scope`, resumeOwner: chatId });
+				await competitor.prompt("do not start another recovery for this directory");
+				const last = competitor.state.messages.at(-1);
+				assert(last?.role === "assistant" && last.stopReason === "error");
+				assert.match(last.errorMessage ?? "", /temporary working folder already exists.*EBUSY/);
+				assert.equal(reacquisitions, 1);
+				assert.equal(fixture.processes(), 1);
+			} finally { proceed.resolve(); }
+		}
+		await running;
+		if (kind === "recovery" || kind === "preflight" || kind === "concurrent") {
+			assert.equal(prompts(fixture).length, 2, "no manual removal should be necessary before the next prompt");
+			assert.equal(reacquisitions, kind === "recovery" ? 3 : 1);
+			if (kind === "preflight") assert(preflightFailed, "identity lookup failures need the same retry window");
+			assert.equal(fixture.observed.filter(r => r.method === "session/resume").length, 1);
+			assert.deepEqual(fixture.workdirs, [cwd, cwd]);
+			assert.equal(invalidations, 2);
+			assert.ok(commitLiveAcpSession(chatId, transcript(second.state.messages)));
+			assert(!existsSync(cwd));
+			return;
+		}
+		const last = second.state.messages.at(-1);
+		assert(last?.role === "assistant" && last.stopReason === "error");
+		assert.match(last.errorMessage ?? "", /temporary working folder already exists.*EBUSY/);
+		assert.doesNotMatch(last.errorMessage ?? "", /unreportable fixture path/);
+		assert.equal(fixture.processes(), 1);
+		assert.equal(invalidations, 1, "refusal occurs before the resume reference is consumed");
+		assert(existsSync(cwd));
+		if (kind === "nonempty") assert.equal(await fsPromises.readFile(join(cwd, "keep.txt"), "utf8"), "preserve me");
+		if (kind === "link") assert((await fsPromises.lstat(cwd)).isSymbolicLink() && existsSync(target));
+		if (kind === "replaced" || kind === "link") assert.equal(reacquisitions, 0);
+		if (kind === "busy") assert.equal(reacquisitions, 6, "initial attempt plus at most five retries");
+	} finally {
+		remove.mock.restore(); removeEmpty.mock.restore(); stat.mock.restore();
+		syncBuiltinESMExports();
+		await closeLiveAcpSession(chatId);
+		await Promise.all([cwd, savedPath, target].map(path => rm(path, { force: true, recursive: true })));
 	}
 });
 

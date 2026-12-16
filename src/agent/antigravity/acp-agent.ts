@@ -1,8 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 
 import type { Agent, AgentContext, AgentEvent, AgentMessage, AgentState, ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { Api, AssistantMessage, ImageContent, JsonValue, Model, StopReason, ToolCall, ToolResultMessage } from "@earendil-works/pi-ai";
@@ -24,6 +23,7 @@ import { AntigravityError } from "./constants.ts";
 import { assertAntigravityRuntime } from "./installation.ts";
 import { ACP_MCP_SERVER_NAME, createDirectMcpServer, type DirectMcpServer } from "./mcp-server.ts";
 import { selectAntigravityModel } from "./model-selection.ts";
+import { createAcpScratchDirectory } from "./scratch-directory.ts";
 import { ensureNonEmptyAcpPrompt, hasAcpPromptContent, toAcpPromptBlocks } from "./transcript.ts";
 import { agyDiagnostic, agyDiagnosticEnabled, createAgyActionDiagnostics } from "./diagnostics.ts";
 
@@ -644,9 +644,8 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			const annotatedNames = (opts.annotatedQuestionToolNames ?? []).filter(name => tools.some(tool => tool.name === name) && !(QUESTION_TOOLS as readonly string[]).includes(name) && !externalNames.includes(name));
 			const toolSignature = JSON.stringify(tools.map(t => ({ name: t.name, description: t.description, parameters: t.parameters, outputSchema: t.outputSchema })));
 			const systemPrompt = state.systemPrompt;
-			// The native session's workspace is stable across resumes but never
-			// reused from disk: an existing directory (including a symlink or
-			// crash remnant) causes exclusive mkdir to fail closed.
+			// The native session's workspace is stable across resumes, but each
+			// run starts with an exclusively created directory, never a reused one.
 			const tempDir = resumeScratchCwd(resumeOwner ?? randomUUID());
 			const config = { modelId: model.id, thinkingLevel: level, systemPrompt, toolSignature, cwd: tempDir };
 			const canonical = canonicalMessages(state.messages);
@@ -747,11 +746,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			let mutationStarted = false;
 			const openSession = async (target?: AntigravityResumeReference): Promise<LiveAcpChatSession> => {
 				if (chatId && (await retiringSessions.get(chatId) === false || liveChatSessions.has(chatId))) throw new Error("The previous Antigravity process did not stop; its session cannot be safely resumed");
-				try { await mkdir(tempDir, { mode: 0o700 }); }
-				catch (error) {
-					if ((error as NodeJS.ErrnoException)?.code !== "EEXIST") throw error;
-					throw new Error(`Antigravity's temporary working folder already exists (${basename(tempDir)}). Quit LearnHarness and stop any running Antigravity CLI sessions. In your system's temporary directory, remove that folder only if it is empty, then reopen LearnHarness and retry.`);
-				}
+				const removeScratchDirectory = await createAcpScratchDirectory(tempDir);
 				let client: AcpClient | undefined;
 				let mcp: DirectMcpServer | null = null;
 				let cleanPromise: Promise<boolean> | undefined;
@@ -761,17 +756,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					const cleaned = cleanPromise = Promise.resolve().then(async () => {
 						await mcp?.close().catch(() => {});
 						const stopped = await retiring;
-						if (stopped) {
-							// The filesystem can keep the cwd busy briefly after close
-							// on Windows. Retry only removal of the directory we created,
-							// never acquisition of a leftover. A cleanup error does not
-							// undo a successfully settled response or its native reference.
-							try { await rm(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
-							catch (error) {
-								const code = (error as NodeJS.ErrnoException)?.code;
-								agyDiagnostic("acp.scratch_cleanup_failed", { code: typeof code === "string" && /^E[A-Z0-9]{2,19}$/.test(code) ? code : null });
-							}
-						}
+						if (stopped) await removeScratchDirectory();
 						return stopped;
 					});
 					if (chatId) {
