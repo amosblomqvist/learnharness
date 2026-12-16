@@ -85,8 +85,11 @@ describe("markdown blocks", () => {
 
 	it("gives an English cell inside a Persian table its own ltr direction", () => {
 		const html = render("| نام | توضیح |\n|---|---|\n| علی | یک دانشجو است |\n| Newton | English physicist |");
-		assert.match(openTag(html, "table", "نام"), /dir="rtl"/);
-		assert.match(openTag(html, "td", "English physicist"), /dir="ltr"/);
+		// The selection metadata also contains the cell text, before the actual rows.
+		const { document } = parseHTML(html);
+		assert.equal(document.querySelector("table")?.getAttribute("dir"), "rtl");
+		const cell = [...document.querySelectorAll("table td")].find((td) => td.textContent === "English physicist");
+		assert.equal(cell?.getAttribute("dir"), "ltr");
 	});
 
 	it("keeps the direction on key-idea callouts", () => {

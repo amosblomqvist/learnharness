@@ -11,6 +11,13 @@ describe("placeSideThread", () => {
 		assert.equal(p.maxHeight, Math.min(0.6 * 900, 790 - 8 - 8));
 	});
 
+	it("keeps a dock-anchored popover inside a short viewport even when it must overlap the dock", () => {
+		const viewport = { width: 650, height: 220 };
+		const p = placeSideThread({ kind: "dock", rect: { left: 30, right: 620, top: 28, bottom: 185 }, viewport, contentHeight: 300 });
+		assert.equal(p.maxHeight, 0.6 * viewport.height);
+		assert.equal(viewport.height - p.style.bottom! - p.maxHeight, 8);
+	});
+
 	it("opens below a passage, and flips above when the content no longer fits below", () => {
 		const rect = { left: 900, right: 1300, top: 520, bottom: 545 };
 		const small = placeSideThread({ kind: "rect", rect, viewport, contentHeight: 200 });

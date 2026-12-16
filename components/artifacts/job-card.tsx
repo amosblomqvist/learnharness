@@ -1,6 +1,6 @@
 "use client";
 
-import { DispatchCard } from "@/components/artifacts/dispatch-card";
+import { DispatchCard, showsToolDispatch } from "@/components/artifacts/dispatch-card";
 import { MessageResponse } from "@/components/ai-elements/message";
 import { isWebSourceUrl, type ArtifactPartProps, type PdfResult, type ResearchResult } from "@/src/core";
 import { rtlDir } from "@/components/text-direction";
@@ -15,7 +15,7 @@ import { rtlDir } from "@/components/text-direction";
  * injected after the wake turn) and renders there via ResearchBriefCard.
  */
 export function JobCard({ part }: ArtifactPartProps) {
-	if (part.state !== "output-available") return null;
+	if (!showsToolDispatch(part)) return null;
 	return <DispatchCard toolCallId={part.toolCallId} kind="research" />;
 }
 
@@ -26,7 +26,7 @@ export function JobCard({ part }: ArtifactPartProps) {
  * and renders under the PDF-complete badge in the transcript.
  */
 export function PdfJobCard({ part }: ArtifactPartProps) {
-	if (part.state !== "output-available") return null;
+	if (!showsToolDispatch(part)) return null;
 	return <DispatchCard toolCallId={part.toolCallId} kind="pdf" />;
 }
 

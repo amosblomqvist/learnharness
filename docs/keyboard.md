@@ -13,6 +13,8 @@ in-app cheat sheet. See [Getting started](getting-started.md) for setup.
 | Model selector | Mod+K |
 | Cycle thinking level | Shift+Tab |
 | Toggle sessions sidebar | Mod+B |
+| Toggle right panel | Mod+Shift+B |
+| Close right panel tab | Mod+W (while focused in a right-panel tab) |
 | Search sessions | Mod+Shift+F |
 | Graph view | Mod+G |
 | New session | Mod+N |
@@ -26,6 +28,11 @@ in-app cheat sheet. See [Getting started](getting-started.md) for setup.
 Surface-specific actions require their surface to be mounted. Bare shortcuts
 such as **?** and **F2** do not fire while typing; modifier shortcuts still do.
 
+In an active lesson, **Mod+J** opens the side-question editor. Reopening remembers
+your last Pin or Unpin choice in browser storage. The desktop app may forget this
+choice after a restart. When floating, the editor opens above the composer or the
+question or practice dock that replaces it, overlapping the dock if space is tight.
+
 In an active chat, **Mod+Y** also toggles Why from the composer. **Mod+Shift+Z**
 redoes a composer edit. Rebinding Why frees **Mod+Y** for composer redo.
 
@@ -34,6 +41,18 @@ Reset, and Reset all controls. Overrides are stored on this device in
 localStorage (`lh:keymap`), not in the learning-data settings file. Contextual
 question keys are shown as **Fixed — part of this screen**, not rebindable.
 Tab and Esc also have dedicated handling outside ordinary registry dispatch.
+
+## Right panel shortcuts
+
+**Mod+Shift+B** uses the right panel's Hide/Show controls. It keeps open tabs
+and their drafts and does nothing if there are no tabs.
+
+**Mod+W** closes the active right-panel tab, just like its X, when keyboard
+focus is in the tab strip or the active tab's content (including an editor or
+side-question composer). A new press elsewhere leaves the existing window
+shortcut alone.
+Chrome reserves **Mod+W** for closing the browser tab; use the right-panel tab's
+X or rebind the action to an available chord in **Settings → Keyboard**.
 
 ## Keyboard layouts
 
@@ -192,6 +211,6 @@ and drag-and-drop keep their existing behavior.
 ## Maintainer entry points
 
 The [registry](../src/core/keyboard.ts) defines defaults/persistence; the
-[window dispatcher](../components/keyboard-shortcuts.tsx) handles global actions.
+[window dispatcher](../components/keyboard-shortcuts.tsx) routes registry actions.
 Contextual behavior lives with its surface: question/practice docks, composer,
 menus, Find, and [chains navigation](../components/chain-navigation.ts).
