@@ -86,7 +86,6 @@
   font: .875rem/1.35 var(--font-ui, ui-monospace, monospace);
 }
 .lh-notes-find[data-open=true] { inline-size: min(20rem, calc(100% - .65rem)); }
-.lh-notes-find:focus-within { border-color: var(--ring); }
 .lh-notes-find-field:not([hidden]) {
   display: flex;
   flex: 1;
@@ -135,8 +134,8 @@
 .lh-notes-find-toggle {
   inline-size: calc(2rem - 2px);
   block-size: calc(2rem - 2px);
-  font-weight: 600;
 }
+.lh-notes-find-toggle svg { stroke-width: 1.8; }
 .lh-notes-find-toggle[aria-expanded=true] { color: var(--foreground); }
 .lh-notes-find-match { background: color-mix(in oklab, var(--primary) 25%, transparent); }
 .lh-notes-find-current { background: var(--primary); color: var(--primary-foreground); }

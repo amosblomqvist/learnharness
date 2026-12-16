@@ -169,12 +169,15 @@ try {
   const geometry = () => page.evaluate(selector => {
     const button = document.querySelector(selector);
     const shell = button.closest('.lh-notes-find');
+    const frame = getComputedStyle(shell);
     const scroller = shell.parentElement.querySelector('.cm-scroller').getBoundingClientRect();
     const box = button.getBoundingClientRect();
     return { right: box.right, top: box.top, width: box.width, height: box.height,
       scroller: [scroller.top, scroller.right, scroller.width, scroller.height],
       shellWidth: shell.getBoundingClientRect().width, label: button.getAttribute("aria-label"),
-      expanded: button.getAttribute("aria-expanded"), glyph: button.textContent, count: document.querySelectorAll(selector).length };
+      frame: [frame.border, frame.borderRadius],
+      expanded: button.getAttribute("aria-expanded"), glyph: button.querySelector('svg path')?.getAttribute("d"),
+      count: document.querySelectorAll(selector).length };
   }, findToggle);
   const closedFind = await geometry();
   assert.equal(closedFind.expanded, "false");
@@ -182,9 +185,10 @@ try {
   await click(findToggle);
   await focused(notesFind);
   const openFind = await geometry();
-  assert.equal(openFind.glyph, "?");
-  assert.equal(closedFind.glyph, "?");
-  assert.equal(openFind.count, 1, "the same question-mark control replaces the separate close button");
+  assert.equal(closedFind.glyph, "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6", "the Cheat Sheets magnifier");
+  assert.equal(openFind.glyph, closedFind.glyph);
+  assert.equal(openFind.count, 1, "the same magnifier closes Find");
+  assert.deepEqual(openFind.frame, closedFind.frame, "focusing the input keeps the closed button's border");
   assert.equal(openFind.expanded, "true");
   assert.equal(openFind.label, "Close note Find");
   assert.ok(openFind.shellWidth > closedFind.shellWidth + 100);
@@ -195,6 +199,7 @@ try {
   assert.equal((await geometry()).expanded, "false");
   await chord("f");
   await focused(notesFind);
+  assert.deepEqual((await geometry()).frame, closedFind.frame, "keyboard Find uses the same border");
   await page.type(notesFind, "?");
   await checkTally("0/0");
   assert.equal(await page.$eval(notesFind, input => input.value), "?");

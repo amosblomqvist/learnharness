@@ -92,6 +92,7 @@ export const noteFindExtensions = [noteFindField, noteFindHighlights, EditorView
 })];
 
 // Small, static geometric icons; no external resources or user-provided HTML.
+const magnifier = "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6";
 const up = "M 7 14 L 12 9 L 17 14";
 const down = "M 7 10 L 12 15 L 17 10";
 let nextFindId = 0;
@@ -117,10 +118,8 @@ export function mountNoteFind(container: HTMLElement, view: EditorView) {
   };
   const shell = doc.createElement("div");
   shell.className = "lh-notes-find";
-  const toggle = doc.createElement("button");
-  toggle.type = "button";
-  toggle.className = "lh-notes-find-button lh-notes-find-toggle";
-  toggle.textContent = "?";
+  const toggle = button("Find in notes", magnifier);
+  toggle.classList.add("lh-notes-find-toggle");
   const panel = doc.createElement("div");
   panel.id = "lh-notes-find-" + String(++nextFindId);
   panel.className = "lh-notes-find-field";
