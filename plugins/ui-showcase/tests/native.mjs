@@ -331,6 +331,12 @@ await runPackagedProof(async ({ page, api, base, fixture, evidence, screenshot }
 
   evidence.stage = "settings validation";
   const setting = key => `${example("settings-rows")} [data-plugin-setting="${key}"]`;
+  async function chooseDropdown(trigger, value) {
+    await page.locator(trigger).click();
+    const id = await page.$eval(trigger, node => node.getAttribute("aria-controls"));
+    assert.ok(id);
+    await page.locator(`[id=${JSON.stringify(id)}] [role="menuitemradio"][value=${JSON.stringify(value)}]`).click();
+  }
   const textField = `${setting("text")} input`;
   await fill(textField, "ab"); await page.keyboard.press("Enter");
   await page.waitForSelector(`${setting("text")} [role="alert"]`, { visible: true });
@@ -338,7 +344,7 @@ await runPackagedProof(async ({ page, api, base, fixture, evidence, screenshot }
   await fill(textField, "Local accepted text"); await page.keyboard.press("Enter");
   await waitState("settings", { text: "Local accepted text" });
   await page.locator(`${setting("toggle")} [role="switch"]`).click(); await waitState("settings", { enabled: false });
-  await page.select(`${setting("dropdown")} select`, "second"); await waitState("settings", { choice: "second" });
+  await chooseDropdown(`${setting("dropdown")} button[aria-haspopup="menu"]`, "second"); await waitState("settings", { choice: "second" });
   await fill(`${setting("number")} input`, "11"); await page.keyboard.press("Enter");
   await page.waitForSelector(`${setting("number")} [role="alert"]`, { visible: true });
   assert.equal((await state("settings")).count, 3);
@@ -377,7 +383,7 @@ await runPackagedProof(async ({ page, api, base, fixture, evidence, screenshot }
   evidence.stage = "standalone controls and options";
   await click("rejected-toggle"); await waitState("controls", { rejectedRequests: 1 });
   assert.equal(await page.$eval(button("rejected-toggle"), node => node.getAttribute("aria-checked")), "false");
-  await page.select(`${example("select")} select`, "b"); await waitState("controls", { select: "b" });
+  await chooseDropdown(`${example("select")} button[aria-haspopup="menu"]`, "b"); await waitState("controls", { select: "b" });
   await page.locator(`${example("segmented")} [role="radio"][aria-checked="true"]`).click();
   await page.keyboard.press("ArrowLeft"); await waitState("controls", { segment: "a" });
   await page.focus(`${example("slider")} input`); await page.keyboard.press("ArrowRight"); await waitState("controls", { slider: 55 });

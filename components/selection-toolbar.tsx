@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { PuzzleIcon } from "lucide-react";
+import { PluginIcon } from "@/components/plugin-icon";
 import type { PluginSurfaceTarget } from "@/src/core";
 import { Button } from "./ui/button";
 import { useOptionalInteractionLayers } from "./interaction-layers";
@@ -31,7 +31,7 @@ export function SelectionToolbarButtons({ buttons, onInvoke }: {
 }) {
 	return <>
 		{buttons.map(({ action, disabledLabel, busy }) => {
-			const Icon = typeof action.icon === "string" ? PuzzleIcon : action.icon ?? PuzzleIcon;
+			const NativeIcon = typeof action.icon === "string" ? undefined : action.icon;
 			const sanitizedIcon = typeof action.icon === "string" && action.icon ? sanitizePluginSvg(action.icon) : null;
 			return <Button key={action.key} type="button" size="xs" variant="outline"
 				disabled={disabledLabel !== null || busy} aria-busy={busy || undefined}
@@ -43,7 +43,7 @@ export function SelectionToolbarButtons({ buttons, onInvoke }: {
 				onClick={() => onInvoke(action)}>
 				{sanitizedIcon ? <span aria-hidden="true" data-slot="button-icon"
 					className="inline-flex size-3.5 shrink-0 items-center justify-center [&>svg]:size-full" dangerouslySetInnerHTML={{ __html: sanitizedIcon }} />
-					: <Icon aria-hidden="true" className="size-3.5" />}
+					: NativeIcon ? <NativeIcon aria-hidden="true" className="size-3.5" /> : <PluginIcon name={action.pluginIcon} className="size-3.5" />}
 				<span className="truncate">{disabledLabel ?? action.name}</span>
 			</Button>;
 		})}
@@ -104,7 +104,7 @@ function visibleCapture(viewport: HTMLElement): CapturedSelection | null {
 }
 
 /** Only the selected transcript (or neutral document focus) can enter the
- * toolbar. Never intercept the companion's local Tab or another live field. */
+ * toolbar. Never intercept keys from a companion or another live field. */
 function selectionKeyOrigin(event: KeyboardEvent, viewport: HTMLElement, toolbar: HTMLElement) {
 	const doc = viewport.ownerDocument;
 	const target = event.target;

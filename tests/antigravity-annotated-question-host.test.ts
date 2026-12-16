@@ -1,3 +1,4 @@
+import { installAgyHostFixture } from "./helpers/agy-host-fixture.ts";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,7 +11,6 @@ import type { PluginBackendContext } from "../src/core/plugins.ts";
 // An actual Community registration, using the shipped Coding Questions
 // schema. The grader returns a fixed observation, never executes code.
 const root = mkdtempSync(join(tmpdir(), "lh-agy-annotated-host-"));
-const oldPath = process.env.PATH;
 const bin = join(root, "bin"), log = join(root, "calls.jsonl"), script = join(root, "fixture.cjs");
 const pluginId = "annotated-question-fixture";
 process.env.LH_DATA_DIR = join(root, "data");
@@ -42,6 +42,10 @@ rl.on('line', async line => {
  } else if(method==='session/prompt') {
   const text=JSON.stringify(params.prompt);
   const graded=text.includes('Next: plan the full teaching arc');
+  if(text.includes('CURRENT-PLUGIN-SIBLING')) {
+   send({jsonrpc:'2.0',method:'session/update',params:{sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Native reaction to both siblings'}}}});
+   return reply({stopReason:'end_turn',usage:{inputTokens:7,outputTokens:3,totalTokens:10}});
+  }
   if(resumed && text.includes('FIRST-OF-TWO-ANSWER')) {
    const next=await tool('community_question',{question:'Second distinct question',payload:{privateReference:'PRIVATE-SECOND-REFERENCE'}});
    record({method:'tool-result',result:next});
@@ -60,8 +64,7 @@ rl.on('line', async line => {
   reply({stopReason:result?.isError?'refusal':'cancelled',usage:{inputTokens:4,outputTokens:2,totalTokens:6}});
  } else if(method==='session/close') reply({});
 });`);
-writeFileSync(join(bin, "agy"), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)} "$@"\n`, { mode: 0o700 });
-process.env.PATH = `${bin}:${oldPath}`;
+installAgyHostFixture(bin, script);
 const { settingsStore } = await import("../src/store/settings.ts");
 const { chatStore } = await import("../src/store/chats.ts");
 const { getPluginHost } = await import("../src/server/plugins.ts");
@@ -94,7 +97,7 @@ const communityDefinition = {
 };
 let offCommunity = ctx.registerQuestionType(communityDefinition);
 settingsStore.writeSettings({ version: 1, antigravity: { enabled: true } });
-after(async () => { offCoding(); offCommunity(); await host.dispose(); process.env.PATH = oldPath; rmSync(root, { recursive: true, force: true }); });
+after(async () => { offCoding(); offCommunity(); await host.dispose(); rmSync(root, { recursive: true, force: true }); });
 function entries() {
 	return readFileSync(log, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line) as { pid: number; method: string; prompt?: { type: string; text?: string }[]; result?: unknown });
 }
@@ -131,8 +134,7 @@ async function cool(id: string) {
 function get(id: string) {
 	return getChat(new Request(`http://localhost/api/chats/${id}`), { params: Promise.resolve({ id }) }).then(r => r.json());
 }
-const unsupportedShebang = process.platform === "win32" && "POSIX #!/bin/sh agy fixture cannot run directly without a shell on Windows";
-for (const graded of [false, true]) test(`actual host cold ${graded ? "graded Coding Questions" : "ungraded Community"} answer resumes only its exact bound result`, { timeout: 20_000, skip: unsupportedShebang }, async () => {
+for (const graded of [false, true]) test(`actual host cold ${graded ? "graded Coding Questions" : "ungraded Community"} answer resumes only its exact bound result`, { timeout: 20_000 }, async () => {
 	const id = fresh(), beforeGrade = grades.length;
 	try {
 		let wire = await turn(id, { type: "text", text: graded ? "Start coding" : "Start community" });
@@ -208,7 +210,46 @@ for (const graded of [false, true]) test(`actual host cold ${graded ? "graded Co
 	} finally { await closeLiveAcpSession(id); }
 });
 
-test("cold annotated resume advances from a first answer to a distinct second pose and sends only the second answer delta", { timeout: 20_000, skip: unsupportedShebang }, async () => {
+test("fresh annotated sibling batch preserves exact results even when sibling calls reuse an ID", { timeout: 20_000 }, async () => {
+	const id = fresh();
+	try {
+		await turn(id, { type: "text", text: "Start community" });
+		const saved = chatStore.getChat(id)!;
+		const original = pendingPluginQuestionOf(saved.messages);
+		assert(original);
+		const source = saved.messages.find(message => message.id === original.occurrence.messageId);
+		assert(source?.role === "assistant");
+		const sourceCall = source.content[original.occurrence.contentIndex];
+		assert(sourceCall?.type === "toolCall");
+		const first = { ...original, occurrence: { ...original.occurrence, contentIndex: 1 }, input: { question: "First plugin sibling", payload: original.input.payload } };
+		const second = { ...original, questionId: "second-plugin-sibling", occurrence: { ...original.occurrence, contentIndex: 2 }, input: { question: "Second plugin sibling", payload: original.input.payload } };
+		const batch = { ...source, content: [
+			{ type: "text" as const, text: "Oversized optional plugin prose ".repeat(9000) },
+			{ ...sourceCall, arguments: first.input }, { ...sourceCall, arguments: second.input },
+		], lhQuestions: { 1: first, 2: second } };
+		chatStore.saveMessages(id, saved.messages.map(message => message === source ? batch : message));
+		assert.equal(chatStore.getChat(id)!.antigravityResume, undefined);
+		const before = entries().length;
+		const answer = (snapshot: typeof first, value: string) => ({ type: "plugin-question-answer" as const, questionId: snapshot.questionId, occurrence: snapshot.occurrence, answer: value });
+		assert.equal((await handleChatInput(id, answer(first, "ARCHIVED-PLUGIN-SIBLING"))).status, 200);
+		assert.equal(runningTurn(id), undefined, "the first answer saves without a reaction turn");
+		assert.equal(pendingPluginQuestionOf(chatStore.getChat(id)!.messages)?.questionId, second.questionId);
+		assert.match(await turn(id, answer(second, "CURRENT-PLUGIN-SIBLING")), /Native reaction to both siblings/);
+		const prompts = entries().slice(before).filter(entry => entry.method === "session/prompt");
+		assert.equal(prompts.length, 1);
+		const text = prompts[0]!.prompt!.map(block => block.text ?? "").join("\n");
+		assert.match(text, /First plugin sibling/);
+		assert.match(text, /Second plugin sibling/);
+		assert.equal(text.split("ARCHIVED-PLUGIN-SIBLING").length - 1, 1);
+		assert.equal(text.split("CURRENT-PLUGIN-SIBLING").length - 1, 1);
+		assert.doesNotMatch(text, /Oversized optional plugin prose/);
+		const final = chatStore.getChat(id)!;
+		assert(final.antigravityResume, "the exact new transcript publishes a reference");
+		assert.deepEqual(final.messages.filter(message => message.role === "toolResult" && message.lhQuestionOccurrence).map(message => message.lhQuestionOccurrence), [first.occurrence, second.occurrence]);
+	} finally { await closeLiveAcpSession(id); }
+});
+
+test("cold annotated resume advances from a first answer to a distinct second pose and sends only the second answer delta", { timeout: 20_000 }, async () => {
 	const id = fresh();
 	try {
 		await turn(id, { type: "text", text: "Start community" });
@@ -251,7 +292,7 @@ test("cold annotated resume advances from a first answer to a distinct second po
 	} finally { await closeLiveAcpSession(id); }
 });
 
-for (const reason of ["dismissed", "incompatible"] as const) test(`actual host native ${reason} disposition is local, never grades, and cold next turn sends only bound cancellation and new text`, { timeout: 20_000, skip: unsupportedShebang }, async () => {
+for (const reason of ["dismissed", "incompatible"] as const) test(`actual host native ${reason} disposition is local, never grades, and cold next turn sends only bound cancellation and new text`, { timeout: 20_000 }, async () => {
 	const id = fresh(), beforeGrade = grades.length;
 	try {
 		await turn(id, { type: "text", text: "Start community" });

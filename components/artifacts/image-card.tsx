@@ -45,8 +45,12 @@ export function imageDownloadName(image: Pick<ShowImageDetails, "path" | "mimeTy
  *  overlay (an SVG viewer, sized by viewBox) takes. Pure. */
 export { imageSvgDocument };
 
+export function showsImageArtifact(part: { state?: string }): boolean {
+	return part.state === "output-available";
+}
+
 export function ImageCard({ part }: ArtifactPartProps) {
-	if (part.state !== "output-available") return <ToolCallCard part={part} />;
+	if (!showsImageArtifact(part)) return <ToolCallCard part={part} />;
 	const image = part.output;
 	if (!isShowImageDetails(image)) {
 		return (

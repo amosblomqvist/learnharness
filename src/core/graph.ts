@@ -255,19 +255,11 @@ export function mergeFindings(
 	};
 	for (const chain of findings.chains) emitChain(chain); // the extractor's chains — the one chain source (digest-aware, owner 2026-09-30)
 
-	// 2b. Simplification (owner, 2026-09-30 evening) — the deterministic
-	//     dedupe pass over the WHOLE chain ledger (this merge runs inside
-	//     the serialized audit section, so the rewrite is race-free). Two
-	//     rules, decided per conclusion group, greedy in (premiseCount,
-	//     createdAt, key) order — the leanest, earliest derivation stands:
-	//     • prefer-fewest-premises: a chain whose premise set strictly
-	//       contains a kept chain's premise set is redundant;
-	//     • ancestry-cover: a chain whose every premise is a premise of a
-	//       kept chain, or derivable from one (transitively, through the
-	//       FULL pre-simplification chain set) is redundant — [A,B]⟹X
-	//       plus [X,C]⟹Y makes [A,B,C]⟹Y redundant.
-	//     Dropped keys take every provenance line with them (the rewrite is
-	//     atomic); stats count APPENDS only — simplification is maintenance.
+	// 2b. Simplification over the whole ledger, inside the serialized audit
+	//     section. Only drop a key if the ranked alternative works with the
+	//     premises and chains still available. Dropped keys take every
+	//     provenance line with them (the rewrite is atomic); chain counts
+	//     above count appends only.
 	const allChains = ledgers.readChains();
 	const keptChains = simplifyChains(allChains);
 	if (keptChains.length !== allChains.length) {
@@ -290,8 +282,8 @@ export function mergeFindings(
 }
 
 /** The deterministic chain-simplification pass (owner, 2026-09-30
- *  evening): strips redundant derivations — same-conclusion chains whose
- *  premises add nothing a leaner kept chain doesn't already derive. Pure
+ *  evening): drops a candidate only if its premises can derive the
+ *  premises of its ranked alternative for the same conclusion. Pure
  *  over the input list; the caller owns the ledger rewrite. Exported for
  *  tests.
  *
@@ -312,9 +304,8 @@ export function simplifyChains(lines: GraphChain[]): GraphChain[] {
 
 	// Ancestry over the FULL chain set: every node id reachable as a
 	// premise behind an id (A⟹X makes A an ancestor of X; [X,C]⟹Y makes
-	// both A and C ancestors of Y). Memoized walk, cycle-guarded (a cycle
-	// cannot be minted by the extractor — a premise equal to the
-	// conclusion is refused — but the walk stays honest if one ever lands).
+	// both A and C ancestors of Y). This memoized, cycle-guarded walk ranks
+	// alternatives as before; ancestry does not prove that a chain can fire.
 	const premisesOf = new Map<string, string[][]>();
 	for (const line of lines) {
 		const bucket = premisesOf.get(line.conclusion);
@@ -352,30 +343,70 @@ export function simplifyChains(lines: GraphChain[]): GraphChain[] {
 		else list.push(entry);
 	}
 	const droppedKeys = new Set<string>();
-	for (const candidates of byConclusion.values()) {
+	type Rule = { key: string; conclusion: string; premiseCount: number };
+	const indexRules = (): Map<string, Rule[]> => {
+		const byPremise = new Map<string, Rule[]>();
+		for (const [key, bucket] of groups) {
+			const { premises, conclusion } = bucket[0]!;
+			const distinctPremises = new Set(premises);
+			const rule = { key, conclusion, premiseCount: distinctPremises.size };
+			for (const premise of distinctPremises) {
+				const uses = byPremise.get(premise);
+				if (uses === undefined) byPremise.set(premise, [rule]);
+				else uses.push(rule);
+			}
+		}
+		return byPremise;
+	};
+	let rulesByPremise: Map<string, Rule[]> | undefined;
+	const derivesPremises = (available: Set<string>, wanted: string[], conclusion: string): boolean => {
+		const missing = new Set(wanted.filter((p) => !available.has(p)));
+		if (missing.size === 0) return true;
+		rulesByPremise ??= indexRules();
+		const reachable = new Set(available);
+		const queue = [...available];
+		const remaining = new Map<Rule, number>();
+		for (let i = 0; i < queue.length; i++) {
+			for (const rule of rulesByPremise.get(queue[i]!) ?? []) {
+				// A proof cannot use the conclusion it is trying to justify,
+				// or rely on a rule already removed by a previous proof.
+				if (rule.conclusion === conclusion || droppedKeys.has(rule.key) || reachable.has(rule.conclusion)) continue;
+				const count = (remaining.get(rule) ?? rule.premiseCount) - 1;
+				if (count > 0) {
+					remaining.set(rule, count);
+					continue;
+				}
+				reachable.add(rule.conclusion);
+				missing.delete(rule.conclusion);
+				if (missing.size === 0) return true;
+				queue.push(rule.conclusion);
+			}
+		}
+		return false;
+	};
+	for (const [conclusion, candidates] of byConclusion) {
 		candidates.sort(
-				(a, b) =>
-					a.premises.length - b.premises.length ||
-					a.createdAt.localeCompare(b.createdAt) ||
-					a.key.localeCompare(b.key),
+			(a, b) =>
+				a.premises.length - b.premises.length ||
+				a.createdAt.localeCompare(b.createdAt) ||
+				a.key.localeCompare(b.key),
 		);
-		const kept: typeof candidates = [];
+		const rankedKeepers: typeof candidates = [];
 		for (const candidate of candidates) {
 			const candidateSet = new Set(candidate.premises);
-			const redundant = kept.some((k) => {
-					// Rule 1 — prefer-fewest-premises: strict subset (equal keys are
-					// grouped, so a kept ⊆ candidate with fewer premises is strict).
-					if (k.premises.every((p) => candidateSet.has(p))) return true;
-					// Rule 2 — ancestry-cover: every candidate premise is a kept
-					// premise, or reachable behind one.
-					const covered = new Set(k.premises);
-					for (const p of k.premises) {
-						for (const ancestor of ancestry(p, new Set())) covered.add(ancestor);
-					}
-					return candidate.premises.every((p) => covered.has(p));
+			const alternative = rankedKeepers.find((k) => {
+				// The original ranking: strict subset, then ancestry-cover.
+				if (k.premises.every((p) => candidateSet.has(p))) return true;
+				const covered = new Set(k.premises);
+				for (const p of k.premises) {
+					for (const ancestor of ancestry(p, new Set())) covered.add(ancestor);
+				}
+				return candidate.premises.every((p) => covered.has(p));
 			});
-			if (redundant) droppedKeys.add(candidate.key);
-			else kept.push(candidate);
+			// Keep the original ranking independent of the proof: rescuing a
+			// row must not let it displace other rows the old pass would keep.
+			if (alternative === undefined) rankedKeepers.push(candidate);
+			else if (derivesPremises(candidateSet, alternative.premises, conclusion)) droppedKeys.add(candidate.key);
 		}
 	}
 	if (droppedKeys.size === 0) return lines;

@@ -310,6 +310,8 @@ test("toClaudeArgs includes every isolation flag from Global Constraints", () =>
 		'{"disableAllHooks":true,"outputStyle":"default","env":{"CLAUDE_CODE_DISABLE_CLAUDE_MDS":"1"}}',
 		"--disable-slash-commands",
 		"--no-session-persistence",
+		"--permission-mode",
+		"default",
 		"--permission-prompts",
 		"none",
 		"--allowedTools",

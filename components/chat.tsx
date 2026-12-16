@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { createContext, Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { usePathname } from "next/navigation";
 import { useChatSession } from "@/components/session";
 import { usePlugins } from "./plugins";
@@ -33,7 +33,7 @@ import { PathText } from "@/components/file-path-chip";
 import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/ai-elements/reasoning";
 import { Shimmer } from "@/components/ai-elements/shimmer";
 import { BrailleSpinner } from "@/components/braille-spinner";
-import { ToolPartRenderer } from "@/components/plugin-renderers";
+import { ToolPartRenderer, transcriptToolDisplay } from "@/components/plugin-renderers";
 import { Separator } from "@/components/ui/separator";
 import { AnsweredCard } from "@/components/answered-card";
 import { MalformedQuestion } from "@/components/malformed-question";
@@ -58,10 +58,12 @@ import { useServerEvent, useServerResync } from "@/components/server-events";
 import {
 	isProviderKeyRefusal,
 	firstSourceTextParts,
+	firstTeachingStepByNode,
 	cliContextWindowOf,
 	messageAnchorId,
 	sideEntryPoints,
 	sideSegmentId,
+	sourceTextJumpId,
 	textPartMessageId,
 	kbdEventForAction as kbdEventForChat,
 	DISCLOSURE_KINDS,
@@ -69,6 +71,7 @@ import {
 	type ChatInput,
 	type ChatSettings,
 	type LhMessage,
+	type LhViewMessage,
 	type ModelSlotName,
 } from "@/src/core";
 import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
@@ -86,7 +89,7 @@ import {
 } from "@/src/core";
 import { QuestionDock } from "@/components/question-dock";
 import { PluginQuestionDockContent } from "./plugin-question-dock";
-import { PluginQuestionPart } from "./plugin-question-part";
+import { PluginQuestionPart, pluginQuestionTranscript } from "./plugin-question-part";
 import { pluginQuestionKeySuppressed, composingQuestionKey } from "./plugin-question-keys";
 import { capturePluginQuestionDismissal, confirmPluginQuestionDismissal, type PluginQuestionDismissalTarget } from "./plugin-question-dismissal";
 import { pendingPluginQuestionOf, pluginQuestionCallsOf } from "@/src/core";
@@ -115,8 +118,9 @@ import { hasTopBarSessionPlacement, PluginSessionTopBarActions } from "@/compone
 import { usePluginShortcutPage } from "@/components/plugin-shortcuts";
 import { createPluginSessionActionContext, type PluginActionContext, type PluginPageActionContext, type PluginSessionViewInput, type PluginSurfaceTarget } from "@/src/core";
 import type { SessionInputViewReader, SessionViewTargets, NativeQuestionViewState, ViewReaderRef } from "./session-view-readers";
-import type { JobRecord, LhViewMessage, Phase3, PluginProblemSnapshot, QuestionAnswerData, QuestionCall, QuestionFormDraft, TurnUsage, SessionPricing } from "@/src/core";
+import type { JobRecord, Phase3, PluginProblemSnapshot, QuestionAnswerData, QuestionCall, QuestionFormDraft, TurnUsage, SessionPricing } from "@/src/core";
 import { isSubagentSteer, newestLearnerTurnFrom, sameFlatMap, sameViewValue, stabilizeViewMessages } from "./transcript-rows";
+import { transcriptStepDividers, type TranscriptPartDisplay } from "./transcript-step-dividers";
 import { PhaseChip, PhaseDivider } from "@/components/phase-divider";
 import {
 	CompactionCutDivider,
@@ -317,6 +321,7 @@ export function Chat({
 	// settled terminal's callback — a stable ref assigned below, once
 	// syncFromServer exists (refs, not closures: no stale capture).
 	const reattachSettledRef = useRef<() => void>(() => {});
+	const [selectedModel, setSelectedModel] = useState<string | undefined>();
 
 	// THE SESSION HOOK (Wave D, owner-approved 2026-09-26): the app-owned
 	// replacement for useChat + the AI-SDK transport. The record is native
@@ -325,7 +330,7 @@ export function Chat({
 	// ({chatId, input} — the stash indirection died with the SDK), and the
 	// turn stream is the VERBATIM AgentEvent passthrough the server emits.
 	const { canonicalMessages, reconciliation, reconcile, pluginQuestionAvailability, pluginQuestionDraft, pluginProblemAvailability, pluginProblemDraft, dismissPluginQuestion, readRecord, readStats, messages: rawMessages, activeMarkdownPartId, nativeMessages, hasConfirmedConversation, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, questionDraft, questionImageDraft, saveQuestionDraft, status, evaluating, error, stop, clearError, resumeStream, setReattachSettled } =
-		useChatSession({ chatId, initialMessages, initialError, initiallyInFlight });
+		useChatSession({ chatId, initialMessages, initialError, initiallyInFlight, selectedModel });
 	const prevStableMessagesRef = useRef<LhViewMessage[]>([]);
 	const messages = useMemo(() => {
 		const next = stabilizeViewMessages(prevStableMessagesRef.current, rawMessages);
@@ -396,15 +401,7 @@ export function Chat({
 		const next = new Map<string, Map<string, string>>();
 		for (const m of messages) {
 			if (m.role !== "assistant" || !m.id) continue;
-			let anchors: Map<string, string> | undefined;
-			for (const part of m.parts) {
-				if (part.type !== "text" || !part.id) continue;
-				const sourceId = textPartMessageId(part.id);
-				if (sourceId && partsMap.get(sourceId) === part.id) {
-					anchors ??= new Map();
-					anchors.set(part.id, messageAnchorId(sourceId));
-				}
-			}
+			const anchors = transcriptAnchors(m, partsMap);
 			if (!anchors) continue;
 			const prior = prev.get(m.id);
 			next.set(m.id, prior && sameFlatMap(prior, anchors) ? prior : anchors);
@@ -794,7 +791,6 @@ export function Chat({
 	const { catalog, configured, zeroKeys } = useModelSetup(initialConfigured);
 	const catalogRef = useRef(catalog);
 	catalogRef.current = catalog;
-	const [selectedModel, setSelectedModel] = useState<string | undefined>();
 	const recordSelectedModel = useCallback((model: string | undefined) => { submissionModel.observe(model); setSelectedModel(model); }, [submissionModel]);
 	const [setupOpen, setSetupOpen] = useState(false);
 	/** The last explicitly-sent draft (composer send): the
@@ -1096,6 +1092,9 @@ export function Chat({
 	 * is null, and the thinking field is left alone by design. */
 	const dictationWasActiveRef = useRef(false);
 	const composerInputRef = useRef<HTMLDivElement>(null);
+	const sideComposer = useCallback(() => composerInputRef.current, []);
+	// The shell stays mounted through composer, quiz and practice variants.
+	const sideDockAnchor = useCallback(() => sessionFindScopeRef.current?.querySelector<HTMLElement>("[data-attachment-composer]") ?? null, []);
 
 	// CITE (2026-10-31): selected tutor text → a citation chip in the
 	// composer, then its comment popover. The transcript's scroll element
@@ -1504,6 +1503,16 @@ export function Chat({
 		},
 		[pulseFigureFlank],
 	);
+	const planTeachingSteps = useMemo(() => planOpen ? firstTeachingStepByNode(messages) : null, [planOpen, messages]);
+	const planNodeLink = (nodeId: string) => {
+		const step = planTeachingSteps?.get(nodeId);
+		if (step) return { href: `#${encodeURIComponent(messageAnchorId(step))}`, label: "Go to teaching step" };
+	};
+	const followPlanNode = (href: string) => {
+		setPlanOpen(false);
+		if (window.location.hash === href) window.dispatchEvent(new HashChangeEvent("hashchange"));
+		else window.location.hash = href;
+	};
 
 	// ── Session usage (wave-4 stats bar) ──
 	// The money channel: the record's turns log and read-time server Pi
@@ -1522,6 +1531,70 @@ export function Chat({
 	// guess so the static paint has a sane tail. The first layout effect
 	// replaces it with the measured truth before paint.
 	const [dockReserve, setDockReserve] = useState(208);
+	const [dockExitFloor, setDockExitFloor] = useState(0);
+	const transcriptColumnRef = useRef<HTMLDivElement>(null);
+	const reportDockReserve = useCallback((height: number, exitFloor?: number) => {
+		setDockReserve(height);
+		if (exitFloor !== undefined) setDockExitFloor(floor => Math.max(floor, exitFloor));
+	}, []);
+	const reclaimDockExit = (!localStream && !turnInFlight) || status === "error";
+	// Release without moving the viewport as soon as growth, scrolling, or
+	// a resize makes it safe. At settle, only a learner actually at the
+	// bottom should move with the remainder of an undersized reply's floor.
+	useIsoLayoutEffect(() => {
+		const column = transcriptColumnRef.current;
+		const content = column?.parentElement;
+		if (!dockExitFloor || !transcriptElement || !column || !content) return;
+		const clearFloor = () => setDockExitFloor(0);
+		let animation: Animation | undefined;
+		const cancelReclaim = () => {
+			if (!animation) return;
+			animation.onfinish = null;
+			animation.cancel();
+			animation = undefined;
+		};
+		const bottomTolerance = 2; // The library targets scrollHeight - clientHeight - 1.
+		const updateFloor = () => {
+			const { scrollTop, scrollHeight, clientHeight } = transcriptElement;
+			const viewportEnd = Math.ceil(scrollTop + clientHeight);
+			const naturalHeight = column.getBoundingClientRect().height + dockReserve;
+			// Use physical distance, not stick-to-bottom's near-bottom zone.
+			const reading = reclaimDockExit && scrollHeight - viewportEnd > bottomTolerance;
+			if (reading) {
+				cancelReclaim();
+				// The library can reattach on a shrink near the bottom. Keep it
+				// from following our own floor adjustment over the reader's input.
+				scrollContextRef.current?.stopScroll();
+			}
+			if (scrollTop <= 0 || naturalHeight >= viewportEnd) { clearFloor(); return; }
+			if (!reclaimDockExit) return;
+			if (reading) {
+				// Leave a few pixels beyond the reader so trimming the floor
+				// can't masquerade as the learner returning to the bottom.
+				const retainedFloor = viewportEnd + bottomTolerance + 1;
+				if (retainedFloor < dockExitFloor) setDockExitFloor(retainedFloor);
+				return;
+			}
+			if (animation) return;
+			if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) { clearFloor(); return; }
+			animation = content.animate([
+				{ minHeight: `${dockExitFloor}px` },
+				{ minHeight: `${Math.max(clientHeight, naturalHeight)}px` },
+			], { duration: 120, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)", fill: "forwards" });
+			animation.onfinish = clearFloor;
+		};
+		const observer = new ResizeObserver(updateFloor);
+		observer.observe(column);
+		observer.observe(transcriptElement);
+		if (reclaimDockExit) observer.observe(content);
+		transcriptElement.addEventListener("scroll", updateFloor, { passive: true });
+		updateFloor();
+		return () => {
+			observer.disconnect();
+			transcriptElement.removeEventListener("scroll", updateFloor);
+			cancelReclaim();
+		};
+	}, [dockExitFloor, dockReserve, reclaimDockExit, transcriptElement]);
 	const statsRequest = useRef<AbortController | null>(null);
 	const syncTurns = useCallback(async () => {
 		statsRequest.current?.abort();
@@ -2085,18 +2158,8 @@ export function Chat({
 			activeMarkdownPartId !== undefined && m.parts.some((p) => p.id === activeMarkdownPartId)
 				? activeMarkdownPartId
 				: undefined;
-		let rowAnchors: Map<string, string> | undefined =
-			m.role === "assistant" && m.id ? rowAnchorsByMessage.get(m.id) : undefined;
-		if (m.role === "assistant" && !m.id) {
-			for (const part of m.parts) {
-				if (part.type !== "text" || !part.id) continue;
-				const sourceId = textPartMessageId(part.id);
-				if (sourceId && sourceTextParts.get(sourceId) === part.id) {
-					rowAnchors ??= new Map();
-					rowAnchors.set(part.id, messageAnchorId(sourceId));
-				}
-			}
-		}
+		const rowAnchors = m.role !== "assistant" ? undefined
+			: m.id ? rowAnchorsByMessage.get(m.id) : transcriptAnchors(m, sourceTextParts);
 		const rowSideEntries = m.role === "assistant" ? sideEntries.get(m.id) : undefined;
 		let rowSideHistoryKey = "";
 		if (rowSideEntries && sideHistoryIds.size > 0) {
@@ -2147,7 +2210,11 @@ export function Chat({
 			}
 		}
 		const rowKey = m.id || `m-${mi}`;
+		const hasTools = m.role === "assistant" && m.parts.some(part => part.type.startsWith("tool-"));
 		const rowProps: TranscriptRowProps = {
+			liveTail: status === "streaming" && mi === messages.length - 1,
+			toolRenderers: hasTools ? pluginSnapshot.toolRenderers : undefined,
+			jobs: hasTools ? jobs : undefined,
 			message: m,
 			chatId,
 			isOlderRow: mi < newestTurnFrom,
@@ -2222,8 +2289,8 @@ export function Chat({
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
 					<SessionMessageNavigation />
 					<TranscriptElementReporter onElement={setTranscriptElement} />
-					<ConversationContent className="min-h-full gap-0 p-0">
-						<div data-session-find-root="" className={`${COLUMN} flex flex-1 flex-col gap-4 pt-4`}>
+					<ConversationContent className="min-h-full gap-0 p-0" style={dockExitFloor ? { minHeight: `max(100%, ${dockExitFloor}px)` } : undefined}>
+						<div ref={transcriptColumnRef} data-session-find-root="" className={`${COLUMN} flex ${dockExitFloor ? "flex-none" : "flex-1"} flex-col gap-4 pt-4`}>
 							{messages.length === 0 && !busy && (
 								<ConversationEmptyState
 									title="New session"
@@ -2341,7 +2408,7 @@ export function Chat({
 					contextTokens={contextTokens}
 					cliContextWindow={cliContextWindow}
 					pricing={pricing}
-					onReserve={setDockReserve}
+					onReserve={reportDockReserve}
 					dictationSlot={dictationSlotNode}
 					dictationCancel={dictation.cancel}
 					queuedSteers={queuedSteers}
@@ -2359,7 +2426,8 @@ export function Chat({
 						readDraft={sideThread.draftFor.bind(null, sideThread.state.threadId)}
 						dictation={sideDictationFor(sideThread.state.threadId)}
 						onDraftChange={sideThread.saveDraft.bind(null, sideThread.state.threadId)}
-						composer={() => composerInputRef.current}
+						composer={sideComposer}
+						dockAnchor={sideDockAnchor}
 						onAsk={(text, retry) => sideThread.ask(text, retry, sideThread.state!.threadId)}
 						onStop={sideThread.stop}
 						onExpand={expandSideThread}
@@ -2383,7 +2451,7 @@ export function Chat({
 						onClose={() => setFigureFocus(null)}
 					/>
 				)}
-				{planOpen && <PlanPopup messages={messages} onClose={() => setPlanOpen(false)} />}
+				{planOpen && <PlanPopup messages={messages} onClose={() => setPlanOpen(false)} nodeLink={planNodeLink} onFollowNode={followPlanNode} />}
 				{figurePopoverOpen && activeFigure && (
 					<FigurePopover
 						figure={activeFigure}
@@ -2659,7 +2727,23 @@ const ChatTopBar = memo(function ChatTopBar({
 });
 ChatTopBar.displayName = "ChatTopBar";
 
+function transcriptAnchors(message: LhViewMessage, first: ReadonlyMap<string, string>) {
+	let anchors: Map<string, string> | undefined;
+	for (const part of message.parts) {
+		if (part.type === "step-start" && part.sourceMessageId && !first.has(part.sourceMessageId)) {
+			(anchors ??= new Map()).set("step:" + part.sourceMessageId, messageAnchorId(part.sourceMessageId));
+		}
+		if (part.type !== "text" || !part.id) continue;
+		const jump = sourceTextJumpId(part, first);
+		if (jump) (anchors ??= new Map()).set(part.id, messageAnchorId(jump));
+	}
+	return anchors;
+}
+
 export interface TranscriptRowProps {
+	liveTail?: boolean;
+	toolRenderers?: Parameters<typeof transcriptToolDisplay>[1];
+	jobs?: JobRecord[];
 	message: LhViewMessage;
 	chatId: string;
 	isOlderRow: boolean;
@@ -2680,6 +2764,7 @@ export interface TranscriptRowProps {
 
 function areTranscriptRowPropsEqual(prev: TranscriptRowProps, next: TranscriptRowProps): boolean {
 	if (
+		prev.liveTail !== next.liveTail || prev.toolRenderers !== next.toolRenderers || prev.jobs !== next.jobs ||
 		prev.message !== next.message ||
 		prev.chatId !== next.chatId ||
 		prev.isOlderRow !== next.isOlderRow ||
@@ -2704,6 +2789,9 @@ function areTranscriptRowPropsEqual(prev: TranscriptRowProps, next: TranscriptRo
 
 export const TranscriptRow = memo(function TranscriptRow({
 	message: m,
+	liveTail = false,
+	toolRenderers,
+	jobs,
 	chatId,
 	isOlderRow,
 	teachDividerStep,
@@ -2807,7 +2895,7 @@ export const TranscriptRow = memo(function TranscriptRow({
 			<div
 				data-testid="user-message"
 				data-learner-passage=""
-				data-older-transcript-row={isOlderRow ? "" : undefined}
+				data-transcript-row="" data-older-transcript-row={isOlderRow ? "" : undefined}
 				/* THE DOCUMENT, ALL-IN (owner rounds two+three, 2026-10-07):
 				    no chat side — the user message is a full-width card-color
 				    BAND, the IDENTICAL geometry as the thinking rows: 5px band
@@ -2828,103 +2916,84 @@ export const TranscriptRow = memo(function TranscriptRow({
 			</div>
 		);
 	}
+	const renderAssistantParts = () => {
+		const rendered = (node: ReactNode, display: TranscriptPartDisplay = "visible") => ({ node, display });
+		const parts = m.parts.map((part, pi) => {
+			if (part.pluginProblem) return rendered(<ProblemCard key={pi} part={{ ...part, state: part.state ?? "input-available", toolCallId: part.toolCallId ?? "" }} />);
+			if (part.pluginQuestion) {
+				const shownInDock = part.pluginQuestion.status === "posed" && part.pluginQuestion.snapshot.questionId === pendingPluginQuestionId;
+				return rendered(<PluginQuestionPart key={pi} part={part} chatId={chatId} shownInDock={shownInDock} />,
+					pluginQuestionTranscript(part, shownInDock).kind === "hidden" ? "plain-tool" : "visible");
+			}
+			const streamingMarkdown = part.id !== undefined && part.id === activeMarkdownPartId;
+			// This quiet retry line is the failed tool's trace, not a new block.
+			if (part.state === "output-error" && part.type.startsWith("tool-") && part.errorText !== "Operation aborted") {
+				return rendered(<SystemLine key={`retry-${pi}`} testId="tool-retry">Retrying…</SystemLine>, "plain-tool");
+			}
+			switch (part.type) {
+				case "text": {
+					const sourceId = textPartMessageId(part.id);
+					const anchor = part.id ? rowAnchors?.get(part.id) : undefined;
+					return rendered(
+						<div key={part.id || pi} id={anchor} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
+							<MessageResponse streaming={streamingMarkdown}>{part.text}</MessageResponse>
+						</div>, part.text?.trim() ? "visible" : "plain-tool",
+					);
+				}
+				case "reasoning":
+					// The empty Thinking indicator should not split a plain tool run
+					// before the first tool arrives. Real thinking still breaks it.
+					return rendered(
+						<Reasoning key={pi} isStreaming={streamingMarkdown} className="mb-2">
+							<ReasoningTrigger />
+							<ReasoningContent>{part.text ?? ""}</ReasoningContent>
+						</Reasoning>, part.text?.trim() ? "visible" : "plain-tool",
+					);
+				case "step-start":
+					return rendered(null, teachDividerStep === pi ? "teach" : rowSideEntries?.get(pi) ? "side-entry" : "step");
+				case "data-plan-block":
+					// A frozen snapshot — rendered as carried, never re-derived.
+					return rendered(<PlanBlock key={pi} data={part.data as PlanBlockData} onOpen={onOpenPlan} />);
+				case "tool-quiz":
+				case "tool-probe":
+				case "tool-ask_user_question":
+				case "tool-explain":
+				case "tool-recall": {
+					const malformed = malformedCalls?.find(call => call.messageId === part.sourceMessageId && call.contentIndex === part.sourceContentIndex && call.toolCallId === part.toolCallId);
+					if (malformed) return rendered(<MalformedQuestion key={pi} disabled={malformedDisabled} reason={malformedReason}
+						onRetry={() => onRetryMalformedQuestion({ messageId: malformed.messageId, contentIndex: malformed.contentIndex, toolCallId: malformed.toolCallId })} />);
+					// Pending/streaming questions live in the dock; answered ones
+					// appear inline as graded records.
+					if (part.state === "output-available") {
+						return rendered(<AnsweredCard key={pi} answer={part.output as QuestionAnswerData} input={part.input} toolCallId={part.toolCallId} />);
+					}
+					return rendered(null, "plain-tool");
+				}
+				default:
+					if (part.type.startsWith("tool-")) return rendered(<ToolPartRenderer key={pi} part={part} />, transcriptToolDisplay(part, toolRenderers ?? [], jobs ?? []));
+					return rendered(null, "plain-tool");
+			}
+		});
+		const dividers = transcriptStepDividers(parts.map(({ display }) => display), liveTail);
+		return parts.map(({ node }, pi) => {
+			const part = m.parts[pi]!;
+			if (part.type !== "step-start") return node;
+			return <Fragment key={`step-${pi}`}>
+				{part.sourceMessageId && rowAnchors?.has("step:" + part.sourceMessageId) && <span id={messageAnchorId(part.sourceMessageId)} />}
+				{renderSideEntry(rowSideEntries?.get(pi))}
+				{teachDividerStep === pi ? <PhaseDivider phase="teach" /> : dividers.has(pi) ? <Separator className="my-3" /> : null}
+			</Fragment>;
+		});
+	};
 	return (
 		<>
 			{/* THE INFERRED TEACH SEAM (owner ruling 2026-09-26, the verdict
 			death): teaching begins where the FIRST nodeId-tagged quiz is
 			posed — the fold flips to teach exactly AT this assistant group. */}
 			{teachDividerStep === -1 ? <PhaseDivider phase="teach" /> : null}
-			<Message from="assistant" className="max-w-full" data-older-transcript-row={isOlderRow ? "" : undefined}>
+			<Message from="assistant" className="max-w-full" data-transcript-row="" data-older-transcript-row={isOlderRow ? "" : undefined}>
 				<MessageContent className="w-full">
-					{m.parts.map((part, pi) => {
-						if (part.pluginProblem) return <ProblemCard key={pi} part={{ ...part, state: part.state ?? "input-available", toolCallId: part.toolCallId ?? "" }} />;
-						if (part.pluginQuestion) return <PluginQuestionPart key={pi} part={part} chatId={chatId} shownInDock={part.pluginQuestion.status === "posed" && part.pluginQuestion.snapshot.questionId === pendingPluginQuestionId} />;
-						const streamingMarkdown = part.id !== undefined && part.id === activeMarkdownPartId;
-						// The step boundary where teaching begins (round 8): when
-						// the teach flip happens in a LATER step, its PhaseDivider
-						// replaces this boundary's plain hairline.
-						const teachBoundary = teachDividerStep === pi;
-						// A tool call that errored BACK TO THE AGENT (validation
-						// failure, malformed args) is invisible work — the agent
-						// reads the error and retries. Aborts are terminal and stay silent.
-						if (
-							part.state === "output-error" &&
-							part.type.startsWith("tool-") &&
-							part.errorText !== "Operation aborted"
-						) {
-							return (
-								<SystemLine key={`retry-${pi}`} testId="tool-retry">
-									Retrying…
-								</SystemLine>
-							);
-						}
-						switch (part.type) {
-							case "text": {
-								const sourceId = textPartMessageId(part.id);
-								const anchor = part.id ? rowAnchors?.get(part.id) : undefined;
-								return (
-									<div key={part.id || pi} id={anchor} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
-										<MessageResponse streaming={streamingMarkdown}>{part.text}</MessageResponse>
-									</div>
-								);
-							}
-							case "reasoning":
-								return (
-									<Reasoning key={pi} isStreaming={streamingMarkdown} className="mb-2">
-										<ReasoningTrigger />
-										<ReasoningContent>{part.text ?? ""}</ReasoningContent>
-									</Reasoning>
-								);
-							case "step-start":
-								return <Fragment key={`step-${pi}`}>
-									{renderSideEntry(rowSideEntries?.get(pi))}
-									{teachBoundary ? <PhaseDivider phase="teach" /> : pi > 0 ? <Separator className="my-3" /> : null}
-								</Fragment>;
-							case "data-plan-block":
-								// The plan in the chat (wave 4): a frozen snapshot
-								// block — rendered as carried, never re-derived.
-								return (
-									<PlanBlock
-										key={pi}
-										data={part.data as PlanBlockData}
-										onOpen={onOpenPlan}
-									/>
-								);
-							case "tool-quiz":
-							case "tool-probe":
-							case "tool-ask_user_question":
-							case "tool-explain":
-							case "tool-recall": {
-								const malformed = malformedCalls?.find(
-									(call) =>
-										call.messageId === part.sourceMessageId &&
-										call.contentIndex === part.sourceContentIndex &&
-										call.toolCallId === part.toolCallId,
-								);
-								if (malformed) return <MalformedQuestion key={pi} disabled={malformedDisabled}
-									reason={malformedReason}
-									onRetry={() => onRetryMalformedQuestion({
-										messageId: malformed.messageId,
-										contentIndex: malformed.contentIndex,
-										toolCallId: malformed.toolCallId,
-									})} />;
-								// Pending/streaming questions live in the dock, not the
-								// transcript; answered ones render as graded records.
-								if (part.state === "output-available") {
-									return (
-										<AnsweredCard key={pi} answer={part.output as QuestionAnswerData} input={part.input} toolCallId={part.toolCallId} />
-									);
-								}
-								return null;
-							}
-							default: {
-								// Built-in presentation stays authoritative; plugin renderers
-								// extend only the generic native-tool fallback slot.
-								if (part.type.startsWith("tool-")) return <ToolPartRenderer key={pi} part={part} />;
-								return null;
-							}
-						}
-					})}
+					{renderAssistantParts()}
 				</MessageContent>
 				{renderSideEntry(rowSideEntries?.get(m.parts.length))}
 			</Message>
@@ -3159,9 +3228,10 @@ export const DockOverlay = memo(function DockOverlay({
 	/** The model control's pass-through (the stats bar hosts it). */
 	chatId: string;
 	onModelChange: (model: string | undefined) => void;
-	/** Reports the dock's settled height (block + gradient) — ChatView's
-	 *  dockReserve state feeds the transcript's spacer from it. */
-	onReserve: (h: number) => void;
+	/** Reports the dock's settled height (block + gradient), and on a
+	 *  shrinking exit from a docked question/problem, the current viewport's
+	 *  lower edge in transcript coordinates. */
+	onReserve: (height: number, exitFloor?: number) => void;
 	/** The plan marginalia's content (the bare diagram) — rendered only
 	 *  while a question owns the band. Null until a plan exists. */
 	plan?: React.ReactNode;
@@ -3395,22 +3465,32 @@ export const DockOverlay = memo(function DockOverlay({
 	if (!widthMorphRef.current) widthMorphRef.current = createDockWidthMorph();
 	useIsoLayoutEffect(() => () => widthMorphRef.current?.dispose(), []);
 
-	// The reserve grows immediately, but never shrinks while a question or
-	// practice problem owns the dock: shrinking flow space could pin a nearby
-	// learner back to the bottom. Composer mode may give space back.
+	// While a question or problem owns the dock, its reserve only grows.
+	// On exit the composer can give back the extra space, but not below
+	// the viewport's current lower edge: that would clamp scrollTop up.
 	const reserveRef = useRef(0);
 	const lastReservedRef = useRef<{ cb: (h: number) => void; value: number } | null>(null);
+	const previousOwner = useRef(ownsDock);
+	const measuringExit = useRef(false);
+	useIsoLayoutEffect(() => {
+		measuringExit.current = previousOwner.current && !ownsDock;
+		previousOwner.current = ownsDock;
+	}, [ownsDock]);
 	const offer = useCallback((blockH: number) => {
 		const next = blockH + GRADIENT_H;
-		if (next <= reserveRef.current + 0.5 && pendingRef.current) return;
+		const prev = reserveRef.current;
+		if (next <= prev + 0.5 && pendingRef.current) return;
+		const scroll = measuringExit.current && next < prev ? scrollRef.current : null;
+		const exitFloor = scroll && scroll.scrollTop > 0 ? Math.ceil(scroll.scrollTop + scroll.clientHeight) : undefined;
+		measuringExit.current = false;
 		// Stamp growth at the source, including child-only field resizes, so
 		// stick-to-bottom's catch-up is not mistaken for the learner leaving.
-		if (shouldStampGeometryMute(next, reserveRef.current, pendingRef.current)) geometryAtRef.current = Date.now();
+		if (shouldStampGeometryMute(next, prev, pendingRef.current)) geometryAtRef.current = Date.now();
 		reserveRef.current = next;
 		if (lastReservedRef.current?.cb === onReserve && lastReservedRef.current.value === next) return;
 		lastReservedRef.current = { cb: onReserve, value: next };
-		onReserve(next);
-	}, [onReserve]);
+		onReserve(next, exitFloor);
+	}, [onReserve, scrollRef]);
 
 	// The overlay must not paint over the scroller's scrollbar (owner, scroll
 	// round 2): the scroller reserves symmetric gutters (scrollbar-gutter:

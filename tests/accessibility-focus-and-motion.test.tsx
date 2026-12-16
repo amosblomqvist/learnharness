@@ -101,9 +101,7 @@ describe("keyboard :focus-visible outline and Settings controls", () => {
 
 	it("adds focus-visible ring and border classes to ThinSelect and CommitInput", () => {
 		const selectHtml = renderToStaticMarkup(
-			<ThinSelect value="a" onChange={() => {}} ariaLabel="Theme">
-				<option value="a">A</option>
-			</ThinSelect>,
+			<ThinSelect value="a" options={[{ value: "a", label: "A" }]} onChange={() => {}} ariaLabel="Theme" />,
 		);
 		assert.match(selectHtml, /focus-visible:border-ring/);
 		assert.match(selectHtml, /focus-visible:ring-2/);

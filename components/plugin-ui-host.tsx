@@ -17,10 +17,13 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { validateBadge } from "./plugin-badge";
 import { PluginWorkerResultSurface } from "@/components/plugin-worker-result";
 import { HostMarkdown } from "@/components/host-markdown";
+import { highlightPluginCode } from "@/components/code-highlighting";
 import { PluginTree, validatePluginTree } from "@/components/plugin-tree";
 import { MenuShell } from "@/components/menu-shell";
 import { AnchoredPopover } from "./anchored-popover";
 import { anchorContentScope, bindPluginContentScope } from "./plugin-content-scope";
+import { registerEditorTabHandler } from "./plugin-editor-tab";
+import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { HostDialog } from "@/components/host-dialog";
 import { findCurrentSurfaceBoundary, requireSurfaceBoundary } from "./plugin-surface-targets";
 import { PluginSurface } from "./plugin-surface-shell";
@@ -33,6 +36,7 @@ export interface PluginUiFactoryOptions { signal: AbortSignal; pluginId?: string
 interface Runtime {
 	target: HTMLElement;
 	signal: AbortSignal;
+	activation: AbortSignal;
 	report(error: unknown): void;
 	dispose(): void;
 	closePanel?(): void;
@@ -149,7 +153,7 @@ export function createPluginUiStore() {
 					target.remove();
 					publish();
 				};
-				const runtime: Runtime = { target, signal: scope.signal, report, dispose };
+				const runtime: Runtime = { target, signal: scope.signal, activation: lifetime, report, dispose };
 				if (panel) {
 					let closing = false;
 					runtime.closePanel = () => {
@@ -247,6 +251,9 @@ export function createPluginUiStore() {
 				return { ...handle, focus() { focus.current?.(); } };
 			}
 			return {
+				registerEditorTabHandler: (editor, handle, { signal }) => registerEditorTabHandler(editor, handle, {
+					signal, activation: lifetime, report, eligible: () => !!interactions && isInteractionScopeEligible(editor, interactions),
+				}),
 				mountModelPicker: (target, props, options) => mount(target, props, options, (props, runtime) => <PluginModelPicker {...props} onError={runtime.report} />),
 				mountThinkingPicker: (target, props, options) => mount(target, props, options, (props, runtime) => <PluginThinkingPicker {...props} onError={runtime.report} />),
 				mountKnowledgePicker: (target, props, options) => mount(target, props, options, (props, runtime) => <PluginKnowledgePicker {...props} signal={runtime.signal} onError={runtime.report} />),
@@ -273,7 +280,7 @@ export function createPluginUiStore() {
 				}, undefined, false, validateButton),
 				mountBadge: (target, props, options) => mount(target, props, options, props => <StatusBadge {...props} />, undefined, false, validateBadge),
 				mountToggle: (target, props, options) => focusable(target, props, options, (props, runtime) => <PluginToggle {...props} report={runtime.report} />, validateToggle, 'button[role="switch"]'),
-				mountSelect: (target, props, options) => focusable(target, props, options, (props, runtime) => <PluginSelect {...props} report={runtime.report} />, validateSelect, "select", RANGE_KEYS, undefined, (props, value) => props.options.some(option => option.value === value && !option.disabled)),
+				mountSelect: (target, props, options) => focusable(target, props, options, (props, runtime) => <PluginSelect {...props} report={runtime.report} />, validateSelect, "button[data-thin-select]", RANGE_KEYS, undefined, (props, value) => props.options.some(option => option.value === value && !option.disabled)),
 				mountSlider: (target, props, options) => focusable(target, props, options, (props, runtime) => <PluginSlider {...props} report={runtime.report} />, validateSlider, 'input[type="range"]', RANGE_KEYS),
 				mountSegmentedControl: (target, props, options) => focusable(target, props, options, (props, runtime) => <PluginSegmentedControl {...props} report={runtime.report} />, validateSelect, 'button[role="radio"]', RANGE_KEYS, { attribute: "data-option-value", order: props => orderedChoiceKeys(props.options, option => option.value, option => !option.disabled, option => option.value === props.value) }, (props, value) => props.options.some(option => option.value === value && !option.disabled)),
 				mountCheckbox: (target, props, options) => focusable(target, props, options, (props, runtime) => <PluginCheckbox {...props} report={runtime.report} />, validateCheckbox, 'input[type="checkbox"]'),
@@ -290,6 +297,7 @@ export function createPluginUiStore() {
 				mountConfidenceReadout: (target, props, options) => mount(target, props, options, props => <PluginConfidenceReadout {...props} />, undefined, false, validateConfidenceReadout),
 				mountSettingsRows: (target, props, options) => mount(target, props, options, (schema, runtime) => <PluginSettingsRows schema={schema} onError={runtime.report} />),
 				mountMarkdown: (target, props, options) => mount(target, props, options, props => <HostMarkdown text={props.text} />),
+				highlightCode: (props, options) => highlightPluginCode(props, options, lifetime),
 				mountTree: (target, tree, options) => mount(target, tree, options, (tree, runtime) => <PluginTree {...tree} signal={runtime.signal} onError={runtime.report}
 					renderContent={content => <PluginContent content={content} runtime={runtime} />} />, undefined, false, validatePluginTree, ["cells"]),
 				mountWorkerResult: (target, props, options) => mount(target, props, options, (props, runtime) => <PluginWorkerResultSurface label={props.label} status={props.status} text={props.text} presentation={props.presentation}>
@@ -448,7 +456,7 @@ function PluginContent({ content, runtime, className }: Pick<PluginDialogProps, 
 	const root = useRef<HTMLDivElement>(null);
 	useLayoutEffect(() => {
 		const scope = new AbortController();
-		const unbind = bindPluginContentScope(root.current!, scope.signal);
+		const unbind = bindPluginContentScope(root.current!, scope.signal, runtime.activation);
 		let cleanup: void | (() => void);
 		let cleaned = false;
 		const dispose = () => {

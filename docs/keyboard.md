@@ -13,6 +13,8 @@ in-app cheat sheet. See [Getting started](getting-started.md) for setup.
 | Model selector | Mod+K |
 | Cycle thinking level | Shift+Tab |
 | Toggle sessions sidebar | Mod+B |
+| Toggle right panel | Mod+Shift+B |
+| Close right panel tab | Mod+W (while focused in a right-panel tab) |
 | Search sessions | Mod+Shift+F |
 | Graph view | Mod+G |
 | New session | Mod+N |
@@ -26,6 +28,11 @@ in-app cheat sheet. See [Getting started](getting-started.md) for setup.
 Surface-specific actions require their surface to be mounted. Bare shortcuts
 such as **?** and **F2** do not fire while typing; modifier shortcuts still do.
 
+In an active lesson, **Mod+J** opens the side-question editor. Reopening remembers
+your last Pin or Unpin choice in browser storage. The desktop app may forget this
+choice after a restart. When floating, the editor opens above the composer or the
+question or practice dock that replaces it, overlapping the dock if space is tight.
+
 In an active chat, **Mod+Y** also toggles Why from the composer. **Mod+Shift+Z**
 redoes a composer edit. Rebinding Why frees **Mod+Y** for composer redo.
 
@@ -34,6 +41,18 @@ Reset, and Reset all controls. Overrides are stored on this device in
 localStorage (`lh:keymap`), not in the learning-data settings file. Contextual
 question keys are shown as **Fixed — part of this screen**, not rebindable.
 Tab and Esc also have dedicated handling outside ordinary registry dispatch.
+
+## Right panel shortcuts
+
+**Mod+Shift+B** uses the right panel's Hide/Show controls. It keeps open tabs
+and their drafts and does nothing if there are no tabs.
+
+**Mod+W** closes the active right-panel tab, just like its X, when keyboard
+focus is in the tab strip or the active tab's content (including an editor or
+side-question composer). A new press elsewhere leaves the existing window
+shortcut alone.
+Chrome reserves **Mod+W** for closing the browser tab; use the right-panel tab's
+X or rebind the action to an available chord in **Settings → Keyboard**.
 
 ## Keyboard layouts
 
@@ -57,7 +76,9 @@ handling; this is not a guarantee for every OS/IME or layout-specific key.
   including only fields currently mounted. From elsewhere it enters the first
   field. The expanded select-question dock has its own rows↔thinking cycle below.
 - **Shift+Tab** cycles the model's thinking level, including while typing; it is
-  not backward focus traversal. Connection dialogs can own their own Tab trap.
+  not backward focus traversal. Dialogs contain focus without adding a Tab loop.
+- A focused plugin editor can claim **Tab** and **Shift+Tab** for its own binding,
+  such as indentation, instead of a host field, row, or thinking action.
 - **Esc** acts on the active field or topmost surfaced layer first: for example,
   leave a field, dismiss a menu/dialog, or close Find. Handlers claim the event
   so one Esc does not also act on lower layers. With no layer claiming it, the
@@ -69,11 +90,9 @@ handling; this is not a guarantee for every OS/IME or layout-specific key.
 To keep dictated text, stop dictation with **Mod+D** / Stop rather than the
 fallback Esc cancellation.
 
-A focused right-panel companion owns its local keys: Tab/Shift+Tab wrap among the
-active entry's eligible same-document controls and the host's tabs/resize separator.
-A focused host input's own Shift+Tab thinking shortcut takes precedence. This cycle
-never enters or exits the right panel, and inactive tabs cannot receive focus. An
-embedded document (such as an iframe) owns its own key events.
+Tab and Shift+Tab do not move focus in the right panel. A focused host input can
+still use its own Shift+Tab thinking shortcut. Inactive tabs cannot receive focus.
+An embedded document (such as an iframe) owns its own key events.
 Ctrl+Tab/Ctrl+Shift+Tab switch companion entries while focus is inside the panel
 and the chords reach the app renderer; ordinary Chrome/Chromium browser chrome
 reserves them for browser-tab navigation. Click a companion tab, or use Left/Right/
@@ -199,6 +218,6 @@ and drag-and-drop keep their existing behavior.
 ## Maintainer entry points
 
 The [registry](../src/core/keyboard.ts) defines defaults/persistence; the
-[window dispatcher](../components/keyboard-shortcuts.tsx) handles global actions.
+[window dispatcher](../components/keyboard-shortcuts.tsx) routes registry actions.
 Contextual behavior lives with its surface: question/practice docks, composer,
 menus, Find, and [chains navigation](../components/chain-navigation.ts).
