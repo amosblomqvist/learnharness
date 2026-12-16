@@ -10,6 +10,7 @@ import packageMetadata from "../../../package.json" with { type: "json" };
 import { PATHS } from "../../../config.ts";
 import { externalCliEnv } from "../../core/auth-env.ts";
 import { validAntigravityResume, type AntigravityResumeReference } from "../../core/antigravity-resume.ts";
+import { ANTIGRAVITY_TOOL_REQUEST_UNANSWERED } from "../../core/contracts/antigravity.ts";
 import { danglingQuestionOf, nativeAnswerContent, pluginQuestionResultMatches, pluginQuestionCallsOf, toLlmMessages, type LhMessage } from "../../core/native-messages.ts";
 import { readPluginQuestionMessageAnnotation, readPluginQuestionAnswer, readPluginQuestionCancellation, samePluginQuestionOccurrence, pluginQuestionCancellationText, type PluginQuestionAnswer, type PluginQuestionOccurrence, type PluginQuestionSnapshot } from "../../core/plugin-questions.ts";
 import type { NativeAnnotatedQuestionAck } from "../plugin-question-tools.ts";
@@ -46,6 +47,7 @@ const RUNTIME_UNAVAILABLE = "Antigravity is not enabled or the native model cata
 const RETIREMENT_FAILED = "Antigravity process retirement could not be confirmed; its native session cannot be safely resumed";
 const APP_STOP_UNCONFIRMED = "Antigravity did not confirm the application-ended native turn; its session cannot be safely resumed";
 const UNSYNCHRONIZED_END = "Antigravity finished with an unsynchronized native session; its session cannot be safely resumed";
+const FILE_TOOL_GUIDANCE = "For learner files, use the LearnHarness file tools. If no LearnHarness file tool can read it or the result is unreadable, tell the learner what happened and ask for the file in a supported format. Don’t use a shell command to work around it.";
 class NativeResumeUnavailable extends Error {}
 
 export function defaultRunAcp(args: string[], options: RunAcpBinaryOptions): ChildProcessWithoutNullStreams | null {
@@ -504,11 +506,14 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 		let inTool = false;
 		let terminal = false;
 		let toolStarts = 0;
+		let unapprovedToolRequest = false;
 		let actionDiagnostics: ReturnType<typeof createAgyActionDiagnostics> | undefined;
 		const bufferedUpdates: Array<() => void> = [];
 		const connection = new AbortController();
 		let latest: Promise<AcpPromptResult> | undefined;
 		const outstanding = new Set<Promise<AcpPromptResult>>();
+		let latestWirePrompt: symbol | undefined;
+		const wirePending = new Set<symbol>();
 		const serialize = <T>(work: () => Promise<T>): Promise<T> => {
 			const task = updateTail.then(work);
 			updateTail = task.then(() => {}, error => { updateError = error; live?.client.close(); });
@@ -585,10 +590,14 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 		};
 		const sendPrompt = (blocks: AcpContentBlock[]) => {
 			if (!live) throw new Error("Missing ACP session");
+			unapprovedToolRequest = false;
 			dispatched = true;
 			const source = [...state.messages];
+			const wirePrompt = latestWirePrompt = Symbol();
+			wirePending.add(wirePrompt);
 			const request = live.client.request<AcpPromptResult>("session/prompt", { sessionId: live.sessionId, prompt: ensureNonEmptyAcpPrompt(blocks) }, {
 				onSent: () => { promptAdmitted = true; opts.onPromptDispatched?.(source); },
+				onResponseReceived: () => { wirePending.delete(wirePrompt); },
 			}).then(async result => {
 				// Superseded prompt responses do not end the run; their usage, if
 				// actually reported, is still accounted for once per response.
@@ -598,7 +607,8 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			});
 			latest = request;
 			outstanding.add(request);
-			void request.then(() => { outstanding.delete(request); }, () => { outstanding.delete(request); });
+			const forget = () => { outstanding.delete(request); wirePending.delete(wirePrompt); };
+			void request.then(forget, forget);
 			return request;
 		};
 		const scheduleSteer = () => {
@@ -647,7 +657,8 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			const externalNames = (opts.externalInputToolNames ?? []).filter(name => tools.some(tool => tool.name === name) && !(QUESTION_TOOLS as readonly string[]).includes(name));
 			const annotatedNames = (opts.annotatedQuestionToolNames ?? []).filter(name => tools.some(tool => tool.name === name) && !(QUESTION_TOOLS as readonly string[]).includes(name) && !externalNames.includes(name));
 			const toolSignature = JSON.stringify(tools.map(t => ({ name: t.name, description: t.description, parameters: t.parameters, outputSchema: t.outputSchema })));
-			const systemPrompt = state.systemPrompt;
+			const guideFiles = opts.requireVisibleReply && tools.some(tool => tool.name === "read" || tool.name === "pdf");
+			const systemPrompt = guideFiles ? [state.systemPrompt, FILE_TOOL_GUIDANCE].filter(Boolean).join("\n\n") : state.systemPrompt;
 			const tempDir = resumeScratchCwd(resumeOwner ?? randomUUID());
 			// A runtime chat ID can change while the durable owner's cwd stays
 			// the same. Claim before opening ACP, across fallback and retirement.
@@ -854,7 +865,12 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			if (agyDiagnosticEnabled()) actionDiagnostics = createAgyActionDiagnostics(tools.map(tool => `mcp_${ACP_MCP_SERVER_NAME}_${tool.name}`));
 			live.client.setPermissionHandler(params => {
 				if (dispatched && params.sessionId === live?.sessionId) actionDiagnostics?.observe(params.toolCall);
-				return !!live && dispatched && !terminal && !uncertain && !appStopped && !signal.aborted && params.sessionId === live.sessionId && isLearnHarnessPermissionRequest(params, tools);
+				if (!live || !dispatched || terminal || uncertain || appStopped || signal.aborted || params.sessionId !== live.sessionId) return false;
+				const allowed = isLearnHarnessPermissionRequest(params, tools);
+				// ACP does not identify which prompt sent the request when a steer
+				// overlaps the replaced prompt. Omit the specific notice if ambiguous.
+				if (!allowed && latestWirePrompt && wirePending.size === 1 && wirePending.has(latestWirePrompt) && isRecord(params.toolCall)) unapprovedToolRequest = true;
+				return allowed;
 			});
 			signal.throwIfAborted();
 			unsubscribe = live.client.onUpdate((update, sessionId) => {
@@ -1053,7 +1069,11 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			const silentReply = reason === "stop" && opts.requireVisibleReply && !toolStarts && ![...state.messages.slice(initialCount), current].some(message => message?.role === "assistant" && message.content.some(block => block.type === "text" && !!block.text.trim()));
 			if (silentReply) reason = "error";
 			if (silentReply || current || !state.messages.slice(initialCount).some(message => message.role === "assistant") || (!appStopped && (reason === "error" || reason === "aborted" || reason === "length")) || (chatId && reason === "aborted")) {
-				await finishTurn(await flushAssistant(reason, silentReply ? "Antigravity ended the turn without a reply or question" : reason === "error" ? "Antigravity did not complete the request" : reason === "aborted" ? "Request was aborted" : undefined, result?.usage));
+				// Still a failed turn for retry and resume: a host notice must not
+				// become fabricated assistant text in the native transcript.
+				const note = silentReply ? (unapprovedToolRequest ? ANTIGRAVITY_TOOL_REQUEST_UNANSWERED : "Antigravity ended the turn without a reply or question")
+					: reason === "error" ? "Antigravity did not complete the request" : reason === "aborted" ? "Request was aborted" : undefined;
+				await finishTurn(await flushAssistant(reason, note, result?.usage));
 			} else {
 				const assistant = state.messages.slice(initialCount).findLast((message): message is ReturnType<typeof createAssistantSnapshot> => message.role === "assistant");
 				if (assistant) {
