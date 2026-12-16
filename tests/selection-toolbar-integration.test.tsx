@@ -224,6 +224,7 @@ it("passes the same pasteable block Markdown and selector to real Ask, Cite and 
 		assert.equal(passage.text, wanted);
 		assert.equal(cited.text, wanted);
 		assert.equal(pluginRun.text, wanted);
+		assert.equal(pluginRun.markdown, wanted);
 		const { start, end: stop, prefix, suffix } = cited;
 		assert.deepEqual(passage.selector, { start, end: stop, prefix, suffix });
 		assert.deepEqual(pluginRun.selector, passage.selector);
