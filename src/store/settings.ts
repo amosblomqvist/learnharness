@@ -25,7 +25,7 @@ import {
 	type UserSettings,
 } from "../core/settings.ts";
 import type { SettingsStore } from "../core/ports.ts";
-import { isDictationEngineId } from "../core/dictation.ts";
+import { isDictationEngine } from "../core/dictation.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
 import { parseFileAccessSettings, type FileAccessSettingsResult } from "../core/file-access.ts";
 
@@ -91,7 +91,7 @@ function dictationRoutingValid(raw: unknown): boolean {
 	if (dictation === undefined) return true;
 	if (!dictation || typeof dictation !== "object" || Array.isArray(dictation)) return false;
 	const engine = (dictation as Record<string, unknown>).engine;
-	return engine === undefined || isDictationEngineId(engine);
+	return engine === undefined || isDictationEngine(engine);
 }
 
 /** One disk snapshot. Keep the ordinary settings API's sanitized defaults,

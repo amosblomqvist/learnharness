@@ -19,6 +19,8 @@ export type * from "./plugin-questions.ts";
 import type { PluginProblemTypeDefinition, PluginProblemRenderer } from "./plugin-problems.ts";
 export type * from "./plugin-problems.ts";
 import type { PluginSubmissionInterceptor } from "./plugin-submissions.ts";
+import type { PluginDictationEngine } from "./dictation.ts";
+export type * from "./dictation.ts";
 export type * from "./plugin-submissions.ts";
 import { normalizePluginIcon } from "./plugin-icon.ts";
 
@@ -490,6 +492,10 @@ export interface PluginFrontendContext {
 	 * duplicate definitions throw; returned unregister aborts its captured scope.
 	 * Acceptance, retry and draft-retention rules remain host-owned. */
 	registerSubmissionInterceptor(definition: PluginSubmissionInterceptor): () => void;
+	/** Register a speech-to-text engine usable in dictation. The host owns the
+	 * microphone and transcript; the plugin owns only transcription. Ids collide
+	 * with built-in engines and other plugins; invalid definitions throw. */
+	registerDictationEngine(engine: PluginDictationEngine): () => void;
 	/** Notify the host when plugin-owned pending submission input changes. */
 	refreshSubmissions(): void;
 	/** Register a lazy settings-body mount; returns unregister. Only one settings
