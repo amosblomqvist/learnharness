@@ -23,6 +23,19 @@ function errorCode(error: unknown): string | undefined {
 	return (error as NodeJS.ErrnoException | undefined)?.code;
 }
 
+async function retryWindowsRemoval<T>(operation: () => Promise<T>, retryNonempty = false): Promise<T> {
+	for (let retry = 0; ; retry++) {
+		try { return await operation(); }
+		catch (error) {
+			const code = errorCode(error);
+			const retryable = code === "EBUSY" || code === "EPERM" || code === "EMFILE" || code === "ENFILE"
+				|| (retryNonempty && code === "ENOTEMPTY");
+			if (retry >= MAX_RETRIES || !retryable) throw error;
+			await delay(RETRY_DELAY_MS * (retry + 1));
+		}
+	}
+}
+
 async function directoryIdentity(path: string): Promise<string | undefined> {
 	const stat = await lstat(path, { bigint: true });
 	if (!stat.isDirectory() || stat.isSymbolicLink() || !stat.ino || !stat.birthtimeNs) return;
@@ -35,21 +48,16 @@ function occupied(path: string, failure: FailedCleanup | undefined): Error {
 }
 
 async function removeRetiredEmptyDirectory(path: string, identity: string): Promise<boolean> {
-	for (let retry = 0; ; retry++) {
-		try {
+	try {
+		return await retryWindowsRemoval(async () => {
 			if (await directoryIdentity(path) !== identity) return false;
-			// Use the filesystem's empty-only check, not readdir + recursive rm.
+			// The identity check and rmdir are not atomic against an external
+			// path swap. Accept that residual race because non-recursive removal
+			// cannot delete directory contents or follow a junction to its target.
 			await rmdir(path);
 			return true;
-		} catch (error) {
-			const code = errorCode(error);
-			if (code === "ENOENT") return true;
-			// Include the identity lookup in the retry, unlike fs.rm's lstat
-			// preflight. Nonempty directories are deliberately not retryable.
-			if (retry >= MAX_RETRIES || !["EBUSY", "EPERM", "EMFILE", "ENFILE"].includes(code ?? "")) return false;
-			await delay(RETRY_DELAY_MS * (retry + 1));
-		}
-	}
+		});
+	} catch (error) { return errorCode(error) === "ENOENT"; }
 }
 
 /** Acquire an empty cwd exclusively. The caller must retire its writer before
@@ -77,8 +85,12 @@ export async function createAcpScratchDirectory(path: string): Promise<() => Pro
 
 	const identity = windows ? await directoryIdentity(path).catch(() => undefined) : undefined;
 	return async () => {
-		try { await rm(path, { recursive: true, force: true, maxRetries: MAX_RETRIES, retryDelay: RETRY_DELAY_MS }); }
-		catch (error) {
+		try {
+			// Node's preflight lstat is outside fs.rm's built-in retries. Retry
+			// the whole call on Windows, with the same total backoff budget.
+			if (windows) await retryWindowsRemoval(() => rm(path, { recursive: true, force: true }), true);
+			else await rm(path, { recursive: true, force: true, maxRetries: MAX_RETRIES, retryDelay: RETRY_DELAY_MS });
+		} catch (error) {
 			const rawCode = errorCode(error);
 			const code = typeof rawCode === "string" && /^(?:E[A-Z0-9]{2,19}|UNKNOWN)$/.test(rawCode) ? rawCode : null;
 			if (windows) {

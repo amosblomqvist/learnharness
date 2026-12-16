@@ -110,14 +110,15 @@ for (const transient of [true, false]) test(`native scratch cleanup ${transient 
 	const chatId = `scratch-cleanup-${randomUUID()}`;
 	let removals = 0;
 	let invalidations = 0;
+	const windows = process.platform === "win32";
 	const remove = t.mock.method(fsPromises, "rm", async (path: Parameters<typeof rm>[0], options?: Parameters<typeof rm>[1]) => {
 		if (path !== fixture.workdirs[0]) return rm(path, options);
 		removals++;
 		assert.deepEqual(fixture.settlement.slice(-2), ["close-ack", "retire"], "only a stopped writer's directory may be removed");
 		assert.equal(options?.recursive, true);
-		// Model the documented fs.rm retry contract: the directory unlocks
-		// on the third attempt, or stays busy through the entire retry window.
-		if (transient && (options?.maxRetries ?? 0) >= 2 && (options?.retryDelay ?? 0) > 0) return rm(path, options);
+		// The directory unlocks on the third attempt, whether retries are
+		// delegated to fs.rm or applied to each complete removal.
+		if (transient && (windows ? removals % 3 === 0 : (options?.maxRetries ?? 0) >= 2 && (options?.retryDelay ?? 0) > 0)) return rm(path, options);
 		throw Object.assign(new Error("fixture directory is busy"), { code: "EBUSY" });
 	});
 	syncBuiltinESMExports();
@@ -142,7 +143,7 @@ for (const transient of [true, false]) test(`native scratch cleanup ${transient 
 			assert.equal(await fsPromises.readFile(occupant, "utf8"), "existing data");
 			assert.equal(fixture.processes(), 1);
 			assert.equal(invalidations, 1, "the refused start must not consume the saved reference");
-			assert.equal(removals, 1, "the occupied directory is never taken over");
+			assert.equal(removals, windows ? 6 : 1, "the occupied directory is never taken over");
 			return;
 		}
 		for (const input of ["second question", "third question"]) {
@@ -154,7 +155,7 @@ for (const transient of [true, false]) test(`native scratch cleanup ${transient 
 			assert(reference, "every follow-up settles with a verified resume reference");
 		}
 		assert.equal(existsSync(cwd), false);
-		assert.equal(removals, 3);
+		assert.equal(removals, windows ? 9 : 3);
 		assert.deepEqual(fixture.workdirs, [cwd, cwd, cwd]);
 		assert.equal(fixture.observed.filter(r => r.method === "session/resume").length, 2);
 		assert.equal(prompts(fixture).length, 3);
@@ -190,7 +191,7 @@ test("scratch leftover in fresh process", { skip: !otherProcessChatId, timeout: 
 	assert(existsSync(scratchPath(otherProcessChatId!)));
 });
 
-for (const kind of ["recovery", "preflight", "concurrent", "unknown", "nonempty", "replaced", "link", "busy", "different process"] as const) test(`Windows scratch leftover: ${kind}`, { timeout: 15000 }, async t => {
+for (const kind of ["settlement retry", "recovery", "preflight", "concurrent", "unknown", "nonempty", "replaced", "link", "missing identity", "unusable identity", "busy", "different process"] as const) test(`Windows scratch leftover: ${kind}`, { timeout: 15000 }, async t => {
 	modelWindows(t);
 	const chatId = `scratch-leftover-${randomUUID()}`;
 	const cwd = scratchPath(chatId), savedPath = `${cwd}-original`, target = `${cwd}-link-target`;
@@ -200,7 +201,13 @@ for (const kind of ["recovery", "preflight", "concurrent", "unknown", "nonempty"
 	});
 	let invalidations = 0;
 	let reacquisitions = 0;
+	let settlementAttempts = 0;
 	let preflightFailed = false;
+	const previousEnv = process.env.LH_AGY_DIAGNOSTICS;
+	process.env.LH_AGY_DIAGNOSTICS = "1";
+	t.after(() => { if (previousEnv === undefined) delete process.env.LH_AGY_DIAGNOSTICS; else process.env.LH_AGY_DIAGNOSTICS = previousEnv; });
+	const logs = t.mock.method(console, "error", () => {});
+	const cleanupDiagnostics = () => logs.mock.calls.map(call => String(call.arguments[0])).filter(line => line.includes("acp.scratch_cleanup_failed"));
 	const removing = Promise.withResolvers<void>();
 	const proceed = Promise.withResolvers<void>();
 	const options = { chatId, runAcp: fixture.run, invalidateResume() { invalidations++; } };
@@ -208,8 +215,9 @@ for (const kind of ["recovery", "preflight", "concurrent", "unknown", "nonempty"
 	const remove = t.mock.method(fsPromises, "rm", async (path: Parameters<typeof rm>[0], options?: Parameters<typeof rm>[1]) => {
 		if (path !== cwd || fixture.processes() !== 1) return rm(path, options);
 		assert.deepEqual(fixture.settlement.slice(-2), ["close-ack", "retire"]);
-		assert.deepEqual(options, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-		throw busyError(); // The first cleanup has exhausted its retries.
+		settlementAttempts++;
+		if (kind === "settlement retry" && settlementAttempts === 3) return rm(path, options);
+		throw busyError(); // Model fs.rm rejecting before its internal retries.
 	});
 	const removeEmpty = t.mock.method(fsPromises, "rmdir", async (path: Parameters<typeof rmdir>[0]) => {
 		if (path !== cwd) return rmdir(path);
@@ -225,6 +233,10 @@ for (const kind of ["recovery", "preflight", "concurrent", "unknown", "nonempty"
 		if (kind === "preflight" && path === cwd && fixture.processes() === 1 && !preflightFailed) {
 			preflightFailed = true;
 			throw busyError();
+		}
+		if (path === cwd && fixture.processes() === 0) {
+			if (kind === "missing identity") throw Object.assign(new Error("unreportable fixture path"), { code: "ENOENT" });
+			if (kind === "unusable identity") return Object.assign(await lstat(path, options), { ino: 0n });
 		}
 		return lstat(path, options);
 	});
@@ -248,6 +260,18 @@ for (const kind of ["recovery", "preflight", "concurrent", "unknown", "nonempty"
 		const saved = transcript(first.state.messages);
 		const reference = commitLiveAcpSession(chatId, saved);
 		assert(reference, "settled output remains resumable after cleanup failure");
+		if (kind === "settlement retry") {
+			assert.equal(settlementAttempts, 3, "retry the complete removal even if Node exits before its internal retries");
+			assert(!existsSync(cwd));
+			assert.deepEqual(cleanupDiagnostics(), []);
+			const second = agent({ ...options, resume: reference }, [...saved, user("follow-up")]);
+			await second.continue();
+			assert.equal(prompts(fixture).length, 2);
+			assert.equal(reacquisitions, 0, "successful settlement cleanup needs no next-turn recovery");
+			return;
+		}
+		assert.equal(settlementAttempts, 6, "initial cleanup plus at most five complete retries");
+		assert.deepEqual(cleanupDiagnostics(), ['[agy-diag] acp.scratch_cleanup_failed {"code":"EBUSY"}']);
 		assert.deepEqual(await fsPromises.readdir(cwd), []);
 		if (kind === "nonempty") await fsPromises.writeFile(join(cwd, "keep.txt"), "preserve me");
 		if (kind === "replaced" || kind === "link") {
@@ -303,7 +327,7 @@ for (const kind of ["recovery", "preflight", "concurrent", "unknown", "nonempty"
 		assert(existsSync(cwd));
 		if (kind === "nonempty") assert.equal(await fsPromises.readFile(join(cwd, "keep.txt"), "utf8"), "preserve me");
 		if (kind === "link") assert((await fsPromises.lstat(cwd)).isSymbolicLink() && existsSync(target));
-		if (kind === "replaced" || kind === "link") assert.equal(reacquisitions, 0);
+		if (kind === "replaced" || kind === "link" || kind === "missing identity" || kind === "unusable identity") assert.equal(reacquisitions, 0);
 		if (kind === "busy") assert.equal(reacquisitions, 6, "initial attempt plus at most five retries");
 	} finally {
 		remove.mock.restore(); removeEmpty.mock.restore(); stat.mock.restore();
