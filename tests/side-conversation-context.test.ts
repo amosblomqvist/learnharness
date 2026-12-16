@@ -4,7 +4,7 @@ import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { sideConversationEntries, sideSegmentId, sideEntryPoints, sideChatLessonDocument } from "../src/core/side-chat.ts";
 import { asAgentMessages, endsInDismissal, nativeInputCause, needsContinuation, toLlmMessages, type LhMessage } from "../src/core/native-messages.ts";
 import { projectView } from "../src/core/view.ts";
-import { serializeForSummary } from "../src/core/compaction.ts";
+import { newCompactionMarker, serializeForSummary } from "../src/core/compaction.ts";
 import { sessionMarkdown } from "../src/core/session-markdown.ts";
 import type { SideChatThread } from "../src/core/contracts/chat.ts";
 
@@ -142,7 +142,7 @@ describe("one explanation/check segment", () => {
 		assert.equal(view.filter((message) => message.role === "assistant").length, 1);
 		const points = sideEntryPoints(messages, view).get(group.id)!;
 		assert.deepEqual([...points.values()], ["work", "next"]);
-		assert.deepEqual([...points.keys()].map(index => group.parts[index]?.text), ["First explanation", "Next explanation"]);
+		assert.deepEqual([...points.keys()].map(index => group.parts[index]?.text), ["First explanation", "Its associated question"]);
 		assert.equal(sideSegmentId(messages, "lesson"), "work"); assert.equal(sideSegmentId(messages, "question"), "work"); assert.equal(sideSegmentId(messages, "associated"), "next");
 		assert.deepEqual([...sideEntryPoints([work], projectView([work])).get("work")!.values()], []);
 	});
@@ -155,15 +155,23 @@ describe("one explanation/check segment", () => {
 		const boundary = group.parts.findIndex(part => part.type === "step-start" && part.sourceMessageId === "second");
 		assert.deepEqual([...sideEntryPoints(messages, view).get(group.id)!], [[boundary, "first"], [group.parts.length, "second"]]);
 	});
-	it("skips whitespace and keeps the first visible entry stable as more text arrives", () => {
-		const messages = [teacher("start", "   "), teacher("visible", "First line"), teacher("more", "Second line")];
+	it("follows the last nonblank passage during streaming and after reload without changing the segment", () => {
+		const messages = [teacher("start", "   "), teacher("visible", "First line"), teacher("more", "Second line"), teacher("blank", "  ")];
 		for (const streaming of [true, false]) {
-			const view = projectView(messages, streaming ? { inFlight: true, streamingIds: new Set(["more"]), executions: new Map() } : undefined);
+			const view = projectView(messages, streaming ? { inFlight: true, streamingIds: new Set(["blank"]), executions: new Map() } : undefined);
 			const group = view[0]!;
 			const points = sideEntryPoints(messages, view).get(group.id)!;
 			assert.deepEqual([...points.values()], ["start"]);
-			assert.deepEqual([...points.keys()].map(index => group.parts[index]?.text), ["First line"]);
+			assert.deepEqual([...points.keys()].map(index => group.parts[index]?.text), ["Second line"]);
 		}
+	});
+	it("does not duplicate a segment when a compaction divider separates its passages", () => {
+		const messages = [teacher("first", "Beginning"), teacher("last", "End"),
+			newCompactionMarker("Summary", { firstKeptMessageId: "last", tokensBefore: 12, at: "2026-11-06T00:00:00Z" })];
+		const view = projectView(messages);
+		const points = sideEntryPoints(messages, view);
+		assert.deepEqual([...points.get("first")!], []);
+		assert.deepEqual([...points.get("last")!], [[1, "first"]]);
 	});
 	it("groups assistant steps and source references, but ends on real learner input", () => {
 		const messages = [learner("start", "Teach me"), teacher("lesson", "Explanation"), teacher("check", "Question")];

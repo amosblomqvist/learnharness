@@ -1061,10 +1061,11 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 	content-visibility: auto;
 }
 
-/* Prose wraps around the side-question button. Keep each Markdown block
-   and its own copy control together, clear of the float. */
-.lh-side-entry + .lh-source-passage .group\/md {
-	display: flow-root;
+/* Reserve the 1.5rem side-question button and a 0.5rem gap only on the
+   last Markdown block. Earlier blocks retain the full transcript width. */
+.lh-side-passage > .lh-source-passage > .lh-prose > :last-child {
+	max-width: calc(100% - 2rem);
+	overflow-wrap: anywhere;
 }
 
 /* Source-message arrival: a brief, static theme-colored spotlight. */

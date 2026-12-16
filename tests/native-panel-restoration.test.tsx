@@ -101,7 +101,7 @@ const sideInput = () => document.querySelector<HTMLTextAreaElement>('[data-testi
 const nativeRoot = () => findCurrentSurfaceBoundary(document)?.rightPanel?.getSnapshot().entries.find(entry => entry.id === NATIVE_SIDE_PANEL)?.root;
 const mainInput = () => document.querySelector<HTMLElement>('[data-file-path-input]')!;
 
-test("side-question buttons sit beside the matching passage, outside selectable tutor text", async () => {
+test("side-question buttons follow the matching passage, outside selectable tutor text", async () => {
 	const f = await fixture();
 	try {
 		const buttons = [...document.querySelectorAll<HTMLButtonElement>('[data-testid="side-conversation-button"]')];
@@ -110,7 +110,7 @@ test("side-question buttons sit beside the matching passage, outside selectable 
 		for (const button of buttons) {
 			assert.equal(button.closest("[data-source-message-id]"), null);
 			const entry = button.closest("[data-session-find-exclude]");
-			assert.equal(entry?.nextElementSibling?.getAttribute("data-source-message-id"), button.dataset.sideSegmentId);
+			assert.equal(entry?.previousElementSibling?.getAttribute("data-source-message-id"), button.dataset.sideSegmentId);
 		}
 	} finally { await f.close(); }
 });

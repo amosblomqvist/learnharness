@@ -24,7 +24,7 @@
 import type { AssistantMessage, ToolResultMessage } from "@earendil-works/pi-ai";
 import type { ChatRecord, SideChatAnchor, SideChatMessage, SideChatThread } from "./contracts/chat.ts";
 import type { LhMarkerMessage, LhMessage } from "./native-messages.ts";
-import type { LhViewMessage, LhViewPart } from "./view.ts";
+import type { LhViewMessage } from "./view.ts";
 import {
 	activeProblemOf,
 	failedOutputCallIds,
@@ -101,38 +101,43 @@ export function sideSegmentId(messages: readonly LhMessage[], sourceMessageId?: 
 	return sourceMessageId ? segments.byMessage.get(sourceMessageId) ?? null : segments.current;
 }
 
-/** Native answer results do not break the continuous assistant view group.
- * Attach one entry to the first prose in each segment, keeping the original
- * segment ID even if a tool ran first. With only a question or problem,
- * keep the boundary slot (the next step-start or parts.length). */
+/** A segment can span a compaction divider, and a single view group can
+ * contain several segments. Place the original conversation's entry at
+ * the last nonblank passage, or at the boundary for a card-only segment. */
 export function sideEntryPoints(messages: readonly LhMessage[], view: readonly LhViewMessage[]): ReadonlyMap<string, ReadonlyMap<number, string>> {
 	const { byMessage } = scanSideSegments(messages);
-	const forParts = (parts: readonly LhViewPart[]) => {
+	const groups = new Map<string, Map<number, string>>();
+	type Position = { entries: Map<number, string>; index: number };
+	let source: string | null = null;
+	let passage: Position | undefined;
+	let card: Position | undefined;
+	const finish = () => {
+		const target = passage ?? card;
+		if (source && !source.startsWith("c_") && target) target.entries.set(target.index, source);
+		passage = card = undefined;
+	};
+	for (const { id, role, parts } of view) {
+		if (role !== "assistant") continue;
 		const entries = new Map<number, string>();
-		let source: string | null = null;
-		let firstText: number | undefined;
-		let hasCard = false;
-		const finish = (boundary: number) => {
-			if (source && !source.startsWith("c_") && (firstText !== undefined || hasCard)) entries.set(firstText ?? boundary, source);
-		};
+		groups.set(id, entries);
 		for (const [index, part] of parts.entries()) {
 			if (part.type === "step-start") {
 				const next = byMessage.get(part.sourceMessageId ?? "") ?? null;
 				if (next !== source) {
-					finish(index);
+					if (card?.entries === entries) card.index = index;
+					finish();
 					source = next;
-					firstText = undefined;
-					hasCard = false;
 				}
+			} else if (part.type === "text" && part.text?.trim()) {
+				passage = { entries, index };
+			} else if (part.pluginQuestion || part.pluginProblem || part.type === "tool-problem" ||
+				(part.type.startsWith("tool-") && (QUESTION_TOOLS as readonly string[]).includes(part.type.slice(5)))) {
+				card = { entries, index: parts.length };
 			}
-			if (firstText === undefined && part.type === "text" && part.text?.trim()) firstText = index;
-			hasCard ||= !!part.pluginQuestion || !!part.pluginProblem || part.type === "tool-problem" ||
-				(part.type.startsWith("tool-") && (QUESTION_TOOLS as readonly string[]).includes(part.type.slice(5)));
 		}
-		finish(parts.length);
-		return entries;
-	};
-	return new Map(view.filter((message) => message.role === "assistant").map((message) => [message.id, forParts(message.parts)]));
+	}
+	finish();
+	return groups;
 }
 
 function replyState(message: SideChatMessage): string {
