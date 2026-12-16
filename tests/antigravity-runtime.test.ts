@@ -14,6 +14,7 @@ import test, { type TestContext } from "node:test";
 import { Agent, type AgentMessage } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";
 import { askUserQuestionTool } from "../src/agent/tools.ts";
+import { readTool } from "../src/agent/tools/read.ts";
 import { questionResult } from "../src/agent/tool-execute.ts";
 import { newAnswerResult, toLlmMessages } from "../src/core/native-messages.ts";
 import { newCompactionMarker } from "../src/core/compaction.ts";
@@ -27,7 +28,8 @@ import { PATHS } from "../config.ts";
 const model = modelFromAntigravityOffer({ id: "gemini-4-neon", name: "Gemini Neon" });
 const offer = { configOptions: [{ id: "model", type: "select", currentValue: model.id, options: [{ value: model.id, name: model.name }] }] };
 type Request = { id?: number; method: string; params?: Record<string, unknown> };
-function fakeAgy(handle: (message: Request, respond: (result: unknown, id?: number) => void, update: (update: unknown, sessionId?: string) => void) => void | Promise<void>, sessionId = "native-session", initialize = true, capabilities: object = { mcpCapabilities: { http: true }, sessionCapabilities: { resume: {}, close: {} } }, list = true, version = "1.5.28", faults: { earlyCall?: "valid" | "missing-id"; closeResponse?: unknown; closeFault?: "eof" | "timeout" | "error"; cancelFault?: "eof" | "error"; lateCloseUpdate?: boolean; eofAfterPrompt?: boolean; stubborn?: boolean; initialConfigOptions?: readonly object[] } = {}) {
+type RequestPermission = (toolCall: object, sessionId?: string) => Promise<unknown>;
+function fakeAgy(handle: (message: Request, respond: (result: unknown, id?: number) => void, update: (update: unknown, sessionId?: string) => void, requestPermission: RequestPermission) => void | Promise<void>, sessionId = "native-session", initialize = true, capabilities: object = { mcpCapabilities: { http: true }, sessionCapabilities: { resume: {}, close: {} } }, list = true, version = "1.5.28", faults: { earlyCall?: "valid" | "missing-id"; closeResponse?: unknown; closeFault?: "eof" | "timeout" | "error"; cancelFault?: "eof" | "error"; lateCloseUpdate?: boolean; eofAfterPrompt?: boolean; stubborn?: boolean; initialConfigOptions?: readonly object[] } = {}) {
 	const observed: Request[] = [];
 	const events = new EventEmitter();
 	let processes = 0;
@@ -55,6 +57,7 @@ function fakeAgy(handle: (message: Request, respond: (result: unknown, id?: numb
 		};
 		rl.on("line", line => {
 			const message = JSON.parse(line) as Request;
+			if (!message.method) { events.emit(`permission:${message.id}`, message); return; }
 			if (message.method === "session/prompt") latestPromptId = message.id;
 			observed.push(message);
 			events.emit(message.method, message);
@@ -86,7 +89,14 @@ function fakeAgy(handle: (message: Request, respond: (result: unknown, id?: numb
 				}
 				else if (message.method === "session/cancel" && faults.cancelFault === "eof") exit();
 				else if (message.method === "session/cancel" && faults.cancelFault === "error") send({ jsonrpc: "2.0", id: latestPromptId, error: { code: -32603 } });
-				else await handle(message, respond, update);
+				else await handle(message, respond, update, async (toolCall, id = sessionId) => {
+					// A separate ACP process cannot reply in the request's write stack.
+					await Promise.resolve();
+					const permissionId = randomUUID();
+					const reply = once(events, `permission:${permissionId}`);
+					send({ jsonrpc: "2.0", id: permissionId, method: "session/request_permission", params: { sessionId: id, toolCall, options: [{ kind: "allow_once", optionId: "allow" }, { kind: "reject_once", optionId: "deny" }] } });
+					return (await reply)[0].result;
+				});
 			})().catch(error => send({ jsonrpc: "2.0", id: message.id, error: { code: -32603, message: String(error) } }));
 		});
 		return child as unknown as ChildProcessWithoutNullStreams;
@@ -664,12 +674,12 @@ test("aggregate ACP action diagnostics count distinct observed IDs, classify exa
 	assert.doesNotMatch(lines.join("\n"), /private-|PRIVATE|ask_user_question|mcp_learnharness/);
 });
 
-test("tool-free setup omits eager MCP metadata; MCP-only setup requests exactly LearnHarness", async () => {
-	for (const tools of [[], [askUserQuestionTool]]) {
+test("tool-free setup omits eager MCP metadata; setups without main file tools omit file guidance", async () => {
+	for (const [tools, requireVisibleReply] of [[[], true], [[askUserQuestionTool], true], [[readTool], false]] as const) {
 		const fixture = fakeAgy((message, respond, update) => {
 			if (message.method === "session/prompt") { update(text("answer")); respond({ stopReason: "end_turn" }); }
 		});
-		const wrapped = createAcpFrontendAgent(new Agent({ initialState: { model, systemPrompt: "", tools, thinkingLevel: "off" }, streamFn: rejectAntigravityStream }), { runAcp: fixture.run });
+		const wrapped = createAcpFrontendAgent(new Agent({ initialState: { model, systemPrompt: "", tools: [...tools], thinkingLevel: "off" }, streamFn: rejectAntigravityStream }), { runAcp: fixture.run, requireVisibleReply });
 		await wrapped.prompt("hello");
 		const setup = fixture.observed.find(request => request.method === "session/new")?.params;
 		assert.ok(setup);
@@ -711,6 +721,103 @@ test("main visible reply guard rejects empty, thinking-only, whitespace and nati
 	const assistant = worker.state.messages.at(-1);
 	assert.ok(assistant?.role === "assistant");
 	assert.equal(assistant.stopReason, "stop");
+});
+
+for (const kind of ["denied", "denied then reply", "different session", "denied after real read", "permission after response", "denied then bad close", "denied then native error", "approved MCP permission only"] as const) test(`native tool permission at turn end: ${kind}`, { timeout: 5000 }, async () => {
+	let readStarts = 0;
+	const read = { name: "read", label: "Read", description: "Fixture file reader", parameters: Type.Object({}), execute: async () => {
+		readStarts++;
+		return { content: [{ type: "text" as const, text: "Unreadable data" }], details: {} };
+	} };
+	const chatId = `silent-native-tool-${randomUUID()}`;
+	const fixture = fakeAgy(async (message, respond, update, requestPermission) => {
+		if (message.method === "session/resume") respond({ sessionId: "native-session", ...offer });
+		if (message.method !== "session/prompt") return;
+		update({ sessionUpdate: "tool_call", toolCallId: "fixture-read", name: "mcp_learnharness_read", status: "in_progress" });
+		if (kind === "denied after real read") {
+			const setup = fixture.observed.find(req => req.method === "session/new")!;
+			const [server] = setup.params!.mcpServers as Array<{ url: string; headers: Array<{ name: string; value: string }> }>;
+			const headers = { "Content-Type": "application/json", ...Object.fromEntries(server!.headers.map(header => [header.name, header.value])) };
+			const result = await fetch(server!.url, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: "read", method: "tools/call", params: { name: "read", arguments: {} } }) });
+			assert.equal((await result.json()).result.isError, false);
+		}
+		update({ sessionUpdate: "tool_call_update", toolCallId: "fixture-read", status: "completed" });
+		const own = kind === "approved MCP permission only";
+		const nativeTool = { toolCallId: "fixture-command", title: "Run private-fixture-command", rawInput: { path: "private-fixture-path.docx" } };
+		if (kind === "permission after response") {
+			// Provider observers may still be awaiting work when this arrives.
+			respond({ stopReason: "end_turn" });
+			await requestPermission(nativeTool);
+			return;
+		}
+		const permission = await requestPermission(own ? { name: "mcp_learnharness_read" } : nativeTool, kind === "different session" ? "another-session" : undefined);
+		assert.deepEqual(permission, { outcome: { outcome: "selected", optionId: own ? "allow" : "deny" } });
+		update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Thinking" } });
+		if (kind === "denied then reply") update(text("I couldn’t read the file. Could you upload a supported format?"));
+		respond({ stopReason: kind === "denied then native error" ? "native_error" : "end_turn" });
+	}, "native-session", true, undefined, true, undefined, kind === "denied then bad close" ? { closeFault: "error" } : {});
+	const makeAgent = (messages: AgentMessage[] = [], resume?: AcpFrontendOptions["resume"]) => createAcpFrontendAgent(new Agent({ initialState: { model, systemPrompt: "Tutor", messages, tools: [read], thinkingLevel: "off" }, streamFn: rejectAntigravityStream,
+		onProviderStreamEvent: async event => {
+			if (kind === "permission after response" && (event as { stopReason?: string }).stopReason === "end_turn") await new Promise(resolve => setImmediate(resolve));
+		},
+	}), { chatId, runAcp: fixture.run, requireVisibleReply: true, resume });
+	try {
+		const wrapped = makeAgent();
+		await wrapped.prompt("Read the fixture Word document and tell me what it covers");
+		const assistant = wrapped.state.messages.at(-1);
+		assert.ok(assistant?.role === "assistant");
+		const successful = kind === "denied then reply" || kind === "denied after real read";
+		assert.equal(assistant.stopReason, successful ? "stop" : "error");
+		if (kind === "denied") {
+			assert.match(assistant.errorMessage ?? "", /stopped without replying after requesting a tool LearnHarness couldn.t approve/);
+			assert.doesNotMatch(assistant.errorMessage ?? "", /private-fixture-/);
+		} else if (kind === "denied then native error") assert.equal(assistant.errorMessage, "Antigravity did not complete the request");
+		else if (kind === "denied then bad close") assert.equal(assistant.errorMessage, "Antigravity did not acknowledge native session close");
+		else assert.equal(assistant.errorMessage, successful ? undefined : "Antigravity ended the turn without a reply or question");
+		const saved = transcript(wrapped.state.messages);
+		const reference = commitLiveAcpSession(chatId, saved);
+		assert.equal(!!reference, successful);
+		assert.equal(readStarts, kind === "denied after real read" ? 1 : 0);
+		assert.equal(prompts(fixture).length, 1, "never re-run the prompt after a refusal");
+		if (kind === "denied then reply") {
+			const resumed = makeAgent([...saved, user("What format should I use?")], reference);
+			await resumed.continue();
+			assert.ok(commitLiveAcpSession(chatId, transcript(resumed.state.messages)));
+			const setups = fixture.observed.filter(req => req.method === "session/new" || req.method === "session/resume");
+			assert.deepEqual(setups.map(req => req.method), ["session/new", "session/resume"]);
+			assert.deepEqual(setups[0]?.params?._meta, setups[1]?.params?._meta);
+			assert.match(JSON.stringify(setups[0]?.params?._meta), /Tutor.*For learner files, use the LearnHarness file tools/);
+		}
+	} finally { await closeLiveAcpSession(chatId); }
+});
+
+for (const timing of ["replaced prompt", "overlap", "current prompt"] as const) test(`native tool notice after steering uses only an attributable request: ${timing}`, { timeout: 5000 }, async () => {
+	const first = Promise.withResolvers<void>();
+	let original: number | undefined;
+	const toolCall = { toolCallId: "fixture-command", name: "run_command" };
+	const fixture = fakeAgy(async (message, respond, _update, requestPermission) => {
+		if (message.method !== "session/prompt") return;
+		if (original === undefined) {
+			original = message.id;
+			if (timing === "replaced prompt") await requestPermission(toolCall);
+			first.resolve();
+			return;
+		}
+		if (timing === "overlap") await requestPermission(toolCall);
+		respond({ stopReason: "cancelled" }, original);
+		if (timing === "current prompt") await requestPermission(toolCall);
+		respond({ stopReason: "end_turn" });
+	});
+	const wrapped = agent({ runAcp: fixture.run, requireVisibleReply: true });
+	const running = wrapped.prompt("initial input");
+	await first.promise;
+	wrapped.steer(user("follow-up"));
+	await running;
+	const last = wrapped.state.messages.at(-1);
+	assert(last?.role === "assistant" && last.stopReason === "error");
+	assert.equal(prompts(fixture).length, 2);
+	if (timing === "current prompt") assert.match(last.errorMessage ?? "", /stopped without replying after requesting a tool/);
+	else assert.equal(last.errorMessage, "Antigravity ended the turn without a reply or question");
 });
 
 test("native readiness requires a fresh authenticated list of every registered tool before prompt", { timeout: 8000 }, async () => {
