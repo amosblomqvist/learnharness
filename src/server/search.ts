@@ -9,7 +9,7 @@
  *    store or env — env wins, keyed via server/keys.ts keyValue).
  *  - Setting a key is ALL the user does — auto-detection: explicit
  *    agent.search.engine pins the preference (when several keys are
- *    present the order is Tavily → Brave → Exa → Firecrawl → Ollama);
+ *    present the order is Tavily → Brave → Exa → Firecrawl → Ollama → DeepSeek Search);
  *    without a pin, the first keyed engine wins.
  *  - An explicit choice does NOT silently fall back to another engine:
  *    engine pinned but its key missing = honestly unavailable (reason
@@ -211,6 +211,78 @@ export function ollamaProvider(apiKey: string, fetchFn: FetchLike = fetch): Sear
 	};
 }
 
+/** Standalone search uses its own credential. Read the body here so a
+ * timeout after headers remains distinguishable from invalid JSON. */
+export function deepseekSearchProvider(
+	apiKey: string,
+	fetchFn: FetchLike = fetch,
+	timeoutMs = 30_000,
+): SearchProvider {
+	return {
+		id: "deepseek-search",
+		async search(query: string, count: number): Promise<SearchHit[]> {
+			if (typeof query !== "string" || !query.trim() || [...query].length > 10_000) {
+				throw new Error("DeepSeek search query must be 1 to 10000 characters and cannot be blank");
+			}
+			const limit = Math.min(50, Math.max(1, Math.floor(count)));
+
+			const signal = AbortSignal.timeout(timeoutMs);
+			let resp: Response;
+			try {
+				resp = await fetchFn("https://api.deepseek.com/v1/tools/search", {
+					method: "POST",
+					redirect: "error",
+					headers: {
+						"content-type": "application/json",
+						authorization: `Bearer ${apiKey}`,
+					},
+					body: JSON.stringify({ query, count: limit, need_content: false }),
+					signal,
+				});
+			} catch (err) {
+				const name = err instanceof Error ? err.name : "";
+				if (signal.aborted || name === "TimeoutError" || name === "AbortError") {
+					throw new Error("DeepSeek search API timed out");
+				}
+				throw new Error("DeepSeek search API request failed");
+			}
+
+			if (!resp.ok) throw new Error(`DeepSeek search API ${resp.status}`);
+
+			let data: unknown;
+			try {
+				data = await resp.json();
+			} catch (err) {
+				const name = err instanceof Error ? err.name : "";
+				if (signal.aborted || name === "TimeoutError" || name === "AbortError") {
+					throw new Error("DeepSeek search API timed out");
+				}
+				if (err instanceof SyntaxError) {
+					throw new Error("DeepSeek search API returned an invalid response");
+				}
+				throw new Error("DeepSeek search API request failed");
+			}
+			if (!data || typeof data !== "object" || !Array.isArray((data as { results?: unknown }).results)) {
+				throw new Error("DeepSeek search API returned an invalid response");
+			}
+
+			const rawResults = (data as { results: unknown[] }).results;
+			if (rawResults.length === 0) return [];
+			const hits = rawResults.flatMap((result): SearchHit[] => {
+				if (!result || typeof result !== "object") return [];
+				const row = result as { title?: unknown; url?: unknown; snippet?: unknown; summary?: unknown };
+				const primary = typeof row.snippet === "string" && row.snippet.trim() ? row.snippet : undefined;
+				const fallback = typeof row.summary === "string" && row.summary.trim() ? row.summary : undefined;
+				return searchHit(row.title, row.url, primary ?? fallback ?? "");
+			});
+			if (hits.length === 0) {
+				throw new Error("DeepSeek search API returned an invalid response");
+			}
+			return hits.slice(0, limit);
+		},
+	};
+}
+
 /** Match Exa's bounded result contract for the other new adapters. */
 function searchHit(title: unknown, url: unknown, snippet: unknown): SearchHit[] {
 	if (typeof url !== "string" || !url.trim()) return [];
@@ -270,7 +342,7 @@ export function resolveSearchEngineFor(
 	return {
 		available: false,
 		engine: null,
-		reason: "no search engine configured — set a Tavily, Brave, Exa, Firecrawl, or Ollama search API key",
+		reason: "no search engine configured — set a search API key for Tavily, Brave, Exa, Firecrawl, Ollama, or DeepSeek Search",
 		key: null,
 	};
 }
@@ -308,6 +380,8 @@ export function searchProvider(): SearchProvider | null {
 			return firecrawlProvider(resolved.key);
 		case "ollama":
 			return ollamaProvider(resolved.key);
+		case "deepseek-search":
+			return deepseekSearchProvider(resolved.key);
 		default:
 			return null;
 	}

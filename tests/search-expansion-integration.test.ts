@@ -9,6 +9,7 @@ import { SEARCH_ENGINES, type SearchEngineId } from "../src/core/search.ts";
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-search-expansion-"));
 process.env.LH_DATA_DIR = path.join(dir, "data");
 process.env.LH_AUTH_FILE = path.join(dir, "auth.json");
+delete process.env.DEEPSEEK_API_KEY;
 for (const { envVar } of SEARCH_ENGINES) delete process.env[envVar];
 const { saveKey, deleteKey, keyStatuses } = await import("../src/server/keys.ts");
 const { writeSettings, readSettings } = await import("../src/store/settings.ts");
@@ -17,11 +18,13 @@ const realFetch = globalThis.fetch;
 
 beforeEach(() => {
 	globalThis.fetch = async () => { throw new Error("unexpected external request"); };
+	deleteKey("DEEPSEEK_API_KEY");
 	for (const { envVar } of SEARCH_ENGINES) deleteKey(envVar);
 	writeSettings({ version: 1 });
 });
 after(() => {
 	globalThis.fetch = realFetch;
+	delete process.env.DEEPSEEK_API_KEY;
 	for (const { envVar } of SEARCH_ENGINES) delete process.env[envVar];
 	fs.rmSync(dir, { recursive: true, force: true });
 });
@@ -30,6 +33,7 @@ const engines = [
 	{ id: "exa", envVar: "EXA_API_KEY", url: "https://api.exa.ai/search", header: "x-api-key", prefix: "", payload: { results: [] } },
 	{ id: "firecrawl", envVar: "FIRECRAWL_API_KEY", url: "https://api.firecrawl.dev/v2/search", header: "authorization", prefix: "Bearer ", payload: { success: true, data: { web: [] } } },
 	{ id: "ollama", envVar: "OLLAMA_API_KEY", url: "https://ollama.com/api/web_search", header: "authorization", prefix: "Bearer ", payload: { results: [] } },
+	{ id: "deepseek-search", envVar: "DEEPSEEK_SEARCH_API_KEY", url: "https://api.deepseek.com/v1/tools/search", header: "authorization", prefix: "Bearer ", payload: { results: [] } },
 ] as const;
 
 for (const { id, envVar, url, header, prefix, payload } of engines) {
@@ -77,7 +81,7 @@ for (const { id, envVar, url, header, prefix, payload } of engines) {
 	});
 }
 
-it("all five saved keys follow the approved Automatic order as keys are removed", () => {
+it("all six saved keys follow the approved Automatic order as keys are removed", () => {
 	for (const { id, envVar } of SEARCH_ENGINES) {
 		const fake = id === "tavily" ? "tvly-fake-key-1234567890" : id === "firecrawl" ? "fc-fake-key-1234567890" : `${id}-fake-key-1234567890`;
 		assert.equal(saveKey(envVar, fake).ok, true);
@@ -99,4 +103,37 @@ it("a configured later engine does not become a network-error fallback", async (
 	assert.equal(searchStatus().engine, "exa" satisfies SearchEngineId);
 	await assert.rejects(searchProvider()!.search("q", 5), /Exa search API 429/);
 	assert.deepEqual(urls, ["https://api.exa.ai/search"]);
+});
+
+it("DeepSeek model credentials never activate search or reach the search service", async () => {
+	const { createWebTools } = await import("../src/agent/tools/web.ts");
+	const { GET } = await import("../app/api/search/route.ts");
+	const { keyValue } = await import("../src/server/keys.ts");
+	const model = "DEEPSEEK_API_KEY";
+	const search = "DEEPSEEK_SEARCH_API_KEY";
+	assert.ok(saveKey(model, "fake-model-credential").ok);
+	assert.equal(searchStatus().available, false);
+	assert.equal(searchProvider(), null);
+	assert.ok(saveKey(search, "fake-search-credential").ok);
+	writeSettings({ version: 1, agent: { search: { engine: "deepseek-search" } } });
+	assert.deepEqual(await (await GET()).json(), {
+		available: true, engine: "deepseek-search", reason: "search engine: deepseek-search (chosen)",
+	});
+	const hit = { title: "Example", url: "https://example.org/", snippet: "Result" };
+	let calls = 0;
+	globalThis.fetch = async (url, init) => {
+		calls++;
+		assert.equal(String(url), "https://api.deepseek.com/v1/tools/search");
+		assert.equal(new Headers(init?.headers).get("authorization"), "Bearer fake-search-credential");
+		return Response.json({ results: [hit] });
+	};
+	const out = await createWebTools(searchProvider).web_search!.execute!("call", { query: "example" });
+	assert.deepEqual(out.details, [hit]);
+	assert.equal(calls, 1);
+	deleteKey(search);
+	assert.equal(keyValue(model), "fake-model-credential");
+	assert.equal(searchProvider(), null);
+	assert.ok(saveKey(search, "fake-search-credential").ok);
+	deleteKey(model);
+	assert.equal(searchProvider()?.id, "deepseek-search");
 });
