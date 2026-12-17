@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { useChatSession } from "@/components/session";
 import { usePlugins } from "./plugins";
 import { PluginSubmissionRunner, SubmissionModelEpoch, type SubmissionAttempt } from "./plugin-submission-runner";
-import { assertClipboardSubmissionFits, builtinClipboardSubmission, encodeClipboardImages, submissionImages, type BuiltinSubmissionCapture, type CaptureClipboardSubmission, type PrepareBuiltinSubmission, type PrepareThinkingSubmission, type PreparePluginQuestionSubmission, type PreparePluginProblemSubmission } from "./plugin-submission-adapters";
+import { assertClipboardSubmissionFits, builtinClipboardSubmission, encodeClipboardImages, restoreSubmittedText, submissionImages, type BuiltinSubmissionCapture, type CaptureClipboardSubmission, type PrepareBuiltinSubmission, type PrepareThinkingSubmission, type PreparePluginQuestionSubmission, type PreparePluginProblemSubmission } from "./plugin-submission-adapters";
 import { ClipboardImageDraft } from "./clipboard-images";
 import { useLearnerImageClipboard } from "./learner-image-clipboard";
 import { SubmittedImages } from "./submitted-images";
@@ -743,7 +743,10 @@ export function Chat({
 	// mounting. Neither the server render nor hydration reads browser state.
 	const [composerImageDraft, setComposerImageDraft] = useState(() => new ClipboardImageDraft());
 	const composerClipboard = useLearnerImageClipboard(true, composerImageDraft, () => {
-		updateOpeningPromptAfterImageRemoval(chatId, textRef.current.trim(), composerImageDraft);
+		// Removing a newer attachment while the opening is in flight must
+		// not rewrite the recoverable opening with its visually cleared text.
+		const opening = submissionRunner.occupied ? openingDraftRef.current : null;
+		updateOpeningPromptAfterImageRemoval(chatId, opening ?? textRef.current.trim(), composerImageDraft);
 	});
 	const [openingError, setOpeningError] = useState<string>();
 
@@ -800,7 +803,16 @@ export function Chat({
 			const input = { type: "thinking" as const, problemCallId: target.problem.occurrence.toolCallId, occurrence: target.problem.occurrence, text: prepared.content.text, ...(prepared.content.images.length ? { images: prepared.content.images.map(image => ({ ...image })) } : {}) };
 			if (clipboard?.files.length && input.images) assertClipboardSubmissionFits(chatId, input);
 			attempt.deliver();
-			return send(input, () => { clear(captured); clipboard?.accepted(); attempt.accepted(); }, undefined, attempt.refused);
+			let accepted = false;
+			let restoreText: (() => void) | void;
+			return send(input, () => {
+				accepted = true;
+				clipboard?.accepted();
+				attempt.accepted();
+			}, undefined, () => {
+				if (!accepted) { restoreText?.(); clipboard?.restore(); }
+				attempt.refused();
+			}, () => { restoreText = clear(captured); clipboard?.hide(); });
 		});
 	};
 	const pluginProblemTarget = (): Extract<PluginSubmissionTarget, { type: "plugin-problem-submission" }> | undefined => {
@@ -867,10 +879,38 @@ export function Chat({
 			const input = { type: "text" as const, text: prepared.content.text, ...(prepared.content.images.length ? { images: prepared.content.images.map(image => ({ ...image })) } : {}) };
 			if (clipboard?.files.length && input.images) assertClipboardSubmissionFits(chatId, input);
 			draftRef.current = captured;
-			const accepted = () => { if (composerEditRevision.current === capturedRevision && textRef.current.trim() === captured) applyText(""); clipboard?.accepted(); openingAccepted?.(); attempt.accepted(); };
+			const clearText = () => {
+				if (composerEditRevision.current !== capturedRevision || textRef.current.trim() !== captured) return;
+				const previous = textRef.current;
+				applyText("");
+				return previous;
+			};
+			let previewed = false, delivered = false;
+			let clearedText: string | undefined;
+			const preview = () => {
+				previewed = true;
+				clearedText = clearText();
+				clipboard?.hide();
+			};
+			const accepted = () => {
+				delivered = true;
+				// A queued steer has no optimistic transcript row. Its existing
+				// ACK clears the draft unless it fell back to an ordinary send.
+				if (!previewed) clearText();
+				clipboard?.accepted();
+				openingAccepted?.();
+				attempt.accepted();
+			};
+			const settled = () => {
+				if (previewed && !delivered && submissionMounted.current) {
+					if (clearedText) applyText(restoreSubmittedText(clearedText, textRef.current));
+					clipboard?.restore();
+				}
+				attempt.refused();
+			};
 			attempt.deliver();
-			if (busyRef.current) return steer(prepared.content.text, prepared.content.images, accepted, attempt.refused);
-			return send(input, accepted, undefined, attempt.refused);
+			if (busyRef.current) return steer(prepared.content.text, prepared.content.images, accepted, settled, preview);
+			return send(input, accepted, undefined, settled, preview);
 		});
 	};
 
@@ -923,11 +963,11 @@ export function Chat({
 				if (entry?.attempted || initiallyInFlight) return; // Explicit resend only.
 				// Automatic opening sends only the source snapshot. It must not
 				// pick up the learner's subsequent edits on the destination page.
-				const openingImages = imageDraft?.capture(refreshComposer);
+				const openingImages = imageDraft && composerClipboard.captureFrom(imageDraft);
 				deliverOpeningPrompt(prompt, { imageDraft, captureImages: openingImages ? () => openingImages : undefined });
 			},
 		);
-	}, [chatId, initialPrompt, initialMessages, initiallyInFlight, surfaceTarget, deliverOpeningPrompt, applyText, refreshComposer]);
+	}, [chatId, initialPrompt, initialMessages, initiallyInFlight, surfaceTarget, deliverOpeningPrompt, applyText, composerClipboard]);
 
 	useEffect(() => {
 		if (!hasConfirmedConversation) return;

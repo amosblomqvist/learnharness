@@ -1,7 +1,7 @@
 /** Focused synthetic live-UI check. No model/provider calls: /api/chat is
  * intercepted, catalog is a fixture, app HOME/data/auth are throwaway, and
  * the browser uses a fresh profile. Creates only synthetic session records.
- * Run: node scripts/smoke-opening-prompt.mjs
+ * Run: node scripts/smoke-opening-prompt.mjs (optional LH_TEST_PORT override)
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -27,7 +27,7 @@ const fonts = Object.fromEntries(["JetBrains Mono", "Source Sans 3"].map(family 
 ]));
 fs.writeFileSync(path.join(home, "fonts.cjs"), `module.exports = ${JSON.stringify(fonts)};\n`);
 const listener = net.createServer();
-listener.listen(0, "127.0.0.1");
+listener.listen(Number(process.env.LH_TEST_PORT ?? 0), "127.0.0.1");
 await once(listener, "listening");
 const port = listener.address().port;
 await new Promise(resolve => listener.close(resolve));
@@ -371,7 +371,10 @@ try {
 		await fill(text); await submit();
 		await page.waitForFunction(() => /^\/chat\/chat_/.test(location.pathname));
 		await page.waitForFunction(() => Object.values(sessionStorage).some(v => v.includes('"attempted":true')));
-		if (failure !== "held-post") await assertDraft(text);
+		if (failure === "held-post") {
+			await page.waitForFunction(value => document.querySelector('[data-testid="user-message"]')?.textContent.includes(value), {}, text);
+			await assertDraft("");
+		} else await assertDraft(text);
 		const count = posts.length;
 		await page.reload({ waitUntil: "domcontentloaded" });
 		await assertDraft(text);
