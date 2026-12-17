@@ -695,7 +695,7 @@ describe("plugin frontend surface and native importer", () => {
 			const fixtureRow = document.querySelector('[data-testid="plugin-fixture"]')!;
 			assert.ok(installed.contains(fixtureRow));
 			const metadata = fixtureRow.querySelector('[data-testid="community-plugin-metadata"]')!;
-			assert.deepEqual([...metadata.children].map(node => node.textContent), ["Plugin fixture", "v1.0.0", "Fixture author"]);
+			assert.deepEqual([...metadata.children].map(node => node.textContent), ["Plugin fixture", "Version 1.0.0", "Fixture author"]);
 			assert.equal(metadata.nextElementSibling?.textContent, "Fixture description");
 			assert.equal(fixtureRow.querySelector('a[aria-label^="Catalog source"]')?.getAttribute("href"), "https://github.com/example/fixture");
 			const refresh = document.querySelector<HTMLButtonElement>('[aria-label="Refresh plugins"]')!;
@@ -743,14 +743,19 @@ describe("plugin frontend surface and native importer", () => {
 			assert.equal(toggle.getAttribute("aria-checked"), "false");
 			assert.equal(document.querySelector('nav[aria-label="Plugin views"]'), null);
 			assert.equal(activated, 1);
-			assert.equal(document.querySelector('[aria-label="Settings for Plugin fixture"]'), null, "disabled plugins have no settings gear");
+			const disabledGear = document.querySelector<HTMLButtonElement>('[aria-label="Settings for Plugin fixture"]');
+			assert.ok(disabledGear, "Installed opens host settings even while disabled");
+			await click(disabledGear);
+			assert.ok(document.querySelector('[data-testid="section-plugin-fixture"] [data-testid="plugin-update-settings"]')?.textContent?.includes("Version 1.0.0"));
+			assert.equal(settingsMounts, 1, "opening disabled host settings does not mount author code");
 			assert.equal(document.querySelector('[data-testid="settings-nav-plugin:fixture"]'), null);
 			await act(async () => { await window.__lhPluginWindow!.manager.setEnabled("fixture", true); });
 			await click(document.querySelector<HTMLButtonElement>('[data-testid="settings-nav-plugin:fixture"]')!);
 			assert.equal(settingsMounts, 2);
 			await act(async () => { await window.__lhPluginWindow!.manager.setEnabled("fixture", false); });
 			assert.equal(settingsCleanups, 2);
-			assert.ok(document.querySelector('[data-testid="section-plugins"]'), "disable active plugin returns to management");
+			assert.ok(document.querySelector('[data-testid="section-plugin-fixture"] [data-testid="plugin-update-settings"]'), "disable leaves only the host settings page");
+			assert.equal(document.body.textContent?.includes("Fixture custom settings"), false);
 		} finally {
 			await act(async () => { root.unmount(); });
 			assert.equal(activeSources, 0);
