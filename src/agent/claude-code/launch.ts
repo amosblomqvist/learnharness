@@ -26,6 +26,6 @@ export function createClaudeLauncher({
 		if (status.state !== "meets-minimum" || !binary) {
 			throw new ClaudeLaunchError("Claude Code's version could not be checked. Check your installation outside LearnHarness and try again.");
 		}
-		return spawnProcess(binary, args, { cwd: options.cwd, env: options.env, stdio: "pipe" });
+		return spawnProcess(binary, args, { cwd: options.cwd, env: options.env, stdio: "pipe", windowsHide: true });
 	};
 }

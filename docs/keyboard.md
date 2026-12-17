@@ -28,6 +28,11 @@ in-app cheat sheet. See [Getting started](getting-started.md) for setup.
 Surface-specific actions require their surface to be mounted. Bare shortcuts
 such as **?** and **F2** do not fire while typing; modifier shortcuts still do.
 
+In an active lesson, **Mod+J** opens the side-question editor. Reopening remembers
+your last Pin or Unpin choice in browser storage. The desktop app may forget this
+choice after a restart. When floating, the editor opens above the composer or the
+question or practice dock that replaces it, overlapping the dock if space is tight.
+
 In an active chat, **Mod+Y** also toggles Why from the composer. **Mod+Shift+Z**
 redoes a composer edit. Rebinding Why frees **Mod+Y** for composer redo.
 
@@ -83,7 +88,9 @@ handling; this is not a guarantee for every OS/IME or layout-specific key.
   server, including for background turns; it also detaches any local stream.
 
 To keep dictated text, stop dictation with **Mod+D** / Stop rather than the
-fallback Esc cancellation.
+fallback Esc cancellation. If the recorder cannot confirm it received the end
+of the audio, it keeps any transcript it recovered in the draft and pauses the
+pending action so you can review the text before continuing.
 
 Tab and Shift+Tab do not move focus in the right panel. A focused host input can
 still use its own Shift+Tab thinking shortcut. Inactive tabs cannot receive focus.
@@ -110,8 +117,8 @@ precedence; focused fields and the right panel retain their own bindings.
 - In the **chat composer**, **question answer/thinking fields**, and **practice
   thinking field**, **Enter submits**; **Shift+Enter** inserts a newline;
   **Mod+Enter** also submits. Select questions still need a valid selection,
-  Other answer or I don't know, as applicable. In-session chat, text answers
-  and native practice thinking can submit text, pasted images, or both.
+  Other answer or I don't know, as applicable. Chat and opening messages,
+  text answers and native practice thinking can submit text, pasted images, or both.
   Submission is disabled during compaction.
 - The composer's action follows its state: send text/images (or steer a running
   turn), Stop when busy with no sendable content, or **Next problem** when empty
@@ -150,15 +157,18 @@ submission conventions above.
 
 ## Pasting learner images
 
-In the in-session chat composer and native question and practice editors,
-paste PNG, JPEG, WebP or GIF clipboard images with **Mod+V**. Remove an
-attachment with its thumbnail's X. A select question's images accompany its
-thinking, not its selection. Accepted submissions clear their captured
-attachments; unaccepted submissions keep them for retry. Images require an
-image-capable model. The attachments are in-memory drafts, not saved across
-navigation or restart. Opening prompts, side questions, reading-thinking and
-plugin editors do not have this clipboard feature. File-path attachment chips
-and drag-and-drop keep their existing behavior.
+In the learner composer (Home, New session and an ongoing session) and in
+native question and practice editors, paste PNG, JPEG, WebP or GIF clipboard
+images with **Mod+V**. Remove an attachment with its thumbnail's X. A select
+question's images accompany its thinking, not its selection. Accepted
+submissions clear their captured attachments; unaccepted submissions keep
+them for retry. Images require an image-capable model. Opening attachments
+travel in memory to the new session with the opening message. If the browser
+loads a new document instead, the composer keeps any opening text and asks
+you to paste the images again; it does not send the incomplete message.
+Unsent images are not saved on reload or restart. Side questions,
+reading-thinking and plugin editors do not have this clipboard feature.
+File-path attachment chips and drag-and-drop keep their existing behavior.
 
 ## Chains view
 
