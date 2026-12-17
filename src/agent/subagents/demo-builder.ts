@@ -65,7 +65,7 @@ Build quality:
 - Controls need labels; sliders/inputs need current-value readouts. A learner should operate it unguided.
 - Write all learner-visible labels, readouts, and diagram text in the language requested by the brief (keeping standard scientific terms and formulas intact).
 - Smooth enough interaction; requestAnimationFrame for animation, not setInterval when it matters.
-- Dark-mode neutral: pick a clean light background for the demo area so it reads on any card.
+- Match the embedding lesson's light or dark color scheme using prefers-color-scheme. Use CSS color-scheme: light dark for native controls, an opaque background and high-contrast foregrounds in both modes (including controls, labels, plots and canvas drawings), and update colors if the scheme changes while the demo is open. Preserve the meaning of instructional colors.
 
 THE HOUSE RULE — never deliver untested:
 1. Call write_demo with the complete HTML document.

@@ -126,6 +126,7 @@ function memoryTaskStore(): PluginTaskRecordStore {
 function memoryAgentStore(): PluginAgentRecordStore {
 	const records = new Map<string, PluginAgentRecord>();
 	return {
+		resumeNamespace: "language-test",
 		list: () => [...records.values()],
 		get: (id) => records.get(id) ?? null,
 		save: (record) => { records.set(record.id, structuredClone(record)); },
@@ -300,7 +301,7 @@ describe("extraction pipeline runtime language injection", () => {
 					capturedSession.push(systemText(ctx));
 					return fauxAssistantMessage([
 						fauxToolCall("submit_findings", {
-							propositions: [{ id: "p1", name: "Sajátvektor", statement: "A sajátvektorra Av = λv teljesül.", messageId: msgId }],
+							propositions: [{ id: "p1", name: "Eigenvector", statement: "An eigenvector satisfies Av = λv.", messageId: msgId }],
 							chains: [],
 						}),
 					], { stopReason: "toolUse" });
@@ -330,7 +331,7 @@ describe("extraction pipeline runtime language injection", () => {
 					capturedNotes.push(systemText(ctx));
 					return fauxAssistantMessage([
 						fauxToolCall("submit_findings", {
-							propositions: [{ id: "p1", name: "Sajátérték", statement: "A sajátérték a skálázási tényező." }],
+							propositions: [{ id: "p1", name: "Eigenvalue", statement: "The eigenvalue gives the scale factor." }],
 							chains: [],
 						}),
 					], { stopReason: "toolUse" });
@@ -369,7 +370,7 @@ describe("subagents + plugin workers + plugin agents runtime language injection"
 			engineFor: () => fauxEngine([
 				(ctx) => {
 					captured.push(systemText(ctx));
-					return fauxAssistantMessage("## Summary\nVisszaterjesztés.\n\n## Findings\n1. **Láncszabály** — gradiens számítás.\n\n## Sources\n- Kept: none\n\n## Gaps\nNone.");
+					return fauxAssistantMessage("## Summary\nBackpropagation.\n\n## Findings\n1. **Chain rule for gradients.\n\n## Sources\n- Kept: none\n\n## Gaps\nNone.");
 				},
 			]),
 		});
@@ -415,7 +416,7 @@ describe("subagents + plugin workers + plugin agents runtime language injection"
 			engineFor: () => fauxEngine([
 				(ctx) => {
 					capturedAgent.push(systemText(ctx));
-					return fauxAssistantMessage("Rendben, magyarul válaszolok.");
+					return fauxAssistantMessage("Understood.");
 				},
 			]),
 		});
@@ -425,7 +426,7 @@ describe("subagents + plugin workers + plugin agents runtime language injection"
 			model: { provider: "faux", id: "faux" },
 		});
 		const session = agents.create("helper_agent");
-		await agents.send(session.id, "Kezdjük!", { requestId: "req-agent-1" });
+		await agents.send(session.id, "Begin!", { requestId: "req-agent-1" });
 		await new Promise<void>((resolve, reject) => {
 			const unsub = agents.subscribe(session.id, (snap) => {
 				if (snap.status === "idle") { unsub(); resolve(); }

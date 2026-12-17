@@ -62,6 +62,7 @@ for (const kind of ["chains", "diagram", "plan"] as const) {
 		const layer = controller.getTopLayer()!;
 		assert.equal(layer.kind, "view"); assert.equal(controller.getActiveModal(), null);
 		const frame = layer.rootRef.current!;
+		assert.equal(frame.hasAttribute("data-page-surface-frame"), true);
 		assert.match(frame.className, /absolute inset-0 z-40/);
 		assert.match(frame.className, /bg-background\/80/); assert.match(frame.className, /backdrop-blur-sm/);
 		assert.equal(frame.hasAttribute("aria-modal"), false);
@@ -73,8 +74,75 @@ for (const kind of ["chains", "diagram", "plan"] as const) {
 		sidebar.focus(); assert.equal(document.activeElement, sidebar, "no focus containment");
 		const event = await escape(sidebar);
 		assert.equal(event.defaultPrevented, true); assert.equal(closes, 1);
+		const closeButtons = frame.querySelectorAll<HTMLButtonElement>('button[aria-label="Close"],button[aria-label="Close chains"]');
+		assert.equal(closeButtons.length, 1, "only one host close per cover");
+		const button = closeButtons[0]!;
+		assert.equal(button.getAttribute("data-variant"), "ghost");
+		assert.equal(button.getAttribute("data-size"), "icon-xs");
+		assert.ok(button.querySelector('svg.lucide-x[aria-hidden="true"]'));
+		if (kind === "chains") {
+			assert.equal(button.getAttribute("title"), "Close chains");
+			assert.equal(button.closest("header")?.lastElementChild, button, "close remains at the end of the native TopBar");
+			assert.equal(button.hasAttribute("data-page-surface-corner-close"), false);
+		} else {
+			assert.equal(button.parentElement, frame);
+			assert.match(button.className, /absolute right-2 top-2/);
+		}
+		await act(async () => { (frame.firstElementChild as HTMLElement).click(); });
+		assert.equal(closes, 1, "content itself never dismisses the view");
+		await act(async () => { frame.click(); });
+		assert.equal(closes, 1, "clicking the frame never dismisses a content view");
+		const beforeClick = closes;
+		await act(async () => { button.click(); });
+		assert.equal(closes, beforeClick + 1, "the one close control invokes the supplied callback once");
 	});
 }
+
+it("pans from a linked Plan node without following the click at the end of the drag", async () => {
+	const messages = [{ parts: [{ type: "tool-plan_init", state: "output-available",
+		output: { ok: true, tree: { nodes: [{ id: "a", title: "Alpha" }], edges: [], version: 1 } },
+	}] }];
+	const href = "#message-teaching";
+	let followed: string | undefined;
+	function LinkedPlan() {
+		const [open, setOpen] = useState(true);
+		return open && <PlanPopup messages={messages} onClose={() => setOpen(false)}
+			nodeLink={() => ({ href, label: "Go to teaching step" })}
+			onFollowNode={target => { followed = target; setOpen(false); }} />;
+	}
+	await mount(<LinkedPlan />);
+	const popup = () => document.querySelector('[data-testid="plan-popup"]');
+	const viewport = popup()!.querySelector('[data-plan-viewport]')!;
+	const graph = viewport.firstElementChild as HTMLElement;
+	const link = graph.querySelector("a")!;
+	const node = link.querySelector("[data-testid=plan-node-a] rect")!;
+	// Linkedom doesn't implement capture or synthesize the pointer's click.
+	Object.assign(viewport, { setPointerCapture() {} });
+	Object.assign(link, { setPointerCapture() {} });
+	const fire = async (type: string, x: number, detail = 0) => {
+		const event = new dom.window.Event(type, { bubbles: true, cancelable: true });
+		Object.assign(event, { button: 0, pointerId: 1, clientX: x, clientY: 10, detail });
+		await act(async () => { node.dispatchEvent(event); });
+	};
+
+	const fit = graph.style.transform;
+	await act(async () => { popup()!.querySelector<HTMLButtonElement>('[aria-label="Zoom in"]')!.click(); });
+	const zoomed = graph.style.transform;
+	assert.notEqual(zoomed, fit, "zooming above fit enables panning");
+	await fire("pointerdown", 10);
+	await fire("pointermove", 32);
+	await fire("pointerup", 32);
+	await fire("click", 32, 1);
+	assert.notEqual(graph.style.transform, zoomed, "dragging the linked node pans the canvas");
+	assert.ok(popup(), "the synthesized click after a drag does not close Plan");
+	assert.equal(followed, undefined);
+
+	await fire("pointerdown", 32);
+	await fire("pointerup", 32);
+	await fire("click", 32, 1);
+	assert.equal(followed, href, "a stationary click still follows the link");
+	assert.equal(popup(), null);
+});
 
 it("a child popup owns one Escape; a refusing child consumes it without closing the content view", async () => {
 	let closes = 0, popupCloses = 0;
@@ -137,6 +205,10 @@ it("the full-window picker opts out of duplicate view ownership and inherits the
 	await mount(<Picker />);
 	assert.equal(controller.getSnapshot().length, 1, "one surface, one registration");
 	assert.equal(controller.getTopLayer()!.kind, "modal");
+	const close = document.querySelector('[data-testid="chain-table-close"]');
+	assert.equal(close?.getAttribute("data-size"), "icon-xs");
+	assert.equal(close?.closest("header")?.lastElementChild, close);
+	assert.equal(document.querySelectorAll('[data-page-surface-corner-close]').length, 0);
 	const modalId = controller.getTopLayer()!.id;
 	await act(async () => { window.dispatchEvent(new dom.window.CustomEvent("lh:kbd-find")); });
 	const search = document.querySelector<HTMLElement>('[data-testid="chain-table-search"]')!;
