@@ -112,7 +112,7 @@ import { PluginSessionTopBarActions } from "@/components/plugin-chrome";
 import { usePluginShortcutPage } from "@/components/plugin-shortcuts";
 import { createPluginSessionActionContext, type PluginPageActionContext, type PluginSessionViewInput } from "@/src/core";
 import type { SessionInputViewReader, SessionViewTargets, NativeQuestionViewState, ViewReaderRef } from "./session-view-readers";
-import type { JobRecord, Phase3, QuestionAnswerData, QuestionFormDraft, TurnUsage, SessionPricing } from "@/src/core";
+import type { DispatchJobStatus, Phase3, QuestionAnswerData, QuestionFormDraft, TurnUsage, SessionPricing } from "@/src/core";
 import { isSubagentSteer, newestLearnerTurnFrom } from "./transcript-rows";
 import { transcriptStepDividers, type TranscriptPartDisplay } from "./transcript-step-dividers";
 import { PhaseChip, PhaseDivider } from "@/components/phase-divider";
@@ -280,6 +280,7 @@ export function Chat({
 	chatId,
 	title,
 	initialMessages,
+	initialJobs,
 	initialError,
 	initialPrompt,
 	initiallyInFlight,
@@ -290,6 +291,8 @@ export function Chat({
 	chatId: string;
 	title: string;
 	initialMessages: LhMessage[];
+	/** Dispatch status from disk for the first paint, before the live feed. */
+	initialJobs?: DispatchJobStatus[];
 	/** Memory-only settlement notice supplied on reopening. */
 	initialError?: string;
 	/** The session kind (practice sessions, owner 2026-10-04): practice
@@ -1639,7 +1642,7 @@ export function Chat({
 	// mid-stream, which breaks the SDK's in-place continuation merge
 	// (duplicate message ids). So: a settle during a busy turn defers the
 	// sync; the next idle fetch adopts the finished record.
-	const [jobs, setJobs] = useState<JobRecord[]>([]);
+	const [jobs, setJobs] = useState<DispatchJobStatus[]>(() => initialJobs ?? []);
 	const localStreamRef = useRef(false);
 	localStreamRef.current = localStream;
 	const jobStatusRef = useRef<Map<string, string>>(new Map());
@@ -1661,7 +1664,7 @@ export function Chat({
 		try {
 			const res = await fetch(`/api/jobs?chatId=${encodeURIComponent(chatId)}`);
 			if (!res.ok) return;
-			const data = (await res.json()) as { jobs?: JobRecord[]; turnInFlight?: boolean };
+			const data = (await res.json()) as { jobs?: DispatchJobStatus[]; turnInFlight?: boolean };
 			const list = data.jobs ?? [];
 			for (const j of list) {
 				const prev = jobStatusRef.current.get(j.id);
