@@ -11,8 +11,8 @@ submissions additionally follow the [problem contract](plugin-problem-contract.m
 Frontend interceptors prepare actual learner content; they do not provide native send/
 steer methods, mutable agents, backend hook registration or generic model-context events.
 Existing action placements launch UI. Only explicit native image data is an image: paths
-retain their ordinary text/attachment behavior. Host-native in-session composer and
-question/practice fields accept clipboard images as native submission content before
+retain their ordinary text/attachment behavior. Host-native opening and in-session
+composers and question/practice fields accept clipboard images as native submission content before
 interceptors run. This does not extend plugin editor or SDK capabilities. There is no
 image store, native file-picker/drop image importer, editable drawing format or new
 export-asset service.
@@ -405,12 +405,11 @@ option, arbitrary tab-order manipulation or global live panel lifetime is provid
 
 Opening a panel does not globally take focus or own Escape; the page remains interactive.
 Panel-focused keys cannot reach the main question/submit or field-cycle fallbacks. Tab and
-Shift+Tab wrap through the active entry's same-document controls and host panel controls
-(subject to the focused host input's own thinking shortcut); nested documents own their
-own key events. Ctrl+Tab/Ctrl+Shift+Tab switch entries only inside the panel when those
-chords reach the renderer; browser chrome can reserve them, so clicking a tab or using
-Left/Right/Home/End on focused tabs remains available. Neither host traversal can enter
-or exit the split. Eligible app/page-scoped plugin action shortcuts retain their existing
+Shift+Tab do not traverse controls in the panel. A focused host input can still claim its
+own Shift+Tab thinking shortcut; nested documents own their own key events.
+Ctrl+Tab/Ctrl+Shift+Tab switch entries only inside the panel when those chords reach the
+renderer; browser chrome can reserve them, so clicking a tab or using Left/Right/Home/End
+on focused tabs remains available. Eligible app/page-scoped plugin action shortcuts retain their existing
 scope even with panel focus. Escape in the active panel closes its entry after eligible
 leaf handlers and higher modal/popup layers. Native side-question actions retain their existing thread and dictation destinations.
 Owned menus and knowledge-picker origins expire on tab or whole-panel hide. Global
