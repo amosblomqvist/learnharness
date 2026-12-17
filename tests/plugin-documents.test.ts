@@ -1,9 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import {
-	createPluginDocumentConverter, MAX_DOCUMENT_BODY_BYTES, MAX_DOCUMENT_FILE_BYTES,
-	MAX_DOCUMENT_MARKDOWN_BYTES, MAX_DOCUMENT_PDF_PAGES,
-} from "../src/server/plugin-documents.ts";
+import { createPluginDocumentConverter } from "../src/server/plugin-documents.ts";
 import { PluginHostError } from "../src/server/plugin-host.ts";
 import type { convertPdf, PdfConversion } from "../src/agent/subagents/pdf-ops.ts";
 import { joinPages, type PdfPage } from "../src/agent/subagents/pdf-markdown.ts";
@@ -82,7 +79,7 @@ it("detects leading PDF magic even when renamed and case-insensitive .PDF even w
 		const result = await service.convert(upload(content, name), abortSignal);
 		assert.equal(result.name, name);
 		assert.equal(result.markdown, "--- Page 1 ---\n\nPDF text");
-		assert.equal(calls.at(-1)!.maxPages, MAX_DOCUMENT_PDF_PAGES);
+		assert.equal(calls.at(-1)!.maxPages, 2500);
 		assert.equal(calls.at(-1)!.options?.signal, abortSignal);
 		assert.equal(new TextDecoder().decode(calls.at(-1)!.bytes), content);
 	}
@@ -90,10 +87,10 @@ it("detects leading PDF magic even when renamed and case-insensitive .PDF even w
 });
 
 it("corrupt/encrypted PDFs and too-long PDFs refuse rather than fall back to text, and release the slot", async () => {
-	for (const result of [{ kind: "unreadable" }, { kind: "too-long", pageCount: 1001 }] as PdfConversion[]) {
+	for (const result of [{ kind: "unreadable" }, { kind: "too-long", pageCount: 2501 }] as PdfConversion[]) {
 		const service = createPluginDocumentConverter({ convertPdf: stub(result) });
 		for (const [content, name] of [["%PDF-corrupt", "renamed.txt"], ["perfectly valid text", "broken.PDF"]]) {
-			await assert.rejects(service.convert(upload(content, name), signal()), refusal(400, result.kind === "too-long" ? /1,000/ : /Could not open/));
+			await assert.rejects(service.convert(upload(content, name), signal()), refusal(400, result.kind === "too-long" ? /Max 2,500 pages/ : /Could not open/));
 			await recovered(service);
 		}
 	}
@@ -131,25 +128,27 @@ it("distinguishes all-image OCR refusal from blank/all-empty PDFs, including emp
 	await recovered(service);
 });
 
-it("enforces exact UTF-8 Markdown cap for text, never truncates", async () => {
+it("enforces exact 8 MiB UTF-8 Markdown cap for text, never truncates", async () => {
 	const service = createPluginDocumentConverter();
-	const exact = "é".repeat(MAX_DOCUMENT_MARKDOWN_BYTES / 2);
+	const limit = 8 * 1024 * 1024;
+	const exact = "é".repeat(limit / 2);
 	assert.equal((await service.convert(upload(exact), signal())).markdown, exact);
-	await assert.rejects(service.convert(upload(exact + "a"), signal()), refusal(413, /2 MiB/));
+	await assert.rejects(service.convert(upload(exact + "a"), signal()), refusal(413, /Max 8 MiB/));
 	await recovered(service);
 });
 
 it("counts PDF page markers and separators inside the exact UTF-8 output cap", async () => {
-	const pages: PdfPage[] = [{ kind: "text", number: 1, markdown: "" }, { kind: "text", number: 1000, markdown: "字" }];
-	const remaining = MAX_DOCUMENT_MARKDOWN_BYTES - new TextEncoder().encode(joinPages(pages)).byteLength;
+	const limit = 8 * 1024 * 1024;
+	const pages: PdfPage[] = [{ kind: "text", number: 1, markdown: "" }, { kind: "text", number: 2500, markdown: "字" }];
+	const remaining = limit - new TextEncoder().encode(joinPages(pages)).byteLength;
 	const page = pages[0] as Extract<PdfPage, { kind: "text" }>;
 	page.markdown = "é".repeat(Math.floor(remaining / 2)) + "a".repeat(remaining % 2);
 	const service = createPluginDocumentConverter({ convertPdf: stub(converted(pages)) });
 	const result = await service.convert(upload("%PDF-x"), signal());
-	assert.equal(new TextEncoder().encode(result.markdown).byteLength, MAX_DOCUMENT_MARKDOWN_BYTES);
+	assert.equal(new TextEncoder().encode(result.markdown).byteLength, limit);
 	assert.equal(result.markdown, joinPages(pages));
 	page.markdown += "a";
-	await assert.rejects(service.convert(upload("%PDF-x"), signal()), refusal(413, /2 MiB/));
+	await assert.rejects(service.convert(upload("%PDF-x"), signal()), refusal(413, /Max 8 MiB/));
 	await recovered(service);
 });
 
@@ -169,16 +168,17 @@ it("requires exactly one multipart File in field file (no duplicates, strings or
 	}
 });
 
-it("enforces actual file cap before conversion even with lying Content-Length", async () => {
+it("enforces actual 100 MiB file cap before conversion even with lying Content-Length", async () => {
 	let calls = 0;
 	const service = createPluginDocumentConverter({ convertPdf: async () => { calls++; return converted(); } });
-	const request = upload(new Uint8Array(MAX_DOCUMENT_FILE_BYTES + 1), "oversized.pdf");
+	const limit = 100 * 1024 * 1024;
+	const request = upload(new Uint8Array(limit + 1), "oversized.pdf");
 	request.headers.set("content-length", "1");
-	await assert.rejects(service.convert(request, signal()), refusal(413, /25 MiB/));
+	await assert.rejects(service.convert(request, signal()), refusal(413, /Max 100 MiB/));
 	assert.equal(calls, 0);
 	await recovered(service);
 	// The exact file bound reaches conversion (and can produce a small output).
-	await service.convert(upload(new Uint8Array(MAX_DOCUMENT_FILE_BYTES), "exact.pdf"), signal());
+	await service.convert(upload(new Uint8Array(limit), "exact.pdf"), signal());
 	assert.equal(calls, 1);
 });
 
@@ -189,19 +189,26 @@ for (const declared of [undefined, "1"]) it(`bounds actual streamed body with ${
 		cancel() { cancelled = true; },
 	}, { highWaterMark: 0 }), { "content-type": "multipart/form-data; boundary=test", ...(declared ? { "content-length": declared } : {}) });
 	const service = createPluginDocumentConverter();
-	await assert.rejects(service.convert(request, signal()), refusal(413, /26 MiB/));
-	assert.equal(chunks, MAX_DOCUMENT_BODY_BYTES / (1024 * 1024) + 1);
+	await assert.rejects(service.convert(request, signal()), refusal(413, /Max 102 MiB including multipart metadata/));
+	assert.equal(chunks, 102 + 1);
 	assert.equal(cancelled, true);
 	await recovered(service);
+});
+
+it("accepts declared Content-Length exactly at the 102 MiB cap", async () => {
+	const request = upload();
+	request.headers.set("content-length", String(102 * 1024 * 1024));
+	const result = await createPluginDocumentConverter().convert(request, signal());
+	assert.equal(result.markdown, "plain text");
 });
 
 it("refuses excessive declared length before any body read", async () => {
 	let reads = 0, cancelled = false;
 	const request = streamed(new ReadableStream({ pull() { reads++; }, cancel() { cancelled = true; } }, { highWaterMark: 0 }), {
-		"content-length": String(MAX_DOCUMENT_BODY_BYTES + 1),
+		"content-length": String(102 * 1024 * 1024 + 1),
 	});
 	const service = createPluginDocumentConverter();
-	await assert.rejects(service.convert(request, signal()), refusal(413));
+	await assert.rejects(service.convert(request, signal()), refusal(413, /Max 102 MiB including multipart metadata/));
 	assert.equal(reads, 0); assert.equal(cancelled, true);
 	await recovered(service);
 });
