@@ -5,11 +5,11 @@ LearnHarness can use an externally installed **Claude Code CLI** as a model prov
 ## Set up
 
 1. [Install and authenticate Claude Code](https://code.claude.com/docs/en/setup) outside LearnHarness, on **the machine running the LearnHarness server**, under its OS user. No always-running CLI process is needed.
-2. Make the executable discoverable in that server's `PATH` or a common user/native installation location. On Windows, a directly runnable `claude.exe` is required; `claude.cmd` alone does not qualify. For a global npm install, LearnHarness also looks for the `claude.exe` inside the package (`<npm prefix>\node_modules\@anthropic-ai\claude-code\bin`), which the `claude.cmd` shim launches. Desktop launch environments may differ from terminals.
+2. Make the executable discoverable in that server's `PATH` or a common user/native installation location. On Windows, a directly runnable `claude.exe` is required; `claude.cmd` alone does not qualify. LearnHarness also checks WinGet Links (`%LOCALAPPDATA%\Microsoft\WinGet\Links`, with `~\AppData\Local` as the default root), Scoop shims (`%SCOOP%\shims` or `~\scoop\shims`), and the native executable inside a global npm install (`<npm prefix>\node_modules\@anthropic-ai\claude-code\bin`), which the `claude.cmd` shim launches. Desktop launch environments may differ from terminals.
 3. Enable **Settings → Providers → External CLI → Claude Code**. This app-wide opt-in is **off by default**. Use **Check again** to refresh installation status.
 4. Select a Claude Code model: `opus`, `sonnet`, `haiku`, or `fable`. These are CLI aliases, not pinned underlying versions.
 
-The minimum version is **2.1.259** ([contract](../src/core/contracts/claude-code.ts)). The check runs only `--version`, not authentication or inference. Version output such as `2.1.310 (Claude Code)` or `claude 2.1.330.1781` is accepted; the optional fourth numeric build component is ignored for display and minimum-version comparison. Fresh model processes check again and refuse old/unverifiable versions. Passing proves neither account access, quota, billing method, nor complete protocol compatibility.
+The minimum version is **2.1.259** ([contract](../src/core/contracts/claude-code.ts)). The check runs only `--version`, not authentication or inference. Version output such as `2.1.310 (Claude Code)` or `claude 2.1.330.1781` is accepted; the optional fourth numeric build component is ignored for display and minimum-version comparison. Settings and fresh model processes both check candidates in discovery order (PATH first, then known installation locations) and select the first executable meeting the minimum version, skipping old or unverifiable candidates. If none qualifies, model launch is refused. Passing proves neither account access, quota, billing method, nor complete protocol compatibility.
 
 Install, update, sign in, and change CLI accounts externally. LearnHarness has no CLI account-status or reauthentication control. Disabling the opt-in blocks future requests without rewriting model selections or signing out the CLI; it does not interrupt an already admitted turn. Use normal cancellation for running work.
 
@@ -20,6 +20,8 @@ LearnHarness keeps control of its agent loop, tools, questions, saved history, a
 The launcher removes credentials injected **only by LearnHarness's key store**. Original launch-environment credentials, native CLI authentication, and routing remain available and may affect billing. LearnHarness does not copy its saved API keys into this provider.
 
 Each child runs without a shell in an empty temporary working directory. LearnHarness disables built-in tools, hooks, slash commands, CLI session persistence, and permission prompts, and exposes its own declared tools through a token-protected loopback MCP bridge. Streamed tool intent is insufficient: execution requires an authenticated MCP request whose unique identity, name, and arguments match the stream. There is no stdout-only fallback.
+
+LearnHarness starts its Claude Code sessions in Manual mode (`default`), overriding the CLI's `permissions.defaultMode` for those sessions only. Explicit permission rules and managed policies still apply. Standalone Claude Code sessions are unaffected.
 
 These are integration boundaries, **not an OS sandbox or a provider-policy certification**. User settings/authentication remain available. Managed settings still take precedence where the CLI defines them. Bounded CLI stderr is logged when the process closes, so server logs can contain CLI diagnostics.
 
@@ -50,7 +52,7 @@ Dollar costs remain **unpriced** and menus say **CLI billing**. LearnHarness doe
 | Symptom | Check |
 | --- | --- |
 | Model absent/unavailable | Enable opt-in; check executable discovery under the server's OS user/environment. |
-| Not found, unchecked, or update required | Repair/update the external executable, then **Check again**. The bounded version probe times out after five seconds. |
+| Not found, unchecked, or update required | Repair/update the external executable, then **Check again**. Each version probe times out after five seconds; checking several candidates can take longer. |
 | Meets minimum but requests fail | Check native authentication, routing, model access, and quota externally. |
 | Model refused to complete the request | The provider declined the request. LearnHarness displays any refusal category and explanation supplied in the terminal stream; missing details leave the generic refusal message. |
 | MCP identity/admission error | Investigate installed-CLI compatibility; do not bypass the bridge's admission checks. |

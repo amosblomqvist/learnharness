@@ -50,6 +50,27 @@ function acquire(state: Pool, grant: Waiter["grant"]): () => void {
 	};
 }
 
+/** Native ACP owns its internal model requests. Its adapter uses the same
+ * FIFO pool for each observable active span, releasing it while host tools
+ * run and before settling a prompt. Never reserve a second logical lane. */
+export function acquireNativeWorkerRequest(signal: AbortSignal): Promise<() => void> {
+	return new Promise((resolve, reject) => {
+		const cancelled = () => new DOMException("Worker model request cancelled", "AbortError");
+		if (signal.aborted) { reject(cancelled()); return; }
+		let cancelAdmission: () => void;
+		const release = () => {
+			signal.removeEventListener("abort", abort);
+			cancelAdmission();
+		};
+		const abort = () => { release(); reject(cancelled()); };
+		cancelAdmission = acquire(pool(), () => {
+			if (signal.aborted) { abort(); return; }
+			resolve(release);
+		});
+		signal.addEventListener("abort", abort, { once: true });
+	});
+}
+
 /** Inject settings without importing stores/server code. Invalid getters leave the previous configuration intact. */
 export function configureWorkerRequestAdmission(getLimit: () => number): void {
 	const limit = validLimit(getLimit());

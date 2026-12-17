@@ -24,7 +24,9 @@ Rendered SVGs have no plugin background: the transcript shows through. Neutral
 text and linework follow the app's **Text** color (`--foreground`), including Text
 color overrides, in all three families. This includes the chemistry renderer's
 neutral carbon/hydrogen ink. There is no separate Ink color setting.
-Colored atoms and explicitly colored diagram elements remain colored. Intentional
+Colored atoms and explicitly colored diagram elements retain their colors, except
+visible TikZ `blue!70!black` (`#0000b3` fill/stroke), which becomes `#82baff` in dark
+themes for legibility and keeps its original blue in light themes. Intentional
 white fills, authored gradients/patterns and functional masks are preserved, not
 blanket-erased or inverted. A background deliberately drawn inside a TikZ diagram
 is still part of that diagram; the plugin does not guess which shapes to delete.
@@ -261,7 +263,9 @@ output-cleanup guards. The browser script requires local Chrome/Chromium (`CHROM
 or a supported default path), built `dist/` files and the project's test dependencies.
 It starts a disposable loopback fixture and temporary Chrome profile to exercise
 actual libraries, SVG admission, timeout/cancellation, font sizing, live/cached theme
-changes, authored colors and rasterized mask alpha. A development-only KaTeX dependency
+changes, authored colors and rasterized mask alpha. Run just the TikZ blue contrast
+and protected-paint regression with `npm run test:browser -- --tikz-blue-only`.
+A development-only KaTeX dependency
 supplies reference math; its code/fonts are not shipped in the plugin build.
 
 The fixture mocks the host; it does not start/restart LearnHarness, install into a real

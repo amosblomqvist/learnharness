@@ -1,6 +1,7 @@
 /** Plugin-defined practice problems share the native problem/conclude lifecycle. */
 import type { Static, TSchema } from "typebox";
 import type { PluginCleanup } from "./plugins.ts";
+import type { PluginBadgeProps } from "./plugin-ui.ts";
 import type { LhMessage } from "./native-messages.ts";
 import { preparePluginProblemSubmissionImages, type PluginProblemSubmissionImages } from "./plugin-submissions.ts";
 import {
@@ -61,12 +62,21 @@ export interface PluginProblemEditorHandle {
   focus(): void;
   handleKeyDown?(key: PluginQuestionEditorKey): "handled" | "pass";
   appendTranscript?(text: string): void | Promise<void>;
+  /** Optional preferred content width in positive, finite CSS pixels. Include
+   * plugin chrome, not host padding/borders. Called at most once per live
+   * mounted editor when expanded and Adapt question layout is on. Use posed
+   * content, never the learner's draft. The host may clamp or ignore it. */
+  getPreferredContentWidth?(): number | undefined | Promise<number | undefined>;
   dispose(): void;
 }
 export interface PluginProblemRenderer<Q = JsonValue, S = JsonValue> {
   id: string;
   supportedContractVersions: number[];
   mountSubmissionEditor(container: HTMLElement, context: PluginProblemEditorProps<Q>): PluginProblemEditorHandle | Promise<PluginProblemEditorHandle>;
+  /** Synchronous badge for saved processing observations, called with a detached,
+   * deeply frozen outcome before `mountSubmitted` (if present). A valid descriptor replaces
+   * only the legacy `headerContainer`; undefined leaves that slot unchanged. */
+  formatProcessingBadge?(processing: Readonly<PluginProblemProcessingOutcome>): PluginBadgeProps | undefined;
   mountSubmitted?(container: HTMLElement, context: PluginProblemMountContext<Q> & {
     readonly submission: S;
     readonly processing?: PluginProblemProcessingOutcome;
