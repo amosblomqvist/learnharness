@@ -3,10 +3,10 @@ import { convertPdf } from "../agent/subagents/pdf-ops.ts";
 import { joinPages } from "../agent/subagents/pdf-markdown.ts";
 import { PluginHostError } from "./plugin-host.ts";
 
-export const MAX_DOCUMENT_BODY_BYTES = 26 * 1024 * 1024;
-export const MAX_DOCUMENT_FILE_BYTES = 25 * 1024 * 1024;
-export const MAX_DOCUMENT_MARKDOWN_BYTES = 2 * 1024 * 1024;
-export const MAX_DOCUMENT_PDF_PAGES = 1000;
+export const MAX_DOCUMENT_BODY_BYTES = 102 * 1024 * 1024;
+export const MAX_DOCUMENT_FILE_BYTES = 100 * 1024 * 1024;
+export const MAX_DOCUMENT_MARKDOWN_BYTES = 8 * 1024 * 1024;
+export const MAX_DOCUMENT_PDF_PAGES = 2500;
 const PDF_MAGIC = [0x25, 0x50, 0x44, 0x46, 0x2d];
 const CONTROL = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/;
 
@@ -27,7 +27,7 @@ export function createPluginDocumentConverter(deps: { convertPdf?: typeof conver
 					form = await readBoundedFormData(request, MAX_DOCUMENT_BODY_BYTES, signal);
 				} catch (error) {
 					signal.throwIfAborted();
-					if (error instanceof FormBodyLimitError) throw new PluginHostError(413, "Document upload is too large. Max 26 MiB including multipart metadata.");
+					if (error instanceof FormBodyLimitError) throw new PluginHostError(413, "Document upload is too large. Max 102 MiB including multipart metadata.");
 					throw new PluginHostError(400, "Could not read the upload. It may be incomplete; please select the file again.");
 				}
 				signal.throwIfAborted();
@@ -37,7 +37,7 @@ export function createPluginDocumentConverter(deps: { convertPdf?: typeof conver
 					throw new PluginHostError(400, "Upload exactly one file in the file field.");
 				}
 				const file = entry[1];
-				if (file.size > MAX_DOCUMENT_FILE_BYTES) throw new PluginHostError(413, "Too big. Max 25 MiB.");
+				if (file.size > MAX_DOCUMENT_FILE_BYTES) throw new PluginHostError(413, "Too big. Max 100 MiB.");
 				const bytes = new Uint8Array(await file.arrayBuffer());
 				signal.throwIfAborted();
 				let markdown: string;
@@ -53,7 +53,7 @@ export function createPluginDocumentConverter(deps: { convertPdf?: typeof conver
 					}
 					signal.throwIfAborted();
 					if (pdf.kind === "unreadable") throw new PluginHostError(400, "Could not open this PDF.");
-					if (pdf.kind === "too-long") throw new PluginHostError(400, "Too long. Max 1,000 pages.");
+					if (pdf.kind === "too-long") throw new PluginHostError(400, "Too long. Max 2,500 pages.");
 					const skipped = pdf.pages.filter((page) => page.kind === "image-only").length;
 					if (!pdf.pages.some((page) => page.kind === "text" && page.markdown.trim())) {
 						throw new PluginHostError(400, skipped ? "OCR is not supported. This PDF has no extractable text." : "This PDF is blank or contains no extractable text.");
@@ -69,7 +69,7 @@ export function createPluginDocumentConverter(deps: { convertPdf?: typeof conver
 				}
 				signal.throwIfAborted();
 				if (new TextEncoder().encode(markdown).byteLength > MAX_DOCUMENT_MARKDOWN_BYTES) {
-					throw new PluginHostError(413, "Converted Markdown is too large. Max 2 MiB.");
+					throw new PluginHostError(413, "Converted Markdown is too large. Max 8 MiB.");
 				}
 				return { name: file.name, markdown, notices };
 			} finally { busy = false; }
