@@ -40,7 +40,8 @@ export function QuestionWhy({ explanation }: { explanation: string }) {
 				}}
 				className={cn(transcriptDisclosureTriggerClass, "w-fit font-medium")}
 			>
-				{open ? "Hide why" : "Why"} <TranscriptChevron />
+				{open ? "Hide why" : "Why"}
+				<TranscriptChevron />
 			</button>
 			{open && (
 				<div className="mt-1.5 rounded-lg bg-muted py-2 text-sm text-foreground/50">

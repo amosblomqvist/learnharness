@@ -410,8 +410,15 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				const keyboardFocus = async selector => {
 					await page.mouse.move(2, 2);
 					await page.keyboard.press("ArrowRight");
-					await page.focus(selector);
-					assert.equal(await page.$eval(selector, node => node.matches(":focus-visible")), true, `${selector} must have keyboard focus`);
+					// Avoid folding the active dock by scrolling to an old card.
+					await page.$eval(selector, node => node.focus({ preventScroll: true }));
+					await page.keyboard.press("ArrowRight");
+					const focus = await page.$eval(selector, node => ({
+						active: document.activeElement === node, visible: node.matches(":focus-visible"),
+						detailsOpen: node.closest("details")?.open,
+						activeElement: document.activeElement?.outerHTML.slice(0, 180),
+					}));
+					assert.ok(focus.active && focus.visible, `${selector} must have keyboard focus: ${JSON.stringify(focus)}`);
 				};
 				const toggle = async (selector, key) => {
 					const wasOpen = await isOpen(selector);
@@ -477,7 +484,10 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await page.waitForSelector(check, { hidden: true });
 				assert.equal(await isOpen(read), false, "Enter after a pointer click should reveal the check, not re-toggle READ");
 
-				await page.click('[data-testid="plugin-worker-result"] > summary');
+				const worker = '[data-testid="plugin-worker-result"] > summary';
+				await keyboardFocus(worker);
+				await toggle(worker, "Enter");
+				assert.equal(await isOpen(worker), true);
 				const choices = '[data-testid="question-dock"] button[role="radio"]';
 				await page.click(choices);
 				await page.waitForSelector(`${choices}[aria-checked="true"]`);
