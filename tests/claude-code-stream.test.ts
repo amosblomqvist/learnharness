@@ -575,10 +575,9 @@ test("a bare-only rejection may finish with ordinary text instead of an MCP retr
 	assert.equal(done.reason, "stop");
 	assert.equal(getText(done.message), "hello there");
 	assert.equal(events.some((event) => event.type === "toolcall_end"), false);
-	assert.ok(warn.mock.calls.some((call) => call.arguments.some((argument) => {
-		const text = String(argument);
-		return text.includes(bare.name) && text.includes(SESSION_ID);
-	})), "the skipped bare call is logged with its tool name and session");
+	assert.deepEqual(warn.mock.calls.map((call) => call.arguments), [
+		[`claude CLI skipped bare harness tool call read (session ${SESSION_ID})`],
+	]);
 	await assertCleanedUp(getOnlyCall(calls));
 });
 

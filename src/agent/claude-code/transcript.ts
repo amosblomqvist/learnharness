@@ -1,7 +1,8 @@
 import type { ImageContent, Message, TextContent, Tool } from "@earendil-works/pi-ai";
-import { getCurrentSystemPrompt, getCurrentTools, getDeclaredTools } from "@earendil-works/pi-ai/utils/transcript";
+import { getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
 
-import { MCP_TOOL_PREFIX } from "./tool-bridge.ts";
+import { CLAUDE_CODE_API, CLAUDE_CODE_PROVIDER } from "./constants.ts";
+import { toolNameToMcp } from "./tool-bridge.ts";
 
 export type ClaudeContentBlock =
 	| { type: "text"; text: string }
@@ -28,11 +29,38 @@ function getLabelledParts(label: string, content: string | (TextContent | ImageC
 	return [text ? `${label}\n${text}` : label, ...images];
 }
 
-function toReplayToolName(name: string, harnessToolNames: ReadonlySet<string>): string {
-	return harnessToolNames.has(name) ? `${MCP_TOOL_PREFIX}${name}` : name;
+type ReplayToolName = { messageIndex: number; raw: string; mcp: string };
+
+function getReplayToolNames(conversation: Message[], tools: Tool[]): Map<string, ReplayToolName> {
+	const exposed = new Map(tools.map((tool) => [tool.name, toolNameToMcp(tool.name)]));
+	const originalNames = new Set<string>();
+	const seenCallIds = new Set<string>();
+	const names = new Map<string, ReplayToolName>();
+
+	for (const [messageIndex, message] of conversation.entries()) {
+		if (message.role === "toolResult") originalNames.add(message.toolName);
+		if (message.role !== "assistant") continue;
+		const fromClaude = message.api === CLAUDE_CODE_API && message.provider === CLAUDE_CODE_PROVIDER;
+		for (const call of message.content) {
+			if (call.type !== "toolCall") continue;
+			originalNames.add(call.name);
+			if (seenCallIds.has(call.id)) {
+				names.delete(call.id);
+				continue;
+			}
+			seenCallIds.add(call.id);
+			if (!fromClaude || call.name.startsWith("mcp__")) continue;
+			const mcp = exposed.get(call.name);
+			if (mcp) names.set(call.id, { messageIndex, raw: call.name, mcp });
+		}
+	}
+
+	// Do not make a rewritten label indistinguishable from an existing literal name.
+	for (const [id, name] of names) if (originalNames.has(name.mcp)) names.delete(id);
+	return names;
 }
 
-function getReplayParts(message: Message, harnessToolNames: ReadonlySet<string>): ReplayPart[] {
+function getReplayParts(message: Message, messageIndex: number, names: ReadonlyMap<string, ReplayToolName>): ReplayPart[] {
 	switch (message.role) {
 		case "system":
 			return [];
@@ -44,14 +72,15 @@ function getReplayParts(message: Message, harnessToolNames: ReadonlySet<string>)
 			return message.content.flatMap((block) => {
 				if (block.type === "text") return [`[assistant]\n${block.text}`];
 				if (block.type === "toolCall") {
-					const name = toReplayToolName(block.name, harnessToolNames);
+					const name = names.get(block.id)?.mcp ?? block.name;
 					return [`[tool call ${name}] ${JSON.stringify(block.arguments)}`];
 				}
 				return [];
 			});
 
 		case "toolResult": {
-			const toolName = toReplayToolName(message.toolName, harnessToolNames);
+			const call = names.get(message.toolCallId);
+			const toolName = call && call.messageIndex < messageIndex && call.raw === message.toolName ? call.mcp : message.toolName;
 			const label = message.isError ? `[tool result ${toolName} error]` : `[tool result ${toolName}]`;
 			return getLabelledParts(label, message.content);
 		}
@@ -87,21 +116,22 @@ function toUnlabelledBlocks(content: string | (TextContent | ImageContent)[]): C
 	return content.map((block) => (block.type === "text" ? { type: "text", text: block.text } : toImageBlock(block)));
 }
 
-function toUserContent(conversation: Message[], harnessToolNames: ReadonlySet<string>): ClaudeContentBlock[] {
+function toUserContent(conversation: Message[], tools: Tool[]): ClaudeContentBlock[] {
 	const [first] = conversation;
 	if (conversation.length === 1 && first?.role === "user") return toUnlabelledBlocks(first.content);
 
-	return toContentBlocks(conversation.flatMap((message) => getReplayParts(message, harnessToolNames)));
+	const names = getReplayToolNames(conversation, tools);
+	return toContentBlocks(conversation.flatMap((message, index) => getReplayParts(message, index, names)));
 }
 
 export function toClaudeInput(messages: Message[]): ClaudeInput {
 	const conversation = messages.filter((message) => message.role !== "system");
-	const harnessToolNames = new Set(getDeclaredTools(messages).map((tool) => tool.name));
+	const tools = getCurrentTools(messages);
 
 	return {
 		systemPrompt: getCurrentSystemPrompt(messages),
-		tools: getCurrentTools(messages),
-		userContent: toUserContent(conversation, harnessToolNames),
+		tools,
+		userContent: toUserContent(conversation, tools),
 	};
 }
 

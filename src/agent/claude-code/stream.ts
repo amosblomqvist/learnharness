@@ -166,6 +166,11 @@ function isParsableToolInput(json: string): boolean {
 	}
 }
 
+// Runtime metadata can come from caller-supplied declarations or options.
+function diagnosticIdentifier(value: string | undefined): string {
+	return typeof value === "string" && value.length > 0 && value.length <= 128 && !/[^A-Za-z0-9_.:-]/.test(value) ? value : "unknown";
+}
+
 class ClaudeTurn {
 	private readonly output: AssistantMessage & Pick<LhMessage, "cliContextWindow">;
 	private readonly contentIndexes = new Map<number, number>();
@@ -398,7 +403,7 @@ class ClaudeTurn {
 					if (this.harnessToolNames.has(block.name)) {
 						this.skippedBareCall = true;
 						if (block.name === SEND_TO_USER_TOOL) this.rejectedSendToUser = "bare-name";
-						console.warn(`claude CLI skipped bare harness tool call ${block.name} (session ${this.sessionId ?? "unknown"})`);
+						console.warn(`claude CLI skipped bare harness tool call ${diagnosticIdentifier(block.name)} (session ${diagnosticIdentifier(this.sessionId)})`);
 						return;
 					}
 					this.fail("claude CLI emitted an unsupported native tool call", "error");

@@ -43,8 +43,8 @@ function assistant(content: AssistantMessage["content"]): AssistantMessage {
 	};
 }
 
-function toolResult(toolName: string, content: ToolResultMessage["content"], isError = false): ToolResultMessage {
-	return { role: "toolResult", toolCallId: `${toolName}-1`, toolName, content, isError, timestamp: 0 };
+function toolResult(toolName: string, content: ToolResultMessage["content"], isError = false, toolCallId = `${toolName}-1`): ToolResultMessage {
+	return { role: "toolResult", toolCallId, toolName, content, isError, timestamp: 0 };
 }
 
 test("system prompt joins all system content, then the live sections", () => {
@@ -122,7 +122,7 @@ test("images in user and tool-result content become base64 image blocks", () => 
 			{ type: "text", text: "look" },
 			{ type: "image", data: "AAAA", mimeType: "image/png" },
 		]),
-		assistant([{ type: "toolCall", id: "shot-1", name: "screenshot", arguments: {} }]),
+		assistant([{ type: "toolCall", id: "screenshot-1", name: "screenshot", arguments: {} }]),
 		toolResult("screenshot", [{ type: "image", data: "BBBB", mimeType: "image/jpeg" }]),
 		user("compare"),
 	];
@@ -146,47 +146,99 @@ test("transcript ending on a tool result renders as history with no trailing use
 	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: expected }]);
 });
 
-test("non-harness and already-prefixed tool names stay unchanged in the replay", () => {
+test("a same-name call from a different provider and its result retain their original labels", () => {
 	const messages: Message[] = [
-		system({ content: "p", toolsAdded: [READ_TOOL] }),
-		user("run tools"),
-		assistant([
-			{ type: "toolCall", id: "read-1", name: "read", arguments: { path: "a" } },
-			{ type: "toolCall", id: "other-1", name: "external_tool", arguments: { value: 1 } },
-			{ type: "toolCall", id: "prefixed-1", name: "mcp__learnharness__read", arguments: { path: "b" } },
-		]),
-		toolResult("read", [{ type: "text", text: "A" }]),
-		toolResult("external_tool", [{ type: "text", text: "B" }]),
-		user("next"),
+		system({ toolsAdded: [READ_TOOL] }),
+		user("compare notes"),
+		{ ...assistant([{ type: "toolCall", id: "other-1", name: "read", arguments: { path: "a" } }]), api: "openai-completions", provider: "openai" },
+		toolResult("read", [{ type: "text", text: "A" }], false, "other-1"),
+		assistant([{ type: "toolCall", id: "read-1", name: "read", arguments: { path: "b" } }]),
+		toolResult("read", [{ type: "text", text: "B" }]),
 	];
 	const expected = [
-		"[user]\nrun tools",
-		'[tool call mcp__learnharness__read] {"path":"a"}',
-		'[tool call external_tool] {"value":1}',
+		"[user]\ncompare notes",
+		'[tool call read] {"path":"a"}',
+		"[tool result read]\nA",
 		'[tool call mcp__learnharness__read] {"path":"b"}',
-		"[tool result mcp__learnharness__read]\nA",
-		"[tool result external_tool]\nB",
-		"[user]\nnext",
+		"[tool result mcp__learnharness__read]\nB",
+	].join("\n\n");
+	const canonical = JSON.stringify(messages);
+	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: expected }]);
+	assert.equal(JSON.stringify(messages), canonical);
+});
+
+test("a replay result gets an MCP label only for a preceding call with the same ID and raw name", () => {
+	const messages: Message[] = [
+		system({ toolsAdded: [READ_TOOL, WRITE_TOOL] }),
+		toolResult("read", [{ type: "text", text: "Before the call" }]),
+		assistant([
+			{ type: "toolCall", id: "read-1", name: "read", arguments: {} },
+			{ type: "toolCall", id: "read-2", name: "read", arguments: {} },
+		]),
+		toolResult("write", [{ type: "text", text: "Wrong name" }], false, "read-2"),
+		toolResult("read", [{ type: "text", text: "No call" }], false, "read-3"),
+		toolResult("read", [{ type: "text", text: "Match" }]),
+	];
+	const expected = [
+		"[tool result read]\nBefore the call",
+		"[tool call mcp__learnharness__read] {}",
+		"[tool call mcp__learnharness__read] {}",
+		"[tool result write]\nWrong name",
+		"[tool result read]\nNo call",
+		"[tool result mcp__learnharness__read]\nMatch",
 	].join("\n\n");
 	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: expected }]);
 });
 
-test("declared tools removed later still replay their historical calls with MCP names", () => {
+test("unknown, already-namespaced and colliding tool labels stay as recorded", () => {
+	const prefixed = "mcp__learnharness__read";
 	const messages: Message[] = [
-		system({ content: "p", toolsAdded: [READ_TOOL] }),
-		system({ toolsRemoved: [{ name: "read" }] }),
+		system({ toolsAdded: [READ_TOOL, { ...READ_TOOL, name: prefixed }] }),
+		assistant([
+			{ type: "toolCall", id: "read-1", name: "read", arguments: {} },
+			{ type: "toolCall", id: "unknown-1", name: "unknown_tool", arguments: {} },
+			{ type: "toolCall", id: "external-1", name: "mcp__other__weather", arguments: {} },
+			{ type: "toolCall", id: `${prefixed}-1`, name: prefixed, arguments: {} },
+		]),
+		toolResult("read", [{ type: "text", text: "A" }]),
+		toolResult(prefixed, [{ type: "text", text: "B" }]),
+	];
+	const expected = [
+		"[tool call read] {}",
+		"[tool call unknown_tool] {}",
+		"[tool call mcp__other__weather] {}",
+		`[tool call ${prefixed}] {}`,
+		"[tool result read]\nA",
+		`[tool result ${prefixed}]\nB`,
+	].join("\n\n");
+	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: expected }]);
+});
+
+test("a reused call ID is ambiguous and leaves both calls and the result unchanged", () => {
+	const call = { type: "toolCall" as const, id: "read-1", name: "read", arguments: {} };
+	const messages: Message[] = [system({ toolsAdded: [READ_TOOL] }), assistant([call, { ...call }]), toolResult("read", [])];
+	const expected = "[tool call read] {}\n\n[tool call read] {}\n\n[tool result read]";
+	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: expected }]);
+});
+
+test("a previously declared tool no longer exposed by the new child keeps its original name", () => {
+	const messages: Message[] = [
+		system({ toolsAdded: [READ_TOOL] }),
 		user("open notes.md"),
 		assistant([{ type: "toolCall", id: "read-1", name: "read", arguments: { path: "notes.md" } }]),
 		toolResult("read", [{ type: "text", text: "# Notes" }]),
+		system({ toolsRemoved: [{ name: "read" }] }),
 		user("next"),
 	];
 	const expected = [
 		"[user]\nopen notes.md",
-		'[tool call mcp__learnharness__read] {"path":"notes.md"}',
-		"[tool result mcp__learnharness__read]\n# Notes",
+		'[tool call read] {"path":"notes.md"}',
+		"[tool result read]\n# Notes",
 		"[user]\nnext",
 	].join("\n\n");
-	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: expected }]);
+	const input = toClaudeInput(messages);
+	assert.deepEqual(input.tools, []);
+	assert.deepEqual(input.userContent, [{ type: "text", text: expected }]);
 });
 
 test("thinking blocks are omitted from replay", () => {
