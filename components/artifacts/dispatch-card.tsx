@@ -1,8 +1,8 @@
 "use client";
 
 import { useContext, useEffect, useState } from "react";
-import { CheckIcon, SettingsIcon, XIcon } from "lucide-react";
-import { JobsContext } from "@/components/jobs-context";
+import { CheckIcon, CircleHelpIcon, SettingsIcon, XIcon } from "lucide-react";
+import { JobsContext, SavedDispatchReturnsContext, type DispatchOutcome } from "@/components/jobs-context";
 import { ChatActionsContext } from "@/components/chat";
 import { isModelsRefusal, isProviderKeyRefusal, type DispatchJobStatus, type JobKind } from "@/src/core";
 import { BrailleSpinner } from "@/components/braille-spinner";
@@ -10,14 +10,9 @@ import { BrailleSpinner } from "@/components/braille-spinner";
 /**
  * The dispatch card (contracts.ts "THE ASYNC PROTOCOL" §4): the tool-call
  * box for a background sub-agent. The tool part's output is the FIRE-AND-
- * FORGET ACK (a string) — never the result. Status comes from the page's
- * initial snapshot and then the chat-view jobs feed, matched by toolCallId:
- *
- *   job unknown → "dispatched" pulse (the jobs feed hasn't seen it yet)
- *   running     → live activity card (activity line + elapsed)
- *   done/error  → quiet one-liner ("finished" / "failed") — the artifact
- *                 itself arrives in the steer message right below, so the
- *                 box must not duplicate it.
+ * FORGET ACK (a string) — never the result. The saved return for this tool
+ * call settles the card first. Otherwise, the jobs snapshot/feed provides
+ * live or terminal status. If neither knows, the card is static.
  */
 const KIND_LABEL: Record<JobKind, string> = {
 	research: "Research agent",
@@ -33,12 +28,13 @@ export function showsToolDispatch(part: { state?: string }): boolean {
 
 export function DispatchCard({ toolCallId, kind }: { toolCallId: string; kind: JobKind }) {
 	const jobs = useContext(JobsContext);
-	const job = jobs.find((j) => j.toolCallId === toolCallId) ?? null;
+	const saved = useContext(SavedDispatchReturnsContext).get(toolCallId);
+	const job = jobs.find((j) => j.toolCallId === toolCallId);
 	const label = kind === "plugin" ? job?.plugin?.label || job?.plugin?.toolName || KIND_LABEL.plugin : KIND_LABEL[kind];
 
-	if (!job || job.status === "running") {
-		return <DispatchActivityCard job={job} label={label} />;
-	}
+	if (saved?.kind === kind) return <DispatchStatusLine label={label} outcome={saved.outcome} />;
+	if (!job) return <DispatchStatusLine label={label} />;
+	if (job.status === "running") return <DispatchActivityCard job={job} label={label} />;
 	// BYOK (owner, 2026-09-22): a job refused for missing models is INFO,
 	// not scary-error — gray glyph + "needs model setup" + the deep-link
 	// into the SetupDialog (the same flow the send interception uses).
@@ -51,15 +47,16 @@ export function DispatchCard({ toolCallId, kind }: { toolCallId: string; kind: J
 	if (isProviderKeyRefusal(job.error)) {
 		return <DispatchRefusedCard label={label} line="needs a provider key" button="Add a key" />;
 	}
-	const failed = job.status === "error";
+	return <DispatchStatusLine label={label} outcome={job.status} />;
+}
+
+function DispatchStatusLine({ label, outcome }: { label: string; outcome?: DispatchOutcome }) {
+	const Icon = outcome === "error" ? XIcon : outcome === "done" ? CheckIcon : CircleHelpIcon;
 	return (
-		<div
-			className="flex items-center gap-2 text-xs text-muted-foreground"
-			data-testid="dispatch-settled"
-		>
-			{failed ? <XIcon className="size-3.5 text-error" /> : <CheckIcon className="size-3.5" />}
+		<div className="flex items-center gap-2 text-xs text-muted-foreground" data-testid={outcome ? "dispatch-settled" : "dispatch-unavailable"}>
+			<Icon className={outcome === "error" ? "size-3.5 text-error" : "size-3.5"} />
 			<span className="font-medium uppercase tracking-wide">{label}</span>
-			<span>{failed ? "failed" : "finished"}</span>
+			<span>{outcome === "error" ? "failed" : outcome === "done" ? "finished" : "Status unavailable"}</span>
 		</div>
 	);
 }
@@ -89,8 +86,8 @@ function DispatchRefusedCard({ label, line, button }: { label: string; line: str
 	);
 }
 
-function DispatchActivityCard({ job, label }: { job: DispatchJobStatus | null; label: string }) {
-	const createdAt = job?.createdAt;
+function DispatchActivityCard({ job, label }: { job: DispatchJobStatus; label: string }) {
+	const createdAt = job.createdAt;
 	const createdMs = createdAt ? Date.parse(createdAt) : Number.NaN;
 	// Start the clock after hydration; the initial snapshot can include running jobs.
 	const [now, setNow] = useState<number>();
@@ -117,14 +114,9 @@ function DispatchActivityCard({ job, label }: { job: DispatchJobStatus | null; l
 				{label}
 				{elapsed !== null && <span className="font-normal">· {elapsed}s</span>}
 			</div>
-			{job?.activity && (
+			{job.activity && (
 				<div className="mt-1 truncate text-sm text-muted-foreground" data-testid="dispatch-activity-line">
 					{job.activity}
-				</div>
-			)}
-			{!job && (
-				<div className="mt-1 text-sm text-muted-foreground" data-testid="dispatch-pending">
-					Dispatched…
 				</div>
 			)}
 		</div>

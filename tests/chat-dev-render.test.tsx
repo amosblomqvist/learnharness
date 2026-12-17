@@ -15,7 +15,7 @@ import { DEFAULT_THEME } from "../src/core/themes.ts";
 import { ANTIGRAVITY_TOOL_REQUEST_UNANSWERED } from "../src/core/contracts/antigravity.ts";
 import { messageAnchorId } from "../src/core/session-navigation.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
-import type { JobRecord } from "../src/core/contracts/jobs.ts";
+import { buildAbortSteer, buildJobFailureSteer, buildSubagentSteer, type JobRecord } from "../src/core/contracts/jobs.ts";
 
 // `next dev` server-renders every chat page with React's development build,
 // which seals each useRef object (Object.seal). A property assigned to a ref
@@ -59,6 +59,13 @@ const toolStep = (toolName: string): LhMessage[] => [
 ];
 const stepsInOrder = (html: string) => [...html.matchAll(/data-slot="separator"|data-tool="([^"]+)"|fixture prose (?:before|after)/g)].map(match => match[1] ?? match[0]);
 
+const researchJob: JobRecord = {
+	id: "job-research", kind: "research", chatId: "chat_dev_render", toolCallId: "call-research", status: "running",
+	activity: "checking sources", createdAt: "2026-12-17T00:00:00.000Z", updatedAt: "2026-12-17T00:00:00.000Z",
+};
+const researchFinished = { brief: "A saved result from the worker.", sources: [] };
+const researchFailed = { brief: "Research failed: fixture failure.", sources: [] };
+
 describe("chat server render (React development build)", () => {
 	it("renders an empty teaching chat without throwing", () => {
 		assert.match(renderChat([]), /Dev render/);
@@ -86,8 +93,68 @@ describe("chat server render (React development build)", () => {
 		assert.match(html, /data-testid="dispatch-settled"[^>]*>.*?Demo agent<\/span><span>failed<\/span>/);
 		assert.equal(html.match(/data-testid="dispatch-card"/g)?.length, 1);
 		assert.match(html, /aria-label="Figure agent running"/);
-		assert.doesNotMatch(html, /data-testid="dispatch-pending"|· \d+s/);
+		assert.doesNotMatch(html, /data-testid="dispatch-unavailable"|· \d+s/);
 	});
+
+	for (const [result, status, returnCard] of [
+		[researchFinished, "finished", "research-complete-badge"], [researchFailed, "failed", "research-brief-card"],
+	] as const) {
+		it(`shows ${status} from the saved research return with no matching job`, () => {
+			const html = renderChat([...toolStep("research"), buildSubagentSteer(researchJob, result)]);
+			assert.match(html, new RegExp(`data-testid="dispatch-settled"[^>]*>.*?Research agent</span><span>${status}</span>`));
+			assert.match(html, new RegExp(`data-testid="${returnCard}"`));
+			assert.doesNotMatch(html, /aria-label="Research agent running"|Status unavailable/);
+		});
+	}
+
+	it("uses the exact saved return over a running or contradictory terminal job", () => {
+		for (const [jobStatus, expected, result] of [
+			["running", "finished", researchFinished], ["running", "failed", researchFailed],
+			["done", "failed", researchFailed], ["error", "finished", researchFinished],
+		] as const) {
+			const html = renderChat([...toolStep("research"), buildSubagentSteer(researchJob, result)], [{ ...researchJob, status: jobStatus }]);
+			assert.match(html, new RegExp(`data-testid="dispatch-settled"[^>]*>.*?Research agent</span><span>${expected}</span>`));
+			assert.doesNotMatch(html, /aria-label="Research agent running"|checking sources/);
+		}
+	});
+
+	it("shows a static unknown status with neither a job nor an exact return", () => {
+		for (const notices of [[], [buildSubagentSteer({ ...researchJob, toolCallId: "call-other" }, researchFinished)]]) {
+			const html = renderChat([...toolStep("research"), ...notices]);
+			assert.match(html, /data-testid="dispatch-unavailable"[^>]*>.*?Research agent<\/span><span>Status unavailable<\/span>/);
+			assert.doesNotMatch(html, /aria-label="Research agent running"|data-testid="dispatch-settled"/);
+		}
+	});
+
+	it("doesn't attach a saved return to ambiguous calls in a legacy transcript", () => {
+		const secondCall = toolStep("research").map(message => ({ ...message, id: `${message.id}-second` }));
+		const html = renderChat([...toolStep("research"), ...secondCall, buildSubagentSteer(researchJob, researchFinished)]);
+		assert.match(html, /data-testid="dispatch-unavailable"/);
+		assert.doesNotMatch(html, /data-testid="dispatch-settled"/);
+	});
+
+	it("recovers a plugin dispatch from a saved return without a job record", () => {
+		const toolName = "fixture_worker";
+		const pluginJob: JobRecord = { ...researchJob, kind: "plugin", toolCallId: `call-${toolName}` };
+		const result = { pluginId: "fixture", toolName, input: {}, text: "Checked the sample.", outcome: { id: "fixture-task", status: "succeeded", result: {} } } as const;
+		const step = toolStep(toolName).map(message => message.role === "toolResult" ? { ...message, details: { jobId: pluginJob.id, dispatched: true } } : message);
+		const html = renderChat([...step, buildSubagentSteer(pluginJob, result)]);
+		assert.match(html, /data-testid="dispatch-settled"[^>]*>.*?Plugin worker<\/span><span>finished<\/span>/);
+		assert.equal(html.match(/data-testid="dispatch-settled"/g)?.length, 1);
+		assert.match(html, /data-testid="plugin-worker-result"/);
+	});
+
+	for (const [notice, testId] of [
+		[buildAbortSteer(researchJob), "job-aborted-badge"],
+		[buildJobFailureSteer(researchJob, "Fixture recovery failure"), "job-delivery-failure"],
+	] as const) {
+		it(`shows failed from the saved ${testId} notice without changing the notice`, () => {
+			const html = renderChat([...toolStep("research"), notice]);
+			assert.match(html, /data-testid="dispatch-settled"[^>]*>.*?Research agent<\/span><span>failed<\/span>/);
+			assert.match(html, new RegExp(`data-testid="${testId}"`));
+			assert.doesNotMatch(html, /aria-label="Research agent running"|Status unavailable/);
+		});
+	}
 
 	it("keeps dividers by prose but not between three consecutive plain tool steps", () => {
 		const tools = ["query_sessions", "grep_sessions", "read"];
