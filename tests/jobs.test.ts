@@ -1477,6 +1477,91 @@ describe("persistTurn (native history, Wave B)", () => {
 		assert.equal(record.messages.length, 2);
 		assert.equal((record.messages[1] as { isError: boolean }).isError, true);
 	});
+
+	it("skips ids already in the record and duplicate ids within the new batch, keeping the first occurrence", () => {
+		const chat = chatStore.createChat("Test: persist dedupes stamped ids");
+		trackChat(chat.id);
+		chatStore.saveMessages(chat.id, [
+			{ id: "base_1", role: "user", content: "first", timestamp: 1 } as never,
+			{
+				id: "steer_job_same",
+				role: "custom",
+				customType: "subagent-steer",
+				content: "existing steer",
+				display: true,
+				details: {},
+				timestamp: 100,
+			} as never,
+		]);
+		const stamped = persistTurn(chatStore, chat.id, 0, [
+			{
+				id: "steer_job_same",
+				role: "custom",
+				customType: "subagent-steer",
+				content: "duplicate of record",
+				display: true,
+				details: {},
+				timestamp: 400,
+			} as never,
+			{
+				id: "msg_new_assistant",
+				role: "assistant",
+				content: [{ type: "text", text: "answer" }],
+				api: "openai-completions",
+				provider: "openrouter",
+				model: "test",
+				usage: { input: 3, output: 4, cacheRead: 0, cacheWrite: 0 },
+				stopReason: "stop",
+				timestamp: 2,
+			} as never,
+			{
+				id: "steer_job_new_dup",
+				role: "custom",
+				customType: "subagent-steer",
+				content: "first new steer",
+				display: true,
+				details: {},
+				timestamp: 200,
+			} as never,
+			{
+				id: "steer_job_new_dup",
+				role: "custom",
+				customType: "subagent-steer",
+				content: "second new steer",
+				display: true,
+				details: {},
+				timestamp: 300,
+			} as never,
+			{ id: "", role: "user", content: "unstamped new", timestamp: 3 } as never,
+		], false);
+
+		assert.equal(stamped.length, 3, "record duplicate and repeated new id are dropped");
+		assert.equal(stamped[0]!.id, "msg_new_assistant");
+		assert.equal(stamped[1]!.id, "steer_job_new_dup");
+		assert.equal(stamped[1]!.role, "custom");
+		if (stamped[1]!.role === "custom") assert.equal(stamped[1]!.content, "first new steer", "first occurrence wins");
+		assert.match(stamped[2]!.id, /^msg_/);
+
+		const record = chatStore.getChat(chat.id)!;
+		assert.deepEqual(record.messages.map((m) => m.id), [
+			"base_1",
+			"steer_job_same",
+			"msg_new_assistant",
+			"steer_job_new_dup",
+			stamped[2]!.id,
+		], "record keeps its existing messages, then the unique stamped batch in order");
+		const existing = record.messages[1]!;
+		assert.equal(existing.role, "custom");
+		if (existing.role === "custom") assert.equal(existing.content, "existing steer", "existing record entry untouched");
+		const assistant = record.messages[2]!;
+		assert.equal(assistant.role, "assistant");
+		if (assistant.role === "assistant") {
+			assert.deepEqual(assistant.usage, { input: 3, output: 4, cacheRead: 0, cacheWrite: 0 }, "usage metadata preserved");
+		}
+		const keptSteer = record.messages[3]!;
+		assert.equal(keptSteer.role, "custom");
+		if (keptSteer.role === "custom") assert.equal(keptSteer.content, "first new steer");
+	});
 });
 
 // ─── prompt composition hygiene (the README leak) ─────────────────────────────

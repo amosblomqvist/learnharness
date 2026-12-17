@@ -50,6 +50,10 @@ export class TurnPersistenceError extends Error {
  *   unanswered call; the learner's answer arrives as the real tool
  *   result). Errored question calls DO persist — the model's retry
  *   context.
+ * - Duplicate-id hygiene (issue #1439): concurrent server instances can
+ *   replay the same stamped message. Ids already in the record are
+ *   skipped, and duplicate ids within the new batch keep only their first
+ *   occurrence (order preserved).
  * - Plan blocks: one frozen snapshot per successful plan_init call,
  *   idempotent (persist replays are safe).
  *
@@ -67,6 +71,7 @@ export function persistTurn(
 	try {
 		const record = chatStore.getChat(chatId);
 		if (!record) throw new Error(`Chat not found: ${chatId}`);
+		const seenIds = new Set(record.messages.map((message) => message.id).filter(Boolean));
 		const stamped: LhMessage[] = [];
 		for (const m of turnMessages.slice(baseCount)) {
 			const message = m as LhMessage;
@@ -78,7 +83,10 @@ export function persistTurn(
 			) {
 				continue;
 			}
-			stamped.push(message.id ? message : ({ ...message, id: newMessageId() } as LhMessage));
+			const next = message.id ? message : ({ ...message, id: newMessageId() } as LhMessage);
+			if (seenIds.has(next.id)) continue;
+			seenIds.add(next.id);
+			stamped.push(next);
 		}
 		const tree = record.tree;
 		const blocks = planBlocksFor(record.messages, stamped, tree, [
