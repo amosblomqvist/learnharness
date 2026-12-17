@@ -1,6 +1,18 @@
 /** The native common practice pose fields, shared unchanged by plugin poses. */
 import { Type } from "typebox";
 
+/** Explicit `target: []` is the model saying "no targets" (owner round 12):
+ * the target schema has minItems 1, so both the boundary and display seams
+ * strip the empty array before validation; absent or non-empty targets stay
+ * untouched. */
+export function normalizePracticeProblemTarget(input: unknown): unknown {
+	if (typeof input !== "object" || input === null || Array.isArray(input)) return input;
+	if (!("target" in input)) return input;
+	if (!Array.isArray(input.target) || input.target.length > 0) return input;
+	const { target: _empty, ...rest } = input;
+	return rest;
+}
+
 export const practiceProblemInputSchema = Type.Object({
 	statement: Type.String({
 		description:

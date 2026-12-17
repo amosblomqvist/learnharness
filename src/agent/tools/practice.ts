@@ -15,7 +15,7 @@
  */
 
 import { Type, type Static } from "typebox";
-import { practiceProblemInputSchema } from "../../core/practice-problems.ts";
+import { normalizePracticeProblemTarget, practiceProblemInputSchema } from "../../core/practice-problems.ts";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { resolveTargetId } from "../../core/chains.ts";
 import { readTool } from "./read.ts";
@@ -99,10 +99,7 @@ export function problemTool(
 			// the model saying "no targets" — healed AWAY, so the record's
 			// canonical form is tagged-or-absent, never [].
 			if (!graphNodes) {
-				const bare = (healed as { target?: unknown }).target;
-				return Array.isArray(bare) && bare.length === 0
-					? ({ ...(healed as Record<string, unknown>), target: undefined } as never)
-					: (healed as never);
+				return normalizePracticeProblemTarget(healed) as never;
 			}
 			const target = (healed as { target?: unknown }).target;
 			if (!Array.isArray(target) || target.length === 0) {
