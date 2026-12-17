@@ -26,39 +26,21 @@ test("a single complete top-level TikZ environment without a document gets a com
     assert.equal(source, preamble + environment);
     assert.equal(prepared.split(/\r\n|[\r\n]/).length, source.split(/\r\n|[\r\n]/).length);
   }
-  const nested = String.raw`\begin{tikzpicture}\begin{axis}\addplot{x^2};\end{axis}\end{tikzpicture}`;
+  const nested = String.raw`\begin{tikzpicture}\begin{axis}[xlabel={$x$}]\addplot{x^2};\end{axis}\end{tikzpicture}`;
   assert.equal(prepareTexSource(nested), amsmath + "\\begin{document}" + nested + "\\end{document}");
-  const comments = "% lead\n" + String.raw`\begin{tikzpicture}\end{tikzpicture} % tail` + "\n";
-  assert.equal(prepareTexSource(comments), "% lead\n" + amsmath + "\\begin{document}" + String.raw`\begin{tikzpicture}\end{tikzpicture}` + "\\end{document} % tail\n");
   const declaration = String.raw`\documentclass[12pt]{standalone}`;
   const classed = declaration + "\n" + String.raw`\begin{tikzpicture}\end{tikzpicture}`;
   assert.equal(prepareTexSource(classed), " ".repeat(declaration.length) + "\n" + amsmath + "\\begin{document}" + String.raw`\begin{tikzpicture}\end{tikzpicture}` + "\\end{document}");
 });
 
-test("a healed preamble accepts starred declarations and top-level assignments", () => {
-  const environment = String.raw`\begin{tikzpicture}\node at (0,0) {$\argmax_x f(x)$};\end{tikzpicture}`;
-  for (const preamble of [
-    String.raw`\usepackage{amsmath}\usepackage{tikz}\DeclareMathOperator*{\argmax}{arg\,max}`,
-    String.raw`\usepackage{tikz}\DeclareMathOperator *{\argmax}{arg\,max}`,
-    String.raw`\usepackage{tikz}\newcommand *{\foo}{bar}`,
-    String.raw`\usepackage{tikz}\parindent=0pt`,
-    String.raw`\usepackage{tikz}\parindent = 0pt`,
-    String.raw`\usepackage{tikz}\parindent=0pt plus 2pt`,
-    String.raw`\usepackage{tikz}\parindent=1 true pt`,
-    String.raw`\usepackage{tikz}\parindent=1true pt`,
-    String.raw`\usepackage{tikz}\parindent 0pt`,
-    String.raw`\usepackage{tikz}\dimen0 1pt`,
-    String.raw`\usepackage{tikz}\count0=1`,
-    String.raw`\usepackage{tikz}\skip0=1pt plus \skip1`,
-    String.raw`\usepackage{tikz}\skip0=1pt minus \skip1`,
-    String.raw`\usepackage{tikz}\tikzstyle{vertex}=[circle,draw]`,
-    String.raw`\usepackage{tikz}\tikzstyle {vertex} = [circle,draw]`,
-  ]) {
-    for (const separator of ["", "\n"]) {
-      const source = preamble + separator + environment;
-      assert.equal(prepareTexSource(source), preamble + separator + amsmath + "\\begin{document}" + environment + "\\end{document}");
-    }
-  }
+test("literal preamble and commented-out markers keep their original bytes and line breaks", () => {
+  const preamble = [String.raw`% \begin{document}`, String.raw`\usepackage[fleqn]{amsmath}`,
+    String.raw`\usepackage{tikz} \usetikzlibrary{arrows.meta}`, String.raw`\tikzset{thick/.style={line width=1pt}}`, ""].join("\r\n");
+  const environment = [String.raw`\begin{tikzpicture}[thick]`, String.raw`% \end{tikzpicture}`,
+    String.raw`\draw[-Latex] (0,0)--(1,1);`, String.raw`\end{tikzpicture}`].join("\r\n");
+  const tail = " % " + String.raw`\begin{tikzpicture}` + "\r\n";
+  assert.equal(prepareTexSource(preamble + environment + tail),
+    preamble + amsmath + "\\begin{document}" + environment + "\\end{document}" + tail);
 });
 
 test("unmatched literal brackets in math and text do not hide an environment close", () => {
@@ -67,6 +49,7 @@ test("unmatched literal brackets in math and text do not hide an environment clo
   for (const body of [
     String.raw`\begin{tikzpicture}$f[x$\end{tikzpicture}`,
     String.raw`\begin{tikzcd}x \in [0,1) \arrow[r] & B\end{tikzcd}`,
+    String.raw`\begin{tikzcd}\sin[0,1) \arrow[r] & B\end{tikzcd}`,
     String.raw`\begin{tikzcd}\left[0,1\right) \arrow[r] & B\end{tikzcd}`,
     String.raw`\begin{tikzcd}\bigl[0,1\bigr) & B\end{tikzcd}`,
   ]) {
@@ -91,31 +74,28 @@ test("multiple, malformed, verbatim and primitive top-level blocks are left unch
     String.raw`\begin{figure}\begin{tikzpicture}\end{tikzpicture}\end{figure}`,
     String.raw`\end{document}` + environment,
     String.raw`\def\wrapper{}` + environment,
-    String.raw`\parindent=invalid` + environment,
-    String.raw`\parindent=true` + environment,
-    String.raw`\parindent=false` + environment,
-    String.raw`\parindent=\end{document}` + environment,
-    String.raw`\parindent=\def\foo{bar}` + environment,
-    String.raw`\skip0=1pt plus \verb` + environment,
-    String.raw`\skip0=1pt minus \def\foo{}` + environment,
-    String.raw`\parindent=\newcommand{\foo}{bar}` + environment,
-    String.raw`\usepackage{tikz}=0pt` + environment,
-    String.raw`\usepackage{tikz}=[circle]` + environment,
+    String.raw`\usepackage{tikz} \parindent=0pt` + environment,
+    String.raw`\usepackage{tikz} \textbf{Intro}` + environment,
+    String.raw`\usepackage{tikz} {Intro}` + environment,
     String.raw`\usepackage{tikz} 0pt` + environment,
+    String.raw`\usepackage` + environment,
     String.raw`\begin{tikzpicture}\def\foo{bar}\end{tikzpicture}`,
     String.raw`\begin{tikzpicture}\verb|\end{tikzpicture}|\end{tikzpicture}`,
     String.raw`\begin{verbatim}` + environment + String.raw`\end{verbatim}`,
+    String.raw`\begin{tikzpicture}\begin{verbatim}text\end{verbatim}\end{tikzpicture}`,
     "hello\n" + environment,
     environment + "\ntext",
+    environment + String.raw`\caption{Sketch}`,
     "\\usepackage{tikz\n" + environment,
     String.raw`\begin{tikzpicture}\node {\end{tikzpicture}`,
     String.raw`\begin{tikzpicture}[red\end{tikzpicture}`,
   ]) assert.equal(prepareTexSource(source), source);
 });
 
-test("malformed assignment operands do not hide a literal document marker", () => {
-  const source = String.raw`\parindent=\begin{document}\begin{tikzpicture}\end{tikzpicture}`;
-  assert.equal(prepareTexSource(source), String.raw`\parindent=\usepackage{amsmath}\begin{document}\begin{tikzpicture}\end{tikzpicture}`);
+test("a classed block with trailing content gets only the existing class normalization", () => {
+  const declaration = String.raw`\documentclass{article}`;
+  const body = String.raw`\begin{tikzpicture}\end{tikzpicture}\caption{Sketch}`;
+  assert.equal(prepareTexSource(declaration + "\n" + body), " ".repeat(declaration.length) + "\n" + body);
 });
 
 test("redundant standalone/article class and legacy style declarations are blanked only in the compilation preamble", () => {

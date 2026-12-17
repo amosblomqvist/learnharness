@@ -11,10 +11,13 @@ test("reports the actual TeX error and original source line, without console ins
   assert.equal(texErrorMessage(failure("! Undefined control sequence.\r\nl.4 \\unknowncommand"), source.replaceAll("\n", "\r\n")), texErrorMessage(error, source));
 });
 
-test("a one-line healed source keeps its original line context when TeX echoes the injected wrapper", () => {
+test("bare diagram errors use authored context, not generated wrapper text", () => {
   const source = String.raw`\begin{tikzpicture}\unknowncmd\end{tikzpicture}`;
-  const error = failure("! Undefined control sequence.\nl.2 ...ment}\\begin{tikzpicture}\\unknowncmd");
-  assert.equal(texErrorMessage(error, source), "TeX compilation failed: Undefined control sequence. Line 1: \\begin{tikzpicture}\\unknowncmd\\end{tikzpicture}");
+  const error = "! Undefined control sequence.\nl.2 ";
+  assert.equal(texErrorMessage(failure(error + "\\unknowncmd"), source),
+    "TeX compilation failed: Undefined control sequence. Line 1: " + source);
+  assert.equal(texErrorMessage(failure(error + "\\begin{document}"), source),
+    "TeX compilation failed: Undefined control sequence.");
 });
 
 test("keeps wrapped package diagnostics but omits engine help and unrelated transcript text", () => {

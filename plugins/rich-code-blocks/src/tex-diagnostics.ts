@@ -1,5 +1,3 @@
-import { prepareTexSource } from "./tex-source.ts";
-
 export const TEX_ERROR_BYTES = 2048;
 
 /** Diagnostics cross the worker boundary as bounded plain text, never markup or
@@ -31,16 +29,10 @@ export function texErrorMessage(error: unknown, source: string): string {
     }
     if (details.length < 5 && line.trim() && !/^(See |Type |For |\s*\.\.\.|<)/.test(line)) details.push(line.trim());
   }
-  if (lineNumber !== undefined && lineNumber > 0) {
-    const originalLine = source.split(/\r\n|[\r\n]/)[lineNumber - 1]?.trim();
-    const preparedLine = prepareTexSource(source).split(/\r\n|[\r\n]/)[lineNumber - 1]?.trim();
-    // A one-line healing insertion can appear in TeX's excerpt before the
-    // authored token, so verify the excerpt against the compilation copy while
-    // still reporting the original source line.
-    const agrees = originalLine && preparedLine && excerpt &&
-      preparedLine.replace(/\s+/g, " ").includes(excerpt.replace(/\s+/g, " "));
-    const context = agrees ? ` Line ${lineNumber}: ${originalLine.slice(0, 400)}` : "";
-    return boundTexError(`TeX compilation failed: ${details.join(" ")}${context}`);
-  }
-  return boundTexError(`TeX compilation failed: ${details.join(" ")}`);
+  const originalLine = lineNumber !== undefined && lineNumber > 0 ? source.split(/\r\n|[\r\n]/)[lineNumber - 1]?.trim() : undefined;
+  // A package's own error can report a line in its .sty file. Only attribute
+  // it to saved source when the engine's actual excerpt agrees with that line.
+  const agrees = originalLine && excerpt && originalLine.replace(/\s+/g, " ").includes(excerpt.replace(/\s+/g, " "));
+  const context = agrees ? ` Line ${lineNumber}: ${originalLine.slice(0, 400)}` : "";
+  return boundTexError(`TeX compilation failed: ${details.join(" ")}${context}`);
 }
