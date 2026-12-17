@@ -204,7 +204,7 @@ function liveMarkdown(ui: EditorUi, signal: AbortSignal) {
       if (line.quote) attrs["data-lh-md-quote"] = "";
       if (line.list) attrs["data-lh-md-list"] = "";
       if (line.gap) attrs["data-lh-md-gap"] = line.gap;
-      if (line.list || line.quote) attrs.style = `--lh-md-list-depth:${line.list};--lh-md-quote-depth:${line.quote};--lh-md-item-start:${line.top};--lh-md-item-end:${line.bottom}`;
+      if (line.list || line.quote) attrs.style = `--lh-md-quote-depth:${line.quote};--lh-md-item-start:${line.top};--lh-md-item-end:${line.bottom}`;
       const reveal = at(line.from, line.from + line.prefix) || !!line.heading && at(line.from, line.from + line.text.length);
       if (line.marker && !reveal) attrs["data-lh-md-marker"] = line.marker;
       if (Object.keys(attrs).length) ranges.push(Decoration.line({ attributes: attrs }).range(line.from));

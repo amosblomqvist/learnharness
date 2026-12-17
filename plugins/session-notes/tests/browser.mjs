@@ -464,6 +464,18 @@ try {
   await chord("c", false, ["Copy"]);
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), parity, "rendered selection must copy exact source bytes");
 
+  const flushLists = "Prose before list.\n\n12. Ordered item.\n    - Nested bullet.\n\n- Unordered item.\n\n> - Quoted bullet.";
+  await replaceNote(flushLists);
+  await page.$eval(edit, node => node.blur());
+  await page.waitForFunction(selector => document.querySelectorAll(selector).length === 4, {}, `${edit} [data-lh-md-marker]`);
+  assert.deepEqual(await page.$$eval(`${edit} [data-lh-md-marker]`, lines =>
+    lines.map(line => {
+      const css = getComputedStyle(line);
+      return [line.dataset.lhMdMarker, css.listStylePosition, parseFloat(css.paddingLeft)];
+    })), [
+    ["12", "inside", 0], ["bullet", "inside", 0], ["bullet", "inside", 0], ["bullet", "inside", 16],
+  ], "remove list indentation at all levels without removing quote indentation");
+
   const tall = `Before tall.\n\n\`\`\`text\n${Array.from({ length: 60 }, (_, i) => `Line ${i + 1} of the tall block`).join("\n")}\n\`\`\`\n\nAfter tall.`;
   await replaceNote(tall);
   await codeAndAnchor();
