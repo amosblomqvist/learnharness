@@ -36,7 +36,7 @@ import { ANTIGRAVITY_PROVIDER } from "./contracts/antigravity.ts";
 import type { ModelRole } from "../../config.ts";
 import type { ChatSettings } from "./contracts/chat.ts";
 import { isSearchEngineId, type SearchEngineId } from "./search.ts";
-import { isDictationLanguage, isDictationEngineId, isGroqDictationModel, type DictationEngineId, type DictationLanguage, type GroqDictationModel } from "./dictation.ts";
+import { isDictationLanguage, isDictationEngine, isGroqDictationModel, type DictationEngine, type DictationLanguage, type GroqDictationModel } from "./dictation.ts";
 import { parseFileAccessSettings, type FileAccessSettings } from "./file-access.ts";
 import { COLOR_OVERRIDE_KEYS, isThemeId, type AppearanceColorOverrides } from "./themes.ts";
 import type { KeyAction } from "./keyboard.ts";
@@ -354,7 +354,7 @@ export interface GeneralSettings {
 /** One app-wide dictation preference, shared by every composer. */
 export interface DictationSettings {
 	/** Absent preserves existing Deepgram setups; selection is never inferred from other keys. */
-	engine?: DictationEngineId;
+	engine?: DictationEngine;
 	language?: DictationLanguage;
 	customBaseUrl?: string;
 	customModel?: string;
@@ -363,7 +363,7 @@ export interface DictationSettings {
 
 export function sanitizeDictationSettings(raw: Record<string, unknown>): DictationSettings {
 	const result: DictationSettings = {};
-	if (isDictationEngineId(raw.engine)) result.engine = raw.engine;
+	if (isDictationEngine(raw.engine)) result.engine = raw.engine;
 	if (isDictationLanguage(raw.language)) result.language = raw.language;
 	if (typeof raw.customBaseUrl === "string" && raw.customBaseUrl.length <= 2048) result.customBaseUrl = normalizeBaseUrl(raw.customBaseUrl);
 	if (typeof raw.customModel === "string" && raw.customModel.length <= 256) result.customModel = raw.customModel.trim();

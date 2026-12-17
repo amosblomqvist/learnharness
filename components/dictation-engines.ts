@@ -1,9 +1,19 @@
 "use client";
 
-import { deepgramListenUrl, DICTATION_MAX_PCM_BYTES, DICTATION_ENGINES } from "@/src/core";
+import {
+	deepgramListenUrl, DICTATION_MAX_PCM_BYTES, DICTATION_ENGINES, DICTATION_LANGUAGES,
+	type PluginDictationEngine, type PluginDictationSession,
+} from "@/src/core";
 import type { DictationRunConfig } from "./dictation-preference";
 
 export const DICTATION_KEYLESS = "Dictation needs a Deepgram key";
+/** A plugin engine's start is unbounded work in someone else's code. Generous
+ * enough for a first-use model load, short enough that a hung engine is not
+ * mistaken for listening. */
+export const ENGINE_START_TIMEOUT_MS = 20_000;
+/** A local engine flushes its tail in finish(): a backlog that grows with how
+ * long the learner spoke. Deepgram's 3s network net would cut it short. */
+export const ENGINE_FINISH_TIMEOUT_MS = 60_000;
 export const WARM_TOKEN_TTL_MS = 3 * 60_000;
 export type WarmMinter = { mint: () => Promise<string>; refresh: () => void };
 
@@ -195,8 +205,151 @@ function batchSession(config: DictationRunConfig, events: SessionEvents): Dictat
 	};
 }
 
+export function isPluginDictationSession(value: unknown): value is PluginDictationSession {
+	return !!value && typeof value === "object"
+		&& typeof (value as PluginDictationSession).push === "function"
+		&& typeof (value as PluginDictationSession).finish === "function"
+		&& typeof (value as PluginDictationSession).cancel === "function";
+}
+
+/** Adapter: a plugin engine's transport presented as the host's DictationSession.
+ * The host owns the mic, the meter and the deferred transcript; the engine owns
+ * only prepared PCM -> committed text. Defensive by design: every call into
+ * plugin code is guarded, start and finish have watchdogs, and a failure still
+ * delivers already-finalized words via DictationTransportError. */
+function pluginDictationSession(engine: PluginDictationEngine, config: DictationRunConfig, events: SessionEvents, signal: AbortSignal): DictationSession {
+	const done = completion();
+	const finals: string[] = [];
+	let plugin: PluginDictationSession | null = null;
+	let pending: Int16Array[] = [];
+	let ended = false;
+	let stopping = false;
+	let connecting = false;
+	let startAbort: AbortController | null = null;
+	let startWatch: ReturnType<typeof setTimeout> | undefined;
+	let finishWatch: ReturnType<typeof setTimeout> | undefined;
+	const safeCancel = (session: PluginDictationSession | null) => { try { session?.cancel(); } catch { /* plugin teardown is best effort */ } };
+	function settle(error?: unknown, release = true) {
+		if (ended) return;
+		ended = true;
+		clearTimeout(startWatch); clearTimeout(finishWatch);
+		startAbort?.abort();
+		startAbort = null;
+		const session = plugin; plugin = null;
+		// A session whose finish() resolved has already released what it opened;
+		// cancel() there would be a second teardown the plugin never asked for.
+		if (release) safeCancel(session);
+		pending = [];
+		const text = finals.join(" ");
+		if (error) done.reject(text ? new DictationTransportError(text, error) : error);
+		else done.resolve(text);
+	}
+	function finishPlugin() {
+		if (ended || !plugin) return;
+		stopping = true;
+		clearTimeout(finishWatch);
+		finishWatch = setTimeout(() => settle(new Error(`${engine.label} did not finish`)), ENGINE_FINISH_TIMEOUT_MS);
+		let flushing: Promise<void>;
+		try { flushing = Promise.resolve(plugin.finish()); }
+		catch (error) { flushing = Promise.reject(error); }
+		void flushing.then(() => settle(undefined, false), error => settle(error));
+	}
+	function failStart(error: unknown) { settle(error); }
+	return {
+		result: done.result,
+		connect() {
+			if (ended || connecting) return;
+			connecting = true;
+			const abort = new AbortController();
+			startAbort = abort;
+			const combined = AbortSignal.any([signal, abort.signal]);
+			void (async () => {
+				try {
+					if (ended) return;
+					startWatch = setTimeout(() => failStart(new Error(`${engine.label} did not start`)), ENGINE_START_TIMEOUT_MS);
+					let opened: PluginDictationSession;
+					try {
+						opened = await engine.open({
+							language: config.language,
+							onTranscript: text => { if (!ended && text) finals.push(text); },
+							onError: error => {
+								if (ended) return;
+								settle(error instanceof Error ? error : new Error(`${engine.label} failed`));
+							},
+							onClose: () => { if (!ended) settle(); },
+							signal: combined,
+						});
+					} catch (error) {
+						if (ended) return;
+						throw error instanceof Error ? error : new Error(`${engine.label} could not start`);
+					}
+					if (ended) { safeCancel(opened); return; }
+					if (!isPluginDictationSession(opened)) throw new Error(`${engine.label} did not return a usable session`);
+					clearTimeout(startWatch);
+					plugin = opened;
+					for (const frame of pending) { try { opened.push(frame.buffer.slice(frame.byteOffset, frame.byteOffset + frame.byteLength) as ArrayBuffer); } catch (error) { settle(error); return; } }
+					pending = [];
+					if (stopping) { finishPlugin(); return; }
+					events.ready();
+				} catch (error) {
+					if (!ended) failStart(error);
+				}
+			})();
+		},
+		push(frame) {
+			if (ended || stopping) return;
+			const bytes = frame.buffer.slice(frame.byteOffset, frame.byteOffset + frame.byteLength) as ArrayBuffer;
+			if (plugin) {
+				try { plugin.push(bytes); }
+				catch (error) { settle(error); }
+				return;
+			}
+			pending.push(frame);
+			if (pending.length > 256) pending.shift();
+		},
+		finish() {
+			if (ended || stopping) return;
+			if (!plugin) {
+				// Still opening: the finish budget governs from here, not the start one.
+				stopping = true;
+				clearTimeout(startWatch);
+				finishWatch = setTimeout(() => settle(new Error(`${engine.label} did not finish`)), ENGINE_FINISH_TIMEOUT_MS);
+				return;
+			}
+			finishPlugin();
+		},
+		cancel() {
+			if (ended) return;
+			settle();
+		},
+	};
+}
+
 /** Refuse missing setup before opening the mic. No other engine is tried. */
-export async function startDictationSession(config: DictationRunConfig, events: SessionEvents, signal: AbortSignal): Promise<DictationSession> {
+export async function startDictationSession(
+	config: DictationRunConfig, events: SessionEvents, signal: AbortSignal,
+	pluginEngines: readonly PluginDictationEngine[] = [],
+): Promise<DictationSession> {
+	const builtin = DICTATION_ENGINES.find(engine => engine.id === config.engine);
+	if (!builtin) {
+		const engine = pluginEngines.find(candidate => candidate.id === config.engine);
+		if (!engine) throw new DictationSetupError("Choose a dictation engine in Settings.", "dictation");
+		if (!engine.languages.includes(config.language)) {
+			const label = DICTATION_LANGUAGES.find(item => item.code === config.language)?.label ?? "this language";
+			throw new DictationSetupError(`${engine.label} cannot transcribe ${label}`, "dictation");
+		}
+		// Preparation belongs before the microphone opens, as the plugin
+		// contract promises: a first-use model download is cancellable through
+		// the recording signal and must not time out like a stuck engine.
+		// The start watchdog therefore bounds open(), never ready().
+		if (engine.ready) {
+			const status = await engine.ready(config.language, { signal });
+			if (!status?.ready) {
+				throw new Error(typeof status?.detail === "string" && status.detail ? status.detail : `${engine.label} is not ready`);
+			}
+		}
+		return pluginDictationSession(engine, config, events, signal);
+	}
 	if (config.engine === "deepgram") {
 		// Mint concurrently with mic initialization; the socket remains mic-gated.
 		const token = warmTokens.mint();
