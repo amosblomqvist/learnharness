@@ -248,7 +248,8 @@ async function readDeepSeekJson(response: Response, signal: AbortSignal): Promis
 
 function deepseekAbortError(signal: AbortSignal): Error {
 	const timedOut = signal.reason instanceof DOMException && signal.reason.name === "TimeoutError";
-	return new Error(timedOut ? "DeepSeek search API timed out" : "DeepSeek search API request cancelled");
+	// The tool guard uses AbortError for both Stop and its outer deadline.
+	return new Error(timedOut ? "DeepSeek search API timed out" : "DeepSeek search API request cancelled or timed out");
 }
 
 /** Standalone search uses its own credential; no retries or redirects. */
