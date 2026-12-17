@@ -15,7 +15,7 @@ process.env.LH_DATA_DIR = TMP_DATA;
 
 const { chatStore } = await import("../src/store/chats.ts");
 const { createSideChatService } = await import("../src/server/side-chat.ts");
-const { composeSideChatInstructions } = await import("../src/agent/side-chat.ts");
+const { composeSideChatInstructions, nativeSideLessonHandoff } = await import("../src/agent/side-chat.ts");
 const { subscribe } = await import("../src/core/events.ts");
 const core = await import("../src/core/index.ts");
 import { createFauxCore, fauxAssistantMessage, type AssistantMessage, type ToolCall, type TranscriptContext } from "@earendil-works/pi-ai";
@@ -529,6 +529,29 @@ describe("side lesson document", () => {
 		);
 		assert.equal(hugeBody.length, 1_500);
 		assert.ok(hugeBody.endsWith("…"));
+	});
+
+	it("native side handoff only recalls settled exchanges from other retained steps", () => {
+		const old = assistant([text("Archived lesson")]);
+		const kept = assistant([text("Earlier step")]);
+		const current = assistant([text("This step")]);
+		const at = "2026-11-05T00:00:00Z";
+		const cut = newCompactionMarker("Private summary", { firstKeptMessageId: kept.id, tokensBefore: 1, at });
+		const thread = (source: LhMessage, answer: string): SideChatThread => ({
+			id: source.id, open: true, createdAt: at,
+			anchor: { messageId: source.id, partId: `${source.id}-t0`, blockIndex: 0, blockText: "Passage" },
+			messages: [
+				{ id: "q", role: "user", text: "Why?", at },
+				{ id: "a", role: "assistant", text: answer, at },
+			],
+		});
+		const here = thread(current, "Own answer");
+		const handoff = nativeSideLessonHandoff(
+			[old, kept, newUserMessage("Go on"), current, cut], here, false,
+			[thread(old, "Archived answer"), thread(kept, "Retained answer"), here],
+		);
+		assert.match(handoff.lessonContext ?? "", /<prior_side_questions>[\s\S]*Retained answer/);
+		assert.doesNotMatch(JSON.stringify(handoff), /Archived|Own answer|Private summary/);
 	});
 
 	it("preserves open-assessment spoiler and compaction redaction alongside visual and prior context", () => {

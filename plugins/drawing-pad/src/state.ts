@@ -1,6 +1,6 @@
 import { DEFAULT_DARK_INK_COLOR, DEFAULT_IMAGE_SCALE } from "./settings.ts";
 import type { Reference } from "./reference.ts";
-import { inkSignature, visibleStrokes, type Stroke, type Tool } from "./strokes.ts";
+import { endsInClear, inkSignature, visibleStrokes, type Stroke, type Tool } from "./strokes.ts";
 
 export interface Draft {
   id: number;
@@ -105,9 +105,12 @@ export class Sheets {
   /** Camera movement is not a content edit and cannot invalidate an acceptance. */
   setPan(state: SessionSheet, pan: SessionSheet["pan"]): void { state.pan = pan; this.publish("camera"); }
   undo(state: SessionSheet): void { if (state.draft?.strokes.length) this.update(state, state.draft.strokes.slice(0, -1)); }
-  clear(state: SessionSheet): void { if (state.draft?.strokes.length) this.update(state, []); }
+  /** Clear is an Undo-able history entry. Nothing to clear on an empty history or right after a Clear. */
+  canClear(state: SessionSheet): boolean { return !!state.draft?.strokes.length && !endsInClear(state.draft.strokes); }
+  clear(state: SessionSheet): void { if (this.canClear(state)) this.update(state, [...state.draft!.strokes, { tool: "clear", points: [] }]); }
+  /** A sheet left empty or explicitly cleared is dropped, so reopening captures a fresh reference. */
   dropUntouched(state: SessionSheet): void {
-    if (state.draft && !state.draft.strokes.length) { state.draft = undefined; this.publish("sheet"); }
+    if (state.draft && (!state.draft.strokes.length || endsInClear(state.draft.strokes))) { state.draft = undefined; this.publish("sheet"); }
   }
   signature(state: SessionSheet): string {
     const draft = state.draft;

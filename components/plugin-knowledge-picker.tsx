@@ -8,6 +8,7 @@ import { NodePickerControl } from "@/components/composer-actions";
 import { HostDialog } from "@/components/host-dialog";
 import { InteractionLayerOwner, useInteractionLayer, useInteractionLayers, useOptionalInteractionLayers, type InteractionLayer, type OpeningLease } from "@/components/interaction-layers";
 import { HostContentRootContext, HostRouteLifetimeContext, type HostRouteLifetime } from "./host-content-root";
+import { onRightPanelEntryHidden } from "./right-panel-state";
 
 /** One replaceable selector slot in the shared controller, not a private stack. */
 const PICKER_SLOT = "knowledge-picker";
@@ -16,6 +17,7 @@ interface PickerOrigin {
 	pane: HTMLElement | null;
 	route: HostRouteLifetime | null;
 	owner: InteractionLayer | null;
+	anchor: { current: HTMLButtonElement | null };
 	modal: boolean;
 }
 
@@ -44,7 +46,7 @@ function PanePicker({ origin, openingLease, onClose, children }: {
 	}, [controller, origin, openingLease]);
 	const layer = useInteractionLayer({
 		id: PICKER_LAYER, kind: "view", enabled: true, ownerId: origin.owner?.id ?? null,
-		rootRef: root, portalRef: popup, onClose, focusInitial, openingLease,
+		rootRef: root, portalRef: popup, anchorRef: origin.anchor, onClose, focusInitial, openingLease,
 	});
 	useEffect(() => {
 		if (!layer.isTop || entered.current) return;
@@ -128,7 +130,7 @@ export function PluginKnowledgePicker({ value, onChange, disabled, signal, onErr
 		catch (error) { latest.current.onError(error); }
 	};
 	const show = () => {
-		if (!alive.current || signal.aborted || latest.current.disabled || pending.current) return;
+		if (!alive.current || signal.aborted || latest.current.disabled || pending.current || trigger.current?.closest("[data-right-panel][hidden], [data-right-panel-entry][hidden]")) return;
 		if (!controller) { latest.current.onError(new Error("Interaction layers require InteractionLayersProvider in AppShell (or the test fixture)")); return; }
 		// React portals originate at the global widget host. Resolve actual DOM
 		// ownership at invocation instead of inheriting that root's context.
@@ -146,7 +148,7 @@ export function PluginKnowledgePicker({ value, onChange, disabled, signal, onErr
 		}
 		// Global dialogs own their own lifetime; the unrelated page behind a
 		// modal may navigate without expiring its still-live picker.
-		const source: PickerOrigin = { pane, route: modal ? null : route, owner: invocationOwner, modal };
+		const source: PickerOrigin = { pane, route: modal ? null : route, owner: invocationOwner, anchor: trigger, modal };
 		const owner: OpeningLease | null = controller.reserveOpening(PICKER_SLOT, { opener: trigger.current, onRevoke: () => {
 			if (lease.current !== owner) return;
 			cancelLoad(); detachOriginAbort.current?.(); detachOriginAbort.current = null;
@@ -158,7 +160,8 @@ export function PluginKnowledgePicker({ value, onChange, disabled, signal, onErr
 		origin.current = source;
 		const abortOrigin = () => { close(); };
 		source.route?.signal.addEventListener("abort", abortOrigin, { once: true });
-		detachOriginAbort.current = () => source.route?.signal.removeEventListener("abort", abortOrigin);
+		const detachPanel = onRightPanelEntryHidden(trigger.current, close);
+		detachOriginAbort.current = () => { source.route?.signal.removeEventListener("abort", abortOrigin); detachPanel?.(); };
 		lease.current = owner;
 		if (graphCache.current) { promote(); return; }
 		const request = new AbortController();
