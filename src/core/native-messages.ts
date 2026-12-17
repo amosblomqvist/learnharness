@@ -562,6 +562,33 @@ export function activeProblemOccurrenceOf(messages: readonly LhMessage[]): Plugi
 	return activeProblemCallOf(messages)?.occurrence ?? null;
 }
 
+/** Assistant message ids strictly before the active problem's pose message.
+ *  Returns null when no problem is active (whole transcript is settled) and
+ *  an empty Set if the active occurrence cannot be located (fail-closed). */
+export function settledPracticeMessageIds(
+	messages: readonly LhMessage[],
+	activeOccurrence: PluginSubmissionOccurrence | null,
+): ReadonlySet<string> | null {
+	if (!activeOccurrence) return null;
+	const cutoff = messages.findLastIndex(
+		(m) => (m as { role?: string }).role === "assistant" && m.id === activeOccurrence.messageId,
+	);
+	if (cutoff < 0) return new Set<string>();
+	const settled = new Set<string>();
+	for (let i = 0; i < cutoff; i++) {
+		const m = messages[i]!;
+		if (
+			(m as { role?: string }).role === "assistant" &&
+			typeof m.id === "string" &&
+			m.id.length > 0 &&
+			m.id !== activeOccurrence.messageId
+		) {
+			settled.add(m.id);
+		}
+	}
+	return settled;
+}
+
 function activeProblemCallOf(messages: readonly LhMessage[], includeBlocked = false): { occurrence: PluginSubmissionOccurrence; input: unknown; pluginProblem?: PluginProblemSnapshot } | null {
 	// HONEST ACTIVATION (owner ruling, 2026-10-05 — the BKT incident):
 	// calls count only through their RESULTS — a problem activates on its

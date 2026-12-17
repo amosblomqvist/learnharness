@@ -15,7 +15,7 @@ import { findSurfaceBoundary } from "./plugin-surface-targets";
 import { RightPanelRegion, RightPanelRevealButton } from "./right-panel";
 import { NATIVE_SIDE_PANEL, NATIVE_SIDE_PANEL_IDENTITY, rightPanelOrigin } from "./right-panel-state";
 import { scheduleOpeningSubmission } from "./plugin-submission-opening";
-import { activeProblemOccurrenceOf, nativeSubmissionDraftKey, buildAnswer, toClientQuestion, type PluginSubmission, type PluginSubmissionTarget, type QuestionData } from "@/src/core";
+import { activeProblemOccurrenceOf, nativeSubmissionDraftKey, buildAnswer, settledPracticeMessageIds, toClientQuestion, type PluginSubmission, type PluginSubmissionTarget, type QuestionData } from "@/src/core";
 import { validatePluginBuiltinSubmissionAnswer } from "@/src/core";
 import { visibleQueuedSteers } from "@/components/session-core";
 import { SetupDialog } from "@/components/setup-dialog";
@@ -98,7 +98,8 @@ import { CitationActionsContext, type CitationActions } from "@/components/citat
 import { CitationCommentPopover } from "@/components/citation-comment-popover";
 import { revealCitationSource } from "@/components/citation-source";
 import { createSideQuestionActions, SideThreadBody, SideThreadPanel, SideThreadPopover } from "@/components/side-thread";
-import { useSideThread, type SideThreadOpenArgs } from "@/components/use-side-thread";
+import { useSideThread, buildPluginSideChatOpenArgs, type SideThreadOpenArgs } from "@/components/use-side-thread";
+import { useInlineDecoratorEvents } from "@/components/inline-decorator-events";
 import { useRouter } from "next/navigation";
 import { PracticeDock } from "@/components/practice-dock";
 import { PluginProblemDockContent, type PluginProblemDockProps } from "./plugin-problem-dock";
@@ -110,7 +111,7 @@ import { GraphContextCard, type GraphContextData } from "@/components/graph-cont
 import { TopBar } from "@/components/top-bar";
 import { PluginSessionTopBarActions } from "@/components/plugin-chrome";
 import { usePluginShortcutPage } from "@/components/plugin-shortcuts";
-import { createPluginSessionActionContext, type PluginPageActionContext, type PluginSessionViewInput } from "@/src/core";
+import { createPluginSessionActionContext, type PluginPageActionContext, type PluginInlineDecoratorScope, type PluginOpenSideChatOptions, type PluginSessionViewInput } from "@/src/core";
 import type { SessionInputViewReader, SessionViewTargets, NativeQuestionViewState, ViewReaderRef } from "./session-view-readers";
 import type { DispatchJobStatus, Phase3, QuestionAnswerData, QuestionFormDraft, TurnUsage, SessionPricing } from "@/src/core";
 import { isSubagentSteer, newestLearnerTurnFrom } from "./transcript-rows";
@@ -337,6 +338,7 @@ export function Chat({
 	const surfaceTarget = usePageSurfaceBoundary({ active: pathname === `/chat/${encodeURIComponent(chatId)}`, viewKey: chatId, bodyRef: sessionFindScopeRef, frameRef: pageFrameRef, panelRef: rightPanelRef,
 		panelView: ["session", chatId], readSessionPanel: () => panelContextReader.current?.() });
 	const { manager: pluginManager, snapshot: pluginSnapshot } = usePlugins();
+	useInlineDecoratorEvents(pageFrameRef, pluginManager, controller);
 	const [, submissionChanged] = useState(0);
 	const [preparationError, setPreparationError] = useState<string>();
 	const [submissionRunner] = useState(() => new PluginSubmissionRunner(() => submissionChanged(n => n + 1)));
@@ -1171,21 +1173,34 @@ export function Chat({
 		if (isInteractionScopeEligible(input, controller)) input?.focus({ preventScroll: true });
 		return true;
 	}, [surfaceTarget, controller]);
-	const openSideThread = useCallback((args: SideThreadOpenArgs) => {
+	const openSideThread = useCallback((args: SideThreadOpenArgs): boolean => {
+		const source = args.sourceMessageId ?? args.passage?.sourceMessageId ?? (args.questionCallId ? nativeMessages.find((message) => message.role === "assistant" &&
+			message.content.some((block) => block.type === "toolCall" && block.id === args.questionCallId))?.id : undefined);
+		const targetSegmentId = sideSegmentId(nativeMessages, source);
+		if (!targetSegmentId) return false;
 		revealDockedSideThread();
 		const navigation = ++sideNavigation.current;
 		const current = sideThread.state;
 		// An explicit floating opening supersedes a still-pending restored dock.
 		// Never let its delayed read retarget the newly chosen conversation.
 		if (current?.mode !== "panel") findSurfaceBoundary(surfaceTarget)?.rightPanel?.forgetIntent(NATIVE_SIDE_PANEL_IDENTITY);
-		const source = args.sourceMessageId ?? args.passage?.sourceMessageId ?? (args.questionCallId ? nativeMessages.find((message) => message.role === "assistant" &&
-			message.content.some((block) => block.type === "toolCall" && block.id === args.questionCallId))?.id : undefined);
-		if (current && current.segmentId !== sideSegmentId(nativeMessages, source) && recording.active && recording.destinationId === `side:${current.threadId}`) {
+		if (current && current.segmentId !== targetSegmentId && recording.active && recording.destinationId === `side:${current.threadId}`) {
 			void recording.finishFor(`side:${current.threadId}`).then(() => {
 				if (navigation === sideNavigation.current) sideThread.open(args);
 			}, () => {});
 		} else sideThread.open(args);
+		return true;
 	}, [nativeMessages, recording.active, recording.destinationId, recording.finishFor, sideThread.open, sideThread.state, revealDockedSideThread, surfaceTarget]);
+	const openPluginSideChatRef = useRef<(options?: PluginOpenSideChatOptions) => boolean>(() => false);
+	openPluginSideChatRef.current = (options?: PluginOpenSideChatOptions) => {
+		const args = buildPluginSideChatOpenArgs(nativeMessages, options);
+		if (!args) return false;
+		return openSideThread(args);
+	};
+	useLayoutEffect(
+		() => pluginManager?.registerSessionSideChat(`/chat/${encodeURIComponent(chatId)}`, (options) => openPluginSideChatRef.current(options)),
+		[pluginManager, chatId],
+	);
 	const goToCurrentSideStep = sideThread.state && sideThread.currentSegmentId && sideThread.state.segmentId !== sideThread.currentSegmentId
 		? () => openSideThread({ sourceMessageId: sideThread.currentSegmentId!, anchor: sideThread.state!.anchor }) : undefined;
 	const sideDictationFor = (id: string) => {
@@ -1853,6 +1868,15 @@ export function Chat({
 	panelContextReader.current = captureActionContext;
 	usePluginShortcutPage(`/chat/${encodeURIComponent(chatId)}`, captureActionContext);
 
+	const settledPracticeIds = useMemo<ReadonlySet<string> | null>(() => {
+		if (kind !== "practice" || !activeProblem) return null;
+		if (!activeProblemOccurrence) return new Set<string>();
+		return settledPracticeMessageIds(nativeMessages, activeProblemOccurrence);
+	}, [kind, activeProblem, activeProblemOccurrence, nativeMessages]);
+	const sideThreadDecorationScope: PluginInlineDecoratorScope = kind === "practice"
+		? (activeProblem ? "practice:prompt" : "practice:settled")
+		: (pending || pluginOwnsDock ? "teaching:prompt" : "teaching:settled");
+
 	const renderAssistantParts = (m: LhViewMessage, mi: number) => {
 		const entries = sideEntries.get(m.id);
 		// A phase flip within the group replaces that step's plain hairline.
@@ -1874,9 +1898,12 @@ export function Chat({
 				case "text": {
 					const sourceId = textPartMessageId(part.id);
 					const jumpId = sourceTextJumpId(part, sourceTextParts);
+					const textDecorationScope: PluginInlineDecoratorScope = kind === "practice"
+						? (settledPracticeIds && (!sourceId || !settledPracticeIds.has(sourceId)) ? "practice:prompt" : "practice:settled")
+						: "teaching:settled";
 					return rendered(
 						<div key={part.id || pi} id={jumpId ? messageAnchorId(jumpId) : undefined} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
-							<MessageResponse streaming={streamingMarkdown}>{part.text}</MessageResponse>
+							<MessageResponse streaming={streamingMarkdown} decorationScope={textDecorationScope}>{part.text}</MessageResponse>
 						</div>, part.text?.trim() ? "visible" : "plain-tool",
 					);
 				}
@@ -2415,6 +2442,7 @@ export function Chat({
 					<SideThreadPopover
 						state={sideThread.state}
 						chatId={chatId}
+						decorationScope={sideThreadDecorationScope}
 						draft={sideThread.draftFor(sideThread.state.threadId)}
 						readDraft={sideThread.draftFor.bind(null, sideThread.state.threadId)}
 						dictation={sideDictationFor(sideThread.state.threadId)}
@@ -2472,6 +2500,7 @@ export function Chat({
 						key={sideThread.state.threadId}
 						state={sideThread.state}
 						chatId={chatId}
+						decorationScope={sideThreadDecorationScope}
 						draft={sideThread.draftFor(sideThread.state.threadId)}
 						readDraft={sideThread.draftFor.bind(null, sideThread.state.threadId)}
 						dictation={sideDictationFor(sideThread.state.threadId)}

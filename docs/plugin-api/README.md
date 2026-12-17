@@ -109,6 +109,11 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginInferenceOptions](plugins.md#plugininferenceoptions) | `plugins` |
 | [PluginInferenceRequest](plugins.md#plugininferencerequest) | `plugins` |
 | [PluginInfo](plugins.md#plugininfo) | `plugins` |
+| [PluginInlineDecorationRange](plugins.md#plugininlinedecorationrange) | `plugins` |
+| [PluginInlineDecorator](plugins.md#plugininlinedecorator) | `plugins` |
+| [PluginInlineDecoratorEvent](plugins.md#plugininlinedecoratorevent) | `plugins` |
+| [PluginInlineDecoratorMatchContext](plugins.md#plugininlinedecoratormatchcontext) | `plugins` |
+| [PluginInlineDecoratorScope](plugins.md#plugininlinedecoratorscope) | `plugins` |
 | [PluginInputProps](plugin-ui.md#plugininputprops) | `plugin-ui` |
 | [PluginInstructions](plugins.md#plugininstructions) | `plugins` |
 | [PluginKnowledgePickerProps](plugin-ui.md#pluginknowledgepickerprops) | `plugin-ui` |
@@ -122,6 +127,7 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginModelValue](plugin-ui.md#pluginmodelvalue) | `plugin-ui` |
 | [PluginNativeQuestionViewDraft](plugin-view-context.md#pluginnativequestionviewdraft) | `plugin-view-context` |
 | [PluginNotification](plugins.md#pluginnotification) | `plugins` |
+| [PluginOpenSideChatOptions](plugins.md#pluginopensidechatoptions) | `plugins` |
 | [PluginOptionListProps](plugin-ui.md#pluginoptionlistprops) | `plugin-ui` |
 | [PluginPageActionContext](plugins.md#pluginpageactioncontext) | `plugins` |
 | [PluginPendingInput](plugin-agents.md#pluginpendinginput) | `plugin-agents` |
@@ -287,4 +293,4 @@ These are reachable through public data, event, inheritance or helper-type relat
 
 Standard JavaScript/DOM types (`Promise`, `AbortSignal`, `File`, `HTMLElement`, and utility types) use their standard contracts. Pi model/messages/tools and TypeBox schemas use the exact peer versions declared by the bundled SDK's `package.json`. Supply those peers when typechecking; they are development types, not permission to import private LearnHarness runtime modules.
 
-Coverage: **171 public types**, **57 supporting declarations**, **1047 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.
+Coverage: **177 public types**, **57 supporting declarations**, **1070 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.

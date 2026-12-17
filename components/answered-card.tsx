@@ -186,13 +186,13 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 					))}
 			</div>
 			<div ref={questionTextRef} className="mb-3 font-medium">
-				<ToolContentResponse>{answer.questionText}</ToolContentResponse>
+				<ToolContentResponse decorationScope="teaching:settled">{answer.questionText}</ToolContentResponse>
 			</div>
 			{parsedDetails && (
 				// The details line, same paint as the pending dock (owner,
 				// 2026-10-12): full markdown, LaTeX included.
 				<div ref={detailsRef} className="mb-3 text-sm text-muted-foreground">
-					<ToolContentResponse>{parsedDetails}</ToolContentResponse>
+					<ToolContentResponse decorationScope="teaching:settled">{parsedDetails}</ToolContentResponse>
 				</div>
 			)}
 			</div>
@@ -287,7 +287,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 							<span className="font-medium text-muted-foreground">Why: </span>
 							{/* Keep the first paragraph beside the label, not every paragraph:
 							   later paragraphs must retain their recovered document structure. */}
-							<ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{answer.explanation}</ToolContentResponse>
+							<ToolContentResponse decorationScope="teaching:settled" className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{answer.explanation}</ToolContentResponse>
 						</div>
 					)}
 				</div>
@@ -299,7 +299,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 			{isExplain && answer.committed && (
 				<div className="mt-3 rounded-lg bg-muted py-2 text-sm text-muted-foreground">
 					<span className="font-medium text-foreground">The answer: </span>
-					<ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{answer.committed}</ToolContentResponse>
+					<ToolContentResponse decorationScope="teaching:settled" className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{answer.committed}</ToolContentResponse>
 				</div>
 			)}
 		</div>
