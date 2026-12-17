@@ -51,7 +51,7 @@ function run(callback: () => void | Promise<void>, report: (error: unknown) => v
 export function PluginComposer({ value, onChange, onSend, busy = false, onStop, canSend, placeholder = "Message…", autoFocus, onError = reportDefault }: PluginComposerProps & Extra) {
 	return <Composer value={value} onChange={(next) => run(() => onChange(next), onError)} onSend={() => run(onSend, onError)}
 		onStop={() => run(() => onStop?.(), onError)} busy={busy} canSend={canSend ?? value.trim().length > 0}
-		placeholder={placeholder} autoFocus={autoFocus} defaultDropTarget={false} fileInsertion={false} />;
+		placeholder={placeholder} autoFocus={autoFocus} defaultDropTarget={false} fileInsertion={false} clipboard={false} />;
 }
 
 export function PluginDictation({ onTranscript, disabled, onError = reportDefault, actionRef, signal }: PluginDictationProps & Extra & { actionRef?: RefObject<Dictation | null> }) {
@@ -92,7 +92,11 @@ export function PluginStandardComposer({ composer, model, thinking, dictation: d
 	return <div ref={root} data-plugin-standard-composer="">
 		<div className="overflow-hidden rounded-2xl border bg-card shadow-lg">
 			<PluginComposer {...composer} canSend={composer.canSend ?? (composer.value.trim().length > 0 || dictation.active)}
-				onSend={async () => { await dictation.finish(); await latest.current.composer.onSend(); }} onError={onError} />
+				onSend={async () => {
+					try { await dictation.finish(); }
+					catch { return; } // Dictation control owns the error, not plugin callback reporting.
+					await latest.current.composer.onSend();
+				}} onError={onError} />
 		</div>
 		{/* Like the native dock, controls sit below the text-only shell. */}
 		<div className="flex items-center gap-1.5 px-3 pt-2 font-ui text-xs text-muted-foreground">

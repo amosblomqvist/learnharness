@@ -8,12 +8,12 @@ import type { ChatStore } from "../../core/ports.ts";
 /**
  * show_image (issue #363): put one of the learner's image files into the
  * lesson as-is — the instant, model-free twin of `visual` with an image.
- * Teacher only, always on like the learner-filesystem set.
+ * Teaching and practice, always on when the snapshot port is available.
  *
  * The picture lands in the record only (`details` → the tool part's
- * output → ImageCard). The teacher's result is ONE text line (owner
+ * output → ImageCard). The agent's result is ONE text line (owner
  * decision): the image is never re-sent on later turns; read is how the
- * teacher looks at it.
+ * agent looks at it.
  */
 
 const showImageInput = Type.Object({
@@ -21,14 +21,17 @@ const showImageInput = Type.Object({
 	caption: Type.Optional(Type.String({ description: "One short line shown under the image" })),
 });
 
-export function createShowImageTool(ctx: { chatId: string; chatStore: Pick<ChatStore, "saveImageSnapshot"> }): AgentTool<typeof showImageInput> {
+export function createShowImageTool(ctx: { chatId: string; chatStore: Pick<ChatStore, "saveImageSnapshot">; canAnnotate?: boolean }): AgentTool<typeof showImageInput> {
+	const canAnnotate = ctx.canAnnotate ?? true;
 	return {
 		name: "show_image",
 		label: "show_image",
 		description:
 			"Show one of the learner's image files (jpg, png, gif, webp, bmp) in the lesson as-is, with an optional caption. " +
 			"Instant. The result only confirms what was shown — the image is not sent back to you; use read to look at it. " +
-			"To draw marks on the image, call visual with its path instead. Visual results display automatically: do not repeat a newly delivered result. " +
+			(canAnnotate
+				? "To draw marks on the image, call visual with its path instead. Visual results display automatically: do not repeat a newly delivered result. "
+				: "") +
 			"Show a picture again only when resurfacing it meaningfully helps the current explanation. Local paths follow File access settings; use ls to discover allowed folders.",
 		parameters: showImageInput,
 		execute: serverExecute("show_image", showImageInput, async ({ path, caption }, { signal }): Promise<ImageFileResult> => {

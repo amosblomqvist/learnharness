@@ -5,11 +5,13 @@ import { it } from "node:test";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
-import { code, type HighlightResult } from "@streamdown/code";
+import { code as nativeCode } from "@streamdown/code";
+import { uncachedMarkdownCode } from "../components/code-highlighting.ts";
+import type { PluginUi } from "../src/core/plugin-ui.ts";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
 import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime.js";
 import { HostMarkdown } from "../components/host-markdown.tsx";
-import { PassiveMarkdown } from "../components/passive-markdown.tsx";
+import { CatalogReadmeMarkdown, PassiveMarkdown } from "../components/passive-markdown.tsx";
 import { MessageResponse } from "../components/ai-elements/message.tsx";
 import { MermaidError } from "../components/mermaid-error.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
@@ -24,6 +26,7 @@ const noControls = (container: ParentNode) => {
 	assert.equal(container.querySelector("button, details, summary, input, select, textarea, [role='button'], [data-streamdown='link-safety-modal']"), null, "display-only means controls never mount, not CSS-hidden controls");
 	assert.equal(container.querySelector("[data-testid='md-copy'], [data-testid='md-mermaid-expand'], [data-plugin-renderer], [data-streamdown='code-block-actions']"), null);
 };
+type HighlightResult = NonNullable<ReturnType<typeof uncachedMarkdownCode.highlight>>;
 function highlighted(content: string): HighlightResult {
 	return { tokens: [[{ content, offset: 0, color: "#aabbcc" }]], fg: "#eeeeee", bg: "#111111" };
 }
@@ -41,6 +44,10 @@ async function fixture(frontend?: PluginFrontendModule) {
 	};
 	const saved = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
 	Object.assign(globalThis, globals);
+	// Linkedom's Window otherwise falls through to Node's process-wide
+	// experimental localStorage rather than a browser profile.
+	saved.set("localStorage", Object.getOwnPropertyDescriptor(dom.window, "localStorage"));
+	Object.defineProperty(dom.window, "localStorage", { configurable: true, value: { getItem: () => null, setItem: () => {} } });
 	const restoreModal = installModalDom(dom);
 	const errors: string[] = [], originalError = console.error;
 	console.error = (...args) => { errors.push(args.map(String).join(" ")); };
@@ -197,35 +204,41 @@ it("synchronous diagram updates replace prior SVG output immediately without sta
 });
 
 it("passive document code stays independent of asynchronous session highlighting", async t => {
-	const callbacks = new Map<string, (result: HighlightResult) => void>();
-	t.mock.method(code, "highlight", (options: Parameters<typeof code.highlight>[0], callback?: (result: HighlightResult) => void) => { if (callback) callbacks.set(options.code, callback); return null; });
+	const calls: string[] = [];
+	t.mock.method(nativeCode, "highlight", ({ code }: Parameters<typeof nativeCode.highlight>[0], callback?: Parameters<typeof nativeCode.highlight>[1]) => {
+		calls.push(code);
+		queueMicrotask(() => callback?.({ tokens: [[{ content: code, offset: 0, color: "#aabbcc" }]], fg: "#eeeeee", bg: "#111111", themeName: "fixture" }));
+		return null;
+	});
+	t.mock.method(uncachedMarkdownCode, "highlight", () => assert.fail("native and passive Markdown must not use the private adapter"));
 	const remoteSource = "const count = 42;";
 	const sessionSource = "const count = 17;";
 	const fenced = (value: string) => `\`\`\`js\n${value}\n\`\`\``;
 	const f = await fixture();
 	try {
-		await f.render(<><div id="remote"><PassiveMarkdown markdown={fenced(remoteSource)} /></div><div id="session"><HostMarkdown text={fenced(sessionSource)} /></div></>);
-		assert.ok(callbacks.has(sessionSource), "session highlighting still loads");
-		assert.equal(callbacks.has(remoteSource), false, "passive code never enters the shared highlighter");
+		await f.render(<>
+			<div id="remote"><PassiveMarkdown markdown={fenced(remoteSource)} /></div>
+			<div id="readme"><CatalogReadmeMarkdown markdown={fenced(remoteSource)} baseHref="https://example.invalid/readme" imageHref={() => undefined} /></div>
+			<div id="session"><MessageResponse mode="static">{fenced(sessionSource)}</MessageResponse></div>
+		</>);
+		assert.deepEqual(calls, [sessionSource], "session highlighting runs, passive code never enters either renderer");
 		const rendered = (id: string) => document.querySelector(`#${id} [data-streamdown='code-block-body'] pre code`)?.textContent?.trim();
 		assert.equal(rendered("remote"), remoteSource);
 		assert.equal(rendered("session"), sessionSource);
-		await act(async () => callbacks.get(sessionSource)!(highlighted(sessionSource)));
-		assert.equal(rendered("remote"), remoteSource);
-		assert.equal(rendered("session"), sessionSource);
 		assert.ok(document.querySelector('#session pre code [style*="#aabbcc"]'), "the asynchronous tokens reached the session");
-		assert.equal(document.querySelector('#remote pre code [style*="#aabbcc"]'), null);
-		assert.equal(callbacks.has(remoteSource), false);
+		assert.equal(rendered("readme"), remoteSource);
+		assert.equal(document.querySelector('#remote pre code [style*="#aabbcc"], #readme pre code [style*="#aabbcc"]'), null);
 	} finally { await f.close(); }
 });
 
-it("shared asynchronous highlighting paints current tokens, never callbacks from retired snapshots", async t => {
+it("HostMarkdown uses only the private adapter and never paints callbacks from retired snapshots", async t => {
+	t.mock.method(nativeCode, "highlight", () => assert.fail("HostMarkdown must not use the native cache"));
 	const callbacks = new Map<string, (result: HighlightResult) => void>();
-	t.mock.method(code, "highlight", (options: Parameters<typeof code.highlight>[0], callback?: (result: HighlightResult) => void) => { if (callback) callbacks.set(options.code, callback); return null; });
+	t.mock.method(uncachedMarkdownCode, "highlight", (options: Parameters<typeof uncachedMarkdownCode.highlight>[0], callback?: (result: HighlightResult) => void) => { if (callback) callbacks.set(options.code, callback); return null; });
 	const f = await fixture();
 	try {
 		await f.render(<HostMarkdown text={"```js\nold_code\n```"} />);
-		assert.ok(callbacks.has("old_code"), "the actual CodeBlock loads the shared code plugin");
+		assert.ok(callbacks.has("old_code"), "the actual CodeBlock loads the private code plugin");
 		await f.render(<HostMarkdown text={"```js\nnew_code\n```"} />);
 		assert.ok(callbacks.has("new_code"));
 		await act(async () => callbacks.get("new_code")!(highlighted("Highlighted current source")));
@@ -235,5 +248,31 @@ it("shared asynchronous highlighting paints current tokens, never callbacks from
 		await f.render(<p>Disposed</p>);
 		await act(async () => callbacks.get("new_code")!(highlighted("Late disposed source")));
 		assert.equal(document.querySelector("#root")?.textContent, "Disposed"); noControls(document);
+	} finally { await f.close(); }
+});
+
+it("ctx.ui colors the same source as native code fences in both themes without taking over its DOM", async () => {
+	const text = "const answer = 42; // 🎨";
+	let ui!: PluginUi, activation!: AbortSignal;
+	const f = await fixture({ activate(ctx) { ui = ctx.ui; activation = ctx.signal; } });
+	try {
+		// Warm each independent adapter so the assertion isn't timed against
+		// cold grammar compilation or a browser's paint scheduling.
+		await new Promise(resolve => {
+			const ready = nativeCode.highlight({ code: text, language: "js", themes: nativeCode.getThemes() }, resolve);
+			if (ready) resolve(ready);
+		});
+		await new Promise(resolve => uncachedMarkdownCode.highlight({ code: text, language: "js", themes: uncachedMarkdownCode.getThemes() }, resolve));
+		await f.render(<><section id="native"><MessageResponse mode="static">{`\`\`\`js\n${text}\n\`\`\``}</MessageResponse></section><div id="editor" contentEditable suppressContentEditableWarning>{text}</div></>);
+		const editor = document.querySelector("#editor")!;
+		const original = editor.firstChild;
+		const result = await ui.highlightCode({ text, language: " JS " }, { signal: activation });
+		assert.equal(result.status, "highlighted");
+		const spans = [...document.querySelectorAll<HTMLElement>("#native pre code span span")];
+		assert.deepEqual(spans.map(span => ({ content: span.textContent, light: span.style.getPropertyValue("--sdm-c"), dark: span.style.getPropertyValue("--shiki-dark") })),
+			result.ranges.map(({ from, to, light, dark }) => ({ content: text.slice(from, to), light, dark })));
+		assert.ok(result.ranges.some(({ light, dark }) => light === "#D73A49" && dark === "#F97583"));
+		assert.equal(editor.firstChild, original);
+		assert.equal(editor.textContent, text);
 	} finally { await f.close(); }
 });
