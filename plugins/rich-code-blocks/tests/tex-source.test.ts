@@ -50,6 +50,7 @@ test("unmatched literal brackets in math and text do not hide an environment clo
     String.raw`\begin{tikzpicture}$f[x$\end{tikzpicture}`,
     String.raw`\begin{tikzcd}x \in [0,1) \arrow[r] & B\end{tikzcd}`,
     String.raw`\begin{tikzcd}\sin[0,1) \arrow[r] & B\end{tikzcd}`,
+    String.raw`\begin{tikzcd}\begin{matrix}[0,1)\end{matrix} \arrow[r] & B\end{tikzcd}`,
     String.raw`\begin{tikzcd}\left[0,1\right) \arrow[r] & B\end{tikzcd}`,
     String.raw`\begin{tikzcd}\bigl[0,1\bigr) & B\end{tikzcd}`,
   ]) {

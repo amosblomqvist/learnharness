@@ -2,6 +2,7 @@
  * Keep line breaks intact so TeX's input line numbers still identify the saved
  * source. This scans literal preamble commands, not expanded TeX/macros. */
 const TIKZ_ENVIRONMENTS = ["tikzpicture", "tikzcd", "circuitikz"];
+const TIKZ_OPTION_ENVIRONMENTS = [...TIKZ_ENVIRONMENTS, "scope", "axis", "semilogxaxis", "semilogyaxis", "loglogaxis", "groupplot"];
 const VERBATIM_ENVIRONMENTS = ["verbatim", "verbatim*", "Verbatim", "lstlisting", "minted"];
 const TEX_PRIMITIVES = ["catcode", "def", "gdef", "edef", "xdef", "let", "futurelet", "csname", "string", "verb", "begingroup", "bgroup"];
 const TEX_DECLARATIONS = ["newcommand", "renewcommand", "providecommand", "DeclareRobustCommand"];
@@ -122,8 +123,8 @@ function isLiteralTikzPreamble(source: string, end: number, classDeclarations: S
 function completeTikzEnvironment(source: string, at: number, name: string): number | undefined {
   const environments = [name];
   let depth = 0;
-  // Recognize an option group immediately after an environment opening, not
-  // after arbitrary body commands: square brackets in math may be literal.
+  // Recognize options after these diagram openings, not after arbitrary
+  // commands or environments: square brackets in math may be literal.
   let optionsEnd = optionalGroupEnd(source, texTriviaEnd(source, at));
   if (optionsEnd === undefined) return;
   for (let i = at; i < source.length;) {
@@ -145,8 +146,10 @@ function completeTikzEnvironment(source: string, at: number, name: string): numb
     if (depth !== 0 || start < optionsEnd) continue;
     if (commandName === "begin") {
       environments.push(argument.value);
-      optionsEnd = optionalGroupEnd(source, texTriviaEnd(source, argument.end));
-      if (optionsEnd === undefined) return;
+      if (TIKZ_OPTION_ENVIRONMENTS.includes(argument.value)) {
+        optionsEnd = optionalGroupEnd(source, texTriviaEnd(source, argument.end));
+        if (optionsEnd === undefined) return;
+      }
     } else {
       if (environments.pop() !== argument.value) return;
       if (environments.length === 0) return argument.end;
