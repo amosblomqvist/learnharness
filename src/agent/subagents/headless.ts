@@ -263,7 +263,7 @@ async function connectBrowserService(): Promise<ConnectedBrowserService | null> 
 		const profileDir = createBrowserServiceProfileDir();
 		const appArgs = browserServiceSpawnArgs(profileDir);
 		try {
-			proc = spawn(binary, appArgs, {
+			proc = spawn(/* turbopackIgnore: true */ binary, appArgs, {
 				// Cast: the sanitizer is pure over a loose record; NODE_ENV is
 				// always present in a real process.env.
 				env: browserServiceSpawnEnv(process.env) as NodeJS.ProcessEnv,
