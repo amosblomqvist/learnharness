@@ -12,6 +12,8 @@ export type SideThreadViewport = {
 
 /** 26rem, the popover's width beside a passage. */
 export const SIDE_THREAD_WIDTH = 416;
+/** The preferred minimum height when resizing or opening above a tall dock. */
+export const SIDE_THREAD_MIN_HEIGHT = 160;
 const EDGE = 8;
 const GAP = 8;
 const CAP_VH = 0.6;
@@ -62,15 +64,22 @@ function clearTrafficLights(placement: SideThreadPlacement, contentHeight: numbe
 }
 
 export function placeSideThread({ kind, rect, viewport, contentHeight }: {
-	kind: "composer" | "rect";
+	kind: "composer" | "dock" | "rect";
 	rect: Rect;
 	viewport: SideThreadViewport;
 	contentHeight: number;
 }): SideThreadPlacement {
-	if (kind === "composer") {
+	if (kind === "composer" || kind === "dock") {
+		const cap = CAP_VH * viewport.height;
+		const above = rect.top - GAP - EDGE;
+		// An expanded dock can take nearly the whole session height. Overlap
+		// it only as much as needed to leave usable room for the side editor.
+		const minimum = Math.min(SIDE_THREAD_MIN_HEIGHT, cap, Math.max(0, viewport.height - 2 * EDGE));
+		const maxHeight = Math.min(cap, kind === "dock" ? Math.max(above, minimum) : above);
+		const bottom = viewport.height - rect.top + GAP;
 		return clearTrafficLights({
-			style: { left: rect.left, width: rect.right - rect.left, bottom: viewport.height - rect.top + GAP },
-			maxHeight: Math.min(CAP_VH * viewport.height, rect.top - GAP - EDGE),
+			style: { left: rect.left, width: rect.right - rect.left, bottom: kind === "dock" ? Math.min(bottom, viewport.height - EDGE - maxHeight) : bottom },
+			maxHeight,
 		}, contentHeight, viewport);
 	}
 	const width = Math.min(SIDE_THREAD_WIDTH, viewport.width - 2 * EDGE);
@@ -86,9 +95,6 @@ export function placeSideThread({ kind, rect, viewport, contentHeight }: {
 		maxHeight: placed.maxHeight,
 	}, contentHeight, viewport);
 }
-
-/** The smallest height vertical resizing allows when it fits. */
-export const SIDE_THREAD_MIN_HEIGHT = 160;
 
 export type SideThreadFrame = { x: number; y: number; width: number; height: number };
 export type SideThreadResizeEdge = "n" | "ne" | "e" | "se" | "s" | "sw" | "w" | "nw";
