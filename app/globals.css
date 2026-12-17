@@ -247,7 +247,10 @@ body {
    as a VARIABLE font, and without an explicit weight the titles render at
    400, a whisper next to CMU's bold-only face. Request 900: the variable
    font takes it, and CMU (a single 700 face) snaps to its nearest
-   available weight — the same rendering it already had. */
+   available weight — the same rendering it already had.
+
+   Top-bar titles use the text-2xl rung rather than text-3xl: CJK fallback
+   glyphs fill the full em, so 32px Han text overpowered the 60px chrome. */
 .font-title {
 	font-weight: 900;
 }
