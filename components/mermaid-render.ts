@@ -169,3 +169,63 @@ export function renderMermaid(chart: string, fontFamily?: string, idPrefix?: str
 		(probe as HTMLDivElement | null)?.remove();
 	}
 }
+
+/** The Pele diagram roots whose edge ids append an index (`L_A_B_0`,
+ *  `id_Animal_Dog_1`, `req1-e1-0`); C4, block and architecture ids end with
+ *  the last endpoint (`customer-banking-2`), where stripping would amputate a
+ *  node id such as `banking-2`. */
+const INDEXED_ROOTS = ["pele-flowchart", "pele-class", "pele-er", "pele-requirement"];
+
+/** The trailing edge/entity index of an indexed edge id. */
+const EDGE_INDEX = /[_-]\d+$/;
+
+/** The ids `edgeId` names on `_`/`-` boundaries, when exactly two, against
+ *  already-unique `nodeIds`. */
+function endpointsOf(edgeId: string, nodeIds: ReadonlySet<string>): { from: string; to: string } | null {
+	const hits: { id: string; at: number }[] = [];
+	const bounded = (c: string) => c === "" || c === "_" || c === "-";
+	for (const id of nodeIds) {
+		if (!id) continue;
+		for (let at = edgeId.indexOf(id); at !== -1; at = edgeId.indexOf(id, at + 1)) {
+			if (bounded(at === 0 ? "" : edgeId[at - 1]!) && bounded(edgeId[at + id.length] ?? "")) hits.push({ id, at });
+		}
+	}
+	hits.sort((a, b) => a.at - b.at);
+	if (hits.length !== 2) return null;
+	return { from: hits[0]!.id, to: hits[1]!.id };
+}
+
+/** The two node ids one Pele edge id names, or null when it names none or
+ *  more than two: Pele concatenates them into the id (`L_A_B_0`,
+ *  `id_Animal_Dog_1`, `user-sys`), so each counts only on a `_`/`-` boundary.
+ *  Overlapping ids (`A_B` next to `A` and `B`) stay unlinked rather than
+ *  guessing. `indexed` strips the trailing edge index that only flowchart,
+ *  class, ER and requirement ids append (see INDEXED_ROOTS).
+ *  Pele only names endpoints for flowchart, class, ER, requirement, C4, block
+ *  and architecture edges: sequence messages (`i0`), state transitions
+ *  (`edge0`) and mindmap carry none, and timeline, journey, packet and kanban
+ *  have node ids but no edge groups (as do gantt, git, pie, quadrant, xychart
+ *  and sankey). State diagrams would need the Mermaid source, a follow-up. */
+export function edgeEndpoints(edgeId: string, nodeIds: readonly string[], indexed = false): { from: string; to: string } | null {
+	return linkedEndpoints(edgeId, new Set(nodeIds), indexed);
+}
+
+/** `edgeEndpoints` against already-unique ids: for indexed formats the id
+ *  without its trailing index first, the full id as the fallback. */
+function linkedEndpoints(edgeId: string, nodeIds: ReadonlySet<string>, indexed: boolean): { from: string; to: string } | null {
+	if (!indexed) return endpointsOf(edgeId, nodeIds);
+	const stripped = edgeId.replace(EDGE_INDEX, "");
+	return (stripped === edgeId ? null : endpointsOf(stripped, nodeIds)) ?? endpointsOf(edgeId, nodeIds);
+}
+
+/** Light the edges and edge labels connected to `nodeId` (null clears) by
+ *  toggling `pele-hover` on their groups; the styling is CSS. One pass over
+ *  the edges per hover change, O(edges × nodes). */
+export function highlightNodeEdges(svg: Element, nodeId: string | null): void {
+	const nodeIds = new Set([...svg.querySelectorAll("g.pele-node[data-id]")].map((node) => node.getAttribute("data-id") ?? "").filter(Boolean));
+	const indexed = INDEXED_ROOTS.some((root) => svg.classList.contains(root));
+	for (const group of svg.querySelectorAll("g.pele-edge[data-id], g.pele-edge-label[data-id]")) {
+		const ends = nodeId === null ? null : linkedEndpoints(group.getAttribute("data-id") ?? "", nodeIds, indexed);
+		group.classList.toggle("pele-hover", ends !== null && (ends.from === nodeId || ends.to === nodeId));
+	}
+}
