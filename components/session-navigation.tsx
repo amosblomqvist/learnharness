@@ -1,8 +1,23 @@
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, type Key, type ReactNode } from "react";
 import { useStickToBottomContext, type StickToBottomContext } from "use-stick-to-bottom";
-import { messageAnchorId, messageIdFromHash } from "@/src/core";
+import { anchorIdFromHash, toolCallAnchorId } from "@/src/core";
+
+/** A tool call's link target (plugins open a session at a call). Hidden when
+ * the card renders nothing, so it adds no gap to the message. */
+export function ToolCallAnchor({ toolCallId, children }: { toolCallId: string; children: ReactNode }) {
+	return <div id={toolCallAnchorId(toolCallId)} className="lh-source-passage empty:hidden">{children}</div>;
+}
+
+/** Renders a transcript part, inside its tool call's anchor when it is one.
+ * Wrapping every tool part in one place gives each card kind (questions,
+ * problems, plugin and built-in cards) a target without per-branch changes. */
+export function withToolCallAnchor(part: { type: string; toolCallId?: string }, key: Key, render: () => ReactNode): ReactNode {
+	const rendered = render();
+	if (!part.type.startsWith("tool-") || !part.toolCallId) return rendered;
+	return <ToolCallAnchor key={key} toolCallId={part.toolCallId}>{rendered}</ToolCallAnchor>;
+}
 
 export type SessionScrollContext = Pick<StickToBottomContext, "scrollRef" | "stopScroll">;
 
@@ -56,10 +71,11 @@ export function SessionMessageNavigation() {
 	const jump = useCallback((): boolean => {
 		const { scrollRef, stopScroll } = contextRef.current;
 		const hash = window.location.hash;
-		const messageId = messageIdFromHash(hash);
+		const anchorId = anchorIdFromHash(hash);
 		const main = scrollRef.current;
-		const target = messageId ? document.getElementById(messageAnchorId(messageId)) : null;
-		if (!main || !target || !main.contains(target)) return false;
+		const target = anchorId ? document.getElementById(anchorId) : null;
+		// A hidden target (a tool call whose card renders nothing) has no box to scroll to.
+		if (!main || !target || !main.contains(target) || target.getClientRects().length === 0) return false;
 		if (lastJump.current?.hash === hash && lastJump.current.target === target) return true;
 		stopScroll();
 		scrollSessionTarget(target, main, { scrollRef, stopScroll });

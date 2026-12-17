@@ -90,7 +90,7 @@ import { pendingPluginQuestionOf, pluginQuestionCallsOf } from "@/src/core";
 import { pluginQuestionOccurrenceKey, type PluginQuestionSnapshot } from "@/src/core";
 import type { PluginQuestionDraft } from "./session-core";
 import { SessionFind } from "@/components/session-find";
-import { SessionMessageNavigation } from "@/components/session-navigation";
+import { SessionMessageNavigation, withToolCallAnchor } from "@/components/session-navigation";
 import { SelectionToolbar } from "@/components/selection-toolbar";
 import { selectionActionsFor } from "@/components/selection-action-registry";
 import { createCiteAction, type CitationEditTarget } from "@/components/citation-actions";
@@ -1921,7 +1921,7 @@ export function Chat({
 		const dividers = transcriptStepDividers(parts.map(({ display }) => display), liveTail);
 		return parts.map(({ node }, pi) => {
 			const part = m.parts[pi]!;
-			if (part.type !== "step-start") return node;
+			if (part.type !== "step-start") return withToolCallAnchor(part, pi, () => node);
 			return <Fragment key={`step-${pi}`}>
 				{part.sourceMessageId && !sourceTextParts.has(part.sourceMessageId) && <span id={messageAnchorId(part.sourceMessageId)} />}
 				{renderSideEntry(entries?.get(pi))}
