@@ -37,7 +37,7 @@ export function CompactionMomentDivider({ data: _data }: { data: CompactionDivid
 export function CompactionCutDivider({ data }: { data: CompactionDividerData }) {
 	const kTok = data.details.tokensBefore > 0 ? ` · ${Math.round(data.details.tokensBefore / 1000)}k tok` : "";
 	return (
-		<div data-testid="compaction-cut-divider" className="my-4 flex w-full items-center gap-3">
+		<div data-testid="compaction-cut-divider" className="flex w-full items-center gap-3">
 			<span className="h-0 flex-1 border-t-2 border-dotted border-border/50" aria-hidden />
 			<span className="rounded-full border border-border/80 px-2.5 py-0.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
 				History compacted{kTok}

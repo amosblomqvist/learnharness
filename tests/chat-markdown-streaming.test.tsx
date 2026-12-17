@@ -86,7 +86,7 @@ const settledTool: LhMessage[] = [toolStep("ls"), {
 	id: "result-ls", role: "toolResult", toolName: "ls", toolCallId: "call-ls", content: [fauxText("fixture.txt")], details: null, isError: false, timestamp: 2,
 }];
 const earlierProse: LhMessage[] = [{ ...fauxAssistantMessage("Fixture prose"), id: "earlier-prose" }];
-const countDividers = (document: Document) => document.querySelectorAll('[data-session-find-root] [data-slot="separator"]').length;
+const countDividers = (document: Document) => document.querySelectorAll('[data-testid="transcript-prose-rule"]').length;
 const reportExecution = (toolName: string, isError: boolean) => ({
 	type: "tool_execution_end", toolName, toolCallId: `call-${toolName}`, isError,
 	result: { content: [fauxText(isError ? "Invalid fixture input" : "Accepted")], details: isError ? null : { ok: true } },
@@ -109,17 +109,17 @@ test("live plan_init, its hidden ACK, and the next plain tool don't flash a divi
 	});
 });
 
-test("the rule after prose survives a plan ACK without adding another rule before the next plain tool", async () => {
+test("after prose the live-only plan trace and its ACK leave the rule to the first lasting entry", async () => {
 	await withStreamingTranscript(earlierProse, async (document, emit) => {
 		const plan = toolStep("plan_init");
 		const livePlan = '[data-testid="live-tool-card"][data-tool="plan_init"]';
 		await emit({ type: "message_start", message: plan });
 		assert.ok(document.querySelector(livePlan));
-		assert.equal(countDividers(document), 1, "while receiving plan arguments");
+		assert.equal(countDividers(document), 0, "while receiving plan arguments");
 		await emit({ type: "message_end", message: plan });
 		await emit(reportExecution("plan_init", false));
 		assert.equal(document.querySelector(livePlan), null);
-		assert.equal(countDividers(document), 1, "after the plan ACK");
+		assert.equal(countDividers(document), 0, "after the plan ACK");
 		await emit({ type: "message_start", message: toolStep("read") });
 		assert.ok(document.querySelector('[data-testid="live-tool-card"][data-tool="read"]'));
 		assert.equal(countDividers(document), 1, "when the next plain tool appears");
@@ -142,7 +142,7 @@ test("Retrying replaces a plain live tool trace without introducing a divider", 
 	});
 });
 
-test("a divider can change when a special live tool becomes a plain retry trace", async () => {
+test("a special tool and its retry do not split non-prose activity", async () => {
 	await withStreamingTranscript(settledTool, async (document, emit) => {
 		const probe = toolStep("probe_done");
 		const liveProbe = '[data-testid="live-tool-card"][data-tool="probe_done"]';
@@ -150,9 +150,9 @@ test("a divider can change when a special live tool becomes a plain retry trace"
 		assert.equal(countDividers(document), 0, "while the Thinking row is empty");
 		await emit({ type: "message_update", message: probe });
 		assert.ok(document.querySelector(liveProbe));
-		assert.equal(countDividers(document), 1, "when the special card appears");
+		assert.equal(countDividers(document), 0, "when the special card appears");
 		await emit({ type: "message_end", message: probe });
-		assert.equal(countDividers(document), 1, "while the tool is executing");
+		assert.equal(countDividers(document), 0, "while the tool is executing");
 		await emit(reportExecution("probe_done", true));
 		assert.equal(document.querySelector(liveProbe), null);
 		assert.equal(document.querySelector('[data-testid="tool-retry"]')?.textContent?.trim(), "Retrying…");
@@ -161,7 +161,7 @@ test("a divider can change when a special live tool becomes a plain retry trace"
 });
 
 for (const previous of ["plain tool", "prose"] as const) {
-	test(`an empty Thinking row after ${previous} has the same divider as the plain tool that replaces it`, async () => {
+	test(`an empty Thinking row after ${previous} does not commit a rule before the tool arrives`, async () => {
 		const history = previous === "plain tool" ? settledTool : earlierProse;
 		const separators = previous === "plain tool" ? 0 : 1;
 		await withStreamingTranscript(history, async (document, emit) => {
@@ -169,7 +169,7 @@ for (const previous of ["plain tool", "prose"] as const) {
 			const placeholder = '[data-slot="collapsible-trigger"]';
 			await emit({ type: "message_start", message: { ...read, content: [] } });
 			assert.match(document.querySelector(placeholder)?.textContent ?? "", /Thinking/);
-			assert.equal(countDividers(document), separators, "while the Thinking row is empty");
+			assert.equal(countDividers(document), 0, "while the Thinking row is empty");
 			await emit({ type: "message_update", message: read });
 			assert.equal(document.querySelector(placeholder), null);
 			assert.ok(document.querySelector('[data-testid="live-tool-card"][data-tool="read"]'));
@@ -182,7 +182,7 @@ for (const previous of ["plain tool", "prose"] as const) {
 	});
 }
 
-test("a divider appears once real thinking arrives after a plain tool", async () => {
+test("nonempty thinking after a tool is not a prose boundary", async () => {
 	await withStreamingTranscript(settledTool, async (document, emit) => {
 		const empty = { ...fauxAssistantMessage([]), id: "thinking" };
 		await emit({ type: "message_start", message: empty });
@@ -190,26 +190,26 @@ test("a divider appears once real thinking arrives after a plain tool", async ()
 		assert.equal(countDividers(document), 0, "while the Thinking row is empty");
 		const thought = { ...empty, content: [fauxThinking("First thought")] };
 		await emit({ type: "message_update", message: thought });
-		assert.equal(countDividers(document), 1, "after the first thinking token");
+		assert.equal(countDividers(document), 0, "after the first thinking token");
 		await emit({ type: "message_end", message: thought });
-		assert.equal(countDividers(document), 1, "after the reasoning finishes");
+		assert.equal(countDividers(document), 0, "after the reasoning finishes");
 	});
 });
 
-test("the rule after prose stays as Thinking becomes a blank text frame and then prose", async () => {
+test("Thinking and a blank text frame do not flash a rule between adjacent prose passages", async () => {
 	await withStreamingTranscript(earlierProse, async (document, emit) => {
 		const empty = { ...fauxAssistantMessage([]), id: "next-prose" };
 		const placeholder = '[data-slot="collapsible-trigger"]';
 		await emit({ type: "message_start", message: empty });
 		assert.match(document.querySelector(placeholder)?.textContent ?? "", /Thinking/);
-		assert.equal(countDividers(document), 1, "while the Thinking row is empty");
+		assert.equal(countDividers(document), 0, "while the Thinking row is empty");
 		await emit({ type: "message_update", message: { ...empty, content: [fauxText("")] } });
 		assert.equal(document.querySelector(placeholder), null);
 		assert.equal(readSourceText(sourceElements(document, empty.id)).text, "");
-		assert.equal(countDividers(document), 1, "while the prose part is blank");
+		assert.equal(countDividers(document), 0, "while the prose part is blank");
 		await emit({ type: "message_update", message: { ...empty, content: [fauxText("Next prose token")] } });
 		assert.equal(readSourceText(sourceElements(document, empty.id)).text, "Next prose token");
-		assert.equal(countDividers(document), 1, "after the first prose token");
+		assert.equal(countDividers(document), 0, "after the first prose token");
 	});
 });
 
@@ -222,5 +222,52 @@ test("a blank text part does not draw a divider until prose arrives after a plai
 		await emit({ type: "message_update", message: { ...empty, content: [fauxText("First prose token")] } });
 		assert.equal(readSourceText(sourceElements(document, empty.id)).text, "First prose token");
 		assert.equal(countDividers(document), 1, "after the first prose token");
+	});
+});
+
+test("adjacent reasoning continues in the same open row before the stream settles", async () => {
+	await withStreamingTranscript([], async (document, emit) => {
+		const triggerSelector = '[data-session-find-root] [data-slot="collapsible-trigger"]';
+		const first = { ...fauxAssistantMessage([fauxThinking("First **literal")]), id: "first-thought" };
+		await emit({ type: "message_start", message: first });
+		const trigger = document.querySelector<HTMLElement>(triggerSelector)!;
+		assert.ok(trigger);
+		await act(async () => trigger.click());
+		assert.equal(trigger.getAttribute("aria-expanded"), "true");
+		const content = () => document.getElementById(trigger.getAttribute("aria-controls") ?? "")!;
+		assert.equal(content().querySelector("strong")?.textContent, "literal");
+
+		const secondPart = { ...first, content: [...first.content, fauxThinking("Second **incomplete")] };
+		await emit({ type: "message_update", message: secondPart });
+		assert.deepEqual([...document.querySelectorAll(triggerSelector)], [trigger]);
+		assert.equal(trigger.getAttribute("aria-expanded"), "true");
+		assert.deepEqual([...content().querySelectorAll("strong")].map(node => node.textContent), ["incomplete"]);
+		assert.match(content().textContent ?? "", /First \*\*literal/);
+		await emit({ type: "message_end", message: secondPart });
+		assert.equal(content().querySelector("strong"), null);
+		assert.match(trigger.textContent ?? "", /Thinking\.\.\./, "the group holds its working cue between live steps");
+
+		const next = { ...fauxAssistantMessage([]), id: "continued-thought" };
+		await emit({ type: "message_start", message: next });
+		await emit({ type: "message_update", message: { ...next, content: [fauxThinking("Third thought")] } });
+		assert.deepEqual([...document.querySelectorAll(triggerSelector)], [trigger]);
+		assert.equal(trigger.getAttribute("aria-expanded"), "true");
+		assert.match(content().textContent ?? "", /First \*\*literal.*Second \*\*incomplete.*Third thought/s);
+	});
+});
+
+test("after prose only actual thinking commits the rule; the same rule stays through tokens and text repair", async () => {
+	await withStreamingTranscript(earlierProse, async (document, emit) => {
+		const empty = { ...fauxAssistantMessage([]), id: "thinking" };
+		await emit({ type: "message_start", message: empty });
+		assert.equal(countDividers(document), 0);
+		const thought = { ...empty, content: [fauxThinking("Actually **thinking")] };
+		await emit({ type: "message_update", message: thought });
+		const rule = document.querySelector('[data-testid="transcript-prose-rule"]');
+		assert.ok(rule);
+		const next = { ...thought, content: [...thought.content, fauxThinking("Another thought")] };
+		await emit({ type: "message_update", message: next });
+		await emit({ type: "message_end", message: next });
+		assert.deepEqual([...document.querySelectorAll('[data-testid="transcript-prose-rule"]')], [rule]);
 	});
 });

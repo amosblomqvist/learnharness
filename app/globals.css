@@ -1049,6 +1049,20 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 	}
 }
 
+/* The same rhythm governs entries in an assistant group and at the top
+   level. Cards own their inset; even a rule has one ordinary gap per side. */
+.lh-transcript-flow {
+	--lh-transcript-gap: calc(var(--spacing) * 3);
+	gap: var(--lh-transcript-gap);
+}
+
+/* A message jump needs a positioned target, not a row of blank space. */
+.lh-transcript-flow > [data-transcript-anchor] {
+	flex: none;
+	block-size: 0;
+	margin-block-end: calc(-1 * var(--lh-transcript-gap));
+}
+
 /* Let Chromium remember a row's measured height before it becomes older.
    Adding the estimate only at that transition can use the 800px fallback
    for a frame and clamp the transcript's scroll position. */
