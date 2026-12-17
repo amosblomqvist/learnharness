@@ -16,7 +16,7 @@ import {
 
 export const BRIDGE_SERVER_NAME = "learnharness";
 
-const MCP_TOOL_PREFIX = `mcp__${BRIDGE_SERVER_NAME}__`;
+export const MCP_TOOL_PREFIX = `mcp__${BRIDGE_SERVER_NAME}__`;
 const LOOPBACK_HOST = "127.0.0.1";
 const TOKEN_BYTES = 32;
 

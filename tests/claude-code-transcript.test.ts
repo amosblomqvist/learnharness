@@ -13,6 +13,7 @@ import { toClaudeInput, toStreamJsonLine } from "../src/agent/claude-code/transc
 
 const READ_TOOL: Tool = { name: "read", description: "Read a file", parameters: { type: "object", properties: {} } };
 const WRITE_TOOL: Tool = { name: "write", description: "Write a file", parameters: { type: "object", properties: {} } };
+const SCREENSHOT_TOOL: Tool = { name: "screenshot", description: "Capture the screen", parameters: { type: "object", properties: {} } };
 
 function system(fields: Partial<SystemMessage>): SystemMessage {
 	return { role: "system", content: "", timestamp: 0, ...fields };
@@ -76,6 +77,7 @@ test("single user message passes through as text", () => {
 
 test("history renders user, assistant text, tool call name+JSON args and tool result text in order before the latest user message", () => {
 	const messages: Message[] = [
+		system({ content: "p", toolsAdded: [READ_TOOL] }),
 		user([{ type: "text", text: "open notes.md" }]),
 		assistant([
 			{ type: "text", text: "Reading it." },
@@ -88,8 +90,8 @@ test("history renders user, assistant text, tool call name+JSON args and tool re
 	const expected = [
 		"[user]\nopen notes.md",
 		"[assistant]\nReading it.",
-		'[tool call read] {"path":"notes.md"}',
-		"[tool result read]\n# Notes",
+		'[tool call mcp__learnharness__read] {"path":"notes.md"}',
+		"[tool result mcp__learnharness__read]\n# Notes",
 		"[assistant]\nIt has a heading.",
 		"[user]\nsummarise it",
 	].join("\n\n");
@@ -98,6 +100,7 @@ test("history renders user, assistant text, tool call name+JSON args and tool re
 
 test("error tool results are marked as errors in the replay", () => {
 	const messages: Message[] = [
+		system({ content: "p", toolsAdded: [READ_TOOL] }),
 		user("open missing.md"),
 		assistant([{ type: "toolCall", id: "read-1", name: "read", arguments: { path: "missing.md" } }]),
 		toolResult("read", [{ type: "text", text: "ENOENT" }], true),
@@ -105,8 +108,8 @@ test("error tool results are marked as errors in the replay", () => {
 	];
 	const expected = [
 		"[user]\nopen missing.md",
-		'[tool call read] {"path":"missing.md"}',
-		"[tool result read error]\nENOENT",
+		'[tool call mcp__learnharness__read] {"path":"missing.md"}',
+		"[tool result mcp__learnharness__read error]\nENOENT",
 		"[user]\nwhy?",
 	].join("\n\n");
 	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: expected }]);
@@ -114,6 +117,7 @@ test("error tool results are marked as errors in the replay", () => {
 
 test("images in user and tool-result content become base64 image blocks", () => {
 	const messages: Message[] = [
+		system({ content: "p", toolsAdded: [SCREENSHOT_TOOL] }),
 		user([
 			{ type: "text", text: "look" },
 			{ type: "image", data: "AAAA", mimeType: "image/png" },
@@ -125,7 +129,7 @@ test("images in user and tool-result content become base64 image blocks", () => 
 	assert.deepEqual(toClaudeInput(messages).userContent, [
 		{ type: "text", text: "[user]\nlook" },
 		{ type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } },
-		{ type: "text", text: "[tool call screenshot] {}\n\n[tool result screenshot]" },
+		{ type: "text", text: "[tool call mcp__learnharness__screenshot] {}\n\n[tool result mcp__learnharness__screenshot]" },
 		{ type: "image", source: { type: "base64", media_type: "image/jpeg", data: "BBBB" } },
 		{ type: "text", text: "[user]\ncompare" },
 	]);
@@ -133,11 +137,55 @@ test("images in user and tool-result content become base64 image blocks", () => 
 
 test("transcript ending on a tool result renders as history with no trailing user turn", () => {
 	const messages: Message[] = [
+		system({ content: "p", toolsAdded: [READ_TOOL] }),
 		user("open notes.md"),
 		assistant([{ type: "toolCall", id: "read-1", name: "read", arguments: { path: "notes.md" } }]),
 		toolResult("read", [{ type: "text", text: "# Notes" }]),
 	];
-	const expected = ["[user]\nopen notes.md", '[tool call read] {"path":"notes.md"}', "[tool result read]\n# Notes"].join("\n\n");
+	const expected = ["[user]\nopen notes.md", '[tool call mcp__learnharness__read] {"path":"notes.md"}', "[tool result mcp__learnharness__read]\n# Notes"].join("\n\n");
+	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: expected }]);
+});
+
+test("non-harness and already-prefixed tool names stay unchanged in the replay", () => {
+	const messages: Message[] = [
+		system({ content: "p", toolsAdded: [READ_TOOL] }),
+		user("run tools"),
+		assistant([
+			{ type: "toolCall", id: "read-1", name: "read", arguments: { path: "a" } },
+			{ type: "toolCall", id: "other-1", name: "external_tool", arguments: { value: 1 } },
+			{ type: "toolCall", id: "prefixed-1", name: "mcp__learnharness__read", arguments: { path: "b" } },
+		]),
+		toolResult("read", [{ type: "text", text: "A" }]),
+		toolResult("external_tool", [{ type: "text", text: "B" }]),
+		user("next"),
+	];
+	const expected = [
+		"[user]\nrun tools",
+		'[tool call mcp__learnharness__read] {"path":"a"}',
+		'[tool call external_tool] {"value":1}',
+		'[tool call mcp__learnharness__read] {"path":"b"}',
+		"[tool result mcp__learnharness__read]\nA",
+		"[tool result external_tool]\nB",
+		"[user]\nnext",
+	].join("\n\n");
+	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: expected }]);
+});
+
+test("declared tools removed later still replay their historical calls with MCP names", () => {
+	const messages: Message[] = [
+		system({ content: "p", toolsAdded: [READ_TOOL] }),
+		system({ toolsRemoved: [{ name: "read" }] }),
+		user("open notes.md"),
+		assistant([{ type: "toolCall", id: "read-1", name: "read", arguments: { path: "notes.md" } }]),
+		toolResult("read", [{ type: "text", text: "# Notes" }]),
+		user("next"),
+	];
+	const expected = [
+		"[user]\nopen notes.md",
+		'[tool call mcp__learnharness__read] {"path":"notes.md"}',
+		"[tool result mcp__learnharness__read]\n# Notes",
+		"[user]\nnext",
+	].join("\n\n");
 	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: expected }]);
 });
 
