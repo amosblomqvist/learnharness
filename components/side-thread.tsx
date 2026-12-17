@@ -1,8 +1,8 @@
 "use client";
 
-import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, CornerDownLeft, GripVertical, MessageCircleQuestion, Mic, Pin, PinOff, Square } from "lucide-react";
-import { actionForBinding, ANTIGRAVITY_PROVIDER, collectCitations, eventBinding, isAntigravitySideContinuationUnavailable, SIDE_QUOTE_MAX_CHARS, SIDE_QUESTION_MAX_CHARS, type TextSelector, type TutorCitation } from "@/src/core";
+import { actionForBinding, collectCitations, eventBinding, isAntigravitySideContinuationUnavailable, SIDE_QUOTE_MAX_CHARS, SIDE_QUESTION_MAX_CHARS, type TextSelector, type TutorCitation } from "@/src/core";
 import { rmsToMeter, type DictationPhase } from "./dictation";
 import { CitationActionsContext } from "./citation-chip";
 import { MessageResponse } from "./ai-elements/message";
@@ -110,8 +110,6 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 		if (await onAsk(sent) && (readDraft?.() ?? draftRef.current) === sent) changeDraft("");
 	};
 	const last = state.messages.at(-1);
-	const latestAssistant = state.messages.findLast(message => message.role === "assistant");
-	const continuationUnavailable = latestAssistant?.model?.startsWith(`${ANTIGRAVITY_PROVIDER}:`) && isAntigravitySideContinuationUnavailable(latestAssistant.error);
 	return (
 		<div className="flex min-h-0 flex-1 flex-col gap-3" data-testid="side-thread" onKeyDown={(event) => {
 				if (!isInteractionScopeEligible(event.currentTarget, controller)) return;
@@ -140,16 +138,16 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 						{message.quotes?.map((quote, index) => <Passage key={index} text={quote} citation={collectCitations(message.quoteCitations?.[index] ?? "")[0]?.citation} />)}
 						{message.role === "user" ? <p className="whitespace-pre-wrap font-medium">{message.text}</p> : <MessageResponse>{message.text}</MessageResponse>}
 						{message.stopped && <span className="font-ui text-xs text-muted-foreground">Stopped</span>}
-						{message.error && <span role="alert" className="text-xs text-destructive">{message.error}</span>}
+						{message.error && <span role="alert" className="text-xs text-destructive">{isAntigravitySideContinuationUnavailable(message.error)
+							? "This answer could not be linked to a reusable Antigravity session."
+							: message.error}</span>}
 					</div>
 				))}
 				{state.answering && <div data-testid="side-streaming-answer" className="text-sm">
 					{state.streamText ? <MessageResponse streaming>{state.streamText}</MessageResponse> : <BrailleSpinner label="Answering" />}
 				</div>}
 				{state.error && <p role="alert" className="text-xs text-destructive">{state.error}</p>}
-				{!state.answering && continuationUnavailable ? (
-					<p className="font-ui text-xs text-muted-foreground">Refresh the model catalog and reload this side conversation, or switch to another model.</p>
-				) : !state.answering && (last?.role === "user" || (last?.role === "assistant" && last.error !== undefined)) && (
+				{!state.answering && (last?.role === "user" || (last?.role === "assistant" && last.error !== undefined)) && (
 					<button type="button" className="self-start font-ui text-xs text-muted-foreground hover:text-foreground" onClick={() => void onAsk("", true)}>Retry answer</button>
 				)}
 			</div>
@@ -223,30 +221,39 @@ export function SideThreadPopover({ state, chatId, ...handlers }: { state: SideT
 	const [placement, setPlacement] = useState<SideThreadPlacement | null>(null);
 	const [frame, setFrame] = useState<SideThreadFrame | null>(null);
 	const frameRef = useRef(frame); frameRef.current = frame;
+	const anchored = frame === null;
+	const place = useCallback(() => {
+		const box = boxRef.current;
+		if (!box) return;
+		const viewport = sideThreadViewport();
+		const frame = frameRef.current;
+		if (frame) {
+			const next = fitResizableSideThreadFrame(frame, viewport);
+			if (next.x !== frame.x || next.y !== frame.y || next.width !== frame.width || next.height !== frame.height) setFrame(next);
+			return;
+		}
+		// These bounds include the session header, Find row, split panel and
+		// the active dock, even when a retained composer is hidden.
+		const body = box.closest("[data-page-main-body]");
+		const dock = body?.querySelector("[data-dock-viewport]");
+		const next = placeSideThread(viewport, body?.getBoundingClientRect(), dock?.getBoundingClientRect());
+		const { left, top, width } = next.style;
+		setPlacement(prev => prev?.maxHeight === next.maxHeight && prev.style.left === left && prev.style.top === top
+			&& prev.style.width === width ? prev : next);
+	}, []);
+	// Session chrome can move without resizing the window or either box.
+	useLayoutEffect(() => { if (anchored) place(); });
 	useLayoutEffect(() => {
-		// The body bounds already account for the header, Find bar and right
-		// panel. None of those changes need to resize the browser window.
 		const body = boxRef.current?.closest("[data-page-main-body]");
 		const dock = body?.querySelector("[data-dock-viewport]");
-		const place = () => {
-			const viewport = sideThreadViewport();
-			const frame = frameRef.current;
-			if (frame) {
-				const next = fitResizableSideThreadFrame(frame, viewport);
-				if (next.x !== frame.x || next.y !== frame.y || next.width !== frame.width || next.height !== frame.height) setFrame(next);
-				return;
-			}
-			setPlacement(placeSideThread(viewport, body?.getBoundingClientRect(), dock?.getBoundingClientRect()));
-		};
-		place();
-		const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
+		const observer = anchored && typeof ResizeObserver !== "undefined" ? new ResizeObserver(place) : null;
 		if (body) observer?.observe(body);
-		if (dock) observer?.observe(dock);
+		if (dock) observer?.observe(dock, { box: "border-box" });
 		const chromeObserver = new MutationObserver(place);
 		chromeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["style", "class", "data-lh-platform"] });
 		window.addEventListener("resize", place);
 		return () => { observer?.disconnect(); chromeObserver.disconnect(); window.removeEventListener("resize", place); };
-	}, []);
+	}, [anchored, place]);
 	const placed = placement !== null;
 	useEffect(() => {
 		if (placed && isInteractionScopeEligible(boxRef.current, controller)) boxRef.current?.querySelector<HTMLElement>('[data-testid="side-thread-input"]')?.focus({ preventScroll: true });

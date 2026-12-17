@@ -6,6 +6,8 @@ export type SideThreadViewport = {
 
 /** 26rem, the popover's preferred width. */
 export const SIDE_THREAD_WIDTH = 416;
+/** Preferred minimum when resizing or opening above a tall dock, when it fits. */
+export const SIDE_THREAD_MIN_HEIGHT = 160;
 const EDGE = 8;
 const CAP_VH = 0.6;
 
@@ -55,16 +57,13 @@ export function placeSideThread(viewport: SideThreadViewport, body?: Pick<DOMRec
 	const top = Math.max(EDGE, nativeBottom, (body?.top ?? 0) + EDGE);
 	// Leave room for the main input on short windows. If the dock fills
 	// the view, keep the floating conversation usable rather than hiding it.
-	const room = dock && dock.left < left + width && dock.right > left
+	const room = dock && dock.right > dock.left && dock.left < left + width && dock.right > left
 		? Math.max(SIDE_THREAD_MIN_HEIGHT, dock.top - top - EDGE) : viewport.height;
 	return {
 		style: { left, top, width },
 		maxHeight: Math.max(0, Math.min(CAP_VH * viewport.height, viewport.height - top - EDGE, room)),
 	};
 }
-
-/** The smallest height vertical resizing allows when it fits. */
-export const SIDE_THREAD_MIN_HEIGHT = 160;
 
 export type SideThreadFrame = { x: number; y: number; width: number; height: number };
 export type SideThreadResizeEdge = "n" | "ne" | "e" | "se" | "s" | "sw" | "w" | "nw";

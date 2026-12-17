@@ -68,7 +68,7 @@ it("registered renderers override native plugin dispatch/result bodies; disable 
 		assert.match(document.body.textContent!, /Authoritative outcome/);
 		assert.equal(document.querySelector("[data-plugin-renderer]"), null);
 		await render(<ToolPartRenderer part={ack} />);
-		assert.match(document.querySelector('[data-testid="dispatch-card"]')!.textContent!, /Plugin workerDispatched/);
+		assert.match(document.querySelector('[data-testid="dispatch-unavailable"]')!.textContent!, /Plugin workerStatus unavailable/);
 		assert.equal(document.querySelector('[data-testid="tool-call-card"]'), null);
 	} finally {
 		try { await act(async () => { root.unmount(); }); await owner.manager.dispose(); }

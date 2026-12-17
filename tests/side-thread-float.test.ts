@@ -17,6 +17,14 @@ describe("placeSideThread", () => {
 		assert.equal(p.maxHeight, 180);
 	});
 
+	it("keeps a tall dock usable without overflowing a short viewport", () => {
+		const viewport = { width: 650, height: 220 };
+		const p = placeSideThread(viewport, { right: 650, top: 0 }, { left: 30, right: 620, top: 28 });
+		assert.equal(p.maxHeight, 0.6 * viewport.height);
+		assert.equal(p.style.top, 8);
+		assert.ok(p.style.top + p.maxHeight <= viewport.height - 8);
+	});
+
 	it("keeps the input usable beside a right panel in a narrow split", () => {
 		const p = placeSideThread({ width: 640, height: 750 }, { top: 60, right: 416 });
 		assert.deepEqual(p.style, { left: 8, top: 68, width: 400 });
@@ -29,6 +37,7 @@ describe("placeSideThread", () => {
 		const p = placeSideThread(short, body, dock);
 		assert.equal(p.style.top + p.maxHeight, dock.top - 8);
 		assert.equal(placeSideThread(short, body, { ...dock, right: 500 }).maxHeight, 288);
+		assert.equal(placeSideThread(short, body, { top: 80, left: 800, right: 800 }).maxHeight, 288, "a zero-width dock reserves no space");
 		assert.equal(placeSideThread(short, body, { ...dock, top: 80 }).maxHeight, SIDE_THREAD_MIN_HEIGHT);
 	});
 });
