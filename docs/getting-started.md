@@ -17,7 +17,7 @@ If a model search has no matches, use **Refresh** under the no-match message to 
 
 In the desktop setup dialog, a connected ChatGPT account can still have an unavailable model catalog. If setup reports that error, use **Retry** to reload the catalog once the connection recovers.
 
-Optional web search supports Tavily, Brave, Exa, Firecrawl, and hosted Ollama search; configure a key for the engine you want to use. Research can still fetch known URLs without a search key. Dictation has its own engine selection below.
+Optional web search supports Tavily, Brave, Exa, Firecrawl, and hosted Ollama search; configure a key for the engine you want to use. If the researcher's model uses an OpenAI API key or a ChatGPT connection (not OpenAI models reached through another provider), you can choose OpenAI web search in Settings → Agent → Search engine instead: it needs no search key, runs each search as an extra call on that model, and is never selected automatically. Research can still fetch known URLs without a search key. Dictation has its own engine selection below.
 
 ## Start a session
 
