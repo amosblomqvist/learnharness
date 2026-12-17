@@ -1,14 +1,25 @@
+"use client";
+
 import type { ComponentProps, ReactNode } from "react";
 import { ChevronRightIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { blurAfterPointerClick } from "./focus-hygiene";
 
 const lineClass = "flex w-full items-center gap-2 font-ui text-xs";
 
 /** Buttons and native summaries share the look, not each other's behavior. */
 export const transcriptDisclosureTriggerClass = `${lineClass} cursor-pointer text-left text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground`;
 
-export function TranscriptSummary({ className, ...props }: ComponentProps<"summary">) {
-	return <summary className={cn(transcriptDisclosureTriggerClass, "list-none [&::-webkit-details-marker]:hidden", className)} {...props} />;
+export function TranscriptSummary({ className, onClick, ...props }: ComponentProps<"summary">) {
+	return <summary
+		{...props}
+		data-transcript-summary=""
+		className={cn(transcriptDisclosureTriggerClass, "list-none [&::-webkit-details-marker]:hidden", className)}
+		onClick={event => {
+			onClick?.(event);
+			blurAfterPointerClick(event);
+		}}
+	/>;
 }
 
 /** Native details and controlled buttons each provide their own open state. */

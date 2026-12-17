@@ -365,12 +365,16 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 			const messages = [user("before", "Learner prompt."), assistant("thought", [{ type: "thinking", thinking: "A saved thought." }]),
 				call("read", { path: "inline-argument.txt" }), result("read", null),
 				call("grep", { pattern: "fixture" }), { ...result("grep", null), isError: true },
+				call("probe_done", { assessment: { strands: [{ strand: "Fixture", assessment: "Understood." }], summary: "A saved assessment." } }), result("probe_done", { ok: true }),
 				call("ask_user_question", { question: "Why?" }), result("ask_user_question", { kind: "ask", questionText: "Why?", text: "A response", answers: [], dontKnow: false, thinking: "Learner thought.", answeredAt: "fixture" }),
 				{ id: "steer_fixture", role: "custom", customType: "subagent-steer", display: true, content: "Research complete.", timestamp: 4,
 					details: { jobId: "fixture", kind: "research", toolCallId: "research_call", result: { brief: "A saved brief.", sources: [] } } },
 				{ id: "compaction_fixture", role: "custom", customType: "compaction", display: true, content: "Synthetic summary", timestamp: 5,
 					details: { firstKeptMessageId: "before", tokensBefore: 2000, at: "fixture" } }];
-			await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Synthetic Transcript Disclosures", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), messages }));
+			const pendingId = `${id}_pending`;
+			const save = (id, messages) => writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Synthetic Transcript Disclosures", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), messages }));
+			await save(id, messages);
+			await save(pendingId, [...messages, call("quiz", { ...quiz.content[0].arguments, nodeId: "fixture-node", type: "check" })]);
 			const page = await browser.newPage();
 			try {
 				await page.setViewport({ width: 1180, height: 880 });
@@ -378,7 +382,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
 				assert.equal((await page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }))?.status(), 200);
 				await page.evaluate(() => document.fonts.ready.then(() => undefined));
-				const selectors = ['[data-slot="collapsible-trigger"]', '[data-tool="read"] > summary', '[data-testid="your-thinking-trigger"]', '[data-testid="research-complete-badge"] > summary']
+				const selectors = ['[data-slot="collapsible-trigger"]', '[data-tool="read"] > summary', '[data-testid="your-thinking-trigger"]', '[data-testid="research-complete-badge"] > summary', '[data-testid="probe-done-card"] > summary']
 					.map(selector => `${columnSelector} ${selector}`);
 				assert.match(await page.$eval(selectors[1], node => node.textContent), /inline-argument\.txt/);
 				assert.doesNotMatch(await page.$eval(selectors[3], node => node.textContent), /view brief|hide brief/);
@@ -389,20 +393,32 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					return { fontFamily, fontSize, color, width };
 				}), selectors);
 				assert.ok(typography.every(style => style.fontFamily === typography[0].fontFamily && style.fontSize === typography[0].fontSize && style.color === typography[0].color && style.width === 14), JSON.stringify(typography));
-				for (const selector of selectors) {
-					const state = () => page.$eval(selector, node => node.tagName === "SUMMARY" ? node.parentElement.open : node.getAttribute("aria-expanded") === "true");
-					await page.hover(selector);
-					await page.waitForFunction((selector, baseColor) => getComputedStyle(document.querySelector(selector)).color !== baseColor, {}, selector, typography[0].color);
-					const wasOpen = await state();
+				const isOpen = selector => page.$eval(selector, node => node.tagName === "SUMMARY" ? node.parentElement.open : node.getAttribute("aria-expanded") === "true");
+				const keyboardFocus = async selector => {
+					await page.mouse.move(2, 2);
+					await page.keyboard.press("ArrowRight");
 					await page.focus(selector);
-					await page.keyboard.press("Space");
+					assert.equal(await page.$eval(selector, node => node.matches(":focus-visible")), true);
+				};
+				const toggle = async (selector, key) => {
+					const wasOpen = await isOpen(selector);
+					await page.keyboard.press(key);
+					assert.equal(await isOpen(selector), !wasOpen, `${key} should toggle ${selector}`);
 					await page.waitForFunction((selector, wasOpen) => {
 						const node = document.querySelector(selector);
 						const chevron = node.querySelector(".lh-transcript-chevron");
 						return document.activeElement === node && getComputedStyle(chevron).rotate === (wasOpen ? "none" : "90deg");
-					}, {}, selector, wasOpen);
-					assert.equal(await state(), !wasOpen);
+					}, { timeout: 3000 }, selector, wasOpen);
+				};
+				for (const selector of selectors) {
+					await page.hover(selector);
+					await page.waitForFunction((selector, baseColor) => getComputedStyle(document.querySelector(selector)).color !== baseColor, {}, selector, typography[0].color);
+					await keyboardFocus(selector);
+					await toggle(selector, "Enter");
+					await toggle(selector, "Space");
 				}
+				await keyboardFocus(selectors[3]);
+				await toggle(selectors[3], "Enter");
 				assert.equal(await page.$eval('[data-testid="research-complete-badge"]', node => node.open && node.textContent.includes("A saved brief.")), true);
 				const notes = await page.evaluate(() => ["tool-retry", "compaction-divider"].map(id => {
 					const { color, justifyContent } = getComputedStyle(document.querySelector(`[data-testid="${id}"]`));
@@ -411,6 +427,20 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				assert.deepEqual(notes[0], notes[1]);
 				assert.equal(notes[0].justifyContent, "center");
 				assert.notEqual(notes[0].color, typography[0].color, "notices are quieter than disclosure triggers");
+
+				assert.equal((await page.goto(`${base}/chat/${pendingId}`, { waitUntil: "domcontentloaded" }))?.status(), 200);
+				const check = '[data-testid="teach-check-reveal"]';
+				await page.waitForSelector(check);
+				const read = selectors[1];
+				await keyboardFocus(read);
+				await toggle(read, "Enter");
+				assert.ok(await page.$(check), "keyboard-focused READ should not reveal a waiting check");
+				await page.click(read);
+				assert.equal(await page.$eval(read, node => node.matches(":focus-visible")), false);
+				assert.equal(await isOpen(read), false);
+				await page.keyboard.press("Enter");
+				await page.waitForSelector(check, { hidden: true });
+				assert.equal(await isOpen(read), false, "Enter after a pointer click should reveal the check, not re-toggle READ");
 			} finally { await page.close(); }
 		});
 	} finally {
