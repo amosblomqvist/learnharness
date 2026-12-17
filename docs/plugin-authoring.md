@@ -16,6 +16,9 @@ these are separate numbers, not interchangeable compatibility guarantees.
 | Need | Read |
 | --- | --- |
 | First plugin and installation | [Quick start](#quick-start), then [package layout](#package-and-installation) |
+| Release ZIPs and automatic catalog discovery | [Get your plugin discovered](#get-your-plugin-discovered) |
+| Icons for installed plugins and actions | [Choose a plugin icon](#choose-a-plugin-icon) |
+| Data, compatibility and lifecycle conventions | [Good plugin practices](#good-plugin-practices) |
 | Every public signature, property and supporting type | [Complete API reference](plugin-api/README.md) |
 | Real projects and source reading routes | [Examples](plugin-examples.md) |
 | Teaching questions and grading | [Question contract](plugin-question-contract.md) |
@@ -56,23 +59,22 @@ npm run build
 Only build code you trust: dependency installation and build scripts execute local code.
 LearnHarness itself runs no npm commands. Builds must preserve sibling `data/`.
 
-For a new plugin, download and extract **Download authoring skill**, then give the whole
-`learnharness-plugins/` folder to your coding agent and ask it to read `SKILL.md`. Its README
-explains agent setup. The included SDK works without a LearnHarness checkout; plugin
-build tools/dependencies are installed separately.
+For a new plugin, use **Settings → Community plugins → Download authoring skill**.
+Extract the ZIP, then give the whole `learnharness-plugins/` folder to your coding agent
+and ask it to read `SKILL.md`. Its README explains agent setup. The included SDK works
+without a LearnHarness checkout; plugin build tools/dependencies are installed separately.
 
-Start with **Hello** for the smallest plugin. Then use [the example reading routes](plugin-examples.md)
-to explore **UI Showcase**, **Drawing Pad**, **Coding Questions**, **Flashcards** and
-**Rich Code Blocks**. The skill includes their actual source projects, not parallel
-example implementations. Managed Agent and Teaching Extension are focused recipes for
-capabilities the larger projects do not demonstrate as directly.
+Start with **Hello** for the smallest plugin. Then use the [example reading routes](plugin-examples.md)
+to explore the **UI Showcase** developer gallery and the shipped Core plugins, including
+**Session Notes**. The skill includes their actual source projects, not parallel example
+implementations. Managed Agent and Teaching Extension are focused recipes for capabilities
+the larger projects do not demonstrate as directly.
 
 Hello and the two focused recipes include no-build distributions that can be
 [installed directly](#install-a-prebuilt-package); their exported manifests require the
 producing app version in `bundle.json`. Official source-reference manifests remain
-unchanged. Four official projects are Core plugins with reserved IDs: read their code,
-not instructions to install unchanged Community copies. UI Showcase is a Community
-developer gallery. Model-using recipes may incur cost when explicitly run. Nothing is
+unchanged. Core plugin IDs are reserved: study the source rather than installing unchanged
+Community copies. Model-using recipes may incur cost when explicitly run. Nothing is
 installed automatically; keep the skill together and never install the entire skill as
 a plugin.
 
@@ -134,12 +136,6 @@ A manifest has `apiVersion: 1`, lowercase-hyphen `id` matching the workspace fol
 Entry filenames name files at the root of `dist/` with their required extensions, not
 paths into source or data. Malformed/incompatible packages are reported without evaluation.
 
-Use `"icon": "book-open"` to choose a [Lucide](https://lucide.dev/icons/) icon for a
-Core or community plugin. Use a lowercase kebab-case name (ASCII letters and digits,
-up to 64 characters), not SVG, an image path or a URL. LearnHarness uses the icon pack
-bundled with the app. A missing, malformed or unsupported name displays Puzzle and
-never stops the plugin from loading.
-
 - Build directly into the project's `dist/`, not `dist/<id>/`. Bundle JavaScript
   dependencies; leave Node built-ins external in the CommonJS backend. The host does
   not install dependencies or rebuild native modules.
@@ -155,14 +151,14 @@ never stops the plugin from loading.
   development registration, legacy-layout fallback, or hot code replacement.
 
 Core and community plugins use the same APIs, but have separate code/data locations.
-The app ships Flashcards, Coding Questions, Drawing Pad and Rich Code Blocks as flat
-built packages in app `core-plugins/<id>/`, loaded directly without a user-data code
+The app ships Flashcards, Coding Questions, Drawing Pad, Rich Code Blocks and Session Notes
+as flat built packages in app `core-plugins/<id>/`, loaded directly without a user-data code
 copy. Their writable settings/records live in `<learning data>/core-plugin-data/<id>/`.
 Always use `ctx.directory` for code and `ctx.dataDirectory` for writable records; do not
 infer one from the other. Core plugins update with the app and are managed in
-**Settings → Core plugins**; all four start disabled, existing explicit choices survive
+**Settings → Core plugins**; they start disabled, existing explicit choices survive
 updates, and disabling never deletes data. Their IDs (`flashcards`, `coding-questions`,
-`drawing-pad`, `rich-code-blocks`) are reserved even if a core package is broken/missing.
+`drawing-pad`, `rich-code-blocks`, `session-notes`) are reserved even if a core package is broken/missing.
 Conflicting community folders are skipped with a diagnostic and are not modified.
 
 Repository source stays in `plugins/`. `npm run plugins:build-core` builds the selected
@@ -170,28 +166,33 @@ catalog in `core-plugins.json` and stages generated packages. UI Showcase remain
 source/developer example, not a shipped core package. This build command never installs
 or enables a package in a learning-data directory.
 
+### Choose a plugin icon
+
+LearnHarness 0.9.0 supports an optional manifest `icon` for the installed plugin. Pick
+a name from [Lucide](https://lucide.dev/icons/) and add it to `manifest.json`, for example
+`"icon": "book-open"`. Use lowercase kebab-case (ASCII letters and digits, up to 64
+characters), not SVG, an image path or a URL. Test it in the app version you target:
+missing, malformed or unsupported names fall back to **Puzzle**. You can see the icon
+in the installed list and, when enabled, the plugin's entry in the Settings sidebar.
+The app-owned Flashcards plugin uses its own Settings glyph.
+
+Ordinary and selection actions inherit the manifest icon or Puzzle unless they supply
+their own optional trusted SVG `icon` in code. That registration field is different from
+the manifest's Lucide name. Browse reads an optional icon from the listed release, not
+from the installed manifest. Automatic discovery does not copy the manifest icon into
+that release metadata. Icons do not affect package admission.
+
 ### Install a prebuilt package
 
-For catalog distribution, upload a built ZIP asset to a stable public GitHub Release.
-Use a version tag matching the manifest version (with optional `v` prefix); do not use
-GitHub-generated source archives. The archive must contain built files at its root or
-inside the exact `<plugin-id>/dist/` prefix. Only built root files and the `assets/`
-tree are installed, not package wrappers, plugin data or nested documentation. Use
-portable slash-separated paths and ordinary stored/deflated ZIP files (no links,
-encryption, ZIP64 or conflicting names). Compressed downloads are capped at 16 MiB;
-expanded entries at 48 MiB total and 16 MiB per file. No npm install or source build
-runs on the user's machine. The manifest must match the listing's ID, version,
-minimum app version and plugin API version. The website owns the community catalog;
-listing requires a verified package and does not enable the plugin or endorse its code.
-
-For manual installation, copy/extract the plugin so its built files occupy
+To install manually, copy/extract the plugin so its built files occupy
 `<plugins-directory>/<plugin-id>/dist/manifest.json` and sibling bundles/assets. The
 included no-build examples already have the `<plugin-id>/dist/` layout: copy an example's
 whole folder, refresh the list and enable it. No Node/npm setup is required for those
 examples. Do not add an extra nested `dist/<plugin-id>/` layer.
 
-When updating an existing plugin, replace only its `dist/` and preserve sibling `data/`.
-Restart LearnHarness to load updates to already-loaded code.
+When updating an existing plugin manually, replace only its `dist/` and preserve sibling
+`data/`. Restart LearnHarness to load updates to already-loaded code. To distribute a
+release for the community catalog, follow [Get your plugin discovered](#get-your-plugin-discovered).
 
 ### Develop outside the plugins directory
 
@@ -234,6 +235,163 @@ If source and installed `dist/` are already the same directory, the helper repor
 in-place build without copying. For that workflow, prefer plain `npm run build`.
 Refresh/enable a new plugin afterwards; restart LearnHarness for already-loaded code.
 The command does not automatically enable plugins or restart the app.
+
+## Get your plugin discovered
+
+LearnHarness automatically discovers candidates from public GitHub repositories with
+the [`learnharness-plugin`](https://github.com/topics/learnharness-plugin) topic. Discovery
+is not approval or a listing. Prepare a release the catalog can check without installing
+or executing your code:
+
+### 1. Set the identity and build a release
+
+- Use a public, non-archived GitHub repository for one plugin. Pick a stable, non-Core
+  manifest `id` of at most 80 characters: lowercase ASCII letters and digits, with
+  hyphens between groups (for example `my-plugin`). The repository name need not match.
+- Set `apiVersion: 1`, a nonblank `name` (up to 128 characters), `version` and
+  `minAppVersion` in the built manifest. Use plain `x.y.z` for both versions, with no
+  leading zeroes, prerelease/build suffixes, or more than eight digits per component.
+  Set `minAppVersion` to the oldest app that provides all capabilities the release needs.
+  Optional `author` (up to 128 characters) and `description` (up to 512) are useful for
+  the listing.
+- Build with the matching public SDK (for example `npm run build` in the plugin project).
+  The manifest must name at least one of a browser ES module (`main`, `.js`) or a Node
+  CommonJS module (`backend`, `.cjs`). Optional `styles` (`.css`) requires `main`. Every
+  declared entry must be a nonempty file next to `manifest.json`, not a path.
+
+### 2. Make one ZIP of the built output
+
+Put **the contents of `dist/`** at the ZIP root: `manifest.json`, the declared entries
+and any packaged assets. The other accepted layout puts those same files in an exact
+`<plugin-id>/dist/` wrapper, where `<plugin-id>` matches the manifest. Use one layout,
+not both. A manifest found only inside bare `dist/` or GitHub's generated source wrapper
+is not recognized. The installer copies every regular file at the selected package root
+and under `assets/`, even if the manifest does not reference it. Don't include stray
+root files. Bundle runtime dependencies; don't include loose `node_modules/`, source
+trees, `data/`, secrets or learner records. The app does not run npm or build anything
+at install time.
+
+- Use a single-volume, stored or deflated ZIP with regular files and directories only:
+  no symlinks, encryption, ZIP64 or duplicate/conflicting paths (including case collisions).
+  Use forward slashes and portable ASCII names: start each segment with a letter or digit,
+  use only letters, digits, dots, underscores or hyphens, and avoid trailing dots and
+  Windows device names. Limits: 128 characters per segment, 240 per path, 16 segments.
+- Limits for the whole archive: **16 MiB compressed, 48 MiB expanded total, 16 MiB per
+  expanded file, and 768 entries** (including directory entries). The UTF-8 manifest
+  is capped at **32 KiB**.
+- Name the file, for example, `my-plugin-1.2.3.zip`. The asset name must start with an
+  ASCII letter or digit, use only ASCII letters/digits, `.`, `_` or `-`, end in lowercase
+  `.zip`, and be at most 128 characters including the suffix.
+
+### 3. Preflight the exact ZIP locally
+
+1. List and test the ZIP (e.g. `unzip -l my-plugin-1.2.3.zip` and
+   `unzip -t my-plugin-1.2.3.zip`). Check the layout, sizes and names above, including
+   the absence of private or stray files. Extract it to a scratch folder and read the
+   **archived** `manifest.json`, not just the source manifest. Verify the ID, both
+   versions and API number, and check that every declared entry exists and is nonempty.
+2. In a disposable LearnHarness profile, [manually install](#install-a-prebuilt-package)
+   the extracted files without rebuilding them. With Community plugins allowed, refresh,
+   check that the plugin appears disabled, then enable it and exercise the capabilities
+   you ship on the app version you claim to support. Test restart, cleanup, and a
+   code-only update with disposable plugin data.
+3. Keep the tested ZIP for upload. The [local installer](#develop-outside-the-plugins-directory)
+   can check and install a project's built `dist/`, **not** check the release ZIP or
+   the GitHub release. The authoring skill does not include a catalog validator. A
+   local unzip/test install is a preflight, not a catalog pass.
+
+### 4. Publish the release and add the repository topic
+
+1. Tag the release commit `v1.2.3` or `1.2.3` for manifest `version: "1.2.3"`. Use one
+   spelling, not both. Publish a GitHub **Release** at that tag, not a draft, prerelease,
+   or a tag alone. Upload **exactly one ZIP asset**, the preflighted build. GitHub's
+   automatically generated **Source code** downloads do not count as uploaded assets;
+   don't upload separate platform ZIPs. Check that the release and asset are publicly
+   accessible without signing in.
+2. Add **`learnharness-plugin`** to the GitHub repository's topics (in the repo's **About**
+   settings). It's a repository topic, not a release label or a manifest field. Keep it
+   on the repo for future releases. Optionally keep a README at the tagged commit so
+   Browse can show it; use relative links to in-repo PNG/JPEG screenshots at that
+   commit, not externally hosted images. A README is not required for install.
+
+### What happens next
+
+**First-time listings.** When enabled, topic discovery runs daily and selects at most
+one eligible release per repository per run, so intermediate releases may be skipped.
+Static checks verify the exact ZIP against GitHub's asset SHA-256 and check the archive,
+manifest identity, version and built entries without building or running the plugin.
+A first listing requires maintainer approval after a limited screen of those exact
+bytes for signs of malicious behavior or a seriously broken plugin. Listing is not a
+security endorsement or a sandbox. The schedule does not guarantee a listing or its timing.
+
+**New releases for listed plugins.** When enabled, a separate hourly check can list
+an eligible newer stable release without another human screen. It checks the highest
+newer stable version, not every intermediate release. The GitHub repository and owner
+must match their previously reviewed numeric IDs, and the manifest must keep the same
+plugin ID. Listings without a reviewed identity binding are not enrolled automatically.
+The same static package checks apply, along with checks on the README from the tagged
+commit if available. A README is optional. When the hourly check is enabled, it usually
+picks up a qualifying release on the next run. That is not a deadline for appearing in
+Browse or being installed. Adding a new version keeps older compatible versions listed
+and does not require an app release.
+
+Keep the same repository and plugin ID, bump manifest `version`, and build, preflight
+and publish a new matching tag, release and ZIP.
+
+#### If automatic publication pauses
+
+Automatic publication stops if the
+reviewed baseline release's tag or ZIP is missing or changed, or if the check finds a
+changed tag or ZIP for the same version of any listed release. A missing older release
+other than the reviewed baseline does not by itself block publication. A change of
+repository or owner identity (such as a transfer) also blocks it. Changed baseline
+evidence can be accepted through a guarded replacement: a maintainer reviews the exact
+replacement tag, commit and ZIP. A changed repository or owner identity requires a
+separately reviewed identity binding. If you restore the reviewed tag to its original
+commit and restore the exact ZIP, no new review of that evidence is needed.
+
+Archiving the repo, or removing the topic from a repo discovered by topic, pauses
+automatic publication for a bound plugin while that condition lasts. Unarchiving does
+not enroll a listing that was left out of the reviewed bindings.
+
+**Installing and updating in the app.** With Restricted mode off, users can find listed plugins in
+**Settings → Community plugins → Browse**. The app offers the highest compatible listed
+release, verifies its ZIP again and leaves a new installation disabled. For an unchanged
+catalog install, **Update now** or the per-plugin, opt-in **Automatic updates** setting
+can stage a newer listed compatible release. On a subsequent permitted cold start, the
+app applies it only if that exact release is still listed and the old build and staged
+ZIP still pass verification. It preserves `data/` and enablement. Manual or locally
+modified builds are not managed by catalog updates.
+
+## Good plugin practices
+
+These are authoring recommendations, not additional catalog checks.
+
+- **Own only your data.** Keep plugin-owned persistent state under backend
+  `ctx.dataDirectory` and use `ctx.directory` for packaged code/assets. Don't reach
+  into other plugins' data, host credentials or raw session/graph files. Use
+  [read-only `ctx.learning`](#backend-and-data) for saved records and
+  [public view context](plugin-view-context.md) for what the learner is doing now.
+  Use documented host mechanisms for changes the learner authorizes, such as a
+  submission interceptor participating in native submission; don't rewrite records.
+  Persist only the learner data the feature needs, and keep it and any secrets out of
+  bundles, test fixtures and logs you share.
+- **Preserve data across code changes.** Build and replace only `dist/`; never clean
+  sibling `data/`. Version your own durable format, test migrations on copies, and
+  refuse to rewrite newer or unknown formats. Don't touch host-managed records under
+  the plugin data directory.
+- **Use public interfaces.** Use the type-only SDK and supplied contexts, not host
+  imports, private endpoints or DOM scraping. Prefer `ctx.ui` for host widgets and
+  dialogs, scope custom CSS to your mounts, and set a truthful `minAppVersion`.
+  Feature-detect optional newer APIs if you support older hosts.
+- **Respect lifetimes.** Use activation and per-mount signals for the work they own,
+  clean up listeners/timers/subscriptions/mounts, and check cancellation or staleness
+  after awaits before publishing results or writing files. Avoid side effects at
+  module import time.
+- **Make external effects intentional.** Explain network transfers and possible model
+  costs. For model calls, use the documented host APIs with an explicit available model
+  and truthful purpose, rather than borrowing host keys or silently switching providers.
+  Use disposable profiles, synthetic data and fake or loopback providers for routine tests.
 
 ## Frontend lifecycle and navigation
 
@@ -290,7 +448,10 @@ Use `ctx.refreshActions()` when plugin state changes a dynamic predicate.
 Placements have independent IDs/unregister handles: `{ id, actionId, location }`.
 `sidebar` shares the core action area; `graph` uses the graph action strip. `top-bar`
 requires explicit `sessions: ["teaching", "practice"]` (either subset) and/or `views`
-(this plugin's view IDs). Registration alone creates no navigation chrome.
+(this plugin's view IDs). A `top-bar` placement may also set `iconOnly: true` to
+hide its inline text. The action name remains the tooltip and accessible name, and
+**More plugin actions** still shows the icon and name together. Older hosts ignore
+this field and show the labelled button. Registration alone creates no navigation chrome.
 
 | Context `placement` / `surface` | Additional fields |
 | --- | --- |
@@ -339,10 +500,24 @@ not learner inputs, arbitrary page text, side replies, other views or in-progres
 streamed text. One source is one native message; selections spanning messages are
 ineligible. `PluginSelection` contains the exact projected selected text, source
 message ID, session ID/kind and quote selector (UTF-16 offsets in the whitespace-
-normalized rendered message and up to 32 normalized units of prefix/suffix). Block
-breaks and atomic TeX formulas follow native citation semantics, not raw Markdown
-or `Selection.toString()`. No DOM, live Range, native record or hidden transcript
-is supplied. Text/source/selector metadata is detached and frozen.
+normalized projection of the message and up to 32 normalized units of prefix/suffix).
+It uses the same text as Ask and Cite: rendered prose and ordinary code stay plain;
+formulas carry TeX delimiters, and rendered tables, Mermaid and plugin code blocks
+carry their whole Markdown source, even if the selection only touches part of a
+block. Blank lines separate those Markdown blocks from adjacent text. Selecting
+only a diagram with no selectable text remains unsupported. This is not the raw
+Markdown of the entire message or `Selection.toString()`. No DOM, live Range, native
+record or hidden transcript is supplied. Text/source/selector metadata is detached
+and frozen.
+
+To retain formatting (for example when appending to a Markdown note), use
+`selection.markdown ?? selection.text` in `run`. The optional `markdown` is
+reconstructed from the selected passage: it keeps headings, emphasis, lists and
+other supported Markdown structure, but link labels do not include destinations.
+Tables, Mermaid and plugin fences carry the same atomic Markdown as in `text`.
+The host omits `markdown` from `visible` and `disabledLabel`, on older hosts and
+when it cannot reliably reconstruct the selection. `run` may receive a different
+frozen object than the predicates; the quote, page target and signal are unchanged.
 
 An action has `id`, `name`, optional `ariaLabel` (defaults to name), optional trusted
 SVG `icon` (otherwise the manifest icon or Puzzle), `visible` (sync boolean, defaults to true),
@@ -450,10 +625,10 @@ is scoped to the standard action buttons.
 
 ### Controlled host UI
 
-All 29 `ctx.ui` methods take final `{ signal }` options and return a handle with
-shallow `update(partialProps)` and idempotent `dispose()`. Replace whole nested props
-when updating them. Abort/plugin disable disposes associated mounts/overlays. The
-plugin owns values and persistence; feed accepted values back through `update`.
+`ctx.ui` methods take final `{ signal }` options. Mount and overlay methods return a
+handle with shallow `update(partialProps)` and idempotent `dispose()`. Replace whole
+nested props when updating them. Abort/plugin disable disposes associated mounts/overlays.
+The plugin owns values and persistence; feed accepted values back through `update`.
 
 | Method | Main props |
 | --- | --- |
@@ -516,6 +691,35 @@ anchor (for example, hidden, disabled or detached) expire it silently. A tempora
 host cover can retain the same popover, but the anchor must still be available when
 the cover leaves. For a working example of both APIs, see the UI Showcase calculator.
 
+#### Tab in a custom editor
+
+The host disables browser Tab traversal. To bind Tab and Shift+Tab in your own
+editor (for example, to indent and outdent), register the exact editable node
+that receives focus, not its surrounding widget or panel. Register it after
+attaching it to your plugin's mount, and pass that mount's signal. Older hosts
+lack this method, so feature-detect it if your plugin supports them:
+
+```ts
+// A CodeMirror view configured with keymap.of([indentWithTab]).
+if (typeof ctx.ui.registerEditorTabHandler === "function") {
+  ctx.ui.registerEditorTabHandler(view.contentDOM,
+    event => runScopeHandlers(view, event, "editor"), { signal });
+}
+```
+
+Only one handler may be live for a node. It runs synchronously on the original
+keydown before any host Tab binding, only when the node is focused and eligible.
+Ctrl, Meta, Alt and IME key events are not offered. Return `true` to consume the
+key; return `false` without stopping propagation to let the host handle it.
+Calling `preventDefault()` alone does not claim the key. An exception is reported
+and consumes the key rather than triggering a second action. Regardless of the
+handler's result, the host still cancels native Tab navigation in capture.
+
+The returned handle has an idempotent `dispose()` and no `update()`. Dispose it
+when replacing an editor, or let it expire on detachment, mount/caller abort or
+plugin deactivation. Coverage or hiding makes a retained editor temporarily
+ineligible. This API does not register shortcuts or implement focus traversal.
+
 **Writing controls.** Model/thinking pickers use the host catalog without changing core
 defaults or choosing fallback models. Their compact typography is self-contained. The
 standalone composer is a bare input; the standard preset frames only text entry, with
@@ -552,7 +756,7 @@ text and a `color-mix(in oklab, color 15%, transparent)` background; omission is
 Invalid types/color syntax (including CSS-wide keywords) reject atomically. No scoring,
 persistence, click behavior or live announcement is implied.
 
-**Standalone controls.** Use the native switches, thin select, segmented radios,
+**Standalone controls.** Use the native switches, app dropdown, segmented radios,
 range, checkbox, text/number input, textarea and disclosure directly in views, dialogs,
 or editor bodies. They are not settings rows: no validation callback, automatic save,
 commit-on-blur, normalization, pending lock or inline error message is implied. Supply
@@ -665,6 +869,54 @@ plugin fence renderers do not run. It omits auxiliary copy/download/retry/expand
 disclosure controls. Links retain native new-tab behavior with `noopener noreferrer`;
 invalid Mermaid shows its error/source directly. Do not fabricate a worker result just
 to obtain Markdown styling or import a private renderer.
+
+**Code in an editor.** Use `ctx.ui.highlightCode({ text, language }, { signal })` for
+an editor that owns the actual text and selection. Unlike `mountMarkdown`, this does
+not render or mount anything. It returns sorted, nonoverlapping `[from, to)` UTF-16
+ranges into the **exact** `text` passed (no normalization, including CRLF and tabs).
+Use `light` or `dark` for the current host mode; both use the same syntax palettes as
+native code fences. Gaps and `null` colors inherit your editor's text color. The API
+supplies foreground colors only, not HTML, fonts, backgrounds or custom grammars.
+
+```ts
+if (typeof ctx.ui.highlightCode === "function") {
+  try {
+    const result = await ctx.ui.highlightCode({ text: snapshot, language: "js" }, { signal });
+    if (!signal.aborted && !ctx.signal.aborted && isCurrentSnapshot(snapshot)) {
+      setEditorMarks(result.status === "highlighted" ? result.ranges : []);
+    }
+  } catch (error) {
+    if (!signal.aborted && !ctx.signal.aborted) throw error;
+  }
+}
+```
+
+This is additive to API v1. Older hosts may not have the method; feature-detect it
+and leave the source readable without marks. Keep text and selection in your editor,
+not in an HTML replacement. Use an editor/mount signal, cancel superseded work, and
+check snapshot identity before applying any result. Either caller or activation abort
+rejects with the signal's reason; handle cancellation as normal. Invalid argument
+types reject with `TypeError`.
+
+Empty source and plain text (`text`, `txt`, `plain`, `plaintext`, or `""` as the
+language) return `highlighted` with no ranges. Bundled grammar names and aliases are
+case-insensitive. A `plain` result leaves all text unstyled: `unsupported-language`
+for unknown grammars, `too-large` for input or token limits, `unavailable` for busy,
+failed, or slow highlighting. The host currently admits at most 24,000 UTF-16 units
+of source, 400 lines, 2,000 UTF-16 units per line, 64 units of language name, and
+4,000 output tokens. There are up to four concurrent plugin requests and four new
+grammar loads started by plugins in flight per app window. Readiness waits up to five
+seconds for grammar loading. Ready calls run in separate tasks so the browser has a
+chance to paint between them. The first use of a grammar may need to compile regular
+expressions. Tokenization falls back to plain after a soft 150 ms budget on first use
+or 40 ms on later uses. A synchronous regex cannot be interrupted mid-scan, so these
+are not hard wall-clock limits. Debounce edits and use
+bounded code regions rather than submitting a whole document on every keystroke.
+Highlighting does not log source, send it to a service, or write it to disk. This
+API and plugin Markdown do not use the native transcript token cache. They discard
+their mutable tokenizer state after each call, sharing only bundled grammar and
+palette assets and compiled literal bundled patterns. This describes the host's
+caches, not browser isolation. Host grammar chunks may load on demand.
 
 **Trees.** `mountTree` is controlled presentation, not a file/deck controller. Own the
 hierarchy, selection, actions, storage and scroll container. Use globally unique row
@@ -866,6 +1118,8 @@ HTMLElement and return cleanup; replacement/unregister/disable aborts its signal
 Async cleanup is supported. Errors/missing renderers fall back to readable source/results.
 
 Fence hooks participate in shared extensible Markdown, but not `mountMarkdown`.
+The host adds a **Copy source** corner outside the plugin mount in the transcript.
+It copies the complete Markdown fence, including its language and metadata.
 Built-in Mermaid/dedicated/hidden tool claims stay reserved; collisions report errors.
 Producer identity is metadata, not a sandbox preventing cross-plugin tool presentation.
 Use safe text/trusted assets, never unsanitized model HTML. A renderer does not create
@@ -1015,7 +1269,7 @@ See [host architecture and testing seams](plugin-architecture.md#testing).
 
 ## Deliberate limits
 
-No automatic community updates, sandbox/per-plugin process, hot replacement,
-programmable core-data writes, general UI/forms or raw keyboard-event framework, or automatic replay
-of interrupted arbitrary tools. The platform supplies mechanisms, not feature prompts,
-algorithms, defaults or deletion policy; product decisions belong to the human.
+No sandbox/per-plugin process, hot replacement, programmable core-data writes, general
+UI/forms or raw keyboard-event framework, or automatic replay of interrupted arbitrary
+tools. The platform supplies mechanisms, not feature prompts, algorithms, defaults or
+deletion policy; product decisions belong to the human.
