@@ -256,13 +256,21 @@ test("adjacent reasoning continues in the same open row before the stream settle
 	});
 });
 
-test("after prose only actual thinking commits the rule; the same rule stays through tokens and text repair", async () => {
+test("an open Thinking row stays mounted when the first token commits a prose rule", async () => {
 	await withStreamingTranscript(earlierProse, async (document, emit) => {
+		const triggerSelector = '[data-session-find-root] [data-slot="collapsible-trigger"]';
 		const empty = { ...fauxAssistantMessage([]), id: "thinking" };
 		await emit({ type: "message_start", message: empty });
 		assert.equal(countDividers(document), 0);
+		const trigger = document.querySelector<HTMLElement>(triggerSelector)!;
+		assert.ok(trigger);
+		await act(async () => trigger.click());
+		assert.equal(trigger.getAttribute("aria-expanded"), "true");
+
 		const thought = { ...empty, content: [fauxThinking("Actually **thinking")] };
 		await emit({ type: "message_update", message: thought });
+		assert.ok(document.querySelector(triggerSelector) === trigger, "the trigger must survive the first token");
+		assert.equal(trigger.getAttribute("aria-expanded"), "true");
 		const rule = document.querySelector('[data-testid="transcript-prose-rule"]');
 		assert.ok(rule);
 		const next = { ...thought, content: [...thought.content, fauxThinking("Another thought")] };

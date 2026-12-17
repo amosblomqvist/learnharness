@@ -23,9 +23,10 @@ export function renderTranscriptFlow(groups: readonly TranscriptGroup[]) {
 	let previous: "prose" | "activity" | "boundary" | undefined;
 	return groups.map(({ key, entries, wrap }) => {
 		const nodes = entries.map(({ key, kind, node }) => {
-			if (kind === "anchor" || kind === "attached" || kind === "transient") return <Fragment key={key}>{node}</Fragment>;
 			const rule = (previous === "prose" && kind === "activity") || (previous === "activity" && kind === "prose");
-			previous = kind;
+			if (kind === "prose" || kind === "activity" || kind === "boundary") previous = kind;
+			// Always reserve the same child slot for the row. When a transient
+			// Thinking row gets its first token, it must keep its disclosure state.
 			return <Fragment key={key}>
 				{rule && <Separator data-testid="transcript-prose-rule" />}
 				{node}
