@@ -5,6 +5,10 @@ import { ArrowRightIcon, CornerDownLeftIcon, SquareIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
+import { useOptionalInteractionLayers } from "./interaction-layers";
+import { isInteractionScopeEligible } from "./plugin-input-focus";
+import { LearnerImageStrip, useLearnerImageClipboard, type LearnerImageClipboard } from "./learner-image-clipboard";
+import type { CaptureClipboardSubmission } from "./plugin-submission-adapters";
 
 /**
  * The chat composer — content row ONLY (the persistent rounded shell lives in
@@ -58,6 +62,8 @@ export function ChatSessionComposer({
 	placeholder,
 	nextProblem,
 	onNext,
+	pendingInput = false,
+	clipboard,
 }: {
 	busy: boolean;
 	value: string;
@@ -73,10 +79,12 @@ export function ChatSessionComposer({
 	placeholder?: string;
 	nextProblem?: boolean;
 	onNext?: () => void;
+	pendingInput?: boolean;
+	clipboard?: LearnerImageClipboard;
 }) {
 	const [draft, setDraft] = useState(value);
 	useLayoutEffect(() => { setDraft(value); }, [revision, value]);
-	const canSend = sendAllowed && (draft.trim().length > 0 || dictationActive);
+	const canSend = draft.trim().length > 0 || dictationActive || pendingInput;
 	const applyDraft = useCallback((next: string) => {
 		setDraft(next);
 		onChange(next);
@@ -90,12 +98,14 @@ export function ChatSessionComposer({
 			onSend={onSend}
 			onStop={onStop}
 			canSend={canSend}
+			sendAllowed={sendAllowed}
 			autoFocus={autoFocus}
 			inputRef={inputRef}
 			onEscape={onEscape}
 			placeholder={placeholder}
 			nextProblem={nextProblem}
 			onNext={onNext}
+			clipboard={clipboard}
 		/>
 	);
 }
@@ -106,20 +116,30 @@ export function Composer({
 	onChange,
 	onSend,
 	onStop,
-	canSend,
+	canSend: canSendWithoutImages,
+	sendAllowed = true,
+	starting = false,
+	sendLabel = "Send",
 	autoFocus,
 	inputRef,
 	onEscape,
 	placeholder = "Ask, answer, or steer the lesson…",
 	nextProblem = false,
 	onNext,
+	defaultDropTarget = true,
+	fileInsertion = true,
+	clipboard,
 }: {
 	busy: boolean;
 	value: string;
 	onChange: (v: string) => void;
-	onSend: () => void;
+	onSend: (captureImages?: CaptureClipboardSubmission) => void;
 	onStop: () => void;
 	canSend: boolean;
+	sendAllowed?: boolean;
+	/** Session creation locks the source snapshot until navigation or refusal. */
+	starting?: boolean;
+	sendLabel?: string;
 	autoFocus?: boolean;
 	/** The page's handle to the textarea — the dictation-end focus (owner,
 	 *  2026-10-01): a run ending hands the cursor to the bare composer. */
@@ -138,11 +158,22 @@ export function Composer({
 	/** The signal's dispatcher (send({type:"next"})) — the chip and the
 	 *  empty-Enter share it. */
 	onNext?: () => void;
+	/** Neutral plugin composers opt out without changing core defaults. */
+	defaultDropTarget?: boolean;
+	fileInsertion?: boolean;
+	/** Learner composers paste by default. Chat retains its draft above the
+	 * morphing dock; the plugin-only composer explicitly opts out. */
+	clipboard?: LearnerImageClipboard | false;
 }) {
+	const controller = useOptionalInteractionLayers();
+	const local = useLearnerImageClipboard(clipboard === undefined && !starting);
+	const images = clipboard === false ? undefined : clipboard ?? local;
+	const canSend = sendAllowed && (canSendWithoutImages || !!images?.images.length);
 	const act = () => {
+		if (starting) return;
 		const action = enterAction({ busy, canSend, nextProblem });
 		if (action === "stop") onStop();
-		else if (action === "send") onSend();
+		else if (action === "send") onSend(images?.capture);
 		else if (action === "next") onNext?.();
 	};
 	const ownInputRef = useRef<HTMLDivElement>(null);
@@ -150,23 +181,31 @@ export function Composer({
 	return (
 		<form
 			data-testid="composer"
-			className="flex items-end gap-1.5 p-1.5"
+			aria-busy={starting || undefined}
+			inert={starting || undefined}
+			className="flex flex-col gap-1.5 p-1.5"
 			onSubmit={(e) => {
 				e.preventDefault();
 				act();
 			}}
 		>
+			{images && <LearnerImageStrip clipboard={images} />}
+			<div className="flex items-end gap-1.5">
 			<PathInput
 				ref={editorRef}
 				value={value}
 				onValueChange={onChange}
-				defaultDropTarget
+				onPasteImages={images?.onPasteImages}
+				defaultDropTarget={defaultDropTarget}
+				fileInsertion={fileInsertion}
 				onKeyDown={(e) => {
+					if (!isInteractionScopeEligible(e.currentTarget, controller)) return;
 					// Esc ends dictation before anything else Esc might someday mean
 					// here (the dictate decisions: click-again or Esc to stop).
 					// stopPropagation claims the Esc (keyboard wave A): the
 					// window-level chain must not also abort a turn under us.
 					if (e.key === "Escape" && onEscape) {
+						controller?.claimEscape(e);
 						e.preventDefault();
 						e.stopPropagation();
 						onEscape();
@@ -198,13 +237,13 @@ export function Composer({
 				 a wide green NEXT PROBLEM — the affordance IS the button
 				 (click and Enter share one lane), and typing anything
 				 returns the regular send. The green is the app's correct-
-				 answer register (answered-card's green-500/600). */}
+				 answer register (answered-card's success token). */}
 				{nextProblem && !busy && !canSend ? (
 					<button
 						type="submit"
 						data-testid="next-problem-button"
 						aria-label="Next problem"
-						className="flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-[10px] bg-green-600 px-4 font-ui text-xs font-medium uppercase tracking-wide text-white transition-colors hover:bg-green-500"
+						className="flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-[10px] bg-success px-4 font-ui text-xs font-medium uppercase tracking-wide text-background transition-colors hover:bg-success/85"
 					>
 						Next problem
 						<ArrowRightIcon className="size-4" />
@@ -212,8 +251,8 @@ export function Composer({
 				) : (
 					<button
 						type="submit"
-						aria-label={busy && !canSend ? "Stop" : "Send"}
-						disabled={!busy && !canSend}
+						aria-label={busy && !canSend ? "Stop" : sendLabel}
+						disabled={starting || (!busy && !canSend)}
 						className={cn(
 							"flex size-10 shrink-0 items-center justify-center rounded-[10px] transition-colors",
 							busy && !canSend
@@ -224,6 +263,7 @@ export function Composer({
 						{busy && !canSend ? <SquareIcon className="size-4" /> : <CornerDownLeftIcon className="size-5" />}
 					</button>
 				)}
+			</div>
 		</form>
 	);
 }
