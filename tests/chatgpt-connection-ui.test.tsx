@@ -11,9 +11,11 @@ import { ChatGPTBackgroundAccess, ChatGPTConnection, ChatGPTUIProvider, CHATGPT_
 import { SettingsDialogBody } from "../components/settings/settings-dialog.tsx";
 import { KeysSection } from "../components/settings/keys-section.tsx";
 import { ModelControl } from "../components/model-picker.tsx";
+import { AUTH_KEYS } from "../src/core/auth-keys.ts";
 import type { ChatGPTStatus, ChatGPTControlBridge } from "../src/core/index.ts";
 import { completedWithin } from "./completion.ts";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
+import { chooseDropdown, dropdownMenu } from "./helpers/dropdown.ts";
 import { installModalDom } from "./modal-dom.ts";
 
 const dom = parseHTML("<html><body></body></html>");
@@ -64,9 +66,14 @@ const byTest = (id: string) => document.querySelector<HTMLElement>(`[data-testid
 async function click(element: HTMLElement) { assert(element); await act(async () => element.click()); }
 function button(text: string, scope: ParentNode = document) { return [...scope.querySelectorAll<HTMLButtonElement>("button")].find((el) => el.textContent === text)!; }
 const toggle = () => document.querySelector<HTMLElement>('[data-testid="chatgpt-account-dialog"] [role="switch"]')!;
-async function selectAccount(label: string, id: string) {
- const select = document.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!; assert(select);
- await act(async () => { Object.defineProperty(select, "value", { configurable: true, writable: true, value: id }); select.dispatchEvent(new window.Event("change", { bubbles: true })); });
+const accountDropdown = (label: string) => document.querySelector<HTMLButtonElement>(`button[data-thin-select][aria-label="${label}"]`)!;
+const selectAccount = (label: string, id: string) => chooseDropdown(accountDropdown(label), id);
+async function selectedAccountId(label: string) {
+ const trigger = accountDropdown(label);
+ await click(trigger);
+ const id = dropdownMenu(trigger).querySelector('[aria-checked="true"]')?.getAttribute("value");
+ await click(trigger);
+ return id;
 }
 async function begin() { await click(byTest("chatgpt-login")); await click(byTest("chatgpt-proceed")); }
 async function confirmDisconnect() { await click(byTest("chatgpt-disconnect")); await click(byTest("chatgpt-confirm-disconnect")); }
@@ -85,18 +92,29 @@ test("Providers has five ordered sections including External CLI; unknown variab
   if (url === "/api/claude-code") return Response.json({ state: "not-found", version: null, minimumVersion: "2.1.259" });
   if (url === "/api/settings") return Response.json({ settings: { version: 1, dictation: { engine: "deepgram" } }, dictationEngine: "deepgram" });
   assert.equal(url, "/api/keys");
-  return Response.json({ providers: [{ id: "openai", envVar: "OPENAI_API_KEY", label: "OpenAI" }], keys: [{ id: "FUTURE_VAR", info: null, present: true, masked: "…abcd", source: "file", shadowedByEnv: false }] });
+  return Response.json({ providers: [{ id: "openai", envVar: "OPENAI_API_KEY", label: "OpenAI" }], keys: [
+   { id: "DEEPSEEK_SEARCH_API_KEY", info: AUTH_KEYS.find(k => k.id === "DEEPSEEK_SEARCH_API_KEY"), present: false, masked: null, source: "none", shadowedByEnv: false },
+   { id: "FUTURE_VAR", info: null, present: true, masked: "…abcd", source: "file", shadowedByEnv: false }] });
  };
  fixture(); await mount(<KeysSection />);
  const headings = [...document.querySelectorAll('[data-testid^="group-"] > p')].map((el) => el.textContent);
  assert.deepEqual(headings, ["Model API keys", "Subscriptions", "External CLI", "Dictation", "Search"]);
- assert(byTest("claude-code-installation").closest('[data-testid="group-external-cli"]'));
+ const claude = byTest("claude-code-installation"), agy = byTest("antigravity-installation");
+ assert(claude.closest('[data-testid="group-external-cli"]'));
+ assert.equal(agy.parentElement, claude.parentElement);
+ assert.equal(claude.nextElementSibling, agy);
+ assert.equal(agy.className, claude.className, "native provider rows have the same spacing and no separator");
  assert(byTest("key-deepgram_api_key").closest('[data-testid="group-dictation"]'));
  assert(byTest("key-tavily_api_key").closest('[data-testid="group-search"]'));
  assert(byTest("key-brave_api_key").closest('[data-testid="group-search"]'));
  assert(byTest("key-exa_api_key").closest('[data-testid="group-search"]'));
  assert(byTest("key-firecrawl_api_key").closest('[data-testid="group-search"]'));
  assert(byTest("key-ollama_api_key").closest('[data-testid="group-search"]'));
+ const searchRow = byTest("key-deepseek_search_api_key");
+ assert(searchRow.closest('[data-testid="group-search"]'));
+ assert(!searchRow.textContent?.includes("billed"));
+ await click(byTest("key-deepseek_search_api_key-row"));
+ assert.match(byTest("key-deepseek_search_api_key").textContent!, /sent to DeepSeek and billed to your DeepSeek account/);
  assert(!document.querySelector('[data-testid="key-ollama_base_url"]'));
  assert(byTest("unknown-FUTURE_VAR").closest('[data-testid="group-provider-keys"]'));
  assert(byTest("group-unknown-keys").parentElement?.lastElementChild === byTest("group-unknown-keys"));
@@ -201,11 +219,14 @@ test("error-only cancellation reconciliation keeps last valid authority and leav
 test("email-only connected selector and Manage remain responsive; account selection never changes global OFF", async () => {
  const initial = connected(false); initial.accounts.push(account("second", "second@example.invalid"), account("missing", ""));
  const f = fixture(initial); await mount();
- assert.deepEqual([...document.querySelectorAll('select[aria-label="ChatGPT account"] option')].map((o) => o.textContent), ["learner@example.invalid", "second@example.invalid", "ChatGPT account"]);
+ const trigger = accountDropdown("ChatGPT account");
+ await click(trigger);
+ assert.deepEqual([...dropdownMenu(trigger).querySelectorAll('[role="menuitemradio"]')].map(o => o.firstElementChild?.textContent), ["learner@example.invalid", "second@example.invalid", "ChatGPT account"]);
+ await click(trigger);
  assert.doesNotMatch(byTest("chatgpt-connection").textContent!, /private-registration|private-issued| · active|signed-out/);
  assert.match(byTest("chatgpt-connection").firstElementChild!.className, /items-center/);
  const row = byTest("chatgpt-connection").firstElementChild!;
- assert.equal(row.children[0]!.textContent, "ChatGPT"); assert.equal(row.children[1]!.tagName, "SELECT"); assert.equal(row.children[2]!.textContent, "Manage…");
+ assert.equal(row.children[0]!.textContent, "ChatGPT"); assert.equal(row.children[1], trigger); assert.equal(row.children[2]!.textContent, "Manage…");
  assert.match(row.children[2]!.className, /text-muted-foreground/); assert(!row.textContent?.includes("Connected"));
  await selectAccount("ChatGPT account", "second"); assert.deepEqual(f.calls.select, ["second"]); assert.equal(f.status.allowBackgroundUse, false);
  await click(button("Manage…")); assert(byTest("chatgpt-managed-identity").textContent?.includes("second@example.invalid"));
@@ -248,7 +269,7 @@ for (const count of [1, 3]) test(`Add accounts reuses the actual add flow with $
  assert.match(byTest("chatgpt-add-accounts").className, /cursor-pointer/);
  await click(byTest("chatgpt-add-accounts"));
  assert(byTest("chatgpt-privacy-notice").textContent?.includes(CHATGPT_NOTICE)); assert(byTest("chatgpt-proceed"));
- assert.equal(document.querySelector<HTMLSelectElement>('select[aria-label="Saved ChatGPT account"]')?.value, "");
+ assert.equal(await selectedAccountId("Saved ChatGPT account"), "");
  assert.equal(toggle().getAttribute("aria-checked"), String(before.allowBackgroundUse));
  assert.deepEqual(f.status, before); assert.deepEqual(f.calls.login, []); assert.deepEqual(f.calls.select, []); assert.deepEqual(f.calls.disconnect, []);
  await click(toggle()); await click(button("Cancel", byTest("chatgpt-account-dialog")));
@@ -266,7 +287,7 @@ test("ChatGPT Sign in again is reserved for a saved disconnected account and kee
  assert(!button("Sign in again")); await selectAccount("Manage ChatGPT account", "signed-out-record"); assert(button("Sign in again"));
  await click(button("Sign in again")); assert.equal(byTest("chatgpt-account-dialog").querySelector("h2")?.textContent, "ChatGPT");
  assert(byTest("chatgpt-privacy-notice")); assert(toggle()); assert.equal(toggle().getAttribute("aria-checked"), "false");
- assert.equal(document.querySelector<HTMLSelectElement>('select[aria-label="Saved ChatGPT account"]')?.value, "signed-out-record"); assert.deepEqual(f.calls.login, []);
+ assert.equal(await selectedAccountId("Saved ChatGPT account"), "signed-out-record"); assert.deepEqual(f.calls.login, []);
  await click(byTest("chatgpt-proceed")); assert.deepEqual(f.calls.login, ["signed-out-record"]); assert.equal(f.status.activeId, "private-registration-id");
  await click(button("Cancel", byTest("chatgpt-account-dialog"))); assert.equal(f.calls.cancel, 1); assert.deepEqual(f.calls.disconnect, []); assert.deepEqual(f.calls.consent, []);
 });
@@ -306,7 +327,7 @@ test("actual invalid_grant recovery preserves remembered identity and stages the
   await act(async () => { await f.service.models(); });
   const status = await f.service.status(); assert.equal(status.available, true); assert.equal(status.accounts[0].connected, false); assert.equal(status.accounts[0].canSignInAgain, true);
   assert.equal(status.accounts[0].id, "fixture"); assert.equal(status.accounts[0].registration, "oaiapp_fixture"); assert.equal(f.saved.registrations[0].tokens, undefined);
-  await click(button("Sign in again")); assert(byTest("chatgpt-privacy-notice")); assert(toggle()); assert.equal(document.querySelector<HTMLSelectElement>('select[aria-label="Saved ChatGPT account"]')?.value, "fixture");
+  await click(button("Sign in again")); assert(byTest("chatgpt-privacy-notice")); assert(toggle()); assert.equal(await selectedAccountId("Saved ChatGPT account"), "fixture");
   assert.equal(f.tokenRequests, 1, "only the injected refresh response was requested"); assert.equal(f.browserAttempts, 0, "staging recovery never starts OAuth");
  } finally { await act(async () => f.service.close()); }
 });
@@ -321,7 +342,7 @@ test("missing eligibility remains compatible but never implies authorization rec
 });
 test("connected setup row retains the email dropdown before muted Manage", async () => {
  fixture(connected()); await mount(<ChatGPTConnection setup />);
- const row = byTest("chatgpt-connection").firstElementChild!; assert.equal(row.children[1]!.tagName, "SELECT"); assert.equal(row.children[2]!.textContent, "Manage…"); assert.match(row.children[2]!.className, /text-muted-foreground/);
+ const row = byTest("chatgpt-connection").firstElementChild!; assert.equal(row.children[1], accountDropdown("ChatGPT account")); assert.equal(row.children[2]!.textContent, "Manage…"); assert.match(row.children[2]!.className, /text-muted-foreground/);
 });
 test("Add accounts applies heading default focus for the pre-auth transition", async () => {
  const previous = HTMLElement.prototype.focus; const focused: HTMLElement[] = [];
