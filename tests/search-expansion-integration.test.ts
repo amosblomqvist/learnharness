@@ -137,3 +137,55 @@ it("DeepSeek model credentials never activate search or reach the search service
 	deleteKey(model);
 	assert.equal(searchProvider()?.id, "deepseek-search");
 });
+
+it("the dedicated environment key opts into search without a saved key", async () => {
+	process.env.DEEPSEEK_API_KEY = "fake-env-model-key";
+	try {
+		assert.equal(searchProvider(), null);
+		process.env.DEEPSEEK_SEARCH_API_KEY = "fake-env-search-key";
+		globalThis.fetch = async (url, init) => {
+			assert.equal(String(url), "https://api.deepseek.com/v1/tools/search");
+			assert.equal(new Headers(init?.headers).get("authorization"), "Bearer fake-env-search-key");
+			return Response.json({ results: [] });
+		};
+		assert.equal(searchStatus().engine, "deepseek-search");
+		assert.deepEqual(await searchProvider()!.search("example", 1), []);
+		delete process.env.DEEPSEEK_SEARCH_API_KEY;
+		assert.equal(searchProvider(), null, "search did not copy either key into storage");
+	} finally {
+		delete process.env.DEEPSEEK_SEARCH_API_KEY;
+		delete process.env.DEEPSEEK_API_KEY;
+	}
+});
+
+it("stopping web_search prevents dispatch or releases the in-flight response", { timeout: 1_000 }, async () => {
+	const { createWebTools } = await import("../src/agent/tools/web.ts");
+	assert.ok(saveKey("DEEPSEEK_SEARCH_API_KEY", "fake-search-credential").ok);
+	const { web_search } = createWebTools(searchProvider);
+	const secret = "fake-cancellation-reason";
+	const expected = "web_search failed: DeepSeek search API request cancelled";
+	let calls = 0;
+	let cancelled = false;
+	const reading = Promise.withResolvers<void>();
+	globalThis.fetch = async (_url, init) => {
+		calls++;
+		assert.ok(init?.signal && !init.signal.aborted);
+		return new Response(new ReadableStream({
+			pull() { reading.resolve(); },
+			cancel() {
+				assert.ok(init.signal?.aborted);
+				cancelled = true;
+			},
+		}, { highWaterMark: 0 }));
+	};
+	const stopped = AbortSignal.abort(new Error(secret));
+	assert.equal((await web_search!.execute!("stopped", { query: "example" }, stopped)).details, expected);
+	assert.equal(calls, 0);
+	const stop = new AbortController();
+	const result = web_search!.execute!("pending", { query: "example" }, stop.signal);
+	await reading.promise;
+	stop.abort(new Error(secret));
+	assert.equal((await result).details, expected);
+	assert.equal(calls, 1);
+	assert.equal(cancelled, true);
+});

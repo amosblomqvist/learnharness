@@ -211,8 +211,47 @@ export function ollamaProvider(apiKey: string, fetchFn: FetchLike = fetch): Sear
 	};
 }
 
-/** Standalone search uses its own credential. Read the body here so a
- * timeout after headers remains distinguishable from invalid JSON. */
+const DEEPSEEK_RESPONSE_BYTES = 1024 * 1024;
+const DEEPSEEK_MAX_RESULTS = 50;
+const DEEPSEEK_MAX_URL_CHARS = 2048;
+const DEEPSEEK_MAX_TITLE_CHARS = 500;
+
+class DeepSeekResponseLimitError extends Error {}
+
+/** Bound the decoded stream before parsing; Content-Length may be absent or
+ * refer to compressed bytes. Cancellation also releases a pending read. */
+async function readDeepSeekJson(response: Response, signal: AbortSignal): Promise<unknown> {
+	const reader = response.body?.getReader();
+	if (!reader) throw new SyntaxError("Missing search response body");
+	const cancel = () => { void reader.cancel().catch(() => undefined); };
+	const decoder = new TextDecoder();
+	let bytes = 0;
+	let text = "";
+	signal.addEventListener("abort", cancel, { once: true });
+	try {
+		signal.throwIfAborted();
+		for (;;) {
+			const { done, value } = await reader.read();
+			signal.throwIfAborted();
+			if (done) break;
+			bytes += value.byteLength;
+			if (bytes > DEEPSEEK_RESPONSE_BYTES) throw new DeepSeekResponseLimitError();
+			text += decoder.decode(value, { stream: true });
+		}
+		return JSON.parse(text + decoder.decode());
+	} finally {
+		signal.removeEventListener("abort", cancel);
+		cancel();
+		reader.releaseLock();
+	}
+}
+
+function deepseekAbortError(signal: AbortSignal): Error {
+	const timedOut = signal.reason instanceof DOMException && signal.reason.name === "TimeoutError";
+	return new Error(timedOut ? "DeepSeek search API timed out" : "DeepSeek search API request cancelled");
+}
+
+/** Standalone search uses its own credential; no retries or redirects. */
 export function deepseekSearchProvider(
 	apiKey: string,
 	fetchFn: FetchLike = fetch,
@@ -220,13 +259,16 @@ export function deepseekSearchProvider(
 ): SearchProvider {
 	return {
 		id: "deepseek-search",
-		async search(query: string, count: number): Promise<SearchHit[]> {
-			if (typeof query !== "string" || !query.trim() || [...query].length > 10_000) {
+		async search(query: string, count: number, toolSignal?: AbortSignal): Promise<SearchHit[]> {
+			if (toolSignal?.aborted) throw deepseekAbortError(toolSignal);
+			if (typeof query !== "string" || query.length > 20_000 || !query.trim() || [...query].length > 10_000) {
 				throw new Error("DeepSeek search query must be 1 to 10000 characters and cannot be blank");
 			}
-			const limit = Math.min(50, Math.max(1, Math.floor(count)));
+			if (!Number.isFinite(count)) throw new Error("DeepSeek search result count must be finite");
+			const limit = Math.min(DEEPSEEK_MAX_RESULTS, Math.max(1, Math.floor(count)));
 
-			const signal = AbortSignal.timeout(timeoutMs);
+			const deadline = AbortSignal.timeout(timeoutMs);
+			const signal = toolSignal ? AbortSignal.any([toolSignal, deadline]) : deadline;
 			let resp: Response;
 			try {
 				resp = await fetchFn("https://api.deepseek.com/v1/tools/search", {
@@ -239,27 +281,24 @@ export function deepseekSearchProvider(
 					body: JSON.stringify({ query, count: limit, need_content: false }),
 					signal,
 				});
-			} catch (err) {
-				const name = err instanceof Error ? err.name : "";
-				if (signal.aborted || name === "TimeoutError" || name === "AbortError") {
-					throw new Error("DeepSeek search API timed out");
-				}
+			} catch {
+				if (signal.aborted) throw deepseekAbortError(signal);
 				throw new Error("DeepSeek search API request failed");
 			}
 
-			if (!resp.ok) throw new Error(`DeepSeek search API ${resp.status}`);
+			if (!resp.ok || signal.aborted) {
+				void resp.body?.cancel().catch(() => undefined);
+				if (signal.aborted) throw deepseekAbortError(signal);
+				throw new Error(`DeepSeek search API ${resp.status}`);
+			}
 
 			let data: unknown;
 			try {
-				data = await resp.json();
+				data = await readDeepSeekJson(resp, signal);
 			} catch (err) {
-				const name = err instanceof Error ? err.name : "";
-				if (signal.aborted || name === "TimeoutError" || name === "AbortError") {
-					throw new Error("DeepSeek search API timed out");
-				}
-				if (err instanceof SyntaxError) {
-					throw new Error("DeepSeek search API returned an invalid response");
-				}
+				if (signal.aborted) throw deepseekAbortError(signal);
+				if (err instanceof DeepSeekResponseLimitError) throw new Error("DeepSeek search API response is too large");
+				if (err instanceof SyntaxError) throw new Error("DeepSeek search API returned an invalid response");
 				throw new Error("DeepSeek search API request failed");
 			}
 			if (!data || typeof data !== "object" || !Array.isArray((data as { results?: unknown }).results)) {
@@ -268,17 +307,21 @@ export function deepseekSearchProvider(
 
 			const rawResults = (data as { results: unknown[] }).results;
 			if (rawResults.length === 0) return [];
-			const hits = rawResults.flatMap((result): SearchHit[] => {
-				if (!result || typeof result !== "object") return [];
+			const hits: SearchHit[] = [];
+			for (const result of rawResults.slice(0, DEEPSEEK_MAX_RESULTS)) {
+				if (!result || typeof result !== "object") continue;
 				const row = result as { title?: unknown; url?: unknown; snippet?: unknown; summary?: unknown };
+				// Drop an overlong URL rather than presenting a different link to the model.
+				if (typeof row.url !== "string" || row.url.length > DEEPSEEK_MAX_URL_CHARS) continue;
 				const primary = typeof row.snippet === "string" && row.snippet.trim() ? row.snippet : undefined;
 				const fallback = typeof row.summary === "string" && row.summary.trim() ? row.summary : undefined;
-				return searchHit(row.title, row.url, primary ?? fallback ?? "");
-			});
-			if (hits.length === 0) {
-				throw new Error("DeepSeek search API returned an invalid response");
+				const [hit] = searchHit(row.title, row.url, primary ?? fallback ?? "");
+				if (!hit) continue;
+				hits.push({ ...hit, title: hit.title.slice(0, DEEPSEEK_MAX_TITLE_CHARS) });
+				if (hits.length === limit) break;
 			}
-			return hits.slice(0, limit);
+			if (hits.length === 0) throw new Error("DeepSeek search API returned an invalid response");
+			return hits;
 		},
 	};
 }

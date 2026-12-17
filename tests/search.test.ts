@@ -375,7 +375,8 @@ describe("DeepSeek standalone search", () => {
 		const provider = deepseekSearchProvider("fake-search-key", stubFetch({ results: [
 			null, {}, { url: "file:///private" }, { url: "bad" },
 			{ title: "Title", url, snippet: " one\n two ", summary: "ignored", content: "ignored" },
-			{ url, snippet: " ", summary: "文".repeat(600) },
+			{ url, title: "T".repeat(600), snippet: " ", summary: "文".repeat(600) },
+			{ url: url + "page".repeat(600), title: "overlong URL" },
 			{ url, summary: 4 }, { url, title: "extra" },
 		] }, (endpoint, init) => {
 			assert.equal(endpoint, "https://api.deepseek.com/v1/tools/search");
@@ -387,7 +388,7 @@ describe("DeepSeek standalone search", () => {
 		}));
 		assert.deepEqual(await provider.search(query, 3), [
 			{ title: "Title", url, snippet: "one two" },
-			{ title: url, url, snippet: "文".repeat(500) },
+			{ title: "T".repeat(500), url, snippet: "文".repeat(500) },
 			{ title: url, url, snippet: "" },
 		]);
 	});
@@ -402,8 +403,57 @@ describe("DeepSeek standalone search", () => {
 		assert.equal(calls, 1);
 	});
 
+	it("rejects non-finite result counts before sending the request", async () => {
+		let calls = 0;
+		const provider = deepseekSearchProvider("fake", stubFetch({ results: [] }, () => calls++));
+		for (const count of [NaN, Infinity, -Infinity]) {
+			await assert.rejects(provider.search("q", count), { message: "DeepSeek search result count must be finite" });
+		}
+		assert.equal(calls, 0);
+	});
+
+	it("stops a response that exceeds the byte limit without a Content-Length", async () => {
+		let cancelled = false;
+		const chunk = new Uint8Array(512 * 1024 + 1).fill(32);
+		const provider = deepseekSearchProvider("fake", async () => new Response(new ReadableStream({
+			start(controller) {
+				controller.enqueue(chunk);
+				controller.enqueue(chunk);
+			},
+			cancel() { cancelled = true; },
+		})));
+		await assert.rejects(provider.search("q", 1), { message: "DeepSeek search API response is too large" });
+		assert.equal(cancelled, true);
+	});
+
+	it("releases a stalled response body when the transport deadline expires", { timeout: 1_000 }, async () => {
+		let cancelled = false;
+		const provider = deepseekSearchProvider("fake", async () => new Response(new ReadableStream({
+			cancel() { cancelled = true; },
+		})), 20);
+		// AbortSignal.timeout uses an unref'd timer; the mock has no real socket.
+		const keepAlive = setTimeout(() => {}, 1_000);
+		try {
+			await assert.rejects(provider.search("q", 1), { message: "DeepSeek search API timed out" });
+			assert.equal(cancelled, true);
+		} finally {
+			clearTimeout(keepAlive);
+		}
+	});
+
+	it("releases a non-success response without reading its body", async () => {
+		let pulled = false;
+		let cancelled = false;
+		const provider = deepseekSearchProvider("fake", async () => new Response(new ReadableStream({
+			pull() { pulled = true; },
+			cancel() { cancelled = true; },
+		}, { highWaterMark: 0 }), { status: 504 }));
+		await assert.rejects(provider.search("q", 1), { message: "DeepSeek search API 504" });
+		assert.equal(pulled, false);
+		assert.equal(cancelled, true);
+	});
+
 	for (const [stage, message] of [
-		["header timeout", "timed out"], ["body timeout", "timed out"],
 		["network", "request failed"], ["body interruption", "request failed"],
 		["invalid JSON", "returned an invalid response"], ["400", "400"], ["504", "504"],
 	] as const) {
@@ -412,14 +462,11 @@ describe("DeepSeek standalone search", () => {
 			const secret = "fake-secret";
 			const provider = deepseekSearchProvider(secret, async () => {
 				calls++;
-				if (stage === "header timeout") throw new DOMException(secret, "TimeoutError");
 				if (stage === "network") throw new TypeError(secret);
 				if (stage === "invalid JSON") return new Response(secret);
 				if (stage === "400" || stage === "504") return new Response(secret, { status: Number(stage) });
 				return new Response(new ReadableStream({
-					start(controller) {
-						controller.error(stage === "body timeout" ? new DOMException(secret, "AbortError") : new TypeError(secret));
-					},
+					start(controller) { controller.error(new TypeError(secret)); },
 				}));
 			});
 			await assert.rejects(provider.search("q", 1), { message: `DeepSeek search API ${message}` });
