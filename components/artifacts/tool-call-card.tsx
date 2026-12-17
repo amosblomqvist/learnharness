@@ -2,7 +2,8 @@
 
 import { ChevronRight } from "lucide-react";
 import { useMemo, useState, type KeyboardEvent } from "react";
-import { toolResultImages, type ArtifactPartProps, type LhViewPart } from "@/src/core";
+import type { ArtifactPartProps, LhViewPart } from "@/src/core";
+import { storedReadContent, toolResultImages } from "../stored-read-images";
 import { SubmittedImages } from "../submitted-images";
 
 /**
@@ -16,7 +17,7 @@ import { SubmittedImages } from "../submitted-images";
  * worth a trace in the transcript.
  */
 
-type ToolCallPart = ArtifactPartProps["part"] & Pick<LhViewPart, "errorText" | "storedReadContent">;
+type ToolCallPart = ArtifactPartProps["part"] & Pick<LhViewPart, "errorText">;
 
 /** The collapsed headline argument per tool: path for read/ls/show_image, pattern for
  *  find/grep — shown as given, never resolved (the absolute path lands in
@@ -82,7 +83,7 @@ function readTraceKey(event: KeyboardEvent<HTMLDetailsElement>) {
 function ToolCallTrace({ part: p, tool, arg }: { part: ToolCallPart; tool: string; arg: string }) {
 	const [open, setOpen] = useState(false);
 	const failed = p.state === "output-error" || typeof p.errorText === "string";
-	const readContent = tool === "read" && !failed && p.state === "output-available" ? p.storedReadContent : undefined;
+	const readContent = tool === "read" && !failed && p.state === "output-available" ? storedReadContent(p) : undefined;
 	const hasReadImage = Array.isArray(readContent) && readContent.some(block => block?.type === "image");
 	const images = useMemo(() => open ? toolResultImages(readContent) : [], [open, readContent]);
 	const filename = arg !== "~" ? arg.split(/[\\/]/).pop() || "Image" : "Image";

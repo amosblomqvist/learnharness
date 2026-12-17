@@ -64,8 +64,6 @@ export interface LhViewPart extends Record<string, unknown> {
 	errorText?: string;
 	/** Native result retained for public plugin renderers and readable fallbacks. */
 	result?: Pick<ToolResultMessage, "content" | "details" | "isError">;
-	/** Only a successful, unambiguous READ result from the canonical record. */
-	storedReadContent?: ToolResultMessage["content"];
 	data?: unknown;
 }
 
@@ -140,13 +138,9 @@ function lastSuccessfulPlanInit(parts: LhViewPart[]): number {
 }
 
 /** Project the native record (+ live turn working list) into the client's
- *  view messages. `storedCount` is the canonical prefix, not the live tail. */
-export function projectView(messages: readonly LhMessage[], live?: LiveTurnState, storedCount = messages.length): LhViewMessage[] {
+ *  view messages. Pure: the same input always projects to the same list. */
+export function projectView(messages: readonly LhMessage[], live?: LiveTurnState): LhViewMessage[] {
 	const out: LhViewMessage[] = [];
-	// READ is synchronous: its result belongs to the preceding assistant batch,
-	// not to an older call with a reused ID. Leave the generic result fold alone
-	// (e.g. a question can legitimately receive its result much later).
-	const readBatch = new Map<string, LhViewPart | null>();
 	// Output calls become text rather than tool parts, so read settled
 	// failures up front: a failed call must retain the normal error path.
 	const outputErrors = new Map<string, ToolResultMessage>();
@@ -208,7 +202,6 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 		}
 
 		if (role === "user") {
-			readBatch.clear();
 			const content = m.content as string | Array<{ type: string; text?: string }>;
 			const parts = typeof content === "string" ? [textPart(content)] : content.flatMap((block): LhViewPart[] => {
 				if (block.type === "text") return [textPart(block.text as string)];
@@ -225,25 +218,12 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 		}
 
 		if (role === "toolResult") {
-			const result = m as LhMessage & ToolResultMessage;
-			const part = findToolPart(result);
-			applyResultTo(part, result);
-			if (mi < storedCount && part?.type === "tool-read" && readBatch.has(result.toolCallId)) {
-				// A second result for the same occurrence is ambiguous. Never let
-				// it replace the first image or leave a stale preview in this trace.
-				if (readBatch.get(result.toolCallId) === part && result.toolName === "read" && result.isError === false) {
-					part.storedReadContent = result.content;
-				} else delete part.storedReadContent;
-				readBatch.set(result.toolCallId, null);
-			}
+			applyResultTo(findToolPart(m as LhMessage & ToolResultMessage), m as ToolResultMessage);
 			continue;
 		}
 
 		if (role === "assistant") {
-			readBatch.clear();
 			const assistant = m as AssistantMessage;
-			const batchIds = new Set<string>();
-			const storedBatch = mi < storedCount && assistant.stopReason !== "error" && assistant.stopReason !== "aborted";
 			// OWNER RULING (2026-09-26): reasoning ALWAYS renders above the
 			// message it belongs to. Providers emit trailing reasoning tokens
 			// (GLM fires a final reasoning burst after the answer), which
@@ -270,9 +250,6 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 					if (!streamingMessage && block.thinking.trim().length === 0) continue;
 					reasoning.push({ type: "reasoning", id: `${m.id}-r${reasoningN++}`, text: block.thinking, state: "done" });
 				} else if (block.type === "toolCall") {
-					const duplicate = batchIds.has(block.id);
-					if (duplicate) readBatch.delete(block.id);
-					batchIds.add(block.id);
 					const annotation = readPluginQuestionMessageAnnotation(m, contentIndex);
 					if (annotation.status !== "absent") {
 						// Source position, not reasoning-partitioned/grouped view index.
@@ -282,7 +259,6 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 						continue;
 					}
 					const part = toolPartOf(block, live, streamingMessage);
-					if (storedBatch && block.name === "read" && !duplicate) readBatch.set(block.id, part);
 					const pluginProblem = pluginProblemForCall(messages, { messageId: m.id, contentIndex, toolCallId: block.id, toolName: block.name });
 					if (pluginProblem) { part.pluginProblem = pluginProblem; part.input = pluginProblem.input; }
 					if ((QUESTION_TOOLS as readonly string[]).includes(block.name)) {
