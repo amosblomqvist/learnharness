@@ -1881,7 +1881,7 @@ export function Chat({
 					}} />);
 				// Pending/streaming questions live in the dock.
 				return part.state === "output-available"
-					? entry(<AnsweredCard answer={part.output as QuestionAnswerData} input={part.input} toolCallId={part.toolCallId} />) : null;
+					? entry(<AnsweredCard answer={part.output as QuestionAnswerData} input={part.input} toolCallId={part.toolCallId} toolName={part.type.slice(5)} />) : null;
 			}
 			default: {
 				const kind = part.type.startsWith("tool-") ? transcriptToolVisibility(part) : null;
