@@ -9,6 +9,7 @@ import { NativeSubscriptionConnection, NativeSubscriptionUIProvider, Subscriptio
 import { ChatGPTUIProvider } from "../components/settings/chatgpt-connection.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { installModalDom } from "./modal-dom.ts";
+import { chooseDropdown } from "./helpers/dropdown.ts";
 import type { NativeSubscriptionControlBridge, NativeSubscriptionProviderId, NativeSubscriptionStatus } from "../src/core/contracts/subscriptions.ts";
 const dom = parseHTML("<html><body></body></html>");
 Object.assign(globalThis, { window: dom.window, document: dom.document, Element: dom.window.Element, HTMLElement: dom.window.HTMLElement, CustomEvent: dom.window.CustomEvent, IS_REACT_ACT_ENVIRONMENT: true });
@@ -18,7 +19,7 @@ function deferred() { let resolve!: () => void; const promise = new Promise<void
 function fixture(connected = false) {
 	let statuses: NativeSubscriptionStatus[] = ["github-copilot", "xai"].map((id) => ({ ...emptySubscriptionStatus(id as NativeSubscriptionProviderId), available: true, connected, connectionId: connected ? `local-${id}` : null }));
 	const listeners = new Set<() => void>(), login = deferred();
-	const calls = { login: [] as unknown[][], cancel: 0, open: [] as unknown[][], consent: [] as unknown[][], disconnect: [] as string[], retry: [] as string[] };
+	const calls = { login: [] as unknown[][], cancel: 0, open: [] as unknown[][], respond: [] as unknown[][], consent: [] as unknown[][], disconnect: [] as string[], retry: [] as string[] };
 	function push(id: NativeSubscriptionProviderId, next: Partial<NativeSubscriptionStatus>) {
 		statuses = statuses.map((s) => s.providerId === id ? { ...s, revision: s.revision + 1, ...next } : s); for (const listener of listeners) listener();
 	}
@@ -26,7 +27,7 @@ function fixture(connected = false) {
 		status: async () => structuredClone(statuses),
 		login: async (id, enabled) => { calls.login.push([id, enabled]); push(id, { pending: true, interaction: { attemptId: "attempt", userCode: "PUBLIC-CODE", browser: { id: "opaque-action", url: "https://auth.example/device" }, progress: "Complete sign-in in your browser." } }); await login.promise; },
 		cancel: async (id) => { calls.cancel++; push(id, { pending: false, interaction: undefined }); },
-		respond: async () => {}, open: async (...args) => { calls.open.push(args); }, retry: async (id) => { calls.retry.push(id); },
+		respond: async (...args) => { calls.respond.push(args); }, open: async (...args) => { calls.open.push(args); }, retry: async (id) => { calls.retry.push(id); },
 		disconnect: async (id) => { calls.disconnect.push(id); push(id, { connected: false, connectionId: null }); },
 		consent: async (id, enabled) => { calls.consent.push([id, enabled]); push(id, { allowBackgroundUse: enabled }); },
 		onChange: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
@@ -90,7 +91,7 @@ test("healthy management has only controls, quiet Manage, destructive action lef
 	assert(!row("xai").textContent?.includes("Connected")); assert.match(button("Manage…", row("xai")).className, /text-muted-foreground/);
 	await click(button("Manage…", row("xai")));
 	assert.equal(dialog().querySelector("h2")?.textContent, "Grok");
-	assert(!dialog().querySelector("select")); assert(!dialog().textContent?.includes("Add accounts"));
+	assert(!dialog().querySelector("[data-thin-select]")); assert(!dialog().textContent?.includes("Add accounts"));
 	assert(!dialog().querySelector('[data-testid="subscription-privacy-notice"]')); assert(!maybeButton("Reconnect", dialog())); assert(!maybeButton("Sign in again", dialog()));
 	assert.equal(footer().firstElementChild, button("Disconnect", dialog())); assert.match(button("Disconnect", dialog()).className, /text-error/);
 	assert.equal(footer().lastElementChild?.lastElementChild, button("Close", dialog()));
@@ -118,6 +119,21 @@ test("storage/desktop unavailability is not presented as an authorization repair
  const f = fixture(true); await mount(); await click(button("Manage…", row("xai")));
  await act(async () => f.push("xai", { available: false, connected: false, error: "The saved connection could not be read or written safely." }));
  assert(!maybeButton("Sign in again", dialog())); assert(!maybeButton("Retry", dialog())); assert(button("Close", dialog()));
+});
+test("provider selection prompt keeps opaque values and responds only on Continue", async () => {
+	const f = fixture(); await mount(); await connectionStep("github-copilot"); await click(button("Connect", dialog()));
+	const interaction = { attemptId: "attempt", prompt: { id: "tenant", type: "select" as const, message: "Choose an account", options: [{ id: "opaque-a", label: "Personal" }, { id: "opaque-b", label: "Workspace" }] } };
+	await act(async () => f.push("github-copilot", { interaction }));
+	const trigger = dialog().querySelector<HTMLButtonElement>("#subscription-auth-prompt")!;
+	const submit = button("Continue", dialog());
+	assert.equal(submit.disabled, true);
+	await chooseDropdown(trigger, "opaque-b");
+	assert.equal(submit.disabled, false); assert.deepEqual([...f.calls.respond], []);
+	await act(async () => submit.closest("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })));
+	assert.deepEqual(f.calls.respond, [["github-copilot", "attempt", "tenant", "opaque-b"]]);
+	await act(async () => f.push("github-copilot", { committing: true }));
+	assert.equal(trigger.disabled, true); assert.equal(submit.disabled, true);
+	await act(async () => f.login.resolve());
 });
 test("required native prompts render and commit cannot be cancelled through button, Escape or backdrop", async () => {
 	const f = fixture(); await mount(); await connectionStep("github-copilot"); await click(button("Connect", dialog()));

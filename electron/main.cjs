@@ -857,7 +857,7 @@ async function main() {
 		let messages;
 		if (app.isPackaged && !devUrl) {
 			const { dismissalStore, startMessages } = require("./startup-messages.cjs");
-			messages = startMessages(firstWindow, dismissalStore(app.getPath("userData")));
+			messages = startMessages(firstWindow, dismissalStore(app.getPath("userData")), app.getVersion());
 		}
 		ipcMain.handle("lh:startup-message:take", event => messages && fromFirstWindow(event) ? messages.take() : null);
 		ipcMain.handle("lh:startup-message:dismiss", (event, id) => !!messages && fromFirstWindow(event) && messages.dismiss(id));

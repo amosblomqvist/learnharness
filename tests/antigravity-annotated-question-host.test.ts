@@ -42,6 +42,10 @@ rl.on('line', async line => {
  } else if(method==='session/prompt') {
   const text=JSON.stringify(params.prompt);
   const graded=text.includes('Next: plan the full teaching arc');
+  if(text.includes('CURRENT-PLUGIN-SIBLING')) {
+   send({jsonrpc:'2.0',method:'session/update',params:{sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Native reaction to both siblings'}}}});
+   return reply({stopReason:'end_turn',usage:{inputTokens:7,outputTokens:3,totalTokens:10}});
+  }
   if(resumed && text.includes('FIRST-OF-TWO-ANSWER')) {
    const next=await tool('community_question',{question:'Second distinct question',payload:{privateReference:'PRIVATE-SECOND-REFERENCE'}});
    record({method:'tool-result',result:next});
@@ -204,6 +208,45 @@ for (const graded of [false, true]) test(`actual host cold ${graded ? "graded Co
 		if (graded) assert.match(prompt, /FIXED-GRADE-OBSERVATION/);
 		else assert.doesNotMatch(prompt, /grading/);
 		assert.equal((await get(id)).antigravityResume, undefined);
+	} finally { await closeLiveAcpSession(id); }
+});
+
+test("fresh annotated sibling batch preserves exact results even when sibling calls reuse an ID", { timeout: 20_000 }, async () => {
+	const id = fresh();
+	try {
+		await turn(id, { type: "text", text: "Start community" });
+		const saved = chatStore.getChat(id)!;
+		const original = pendingPluginQuestionOf(saved.messages);
+		assert(original);
+		const source = saved.messages.find(message => message.id === original.occurrence.messageId);
+		assert(source?.role === "assistant");
+		const sourceCall = source.content[original.occurrence.contentIndex];
+		assert(sourceCall?.type === "toolCall");
+		const first = { ...original, occurrence: { ...original.occurrence, contentIndex: 1 }, input: { question: "First plugin sibling", payload: original.input.payload } };
+		const second = { ...original, questionId: "second-plugin-sibling", occurrence: { ...original.occurrence, contentIndex: 2 }, input: { question: "Second plugin sibling", payload: original.input.payload } };
+		const batch = { ...source, content: [
+			{ type: "text" as const, text: "Oversized optional plugin prose ".repeat(9000) },
+			{ ...sourceCall, arguments: first.input }, { ...sourceCall, arguments: second.input },
+		], lhQuestions: { 1: first, 2: second } };
+		chatStore.saveMessages(id, saved.messages.map(message => message === source ? batch : message));
+		assert.equal(chatStore.getChat(id)!.antigravityResume, undefined);
+		const before = entries().length;
+		const answer = (snapshot: typeof first, value: string) => ({ type: "plugin-question-answer" as const, questionId: snapshot.questionId, occurrence: snapshot.occurrence, answer: value });
+		assert.equal((await handleChatInput(id, answer(first, "ARCHIVED-PLUGIN-SIBLING"))).status, 200);
+		assert.equal(runningTurn(id), undefined, "the first answer saves without a reaction turn");
+		assert.equal(pendingPluginQuestionOf(chatStore.getChat(id)!.messages)?.questionId, second.questionId);
+		assert.match(await turn(id, answer(second, "CURRENT-PLUGIN-SIBLING")), /Native reaction to both siblings/);
+		const prompts = entries().slice(before).filter(entry => entry.method === "session/prompt");
+		assert.equal(prompts.length, 1);
+		const text = prompts[0]!.prompt!.map(block => block.text ?? "").join("\n");
+		assert.match(text, /First plugin sibling/);
+		assert.match(text, /Second plugin sibling/);
+		assert.equal(text.split("ARCHIVED-PLUGIN-SIBLING").length - 1, 1);
+		assert.equal(text.split("CURRENT-PLUGIN-SIBLING").length - 1, 1);
+		assert.doesNotMatch(text, /Oversized optional plugin prose/);
+		const final = chatStore.getChat(id)!;
+		assert(final.antigravityResume, "the exact new transcript publishes a reference");
+		assert.deepEqual(final.messages.filter(message => message.role === "toolResult" && message.lhQuestionOccurrence).map(message => message.lhQuestionOccurrence), [first.occurrence, second.occurrence]);
 	} finally { await closeLiveAcpSession(id); }
 });
 

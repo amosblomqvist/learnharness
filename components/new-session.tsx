@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "./plugin-surfaces";
 import { RightPanelRegion, RightPanelRevealButton } from "./right-panel";
@@ -18,6 +18,7 @@ import { ChainTableOverlay } from "@/components/chain-table.tsx";
 import { ComposerActions, NodePickerControl } from "@/components/composer-actions";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { SessionStarter } from "@/components/start-session";
+import type { CaptureClipboardSubmission } from "./plugin-submission-adapters";
 import type { ChatSettings, GraphSnapshot } from "@/src/core";
 
 /** The draft's pick set (owner round 10): the SAME shape the home pick
@@ -39,7 +40,7 @@ export type DraftPick = { id: string; name: string; statement: string };
 const DOCK = "mx-auto w-full max-w-[46rem] px-4";
 
 /**
- * Create, safely hand over the full opening text, then return a short
+ * Create, safely hand over the full opening draft, then return a short
  * /chat/<id> target. Storage/creation failures leave the caller's draft
  * intact. A per-composer starter reuses an already-created session on an
  * unchanged retry. The server stamps settings at birth; no settings PUT.
@@ -51,9 +52,11 @@ export async function startDraftSession(
 	picks?: readonly DraftPick[],
 	starter = new SessionStarter(),
 	settingsIdentity?: string,
+	files: readonly File[] = [],
+	signal?: AbortSignal,
 ): Promise<string | null> {
 	const t = text.trim();
-	if (!t) return null;
+	if (!t && !files.length) return null;
 	// THE PICKS RIDE THE CREATE (owner round 10): a practice draft seeded
 	// from the pick bar creates its session WITH the graph context — the
 	// same contract as the home screen's practice send (the marker with
@@ -64,6 +67,8 @@ export async function startDraftSession(
 			: { title: t },
 		fetchLike,
 		settingsIdentity,
+		files,
+		signal,
 	);
 }
 
@@ -88,7 +93,7 @@ export function DraftShell({
 	busy: boolean;
 	text: string;
 	onChange: (v: string) => void;
-	onSend: () => void;
+	onSend: (captureImages?: CaptureClipboardSubmission) => void;
 	startError?: boolean;
 	/** The practice draft (owner, 2026-10-04): ?mode=practice — the
 	 *  created session carries kind:"practice" and the copy changes
@@ -140,13 +145,13 @@ export function DraftShell({
 	 * last finals land through onChange, THEN call the parent's send —
 	 * which reads its REF mirror, so the post-await timing of React's
 	 * re-render cannot eat the dictated tail. */
-	const handleSend = () => {
+	const handleSend = (captureImages?: CaptureClipboardSubmission) => {
 		if (dictation.active) {
 			// Failed transcription stays visible in the dictation bar, with the draft intact.
-			void dictation.finish().then(onSend, () => {});
+			void dictation.finish().then(() => onSend(captureImages), () => {});
 			return;
 		}
-		onSend();
+		onSend(captureImages);
 	};
 	/* Run end focuses the composer (owner, 2026-10-01): the hands are on
 	 * the keyboard from the stop — falling edge of `active` only. */
@@ -204,7 +209,8 @@ export function DraftShell({
 								{startError && <p role="alert" className="pointer-events-auto mb-2 text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
 								<div data-attachment-composer="" className="pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg">
 									<Composer
-										busy={busy}
+										busy={false}
+										starting={busy}
 										value={text}
 										onChange={onChange}
 										onSend={handleSend}
@@ -221,7 +227,7 @@ export function DraftShell({
 									/>
 								</div>
 								<StatsBar
-									dictationSlot={<DictationBar dictation={dictation} />}
+									dictationSlot={<DictationBar dictation={dictation} disabled={busy} />}
 									turns={[]}
 								/>
 							</div>
@@ -258,7 +264,8 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 		setText(v);
 	};
 	const [busy, setBusy] = useState(false);
-	const startingRef = useRef(false);
+	const startingRef = useRef<AbortController | null>(null);
+	useLayoutEffect(() => () => startingRef.current?.abort(), []);
 	const starterRef = useRef(new SessionStarter());
 	const [startError, setStartError] = useState(false);
 	// THE PICK BAR (owner round 10): the draft's lifted pick set + the
@@ -296,9 +303,11 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 	const { catalog, configured, zeroKeys } = useModelSetup(initialConfigured);
 	const [setupOpen, setSetupOpen] = useState(false);
 
-	const send = useCallback(() => {
+	const send = useCallback((captureImages?: CaptureClipboardSubmission) => {
+		if (startingRef.current) return;
 		const draft = textRef.current.trim();
-		if (!draft || startingRef.current) return;
+		const files = captureImages?.().files ?? [];
+		if (!draft && !files.length) return;
 		if (!configured) {
 			setSetupOpen(true);
 			return;
@@ -318,19 +327,21 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 			openModelPicker();
 			return; // The learner replaces it explicitly, then sends again.
 		}
-		startingRef.current = true;
+		const start = new AbortController();
+		startingRef.current = start;
 		setBusy(true);
 		setStartError(false);
 		void startDraftSession(draft, fetch, mode === "practice" ? "practice" : undefined, mode === "practice" ? picksRef.current : undefined,
-			starterRef.current, JSON.stringify(catalog?.slots.strong))
+			starterRef.current, JSON.stringify(catalog?.slots.strong), files, start.signal)
 			.then((target) => {
+				start.signal.throwIfAborted();
 				if (target) router.push(target);
-				else { startingRef.current = false; setBusy(false); }
+				else { startingRef.current = null; setBusy(false); }
 			})
 			.catch(() => {
-				startingRef.current = false;
+				startingRef.current = null;
 				setBusy(false);
-				setStartError(true);
+				if (!start.signal.aborted) setStartError(true);
 			});
 	}, [router, configured, zeroKeys, catalog, mode]);
 

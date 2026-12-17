@@ -38,7 +38,8 @@ export function contextLimitForModel(model: string | undefined, limits: Readonly
  * calculator. Missing cost stays "—", never fake zero. Context is a separate
  * completed-conversation measurement, never a money-log/summarizer fold or
  * transcript estimate. Its denominator follows the selected model, from the
- * catalog or the session's CLI report; model changes preserve the numerator.
+ * catalog or the session's CLI report. Only Antigravity's selected route
+ * shows its native occupancy instead of the usual usage-bucket reading.
  * Successful compaction clears the numerator and any old CLI report.
  */
 export function StatsBar({

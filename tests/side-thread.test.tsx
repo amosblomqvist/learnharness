@@ -74,14 +74,15 @@ describe("floating/docked raw side conversation", () => {
 		assert.match(doc.querySelector('[role="alert"]')!.textContent!, /Request failed/);
 		assert.ok(Array.from(doc.querySelectorAll("button")).some((button) => button.textContent === "Retry answer"));
 	});
-	it("shows continuation availability guidance instead of Retry for a saved native answer", () => {
+	it("keeps a historical native failure visible without blocking Retry", () => {
 		for (const error of [ANTIGRAVITY_SIDE_METADATA_UNAVAILABLE, ANTIGRAVITY_SIDE_UNSYNCHRONIZED]) {
 			const unavailable = { id: "native-answer", role: "assistant" as const, text: "Completed native answer", model: "antigravity:fixture", error, at: "" };
 			for (const extra of [[], [{ id: "local-question", role: "user" as const, text: "Pending local question", at: "" }]]) {
 				const doc = render({ ...state, messages: [...state.messages, unavailable, ...extra] });
 				assert.match(doc.body.textContent!, /Completed native answer/);
-				assert.match(doc.body.textContent!, /Refresh the model catalog and reload this side conversation, or switch to another model/);
-				assert.equal(Array.from(doc.querySelectorAll("button")).some(button => button.textContent === "Retry answer"), false);
+				assert.match(doc.querySelector('[role="alert"]')!.textContent!, /could not be linked to a reusable Antigravity session/);
+				assert.doesNotMatch(doc.body.textContent!, /Refresh the model catalog|cannot be continued/);
+				assert.ok(Array.from(doc.querySelectorAll("button")).some(button => button.textContent === "Retry answer"));
 			}
 		}
 	});
@@ -96,11 +97,12 @@ describe("side entry points", () => {
 	it("has one quiet selection Ask action, independent of whether a companion is already open", () => {
 		const actions = createSideQuestionActions({ open() {} });
 		assert.deepEqual(actions.map((action) => action.name), ["Ask"]);
-		assert.deepEqual(actions[0]!.availability({ messageId: "lesson", range: render().createRange(), selector: { text: "Words", start: 0, end: 5, prefix: "", suffix: "" } }), { disabledLabel: null, busy: false });
+		const doc = render();
+		assert.deepEqual(actions[0]!.availability({ viewport: doc.body, messageId: "lesson", range: doc.createRange(), selector: { text: "Words", start: 0, end: 5, prefix: "", suffix: "" } }), { disabledLabel: null, busy: false });
 	});
 	it("the shared action preserves Ask's exact live range anchor and canonical passage", () => {
 		const range = {} as Range;
-		const capture = { messageId: "lesson", range: { cloneRange: () => range } as Range, selector: { text: "Words", start: 3, end: 8, prefix: "A: ", suffix: "." } };
+		const capture = { viewport: render().body, messageId: "lesson", range: { cloneRange: () => range } as Range, selector: { text: "Words", start: 3, end: 8, prefix: "A: ", suffix: "." } };
 		const opened: unknown[] = [];
 		const ask = createSideQuestionActions({ open: args => opened.push(args) })[0]!;
 		assert.equal(ask.invoke(capture), true);
