@@ -495,13 +495,21 @@ const unregister = ctx.registerSelectionAction({
 });
 ```
 
-The toolbar is for persisted tutor text in native teaching and practice transcripts,
-not learner inputs, arbitrary page text, side replies, other views or in-progress
-streamed text. One source is one native message; selections spanning messages are
-ineligible. `PluginSelection` contains the exact projected selected text, source
-message ID, session ID/kind and quote selector (UTF-16 offsets in the whitespace-
-normalized projection of the message and up to 32 normalized units of prefix/suffix).
-It uses the same text as Ask and Cite: rendered prose and ordinary code stay plain;
+By default the toolbar is for persisted tutor text in native teaching and practice
+transcripts. Set the action's `sources` to a nonempty list of source kinds to opt in:
+`"message"` for that same tutor text, `"side-message"` for a settled Side Question
+message, and `"plugin-question"` or `"plugin-problem"` for supported question or
+problem content. Ask and Cite remain transcript-only. Other views, arbitrary page
+text, hidden content and in-progress streamed replies are not sources. A selection
+must stay within one source.
+
+`PluginSelection` contains the projected selected text, source identity, session
+ID/kind and quote selector (UTF-16 offsets and up to 32 normalized units of
+prefix/suffix). A bundled editor may expose only its highlighted code with
+logical editor offsets and no surrounding context. A side message includes its
+thread ID and role; a plugin question or problem includes its plugin and question
+or problem IDs. For tutor text, the
+projection is the same as for Ask and Cite: rendered prose and ordinary code stay plain;
 formulas carry TeX delimiters, and rendered tables, Mermaid and plugin code blocks
 carry their whole Markdown source, even if the selection only touches part of a
 block. Blank lines separate those Markdown blocks from adjacent text. Selecting

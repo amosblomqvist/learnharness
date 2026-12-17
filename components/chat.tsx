@@ -1858,7 +1858,8 @@ export function Chat({
 		const teach = mi > 0 && phases[mi] === "teach" && phases[mi - 1] !== "teach" ? teachStepIndex(m.parts) : -1;
 		const rendered = (node: ReactNode, display: TranscriptPartDisplay = "visible") => ({ node, display });
 		const parts = m.parts.map((part, pi) => {
-			if (part.pluginProblem) return rendered(<ProblemCard key={pi} part={{ ...part, state: part.state ?? "input-available", toolCallId: part.toolCallId ?? "" }} />);
+			if (part.pluginProblem) return rendered(<ProblemCard key={pi} part={{ ...part, state: part.state ?? "input-available", toolCallId: part.toolCallId ?? "" }}
+				selection={part.sourceMessageId ? { chatId, messageId: part.sourceMessageId, problemId: part.pluginProblem.problemId, pluginId: part.pluginProblem.pluginId } : undefined} />);
 			if (part.pluginQuestion) {
 				const shownInDock = part.pluginQuestion.status === "posed" && part.pluginQuestion.snapshot.questionId === pendingPlugin?.questionId;
 				return rendered(<PluginQuestionPart key={pi} part={part} chatId={chatId} shownInDock={shownInDock} />,
@@ -2138,7 +2139,7 @@ export function Chat({
 												return <CompactionCutDivider key={pi} data={part.data as CompactionDividerData} />;
 											case "data-plugin-problem-submission": {
 												const submitted = readPluginProblemSubmission(part.data);
-												return <PluginProblemSubmitted key={pi} data={part.data} snapshot={submitted ? pluginProblemById(nativeMessages, submitted.problemId) : null} chatId={chatId} />;
+												return <PluginProblemSubmitted key={pi} messageId={m.id} data={part.data} snapshot={submitted ? pluginProblemById(nativeMessages, submitted.problemId) : null} chatId={chatId} />;
 											}
 											case "data-practice-thinking":
 												return <ThinkingCard key={pi} data={part.data as PracticeThinkingData} />;

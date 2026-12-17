@@ -2,7 +2,7 @@ import type {
 	PluginAction, PluginCleanup, PluginFrontendContext, PluginFrontendModule, PluginInfo,
 	PluginNotification, PluginView, ServerEvent, PluginCodeBlockRenderer, PluginToolRenderer,
 	PluginActionContext, PluginActionPlacement, PluginSettingsRegistration, PluginPageActionContext, PluginActionShortcut, CommunityOffer,
-	PluginSelection, PluginSelectionAction,
+	PluginSelection, PluginSelectionAction, PluginSelectionSource,
 	PluginRegisteredSidePanel, PluginSidePanelContext, PluginSidePanelRegistration, PluginSurfaceTarget, PluginTopBarItem, PluginTopBarMountContext,
 } from "@/src/core";
 
@@ -18,6 +18,7 @@ export interface PluginRendererRegistration<T> {
 export type CodeBlockRegistration = PluginRendererRegistration<PluginCodeBlockRenderer>;
 export type ToolRendererRegistration = PluginRendererRegistration<PluginToolRenderer>;
 interface SavedRendererRegistration<T> extends PluginRendererRegistration<T> {
+	readonly allowEditorSelection?: true;
 	readonly isCurrent?: () => boolean;
 	readonly report?: (error: unknown) => void;
 }
@@ -31,6 +32,23 @@ export interface SelectionActionRegistration {
 export interface SelectionActionAvailability {
 	readonly disabledLabel: string | null;
 	readonly busy: boolean;
+}
+const selectionSourceKinds: ReadonlySet<PluginSelectionSource["kind"]> = new Set(["message", "side-message", "plugin-question", "plugin-problem"]);
+function readSelectionActionSources(value: PluginSelectionAction["sources"]) {
+	if (value === undefined) return;
+	if (!Array.isArray(value) || !value.length || value.length > selectionSourceKinds.size) throw new Error("Plugin selection action sources must be a nonempty list of source kinds");
+	const sources = [...value];
+	if (sources.some(source => !selectionSourceKinds.has(source)) || new Set(sources).size !== sources.length) throw new Error("Plugin selection action sources must contain unique known source kinds");
+	return Object.freeze(sources);
+}
+function detachedSelectionSource(source: PluginSelectionSource): PluginSelectionSource {
+	const { messageId } = source;
+	switch (source.kind) {
+		case "message": return Object.freeze({ kind: source.kind, messageId });
+		case "side-message": return Object.freeze({ kind: source.kind, messageId, threadId: source.threadId, role: source.role });
+		case "plugin-question": return Object.freeze({ kind: source.kind, messageId, pluginId: source.pluginId, questionId: source.questionId });
+		case "plugin-problem": return Object.freeze({ kind: source.kind, messageId, pluginId: source.pluginId, problemId: source.problemId });
+	}
 }
 /** Exact activation/registration generation, never serialized in layout memory. */
 export interface RegisteredSidePanelSource {
@@ -238,7 +256,7 @@ export class PluginFrontendManager {
 		life.error = message(error);
 		this.publish();
 	}
-	private registerSavedRenderer<T extends { id: string }>(life: Lifecycle, entries: Map<string, SavedRendererRegistration<T>>, renderer: T, failure?: { error: unknown }): () => void {
+	private registerSavedRenderer<T extends { id: string }>(life: Lifecycle, entries: Map<string, SavedRendererRegistration<T>>, renderer: T, failure?: { error: unknown }, allowEditorSelection?: true): () => void {
 		// Optional lookup/binding can run plugin code before we publish the registration.
 		if (!this.current(life) || entries.has(renderer.id)) return () => {};
 		const isCurrent = () => this.current(life) && entries.get(renderer.id) === registration;
@@ -248,7 +266,7 @@ export class PluginFrontendManager {
 			// Error coercion can itself unregister this renderer.
 			if (isCurrent()) this.report(life, detail.trim() ? `Badge formatter failed: ${detail}` : "Badge formatter failed.");
 		};
-		const registration: SavedRendererRegistration<T> = Object.freeze({ pluginId: life.id, renderer, isCurrent, report });
+		const registration: SavedRendererRegistration<T> = Object.freeze({ pluginId: life.id, renderer, isCurrent, report, ...(allowEditorSelection ? { allowEditorSelection } : {}) });
 		entries.set(renderer.id, registration);
 		if (failure) report(failure.error); else this.publish();
 		return () => { if (entries.get(renderer.id) === registration) { entries.delete(renderer.id); this.publish(); } };
@@ -612,7 +630,7 @@ export class PluginFrontendManager {
 				const legacy = { id: renderer.id, supportedContractVersions: Object.freeze([...renderer.supportedContractVersions]) as unknown as number[], mountAnswerEditor: ownedEditorMount(renderer.mountAnswerEditor.bind(renderer)), ...(renderer.mountQuestion ? { mountQuestion: renderer.mountQuestion.bind(renderer) } : {}), ...(renderer.mountAnswered ? { mountAnswered: renderer.mountAnswered.bind(renderer) } : {}) };
 				const { format, failure } = bindBadgeFormatter(renderer, () => renderer.formatGradingBadge, "formatGradingBadge");
 				const owned = Object.freeze({ ...legacy, ...(format ? { formatGradingBadge: format } : {}) });
-				return this.registerSavedRenderer(life, life.questionRenderers, owned, failure);
+				return this.registerSavedRenderer(life, life.questionRenderers, owned, failure, info.origin === "core" && info.id === "coding-questions" ? true : undefined);
 			},
 			registerProblemRenderer: renderer => {
 				if (!this.current(life)) return () => {};
@@ -623,7 +641,7 @@ export class PluginFrontendManager {
 				const legacy = { id: renderer.id, supportedContractVersions: Object.freeze([...renderer.supportedContractVersions]) as unknown as number[], mountSubmissionEditor: ownedEditorMount(renderer.mountSubmissionEditor.bind(renderer)), ...(renderer.mountSubmitted ? { mountSubmitted: renderer.mountSubmitted.bind(renderer) } : {}) };
 				const { format, failure } = bindBadgeFormatter(renderer, () => renderer.formatProcessingBadge, "formatProcessingBadge");
 				const owned = Object.freeze({ ...legacy, ...(format ? { formatProcessingBadge: format } : {}) });
-				return this.registerSavedRenderer(life, life.problemRenderers, owned, failure);
+				return this.registerSavedRenderer(life, life.problemRenderers, owned, failure, info.origin === "core" && info.id === "coding-questions" ? true : undefined);
 			},
 			registerSettings,
 			call: async <T>(operation: string, input?: unknown) => {
@@ -841,12 +859,13 @@ export class PluginFrontendManager {
 		if (typeof action.name !== "string" || !action.name.trim()) throw new Error("Plugin selection action name must be a nonempty string");
 		if (action.ariaLabel !== undefined && (typeof action.ariaLabel !== "string" || !action.ariaLabel.trim())) throw new Error("Plugin selection action ariaLabel must be a nonempty string");
 		if (action.icon !== undefined && typeof action.icon !== "string") throw new Error("Plugin selection action icon must be SVG markup");
+		const sources = readSelectionActionSources(action.sources);
 		if (action.visible !== undefined && typeof action.visible !== "function") throw new Error("Plugin selection action visible must be a predicate");
 		if (action.disabledLabel !== undefined && typeof action.disabledLabel !== "function") throw new Error("Plugin selection action disabledLabel must be a predicate");
 		if (typeof action.run !== "function") throw new Error("Plugin selection action run must be a function");
 		if (life.selectionActions.has(action.id)) throw new Error(`Duplicate plugin selection action: ${action.id}`);
 		const controller = new AbortController();
-		const owned = Object.freeze({ id: action.id, name: action.name, ariaLabel: action.ariaLabel, icon: action.icon,
+		const owned = Object.freeze({ id: action.id, name: action.name, ariaLabel: action.ariaLabel, icon: action.icon, sources,
 			visible: action.visible?.bind(action), disabledLabel: action.disabledLabel?.bind(action), run: action.run.bind(action) });
 		const registration: SelectionActionRegistration = Object.freeze({ key: `plugin/${life.id}/${owned.id}/${++this.selectionSerial}`, action: owned,
 			signal: AbortSignal.any([life.controller.signal, controller.signal]) });
@@ -867,11 +886,14 @@ export class PluginFrontendManager {
 	private selectionPageCurrent(selection: PluginSelection) {
 		return !selection.signal.aborted && this.host.pathname() === `/chat/${encodeURIComponent(selection.sessionId)}`;
 	}
+	private selectionSourceAllowed(registration: SelectionActionRegistration, selection: PluginSelection) {
+		return registration.action.sources?.includes(selection.source.kind) ?? selection.source.kind === "message";
+	}
 	/** The host adapter supplies the current page lifetime and detached quote.
 	 * The registration contributes its own lifetime, not the toolbar's lifetime. */
 	private selectionContext(registration: SelectionActionRegistration, pageSelection: PluginSelection): PluginSelection {
 		return Object.freeze({ text: pageSelection.text,
-			source: Object.freeze({ kind: "message" as const, messageId: pageSelection.source.messageId }),
+			source: detachedSelectionSource(pageSelection.source),
 			selector: Object.freeze({ start: pageSelection.selector.start, end: pageSelection.selector.end, prefix: pageSelection.selector.prefix, suffix: pageSelection.selector.suffix }),
 			sessionId: pageSelection.sessionId, kind: pageSelection.kind, surfaceTarget: pageSelection.surfaceTarget,
 			signal: AbortSignal.any([registration.signal, pageSelection.signal]),
@@ -910,14 +932,16 @@ export class PluginFrontendManager {
 	}
 	selectionActionAvailability(id: string, registration: SelectionActionRegistration, pageSelection: PluginSelection): SelectionActionAvailability | null {
 		const life = this.selectionOwner(id, registration);
-		if (!life || !this.selectionPageCurrent(pageSelection)) return null;
+		if (!life || !this.selectionPageCurrent(pageSelection) || !this.selectionSourceAllowed(registration, pageSelection)) return null;
 		return this.readSelectionAvailability(life, registration, this.selectionContext(registration, pageSelection));
 	}
 	/** Synchronous admission; the toolbar closes on acceptance, not settlement.
 	 * A pending run cannot claim its registration again (even before React paints). */
-	tryRunSelectionAction(id: string, registration: SelectionActionRegistration, pageSelection: PluginSelection, getMarkdown?: () => string | undefined): boolean {
+	tryRunSelectionAction(id: string, registration: SelectionActionRegistration, pageSelection: PluginSelection,
+		getMarkdown?: () => string | undefined, isCaptureCurrent?: () => boolean): boolean {
 		const life = this.selectionOwner(id, registration);
-		if (!life || life.selectionBusy.has(registration) || !this.selectionPageCurrent(pageSelection)) return false;
+		if (!life || life.selectionBusy.has(registration) || !this.selectionPageCurrent(pageSelection) ||
+			!this.selectionSourceAllowed(registration, pageSelection) || isCaptureCurrent?.() === false) return false;
 		const selection = this.selectionContext(registration, pageSelection);
 		const available = this.readSelectionAvailability(life, registration, selection);
 		if (!available || available.disabledLabel || available.busy) return false;
@@ -928,7 +952,7 @@ export class PluginFrontendManager {
 		const failed = (error: unknown) => { if (this.selectionOwner(id, registration)) this.report(life, error); };
 		try {
 			this.publish();
-			if (!this.selectionOwner(id, registration) || !this.selectionPageCurrent(selection)) { finish(); return false; }
+			if (!this.selectionOwner(id, registration) || !this.selectionPageCurrent(selection) || isCaptureCurrent?.() === false) { finish(); return false; }
 			const markdown = getMarkdown?.();
 			const result = registration.action.run(markdown ? Object.freeze({ ...selection, markdown }) : selection);
 			if (result === undefined) finish();

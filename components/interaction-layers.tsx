@@ -7,6 +7,7 @@ import {
 
 import { capturePluginQuestionKey, composingQuestionKey, pluginQuestionKeySuppressed } from "./plugin-question-keys";
 import { claimEditorTab } from "./plugin-editor-tab";
+import { claimSelectionActionKey } from "./selection-actions";
 
 export type LayerKind = "modal" | "popup" | "view";
 export type CloseReason = "escape" | "backdrop" | "outside" | "return-to" | "action" | "dismiss";
@@ -417,7 +418,12 @@ export function createInteractionLayers() {
 			// Observe original ownership for action shortcuts too: a leaf closing
 			// a foreground must not expose the background to the same key.
 			snapshotEscape(event);
-			if (event.key !== "Tab") { capturePluginQuestionKey(event); return; }
+			if (event.key !== "Tab") {
+				if ((event.key === "Escape" || (event.key === "Enter" && (event.metaKey || event.ctrlKey))) && claimSelectionActionKey(event)) {
+					event.stopImmediatePropagation(); return;
+				}
+				capturePluginQuestionKey(event); return;
+			}
 			try {
 				// One gate before any host Tab action, including capture and
 				// delegated handlers. A claim consumes this physical keydown.
@@ -425,6 +431,7 @@ export function createInteractionLayers() {
 					event.stopImmediatePropagation();
 					return;
 				}
+				if (claimSelectionActionKey(event)) { event.stopImmediatePropagation(); return; }
 				capturePluginQuestionKey(event);
 			} finally {
 				// Never rely on the event bubbling to cancel native traversal.

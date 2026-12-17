@@ -261,22 +261,27 @@ export interface PluginAction {
 	 * is captured once before invocation and remains detached across awaits. */
 	run(context: PluginActionContext): void | Promise<void>;
 }
-/** Source of a selection in a native session transcript. */
-export type PluginSelectionSource = { readonly kind: "message"; readonly messageId: string };
-/** Detached tutor-text selection. No live DOM or browser range is exposed. */
+/** Source of a selection on a native session page. */
+export type PluginSelectionSource =
+	| { readonly kind: "message"; readonly messageId: string }
+	| { readonly kind: "side-message"; readonly messageId: string; readonly threadId: string; readonly role: "assistant" | "user" }
+	| { readonly kind: "plugin-question"; readonly messageId: string; readonly pluginId: string; readonly questionId: string }
+	| { readonly kind: "plugin-problem"; readonly messageId: string; readonly pluginId: string; readonly problemId: string };
+/** Detached selection. No live DOM, editor, or browser range is exposed. */
 export interface PluginSelection {
 	/** The selected passage reconstructed as Markdown for an admitted run.
 	 * Omitted from predicates and when conversion is uncertain; fall back to text.
 	 * Atomic Markdown blocks are the same as in text. Prose links keep only labels.
 	 * run may receive a different frozen object than the selection predicates. */
 	readonly markdown?: string;
-	/** Selected text as used by Ask and Cite: rendered prose and ordinary code,
+	/** Selected text, as used by Ask and Cite for transcript messages: rendered prose and ordinary code,
 	 * TeX formulas, GFM tables, and full Mermaid and plugin Markdown fences.
 	 * A selection touching part of one of those rendered blocks includes it all. */
 	readonly text: string;
 	readonly source: PluginSelectionSource;
-	/** UTF-16 offsets into the whitespace-normalized projected message text, with
-	 * up to 32 normalized units of context on each side. */
+	/** UTF-16 offsets into the projected source text, with up to 32 normalized
+	 * units of context on each side. Editor offsets use the editor value, with
+	 * no adjacent context. */
 	readonly selector: Readonly<{ start: number; end: number; prefix: string; suffix: string }>;
 	readonly sessionId: string;
 	readonly kind: "teaching" | "practice";
@@ -286,7 +291,7 @@ export interface PluginSelection {
 	 * not selection dismissal, action settlement or temporary page coverage. */
 	readonly signal: AbortSignal;
 }
-/** A button alongside native Cite and Ask on selected tutor text. */
+/** A button on selected session text. Cite and Ask remain transcript-only. */
 export interface PluginSelectionAction {
 	id: string;
 	name: string;
@@ -294,6 +299,9 @@ export interface PluginSelectionAction {
 	ariaLabel?: string;
 	/** Trusted plugin SVG markup. If absent, the host uses the manifest icon or Puzzle. */
 	icon?: string;
+	/** Selection sources that can offer this action. Defaults to ["message"].
+	 * Non-message sources are opt-in, including for availability predicates. */
+	readonly sources?: readonly PluginSelectionSource["kind"][];
 	/** Pure synchronous availability predicate; defaults to true. */
 	visible?: (selection: PluginSelection) => boolean;
 	/** Pure synchronous predicate; a nonblank reason replaces the label and
@@ -401,8 +409,8 @@ export interface PluginFrontendContext {
 	/** Explicitly notify the host when dynamic action or selection-action
 	 * availability changes. */
 	refreshActions(): void;
-	/** Add a selection-toolbar button for persisted tutor text in native teaching
-	 * and practice transcripts. Registration is explicit placement here.
+	/** Add a selection-toolbar button for native teaching and practice sessions.
+	 * Registration is explicit placement here; non-transcript sources are opt-in.
 	 * Invalid/duplicate definitions throw; returns unregister. */
 	registerSelectionAction(action: PluginSelectionAction): () => void;
 	/** Register learner-input preparation under this plugin's identity. Invalid or

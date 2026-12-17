@@ -20,13 +20,14 @@ import type { ArtifactPartProps } from "@/src/core";
  *   language in a faint user-side shell, never collapsible.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { ThinkingBlock } from "@/components/thinking-block";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
 import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
 import { useInteractionLayers } from "@/components/interaction-layers";
+import { registerSelectionSource } from "./selection-text";
 
 /* TARGET NAMES (owner round 17, 2026-10-06): targets are normalized to
  * opaque node ids at the record seam (owner round 9 — the mastery trace
@@ -58,7 +59,13 @@ export interface PracticeThinkingData {
 	images?: readonly Readonly<import("@earendil-works/pi-ai").ImageContent>[];
 }
 
-export function ProblemCard({ part }: ArtifactPartProps) {
+export function ProblemCard({ part, selection }: ArtifactPartProps & {
+	selection?: { chatId: string; messageId: string; problemId: string; pluginId: string };
+}) {
+	const { chatId, messageId, problemId, pluginId } = selection ?? {};
+	const statementRef = useCallback((element: HTMLDivElement | null) => {
+		if (element && chatId && messageId && problemId && pluginId) return registerSelectionSource(element, { kind: "plugin-problem", messageId, problemId, pluginId }, chatId);
+	}, [chatId, messageId, problemId, pluginId]);
 	// Always open, no chevron (owner round, 2026-10-05): the record IS the
 	// statement — same container + eyebrow discipline as the answered card
 	// and the dock (which mirrors this in Slice D). The commitment never
@@ -68,7 +75,7 @@ export function ProblemCard({ part }: ArtifactPartProps) {
 	return (
 		<div data-testid="problem-card" className="lh-card-enter my-1 rounded-xl border bg-card p-4">
 			<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">Problem</div>
-			<div className="lh-prose text-[15px]">
+			<div ref={statementRef} className="lh-prose text-[15px]">
 				<ToolContentResponse>{statement}</ToolContentResponse>
 			</div>
 		</div>

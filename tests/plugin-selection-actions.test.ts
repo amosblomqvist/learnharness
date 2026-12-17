@@ -194,6 +194,88 @@ describe("shared selection action registration", () => {
 		} finally { await f.close(); }
 	});
 
+	it("requires explicit opt-in to a secondary source before delivering even the availability predicates", async () => {
+		const seen: PluginSelection[] = [];
+		const sources: NonNullable<PluginSelectionAction["sources"]>[number][] = ["side-message", "plugin-question", "plugin-problem"];
+		const f = await fixture(ctx => {
+			ctx.registerSelectionAction(action("legacy", {
+				visible(selection) { seen.push(selection); return true; },
+				run(selection) { seen.push(selection); },
+			}));
+			ctx.registerSelectionAction(action("expanded", {
+				sources, visible(selection) { seen.push(selection); return true; },
+				run(selection) { seen.push(selection); },
+			}));
+		});
+		try {
+			sources.splice(0, sources.length, "message");
+			const [legacy, expanded] = f.plugins()[0]!.selectionActions;
+			const { text, ...selector } = f.capture.selector;
+			const base = { ...f.page, surfaceTarget: f.page.surfaceTarget, signal: f.pageLife.signal, text, selector };
+			const values = [
+				{ kind: "side-message", messageId: "side-1", threadId: "thread-1", role: "assistant" },
+				{ kind: "side-message", messageId: "side-2", threadId: "thread-1", role: "user" },
+				{ kind: "plugin-question", messageId: "m2", pluginId: "coding-questions", questionId: "q1" },
+				{ kind: "plugin-problem", messageId: "m3", pluginId: "coding-questions", problemId: "p1" },
+			] as const;
+			for (const source of values) {
+				const value = { ...base, source: { ...source, extra: "not exposed" } };
+				const before = seen.length;
+				assert.equal(f.manager.selectionActionAvailability("fixture", legacy!, value), null);
+				assert.equal(f.manager.tryRunSelectionAction("fixture", legacy!, value), false);
+				assert.equal(seen.length, before, "the selection never reaches an unregistered predicate");
+				assert.ok(f.manager.selectionActionAvailability("fixture", expanded!, value));
+				assert.ok(f.manager.tryRunSelectionAction("fixture", expanded!, value, () => "**你好**"));
+				assert.equal(seen.length, before + 3);
+				const selection = seen.at(-1)!;
+				assert.deepEqual(selection.source, source);
+				assert.notEqual(selection.source, value.source);
+				assert.ok(Object.isFrozen(selection.source));
+				assert.equal(selection.markdown, "**你好**");
+				assert.equal(selection.sessionId, f.page.sessionId);
+				assert.equal(selection.surfaceTarget, f.page.surfaceTarget);
+			}
+			const message = { ...base, source: { kind: "message", messageId: "m1" } } as const;
+			assert.ok(f.manager.selectionActionAvailability("fixture", legacy!, message));
+			assert.equal(f.manager.selectionActionAvailability("fixture", expanded!, message), null);
+			f.setPathname("/chat/next");
+			for (const source of values) {
+				assert.equal(f.manager.selectionActionAvailability("fixture", expanded!, { ...base, source }), null);
+				assert.equal(f.manager.tryRunSelectionAction("fixture", expanded!, { ...base, source }), false);
+			}
+		} finally { await f.close(); }
+	});
+
+	it("rejects empty, duplicate, malformed and unknown selection source filters", async () => {
+		let ctx!: PluginFrontendContext;
+		const f = await fixture(value => { ctx = value; });
+		try {
+			for (const sources of [[], ["message", "message"], ["unregistered"], [null], Array(1), "message", { length: 1 }, null]) {
+				assert.throws(() => ctx.registerSelectionAction(action("invalid", { sources: sources as PluginSelectionAction["sources"] })), /Plugin selection action sources/);
+			}
+			assert.deepEqual(f.plugins()[0]!.selectionActions, []);
+		} finally { await f.close(); }
+	});
+
+	it("does not run a scoped selection hidden synchronously during action admission", async () => {
+		let runs = 0;
+		const f = await fixture(ctx => ctx.registerSelectionAction(action("capture", { sources: ["side-message"], run() { runs++; } })));
+		try {
+			const registration = f.plugins()[0]!.selectionActions[0]!;
+			const { text, ...selector } = f.capture.selector;
+			const value = { ...f.page, text, selector, signal: f.pageLife.signal,
+				source: { kind: "side-message", messageId: "side-1", threadId: "thread-1", role: "user" } } as const;
+			let shown = true;
+			const unsubscribe = f.manager.subscribe(() => { shown = false; });
+			assert.equal(f.manager.tryRunSelectionAction("fixture", registration, value, () => { assert.fail("markdown was not admitted"); }, () => shown), false);
+			unsubscribe();
+			assert.equal(runs, 0);
+			shown = true;
+			assert.ok(f.manager.tryRunSelectionAction("fixture", registration, value, undefined, () => shown));
+			assert.equal(runs, 1, "an invalidated claim released busy state");
+		} finally { await f.close(); }
+	});
+
 	it("is single-flight per registration, reports accepted run errors and fences replacement/disable", async () => {
 		let ctx!: PluginFrontendContext, off!: () => void, reject!: (error: Error) => void, release!: () => void;
 		const seen: PluginSelection[] = [];
