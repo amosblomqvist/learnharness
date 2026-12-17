@@ -27,10 +27,12 @@ import { CLAUDE_CODE_PROVIDER } from "./claude-code/constants.ts";
 import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
 import { createAppAgent } from "./app-agent.ts";
 import type { AcpFrontendOptions, RunAcpBinary } from "./antigravity/acp-agent.ts";
-import type { SideChatMessage } from "../core/contracts/chat.ts";
+import { acpHistoryTurnStarts, type AcpHistoryHandoffOptions } from "./antigravity/handoff.ts";
+import type { SideChatMessage, SideChatThread } from "../core/contracts/chat.ts";
+import type { LhMessage } from "../core/native-messages.ts";
 import { providerEventObserver } from "./provider-events.ts";
 import { PATHS } from "../../config.ts";
-import { sideQuestionText, type SideModelTurn } from "../core/side-chat.ts";
+import { sideAnchorContext, sideChatLessonHandoff, sideQuestionText, type SideModelTurn } from "../core/side-chat.ts";
 import type { PiEngine } from "./models.ts";
 import { readPromptOverride } from "./prompt-segments.ts";
 
@@ -93,6 +95,26 @@ export function sideNativeMessages(messages: readonly SideChatMessage[], engine:
 	});
 }
 
+/** Reuse the ordinary side model's safe view before applying any budget.
+ * Reserve the visible live assessment (never the key), plus the explicit
+ * anchor if new or still retained. Ordinary lesson turns are quoted context. */
+export function nativeSideLessonHandoff(messages: readonly LhMessage[], thread: SideChatThread, first: boolean): Pick<AcpHistoryHandoffOptions, "lessonContext" | "lessonTurns"> {
+	const { start, assessment, archive } = sideChatLessonHandoff(messages);
+	const retained = messages.slice(start);
+	const anchor = first || retained.some(message => message.id === thread.anchor.messageId) ? sideAnchorContext(thread) : "";
+	const starts = acpHistoryTurnStarts(retained);
+	let cursor = 0;
+	const lessonTurns = starts.flatMap((_, index) => {
+		const end = starts[index + 1] ?? retained.length;
+		const parts: string[] = [];
+		while (archive[cursor] && archive[cursor]!.index < start + end) parts.push(archive[cursor++]!.text);
+		// Use the last visible archive entry, not a trailing private summary
+		// or assessment already reserved separately from this turn.
+		return parts.length ? [{ timestamp: messages[archive[cursor - 1]!.index]!.timestamp, text: parts.join("\n\n") }] : [];
+	});
+	return { lessonContext: [assessment, anchor].filter(Boolean).join("\n\n"), lessonTurns };
+}
+
 function textOf(message: AssistantMessage): string {
 	return message.content
 		.filter((c): c is { type: "text"; text: string } => c.type === "text")
@@ -121,7 +143,7 @@ export async function streamSideAnswer(opts: {
 	nativeThread?: {
 		messages: readonly SideChatMessage[];
 		answerId: string;
-		options: Pick<AcpFrontendOptions, "chatId" | "resumeOwner" | "resume" | "invalidateResume" | "sidePromptContext">;
+		options: Pick<AcpFrontendOptions, "chatId" | "resumeOwner" | "resume" | "invalidateResume" | "sidePromptContext" | "historyHandoff">;
 		prepare: () => Promise<void>;
 	};
 }): Promise<SideAnswerResult> {
@@ -150,9 +172,8 @@ export async function streamSideAnswer(opts: {
 	const sessionId = opts.chatId && opts.engine.model.provider !== CLAUDE_CODE_PROVIDER && opts.engine.model.provider !== ANTIGRAVITY_PROVIDER ? opts.chatId : undefined;
 	try {
 		if (opts.engine.model.provider === ANTIGRAVITY_PROVIDER) {
-			// A side answer is a single learner task, not a general raw stream or
-			// a replay of prior assistant turns. Continuation needs its own
-			// synchronized native side-thread identity (not the main chat's).
+			// Only the durable host side-thread path can continue an existing
+			// conversation. The tool-less one-shot entry still takes one task.
 			if (!opts.nativeThread && (messages.length !== 1 || messages[0]?.role !== "user")) throw new Error("Antigravity side-question follow-ups require a synchronized native side thread.");
 			const nativeMessages = opts.nativeThread ? sideNativeMessages(opts.nativeThread.messages, opts.engine) : messages;
 			let nativeAnswerAt: string | undefined;
@@ -187,7 +208,7 @@ export async function streamSideAnswer(opts: {
 			if (opts.signal?.aborted || final?.stopReason === "aborted") return { text, usage, outcome: "aborted" };
 			if (!final || final.stopReason !== "stop") {
 				const errorMessage = final?.stopReason === "length"
-					? "Antigravity reached its output limit. The partial answer is saved, but the native side conversation cannot synchronize for follow-ups. Select another model to continue."
+					? "Antigravity reached its output limit. The partial answer is saved."
 					: final?.errorMessage ?? "The native task ended without a complete result.";
 				failure = new Error(errorMessage);
 				return { text, usage, outcome: "error", errorMessage };
