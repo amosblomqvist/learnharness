@@ -5,6 +5,8 @@ import path from "node:path";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxToolCall, type ImageContent } from "@earendil-works/pi-ai";
 import { SessionModel } from "../components/session-core.ts";
+import { bindStoredReadContents, storedReadContent, toolResultImages } from "../components/stored-read-images.ts";
+import { projectView } from "../src/core/view.ts";
 import { newAnswerResult, pendingQuestionOf, toLlmMessages, type LhMessage } from "../src/core/native-messages.ts";
 import { dismissedAnswer } from "../src/core/question-core.ts";
 import { packSessionMessages, SESSION_VIEW_MEDIA_TYPE, unpackSessionMessages } from "../src/core/session-view-messages.ts";
@@ -38,6 +40,19 @@ test("session images round-trip in content order without changing other blocks o
 	assert.deepEqual(restored, JSON.parse(before));
 	assert.deepEqual(toLlmMessages(restored), toLlmMessages(JSON.parse(before)));
 	assert.throws(() => unpackSessionMessages([{ ...result, content: [99] }]), /Missing session image/);
+});
+
+test("a stored READ preview remains bound to its own result after a packed session reload", () => {
+	const png = image("YWJj");
+	const call = { ...fauxAssistantMessage([fauxToolCall("read", { path: "example.png" }, { id: "read1" })], { stopReason: "toolUse" }), id: "read-pose" } as LhMessage;
+	const read = { id: "read-result", role: "toolResult", toolCallId: "read1", toolName: "read", isError: false, timestamp: 2, content: [png], details: null } satisfies LhMessage;
+	const submission = newAnswerResult("answer", "ask_user_question", { ...answer, images: { answer: [png] } });
+	const native = unpackSessionMessages(JSON.parse(JSON.stringify(packSessionMessages([call, read, submission]))));
+	const view = projectView(native);
+	bindStoredReadContents(view, native);
+	const part = view.flatMap(row => row.parts).find(part => part.type === "tool-read");
+	assert.ok(part);
+	assert.deepEqual(toolResultImages(storedReadContent(part)), [png]);
 });
 
 test("only an opted-in refresh sends one copy; adoption restores the same pending question", async t => {

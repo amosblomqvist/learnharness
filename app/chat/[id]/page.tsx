@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { Chat } from "@/components/chat";
 import { packSessionMessages, slotsConfigured } from "@/src/core";
-import { compactionInFlight, getChat, isTurnRunning, readSettingsRecord, turnFailure } from "@/src/server";
+import { compactionInFlight, getChat, isTurnRunning, readDispatchJobStatuses, readSettingsRecord, turnFailure } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
@@ -27,6 +27,7 @@ export default async function ChatPage({
 			kind={chat.kind ?? "teach"}
 			// The client restores native history before projecting the lesson.
 			initialMessages={packSessionMessages(chat.messages)}
+			initialJobs={readDispatchJobStatuses(chat.id)}
 			initialError={turnFailure(chat.id)}
 			initialConfigured={slotsConfigured(record?.models)}
 			initialPrompt={prompt}
