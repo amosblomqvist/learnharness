@@ -237,8 +237,15 @@ export function PluginTopBarActions({ context, captureContext, surfaceTarget }: 
 				const width = Number(css.flexGrow) > 0 ? parseFloat(css.minWidth) || 0 : sibling.getBoundingClientRect().width;
 				available -= width + (parseFloat(css.marginLeft) || 0) + (parseFloat(css.marginRight) || 0);
 			}
-			// Long titles may truncate, but never take the only overflow trigger's slot.
-			if (title) available -= Math.min(title.scrollWidth, Math.max(0, available - 36));
+			// Long titles may truncate, but never take the only overflow trigger's
+			// slot; a resolved pixel max-width bounds how much they claim before
+			// overflow without mistaking percentage or expression values for pixels.
+			if (title) {
+				const maxWidth = getComputedStyle(title).maxWidth;
+				const cap = typeof maxWidth === "string" && maxWidth.endsWith("px") ? parseFloat(maxWidth) : NaN;
+				const wanted = Number.isFinite(cap) ? Math.min(title.scrollWidth, cap) : title.scrollWidth;
+				available -= Math.min(wanted, Math.max(0, available - 36));
+			}
 			const widths = Array.from(probes.current!.children).map(child => child.getBoundingClientRect().width);
 			setVisible(fitPluginTopBarActions([...widths, ...itemWidths.current], Math.max(36, available)));
 		};
