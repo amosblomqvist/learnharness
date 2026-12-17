@@ -4,14 +4,14 @@ import { useContext, useEffect, useState } from "react";
 import { CheckIcon, SettingsIcon, XIcon } from "lucide-react";
 import { JobsContext } from "@/components/jobs-context";
 import { ChatActionsContext } from "@/components/chat";
-import { isModelsRefusal, isProviderKeyRefusal, type JobKind, type JobRecord } from "@/src/core";
+import { isModelsRefusal, isProviderKeyRefusal, type DispatchJobStatus, type JobKind } from "@/src/core";
 import { BrailleSpinner } from "@/components/braille-spinner";
 
 /**
  * The dispatch card (contracts.ts "THE ASYNC PROTOCOL" §4): the tool-call
  * box for a background sub-agent. The tool part's output is the FIRE-AND-
- * FORGET ACK (a string) — never the result. Live status comes from the
- * chat-view jobs feed via JobsContext, matched by toolCallId:
+ * FORGET ACK (a string) — never the result. Status comes from the page's
+ * initial snapshot and then the chat-view jobs feed, matched by toolCallId:
  *
  *   job unknown → "dispatched" pulse (the jobs feed hasn't seen it yet)
  *   running     → live activity card (activity line + elapsed)
@@ -89,10 +89,11 @@ function DispatchRefusedCard({ label, line, button }: { label: string; line: str
 	);
 }
 
-function DispatchActivityCard({ job, label }: { job: JobRecord | null; label: string }) {
+function DispatchActivityCard({ job, label }: { job: DispatchJobStatus | null; label: string }) {
 	const createdAt = job?.createdAt;
 	const createdMs = createdAt ? Date.parse(createdAt) : Number.NaN;
-	const [now, setNow] = useState(() => Date.now());
+	// Start the clock after hydration; the initial snapshot can include running jobs.
+	const [now, setNow] = useState<number>();
 
 	useEffect(() => {
 		if (!Number.isFinite(createdMs)) return;
@@ -101,9 +102,7 @@ function DispatchActivityCard({ job, label }: { job: JobRecord | null; label: st
 		return () => clearInterval(timer);
 	}, [createdMs]);
 
-	// Elapsed from createdAt — jobs appear here only via the jobs feed (post-mount),
-	// so no SSR/hydration mismatch.
-	const elapsed = Number.isFinite(createdMs) ? Math.max(0, Math.round((now - createdMs) / 1000)) : null;
+	const elapsed = now !== undefined && Number.isFinite(createdMs) ? Math.max(0, Math.round((now - createdMs) / 1000)) : null;
 	return (
 		<div
 			className="rounded-xl border bg-card p-4 text-card-foreground"

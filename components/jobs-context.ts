@@ -1,27 +1,23 @@
 "use client";
 
 import { createContext } from "react";
-import type { JobRecord } from "@/src/core";
+import type { DispatchJobStatus } from "@/src/core";
 
 /**
  * Background-job observability channel (contracts.ts "THE ASYNC PROTOCOL" §4).
  *
- * ONE central fetch (in Chat) reads GET /api/jobs?chatId=… and publishes
- * the list here — on mount, per jobs-changed announcement (the store emits
- * post-write), and on channel resync (push-architecture S4, 2026-10-02);
- * every job surface consumes it — the transcript dispatch cards (the ack
- * box with live status) and the sub-agents sidebar panel. Cards used to
- * each run their own poller on input-available parts; under the
- * ack-protocol the tool part resolves immediately, so the fetch moved
- * to the composition root and the cards became pure renderers of this data.
+ * The session page seeds Chat from disk so the first paint knows each
+ * dispatch's status. ONE central GET /api/jobs?chatId=… feed replaces that
+ * snapshot on mount, jobs-changed announcements and channel resync. The
+ * transcript cards render this data rather than polling per tool call.
  */
-export const JobsContext = createContext<JobRecord[]>([]);
+export const JobsContext = createContext<DispatchJobStatus[]>([]);
 
-const pluginCallsBySnapshot = new WeakMap<readonly JobRecord[], ReadonlySet<string>>();
+const pluginCallsBySnapshot = new WeakMap<readonly DispatchJobStatus[], ReadonlySet<string>>();
 
 /** Chat and its tool renderers read the same immutable jobs snapshot. Index
  * it lazily once, so an ACK never has to scan the feed to draw its card. */
-export function pluginJobCallIds(jobs: readonly JobRecord[]): ReadonlySet<string> {
+export function pluginJobCallIds(jobs: readonly DispatchJobStatus[]): ReadonlySet<string> {
 	const cached = pluginCallsBySnapshot.get(jobs);
 	if (cached) return cached;
 	const callIds = new Set<string>();
