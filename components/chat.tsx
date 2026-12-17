@@ -115,6 +115,7 @@ import type { SessionInputViewReader, SessionViewTargets, NativeQuestionViewStat
 import type { DispatchJobStatus, Phase3, QuestionAnswerData, QuestionFormDraft, TurnUsage, SessionPricing } from "@/src/core";
 import { isSubagentSteer, newestLearnerTurnFrom } from "./transcript-rows";
 import { renderTranscriptFlow, type TranscriptEntry, type TranscriptEntryKind, type TranscriptGroup } from "./transcript-flow";
+import { TranscriptNote } from "./transcript-entry";
 import { PhaseChip, PhaseDivider } from "@/components/phase-divider";
 import {
 	CompactionCutDivider,
@@ -239,22 +240,6 @@ export function retryFailedResponse(
 
 /** useLayoutEffect that is silent during SSR (client components still render on the server in Next). */
 const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
-
-/** A wake-pipeline steer message: user-role delivery whose metadata marks it
- * as a sub-agent result — rendered as an artifact card, never a bubble. */
-/** The quiet system line (custom-message scheme rendering): centered, muted,
- *  small — the transcript's voice for events that are not speech (wake
- *  scaffolding). */
-function SystemLine({ children, testId }: { children: React.ReactNode; testId?: string }) {
-	return (
-		<div
-			data-testid={testId}
-			className="flex items-center justify-center gap-1.5 py-1 text-xs text-muted-foreground"
-		>
-			{children}
-		</div>
-	);
-}
 
 /** One immediate optimistic placeholder; only its wording changes during
  * host-managed submission evaluation. The spinner keeps its identity. */
@@ -1866,7 +1851,7 @@ export function Chat({
 			return entry(<PluginQuestionPart part={part} chatId={chatId} shownInDock={shownInDock} />, kind);
 		}
 		if (part.state === "output-error" && part.type.startsWith("tool-") && part.errorText !== "Operation aborted") {
-			return entry(<SystemLine testId="tool-retry">Retrying…</SystemLine>);
+			return entry(<TranscriptNote align="center" testId="tool-retry">Retrying…</TranscriptNote>);
 		}
 		switch (part.type) {
 			case "text": {

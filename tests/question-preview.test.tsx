@@ -327,7 +327,7 @@ describe("probe conclusion Markdown", () => {
 			assert.ok(!summary.textContent.includes("·") && !summary.textContent.includes("BODY"));
 			assert.ok(summary.classList.contains("hover:bg-accent/40"));
 			assert.ok(summary.querySelector(".lucide-clipboard-check")?.classList.contains("text-primary"));
-			assert.ok(summary.querySelector(".lucide-chevron-right")?.classList.contains("group-open:rotate-90"));
+			assert.ok(summary.querySelector(".lucide-chevron-right")?.classList.contains("lh-transcript-chevron"));
 			assert.equal(summary.querySelectorAll("button, a, input").length, 0);
 			assert.ok(card.textContent.includes("ASSESSMENT_BODY") && card.textContent.includes("SUMMARY_BODY"));
 		}

@@ -1,0 +1,37 @@
+import type { ComponentProps, ReactNode } from "react";
+import { ChevronRightIcon } from "lucide-react";
+import { cn } from "@/lib/utils";
+
+const lineClass = "flex w-full items-center gap-2 font-ui text-xs";
+
+/** Buttons and native summaries share the look, not each other's behavior. */
+export const transcriptDisclosureTriggerClass = `${lineClass} cursor-pointer text-left text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground`;
+
+export function TranscriptSummary({ className, ...props }: ComponentProps<"summary">) {
+	return <summary className={cn(transcriptDisclosureTriggerClass, "list-none [&::-webkit-details-marker]:hidden", className)} {...props} />;
+}
+
+/** Native details and controlled buttons each provide their own open state. */
+export function TranscriptChevron() {
+	return <ChevronRightIcon aria-hidden="true" className="lh-transcript-chevron size-3.5 shrink-0 motion-safe:transition-transform" />;
+}
+
+export function TranscriptNote({ align = "left", children, className, testId }: {
+	align?: "left" | "center";
+	children: ReactNode;
+	className?: string;
+	testId?: string;
+}) {
+	return <div data-testid={testId} className={cn(lineClass, align === "center" ? "justify-center py-1 text-muted-foreground/70" : "text-muted-foreground", className)}>{children}</div>;
+}
+
+/** A named transcript boundary, not the plain rule between prose and activity. */
+export function TranscriptCut({ children, testId }: { children: ReactNode; testId: string }) {
+	return (
+		<div data-testid={testId} className="flex w-full items-center gap-3">
+			<span className="h-0 flex-1 border-t-2 border-dotted border-border/50" aria-hidden />
+			<span className="rounded-full border border-border/80 px-2.5 py-0.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">{children}</span>
+			<span className="h-0 flex-1 border-t-2 border-dotted border-border/50" aria-hidden />
+		</div>
+	);
+}

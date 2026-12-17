@@ -6,6 +6,7 @@ import { JobsContext, SavedDispatchReturnsContext, type DispatchOutcome } from "
 import { ChatActionsContext } from "@/components/chat";
 import { isModelsRefusal, isProviderKeyRefusal, type DispatchJobStatus, type JobKind } from "@/src/core";
 import { BrailleSpinner } from "@/components/braille-spinner";
+import { TranscriptNote } from "@/components/transcript-entry";
 
 /**
  * The dispatch card (contracts.ts "THE ASYNC PROTOCOL" §4): the tool-call
@@ -53,11 +54,11 @@ export function DispatchCard({ toolCallId, kind }: { toolCallId: string; kind: J
 function DispatchStatusLine({ label, outcome }: { label: string; outcome?: DispatchOutcome }) {
 	const Icon = outcome === "error" ? XIcon : outcome === "done" ? CheckIcon : CircleHelpIcon;
 	return (
-		<div className="flex items-center gap-2 text-xs text-muted-foreground" data-testid={outcome ? "dispatch-settled" : "dispatch-unavailable"}>
-			<Icon className={outcome === "error" ? "size-3.5 text-error" : "size-3.5"} />
-			<span className="font-medium uppercase tracking-wide">{label}</span>
+		<TranscriptNote testId={outcome ? "dispatch-settled" : "dispatch-unavailable"} className="whitespace-nowrap">
+			<Icon aria-hidden="true" className={outcome === "error" ? "size-3.5 shrink-0 text-error" : "size-3.5 shrink-0"} />
+			<span className="min-w-0 truncate font-medium uppercase tracking-wide">{label}</span>
 			<span>{outcome === "error" ? "failed" : outcome === "done" ? "finished" : "Status unavailable"}</span>
-		</div>
+		</TranscriptNote>
 	);
 }
 
@@ -65,11 +66,8 @@ function DispatchStatusLine({ label, outcome }: { label: string; outcome?: Dispa
 function DispatchRefusedCard({ label, line, button }: { label: string; line: string; button: string }) {
 	const ctx = useContext(ChatActionsContext);
 	return (
-		<div
-			className="flex items-center gap-2 text-xs text-muted-foreground"
-			data-testid="dispatch-refused"
-		>
-			<SettingsIcon className="size-3.5" />
+		<TranscriptNote testId="dispatch-refused" className="flex-wrap">
+			<SettingsIcon aria-hidden="true" className="size-3.5 shrink-0" />
 			<span className="font-medium uppercase tracking-wide">{label}</span>
 			<span>{line}</span>
 			{ctx && (
@@ -82,7 +80,7 @@ function DispatchRefusedCard({ label, line, button }: { label: string; line: str
 					{button}
 				</button>
 			)}
-		</div>
+		</TranscriptNote>
 	);
 }
 
@@ -101,24 +99,11 @@ function DispatchActivityCard({ job, label }: { job: DispatchJobStatus; label: s
 
 	const elapsed = now !== undefined && Number.isFinite(createdMs) ? Math.max(0, Math.round((now - createdMs) / 1000)) : null;
 	return (
-		<div
-			className="rounded-xl border bg-card p-4 text-card-foreground"
-			data-testid="dispatch-card"
-		>
-			<div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-				{/* The working-state grammar (owner, streaming round 2026-10-01):
-				    the Braille spinner replaces the pulsing dot — one indicator
-				    everywhere. This is the ONLY dispatch-card change; the card's
-				    shape is untouched. */}
-				<BrailleSpinner label={`${label} running`} />
-				{label}
-				{elapsed !== null && <span className="font-normal">· {elapsed}s</span>}
-			</div>
-			{job.activity && (
-				<div className="mt-1 truncate text-sm text-muted-foreground" data-testid="dispatch-activity-line">
-					{job.activity}
-				</div>
-			)}
-		</div>
+		<TranscriptNote testId="dispatch-card">
+			<BrailleSpinner label={`${label} running`} />
+			<span className="min-w-0 truncate font-medium uppercase tracking-wide">{label}</span>
+			{elapsed !== null && <span className="shrink-0">· {elapsed}s</span>}
+			{job.activity && <span data-testid="dispatch-activity-line" className="min-w-0 truncate">· {job.activity}</span>}
+		</TranscriptNote>
 	);
 }
