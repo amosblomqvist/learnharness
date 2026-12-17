@@ -362,11 +362,17 @@ try {
 	assert.notEqual(resized.height, start.height);
 	await action("Dock side conversation"); await visible('[data-testid="side-thread-panel"]');
 	assert.equal(await page.$eval(helper, input => input.value), "Retained native draft");
-	await gotoChat(); await visible('[data-testid="side-thread-panel"]');
+	const nativePanel = '[data-testid="side-thread-panel"]';
+	const nativeEntry = '[data-testid="side-conversation-button"]';
+	await gotoChat(); await visible(nativePanel);
+	await action("Close side conversation"); await absent(nativePanel);
+	await click(nativeEntry); await visible(nativePanel); await absent(nativeFloat);
 	await action("Float side conversation"); await visible(nativeFloat);
 	await action("Close side conversation"); await absent(nativeFloat);
+	await click(nativeEntry); await visible(nativeFloat); await absent(nativePanel);
+	await action("Close side conversation"); await absent(nativeFloat);
 	assert.deepEqual(errors, []); assert.deepEqual(writes, []);
-	console.log(`Live cover/window/Plan pin/unpin and native Side Question resize/restore passed on ${await browser.version()} (${forceFallback ? 'forced capability-absent Chromium; not Safari' : 'native moveBefore'}, real fonts).`);
+	console.log(`Live cover/window/Plan pin/unpin and native Side Question resize/restore and remembered mode passed on ${await browser.version()} (${forceFallback ? 'forced capability-absent Chromium; not Safari' : 'native moveBefore'}, real fonts).`);
 } catch (error) {
 	console.error(logs); throw error;
 } finally {

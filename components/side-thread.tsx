@@ -181,35 +181,43 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 	);
 }
 
-function anchorRect(anchor: SideThreadAnchor, composer: () => HTMLElement | null) {
+function anchorPlacement(anchor: SideThreadAnchor, composer: () => HTMLElement | null, dockAnchor?: () => HTMLElement | null): Pick<Parameters<typeof placeSideThread>[0], "kind" | "rect"> {
 	if (anchor.kind === "range") {
 		const lines = Array.from(anchor.range.getClientRects()).filter((rect) => rect.width || rect.height);
-		if (lines.length) return lines.at(-1)!;
+		if (lines.length) return { kind: "rect", rect: lines.at(-1)! };
 	}
-	const element = anchor.kind === "element" ? anchor.element : composer()?.closest('[data-testid="composer"]')?.parentElement ?? composer();
-	return element?.isConnected ? element.getBoundingClientRect() : new DOMRect(Math.max(8, window.innerWidth - 440), 80, 400, 0);
+	const input = anchor.kind === "element" ? null : composer();
+	const element = anchor.kind === "element" ? anchor.element : input?.closest('[data-testid="composer"]')?.parentElement ?? input;
+	const kind = anchor.kind === "composer" ? "composer" : "rect";
+	if (element?.isConnected) return { kind, rect: element.getBoundingClientRect() };
+	const dock = kind === "composer" ? dockAnchor?.() : null;
+	if (dock?.isConnected) return { kind: "dock", rect: dock.getBoundingClientRect() };
+	return { kind, rect: new DOMRect(Math.max(8, window.innerWidth - 440), 80, 400, 0) };
 }
-
-// Opening or resizing a right tab shifts the anchor without resizing the window.
-const observeSideThreadAnchorArea = (box: HTMLElement) => box.parentElement?.firstElementChild;
 
 /** Retains #451's anchored placement and draggable header; all eight
  * borders/corners resize the floating window without changing the dock.
  * Render as native session content, not a body portal: whole-session surfaces
  * must cover/inactivate this companion without closing it or losing its draft. */
-export function SideThreadPopover({ state, chatId, composer, ...handlers }: { state: SideThreadState; chatId: string; composer: () => HTMLElement | null } & SideThreadHandlers) {
+export function SideThreadPopover({ state, chatId, composer, dockAnchor, ...handlers }: {
+	state: SideThreadState; chatId: string; composer: () => HTMLElement | null; dockAnchor?: () => HTMLElement | null;
+} & SideThreadHandlers) {
 	const controller = useOptionalInteractionLayers();
 	const boxRef = useRef<HTMLDivElement>(null);
 	const anchor = state.anchor;
+	const observeAnchor = useCallback((box: HTMLElement) => ({
+		// The main column moves when a right tab opens/resizes; the dock can reflow on its own.
+		area: box.parentElement?.firstElementChild,
+		dock: anchor.kind === "composer" ? dockAnchor?.() : null,
+	}), [anchor.kind, dockAnchor]);
 	const place = useCallback((box: HTMLElement, viewport: FloatingViewport) => {
-		const rect = anchorRect(anchor, composer);
 		const content = box.firstElementChild as HTMLElement | null;
 		const scroller = box.querySelector<HTMLElement>("[data-side-scroll]");
 		const natural = (content?.scrollHeight ?? 0) + (scroller ? scroller.scrollHeight - scroller.clientHeight : 0);
-		return placeSideThread({ kind: anchor.kind === "composer" ? "composer" : "rect", rect, viewport, contentHeight: natural + 26 });
-	}, [anchor, composer]);
+		return placeSideThread({ ...anchorPlacement(anchor, composer, dockAnchor), viewport, contentHeight: natural + 26 });
+	}, [anchor, composer, dockAnchor]);
 	return <FloatingWindow boxRef={boxRef} title="Side question" testId="side-thread-popover" resizeTestPrefix="side-thread-resize"
-		zIndex={60} place={place} observe={observeSideThreadAnchorArea} watchContent
+		zIndex={60} place={place} observeAnchor={observeAnchor}
 		onPlaced={() => { if (isInteractionScopeEligible(boxRef.current, controller)) boxRef.current?.querySelector<HTMLElement>('[data-testid="side-thread-input"]')?.focus({ preventScroll: true }); }}>
 		{startDrag => <SideThreadBody key={state.threadId} state={state} chatId={chatId} {...handlers} onDragStart={startDrag} />}
 	</FloatingWindow>;

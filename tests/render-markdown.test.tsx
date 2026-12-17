@@ -13,6 +13,7 @@ import React from "react";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
+import { parseHTML } from "linkedom";
 import { MessageResponse, streamdownRemend } from "../components/ai-elements/message.tsx";
 import { MermaidError } from "../components/mermaid-error.tsx";
 import { transformMathDelimiters, healOverescapedCommands } from "../src/core/math-delims.ts";
@@ -190,6 +191,8 @@ describe("render — line breaks (remark-breaks)", () => {
 });
 
 describe("render — mermaid", () => {
+	const renderedText = (html: string) => parseHTML(`<html><body>${html}</body></html>`).document.body.textContent ?? "";
+
 	it("renders a mermaid fence synchronously as a Pele diagram container, not a raw code block", () => {
 		const html = render("```mermaid\ngraph TD\nA --> B\n```");
 		assert.ok(html.includes("pele-flowchart"), "diagram renders synchronously as Pele SVG");
@@ -197,7 +200,7 @@ describe("render — mermaid", () => {
 			!html.includes('data-streamdown="code-block"'),
 			"mermaid fences must not render as code blocks",
 		);
-		assert.ok(!html.includes("graph TD"), "chart source is not leaked as text");
+		assert.doesNotMatch(renderedText(html), /graph TD/, "chart source is not leaked as text");
 	});
 
 	it("renders $$...$$ TeX labels synchronously via Temml MathML Core and falls back cleanly on invalid TeX", () => {
@@ -206,11 +209,11 @@ describe("render — mermaid", () => {
 		assert.ok(valid.includes('xmlns="http://www.w3.org/1998/Math/MathML"'), "emits XML-namespaced MathML Core");
 		assert.match(valid, /<mfrac[\s>]/, "renders fraction as MathML <mfrac>");
 		assert.ok(valid.includes("ℝ"), "renders \\mathbb{R} as MathML Core Unicode ℝ");
-		assert.ok(!valid.includes("$$"), "no raw $$ delimiters leak when TeX compiles");
+		assert.doesNotMatch(renderedText(valid), /\$\$/, "no raw $$ delimiters leak when TeX compiles");
 
 		const invalid = render('```mermaid\nflowchart TD\nA["$$\\unknowncmd{x}$$"] --> B["OK"]\n```');
 		assert.ok(invalid.includes("pele-flowchart"), "invalid TeX does not break diagram rendering");
-		assert.ok(invalid.includes("$$\\unknowncmd{x}$$"), "invalid TeX falls back to literal source");
+		assert.ok(renderedText(invalid).includes("$$\\unknowncmd{x}$$"), "invalid TeX falls back to literal source");
 	});
 
 	it("still renders ordinary code fences as code blocks (contrast)", () => {

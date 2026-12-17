@@ -1,6 +1,6 @@
 /** Native Side Question placement beside the exact transcript/composer anchor. */
 import { computeMenuPlacement } from "./menu-shell";
-import { clampDragged, fitFloatingHeight, FLOATING_WINDOW_EDGE as EDGE, FLOATING_WINDOW_WIDTH as WIDTH, type FloatingPlacement, type FloatingViewport } from "./floating-window-geometry";
+import { clampDragged, fitFloatingHeight, FLOATING_WINDOW_EDGE as EDGE, FLOATING_WINDOW_MIN_HEIGHT as MIN_HEIGHT, FLOATING_WINDOW_WIDTH as WIDTH, type FloatingPlacement, type FloatingViewport } from "./floating-window-geometry";
 
 type Rect = { left: number; right: number; top: number; bottom: number };
 const GAP = 8;
@@ -18,15 +18,22 @@ function clearTrafficLights(placement: FloatingPlacement, contentHeight: number,
 }
 
 export function placeSideThread({ kind, rect, viewport, contentHeight }: {
-	kind: "composer" | "rect";
+	kind: "composer" | "dock" | "rect";
 	rect: Rect;
 	viewport: FloatingViewport;
 	contentHeight: number;
 }): FloatingPlacement {
-	if (kind === "composer") {
+	if (kind === "composer" || kind === "dock") {
+		const cap = CAP_VH * viewport.height;
+		const above = rect.top - GAP - EDGE;
+		// An expanded dock can take nearly the whole session height. Overlap
+		// it only as much as needed to leave usable room for the side editor.
+		const minimum = Math.min(MIN_HEIGHT, cap, Math.max(0, viewport.height - 2 * EDGE));
+		const maxHeight = Math.min(cap, kind === "dock" ? Math.max(above, minimum) : above);
+		const bottom = viewport.height - rect.top + GAP;
 		return clearTrafficLights({
-			style: { left: rect.left, width: rect.right - rect.left, bottom: viewport.height - rect.top + GAP },
-			maxHeight: Math.min(CAP_VH * viewport.height, rect.top - GAP - EDGE),
+			style: { left: rect.left, width: rect.right - rect.left, bottom: kind === "dock" ? Math.min(bottom, viewport.height - EDGE - maxHeight) : bottom },
+			maxHeight,
 		}, contentHeight, viewport);
 	}
 	const width = Math.min(WIDTH, viewport.width - 2 * EDGE);
