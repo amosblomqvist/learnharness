@@ -28,8 +28,8 @@ Build **on each target OS**. Next traces native binaries for its build machine; 
    This environment-prefix syntax is for a POSIX shell; CI uses Bash on every OS.
 3. `npm run build`
 4. `node scripts/smoke-provider-runtime.mjs` — check the **fresh trace before curation**, including native provider initialization and fixture payloads, not real sign-in/generation.
-5. `node scripts/build-server.mjs` — copy static assets, validate prompt assets, refuse known data/credential leaks and external-module links that do not resolve to top-level packages in the standalone payload, and remove only standalone-root old installers/development Electron.
-6. `node scripts/smoke-server.mjs --electron` — check renderer/demo dependencies, providers, gzip backpressure, and isolated standalone HTTP boot under Electron's Node.
+5. `node scripts/build-server.mjs` — copy and curate static/plugin assets, refuse known data/credential leaks and whole-repository traces, verify runtime assets (all prompt fragments, PDF.js resources, native renderers and dictation, image workers, and dynamic provider files), and reject external-module links that do not resolve to top-level packages in the standalone payload. Remove only the designated standalone-root build-only files.
+6. `node scripts/smoke-server.mjs --electron` — check renderer/demo dependencies, render the synthetic scanned PDF using the curated payload's PDF.js legacy worker and native canvas without checkout dependency fallback, check providers and gzip backpressure, and boot the standalone HTTP server under Electron's Node.
 7. Package with Electron Builder using the appropriate local/release policy below.
 
 The shell/updater ships in `app.asar`; the server/native renderers ship unpacked as `extraResources`. Pi/PDF/canvas/resvg/Photon dynamic assets are explicitly traced in [`next.config.ts`](../next.config.ts). Keep trace exclusions narrow: broad `dist/**` or `data/**` patterns can remove dependency assets. Curation guards are not a substitute for inspecting a changed payload.
@@ -110,5 +110,7 @@ On Linux AppImage installs, the updater can replace a versioned filename with th
 Sources: [`electron/main.cjs`](../electron/main.cjs), [`desktop-entry.cjs`](../electron/desktop-entry.cjs), [`preload.cjs`](../electron/preload.cjs), [`update-settings.tsx`](../components/settings/update-settings.tsx).
 
 After stable publication, [`notify-website.yml`](../.github/workflows/notify-website.yml) dispatches the tag to the website using `WEBSITE_DISPATCH_TOKEN`. Drafts/prereleases do not trigger it. HTTP 204 means the website update was queued, not deployed or publicly verified.
+
+The website uses the release tag as the minimum installed version for its startup announcement. The desktop skips announcements requiring a newer version, then considers only the newest eligible announcement. Skipping doesn't dismiss it: the notes can appear on the next launch after installing the update. Announcements without a minimum version remain eligible as before.
 
 The separately configured [Discord public progress feed](discord-progress.md) listens for public merged-main PRs and published releases (including labeled prereleases). It does not publish releases or change this pipeline; see its owner-only setup, human-publication trigger caveat, and rerun/duplicate limitations before rollout.

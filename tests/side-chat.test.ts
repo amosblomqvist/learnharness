@@ -717,26 +717,61 @@ describe("side segment image attachment", () => {
 
 		// max=0 returns empty array cleanly.
 		assert.deepEqual(sideSegmentImageRefs(messages, seg2.id, 0), []);
+	});
 
-		// sideChatModelTurns attaches segmentImages ONLY on Turn 0.
-		const sampleImg: ImageContent = { type: "image", data: VALID_PNG_BASE64, mimeType: "image/png" };
-		const thread: SideChatThread = {
-			id: "side_img",
-			anchor: { messageId: seg2.id, partId: `${seg2.id}-t0`, blockIndex: 0, blockText: "Segment two." },
-			open: true,
-			createdAt: "",
-			messages: [
-				{ id: "u1", role: "user", text: "Q1?", at: "" },
-				{ id: "a1", role: "assistant", text: "A1.", at: "" },
-				{ id: "u2", role: "user", text: "Q2?", at: "" },
-			],
+	it("sends the segment image only on fresh ACP sessions and isolates continuation by thread", { timeout: 15_000 }, async () => {
+		const { spawn } = await import("node:child_process");
+		const { modelFromAntigravityOffer } = await import("../src/agent/antigravity/catalog.ts");
+		const engine: PiEngine = {
+			model: modelFromAntigravityOffer({ id: "side-fixture", name: "Side fixture" }),
+			streamFn: () => { throw new Error("Side questions must use ACP"); },
 		};
-		const turnsWithImg = sideChatModelTurns(thread, "DOC", [sampleImg]);
-		assert.deepEqual(turnsWithImg[0]!.images, [sampleImg]);
-		assert.equal(turnsWithImg[1]!.images, undefined);
-		assert.equal(turnsWithImg[2]!.images, undefined);
-		const turnsNoImg = sideChatModelTurns(thread, "DOC", []);
-		assert.equal("images" in turnsNoImg[0]!, false);
+		const log = path.join(TMP_DATA, "side-acp.ndjson");
+		const service = createSideChatService({
+			chatStore, engineFor: async () => engine, cachedEngineFor: () => engine, instructions: () => "SIDE-INSTRUCTIONS",
+			runAcp: (_args, options) => spawn(process.execPath, ["-e", `
+				const send = obj => process.stdout.write(JSON.stringify(obj) + "\\n");
+				let sessionId;
+				require("node:readline").createInterface({ input: process.stdin }).on("line", line => {
+					const { id, method, params } = JSON.parse(line);
+					const reply = result => send({ jsonrpc: "2.0", id, result });
+					if (method === "initialize") reply({ protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.28" }, agentCapabilities: { promptCapabilities: { image: true }, mcpCapabilities: { http: true }, sessionCapabilities: { resume: {}, close: {} } } });
+					else if (method === "session/new" || method === "session/resume") {
+						sessionId = params.sessionId ?? require("node:crypto").randomUUID();
+						reply({ sessionId, configOptions: [{ id: "model", type: "select", currentValue: "side-fixture", options: [{ value: "side-fixture", name: "Side fixture" }] }] });
+					} else if (method === "session/prompt") {
+						require("node:fs").appendFileSync(${JSON.stringify(log)}, JSON.stringify(params) + "\\n");
+						send({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Side answer" } } } });
+						reply({ stopReason: "end_turn" });
+					} else if (method === "session/close") reply({});
+				});
+			`], { cwd: options.cwd, env: options.env, stdio: "pipe", windowsHide: true }),
+		});
+		const chat = chatStore.createChat("ACP figure");
+		const prose = assistant([text("Inspect the figure.")]);
+		const anchor = { messageId: prose.id, partId: `${prose.id}-t0`, blockIndex: 0, blockText: "Inspect the figure." };
+		chatStore.saveMessages(chat.id, [newUserMessage("Teach"), prose, result("i_acp", "show_image", { path: "figure.png", snapshotId: VALID_PNG_ID })]);
+		chatStore.saveImageSnapshot(chat.id, VALID_PNG_ID, VALID_PNG_SNAPSHOT);
+		const ask = async (id: string, input: Parameters<typeof service.ask>[1]) => {
+			const events = await readAll(await service.ask(id, input));
+			const thread = events.at(-1)?.thread;
+			assert.equal(events.at(-1)?.type, "done");
+			assert.equal(thread?.messages.at(-1)?.error, undefined);
+			assert.equal(thread?.messages.at(-1)?.text, "Side answer");
+			return thread!;
+		};
+		const first = await ask(chat.id, { anchor, text: "First question?", quotes: [] });
+		await ask(chat.id, { threadId: first.id, text: "Second question?", quotes: [] });
+		const other = chatStore.createChat("Different lesson");
+		chatStore.saveMessages(other.id, [newUserMessage("Teach"), prose]);
+		await ask(other.id, { anchor, text: "Other question?", quotes: [] });
+		const requests = fs.readFileSync(log, "utf8").trim().split("\n").map(line => JSON.parse(line));
+		assert.equal(requests.length, 3);
+		assert.equal(requests[0].sessionId, requests[1].sessionId);
+		assert.notEqual(requests[0].sessionId, requests[2].sessionId);
+		assert.deepEqual(requests.map(r => r.prompt.filter((b: ImageContent) => b.type === "image").length), [1, 0, 0]);
+		assert.doesNotMatch(JSON.stringify(requests.slice(1)), /First question/);
+		assert.doesNotMatch(JSON.stringify(chatStore.getChat(chat.id)?.sideChats), /image\/png/);
 	});
 
 	it("S2: gates image resolution and attachment on model vision capability", async () => {
@@ -778,10 +813,15 @@ describe("side segment image attachment", () => {
 		faux.appendResponses([(ctx) => { contexts.push(ctx); return fauxAssistantMessage("Vision reply."); }]);
 		await readAll(await service.ask(chat.id, { threadId: textThread.id, text: "Look again?", quotes: [] }));
 		assert.equal(resolveCalls, 1);
-		const visionTurn0 = contexts[1]!.messages.find((m) => m.role === "user")!;
+		// The first user turn alone carries the figure, including on a follow-up.
+		const turns = contexts[1]!.messages.filter(m => m.role !== "system");
+		assert.deepEqual(turns.map(turn => turn.role), ["user", "assistant", "user"]);
+		const visionTurn0 = turns[0]!;
 		assert.ok(Array.isArray(visionTurn0.content));
 		assert.equal(visionTurn0.content[0]!.type, "text");
 		assert.deepEqual(visionTurn0.content[1], stubImage);
+		assert.equal(typeof turns[2]!.content, "string");
+		assert.doesNotMatch(JSON.stringify(chatStore.getChat(chat.id)?.sideChats), /image\/png/);
 	});
 
 	it("S3: drops corrupt snapshots, bad SVGs, and missing/placeholder annotation snapshots without failing the ask", async () => {

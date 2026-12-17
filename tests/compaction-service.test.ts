@@ -80,6 +80,21 @@ const depsOf = (chatId: string, thresholdTokens: number): CompactionDeps => ({
 // ── the laws ────────────────────────────────────────────────────────────────
 
 describe("the compaction service", () => {
+	for (const includeReasoning of [false, true]) for (const nativeUnderestimates of [false, true]) {
+		it(`ordinary preflight after Antigravity uses the legacy usage anchor (reasoning=${includeReasoning}, native occupancy ${nativeUnderestimates ? "below" : "above"} threshold)`, async () => {
+			const chat = chatStore.createChat("Context after Antigravity");
+			const input = nativeUnderestimates ? 100_000 : 2_000;
+			const agy: LhMessage = { ...fauxAssistantMessage("Reported native context"), id: "former-native", provider: "antigravity", api: "antigravity-acp", model: "fixture",
+				usage: { ...fauxAssistantMessage("").usage, input, totalTokens: input }, cliContextUsed: nativeUnderestimates ? 2_000 : 100_000, cliContextWindow: 200_000 };
+			chatStore.saveMessages(chat.id, [big("earliest"), big("second"), agy]);
+			const deps = depsOf(chat.id, 50_000);
+			const before = summarizeCalls;
+			await ensureCompacted({ ...deps, includeReasoning }, chat.id);
+			assert.equal(summarizeCalls - before, Number(nativeUnderestimates));
+			assert.equal(activeCompactionOf(chatStore.getChat(chat.id)!.messages)?.details.tokensBefore, nativeUnderestimates ? input : undefined);
+		});
+	}
+
 	it("compares identical pre-compaction snapshots with reasoning accounting off and on", async (t) => {
 		// A controlled comparison, not a claim about actual provider input tokens.
 		// Both modes compact; the snapshot, model, threshold and summary are fixed.
@@ -663,6 +678,26 @@ describe("the compaction service", () => {
 		assert.equal(summarizeCalls, before);
 		assert.equal(activeCompactionOf(chatStore.getChat(chat.id)!.messages), null);
 		assert.equal(measuredContextTokens(chatStore.getChat(chat.id)!.messages), 120_001);
+	});
+
+	it("does not replace a checkpoint when an oversized completed exchange pins the cut before a failure", async () => {
+		const chat = chatStore.createChat("pinned compaction fixture");
+		const call = {
+			...fauxAssistantMessage([{ type: "toolCall", id: "read", name: "offline_read", arguments: {} }], { stopReason: "toolUse" }),
+			id: "caller",
+		};
+		const marker = newCompactionMarker("Prior summary", { firstKeptMessageId: call.id, tokensBefore: 100_000, at: "fixture" });
+		chatStore.saveMessages(chat.id, [big("summarized lesson"), call, {
+			id: "read_result", role: "toolResult", toolCallId: "read", toolName: "offline_read",
+			content: [{ type: "text", text: "r".repeat(180_000) }], details: null, isError: false, timestamp: 2,
+		}, marker, { ...fauxAssistantMessage("", { stopReason: "error" }), id: "failed" }]);
+		const before = chatStore.getChat(chat.id)!;
+		const deps = depsOf(chat.id, 40_000);
+		assert.ok(projectedContextTokens(before.messages, deps.systemPromptTokens) > deps.thresholdTokens);
+		const calls = summarizeCalls;
+		await ensureCompacted(deps, chat.id);
+		assert.equal(summarizeCalls, calls, "do not summarize if only an errored assistant could advance the cut");
+		assert.deepEqual(chatStore.getChat(chat.id), before, "preserve the existing marker, transcript, and usage");
 	});
 
 	it("starting/failing compaction preserves the meter; committing its marker clears it, regardless of summary usage", async () => {
