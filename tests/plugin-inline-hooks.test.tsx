@@ -15,7 +15,8 @@ import {
 import { rehypeTranscriptMath } from "../components/transcript-math.ts";
 import { Reasoning, ReasoningContent } from "../components/ai-elements/reasoning.tsx";
 import { HostMarkdown } from "../components/host-markdown.tsx";
-import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
+import { registerSurfaceBoundary } from "../components/plugin-surface-targets.ts";
+import { createInteractionLayers, InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { attachInlineDecoratorEvents } from "../components/inline-decorator-events.ts";
 import { getActiveInlineDecoratorSource, setActiveInlineDecoratorSource } from "../components/md-inline-decorators.ts";
 import { CatalogReadmeMarkdown, PassiveMarkdown } from "../components/passive-markdown.tsx";
@@ -26,7 +27,6 @@ import { QuestionPreview } from "../components/question-preview.tsx";
 import { ServerEventsProvider, type NotifySource } from "../components/server-events.tsx";
 import { SurfaceRegion, usePageSurfaceBoundary } from "../components/plugin-surfaces.tsx";
 import { createPluginUiStore, PluginUiHost } from "../components/plugin-ui-host.tsx";
-import { SelectionToolbar } from "../components/selection-toolbar.tsx";
 import { captureSelection, readSourceText, selectorFromBoundaries } from "../components/selection-text.ts";
 import { SideThreadBody } from "../components/side-thread.tsx";
 import { buildPluginSideChatOpenArgs, sideThreadReducer, type SideThreadState } from "../components/use-side-thread.ts";
@@ -629,88 +629,6 @@ describe("Slice 1A core inline decorator hooks (Streamdown 2.5.0 E2E)", () => {
 		});
 	});
 
-	it("validates registerSelectionAction SVGs, isolates throwing when/run callbacks, and reports errors via manager", async () => {
-		const rejectedSvgs = [
-			"<div>not svg</div>",
-			"<svg><script>alert(1)</script></svg>",
-			'<svg onload="alert(1)"><path d="M0 0"/></svg>',
-			'<svg><a href="javascript:alert(1)"><path d="M0 0"/></a></svg>',
-			'<svg><image href="data:image/svg+xml;base64,PHN2Zz4="/></svg>',
-			"<svg><foreignObject><div>hi</div></foreignObject></svg>",
-			'<svg><iframe src="https://evil.test"></iframe></svg>',
-			'<svg><object data="x"></object></svg>',
-			'<svg><embed src="x"/></svg>',
-		];
-
-		let ctxRef!: PluginFrontendContext;
-		const { manager } = makeManager({
-			activate(ctx) {
-				ctxRef = ctx;
-				ctx.registerSelectionAction({
-					id: "good-action",
-					label: "Glossary",
-					icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 4h16"/></svg>',
-					when: (sel) => sel.text.length > 0,
-					run: () => true,
-				});
-				ctx.registerSelectionAction({
-					id: "bad-when",
-					label: "Broken When",
-					when: () => {
-						throw new Error("when exploded");
-					},
-					run: () => true,
-				});
-				ctx.registerSelectionAction({
-					id: "bad-run",
-					label: "Broken Run",
-					run: () => {
-						throw new Error("run exploded");
-					},
-				});
-			},
-		});
-		manager.reconcile([pluginInfo()]);
-		await tick();
-
-		for (const badSvg of rejectedSvgs) {
-			assert.throws(
-				() =>
-					ctxRef.registerSelectionAction({
-						id: "evil",
-						label: "Evil",
-						icon: badSvg,
-						run: () => {},
-					}),
-				/SVG/i,
-				`Expected SVG rejection for: ${badSvg}`,
-			);
-		}
-
-		const built = manager.buildSelectionActions({ sessionId: "chat-1", sessionKind: "teaching" });
-		assert.equal(built.length, 3);
-		const capture = {
-			messageId: "m1",
-			range: {} as Range,
-			selector: { text: "ATP", start: 0, end: 3, prefix: "", suffix: "" },
-		};
-
-		// Good action visible and carries validated iconSvg
-		assert.equal(built[0]!.visible(capture), true);
-		assert.ok(built[0]!.iconSvg?.startsWith("<svg"));
-
-		// Throwing when fails closed and reports via manager
-		assert.equal(built[1]!.visible(capture), false);
-		await tick();
-		assert.match(manager.getSnapshot().plugins[0]!.error ?? "", /when exploded/);
-
-		// Throwing run fails closed and reports via manager
-		assert.equal(built[2]!.onSelect(capture), false);
-		assert.match(manager.getSnapshot().plugins[0]!.error ?? "", /run exploded/);
-
-		await manager.dispose();
-	});
-
 	it("routes ctx.app.openSideChat by pathname, validates segment before dictation finish, trims quote before clamping, and focuses docked side-thread after PluginSurface.dispose()", async () => {
 		const assistantMessage: LhMessage = {
 			id: "m-settled-1",
@@ -893,7 +811,7 @@ describe("Slice 1A core inline decorator hooks (Streamdown 2.5.0 E2E)", () => {
 		});
 	});
 
-	it("binds and clears the active inline decorator source via PluginsProvider and isolates throwing visible predicates in SelectionToolbar (z-[70])", async () => {
+	it("binds and clears the active inline decorator source via PluginsProvider", async () => {
 		await withDom(async (dom) => {
 			// 1. PluginsProvider lifecycle binds and clears the module-level decorator source
 			const prevFetch = globalThis.fetch;
@@ -934,98 +852,6 @@ describe("Slice 1A core inline decorator hooks (Streamdown 2.5.0 E2E)", () => {
 			} finally {
 				globalThis.fetch = prevFetch;
 				delete (dom.window as unknown as { __lhPluginWindow?: unknown }).__lhPluginWindow;
-			}
-
-			// 2. SelectionToolbar raises z-index to z-[70] and fails closed when action.visible throws at selectionchange (line 131) & render (line 41)
-			const viewport = dom.document.createElement("div");
-			viewport.innerHTML = '<div data-source-message-id="msg-1"><p>ATP powers transport</p></div>';
-			dom.document.body.appendChild(viewport);
-			const rect = { left: 0, top: 0, right: 400, bottom: 200, width: 400, height: 200 };
-			viewport.getBoundingClientRect = () => rect as DOMRect;
-			(dom.window as unknown as Record<string, unknown>).getComputedStyle = () => ({
-				overflowX: "visible",
-				overflowY: "visible",
-				userSelect: "text",
-			});
-			(dom.window as unknown as Record<string, unknown>).innerWidth = 1024;
-			(dom.window as unknown as Record<string, unknown>).innerHeight = 768;
-			(dom.window as unknown as Record<string, unknown>).requestAnimationFrame = (cb: FrameRequestCallback) => {
-				cb(0);
-				return 1;
-			};
-			(dom.window as unknown as Record<string, unknown>).cancelAnimationFrame = () => {};
-
-			const textNode = viewport.querySelector("p")!.firstChild!;
-			const fakeRange = {
-				commonAncestorContainer: textNode,
-				startContainer: textNode,
-				startOffset: 0,
-				endContainer: textNode,
-				endOffset: 3,
-				cloneRange: () => fakeRange,
-				setStart: () => {},
-				setEnd: () => {},
-				setStartBefore: () => {},
-				setEndAfter: () => {},
-				intersectsNode: (n: Node) => n === textNode || n === viewport.firstElementChild,
-				selectNodeContents: () => {},
-				toString: () => "ATP",
-				getBoundingClientRect: () => ({ left: 10, top: 10, right: 40, bottom: 28, width: 30, height: 18 }),
-				getClientRects: () => [{ left: 10, top: 10, right: 40, bottom: 28, width: 30, height: 18 }],
-			};
-			(dom.document as unknown as Record<string, unknown>).createRange = () => fakeRange;
-			(dom.document as unknown as Record<string, unknown>).createTreeWalker = () => ({ nextNode: () => null });
-			(dom.window as unknown as Record<string, unknown>).getSelection = () => ({
-				isCollapsed: false,
-				rangeCount: 1,
-				getRangeAt: () => fakeRange,
-				removeAllRanges: () => {},
-			});
-
-			const reported: unknown[] = [];
-			const toolbarRoot = createRoot(dom.document.getElementById("root")!);
-			try {
-				await act(async () => {
-					toolbarRoot.render(
-						<SelectionToolbar
-							viewport={viewport}
-							actions={[
-								{
-									id: "throwing",
-									label: "Throw",
-									ariaLabel: "Throw",
-									visible: () => {
-										throw new Error("visible crash");
-									},
-									onSelect: () => true,
-									onError: (err) => reported.push(err),
-								},
-								{
-									id: "safe-plugin",
-									label: "Save term",
-									ariaLabel: "Save term",
-									iconSvg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 12h14"/></svg>',
-									visible: () => true,
-									onSelect: () => true,
-								},
-							]}
-						/>,
-					);
-				});
-
-				await act(async () => {
-					dom.document.dispatchEvent(new dom.window.Event("selectionchange"));
-					await new Promise((r) => setTimeout(r, 20));
-				});
-
-				const toolbar = dom.document.querySelector('[data-testid="selection-toolbar"]');
-				assert.ok(toolbar, "SelectionToolbar must still render when a sibling action's visible() throws");
-				assert.ok(toolbar.getAttribute("class")?.includes("z-[70]"), "SelectionToolbar must have z-[70]");
-				assert.deepEqual([...toolbar.querySelectorAll("button")].map((b) => b.textContent), ["Save term"]);
-				assert.ok(toolbar.querySelector('[data-slot="selection-action-icon"] svg'), "Validated plugin SVG icon must render");
-				assert.ok(reported.length >= 1, "Throwing visible() must report through onError");
-			} finally {
-				await act(async () => toolbarRoot.unmount());
 			}
 		});
 	});
@@ -1435,6 +1261,125 @@ describe("Slice 1A core inline decorator hooks (Streamdown 2.5.0 E2E)", () => {
 		}
 	});
 
+	it("decorates live mhchem formulas ($\\ce{CO2}$, $\\ce{H2O}$, $\\ce{Ca^{2+}}$) and dispatches clean matchedText without transparent X phantoms or ZWSP", async () => {
+		await withDom(async (dom) => {
+			const events: Array<{ kind: string; key: string; matchedText: string }> = [];
+			const { manager } = makeManager({
+				activate(ctx) {
+					ctx.registerInlineDecorator({
+						id: "terms",
+						match: () => [],
+						onEnter: (e) => events.push({ kind: "enter", key: e.key, matchedText: e.matchedText }),
+						onActivate: (e) => events.push({ kind: "activate", key: e.key, matchedText: e.matchedText }),
+					});
+				},
+			});
+			manager.reconcile([pluginInfo()]);
+			await tick();
+
+			const chemTerms = ["CO2", "H2O", "Ca2+"];
+			const release = setActiveInlineDecoratorSource({
+				getDecorators: (scope) =>
+					scope === "teaching:settled"
+						? [
+								{
+									qualifiedId: "glossary-fixture/terms",
+									pluginId: "glossary-fixture",
+									scopes: ["teaching:settled"],
+									decorator: {
+										id: "terms",
+										match(text) {
+											const out: Array<{ start: number; end: number; key: string }> = [];
+											for (const term of chemTerms) {
+												const idx = text.indexOf(term);
+												if (idx >= 0) out.push({ start: idx, end: idx + term.length, key: term });
+											}
+											return out;
+										},
+									},
+									reportError: () => {},
+								},
+							]
+						: [],
+			});
+
+			let renderedHtml = "";
+			try {
+				renderedHtml = renderToStaticMarkup(
+					<MessageResponse mode="static" decorationScope="teaching:settled">
+						{"Live chemistry: $\\ce{CO2}$, $\\ce{H2O}$, and $\\ce{Ca^{2+}}$ ions."}
+					</MessageResponse>,
+				);
+			} finally {
+				release();
+			}
+
+			const scopeEl = dom.document.createElement("div");
+			scopeEl.innerHTML = `<div data-source-message-id="msg-mhchem">${renderedHtml}</div>`;
+			dom.document.body.appendChild(scopeEl);
+
+			const spans = [...scopeEl.querySelectorAll<HTMLElement>(".lh-plugin-inline-decorator")];
+			assert.deepEqual(
+				spans.map((s) => s.getAttribute("data-decorator-key")),
+				["CO2", "H2O", "Ca2+"],
+			);
+			assert.deepEqual(
+				spans.map((s) => s.querySelector(".katex")?.getAttribute("data-tex")),
+				["\\ce{CO2}", "\\ce{H2O}", "\\ce{Ca^{2+}}"],
+			);
+			assert.equal(scopeEl.querySelectorAll(".katex span.lh-plugin-inline-decorator").length, 0);
+			// Non-vacuous proof: live mhchem emitted transparent "X" phantoms in raw DOM textContent
+			assert.equal(
+				spans.every((s) => (s.textContent ?? "").includes("X")),
+				true,
+				"expected live mhchem DOM to contain raw color:transparent 'X' struts",
+			);
+
+			(dom.window as unknown as Record<string, unknown>).getSelection = () => ({ isCollapsed: true });
+			let clock = 10_000;
+			const detach = attachInlineDecoratorEvents({
+				root: scopeEl,
+				manager,
+				controller: null,
+				now: () => clock,
+			});
+
+			try {
+				for (const span of spans) {
+					span.dispatchEvent(new dom.window.Event("click", { bubbles: true }));
+				}
+				assert.deepEqual(
+					events.filter((e) => e.kind === "activate").map((e) => [e.key, e.matchedText]),
+					[
+						["CO2", "CO2"],
+						["H2O", "H2O"],
+						["Ca2+", "Ca2+"],
+					],
+				);
+				for (const evt of events) {
+					assert.equal(evt.matchedText.includes("X"), false);
+					assert.equal(evt.matchedText.includes("\u200b"), false);
+				}
+
+				spans[0]!.dispatchEvent(
+					Object.assign(new dom.window.Event("pointerover", { bubbles: true }), { pointerType: "mouse", buttons: 0 }),
+				);
+				clock += 400;
+				spans[2]!.dispatchEvent(new dom.window.Event("focusin", { bubbles: true }));
+				assert.deepEqual(
+					events.filter((e) => e.kind === "enter").map((e) => [e.key, e.matchedText]),
+					[
+						["CO2", "CO2"],
+						["Ca2+", "Ca2+"],
+					],
+				);
+			} finally {
+				detach();
+				await manager.dispose();
+			}
+		});
+	});
+
 	it("omits inline decorators inside QuestionDock option buttons while keeping question/context decorated, and ignores spans inside button/a/summary in attachInlineDecoratorEvents", async () => {
 		const release = setActiveInlineDecoratorSource({
 			getDecorators: (scope) =>
@@ -1610,7 +1555,7 @@ describe("Slice 1A core inline decorator hooks (Streamdown 2.5.0 E2E)", () => {
 			const cases: Array<{ name: string; markdown: string; kind: string; expectedKeys: string[] }> = [
 				{ name: "important with body", markdown: "> [!IMPORTANT]\n> ATP is important.", kind: "important", expectedKeys: ["atp", "important"] },
 				{ name: "same-line inline math", markdown: "> [!IMPORTANT] $H_2O$", kind: "important", expectedKeys: ["h2o"] },
-				{ name: "same-line mhchem math callout", markdown: "> [!IMPORTANT] $\\ce{H2O}$", kind: "important", expectedKeys: [] },
+				{ name: "same-line mhchem math callout", markdown: "> [!IMPORTANT] $\\ce{H2O}$", kind: "important", expectedKeys: ["h2o"] },
 				{ name: "lowercase note with trailing spaces and math", markdown: "> [!note]  \n> $H_2O$", kind: "note", expectedKeys: ["h2o"] },
 				{ name: "standalone warning paragraph + second paragraph", markdown: "> [!WARNING]\n>\n> Important", kind: "warning", expectedKeys: ["important"] },
 				{ name: "nested caution blockquote", markdown: "> > [!CAUTION]\n> > ATP", kind: "caution", expectedKeys: ["atp"] },

@@ -8,6 +8,8 @@ import { PluginFrontendManager, type PluginHost, type PluginMount, type PluginSn
 import { setActiveInlineDecoratorSource } from "@/components/md-inline-decorators";
 import { createPluginUiStore, PluginUiHost } from "@/components/plugin-ui-host";
 import { BUILTIN_MERMAID_LANGUAGE, reservedToolRendererNames } from "@/components/plugin-renderers";
+import { rightPanelLayouts } from "./right-panel-layout";
+import { openRegisteredSidePanel } from "./right-panel-restoration";
 
 const EMPTY: PluginSnapshot = { plugins: [], codeBlocks: [], toolRenderers: [], directory: "", conflicts: [], loading: true, refreshing: false };
 const emptySubscribe = () => () => {};
@@ -20,7 +22,12 @@ export const PluginManagerContext = createContext<PluginFrontendManager | null>(
  * activation lifetime, while a genuine provider teardown still disposes. */
 export function createPluginWindowOwner(host: PluginHost) {
 	const uiStore = createPluginUiStore();
-	const manager = new PluginFrontendManager({ ...host, createUi: host.createUi ?? uiStore.createUi });
+	const manager = new PluginFrontendManager({ ...host, createUi: host.createUi ?? uiStore.createUi,
+		openRegisteredSidePanel: host.openRegisteredSidePanel ?? openRegisteredSidePanel,
+		pruneSidePanelIntents: host.pruneSidePanelIntents ?? (keep => {
+			if (typeof document !== "undefined") rightPanelLayouts(document).prunePlugins(keep);
+		}),
+	});
 	let leases = 0;
 	let generation = 0;
 	let disposed = false;
