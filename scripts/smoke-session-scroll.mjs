@@ -374,12 +374,23 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 			const pendingId = `${id}_pending`;
 			const save = (id, messages) => writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Synthetic Transcript Disclosures", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), messages }));
 			await save(id, messages);
-			await save(pendingId, [...messages, call("quiz", { ...quiz.content[0].arguments, nodeId: "fixture-node", type: "check" })]);
+			const pluginFallback = { id: "steer_plugin", role: "custom", customType: "subagent-steer", display: true, content: "Synthetic worker finished", timestamp: 6,
+				details: { jobId: "fixture-plugin-job", kind: "plugin", toolCallId: "fixture-plugin-call", result: { pluginId: "fixture-only", toolName: "fixture_worker",
+					input: {}, text: "The sample was checked.", outcome: { id: "fixture-task", status: "succeeded", result: {} } } } };
+			const invalidDiagram = assistant("diagram", [{ type: "text", text: "```mermaid\nnot a valid diagram declaration\n```" }]);
+			await save(pendingId, [...messages, pluginFallback, invalidDiagram, call("quiz", { ...quiz.content[0].arguments, nodeId: "fixture-node", type: "check" })]);
 			const page = await browser.newPage();
+			let submits = 0;
 			try {
 				await page.setViewport({ width: 1180, height: 880 });
 				await page.setRequestInterception(true);
-				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+				page.on("request", req => {
+					if (req.url() === `${base}/api/chat` && req.method() === "POST") {
+						submits++;
+						return req.abort();
+					}
+					return req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort();
+				});
 				assert.equal((await page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }))?.status(), 200);
 				await page.evaluate(() => document.fonts.ready.then(() => undefined));
 				const selectors = ['[data-slot="collapsible-trigger"]', '[data-tool="read"] > summary', '[data-testid="your-thinking-trigger"]', '[data-testid="research-complete-badge"] > summary', '[data-testid="probe-done-card"] > summary']
@@ -398,7 +409,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					await page.mouse.move(2, 2);
 					await page.keyboard.press("ArrowRight");
 					await page.focus(selector);
-					assert.equal(await page.$eval(selector, node => node.matches(":focus-visible")), true);
+					assert.equal(await page.$eval(selector, node => node.matches(":focus-visible")), true, `${selector} must have keyboard focus`);
 				};
 				const toggle = async (selector, key) => {
 					const wasOpen = await isOpen(selector);
@@ -441,6 +452,19 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await page.keyboard.press("Enter");
 				await page.waitForSelector(check, { hidden: true });
 				assert.equal(await isOpen(read), false, "Enter after a pointer click should reveal the check, not re-toggle READ");
+
+				await page.click('[data-testid="plugin-worker-result"] > summary');
+				const choices = '[data-testid="question-dock"] button[role="radio"]';
+				await page.click(choices);
+				await page.waitForSelector(`${choices}[aria-checked="true"]`);
+				for (const selector of ['[data-testid="plugin-worker-fallback"] summary', '[data-streamdown="mermaid-error"] summary']) {
+					await page.waitForSelector(selector, { visible: true });
+					await keyboardFocus(selector);
+					await toggle(selector, "Enter");
+					await toggle(selector, "Space");
+					assert.ok(await page.$(`${choices}[aria-checked="true"]`), "the valid answer remains in the dock");
+				}
+				assert.equal(submits, 0, "focused disclosures must not submit the valid answer");
 			} finally { await page.close(); }
 		});
 	} finally {

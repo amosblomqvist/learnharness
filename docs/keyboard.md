@@ -129,8 +129,9 @@ precedence; focused fields and the right panel retain their own bindings.
   buttons and transcript summaries, and buttons in open menus/dialogs, retain
   native Enter activation. Space also toggles a focused transcript disclosure.
 - When a pending check is closed, **Enter** opens it rather than submitting a
-  hidden answer, unless the focused control owns Enter. In **Thinking while reading**, Enter / Mod+Enter opens that
-  waiting check; otherwise Enter makes a newline and Mod+Enter leaves the field.
+  hidden answer, unless the focused control owns Enter. In **Thinking while
+  reading**, Enter / Mod+Enter opens that waiting check; otherwise Enter makes
+  a newline and Mod+Enter leaves the field.
 - The single-line **Other…** answer submits on Enter, including Shift+Enter.
 - Search/menu fields and the nonmodal right panel own their Enter (including
   Mod+Enter); these keys never submit or advance the main session from a companion.
