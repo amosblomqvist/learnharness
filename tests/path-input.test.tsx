@@ -239,6 +239,25 @@ test("plain native edits retain the text node and browser selection without a se
 	assert.deepEqual(readPathSelection(f.root), { anchor: 5, focus: 2 });
 });
 
+test("plain native typing sets the draft direction by word vote, like a repaint", async () => {
+	const f = await fixture(" ");
+	const text = f.root.firstChild as Text;
+	async function type(next: string) {
+		f.select(text.data.length);
+		await f.event("beforeinput", { inputType: "insertText", isComposing: false });
+		text.data = next;
+		Object.assign(f.selection, { anchorNode: text, anchorOffset: next.length, focusNode: text, focusOffset: next.length });
+		await f.event("input", { inputType: "insertText" });
+		assert.ok(f.root.firstChild === text, "the native path kept the text node (no repaint)");
+	}
+	await type("React یک کتابخانه است");
+	assert.equal(f.root.getAttribute("dir"), "rtl", "Persian opening with an English term reads right-to-left");
+	await type("Hello world");
+	assert.equal(f.root.getAttribute("dir"), "ltr");
+	await type(" ");
+	assert.equal(f.root.getAttribute("dir"), null, "no letters: inherit the surroundings");
+});
+
 test("native text edits beside an existing chip retain its host and move its source range", async () => {
 	const f = await fixture("a `/notes.pdf` z");
 	const host = f.root.querySelector(`[${PATH_SOURCE_ATTRIBUTE}]`)!;

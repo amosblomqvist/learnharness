@@ -613,15 +613,17 @@ describe("parseAlertMarker (pure)", () => {
 });
 
 describe("md-blocks — the restored plain blockquote (owner round, 2026-10-07)", () => {
-	it("a plain quote keeps its left border, muted italic and inset through the shared CSS", () => {
+	it("a plain quote keeps its start-side border, muted italic and inset through the shared CSS", () => {
 		const html = render("Before.\n\n> An ordinary quote.\n\nAfter.");
 		const { document } = parseHTML(html);
 		assert.equal(document.querySelector('blockquote[data-streamdown="blockquote"]')?.textContent?.trim(), "An ordinary quote.");
+		const persian = parseHTML(render("> React یک کتابخانه است."));
+		assert.equal(persian.document.querySelector('blockquote[data-streamdown="blockquote"]')?.getAttribute("dir"), "rtl");
 		assert.ok(!html.includes("md-callout"), "a plain quote is not a callout box");
 		const css = readFileSync("app/globals.css", "utf8");
-		assert.match(css, /(?:^|\n)blockquote\[data-streamdown="blockquote"\],\s*\.lh-prose\.cm-content \[data-lh-md-quote\]\s*\{\s*@apply border-l-4 text-muted-foreground italic;\s*border-left-color:\s*var\(--border\);\s*--lh-md-quote-inset:\s*calc\(var\(--spacing\) \* 4\);\s*\}/,
+		assert.match(css, /(?:^|\n)blockquote\[data-streamdown="blockquote"\],\s*\.lh-prose\.cm-content \[data-lh-md-quote\]\s*\{\s*@apply border-s-4 text-muted-foreground italic;\s*border-inline-start-color:\s*var\(--border\);\s*--lh-md-quote-inset:\s*calc\(var\(--spacing\) \* 4\);\s*\}/,
 			"native and editable quotes share their 4px border, muted italic and inset token");
-		assert.match(css, /(?:^|\n)blockquote\[data-streamdown="blockquote"\]\s*\{\s*padding-left:\s*var\(--lh-md-quote-inset\);\s*\}/, "the plain quote applies the inset");
+		assert.match(css, /(?:^|\n)blockquote\[data-streamdown="blockquote"\]\s*\{\s*padding-inline-start:\s*var\(--lh-md-quote-inset\);\s*\}/, "the plain quote applies the inset");
 	});
 });
 

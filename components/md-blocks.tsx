@@ -364,9 +364,10 @@ export function MarkdownBlockquote(props: ComponentProps<"blockquote"> & ExtraPr
 	}
 	return (
 		<div
+			dir={rest.dir}
 			data-testid="md-callout"
 			data-alert-kind={alert.kind}
-			className="my-4 w-fit max-w-full border border-line-strong px-4 py-3 [&> :first-child]:mt-0 [&> :last-child]:mb-0"
+			className="my-4 me-auto w-fit max-w-full border border-line-strong px-4 py-3 [&> :first-child]:mt-0 [&> :last-child]:mb-0"
 		>
 			{alert.children}
 		</div>
@@ -517,7 +518,9 @@ export function MarkdownTable(props: ComponentProps<"table"> & ExtraProps) {
 	const ref = useRef<HTMLTableElement>(null);
 	const markdown = useMemo(() => !displayOnly && node ? tableNodeToMarkdown(node) : undefined, [displayOnly, node]);
 	return (
-		<div className="group/md relative my-4" data-testid="md-table">
+		// The wrapper takes the table's dir too: an RTL table hugs the right
+		// edge and its horizontal scroll starts there.
+		<div dir={rest.dir} className="group/md relative my-4" data-testid="md-table">
 			{!displayOnly && <CopyCorner
 				// Contained in the table's top-right corner (owner note, 2026-09-19:
 				// the old -top-3 lifted only half the 24px button above the 12px

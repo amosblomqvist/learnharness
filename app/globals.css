@@ -136,8 +136,8 @@
 	   (Source Sans 3 by default). The loading-face variables attach in
 	   app/layout.tsx. Keep the sans alias pointed at the RUNTIME prose token,
 	   not the loading face, so font-sans also honors Appearance changes. */
-	--font-ui: var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace;
-	--font-mono: var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace;
+	--font-ui: var(--font-jetbrains), var(--font-vazirmatn), ui-monospace, SFMono-Regular, monospace;
+	--font-mono: var(--font-jetbrains), var(--font-vazirmatn), ui-monospace, SFMono-Regular, monospace;
 	--font-sans: var(--font-prose);
 	/* The modular type ladder — each size carries its own line-height.
 	   Component sizes must pull from this ladder. (owner, typography
@@ -264,12 +264,11 @@ body {
 /* Markdown lists indent from the prose edge (owner ask, 2026-09-24):
    streamdown ships list-inside with no container padding (top-level
    markers sit ON the text edge — nested lists get their pl-6 only via
-   [li_&]). 24px — the same measure as that nested-case pl-6 — pulls
-   the whole list right as a block. Unlayered CSS beats the utility
-   layer; :where keeps specificity zero. */
+   [li_&]). Indent 24px from the start and clear the other side so the
+   nested pl-6 utility doesn't add a second indent in RTL. */
 .lh-prose :where(ul, ol, [data-lh-md-list]) {
 	--lh-md-list-inset: 1.5rem;
-	padding-left: var(--lh-md-list-inset);
+	padding-inline: var(--lh-md-list-inset) 0;
 }
 
 /* A flat editable line carries its parser-proven container depth instead of
@@ -280,8 +279,7 @@ body {
 }
 
 .lh-prose.cm-content :is([data-lh-md-list], [data-lh-md-quote]) {
-	padding-right: 0;
-	padding-left: calc(var(--lh-md-list-inset, 0px) * var(--lh-md-list-depth, 0) + var(--lh-md-quote-inset, 0px) * var(--lh-md-quote-depth, 0));
+	padding-inline: calc(var(--lh-md-list-inset, 0px) * var(--lh-md-list-depth, 0) + var(--lh-md-quote-inset, 0px) * var(--lh-md-quote-depth, 0)) 0;
 }
 
 .lh-prose :where(ol, ul, [data-lh-md-marker]) { list-style-position: inside; }
@@ -295,11 +293,11 @@ body {
 /* Reasoning also renders host Markdown without an lh-prose wrapper. */
 blockquote[data-streamdown="blockquote"],
 .lh-prose.cm-content [data-lh-md-quote] {
-	@apply border-l-4 text-muted-foreground italic;
-	border-left-color: var(--border);
+	@apply border-s-4 text-muted-foreground italic;
+	border-inline-start-color: var(--border);
 	--lh-md-quote-inset: calc(var(--spacing) * 4);
 }
-blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset); }
+blockquote[data-streamdown="blockquote"] { padding-inline-start: var(--lh-md-quote-inset); }
 /* Same spacing scale as Streamdown's mb-2 / my-4 / mt-6. In an editable
    source, the existing blank row supplies the gap and remains caret-reachable. */
 .lh-prose :where([data-lh-md-gap="after-heading"]) { line-height: calc(var(--spacing) * 2); }
@@ -588,6 +586,64 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 }
 
 /* ============================================================
+ * Bidirectional text. components/text-direction.ts puts dir="rtl" on
+ * Persian/Arabic/Hebrew blocks and labels; the interface stays LTR.
+ * ============================================================ */
+
+/* RTL text aligns to its own start (the right), also under an ancestor that
+   hard-codes text-left, and sets in the reading font: no monospace font has
+   Persian letters, and inside the mono UI chrome Persian words came out
+   spaced by the mono font's wide spaces. In the base layer, so an element's
+   own utility (text-center, font-title, font-mono, …) still wins. */
+@layer base {
+	[dir="rtl"] {
+		text-align: start;
+		font-family: var(--font-prose);
+	}
+}
+
+/* An input's placeholder takes its own direction: inside a Persian
+   question's options, "Type your own answer…" keeps its ellipsis at the end. */
+[data-file-path-input]::before {
+	unicode-bidi: plaintext;
+}
+
+/* Cells align with their table, whatever their own dir: a column stays
+   even when one cell is English in a Persian table, or the reverse. This
+   also replaces the text-left Streamdown pins on header cells. */
+[data-streamdown="table"] :is(th, td) {
+	text-align: left;
+}
+[data-streamdown="table"][dir="rtl"] :is(th, td) {
+	text-align: right;
+}
+
+/* Code and math are LTR islands inside RTL text. Isolating them keeps the
+   punctuation at their edges in place: without it `useState()` reads
+   `()useState`, and KaTeX's inline boxes lay out right-to-left. A <code>
+   with its own dir (a Persian name in the delete dialogs) keeps it. */
+code:not([dir]),
+.katex {
+	direction: ltr;
+	unicode-bidi: isolate;
+}
+
+/* Free text that cannot carry a computed dir: each paragraph or line takes
+   its direction from its own first letters. Diagram labels (SVG text, or
+   HTML inside the diagram's foreignObject) and the prompt editors. */
+svg.pele :is(foreignObject *, text),
+textarea {
+	unicode-bidi: plaintext;
+}
+
+/* Code blocks stay LTR and left-aligned even inside an RTL list item. */
+pre,
+[data-streamdown="code-block"] {
+	direction: ltr;
+	text-align: left;
+}
+
+/* ============================================================
  * Chrome melt (owner wave, 2026-09-19) — tables and code blocks stop
  * being boxes: blocks read as part of the message. These rules override
  * streamdown's Tailwind utilities (utilities live in a cascade LAYER;
@@ -679,9 +735,10 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 }
 /* Column separators: a hairline left rule on every cell but the first in
    its row (owner ask, 2026-09-19) — border-collapse merges it with the row
-   rules and the outer border, no doubled lines anywhere. */
+   rules and the outer border, no doubled lines anywhere. Logical side: the
+   right rule in an RTL table, whose first cell is the rightmost. */
 [data-streamdown="table"] :where(th, td):not(:first-child) {
-	border-left: 1px solid var(--border);
+	border-inline-start: 1px solid var(--border);
 }
 [data-streamdown="table-header"] {
 	background: transparent;
@@ -1019,8 +1076,8 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
    independently, whether titles use serif or the reading family. Non-inline
    utilities read these vars; Source Sans 3 remains the default/loading face. */
 @theme {
-	--font-prose: var(--font-sans3), ui-sans-serif, system-ui, sans-serif;
-	--font-title: "lh-cmu", serif;
+	--font-prose: var(--font-sans3), var(--font-vazirmatn), ui-sans-serif, system-ui, sans-serif;
+	--font-title: "lh-cmu", var(--font-vazirmatn), serif;
 }
 
 /* Card enter (owner round, 2026-10-05): the transcript cards' one-shot
