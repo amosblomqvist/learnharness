@@ -160,6 +160,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 	const sourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
 	const workletRef = useRef<AudioWorkletNode | null>(null);
 	const flushRef = useRef<(() => void) | null>(null);
+	const captureFailureRef = useRef<{ error: Error } | undefined>(undefined);
 	const genRef = useRef(0);
 	const waitersRef = useRef<Array<{ resolve: () => void; reject: (error: unknown) => void }>>([]);
 	const appendFailureRef = useRef<{ error: unknown } | null>(null);
@@ -184,6 +185,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 		controllerRef.current?.abort(); controllerRef.current = null;
 		sessionRef.current?.cancel(); sessionRef.current = null;
 		flushRef.current?.(); flushRef.current = null;
+		captureFailureRef.current = undefined;
 		stopMic();
 		workletRef.current?.disconnect(); workletRef.current = null;
 		let appended: unknown;
@@ -224,23 +226,31 @@ export function useDictation({ append, destination = "primary", disabled = false
 		const gen = genRef.current;
 		const session = sessionRef.current;
 		const worklet = workletRef.current;
-		stopMic();
 		// A pending permission/setup with no capture graph has no audio to keep.
 		if (!session || !worklet) { cleanup(); return; }
-		// Drain messages already posted by the worklet and its final short frame.
-		// Cancel releases the flush waiter too, but the generation is then stale.
-		const finish = () => {
+		// Ask the worklet to drain its final short frame while the source is
+		// still live; stopping the track first races the flush handshake. If the
+		// acknowledgement never arrives, finish the session with the audio and
+		// finalized transcript already received instead of canceling it.
+		let finished = false;
+		const finish = (incomplete = false) => {
+			if (finished) return;
+			finished = true;
 			flushRef.current = null;
 			if (gen !== genRef.current) return;
-			worklet.disconnect(); workletRef.current = null;
+			// Salvage the captured audio, but don't implicitly submit or leave
+			// the draft when the final audio frame may not have arrived.
+			if (incomplete) captureFailureRef.current = { error: new Error("Audio capture did not finish. Review the draft before continuing.") };
+			stopMic();
+			worklet.disconnect();
+			if (workletRef.current === worklet) workletRef.current = null;
 			session.finish();
 		};
 		if (typeof worklet.port.postMessage !== "function") { finish(); return; }
-		const timer = setTimeout(() => {
-			if (gen === genRef.current) cleanup("", { error: new Error("Could not finish audio capture") });
-		}, 1000);
+		const timer = setTimeout(() => finish(true), 1000);
 		flushRef.current = () => { clearTimeout(timer); finish(); };
-		worklet.port.postMessage({ type: "flush" });
+		try { worklet.port.postMessage({ type: "flush" }); }
+		catch { clearTimeout(timer); finish(true); }
 	}, [cleanup, setPhase, stopMic]);
 
 	const start = useCallback(async (destination?: DictationDestination) => {
@@ -265,7 +275,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 			if (gen !== genRef.current) { session.cancel(); return; }
 			sessionRef.current = session;
 			void session.result.then(text => {
-				if (gen === genRef.current) cleanup(text);
+				if (gen === genRef.current) cleanup(text, captureFailureRef.current);
 			}, error => {
 				if (gen === genRef.current) cleanup(error instanceof DictationTransportError ? error.transcript : "", { error });
 			});

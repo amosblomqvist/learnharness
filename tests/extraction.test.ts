@@ -61,7 +61,7 @@ import {
 	EXTRACTOR_INSTRUCTIONS,
 	NOTES_EXTRACTOR_INSTRUCTIONS,
 } from "../src/agent/subagents/extraction.ts";
-import { getGraph, simplifyChains } from "../src/core/graph.ts";
+import { getGraph, mergeFindings, simplifyChains } from "../src/core/graph.ts";
 import { ModelsNotConfiguredError, ProviderKeyMissingError, providerKeyMissing, type ModelSlotName } from "../src/core/settings.ts";
 import { coverageOf, coverageSlots, messageViewLines } from "../src/core/coverage.ts";
 import { chatStore } from "../src/store/chats.ts";
@@ -2439,6 +2439,56 @@ describe("chain simplification (the merger's maintenance pass, owner 2026-09-30 
 		assert.deepEqual(kept.map((c) => c.id).sort(), ["arg_1", "arg_2"]);
 	});
 
+	it("preserves an independent route when an ancestor needs a missing co-premise", () => {
+		const kept = simplifyChains([
+			chain("arg_abx", ["n_a", "n_b"], "n_x", "2026-09-30T01:00:00.000Z"),
+			chain("arg_xy", ["n_x"], "n_y", "2026-09-30T02:00:00.000Z"),
+			chain("arg_ay", ["n_a"], "n_y", "2026-09-30T03:00:00.000Z"),
+		]);
+		assert.deepEqual(kept.map((c) => c.id).sort(), ["arg_abx", "arg_ay", "arg_xy"]);
+	});
+
+	it("a rescued argument cannot displace another row the original ranking would keep", () => {
+		const lines = [
+			chain("arg_abx", ["n_a", "n_b"], "n_x", "2026-09-30T01:00:00.000Z"),
+			chain("arg_xy", ["n_x"], "n_y", "2026-09-30T02:00:00.000Z"),
+			chain("arg_ay", ["n_a"], "n_y", "2026-09-30T03:00:00.000Z"),
+			chain("arg_ady", ["n_a", "n_d"], "n_y", "2026-09-30T04:00:00.000Z"),
+		];
+		assert.deepEqual(simplifyChains(lines), lines);
+	});
+
+	it("does not remove both entries into a cycle, or the remaining entry on the next pass", () => {
+		const yx = chain("arg_yx", ["n_y"], "n_x", "2026-09-30T01:00:00.000Z");
+		const xy = chain("arg_xy", ["n_x"], "n_y", "2026-09-30T01:00:00.000Z");
+		const ax = chain("arg_ax", ["n_a"], "n_x", "2026-09-30T02:00:00.000Z");
+		const ay = chain("arg_ay", ["n_a"], "n_y", "2026-09-30T02:00:00.000Z");
+		const kept = simplifyChains([yx, xy, ax, ay]);
+		assert.deepEqual(kept, [yx, xy, ay]);
+		assert.deepEqual(simplifyChains(kept), kept);
+	});
+
+	it("does not derive an alternative's premise using the conclusion under consideration", () => {
+		const lines = [
+			chain("arg_ayx", ["n_a", "n_y"], "n_x", "2026-09-30T01:00:00.000Z"),
+			chain("arg_xy", ["n_x"], "n_y", "2026-09-30T02:00:00.000Z"),
+			chain("arg_ay", ["n_a"], "n_y", "2026-09-30T03:00:00.000Z"),
+		];
+		assert.deepEqual(simplifyChains(lines), lines);
+	});
+
+	it("finds an alternate producer when its co-premise is derived but the first producer is blocked", () => {
+		const support = [
+			chain("arg_abx", ["n_a", "n_b"], "n_x", "2026-09-30T01:00:00.000Z"),
+			chain("arg_acx", ["n_a", "n_c"], "n_x", "2026-09-30T02:00:00.000Z"),
+			chain("arg_wc", ["n_w"], "n_c", "2026-09-30T01:00:00.000Z"),
+			chain("arg_aw", ["n_a"], "n_w", "2026-09-30T01:00:00.000Z"),
+			chain("arg_xy", ["n_x"], "n_y", "2026-09-30T01:00:00.000Z"),
+		];
+		const ay = chain("arg_ay", ["n_a"], "n_y", "2026-09-30T03:00:00.000Z");
+		assert.deepEqual(simplifyChains([...support, ay]), support);
+	});
+
 	it("prefer-fewest-premises: a strict premise-superset of a kept chain drops", () => {
 		const kept = simplifyChains([
 			chain("arg_1", ["n_a"], "n_z", "2026-09-30T01:00:00.000Z"),
@@ -2478,6 +2528,30 @@ describe("chain simplification (the merger's maintenance pass, owner 2026-09-30 
 			{ ...chain("arg_2", ["n_a", "n_b"], "n_z", "2026-09-30T02:00:00.000Z"), provenance: [{ chatId: "src_2", messageId: "" }] },
 		]);
 		assert.deepEqual(kept.map((c) => c.id), ["arg_1", "arg_1"], "the superset key's every line went, the kept key's every line stayed");
+	});
+
+	it("successive merges retain every assertion of an independent chain and still checkpoint", () => {
+		const ledgers = memoryLedgers();
+		const source = "chat_later";
+		const foldedAt = "2026-09-30T04:00:00.000Z";
+		for (const id of ["n_a", "n_b", "n_x", "n_y"]) {
+			ledgers.appendNode({ id, name: id, statement: id, aliases: [], createdAt: foldedAt, provenance: [] });
+		}
+		ledgers.appendChain(chain("arg_abx", ["n_a", "n_b"], "n_x", "2026-09-30T01:00:00.000Z"));
+		ledgers.appendChain(chain("arg_xy", ["n_x"], "n_y", "2026-09-30T02:00:00.000Z"));
+		const original = chain("arg_ay", ["n_a"], "n_y", "2026-09-30T03:00:00.000Z");
+		ledgers.appendChain(original);
+		const deps = { chatStore, graphStore: { ...ledgers, rewriteLedgers: () => assert.fail("unexpected chain-ledger rewrite") } };
+		const findings: SessionFindings = { propositions: [], chains: [{ premises: ["n_a"], conclusion: "n_y" }] };
+		const first = { chatId: source, fp: "first", tokens: 10, foldedAt };
+		const second = { chatId: source, fp: "second", tokens: 10, foldedAt };
+		assert.deepEqual(mergeFindings(source, findings, { links: [] }, deps, { foldedAt, coverage: [first] }), { nodes: 0, chains: 1 });
+		assert.deepEqual(mergeFindings(source, findings, { links: [] }, deps, { foldedAt, coverage: [second] }), { nodes: 0, chains: 0 });
+		const assertions = ledgers.readChains().filter((c) => c.id === original.id);
+		assert.equal(assertions.length, 2);
+		assert.deepEqual(assertions[0], original);
+		assert.deepEqual(assertions[1]?.provenance, [{ chatId: source, messageId: "" }]);
+		assert.deepEqual(ledgers.readCoverage(), [first, second]);
 	});
 
 	it("the merge applies it live: a redundant arrival is skipped silently, stats count appends and drops", async () => {
