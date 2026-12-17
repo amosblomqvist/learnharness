@@ -221,6 +221,16 @@ test("a reused call ID is ambiguous and leaves both calls and the result unchang
 	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: expected }]);
 });
 
+test("a call and result without a usable ID retain their original labels", () => {
+	const id = " ";
+	const messages: Message[] = [
+		system({ toolsAdded: [READ_TOOL] }),
+		assistant([{ type: "toolCall", id, name: "read", arguments: {} }]),
+		toolResult("read", [], false, id),
+	];
+	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: "[tool call read] {}\n\n[tool result read]" }]);
+});
+
 test("a previously declared tool no longer exposed by the new child keeps its original name", () => {
 	const messages: Message[] = [
 		system({ toolsAdded: [READ_TOOL] }),

@@ -44,6 +44,7 @@ function getReplayToolNames(conversation: Message[], tools: Tool[]): Map<string,
 		for (const call of message.content) {
 			if (call.type !== "toolCall") continue;
 			originalNames.add(call.name);
+			if (typeof call.id !== "string" || !call.id.trim()) continue;
 			if (seenCallIds.has(call.id)) {
 				names.delete(call.id);
 				continue;
