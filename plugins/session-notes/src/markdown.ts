@@ -235,6 +235,7 @@ interface EditableLine {
   code?: { part: "open" | "body" | "close" | "only"; marker: boolean; reveal?: RenderSpan };
   quote: number;
   list: number;
+  bullets: number;
   top: number;
   bottom: number;
   marker?: string;
@@ -247,16 +248,19 @@ interface EditableLine {
 function editorLines(document: MarkdownNode, text: string): EditableLine[] {
   let from = 0;
   const lines = text.split("\n").map<EditableLine>(text => {
-    const line = { from, text, quote: 0, list: 0, top: 0, bottom: 0, prefix: 0 };
+    const line = { from, text, quote: 0, list: 0, bullets: 0, top: 0, bottom: 0, prefix: 0 };
     from += text.length + 1;
     return line;
   });
   const boundary = (node: MarkdownNode, edge: "start" | "end") => (node.position?.[edge].line ?? 1) - 1;
   const first = (node: MarkdownNode) => boundary(node, "start");
   const last = (node: MarkdownNode) => boundary(node, "end");
-  function descend(node: MarkdownNode, quote: number, list: number) {
+  function descend(node: MarkdownNode, quote: number, list: number, bullets: number) {
     if (node.type === "blockquote") quote++;
-    if (node.type === "list") list++;
+    if (node.type === "list") {
+      list++;
+      if (!node.ordered) bullets++;
+    }
     if (node.type === "listItem") {
       const a = first(node), z = last(node);
       if (lines[a] && lines[z]) {
@@ -270,6 +274,7 @@ function editorLines(document: MarkdownNode, text: string): EditableLine[] {
         if (!line) continue;
         line.quote = Math.max(line.quote, quote);
         line.list = Math.max(line.list, list);
+        line.bullets = Math.max(line.bullets, bullets);
       }
     }
     if (node.type === "list") {
@@ -288,9 +293,9 @@ function editorLines(document: MarkdownNode, text: string): EditableLine[] {
       const opener = /^ {0,3}#{1,6}(?:[ \t]+|$)/.exec(line?.text ?? "");
       if (line && opener) { line.heading = node.depth; line.prefix = opener[0].length; }
     }
-    node.children?.forEach(child => descend(child, quote, list));
+    node.children?.forEach(child => descend(child, quote, list, bullets));
   }
-  descend(document, 0, 0);
+  descend(document, 0, 0, 0);
   for (const [i, line] of lines.entries()) {
     if (!line.prefix && (line.quote || line.list)) {
       // A lazy quote continuation has no prefix. Bound literal `>` stripping

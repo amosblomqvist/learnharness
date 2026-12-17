@@ -261,11 +261,12 @@ body {
 	color: var(--lh-ink-italic);
 }
 
-/* The marker starts at the prose edge at every depth, including Markdown
-   rendered outside lh-prose (e.g. reasoning). Keep native list semantics. */
-.lh-prose :where(ul, ol),
-:where(ul, ol)[data-streamdown] {
-	padding-inline: 0;
+/* Keep numbering flush and give bullets half the former inset per level.
+   Streamdown also renders outside lh-prose (e.g. reasoning). */
+.lh-prose, ul[data-streamdown] { --lh-md-bullet-inset: 0.75rem; }
+.lh-prose :where(ol), ol[data-streamdown] { padding-inline: 0; }
+.lh-prose :where(ul), ul[data-streamdown] {
+	padding-inline: var(--lh-md-bullet-inset) 0;
 }
 
 /* A flat editable line carries its parser-proven container depth instead of
@@ -277,7 +278,7 @@ body {
 
 .lh-prose.cm-content :is([data-lh-md-list], [data-lh-md-quote]) {
 	padding-right: 0;
-	padding-left: calc(var(--lh-md-quote-inset, 0px) * var(--lh-md-quote-depth, 0));
+	padding-left: calc(var(--lh-md-quote-inset, 0px) * var(--lh-md-quote-depth, 0) + var(--lh-md-bullet-inset, 0px) * var(--lh-md-bullet-depth, 0));
 }
 
 .lh-prose :where(ol, ul, [data-lh-md-marker]) { list-style-position: inside; }
