@@ -269,14 +269,15 @@ describe("dispatch card rendering (the tool-call ack box)", () => {
 		assert.ok(!html.includes("Dispatched (job j1.)") || true, "ack text is not the display");
 	});
 
-	it("renders the dispatched pulse when the poll has not seen the job yet", () => {
+	it("shows a static unknown status with no job or saved return", () => {
 		const html = renderToStaticMarkup(
 			<JobsContext.Provider value={[]}>
 				<JobCard part={ackPart as never} />
 			</JobsContext.Provider>,
 		);
 		assert.match(html, /Research agent/);
-		assert.match(html, /Dispatched…/);
+		assert.match(html, /Status unavailable/);
+		assert.doesNotMatch(html, /braille-spinner/);
 	});
 
 	it("settles to a quiet finished one-liner when the worker is done", () => {

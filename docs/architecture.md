@@ -97,7 +97,7 @@ Worker completion and session delivery are separate. The worker saves its outcom
 
 A marker in the **saved conversation** acknowledges delivery—not HTTP acceptance or visibility in a stream. Reconciliation avoids replaying saved results; restart recovery restores known pending obligations and can respawn unfinished builtin workers. Plugin jobs recover from canonical task records without replaying plugin code. Legacy terminal jobs without delivery metadata are not guessed into replay. Deleting a session discards its obligations.
 
-The session page reads dispatch statuses alongside the transcript so known jobs render their saved status on the first paint, including after a restart. The client jobs feed still refreshes on mount and job events; the page read does not run recovery. The result line comes from the saved conversation, independently of the dispatch status.
+A dispatch card shows the outcome from its exact tool call’s saved return first, including failed results, learner aborts, and recovery/delivery failures. Without a saved return it uses the job record: only a known running job spins. When neither source knows, the card shows “Status unavailable.” The session page reads job statuses for the first paint without running recovery, and the jobs feed refreshes them on mount and job events. The saved return line itself renders independently.
 
 This is single-process coordination over JSON files, not a transactional queue or exactly-once provider execution. In-memory composer steers do not have the same durability as job delivery.
 
