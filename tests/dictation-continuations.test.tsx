@@ -19,10 +19,14 @@ class AudioGraph {
 	createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
 }
 class Worklet {
+	static current: Worklet;
+	failFlush = false;
+	constructor() { Worklet.current = this; }
 	port = {
 		onmessage: (_event: { data: unknown }) => {},
 		postMessage: (message: { type: string }) => {
 			if (message.type === "flush") {
+				if (this.failFlush) throw new Error("fixture port unavailable");
 				this.port.onmessage({ data: { type: "audio", buffer: new Int16Array([1, 2]) } });
 				this.port.onmessage({ data: { type: "flushed" } });
 			}
@@ -123,6 +127,25 @@ test("DraftShell aborts pending send on provider failure and allows an explicit 
 		await submitForm(send()); assert.deepEqual(sent, []); await f.settle(); expectFailure();
 		assert.equal(field().textContent, "typed topic"); assert.deepEqual(sent, []);
 		await submitForm(send()); assert.deepEqual(sent, ["typed topic"]);
+	} finally { await f.close(); }
+});
+
+test("DraftShell retains salvaged speech without implicitly sending an incomplete recording", async () => {
+	const sent: string[] = [];
+	function Draft() { const [text, setText] = useState("typed topic"); return <DraftShell busy={false} text={text} onChange={setText} onSend={() => { sent.push(text); }} />; }
+	const f = await fixture("/chat/new", <Draft />);
+	try {
+		await f.dictate();
+		Worklet.current.port.onmessage({ data: { type: "audio", buffer: new Int16Array([1, 2]) } });
+		Worklet.current.failFlush = true;
+		const send = () => document.querySelector<HTMLButtonElement>('[aria-label="Send"]')!;
+		await submitForm(send());
+		await f.settle(Response.json({ text: "salvaged words" }));
+		assert.equal(field().textContent, "typed topic salvaged words");
+		assert.ok(document.querySelector('[aria-label^="Dictation failed: Audio capture did not finish"]'));
+		assert.deepEqual(sent, []);
+		await submitForm(send());
+		assert.deepEqual(sent, ["typed topic salvaged words"]);
 	} finally { await f.close(); }
 });
 

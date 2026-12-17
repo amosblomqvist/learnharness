@@ -40,7 +40,23 @@ export type PathInputProps = Omit<React.HTMLAttributes<HTMLDivElement>, "childre
 type Controller = {
 	external: (value: string) => void;
 	remember: () => void;
+	isComposing: () => boolean;
+	afterComposition: (action: () => void) => void;
 };
+
+const editors = new WeakMap<HTMLDivElement, Controller>();
+
+export function isPathInputComposing(root: HTMLDivElement | null): boolean {
+	return !!root && (editors.get(root)?.isComposing() ?? false);
+}
+
+/** Read or change the owner's draft only after the editor has published its
+ * complete value. A non-editor (or one not composing) runs synchronously. */
+export function afterPathInputComposition(root: HTMLDivElement | null, action: () => void): void {
+	const editor = root && editors.get(root);
+	if (editor) editor.afterComposition(action);
+	else action();
+}
 
 /**
  * A controlled plaintext editor. Only the source string is state; chips are atomic
@@ -84,6 +100,7 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 		let pendingPaths: string[] = [];
 		let pendingPaste: string[] = [];
 		let pendingCitations: InsertCitationDetail[] = [];
+		const afterComposition: (() => void)[] = [];
 		let mounted = true;
 		let currentChips: ChipHost[] = [];
 		const history = new PathInputHistory();
@@ -310,10 +327,13 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 				if (pendingPaste.length) { const text = pendingPaste.join(""); pendingPaste = []; replace(text); }
 				if (pendingPaths.length) { const paths = pendingPaths; pendingPaths = []; stage(paths); }
 				if (pendingCitations.length) { const citations = pendingCitations; pendingCitations = []; citations.forEach(cite); }
+				for (const action of afterComposition.splice(0)) action();
 			});
 		}
-		controllerRef.current = {
+		const controller: Controller = {
 			remember,
+			isComposing: () => composing.current,
+			afterComposition: (action) => { if (composing.current) afterComposition.push(action); else action(); },
 			external(next) {
 				next = normalizePathInputValue(next, callbacks.current.singleLine);
 				if (composing.current) { pendingExternal = next; return; }
@@ -335,6 +355,8 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 				paint(selection, focused);
 			},
 		};
+		controllerRef.current = controller;
+		editors.set(root, controller);
 		paint(saved, false);
 		if (initial.current.autoFocus) { root.focus(); restorePathSelection(root, saved); }
 		root.addEventListener("focus", focusAfterAppend);
@@ -355,6 +377,11 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			mounted = false;
 			composing.current = false;
 			controllerRef.current = null;
+			editors.delete(root);
+			// A dock may leave before the browser commits. Finish its deferred
+			// work with the last published value rather than stranding the send.
+			const pending = afterComposition.splice(0);
+			if (pending.length) queueMicrotask(() => pending.forEach(action => action()));
 			root.removeEventListener("focus", focusAfterAppend);
 			root.removeEventListener("pointerdown", pointerFocus);
 			root.removeEventListener(INSERT_FILE_PATHS_EVENT, insertEvent);

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { MenuShell } from "@/components/menu-shell";
 import { DeleteFolderDialog, DeleteSessionDialog, folderDeleteCopy, type DeleteDialogCopy } from "@/components/delete-session-dialog";
+import { clearOpeningPrompt } from "@/components/opening-prompt";
 import type { ChatDeleteMode, ThemeMode } from "@/src/core";
 import { DumbbellIcon, FolderPlusIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon } from "lucide-react";
 import { ActivitySection } from "@/components/activity-dock";
@@ -663,6 +664,7 @@ function SessionsSidebar() {
 	// the status poll can't see — no run ever transitions some→none).
 	const onDeleted = useCallback(
 		(id: string, _mode: ChatDeleteMode, graphRevision: number, notesCleanupWarning?: string) => {
+			clearOpeningPrompt(id);
 			setDeleting(null);
 			if (notesCleanupWarning) reportFolderFailure(notesCleanupWarning);
 			setChats((prev) => (prev ? prev.filter((c) => c.id !== id) : prev));
@@ -732,6 +734,7 @@ function SessionsSidebar() {
 		setDeletingFolder(null);
 		if (notesCleanupWarning) reportFolderFailure(notesCleanupWarning);
 		const gone = new Set(deletedChatIds);
+		for (const id of gone) clearOpeningPrompt(id);
 		setChats((prev) => (prev ? prev.filter((c) => !gone.has(c.id)) : prev));
 		const openId = pathname.startsWith("/chat/") ? pathname.slice("/chat/".length) : null;
 		if (openId !== null && gone.has(openId)) router.push("/");
