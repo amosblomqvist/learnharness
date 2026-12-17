@@ -29,7 +29,6 @@ import {
 	newThinkingMessage,
 	newUserMessage,
 	projectView,
-	toolResultDisplayOutput,
 	sendToUserText,
 	type ChatInput,
 	type LhMarkerMessage,
@@ -412,7 +411,7 @@ export class SessionModel {
 			!this.incompleteUsageIds.has(latest.id) && (!live || latest.id === this.liveFailureId)
 				? { message: latest.errorMessage ?? "An error occurred." }
 				: null;
-		const view = projectView(messages, live);
+		const view = projectView(messages, live, this.base.length);
 		const activeMessage = live && this.streamingMessageId !== null
 			? this.tail.findLast(m => m.id === this.streamingMessageId) : undefined;
 		return {
@@ -734,7 +733,7 @@ export class SessionModel {
 				this.mutate(() => {
 					this.executions = new Map(this.executions).set(agent.toolCallId, {
 						isError: agent.isError,
-						output: toolResultDisplayOutput(result, agent.toolName),
+						output: result?.details,
 						errorText: text,
 						...(result ? { result: { content: result.content, details: result.details, isError: agent.isError } } : {}),
 					});

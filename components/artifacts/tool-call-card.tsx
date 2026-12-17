@@ -1,7 +1,9 @@
 "use client";
 
 import { ChevronRight } from "lucide-react";
-import { toolResultImages, type ArtifactPartProps } from "@/src/core";
+import { useMemo, useState, type KeyboardEvent } from "react";
+import { toolResultImages, type ArtifactPartProps, type LhViewPart } from "@/src/core";
+import { SubmittedImages } from "../submitted-images";
 
 /**
  * The generic tool-call card (sources v1, 2026-09-19): a quiet, collapsed
@@ -14,14 +16,7 @@ import { toolResultImages, type ArtifactPartProps } from "@/src/core";
  * worth a trace in the transcript.
  */
 
-interface ToolCallPart {
-	type: string;
-	state: string;
-	toolCallId: string;
-	input?: unknown;
-	output?: unknown;
-	errorText?: string;
-}
+type ToolCallPart = ArtifactPartProps["part"] & Pick<LhViewPart, "errorText" | "storedReadContent">;
 
 /** The collapsed headline argument per tool: path for read/ls/show_image, pattern for
  *  find/grep — shown as given, never resolved (the absolute path lands in
@@ -42,7 +37,7 @@ function headlineArg(tool: string, input: unknown): string {
 	return "";
 }
 
-/** The trace retains text metadata; image attachments render below it. */
+/** Render existing output text and metadata without interpreting it as an image. */
 function outputText(output: unknown): string | null {
 	if (output == null) return null;
 	if (typeof output === "string") return output;
@@ -50,7 +45,7 @@ function outputText(output: unknown): string | null {
 		const o = output as { text?: unknown; images?: unknown[] };
 		const text = typeof o.text === "string" ? o.text : null;
 		const n = Array.isArray(o.images) ? o.images.length : 0;
-		return n > 0 ? `${text ?? ""}\n[${n} image${n > 1 ? "s" : ""} attached]`.trim() : text;
+		return n > 0 ? `${text ?? ""}\n[${n} image${n > 1 ? "s" : ""} attached to the model]`.trim() : text;
 	}
 	try {
 		return JSON.stringify(output, null, 2);
@@ -60,26 +55,50 @@ function outputText(output: unknown): string | null {
 }
 
 export function ToolCallCard({ part }: ArtifactPartProps) {
-	const p = part as ToolCallPart;
-	const tool = p.type.replace(/^tool-/, "");
-	const arg = headlineArg(tool, p.input);
-	const out = outputText(p.output);
-	const images = p.state === "output-available" && tool === "read"
-		? toolResultImages((p.output as { images?: unknown } | null | undefined)?.images)
-		: [];
-	const pathArg = (p.input as { path?: unknown } | null | undefined)?.path;
-	const filename = typeof pathArg === "string" && pathArg.length > 0
-		? pathArg.split(/[\\/]/).pop() || "Image"
-		: "Image";
+	const tool = part.type.replace(/^tool-/, "");
+	const arg = headlineArg(tool, part.input);
+	return <ToolCallTrace key={tool === "read" ? JSON.stringify([part.toolCallId, arg]) : undefined} part={part} tool={tool} arg={arg} />;
+}
+
+/** Tab remains the app's field-cycle shortcut. Walk the opened READ previews
+ * locally from its summary instead, without sending keys to a waiting check. */
+function readTraceKey(event: KeyboardEvent<HTMLDetailsElement>) {
+	if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+	const summary = event.currentTarget.querySelector("summary");
+	if (!summary) return;
+	const controls = [summary, ...event.currentTarget.querySelectorAll("button")];
+	const index = controls.findIndex(control => control === event.target);
+	if (index < 0) return;
+	if (event.key === "Enter" || event.key === " ") {
+		event.stopPropagation(); // Keep native activation for the focused summary/button.
+		return;
+	}
+	if (controls.length === 1 || (event.key !== "ArrowDown" && event.key !== "ArrowUp")) return;
+	event.preventDefault();
+	event.stopPropagation();
+	controls[index + (event.key === "ArrowDown" ? 1 : -1)]?.focus();
+}
+
+function ToolCallTrace({ part: p, tool, arg }: { part: ToolCallPart; tool: string; arg: string }) {
+	const [open, setOpen] = useState(false);
 	const failed = p.state === "output-error" || typeof p.errorText === "string";
+	const readContent = tool === "read" && !failed && p.state === "output-available" ? p.storedReadContent : undefined;
+	const hasReadImage = Array.isArray(readContent) && readContent.some(block => block?.type === "image");
+	const images = useMemo(() => open ? toolResultImages(readContent) : [], [open, readContent]);
+	const filename = arg !== "~" ? arg.split(/[\\/]/).pop() || "Image" : "Image";
+	const out = outputText(p.output) ?? (images.length > 0
+		? readContent?.flatMap(block => block?.type === "text" && typeof block.text === "string" ? [block.text] : []).join("\n") || null
+		: null);
 	return (
-		<>
 		<details
 			data-testid="tool-call-card"
 			data-tool={tool}
 			className="group my-1 w-full max-w-2xl select-none"
+			onToggle={tool === "read" ? event => { if (event.target === event.currentTarget) setOpen(event.currentTarget.open); } : undefined}
+			onKeyDown={hasReadImage ? readTraceKey : undefined}
 		>
-			<summary className="flex cursor-pointer list-none items-center gap-2 text-xs text-muted-foreground [&::-webkit-details-marker]:hidden">
+			<summary aria-keyshortcuts={images.length > 0 ? "ArrowDown ArrowUp" : undefined}
+				className="flex cursor-pointer list-none items-center gap-2 text-xs text-muted-foreground [&::-webkit-details-marker]:hidden">
 				<span className={`font-medium uppercase tracking-wide ${failed ? "text-error" : ""}`}>
 					{tool}
 				</span>
@@ -120,28 +139,9 @@ export function ToolCallCard({ part }: ArtifactPartProps) {
 						<div className="text-muted-foreground italic">running…</div>
 					)
 				)}
+				{images.length > 0 && <SubmittedImages images={images}
+					labels={images.map((_, index) => images.length === 1 ? filename : `${filename} (${index + 1})`)} />}
 			</div>
 		</details>
-		{images.map((image, index) => {
-			const label = images.length === 1 ? filename : `${filename} (${index + 1})`;
-			const src = `data:${image.mimeType};base64,${image.data}`;
-			return (
-				<figure key={index} className="my-4 max-w-full" data-testid="read-image">
-					<details>
-						<summary aria-label={`Expand image ${label}`} className="w-fit max-w-full cursor-zoom-in list-none [&::-webkit-details-marker]:hidden">
-							{/* Native attachments already contain the image; no remote loader is needed. */}
-							{/* eslint-disable-next-line @next/next/no-img-element */}
-							<img src={src} alt={label} className="block rounded-lg" style={{ height: "auto", maxHeight: "32rem", maxWidth: "100%", objectFit: "contain" }} />
-						</summary>
-						<div className="mt-2 rounded-lg border" style={{ maxHeight: "80vh", overflow: "auto" }} aria-label={`Full-size image ${label}`}>
-							{/* eslint-disable-next-line @next/next/no-img-element */}
-							<img src={src} alt={`${label}, full size`} className="block" style={{ maxWidth: "none" }} loading="lazy" />
-						</div>
-					</details>
-					<figcaption className="mt-2 break-all text-xs text-muted-foreground">{label}</figcaption>
-				</figure>
-			);
-		})}
-		</>
 	);
 }
