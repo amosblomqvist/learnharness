@@ -223,7 +223,7 @@ test("stop flushes the live source before stopping the mic and finishes after th
 	assert.equal(f.dictation.phase, "idle");
 });
 
-test("flush timeout finishes the session with finalized speech instead of canceling it", async (t) => {
+test("at exactly one second without an ACK, finish salvages Deepgram speech but reports a possibly missing tail", async (t) => {
 	const f = await fixture(); await f.mount();
 	await act(async () => { f.dictation.toggle(); });
 	const socket = Socket.all[0]!;
@@ -231,36 +231,63 @@ test("flush timeout finishes the session with finalized speech instead of cancel
 	Worklet.current.autoFlush = false;
 	t.mock.timers.enable({ apis: ["setTimeout"] });
 	try {
-		let finished!: Promise<unknown>;
+		let finished!: Promise<void>;
 		await act(async () => {
-			finished = f.dictation.finish().then(() => "resolved", (error: unknown) => error);
+			finished = assert.rejects(f.dictation.finish(), /Audio capture did not finish/);
 		});
 		assert.equal(f.dictation.phase, "stopping");
-		await act(async () => { t.mock.timers.tick(1000); });
+		await act(async () => { t.mock.timers.tick(999); });
+		assert.equal(f.state.stops, 0);
+		assert.ok(!socket.sent.includes(JSON.stringify({ type: "CloseStream" })));
+		await act(async () => { t.mock.timers.tick(1); });
 		assert.equal(f.state.stops, 1);
 		assert.equal(AudioGraph.sourceDisconnects, 1);
 		assert.equal(Worklet.current.disconnects, 1);
 		assert.equal(socket.readyState, Socket.OPEN);
 		assert.equal(socket.sent.at(-1), JSON.stringify({ type: "CloseStream" }));
-		await act(async () => { socket.final("drained tail"); socket.end(); });
-		assert.equal(await finished, "resolved");
-		assert.deepEqual(f.state.appends, ["already finalized drained tail"]);
-		assert.equal(f.dictation.error, null);
+		await act(async () => { Worklet.current.acknowledgeFlush(); });
+		assert.equal(socket.sent.filter(value => value === JSON.stringify({ type: "CloseStream" })).length, 1);
+		assert.equal(Worklet.current.disconnects, 1);
+		await act(async () => { socket.final("provider tail"); socket.end(); await finished; });
+		assert.deepEqual(f.state.appends, ["already finalized provider tail"]);
+		assert.match(f.dictation.error!, /Audio capture did not finish/);
 		assert.equal(f.dictation.phase, "idle");
 	} finally {
 		t.mock.timers.reset();
 	}
 });
 
-test("cancel during a pending flush discards buffered speech and cancels the session", async () => {
+test("failed flush post transcribes already-buffered batch audio once and reports incomplete capture", async () => {
+	const f = await fixture(); f.state.record.dictation = { engine: "parakeet" }; await f.mount();
+	await act(async () => { f.dictation.toggle(); });
+	Worklet.current.audio(new Int16Array([4, -5, 6]));
+	Worklet.current.port.postMessage = () => { throw new Error("fixture port unavailable"); };
+	let finished!: Promise<void>;
+	await act(async () => { finished = assert.rejects(f.dictation.finish(), /Audio capture did not finish/); });
+	assert.equal(f.state.stops, 1);
+	assert.equal(AudioGraph.sourceDisconnects, 1);
+	assert.equal(Worklet.current.disconnects, 1);
+	assert.equal(f.state.uploads.length, 1);
+	assert.equal(f.state.uploads[0]!.url, "/api/stt/transcribe/parakeet");
+	assert.deepEqual([...new Int16Array((f.state.uploads[0]!.init.body as Uint8Array).buffer)], [4, -5, 6]);
+	await act(async () => { Worklet.current.acknowledgeFlush(); });
+	await act(async () => { f.state.batch.resolve(Response.json({ text: "salvaged speech" })); await finished; });
+	assert.equal(f.state.uploads.length, 1);
+	assert.deepEqual(f.state.appends, ["salvaged speech"]);
+	assert.match(f.dictation.error!, /Audio capture did not finish/);
+	assert.equal(f.dictation.phase, "idle");
+});
+
+test("cancel during a pending flush discards buffered speech and cancels the session", async (t) => {
 	const f = await fixture(); await f.mount();
 	await act(async () => { f.dictation.toggle(); });
 	const socket = Socket.all[0]!;
 	await act(async () => { socket.open(); socket.final("discard me"); });
 	Worklet.current.autoFlush = false;
+	t.mock.timers.enable({ apis: ["setTimeout"] });
 	await act(async () => { f.dictation.stop(); });
 	assert.equal(f.dictation.phase, "stopping");
-	await act(async () => { f.dictation.cancel(); });
+	await act(async () => { f.dictation.cancel(); t.mock.timers.tick(1000); });
 	assert.equal(f.dictation.phase, "idle");
 	assert.equal(f.state.stops, 1);
 	assert.equal(AudioGraph.sourceDisconnects, 1);
