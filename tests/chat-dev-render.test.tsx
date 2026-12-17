@@ -126,6 +126,23 @@ describe("chat server render (React development build)", () => {
 		}
 	});
 
+	it("doesn't attach an orphan return to a later dispatch that reuses its call ID", () => {
+		const html = renderChat([buildSubagentSteer(researchJob, researchFinished), ...toolStep("research")]);
+		assert.match(html, /data-testid="dispatch-unavailable"/);
+		assert.doesNotMatch(html, /data-testid="dispatch-settled"/);
+		assert.match(html, /data-testid="research-complete-badge"/);
+	});
+
+	it("doesn't attach an orphan return when the dispatch ACK names a different job", () => {
+		const ack = "Dispatched (job job-new-research). Continue teaching.";
+		const step = toolStep("research").map(message => message.role === "toolResult" ? { ...message, details: ack, content: [{ type: "text" as const, text: ack }] } : message);
+		const notice = buildSubagentSteer(researchJob, researchFinished);
+		const html = renderChat([...step, notice]);
+		assert.match(html, /data-testid="dispatch-unavailable"/);
+		assert.doesNotMatch(html, /data-testid="dispatch-settled"/);
+		assert.match(html, /data-testid="research-complete-badge"/);
+	});
+
 	it("doesn't attach a saved return to ambiguous calls in a legacy transcript", () => {
 		const secondCall = toolStep("research").map(message => ({ ...message, id: `${message.id}-second` }));
 		const html = renderChat([...toolStep("research"), ...secondCall, buildSubagentSteer(researchJob, researchFinished)]);
@@ -137,11 +154,17 @@ describe("chat server render (React development build)", () => {
 		const toolName = "fixture_worker";
 		const pluginJob: JobRecord = { ...researchJob, kind: "plugin", toolCallId: `call-${toolName}` };
 		const result = { pluginId: "fixture", toolName, input: {}, text: "Checked the sample.", outcome: { id: "fixture-task", status: "succeeded", result: {} } } as const;
-		const step = toolStep(toolName).map(message => message.role === "toolResult" ? { ...message, details: { jobId: pluginJob.id, dispatched: true } } : message);
-		const html = renderChat([...step, buildSubagentSteer(pluginJob, result)]);
+		function renderWithAck(jobId: string) {
+			const step = toolStep(toolName).map(message => message.role === "toolResult" ? { ...message, details: { jobId, dispatched: true } } : message);
+			return renderChat([...step, buildSubagentSteer(pluginJob, result)]);
+		}
+		const html = renderWithAck(pluginJob.id);
 		assert.match(html, /data-testid="dispatch-settled"[^>]*>.*?Plugin worker<\/span><span>finished<\/span>/);
 		assert.equal(html.match(/data-testid="dispatch-settled"/g)?.length, 1);
 		assert.match(html, /data-testid="plugin-worker-result"/);
+		const mismatched = renderWithAck("job-another-plugin-task");
+		assert.match(mismatched, /data-testid="dispatch-unavailable"/);
+		assert.doesNotMatch(mismatched, /data-testid="dispatch-settled"/);
 	});
 
 	for (const [notice, testId] of [
