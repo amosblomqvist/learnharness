@@ -11,6 +11,7 @@ import { ChatGPTBackgroundAccess, ChatGPTConnection, ChatGPTUIProvider, CHATGPT_
 import { SettingsDialogBody } from "../components/settings/settings-dialog.tsx";
 import { KeysSection } from "../components/settings/keys-section.tsx";
 import { ModelControl } from "../components/model-picker.tsx";
+import { AUTH_KEYS } from "../src/core/auth-keys.ts";
 import type { ChatGPTStatus, ChatGPTControlBridge } from "../src/core/index.ts";
 import { completedWithin } from "./completion.ts";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
@@ -91,7 +92,9 @@ test("Providers has five ordered sections including External CLI; unknown variab
   if (url === "/api/claude-code") return Response.json({ state: "not-found", version: null, minimumVersion: "2.1.259" });
   if (url === "/api/settings") return Response.json({ settings: { version: 1, dictation: { engine: "deepgram" } }, dictationEngine: "deepgram" });
   assert.equal(url, "/api/keys");
-  return Response.json({ providers: [{ id: "openai", envVar: "OPENAI_API_KEY", label: "OpenAI" }], keys: [{ id: "FUTURE_VAR", info: null, present: true, masked: "…abcd", source: "file", shadowedByEnv: false }] });
+  return Response.json({ providers: [{ id: "openai", envVar: "OPENAI_API_KEY", label: "OpenAI" }], keys: [
+   { id: "DEEPSEEK_SEARCH_API_KEY", info: AUTH_KEYS.find(k => k.id === "DEEPSEEK_SEARCH_API_KEY"), present: false, masked: null, source: "none", shadowedByEnv: false },
+   { id: "FUTURE_VAR", info: null, present: true, masked: "…abcd", source: "file", shadowedByEnv: false }] });
  };
  fixture(); await mount(<KeysSection />);
  const headings = [...document.querySelectorAll('[data-testid^="group-"] > p')].map((el) => el.textContent);
@@ -107,6 +110,11 @@ test("Providers has five ordered sections including External CLI; unknown variab
  assert(byTest("key-exa_api_key").closest('[data-testid="group-search"]'));
  assert(byTest("key-firecrawl_api_key").closest('[data-testid="group-search"]'));
  assert(byTest("key-ollama_api_key").closest('[data-testid="group-search"]'));
+ const searchRow = byTest("key-deepseek_search_api_key");
+ assert(searchRow.closest('[data-testid="group-search"]'));
+ assert(!searchRow.textContent?.includes("billed"));
+ await click(byTest("key-deepseek_search_api_key-row"));
+ assert.match(byTest("key-deepseek_search_api_key").textContent!, /sent to DeepSeek and billed to your DeepSeek account/);
  assert(!document.querySelector('[data-testid="key-ollama_base_url"]'));
  assert(byTest("unknown-FUTURE_VAR").closest('[data-testid="group-provider-keys"]'));
  assert(byTest("group-unknown-keys").parentElement?.lastElementChild === byTest("group-unknown-keys"));

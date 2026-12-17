@@ -1956,6 +1956,7 @@ Detached tutor-text selection. No live DOM or browser range is exposed.
 
 ```ts
 export interface PluginSelection {
+    readonly markdown?: string;
     readonly text: string;
     readonly source: PluginSelectionSource;
     readonly selector: Readonly<{
@@ -1975,6 +1976,7 @@ export interface PluginSelection {
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
+- [markdown](#pluginselection-markdown)
 - [text](#pluginselection-text)
 - [source](#pluginselection-source)
 - [selector](#pluginselection-selector)
@@ -1982,6 +1984,17 @@ export interface PluginSelection {
 - [kind](#pluginselection-kind)
 - [surfaceTarget](#pluginselection-surfacetarget)
 - [signal](#pluginselection-signal)
+
+### PluginSelection markdown
+
+The selected passage reconstructed as Markdown for an admitted run.
+Omitted from predicates and when conversion is uncertain; fall back to text.
+Atomic Markdown blocks are the same as in text. Prose links keep only labels.
+run may receive a different frozen object than the selection predicates.
+
+```ts
+readonly markdown?: string;
+```
 
 ### PluginSelection text
 
