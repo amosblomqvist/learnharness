@@ -13,7 +13,7 @@ import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { PracticeDock } from "../components/practice-dock.tsx";
 import { SessionModel } from "../components/session-core.ts";
 import { PluginSubmissionRunner } from "../components/plugin-submission-runner.ts";
-import { builtinClipboardSubmission, encodeClipboardImages, submissionImages, type BuiltinSubmissionCapture, type CaptureClipboardSubmission } from "../components/plugin-submission-adapters.ts";
+import { builtinClipboardSubmission, encodeClipboardImages, submissionImages, type BuiltinSubmissionCapture, type CaptureClipboardSubmission, type RestoreClearedThinking } from "../components/plugin-submission-adapters.ts";
 import { buildAnswer, newUserMessage, pendingQuestionOf, toClientQuestion, validatePluginBuiltinSubmissionAnswer, type ChatInput, type LhMessage, type PluginSubmissionTarget, type QuizToolInput, type UserSteerInput } from "../src/core/index.ts";
 
 // A small, ordinary 1x1 GIF; the DOM harness exercises native paste and the
@@ -144,7 +144,7 @@ test("open native answer can send just the image on the answer channel", async (
 
 test("native practice preserves later edits and restores optimistically cleared work on refusal", async () => {
 	const f = fixture();
-	type ThinkingCapture = { text: () => string; files: CaptureClipboardSubmission; clear(captured: string): (() => void) | void };
+	type ThinkingCapture = { text: () => string; files: CaptureClipboardSubmission; clear(captured: string): RestoreClearedThinking | void };
 	let capture: ThinkingCapture | undefined;
 	try {
 		await act(async () => f.root.render(<PracticeDock problemCallId="problem" input={{ statement: "Work it out" }} expanded onExpand={() => {}} onSubmit={() => assert.fail("prepare")}
@@ -178,13 +178,25 @@ test("native practice preserves later edits and restores optimistically cleared 
 		const retry = capture as ThinkingCapture;
 		const retryClipboard = retry.files();
 		const retryText = retry.text();
-		let restore: (() => void) | void;
+		let restore: RestoreClearedThinking | void;
 		await act(async () => { restore = retry.clear(retryText); retryClipboard.hide(); });
 		assert.equal(editor(f.host).textContent, "");
 		assert.deepEqual(thumbLabels(f.host), []);
-		await f.paste(editor(f.host), photo("next.gif"), "another thought");
-		await act(async () => { restore?.(); retryClipboard.restore(); });
-		assert.equal(editor(f.host).textContent, "new thinking\n\nanother thought");
+		const field = editor(f.host);
+		await f.paste(field, photo("next.gif"), "another thought ");
+		let settled = false;
+		await act(async () => {
+			field.dispatchEvent(new window.Event("compositionstart"));
+			field.textContent = "another thought 日本語";
+			field.dispatchEvent(new window.Event("input"));
+			restore?.(() => { settled = true; });
+			retryClipboard.restore();
+		});
+		assert.equal(settled, false);
+		assert.equal(field.textContent, "another thought 日本語");
+		await act(async () => { field.dispatchEvent(new window.Event("compositionend")); });
+		assert.equal(settled, true);
+		assert.equal(field.textContent, "new thinking\n\nanother thought 日本語");
 		assert.deepEqual(thumbLabels(f.host), ["newer.gif", "next.gif"]);
 	} finally { await f.close(); }
 });

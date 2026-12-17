@@ -9,7 +9,7 @@ import { joinDictation, useDictationTarget } from "@/components/dictation";
 import { useEnterSubmits } from "@/components/enter-submits";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
-import { PathInput } from "@/components/path-input";
+import { afterPathInputComposition, isPathInputComposing, PathInput } from "@/components/path-input";
 import { restoreSubmittedText, type PrepareThinkingSubmission } from "./plugin-submission-adapters";
 import { LearnerImageStrip, useLearnerImageClipboard } from "./learner-image-clipboard";
 import { cn } from "@/lib/utils";
@@ -79,6 +79,7 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 	// the tail, never a stale closure.
 	const thinkingRef = useRef(thinking); thinkingRef.current = thinking;
 	const editRevision = useRef(0);
+	const inputRef = useRef<HTMLDivElement>(null);
 	useLayoutEffect(() => {
 		if (!viewReader) return;
 		const read = () => thinkingRef.current;
@@ -106,14 +107,15 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 			if (customInput ? !customInput.ready : (!thinkingRef.current.trim() && !hasPendingInput && !clipboard.images.length)) return;
 			let capturedRevision = editRevision.current;
 			prepare(() => { capturedRevision = editRevision.current; return customInput ? thinkingRef.current : thinkingRef.current.trim(); }, captured => {
-				if (editRevision.current !== capturedRevision || (customInput ? thinkingRef.current : thinkingRef.current.trim()) !== captured) return;
+				if (isPathInputComposing(inputRef.current) || editRevision.current !== capturedRevision || (customInput ? thinkingRef.current : thinkingRef.current.trim()) !== captured) return;
 				const previous = thinkingRef.current;
 				thinkingRef.current = "";
 				setThinking("");
-				return () => {
+				return settled => afterPathInputComposition(inputRef.current, () => {
 					thinkingRef.current = restoreSubmittedText(previous, thinkingRef.current);
 					setThinking(thinkingRef.current);
-				};
+					settled();
+				});
 			}, customInput ? undefined : clipboard.capture);
 			return;
 		}
@@ -175,6 +177,7 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 				</div>
 				<LearnerImageStrip clipboard={clipboard} />
 				<PathInput
+					ref={inputRef}
 					onPasteImages={clipboard.onPasteImages}
 					value={thinking}
 					onValueChange={(value) => {
