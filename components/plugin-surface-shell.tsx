@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useId, useLayoutEffect, useRef, type ReactNode } from "react";
-import { InteractionLayerOwner, useInteractionLayer, type CloseOutcome } from "./interaction-layers";
+import { InteractionLayerOwner, type CloseOutcome } from "./interaction-layers";
+import { PageSurfaceFrame, usePageSurfaceLayer } from "./page-surface-frame";
 import type { SurfaceBoundary } from "./plugin-surface-targets";
 import type { PluginSurfaceProps } from "@/src/core";
 
@@ -74,6 +75,8 @@ export function PluginSurface({ pluginId, title, background = "dimmed", onClose,
 	// covered disposal and a departing page have no return authority.
 	useLayoutEffect(() => () => {
 		if (boundary.signal.aborted || controller.getTopLayer()?.id !== layerId) return;
+		// Closing a main-only cover must not pull focus out of its independent companion.
+		if (boundary.rightPanel?.region.contains(boundary.body.ownerDocument.activeElement)) return;
 		const generation = controller.getGeneration() + 1;
 		const revision = controller.getFocusRevision();
 		queueMicrotask(() => {
@@ -84,8 +87,8 @@ export function PluginSurface({ pluginId, title, background = "dimmed", onClose,
 			enterRegion(boundary, surviving, true);
 		});
 	}, [boundary, controller, layerId, opener]);
-	const layer = useInteractionLayer({
-		id: layerId, kind: "view", enabled: !runtime.signal.aborted && !boundary.signal.aborted,
+	const layer = usePageSurfaceLayer({
+		id: layerId, enabled: !runtime.signal.aborted && !boundary.signal.aborted,
 		// Stack siblings share only the page owner, never another surface's
 		// lifecycle (a menu/dialog may explicitly own a surface descendant).
 		ownerId: controller.ownerOf(boundary.body)?.id ?? null,
@@ -103,23 +106,17 @@ export function PluginSurface({ pluginId, title, background = "dimmed", onClose,
 	return <InteractionLayerOwner.Provider value={layer.id}>
 		<div ref={root} data-plugin-session-surface="" data-plugin-shortcut-owner={pluginId} data-interaction-layer={layer.id}
 			role="region" aria-label={title} style={{ display: "contents" }}>
-			<div data-plugin-session-surface-frame="" tabIndex={-1} aria-label={title}
-				className={`pointer-events-auto absolute inset-0 flex min-h-0 flex-col overflow-hidden outline-none ${background === "opaque" ? "bg-background" : "bg-background/80 backdrop-blur-sm"}`}
-				style={{ zIndex: 100 + layer.order }}>
-			<div className="min-h-0 w-full flex-1 overflow-y-auto">{children}</div>
-			<button type="button" onClick={close} aria-label="Close" title="Close"
-				className="absolute right-2 top-2 z-10 size-7 rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
-				<svg viewBox="0 0 16 16" className="mx-auto size-3.5" fill="none" stroke="currentColor" strokeWidth="1.5">
-					<path d="M4 4l8 8M12 4l-8 8" />
-				</svg>
-			</button>
-			</div>
+			<PageSurfaceFrame data-plugin-session-surface-frame="" tabIndex={-1} aria-label={title}
+				background={background} className="overflow-hidden outline-none" zIndex={layer.zIndex}
+				cornerClose={{ onClose: close, title: "Close" }}>
+				<div className="min-h-0 w-full flex-1 overflow-y-auto">{children}</div>
+			</PageSurfaceFrame>
 			{/* Same INTEGER rank, after the frame: even passive z-50 tooltips
 			    paint above this frame, while the host remains below newer views.
 			    No transform: fixed-position popup geometry remains viewport-based. */}
 			<div ref={popup} data-interaction-popup-host={layer.id}
 				className="pointer-events-none [&>*]:pointer-events-auto"
-				style={{ position: "absolute", inset: 0, zIndex: 100 + layer.order }} />
+				style={{ position: "absolute", inset: 0, zIndex: layer.zIndex }} />
 		</div>
 	</InteractionLayerOwner.Provider>;
 }
