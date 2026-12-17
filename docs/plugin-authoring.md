@@ -460,6 +460,7 @@ this field and show the labelled button. Registration alone creates no navigatio
 | `sidebar` / `sidebar` | None |
 | `graph` / `graph` | None |
 | `keyboard` / `session` | Same session fields, including a fresh readonly `view` |
+| `slash-command` / `session` | Same session fields, including a fresh readonly `view` |
 | `keyboard` / `plugin-view` | `pluginId`, `viewId` |
 | `keyboard` / `app` | Current `pathname` (other app pages) |
 
@@ -471,6 +472,35 @@ awaits. Reads never reveal input, flush dictation, save, process or submit. Disa
 predicates receive the same read-only shape; clicks capture anew. Respect supplied
 reveal/availability flags when choosing learner-facing references: full history is
 inspectable, not sanitized to currently painted prose. See the [view-context contract](plugin-view-context.md).
+
+### Session slash aliases
+
+Call `ctx.registerSlashCommand({ name: "preview", actionId: "open-preview",
+sessions: ["teaching", "practice"] })` **after** registering your plugin's
+`open-preview` action. The existing session composer menu displays the action's
+name. The user must choose the command to run it; typing, previewing the menu,
+and registration do not run it or send a session turn.
+
+Names are 1–32 lowercase ASCII letters, without a leading slash. Built-ins
+`plan`, `side`, `next` and `compact` are reserved even when unavailable. A duplicate
+name within one plugin throws. Where active plugins claim the same name for
+the same session kind, neither alias is usable in that kind until unambiguous.
+Names cannot target another plugin's actions. Cross-plugin collisions do not
+depend on activation order.
+
+Aliases require an explicit teaching and/or practice target. They exist only
+in an existing host session's main composer, not Home, side-question, answer,
+or plugin-owned editors, and take no arguments. The ordinary editor and its
+focus, overlay, input-method, and dismissal rules still own the keyboard.
+A line with other text or an escaped slash remains ordinary input.
+
+On invocation the host rechecks ownership, availability, and the action's
+existing busy/disabled rules against the fresh origin view, then consumes the
+command token. The captured composer text includes the command as typed.
+Unregistering the alias leaves the action in place. Unregistering the action
+or deactivating the plugin retires its aliases. Plugins targeting a host build
+without this hook should feature-detect the method and keep their existing
+action placements.
 
 ### Selection actions
 

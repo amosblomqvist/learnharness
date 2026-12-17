@@ -1,7 +1,7 @@
 import type {
 	PluginAction, PluginCleanup, PluginFrontendContext, PluginFrontendModule, PluginInfo,
 	PluginNotification, PluginView, ServerEvent, PluginCodeBlockRenderer, PluginToolRenderer,
-	PluginActionContext, PluginActionPlacement, PluginSettingsRegistration, PluginPageActionContext, PluginActionShortcut, CommunityOffer,
+	PluginActionContext, PluginActionPlacement, PluginSettingsRegistration, PluginPageActionContext, PluginActionShortcut, PluginSlashCommand, CommunityOffer,
 	PluginSelection, PluginSelectionAction,
 	PluginRegisteredSidePanel, PluginSidePanelContext, PluginSidePanelRegistration, PluginSurfaceTarget, PluginTopBarItem, PluginTopBarMountContext,
 } from "@/src/core";
@@ -50,6 +50,16 @@ export interface RegisteredTopBarItem {
 	readonly views: readonly string[];
 	mount(container: HTMLElement, page: TopBarPage, readContext: PluginTopBarMountContext["readContext"], onError: (error: string) => void): () => void;
 }
+type SlashActionContext = Extract<PluginActionContext, { placement: "slash-command" }>;
+export interface RegisteredPluginSlashCommand {
+	readonly pluginId: string;
+	readonly name: string;
+	readonly sessions: PluginSlashCommand["sessions"];
+	readonly action: PluginAction;
+}
+/** Built-ins stay host-owned even when a particular command is unavailable or absent. */
+const HOST_SLASH_COMMANDS = new Set(["plan", "side", "next", "compact"]);
+
 export interface FrontendPlugin {
 	info: PluginInfo;
 	phase: "disabled" | "loading" | "active" | "error";
@@ -95,6 +105,7 @@ interface Lifecycle {
 	sidePanels: Map<string, RegisteredSidePanelSource>;
 	actions: Map<string, PluginAction>;
 	shortcuts: Map<string, PluginActionShortcut>;
+	slashCommands: Map<string, RegisteredPluginSlashCommand>;
 	placements: Map<string, PluginActionPlacement>;
 	topBarItems: Map<string, RegisteredTopBarItem>;
 	actionBusy: Set<string>;
@@ -285,7 +296,7 @@ export class PluginFrontendManager {
 		if (this.lives.get(life.id) === life) this.lives.delete(life.id);
 		if (life.teardown) return life.teardown;
 		life.controller.abort();
-		life.views.clear(); life.sidePanels.clear(); life.actions.clear(); life.placements.clear(); life.topBarItems.clear(); life.actionBusy.clear(); life.settings = undefined;
+		life.views.clear(); life.sidePanels.clear(); life.actions.clear(); life.slashCommands.clear(); life.placements.clear(); life.topBarItems.clear(); life.actionBusy.clear(); life.settings = undefined;
 		life.selectionActions.clear(); life.selectionBusy.clear();
 		life.codeBlocks.clear(); life.toolRenderers.clear(); life.questionRenderers.clear(); life.problemRenderers.clear(); life.submissionInterceptors.clear();
 		life.notifications.clear(); life.events.clear(); life.resyncs.clear();
@@ -358,7 +369,7 @@ export class PluginFrontendManager {
 			const life: Lifecycle = {
 				id: info.id, revision: info.revision, controller: new AbortController(), cleanups: new Set(),
 				activation: Promise.resolve(), tasks: new Set(),
-				views: new Map(), sidePanels: new Map(), actions: new Map(), shortcuts: new Map(), placements: new Map(), topBarItems: new Map(), actionBusy: new Set(),
+				views: new Map(), sidePanels: new Map(), actions: new Map(), shortcuts: new Map(), slashCommands: new Map(), placements: new Map(), topBarItems: new Map(), actionBusy: new Set(),
 				selectionActions: new Map(), selectionBusy: new Set(), codeBlocks: new Map(), toolRenderers: new Map(), questionRenderers: new Map(), problemRenderers: new Map(), submissionInterceptors: new Map(),
 				notifications: new Set(), events: new Set(), resyncs: new Set(), phase: "loading",
 			};
@@ -397,7 +408,16 @@ export class PluginFrontendManager {
 			return () => {
 				if (!registered) return;
 				registered = false;
-				if (map.get(item.id) === item) { map.delete(item.id); if (callback === "run") life.shortcuts.delete(item.id); this.publish(); }
+				if (map.get(item.id) === item) {
+					map.delete(item.id);
+					if (callback === "run") {
+						life.shortcuts.delete(item.id);
+						for (const [name, command] of life.slashCommands) {
+							if (command.action === item) life.slashCommands.delete(name);
+						}
+					}
+					this.publish();
+				}
 			};
 		};
 		const rejectRenderer = (text: string): never => {
@@ -514,6 +534,7 @@ export class PluginFrontendManager {
 				};
 			},
 			registerAction: action => register(life.actions, action, "run"),
+			registerSlashCommand: command => this.registerSlashCommand(life, command),
 			placeAction: placement => {
 				if (!this.current(life)) return () => {};
 				if (!placement || typeof placement.id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(placement.id)) throw new Error("Plugin placement id must be a route-safe string");
@@ -801,6 +822,52 @@ export class PluginFrontendManager {
 		}
 	}
 	/** Route-keyed readers cannot expose retained/hidden pages or stale cleanup. */
+	private registerSlashCommand(life: Lifecycle, definition: PluginSlashCommand): () => void {
+		if (!this.current(life)) return () => {};
+		if (!definition || typeof definition.name !== "string" || !/^[a-z]{1,32}$/.test(definition.name) ||
+			!Array.isArray(definition.sessions) || !definition.sessions.length ||
+			definition.sessions.some(kind => kind !== "teaching" && kind !== "practice")) {
+			throw new Error("Plugin slash commands need a lowercase name and explicit teaching or practice targets");
+		}
+		const { name } = definition;
+		if (HOST_SLASH_COMMANDS.has(name)) throw new Error(`Slash command /${name} is reserved by the host`);
+		if (life.slashCommands.has(name)) throw new Error(`Duplicate plugin slash command /${name}`);
+		const action = life.actions.get(definition.actionId);
+		if (!action) throw new Error("A slash command must reference an action already registered by this plugin");
+		const command = Object.freeze({ pluginId: life.id, name, action, sessions: Object.freeze([...new Set(definition.sessions)]) });
+		life.slashCommands.set(name, command);
+		this.publish();
+		return () => {
+			if (life.slashCommands.get(name) !== command) return;
+			life.slashCommands.delete(name);
+			this.publish();
+		};
+	}
+	slashCommandsFor(kind: SlashActionContext["kind"]): readonly RegisteredPluginSlashCommand[] {
+		const candidates = new Map<string, RegisteredPluginSlashCommand | null>();
+		for (const life of this.lives.values()) {
+			if (life.phase !== "active" || !this.current(life)) continue;
+			for (const command of life.slashCommands.values()) {
+				if (!command.sessions.includes(kind)) continue;
+				// Ambiguous aliases never pick a plugin based on activation timing.
+				candidates.set(command.name, candidates.has(command.name) ? null : command);
+			}
+		}
+		return [...candidates.values()].filter((command): command is RegisteredPluginSlashCommand => command !== null)
+			.sort((a, b) => a.name < b.name ? -1 : a.name === b.name ? 0 : 1);
+	}
+	tryRunSlashCommand(command: RegisteredPluginSlashCommand, readContext: () => SlashActionContext | undefined, consume: () => boolean): boolean {
+		let kind: SlashActionContext["kind"] | undefined;
+		const isCurrent = () => kind !== undefined && this.slashCommandsFor(kind).includes(command);
+		return this.startAction(command.pluginId, command.action, () => {
+			const context = readContext();
+			if (!context || context.surface !== "session" || context.placement !== "slash-command") return;
+			kind = context.kind;
+			if (!isCurrent()) return;
+			void context.view; // Freeze the same actual view before consuming the editor token.
+			return context;
+		}, () => isCurrent() && consume()) !== undefined;
+	}
 	registerShortcutPage(pathname: string, read: () => PluginPageActionContext | undefined) {
 		const entry = { read };
 		this.shortcutPages.set(pathname, entry);
@@ -821,12 +888,14 @@ export class PluginFrontendManager {
 	tryRunAction(id: string, action: PluginAction, context: () => PluginActionContext | undefined): boolean {
 		return this.startAction(id, action, context) !== undefined;
 	}
-	private startAction(id: string, action: PluginAction, context: PluginActionContext | (() => PluginActionContext | undefined)): Promise<void> | undefined {
+	private startAction(id: string, action: PluginAction, context: PluginActionContext | (() => PluginActionContext | undefined),
+		beforeRun?: () => boolean): Promise<void> | undefined {
 		const life = this.lives.get(id);
 		if (!life || !this.current(life) || life.actions.get(action.id) !== action || life.actionBusy.has(action.id)) return;
 		try {
 			const captured = typeof context === "function" ? context() : context;
 			if (!captured || (typeof action.disabled === "function" ? action.disabled(captured) : action.disabled)) return;
+			if (beforeRun && !beforeRun()) return;
 			life.actionBusy.add(action.id);
 			return (async () => {
 				try { this.publish(); await action.run(captured); }

@@ -99,6 +99,7 @@ import { CitationCommentPopover } from "@/components/citation-comment-popover";
 import { revealCitationSource } from "@/components/citation-source";
 import { createSideQuestionActions, SideThreadBody, SideThreadPanel, SideThreadPopover } from "@/components/side-thread";
 import { useSideThread, type SideThreadOpenArgs } from "@/components/use-side-thread";
+import { SlashCommandsProvider, type SlashCommand } from "./slash-commands";
 import { useRouter } from "next/navigation";
 import { PracticeDock } from "@/components/practice-dock";
 import { PluginProblemDockContent, type PluginProblemDockProps } from "./plugin-problem-dock";
@@ -108,7 +109,7 @@ import { readPluginProblemSubmission, pluginProblemById } from "@/src/core";
 import { ThinkingCard, ProblemCard, type PracticeThinkingData } from "@/components/practice-cards";
 import { GraphContextCard, type GraphContextData } from "@/components/graph-context-card";
 import { TopBar } from "@/components/top-bar";
-import { PluginSessionTopBarActions } from "@/components/plugin-chrome";
+import { PluginSessionTopBarActions, pluginActionDisabled } from "@/components/plugin-chrome";
 import { usePluginShortcutPage } from "@/components/plugin-shortcuts";
 import { createPluginSessionActionContext, type PluginPageActionContext, type PluginSessionViewInput } from "@/src/core";
 import type { SessionInputViewReader, SessionViewTargets, NativeQuestionViewState, ViewReaderRef } from "./session-view-readers";
@@ -1833,7 +1834,9 @@ export function Chat({
 		if (current && current.type !== "text" && expected && occurrence && pluginQuestionOccurrenceKey(expected) === pluginQuestionOccurrenceKey(occurrence)) return current;
 		return { type: "unavailable", ...(expected ? { occurrence: expected } : {}), expanded: false, revealed: false };
 	};
-	const actionContext = () => surfaceTarget ? createPluginSessionActionContext({ placement: "top-bar", surface: "session", sessionId: chatId, kind: kind === "practice" ? "practice" : "teaching", surfaceTarget }, () => {
+	const sessionKind = kind === "practice" ? "practice" : "teaching";
+	const actionContextFor = <Placement extends "top-bar" | "slash-command">(placement: Placement) => surfaceTarget
+		? createPluginSessionActionContext({ placement, surface: "session", sessionId: chatId, kind: sessionKind, surfaceTarget }, () => {
 		if (!submissionMounted.current || submissionLive.current.surfaceTarget !== surfaceTarget) throw new Error("This session view is no longer active.");
 		return {
 			sessionId: chatId, kind: kind === "practice" ? "practice" : "teaching", title: titleText,
@@ -1843,8 +1846,10 @@ export function Chat({
 			input: readViewInput(),
 		};
 	}) : undefined;
+	const actionContext = () => actionContextFor("top-bar");
+	const actionViewIsLive = () => submissionMounted.current && surfaceTarget && submissionLive.current.surfaceTarget === surfaceTarget && findSurfaceBoundary(surfaceTarget);
 	const captureActionContext = () => {
-		if (!submissionMounted.current || !surfaceTarget || !findSurfaceBoundary(surfaceTarget)) return;
+		if (!actionViewIsLive()) return;
 		const captured = actionContext();
 		if (captured) void captured.view; // Detach once at invocation, not after plugin awaits.
 		return captured;
@@ -1931,7 +1936,54 @@ export function Chat({
 		});
 	};
 
+	const slashSideSource = pending?.messageId ?? pendingPlugin?.occurrence.messageId ?? unreadablePlugin?.occurrence.messageId ?? activeProblemOccurrence?.messageId;
+	const slashSideSegment = slashSideSource ? sideSegmentId(nativeMessages, slashSideSource) : sideThread.currentSegmentId;
+	const openSlashSide = () => {
+		const origin = document.activeElement;
+		openSideThread({ anchor: { kind: "composer" }, sourceMessageId: slashSideSource });
+		// A newly mounted thread takes focus itself. The same thread stays mounted.
+		if (sideThread.state?.segmentId !== slashSideSegment) return;
+		const navigation = sideNavigation.current;
+		requestAnimationFrame(() => {
+			const scope = sideThread.state?.mode === "panel" ? rightPanelRef.current : sessionFindScopeRef.current;
+			const input = scope?.querySelector<HTMLTextAreaElement>('[data-testid="side-thread-input"]');
+			if (input && sideNavigation.current === navigation && document.activeElement === origin && isInteractionScopeEligible(input, controller)) input.focus({ preventScroll: true });
+		});
+	};
+	const sessionActionUnavailable = recording.active ? "Finish dictation first."
+		: submissionRunner.occupied ? "Wait for the current submission to finish."
+		: reconciliation !== "ready" || compacting ? "The session is temporarily unavailable." : undefined;
+	const nextUnavailable = sessionActionUnavailable ?? (!nextReady || !sendAllowed ? "Available between practice problems."
+		: pendingTextInput || composerClipboard.images.length ? "Send or remove the staged input first." : undefined);
+	const slashCommands: SlashCommand[] = [
+		{ id: "plan", description: "Open the session plan", disabled: !planTree, disabledReason: !planTree ? "No session plan yet." : undefined, run: () => setPlanOpen(true) },
+		{ id: "side", description: "Open a side conversation", disabled: !slashSideSegment, disabledReason: !slashSideSegment ? "No current step for a side conversation." : undefined,
+			run: () => openSlashSide() },
+		{ id: "next", description: "Start the next practice problem", disabled: !!nextUnavailable, disabledReason: nextUnavailable,
+			run: () => { if (!textRef.current.trim()) sendNext(); } },
+	];
+	const pluginSlashCommands: SlashCommand[] = pluginManager && surfaceTarget && openingDraftRef.current === null
+		? pluginManager.slashCommandsFor(sessionKind).map(command => {
+			const actionBusy = pluginSnapshot.plugins.find(plugin => plugin.info.id === command.pluginId)?.actionBusy.includes(command.action.id);
+			return {
+				id: command.name,
+				description: command.action.name,
+				disabled: !!sessionActionUnavailable || actionBusy,
+				disabledReason: sessionActionUnavailable,
+				disabledWhen: () => {
+					const context = actionContextFor("slash-command");
+					return !context || pluginActionDisabled(command.action, context);
+				},
+				invoke: consume => {
+					void pluginManager.tryRunSlashCommand(command, () => !sessionActionUnavailable && actionViewIsLive()
+						? actionContextFor("slash-command") : undefined, consume);
+				},
+			};
+		})
+		: [];
+
 	return (
+		<SlashCommandsProvider commands={surfaceTarget ? slashCommands : []}>
 		<ChatActionsContext.Provider
 			value={{
 				chatId,
@@ -2364,6 +2416,7 @@ export function Chat({
 						)
 					}
 					composer={
+						<SlashCommandsProvider commands={surfaceTarget ? [...slashCommands, ...pluginSlashCommands] : []}>
 						<ChatSessionComposer
 							// Stop aborts ANY in-flight turn (stream-reattach wave): the
 							// square renders while a reattached/wake turn runs too — the
@@ -2388,6 +2441,7 @@ export function Chat({
 							onNext={sendNext}
 							placeholder={nextReady ? "Ask anything, or press Enter for the next one." : undefined}
 						/>
+						</SlashCommandsProvider>
 					}
 					onSubmitAnswer={(output) => {
 						if (!pending) return;
@@ -2506,6 +2560,7 @@ export function Chat({
 			}}
 		/>
 		</ChatActionsContext.Provider>
+		</SlashCommandsProvider>
 	);
 }
 
