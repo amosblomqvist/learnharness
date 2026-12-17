@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { MenuShell } from "@/components/menu-shell";
 import { DeleteFolderDialog, DeleteSessionDialog, folderDeleteCopy, type DeleteDialogCopy } from "@/components/delete-session-dialog";
+import { clearOpeningPrompt } from "@/components/opening-prompt";
 import type { ChatDeleteMode, ThemeMode } from "@/src/core";
 import { DumbbellIcon, FolderPlusIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon } from "lucide-react";
 import { ActivitySection } from "@/components/activity-dock";
@@ -62,7 +63,8 @@ const STORAGE_KEY = "lh:sidebar-open";
 import type { ChatGPTControlBridge, NativeSubscriptionControlBridge } from "@/src/core";
 import type { UpdateState } from "@/components/settings/update-settings.tsx";
 import { FilePathDropZone } from "@/components/file-path-drop-zone";
-const SIDEBAR_AUTOCLOSE = 928;
+import type { DesktopUIPreferences } from "@/components/ui-preferences";
+export const SIDEBAR_AUTOCLOSE = 928;
 
 // Module scope, guarded for SSR (the server has no navigator).
 const IS_ELECTRON = typeof navigator !== "undefined" && navigator.userAgent.includes("Electron");
@@ -79,12 +81,15 @@ declare global {
 			chooseAttachmentFolder?: () => Promise<string | null>;
 			/** Open only the app-owned community plugins directory. */
 			openPluginsFolder?: () => Promise<void>;
+			/** Host-owned device UI preferences. Not a plugin API. */
+			uiPreferences?: DesktopUIPreferences;
 			/** External Next desktop-dev uses the server's web connections. */
 			subscriptionTransport?: "desktop" | "web";
 			openSubscriptionBrowser?: (action: string) => Promise<void>;
 			chatgpt?: ChatGPTControlBridge;
 			subscriptions?: NativeSubscriptionControlBridge;
-			expandWindow: () => void;
+			/** Optional minimum viewport width in CSS pixels; no argument keeps the sidebar behavior. */
+			expandWindow: (minimumCssWidth?: number) => void;
 			/** Native chrome follows the active theme (theme wave): main sets
 			 *  themeSource and repaints the window background / overlay. */
 			setAppearance?: (a: { mode: ThemeMode; background: string }) => void;
@@ -104,8 +109,9 @@ declare global {
 	}
 }
 
-const SidebarContext = createContext<{ open: boolean; toggle: () => void }>({
+const SidebarContext = createContext<{ open: boolean; requestedOpen: boolean; toggle: () => void }>({
 	open: false,
+	requestedOpen: false,
 	toggle: () => {},
 });
 
@@ -201,11 +207,21 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 	}, [toggle]);
 
 	return (
-		<SidebarContext.Provider value={{ open: open && !narrow, toggle }}>
+		<SidebarContext.Provider value={{ open: open && !narrow, requestedOpen: open, toggle }}>
 			{/* transitions gated on mount: no slide-in flash on page load */}
 			<div className={cn("flex h-dvh", mounted && "[&_.sidebar-motion]:transition-[width,margin,opacity]")}>{children}</div>
 		</SidebarContext.Provider>
 	);
+}
+
+const sidebarToggleFootprint = (open: boolean) => cn("sidebar-motion h-9 shrink-0 duration-200",
+	open ? "w-0 -mr-3" : "w-9 mr-0 lh-closed-toggle");
+
+/** Reserve the toggle's animated width and native traffic-light gutter
+ * in a separate paint layer without adding a second control or drag mask. */
+export function SidebarToggleSpacer() {
+	const { open } = useSidebar();
+	return <span aria-hidden="true" className={sidebarToggleFootprint(open)} />;
 }
 
 /** Hamburger for page headers — only visible when the sidebar is closed.
@@ -223,12 +239,7 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 export function SidebarToggle() {
 	const { open, toggle } = useSidebar();
 	return (
-		<span
-			className={cn(
-				"sidebar-motion lh-no-drag relative flex h-9 shrink-0 overflow-hidden duration-200",
-				open ? "w-0 -mr-3" : "w-9 mr-0 lh-closed-toggle",
-			)}
-		>
+		<span className={cn(sidebarToggleFootprint(open), "lh-no-drag relative flex overflow-hidden")}>
 			<Hint label="Open sidebar" action="toggle-sidebar">
 			<Button
 				variant="ghost"
@@ -653,6 +664,7 @@ function SessionsSidebar() {
 	// the status poll can't see — no run ever transitions some→none).
 	const onDeleted = useCallback(
 		(id: string, _mode: ChatDeleteMode, graphRevision: number) => {
+			clearOpeningPrompt(id);
 			setDeleting(null);
 			setChats((prev) => (prev ? prev.filter((c) => c.id !== id) : prev));
 			if (pathname === `/chat/${id}`) router.push("/");
@@ -718,6 +730,7 @@ function SessionsSidebar() {
 	const onFolderDeleted = useCallback(({ deletedChatIds, graphRevision }: { deletedChatIds: string[]; graphRevision: number }) => {
 		setDeletingFolder(null);
 		const gone = new Set(deletedChatIds);
+		for (const id of gone) clearOpeningPrompt(id);
 		setChats((prev) => (prev ? prev.filter((c) => !gone.has(c.id)) : prev));
 		const openId = pathname.startsWith("/chat/") ? pathname.slice("/chat/".length) : null;
 		if (openId !== null && gone.has(openId)) router.push("/");
@@ -1011,7 +1024,10 @@ function SessionsSidebar() {
 				    highlights run to the edge; it shows while scrolling/hovering. */}
 				<OverlayScrollArea scrollRef={listRef} data-testid="session-list" className="flex flex-col" {...folderDrop.containerProps}>
 					{(creatingFolder?.parentId === null || (rows !== null && rows.length > 0)) && (
-						<div data-testid="session-rows">
+						// isolate: the folder rules sit at z-10 above the rows; keep that
+						// inside this list so they don't paint over a floating side question
+						// dragged over the sidebar.
+						<div data-testid="session-rows" className="isolate">
 							{creatingFolder?.parentId === null && (
 								<NewFolderRow depth={0} compact={compactSessionList} onDone={() => setCreatingFolder(null)}
 									onCreate={(name) => changeFolders({ action: "create-folder", name, parentId: null })} />

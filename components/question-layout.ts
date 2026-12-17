@@ -5,8 +5,8 @@
  * the bottom region may widen beyond the default composer width:
  *
  * - STACKED (every native question): the card is the larger of the default
- *   width and its widest content that cannot wrap (code lines, display math,
- *   long words), capped at the transcript width.
+ *   width and its widest content that cannot or should not wrap (code,
+ *   math, long words), capped at the transcript width.
  * - TWO COLUMNS (questions with options only): question on the left,
  *   options + confidence on the right, "Your thinking" full width below.
  *   Trigger: at the default stacked width the question part is at least as
@@ -368,18 +368,23 @@ export function createQuestionProbe(parts: QuestionParts, host: HTMLElement = pa
 		}
 		return over;
 	};
-	/** The narrowest width (≥ start) at which nothing overflows. Overflow
-	 *  that does not shrink when widened is not width-dependent; ignore it.
-	 *  Any overflow counts — even under a pixel it shows a scrollbar — and
-	 *  the result carries 1px of slack: scrollWidth/clientWidth are rounded
-	 *  integers, the content's real width is fractional (more so at 2x). */
+	/** The narrowest width (≥ start) at which nothing overflows. Keep inline
+	 *  code and math unwrapped just for this scan so the card still prefers
+	 *  to widen before wrapping. Heights must use the live wrapping policy.
+	 *  Ignore overflow that does not shrink when widened. Allow 1px of slack
+	 *  because scrollWidth/clientWidth round fractional widths. */
 	const unbreakable = (box: HTMLElement, start: number) => {
-		const o1 = overflowAt(box, start);
-		if (o1 <= 0) return start;
-		const w2 = Math.ceil(start + o1) + 1;
-		const o2 = overflowAt(box, w2);
-		if (o2 <= 0) return w2;
-		return o2 < o1 ? Math.ceil(w2 + o2) + 1 : start;
+		box.dataset.questionMeasureUnwrapped = "";
+		try {
+			const o1 = overflowAt(box, start);
+			if (o1 <= 0) return start;
+			const w2 = Math.ceil(start + o1) + 1;
+			const o2 = overflowAt(box, w2);
+			if (o2 <= 0) return w2;
+			return o2 < o1 ? Math.ceil(w2 + o2) + 1 : start;
+		} finally {
+			delete box.dataset.questionMeasureUnwrapped;
+		}
 	};
 	/** Natural width of diagrams and images, plus the column's own
 	 *  horizontal padding/border. Read from the LIVE part (clones of images

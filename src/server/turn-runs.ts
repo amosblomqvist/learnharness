@@ -31,9 +31,16 @@
 
 import type { PiTurnHandle } from "./pi/ui-stream.ts";
 
+export interface NativeSettlementFailure {
+	messageId: string;
+	errorMessage: string;
+	/** Only a still-dangling pose loses answer authority. */
+	pose: boolean;
+}
+
 interface LhTurnRunsGlobal {
 	__lhTurnRuns?: Map<string, PiTurnHandle>;
-	__lhTurnFailures?: Map<string, string>;
+	__lhTurnFailures?: Map<string, { errorText: string; native?: readonly NativeSettlementFailure[] }>;
 }
 
 function runs(): Map<string, PiTurnHandle> {
@@ -43,17 +50,21 @@ function runs(): Map<string, PiTurnHandle> {
 
 /** One small, transient notice per failed session. Never stores messages.
  * Cleared on the next accepted begin, session deletion, or process exit. */
-function failures(): Map<string, string> {
+function failures(): NonNullable<LhTurnRunsGlobal["__lhTurnFailures"]> {
 	const g = globalThis as typeof globalThis & LhTurnRunsGlobal;
-	return (g.__lhTurnFailures ??= new Map<string, string>());
+	return (g.__lhTurnFailures ??= new Map());
 }
 
-export function rememberTurnFailure(chatId: string, errorText: string): void {
-	failures().set(chatId, errorText);
+export function rememberTurnFailure(chatId: string, errorText: string, native?: readonly NativeSettlementFailure[]): void {
+	failures().set(chatId, { errorText, native });
 }
 
 export function turnFailure(chatId: string): string | undefined {
-	return failures().get(chatId);
+	return failures().get(chatId)?.errorText;
+}
+
+export function nativeTurnFailure(chatId: string): readonly NativeSettlementFailure[] | undefined {
+	return failures().get(chatId)?.native;
 }
 
 export function clearTurnFailure(chatId: string): void {
