@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { parseHTML } from "linkedom";
 import { createQuestionEditorLease, controlledPluginAnswer } from "../components/plugin-question-editor.ts";
 import { capturePluginQuestionKey, ownPluginQuestionKeys, pluginQuestionKeySuppressed } from "../components/plugin-question-keys.ts";
 import { SessionModel } from "../components/session-core.ts";
@@ -172,7 +173,9 @@ describe("bounded plugin question frontend", () => {
 		manager.reconcile([info("one"), info("two")]); await tick();
 		const registrations = manager.getSnapshot().questionRenderers!; assert.equal(registrations.length, 2);
 		assert.deepEqual(registrations.map(r => r.pluginId), ["one", "two"]);
-		registrations[0]!.renderer.mountAnswerEditor({} as HTMLElement, props());
+		const { document } = parseHTML("<html><body></body></html>");
+		const container = document.body.appendChild(document.createElement("div"));
+		registrations[0]!.renderer.mountAnswerEditor(container, props());
 		manager.reconcile([info("two")]); assert.equal(manager.getSnapshot().questionRenderers!.length, 1); manager.dispose();
 	});
 });

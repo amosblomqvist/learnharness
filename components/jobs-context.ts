@@ -16,3 +16,16 @@ import type { JobRecord } from "@/src/core";
  * to the composition root and the cards became pure renderers of this data.
  */
 export const JobsContext = createContext<JobRecord[]>([]);
+
+const pluginCallsBySnapshot = new WeakMap<readonly JobRecord[], ReadonlySet<string>>();
+
+/** Chat and its tool renderers read the same immutable jobs snapshot. Index
+ * it lazily once, so an ACK never has to scan the feed to draw its card. */
+export function pluginJobCallIds(jobs: readonly JobRecord[]): ReadonlySet<string> {
+	const cached = pluginCallsBySnapshot.get(jobs);
+	if (cached) return cached;
+	const callIds = new Set<string>();
+	for (const job of jobs) if (job.kind === "plugin") callIds.add(job.toolCallId);
+	pluginCallsBySnapshot.set(jobs, callIds);
+	return callIds;
+}

@@ -2,6 +2,7 @@ import type { LucideIcon } from "lucide-react";
 import type { PluginSelection, PluginSurfaceTarget } from "@/src/core";
 import type { FrontendPlugin, PluginFrontendManager, SelectionActionAvailability } from "./plugin-manager";
 import { findCurrentSurfaceBoundary, findSurfaceBoundary } from "./plugin-surface-targets";
+import { selectionToMarkdown } from "./selection-markdown";
 import type { CapturedSelection } from "./selection-text";
 
 /** The single host toolbar entry. Only native adapters receive a live range;
@@ -11,6 +12,7 @@ export interface SelectionAction {
 	name: string;
 	ariaLabel?: string;
 	icon?: LucideIcon | string;
+	pluginIcon?: string;
 	availability(capture: CapturedSelection): SelectionActionAvailability | null;
 	/** Synchronous admission. True dismisses the matching selection. */
 	invoke(capture: CapturedSelection): boolean;
@@ -57,14 +59,19 @@ export function selectionActionsFor(core: readonly SelectionAction[], plugins: r
 		return plugin.selectionActions.map(registration => {
 			const { action, key } = registration;
 			return {
-				key, name: action.name, ariaLabel: action.ariaLabel, icon: action.icon,
+				key, name: action.name, ariaLabel: action.ariaLabel, icon: action.icon, pluginIcon: plugin.info.manifest?.icon,
 				availability(capture: CapturedSelection) {
 					const selection = pageSelection(capture, page);
 					return selection ? manager.selectionActionAvailability(plugin.info.id, registration, selection) : null;
 				},
 				invoke(capture: CapturedSelection) {
 					const selection = pageSelection(capture, page);
-					return !!selection && manager.tryRunSelectionAction(plugin.info.id, registration, selection);
+					if (!selection) return false;
+					return manager.tryRunSelectionAction(plugin.info.id, registration, selection, () => {
+						const boundary = findSurfaceBoundary(selection.surfaceTarget);
+						return boundary && boundary.body.contains(capture.viewport) && findCurrentSurfaceBoundary(boundary.body.ownerDocument) === boundary
+							? selectionToMarkdown(capture) : undefined;
+					});
 				},
 			};
 		});

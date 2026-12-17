@@ -70,8 +70,11 @@ Code/data locations are explicit:
 | Core writable records | `<learning data>/core-plugin-data/<id>/` |
 | Community code | `<learning data>/plugins/<id>/dist/manifest.json` and built assets |
 | Community writable records | `<learning data>/plugins/<id>/data/` |
+| Pending community update, host-owned | `<learning data>/plugin-updates/<id>.pending` (bounded metadata and verified ZIP) |
+| Automatic update opt-ins | `automaticUpdates` in `<learning data>/plugins-state.json` (plugin ID and attested repository only) |
+| Terminal community-update result, host-owned | `<learning data>/plugin-updates/<id>.failed` (installed attestation and failed version/SHA only) |
 
-`core-plugins.json` selects Flashcards, Coding Questions, Drawing Pad and Rich Code Blocks.
+`core-plugins.json` selects Flashcards, Coding Questions, Drawing Pad, Rich Code Blocks and Session Notes.
 `plugins:build-core` builds/stages those packages, assets and licenses before supported
 web/desktop dev and production builds. UI Showcase stays a developer example. Staging
 validates before replacing old generated output; failed builds preserve the previous
@@ -90,12 +93,13 @@ Electron sets `LH_DATA_DIR` to `<Electron userData>/data`; on macOS this is
 repository `data/`. Backend activation and disabled-package task recovery use the same
 origin-aware writable path resolver; neither falls back to old community copies of core
 data. Recovery never executes plugin code or creates missing data directories.
-Catalog staging folders (`.catalog-stage-*`) are excluded from recovery and discovery;
-retain crash-leftover contents for manual recovery.
+Catalog staging folders (`.catalog-stage-*`) are excluded from plugin discovery and
+plugin task recovery. Before either runs, catalog publication recovery can use a
+recognized interrupted update's `old-dist` to restore the state-attested build.
 
 Refresh discovers manual folders/first builds; admitted code changes require a server
 restart. There is no hot replacement, separate development registration, runtime npm
-installation, root-manifest fallback or automatic community updater. Build cleanup must
+installation or root-manifest fallback. Build cleanup must
 never reach sibling data or follow symlinked/misplaced data inside build output.
 
 The website repository owns the public community catalog and its pinned release metadata.
@@ -114,10 +118,80 @@ and publication.
 Browse chooses the highest compatible listed release and refetches the catalog before
 installing. It verifies the pinned public GitHub ZIP against its SHA-256, package
 identity, manifest compatibility and built layout; see the package convention in
-[plugin-authoring.md](plugin-authoring.md). Install leaves the plugin off; updating
+[Get your plugin discovered](plugin-authoring.md#get-your-plugin-discovered). Install leaves the plugin off; updating
 requires a disabled, unchanged catalog build from the same repository, and requires
 restart before explicit Enable. Delisting affects later catalog installs, not existing
 local builds. There is no offline install fallback.
+
+In a plugin’s own Settings, **Update now** is available for enabled or disabled
+community plugins whose installed `dist/` still matches the host’s catalog
+attestation. The host checks a fresh compatible release, downloads and verifies the
+requested SHA, and atomically stages one ZIP per plugin without replacing or loading
+code. A newer manual request may replace the staged ZIP after it verifies. The app
+never restarts itself. A subsequent permitted cold start compares a single fresh
+catalog against the exact staged repository, ID, version and SHA (even if a newer
+release is also listed). Before fetching or holding any activation, it checks that
+pending updates still match the installed attested builds; a local edit or Browse
+replacement makes a stage stale. It rechecks the attestation and ZIP before replacing
+`dist/`, retaining the saved enable choice and `data/`. Startup revalidation never
+re-downloads a pending ZIP. An unavailable catalog leaves eligible updates pending.
+A catalog refusal or failed verification/publication discards the failed stage.
+
+**Automatic updates** is off by default and available for the same attested builds,
+independently of whether a plugin is enabled. The process-wide host runs one initial
+pass after cold-start apply decisions settle, then no more than one pass per 24 hours
+while it stays up. Restricted mode suppresses the pass and defers the initial one
+until Community plugins are allowed. A pass shares one fresh catalog among eligible
+opt-ins and uses the same verifier and staging path as **Update now**. It never
+replaces an already-pending ZIP. Turning the opt-in off cancels unpublished automatic
+work, including during downloads, but does not touch any published stage or manual
+request. Changing that preference does not trigger an extra pass. Uninstall clears it.
+
+On a terminal failure with a proved installed/target binding, the host records only
+that binding and the failed version and SHA. Automatic selection excludes that
+version (including re-pins) for that installed attestation, not other compatible
+versions newer than installed. A strictly newer target clears the result after
+successful staging; a new terminal outcome replaces it. A successful apply changes
+the installed attestation. Uninstall or an admitted manual **Update now** clears
+the result; Update now resets it before the download. An offline or transient
+transfer failure does not itself write or clear a result.
+If the host exits after saving a terminal result but before removing its failed ZIP,
+a permitted start recognizes that exact artifact without a fetch. A failed manual
+replacement does not invalidate an already-ready ZIP.
+
+Before task recovery and plugin discovery, the host checks for an interrupted
+Settings or disabled-only Browse update. It keeps a live build that matches saved
+attestation, or restores a proved old build if publication left no live `dist/`.
+If the old backup matches saved attestation and the live build exactly matches the
+verified pending ZIP (Settings) or the retained candidate (Browse), a permitted cold
+start finishes the original state commit locally, without another download or catalog
+request. In Restricted mode the host can roll back a proved swap but never finishes
+an update, contacts the catalog or changes pending bytes. If the host can prove it
+rolled back the staged Settings update, it discards that stage and reports the
+interruption once permitted. After settlement, the host retires the identified
+rollback stage as a unit so the abandoned candidate cannot block a later reinstall.
+A committed update is cleaned up without an error. Leaving Restricted can settle a
+prior rollback without applying an update.
+
+If the live build or the necessary evidence cannot be verified, the host leaves the
+build and staging files untouched, does not activate an unverified build, and blocks
+catalog updates for that plugin. Settings reports what happened when accessible.
+
+Listings can include an advisory `downloadCount`: a nonnegative safe integer
+counting release ZIP downloads, not unique installs. Missing or malformed counts
+stay unknown; zero is a measured count. Browse shows known counts on cards and
+in details. Its local A–Z / Most downloaded sort does not fetch again or persist
+across openings. Most downloaded sorts measured counts highest first (including
+zero), unknown counts last, and uses A–Z for ties. Download counts do not affect
+compatibility or installation.
+
+Browse uses the selected compatible release's optional `icon` name on its card.
+It matches the size of Installed plugin icons and sits beside the first line of
+the name, even when it wraps. The author starts at the card's left inset on its
+own line below the name. The details heading shows only the plugin name. Icons
+use the same bounded Lucide name format as the plugin manifest. Missing, invalid
+or unavailable names and listings without a compatible release use the Puzzle
+fallback. This metadata never affects package verification.
 
 A release may declare `readme: { commit, path }`, where the commit is the 40-character
 Git SHA resolved from the release tag and path is a canonical repository-relative README
@@ -140,7 +214,8 @@ these snapshots do not enable image fetching. Documentation failure never blocks
 
 Catalog Uninstall removes only the verified, unchanged build of a disabled community
 plugin. The host retains its catalog provenance and disabled choice; a directory left
-with saved data but no build is not an installed plugin. Installing the same catalog
+with saved data but no build is not an installed plugin. Successful Uninstall clears
+any pending update. Installing the same catalog
 source again publishes a new `dist/` alongside retained data, never overwriting sibling
 files. If code from the removed build was admitted in the current process, restart
 before enabling a reinstallation. Manual or locally modified builds are not removed
@@ -150,9 +225,9 @@ unavailable. Restricted mode hides Installed and Browse for this release.
 Uninstall does not remotely revoke any code and cannot undo prior
 plugin effects; these are local, single-host lifecycle operations, not filesystem
 transactions. Publication is serialized within one host, not across processes or
-editors sharing a profile. Close all hosts before manually recovering a crash-leftover
-`.catalog-stage-*/old-dist`; preserve staging contents and plugin data until the
-installed build and state are understood.
+editors sharing a profile. If an interrupted update cannot be verified, close all
+hosts before inspecting the live build and `.catalog-stage-*` folders. Keep the saved
+staging evidence and the plugin's `data/` while diagnosing the failure.
 
 Backend activation is server-owned, frontend activation window-owned, view mounts
 independently scoped. Abort and returned/registered cleanup revoke owned registrations,
@@ -170,10 +245,13 @@ a separate bounded multipart path, not that JSON bridge.
 The host owns view shells, titles, top-bar overflow and settings gear. Views mount only
 feature bodies. Registering actions/views creates no implicit navigation: placements
 explicitly target sidebar, graph or selected session/plugin-view top bars. Async action
-busy/repeat/error handling is host-owned. Each enabled plugin has its own Settings page;
-package management is split between Settings → Core plugins and Community plugins.
-Core management omits installation/trust preambles, directory, refresh and routine
-versions; community management retains them and shows reserved-ID conflicts.
+busy/repeat/error handling is host-owned. Each installed plugin has its own Settings
+page, accessible from its installed-row gear regardless of enablement. Only enabled
+plugins are in the Settings navigation or can mount author settings. The host shows
+version and, where applicable, the catalog source and update controls above author
+settings. Core and community package management remain separate. Core management
+omits installation/trust preambles, directory, refresh and routine versions;
+community management retains them and shows reserved-ID conflicts.
 
 Explicit selection-action registration is an additive placement in the native
 Cite/Ask toolbar, not a general action placement or shortcut. `selection-text.ts`
@@ -383,7 +461,7 @@ project README instructions consistent when adding a capability or source exampl
 
 ## Non-goals
 
-No sandbox/per-plugin process, automatic community updates, hot replacement,
-programmable core-data writes, generic forms/UI or raw keyboard-event framework, persistent arbitrary
+No sandbox/per-plugin process, hot replacement, programmable core-data writes,
+generic forms/UI or raw keyboard-event framework, persistent arbitrary
 editor drafts, or automatic replay/exactly-once external effects. Host infrastructure
 must not choose plugin product prompts, algorithms, defaults or deletion policy.

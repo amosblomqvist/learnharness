@@ -70,6 +70,50 @@ test("an advertised permission mode must be confirmed as default before invoking
 	await assert.rejects(selectAntigravityModel(refused.client, session, "gemini-4-neon", "low"), /did not confirm its default permission mode/);
 });
 
+test("permission mode confirmation must not change the active model", async () => {
+	const mode = { id: "mode", type: "select", currentValue: "yolo", options: [{ value: "yolo" }, { value: "default" }] };
+	const session = { ...initial, configOptions: [...initial.configOptions, mode] };
+	const confirmed = { ...mode, currentValue: "default" };
+	const { client, calls } = fixtureClient((_, params) => ({
+		configOptions: [...config("account-only-next", params.configId === "mode" ? ["low", "high"] : ["high", "low"]), confirmed],
+	}));
+	await assert.rejects(selectAntigravityModel(client, session, "gemini-4-neon", "high"), /selected model/);
+	assert.deepEqual(calls.map(({ params }) => params.configId), ["mode"], "stop before selecting effort");
+	const partial = fixtureClient(() => ({ configOptions: [confirmed] }));
+	await selectAntigravityModel(partial.client, session, "gemini-4-neon", "low");
+});
+
+test("thinking confirmation must not undo the selected model, but may omit it", async () => {
+	const { client, calls } = fixtureClient((_, params) => ({
+		configOptions: params.configId === "model"
+			? config("account-only-next", ["low", "high"])
+			: config("gemini-4-neon", ["high", "low"]),
+	}));
+	await assert.rejects(selectAntigravityModel(client, initial, "account-only-next", "high"), /selected model/);
+	assert.deepEqual(calls.map(({ params }) => params.configId), ["model", "thinking-config"]);
+	const partial = fixtureClient(() => ({ configOptions: config("gemini-4-neon", ["high", "low"]).slice(1) }));
+	await selectAntigravityModel(partial.client, initial, "gemini-4-neon", "high");
+});
+
+test("legacy permission ACKs accept omission but reject a partial active model report that differs", async () => {
+	const mode = { id: "mode", type: "select", currentValue: "yolo", options: [{ value: "yolo" }, { value: "default" }] };
+	const legacy = {
+		sessionId: "legacy",
+		models: { currentModelId: "exact-a", availableModels: [{ modelId: "exact-a" }, { modelId: "exact-b" }] },
+		configOptions: [mode],
+	};
+	for (const currentModelId of ["exact-a", "exact-b", undefined]) {
+		const { client, calls } = fixtureClient(method => method === "session/set_model" ? undefined : {
+			configOptions: [{ ...mode, currentValue: "default" }],
+			...(currentModelId === undefined ? {} : { models: { currentModelId } }),
+		});
+		const selecting = selectAntigravityModel(client, legacy, "exact-b", "high");
+		if (currentModelId === "exact-a") await assert.rejects(selecting, /selected model/);
+		else await selecting;
+		assert.deepEqual(calls.map(call => call.method), ["session/set_model", "session/set_config_option"]);
+	}
+});
+
 test("survey reads grouped model offers without inference, exposing only each model's own confirmed thinking levels", async () => {
 	assert.deepEqual(acpModelOption(initial)?.values, [
 		{ id: "gemini-4-neon", name: "Gemini Neon" }, { id: "account-only-next", name: "Account Next" }, { id: "fixed-model", name: "Fixed" },

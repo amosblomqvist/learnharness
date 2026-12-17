@@ -369,13 +369,13 @@ test("the width probe includes local inline overflow that row chrome hides, then
 	const root = document.createElement("div"); document.body.append(root);
 	const question = document.createElement("div");
 	const options = document.createElement("div");
-	options.innerHTML = '<button><span><code data-test-inline-atom>long_inline_code</code></span><kbd>1</kbd></button>';
+	options.innerHTML = '<button><span></span><span><code data-test-inline-atom>long_inline_code</code></span></button>';
 	const probe = createQuestionProbe({ root, question, options, confidence: null });
 	try {
 		const box = probe.stacked;
 		const atom = box.querySelector("[data-test-inline-atom]")!;
 		const width = () => Number.parseFloat(box.style.width);
-		const labelWidth = () => width() - 42; // Mark, hint, gaps and padding.
+		const labelWidth = () => width() - 42; // Mock the mark, gap and padding.
 		// Model a 500px span in a 478px label. Its local shortage fits inside
 		// the row's chrome, so the overall box never reports overflow.
 		Object.defineProperties(box, { clientWidth: { get: width }, scrollWidth: { get: width } });
