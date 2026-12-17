@@ -150,7 +150,7 @@ export function isSideQuestionMarker(m: LhMessage | AgentMessage | undefined): b
  *  batch: closed side threads, compaction dividers (which land between a posed
  *  question and its answer, or after a turn settles — #518), and UI-only plan
  *  blocks (which land after plan_init in a mixed plan_init + quiz batch). */
-function isNeutralTailMarker(m: LhMessage | AgentMessage | undefined): boolean {
+export function isNeutralTailMarker(m: LhMessage | AgentMessage | undefined): boolean {
 	if ((m as { role?: string } | undefined)?.role !== "custom") return false;
 	const type = (m as LhMarkerMessage).customType;
 	return type === "side-question" || type === "side-question-told" || type === "compaction" || type === "plan-block";

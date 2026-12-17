@@ -64,6 +64,7 @@ import {
 	buildSubagentSteer,
 	isSubagentFailure,
 	steerDelivered,
+	type DispatchJobStatus,
 	type JobRecord,
 	type SteerMessage,
 } from "../core/contracts.ts";
@@ -830,7 +831,17 @@ function restoreProbeHandoff(chatId: string, messages: LhMessage[], ignoreFailed
 	return entry;
 }
 
-/** The /api/jobs entry: job list for the client poll (+ lazy recovery). */
+/** Seed the transcript on page load without starting jobs or replaying deliveries.
+ * Results and worker inputs don't belong in the page payload: the transcript
+ * already has its own persisted result markers. */
+export function readDispatchJobStatuses(chatId: string): DispatchJobStatus[] {
+	return stores.jobStore.listJobs(chatId).map(({ id, kind, toolCallId, status, activity, createdAt, error, plugin }) => ({
+		id, kind, toolCallId, status, activity, createdAt, error,
+		plugin: plugin ? { label: plugin.label, toolName: plugin.toolName } : undefined,
+	}));
+}
+
+/** The /api/jobs entry: job list for the client feed (+ lazy recovery). */
 export function listJobs(chatId: string): JobRecord[] {
 	if (!isTurnRunning(chatId) && !state().failedHandoffs.has(chatId)) {
 		const record = stores.chatStore.getChat(chatId);

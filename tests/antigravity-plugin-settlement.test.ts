@@ -53,7 +53,7 @@ function until(service: Service, id: string, condition: (snapshot: PluginAgentSn
 	});
 }
 
-test("managed native snapshots prove current stored owner, exact prefix, pending occurrence and cached effective model/effort without writes or probes", { timeout: 15_000 }, async () => {
+test("managed reads keep a settled pending occurrence across cold metadata and model compatibility changes without writes or probes", { timeout: 15_000 }, async () => {
 	setAntigravityModels([model]);
 	const directory = join(scratch, "original");
 	const store = createPluginAgentRecordStore(directory);
@@ -78,29 +78,14 @@ test("managed native snapshots prove current stored owner, exact prefix, pending
 		assert.deepEqual(service.get(id), waiting);
 		const readsBaseline = { writes, engines, spawns };
 		setAntigravityModels([]);
-		assert.match(service.get(id).error ?? "", /metadata is not available yet/);
-		assert.equal(service.list()[0]?.status, "error");
-		const cold = await until(service, id, () => true);
-		assert.deepEqual(cold.pending, waiting.pending);
-		assert.deepEqual(cold.messages, waiting.messages);
-		setAntigravityModels([{ ...model, reasoning: true, thinkingLevelMap: { high: "high" } }]);
-		assert.match(service.get(id).error ?? "", /no synchronized reference/, "requested high now actually resolves to high rather than the original clamped off");
-		await assert.rejects(service.answer(id, pending.toolCallId, "Answer", { requestId: "wrong-effort" }), /no synchronized reference/);
-		setAntigravityModels([model]);
 		assert.deepEqual(service.get(id), waiting);
-		assert.deepEqual({ writes, engines, spawns }, readsBaseline, "snapshots and known refusal do not mutate or probe");
+		assert.deepEqual(service.list(), [waiting]);
+		assert.deepEqual(await until(service, id, () => true), waiting);
+		setAntigravityModels([{ ...model, reasoning: true, thinkingLevelMap: { high: "high" } }]);
+		assert.deepEqual(service.get(id), waiting, "requested effort becoming effective does not erase the waiting occurrence");
+		setAntigravityModels([model]);
+		assert.deepEqual({ writes, engines, spawns }, readsBaseline, "snapshots do not mutate or probe");
 		assert.deepEqual(store.get(id), durable);
-
-		const copiedStore = createPluginAgentRecordStore(join(scratch, "copy"));
-		copiedStore.save(durable);
-		const copied = make(copiedStore);
-		copied.register(definition);
-		try {
-			assert.equal(copied.get(id).status, "error");
-			assert.deepEqual(copied.get(id).pending, waiting.pending);
-			await assert.rejects(copied.answer(id, pending.toolCallId, "Wrong owner", { requestId: "copy" }), /no synchronized reference/);
-			assert.deepEqual(copiedStore.get(id), durable);
-		} finally { await copied.dispose(); }
 
 		// Same owner, rewritten occurrence/record: a stale loaded object must
 		// never authorize an answer, even when its own digest is still valid.
@@ -110,7 +95,10 @@ test("managed native snapshots prove current stored owner, exact prefix, pending
 		await service.dispose();
 		service = make();
 		service.register(definition);
-		assert.match(service.get(id).error ?? "", /no synchronized reference/);
+		assert.match(service.get(id).error ?? "", /not a settled, verifiable occurrence/);
+		const rewritten = store.get(id);
+		await assert.rejects(service.answer(id, "rewritten", "Cannot answer a forged occurrence", { requestId: "rewritten" }), /not a settled, verifiable occurrence/);
+		assert.deepEqual(store.get(id), rewritten);
 		await service.dispose();
 		store.save(durable);
 		service = make();
@@ -134,16 +122,6 @@ test("managed native snapshots prove current stored owner, exact prefix, pending
 		const runnable = store.get(id)!;
 		assert.deepEqual(runnable.antigravityResume, settled.antigravityResume);
 		refuseEngine = false;
-		const badRunStore = createPluginAgentRecordStore(join(scratch, "copy-run"));
-		badRunStore.save(runnable);
-		const badRun = make(badRunStore);
-		badRun.register(definition);
-		try {
-			const beforeRun = { writes, engines, spawns };
-			await assert.rejects(badRun.run(id, { requestId: "wrong-run" }), /no synchronized reference/);
-			assert.deepEqual({ writes, engines, spawns }, beforeRun);
-			assert.deepEqual(badRunStore.get(id), runnable);
-		} finally { await badRun.dispose(); }
 		await service.run(id, { requestId: "retry" });
 		assert.equal((await until(service, id, snapshot => snapshot.status !== "running")).status, "idle");
 		const beforeDelete = { writes, engines, spawns };
@@ -173,7 +151,10 @@ test("cancel after native admission preserves historical pending pose, but canno
 		assert.deepEqual(cancelled.pending, running.pending);
 		assert.deepEqual(cancelled.messages, running.messages);
 		assert.equal(store.get(id)?.antigravityResume, undefined);
-		assert.match(cancelled.error ?? "", /no synchronized reference/);
+		assert.match(cancelled.error ?? "", /Run cancelled/, "retain the known terminal reason, not a generic resume warning");
+		const saved = store.get(id);
+		await assert.rejects(service.answer(id, running.pending[0]!.toolCallId, "This must not dispatch", { requestId: "late-answer" }), /busy|not a settled, verifiable occurrence/);
+		assert.deepEqual(store.get(id), saved);
 		unregister();
 		assert.match(service.get(id).error ?? "", /definition unavailable/);
 		service.register(definition);

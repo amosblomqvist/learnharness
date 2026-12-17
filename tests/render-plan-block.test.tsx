@@ -357,6 +357,17 @@ describe("plan popup (live derivation)", () => {
 		assert.match(html, /opacity: ?0[;,}]/, "diagram hidden until the first fit applies");
 	});
 
+	it("links nodes to teaching steps without treating dependency edges as navigation", () => {
+		const html = renderToStaticMarkup(<PlanPopup messages={messages()} onClose={() => {}} nodeLink={id =>
+			id === "a" ? { href: "#message-step", label: "Go to teaching step" } : undefined} />);
+		assert.match(html, /role="group" aria-label="Plan diagram"/);
+		assert.match(html, /<a href="#message-step" aria-label="Alpha node: Go to teaching step"[^>]*><g[^>]*data-testid="plan-node-a"/);
+		assert.equal(html.match(/<a href=/g)?.length, 1);
+		assert.match(html, /data-testid="plan-node-a"[^>]*><rect[^>]*group-hover\/plan-node:fill-accent[^>]*group-focus-visible\/plan-node:stroke-ring/);
+		assert.doesNotMatch(html, /underline|decoration-dotted/);
+		assert.match(html, /data-testid="plan-node-c" data-status="upcoming"><rect[^>]*class="fill-card stroke-border"/);
+	});
+
 	it("uses the named host cover without a visible heading or inner canvas box", () => {
 		const html = renderToStaticMarkup(<PlanPopup messages={messages()} onClose={() => {}} />);
 		assert.match(html, /role="region" aria-label="The full plan"/);
