@@ -88,7 +88,9 @@ handling; this is not a guarantee for every OS/IME or layout-specific key.
   server, including for background turns; it also detaches any local stream.
 
 To keep dictated text, stop dictation with **Mod+D** / Stop rather than the
-fallback Esc cancellation.
+fallback Esc cancellation. If the recorder cannot confirm it received the end
+of the audio, it keeps any transcript it recovered in the draft and pauses the
+pending action so you can review the text before continuing.
 
 Tab and Shift+Tab do not move focus in the right panel. A focused host input can
 still use its own Shift+Tab thinking shortcut. Inactive tabs cannot receive focus.
