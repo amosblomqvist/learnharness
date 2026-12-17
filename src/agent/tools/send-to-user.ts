@@ -4,11 +4,13 @@ import { SEND_TO_USER_TOOL } from "../../core/native-messages.ts";
 import { CLAUDE_CODE_PROVIDER } from "../claude-code/constants.ts";
 import { serverExecute } from "../tool-execute.ts";
 
-/** Claude models get the output tool (their plain text may be summarized
- *  into thinking). Matches Claude across providers (including OpenRouter),
- *  not the API transport. The side-question agent uses this directly. */
+/** Claude and Gemini models get the output tool (their plain text may be
+ *  summarized into thinking). Matches them across providers (including
+ *  OpenRouter), not the API transport. The side-question agent uses this
+ *  directly. */
 export function needsSendToUser(model: { provider: string; id: string }): boolean {
-	return model.provider === CLAUDE_CODE_PROVIDER || model.id.toLowerCase().includes("claude");
+	const id = model.id.toLowerCase();
+	return model.provider === CLAUDE_CODE_PROVIDER || id.includes("claude") || id.includes("gemini");
 }
 
 /** One availability rule for the tool and its teacher-only delivery guard.
@@ -29,7 +31,7 @@ const sendToUserInput = Type.Object({
 	}),
 });
 
-/** Claude's documented verbatim mid-turn output channel. Availability is
+/** Explicit mid-turn output for Claude and Gemini. Availability is
  * model-gated at the shared conversation-agent construction boundary;
  * the native call remains in history, and the view renders its message. */
 export const sendToUserTool: AgentTool<typeof sendToUserInput> = {

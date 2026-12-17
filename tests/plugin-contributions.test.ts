@@ -193,7 +193,7 @@ test("builtin names remain reserved when absent; first valid package wins and in
 	assert.equal(f.host.list().find(item => item.id === "a-first")!.error, undefined);
 });
 
-test("Claude-conditional send_to_user stays reserved when hidden and plugins append after model-bound builtins", async t => {
+test("Model-conditional send_to_user stays reserved when hidden and plugins append after model-bound builtins", async t => {
 	const f = fixture(t); f.plugin("a-addon"); f.plugin("b-shadow");
 	const addon = await f.context("a-addon"), shadow = await f.context("b-shadow");
 	addon.registerTools({ agents: ["prober", "teacher", "practice"], create: () => [native("addon")] });
@@ -212,7 +212,7 @@ test("Claude-conditional send_to_user stays reserved when hidden and plugins app
 			const opts = { engine: selected, chatId: `conditional-${role}` };
 			const core = build(opts), extended = build({ ...opts, pluginContributions: f.host.agentContributions });
 			assert.deepEqual(extended.state.tools.map(tool => tool.name), [...core.state.tools.map(tool => tool.name), "addon"]);
-			assert.equal(extended.state.tools.filter(tool => tool.name === "send_to_user").length, enabled && role !== "practice" ? 1 : 0, "practice retains ordinary final prose; teaching retains the Claude output channel");
+			assert.equal(extended.state.tools.filter(tool => tool.name === "send_to_user").length, enabled && role !== "practice" ? 1 : 0, "practice retains ordinary final prose; teaching retains the model-gated output channel");
 			assert.equal(extended.state.systemPrompt, core.state.systemPrompt);
 			assert.match(f.host.list().find(info => info.id === "b-shadow")!.error!, /name collision/);
 			if (role === "prober") assert.notEqual(extended.state.tools.find(tool => tool.name === "read")!.execute, readTool.execute);

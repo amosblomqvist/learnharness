@@ -1,4 +1,4 @@
-/** Explicit Claude output: closed-network synthetic fixtures only. Native
+/** Explicit learner output: closed-network synthetic fixtures only. Native
  * history stays native; UI, extraction, and Markdown read the same prose. */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -90,6 +90,9 @@ describe("send_to_user model gate", () => {
 		["openrouter", "anthropic/claude-sonnet-5.5", true],
 		["amazon-bedrock", "us.anthropic.claude-opus-5-5-v1:0", true],
 		["fixture", "CLAUDE-fixture", true],
+		["google", "gemini-4-argon", true],
+		["openrouter", "google/gemini-4-argon", true],
+		["fixture", "GEMINI-fixture", true],
 		["claude-code", "opus", true],
 		["claude-code", "sonnet", true],
 		["claude-code", "haiku", true],
@@ -496,12 +499,12 @@ describe("narration guard native flow (offline)", () => {
 
 	it("keeps explicitly injected registries free of delivery instructions and enforcement", async () => {
 		const { engine, faux } = scripted("anthropic", "claude-sonnet-5-5", [
-			fauxAssistantMessage([narration(), guardQuestion("caller-owned-question")], { stopReason: "toolUse" }),
+			fauxAssistantMessage([narration(), fauxToolCall("quiz", { ...guardQuizInput, type: "predict" }, { id: "caller-owned-question" })], { stopReason: "toolUse" }),
 		]);
 		const agent = createTeacherAgent(undefined, { engine, tools: bareQuestionTools() });
 		assert.ok(!agent.state.systemPrompt.includes(SEND_TO_USER_DELIVERY_RULE));
 		assert.ok(!agent.state.tools.some((tool) => tool.name === SEND_TO_USER_TOOL));
-		await agent.prompt("Pose a synthetic caller-owned check.");
+		await agent.prompt("Pose a synthetic caller-owned prediction.");
 		assert.equal(faux.state.callCount, 1);
 		assert.ok(agent.state.messages.some((m) => m.role === "toolResult" && m.toolCallId === "caller-owned-question" && !m.isError));
 	});
@@ -510,32 +513,30 @@ describe("narration guard native flow (offline)", () => {
 		assert.equal(NARRATION_GUARD_MAX_BLOCKS, 2);
 		for (let run = 0; run < 2; run++) {
 			const { engine, faux } = scripted("anthropic", "claude-sonnet-5-5", Array.from({ length: 3 }, (_, i) =>
-				fauxAssistantMessage([narration(), guardQuestion(`budget-${i}`)], { stopReason: "toolUse" })));
+				fauxAssistantMessage([narration(), fauxToolCall("quiz", { ...guardQuizInput, type: "predict" }, { id: `budget-${i}` })], { stopReason: "toolUse" })));
 			const agent = createTeacherAgent(undefined, { engine });
-			await agent.prompt("Pose a synthetic check.");
+			await agent.prompt("Pose a synthetic prediction.");
 			assert.equal(faux.state.callCount, 3);
 			const results = agent.state.messages.filter((m) => m.role === "toolResult" && m.toolName === "quiz");
 			assert.deepEqual(results.map((m) => m.role === "toolResult" && m.isError), [true, true, false]);
 		}
 	});
 
-	for (const type of ["predict", "check"] as const) {
-		it(`allows a legitimate ${type} with plain thinking and no prose`, async () => {
-			const question = fauxToolCall("quiz", { ...guardQuizInput, type }, { id: "question-only" });
-			const { engine, faux } = scripted("anthropic", "claude-haiku-5-5", [
-				fauxAssistantMessage([fauxThinking("Synthetic internal planning."), question], { stopReason: "toolUse" }),
-			]);
-			const agent = createTeacherAgent(undefined, { engine });
-			await agent.prompt("Pose a synthetic question without commentary.");
-			assert.equal(faux.state.callCount, 1);
-			assert.ok(agent.state.messages.some((m) => m.role === "toolResult" && m.toolCallId === "question-only" && !m.isError));
-		});
-	}
+	it("allows a legitimate predict with plain thinking and no prose", async () => {
+		const question = fauxToolCall("quiz", { ...guardQuizInput, type: "predict" }, { id: "question-only" });
+		const { engine, faux } = scripted("anthropic", "claude-haiku-5-5", [
+			fauxAssistantMessage([fauxThinking("Synthetic internal planning."), question], { stopReason: "toolUse" }),
+		]);
+		const agent = createTeacherAgent(undefined, { engine });
+		await agent.prompt("Pose a synthetic prediction without commentary.");
+		assert.equal(faux.state.callCount, 1);
+		assert.ok(agent.state.messages.some((m) => m.role === "toolResult" && m.toolCallId === "question-only" && !m.isError));
+	});
 
 	for (const stopReason of ["error", "aborted", "length"] as const) {
 		it(`${stopReason} output/question generation never becomes successful delivery`, async () => {
 			const steps = [fauxAssistantMessage([narration(), outputCall("Unfinished lesson."), guardQuestion("unfinished-question")], { stopReason })];
-			if (stopReason === "length") steps.push(fauxAssistantMessage([guardQuestion("length-retry")], { stopReason: "toolUse" }));
+			if (stopReason === "length") steps.push(fauxAssistantMessage([fauxToolCall("quiz", { ...guardQuizInput, type: "predict" }, { id: "length-retry" })], { stopReason: "toolUse" }));
 			const { engine, faux } = scripted("anthropic", "claude-sonnet-5-5", steps);
 			const agent = createTeacherAgent(undefined, { engine });
 			await agent.prompt("Pose a synthetic check.");
