@@ -15,6 +15,9 @@
  * (plugin problems, and practice thinking in the learner record).
  */
 
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { mathFromMarkdown } from "mdast-util-math";
+import { math } from "micromark-extension-math";
 import { citationsToReadableText } from "./citations.ts";
 import type { LhMessage } from "./native-messages.ts";
 import {
@@ -79,13 +82,26 @@ function outcomeLabel(outcome: string): string {
 	return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
 
-type BodyLine = string | { quotedText: string };
+type BodyLine = string | { quotedText: string; preserveTabStops?: true };
 
 /** Keep learner and reveal Markdown readable but contained: a heading or
  * unclosed fence in quoted text cannot become a transcript-level block.
  * Expand citations BEFORE quoting, since that expansion adds newlines. */
-function quotedMarkdown(text: string): string {
-	return citationsToReadableText(text).split(/\r\n?|\n/).map(line => `> ${line}`).join("\n");
+function quotedMarkdown(text: string, preserveTabStops = false): string {
+	// A four-column prefix keeps tabs in fenced questions at their original offsets.
+	const prefix = preserveTabStops ? "  > " : "> ";
+	return citationsToReadableText(text).split(/\r\n?|\n/).map(line => prefix + line).join("\n");
+}
+
+function questionBody(question: unknown, learnerRecord: boolean): BodyLine[] {
+	const text = typeof question === "string" && question ? question : "(no question text)";
+	if (learnerRecord) {
+		const firstLine = text.split(/\r\n?|\n/).find(line => /[^ \t]/.test(line)) ?? "";
+		// A leading fence needs its own line. Backtick fence info cannot contain backticks.
+		// Quoting confines even an unclosed fence without changing ordinary prompt layout.
+		if (/^ {0,3}(?:`{3,}[^`]*$|~{3,})/.test(firstLine)) return ["**Q:**", { quotedText: text, preserveTabStops: true }];
+	}
+	return [`**Q:** ${text}`];
 }
 
 function formattedTime(value: string | number | undefined): string {
@@ -125,6 +141,44 @@ function savedOptions(answer: SavedAnswer | undefined): NonNullable<QuestionAnsw
 	return Array.isArray(answer?.options) ? answer.options.filter(option => option && typeof option.index === "number" && typeof option.label === "string") : [];
 }
 
+const optionMarkdown = { extensions: [math()], mdastExtensions: [mathFromMarkdown()] };
+
+/** CommonMark sees a GFM table header as prose. Check its delimiter row
+ * separately: a header and delimiter must offer the same number of cells. */
+function startsWithTable(source: string): boolean {
+	const [header, delimiter] = source.split(/\r\n?|\n/, 2);
+	// A single pipe by itself is prose, not an empty table header.
+	if (!header || /^[ \t]*\|[ \t]*$/.test(header) || !delimiter || !/[|:]/.test(delimiter) || /^(?: {4}| {0,3}\t)/.test(delimiter)) return false;
+	const cells = (row: string) => row.replace(/^[ \t]*\|?|\|?[ \t]*$/g, "").split("|");
+	const separators = cells(delimiter);
+	return separators.every(cell => /^[ \t]*:?-+:?[ \t]*$/.test(cell)) &&
+		cells(header.replace(/\\[\\|]/g, "x")).length === separators.length;
+}
+
+/** GFM treats this prefix as a block even when the definition text makes
+ * CommonMark see a paragraph. Brackets and backslashes can be escaped. */
+function startsWithFootnote(source: string): boolean {
+	const name = /^\[\^((?:\\(?:[\\[\]]|(?![\\[\]]))|[^\\[\] \t\r\n])+)\]:/.exec(source)?.[1];
+	return name !== undefined && name.length <= 999;
+}
+
+function markedOption(label: string, annotation: string): string {
+	const first = fromMarkdown(label, optionMarkdown).children[0];
+	const start = label.slice(first?.position?.start.offset ?? 0);
+	// Putting a marker on a blank first line or before an opening pipe can
+	// change the label's block syntax. Move the marker rather than escaping
+	// label punctuation.
+	const separated = /^[^\S\r\n]*(?:[\r\n]|$)/.test(label) || /^ {0,3}\|/.test(label) ||
+		(first !== undefined && (first.type !== "paragraph" || startsWithFootnote(start) || startsWithTable(start))) ||
+		startsWithTable(`${annotation} ${label}`);
+	// CommonMark tabs advance to four-column stops. Use a whole tab stop
+	// for the list prefix when indenting blocks or tabbed continuation lines.
+	const indent = separated || /[\r\n][^\r\n]*\t/.test(label) ? "    " : "  ";
+	const content = label.replace(/\r\n?|\n/g, `\n${indent}`);
+	const bullet = `-${indent.slice(1)}`;
+	return separated ? `${bullet}${annotation}\n\n${indent}${content}` : `${bullet}${annotation} ${content}`;
+}
+
 /** The snapshot's indices and array order are DISPLAY order, not authored
  * positions. Let the answered-card projection interpret saved letters
  * and verify eligibility on older rows. Never reconstruct a shuffle or
@@ -151,8 +205,8 @@ function optionBody(answer: SavedAnswer | undefined, kind: QuestionKind, input: 
 	const correct = new Set(kind === "quiz" && !answer?.dismissed && Array.isArray(projected?.correctIndices) ? projected.correctIndices : []);
 	if (options.length > 0) body.push("**Options:**", (projected?.options ?? options).map(option => {
 		const letter = letters.get(option.index);
-		const label = option.label.replace(/\r\n?|\n/g, "\n  ");
-		return `- ${letter ? `${letter}. ` : ""}${selected.has(option.index) ? "*(chosen)* " : ""}${correct.has(option.index) ? "*(correct)* " : ""}${label}`;
+		const annotation = [letter && `${letter}.`, selected.has(option.index) && "*(chosen)*", correct.has(option.index) && "*(correct)*"].filter(Boolean).join(" ");
+		return annotation ? markedOption(option.label, annotation) : `- ${option.label.replace(/\r\n?|\n/g, "\n  ")}`;
 	}).join("\n"));
 	if (unbound.length > 0) body.push("**Chosen options (recorded text):**", ...unbound.map(quotedText => ({ quotedText })));
 	return body;
@@ -207,8 +261,7 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 			|| out.dontKnow === true || typeof out.text === "string" || typeof out.explanation === "string" || typeof out.committed === "string");
 		const presented = learnerRecord && hasAnswer && !out.dismissed && (out.kind === undefined || out.kind === kind)
 			? answerForPresentation({ ...out, kind, options: savedOptions(out) }, input) : undefined;
-		const question = presented?.questionText ?? out?.questionText;
-		const body: BodyLine[] = [`**Q:** ${typeof question === "string" && question ? question : "(no question text)"}`];
+		const body = questionBody(presented?.questionText ?? out?.questionText, learnerRecord);
 		if (learnerRecord && isChoice) body.push(...optionBody(out, "quiz", input, presented));
 		if (out?.dismissed === true) body.push("The learner skipped this check.");
 		else if (out?.dontKnow === true) body.push("The learner did not know.");
@@ -255,8 +308,7 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 	}
 
 	if (result.toolName === "ask_user_question") {
-		const question = typeof out?.questionText === "string" && out.questionText ? out.questionText : "(no question text)";
-		const body: BodyLine[] = [`**Q:** ${question}`];
+		const body = questionBody(out?.questionText, learnerRecord);
 		if (learnerRecord) {
 			body.push(...optionBody(out, "ask", ctx?.answeredInputs?.get(result)));
 			if (typeof out?.text === "string" && out.text.trim()) body.push({ quotedText: `The learner answered: ${out.text.trim()}` });
@@ -322,7 +374,7 @@ export function messageMarkdown(
 		if (result.isError || result.toolName === SEND_TO_USER_TOOL) return null; // retry context or output ack, not learning evidence
 		const { heading, body } = toolResultBody(result, ctx);
 		const rendered = learnerRecord
-			? body.map(line => typeof line === "string" ? citationsToReadableText(line) : quotedMarkdown(line.quotedText)).join("\n\n")
+			? body.map(line => typeof line === "string" ? citationsToReadableText(line) : quotedMarkdown(line.quotedText, line.preserveTabStops)).join("\n\n")
 			: citationsToReadableText(body.join("\n\n"));
 		parts.push(`### ${heading}${anchor}\n\n${rendered}`);
 	}

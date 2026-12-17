@@ -29,10 +29,38 @@ try {
   const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
   const at = "2026-12-01T00:00:00.000Z";
   const passage = "A native passage for the notes proof.";
+  const richPassage = "## Reusable notes\n\nKeep this **emphasis** and *stress*.\n\n4. First item\n5. Second item";
+  const copiedRichPassage = richPassage.replace(/^([45]\.) /gm, "$1  ");
+  const footnote = "This has a footnote[^one].\n\n[^one]: Visible footnote paragraph.";
+  const footnoteQuote = "This has a footnote.\nFootnotes\nVisible footnote paragraph.";
+  const details = "Detail start.\n\n<details><summary>Visible summary</summary><p>Closed detail text</p></details>\n\nDetail end.";
+  // Both the legacy Turndown punctuation escapes and the selection-specific
+  // escapes must paint as literal characters when the Notes line is inactive.
+  const escapeCases = [
+    ["7) literal prose", "7&#41; literal prose", String.raw`7\) literal prose`],
+    ["8. literal period", "8&#46; literal period"],
+    ["- literal dash", "&#45; literal dash"],
+    ["+ literal plus", "&#43; literal plus"],
+    ["= literal equals", "&#61; literal equals"],
+    ["# literal hash", "&#35; literal hash"],
+    ["> literal quote", "&#62; literal quote"],
+    ["~~~ literal tilde fence", "&#126;&#126;&#126; literal tilde fence"],
+    ["Marks: `ticks` *stars* _underscores_ [brackets] and $ < ~", "Marks: &#96;ticks&#96; &#42;stars&#42; &#95;underscores&#95; &#91;brackets&#93; and &#36; &#60; &#126;"],
+    ["| Key |\n| --- |\n| Value |", "&#124; Key &#124;  \n&#124; --- &#124;  \n&#124; Value &#124;"],
+    ["Split: &#41; and &amp;.", "Split: &#38;#41; and &#38;amp;.", "Split: &amp;<span>#41;</span> and &amp;<span>amp;</span>."],
+    ["7) split-marker literal prose.", "7&#41; split-marker literal prose.", "7<span>)</span> split-marker literal prose."],
+    ["Format keeps nested bold, nested stress and nested() code.",
+      "Format keeps **nested bold**, *nested stress* and `nested()` code.",
+      "Format <span>keeps <strong><span>nested bold</span></strong></span>, *<span>nested stress</span>* and <span><code>nested()</code></span> code."],
+    [String.raw`Escapes: \[x\], \(y\), &copy; &#42; &#x2a;`, "Escapes: &#92;&#91;x&#92;&#93;, &#92;(y&#92;), &#38;copy; &#38;#42; &#38;#x2a;"],
+  ];
+  const escapedProse = escapeCases.map(([, markdown]) => markdown).join("\n\n");
+  const nativeProse = escapeCases.map(([, markdown, source = markdown]) => source).join("\n\n");
+  const labeledLink = "Link start [visible **bold** label](https://example.test/private) link end.";
   for (const [id, kind] of [["chat_notes_teach", "teach"], ["chat_notes_practice", "practice"]]) {
     fs.writeFileSync(path.join(data, "chats", `${id}.json`), JSON.stringify({ version: 1, id, kind, title: `Notes ${kind}`, createdAt: at, updatedAt: at, tree: { nodes: [], edges: [], version: 1 }, messages: [
       { id: "u", role: "user", content: "Synthetic lesson", timestamp: 1 },
-      { id: "a", role: "assistant", api: "openai-completions", provider: "custom", model: "synthetic", usage, stopReason: "stop", timestamp: 2, content: [{ type: "text", text: passage }] },
+      { id: "a", role: "assistant", api: "openai-completions", provider: "custom", model: "synthetic", usage, stopReason: "stop", timestamp: 2, content: [{ type: "text", text: [richPassage, passage, details, nativeProse, labeledLink, footnote].join("\n\n") }] },
     ] }));
   }
   const teach = path.join(notesData, "chat_notes_teach.md"), practice = path.join(notesData, "chat_notes_practice.md");
@@ -239,16 +267,72 @@ try {
   await click(close);
   const edited = `${source} Pasted学`;
   await saved(teach, edited);
-  await page.evaluate(passage => {
+  await page.evaluate(async () => {
+    const heading = [...document.querySelectorAll('[data-source-message-id] h2')].find(h => h.textContent === "Reusable notes");
+    const source = heading.closest('[data-source-message-id]');
+    heading.scrollIntoView({ block: "center", behavior: "instant" });
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const last = [...source.querySelectorAll('li')].find(item => item.textContent === "Second item");
+    const range = document.createRange(); range.setStart(heading.firstChild, 0); range.setEndAfter(last);
+    const selected = getSelection(); selected.removeAllRanges(); selected.addRange(range);
+    heading.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  });
+  const addAction = '[data-testid="selection-toolbar"] button[aria-label="Add to Notes"]';
+  await (await visible(addAction)).click();
+  const afterRich = `${edited}\n\n${copiedRichPassage}`;
+  await saved(teach, afterRich);
+  const clip = await page.evaluate(async () => {
+    const heading = document.querySelector('[data-source-message-id] h2.sr-only');
+    const source = heading.closest('[data-source-message-id]');
+    const start = [...source.querySelectorAll('p')].find(p => p.textContent.startsWith('This has a footnote'));
+    const end = [...source.querySelectorAll('li p')].find(p => p.textContent.startsWith('Visible footnote paragraph.'));
+    start.scrollIntoView({ block: "center", behavior: "instant" });
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const range = document.createRange(); range.setStart(start.firstChild, 0); range.setEnd(end.firstChild, 'Visible footnote paragraph.'.length);
+    const selected = getSelection(); selected.removeAllRanges(); selected.addRange(range);
+    start.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    return getComputedStyle(heading).clipPath;
+  });
+  assert.equal(clip, "inset(50%)", "Streamdown's footnote heading is visually clipped");
+  await (await visible(addAction)).click();
+  const afterFootnote = `${afterRich}\n\n${footnoteQuote}`;
+  await saved(teach, afterFootnote);
+  let afterReviewedPassages = afterFootnote;
+  for (const [startText, endText, expected] of [
+    ["Detail start.", "Detail end.", "Detail start.\nVisible summary\nClosed detail text\nDetail end."],
+    [escapeCases[0][0], escapeCases.at(-1)[0], escapedProse],
+    ["Link start", null, "Link start  link end."],
+  ]) {
+    await page.evaluate(async ({ startText, endText }) => {
+      const paragraphs = [...document.querySelectorAll('[data-source-message-id] p')];
+      const start = paragraphs.find(p => p.textContent.startsWith(startText));
+      start.scrollIntoView({ block: "center", behavior: "instant" });
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const range = document.createRange();
+      if (endText) {
+        const end = paragraphs.find(p => p.textContent === endText);
+        range.setStart(start.firstChild, 0); range.setEnd(end.firstChild, endText.length);
+      } else range.selectNodeContents(start);
+      const selected = getSelection(); selected.removeAllRanges(); selected.addRange(range);
+      start.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    }, { startText, endText });
+    await (await visible(addAction)).click();
+    afterReviewedPassages += `\n\n${expected}`;
+    await saved(teach, afterReviewedPassages);
+  }
+  await page.evaluate(async passage => {
     const para = [...document.querySelectorAll('p')].find(p => p.textContent === passage);
+    para.scrollIntoView({ block: "center", behavior: "instant" });
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const range = document.createRange(); range.selectNodeContents(para);
     const selected = getSelection(); selected.removeAllRanges(); selected.addRange(range);
     para.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
   }, passage);
-  const addToNotes = await visible('[data-testid="selection-toolbar"] button[aria-label="Add to Notes"]');
+  const addToNotes = await visible(addAction);
   assert.deepEqual(await addToNotes.evaluate(svgPaths), notebookPen, "Add to Notes uses the same icon");
   await addToNotes.click();
-  await saved(teach, `${edited}\n\n${passage}`);
+  const afterSelections = `${afterReviewedPassages}\n\n${passage}`;
+  await saved(teach, afterSelections);
   assert.equal(await page.$(edit), null, "selection action should not open Notes");
 
   const settings = '[data-testid="settings-dialog"]';
@@ -276,6 +360,22 @@ try {
   assert.deepEqual(await page.evaluate(() => [getSelection().isCollapsed, getSelection().focusNode?.textContent, getSelection().focusOffset]),
     [true, passage, passage.length], "Notes receives the caret at the end after Settings closes");
   await visible(heading); await lineIncludes(passage);
+  await page.$eval(edit, editor => editor.blur());
+  const literalLines = escapeCases.flatMap(([literal]) => literal.split("\n"));
+  // Ignore the trailing spaces in Markdown's hard-break syntax, not any
+  // punctuation or whitespace within the rendered prose.
+  const paintedLines = () => page.$$eval(`${edit} .cm-line`, lines => lines.filter(line => line.getClientRects().length).map(line => line.innerText.trimEnd()));
+  let painted = await paintedLines();
+  for (let i = 0; i < 80 && literalLines.some(line => !painted.includes(line)); i++) {
+    await delay(50); painted = await paintedLines();
+  }
+  assert.equal(await page.$eval(edit, editor => editor.contains(document.activeElement)), false);
+  assert.deepEqual(literalLines.filter(line => !painted.includes(line)), [], `Unfocused Notes lines: ${JSON.stringify(painted)}`);
+  const formatted = await page.$$eval(`${edit} .cm-line`, lines => {
+    const line = lines.find(line => line.innerText.startsWith("Format keeps nested bold"));
+    return [...line.querySelectorAll('strong, em, code')].map(mark => [mark.localName, mark.textContent]);
+  });
+  assert.deepEqual(formatted, [["strong", "nested bold"], ["em", "nested stress"], ["code", "nested()"]]);
   await click('[data-session-id="chat_notes_practice"]'); await page.waitForFunction(() => location.pathname.endsWith("_practice"));
   const slowRead = pauseNextRead();
   await click(action);
@@ -320,7 +420,7 @@ try {
   await page.keyboard.type("Practice note");
   await click('[data-session-id="chat_notes_teach"]'); await page.waitForFunction(() => location.pathname.endsWith("_teach"));
   await saved(practice, "Practice note"); await visible(heading); await lineIncludes(passage);
-  assert.equal(fs.readFileSync(teach, "utf8"), `${edited}\n\n${passage}`);
+  assert.equal(fs.readFileSync(teach, "utf8"), afterSelections);
 
   await click('[data-session-id="chat_notes_practice"]'); await page.waitForFunction(() => location.pathname.endsWith("_practice")); await visible(edit);
   const tabEvents = await page.evaluateHandle(() => {
