@@ -232,7 +232,12 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 				</div>
 			)}
 
-			{answer.text && <div className="lh-prose mt-2 whitespace-pre-wrap">“<PathText text={answer.text} />”</div>}
+			{answer.text && (
+				<div className="lh-prose mt-2 flex items-start text-left">
+					<span className="shrink-0">“</span>
+					<span className="min-w-0 whitespace-pre-wrap"><PathText text={answer.text} />”</span>
+				</div>
+			)}
 			<SubmittedImages images={answer.images?.answer} />
 
 			{/* The confidence record (owner round 6): the slider's rail, disc
