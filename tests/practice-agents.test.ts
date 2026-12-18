@@ -398,26 +398,6 @@ describe("practice prompt composition (own directory + the formatting appendix)"
 		}
 	});
 
-	it("blocking question guidance composes for prober and teacher without changing practice", () => {
-		for (const phase of ["prober", "teacher"] as const) {
-			const prompt = composeInstructions(phase);
-			assert.match(prompt, /Use each answer to decide what to ask next/);
-			assert.doesNotMatch(prompt, /wait for the answer|ask, then end your turn|one question per turn/i);
-		}
-		assert.doesNotMatch(composeInstructions("practice"), /Use each answer to decide what to ask next/);
-	});
-
-	it("the SHARED formatting guide composes (owner, 2026-10-04 late): LaTeX delimiters in every setting", () => {
-		const prompt = composeInstructions("practice");
-		// The standard delimiter law is shared by all three authoring agents.
-		for (const agent of ["practice", "prober", "teacher"] as const) {
-			const instructions = composeInstructions(agent);
-			assert.ok(instructions.includes("Inline `$f(x)$`, display `$$` fenced on its own lines."));
-			assert.ok(!instructions.includes("NEVER `$` or `$$`"));
-		}
-		assert.ok(prompt.indexOf("# The practice session") < prompt.indexOf("## Formatting"), "formatting rides as the appendix");
-	});
-
 	it("the shared formatting guide keeps prose and diagrams complementary and forbids raw inline SVG in chat", () => {
 		for (const agent of ["practice", "prober", "teacher"] as const) {
 			const instructions = composeInstructions(agent);
@@ -443,6 +423,26 @@ describe("practice prompt composition (own directory + the formatting appendix)"
 			assert.doesNotMatch(instructions, /### Calculation and procedural scaffolding/);
 			assert.doesNotMatch(instructions, /Prefer authentic source visuals over freehand AI drawings/);
 		}
+	});
+
+	it("blocking question guidance composes for prober and teacher without changing practice", () => {
+		for (const phase of ["prober", "teacher"] as const) {
+			const prompt = composeInstructions(phase);
+			assert.match(prompt, /Use each answer to decide what to ask next/);
+			assert.doesNotMatch(prompt, /wait for the answer|ask, then end your turn|one question per turn/i);
+		}
+		assert.doesNotMatch(composeInstructions("practice"), /Use each answer to decide what to ask next/);
+	});
+
+	it("the SHARED formatting guide composes (owner, 2026-10-04 late): LaTeX delimiters in every setting", () => {
+		const prompt = composeInstructions("practice");
+		// The standard delimiter law is shared by all three authoring agents.
+		for (const agent of ["practice", "prober", "teacher"] as const) {
+			const instructions = composeInstructions(agent);
+			assert.ok(instructions.includes("Inline `$f(x)$`, display `$$` fenced on its own lines."));
+			assert.ok(!instructions.includes("NEVER `$` or `$$`"));
+		}
+		assert.ok(prompt.indexOf("# The practice session") < prompt.indexOf("## Formatting"), "formatting rides as the appendix");
 	});
 
 	it("base precedes doctrine (00- sorts before 10-)", () => {
