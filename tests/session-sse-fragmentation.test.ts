@@ -10,14 +10,22 @@ const encode = (text: string) => encoder.encode(text);
 const frame = (value: unknown) => `data: ${JSON.stringify(value)}\n\n`;
 const doneFrame = "data: [DONE]\n\n";
 const empty = new Uint8Array();
-const reader = (chunks: readonly Uint8Array[]) => new ReadableStream<Uint8Array>({
-	start(controller) {
-		for (const chunk of chunks) controller.enqueue(chunk);
-		controller.close();
-	},
-}).getReader();
+function reader(chunks: Iterable<Uint8Array>) {
+	const iterator = chunks[Symbol.iterator]();
+	return new ReadableStream<Uint8Array>({
+		pull(controller) {
+			const next = iterator.next();
+			if (next.done) controller.close();
+			else controller.enqueue(next.value);
+		},
+	}).getReader();
+}
 
-async function collect(chunks: readonly Uint8Array[]) {
+function* oneByteAtATime(bytes: Uint8Array) {
+	for (let i = 0; i < bytes.length; i++) yield bytes.subarray(i, i + 1);
+}
+
+async function collect(chunks: Iterable<Uint8Array>) {
 	const events: unknown[] = [];
 	const stream = reader(chunks);
 	try {
@@ -40,13 +48,13 @@ test("decodes the same events at every two-chunk split, including UTF-8 bytes an
 	for (let i = 0; i <= bytes.length; i++) {
 		assert.deepEqual(await collect([bytes.subarray(0, i), empty, bytes.subarray(i)]), { events: [first, second], done: true }, `split at byte ${i}`);
 	}
-	assert.deepEqual(await collect(Array.from(bytes, (_, i) => bytes.subarray(i, i + 1))), { events: [first, second], done: true });
+	assert.deepEqual(await collect(oneByteAtATime(bytes)), { events: [first, second], done: true });
 });
 
 test("keeps the existing LF framing, first data line, malformed JSON and EOF distinctions", async () => {
 	const event = { type: "test" };
 	const bytes = encode(`event: arbitrary\r\ndata: ${JSON.stringify(event)}\r\ndata: unparsed\n\n${doneFrame}`);
-	assert.deepEqual(await collect(Array.from(bytes, (_, i) => bytes.subarray(i, i + 1))), { events: [event], done: true });
+	assert.deepEqual(await collect(oneByteAtATime(bytes)), { events: [event], done: true });
 	assert.deepEqual(await collect([encode("data: [DONE]\r\n\r\n")]), { events: [], done: false });
 	assert.deepEqual(await collect([encode(frame(event) + "data: [DONE]\n")]), { events: [event], done: false });
 	await assert.rejects(collect([encode("data: not JSON\n"), encode("\n")]), SyntaxError);
@@ -83,4 +91,30 @@ test("parses a fragmented image-bearing tool snapshot from the real turn stream"
 	const bytes = new Uint8Array(await new Response(handle.subscribe()).arrayBuffer());
 	const chunks = Array.from({ length: Math.ceil(bytes.length / 16_384) }, (_, i) => bytes.subarray(i * 16_384, (i + 1) * 16_384));
 	assert.deepEqual(await collect(chunks), { events, done: true });
+});
+
+test("reassembles a megabyte frame one byte at a time", async () => {
+	const event = { type: "message_end", data: "aGlq".repeat(262_144), label: "Größe 測定 🙂" };
+	const bytes = encode(frame(event) + doneFrame);
+	assert.deepEqual(await collect(oneByteAtATime(bytes)), { events: [event], done: true });
+});
+
+test("aborting after the first event does not become an ordinary incomplete EOF", async () => {
+	const controller = new AbortController();
+	const event = { type: "message_end" };
+	const stream = new ReadableStream<Uint8Array>({
+		start(streamController) {
+			streamController.enqueue(encode(frame(event)));
+			streamController.enqueue(encode("data: partial"));
+			controller.signal.addEventListener("abort", () => streamController.error(controller.signal.reason), { once: true });
+		},
+	}).getReader();
+	const events = sseEvents(stream);
+	try {
+		assert.deepEqual(await events.next(), { value: event, done: false });
+		controller.abort();
+		await assert.rejects(events.next(), err => err instanceof Error && !(err instanceof SyntaxError) && err.cause === controller.signal.reason);
+	} finally {
+		stream.releaseLock();
+	}
 });
