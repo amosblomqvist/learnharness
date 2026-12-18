@@ -9,6 +9,7 @@ import type { Api, AssistantMessage, ImageContent, JsonValue, Model, StopReason,
 import packageMetadata from "../../../package.json" with { type: "json" };
 import { PATHS } from "../../../config.ts";
 import { externalCliEnv } from "../../core/auth-env.ts";
+import { ChatInputError } from "../../core/input-events.ts";
 import { validAntigravityResume, type AntigravityResumeReference } from "../../core/antigravity-resume.ts";
 import { ANTIGRAVITY_TOOL_REQUEST_UNANSWERED } from "../../core/contracts/antigravity.ts";
 import { danglingQuestionOf, nativeAnswerContent, pluginQuestionResultMatches, pluginQuestionCallsOf, toLlmMessages, type LhMessage } from "../../core/native-messages.ts";
@@ -84,7 +85,7 @@ export function buildAcpPromptBlocks(messages: readonly AgentMessage[]): AcpCont
 // or the model's much larger advertised context window.
 function remainingPromptBytes(blocks: readonly AcpContentBlock[]): number {
 	const bytes = blocks.reduce((sum, block) => sum + (block.type === "text" ? Buffer.byteLength(block.text) : 0), 2 * Math.max(0, blocks.length - 1));
-	if (bytes > ANTIGRAVITY_MAX_PROMPT_BYTES) throw new Error("This input is too long for a single Antigravity request. Shorten it or split it into smaller parts.");
+	if (bytes > ANTIGRAVITY_MAX_PROMPT_BYTES) throw new ChatInputError("This input is too long for a single Antigravity request. Shorten it or split it into smaller parts.");
 	return ANTIGRAVITY_MAX_PROMPT_BYTES - bytes;
 }
 
@@ -645,7 +646,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 		registerSteer(scheduleSteer);
 		try {
 			await emit({ type: "agent_start" });
-			for (const message of [...input, ...drain(steering, base.steeringMode)]) await append(message);
+			for (const message of input) await append(message);
 			const resumeRef = resumeReference ?? (chatId && !opts.invalidateResume ? ephemeralReferences.get(chatId) : undefined);
 			const invalidate = (durableAlreadyInvalidated = false) => {
 				// Durable invalidation must succeed before any native mutation.
@@ -1149,10 +1150,14 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 	function start(input: AgentMessage[] = []): Promise<void> {
 		if (active) return Promise.reject(new Error("Agent is already running"));
 		const controller = new AbortController();
+		// Only input already parked before this run belongs to its opening prompt.
+		// New learner steers, including arrivals during startup, have their own
+		// checked batch rather than competing with the opener's replay budget.
+		const opening = [...input, ...drain(steering, base.steeringMode)];
 		const currentRun = { controller, done: Promise.resolve(), steer: () => {} };
 		active = currentRun;
 		errorMessage = undefined;
-		currentRun.done = Promise.resolve().then(() => run(input, controller.signal, callback => { currentRun.steer = callback; })).finally(() => {
+		currentRun.done = Promise.resolve().then(() => run(opening, controller.signal, callback => { currentRun.steer = callback; })).finally(() => {
 			active = undefined;
 			streamingMessage = undefined;
 			pendingToolCalls.clear();
@@ -1168,7 +1173,15 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				case "subscribe": return (listener: Listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 				case "abort": return () => active?.controller.abort();
 				case "waitForIdle": return () => active?.done ?? Promise.resolve();
-				case "steer": return (message: AgentMessage) => { steering.push(message); active?.steer(); };
+				case "steer": return (message: AgentMessage) => {
+					// Validate the learner's actual projected batch before queueing it:
+					// no durable handoff, stream event or HTTP success for a refusal.
+					if (active && message.role === "user") remainingPromptBytes(buildAcpPromptBlocks(
+						base.steeringMode === "all" ? [...steering, message] : [message],
+					));
+					steering.push(message);
+					active?.steer();
+				};
 				case "followUp": return (message: AgentMessage) => { followUps.push(message); };
 				case "clearSteeringQueue": return () => { steering.length = 0; };
 				case "clearFollowUpQueue": return () => { followUps.length = 0; };

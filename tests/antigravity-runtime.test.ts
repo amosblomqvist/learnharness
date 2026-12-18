@@ -1285,24 +1285,63 @@ test("oversized current text is refused intact before dispatch; the reference st
 	} finally { await closeLiveAcpSession(chatId); }
 });
 
-test("oversized mid-turn steering is saved and visibly fails instead of disappearing or reaching the CLI", { timeout: 5000 }, async () => {
+test("an oversize learner steer is refused before queueing or streaming; a fitting correction still uses the live turn", { timeout: 5000 }, async () => {
 	const started = Promise.withResolvers<void>();
 	const chatId = "runtime-oversize-steer";
-	const fixture = fakeAgy(message => { if (message.method === "session/prompt") started.resolve(); });
+	let original: number | undefined;
+	const fixture = fakeAgy((message, respond, update) => {
+		if (message.method !== "session/prompt") return;
+		if (original === undefined) { original = message.id; started.resolve(); return; }
+		respond({ stopReason: "cancelled" }, original);
+		update(text("corrected"));
+		respond({ stopReason: "end_turn" });
+	});
 	try {
 		const wrapped = agent({ chatId, runAcp: fixture.run, invalidateResume() {} });
+		const seen: AgentMessage[] = [];
+		wrapped.subscribe(event => { if (event.type === "message_start" || event.type === "message_end") seen.push(event.message); });
 		const running = wrapped.prompt("initial input");
 		await started.promise;
-		const steer = user("x".repeat(ANTIGRAVITY_MAX_PROMPT_BYTES + 1));
-		wrapped.steer(steer);
+		const tooLong = user("答".repeat(Math.ceil(ANTIGRAVITY_MAX_PROMPT_BYTES / 3)));
+		assert.throws(() => wrapped.steer(tooLong), /too long for a single Antigravity request/);
+		assert.deepEqual(wrapped.peekQueuedMessages(), []);
+		assert.equal(prompts(fixture).length, 1);
+		// Independently fitting entries can exceed the limit together because
+		// two users receive additional transcript labels and separators.
+		const fitting = user("x".repeat(ANTIGRAVITY_MAX_PROMPT_BYTES));
+		wrapped.steer(fitting);
+		const overflow = user("b");
+		assert.throws(() => wrapped.steer(overflow), /too long for a single Antigravity request/);
 		await running;
+		for (const rejected of [tooLong, overflow]) {
+			assert(!seen.includes(rejected));
+			assert(!wrapped.state.messages.includes(rejected));
+		}
+		assert.equal(prompts(fixture).length, 2);
+		assert.deepEqual(prompts(fixture)[1]?.params?.prompt, [{ type: "text", text: fitting.content }]);
+		assert.ok(seen.includes(fitting));
 		const last = wrapped.state.messages.at(-1);
-		assert.ok(last?.role === "assistant" && last.stopReason === "error");
-		assert.match(last.errorMessage ?? "", /too long for a single Antigravity request/);
-		assert.deepEqual(wrapped.state.messages.at(-2), steer);
-		assert.equal(prompts(fixture).length, 1, "only the first prompt was sent");
-		assert.equal(commitLiveAcpSession(chatId, wrapped.state.messages), undefined);
+		assert.ok(last?.role === "assistant" && last.stopReason === "stop");
 	} finally { await closeLiveAcpSession(chatId); }
+});
+
+test("an early steer does not overfill the opening prompt while the native connection starts", { timeout: 5000 }, async () => {
+	let original: number | undefined;
+	const fixture = fakeAgy((message, respond, update) => {
+		if (message.method !== "session/prompt") return;
+		if (original === undefined) { original = message.id; return; }
+		respond({ stopReason: "cancelled" }, original);
+		update(text("both requests fit"));
+		respond({ stopReason: "end_turn" });
+	});
+	const wrapped = agent({ runAcp: fixture.run });
+	const initial = "a".repeat(ANTIGRAVITY_MAX_PROMPT_BYTES);
+	const running = wrapped.prompt(initial);
+	wrapped.steer(user("early correction"));
+	await running;
+	assert.deepEqual(prompts(fixture).map(p => p.params?.prompt), [
+		[{ type: "text", text: initial }], [{ type: "text", text: "early correction" }],
+	]);
 });
 
 test("switch-back keeps the verified native prefix off the wire and caps only intervening turns", { timeout: 5000 }, async () => {
