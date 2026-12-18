@@ -354,11 +354,20 @@ export function mountEditor(container: HTMLElement, ui: EditorUi, text: string, 
     }),
   ] }) });
   const tab = registerTab?.(view.contentDOM, event => runScopeHandlers(view, event, "editor"), { signal });
+  // Scroll the Notes scroller itself, including its bottom padding. Let
+  // CodeMirror measure wrapped lines and widgets without moving the caret.
+  const end = {
+    read: (view: EditorView) => view.dom.isConnected && !view.dom.closest("[hidden]") ? view.scrollDOM.scrollHeight : null,
+    write: (height: number | null, view: EditorView) => { if (height !== null) view.scrollDOM.scrollTop = height; },
+  };
+  const scrollToEnd = () => view.requestMeasure(end);
   return {
+    scrollToEnd,
     focus() {
       const selection = blurredSelection ?? view.state.selection;
-      view.dispatch({ selection, effects: EditorView.scrollIntoView(selection.main.head), annotations: Transaction.addToHistory.of(false) });
+      view.dispatch({ selection, annotations: Transaction.addToHistory.of(false) });
       view.focus();
+      scrollToEnd();
     },
     update(next: string) {
       const before = view.state.doc.toString();

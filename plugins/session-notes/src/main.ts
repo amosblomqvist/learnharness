@@ -45,6 +45,19 @@ function mountNotes(container: HTMLElement, ui: PluginUi, note: NoteDocument, si
   root.append(status, surface);
   container.append(root);
   let editor: ReturnType<typeof mountEditor> | undefined;
+  // The host retains both inactive tabs and the collapsed right panel. A
+  // reveal does not remount the editor, and the collapsed panel keeps its
+  // inner width during its transition. Observe visibility, not layout size.
+  let wasVisible = false;
+  const syncVisibility = () => {
+    const visible = !!editor && !surface.closest("[hidden]");
+    if (visible && !wasVisible) editor?.scrollToEnd();
+    wasVisible = visible;
+  };
+  const visibility = new MutationObserver(syncVisibility);
+  for (let ancestor: HTMLElement | null = container; ancestor; ancestor = ancestor.parentElement) {
+    visibility.observe(ancestor, { attributes: true, attributeFilter: ["hidden"] });
+  }
   const win = doc.defaultView;
   let focusRequest: { lifetime: AbortController; frame?: number } | undefined;
   const cancelFocus = () => {
@@ -79,7 +92,10 @@ function mountNotes(container: HTMLElement, ui: PluginUi, note: NoteDocument, si
     if (reset !== state.reset) { editor?.dispose(); editor = undefined; reset = state.reset; }
     if (state.text !== null) {
       if (editor) editor.update(state.text);
-      else editor = mountEditor(surface, ui, state.text, signal, text => note.edit(text));
+      else {
+        editor = mountEditor(surface, ui, state.text, signal, text => note.edit(text));
+        syncVisibility();
+      }
       focusWhenReady();
     }
     const error = state.error;
@@ -109,6 +125,7 @@ function mountNotes(container: HTMLElement, ui: PluginUi, note: NoteDocument, si
   const dispose = () => {
     if (disposed) return;
     disposed = true;
+    visibility.disconnect();
     cancelFocus();
     signal.removeEventListener("abort", dispose);
     editor?.dispose();
