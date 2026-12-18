@@ -15,11 +15,9 @@ import { useServerEvent, useServerResync } from "@/components/server-events";
  */
 function useDirectoryRead<T>(enabled: boolean, url: string) {
 	const [directory, setDirectory] = useState<T>();
-	const version = useRef(0);
 	const request = useRef<AbortController | null>(null);
 
 	const read = useCallback(async () => {
-		const current = ++version.current;
 		request.current?.abort();
 		const controller = new AbortController();
 		request.current = controller;
@@ -27,7 +25,7 @@ function useDirectoryRead<T>(enabled: boolean, url: string) {
 			const response = await fetch(url, { cache: "no-store", signal: controller.signal });
 			if (!response.ok) throw new Error("Could not read folders.");
 			const body = await response.json() as T;
-			if (!controller.signal.aborted && current === version.current) setDirectory(body);
+			if (!controller.signal.aborted) setDirectory(body);
 		} catch {
 			// Keep the last good organization; a transient failure must not
 			// collapse the list into a different shape.
@@ -37,7 +35,7 @@ function useDirectoryRead<T>(enabled: boolean, url: string) {
 	useEffect(() => {
 		if (!enabled) return;
 		void read();
-		return () => { version.current++; request.current?.abort(); request.current = null; };
+		return () => { request.current?.abort(); request.current = null; };
 	}, [enabled, read]);
 	useServerEvent("sources-changed", () => { if (enabled) void read(); });
 	useServerEvent("chats-changed", () => { if (enabled) void read(); });
