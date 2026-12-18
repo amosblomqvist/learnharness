@@ -86,7 +86,7 @@ import { PluginQuestionDockContent } from "./plugin-question-dock";
 import { PluginQuestionPart, pluginQuestionTranscript } from "./plugin-question-part";
 import { pluginQuestionKeySuppressed, composingQuestionKey } from "./plugin-question-keys";
 import { capturePluginQuestionDismissal, confirmPluginQuestionDismissal, type PluginQuestionDismissalTarget } from "./plugin-question-dismissal";
-import { pendingPluginQuestionOf, pluginQuestionCallsOf } from "@/src/core";
+import { nativePoseSources, pendingPluginQuestionOf, pluginQuestionCallsOf } from "@/src/core";
 import { pluginQuestionOccurrenceKey, type PluginQuestionSnapshot } from "@/src/core";
 import type { PluginQuestionDraft } from "./session-core";
 import { SessionFind } from "@/components/session-find";
@@ -1277,6 +1277,8 @@ export function Chat({
 	const manualCompactionPending = useRef(false);
 	const [compactionNotice, setCompactionNotice] = useState<{ text: string; error?: boolean }>();
 	const compacting = serverCompacting || manualCompacting;
+	const nativeCompactionBlockReason = useMemo(() => nativePoseSources(canonicalMessages).length > 0
+		? "Answer or dismiss the pending Antigravity question or exercise before compacting." : undefined, [canonicalMessages]);
 	submissionLive.current.ready = !compacting && reconciliation === "ready";
 	// A failed model response (issue #110): Retry keeps the saved input
 	// and completed work, without another learner message. Offered from
@@ -1814,6 +1816,10 @@ export function Chat({
 		const commandDraft = textRef.current;
 		const token = commandDraft.trim().toLowerCase();
 		if (!token.startsWith("/") || !"/compact".startsWith(token)) return;
+		if (nativeCompactionBlockReason) {
+			setCompactionNotice({ text: nativeCompactionBlockReason, error: true });
+			return;
+		}
 		if (composerClipboard.images.length) {
 			setCompactionNotice({ text: "Remove the attached images before running /compact.", error: true });
 			return;
@@ -2380,6 +2386,7 @@ export function Chat({
 						prepareSubmission: preparePluginProblem, send, preparing: submissionRunner.occupied, compactionRunning: compacting, onEscape: dictation.cancel,
 					} : undefined}
 					compactionRunning={compacting}
+					compactionUnavailableReason={nativeCompactionBlockReason}
 					onSubmitThinking={submitThinking}
 					chatId={chatId}
 					onModelChange={recordSelectedModel}
@@ -2703,6 +2710,7 @@ export function DockOverlay({
 	workingRef,
 	practice, pluginPractice,
 	compactionRunning,
+	compactionUnavailableReason,
 	onSubmitThinking,
 	requiresReveal,
 	readingThinking,
@@ -2740,6 +2748,7 @@ export function DockOverlay({
 	onPreparePluginQuestion: PreparePluginQuestionSubmission;
 	preparing: boolean;
 	preparationStatus: React.ReactNode;
+	compactionUnavailableReason?: string;
 	pluginQuestion?: PluginQuestionSnapshot;
 	pluginDraft?: PluginQuestionDraft;
 	pluginAvailable: boolean;
@@ -3356,6 +3365,7 @@ export function DockOverlay({
 						pricing={pricing}
 						dictationSlot={dictationSlot}
 						chatId={chatId}
+						compactionUnavailableReason={compactionUnavailableReason}
 						onModelChange={onModelChange}
 					/>
 					{/* The scroll-down disc (moved here from the Conversation,

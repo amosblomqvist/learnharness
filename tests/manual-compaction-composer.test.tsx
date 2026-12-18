@@ -1,14 +1,27 @@
 import React, { act } from "react";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { Chat } from "../components/chat.tsx";
-import { newCompactionMarker, newUserMessage, type LhMessage } from "../src/core/index.ts";
+import { newCompactionMarker, newUserMessage, type LhMessage, type PluginQuestionSnapshot } from "../src/core/index.ts";
 import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
 
-for (const kind of ["teach", "practice"] as const) test(`the ${kind} composer posts /compact separately and keeps newer edits and a refused command`, async () => {
+for (const scenario of ["teach", "practice", "pending-native"] as const) test(scenario === "pending-native"
+	? "the lesson stats explain why /compact is unavailable while a native coding question owns the dock"
+	: `the ${scenario} composer posts /compact separately and keeps newer edits and a refused command`, async () => {
+	const kind = scenario === "practice" ? "practice" : "teach";
 	const messages: LhMessage[] = [newUserMessage("Older explanation"), newUserMessage("Latest learner input"), { ...fauxAssistantMessage("A synthetic lesson"), id: "lesson" }];
-	const provider = kind === "teach" ? "fixture" : "antigravity";
+	const provider = scenario === "teach" ? "fixture" : "antigravity";
+	const question: PluginQuestionSnapshot = {
+		protocolVersion: 1, contractVersion: 1, pluginId: "coding-questions", typeId: "code", label: "Coding question", variant: "probe",
+		questionId: "pending-code", occurrence: { messageId: "pose", contentIndex: 0, toolCallId: "call", toolName: "coding_question" },
+		input: { question: "Write a small function.", payload: {} }, questionSchema: { type: "object" }, answerSchema: { type: "string" },
+		showThinking: true, requiresAnswerRefinement: false,
+	};
+	if (scenario === "pending-native") messages.push({
+		...fauxAssistantMessage(fauxToolCall(question.occurrence.toolName, question.input, { id: question.occurrence.toolCallId }), { stopReason: "toolUse" }),
+		id: question.occurrence.messageId, provider, lhQuestions: { 0: question },
+	});
 	const model = { provider, id: "fixture-model", name: "Fixture", input: ["text"], reasoning: false, supportedLevels: ["off"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 80_000, maxTokens: 1024 };
 	const posts: string[] = [];
 	let settle = (_response: Response) => {};
@@ -37,7 +50,9 @@ for (const kind of ["teach", "practice"] as const) test(`the ${kind} composer po
 				}
 				if (url === "/api/models") return Response.json({ providers: [{ id: provider, keyPresent: true }], models: [model], slots: Object.fromEntries(["strong", "cheap", "vision"].map(slot => [slot, { model: { provider, id: model.id } }])) });
 				if (url === "/api/settings") return Response.json({});
-				if (url === "/api/chats/fixture") return Response.json({ id: "fixture", messages, turnInFlight: false });
+				if (url === "/api/chats/fixture") return Response.json({ id: "fixture", messages, turnInFlight: false,
+					pluginQuestionAvailability: scenario === "pending-native" ? { questionId: question.questionId, status: "available" } : undefined,
+				});
 				if (url === "/api/chats/fixture/side-chats") return Response.json({ threads: [] });
 				if (url === "/api/jobs?chatId=fixture") return Response.json({ jobs: [], turnInFlight: false });
 				assert.fail(`Unexpected fixture request: ${url}`);
@@ -52,7 +67,15 @@ for (const kind of ["teach", "practice"] as const) test(`the ${kind} composer po
 		});
 		const send = async () => act(async () => form().dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })));
 		await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="stats-summary"]')!.click());
-		assert.match(host.querySelector('[data-testid="stats-detail"]')?.textContent ?? "", /Type \/compact in the main composer/);
+		const stats = host.querySelector('[data-testid="stats-detail"]')?.textContent ?? "";
+		if (scenario === "pending-native") {
+			assert.equal(form(), null, "the native question owns the dock instead of the main composer");
+			assert.match(stats, /\/compact is unavailable\. Answer or dismiss the pending Antigravity question or exercise before compacting\./);
+			assert.doesNotMatch(stats, /Type \/compact in the main composer/);
+			assert.deepEqual(posts, []);
+			return;
+		}
+		assert.match(stats, /Type \/compact in the main composer/);
 		await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="stats-summary"]')!.click());
 		await type("/compact");
 		await send();
