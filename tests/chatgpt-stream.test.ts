@@ -10,6 +10,8 @@ import { piModels, piEngineForSpec } from "../src/agent/models.ts";
 import { chatGPTAbortController, chatGPTModels, refreshChatGPTModels } from "../src/agent/chatgpt-bridge.ts";
 import { CHATGPT_IMAGE_BYTE_BUDGET, chatGPTHistory, chatGPTPayload, chatGPTStreamError, trimChatGPTImagesToBudget } from "../src/agent/chatgpt-stream.ts";
 import { refreshConnectionCatalog } from "../src/server/model-catalog.ts";
+import { newCompactionMarker } from "../src/core/compaction.ts";
+import { newUserMessage, toLlmMessages, type LhMessage } from "../src/core/native-messages.ts";
 
 const originalSend = Object.getOwnPropertyDescriptor(process, "send");
 const originalConnected = Object.getOwnPropertyDescriptor(process, "connected");
@@ -93,6 +95,29 @@ test("alias resolves only OAuth; native Responses body is stateless/namespaced, 
 	assert(replay.some((item: any) => item.encrypted_content === "scratch-encrypted-reasoning"));
 	assert(replay.some((item: any) => item.type === "function_call" && item.id === "fc_scratch" && item.namespace === "learnharness"));
 	assert(replay.some((item: any) => item.type === "function_call_output" && item.call_id === "call_scratch"));
+});
+
+test("a text-only retained assistant cannot put an orphaned dismissal on the ChatGPT wire", async () => {
+	const engine = piEngineForSpec({ provider: "chatgpt", id: model.id }, false);
+	const first = newUserMessage("Retained");
+	const summary = newCompactionMarker("Summary", { firstKeptMessageId: first.id, tokensBefore: 200_000, at: "t" });
+	const assistant: AssistantMessage & { id: string } = {
+		role: "assistant", id: "text-only", provider: "chatgpt", api: "openai-responses", model: model.id,
+		timestamp: 1, content: [{ type: "text", text: "No call here" }], stopReason: "stop",
+		usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+	};
+	const occurrence = { messageId: assistant.id, contentIndex: 0, toolCallId: "call_gone|fc_gone", toolName: "scratch_tool" };
+	const cancellation: LhMessage = { id: "skipped", role: "toolResult", toolCallId: occurrence.toolCallId, toolName: occurrence.toolName,
+		isError: false, timestamp: 2, content: [{ type: "text", text: "Orphaned dismissal" }],
+		details: { kind: "plugin-question-cancelled", reason: "dismissed", questionId: "q", occurrence } };
+	const record = [newUserMessage("Discard"), first, summary, assistant, cancellation, newUserMessage("Resume")];
+	requests = []; responseEvents = [complete()];
+	const result = await engine.streamFn(engine.model, normalizeContext({ messages: [context().messages[0]!, ...toLlmMessages(record)] })).result();
+	assert.equal(result.stopReason, "stop");
+	assert.equal(requests.length, 1);
+	const items = requests[0]!.body.input as Array<{ type?: string }>;
+	assert(!items.some(item => item.type === "function_call_output"));
+	assert.match(JSON.stringify(items), /Resume/);
 });
 
 const omittedImage = "[Image omitted to stay within request size limit.]";

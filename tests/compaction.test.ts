@@ -26,6 +26,7 @@ import {
 	serializeCitation,
 	toLlmMessages,
 	COMPACTED_HISTORY_HEADER,
+	INTERRUPTED_TEXT,
 	type LhMessage,
 	type LhMarkerMessage,
 } from "../src/core/index.ts";
@@ -340,6 +341,53 @@ describe("the compaction marker", () => {
 // ─── the ONE model-facing projection ────────────────────────────────────────
 
 describe("toLlmMessages honors the cut", () => {
+	it("omits a late dismissal for a compacted question but keeps a replayed question and its dismissal", () => {
+		const old = assistantWithCall("old", "call_old");
+		const kept = newUserMessage("Continue");
+		const marker = newCompactionMarker("SUMMARY", { firstKeptMessageId: kept.id, tokensBefore: 200_000, at: "t" });
+		const current = assistantWithCall("current", "call_current");
+		const dismiss = (messageId: string, toolCallId: string) => ({
+			...resultFor(toolCallId, "Dismissed"),
+			details: {
+				kind: "plugin-question-cancelled", reason: "dismissed", questionId: "question-1",
+				occurrence: { messageId, contentIndex: 1, toolCallId, toolName: "quiz" },
+			},
+		});
+		const record = [old, kept, marker, current, dismiss(current.id, "call_current"), dismiss(old.id, "call_old")];
+		const saved = structuredClone(record);
+
+		const replay = toLlmMessages(record);
+		assert.deepEqual(replay.flatMap(m => m.role === "toolResult" ? [m.toolCallId] : []), ["call_current"]);
+		assert.deepEqual(record, saved);
+	});
+
+	it("requires the exact retained call and result envelope; an unrelated dismissal cannot suppress interrupted-call repair", () => {
+		const kept = newUserMessage("Kept");
+		const marker = newCompactionMarker("SUMMARY", { firstKeptMessageId: kept.id, tokensBefore: 200_000, at: "t" });
+		const first = assistantWithCall("first", "reused");
+		const second = assistantWithCall("second", "reused");
+		const text = assistantText("text-only", "No question here");
+		const valid = { messageId: first.id, contentIndex: 1, toolCallId: "reused", toolName: "quiz" };
+		const dismiss = (occurrence = valid, envelope = { toolCallId: "reused", toolName: "quiz" }) => ({
+			...resultFor(envelope.toolCallId, "Dismissed"), ...envelope,
+			details: { kind: "plugin-question-cancelled", reason: "dismissed", questionId: "question", occurrence },
+		});
+		const record = [newUserMessage("Discarded"), kept, marker, first, dismiss(), second, text,
+			dismiss({ ...valid, messageId: text.id }), dismiss({ ...valid, messageId: second.id, contentIndex: 0 }),
+			dismiss({ ...valid, messageId: second.id, toolName: "explain" }), dismiss({ ...valid, toolCallId: "wrong" }),
+			dismiss({ ...valid, messageId: second.id }, { toolCallId: "wrong", toolName: "quiz" }),
+			dismiss({ ...valid, messageId: second.id }, { toolCallId: "reused", toolName: "wrong" }),
+			dismiss({ ...valid, messageId: "not-yet-posed", toolCallId: "future" }, { toolCallId: "future", toolName: "quiz" }),
+			assistantWithCall("not-yet-posed", "future"),
+		];
+		const saved = structuredClone(record);
+		const results = toLlmMessages(record).filter(m => m.role === "toolResult");
+		assert.deepEqual(results.map(r => [r.toolCallId, r.content[0]?.type === "text" && r.content[0].text]), [
+			["reused", "Dismissed"], ["reused", INTERRUPTED_TEXT], ["future", INTERRUPTED_TEXT],
+		]);
+		assert.deepEqual(record, saved);
+	});
+
 	it("the active marker renders ONCE as the head; the span before the cut is gone; the kept tail rides verbatim", () => {
 		const span = [big("m1"), assistantText("a0", "early lecture")];
 		const kept = [newUserMessage("m2"), assistantText("a1", "recent")];
