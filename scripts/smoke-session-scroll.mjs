@@ -857,10 +857,14 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 						const width = sidebar.getBoundingClientRect().width;
 						return sidebar.getAttribute("aria-hidden") === "true" ? width < 0.1 : width >= 288;
 					});
-					await page.click(`${read} > summary`);
-					await page.click(`${grep} > summary`);
-					await page.click(`${error} > summary`);
-					await page.mouse.move(2, 2);
+					// The previous test exercises real pointer and keyboard activation.
+					// Open these disclosures directly for layout and payload checks.
+					await page.evaluate(async selectors => {
+						for (const selector of selectors) document.querySelector(selector).open = true;
+						const reading = document.querySelector('[data-testid="reading-thinking-block"]');
+						const card = document.querySelector('[data-testid="answered-card"]');
+						await Promise.allSettled([reading, card].flatMap(node => node.getAnimations().map(animation => animation.finished)));
+					}, [read, grep, error]);
 					assert.equal(await page.$eval(region(read, "input"), node => node.textContent), JSON.stringify(smallInput, null, 2));
 					assert.equal(await page.$eval(region(read, "output"), node => node.textContent), "A route lists nodes in order.");
 					assert.equal(await page.$eval(region(grep, "input"), node => node.textContent), JSON.stringify(longInput, null, 2));

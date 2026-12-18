@@ -32,6 +32,7 @@ import { createCanvas } from "@napi-rs/canvas";
 import { Value } from "typebox/value";
 import { createFauxCore, fauxAssistantMessage, fauxToolCall, type FauxResponseStep, type ToolCall } from "@earendil-works/pi-ai";
 import { renderToStaticMarkup } from "react-dom/server";
+import { parseHTML } from "linkedom";
 import { PATHS } from "../config.ts";
 import {
 	buildDemoSrcDoc,
@@ -1122,15 +1123,19 @@ describe("tool + renderer registry wiring", () => {
 			input: { path: "notes/calculus.md", offset: 1, limit: 20 },
 			output: "Calculus notes\nThe derivative measures force.",
 		};
-		const html = renderToStaticMarkup(<ToolCallCard part={part as never} />);
-		// collapsed headline: tool name + path as given
-		assert.match(html, /read/);
-		assert.match(html, /notes\/calculus\.md/);
-		// expandable payload: input JSON + output text
-		assert.match(html, /Input/);
-		assert.match(html, /Output/);
-		assert.match(html, /The derivative measures force\./);
-		assert.ok(html.includes("<details"), "collapsed by default via a details element");
+		const { document } = parseHTML(renderToStaticMarkup(<ToolCallCard part={part as never} />));
+		const details = document.querySelector("details");
+		assert.ok(details);
+		assert.equal(details.hasAttribute("open"), false, "collapsed by default");
+		const heading = details.querySelector("summary")?.textContent ?? "";
+		assert.match(heading, /^read/);
+		assert.match(heading, /notes\/calculus\.md/);
+		const regions = details.querySelectorAll('[role="region"]');
+		assert.deepEqual(Array.from(regions, node => [node.getAttribute("aria-label"), node.textContent]), [
+			["Tool input", JSON.stringify(part.input, null, 2)],
+			["Tool output", part.output],
+		]);
+		assert.doesNotMatch(details.textContent ?? "", /\b(?:Input|Output)\b/, "ordinary payloads don't show redundant visual labels");
 	});
 
 	it("the tool-call card: image-like output metadata remains text-only; errors render red", () => {
