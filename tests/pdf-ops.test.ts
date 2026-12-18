@@ -11,6 +11,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it } from "node:test";
 import { convertPdf, openPdfBytes, parsePageSpec, pdfExtract, pdfInfo, pdfProbe, pdfSearch } from "../src/agent/subagents/pdf-ops.ts";
+import { documentTextToMarkdown } from "../src/agent/subagents/pdf-markdown.ts";
 import { createPdfReadTools } from "../src/agent/tools/pdf-read.ts";
 import { tinyPdf } from "./helpers/tiny-pdf.ts";
 
@@ -74,6 +75,15 @@ describe("pdf-ops — the pdfjs text layer", () => {
 		const operators = t.mock.method(proto, "getOperatorList", function(this: PDFPageProxy, ...args: Parameters<PDFPageProxy["getOperatorList"]>) {
 			return getOperatorList.apply(this, args);
 		});
+		const selected = await openPdfBytes(bytes.slice());
+		try {
+			assert.deepEqual(await documentTextToMarkdown(selected.doc, [3, 1, 2, 4]), [
+				{ number: 3, markdown: "" },
+				{ number: 1, markdown: "Resistance basics" },
+				{ number: 2, markdown: "" },
+				{ number: 4, markdown: "Scanned Resistance notes" },
+			], "text pages carry text and page number, not an unverified image/blank label");
+		} finally { await selected.task.destroy(); }
 		const tools = createPdfReadTools(directory);
 		const search = await tools.pdf_search!.execute!("search", { path: file, query: "resistance" });
 		assert.deepEqual(search.details, { hits: [
