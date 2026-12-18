@@ -812,6 +812,142 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				assert.equal(submits, 0, "focused disclosures must not submit the valid answer");
 			} finally { await page.close(); }
 		});
+		await t.test("transcript surfaces keep their own space, scroll, and readable quiet ink", async child => {
+			const id = "chat_transcript_surfaces";
+			const smallInput = { path: "diagram.md" };
+			const longInput = { pattern: Array.from({ length: 16 }, (_, i) => `paragraph-${i}`), path: "notes/" + "long-token".repeat(16) };
+			const longOutput = Array.from({ length: 55 }, (_, i) => `notes/diagram-${i}.md: A labeled edge joins two nodes.`).join("\n");
+			const run = (toolName, args, details, error) => [assistant(`${toolName}_step`, [{ type: "toolCall", id: `${toolName}_call`, name: toolName, arguments: args }], "toolUse"), {
+				id: `${toolName}_result`, role: "toolResult", toolName, toolCallId: `${toolName}_call`,
+				content: [{ type: "text", text: error ?? "Synthetic result" }], details, isError: !!error, timestamp: 3,
+			}];
+			const answer = { id: "quiz_answer", role: "toolResult", toolName: "quiz", toolCallId: "q1", content: [{ type: "text", text: "Yes" }], isError: false, timestamp: 3,
+				details: { kind: "quiz", questionText: quiz.content[0].arguments.question, text: "Yes", answers: [], dontKnow: false, correct: true,
+					readingThinking: "A path is a sequence of nodes, not just a set.", answeredAt: "fixture" } };
+			const messages = [user("before", "How does a path differ from a set?"),
+				assistant("thought", [{ type: "thinking", thinking: "Start from the learner’s distinction between membership and order." }]),
+				...run("read", smallInput, { text: "A route lists nodes in order." }),
+				...run("grep", longInput, { text: longOutput }), ...run("ls", { path: "notes/" }, null, "The example folder was unavailable."),
+				...run("find", { pattern: "paths" }, null, "Operation aborted"),
+				assistant("lesson", [{ type: "text", text: "Order matters in a route: A → B → C is not C → B → A.\n\n```text\nA → B → C\n```" }]), quiz, answer,
+				assistant("feedback", [{ type: "text", text: "Exactly: changing the order changes the route." }])];
+			await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "A path through a graph", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), messages }));
+			const page = await browser.newPage();
+			const lesson = '[data-source-message-id="lesson"]';
+			const thinking = '[data-slot="collapsible-content"] p';
+			const note = '[data-testid="tool-retry"]';
+			const read = '[data-tool="read"]';
+			const grep = '[data-tool="grep"]';
+			const error = '[data-tool="find"]';
+			const region = (tool, kind) => `${tool} [role="region"][aria-label="Tool ${kind}"]`;
+			const near = (a, b, label) => assert.ok(Math.abs(a - b) <= 0.5, `${label}: ${a} vs ${b}`);
+			try {
+				await page.setRequestInterception(true);
+				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+				for (const [theme, width, cap] of [["default", 1480, null], ["ivory", 1480, 46], ["ivory", 640, 46]]) {
+					await request(base, "/api/settings/appearance", "PUT", { theme, ...(cap ? { transcriptMaxWidth: cap } : {}), expandByDefault: { agentThinking: true, userThinking: true } });
+					await page.setViewport({ width, height: 1200 });
+					assert.equal((await page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }))?.status(), 200);
+					await page.evaluate(() => document.fonts.ready.then(() => undefined));
+					await page.waitForSelector(thinking, { visible: true });
+					await page.waitForFunction(() => {
+						const sidebar = document.querySelector("aside.sidebar-motion");
+						const width = sidebar.getBoundingClientRect().width;
+						return sidebar.getAttribute("aria-hidden") === "true" ? width < 0.1 : width >= 288;
+					});
+					await page.click(`${read} > summary`);
+					await page.click(`${grep} > summary`);
+					await page.click(`${error} > summary`);
+					await page.mouse.move(2, 2);
+					assert.equal(await page.$eval(region(read, "input"), node => node.textContent), JSON.stringify(smallInput, null, 2));
+					assert.equal(await page.$eval(region(read, "output"), node => node.textContent), "A route lists nodes in order.");
+					assert.equal(await page.$eval(region(grep, "input"), node => node.textContent), JSON.stringify(longInput, null, 2));
+					assert.equal(await page.$eval(region(grep, "output"), node => node.textContent), longOutput);
+					assert.match(await page.$eval(error, node => node.innerText), /\nError\nOperation aborted/i);
+					const sizes = await page.evaluate(({ read, small, input, output }) => {
+						const panel = selector => {
+							const node = document.querySelector(selector);
+							return { width: node.getBoundingClientRect().width, height: node.clientHeight, scroll: node.scrollHeight,
+								horizontalScroll: node.scrollWidth - node.clientWidth };
+						};
+						return { row: document.querySelector(read).getBoundingClientRect().width, small: small.map(panel), input: panel(input), output: panel(output) };
+					}, { read, small: [region(read, "input"), region(read, "output")], input: region(grep, "input"), output: region(grep, "output") });
+					assert.ok(sizes.small[0].width < sizes.small[1].width && sizes.small[1].width < sizes.row, JSON.stringify(sizes));
+					assert.ok(sizes.input.height <= 128 && sizes.input.scroll > sizes.input.height && sizes.input.horizontalScroll === 0, JSON.stringify(sizes.input));
+					assert.ok(sizes.output.height <= 256 && sizes.output.scroll > sizes.output.height && sizes.output.horizontalScroll === 0, JSON.stringify(sizes.output));
+					const input = region(grep, "input"), output = region(grep, "output");
+					const wheelPanel = async selector => {
+						const center = await page.$eval(selector, async node => {
+							node.scrollIntoView({ block: "center", behavior: "instant" });
+							// Let the scroll and hit region reach the compositor before
+							// dispatching a native wheel event at the new position.
+							await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+							const { x, y, width, height } = node.getBoundingClientRect();
+							return { x: x + width / 2, y: y + height / 2 };
+						});
+						await page.waitForFunction((selector, { x, y }) => document.querySelector(selector).contains(document.elementFromPoint(x, y)), { timeout: 5000 }, selector, center);
+						await page.mouse.move(center.x, center.y);
+						await page.mouse.wheel({ deltaY: 72 });
+						await page.waitForFunction(selector => document.querySelector(selector).scrollTop > 0, { timeout: 5000 }, selector);
+					};
+					await wheelPanel(input);
+					assert.equal(await page.$eval(output, node => node.scrollTop), 0);
+					await wheelPanel(output);
+					await page.mouse.move(2, 2);
+					const geometry = await page.evaluate(({ columnSelector, lesson }) => {
+						const column = document.querySelector(columnSelector);
+						const scroller = column.parentElement.parentElement;
+						const box = scroller.getBoundingClientRect(), prose = document.querySelector(lesson).getBoundingClientRect();
+						const reading = document.querySelector('[data-testid="reading-thinking-block"]').getBoundingClientRect();
+						const card = document.querySelector('[data-testid="answered-card"]').getBoundingClientRect();
+						const rootSize = parseFloat(getComputedStyle(document.documentElement).fontSize);
+						return { left: prose.left - box.left, right: box.right - prose.right, width: prose.width, rootSize,
+							gap: card.top - reading.bottom, gutters: scroller.offsetWidth - scroller.clientWidth, gutterRule: getComputedStyle(scroller).scrollbarGutter };
+					}, { columnSelector, lesson });
+					near(geometry.gap, 8, "saved reading thoughts are separated from their quiz card");
+					near(geometry.left, geometry.right, "visible prose is centered including the native gutter");
+					if (width === 1480 && cap) near(geometry.width, (cap - 2) * geometry.rootSize, "cap describes usable prose width");
+					else near(geometry.left, 36 + geometry.gutters / 2, "full-width prose includes symmetric native and action space");
+					assert.equal(geometry.gutterRule, "stable both-edges");
+
+					const ink = await page.evaluate(({ thinking, note, input, read }) => {
+						const sample = document.createElement("canvas");
+						sample.width = sample.height = 1;
+						const ctx = sample.getContext("2d", { willReadFrequently: true });
+						const luminance = color => {
+							ctx.clearRect(0, 0, 1, 1);
+							ctx.fillStyle = color;
+							ctx.fillRect(0, 0, 1, 1);
+							const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data).map(c => {
+								const v = c / 255;
+								return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+							});
+							return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+						};
+						const contrast = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+						const style = selector => getComputedStyle(document.querySelector(selector));
+						const pageBg = luminance(getComputedStyle(document.documentElement).getPropertyValue("--background"));
+						const payloadBg = style(input).backgroundColor;
+						const quiet = style(thinking).color;
+						return { quiet, notes: style(note).color, payload: style(input).color, onPage: contrast(luminance(quiet), pageBg),
+							onWell: contrast(luminance(quiet), luminance(payloadBg)), heading: contrast(luminance(style(`${read} > summary`).color), pageBg),
+							wellMatchesCode: payloadBg === style('[data-streamdown="code-block"]').backgroundColor };
+					}, { thinking, note, input, read });
+					assert.equal(ink.quiet, ink.notes);
+					assert.equal(ink.quiet, ink.payload);
+					assert.ok(ink.onPage >= 4.5 && ink.onWell >= 4.5 && ink.heading > ink.onPage && ink.wellMatchesCode, JSON.stringify(ink));
+					child.diagnostic(`${theme} ${width}px: quiet ink ${ink.onPage.toFixed(2)}:1 on page, ${ink.onWell.toFixed(2)}:1 on code well; disclosure ${ink.heading.toFixed(2)}:1; native gutters ${geometry.gutters}px total`);
+					if (process.env.LH_TRANSCRIPT_SURFACE_SHOTS) {
+						await page.$eval(columnSelector, column => { column.parentElement.parentElement.scrollTop = 0; });
+						await page.$eval(input, node => { node.scrollTop = 0; });
+						await page.$eval(output, node => { node.scrollTop = 0; });
+						await page.screenshot({ path: path.join(process.env.LH_TRANSCRIPT_SURFACE_SHOTS, `${theme}-${width}.png`) });
+						await page.$eval('[data-testid="answered-card"]', node => node.scrollIntoView({ block: "center", behavior: "instant" }));
+						await page.screenshot({ path: path.join(process.env.LH_TRANSCRIPT_SURFACE_SHOTS, `${theme}-${width}-answered.png`) });
+					}
+				}
+			} finally { await page.close(); }
+		});
 	} finally {
 		try { await browser?.close(); }
 		finally {

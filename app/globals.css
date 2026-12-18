@@ -212,14 +212,14 @@ body {
 	line-height: var(--lh-prose-leading);
 }
 
-/* Transcript width (Appearance → Transcript width; session pages). The
-   setting X (rem, on <html> as --lh-transcript-max) is a DOCK-container
-   width: at X the transcript's text column lines up with the edges of a
-   bottom-region card X wide (its px-4 + borders), so the column box is
-   X - 2rem of content plus its own px-6 (3rem). Unset = Full: the calc is
-   invalid at computed-value time and max-width falls back to none. */
+/* Transcript width (Appearance → Transcript width). The scroller reserves
+   equal native scrollbar space on both sides; keep equal padding here too,
+   including the reservation for the action rail. At a capped width X the
+   usable text stays X − 2rem, the same measure as a bottom card's content. */
 .lh-transcript-column {
-	max-width: calc(var(--lh-transcript-max) + 1rem);
+	--lh-transcript-action-width: calc(var(--spacing) * 9);
+	padding-inline: var(--lh-transcript-action-width);
+	max-width: calc(var(--lh-transcript-max) - 2rem + 2 * var(--lh-transcript-action-width));
 }
 
 /* Keep the portaled stats panel centered above its trigger where it fits.
@@ -616,25 +616,25 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 	}
 }
 .lh-prose [data-lh-md-code] { @apply font-mono text-sm; }
-/* Inline code shares only the block surface, keeping its inline geometry. */
+/* The same code well for Markdown and tool payloads. On a light page the
+   tint is gentler so the well doesn't read as a heavy slab. */
+:root {
+	--lh-code-well: color-mix(in oklab, var(--background) 86%, black);
+}
+.light {
+	--lh-code-well: color-mix(in oklab, var(--background) 96%, black);
+}
 [data-streamdown="inline-code"],
 [data-streamdown="code-block"],
-[data-lh-md-code] {
+[data-lh-md-code],
+.lh-tool-payload {
 	--lh-md-code-radius: 0.75rem;
 	border: 1px solid var(--border);
-	background: color-mix(in oklab, var(--background) 86%, black);
+	background: var(--lh-code-well);
 }
-[data-streamdown="code-block"] {
+[data-streamdown="code-block"], .lh-tool-payload {
 	border-radius: var(--lh-md-code-radius);
 	padding: 0.375rem;
-}
-/* The same well on the light page, gentler: 14% black over #f5f5f3 reads as
-   a heavy gray slab, 4% keeps it just darker than the page. Inline code
-   shares the well, so it takes the gentler tint too. */
-.light [data-streamdown="inline-code"],
-.light [data-streamdown="code-block"],
-.light [data-lh-md-code] {
-	background: color-mix(in oklab, var(--background) 96%, black);
 }
 .lh-prose.cm-content [data-lh-md-code] { padding-inline: calc(var(--spacing) * 1.5); }
 .lh-prose [data-lh-md-code="open"], .lh-prose [data-lh-md-code="body"] { border-bottom: 0; }
@@ -1075,13 +1075,20 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 	block-size: 0;
 }
 
-/* Reserve the rail before any actions mount. Only the assistant paint
-   box extends into it; all transcript entries keep the same text measure. */
-.lh-transcript-column.lh-transcript-flow {
-	--lh-transcript-action-width: calc(var(--spacing) * 9);
-	padding-inline-end: var(--lh-transcript-action-width);
+/* Two local text registers: disclosure headings and quieter content.
+   Mix opaque inks with the page color; fading the theme's already-muted
+   text would be particularly hard to read on light themes. */
+:root {
+	--lh-transcript-heading: color-mix(in srgb, var(--foreground) 63%, var(--background));
+	--lh-transcript-quiet: color-mix(in srgb, var(--foreground) 54%, var(--background));
+}
+.light {
+	--lh-transcript-heading: color-mix(in srgb, var(--foreground) 90%, var(--background));
+	--lh-transcript-quiet: color-mix(in srgb, var(--foreground) 83%, var(--background));
 }
 
+/* The symmetric column padding is reserved before any actions mount. Only
+   the assistant paint box extends into the right gutter. */
 .lh-transcript-assistant {
 	width: calc(100% + var(--lh-transcript-action-width));
 	max-width: none;
