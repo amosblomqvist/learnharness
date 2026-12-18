@@ -211,7 +211,7 @@ export function FormulaSheetPanel({
 						tab === "memorize" ? "bg-background font-medium text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
 					}`}
 				>
-					{memorizeLocked ? <Lock className="size-3 text-amber-500" /> : <BookmarkPlus className="size-3" />}
+					{memorizeLocked ? <Lock className="size-3 text-primary" /> : <BookmarkPlus className="size-3" />}
 					<span>Memorize ({sheet.mustMemorize.length})</span>
 				</button>
 			</div>
@@ -329,7 +329,7 @@ export function FormulaSheetPanel({
 				<div className="flex min-h-0 flex-1 flex-col">
 					{memorizeLocked ? (
 						<div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
-							<div className="rounded-full bg-amber-500/10 p-3 text-amber-500">
+							<div className="rounded-full bg-primary/10 p-3 text-primary">
 								<Lock className="size-5" />
 							</div>
 							<div className="space-y-1">
