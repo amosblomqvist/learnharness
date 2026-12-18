@@ -706,6 +706,7 @@ export function toLlmMessages(messages: readonly AgentMessage[]): Message[] {
 	const out: Message[] = [];
 	if (leading) out.push(leading);
 	if (head) out.push(head);
+	const replayedAssistants = head ? new Set<string>() : null;
 	for (let i = leading ? Math.max(start, 1) : start; i < messages.length; i++) {
 		const m = messages[i]!;
 		const role = (m as { role?: string }).role;
@@ -730,6 +731,12 @@ export function toLlmMessages(messages: readonly AgentMessage[]): Message[] {
 			});
 			continue;
 		}
+		// A plugin question can be dismissed after its original call was compacted.
+		// Keep the cancellation in the record, but never replay it without its call.
+		if (replayedAssistants && role === "toolResult") {
+			const cancellation = readPluginQuestionCancellation((m as ToolResultMessage).details);
+			if (cancellation && !replayedAssistants.has(cancellation.occurrence.messageId)) continue;
+		}
 		// Strip app-only id/CLI context metadata: the wire carries the native shape only.
 		const { id: _id, cliContextWindow: _cliContextWindow, cliContextUsed: _cliContextUsed, lhQuestions: _lhQuestions, lhQuestionOccurrence: _lhQuestionOccurrence, ...native } = m as LhMessage;
 		// Learner citations are links in the record; the wire carries them
@@ -741,6 +748,7 @@ export function toLlmMessages(messages: readonly AgentMessage[]): Message[] {
 		if (role === "assistant") {
 			const assistant = m as AssistantMessage;
 			if (assistant.stopReason === "error" || assistant.stopReason === "aborted") continue;
+			replayedAssistants?.add((m as LhMessage).id);
 			const calls = assistant.content.filter((b) => b.type === "toolCall");
 			if (calls.length === 0) continue;
 			const answered = resultIdsFrom(messages.slice(i + 1));

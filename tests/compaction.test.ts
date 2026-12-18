@@ -340,6 +340,26 @@ describe("the compaction marker", () => {
 // ─── the ONE model-facing projection ────────────────────────────────────────
 
 describe("toLlmMessages honors the cut", () => {
+	it("omits a late dismissal for a compacted question but keeps a replayed question and its dismissal", () => {
+		const old = assistantWithCall("old", "call_old");
+		const kept = newUserMessage("Continue");
+		const marker = newCompactionMarker("SUMMARY", { firstKeptMessageId: kept.id, tokensBefore: 200_000, at: "t" });
+		const current = assistantWithCall("current", "call_current");
+		const dismiss = (messageId: string, toolCallId: string) => ({
+			...resultFor(toolCallId, "Dismissed"),
+			details: {
+				kind: "plugin-question-cancelled", reason: "dismissed", questionId: "question-1",
+				occurrence: { messageId, contentIndex: 1, toolCallId, toolName: "quiz" },
+			},
+		});
+		const record = [old, kept, marker, current, dismiss(current.id, "call_current"), dismiss(old.id, "call_old")];
+		const saved = structuredClone(record);
+
+		const replay = toLlmMessages(record);
+		assert.deepEqual(replay.flatMap(m => m.role === "toolResult" ? [m.toolCallId] : []), ["call_current"]);
+		assert.deepEqual(record, saved);
+	});
+
 	it("the active marker renders ONCE as the head; the span before the cut is gone; the kept tail rides verbatim", () => {
 		const span = [big("m1"), assistantText("a0", "early lecture")];
 		const kept = [newUserMessage("m2"), assistantText("a1", "recent")];
