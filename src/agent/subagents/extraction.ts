@@ -26,6 +26,8 @@ import type {
 	SessionFindings,
 } from "../../core/contracts.ts";
 import { getGraph, mergeFindings, type DerivedGraph, type EmissionStats, type GraphDeps } from "../../core/graph.ts";
+import { birthSessionOf } from "../../core/session-clusters.ts";
+import { placementOf, rootFolderIdOf, type SourceOrganization } from "../../core/source-organization.ts";
 import type { GraphStore } from "../../core/ports.ts";
 import { emit } from "../../core/events.ts";
 import { settleGraphLayout } from "../../core/layout-settle.ts";
@@ -584,6 +586,21 @@ Include only useful matches to existing records you have seen. Omitted findings 
 when none match. Do not restate findings, invent relations, or justify verdicts in the output. The merger retains the
 existing record's name and statement and adds the incoming wording as an alias with its provenance.`;
 
+/** Submit-seam scope guard: when folder-scoped auditing is active, reject
+ *  identity links targeting nodes outside the snapshotted scope so the auditor
+ *  can retry rather than silently linking across root folders. */
+function validateScopedAuditLinks(
+	value: AuditVerdicts,
+	allowedNodeIds: ReadonlySet<string>,
+): string | null {
+	for (const link of value.links) {
+		if (!allowedNodeIds.has(link.linkTo)) {
+			return `links: "${link.linkTo}" is outside the current folder scope — link only to nodes in scope, or omit the finding to create a new node.`;
+		}
+	}
+	return null;
+}
+
 /** The auditor — one shape for both front doors now (the notes schema was
  *  identical once attribution died). An agentic loop: graph-exploration
  *  tools plus the one submit call. */
@@ -594,6 +611,7 @@ function runAuditor(
 	signal: AbortSignal | undefined,
 	onStep: (usage: Usage, model: string, step: number, finishReason: string, tools: string) => void,
 	tools: Record<string, AgentTool<any>>,
+	allowedNodeIds?: ReadonlySet<string>,
 ): Promise<AuditVerdicts> {
 	return runSubmitAgent({
 		role: "auditor",
@@ -603,6 +621,7 @@ function runAuditor(
 		toolDescription: "Submit the identity verdicts ONLY (links) — never the propositions themselves.",
 		parameters: auditSchema,
 		fill: fillAudit,
+		...(allowedNodeIds ? { validate: (value) => validateScopedAuditLinks(value, allowedNodeIds) } : {}),
 		systemPrompt: AUDITOR_INSTRUCTIONS,
 		prompt,
 		engine,
@@ -1129,10 +1148,54 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		return findings;
 	}
 
-	async function audit(jobKey: string, sourceId: string, findings: SessionFindings): Promise<AuditVerdicts> {
+	interface AuditScope {
+		allowedLinkNodeIds: ReadonlySet<string>;
+		allowedSessionIds: ReadonlySet<string>;
+	}
+
+	/** Snapshot root-folder audit boundaries ONCE upon entering withAuditLock
+	 *  (0 TOCTOU across prepareAuditorReview, validateScopedAuditLinks, and mergeFindings). */
+	function resolveAuditScope(graph: DerivedGraph, sourceId: string): AuditScope | undefined {
+		if (!deps.sourceOrganizationStore) return undefined;
+		let org: SourceOrganization;
+		try {
+			org = deps.sourceOrganizationStore.read();
+		} catch (error) {
+			console.warn("[extraction] could not read source organization; restricting audit scope to same-source nodes:", error);
+			const allowedLinkNodeIds = new Set(
+				graph.nodes.filter((n) => n.provenance.some((p) => p.chatId === sourceId)).map((n) => n.id),
+			);
+			return { allowedLinkNodeIds, allowedSessionIds: new Set([sourceId]) };
+		}
+		const activeSourceIds = new Set<string>([
+			...chatStore.listChats().map((c) => c.id),
+			...graphStore.readSources().map((s) => s.id),
+		]);
+		const incomingRoot = rootFolderIdOf(org, sourceId);
+		const allowedLinkNodeIds = new Set<string>();
+		const allowedSessionIds = new Set<string>();
+		for (const node of graph.nodes) {
+			const birth = birthSessionOf(node);
+			if (birth === null) continue;
+			if (!activeSourceIds.has(birth) && !placementOf(org, birth)) continue;
+			const birthRoot = rootFolderIdOf(org, birth);
+			if (birthRoot !== incomingRoot) continue;
+			if (incomingRoot === null && !activeSourceIds.has(birth)) continue;
+			allowedLinkNodeIds.add(node.id);
+			allowedSessionIds.add(birth);
+		}
+		return { allowedLinkNodeIds, allowedSessionIds };
+	}
+
+	async function audit(
+		jobKey: string,
+		sourceId: string,
+		findings: SessionFindings,
+		graph: DerivedGraph,
+		auditScope: AuditScope | undefined,
+	): Promise<AuditVerdicts> {
 		const signal = runningExtractions.get(jobKey)?.controller.signal;
 		signal?.throwIfAborted(); // an abort during the extract→audit gap ends here
-		const graph = getGraph(graphStore);
 		console.info(
 			`[extraction ${jobKey}] auditor starting (${findings.propositions.length} propositions, ` +
 				`${graph.nodes.length} graph nodes)`,
@@ -1145,7 +1208,11 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		// projection omits messageId (2026-10-13): the auditor is
 		// IDENTITY-only and never sees the passages, so anchors are useless
 		// to it — they add cognitive load, not signal.
-		const review = prepareAuditorReview({ chatStore, graphStore }, findings.propositions);
+		const review = prepareAuditorReview(
+			{ chatStore, graphStore },
+			findings.propositions,
+			auditScope ? { allowedNodeIds: auditScope.allowedLinkNodeIds, allowedSessionIds: auditScope.allowedSessionIds } : undefined,
+		);
 		const auditResult = await runAuditor(
 			stageEngine("auditor", deps.auditor),
 			sourceId,
@@ -1169,6 +1236,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 				console.info(`[extraction] auditor step ${step}: ${finishReason}, tools: ${tools}`);
 			},
 			review.tools,
+			auditScope?.allowedLinkNodeIds,
 		);
 		console.info(
 			`[extraction ${jobKey}] audit: ${findings.propositions.length} propositions through, ` +
@@ -1303,7 +1371,9 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 							// Audit through merge is one process-wide critical section.
 							return withAuditLock(jobKey, "chat", undefined, async () => {
 								setPhase(jobKey, "auditing", "chat", undefined, part);
-								const auditResult = await audit(jobKey, chatId, findings);
+								const graph = getGraph(graphStore);
+								const auditScope = resolveAuditScope(graph, chatId);
+								const auditResult = await audit(jobKey, chatId, findings, graph, auditScope);
 								setPhase(jobKey, "merging", "chat", undefined, part);
 								// Never merge for a session deleted during a run.
 								if (!chatStore.getChat(chatId)) {
@@ -1319,6 +1389,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 									coverage: batch
 										.filter((slot) => slot.tokens > 0)
 										.map((slot) => ({ chatId, fp: slot.fp, tokens: slot.tokens, foldedAt })),
+									allowedLinkNodeIds: auditScope?.allowedLinkNodeIds,
 								});
 								settleGraphLayout(graphStore);
 								console.info(
@@ -1568,14 +1639,16 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 							// per chunk so cross-source runs interleave fairly.
 							return withAuditLock(jobKey, "notes", input.filePath, async () => {
 								setPhase(jobKey, "auditing", "notes", input.filePath, part);
-								const auditResult = await audit(jobKey, input.id, findings);
+								const graph = getGraph(graphStore);
+								const auditScope = resolveAuditScope(graph, input.id);
+								const auditResult = await audit(jobKey, input.id, findings, graph, auditScope);
 								setPhase(jobKey, "merging", "notes", input.filePath, part);
 								const merged = mergeFindings(
 									id,
 									findings,
 									auditResult,
 									{ chatStore, graphStore },
-									{ foldedAt: input.importedAt },
+									{ foldedAt: input.importedAt, allowedLinkNodeIds: auditScope?.allowedLinkNodeIds },
 								);
 								// Capture the committed merge BEFORE layout/usage can fail.
 								mergedStats.nodes += merged.nodes;

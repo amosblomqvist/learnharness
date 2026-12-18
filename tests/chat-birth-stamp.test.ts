@@ -25,6 +25,9 @@ process.env.LH_DATA_DIR = TMP_DATA;
 const { POST } = await import("../app/api/chats/route.ts");
 const { readSettings, writeSettings } = await import("../src/store/settings.ts");
 const { chatStore } = await import("../src/store/chats.ts");
+const { sourceOrganizationStore } = await import("../src/store/source-organization.ts");
+const { sourceDirectory, SourceOrganizationInputError } = await import("../src/server/source-organization.ts");
+const { SOURCE_ORGANIZATION_FILE } = await import("../config.ts");
 
 after(() => {
 	fs.rmSync(TMP_DATA, { recursive: true, force: true });
@@ -137,5 +140,85 @@ describe("POST /api/chats — request bodies", () => {
 		assert.equal(res.status, 200);
 		const { id } = (await res.json()) as { id: string };
 		assert.equal(chatStore.getChat(id)?.title, "Untitled session");
+	});
+});
+
+describe("POST /api/chats — folder placement and rollback", () => {
+	const postJson = (payload: Record<string, unknown>): Promise<Response> =>
+		POST(new Request("http://test/api/chats", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(payload),
+		}));
+
+	it("omitting folderId/folderName does not read source-organization.json even when corrupt", async () => {
+		fs.mkdirSync(path.dirname(SOURCE_ORGANIZATION_FILE), { recursive: true });
+		fs.writeFileSync(SOURCE_ORGANIZATION_FILE, "{corrupt json");
+		try {
+			const res = await postJson({ title: "No folder specified" });
+			assert.equal(res.status, 200);
+			const resNull = await postJson({ title: "Explicit null folder", folderId: null });
+			assert.equal(resNull.status, 200);
+		} finally {
+			fs.rmSync(SOURCE_ORGANIZATION_FILE, { force: true });
+		}
+	});
+
+	it("rejects both folderId and folderName together and unknown folderId with 400 before creating a chat", async () => {
+		const beforeCount = chatStore.listChats().length;
+		const both = await postJson({ title: "Conflict", folderId: "f1", folderName: "Biology" });
+		assert.equal(both.status, 400);
+		const missing = await postJson({ title: "Missing folder", folderId: "does_not_exist" });
+		assert.equal(missing.status, 400);
+		assert.equal(chatStore.listChats().length, beforeCount, "0 chats created on invalid folder target");
+	});
+
+	it("places new chats by folderName (creating or reusing root folder) and by folderId", async () => {
+		const r1 = await postJson({ title: "Bio 1", folderName: "Biology" });
+		assert.equal(r1.status, 200);
+		const c1 = (await r1.json()) as { id: string; folderId?: string };
+		const org1 = sourceOrganizationStore.read();
+		const bioId = org1.placements[c1.id]?.folderId;
+		assert.ok(bioId);
+		assert.equal(org1.folders.find((f) => f.id === bioId)?.name, "Biology");
+
+		// Case-insensitive reuse via folderName
+		const r2 = await postJson({ title: "Bio 2", folderName: "biology" });
+		assert.equal(r2.status, 200);
+		const c2 = (await r2.json()) as { id: string };
+		const org2 = sourceOrganizationStore.read();
+		assert.equal(org2.placements[c2.id]?.folderId, bioId);
+		assert.equal(org2.folders.length, org1.folders.length);
+
+		// Explicit folderId placement
+		const r3 = await postJson({ title: "Bio 3", folderId: bioId });
+		assert.equal(r3.status, 200);
+		const c3 = (await r3.json()) as { id: string };
+		assert.equal(sourceOrganizationStore.read().placements[c3.id]?.folderId, bioId);
+	});
+
+	it("rolls back the created chat via deleteChat when placeChat throws after createChat (0 orphan chats)", async () => {
+		const beforeIds = new Set(chatStore.listChats().map((c) => c.id));
+		const origPlace = sourceDirectory.placeChat;
+		sourceDirectory.placeChat = () => { throw new Error("synthetic disk failure"); };
+		try {
+			const res = await postJson({ title: "Should rollback", folderName: "Biology" });
+			assert.equal(res.status, 500);
+			const afterIds = new Set(chatStore.listChats().map((c) => c.id));
+			assert.deepEqual(afterIds, beforeIds, "0 orphan chats left on disk after placement failure");
+		} finally {
+			sourceDirectory.placeChat = origPlace;
+		}
+
+		// Also verify 400 rollback when placeChat throws SourceOrganizationInputError (race condition)
+		sourceDirectory.placeChat = () => { throw new SourceOrganizationInputError("Folder no longer exists."); };
+		try {
+			const res = await postJson({ title: "Should rollback 400", folderName: "Biology" });
+			assert.equal(res.status, 400);
+			const afterIds = new Set(chatStore.listChats().map((c) => c.id));
+			assert.deepEqual(afterIds, beforeIds, "0 orphan chats left on disk after 400 race failure");
+		} finally {
+			sourceDirectory.placeChat = origPlace;
+		}
 	});
 });

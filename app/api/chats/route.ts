@@ -1,6 +1,6 @@
-import { chainsForSelection, formatChainLine } from "@/src/core";
+import { chainsForSelection, formatChainLine, parseChatFolderTarget, type ChatFolderTarget } from "@/src/core";
 import { newGraphContextMessage, type GraphContextPick } from "@/src/core";
-import { compactionInFlight, createChat, isTurnRunning, listChats, readSettingsRecord, stores, titleFromPrompt } from "@/src/server";
+import { compactionInFlight, createChat, isTurnRunning, listChats, readSettingsRecord, sourceDirectory, SourceOrganizationInputError, stores, titleFromPrompt } from "@/src/server";
 import type { ChatListItem } from "@/src/core";
 
 /** The session picker's list: record-derived summaries (phase, pending
@@ -20,13 +20,53 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
-	const body = (await req.json().catch(() => ({}))) as { title?: unknown; kind?: unknown; graphContext?: unknown } | null;
+	const body = (await req.json().catch(() => ({}))) as {
+		title?: unknown;
+		kind?: unknown;
+		graphContext?: unknown;
+		folderId?: unknown;
+		folderName?: unknown;
+	} | null;
 	if (body === null) return Response.json({ error: "Invalid JSON body" }, { status: 400 });
+	let folderTarget: ChatFolderTarget | null = null;
+	try {
+		folderTarget = parseChatFolderTarget(body);
+	} catch (error) {
+		return Response.json({ error: error instanceof Error ? error.message : "Invalid folder target." }, { status: 400 });
+	}
+	if (folderTarget !== null) {
+		try {
+			sourceDirectory.validateChatFolderTarget(folderTarget);
+		} catch (error) {
+			if (error instanceof SourceOrganizationInputError) {
+				return Response.json({ error: error.message }, { status: 400 });
+			}
+			return Response.json(
+				{ error: error instanceof Error ? error.message : "Could not read source organization." },
+				{ status: 500 },
+			);
+		}
+	}
 	const title = typeof body.title === "string" ? body.title : "";
 	// Practice sessions (owner, 2026-10-04): kind "practice" marks the
 	// record — the practice agent + its tools from turn 1, no extraction.
 	const kind = body.kind === "practice" ? ("practice" as const) : undefined;
 	const chat = createChat(titleFromPrompt(title || "Untitled session"), kind);
+	let placedFolderId: string | null = null;
+	if (folderTarget !== null) {
+		try {
+			placedFolderId = sourceDirectory.placeChat(chat.id, folderTarget);
+		} catch (error) {
+			stores.chatStore.deleteChat(chat.id);
+			if (error instanceof SourceOrganizationInputError) {
+				return Response.json({ error: error.message }, { status: 400 });
+			}
+			return Response.json(
+				{ error: error instanceof Error ? error.message : "Could not place chat in folder." },
+				{ status: 500 },
+			);
+		}
+	}
 	// PER-SESSION MODELS (owner, 2026-09-28): a session owns its model +
 	// thinking level from birth — stamped verbatim from the STRONG slot,
 	// the new-session default. From here the strong slot never reaches
@@ -68,5 +108,5 @@ export async function POST(req: Request) {
 		);
 		stores.chatStore.saveMessages(chat.id, [newGraphContextMessage(picks, chainLines)]);
 	}
-	return Response.json({ id: chat.id, title: chat.title });
+	return Response.json({ id: chat.id, title: chat.title, ...(placedFolderId !== null ? { folderId: placedFolderId } : {}) });
 }
