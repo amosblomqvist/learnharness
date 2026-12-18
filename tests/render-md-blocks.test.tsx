@@ -31,20 +31,25 @@ function render(md: string): string {
 describe("md-blocks — code", () => {
 	it("inline code passes through with the house inline styling", () => {
 		const html = render("a `term` b");
-		assert.ok(html.includes('data-streamdown="inline-code"'), "inline code keeps the inline-code path");
-		assert.match(html, /a <code class="rounded px-1\.5 py-0\.5 font-mono text-sm text-\(--lh-ink-code\)"[^>]*>term<\/code> b/, "inline semantics, spacing and typography stay intact, in the theme's code ink");
+		assert.match(html, /a <code\b[^>]*\bdata-streamdown="inline-code"[^>]*>term<\/code> b/, "inline code keeps its semantic element and inline-code path");
 		assert.ok(!html.includes("bg-muted"), "inline code no longer uses the question-card surface");
+		const css = readFileSync("app/globals.css", "utf8");
+		assert.match(css, /@layer components\s*\{\s*code\[data-streamdown="inline-code"\]\s*\{\s*@apply rounded px-1\.5 py-0\.5 font-mono text-sm;\s*color:\s*var\(--lh-ink-code\);\s*\}/,
+			"rounded geometry, spacing, mono typography and theme ink are overridable defaults");
+		const { document } = parseHTML(renderToStaticMarkup(<MarkdownCode className="rounded-none px-0 py-0 text-base">term</MarkdownCode>));
+		assert.equal(document.querySelector('code[data-streamdown="inline-code"]')?.getAttribute("class"), "rounded-none px-0 py-0 text-base", "caller utilities reach the inline code element");
 	});
 
 	it("inline and fenced code share only the existing block background and border", () => {
 		const css = readFileSync("app/globals.css", "utf8");
-		const surface = css.match(/\[data-streamdown="inline-code"\],\s*\[data-streamdown="code-block"\]\s*\{([^}]+)\}/)?.[1];
-		assert.ok(surface, "both code paths share one surface rule");
+		const surface = css.match(/(?:^|\n)\[data-streamdown="inline-code"\],\s*\[data-streamdown="code-block"\],\s*\[data-lh-md-code\]\s*\{([^}]+)\}/)?.[1];
+		assert.ok(surface, "native inline and fenced code and editable code share one surface rule");
 		assert.deepEqual(surface.trim().split(/;\s*/).filter(Boolean), [
+			"--lh-md-code-radius: 0.75rem",
 			"border: 1px solid var(--border)",
 			"background: color-mix(in oklab, var(--background) 86%, black)",
-		], "share the existing block surface, not block layout, padding or radius");
-		assert.match(css, /\[data-streamdown="code-block"\]\s*\{\s*border-radius: 0\.75rem;\s*padding: 0\.375rem;\s*\}/, "block geometry stays block-only and unchanged");
+		], "share the border and background and define the radius token without applying block geometry");
+		assert.match(css, /(?:^|\n)\[data-streamdown="code-block"\]\s*\{\s*border-radius: var\(--lh-md-code-radius\);\s*padding: 0\.375rem;\s*\}/, "block geometry stays block-only and unchanged");
 	});
 
 	it("code fences delegate to streamdown's CodeBlock with a hover copy corner", () => {
@@ -608,13 +613,15 @@ describe("parseAlertMarker (pure)", () => {
 });
 
 describe("md-blocks — the restored plain blockquote (owner round, 2026-10-07)", () => {
-	it("a plain quote carries Streamdown's own styling (the override displaced it)", () => {
-		const html = renderToStaticMarkup(
-			<MessageResponse mode="static">{"Before.\n\n> An ordinary quote.\n\nAfter."}</MessageResponse>,
-		);
-		assert.ok(html.includes("border-l-4"), "the left border is back");
-		assert.ok(html.includes("text-muted-foreground italic"), "muted italic — the quote register");
+	it("a plain quote keeps its left border, muted italic and inset through the shared CSS", () => {
+		const html = render("Before.\n\n> An ordinary quote.\n\nAfter.");
+		const { document } = parseHTML(html);
+		assert.equal(document.querySelector('blockquote[data-streamdown="blockquote"]')?.textContent?.trim(), "An ordinary quote.");
 		assert.ok(!html.includes("md-callout"), "a plain quote is not a callout box");
+		const css = readFileSync("app/globals.css", "utf8");
+		assert.match(css, /(?:^|\n)blockquote\[data-streamdown="blockquote"\],\s*\.lh-prose\.cm-content \[data-lh-md-quote\]\s*\{\s*@apply border-l-4 text-muted-foreground italic;\s*border-left-color:\s*var\(--border\);\s*--lh-md-quote-inset:\s*calc\(var\(--spacing\) \* 4\);\s*\}/,
+			"native and editable quotes share their 4px border, muted italic and inset token");
+		assert.match(css, /(?:^|\n)blockquote\[data-streamdown="blockquote"\]\s*\{\s*padding-left:\s*var\(--lh-md-quote-inset\);\s*\}/, "the plain quote applies the inset");
 	});
 });
 

@@ -7,6 +7,7 @@ const MAX_FEED_BYTES = 2 * 1024 * 1024;
 const STARTUP_WINDOW_MS = 3000;
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$/;
 const UTC_TIMESTAMP = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,3}))?Z$/;
+const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const text = (value, limit) => typeof value === "string" && value.trim() && Buffer.byteLength(value, "utf8") <= limit;
 const validId = value => typeof value === "string" && ID.test(value);
 
@@ -17,22 +18,43 @@ function timestamp(value) {
 	return Number.isFinite(millis) && new Date(millis).toISOString() === `${match[1]}.${(match[2] ?? "").padEnd(3, "0")}Z` ? millis : NaN;
 }
 
-function selectMessage(feed, dismissed) {
+function versionParts(value) {
+	return typeof value === "string" && VERSION.test(value) ? value.split(".") : null;
+}
+
+function meetsMinimum(version, minimum) {
+	if (!version) return false;
+	for (let i = 0; i < 3; i++) {
+		const a = version[i], b = minimum[i];
+		// With no leading zeroes, compare numeric components without rounding.
+		if (a.length !== b.length) return a.length > b.length;
+		if (a !== b) return a > b;
+	}
+	return true;
+}
+
+function selectMessage(feed, dismissed, appVersion) {
 	if (feed?.schemaVersion !== 1 || !Array.isArray(feed.messages)) return null;
+	const installedVersion = versionParts(appVersion);
 	const seen = new Set();
 	let newest = null;
 	let newestTime = -Infinity;
 	for (const entry of feed.messages) {
-		const { id, title, publishedAt, bodyMarkdown } = entry ?? {};
+		const { id, title, publishedAt, bodyMarkdown, minAppVersion } = entry ?? {};
 		const time = timestamp(publishedAt);
 		if (!validId(id) || seen.has(id) || !text(title, 256) || !text(bodyMarkdown, 32 * 1024) || !Number.isFinite(time)) return null;
 		seen.add(id);
+		if (Object.hasOwn(entry, "minAppVersion")) {
+			const minimum = versionParts(minAppVersion);
+			if (!minimum) return null;
+			if (!meetsMinimum(installedVersion, minimum)) continue;
+		}
 		if (time > newestTime || (time === newestTime && id > newest.id)) {
 			newest = { id, title, publishedAt, bodyMarkdown };
 			newestTime = time;
 		}
 	}
-	// Dismissing the latest announcement never reveals older entries.
+	// Dismissing the latest eligible announcement never reveals older entries.
 	return newest && !dismissed.has(newest.id) ? newest : null;
 }
 
@@ -99,7 +121,7 @@ function dismissalStore(profileDir) {
 
 // Own just the first desktop window in this launch. Observations never prevent
 // any native or web input. Closing/reopening the window is not another launch.
-function startMessages(win, store, { fetchImpl = globalThis.fetch, windowMs = STARTUP_WINDOW_MS } = {}) {
+function startMessages(win, store, appVersion, { fetchImpl = globalThis.fetch, windowMs = STARTUP_WINDOW_MS } = {}) {
 	const { webContents } = win;
 	const lifetime = new AbortController();
 	const stop = () => lifetime.abort();
@@ -144,7 +166,7 @@ function startMessages(win, store, { fetchImpl = globalThis.fetch, windowMs = ST
 	}, { once: true });
 	// Let createWindow initiate the local navigation before doing any feed work.
 	const candidate = Promise.resolve().then(() => lifetime.signal.aborted ? [] : Promise.all([fetchFeed(lifetime.signal, fetchImpl), store.read(), ready]))
-		.then(([feed, ids, shown]) => shown && { message: selectMessage(feed, ids), ids })
+		.then(([feed, ids, shown]) => shown && { message: selectMessage(feed, ids, appVersion), ids })
 		.catch(() => null);
 	let requested = false;
 	let offered = null;
