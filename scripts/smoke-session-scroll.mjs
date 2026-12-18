@@ -844,7 +844,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 			try {
 				await page.setRequestInterception(true);
 				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
-				for (const [theme, width, cap] of [["default", 1480, null], ["ivory", 1480, 46], ["ivory", 640, 46]]) {
+				for (const [theme, width, cap] of [["default", 1480, null], ["default", 640, null], ["ivory", 1480, 46], ["ivory", 640, 46]]) {
 					await request(base, "/api/settings/appearance", "PUT", { theme, ...(cap ? { transcriptMaxWidth: cap } : {}), expandByDefault: { agentThinking: true, userThinking: true } });
 					await page.setViewport({ width, height: 1200 });
 					assert.equal((await page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }))?.status(), 200);
@@ -893,14 +893,25 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 						const box = scroller.getBoundingClientRect(), prose = document.querySelector(lesson).getBoundingClientRect();
 						const reading = document.querySelector('[data-testid="reading-thinking-block"]').getBoundingClientRect();
 						const card = document.querySelector('[data-testid="answered-card"]').getBoundingClientRect();
+						const viewport = document.querySelector('[data-dock-viewport]');
+						const dock = viewport.parentElement.getBoundingClientRect();
+						const dockBlock = viewport.parentElement.parentElement.getBoundingClientRect();
+						const shell = viewport.querySelector('[data-attachment-composer]').getBoundingClientRect();
 						const rootSize = parseFloat(getComputedStyle(document.documentElement).fontSize);
-						return { left: prose.left - box.left, right: box.right - prose.right, width: prose.width, rootSize,
+						return { left: prose.left - box.left, right: box.right - prose.right, prose: prose.width, rootSize,
+							column: column.getBoundingClientRect().width, available: column.parentElement.getBoundingClientRect().width,
+							dock: dock.width, dockAvailable: dockBlock.width, dockLeft: shell.left - dock.left, dockRight: dock.right - shell.right,
 							gap: card.top - reading.bottom, gutters: scroller.offsetWidth - scroller.clientWidth, gutterRule: getComputedStyle(scroller).scrollbarGutter };
 					}, { columnSelector, lesson });
 					near(geometry.gap, 8, "saved reading thoughts are separated from their quiz card");
 					near(geometry.left, geometry.right, "visible prose is centered including the native gutter");
-					if (width === 1480 && cap) near(geometry.width, (cap - 2) * geometry.rootSize, "cap describes usable prose width");
-					else near(geometry.left, 36 + geometry.gutters / 2, "full-width prose includes symmetric native and action space");
+					const capBox = cap ? (cap - 2) * geometry.rootSize + 72 : Infinity;
+					near(geometry.column, Math.min(geometry.available, capBox), cap ? "capped box includes its padding up to available width" : "unset cap leaves the box full width");
+					near(geometry.prose, geometry.column - 72, "usable prose width excludes the two 36px side pads");
+					if (geometry.available <= capBox) near(geometry.left, 36 + geometry.gutters / 2, "full-width prose includes symmetric native and action space");
+					near(geometry.dock, Math.min(geometry.dockAvailable, 46 * geometry.rootSize), "composer dock has its own 46rem limit even when the transcript width changes");
+					near(geometry.dockLeft, 16, "composer shell keeps the dock's left inset");
+					near(geometry.dockRight, 16, "composer shell keeps the dock's right inset");
 					assert.equal(geometry.gutterRule, "stable both-edges");
 
 					const ink = await page.evaluate(({ thinking, note, input, read }) => {
@@ -929,7 +940,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					assert.equal(ink.quiet, ink.notes);
 					assert.equal(ink.quiet, ink.payload);
 					assert.ok(ink.onPage >= 4.5 && ink.onWell >= 4.5 && ink.heading > ink.onPage && ink.wellMatchesCode, JSON.stringify(ink));
-					child.diagnostic(`${theme} ${width}px: quiet ink ${ink.onPage.toFixed(2)}:1 on page, ${ink.onWell.toFixed(2)}:1 on code well; disclosure ${ink.heading.toFixed(2)}:1; native gutters ${geometry.gutters}px total`);
+					child.diagnostic(`${theme} ${width}px (${cap ? `${cap}rem` : "Full"}): quiet ink ${ink.onPage.toFixed(2)}:1 on page, ${ink.onWell.toFixed(2)}:1 on code well; disclosure ${ink.heading.toFixed(2)}:1; ${geometry.column}px box/${geometry.prose}px prose/${geometry.dock}px dock; native gutters ${geometry.gutters}px total`);
 					if (process.env.LH_TRANSCRIPT_SURFACE_SHOTS) {
 						await page.$eval(columnSelector, column => { column.parentElement.parentElement.scrollTop = 0; });
 						await page.$eval(input, node => { node.scrollTop = 0; });
