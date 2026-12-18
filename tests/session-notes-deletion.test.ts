@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import os from "node:os";
 import path from "node:path";
 import { syncBuiltinESMExports } from "node:module";
@@ -57,6 +59,12 @@ const native = (t: TestContext) => {
 		save: async (id: string, text: string, expected: NoteSnapshot["revision"]) => await handlers.get("save-note")!({ sessionId: id, text, expected }) as SaveResult };
 };
 const retry = () => retrySessionNoteCleanup({ data, chats });
+const restartCleanup = () => {
+	const entry = new URL("../src/store/session-notes-cleanup.ts", import.meta.url).href;
+	const script = `const { retrySessionNoteCleanup } = await import(process.argv[1]);
+		await retrySessionNoteCleanup({data: process.argv[2], chats: process.argv[3]});`;
+	execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script, entry, data, chats], { timeout: 15_000 });
+};
 
 it("permanently deletes only the selected native Notes file, regardless of Notes activation or traces mode", async t => {
 	const teach = chat(), practice = chat("practice"), kept = chat();
@@ -152,10 +160,42 @@ it("a locked note returns an honest partial-success warning and records a scoped
 	assert.ok(fs.existsSync(noteAt(item.id)), "the permission failure didn't delete or truncate text");
 	assert.equal(fs.readdirSync(retries).length, 1);
 	mock.mock.restore();
-	await retry(); await retry();
+	restartCleanup(); await retry();
 	assert.equal(fs.existsSync(noteAt(item.id)), false);
 	assert.deepEqual(fs.readdirSync(retries), []);
 	assert.ok(fs.existsSync(noteAt(kept.id)));
+});
+
+it("retries after a real Windows delete-sharing lock is released", { skip: process.platform !== "win32", timeout: 30_000 }, async () => {
+	const item = chat(), kept = chat();
+	seedNote(item.id); seedNote(kept.id);
+	// The separate process allows readers, but not deletion or renaming.
+	const command = `$ErrorActionPreference = 'Stop'
+		$f = [IO.File]::Open($env:LH_TEST_LOCK_NOTE, 'Open', 'Read', 'ReadWrite')
+		try { [Console]::WriteLine('held'); [Console]::Out.Flush(); [void][Console]::ReadLine() }
+		finally { $f.Dispose() }`;
+	const holder = spawn("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command], {
+		env: { ...process.env, LH_TEST_LOCK_NOTE: noteAt(item.id) }, windowsHide: true,
+	});
+	const exited = once(holder, "exit", { signal: AbortSignal.timeout(15_000) });
+	try {
+		const [ready] = await Promise.race([
+			once(holder.stdout, "data", { signal: AbortSignal.timeout(10_000) }),
+			exited.then(() => { throw new Error("Windows note lock exited before becoming ready"); }),
+		]);
+		assert.equal(String(ready).trim(), "held");
+		const response = await remove(item.id);
+		assert.equal(response.status, 200);
+		assert.match((await response.json()).notesCleanupWarning, /retry when it starts/);
+		assert.ok(fs.existsSync(noteAt(item.id)));
+		assert.equal(fs.readdirSync(retries).length, 1);
+		holder.stdin.end("\n");
+		assert.equal((await exited)[0], 0);
+		restartCleanup();
+		assert.ok(!fs.existsSync(noteAt(item.id)));
+		assert.deepEqual(fs.readdirSync(retries), []);
+		assert.ok(fs.existsSync(noteAt(kept.id)));
+	} finally { if (holder.exitCode === null) holder.kill(); }
 });
 
 it("does not retarget a retry to a restored record, replacement note, or preexisting orphan", async t => {

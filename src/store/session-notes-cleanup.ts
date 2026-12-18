@@ -56,13 +56,16 @@ function retryDirectory(notes: string, create = false) {
 
 const receiptName = (id: string) => hash(id) + ".json";
 
-function deletionCandidate(paths: Paths, receipt: Receipt) {
+type DeletionCandidate = { state: "gone" | "retain" } | { state: "removable"; file: string; directory: string };
+
+function deletionCandidate(paths: Paths, receipt: Receipt): DeletionCandidate {
 	const directory = noteDirectory(paths);
 	if (!directory || scopeOf(paths, directory) !== receipt.scope ||
-		fs.lstatSync(chatFile(paths, receipt.id), { throwIfNoEntry: false })) return null;
+		fs.lstatSync(chatFile(paths, receipt.id), { throwIfNoEntry: false })) return { state: "retain" };
 	const file = noteFile(directory, receipt.id), current = fingerprint(file);
 	// A restored lesson or independently replaced note invalidates the receipt.
-	return current === null ? undefined : current === receipt.note ? { file, directory } : null;
+	if (current === null) return { state: "gone" };
+	return current === receipt.note ? { state: "removable", file, directory } : { state: "retain" };
 }
 
 /** Capture the exact note before the local server enters its delete block.
@@ -83,14 +86,14 @@ export function prepareSessionNoteCleanup(paths: Paths, id: string): (() => Sess
 	return () => {
 		try {
 			const candidate = deletionCandidate(paths, receipt);
-			if (!candidate) return candidate === null ? "retained" : undefined;
+			if (candidate.state !== "removable") return candidate.state === "retain" ? "retained" : undefined;
 			try { fs.unlinkSync(candidate.file); }
 			catch (error) {
 				if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
 				// Typically a Windows scanner/file lock. Record only this positively
 				// confirmed deletion; successful deletes never create a receipt.
 				const retry = deletionCandidate(paths, receipt);
-				if (!retry) return retry === null ? "retained" : undefined;
+				if (retry.state !== "removable") return retry.state === "retain" ? "retained" : undefined;
 				const directory = retryDirectory(retry.directory, true)!;
 				const name = receiptName(id);
 				const file = path.join(/* turbopackIgnore: true */ directory, name);
@@ -138,10 +141,10 @@ export async function retrySessionNoteCleanup(paths: Paths): Promise<void> {
 			try {
 				const receipt = readReceipt(file, entry.name);
 				const candidate = deletionCandidate(paths, receipt);
-				if (candidate) {
+				if (candidate.state === "removable") {
 					try { fs.unlinkSync(candidate.file); }
 					catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-				} else if (candidate === null) console.warn("[session-notes] Saved-note cleanup skipped after storage or session changed.");
+				} else if (candidate.state === "retain") console.warn("[session-notes] Saved-note cleanup skipped after storage or session changed.");
 				fs.unlinkSync(file);
 			} catch {
 				// Locks and unverified paths are not permission to delete or
