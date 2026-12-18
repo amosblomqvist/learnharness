@@ -504,8 +504,12 @@ export function modelSolutionForConclude(
 	messages: readonly LhMessage[],
 	concludeCallId: string,
 ): string | undefined {
-	const input = problemInputForConclude(messages, concludeCallId);
-	return typeof input?.modelSolution === "string" ? input.modelSolution : undefined;
+	return practiceConclusionReveal(problemInputForConclude(messages, concludeCallId));
+}
+
+export function practiceConclusionReveal(input: PracticeConclusionInput | undefined): string | undefined {
+	const solution = input?.modelSolution;
+	return typeof solution === "string" ? solution : undefined;
 }
 
 type PracticeConclusionInput = { statement?: unknown; mode?: unknown; target?: unknown; modelSolution?: unknown };
@@ -521,16 +525,12 @@ export function problemInputForConclude(
 	messages: readonly LhMessage[],
 	concludeCallId: string,
 ): PracticeConclusionInput | undefined {
-	const mi = messages.findIndex(
-		(m) =>
-			(m as { role?: string }).role === "assistant" &&
-			(m as AssistantMessage).content.some(
-				(b) => b.type === "toolCall" && b.id === concludeCallId,
-			),
-	);
-	if (mi < 0) return undefined;
-	const contentIndex = (messages[mi] as AssistantMessage).content.findIndex(block => block.type === "toolCall" && block.id === concludeCallId);
-	return priorPracticeInput(messages, cleanToolCallIds(messages), { messageIndex: mi, contentIndex });
+	for (const [messageIndex, message] of messages.entries()) {
+		if (message.role !== "assistant") continue;
+		const contentIndex = message.content.findIndex(block => block.type === "toolCall" && block.id === concludeCallId);
+		if (contentIndex >= 0) return priorPracticeInput(messages, cleanToolCallIds(messages), { messageIndex, contentIndex });
+	}
+	return undefined;
 }
 
 /** Many cards in the same projection share ACK history and the first call
