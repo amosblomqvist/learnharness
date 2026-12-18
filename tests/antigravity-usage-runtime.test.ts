@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { utimesSync } from "node:fs";
 import { mkdtemp, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,7 +24,7 @@ test("the real usage route, installation discovery, and native prompt cannot ove
 		});
 		await writeFile(process.env.LH_AUTH_FILE!, "{}");
 		const { settingsStore } = await import("../src/store/settings.ts");
-		const { refreshAntigravityCatalog } = await import("../src/server/antigravity-config.ts");
+		const { antigravityDiscoveryNeeded, refreshAntigravityCatalog } = await import("../src/server/antigravity-config.ts");
 		const { antigravityModel } = await import("../src/agent/antigravity/catalog.ts");
 		const { createAcpFrontendAgent } = await import("../src/agent/antigravity/acp-agent.ts");
 		const { rejectAntigravityStream } = await import("../src/agent/antigravity/provider.ts");
@@ -45,6 +46,19 @@ test("the real usage route, installation discovery, and native prompt cannot ove
 		assert.equal((await (await check()).json()).state, "unavailable");
 		await assert.rejects(readFile(log), "quota never performs installation discovery");
 		assert.equal((await refreshAntigravityCatalog()).modelCount, 1);
+		// Invalidate cached version evidence after admission but while the route
+		// is preparing its directory. No executable contents or permissions change.
+		const verifiedCalls = await events();
+		await writeFile(releaseUsage, "");
+		const outdated = check();
+		utimesSync(join(dir, "agy"), new Date(), new Date("2024-01-02T03:04:05Z"));
+		assert.deepEqual(await (await outdated).json(), { state: "unavailable" });
+		assert.deepEqual(await (await check()).json(), { state: "unavailable" });
+		assert.deepEqual(await events(), verifiedCalls, "neither usage nor an implicit version probe starts");
+		assert.equal(antigravityDiscoveryNeeded(), true);
+		assert.equal((await refreshAntigravityCatalog()).modelCount, 1, "same PATH with a new revision needs fresh installation evidence");
+		assert.equal(antigravityDiscoveryNeeded(), false);
+		await unlink(releaseUsage);
 		const callsBefore = (await events()).length;
 		const usage = check();
 		await waitFor(calls => calls.length > callsBefore);

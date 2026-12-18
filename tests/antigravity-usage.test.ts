@@ -64,11 +64,12 @@ function fixture(t: TestContext) {
 		return child;
 	};
 	t.after(() => pending.forEach(call => call.done()));
-	let enabled = true, binary: string | null = "fixture-agy";
-	const deps = { run, enabled: () => enabled, binaryForUsage: () => binary };
+	let enabled = true;
+	let installation: { binary: string; revision: string } | null = { binary: "fixture-agy", revision: "first" };
+	const deps = { run, enabled: () => enabled, installationForUsage: () => installation };
 	return {
 		pending, launches, deps,
-		setEnabled: (value: boolean) => { enabled = value; }, setBinary: (value: string | null) => { binary = value; },
+		setEnabled: (value: boolean) => { enabled = value; }, setBinary: (value: string | null) => { installation = value ? { binary: value, revision: "next" } : null; },
 		started: (number: number) => launches.length >= number ? Promise.resolve() : new Promise<void>(resolve => { notify = resolve; }),
 	};
 }
@@ -226,6 +227,16 @@ test("tracked version/catalogue/native process prevents a check through its actu
 	await f.started(2);
 	f.pending[1]!.done();
 	assert.equal((await request).status, 200);
+});
+
+test("a quota reply belongs to the admitted installation even when the new revision uses the same path", async t => {
+	const f = fixture(t);
+	const check = antigravityUsageResponse(post(), f.deps);
+	await f.started(1);
+	f.setBinary("fixture-agy");
+	f.pending[0]!.done();
+	assert.deepEqual(await (await check).json(), { state: "unavailable" });
+	assert.equal(f.launches.length, 1);
 });
 
 for (const mode of ["stdout cap", "stderr cap", "cancel", "disable", "changed binary"] as const) {

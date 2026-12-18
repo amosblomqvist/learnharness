@@ -1,3 +1,4 @@
+import { statSync } from "node:fs";
 import { getAntigravityBinary } from "../agent/antigravity/binary.ts";
 import { awaitAntigravityUsage, beginAntigravityOperation } from "../agent/antigravity/activity.ts";
 import { AntigravityCatalogRetirementError, antigravityModels, probeAntigravityModels, setAntigravityModels, setAntigravityRuntimeAdmission } from "../agent/antigravity/catalog.ts";
@@ -11,8 +12,24 @@ export function antigravityEnabled(): boolean {
 	return settingsStore.readSettings()?.antigravity?.enabled === true;
 }
 
+interface Installation { binary: string; revision: string }
+
+/** An updater can replace agy without changing its PATH. Tie version evidence
+ * to that installed file, without reading its contents or starting a probe. */
+function currentInstallation(): Installation | null {
+	const binary = getAntigravityBinary();
+	if (!binary) return null;
+	try {
+		const file = statSync(binary, { bigint: true });
+		return file.isFile() ? { binary, revision: `${file.dev}:${file.ino}:${file.size}:${file.mtimeNs}:${file.ctimeNs}` } : null;
+	} catch { return null; }
+}
+function sameInstallation(a: Installation | null | undefined, b: Installation | null): boolean {
+	return !!a && !!b && a.binary === b.binary && a.revision === b.revision;
+}
+
 interface CatalogCache {
-	binary: string | null;
+	installation: Installation;
 	status?: AntigravityStatus;
 	checkedAt: number;
 	inflight?: Promise<AntigravityStatus>;
@@ -29,24 +46,24 @@ function clearCache(): void {
 /** Explicit opt-in, supported installation and discovered metadata, not
  * proof of quota, inference success or native tool confinement. */
 export function antigravityAvailable(): boolean {
-	return verifiedAntigravityBinary() !== null && antigravityModels().length > 0;
+	return verifiedAntigravityInstallation() !== null && antigravityModels().length > 0;
 }
 setAntigravityRuntimeAdmission(antigravityAvailable);
 
 /** Read the verified installation without launching a probe or requiring a model list. */
-export function verifiedAntigravityBinary(): string | null {
+export function verifiedAntigravityInstallation(): Readonly<Installation> | null {
 	const cache = stateGlobal[STATE_KEY];
-	return antigravityEnabled() && !!cache?.binary && cache.binary === getAntigravityBinary()
-		&& cache.status?.state === "meets-minimum" && cache.status.minimumVersion === ANTIGRAVITY_MINIMUM_VERSION ? cache.binary : null;
+	return antigravityEnabled() && !!cache && sameInstallation(cache.installation, currentInstallation())
+		&& cache.status?.state === "meets-minimum" && cache.status.minimumVersion === ANTIGRAVITY_MINIMUM_VERSION ? cache.installation : null;
 }
 
 /** Cold start only. Clients may request the dedicated status route without
  * delaying or repeatedly probing through the shared catalog GET. */
 export function antigravityDiscoveryNeeded(): boolean {
 	if (!antigravityEnabled()) return false;
-	const binary = getAntigravityBinary();
+	const installed = currentInstallation();
 	const cache = stateGlobal[STATE_KEY];
-	return !!binary && (cache?.binary !== binary || !cache.status || cache.status.minimumVersion !== ANTIGRAVITY_MINIMUM_VERSION);
+	return !!installed && (!sameInstallation(cache?.installation, installed) || !cache?.status || cache.status.minimumVersion !== ANTIGRAVITY_MINIMUM_VERSION);
 }
 
 export function antigravityCatalogError(): string | undefined {
@@ -68,15 +85,16 @@ export async function refreshAntigravityCatalog({ force = false }: { force?: boo
 		clearCache();
 		return { ...base, state: "version-unchecked" };
 	}
-	const binary = getAntigravityBinary();
-	if (!binary) {
+	const installed = currentInstallation();
+	if (!installed) {
 		clearCache();
 		return { ...base, state: "not-found" };
 	}
+	const { binary } = installed;
 	let cache = stateGlobal[STATE_KEY];
-	if (!cache || cache.binary !== binary) {
+	if (!cache || !sameInstallation(cache.installation, installed)) {
 		clearCache();
-		cache = { binary, checkedAt: 0 };
+		cache = { installation: installed, checkedAt: 0 };
 		stateGlobal[STATE_KEY] = cache;
 	}
 	if (cache.inflight) return cache.inflight;
@@ -84,12 +102,13 @@ export async function refreshAntigravityCatalog({ force = false }: { force?: boo
 	const target = cache;
 	const controller = new AbortController();
 	const operation = beginAntigravityOperation();
+	const stillCurrent = () => !controller.signal.aborted && antigravityEnabled() && sameInstallation(target.installation, currentInstallation());
 	target.controller = controller;
 	target.inflight = (async (): Promise<AntigravityStatus> => {
 		if (operation.wait) {
 			try { await awaitAntigravityUsage(operation.wait, controller.signal); }
 			catch { return { ...(target.status ?? { ...base, state: "version-unchecked" }), catalogError: "Antigravity is still finishing a usage check. Try again when it is idle." }; }
-			if (controller.signal.aborted || !antigravityEnabled() || binary !== getAntigravityBinary()) {
+			if (!stillCurrent()) {
 				if (stateGlobal[STATE_KEY] === target) clearCache();
 				return { ...base, state: "version-unchecked" };
 			}
@@ -97,7 +116,7 @@ export async function refreshAntigravityCatalog({ force = false }: { force?: boo
 		initAuthEnv();
 		let status = await inspectAntigravityInstallation(() => binary);
 		let models: Awaited<ReturnType<typeof probeAntigravityModels>> = [];
-		if (status.state === "meets-minimum" && !controller.signal.aborted) {
+		if (status.state === "meets-minimum" && stillCurrent()) {
 			try {
 				models = await probeAntigravityModels(binary, undefined, controller.signal);
 				if (!models.length) throw new Error("No models");
@@ -107,14 +126,13 @@ export async function refreshAntigravityCatalog({ force = false }: { force?: boo
 			}
 		}
 		// A disabled or changed installation must not publish a late result.
-		if (stateGlobal[STATE_KEY] === target) {
-			if (!antigravityEnabled() || binary !== getAntigravityBinary()) clearCache();
-			else {
-				setAntigravityModels(models);
-				target.status = status;
-				target.checkedAt = Date.now();
-			}
+		if (stateGlobal[STATE_KEY] !== target || !stillCurrent()) {
+			if (stateGlobal[STATE_KEY] === target) clearCache();
+			return { ...base, state: "version-unchecked" };
 		}
+		setAntigravityModels(models);
+		target.status = status;
+		target.checkedAt = Date.now();
 		return status;
 	})().finally(() => {
 		operation.release();
