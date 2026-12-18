@@ -1926,8 +1926,13 @@ export function Chat({
 			}
 		};
 
+		let segmentStart = 0;
 		const attachSide = (segment: string) => {
-			entries.push({ key: `side:${segment}`, kind: "attached", node: renderSideAnchor(segment, !entries.some(isVisibleTranscriptEntry)) });
+			// A dock-only segment has no row of its own to align to. Start
+			// at its anchor instead of reusing the preceding segment's edge.
+			const leading = !entries.slice(segmentStart).some(isVisibleTranscriptEntry);
+			entries.push({ key: `side:${segment}`, kind: "attached", node: renderSideAnchor(segment, leading) });
+			segmentStart = entries.length;
 		};
 
 		for (const [pi, part] of m.parts.entries()) {

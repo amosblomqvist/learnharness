@@ -1090,14 +1090,15 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 .lh-transcript-side-actions {
 	position: absolute;
 	inset-inline-start: 100%;
-	inset-block-start: calc(-1 * var(--lh-side-gutter));
+	inset-block-end: 0;
 	display: flex;
-	flex-direction: column-reverse;
+	flex-direction: column;
 	align-items: center;
 }
 
 .lh-transcript-side-actions[data-leading] {
-	inset-block-start: 0;
+	inset-block: 0 auto;
+	flex-direction: column-reverse;
 }
 
 /* Only the chevron in this trigger rotates, even inside another disclosure. */
@@ -1117,13 +1118,13 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 	content-visibility: auto;
 }
 
-/* Paint containment clips a stacked action on segments as short as one
-   line. Let the stack extend into the next seam without adding a row. */
-.lh-transcript-assistant[data-older-transcript-row]:has(.lh-transcript-side-actions > :nth-child(2)) {
+/* Paint containment would clip a stack above a short passage or a
+   leading control for a segment that has no visible row of its own. */
+.lh-transcript-assistant[data-older-transcript-row]:has(.lh-transcript-side-actions[data-leading], .lh-transcript-side-actions > :nth-child(2)) {
 	content-visibility: visible;
 }
 
-.lh-transcript-assistant > .lh-transcript-flow:has(.lh-transcript-side-actions > :nth-child(2)) {
+.lh-transcript-assistant > .lh-transcript-flow:has(.lh-transcript-side-actions[data-leading], .lh-transcript-side-actions > :nth-child(2)) {
 	overflow: visible;
 }
 

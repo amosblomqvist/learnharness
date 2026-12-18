@@ -348,7 +348,31 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 			await save(id, messages);
 			const questionOnlyId = `${id}_question_only`;
 			await save(questionOnlyId, [user("before", "Try a quiz."), quiz]);
+			const firstQuestion = assistant("answered", [{ type: "toolCall", id: "answered-call", name: "ask_user_question", arguments: { question: "Describe your first step." } }], "toolUse");
+			const answered = { id: "answered-result", role: "toolResult", toolName: "ask_user_question", toolCallId: "answered-call", isError: false, timestamp: 3,
+				content: [{ type: "text", text: "I drew the route." }], details: { kind: "ask", questionText: "Describe your first step.", text: "I drew the route.", answers: [], dontKnow: false, answeredAt: "fixture" } };
+			const precedingLesson = [user("before", "Try a quiz."), assistant("lesson", [{ type: "text", text: "Try the next route." }]), firstQuestion, answered];
+			const neighboringIds = [false, true].map(thinking => `${id}_neighbor_${thinking}`);
+			await save(neighboringIds[0], [...precedingLesson, quiz]);
+			await save(neighboringIds[1], [...precedingLesson, { ...quiz, content: [{ type: "thinking", thinking: "Help the learner make the connection." }, ...quiz.content] }]);
 			const page = await browser.newPage();
+			const speaker = '[data-testid="fixture-side-speaker"]';
+			// Simulate Local TTS's observed DOM insertion without loading a plugin.
+			const insertSpeaker = selector => page.$eval(selector, node => {
+				const button = document.createElement("button");
+				button.type = "button";
+				button.dataset.testid = "fixture-side-speaker";
+				button.style.cssText = "width:24px;height:24px;flex-shrink:0";
+				button.textContent = "♫";
+				button.onclick = () => { button.dataset.clicked = ""; };
+				node.before(button);
+			});
+			const rect = selector => page.$eval(selector, node => node.getBoundingClientRect().toJSON());
+			const clickSpeaker = async () => {
+				await page.click(speaker);
+				assert.ok(await page.$(`${speaker}[data-clicked]`), "the inserted action has its own hit target");
+				assert.equal(await page.$('[data-testid="side-thread-popover"]'), null);
+			};
 			try {
 				await page.setViewport({ width: 1180, height: 880 });
 				await page.setRequestInterception(true);
@@ -393,29 +417,12 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await page.addStyleTag({ content: ':root { --lh-prose-size: 20px !important; }' });
 				verify(await measure());
 				await page.setViewport({ width: 640, height: 880 });
+				await page.$eval(columnSelector, column => { column.parentElement.parentElement.scrollTop = 0; });
 				const sideButton = '[data-side-segment-id="prelude"]';
-				const sibling = '[data-testid="fixture-side-speaker"]';
-				// Simulate Local TTS's observed DOM insertion without loading a plugin.
 				const beforeSibling = await measure();
-				await page.$eval(sideButton, node => {
-					const button = document.createElement("button");
-					button.type = "button";
-					button.dataset.testid = "fixture-side-speaker";
-					button.style.cssText = "width:24px;height:24px;flex-shrink:0";
-					button.textContent = "♫";
-					button.onclick = () => { button.dataset.clicked = ""; };
-					node.before(button);
-				});
+				await insertSpeaker(sideButton);
 				assert.deepEqual(await measure(), beforeSibling, "adding another action leaves transcript and the host anchor in place");
-				await page.click(sibling);
-				const hit = await page.$eval(sibling, node => {
-					const box = node.getBoundingClientRect();
-					const hits = document.elementsFromPoint(box.x + box.width / 2, box.y + box.height / 2);
-					const row = node.closest("[data-transcript-row]");
-					return { clicked: node.hasAttribute("data-clicked"), box: box.toJSON(), hits: hits.slice(0, 6).map(el => el.outerHTML.split(">")[0]), row: row.getBoundingClientRect().toJSON(), styles: [getComputedStyle(row).contentVisibility, getComputedStyle(row.firstElementChild).overflow] };
-				});
-				assert.ok(hit.clicked, `the inserted action has its own hit target: ${JSON.stringify(hit)}`);
-				assert.equal(await page.$('[data-testid="side-thread-popover"]'), null);
+				await clickSpeaker();
 				await page.click(sideButton);
 				await page.waitForSelector('[data-testid="side-thread-popover"]');
 				await page.keyboard.press("Escape");
@@ -430,6 +437,28 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				assert.equal(await page.$eval(questionSide, node => node.closest('[data-transcript-anchor]').getBoundingClientRect().height), 0);
 				await page.click(questionSide);
 				await page.waitForSelector('[data-testid="side-thread-popover"]');
+
+				// A dock question after an answered question can start a new
+				// segment with a short Thinking row or no transcript row at all.
+				await page.setViewport({ width: 640, height: 880 });
+				for (const neighborId of neighboringIds) {
+					assert.equal((await page.goto(`${base}/chat/${neighborId}`, { waitUntil: "domcontentloaded" }))?.status(), 200);
+					const lessonSide = '[data-side-segment-id="lesson"]';
+					await page.waitForSelector(questionSide, { visible: true });
+					await page.evaluate(() => document.fonts.ready.then(() => undefined));
+					await page.click(questionSide);
+					await page.waitForSelector('[data-testid="side-thread-popover"]');
+					await page.keyboard.press("Escape");
+					await page.waitForSelector('[data-testid="side-thread-popover"]', { hidden: true });
+					const hostBoxes = await Promise.all([rect(lessonSide), rect(questionSide)]);
+					assert.ok(hostBoxes[0].bottom <= hostBoxes[1].top + 0.5, `${neighborId}: the segment buttons do not overlap`);
+					await insertSpeaker(lessonSide);
+					assert.deepEqual(await Promise.all([rect(lessonSide), rect(questionSide)]), hostBoxes);
+					assert.ok((await rect(speaker)).bottom <= hostBoxes[0].top + 0.5, `${neighborId}: the speaker stacks above its host, away from the next segment`);
+					await clickSpeaker();
+					await page.click(questionSide);
+					await page.waitForSelector('[data-testid="side-thread-popover"]');
+				}
 			} finally { await page.close(); }
 		});
 		await t.test("the prose rule stays at its seam when a live-only parallel trace disappears", async () => {
