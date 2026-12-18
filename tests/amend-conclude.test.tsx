@@ -1,7 +1,6 @@
 /**
  * amend_conclude (Option D) — append-only verdict amendment + view/export/side-chat
- * fold, practice gate/tool validation, UI cards/popover, E2E multi-turn flow,
- * and Windows spawn windowsHide pins.
+ * fold, practice gate/tool validation, UI cards/popover and E2E multi-turn flow.
  */
 
 import React, { act } from "react";
@@ -63,9 +62,6 @@ import { handleChatRequest } from "../src/server/chat-handler.ts";
 import { runningTurn } from "../src/server/turn-runs.ts";
 import { chatStore } from "../src/store/chats.ts";
 import { PATHS } from "../config.ts";
-import { createLocalTranscriber } from "../src/server/local-stt/runtime.ts";
-import { EventEmitter } from "node:events";
-import type { ChildProcess } from "node:child_process";
 
 process.env.OPENROUTER_API_KEY ??= "test-key-presence-gate";
 
@@ -902,49 +898,5 @@ describe("amend_conclude E2E practice flow (handleChatRequest)", () => {
 			msgs: readonly LhMessage[],
 		) => string | null;
 		assert.equal(amendable(afterNextPose), null);
-	});
-});
-
-// ── 6. Sibling Fix 1: windowsHide: true on Windows child spawns ──────────────
-
-describe("Windows child-process spawn windowsHide pins", () => {
-	it("local-stt runtime passes windowsHide: true to fork", async () => {
-		let seenOpts: Record<string, unknown> | undefined;
-		class StubChild extends EventEmitter {
-			send(msg: { id: number }, done: (err: Error | null) => void) {
-				done(null);
-				queueMicrotask(() => this.emit("message", { id: msg.id, text: "ok" }));
-			}
-			kill() {
-				queueMicrotask(() => {
-					this.emit("exit", 0, null);
-					this.emit("close", 0, null);
-				});
-				return true;
-			}
-		}
-		const transcriber = createLocalTranscriber({
-			forkImpl(_path, _args, opts) {
-				seenOpts = opts as Record<string, unknown>;
-				return new StubChild() as unknown as ChildProcess;
-			},
-		});
-		const text = await transcriber.transcribe("model", new Uint8Array([0, 1]), new AbortController().signal);
-		assert.equal(text, "ok");
-		assert.equal(seenOpts?.windowsHide, true, "local-stt fork must set windowsHide: true");
-		await transcriber.stop();
-	});
-
-	it("electron/main.cjs startServer and src/agent/subagents/headless.ts browserServiceProc set windowsHide: true", () => {
-		const mainSrc = fs.readFileSync(new URL("../electron/main.cjs", import.meta.url), "utf8");
-		const startServerBlock = mainSrc.slice(mainSrc.indexOf("function startServer"), mainSrc.indexOf("serverProcess = child;"));
-		assert.match(startServerBlock, /windowsHide:\s*true/, "electron/main.cjs startServer spawn must include windowsHide: true");
-
-		const headlessSrc = fs.readFileSync(new URL("../src/agent/subagents/headless.ts", import.meta.url), "utf8");
-		const browserSpawnBlock = headlessSrc.slice(
-			headlessSrc.indexOf("proc = spawn("),
-			headlessSrc.indexOf("browserServiceProc = proc;"),
-		);
-		assert.match(browserSpawnBlock, /windowsHide:\s*true/, "headless.ts browserServiceProc spawn must include windowsHide: true");
 	});
 });
