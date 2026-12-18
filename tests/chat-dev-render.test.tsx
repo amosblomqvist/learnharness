@@ -1,6 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { renderToString } from "react-dom/server";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai";
+import type { LhMessage } from "../src/core/native-messages.ts";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
 import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime.js";
 import { Chat } from "../components/chat.tsx";
@@ -19,9 +21,9 @@ import { DEFAULT_THEME } from "../src/core/themes.ts";
 // Production builds skip the seal, so only dev broke. This renders the chat
 // the same way, inside the providers app/layout.tsx and AppShell give it.
 describe("chat server render (React development build)", () => {
-	it("renders an empty teaching chat without throwing", () => {
+	function renderChat(initialMessages: LhMessage[] = []) {
 		const router = { bfcacheId: "fixture", back() {}, forward() {}, refresh() {}, hmrRefresh() {}, push() {}, replace() {}, async prefetch() {} };
-		const html = renderToString(
+		return renderToString(
 			<AppRouterContext.Provider value={router}>
 			<PathnameContext.Provider value="/chat/chat_dev_render">
 			<ServerEventsProvider>
@@ -31,7 +33,7 @@ describe("chat server render (React development build)", () => {
 							<ActivityProvider>
 								<InteractionLayersProvider>
 									<SettingsDialogProvider>
-										<Chat chatId="chat_dev_render" title="Dev render" kind="teach" initialMessages={[]} initialConfigured={false} />
+										<Chat chatId="chat_dev_render" title="Dev render" kind="teach" initialMessages={initialMessages} initialConfigured={false} />
 									</SettingsDialogProvider>
 								</InteractionLayersProvider>
 							</ActivityProvider>
@@ -42,6 +44,21 @@ describe("chat server render (React development build)", () => {
 			</PathnameContext.Provider>
 			</AppRouterContext.Provider>,
 		);
-		assert.match(html, /Dev render/);
+	}
+
+	it("renders an empty teaching chat without throwing", () => {
+		assert.match(renderChat(), /Dev render/);
+	});
+
+	it("renders only recent rows on a cold long-lesson render", () => {
+		const messages: LhMessage[] = Array.from({ length: 60 }, (_, index): LhMessage[] => [
+			{ role: "user", id: "reader-" + index, content: "Checkpoint " + index, timestamp: index * 2 },
+			{ ...fauxAssistantMessage(index === 0 ? "oldest unique follow-up" : index === 59 ? "latest unique follow-up" : "Another response"), id: "tutor-" + index, timestamp: index * 2 + 1 },
+		]).flat();
+		const html = renderChat(messages);
+		assert.match(html, /latest unique follow-up/);
+		assert.doesNotMatch(html, /oldest unique follow-up/);
+		assert.match(html, /Load earlier messages/);
+		assert.doesNotMatch(html, /New session/);
 	});
 });

@@ -199,7 +199,9 @@ describe("session search index", () => {
 	});
 });
 
-it("opens without loading history, then includes older matches while retaining the active passage", async () => {
+for (const oldestOnly of [false, true]) it(oldestOnly
+	? "Find replaces an in-flight query, reaches the oldest-only match and closes without another history load"
+	: "opens without loading history, then includes older matches while retaining the active passage", async () => {
 	document.body.innerHTML = '<div id="session-find-fixture"></div>';
 	Object.defineProperty(document, "oninput", { configurable: true, value: null });
 	const restore = installModalDom(dom);
@@ -253,7 +255,7 @@ it("opens without loading history, then includes older matches while retaining t
 		return <>
 			<SessionFind scopeRef={transcript} scrollContextRef={scroll} history={{ renderFrom, loadMore }} />
 			<div ref={transcript} data-session-find-root="" data-session-find-transcript="">
-				{renderFrom === 0 && <p>older needle</p>}
+				{renderFrom === 0 && <p>older needle oldest-only</p>}
 				<p>recent needle</p>
 			</div>
 		</>;
@@ -266,23 +268,37 @@ it("opens without loading history, then includes older matches while retaining t
 		assert.equal(requested, 0);
 		assert.equal(scope().childElementCount, 1);
 
-		await type("needle");
+		if (oldestOnly) {
+			await type("not-the-final-query");
+			assert.equal(frames.size, 1);
+		}
+		await type(oldestOnly ? "oldest-only" : "needle");
 		assert.equal(count(), "…");
 		await close();
 		await act(async () => new Promise((resolve) => setTimeout(resolve, 12)));
 		assert.equal(requested, 0, "closing cancels a search before its older-history request");
 
 		await open();
-		await until(() => count() === "1/1+" && requested === 1);
+		await until(() => count() === (oldestOnly ? "0/0+" : "1/1+") && requested === 1);
 		await act(async () => loadOlder());
-		await until(() => count() === "2/2");
+		await until(() => count() === (oldestOnly ? "1/1" : "2/2"));
 		assert.equal(scope().childElementCount, 2);
 		assert.equal(requested, 1);
-		await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Previous match"]')!.click());
-		assert.equal(count(), "1/2", "the newly loaded earlier hit is a normal navigable result");
+		if (oldestOnly) {
+			await act(async () => {
+				const event = new dom.window.Event("keydown", { bubbles: true, cancelable: true });
+				Object.defineProperty(event, "key", {value: "Enter"});
+				input().dispatchEvent(event);
+				assert.ok(event.defaultPrevented, "Find's Enter never submits the lesson");
+			});
+			assert.equal(count(), "1/1", "keyboard navigation wraps within the oldest-only hit");
+		} else {
+			await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Previous match"]')!.click());
+			assert.equal(count(), "1/2", "the newly loaded earlier hit is a normal navigable result");
+		}
 		await close();
 		await open();
-		await until(() => count() === "1/2");
+		await until(() => count() === (oldestOnly ? "1/1" : "1/2"));
 		assert.equal(requested, 1, "reopening retains the selected hit and does not request complete history again");
 	} finally {
 		await act(async () => view.unmount());

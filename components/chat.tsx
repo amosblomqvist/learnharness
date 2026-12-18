@@ -88,7 +88,7 @@ import { pendingPluginQuestionOf, pluginQuestionCallsOf } from "@/src/core";
 import { pluginQuestionOccurrenceKey, type PluginQuestionSnapshot } from "@/src/core";
 import type { PluginQuestionDraft } from "./session-core";
 import { SessionFind } from "@/components/session-find";
-import { renderHistoryWindow, useHistoryViewport, useProgressiveHistory } from "@/components/progressive-history";
+import { historyWindow, useHistoryViewport, useProgressiveHistory } from "@/components/progressive-history";
 import { historyTargetIndex, SessionMessageNavigation } from "@/components/session-navigation";
 import { SelectionToolbar } from "@/components/selection-toolbar";
 import { selectionActionsFor } from "@/components/selection-action-registry";
@@ -327,6 +327,7 @@ export function Chat({
 	const { canonicalMessages, reconciliation, reconcile, pluginQuestionAvailability, pluginQuestionDraft, pluginProblemAvailability, pluginProblemDraft, dismissPluginQuestion, readRecord, readStats, messages, activeMarkdownPartId, nativeMessages, hasConfirmedConversation, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, questionDraft, questionImageDraft, saveQuestionDraft, status, evaluating, error, stop, clearError, resumeStream, setReattachSettled } =
 		useChatSession({ chatId, initialMessages, initialError, initiallyInFlight, selectedModel });
 	const { renderFrom, loadOlder: prependHistory, revealMessage } = useProgressiveHistory(messages);
+	const { rows: visibleRows, startIndex, totalCount } = historyWindow(messages, renderFrom);
 
 	const controller = useOptionalInteractionLayers();
 	const sessionFindScopeRef = useRef<HTMLDivElement | null>(null);
@@ -1956,7 +1957,6 @@ export function Chat({
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
 					<SessionMessageNavigation onMissingTarget={revealSourceMessage} onJumpScroll={ignoreScrollEventAt} />
 					<TranscriptElementReporter onElement={setTranscriptElement} />
-					{renderHistoryWindow(messages, renderFrom, (messages) =>
 					<ConversationContent className="min-h-full gap-0 p-0" style={dockExitFloor ? { minHeight: `max(100%, ${dockExitFloor}px)` } : undefined}>
 						<div ref={transcriptColumnRef} data-session-find-root="" data-session-find-transcript="" className={`${COLUMN} flex ${dockExitFloor ? "flex-none" : "flex-1"} flex-col gap-4 pt-4`}>
 							{renderFrom > 0 && (
@@ -1965,15 +1965,16 @@ export function Chat({
 									Load earlier messages
 								</button>
 							)}
-							{messages.length === 0 && !busy && (
+							{totalCount === 0 && !busy && (
 								<ConversationEmptyState
 									title="New session"
 									description="The teacher will open by probing what you already know."
 								/>
 							)}
 
-							{messages.map((m, mi) =>
-								m.role === "user" && isSubagentSteer(m) ? (
+							{visibleRows.map((m, index) => {
+								const mi = startIndex + index;
+								return m.role === "user" && isSubagentSteer(m) ? (
 									// Sub-agent delivery (wake-pipeline steer): NO message bubble — the
 									// artifact card sits in the transcript column directly, full width
 									// and centered like the teacher's artifacts (contracts.ts "THE ASYNC
@@ -2190,7 +2191,8 @@ export function Chat({
 									</Message>
 									)}
 								</Fragment>
-							))}
+								);
+							})}
 
 							{/* THE placeholder, ACTION-gated (owner, optimistic round
 							    3, 2026-10-02): spinner + shimmered Thinking… from the
@@ -2244,7 +2246,6 @@ export function Chat({
 						    effect reports before paint). */}
 						<div aria-hidden data-testid="dock-spacer" style={{ height: dockReserve }} />
 				</ConversationContent>
-					)}
 				{/* The dock: an overlay sibling of the scroller (the
 				    use-stick-to-bottom pattern). The scroll-down button lives
 				    INSIDE the overlay now (owner refinement round, 2026-09-24):

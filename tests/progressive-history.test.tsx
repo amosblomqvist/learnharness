@@ -8,7 +8,7 @@ import { afterEach, describe, it } from "node:test";
 import { parseHTML } from "linkedom";
 import type { Root } from "react-dom/client";
 import type { StickToBottomContext } from "use-stick-to-bottom";
-import { FILL_BATCH_PARTS, INITIAL_RECENT_PARTS, initialRenderFrom, nextRenderFrom, renderHistoryWindow, useHistoryViewport, useProgressiveHistory } from "../components/progressive-history.ts";
+import { FILL_BATCH_PARTS, INITIAL_RECENT_PARTS, historyWindow, initialRenderFrom, nextRenderFrom, useHistoryViewport, useProgressiveHistory } from "../components/progressive-history.ts";
 import { useCitationSourceReveal } from "../components/citation-source.ts";
 import { historyTargetIndex } from "../components/session-navigation.tsx";
 import { firstSourceTextParts, messageAnchorId, type LhViewMessage, type TutorCitation } from "../src/core/index.ts";
@@ -20,13 +20,15 @@ type Row = { id: string; parts: unknown[] };
 const row = (id: string, parts = 1): Row => ({ id, parts: Array.from({ length: parts }) });
 const sampleHistory = () => Array.from({ length: 12 }, (_, i) => row("m" + i, 5));
 
-it("renders only the window and hands row renderers absolute transcript indexes", () => {
+it("distinguishes displayed rows, absolute start and the full transcript count", () => {
 	const messages = sampleHistory();
-	const rendered = renderHistoryWindow(messages, 9, visible => {
-		assert.equal(visible.length, messages.length);
-		return visible.map((message, index) => [message.id, index]);
-	});
-	assert.deepEqual(rendered, [["m9", 9], ["m10", 10], ["m11", 11]]);
+	const visible = historyWindow(messages, 9);
+	assert.equal(visible.totalCount, 12);
+	assert.equal(visible.startIndex, 9);
+	assert.deepEqual(visible.rows.map((message, index) => [message.id, visible.startIndex + index]),
+		[["m9", 9], ["m10", 10], ["m11", 11]]);
+	assert.deepEqual(historyWindow(messages, 0), { rows: messages, startIndex: 0, totalCount: 12 });
+	assert.deepEqual(historyWindow([], 0), { rows: [], startIndex: 0, totalCount: 0 });
 });
 
 it("reveals unmounted Plan anchors for later prose and steps without text", () => {
@@ -354,5 +356,12 @@ describe("progressive history", () => {
 		await act(async () => { root!.render(<CitationProbe messages={[...sampleHistory(), row("m12", 5)]} />); });
 		assert.equal(state.renderFrom, 1);
 		assert.deepEqual(navigated, []);
+
+		// Index zero is a valid target, not a missing or no-op result.
+		await act(async () => { assert.equal(openCitation(cite("m0")), "missing"); });
+		assert.equal(state.renderFrom, 0);
+		assert.equal(shown()[0], "m0");
+		assert.equal(host.querySelector(`#${messageAnchorId("m0")}`)?.classList.contains("lh-source-highlight"), true);
+		assert.equal(host.querySelector("button"), null);
 	});
 });

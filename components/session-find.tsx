@@ -6,6 +6,7 @@ import { kbdEventForAction, stepSessionMatch } from "@/src/core";
 import {
 	createSessionFindIndex, sameSessionRange, sessionRangeIdentity, type SessionRangeIdentity,
 } from "@/components/session-find-dom";
+import { scheduleSessionFindScan } from "@/components/session-find-scan";
 import { scrollSessionTarget, type SessionScrollContext } from "@/components/session-navigation";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { hasLegacyInteractionForeground, isInteractionScopeEligible } from "./plugin-input-focus";
@@ -162,28 +163,8 @@ export function SessionFind({ scopeRef, scrollContextRef, history }: {
 			clearSessionFindHighlights();
 		}
 
-		let cancelled = false;
-		let scan: ReturnType<typeof index.scan> | null = null;
-		let frame: number | undefined;
-		let timer: number | undefined;
 		let olderTimer: number | undefined;
-		let rescan = false;
 		let requestedOlder = false;
-		const release = () => {
-			cancelled = true;
-			if (frame !== undefined) window.cancelAnimationFrame(frame);
-			if (timer !== undefined) window.clearTimeout(timer);
-			if (olderTimer !== undefined) window.clearTimeout(olderTimer);
-			scan = null;
-			if (refreshSearch.current === start) refreshSearch.current = null;
-		};
-		const queue = () => {
-			frame = window.requestAnimationFrame(() => {
-				frame = undefined;
-				// Leave room for the input itself to paint before the next slice.
-				timer = window.setTimeout(tick, 0);
-			});
-		};
 		const finish = (ranges: Range[]) => {
 			const selectFirst = selectFirstRef.current && ranges.length > 0;
 			let active = selectFirst ? 0 : ranges.findIndex((range) => sameSessionRange(range, identityRef.current));
@@ -202,37 +183,15 @@ export function SessionFind({ scopeRef, scrollContextRef, history }: {
 			if (renderFrom > 0 && loadMore && !requestedOlder) {
 				// Finish one batch's DOM work before asking React for another.
 				requestedOlder = true;
-				olderTimer = window.setTimeout(() => { if (!cancelled) loadMore(); }, 0);
-			}
-			if (rescan) {
-				rescan = false;
-				start();
+				olderTimer = window.setTimeout(loadMore, 0);
 			}
 		};
-		function tick() {
-			timer = undefined;
-			if (!scan || cancelled) return;
-			const deadline = performance.now() + 7;
-			do {
-				const slice = scan.next();
-				if (slice.done) {
-					scan = null;
-					if (slice.value) finish(slice.value);
-					else {
-						rescan = false;
-						start();
-					}
-					return;
-				}
-			} while (performance.now() < deadline);
-			queue();
-		}
-		function start() {
-			if (cancelled) return;
-			if (scan) { rescan = true; return; }
-			scan = index.scan(query);
-			queue();
-		}
+		const { start, stop } = scheduleSessionFindScan(index, query, finish);
+		const release = () => {
+			stop();
+			if (olderTimer !== undefined) window.clearTimeout(olderTimer);
+			if (refreshSearch.current === start) refreshSearch.current = null;
+		};
 		refreshSearch.current = start;
 		cancelSearch.current = release;
 		start();

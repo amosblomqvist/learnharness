@@ -34,17 +34,9 @@ export function nextRenderFrom(messages: readonly Weighted[], from: number): num
 	return walkBack(messages, Math.min(from, messages.length), FILL_BATCH_PARTS);
 }
 
-type HistoryWindow<T> = {
-	length: number;
-	map<R>(render: (message: T, index: number) => R): R[];
-};
-
-/** Render only the mounted suffix while preserving full-transcript indexes. */
-export function renderHistoryWindow<T, R>(messages: readonly T[], from: number, render: (window: HistoryWindow<T>) => R): R {
-	return render({
-		length: messages.length,
-		map: draw => messages.slice(from).map((message, index) => draw(message, from + index)),
-	});
+/** Expose the real mounted suffix and its coordinates in the full transcript. */
+export function historyWindow<T>(messages: readonly T[], startIndex: number) {
+	return { rows: messages.slice(startIndex), startIndex, totalCount: messages.length };
 }
 
 export function useProgressiveHistory(messages: readonly Weighted[]) {
