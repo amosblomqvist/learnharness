@@ -73,3 +73,5 @@ export { antigravityInstallationResponse } from "./antigravity.ts";
 export * from "./custom-provider.ts";
 export { customProviderGet, customProviderMutation } from "./custom-provider-http.ts";
 export * from "./tts.ts";
+export * from "./notebooklm-client.ts";
+export * from "./syllabus.ts";

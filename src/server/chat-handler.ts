@@ -1,4 +1,6 @@
 import type { Usage } from "@earendil-works/pi-ai";
+import { buildSyllabusAgentInstructions, createNotebookLmTool } from "../agent/tools/notebooklm.ts";
+import { notebookLmClient } from "./notebooklm-client.ts";
 import {
 	createPracticeAgent,
 	createProberAgent,
@@ -804,8 +806,21 @@ export async function handleChatInput(
 		return agentMessages.slice(0, boundary).filter(message => (message as { role: string }).role !== "system").length;
 	};
 	const requiredBatch = nativeAcp ? nativeAnswerBatch(record.messages, input, appends) : undefined;
+	const syncedSyllabi = effective.notebooklm.enabled ? stores.syllabusStore.list() : [];
+	const boundSyllabus = effective.notebooklm.enabled ? stores.syllabusStore.findByChatId(chatId) : null;
+	const notebookLmTool =
+		effective.notebooklm.enabled && effective.notebooklm.agentToolEnabled && syncedSyllabi.length > 0
+			? createNotebookLmTool({
+					bound: boundSyllabus,
+					listSyllabi: () =>
+						stores.syllabusStore.list().map((s) => ({ id: s.id, title: s.title, notebookId: s.notebookId })),
+					queryNotebook: (notebookId, query, options) => notebookLmClient.queryNotebook(notebookId, query, options),
+				})
+			: undefined;
 	const agentOpts: AgentBuildOptions = {
 		pluginContributions,
+		...(notebookLmTool ? { extraTools: [notebookLmTool] } : {}),
+		...(boundSyllabus ? { extraInstructions: [buildSyllabusAgentInstructions(boundSyllabus)] } : {}),
 		engine,
 		callPurpose,
 		requestCycle,

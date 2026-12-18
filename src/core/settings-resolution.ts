@@ -45,6 +45,7 @@ import {
 	type GraphSettings,
 	type ModelSlot,
 	type ModelSlotName,
+	type NotebookLmSettings,
 	type RoleModelOverride,
 	type UserSettings,
 } from "./settings.ts";
@@ -110,6 +111,7 @@ export interface EffectiveSettings {
 	/** Custom endpoint, resolved concrete: baseUrl defaults "", models and
 	 *  user pins default to empty. */
 	customProvider: { baseUrl: string; models: CustomModel[]; overrides: Record<string, CustomModelOverride>; manualModels: string[] };
+	notebooklm: Required<NotebookLmSettings>;
 }
 
 /** The conversation pair's chain (BYOK, owner 2026-09-22): the chat's own
@@ -260,6 +262,12 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 			models: record?.customProvider?.models ?? [],
 			overrides: record?.customProvider?.overrides ?? {},
 			manualModels: record?.customProvider?.manualModels ?? [],
+		},
+		notebooklm: {
+			enabled: record?.notebooklm?.enabled ?? FACTORY_SETTINGS.notebooklm.enabled,
+			command: record?.notebooklm?.command ?? FACTORY_SETTINGS.notebooklm.command,
+			args: record?.notebooklm?.args ?? [...FACTORY_SETTINGS.notebooklm.args],
+			agentToolEnabled: record?.notebooklm?.agentToolEnabled ?? FACTORY_SETTINGS.notebooklm.agentToolEnabled,
 		},
 	};
 }
