@@ -271,6 +271,7 @@ function startServer(port) {
 					LH_DESKTOP_SERVER: "1",
 					LH_DESKTOP_API_SECRET: desktopAPISecret,
 				},
+				windowsHide: true,
 				stdio: ["ignore", "pipe", "pipe", "ipc"],
 			},
 		);
