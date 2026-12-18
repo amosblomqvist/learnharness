@@ -134,20 +134,34 @@ class StreamReadError extends Error {
 /** Wire events; return true ONLY for the explicit completion marker. */
 export async function* sseEvents(reader: ReadableStreamDefaultReader<Uint8Array>): AsyncGenerator<Record<string, unknown>, boolean> {
 	const decoder = new TextDecoder();
-	let buf = "";
+	// A snapshot can span many chunks (for example an inline image). Keep
+	// fragments separate so each new read does not flatten and rescan the frame.
+	const fragments: string[] = [];
 	for (;;) {
 		let chunk: ReadableStreamReadResult<Uint8Array>;
 		try { chunk = await reader.read(); }
 		catch (err) { throw new StreamReadError(err); }
 		const { done, value } = chunk;
 		if (done) return false;
-		buf += decoder.decode(value, { stream: true });
-		for (;;) {
-			const end = buf.indexOf("\n\n");
-			if (end === -1) break;
-			const event = buf.slice(0, end);
-			buf = buf.slice(end + 2);
-			const dataLine = event.split("\n").find((l) => l.startsWith("data: "));
+		const text = decoder.decode(value, { stream: true });
+		let start = 0;
+		while (start < text.length) {
+			const split = start === 0 && text[0] === "\n" && fragments.at(-1)?.endsWith("\n");
+			const end = split ? 0 : text.indexOf("\n\n", start);
+			if (end === -1) {
+				fragments.push(text.slice(start));
+				break;
+			}
+			const tail = text.slice(start, end);
+			if (fragments.length && tail) fragments.push(tail);
+			const event = fragments.length ? fragments.join("") : tail;
+			fragments.length = 0;
+			start = end + (split ? 1 : 2);
+			// A delimiter split over two chunks leaves a trailing LF on
+			// the preceding fragment. The line parser ignores that empty line.
+			const dataLine = event.startsWith("data: ")
+				? event.split("\n", 1)[0]
+				: event.split("\n").find((line) => line.startsWith("data: "));
 			if (!dataLine) continue;
 			const data = dataLine.slice("data: ".length);
 			if (data === "[DONE]") return true;
