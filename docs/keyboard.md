@@ -128,6 +128,10 @@ precedence; focused fields and the right panel retain their own bindings.
   pointer-clicked transcript control does not steal this submit. Keyboard-focused
   buttons and transcript summaries, and buttons in open menus/dialogs, retain
   native Enter activation. Space also toggles a focused transcript disclosure.
+- From an open, focused tool summary, **→** moves into the first payload box
+  and then to the second if present. **←** returns toward the summary. **↑/↓**
+  scroll within the focused box. Enter in a payload box does not submit or
+  reveal a pending question.
 - When a pending check is closed, **Enter** opens it rather than submitting a
   hidden answer, unless the focused control owns Enter. In **Thinking while
   reading**, Enter / Mod+Enter opens that waiting check; otherwise Enter makes

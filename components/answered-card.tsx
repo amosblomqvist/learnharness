@@ -7,7 +7,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { SubmittedImages } from "./submitted-images";
 import { LearnerAnswer, ThinkingBlock } from "@/components/thinking-block";
 import { DismissedNativeQuestionCard } from "@/components/dismissed-question-card";
-import { QUESTION_TRANSCRIPT_CARD, QuestionTranscriptPrompt, QuestionWhy } from "@/components/question-transcript-presentation";
+import { QUESTION_NEUTRAL_STATUS_COLOR, QUESTION_TRANSCRIPT_CARD, QuestionTranscriptPrompt, QuestionWhy } from "@/components/question-transcript-presentation";
 import { PathText } from "@/components/file-path-chip";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import type { QuestionAnswerData } from "@/src/core";
@@ -177,7 +177,7 @@ function AnsweredQuestion({ answer: savedAnswer, input, toolCallId }: AnsweredCa
 				{label}
 				{isQuiz &&
 					(answer.dontKnow ? (
-						<StatusBadge text="didn't know" />
+						<StatusBadge text="Didn't know" color={QUESTION_NEUTRAL_STATUS_COLOR} />
 					) : answer.correct ? (
 						<StatusBadge text="correct" color="var(--lh-success)" />
 					) : (

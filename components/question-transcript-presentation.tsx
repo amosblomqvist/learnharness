@@ -8,6 +8,7 @@ import { TranscriptChevron, transcriptDisclosureTriggerClass } from "@/component
 import { cn } from "@/lib/utils";
 
 export const QUESTION_TRANSCRIPT_CARD = "rounded-xl border bg-card text-card-foreground";
+export const QUESTION_NEUTRAL_STATUS_COLOR = "var(--muted-foreground)";
 
 /** The posed content stays readable as Markdown, regardless of the outcome. */
 export function QuestionTranscriptPrompt({ question, details, questionRef, detailsRef }: {

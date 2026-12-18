@@ -24,8 +24,8 @@ export function TranscriptSummary({ className, onClick, ...props }: ComponentPro
 }
 
 /** Native details and controlled buttons each provide their own open state. */
-export function TranscriptChevron() {
-	return <ChevronRightIcon aria-hidden="true" className="lh-transcript-chevron size-3.5 shrink-0 motion-safe:transition-transform" />;
+export function TranscriptChevron({ className }: { className?: string }) {
+	return <ChevronRightIcon aria-hidden="true" className={cn("lh-transcript-chevron size-3.5 shrink-0 motion-safe:transition-transform", className)} />;
 }
 
 export function TranscriptNote({ align = "left", children, className, testId }: {

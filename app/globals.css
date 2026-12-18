@@ -634,6 +634,8 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 }
 [data-streamdown="code-block"], .lh-tool-payload {
 	border-radius: var(--lh-md-code-radius);
+}
+[data-streamdown="code-block"] {
 	padding: 0.375rem;
 }
 .lh-prose.cm-content [data-lh-md-code] { padding-inline: calc(var(--spacing) * 1.5); }
@@ -1013,6 +1015,16 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 }
 .lh-overlay-scroll::-webkit-scrollbar {
 	display: none;
+}
+.lh-overlay-scroll-thumb {
+	pointer-events: none;
+	opacity: 0;
+}
+.lh-overlay-scroll-area:hover > .lh-overlay-scroll-thumb,
+.lh-overlay-scroll:focus-visible + .lh-overlay-scroll-thumb,
+.lh-overlay-scroll-thumb[data-active="true"] {
+	pointer-events: auto;
+	opacity: 1;
 }
 
 /* Runtime font contracts: Appearance overrides the reading family and,

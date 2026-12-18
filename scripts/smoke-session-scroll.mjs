@@ -754,6 +754,18 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				const why = `${dismissed} [data-testid="tucked-explanation"] button`;
 				assert.equal(await isOpen(dismissedTrigger), false, "dismissal starts collapsed");
 				assert.equal(await page.$eval(prompt, node => node.checkVisibility({ contentVisibilityAuto: true })), false);
+				const dismissedChevron = `${dismissedTrigger} .lh-transcript-chevron`;
+				await page.$eval(dismissedTrigger, node => node.blur());
+				await page.mouse.move(2, 2);
+				const collapsed = await page.$eval(dismissedTrigger, node => {
+					const chevron = node.querySelector(".lh-transcript-chevron");
+					return { color: getComputedStyle(chevron).color, inset: node.getBoundingClientRect().right - chevron.getBoundingClientRect().right,
+						padding: parseFloat(getComputedStyle(node).paddingRight), badge: node.querySelector('[data-slot="status-badge"]').textContent };
+				});
+				assert.equal(collapsed.badge, "Dismissed");
+				assert.equal(collapsed.inset, collapsed.padding, "collapsed chevron sits at the right edge");
+				await page.hover(dismissedTrigger);
+				await page.waitForFunction((selector, color) => getComputedStyle(document.querySelector(selector)).color !== color, { timeout: 5000 }, dismissedChevron, collapsed.color);
 				await keyboardFocus(dismissedTrigger);
 				await toggle(dismissedTrigger, "Enter");
 				await page.waitForSelector(prompt, { visible: true });
@@ -788,6 +800,11 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await keyboardFocus(read);
 				await toggle(read, "Enter");
 				assert.ok(await page.$(check), "keyboard-focused READ should not reveal a waiting check");
+				await page.keyboard.press("ArrowRight");
+				assert.equal(await page.$eval('[data-tool="read"] [aria-label="Tool input"]', node => node === document.activeElement), true);
+				await page.keyboard.press("Enter");
+				assert.ok(await page.$(check), "a focused payload must not reveal a waiting check");
+				await page.keyboard.press("ArrowLeft");
 				await page.click(read);
 				assert.equal(await page.$eval(read, node => node.matches(":focus-visible")), false);
 				assert.equal(await isOpen(read), false);
@@ -830,7 +847,8 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				...run("grep", longInput, { text: longOutput }), ...run("ls", { path: "notes/" }, null, "The example folder was unavailable."),
 				...run("find", { pattern: "paths" }, null, "Operation aborted"),
 				assistant("lesson", [{ type: "text", text: "Order matters in a route: A → B → C is not C → B → A.\n\n```text\nA → B → C\n```" }]), quiz, answer,
-				assistant("feedback", [{ type: "text", text: "Exactly: changing the order changes the route." }])];
+				assistant("feedback", [{ type: "text", text: "Exactly: changing the order changes the route.\n\n" +
+					Array.from({ length: 10 }, (_, i) => `Route ${i + 1} starts at node A and ends at node C.`).join("\n\n") }])];
 			await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "A path through a graph", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), messages }));
 			const page = await browser.newPage();
 			const lesson = '[data-source-message-id="lesson"]';
@@ -841,12 +859,30 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 			const error = '[data-tool="find"]';
 			const region = (tool, kind) => `${tool} [role="region"][aria-label="Tool ${kind}"]`;
 			const near = (a, b, label) => assert.ok(Math.abs(a - b) <= 0.5, `${label}: ${a} vs ${b}`);
+			const thumb = selector => `${selector} + [data-testid="overlay-scroll-thumb"]`;
+			const thumbOpacity = async (selector, opacity) => {
+				try {
+					await page.waitForFunction((selector, opacity) => {
+						const node = document.querySelector(selector);
+						return node && Number(getComputedStyle(node).opacity) === opacity;
+					}, { timeout: 5000 }, thumb(selector), opacity);
+				} catch (error) {
+					const state = await page.$eval(selector, node => ({
+						x: node.getBoundingClientRect().x, y: node.getBoundingClientRect().y,
+						hover: [...document.querySelectorAll(":hover")].map(el => el.tagName + ":" + (el.getAttribute("data-tool") ?? el.className)),
+						thumb: node.nextElementSibling?.outerHTML, opacity: node.nextElementSibling && getComputedStyle(node.nextElementSibling).opacity,
+					}));
+					throw new Error(`${selector} did not reach thumb opacity ${opacity}: ${JSON.stringify(state)}`, { cause: error });
+				}
+			};
+			const scrollPosition = selector => page.$eval(selector, node => node.scrollTop);
+			const waitForScroll = (selector, start) => page.waitForFunction((selector, start) => document.querySelector(selector).scrollTop > start, { timeout: 5000 }, selector, start);
 			try {
 				await page.setRequestInterception(true);
 				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
 				// Use a cap different from the dock's own 46rem limit so this
 				// catches both a hard-coded transcript cap and a dock tied to it.
-				for (const [theme, width, cap] of [["default", 1480, null], ["default", 640, null], ["ivory", 1480, 46], ["ivory", 640, 46], ["ivory", 1480, 58]]) {
+				for (const [theme, width, cap] of [["default", 1360, null], ["default", 640, null], ["ivory", 1360, 46], ["ivory", 640, 46], ["ivory", 1480, 58]]) {
 					await request(base, "/api/settings/appearance", "PUT", { theme, ...(cap ? { transcriptMaxWidth: cap } : {}), expandByDefault: { agentThinking: true, userThinking: true } });
 					await page.setViewport({ width, height: 1200 });
 					assert.equal((await page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }))?.status(), 200);
@@ -873,26 +909,86 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					const sizes = await page.evaluate(({ read, small, input, output }) => {
 						const panel = selector => {
 							const node = document.querySelector(selector);
-							return { width: node.getBoundingClientRect().width, height: node.clientHeight, scroll: node.scrollHeight,
-								horizontalScroll: node.scrollWidth - node.clientWidth };
+							return { width: node.parentElement.getBoundingClientRect().width, height: node.parentElement.getBoundingClientRect().height,
+								viewport: node.clientHeight, scroll: node.scrollHeight, horizontalScroll: node.scrollWidth - node.clientWidth,
+								gutter: node.offsetWidth - node.clientWidth };
 						};
-						return { row: document.querySelector(read).getBoundingClientRect().width, small: small.map(panel), input: panel(input), output: panel(output) };
+						const naturalWidth = selector => {
+							const node = document.querySelector(selector).parentElement;
+							const clone = node.cloneNode(true);
+							Object.assign(clone.style, { position: "absolute", visibility: "hidden", width: "max-content" });
+							node.after(clone);
+							const width = clone.getBoundingClientRect().width;
+							clone.remove();
+							return width;
+						};
+						return { row: document.querySelector(read).getBoundingClientRect().width, small: small.map(panel), natural: small.map(naturalWidth),
+							input: panel(input), output: panel(output) };
 					}, { read, small: [region(read, "input"), region(read, "output")], input: region(grep, "input"), output: region(grep, "output") });
-					assert.ok(sizes.small[0].width < sizes.small[1].width && sizes.small[1].width < sizes.row, JSON.stringify(sizes));
-					assert.ok(sizes.input.height <= 128 && sizes.input.scroll > sizes.input.height && sizes.input.horizontalScroll === 0, JSON.stringify(sizes.input));
-					assert.ok(sizes.output.height <= 256 && sizes.output.scroll > sizes.output.height && sizes.output.horizontalScroll === 0, JSON.stringify(sizes.output));
+					near(sizes.small[0].width, sizes.small[1].width, "short payload boxes match");
+					assert.ok(sizes.natural[0] < sizes.natural[1] && sizes.natural[1] < sizes.row, JSON.stringify(sizes));
+					near(sizes.small[1].width, sizes.natural[1], "short wells fit the wider payload, not the whole row");
+					near(sizes.input.width, sizes.output.width, "long payload boxes match");
+					near(sizes.input.width, sizes.row, "long payload boxes stop at the row's cap");
+					for (const [size, cap] of [[sizes.input, 128], [sizes.output, 256]]) {
+						assert.ok(size.height <= cap && size.scroll > size.viewport && size.horizontalScroll === 0 && size.gutter === 0, JSON.stringify(size));
+					}
 					const input = region(grep, "input"), output = region(grep, "output");
-					const scrolls = await page.evaluate(({ input, output, columnSelector }) => {
-						const sent = document.querySelector(input), received = document.querySelector(output);
-						const transcript = document.querySelector(columnSelector).parentElement.parentElement;
-						const before = transcript.scrollTop;
-						sent.scrollBy({ top: 72, behavior: "instant" });
-						const outputUnaffected = received.scrollTop === 0;
-						received.scrollBy({ top: 39, behavior: "instant" });
-						return { overflow: [sent, received].map(node => getComputedStyle(node).overflowY), input: sent.scrollTop,
-							output: received.scrollTop, outputUnaffected, transcriptUnaffected: transcript.scrollTop === before };
-					}, { input, output, columnSelector });
-					assert.deepEqual(scrolls, { overflow: ["auto", "auto"], input: 72, output: 39, outputUnaffected: true, transcriptUnaffected: true });
+					if (width !== 1480) {
+						const transcriptTop = () => page.$eval(columnSelector, column => column.parentElement.parentElement.scrollTop);
+						// Opening the traces grows the transcript while it is pinned at the bottom.
+						// Read back from the top as a user would, without fighting that pin.
+						await page.waitForFunction(selector => {
+							const scroll = document.querySelector(selector).parentElement.parentElement;
+							return scroll.scrollTop > 100 && scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop <= 2;
+						}, { timeout: 5000 }, columnSelector);
+						const margin = await page.$eval(columnSelector, node => {
+							const column = node.getBoundingClientRect();
+							const viewport = node.parentElement.parentElement.getBoundingClientRect();
+							return { x: column.left + 18, y: viewport.top + viewport.height / 2 };
+						});
+						await page.mouse.move(margin.x, margin.y);
+						await page.mouse.wheel({ deltaY: -50000 });
+						await page.waitForFunction(selector => document.querySelector(selector).parentElement.parentElement.scrollTop === 0 && !!document.querySelector('[aria-label="Scroll to bottom"]'), { timeout: 5000 }, columnSelector);
+						await thumbOpacity(input, 0);
+						await thumbOpacity(output, 0);
+						for (const [panel, other] of [[input, output], [output, input]]) {
+							const hit = await page.$eval(panel, node => {
+								const { left, top, width, height } = node.getBoundingClientRect();
+								const x = left + width / 2, y = top + height / 2;
+								return { x, y, blockedBy: node.contains(document.elementFromPoint(x, y)) ? null : document.elementFromPoint(x, y)?.outerHTML.slice(0, 200) ?? "outside viewport" };
+							});
+							assert.equal(hit.blockedBy, null, `${theme}/${width} ${panel} hit: ${JSON.stringify(hit)}`);
+							await page.mouse.move(hit.x, hit.y);
+							await thumbOpacity(panel, 1);
+							const [top, start, otherStart] = await Promise.all([transcriptTop(), scrollPosition(panel), scrollPosition(other)]);
+							await page.mouse.wheel({ deltaY: 72 });
+							await waitForScroll(panel, start);
+							assert.equal(await scrollPosition(other), otherStart, "wheel scroll stays in its own well");
+							assert.equal(await transcriptTop(), top, "wheel scroll stays out of the transcript");
+						}
+						await page.mouse.move(2, 2);
+						await thumbOpacity(input, 0);
+						await thumbOpacity(output, 0);
+						await page.keyboard.press("Tab"); // Set keyboard modality before focusing the summary.
+						const summary = `${grep} > summary`;
+						await page.$eval(summary, node => node.focus({ preventScroll: true }));
+						for (const [panel, other] of [[input, output], [output, input]]) {
+							await page.keyboard.press("ArrowRight");
+							assert.equal(await page.$eval(panel, node => node === document.activeElement && node.matches(":focus-visible")), true);
+							await thumbOpacity(panel, 1);
+							const [top, start, otherStart] = await Promise.all([transcriptTop(), scrollPosition(panel), scrollPosition(other)]);
+							await page.keyboard.press("ArrowDown");
+							await waitForScroll(panel, start);
+							assert.equal(await scrollPosition(other), otherStart, "keyboard scroll stays in its own well");
+							assert.equal(await transcriptTop(), top, "keyboard scroll stays out of the transcript");
+						}
+						await page.keyboard.press("ArrowLeft");
+						assert.equal(await page.$eval(input, node => node === document.activeElement), true);
+						await page.keyboard.press("ArrowLeft");
+						assert.equal(await page.$eval(summary, node => node === document.activeElement), true);
+						await page.$eval(summary, node => node.blur());
+					}
 					const geometry = await page.evaluate(({ columnSelector, lesson }) => {
 						const column = document.querySelector(columnSelector);
 						const scroller = column.parentElement.parentElement;
@@ -937,7 +1033,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 						const contrast = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 						const style = selector => getComputedStyle(document.querySelector(selector));
 						const pageBg = luminance(getComputedStyle(document.documentElement).getPropertyValue("--background"));
-						const payloadBg = style(input).backgroundColor;
+						const payloadBg = getComputedStyle(document.querySelector(input).parentElement).backgroundColor;
 						const quiet = style(thinking).color;
 						return { quiet, notes: style(note).color, payload: style(input).color, onPage: contrast(luminance(quiet), pageBg),
 							onWell: contrast(luminance(quiet), luminance(payloadBg)), heading: contrast(luminance(style(`${read} > summary`).color), pageBg),
@@ -946,7 +1042,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					assert.equal(ink.quiet, ink.notes);
 					assert.equal(ink.quiet, ink.payload);
 					assert.ok(ink.onPage >= 4.5 && ink.onWell >= 4.5 && ink.heading > ink.onPage && ink.wellMatchesCode, JSON.stringify(ink));
-					child.diagnostic(`${theme} ${width}px (${cap ? `${cap}rem` : "Full"}): quiet ink ${ink.onPage.toFixed(2)}:1 on page, ${ink.onWell.toFixed(2)}:1 on code well; disclosure ${ink.heading.toFixed(2)}:1; ${geometry.column}px box/${geometry.prose}px prose/${geometry.dock}px dock; native gutters ${geometry.gutters}px total`);
+					child.diagnostic(`${theme} ${width}px (${cap ? `${cap}rem` : "Full"}): quiet ink ${ink.onPage.toFixed(2)}:1 on page, ${ink.onWell.toFixed(2)}:1 on code well; disclosure ${ink.heading.toFixed(2)}:1; ${geometry.column}px box/${geometry.prose}px prose/${geometry.dock}px dock; native gutters ${geometry.gutters}px total; matched wells ${sizes.small[0].width.toFixed(1)}px / ${sizes.input.width.toFixed(1)}px`);
 					if (process.env.LH_TRANSCRIPT_SURFACE_SHOTS) {
 						await page.$eval(columnSelector, column => { column.parentElement.parentElement.scrollTop = 0; });
 						await page.$eval(input, node => { node.scrollTop = 0; });
