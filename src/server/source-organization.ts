@@ -5,8 +5,8 @@ import type { ChatStore, GraphStore, SourceOrganizationStore } from "../core/por
 import { getGraph } from "../core/graph.ts";
 import { sourceFileLabel } from "../core/source-label.ts";
 import {
-	applyOrganizationAction, parseOrganizationAction, placeImportedSource, placementOf,
-	type SourceDirectory, type SourceEntry,
+	applyOrganizationAction, parseOrganizationAction, placeChatInFolder, placeImportedSource, placementOf,
+	type ChatFolderTarget, type SourceDirectory, type SourceEntry,
 } from "../core/source-organization.ts";
 
 export class SourceOrganizationInputError extends Error {}
@@ -56,9 +56,48 @@ export function createSourceDirectory(deps: { chatStore: ChatStore; graphStore: 
 		}
 		return { ...read(), ...(createdFolderId ? { createdFolderId } : {}) };
 	}
+	function validateChatFolderTarget(target: ChatFolderTarget): void {
+		const state = deps.sourceOrganizationStore.read();
+		const probeId = `chat_probe_${randomUUID()}`;
+		let next;
+		try { next = placeChatInFolder(state, probeId, target, freshFolder); }
+		catch (error) { throw new SourceOrganizationInputError((error as Error).message); }
+		requireFolderScopesUnchanged(() => {
+			const sources = read().sources.filter((source) => source.id !== probeId);
+			sources.push({ id: probeId, kind: "chat", label: "", createdAt: null });
+			return { organization: next, sources };
+		});
+	}
+	function placeChat(chatId: string, target: ChatFolderTarget): string | null {
+		const state = deps.sourceOrganizationStore.read();
+		let next;
+		try { next = placeChatInFolder(state, chatId, target, freshFolder); }
+		catch (error) { throw new SourceOrganizationInputError((error as Error).message); }
+		requireFolderScopesUnchanged(() => {
+			const sources = read().sources.filter((source) => source.id !== chatId);
+			sources.push({ id: chatId, kind: "chat", label: "", createdAt: null });
+			return { organization: next, sources };
+		});
+		deps.sourceOrganizationStore.write(next);
+		return placementOf(next, chatId)?.folderId ?? null;
+	}
+	function validateImportFolder(folderId: string): void {
+		if (!folderId.trim()) throw new SourceOrganizationInputError("Invalid folderId.");
+		const state = deps.sourceOrganizationStore.read();
+		if (!state.folders.some((f) => f.id === folderId)) {
+			throw new SourceOrganizationInputError("Folder no longer exists.");
+		}
+		const probeId = `src_probe_${randomUUID()}`;
+		const next = placeImportedSource(state, probeId, "probe.md", freshFolder, folderId);
+		requireFolderScopesUnchanged(() => {
+			const sources = read().sources.filter((source) => source.id !== probeId);
+			sources.push({ id: probeId, kind: "notes", label: "probe.md", filePath: "probe.md", createdAt: null });
+			return { organization: next, sources };
+		});
+	}
 	/** On admission, before source upsert and extraction. The source key is
 	 * the pipeline's unchanged path hash; no source text is stored here. */
-	function registerImport(filePath: string): void {
+	function registerImport(filePath: string, targetFolderId?: string | null): void {
 		const id = `src_${createHash("sha256").update(filePath).digest("hex").slice(0, 12)}`;
 		const state = deps.sourceOrganizationStore.read();
 		// Legacy imports with no organization record already live at root.
@@ -68,7 +107,7 @@ export function createSourceDirectory(deps: { chatStore: ChatStore; graphStore: 
 			deps.sourceOrganizationStore.write(state);
 			return;
 		}
-		const next = placeImportedSource(state, id, filePath, freshFolder);
+		const next = placeImportedSource(state, id, filePath, freshFolder, targetFolderId);
 		requireFolderScopesUnchanged(() => {
 			// A first import adds membership even if it reuses an existing
 			// placement (e.g. a previously missing source).
@@ -78,7 +117,7 @@ export function createSourceDirectory(deps: { chatStore: ChatStore; graphStore: 
 		});
 		if (next !== state) deps.sourceOrganizationStore.write(next);
 	}
-	return { read, change, registerImport };
+	return { read, change, registerImport, validateChatFolderTarget, placeChat, validateImportFolder };
 }
 
 export const sourceDirectory = createSourceDirectory(stores);
