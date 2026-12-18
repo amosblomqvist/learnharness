@@ -29,6 +29,10 @@ export const PATHS = {
 	/** Chat sessions (AI SDK UIMessage transcripts, one JSON file per chat). */
 	chats: path.join(/* turbopackIgnore: true */ DATA_ROOT, "chats"),
 	graph: path.join(/* turbopackIgnore: true */ DATA_ROOT, "graph"),
+	/** Synced NotebookLM textbook syllabi (one JSON file per syllabus). */
+	syllabi: path.join(/* turbopackIgnore: true */ DATA_ROOT, "syllabi"),
+	/** Extracted chapter Markdown notes derived from NotebookLM syllabi. */
+	syllabusNotes: path.join(/* turbopackIgnore: true */ DATA_ROOT, "syllabi", "notes"),
 	/** Debug artifacts (env-gated): data/debug/provider-events/<chatId>.jsonl
 	 * raw provider stream recordings (src/agent/provider-events.ts). */
 	debug: path.join(/* turbopackIgnore: true */ DATA_ROOT, "debug"),

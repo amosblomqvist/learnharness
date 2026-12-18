@@ -73,7 +73,7 @@ export type AgentKind = "prober" | "teacher" | "practice";
  * New builtin names must join this catalog; actual turn tools are reserved too. */
 export const CONVERSATION_TOOL_NAMES = Object.freeze([
 	...QUESTION_TOOLS, ...TOGGLEABLE_TOOLS, QUERY_SESSIONS_TOOL, GREP_SESSIONS_TOOL, "probe_done", "read", "ls", "find", "grep",
-	"plan_init", "list_sessions", "list_propositions", "problem", "conclude", sendToUserTool.name,
+	"plan_init", "list_sessions", "list_propositions", "problem", "conclude", "query_notebooklm", sendToUserTool.name,
 ] as const);
 
 // P2 (2026-09-19): segment discovery + override resolution live in ONE
@@ -132,6 +132,10 @@ export interface AgentBuildOptions {
 	/** Tests may pass a bare tool registry to drive deterministic flows.
 	 *  An explicit registry is NEVER toggle-filtered — the caller owns it. */
 	tools?: Record<string, AgentTool<any>>;
+	/** Additive native tools (e.g. query_notebooklm) appended by the server. */
+	extraTools?: readonly AgentTool<any>[];
+	/** Additive system-prompt blocks (e.g. bound syllabus context) appended by the server. */
+	extraInstructions?: readonly string[];
 	/** Server-owned per-turn resolver. Additive only; explicit tools test overrides
 	 * bypass contributions entirely. No conversation identity means no factory call. */
 	pluginContributions?: (context: PluginToolContext, reservedToolNames: readonly string[]) => {
@@ -329,6 +333,9 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 		...tools.map((tool) => tool.name === "read" && tool.execute === readTool.execute
 			? { ...tool, execute: createReadTool(engine.model).execute as AgentTool<any>["execute"] }
 			: tool),
+		...(opts.tools === undefined && opts.extraTools?.length
+			? opts.extraTools.map((tool) => withArgumentHeal(tool))
+			: []),
 		...(sendToUserApplies(kind, engine.model, opts.tools !== undefined)
 			? [withArgumentHeal(sendToUserTool)]
 			: []),
@@ -346,8 +353,12 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const problemTools = kind === "practice" && practice && opts.chatId
 		? pluginProblemTools(contributions?.problemTypes ?? [], opts.chatId, practice.gate, practice.graphNodes) : [];
 	// Never replace the builtin prompt or tools, or mutate an already-running Agent.
-	const systemPrompt = contributions?.instructions.length
-		? [builtinPrompt, ...contributions.instructions].join("\n\n---\n\n")
+	const appendedInstructions = [
+		...(opts.extraInstructions ?? []),
+		...(contributions?.instructions ?? []),
+	];
+	const systemPrompt = appendedInstructions.length
+		? [builtinPrompt, ...appendedInstructions].join("\n\n---\n\n")
 		: builtinPrompt;
 	// Debug recorder (owner, 2026-10-04): raw provider events when
 	// LH_PROVIDER_EVENTS=1 and the caller handed a chatId; undefined is

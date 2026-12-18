@@ -554,6 +554,18 @@ export interface CompactionSettings {
 	includeReasoning?: boolean;
 }
 
+/** NotebookLM MCP integration settings (non-secret local CLI configuration). */
+export interface NotebookLmSettings {
+	/** Master switch for NotebookLM MCP connectivity & syllabus features. */
+	enabled?: boolean;
+	/** Executable command used to launch the NotebookLM MCP server over stdio. */
+	command?: string;
+	/** CLI arguments passed to the NotebookLM MCP server command. */
+	args?: string[];
+	/** Whether prober/teacher/practice agents receive the live query_notebooklm tool. */
+	agentToolEnabled?: boolean;
+}
+
 /** THE record. Every section optional (delta); unknown top-level keys are
  *  preserved verbatim by the sanitizer (forward-compat with newer records). */
 export interface UserSettings {
@@ -574,6 +586,7 @@ export interface UserSettings {
 	appearance?: AppearanceSettings;
 	graph?: GraphSettings;
 	compaction?: CompactionSettings;
+	notebooklm?: NotebookLmSettings;
 	[key: string]: unknown;
 }
 
@@ -608,6 +621,7 @@ export interface FactorySettings {
 	};
 	graph: Required<GraphSettings>;
 	compaction: Required<CompactionSettings>;
+	notebooklm: Required<NotebookLmSettings>;
 }
 
 export const FACTORY_SETTINGS: FactorySettings = {
@@ -633,6 +647,12 @@ export const FACTORY_SETTINGS: FactorySettings = {
 	},
 	graph: { enabled: true, rendering: true, extractionChunkTokens: 4096 },
 	compaction: { thresholdTokens: 150_000, includeReasoning: false },
+	notebooklm: {
+		enabled: true,
+		command: "notebooklm-mcp-server",
+		args: ["start"],
+		agentToolEnabled: true,
+	},
 };
 
 /** The chunk budget's validated floor (GraphSettings.extractionChunkTokens
@@ -956,6 +976,22 @@ function sanitizeProviderBaseUrls(raw: Record<string, unknown>): Record<string, 
 	return out;
 }
 
+function sanitizeNotebookLm(raw: Record<string, unknown>): NotebookLmSettings {
+	const out: NotebookLmSettings = {};
+	const enabled = boolOrDrop(raw.enabled);
+	if (enabled !== undefined) out.enabled = enabled;
+	if (typeof raw.command === "string" && raw.command.trim()) {
+		out.command = raw.command.trim();
+	}
+	if (Array.isArray(raw.args)) {
+		const args = raw.args.filter((a): a is string => typeof a === "string").map((a) => a.trim()).filter(Boolean);
+		out.args = args;
+	}
+	const agentToolEnabled = boolOrDrop(raw.agentToolEnabled);
+	if (agentToolEnabled !== undefined) out.agentToolEnabled = agentToolEnabled;
+	return out;
+}
+
 /**
  * Coerce arbitrary JSON (disk file, network body) into a valid delta record:
  * known fields validated strictly (invalid ones drop/clamp per module doc),
@@ -1011,6 +1047,9 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	}
 	if (r.compaction !== undefined && r.compaction !== null && typeof r.compaction === "object") {
 		out.compaction = sanitizeCompaction(r.compaction as Record<string, unknown>);
+	}
+	if (r.notebooklm !== null && typeof r.notebooklm === "object" && !Array.isArray(r.notebooklm)) {
+		out.notebooklm = sanitizeNotebookLm(r.notebooklm as Record<string, unknown>);
 	}
 	// Unknown top-level keys ride along untouched (forward-compat). One
 	// known-DEAD key is stripped instead of riding: `chat` (the old
