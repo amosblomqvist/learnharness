@@ -1,4 +1,4 @@
-import { directoryReferencePath, quoteFilePath } from "@/src/core";
+import { directoryReferencePath, isSubmissionImageMimeType, quoteFilePath } from "@/src/core";
 
 const MAX_FILES = 64;
 const MAX_PATH_LENGTH = 4096;
@@ -44,9 +44,7 @@ function fileURIToPath(uri: string, platform?: string): string | null {
 	return validPath(path) ? path : null;
 }
 
-/** Only explicit URI lists allow comments; ordinary mixed/prose text stays
- * text. A list with image names remains text, leaving image paste to its
- * native MIME flow rather than turning a file-only hint into an attachment. */
+/** Only explicit URI lists allow comments; ordinary mixed/prose text stays text. */
 function uriPaths(text: string, format: string, platform?: string): string[] | null {
 	if (!text || text.length > MAX_URI_LIST_LENGTH) return null;
 	let lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
@@ -61,7 +59,7 @@ function uriPaths(text: string, format: string, platform?: string): string[] | n
 	const paths: string[] = [];
 	for (const line of lines) {
 		const path = fileURIToPath(line, platform);
-		if (!path || IMAGE_NAME.test(path)) return null;
+		if (!path) return null;
 		paths.push(path);
 	}
 	return paths;
@@ -73,7 +71,7 @@ function samePaths(a: readonly string[], b: readonly string[]): boolean {
 
 /** Produce draft text, not an upload or permission grant. FileManager
  * alternate representations of the same selected paths are not captions. */
-export function clipboardFilePaste(data: Clipboard | null | undefined, bridge: PathBridge | undefined): { paths: string[]; text: string } {
+export function clipboardFilePaste(data: Clipboard | null | undefined, bridge: PathBridge | undefined, imagesClaimed = false): { paths: string[]; text: string } {
 	const read = (format: string) => { try { return data?.getData(format) ?? ""; } catch { return ""; } };
 	const text = read("text/plain");
 	const ordinary = { paths: [], text };
@@ -81,15 +79,24 @@ export function clipboardFilePaste(data: Clipboard | null | undefined, bridge: P
 	const resolve = bridge.getPathForFile;
 	const items = Array.from(data.items ?? []).filter(item => item.kind === "file");
 	if (items.length > MAX_FILES) return ordinary;
+	// A caption is discarded only if the entire ordered list is explained by the paste.
+	const direct = text && text.length <= MAX_URI_LIST_LENGTH ? text.split(/\r?\n/).filter(Boolean) : [];
+	const listed = direct.length && direct.length <= MAX_FILES && direct.every(validPath) ? direct : uriPaths(text, "text/plain", bridge.platform);
+	const represented: string[] = [];
 	let paths: string[] = [];
 	if (data.files?.length || items.length) {
 		// Prefer FileList identity/order when available. Only pair native entry
 		// metadata when the lists line up; clipboard items can be incomplete.
 		const append = (file: File, item?: ClipboardItem) => {
-			if (file.type.startsWith("image/") || item?.type?.startsWith("image/") || (!file.type && IMAGE_NAME.test(file.name))) return;
+			const imageType = [file.type, item?.type].find(type => type?.startsWith("image/"));
+			// Only consult a native image's path to compare a possible redundant listing.
+			// A URI or file extension alone never creates an image attachment.
+			if (imageType ? !listed || !imagesClaimed || !isSubmissionImageMimeType(imageType) : !file.type && IMAGE_NAME.test(file.name)) return;
 			try {
 				const path = resolve(file);
 				if (!validPath(path)) return;
+				represented.push(path);
+				if (imageType) return;
 				let directory = false;
 				try { directory = item?.webkitGetAsEntry?.()?.isDirectory === true; } catch { /* No entry metadata. */ }
 				paths.push(directory ? directoryReferencePath(path) : path);
@@ -105,11 +112,9 @@ export function clipboardFilePaste(data: Clipboard | null | undefined, bridge: P
 	} else {
 		for (const format of ["text/uri-list", GNOME_MIME, NAUTILUS_HEADER, "text/plain"]) {
 			const available = uriPaths(format === "text/plain" ? text : read(format), format, bridge.platform);
-			if (available) { paths = available; break; }
+			if (available && !available.some(path => IMAGE_NAME.test(path))) { paths = available; break; }
 		}
 	}
 	if (!paths.length) return ordinary;
-	const direct = text.length <= MAX_URI_LIST_LENGTH ? text.split(/\r?\n/).filter(Boolean) : [];
-	const alternate = uriPaths(text, "text/plain", bridge.platform);
-	return { paths, text: samePaths(direct, paths) || (alternate && samePaths(alternate, paths)) ? "" : text };
+	return { paths, text: listed && (samePaths(listed, paths) || samePaths(listed, represented)) ? "" : text };
 }

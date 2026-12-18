@@ -286,8 +286,8 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 		function paste(event: ClipboardEvent) {
 			if (event.defaultPrevented) return;
 			callbacks.current.onPasteImages?.(event);
+			const { paths, text } = clipboardFilePaste(event.clipboardData, callbacks.current.fileInsertion ? window.lh : undefined, event.defaultPrevented);
 			event.preventDefault();
-			const { paths, text } = clipboardFilePaste(event.clipboardData, callbacks.current.fileInsertion ? window.lh : undefined);
 			applyPaste(paths, text);
 		}
 		function copy(event: ClipboardEvent) {

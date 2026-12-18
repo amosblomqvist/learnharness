@@ -95,6 +95,34 @@ test("desktop mixed paste keeps native image bytes on their existing path and in
 	assert.deepEqual(readPathSelection(f.root), { anchor: b, focus: a });
 });
 
+test("mixed file-manager path listings describe the existing PDF chip and PNG attachment, not a caption", async () => {
+	const pdf = new File(["handout"], "notes one.pdf", { type: "application/pdf" });
+	const png = new File(["picture"], "figure.png", { type: "image/png" });
+	const paths = ["/course/notes one.pdf", "/course/figure.png"];
+	const urls = ["file:///course/notes%20one.pdf", "file:///course/figure.png"];
+	const bridge = { platform: "linux", getPathForFile: (file: File) => file === pdf ? paths[0]! : file === png ? paths[1]! : "" };
+	for (const [text, caption] of [
+		[paths.join("\r\n"), ""], [urls.join("\n"), ""], [urls[0]!, ""],
+		["Figure 1: Altitude", "Figure 1: Altitude"], ["/other/figure.png", "/other/figure.png"],
+		[urls.toReversed().join("\n"), urls.toReversed().join("\n")],
+		[paths.join("\n") + "\nExplain the figure", paths.join("\n") + "\nExplain the figure"],
+	]) {
+		const images: File[] = [];
+		const f = await fixture("draft", { bridge, onPasteImages(event) { claimClipboardImages(event, files => images.push(...files)); } });
+		f.select(0, 5);
+		await f.event("paste", { clipboardData: { files: [pdf, png], getData: (type: string) => type === "text/plain" ? text : "" } });
+		assert.deepEqual(images, [png]);
+		assert.deepEqual(f.writes, [quoteFilePath(paths[0]!) + (caption ? " " + caption : "")]);
+		assert.equal(f.root.querySelectorAll("[" + PATH_SOURCE_ATTRIBUTE + "]").length, 1);
+		await f.event("keydown", { key: "z", ctrlKey: true });
+		assert.equal(f.value, "draft");
+		await cleanup?.(); cleanup = undefined;
+	}
+	const f = await fixture("", { bridge });
+	await f.event("paste", { clipboardData: { files: [pdf, png], getData: (type: string) => type === "text/plain" ? paths.join("\n") : "" } });
+	assert.equal(f.value, quoteFilePath(paths[0]!) + " " + paths.join("\n"), "if no handler received the image, its path must not silently disappear");
+});
+
 test("browser pastes URI text as text; an opted-out desktop editor does the same without consulting the bridge", async () => {
 	const text = "file:///course/notes.pdf";
 	for (const options of [{}, {
