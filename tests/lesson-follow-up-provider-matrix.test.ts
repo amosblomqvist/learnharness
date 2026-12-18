@@ -318,6 +318,7 @@ test("a direct optional card must have reached the guarded HTTP request", { time
 		async () => {
 			await primary!.fetch!("https://api.openai.com/v1/responses", {
 				method: "POST", headers: { authorization: "Bearer " + process.env.OPENAI_API_KEY },
+				body: JSON.stringify({ model: model.id }),
 			});
 			return fauxAssistantMessage(feedback);
 		},

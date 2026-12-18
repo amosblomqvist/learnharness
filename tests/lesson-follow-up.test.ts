@@ -70,7 +70,7 @@ function post(body: unknown) {
 
 const names = (messages: TranscriptContext["messages"]) => getCurrentTools(messages).map(t => t.name);
 
-async function submit(chatId: string, steps: FauxResponseStep[], provider = "openrouter", deadlineMs?: number, event: ChatInput = input) {
+async function submit(chatId: string, steps: FauxResponseStep[], provider = "chatgpt", deadlineMs?: number, event: ChatInput = input) {
 	const faux = createFauxCore({ provider });
 	const requests: TranscriptContext["messages"][] = [];
 	faux.setResponses(steps);
@@ -129,7 +129,7 @@ test("Free Recall exposes only explain and accepts a check question", async () =
 		const question = fauxToolCall("explain", {
 			type: "check", nodeId: "parity", question: "Why is four even?", correctAnswer: "It is twice two.",
 		}, { id: "explain-check" });
-		const t = await submit(fixture("check", "explain"), [reply(feedback), tools(question)], "openrouter", undefined, {
+		const t = await submit(fixture("check", "explain"), [reply(feedback), tools(question)], "chatgpt", undefined, {
 			...input, answer: { ...input.answer, kind: "explain" },
 		});
 		assert.equal(t.requests.length, 2);
@@ -210,7 +210,7 @@ test("abort or deadline retains feedback even if the provider ignores cancellati
 				if (abort) runningTurn(id)?.abort();
 				await gate;
 				return tools(question());
-			}], "openrouter", abort ? undefined : 40);
+			}], "chatgpt", abort ? undefined : 40);
 			assert.equal(t.requests.length, 2);
 			assert.deepEqual(t.prose, [feedback]);
 			assert.equal(t.pending, undefined);

@@ -1,11 +1,12 @@
-import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import type { AgentMessage, AgentTurnContext } from "@earendil-works/pi-agent-core";
 import { createAssistantMessageEventStream, type AssistantMessage, type StreamFunction, type TranscriptContext } from "@earendil-works/pi-ai";
 import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
 import { Value } from "typebox/value";
 import { quizInputObject, explainInputObject } from "../core/question-core.ts";
-import { isSideQuestionMarker } from "../core/native-messages.ts";
+import { isSideQuestionMarker, SEND_TO_USER_TOOL } from "../core/native-messages.ts";
 import { parseQuestionInput } from "../core/tool-parts.ts";
 import { markUnadmittedUsage } from "./subscription-request-cycle.ts";
+import { questionLacksDeliveredProse } from "./narration-guard.ts";
 import type { ApiLessonFollowUp } from "./lesson-follow-up-api.ts";
 
 export interface LessonAnswer {
@@ -24,9 +25,10 @@ export function silentFollowUp(m: { role: string; content?: unknown }): boolean 
 /** One chance after the initial response to a real teaching answer. No extra
  * request to classify the prose: the same call either asks the next native
  * question or quietly declines. Never put the decision cue into history. */
-export function lessonFollowUp(answer: LessonAnswer, name: "quiz" | "explain", nodeExists: (id: string) => boolean, queued: () => boolean, api?: ApiLessonFollowUp) {
-	let first = true, answering = false, active = false;
+export function lessonFollowUp(answer: LessonAnswer, name: "quiz" | "explain", nodeExists: (id: string) => boolean, queued: () => boolean, api?: ApiLessonFollowUp, deliveredProse?: (message: AssistantMessage) => boolean) {
+	let first = true, answering = false, active = false, closingDelivery = false;
 	let pending: AssistantMessage | undefined;
+	let deliveryReceipt: AgentMessage | undefined;
 	const eligible = () => {
 		try { return !answer.newer.aborted && !queued() && answer.allowed() && (api?.allowed() ?? true); }
 		catch { return false; }
@@ -35,16 +37,31 @@ export function lessonFollowUp(answer: LessonAnswer, name: "quiz" | "explain", n
 		const last = messages.findLast(m => !isSideQuestionMarker(m));
 		answering = first && (last as { id?: string })?.id === answer.id && eligible();
 		first = false;
+		closingDelivery = !!deliveryReceipt && last === deliveryReceipt && eligible();
+		deliveryReceipt = undefined;
 		// A steer or other input at the boundary owns a normal request, never
 		// the hidden decision prompt or the restricted question tool set.
 		active = !!pending && last === pending;
 		pending = undefined;
 		return active;
 	}
-	function finish(message: AssistantMessage, signal?: AbortSignal) {
-		const hasCalls = message.content.some(c => c.type === "toolCall");
-		if (answering && !signal?.aborted && message.stopReason === "stop" && !hasCalls &&
-			message.content.some(c => c.type === "text" && c.text.trim()) && eligible()) {
+	function finish(message: AssistantMessage, signal?: AbortSignal, results: AgentTurnContext["toolResults"] = []) {
+		const calls = message.content.filter(c => c.type === "toolCall");
+		const hasCalls = calls.length > 0;
+		const receipt = results[0];
+		// "send_to_user" is Claude's documented prose delivery, not a lesson
+		// action. Allow its ordinary ACK round to finish before checking for
+		// an omission, and only for a complete and uniquely delivered message.
+		if (answering && api && deliveredProse?.(message) && !signal?.aborted && eligible() &&
+			message.stopReason === "toolUse" && api.normalStop("toolUse") && calls.length === 1 && calls[0]?.name === SEND_TO_USER_TOOL &&
+			results.length === 1 && receipt?.role === "toolResult" && "toolCallId" in receipt &&
+			receipt.toolCallId === calls[0].id && receipt.toolName === SEND_TO_USER_TOOL && !receipt.isError) {
+			deliveryReceipt = receipt;
+			return;
+		}
+		if ((closingDelivery || (answering && !deliveredProse && message.content.some(c => c.type === "text" && c.text.trim()))) &&
+			!signal?.aborted && message.stopReason === "stop" && (api?.normalStop("stop") ?? true) &&
+			!hasCalls && eligible()) {
 			pending = message;
 			return { action: "continue" } as const;
 		}
@@ -55,7 +72,8 @@ export function lessonFollowUp(answer: LessonAnswer, name: "quiz" | "explain", n
 		const calls = m.content.filter(c => c.type === "toolCall");
 		const call = calls[0];
 		if (m.stopReason !== "toolUse" || calls.length !== 1 || call?.name !== name) return false;
-		if (typeof call.id !== "string" || !call.id.trim() || m.content.some(c => c.type === "text" && c.text.trim())) return false;
+		if (typeof call.id !== "string" || !call.id.trim() || m.content.some(c => c.type === "text" && c.text.trim()) ||
+			(deliveredProse && questionLacksDeliveredProse(m, name))) return false;
 		const args = call.arguments;
 		return Value.Check(name === "quiz" ? quizInputObject : explainInputObject, args) &&
 			args.question.trim().length > 0 && args.nodeId.trim().length > 0 && nodeExists(args.nodeId) &&
@@ -63,7 +81,7 @@ export function lessonFollowUp(answer: LessonAnswer, name: "quiz" | "explain", n
 	}
 
 	const wrap = (inner: StreamFunction): StreamFunction => (model, context, options) => {
-		if (!active) return inner(model, context, answering && api ? api.observe(options) : options);
+		if (!active) return inner(model, context, (answering || closingDelivery) && api ? api.observe(options) : options);
 		const tools = getCurrentTools(context.messages);
 		const out = createAssistantMessageEventStream();
 		// Hold optional output until the entire response passes the ordinary
@@ -105,9 +123,9 @@ export function lessonFollowUp(answer: LessonAnswer, name: "quiz" | "explain", n
 					toolsRemoved: tools.filter(t => t.name !== name).map(t => ({ name: t.name })) };
 				let messages: TranscriptContext["messages"] = [...context.messages, cue];
 				if (api) {
-					// Responses additional_tools only accumulate; toolsRemoved becomes
-					// prose on some models. Replay a private declaration set while
-					// retaining the actual historical calls and results unchanged.
+					// Some serializers make additional/deferred tools cumulative.
+					// Keep only a fresh declaration, not just a removal notice.
+					// Retain the actual historical calls and results unchanged.
 					const tool = tools.find(t => t.name === name)!;
 					messages = messages.map((entry, index) => entry.role === "system"
 						? { ...entry, toolsRemoved: undefined, toolsAdded: index === 0 ? [tool] : undefined }
@@ -116,7 +134,11 @@ export function lessonFollowUp(answer: LessonAnswer, name: "quiz" | "explain", n
 				const scoped = { ...options, signal };
 				const request = api?.optional(scoped, name, eligible);
 				apiDispatch = request?.dispatched;
-				const source = inner(model, { ...context, messages }, request?.options ?? scoped);
+				const probeModel = api && model.api === "anthropic-messages"
+					? { ...model, compat: { ...model.compat, supportsMessageThreads: false,
+						supportsMidConvoToolChanges: false, allowedFallbackModels: undefined } }
+					: model;
+				const source = inner(probeModel, { ...context, messages }, request?.options ?? scoped);
 				for await (const event of source) {
 					if (settled || event.type === "done" || event.type === "error") break;
 				}

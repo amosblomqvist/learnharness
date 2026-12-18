@@ -369,10 +369,10 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const seenInputs = new Set((opts.messages ?? []).map((m) => (m as { id?: string }).id).filter(Boolean));
 	const nativeAcp = engine.model.provider === ANTIGRAVITY_PROVIDER;
 	const quiz = builtinTools.find(t => t.name === "quiz" || t.name === "explain");
-	const directFollow = engine.lessonFollowUpApi && bindApiLessonFollowUp(engine.lessonFollowUpApi, engine.model.id);
-	const follow = kind === "teacher" && opts.lessonAnswer && !opts.tools && nodeExists && quiz && !narrationGuard &&
-		(engine.model.provider === "chatgpt" || engine.model.provider === "openrouter" || directFollow)
-		? lessonFollowUp(opts.lessonAnswer, quiz.name === "quiz" ? "quiz" : "explain", nodeExists, (): boolean => agent.hasQueuedMessages(), directFollow) : undefined;
+	const directFollow = engine.lessonFollowUpApi && bindApiLessonFollowUp(engine.lessonFollowUpApi, engine.model);
+	const follow = kind === "teacher" && opts.lessonAnswer && !opts.tools && nodeExists && quiz &&
+		(directFollow || (engine.model.provider === "chatgpt" && !narrationGuard))
+		? lessonFollowUp(opts.lessonAnswer, quiz.name === "quiz" ? "quiz" : "explain", nodeExists, (): boolean => agent.hasQueuedMessages(), directFollow, narrationHooks?.deliveredProse) : undefined;
 	const normalStream = guardEmptyLengthStream(engine.streamFn);
 	const agent = createAppAgent({
 		identity: APP_IDENTITY,
@@ -402,7 +402,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 		// exits BEFORE the steering poll — the parked-marker stranding our
 		// Wave C registerLiveAgent-before-runPiTurn design depends on.
 		// undefined preserves normal scheduling (the old boolean false).
-		finishTurn: (turn, signal) => (turn.toolResults.some(result => questionLedger?.isAcknowledgment(result) || (kind === "practice" && isPluginProblemPoseAcknowledgment(result))) || stopper(turn) ? { action: "end" } : follow?.finish(turn.message, signal)),
+		finishTurn: (turn, signal) => (turn.toolResults.some(result => questionLedger?.isAcknowledgment(result) || (kind === "practice" && isPluginProblemPoseAcknowledgment(result))) || stopper(turn) ? { action: "end" } : follow?.finish(turn.message, signal, turn.toolResults)),
 		// Wave C (2026-09-26, owner correction same day): markers handed to a
 		// live run drain from pi's STEERING queue — the lesson loop is one
 		// continuous teach→quiz→teach run, so delivery must inject at turn
