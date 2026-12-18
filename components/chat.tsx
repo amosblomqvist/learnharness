@@ -99,7 +99,7 @@ import { CitationCommentPopover } from "@/components/citation-comment-popover";
 import { revealCitationSource } from "@/components/citation-source";
 import { createSideQuestionActions, SideThreadBody, SideThreadPanel, SideThreadPopover } from "@/components/side-thread";
 import { useSideThread, type SideThreadOpenArgs } from "@/components/use-side-thread";
-import { SlashCommandsProvider, type SlashCommand } from "./slash-commands";
+import type { SlashCommand } from "./slash-commands";
 import { useRouter } from "next/navigation";
 import { PracticeDock } from "@/components/practice-dock";
 import { PluginProblemDockContent, type PluginProblemDockProps } from "./plugin-problem-dock";
@@ -1960,7 +1960,6 @@ export function Chat({
 	];
 
 	return (
-		<SlashCommandsProvider commands={surfaceTarget ? slashCommands : []}>
 		<ChatActionsContext.Provider
 			value={{
 				chatId,
@@ -2394,6 +2393,7 @@ export function Chat({
 					}
 					composer={
 						<ChatSessionComposer
+							slashCommands={surfaceTarget ? slashCommands : undefined}
 							// Stop aborts ANY in-flight turn (stream-reattach wave): the
 							// square renders while a reattached/wake turn runs too — the
 							// abort channel kills it server-side; stop() alone would
@@ -2535,7 +2535,6 @@ export function Chat({
 			}}
 		/>
 		</ChatActionsContext.Provider>
-		</SlashCommandsProvider>
 	);
 }
 

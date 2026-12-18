@@ -82,6 +82,12 @@ for (const thinking of [false, true]) for (const overflow of [false, true]) test
     await act(async () => { controller.captureKeyDown(key as KeyboardEvent); mounted.document.body.dispatchEvent(key); });
     assert.equal(key.defaultPrevented, true);
     assert.deepEqual(captured, [{ placement: "top-bar", text: "latest draft" }, { placement: "keyboard", text: "shortcut draft" }]);
+    if (!overflow) {
+      await act(async () => { editor().focus(); editor().dispatchEvent(new window.Event("focusin", { bubbles: true })); });
+      await type("/plan");
+      assert.equal(!!mounted.document.querySelector('[aria-label="Slash commands"]'), false, "literal question answers never acquire the session command menu");
+      assert.equal(editor().textContent, "/plan");
+    }
     await mounted.render(null);
     assert.equal(mounted.owner.manager.shortcutPageContext(), undefined, "departed Chat must release its shortcut reader");
     await mounted.render(<Session />);

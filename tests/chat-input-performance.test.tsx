@@ -67,6 +67,29 @@ function editorIn(host: HTMLElement): HTMLElement {
 }
 
 describe("session text fields keep keystrokes local", () => {
+	it("executes /plan only in the main composer; a learning field can submit it literally", async () => {
+		let plans = 0, opened = 0, sends = 0;
+		const host = await mount(<>
+			<ChatSessionComposer busy={false} value="/plan" revision={0}
+				slashCommands={[{ id: "plan", description: "Open plan", run: () => { plans++; } }]}
+				onChange={() => {}} onSend={() => { sends++; }} onStop={() => {}} sendAllowed dictationActive={false} />
+			<ReadingThinkingField value="/plan" revision={0} claim={false}
+				onOpen={() => { opened++; }} onChange={() => {}} />
+		</>);
+		const [composer, answer] = Array.from(host.querySelectorAll<HTMLElement>("[data-file-path-input]"));
+		assert.ok(composer && answer);
+		async function pressEnter(editor: HTMLElement) {
+			editor.focus();
+			await act(async () => { editor.dispatchEvent(new window.Event("focusin", { bubbles: true })); });
+			const key = Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Enter" });
+			await act(async () => { editor.dispatchEvent(key); });
+		}
+		await pressEnter(answer);
+		assert.deepEqual([opened, plans, sends, readPathInput(answer)], [1, 0, 0, "/plan"]);
+		await pressEnter(composer);
+		assert.deepEqual([opened, plans, sends, readPathInput(composer)], [1, 1, 0, ""]);
+	});
+
 	it("updates composer and send affordance without rerendering the chat owner per change", async () => {
 		let parentRenders = 0;
 		let latest = "";
