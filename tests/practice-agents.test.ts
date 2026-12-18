@@ -327,6 +327,27 @@ describe("persistent practice nudges", () => {
 // ── the prompt composition ──────────────────────────────────────────────────
 
 describe("practice prompt composition (own directory + the formatting appendix)", () => {
+	it("composes the familiarity skip, fresh-surface repair, steering, and practice discipline guards", () => {
+		const prober = composeInstructions("prober");
+		assert.match(prober, /Skip self-rated familiarity questions/);
+		assert.match(prober, /self-report is belief; one concrete question is evidence/);
+
+		const teacher = composeInstructions("teacher");
+		assert.doesNotMatch(teacher, /Opening priming/);
+		assert.match(teacher, /Name the wrong mental model.*recheck on a \*\*fresh surface\*\*/);
+		assert.match(teacher, /Honor learner steering\..*never jump nodes.*never trap the learner/);
+
+		const practice = composeInstructions("practice");
+		assert.match(practice, /Swapping names or numbers on the same skeleton is a repeat/);
+		assert.match(practice, /Keep each problem atomic.*never bundle unrelated multi-part \(a\)\/\(b\)\/\(c\)\/\(d\) mini-exams\./);
+		assert.doesNotMatch(practice, /outline\/wrap-up/);
+		assert.match(practice, /prefer switching to confusable siblings or lookalikes over unrelated targets/);
+		assert.match(practice, /R0–R2 counts as hint-assisted success \(hold difficulty\); R3 and above surrenders retrieval/);
+		assert.match(practice, /Route the next demand on that target by miss class:/);
+		assert.match(practice, /Close with retests\./);
+		assert.doesNotMatch(practice, /consolidated recall wrap-up/);
+	});
+
 	it("composes base + doctrine — never the teaching base or question/confidence mechanics", () => {
 		const prompt = composeInstructions("practice");
 		// The base's voice section and the doctrine's spine are present…
@@ -405,27 +426,6 @@ describe("practice prompt composition (own directory + the formatting appendix)"
 			assert.doesNotMatch(prompt, /wait for the answer|ask, then end your turn|one question per turn/i);
 		}
 		assert.doesNotMatch(composeInstructions("practice"), /Use each answer to decide what to ask next/);
-	});
-
-	it("composes the familiarity skip, fresh-surface repair, steering, and practice discipline guards", () => {
-		const prober = composeInstructions("prober");
-		assert.match(prober, /Skip self-rated familiarity questions/);
-		assert.match(prober, /self-report is belief; one concrete question is evidence/);
-
-		const teacher = composeInstructions("teacher");
-		assert.doesNotMatch(teacher, /Opening priming/);
-		assert.match(teacher, /Name the wrong mental model.*recheck on a \*\*fresh surface\*\*/);
-		assert.match(teacher, /Honor learner steering\..*never jump nodes.*never trap the learner/);
-
-		const practice = composeInstructions("practice");
-		assert.match(practice, /Swapping names or numbers on the same skeleton is a repeat/);
-		assert.match(practice, /Keep each problem atomic.*never bundle unrelated multi-part \(a\)\/\(b\)\/\(c\)\/\(d\) mini-exams\./);
-		assert.doesNotMatch(practice, /outline\/wrap-up/);
-		assert.match(practice, /prefer switching to confusable siblings or lookalikes over unrelated targets/);
-		assert.match(practice, /R0–R2 counts as hint-assisted success \(hold difficulty\); R3 and above surrenders retrieval/);
-		assert.match(practice, /Route the next demand on that target by miss class:/);
-		assert.match(practice, /Close with retests\./);
-		assert.doesNotMatch(practice, /consolidated recall wrap-up/);
 	});
 
 	it("the SHARED formatting guide composes (owner, 2026-10-04 late): LaTeX delimiters in every setting", () => {
