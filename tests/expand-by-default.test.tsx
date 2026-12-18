@@ -7,6 +7,7 @@ import { parseAppearanceSettingsBody } from "../src/server/settings-body.ts";
 import { AppearanceProvider, resolveAppearance } from "../components/settings/appearance.tsx";
 import { SettingsDialogBody } from "../components/settings/settings-dialog.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
+import { sessionFindRanges } from "../components/session-find-dom.ts";
 import { AnsweredCard } from "../components/answered-card.tsx";
 import { ThinkingBlock } from "../components/thinking-block.tsx";
 
@@ -110,7 +111,7 @@ it("Start expanded: four switches that write the appearance section and apply li
 	const mountApp = (key: string) => act(async () => root.render(
 		<InteractionLayersProvider key={key}><AppearanceProvider initialAppearance={storedAppearance} initialTheme={DEFAULT_THEME}>
 			<SettingsDialogBody initialSection="appearance" onClose={() => {}} /><ThinkingBlock testId="thinking" text="my thought" /><AnsweredCard answer={answer} />
-			{answerCards.map(card => <AnsweredCard key={card.committed} answer={card} />)}
+			<section data-session-find-root="">{answerCards.map(card => <AnsweredCard key={card.committed} answer={card} />)}</section>
 		</AppearanceProvider></InteractionLayersProvider>,
 	));
 	try {
@@ -119,6 +120,7 @@ it("Start expanded: four switches that write the appearance section and apply li
 		assert.deepEqual(rowLabels(), labels);
 		assert.deepEqual(labels.map(label => toggle(label).getAttribute("aria-checked")), ["true", "false", "false", "false"]);
 		assert.deepEqual(openAnswers(), [false, false]);
+		assert.equal(sessionFindRanges(document.body, "First solution.").length, 0);
 		assert.ok(!document.body.textContent?.includes("Innermost orbit."));
 
 		await act(async () => toggle("Why explanations").click());
@@ -136,6 +138,7 @@ it("Start expanded: four switches that write the appearance section and apply li
 		assert.deepEqual(writes.at(-1), { proseFontSize: 20, expandByDefault: { why: true, userThinking: false, answer: true } });
 		assert.equal(toggle("The Answer").getAttribute("aria-checked"), "true");
 		assert.deepEqual(openAnswers(), [true, true]);
+		assert.equal(sessionFindRanges(document.body, "First solution.").length, 1);
 
 		await mountApp("saved-expanded");
 		assert.equal(toggle("The Answer").getAttribute("aria-checked"), "true");
@@ -146,6 +149,7 @@ it("Start expanded: four switches that write the appearance section and apply li
 		assert.equal(toggle("The Answer").getAttribute("aria-checked"), "false");
 		assert.deepEqual(openAnswers(), [false, false]);
 
+		assert.equal(sessionFindRanges(document.body, "First solution.").length, 0);
 		await mountApp("saved-collapsed");
 		assert.equal(toggle("The Answer").getAttribute("aria-checked"), "false");
 		assert.deepEqual(openAnswers(), [false, false]);
