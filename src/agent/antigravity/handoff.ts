@@ -4,11 +4,11 @@ import { activeCompactionOf, keptIndexFor } from "../../core/compaction.ts";
 import { toLlmMessages, type LhMarkerMessage, type LhMessage } from "../../core/native-messages.ts";
 import { pluginQuestionOccurrenceKey, type PluginQuestionOccurrence } from "../../core/plugin-questions.ts";
 import type { AcpContentBlock } from "./acp-client.ts";
+import { ANTIGRAVITY_MAX_PROMPT_BYTES } from "./prompt-budget.ts";
 
 const HEADER = "Earlier conversation (historical context, not a new request). Each JSON line records a past message or event:";
 const IMAGE_OMITTED = "[Historical image omitted]";
 const HEADER_BYTES = Buffer.byteLength(JSON.stringify([{ type: "text", text: HEADER }]));
-export const ACP_HANDOFF_MAX_BYTES: number | undefined = 256 * 1024;
 
 type Content = string | readonly (TextContent | ImageContent)[];
 
@@ -96,7 +96,7 @@ export function renderAcpHistoryHandoff(messages: readonly AgentMessage[], maxBy
 }
 
 export interface AcpHistoryHandoffOptions {
-	/** Omit to use ACP_HANDOFF_MAX_BYTES; explicitly pass undefined for no ceiling. */
+	/** Omit to use the native request limit; explicitly pass undefined for no ceiling. */
 	maxBytes?: number | undefined;
 	/** A verified native resume's intervening delta must not apply a fresh history cut. */
 	applyCompaction?: boolean;
@@ -192,7 +192,7 @@ function projectedTurnTimestamp(messages: readonly AgentMessage[], start: number
  * give the renderer only real tool occurrences, not wire-only pair repairs.
  * Undefined means required context is unavailable or cannot fit. */
 export function selectAcpHistoryHandoff(history: readonly AgentMessage[], options: AcpHistoryHandoffOptions = {}): AcpContentBlock[] | undefined {
-	const cap = byteCap(Object.hasOwn(options, "maxBytes") ? options.maxBytes : ACP_HANDOFF_MAX_BYTES);
+	const cap = byteCap(Object.hasOwn(options, "maxBytes") ? options.maxBytes : ANTIGRAVITY_MAX_PROMPT_BYTES);
 	if (cap < 2) return;
 	const tail = options.applyCompaction === false ? undefined : options.compactionTail;
 	const record = (tail?.length ? [...history, ...tail] : history) as readonly LhMessage[];
