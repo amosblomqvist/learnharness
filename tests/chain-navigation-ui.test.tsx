@@ -6,7 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { ChainTableBody } from "../components/chain-table.tsx";
 import { chainRow, useChainNavigation } from "../components/chain-navigation.ts";
-import type { SourceDirectory } from "../src/core/index.ts";
+import { applyOrganizationAction, type SourceDirectory } from "../src/core/index.ts";
 const dom = parseHTML("<html><body></body></html>");
 Object.assign(globalThis, { window: dom.window, document: dom.document, Element: dom.window.Element, IS_REACT_ACT_ENVIRONMENT: true });
 let focused: Element | undefined, scrolled = 0, selectedText = 0;
@@ -25,12 +25,14 @@ const directory: SourceDirectory = {
 const nodes = ["n1", "n2", "n3"].map((id) => ({ id, name: id, statement: id, createdAt: "2026-10-30", aliases: [], provenance: [{ chatId: "a", messageId: "m" }] }));
 let root: Root | undefined, host: HTMLDivElement;
 let setQuery: (q: string) => void, setEnabled: (enabled: boolean) => void;
+let refreshDirectory: (directory: SourceDirectory) => void;
 function Harness() {
+	const [tree, setTree] = useState(directory); refreshDirectory = setTree;
 	const [query, updateQuery] = useState(""); setQuery = updateQuery;
 	const [enabled, updateEnabled] = useState(true); setEnabled = updateEnabled;
 	const [clusters, updateClusters] = useState(new Set<string>()), [chains, updateChains] = useState(new Set<string>());
 	const toggle = (prev: Set<string>, id: string) => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next; };
-	return <ChainTableBody keyboardActive={enabled} directory={directory} nodes={nodes} chains={[{ id: "argument", premises: ["n1"], conclusion: "n2", provenance: [], createdAt: "2026-10-30" }]}
+	return <ChainTableBody keyboardActive={enabled} directory={tree} nodes={nodes} chains={[{ id: "argument", premises: ["n1"], conclusion: "n2", provenance: [], createdAt: "2026-10-30" }]}
 		sessions={{}} fileSources={{}} query={query} onQuery={updateQuery} sort={{ col: "name", dir: 1 }} onSort={() => {}} selection={new Set()}
 		expandedClusters={clusters} expandedChains={chains} onToggleCluster={(id) => updateClusters((p) => toggle(p, id))} onToggleChain={(id) => updateChains((p) => toggle(p, id))}
 		onToggleNodes={() => { throw new Error("Navigation must not select nodes"); }} onClear={() => {}} onDelete={() => {}} onClose={() => {}}
@@ -172,4 +174,26 @@ it("programmatic focus waits for a just-created row to render, then highlights a
 	await act(async () => { root!.render(<FocusHarness />); });
 	await act(async () => { addRow(); });
 	assert.deepEqual(activeKey(), ["folder", "new"]); assert.equal(focused, active()); assert.ok(scrolled > 0);
+});
+
+it("keyboard follows the refreshed tree after a child moves and the active empty folder is deleted", async () => {
+	await mount();
+	await key("ArrowDown"); await key("ArrowDown");
+	assert.deepEqual(activeKey(), ["folder", "outer"]);
+	const ids = new Set(directory.sources.map(source => source.id));
+	const move = applyOrganizationAction(directory.organization, { action: "move", kind: "folder", id: "inner", parentId: null }, ids, { id: "", createdAt: "" });
+	const remove = applyOrganizationAction(move, { action: "delete-folder", id: "outer" }, ids, { id: "", createdAt: "" });
+	await act(async () => { refreshDirectory({ ...directory, organization: remove }); });
+	assert.equal(document.querySelector('[data-testid="folder-row-outer"]'), null);
+	assert.equal(active(), null);
+	await key("ArrowDown"); assert.deepEqual(activeKey(), ["source", "b"]);
+	await key("ArrowDown"); assert.deepEqual(activeKey(), ["folder", "inner"]);
+	assert.equal(active()?.getAttribute("data-chain-nav-depth"), "0");
+	await key("ArrowRight"); assert.deepEqual(activeKey(), ["source", "a"]);
+	assert.equal(active()?.getAttribute("data-chain-nav-depth"), "1");
+	const checkbox = active()!.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+	let activations = 0;
+	checkbox.click = () => { activations++; };
+	assert.equal((await key(" ")).defaultPrevented, true);
+	assert.equal(activations, 1);
 });
