@@ -19,7 +19,7 @@ for (const scenario of ["teach", "practice", "pending-native"] as const) test(sc
 		showThinking: true, requiresAnswerRefinement: false,
 	};
 	if (scenario === "pending-native") messages.push({
-		...fauxAssistantMessage(fauxToolCall(question.occurrence.toolName, question.input, { id: question.occurrence.toolCallId }), { stopReason: "toolUse" }),
+		...fauxAssistantMessage(fauxToolCall(question.occurrence.toolName, { question: question.input.question, payload: question.input.payload }, { id: question.occurrence.toolCallId }), { stopReason: "toolUse" }),
 		id: question.occurrence.messageId, provider, lhQuestions: { 0: question },
 	});
 	const model = { provider, id: "fixture-model", name: "Fixture", input: ["text"], reasoning: false, supportedLevels: ["off"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 80_000, maxTokens: 1024 };
