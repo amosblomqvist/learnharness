@@ -1075,30 +1075,60 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 	block-size: 0;
 }
 
-/* Preserve the text measure while incorporating the existing gutter into
-   the assistant's paint box. */
+/* Reserve the rail before any actions mount. Only the assistant paint
+   box extends into it; all transcript entries keep the same text measure. */
+.lh-transcript-column.lh-transcript-flow {
+	--lh-transcript-action-width: calc(var(--spacing) * 9);
+	padding-inline-end: var(--lh-transcript-action-width);
+}
+
 .lh-transcript-assistant {
-	--lh-side-gutter: calc(var(--spacing) * 6);
-	width: calc(100% + var(--lh-side-gutter));
+	width: calc(100% + var(--lh-transcript-action-width));
 	max-width: none;
 }
 
 .lh-transcript-assistant > .lh-transcript-flow {
-	padding-inline-end: var(--lh-side-gutter);
+	padding-inline-end: var(--lh-transcript-action-width);
 }
 
-.lh-transcript-side-actions {
+.lh-transcript-action-entry {
+	position: relative;
+	min-inline-size: 0;
+}
+
+.lh-transcript-action-rail {
 	position: absolute;
 	inset-inline-start: 100%;
-	inset-block-end: 0;
+	inset-block: 0;
+	inline-size: var(--lh-transcript-action-width);
+	pointer-events: none;
+}
+
+.lh-transcript-action-rail[data-at-anchor] {
+	inset-block-end: auto;
+	block-size: calc(var(--spacing) * 6);
+}
+
+.lh-transcript-action-buttons,
+.lh-transcript-action-rail > [data-transcript-action-trigger] {
+	position: absolute;
+	inset-block-start: 50%;
+	left: 50%;
+	translate: -50% -50%;
+	pointer-events: auto;
+}
+
+.lh-transcript-action-buttons {
 	display: flex;
 	flex-direction: column;
 	align-items: center;
 }
 
-.lh-transcript-side-actions[data-leading] {
-	inset-block: 0 auto;
-	flex-direction: column-reverse;
+/* The original actions stay in their parent (and remain measurable), but
+   only the menu trigger can be hit or focused when the stack won't fit. */
+.lh-transcript-action-buttons[data-overflow] {
+	visibility: hidden;
+	pointer-events: none;
 }
 
 /* Only the chevron in this trigger rotates, even inside another disclosure. */
@@ -1118,13 +1148,13 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 	content-visibility: auto;
 }
 
-/* Paint containment would clip a stack above a short passage or a
-   leading control for a segment that has no visible row of its own. */
-.lh-transcript-assistant[data-older-transcript-row]:has(.lh-transcript-side-actions[data-leading], .lh-transcript-side-actions > :nth-child(2)) {
+/* A short entry's centered trigger or a dock-only action may overhang its
+   row. Let those controls paint without losing their hit box. */
+.lh-transcript-assistant[data-older-transcript-row]:has(.lh-transcript-action-rail:is([data-at-anchor], [data-bleed])) {
 	content-visibility: visible;
 }
 
-.lh-transcript-assistant > .lh-transcript-flow:has(.lh-transcript-side-actions[data-leading], .lh-transcript-side-actions > :nth-child(2)) {
+.lh-transcript-assistant > .lh-transcript-flow:has(.lh-transcript-action-rail) {
 	overflow: visible;
 }
 

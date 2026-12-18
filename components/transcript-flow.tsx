@@ -1,5 +1,6 @@
 import { Fragment, type ReactNode } from "react";
 import { TranscriptRule } from "./transcript-entry";
+import { TranscriptEntryActions } from "./transcript-entry-actions";
 
 export type TranscriptEntryKind = "prose" | "work" | "block" | "learner" | "cut" | "attached" | "transient" | "anchor";
 
@@ -9,19 +10,18 @@ function isVisibleKind(kind: TranscriptEntryKind): kind is VisibleKind {
 	return kind !== "anchor" && kind !== "attached";
 }
 
-export function isVisibleTranscriptEntry({ kind }: Pick<TranscriptEntry, "kind">) {
-	return isVisibleKind(kind);
-}
-
 export interface TranscriptEntry {
 	key: string | number;
 	kind: TranscriptEntryKind;
 	node: ReactNode;
+	actions?: ReactNode;
 }
 
 export interface TranscriptGroup {
 	key: string;
 	entries: readonly TranscriptEntry[];
+	/** Keep action-capable rows mounted when the segment's actions arrive. */
+	actionRail?: boolean;
 	wrap?: (entries: ReactNode, visible: boolean) => ReactNode;
 }
 
@@ -37,10 +37,10 @@ export function renderTranscriptFlow(groups: readonly TranscriptGroup[]) {
 	let nextCommitted = 0;
 	let previous: VisibleKind | undefined;
 	let proseSeamKey = "";
-	return groups.map(({ key: groupKey, entries, wrap }) => {
+	return groups.map(({ key: groupKey, entries, actionRail, wrap }) => {
 		let visible = false;
 		const nodes: ReactNode[] = [];
-		for (const { key, kind, node } of entries) {
+		for (const { key, kind, node, actions } of entries) {
 			let space: ReactNode;
 			if (isVisibleKind(kind)) {
 				visible = true;
@@ -58,8 +58,11 @@ export function renderTranscriptFlow(groups: readonly TranscriptGroup[]) {
 				if (kind !== "transient") nextCommitted++;
 				if (kind === "prose") proseSeamKey = `rule:${JSON.stringify([groupKey, key])}`;
 			}
-			// Rule placement can change without remounting an open disclosure.
-			nodes.push(<Fragment key={`row:${key}`}>{space}{node}</Fragment>);
+			// Keep the row mounted as its rule or actions change.
+			const body = actionRail && (kind === "prose" || kind === "block")
+				? <div className="lh-transcript-action-entry">{node}{actions && <TranscriptEntryActions>{actions}</TranscriptEntryActions>}</div>
+				: node;
+			nodes.push(<Fragment key={`row:${key}`}>{space}{body}</Fragment>);
 		}
 		return <Fragment key={groupKey}>{wrap ? wrap(nodes, visible) : nodes}</Fragment>;
 	});

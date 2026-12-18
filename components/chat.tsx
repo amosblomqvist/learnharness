@@ -114,8 +114,9 @@ import { createPluginSessionActionContext, type PluginPageActionContext, type Pl
 import type { SessionInputViewReader, SessionViewTargets, NativeQuestionViewState, ViewReaderRef } from "./session-view-readers";
 import type { DispatchJobStatus, Phase3, QuestionAnswerData, QuestionFormDraft, TurnUsage, SessionPricing } from "@/src/core";
 import { isSubagentSteer, newestLearnerTurnFrom } from "./transcript-rows";
-import { isVisibleTranscriptEntry, renderTranscriptFlow, type TranscriptEntry, type TranscriptEntryKind, type TranscriptGroup } from "./transcript-flow";
+import { renderTranscriptFlow, type TranscriptEntry, type TranscriptEntryKind, type TranscriptGroup } from "./transcript-flow";
 import { TranscriptNote } from "./transcript-entry";
+import { TranscriptEntryActions, transcriptActionAnchor } from "./transcript-entry-actions";
 import { PhaseChip, PhaseDivider } from "@/components/phase-divider";
 import {
 	CompactionCutDivider,
@@ -1181,19 +1182,15 @@ export function Chat({
 			toggle: () => recording.toggleFor({ id: destinationId, append: (text) => sideThread.saveDraft(id, joinDictation(sideThread.draftFor(id), text), true) }),
 			finish: () => recording.finishFor(destinationId) };
 	};
-	const renderSideAnchor = (sourceMessageId: string, leading: boolean) => {
+	const renderSideAction = (sourceMessageId: string) => {
 		const hasHistory = sideThread.threads.some((thread) => thread.anchor.messageId === sourceMessageId && thread.messages.length > 0);
-		return <div className="relative" data-transcript-anchor="">
-			<div className="lh-transcript-side-actions" data-leading={leading ? "" : undefined}>
-				<Button type="button" variant="ghost" size="icon-xs" data-testid="side-conversation-button" data-side-segment-id={sourceMessageId}
-					data-has-history={hasHistory} aria-label={hasHistory ? "Open side conversation" : "Ask a side question"}
-					title={hasHistory ? "Open side conversation" : "Ask a side question"}
-					className={`${hasHistory ? "border border-border/60 text-muted-foreground" : "text-muted-foreground/40 hover:text-muted-foreground"} focus-visible:-outline-offset-2`}
-					onClick={(event) => openSideThread({ sourceMessageId, anchor: { kind: "element", element: event.currentTarget } })}>
-					<MessageCircleQuestionIcon aria-hidden className="size-3.5" fill="currentColor" fillOpacity={hasHistory ? 0.12 : 0} />
-				</Button>
-			</div>
-		</div>;
+		return <Button type="button" variant="ghost" size="icon-xs" data-testid="side-conversation-button" data-side-segment-id={sourceMessageId}
+			data-has-history={hasHistory} aria-label={hasHistory ? "Open side conversation" : "Ask a side question"}
+			title={hasHistory ? "Open side conversation" : "Ask a side question"}
+			className={`${hasHistory ? "border border-border/60 text-muted-foreground" : "text-muted-foreground/40 hover:text-muted-foreground"} focus-visible:text-foreground`}
+			onClick={(event) => openSideThread({ sourceMessageId, anchor: { kind: "element", element: transcriptActionAnchor(event.currentTarget) } })}>
+			<MessageCircleQuestionIcon aria-hidden className="size-3.5" fill="currentColor" fillOpacity={hasHistory ? 0.12 : 0} />
+		</Button>;
 	};
 	const sideThreadOpenRef = useRef(false);
 	sideThreadOpenRef.current = sideThread.state !== null;
@@ -1928,10 +1925,15 @@ export function Chat({
 
 		let segmentStart = 0;
 		const attachSide = (segment: string) => {
-			// A dock-only segment has no row of its own to align to. Start
-			// at its anchor instead of reusing the preceding segment's edge.
-			const leading = !entries.slice(segmentStart).some(isVisibleTranscriptEntry);
-			entries.push({ key: `side:${segment}`, kind: "attached", node: renderSideAnchor(segment, leading) });
+			const visible = entries.slice(segmentStart);
+			const host = visible.findLast(entry => entry.kind === "prose") ?? visible.findLast(entry => entry.kind === "block");
+			const action = renderSideAction(segment);
+			if (host) host.actions = action;
+			// A pending question may have no prose or card in the transcript.
+			// Keep its action at its own anchor, not on the previous segment.
+			else entries.push({ key: `side:${segment}`, kind: "attached", node: <div className="relative" data-transcript-anchor="">
+				<TranscriptEntryActions atAnchor>{action}</TranscriptEntryActions>
+			</div> });
 			segmentStart = entries.length;
 		};
 
@@ -1981,7 +1983,7 @@ export function Chat({
 			const teach = m.role === "assistant" && mi > 0 && phases[mi] === "teach" && phases[mi - 1] !== "teach"
 				? teachStepIndex(m.parts) : null;
 			return {
-				key, entries: renderAssistantEntries(m, teach, status === "streaming" && mi === messages.length - 1),
+				key, actionRail: m.role === "assistant", entries: renderAssistantEntries(m, teach, status === "streaming" && mi === messages.length - 1),
 				wrap: (nodes, visible) => <Message from="assistant" className="lh-transcript-flow lh-transcript-assistant" data-transcript-row={visible ? "" : undefined}
 					data-older-transcript-row={visible ? older : undefined} data-transcript-anchor={visible ? undefined : ""}>
 					<MessageContent className={`lh-transcript-flow w-full${visible ? "" : " overflow-visible"}`} data-transcript-anchor={visible ? undefined : ""}>{nodes}</MessageContent>

@@ -355,37 +355,69 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 			const neighboringIds = [false, true].map(thinking => `${id}_neighbor_${thinking}`);
 			await save(neighboringIds[0], [...precedingLesson, quiz]);
 			await save(neighboringIds[1], [...precedingLesson, { ...quiz, content: [{ type: "thinking", thinking: "Help the learner make the connection." }, ...quiz.content] }]);
+			const minReadingId = `${id}_minimum_reading`;
+			await save(minReadingId, [user("before", "Try a quiz."), firstQuestion, answered,
+				assistant("short", [{ type: "text", text: "Try the next route." }]), quiz]);
+			const tallId = `${id}_tall`;
+			await save(tallId, [user("before", "Try a quiz."), reply("tall", 4), quiz]);
 			const page = await browser.newPage();
 			const speaker = '[data-testid="fixture-side-speaker"]';
+			const menu = '[data-testid="transcript-action-menu"]';
+			const actionTrigger = side => `.lh-transcript-action-rail:has(${side}) [data-transcript-action-trigger]`;
 			// Simulate Local TTS's observed DOM insertion without loading a plugin.
-			const insertSpeaker = selector => page.$eval(selector, node => {
+			const insertAction = (selector, label = "Read explanation aloud", testId = "fixture-side-speaker") => page.$eval(selector, (node, { label, testId }) => {
 				const button = document.createElement("button");
 				button.type = "button";
-				button.dataset.testid = "fixture-side-speaker";
+				button.dataset.testid = testId;
 				button.style.cssText = "width:24px;height:24px;flex-shrink:0";
+				button.setAttribute("aria-label", label);
 				button.textContent = "♫";
 				button.onclick = () => { button.dataset.clicked = ""; };
 				node.before(button);
-			});
-			const rect = selector => page.$eval(selector, node => node.getBoundingClientRect().toJSON());
-			const clickSpeaker = async () => {
-				await page.click(speaker);
-				assert.ok(await page.$(`${speaker}[data-clicked]`), "the inserted action has its own hit target");
+			}, { label, testId });
+			// Use transcript coordinates: closing the question popover can
+			// restore a slightly different scroll offset on a narrow window.
+			const rect = selector => page.$eval(selector, (node, column) => {
+				const rect = node.getBoundingClientRect();
+				return new DOMRect(rect.x, rect.y - document.querySelector(column).getBoundingClientRect().top, rect.width, rect.height).toJSON();
+			}, columnSelector);
+			const openFixture = async id => {
+				const [response] = await Promise.all([
+					page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }),
+					page.waitForResponse(response => response.url().endsWith(`/api/chats/${id}/side-chats`)),
+				]);
+				assert.equal(response?.status(), 200);
+				await page.evaluate(() => document.fonts.ready.then(() => undefined));
+				await page.waitForFunction(() => {
+					const sidebar = document.querySelector('aside.sidebar-motion');
+					const width = sidebar.getBoundingClientRect().width;
+					return sidebar.getAttribute('aria-hidden') === 'true' ? width < 0.1 : width >= 288;
+				});
+			};
+			const assertSpeakerRan = async () => {
+				assert.ok(await page.$(`${speaker}[data-clicked]`), "the inserted action still receives clicks");
 				assert.equal(await page.$('[data-testid="side-thread-popover"]'), null);
+			};
+			const pickMenuItem = async (side, label) => {
+				await page.click(actionTrigger(side));
+				await page.waitForSelector(menu, { visible: true });
+				const option = await page.waitForSelector(`::-p-aria([name="${label}"][role="menuitem"])`, { timeout: 5000 });
+				await option.click();
+				await page.waitForSelector(menu, { hidden: true });
 			};
 			try {
 				await page.setViewport({ width: 1180, height: 880 });
 				await page.setRequestInterception(true);
 				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
-				assert.equal((await page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }))?.status(), 200);
-				await page.evaluate(() => document.fonts.ready.then(() => undefined));
+				await openFixture(id);
 				const measure = () => page.$eval(columnSelector, column => {
 					const rect = selector => column.querySelector(selector).getBoundingClientRect();
 					const source = id => `[data-source-message-id="${id}"]`;
 					const rule = '[data-testid="transcript-prose-rule"]';
 					const rows = ['[data-learner-passage]', ...["ls", "find", "read", "grep"].map(name => `[data-tool="${name}"]`), source("lesson"), source("output")].map(rect);
 					const prelude = rect(source("prelude"));
-					const side = rect('[data-side-segment-id="prelude"]');
+					const rail = column.querySelector('[data-side-segment-id="prelude"]').closest('.lh-transcript-action-rail');
+					const side = (rail.querySelector('[data-transcript-action-trigger]') ?? rail.querySelector('[data-side-segment-id]')).getBoundingClientRect();
 					const ruleBox = rect(rule);
 					const line = rect(`${rule} [data-slot="separator"]`);
 					return {
@@ -395,7 +427,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 						dividerHeights: [ruleBox.height, rect('[data-testid="phase-divider-plan"]').height, rect('[data-testid="compaction-cut-divider"]').height],
 						centerOffset: line.top + line.height / 2 - (ruleBox.top + ruleBox.height / 2),
 						ruleEdges: [ruleBox.top - prelude.bottom, rows[0].top - ruleBox.bottom],
-						side: { horizontal: side.left - prelude.right, vertical: side.bottom - prelude.bottom, width: side.width },
+						side: { inset: side.left - prelude.right, center: (side.top + side.bottom - prelude.top - prelude.bottom) / 2, width: side.width, railHeight: rail.getBoundingClientRect().height, passageHeight: prelude.height },
 					};
 				});
 				const verify = geometry => {
@@ -409,9 +441,10 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					geometry.dividerHeights.forEach(height => near(height, 2 * geometry.lineHeight));
 					geometry.ruleEdges.forEach(delta => near(delta, 0));
 					near(geometry.centerOffset, 0);
-					near(geometry.side.horizontal, 0);
-					near(geometry.side.vertical, 0);
+					near(geometry.side.inset, 6);
+					near(geometry.side.center, 0);
 					near(geometry.side.width, 24);
+					near(geometry.side.railHeight, geometry.side.passageHeight);
 				};
 				verify(await measure());
 				await page.addStyleTag({ content: ':root { --lh-prose-size: 20px !important; }' });
@@ -420,10 +453,33 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await page.$eval(columnSelector, column => { column.parentElement.parentElement.scrollTop = 0; });
 				const sideButton = '[data-side-segment-id="prelude"]';
 				const beforeSibling = await measure();
-				await insertSpeaker(sideButton);
-				assert.deepEqual(await measure(), beforeSibling, "adding another action leaves transcript and the host anchor in place");
-				await clickSpeaker();
-				await page.click(sideButton);
+				await insertAction(sideButton);
+				const trigger = actionTrigger(sideButton);
+				await page.waitForSelector(trigger, { visible: true });
+				assert.deepEqual(await measure(), beforeSibling, "adding another action leaves transcript and the visible trigger in place");
+				await page.waitForSelector(sideButton, { hidden: true });
+				await page.focus(trigger);
+				await page.keyboard.press("Enter");
+				await page.waitForSelector(menu, { visible: true });
+				await page.waitForFunction(selector => document.querySelector(selector)?.contains(document.activeElement), {}, menu);
+				await page.keyboard.press("Escape");
+				await page.waitForSelector(menu, { hidden: true });
+				assert.ok(await page.$eval(trigger, node => node === document.activeElement));
+				await page.$eval(speaker, node => node.remove());
+				await page.waitForFunction(selector => !document.querySelector(selector), {}, trigger);
+				await page.waitForSelector(sideButton, { visible: true });
+				assert.deepEqual(await measure(), beforeSibling);
+				await insertAction(sideButton);
+				await page.waitForSelector(trigger, { visible: true });
+				await page.focus(trigger);
+				await page.keyboard.press("Space");
+				await page.waitForSelector(menu, { visible: true });
+				await page.waitForFunction(selector => document.querySelector(selector)?.contains(document.activeElement), {}, menu);
+				await page.keyboard.press("ArrowDown");
+				await page.keyboard.press("Enter");
+				await assertSpeakerRan();
+				await page.waitForSelector(menu, { hidden: true });
+				await pickMenuItem(sideButton, "Ask a side question");
 				await page.waitForSelector('[data-testid="side-thread-popover"]');
 				await page.keyboard.press("Escape");
 				await page.waitForSelector('[data-testid="side-thread-popover"]', { hidden: true });
@@ -431,7 +487,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				// A teacher segment can consist of nothing but the pending dock
 				// question. Its side action still needs a reachable gutter target.
 				await page.setViewport({ width: 580, height: 880 });
-				assert.equal((await page.goto(`${base}/chat/${questionOnlyId}`, { waitUntil: "domcontentloaded" }))?.status(), 200);
+				await openFixture(questionOnlyId);
 				const questionSide = '[data-side-segment-id="quiz"]';
 				await page.waitForSelector(questionSide, { visible: true });
 				assert.equal(await page.$eval(questionSide, node => node.closest('[data-transcript-anchor]').getBoundingClientRect().height), 0);
@@ -442,23 +498,69 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				// segment with a short Thinking row or no transcript row at all.
 				await page.setViewport({ width: 640, height: 880 });
 				for (const neighborId of neighboringIds) {
-					assert.equal((await page.goto(`${base}/chat/${neighborId}`, { waitUntil: "domcontentloaded" }))?.status(), 200);
+					await openFixture(neighborId);
 					const lessonSide = '[data-side-segment-id="lesson"]';
 					await page.waitForSelector(questionSide, { visible: true });
-					await page.evaluate(() => document.fonts.ready.then(() => undefined));
+					const hit = await page.$eval(questionSide, node => {
+						const box = node.getBoundingClientRect();
+						const hits = document.elementsFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+						return { hit: node.contains(hits[0]), box: box.toJSON(), hits: hits.slice(0, 5).map(el => el.outerHTML.split(">")[0]) };
+					});
+					assert.ok(hit.hit, `${neighborId}: ${JSON.stringify(hit)}`);
 					await page.click(questionSide);
-					await page.waitForSelector('[data-testid="side-thread-popover"]');
+					await page.waitForSelector('[data-testid="side-thread-popover"]', { timeout: 5000 });
 					await page.keyboard.press("Escape");
 					await page.waitForSelector('[data-testid="side-thread-popover"]', { hidden: true });
 					const hostBoxes = await Promise.all([rect(lessonSide), rect(questionSide)]);
 					assert.ok(hostBoxes[0].bottom <= hostBoxes[1].top + 0.5, `${neighborId}: the segment buttons do not overlap`);
-					await insertSpeaker(lessonSide);
-					assert.deepEqual(await Promise.all([rect(lessonSide), rect(questionSide)]), hostBoxes);
-					assert.ok((await rect(speaker)).bottom <= hostBoxes[0].top + 0.5, `${neighborId}: the speaker stacks above its host, away from the next segment`);
-					await clickSpeaker();
+					assert.ok(await page.$eval(lessonSide, node => !!node.closest('.lh-transcript-action-entry').querySelector('[data-source-message-id="lesson"]')), "in a mixed segment the explanation owns the rail");
+					await insertAction(lessonSide);
+					const lessonTrigger = actionTrigger(lessonSide);
+					await page.waitForSelector(lessonTrigger, { visible: true });
+					assert.deepEqual(await Promise.all([rect(lessonTrigger), rect(questionSide)]), hostBoxes);
+					await pickMenuItem(lessonSide, "Read explanation aloud");
+					await assertSpeakerRan();
 					await page.click(questionSide);
 					await page.waitForSelector('[data-testid="side-thread-popover"]');
 				}
+
+				await openFixture(minReadingId);
+				await page.addStyleTag({ content: ':root { --lh-prose-size: 12px !important; }' });
+				const previousSide = '[data-side-segment-id="answered"]', shortSide = '[data-side-segment-id="short"]';
+				await page.waitForSelector(shortSide, { visible: true });
+				assert.ok(await page.$eval(previousSide, node => !!node.closest('.lh-transcript-action-entry').querySelector('[data-testid="answered-card"]')), "without prose the answered card owns the rail");
+				const prior = await rect(previousSide);
+				const short = await rect(shortSide);
+				assert.equal(await page.$eval('[data-source-message-id="short"]', node => node.getBoundingClientRect().height), 18);
+				await insertAction(shortSide);
+				await page.waitForSelector(actionTrigger(shortSide), { visible: true });
+				assert.deepEqual(await rect(actionTrigger(shortSide)), short);
+				assert.deepEqual(await rect(previousSide), prior);
+				assert.ok(prior.bottom <= short.top + 0.5, "the short successor does not take any of the previous control's area");
+				await page.click(previousSide);
+				await page.waitForSelector('[data-testid="side-thread-popover"]');
+				await page.keyboard.press("Escape");
+				await page.waitForSelector('[data-testid="side-thread-popover"]', { hidden: true });
+				await pickMenuItem(shortSide, "Read explanation aloud");
+				await assertSpeakerRan();
+
+				await openFixture(tallId);
+				const tallSide = '[data-side-segment-id="tall"]';
+				await page.waitForSelector(tallSide, { visible: true });
+				const tallRow = '[data-source-message-id="tall"]';
+				const beforeTall = await rect(tallRow);
+				await insertAction(tallSide);
+				await insertAction(tallSide, "Copy explanation", "fixture-side-copy");
+				const [top, middle, bottom] = await Promise.all([rect(speaker), rect('[data-testid="fixture-side-copy"]'), rect(tallSide)]);
+				assert.equal(top.x, middle.x);
+				assert.equal(middle.x, bottom.x);
+				assert.equal(top.bottom, middle.top);
+				assert.equal(middle.bottom, bottom.top);
+				assert.ok(Math.abs((top.top + bottom.bottom - beforeTall.top - beforeTall.bottom) / 2) <= 0.5, "the full stack is centered in its entry");
+				assert.deepEqual(await rect(tallRow), beforeTall);
+				assert.equal(await page.$(actionTrigger(tallSide)), null);
+				await page.click(speaker);
+				await assertSpeakerRan();
 			} finally { await page.close(); }
 		});
 		await t.test("the prose rule stays at its seam when a live-only parallel trace disappears", async () => {
