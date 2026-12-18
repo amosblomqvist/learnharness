@@ -25,7 +25,7 @@ import { findTool } from "./tools/find.ts";
 import { grepTool } from "./tools/grep.ts";
 import { createShowImageTool } from "./tools/show-image.ts";
 import { healToolRecord } from "./tools/heal.ts";
-import type { GraphStore } from "../core/ports.ts";
+import type { GraphStore, SourceOrganizationStore } from "../core/ports.ts";
 
 export { jobTools };
 export type { ProbeDoneContext } from "./tools/probe.ts";
@@ -275,6 +275,8 @@ export interface ProberToolContext extends ProbeDoneContext {
 	 *  master switch AND the agent.graphTools toggle (settings-resolution).
 	 *  Absent = the gate is closed, no map tools (tests drive this seam). */
 	graphStore?: GraphStore;
+	/** Optional source organization store so list_sessions includes folder metadata. */
+	sourceOrganizationStore?: SourceOrganizationStore;
 }
 
 /** The prober's tool set: probe quiz (no nodeId) + ask + the learner-fs
@@ -336,7 +338,11 @@ export function createProberTools(
 				// The map reader (wave 7): present only when the settings gate
 				// opened.
 				...(ctx.graphStore
-					? proberGraphTools({ chatStore: ctx.chatStore, graphStore: ctx.graphStore })
+					? proberGraphTools({
+						chatStore: ctx.chatStore,
+						graphStore: ctx.graphStore,
+						...(ctx.sourceOrganizationStore ? { sourceOrganizationStore: ctx.sourceOrganizationStore } : {}),
+					})
 					: {}),
 				...done,
 			},

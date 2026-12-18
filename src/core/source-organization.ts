@@ -1,4 +1,5 @@
 import type { ChatKind } from "./contracts/chat.ts";
+import type { SourceOrganizationStore } from "./ports.ts";
 
 /** Source organization is presentation metadata, never graph/extraction identity.
  * A source has one parent; folders have stable IDs independent of names/paths. */
@@ -49,6 +50,71 @@ export const emptySourceOrganization = (): SourceOrganization => ({ version: 1, 
 export const placementOf = (state: SourceOrganization, id: string): SourcePlacement | undefined =>
 	Object.hasOwn(state.placements, id) ? state.placements[id] : undefined;
 
+/** Cycle-guarded root folder ID for a source, or null when unfiled/missing/cyclic. */
+export function rootFolderIdOf(org: SourceOrganization, sourceId: string): string | null {
+	let current = placementOf(org, sourceId)?.folderId ?? null;
+	if (current === null) return null;
+	const byId = new Map(org.folders.map((f) => [f.id, f]));
+	const seen = new Set<string>();
+	let root: SourceFolder | undefined;
+	while (current !== null) {
+		if (seen.has(current)) return null;
+		seen.add(current);
+		const folder = byId.get(current);
+		if (!folder) return null;
+		root = folder;
+		current = folder.parentId;
+	}
+	return root?.id ?? null;
+}
+
+/** Cycle-guarded slash-separated folder path ("A/B") for a source, or null when unfiled/invalid. */
+export function folderPathOf(org: SourceOrganization, sourceId: string): string | null {
+	let current = placementOf(org, sourceId)?.folderId ?? null;
+	if (current === null) return null;
+	const byId = new Map(org.folders.map((f) => [f.id, f]));
+	const seen = new Set<string>();
+	const names: string[] = [];
+	while (current !== null) {
+		if (seen.has(current)) return null;
+		seen.add(current);
+		const folder = byId.get(current);
+		if (!folder) return null;
+		names.push(folder.name);
+		current = folder.parentId;
+	}
+	return names.length > 0 ? names.reverse().join("/") : null;
+}
+
+/** Cycle-guarded direct folder ID and slash-separated path for a source, or nulls when unfiled/invalid. */
+export function sourceFolderOf(org: SourceOrganization, sourceId: string): { folderId: string | null; folderPath: string | null } {
+	const folderPath = folderPathOf(org, sourceId);
+	if (folderPath === null) return { folderId: null, folderPath: null };
+	return { folderId: placementOf(org, sourceId)?.folderId ?? null, folderPath };
+}
+
+/** Match a source's folder against an exact folder_id or an NFC case-insensitive
+ *  folder_path prefix at slash segment boundaries. */
+export function matchesFolderFilter(folderId: string | null, folderPath: string | null, filter: string): boolean {
+	const trimmed = filter.trim();
+	if (!trimmed) return false;
+	if (folderId !== null && folderId === trimmed) return true;
+	if (folderPath === null) return false;
+	const target = trimmed.replace(/^\/+|\/+$/g, "").normalize("NFC").toLowerCase();
+	if (!target) return false;
+	const actual = folderPath.normalize("NFC").toLowerCase();
+	return actual === target || actual.startsWith(`${target}/`);
+}
+
+/** Non-throwing read helper for read-only projections: logs a warning and returns empty on failure. */
+export function readSourceOrganizationSafe(store: Pick<SourceOrganizationStore, "read">): SourceOrganization {
+	try {
+		return store.read();
+	} catch (error) {
+		console.warn("[source-organization] could not read source organization; falling back to empty:", error);
+		return emptySourceOrganization();
+	}
+}
 export function folderIsEmpty(state: SourceOrganization, id: string, sourceIds: ReadonlySet<string>): boolean {
 	return !state.folders.some((f) => f.parentId === id)
 		&& ![...sourceIds].some((sourceId) => placementOf(state, sourceId)?.folderId === id);

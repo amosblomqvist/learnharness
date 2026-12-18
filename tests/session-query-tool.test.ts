@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { createFauxCore, fauxAssistantMessage, fauxToolCall, getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
 import type { SessionGrepResult, SessionQueryResult } from "../src/core/session-evidence.ts";
+import type { SourceOrganization } from "../src/core/source-organization.ts";
 import { createQuerySessionsTool } from "../src/agent/tools/query-sessions.ts";
 import { assistedPractice, cuedCheck, legacyRecall, newSession } from "./helpers/session-query-fixtures.ts";
 
@@ -17,7 +18,8 @@ const { writeSettings } = await import("../src/store/settings.ts");
 const { createProberAgent, createTeacherAgent, createPracticeAgent } = await import("../src/agent/teacher-agent.ts");
 const { composeSideChatInstructions } = await import("../src/agent/side-chat.ts");
 const { runResearcherAgent } = await import("../src/agent/subagents/researcher.ts");
-const { querySavedSessions, grepSavedSessions, savedSessionMemory } = await import("../src/server/session-query/evidence.ts");
+const { createSessionMemory, querySavedSessions, grepSavedSessions, savedSessionMemory } = await import("../src/server/session-query/evidence.ts");
+const { sourceOrganizationStore } = await import("../src/store/source-organization.ts");
 const { handleChatInput } = await import("../src/server/chat-handler.ts");
 const { runningTurn } = await import("../src/server/turn-runs.ts");
 test.after(() => rm(data, { recursive: true, force: true }));
@@ -159,4 +161,130 @@ test("running queries see fresh saves and original side and practice evidence", 
 	const extra = chatStore.createChat("Added after the previous SQL call");
 	const fresh = await querySavedSessions(`SELECT title FROM sessions WHERE session_id='${extra.id}'`);
 	assert.deepEqual(fresh.rows, [[extra.title]]);
+	chatStore.deleteChat(extra.id);
+});
+
+test("query_sessions exposes folder_id, folder_path, and is_current on the 8-column STRICT sessions table and falls back safely on corrupt org", async (t) => {
+	const tool = createQuerySessionsTool(querySavedSessions);
+	assert.match(
+		tool.description,
+		/sessions\(session_id,title,kind,created_at,updated_at,folder_id,folder_path,is_current\)/,
+		"tool schema description lists all 8 sessions columns in order",
+	);
+	assert.match(tool.description, /folder_id/);
+	assert.match(tool.description, /folder_path/);
+	assert.match(tool.description, /is_current/);
+
+	const org: SourceOrganization = {
+		version: 1,
+		folders: [
+			{ id: "f_bio", name: "Biophysics", parentId: null, createdAt: "2026-09-01T00:00:00.000Z" },
+			{ id: "f_aco", name: "Acoustics", parentId: "f_bio", createdAt: "2026-09-02T00:00:00.000Z" },
+			{ id: "f_chem", name: "Chemistry", parentId: null, createdAt: "2026-09-03T00:00:00.000Z" },
+		],
+		placements: {
+			[newSession.id]: { folderId: "f_aco" },
+			[cuedCheck.id]: { folderId: "f_bio" },
+			[assistedPractice.id]: { folderId: "f_chem" },
+		},
+	};
+	const memory = createSessionMemory({
+		currentChatId: newSession.id,
+		sourceOrganizationStore: { read: () => org },
+	});
+	const all = await memory.query("SELECT session_id, folder_id, folder_path, is_current FROM sessions ORDER BY session_id");
+	assert.deepEqual(all.columns, ["session_id", "folder_id", "folder_path", "is_current"]);
+	const byId = new Map(all.rows.map(row => [String(row[0]), row.slice(1)]));
+	assert.deepEqual(byId.get(newSession.id), ["f_aco", "Biophysics/Acoustics", 1]);
+	assert.deepEqual(byId.get(cuedCheck.id), ["f_bio", "Biophysics", 0]);
+	assert.deepEqual(byId.get(assistedPractice.id), ["f_chem", "Chemistry", 0]);
+	assert.deepEqual(byId.get(legacyRecall.id), [null, null, 0]);
+
+	const inBio = await memory.query("SELECT session_id FROM sessions WHERE folder_path LIKE 'Biophysics%' ORDER BY session_id");
+	assert.deepEqual(inBio.rows, [cuedCheck.id, newSession.id].sort().map(id => [id]));
+
+	const currentOnly = await memory.query("SELECT session_id, folder_path FROM sessions WHERE is_current = 1");
+	assert.deepEqual(currentOnly.rows, [[newSession.id, "Biophysics/Acoustics"]]);
+
+	// Backward-compatible savedSessionMemory sets is_current = 0 for all rows.
+	const compat = await savedSessionMemory.query("SELECT COUNT(*) FROM sessions WHERE is_current = 1");
+	assert.deepEqual(compat.rows, [[0]]);
+
+	// Corrupt source organization store warns and falls back to NULL folders without failing.
+	const warned = t.mock.method(console, "warn", () => {});
+	const corruptMemory = createSessionMemory({
+		currentChatId: newSession.id,
+		sourceOrganizationStore: { read: () => { throw new Error("corrupt org"); } },
+	});
+	const fallback = await corruptMemory.query("SELECT session_id, folder_id, folder_path, is_current FROM sessions WHERE is_current = 1");
+	assert.equal(warned.mock.callCount(), 1);
+	assert.deepEqual(fallback.rows, [[newSession.id, null, null, 1]]);
+});
+
+test("handleChatInput wires live currentChatId and sourceOrganizationStore into query_sessions and grep_sessions", async () => {
+	const liveChat = chatStore.createChat("Live folder-aware chat");
+	chatStore.saveSettings(liveChat.id, { model });
+	const orgFile = path.join(data, "graph", "source-organization.json");
+	const org: SourceOrganization = {
+		version: 1,
+		folders: [
+			{ id: "f_bio", name: "Biophysics", parentId: null, createdAt: "2026-09-01T00:00:00.000Z" },
+			{ id: "f_aco", name: "Acoustics", parentId: "f_bio", createdAt: "2026-09-02T00:00:00.000Z" },
+		],
+		placements: {
+			[liveChat.id]: { folderId: "f_aco" },
+			[cuedCheck.id]: { folderId: "f_bio" },
+		},
+	};
+	sourceOrganizationStore.write(org);
+	try {
+		const faux = createFauxCore({});
+		const readResult = <Result,>(message: { content?: unknown } | undefined): Result => {
+			assert.ok(message && Array.isArray(message.content));
+			return JSON.parse(message.content[0].text);
+		};
+		let currentRows: unknown[][] = [];
+		let otherCurrentCount = -1;
+		let grepHits: SessionGrepResult["hits"] = [];
+		faux.setResponses([
+			fauxAssistantMessage([
+				fauxToolCall("query_sessions", { sql: "SELECT session_id, folder_id, folder_path, is_current FROM sessions WHERE is_current = 1" }, { id: "q_cur" }),
+			], { stopReason: "toolUse" }),
+			(context) => {
+				const res = readResult<SessionQueryResult>(context.messages.find(m => m.role === "toolResult" && m.toolCallId === "q_cur"));
+				currentRows = res.rows;
+				return fauxAssistantMessage([
+					fauxToolCall("query_sessions", { sql: `SELECT COUNT(*) FROM sessions WHERE session_id <> '${liveChat.id}' AND is_current = 1` }, { id: "q_other" }),
+				], { stopReason: "toolUse" });
+			},
+			(context) => {
+				const res = readResult<SessionQueryResult>(context.messages.find(m => m.role === "toolResult" && m.toolCallId === "q_other"));
+				otherCurrentCount = Number(res.rows[0]?.[0]);
+				return fauxAssistantMessage([
+					fauxToolCall("grep_sessions", { pattern: "units convert in sequence", folder: "Biophysics" }, { id: "g_bio" }),
+				], { stopReason: "toolUse" });
+			},
+			(context) => {
+				const res = readResult<SessionGrepResult>(context.messages.find(m => m.role === "toolResult" && m.toolCallId === "g_bio"));
+				grepHits = res.hits;
+				return fauxAssistantMessage("Done checking saved folder evidence.");
+			},
+		]);
+		const liveProberCtx = { ...proberContext, chatId: liveChat.id };
+		const response = await handleChatInput(
+			liveChat.id,
+			{ type: "text", text: "Check my biophysics history" },
+			opts => createProberAgent(liveProberCtx, { ...opts, engine: { model: faux.getModel(), streamFn: faux.streamSimple } }),
+		);
+		if (!response.ok) assert.fail(await response.text());
+		const turn = runningTurn(liveChat.id);
+		if (turn) await new Response(turn.subscribe()).text();
+		assert.deepEqual(currentRows, [[liveChat.id, "f_aco", "Biophysics/Acoustics", 1]]);
+		assert.equal(otherCurrentCount, 0);
+		assert.ok(grepHits.length > 0);
+		assert.ok(grepHits.every(hit => hit.session_id === cuedCheck.id && hit.folder_path === "Biophysics"));
+	} finally {
+		chatStore.deleteChat(liveChat.id);
+		await rm(orgFile, { force: true });
+	}
 });
