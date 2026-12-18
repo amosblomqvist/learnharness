@@ -123,17 +123,37 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
   ] as const).map(({ key, label }) => ({
     key, type: "text" as const, label, value: value[key],
     description: "Six-digit hex color. Recolors all unsent ink when this app theme mode is active.", validate: colorError,
-    async onChange(color: string) { applySettings(await ctx.call("set-ink-color", { [key]: color })); },
+    async onChange(color: string) { await saveSetting("set-ink-color", { [key]: color }); },
   })), {
     key: "imageScale", type: "number", label: "Image scale", value: value.imageScale, min: 0, max: 100,
     description: "Export percentage (default 50%). Applied before the fixed 2000 × 2000 pixel cap. Does not change the drawing surface.",
     validate: imageScaleError,
-    async onChange(imageScale) { applySettings(await ctx.call("set-image-scale", { imageScale })); },
+    async onChange(imageScale) { await saveSetting("set-image-scale", { imageScale }); },
   }];
-  function applySettings(value: unknown): void {
+  let issued = 0, acknowledged = 0, notificationSeq = 0;
+  async function saveSetting(operation: "set-ink-color" | "set-image-scale", payload: Record<string, unknown>): Promise<void> {
+    const ticket = ++issued, notifAtStart = notificationSeq;
+    const accepted = await ctx.call(operation, payload);
+    applySettings(accepted, "authoritative", { ticket, notifAtStart });
+  }
+  function applySettings(
+    value: unknown,
+    mode: "notification" | "authoritative",
+    meta?: { ticket: number; notifAtStart: number },
+  ): void {
     if (disposed || ctx.signal.aborted) return;
     const next = parseSettings(value);
-    if (current && next.revision <= current.revision) return;
+    if (mode === "notification") {
+      if (current && next.revision <= current.revision) return;
+      notificationSeq++;
+    } else {
+      if (!meta || meta.ticket < acknowledged) return;
+      if (meta.notifAtStart !== notificationSeq && current && next.revision <= current.revision) return;
+      acknowledged = meta.ticket;
+      if (current && next.revision === current.revision &&
+        next.darkInkColor === current.darkInkColor && next.lightInkColor === current.lightInkColor &&
+        next.imageScale === current.imageScale) return;
+    }
     current = next; sheets.setImageScale(next.imageScale);
     const palette = appPalette();
     sheets.setInkForPalette(activeInk(), palette.key);
@@ -166,7 +186,10 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
   let settingsRead: Promise<void> = Promise.resolve();
   function refreshSettings(): Promise<void> {
     settingsRead = settingsRead.catch(() => {}).then(async () => {
-      if (!disposed && !ctx.signal.aborted) applySettings(await ctx.call("get-settings"));
+      if (disposed || ctx.signal.aborted) return;
+      const ticket = ++issued, notifAtStart = notificationSeq;
+      const value = await ctx.call("get-settings");
+      applySettings(value, "authoritative", { ticket, notifAtStart });
     });
     return settingsRead;
   }
@@ -188,7 +211,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
   };
   ctx.cleanup(dispose);
   cleanups.push(ctx.onNotification(event => {
-    if (event.pluginId === ctx.manifest.id && event.topic === "settings-changed") applySettings(event.data);
+    if (event.pluginId === ctx.manifest.id && event.topic === "settings-changed") applySettings(event.data, "notification");
   }));
   cleanups.push(ctx.onAppEvent(event => {
     if (event.type !== "turn-settled" && event.type !== "record-changed") return;

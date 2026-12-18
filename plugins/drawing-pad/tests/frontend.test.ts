@@ -61,15 +61,69 @@ it("frontend activates without browser globals and registers controlled color an
     assert.deepEqual(f.schema()!.rows.slice(0, 2).map(row => row.value), ["#123456", "#abcdef"]);
   } finally { off(); }
 });
-it("older settings notifications/reads cannot replace a newer accepted value", async () => {
+it("older settings notifications and stale in-flight reads cannot replace a newer accepted value", async () => {
   const f = fixture(), off = await activate(f.ctx);
   try {
     f.notify({ revision: 2, darkInkColor: "#123456", lightInkColor: "#abcdef", imageScale: 25 });
     f.notify({ revision: 1, darkInkColor: "#000000", lightInkColor: "#ffffff", imageScale: 100 });
     assert.deepEqual(f.schema()!.rows.map(row => row.value), ["#123456", "#abcdef", 25]);
-    f.setRead(() => ({ revision: 0, darkInkColor: "#ffffff", lightInkColor: "#000000", imageScale: 50 }));
+    let resolveStale!: (value: unknown) => void;
+    f.setRead(() => new Promise(resolve => { resolveStale = resolve; }));
     for (const fn of f.resyncs) fn(); await new Promise<void>(resolve => queueMicrotask(resolve));
-    assert.deepEqual(f.schema()!.rows.map(row => row.value), ["#123456", "#abcdef", 25]);
+    f.notify({ revision: 3, darkInkColor: "#334455", lightInkColor: "#667788", imageScale: 75 });
+    resolveStale({ revision: 1, darkInkColor: "#ffffff", lightInkColor: "#000000", imageScale: 50 });
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.deepEqual(f.schema()!.rows.map(row => row.value), ["#334455", "#667788", 75]);
+  } finally { off(); }
+});
+it("clean resync adopts lower or equal synced revisions", async () => {
+  const f = fixture(), off = await activate(f.ctx);
+  try {
+    f.notify({ revision: 4, darkInkColor: "#123456", lightInkColor: "#abcdef", imageScale: 25 });
+    f.setRead(() => ({ revision: 1, darkInkColor: "#112233", lightInkColor: "#445566", imageScale: 80 }));
+    for (const fn of f.resyncs) fn(); await new Promise<void>(resolve => setImmediate(resolve));
+    assert.deepEqual(f.schema()!.rows.map(row => row.value), ["#112233", "#445566", 80]);
+    f.setRead(() => ({ revision: 1, darkInkColor: "#aabbcc", lightInkColor: "#ddeeff", imageScale: 60 }));
+    for (const fn of f.resyncs) fn(); await new Promise<void>(resolve => setImmediate(resolve));
+    assert.deepEqual(f.schema()!.rows.map(row => row.value), ["#aabbcc", "#ddeeff", 60]);
+
+    // An in-flight mutation overtaken by an authoritative resync cannot roll back the resynced state.
+    let resolveStaleSave!: (value: unknown) => void;
+    const origCall = f.ctx.call;
+    f.ctx.call = (async (name: string, value: unknown) => {
+      if (name === "set-ink-color") return new Promise<unknown>(resolve => { resolveStaleSave = resolve; });
+      return origCall(name, value);
+    }) as typeof f.ctx.call;
+    const pendingSave = f.schema()!.rows[0]!.onChange("#010203" as never);
+    f.setRead(() => ({ revision: 1, darkInkColor: "#445566", lightInkColor: "#778899", imageScale: 55 }));
+    for (const fn of f.resyncs) fn(); await new Promise<void>(resolve => setImmediate(resolve));
+    assert.deepEqual(f.schema()!.rows.map(row => row.value), ["#445566", "#778899", 55]);
+    resolveStaleSave({ revision: 9, darkInkColor: "#010203", lightInkColor: "#ddeeff", imageScale: 60 });
+    await pendingSave;
+    assert.deepEqual(f.schema()!.rows.map(row => row.value), ["#445566", "#778899", 55]);
+
+    // Overlapping local saves both apply in issue order even when save 1's notification arrives before save 2 returns.
+    let resolveFirst!: (value: unknown) => void, resolveSecond!: (value: unknown) => void;
+    let saveIndex = 0;
+    f.ctx.call = (async (name: string, value: unknown) => {
+      if (name === "set-ink-color") {
+        return new Promise<unknown>(resolve => {
+          if (++saveIndex === 1) resolveFirst = resolve;
+          else resolveSecond = resolve;
+        });
+      }
+      return origCall(name, value);
+    }) as typeof f.ctx.call;
+    const first = f.schema()!.rows[0]!.onChange("#101010" as never);
+    const second = f.schema()!.rows[1]!.onChange("#202020" as never);
+    // Notification for save 1 (rev 2) arrives over SSE before save 2 (rev 3) returns.
+    f.notify({ revision: 2, darkInkColor: "#101010", lightInkColor: "#778899", imageScale: 55 });
+    resolveSecond({ revision: 3, darkInkColor: "#101010", lightInkColor: "#202020", imageScale: 55 });
+    await second;
+    assert.deepEqual(f.schema()!.rows.map(row => row.value), ["#101010", "#202020", 55]);
+    resolveFirst({ revision: 2, darkInkColor: "#101010", lightInkColor: "#778899", imageScale: 55 });
+    await first;
+    assert.deepEqual(f.schema()!.rows.map(row => row.value), ["#101010", "#202020", 55]);
   } finally { off(); }
 });
 it("Draw declares the approved session shortcut and keyboard invocation toggles the same surface", async () => {

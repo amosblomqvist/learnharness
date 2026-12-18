@@ -73,11 +73,12 @@ test('legacy cleanup is atomic, retains live manual cues and text-free receipts,
     ] };
     s.reviews.push({ id: 'r', propositionId: 'p', cueId: 'gone', question: 'OLD REVIEW QUESTION', answer: 'OLD REVIEW ANSWER', rating: 3, at: 123 });
   });
-  const bytes = fs.readFileSync(file, 'utf8'), rename = t.mock.method(fs, 'renameSync', () => { throw new Error('Migration save unavailable'); });
+  const beforeRevision = original.get().revision, bytes = fs.readFileSync(file, 'utf8'), rename = t.mock.method(fs, 'renameSync', () => { throw new Error('Migration save unavailable'); });
   try { assert.throws(() => openStore(dir), /Migration save unavailable/); }
   finally { rename.mock.restore(); }
   assert.equal(fs.readFileSync(file, 'utf8'), bytes); assert.deepEqual(fs.readdirSync(dir), ['flashcards.json']);
-  const migrated = openStore(dir).get(); assert.equal(migrated.revision, original.get().revision + 1);
+  const migrated = openStore(dir).get(); assert.equal(migrated.revision, beforeRevision + 1);
+  assert.deepEqual(original.get(), migrated);
   assert.deepEqual(migrated.propositions.p.cues, [{ id: 'kept', question: 'Kept question', answer: 'Kept answer' }]);
   assert.equal(migrated.propositions.p.learningCueId, null); assert.equal(migrated.propositions.p.version, 2);
   assert.deepEqual(migrated.reviews, [{ id: 'r', propositionId: 'p', cueId: 'gone', rating: 3, at: 123 }]);
@@ -93,4 +94,44 @@ test('malformed and unsupported stores fail closed without overwriting original 
     assert.equal(fs.readFileSync(file, 'utf8'), bytes);
     assert.deepEqual(fs.readdirSync(dir), ['flashcards.json']);
   }
+});
+
+test('external disk updates, lower revisions, deletions, and corruption are handled fresh on read and write', t => {
+  const dir = directory(t), file = path.join(dir, 'flashcards.json');
+  let reloads = 0;
+  const store = openStore(dir, { onReload: () => { reloads++; } });
+  store.change(s => s.decks.push({ id: 'd1', name: 'Local', propositionIds: [], newLimit: 20 }));
+  store.change(s => { s.decks[0].name = 'Local v2'; });
+  store.change(s => { s.decks[0].name = 'Local v3'; });
+  assert.equal(store.get().revision, 3);
+  assert.equal(reloads, 0);
+
+  // External replacement with a lower revision (e.g. synced from another device).
+  const synced = { ...structuredClone(store.get()), revision: 1, decks: [{ id: 'd2', name: 'Synced', propositionIds: [], newLimit: 15 }] };
+  fs.writeFileSync(file, JSON.stringify(synced));
+  assert.deepEqual(store.get().decks, synced.decks);
+  assert.equal(store.get().revision, 1);
+  assert.equal(reloads, 1);
+  assert.equal(store.reload(), false, 'second reload with unchanged file is a no-op');
+
+  // Subsequent change merges on top of fresh external disk state instead of clobbering it.
+  const syncedAgain = { ...structuredClone(store.get()), revision: 1, decks: [{ id: 'd3', name: 'Synced same rev', propositionIds: [], newLimit: 12 }] };
+  fs.writeFileSync(file, JSON.stringify(syncedAgain));
+  store.change(s => s.decks.push({ id: 'd4', name: 'Added locally', propositionIds: [], newLimit: 20 }));
+  assert.deepEqual(store.get().decks.map(d => d.id), ['d3', 'd4']);
+  assert.equal(store.get().revision, 2);
+  assert.equal(reloads, 2);
+
+  // External deletion resets to empty defaults without creating a file.
+  fs.unlinkSync(file);
+  assert.deepEqual(store.get().decks, []);
+  assert.equal(store.get().revision, 0);
+  assert.equal(fs.existsSync(file), false);
+  assert.equal(reloads, 3);
+
+  // External corruption fails closed and leaves disk untouched.
+  fs.writeFileSync(file, '{corrupt');
+  assert.throws(() => store.get(), /Could not read Flashcards data/);
+  assert.throws(() => store.change(s => s.decks.push({ id: 'bad', name: 'Bad', propositionIds: [], newLimit: 20 })), /Could not read Flashcards data/);
+  assert.equal(fs.readFileSync(file, 'utf8'), '{corrupt');
 });
