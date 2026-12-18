@@ -61,6 +61,7 @@ import { KeyboardSection } from "./keyboard-section.tsx";
 import { PluginsSection } from "./plugins-section.tsx";
 import { PluginSettingsPage } from "./plugin-settings-page.tsx";
 import { usePlugins } from "@/components/plugins";
+import { useNotifyHub } from "@/components/server-events";
 import { ChatGPTUIProvider } from "./chatgpt-connection.tsx";
 import { NativeSubscriptionUIProvider } from "./subscription-connections.tsx";
 
@@ -203,6 +204,7 @@ export function SettingsDialogBody({
 	const standaloneWriteOrder = useRef(newWriteOrder());
 	const writeOrder = inheritedWriteOrder ?? standaloneWriteOrder;
 	const { snapshot } = usePlugins();
+	const hub = useNotifyHub();
 	const [record, setRecord] = useState<UserSettings | null | undefined>(
 		undefined,
 	);
@@ -282,21 +284,48 @@ export function SettingsDialogBody({
 		return () => { authority.listeners.delete(apply); };
 	}, [writeOrder]);
 
-	// Fetch once per dialog mount. 200 {settings: null} is FIRST BOOT.
-	// A GET started before a newer acknowledged save cannot roll it back.
-	useEffect(() => {
+	// Fetch on dialog mount and reconnect resync. 200 {settings: null} is FIRST BOOT.
+	// Monotonic read sequence + write-order checks ensure an older GET cannot roll
+	// back a newer GET or an acknowledged/in-flight save. A resync arriving before
+	// the initial GET settles is queued so a failing resync cannot strand the dialog
+	// on "Loading settings…".
+	const readSeqRef = useRef(0);
+	const initialSettledRef = useRef(false);
+	const pendingResyncRef = useRef(false);
+	const loadSettings = useCallback((isAlive: () => boolean, mode: "initial" | "resync") => {
 		const authority = writeOrder.current;
+		const writeBusy = () => authority.pendingWrites > 0 || Boolean(authority.promptDeletion);
+		if (mode === "resync" && writeBusy()) return;
+		const seq = ++readSeqRef.current;
 		const acknowledgedAtRead = authority.acknowledged;
-		let alive = true;
+		const issuedAtRead = authority.issued;
+		const commitRecord = (next: UserSettings, fileErr: string | null) => {
+			authority.record = next;
+			authority.fileAccessError = fileErr;
+			setRecord(next);
+			setFileAccessError(fileErr);
+		};
 		const applyLoaded = (loaded: UserSettings | null, fileAccessError: string | null = null) => {
-			if (!alive) return;
+			if (!isAlive() || seq !== readSeqRef.current) return;
+			if (mode === "resync") {
+				if (!loaded || authority.acknowledged !== acknowledgedAtRead || authority.issued !== issuedAtRead || writeBusy()) {
+					return;
+				}
+				commitRecord(loaded, fileAccessError);
+				return;
+			}
+			initialSettledRef.current = true;
 			const unchanged = authority.acknowledged === acknowledgedAtRead;
 			if (unchanged && loaded) {
-				authority.record = loaded;
-				authority.fileAccessError = fileAccessError;
+				commitRecord(loaded, fileAccessError);
+			} else {
+				setRecord(unchanged ? loaded : authority.record ?? loaded);
+				setFileAccessError(unchanged ? fileAccessError : authority.fileAccessError ?? null);
 			}
-			setRecord(unchanged ? loaded : authority.record ?? loaded);
-			setFileAccessError(unchanged ? fileAccessError : authority.fileAccessError ?? null);
+			if (pendingResyncRef.current) {
+				pendingResyncRef.current = false;
+				loadSettings(isAlive, "resync");
+			}
 		};
 		fetch("/api/settings")
 			.then((r) =>
@@ -306,8 +335,28 @@ export function SettingsDialogBody({
 				applyLoaded(body.settings ?? { version: CURRENT_SETTINGS_VERSION }, body.fileAccessError ?? null),
 			)
 			.catch(() => applyLoaded(null));
-		return () => { alive = false; };
 	}, [writeOrder]);
+
+	useEffect(() => {
+		let alive = true;
+		initialSettledRef.current = false;
+		pendingResyncRef.current = false;
+		loadSettings(() => alive, "initial");
+		return () => { alive = false; };
+	}, [loadSettings]);
+
+	useEffect(() => {
+		if (!hub) return;
+		let alive = true;
+		const off = hub.onResync(() => {
+			if (!initialSettledRef.current) {
+				pendingResyncRef.current = true;
+				return;
+			}
+			loadSettings(() => alive, "resync");
+		});
+		return () => { alive = false; off(); };
+	}, [hub, loadSettings]);
 
 	/** ONE writer for the whole dialog: PUT the whole section, keep the
 	 *  record mirror in sync, surface route errors inline (a 400 is a

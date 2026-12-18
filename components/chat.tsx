@@ -403,6 +403,10 @@ export function Chat({
 	// its 2.5s poll is only a backstop.
 	const [titleText, setTitleText] = useState(title);
 	const [renaming, setRenaming] = useState(false);
+	const renamingRef = useRef(false);
+	renamingRef.current = renaming;
+	const renameInFlightCountRef = useRef(0);
+	const titleEpochRef = useRef(0);
 	const [titleDraft, setTitleDraft] = useState("");
 	const titleInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -411,6 +415,8 @@ export function Chat({
 			setRenaming(false);
 			const t = next.trim();
 			if (t === "" || t === titleText) return; // empty commit = discard
+			titleEpochRef.current += 1;
+			renameInFlightCountRef.current += 1;
 			try {
 				const res = await fetch(`/api/chats/${chatId}`, {
 					method: "PUT",
@@ -424,6 +430,8 @@ export function Chat({
 				);
 			} catch (err) {
 				console.error("rename failed:", err); // keep the old title
+			} finally {
+				renameInFlightCountRef.current = Math.max(0, renameInFlightCountRef.current - 1);
 			}
 		},
 		[chatId, titleText],
@@ -460,7 +468,10 @@ export function Chat({
 	useEffect(() => {
 		const onRenamed = (e: Event) => {
 			const { id, title } = (e as CustomEvent<{ id: string; title: string }>).detail;
-			if (id === chatId) setTitleText((prev) => (title !== prev ? title : prev));
+			if (id === chatId) {
+				titleEpochRef.current += 1;
+				setTitleText((prev) => (title !== prev ? title : prev));
+			}
 		};
 		window.addEventListener("lh:chat-renamed", onRenamed);
 		return () => window.removeEventListener("lh:chat-renamed", onRenamed);
@@ -1319,11 +1330,15 @@ export function Chat({
 	 * when nothing is active; the two never overlap). */
 	useEnterSubmits(sendNext, sessionFindScopeRef);
 
+	const applyRecordMeta = useCallback((record: { turns?: TurnUsage[]; pricing?: SessionPricing }) => {
+		if (Array.isArray(record.turns)) setTurns(record.turns);
+		setPricing(record.pricing);
+	}, []);
+
 	const syncFromServer = useCallback(async () => {
 		const record = await readRecord().catch(() => undefined);
 		if (!record) return;
-		if (Array.isArray(record.turns)) setTurns(record.turns);
-		setPricing(record.pricing);
+		applyRecordMeta(record);
 		// The continuation seam (contracts.ts protocol §4): a job result
 		// landing in the record leaves the agent owing a continuation — the
 		// record ENDS on un-consumed results, the dock owns no question, and
@@ -1332,7 +1347,27 @@ export function Chat({
 		// Current model truth also guards retained/live failures: canonical
 		// sync must never automatically replace a reply that failed to save.
 		continueIfOwed(record.messages);
-	}, [readRecord, continueIfOwed]);
+	}, [readRecord, applyRecordMeta, continueIfOwed]);
+
+	// Read-only reconnect catch-up: adopts updated messages, stats, and title
+	// without calling continueIfOwed() (which would start a turn) or clobbering
+	// unsent composer drafts or in-flight/active title renames.
+	const resyncReadOnly = useCallback(async () => {
+		if (localStreamRef.current || turnInFlightRef.current) return;
+		const titleEpochAtStart = titleEpochRef.current;
+		const record = await readRecord().catch(() => undefined);
+		if (!record) return;
+		applyRecordMeta(record);
+		if (
+			typeof record.title === "string"
+			&& record.title.trim() !== ""
+			&& !renamingRef.current
+			&& renameInFlightCountRef.current === 0
+			&& titleEpochRef.current === titleEpochAtStart
+		) {
+			setTitleText(record.title);
+		}
+	}, [readRecord, applyRecordMeta]);
 
 	// The settled terminal's other half (stream-reattach wave): the
 	// transport resolved turn-settled — no turn running, the record is
@@ -1723,7 +1758,10 @@ export function Chat({
 		}, 250);
 	});
 	// Reconnect catch-up: events missed while the channel was down.
-	useServerResync(() => fetchJobsRef.current());
+	useServerResync(() => {
+		fetchJobsRef.current();
+		void resyncReadOnly();
+	});
 	useEffect(
 		() => () => {
 			if (fetchDebounceRef.current) clearTimeout(fetchDebounceRef.current);

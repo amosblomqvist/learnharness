@@ -18,11 +18,12 @@
  * The practice pick flow mirrors GraphView's contract verbatim (home
  * lifts the pick set; the chip opens the overlay in select mode).
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ListTreeIcon } from "lucide-react";
 import { ChainTableOverlay } from "@/components/chain-table.tsx";
 import { GraphCostControl } from "@/components/graph-view.tsx";
 import { NotesImportControl, NotesImportErrors, NotesImportNotices, useNotesImport } from "@/components/notes-import.tsx";
+import { useNotifyHub } from "@/components/server-events";
 import { Hint } from "@/components/ui/hint";
 import type { ChatSummary, GraphCostSummary, GraphSnapshot } from "@/src/core";
 
@@ -98,19 +99,28 @@ export function MinimalHome({
 	const [costs, setCosts] = useState<GraphCostSummary | null>(null);
 	const [chats, setChats] = useState<ChatSummary[]>([]);
 	const [chainsOpen, setChainsOpen] = useState(false);
+	const hub = useNotifyHub();
+	const readSeqRef = useRef(0);
 
 	const readState = useCallback(() => {
+		const seq = ++readSeqRef.current;
 		fetch("/api/graph")
-			.then((res) => res.json() as Promise<GraphSnapshot>)
-			.then(setSnapshot)
+			.then((res) => (res.ok ? (res.json() as Promise<GraphSnapshot>) : null))
+			.then((data) => {
+				if (seq === readSeqRef.current && data && Array.isArray(data.propositions)) setSnapshot(data);
+			})
 			.catch(() => {});
 		fetch("/api/graph/costs")
-			.then((res) => res.json() as Promise<GraphCostSummary>)
-			.then(setCosts)
+			.then((res) => (res.ok ? (res.json() as Promise<GraphCostSummary>) : null))
+			.then((data) => {
+				if (seq === readSeqRef.current && data && Array.isArray(data.runs)) setCosts(data);
+			})
 			.catch(() => {});
 		fetch("/api/chats")
-			.then((res) => res.json() as Promise<{ chats: ChatSummary[] }>)
-			.then((body) => setChats(body.chats))
+			.then((res) => (res.ok ? (res.json() as Promise<{ chats?: ChatSummary[] }>) : null))
+			.then((body) => {
+				if (seq === readSeqRef.current && body && Array.isArray(body.chats)) setChats(body.chats);
+			})
 			.catch(() => {});
 	}, []);
 	useEffect(() => {
@@ -118,6 +128,11 @@ export function MinimalHome({
 		window.addEventListener("lh:graph-revision", readState);
 		return () => window.removeEventListener("lh:graph-revision", readState);
 	}, [readState]);
+	useEffect(() => {
+		if (!hub) return;
+		const off = hub.onResync(readState);
+		return () => { off(); };
+	}, [hub, readState]);
 
 	// The practice chip opens the table in select mode (GraphView's law):
 	// the pick intent raises the overlay; Done/close reports back down.

@@ -1002,53 +1002,97 @@ export function GraphView({
 	const physicsTuning = settings.physics;
 	const settingsRef = useRef(settings);
 	settingsRef.current = settings;
-	// True once the user has moved a control this mount: the server copy
-	// must never clobber a (possibly newer) local change.
-	const userTouched = useRef(false);
+	// Tracks local edits vs server reloads: unsaved edits and in-flight PUTs
+	// block stale GETs, while settled edits still allow later server resyncs.
+	const mountedRef = useRef(true);
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => { mountedRef.current = false; };
+	}, []);
+	const settingsEditEpochRef = useRef(0);
+	const renderSettingsReadSeqRef = useRef(0);
+	const lastSettingsSourceRef = useRef<"mount" | "user" | "server">("mount");
+	const pendingPutTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+	const activePutCountRef = useRef(0);
 	// True once the initial GET settled — saves are held back until then,
 	// so merely mounting never PUTs defaults over the server copy.
 	const serverLoaded = useRef(false);
 	const savePending = useRef(false);
+	const hasUnsavedSettingsEdit = () =>
+		savePending.current || pendingPutTimerRef.current !== undefined || activePutCountRef.current > 0;
 	const changeSettings = (update: (cur: RenderSettings) => RenderSettings) => {
-		userTouched.current = true;
-		setSettings(update);
+		settingsEditEpochRef.current += 1;
+		lastSettingsSourceRef.current = "user";
+		savePending.current = true;
+		setSettings((cur) => {
+			const next = update(cur);
+			settingsRef.current = next;
+			return next;
+		});
 	};
-	const saveToServer = (s: RenderSettings) => {
+	const saveToServer = useCallback((s: RenderSettings) => {
+		activePutCountRef.current += 1;
 		fetch("/api/graph/render-settings", {
 			method: "PUT",
 			headers: { "content-type": "application/json" },
 			body: JSON.stringify(s),
-		}).catch((err) => console.error("[graph] settings save failed:", err));
-	};
-	useEffect(() => {
+		})
+			.catch((err) => console.error("[graph] settings save failed:", err))
+			.finally(() => {
+				activePutCountRef.current -= 1;
+			});
+	}, []);
+	const readRenderSettings = useCallback((mode: "initial" | "resync") => {
+		if (mode === "resync" && (!serverLoaded.current || hasUnsavedSettingsEdit())) return;
+		const seq = ++renderSettingsReadSeqRef.current;
+		const readEpoch = settingsEditEpochRef.current;
 		fetch("/api/graph/render-settings")
 			.then((res) => (res.ok ? (res.json() as Promise<unknown>) : null))
 			.then((raw) => {
-				// Apply only if the user hasn't already moved a slider —
-				// if they outran the network, their change wins.
-				if (raw !== null && !userTouched.current) setSettings(sanitizeRenderSettings(raw));
+				if (!mountedRef.current || seq !== renderSettingsReadSeqRef.current) return;
+				// Apply only if no unsaved local edit is pending or outran this read.
+				if (raw !== null && settingsEditEpochRef.current === readEpoch && !hasUnsavedSettingsEdit()) {
+					const next = sanitizeRenderSettings(raw);
+					if (JSON.stringify(next) !== JSON.stringify(settingsRef.current)) {
+						lastSettingsSourceRef.current = "server";
+						setSettings(next);
+					}
+				}
 			})
 			.catch(() => {
 				// server unreachable → in-memory defaults keep working
 			})
 			.finally(() => {
-				serverLoaded.current = true;
-				// A change made during the fetch was held back — send now.
-				if (savePending.current) {
-					savePending.current = false;
-					saveToServer(settingsRef.current);
+				if (mode === "initial" && !serverLoaded.current) {
+					serverLoaded.current = true;
+					// A change made during the initial fetch was held back — send now.
+					if (savePending.current) {
+						savePending.current = false;
+						saveToServer(settingsRef.current);
+					}
 				}
 			});
-	}, []);
+	}, [saveToServer]);
 	useEffect(() => {
-		if (!userTouched.current) return; // mount-run / server-apply: no save
+		readRenderSettings("initial");
+	}, [readRenderSettings]);
+	useEffect(() => {
+		if (lastSettingsSourceRef.current !== "user") return; // mount-run / server-apply: no save
 		if (!serverLoaded.current) {
 			savePending.current = true; // hold until the GET settles
 			return;
 		}
-		const id = setTimeout(() => saveToServer(settings), 400);
-		return () => clearTimeout(id);
-	}, [settings]);
+		savePending.current = false;
+		const id = setTimeout(() => {
+			pendingPutTimerRef.current = undefined;
+			saveToServer(settings);
+		}, 400);
+		pendingPutTimerRef.current = id;
+		return () => {
+			clearTimeout(id);
+			if (pendingPutTimerRef.current === id) pendingPutTimerRef.current = undefined;
+		};
+	}, [settings, saveToServer]);
 
 	// The renderer instance lives across snapshot refetches and settings
 	// changes (its camera is never reset by either); `posRef` carries the
@@ -1171,22 +1215,6 @@ export function GraphView({
 	// setPhase + finishExtraction fire per part, so a chunk's row leaving
 	// is still its own, immediately-visible merge landing. Debounced (the
 	// S4 law); resync heals a reconnect that ate events.
-	const statusDebounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-	useServerEvent("activity-changed", () => {
-		if (statusDebounceRef.current) clearTimeout(statusDebounceRef.current);
-		statusDebounceRef.current = setTimeout(() => {
-			statusDebounceRef.current = undefined;
-			readPipelineStatus();
-		}, 250);
-	});
-	useServerResync(() => readPipelineStatus());
-	useEffect(() => {
-		readPipelineStatus();
-		return () => {
-			if (statusDebounceRef.current) clearTimeout(statusDebounceRef.current);
-		};
-	}, [readPipelineStatus]);
-
 	// Graph pipeline costs (2026-09 cost metrics wave): the cumulative fold
 	// of the usage channels (chat + notes extraction runs; the dead namer's
 	// channel is not displayed anymore, owner 2026-09-24)
@@ -1195,15 +1223,43 @@ export function GraphView({
 	// without a manual reload. Best-effort: a fetch failure never blocks
 	// the view — the pill just stays on its last numbers.
 	const [costs, setCosts] = useState<GraphCostSummary | null>(null);
+	const costsReadSeqRef = useRef(0);
 	const refreshCosts = useCallback(() => {
+		const seq = ++costsReadSeqRef.current;
 		fetch("/api/graph/costs")
-			.then((res) => res.json() as Promise<GraphCostSummary>)
-			.then(setCosts)
+			.then((res) => (res.ok ? (res.json() as Promise<GraphCostSummary>) : null))
+			.then((data) => {
+				if (mountedRef.current && seq === costsReadSeqRef.current && data && Array.isArray(data.runs)) {
+					setCosts(data);
+				}
+			})
 			.catch(() => {});
 	}, []);
 	useEffect(() => {
 		refreshCosts();
 	}, [refreshCosts]);
+
+	const statusDebounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+	useServerEvent("activity-changed", () => {
+		if (statusDebounceRef.current) clearTimeout(statusDebounceRef.current);
+		statusDebounceRef.current = setTimeout(() => {
+			statusDebounceRef.current = undefined;
+			readPipelineStatus();
+		}, 250);
+	});
+	useServerResync(() => {
+		readPipelineStatus();
+		setRefreshTick((t) => t + 1);
+		refreshCosts();
+		readRenderSettings("resync");
+	});
+	useEffect(() => {
+		readPipelineStatus();
+		return () => {
+			if (statusDebounceRef.current) clearTimeout(statusDebounceRef.current);
+		};
+	}, [readPipelineStatus]);
+
 	// The same disappearance rule as the snapshot refresh (owner
 	// 2026-09-28): usage persists per JOB (per-chunk jobs), so costs refresh
 	// per job row — not only when the whole feed drains.
@@ -1497,7 +1553,7 @@ export function GraphView({
 	useEffect(() => {
 		const renderer = rendererRef.current;
 		if (!renderer) return;
-		const reheat = physicsRendererRef.current === renderer && userTouched.current;
+		const reheat = physicsRendererRef.current === renderer && lastSettingsSourceRef.current === "user";
 		renderer.setPhysicsTuning(physicsTuning, reheat);
 		physicsRendererRef.current = renderer;
 	}, [physicsTuning, isEmpty]);
