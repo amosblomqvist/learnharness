@@ -30,6 +30,22 @@ describe("placeSideThread", () => {
 		assert.deepEqual(p.style, { left: 8, top: 68, width: 400 });
 	});
 
+	it("keeps the opening under the session controls as the dock changes at desktop zoom", () => {
+		for (const zoom of [1, 1.25, 1.75, 2]) {
+			const viewport = { width: 660 / zoom, height: 700 / zoom, trafficLights: { width: 92 / zoom, height: 60 / zoom } };
+			const body = { right: viewport.width - 80 / zoom, top: 72 / zoom };
+			const composer = { left: 16, right: body.right - 12, top: viewport.height - 46 };
+			const quiz = { ...composer, top: viewport.height - 200 };
+			const a = placeSideThread(viewport, body, composer);
+			const b = placeSideThread(viewport, body, quiz);
+			assert.deepEqual(a.style, b.style, "changing dock must not dislodge the float");
+			assert.ok(b.style.top >= Math.max(body.top + 8, viewport.trafficLights.height));
+			assert.equal(b.style.left + b.style.width, body.right - 8);
+			assert.ok(b.maxHeight <= a.maxHeight);
+			assert.ok(b.style.top + b.maxHeight <= viewport.height - 8);
+		}
+	});
+
 	it("leaves space for an overlapping composer without clipping a helper beside it", () => {
 		const body = { top: 60, right: 960 };
 		const dock = { left: 112, right: 848, top: 310 };
