@@ -257,7 +257,7 @@ function saveMessages(id: string, messages: LhMessage[], options?: SaveMessagesO
 	record.messages = messages;
 	record.updatedAt = new Date().toISOString();
 	const usage = options?.usage;
-	if (usage && !record.turns?.some((turn) => turn.id === usage.id)) record.turns = [...(record.turns ?? []), usage];
+	if (usage) includeTurnUsage(record, usage);
 	writeChat(record, options?.nativeSettlement === true || usage !== undefined);
 }
 
@@ -293,6 +293,11 @@ function saveImageSnapshot(id: string, snapshotId: string, image: ImageSnapshot)
 	writeChat(record);
 }
 
+/** Request IDs are unique; continuations may share a message ID. */
+function includeTurnUsage(record: ChatRecord, entry: TurnUsage): void {
+	if (!record.turns?.some(turn => turn.id === entry.id)) record.turns = [...(record.turns ?? []), entry];
+}
+
 /** Append one usage entry to the record's turn log — idempotent per
  * turn id: each REQUEST carries its own id, so a replay of the same turn's
  * persist appends once, while continuation turns (which share a response
@@ -300,9 +305,7 @@ function saveImageSnapshot(id: string, snapshotId: string, image: ImageSnapshot)
 function appendTurnUsage(id: string, entry: TurnUsage, options?: ChatWriteOptions): void {
 	const record = getStoredChat(id);
 	if (!record) throw new Error(`Chat not found: ${id}`);
-	record.turns = record.turns?.some((t) => t.id === entry.id)
-		? record.turns
-		: [...(record.turns ?? []), entry];
+	includeTurnUsage(record, entry);
 	writeChat(record, options?.nativeSettlement === true);
 }
 

@@ -160,6 +160,8 @@ test("a combined save deduplicates by request id, not message id, and preserves 
 	const entry: TurnUsage = { ...existing, id: "first", messageId: messages[1]!.id };
 	chatStore.saveMessages(chat.id, messages, { usage: entry });
 	chatStore.saveMessages(chat.id, messages, { usage: { ...entry, steps: [] } });
+	chatStore.appendTurnUsage(chat.id, { ...entry, steps: [] });
 	chatStore.appendTurnUsage(chat.id, { ...entry, id: "continuation" });
+	chatStore.saveMessages(chat.id, messages, { usage: { ...entry, id: "continuation", steps: [] } });
 	assert.deepEqual(chatStore.getChat(chat.id)?.turns, [existing, entry, { ...entry, id: "continuation" }]);
 });
