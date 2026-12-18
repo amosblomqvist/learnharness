@@ -844,7 +844,9 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 			try {
 				await page.setRequestInterception(true);
 				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
-				for (const [theme, width, cap] of [["default", 1480, null], ["default", 640, null], ["ivory", 1480, 46], ["ivory", 640, 46]]) {
+				// Use a cap different from the dock's own 46rem limit so this
+				// catches both a hard-coded transcript cap and a dock tied to it.
+				for (const [theme, width, cap] of [["default", 1480, null], ["default", 640, null], ["ivory", 1480, 46], ["ivory", 640, 46], ["ivory", 1480, 58]]) {
 					await request(base, "/api/settings/appearance", "PUT", { theme, ...(cap ? { transcriptMaxWidth: cap } : {}), expandByDefault: { agentThinking: true, userThinking: true } });
 					await page.setViewport({ width, height: 1200 });
 					assert.equal((await page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }))?.status(), 200);
@@ -945,9 +947,10 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 						await page.$eval(columnSelector, column => { column.parentElement.parentElement.scrollTop = 0; });
 						await page.$eval(input, node => { node.scrollTop = 0; });
 						await page.$eval(output, node => { node.scrollTop = 0; });
-						await page.screenshot({ path: path.join(process.env.LH_TRANSCRIPT_SURFACE_SHOTS, `${theme}-${width}.png`) });
+						const shot = `${theme}-${width}${cap ? `-${cap}rem` : ""}`;
+						await page.screenshot({ path: path.join(process.env.LH_TRANSCRIPT_SURFACE_SHOTS, `${shot}.png`) });
 						await page.$eval('[data-testid="answered-card"]', node => node.scrollIntoView({ block: "center", behavior: "instant" }));
-						await page.screenshot({ path: path.join(process.env.LH_TRANSCRIPT_SURFACE_SHOTS, `${theme}-${width}-answered.png`) });
+						await page.screenshot({ path: path.join(process.env.LH_TRANSCRIPT_SURFACE_SHOTS, `${shot}-answered.png`) });
 					}
 				}
 			} finally { await page.close(); }
