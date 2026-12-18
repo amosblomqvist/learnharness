@@ -175,6 +175,9 @@ function KeyTableRow({
 	expanded,
 	onToggle,
 	onSave,
+	baseUrl,
+	baseUrlPlaceholder,
+	onSaveBaseUrl,
 	onDelete,
 	onCancel,
 	testid,
@@ -189,6 +192,9 @@ function KeyTableRow({
 	expanded: boolean;
 	onToggle: () => void;
 	onSave: (value: string) => Promise<string | null>;
+	baseUrl?: string;
+	baseUrlPlaceholder?: string;
+	onSaveBaseUrl?: (baseUrl: string) => Promise<string | null>;
 	onDelete?: () => Promise<string | null>;
 	/** Folds the editor (owner, fix wave: the way OUT of a paste prompt
 	 *  must be visible — Cancel beside Save/Delete, not only Esc). */
@@ -197,14 +203,28 @@ function KeyTableRow({
 }) {
 	const envOwned = status.source === "env";
 	const [value, setValue] = useState("");
+	const [baseUrlValue, setBaseUrlValue] = useState(baseUrl ?? "");
 	const [error, setError] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
 
+	useEffect(() => {
+		if (expanded) setBaseUrlValue(baseUrl ?? "");
+	}, [expanded, baseUrl]);
+
+	const baseUrlChanged = Boolean(onSaveBaseUrl && baseUrlValue.trim() !== (baseUrl ?? ""));
+	const canSave = Boolean(value.trim()) || (status.present && baseUrlChanged);
+
 	async function save() {
-		if (!value.trim() || busy) return;
+		if (!canSave || busy) return;
 		setBusy(true);
 		setError(null);
-		const err = await onSave(value);
+		let err: string | null = null;
+		if (value.trim()) {
+			err = await onSave(value);
+		}
+		if (!err && onSaveBaseUrl && baseUrlChanged) {
+			err = await onSaveBaseUrl(baseUrlValue);
+		}
 		if (err) setError(err);
 		else setValue("");
 		setBusy(false);
@@ -238,17 +258,32 @@ function KeyTableRow({
 						onKeyDown={(e) => {
 							if (e.key === "Enter") void save();
 						}}
-						placeholder="Paste key…"
+						placeholder={status.present && onSaveBaseUrl ? "Paste new key (optional)…" : "Paste key…"}
 						aria-label={`${label} key`}
 						data-testid={`${testid}-input`}
 						disabled={busy}
 						autoFocus
 						className="h-7 min-w-0 flex-1 rounded-sm border border-border bg-background px-1.5 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground/60 focus:border-muted-foreground/50"
 					/>
+					{onSaveBaseUrl && (
+						<input
+							type="text"
+							value={baseUrlValue}
+							onChange={(e) => setBaseUrlValue(e.target.value)}
+							onKeyDown={(e) => {
+								if (e.key === "Enter") void save();
+							}}
+							placeholder={baseUrlPlaceholder ?? "Base URL (optional)…"}
+							aria-label={`${label} base URL`}
+							data-testid={`${testid}-baseurl`}
+							disabled={busy}
+							className="h-7 min-w-0 flex-1 rounded-sm border border-border bg-background px-1.5 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground/60 focus:border-muted-foreground/50"
+						/>
+					)}
 					<button
 						type="button"
 						onClick={() => void save()}
-						disabled={busy || !value.trim()}
+						disabled={busy || !canSave}
 						data-testid={`${testid}-save`}
 						className="shrink-0 text-xs text-foreground underline-offset-2 hover:underline disabled:text-muted-foreground/40 disabled:no-underline"
 					>
@@ -310,7 +345,7 @@ function KeyTableRow({
 						</a>
 					)}
 					<span data-testid={`${testid}-status`} className="font-mono text-[11px] text-muted-foreground">
-						{keyStatusLine(status)}
+						{baseUrl ? `${baseUrl} · ${keyStatusLine(status)}` : keyStatusLine(status)}
 					</span>
 				</span>
 			</button>
@@ -416,6 +451,7 @@ export function KeysSection({
 	const [addError, setAddError] = useState<string | null>(null);
 	/** The custom endpoint's status + whether its connect editor is open. */
 	const [custom, setCustom] = useState<CustomStatus | null>(null);
+	const [providerBaseUrls, setProviderBaseUrls] = useState<Record<string, string>>({});
 	const [addingCustom, setAddingCustom] = useState(false);
 	const [customEditorMounted, setCustomEditorMounted] = useState(false);
 	const engineRow = engine === "custom" ? CUSTOM_DICTATION_ROW : DICTATION_KEY_ROWS.find(item => item.engine === engine)?.row;
@@ -466,6 +502,12 @@ export function KeysSection({
 		} catch {
 			/* custom status unavailable — leave it unset */
 		}
+		try {
+			const settingsBody = (await fetch("/api/settings").then((r) => r.json())) as { settings?: { providerBaseUrls?: Record<string, string> } | null };
+			setProviderBaseUrls(settingsBody?.settings?.providerBaseUrls ?? {});
+		} catch {
+			/* provider base URLs unavailable */
+		}
 	};
 
 	useEffect(() => {
@@ -503,6 +545,25 @@ export function KeysSection({
 		return null;
 	}
 
+	async function saveProviderBaseUrl(providerId: string, baseUrl: string): Promise<string | null> {
+		const next = { ...providerBaseUrls };
+		const trimmed = baseUrl.trim();
+		if (trimmed) next[providerId] = trimmed;
+		else delete next[providerId];
+		const res = await fetch("/api/settings/providerBaseUrls", {
+			method: "PUT",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify(next),
+		}).catch(() => null);
+		if (!res?.ok) {
+			const body = res ? ((await res.json().catch(() => ({}))) as { error?: string }) : {};
+			return body.error ?? "Failed to save Base URL.";
+		}
+		await reload();
+		notifySettingsSaved("keys");
+		return null;
+	}
+
 	async function deleteKey(id: string): Promise<string | null> {
 		const res = await fetch(`/api/keys/${id}`, { method: "DELETE" }).catch(() => null);
 		if (!res) return "Could not confirm deletion. Check your connection and try again.";
@@ -534,13 +595,21 @@ export function KeysSection({
 	const deepgram = toolRows.find(status => status.id === "DEEPGRAM_API_KEY")!;
 
 
-	async function saveNewProvider(p: ProviderKeyInfo, value: string) {
+	async function saveNewProvider(p: ProviderKeyInfo, value: string, baseUrl?: string) {
 		const err = await saveKey(p.envVar, value);
-		if (err) setAddError(err);
-		else {
-			discardProviderEditor(p.id);
-			setAddError(null);
+		if (err) {
+			setAddError(err);
+			return;
 		}
+		if (p.id === "google" && baseUrl !== undefined) {
+			const urlErr = await saveProviderBaseUrl("google", baseUrl);
+			if (urlErr) {
+				setAddError(urlErr);
+				return;
+			}
+		}
+		discardProviderEditor(p.id);
+		setAddError(null);
 	}
 
 	return (
@@ -559,6 +628,13 @@ export function KeysSection({
 							if (!err) setOpenRow(null); // fold on success — rest state
 							return err;
 						}}
+						baseUrl={status.id === "GEMINI_API_KEY" ? (providerBaseUrls.google ?? "") : undefined}
+						baseUrlPlaceholder={status.id === "GEMINI_API_KEY" ? "https://generativelanguage.googleapis.com/v1beta" : undefined}
+						onSaveBaseUrl={status.id === "GEMINI_API_KEY" ? async (url) => {
+							const err = await saveProviderBaseUrl("google", url);
+							if (!err) setOpenRow(null);
+							return err;
+						} : undefined}
 						onCancel={() => setOpenRow(null)}
 						onDelete={() => deleteKey(status.id)}
 						testid={`key-${status.id.toLowerCase()}`}
@@ -622,7 +698,7 @@ export function KeysSection({
 						style={{ display: adding?.id === provider.id ? undefined : "none" }}
 						className="flex items-center gap-2 rounded-sm px-1 py-1.5" data-testid={`key-${provider.id}-editor`}>
 						<span className="shrink-0 font-ui text-xs text-foreground">{provider.label}</span>
-						<AddProviderEditor provider={provider} active={adding?.id === provider.id} onSave={(v) => void saveNewProvider(provider, v)} onCancel={() => discardProviderEditor(provider.id)} error={addError} />
+						<AddProviderEditor provider={provider} active={adding?.id === provider.id} onSave={(v, baseUrl) => void saveNewProvider(provider, v, baseUrl)} onCancel={() => discardProviderEditor(provider.id)} error={addError} />
 					</div>
 				))}
 				{unknownRows.length > 0 && <div data-testid="group-unknown-keys">
@@ -701,11 +777,12 @@ function AddProviderEditor({
 }: {
 	provider: ProviderKeyInfo;
 	active: boolean;
-	onSave: (value: string) => void;
+	onSave: (value: string, baseUrl?: string) => void;
 	onCancel: () => void;
 	error: string | null;
 }) {
 	const [value, setValue] = useState("");
+	const [baseUrl, setBaseUrl] = useState("");
 	const inputRef = useRef<HTMLInputElement>(null);
 	const interactions = useInteractionLayers();
 	useEffect(() => {
@@ -719,7 +796,7 @@ function AddProviderEditor({
 				value={value}
 				onChange={(e) => setValue(e.target.value)}
 				onKeyDown={(e) => {
-					if (e.key === "Enter" && value.trim()) onSave(value);
+					if (e.key === "Enter" && value.trim()) onSave(value, provider.id === "google" ? baseUrl : undefined);
 				}}
 				placeholder="Paste key…"
 				aria-label={`${provider.label} key`}
@@ -727,9 +804,23 @@ function AddProviderEditor({
 				autoFocus={active}
 				className="h-7 min-w-0 flex-1 rounded-sm border border-border bg-background px-1.5 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground/60 focus:border-muted-foreground/50"
 			/>
+			{provider.id === "google" && (
+				<input
+					type="text"
+					value={baseUrl}
+					onChange={(e) => setBaseUrl(e.target.value)}
+					onKeyDown={(e) => {
+						if (e.key === "Enter" && value.trim()) onSave(value, baseUrl);
+					}}
+					placeholder="Base URL (optional)…"
+					aria-label={`${provider.label} base URL`}
+					data-testid={`key-${provider.id}-baseurl`}
+					className="h-7 min-w-0 flex-1 rounded-sm border border-border bg-background px-1.5 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground/60 focus:border-muted-foreground/50"
+				/>
+			)}
 			<button
 				type="button"
-				onClick={() => value.trim() && onSave(value)}
+				onClick={() => value.trim() && onSave(value, provider.id === "google" ? baseUrl : undefined)}
 				disabled={!value.trim()}
 				data-testid={`key-${provider.id}-save`}
 				className="shrink-0 text-xs text-foreground underline-offset-2 hover:underline disabled:text-muted-foreground/40 disabled:no-underline"

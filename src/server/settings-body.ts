@@ -27,6 +27,7 @@ import type {
 	GraphSettings,
 	ModelsSettings,
 	ModelSlot,
+	NotebookLmSettings,
 	RoleModelOverride,
 } from "../core/settings.ts";
 import { BACKGROUND_MODEL_ROLES, CACHE_RETENTIONS, COMPACTION_THRESHOLD_FLOOR, CUSTOM_MODEL_PIN_FLOOR, DISCLOSURE_KINDS, EXTRACTION_CHUNK_TOKENS_FLOOR, isTranscriptMaxWidth, MODEL_SLOTS, TRANSCRIPT_WIDTH_MAX_REM, TRANSCRIPT_WIDTH_MIN_REM } from "../core/settings.ts";
@@ -531,6 +532,53 @@ export function parseCustomModelOverridesBody(
 	return { ok: true, settings: out };
 }
 
+export function parseProviderBaseUrlsSettingsBody(body: unknown): SettingsBodyResult<Record<string, string>> {
+	const raw = asRecord(body);
+	if (!raw) return { ok: false, error: "Invalid JSON body" };
+	const settings: Record<string, string> = {};
+	for (const [providerId, value] of Object.entries(raw)) {
+		if (typeof value !== "string") {
+			return { ok: false, error: `${providerId} Base URL must be a string` };
+		}
+		if (!value.trim()) continue;
+		const normalized = normalizeBaseUrl(value);
+		if (!normalized) {
+			return { ok: false, error: `${providerId} Base URL must be a valid http(s) URL` };
+		}
+		settings[providerId] = normalized;
+	}
+	return { ok: true, settings };
+}
+
+export function parseNotebookLmSettingsBody(body: unknown): SettingsBodyResult<NotebookLmSettings> {
+	const raw = asRecord(body);
+	if (!raw) return { ok: false, error: "Invalid JSON body" };
+	const settings: NotebookLmSettings = {};
+	if (raw.enabled !== undefined) {
+		if (typeof raw.enabled !== "boolean") return { ok: false, error: "enabled must be a boolean" };
+		settings.enabled = raw.enabled;
+	}
+	if (raw.command !== undefined) {
+		if (typeof raw.command !== "string" || !raw.command.trim()) {
+			return { ok: false, error: "command must be a non-empty string" };
+		}
+		settings.command = raw.command.trim();
+	}
+	if (raw.args !== undefined) {
+		if (!Array.isArray(raw.args) || raw.args.some((a) => typeof a !== "string")) {
+			return { ok: false, error: "args must be an array of strings" };
+		}
+		settings.args = raw.args.map((a) => a.trim()).filter(Boolean);
+	}
+	if (raw.agentToolEnabled !== undefined) {
+		if (typeof raw.agentToolEnabled !== "boolean") {
+			return { ok: false, error: "agentToolEnabled must be a boolean" };
+		}
+		settings.agentToolEnabled = raw.agentToolEnabled;
+	}
+	return { ok: true, settings };
+}
+
 /** The section→parser map for PUT /api/settings/[section]. The custom endpoint
  *  is NOT a section — it connects via POST /api/custom-provider. */
 export const SETTINGS_SECTIONS = {
@@ -544,6 +592,8 @@ export const SETTINGS_SECTIONS = {
 	dictation: parseDictationSettingsBody,
 	claudeCode: parseClaudeCodeSettingsBody,
 	antigravity: parseAntigravitySettingsBody,
+	providerBaseUrls: parseProviderBaseUrlsSettingsBody,
+	notebooklm: parseNotebookLmSettingsBody,
 } as const;
 
 export type SettingsSectionName = keyof typeof SETTINGS_SECTIONS;

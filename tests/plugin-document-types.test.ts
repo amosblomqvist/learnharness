@@ -55,8 +55,10 @@ result.error.code;
 backend.documents;
 void [pending, withOptions, name, markdown, notices, immediate];
 `);
+		const typeRoots = path.join(home, "types");
+		fs.mkdirSync(typeRoots);
 		const tsc = createRequire(import.meta.url).resolve("typescript/bin/tsc");
-		const check = spawnSync(process.execPath, [tsc, "--noEmit", "--strict", "--skipLibCheck", "false", "--allowImportingTsExtensions", "--target", "ES2022", "--lib", "ES2023,DOM,DOM.Iterable", "--module", "ESNext", "--moduleResolution", "bundler", consumer], { cwd: home, encoding: "utf8", timeout: 120_000 });
+		const check = spawnSync(process.execPath, [tsc, "--noEmit", "--strict", "--skipLibCheck", "false", "--typeRoots", typeRoots, "--allowImportingTsExtensions", "--target", "ES2022", "--lib", "ES2023,DOM,DOM.Iterable", "--module", "ESNext", "--moduleResolution", "bundler", consumer], { cwd: home, encoding: "utf8", timeout: 120_000 });
 		assert.equal(check.status, 0, String(check.stdout) + String(check.stderr));
 	} finally { fs.rmSync(home, { recursive: true, force: true }); }
 });

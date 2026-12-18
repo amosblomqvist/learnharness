@@ -306,8 +306,15 @@ describe("SETTINGS_SECTIONS (the route's section map)", () => {
 		// connected through POST /api/custom-provider.
 		assert.deepEqual(
 			Object.keys(SETTINGS_SECTIONS),
-			["general", "chat", "agent", "appearance", "graph", "compaction", "models", "dictation", "claudeCode", "antigravity"],
+			["general", "chat", "agent", "appearance", "graph", "compaction", "models", "dictation", "claudeCode", "antigravity", "providerBaseUrls", "notebooklm"],
 		);
+	});
+
+	it("validates providerBaseUrls entries", () => {
+		const valid = SETTINGS_SECTIONS.providerBaseUrls({ google: "https://proxy.example.com/v1beta/", empty: "   " });
+		assert.deepEqual(valid, { ok: true, settings: { google: "https://proxy.example.com/v1beta" } });
+		const invalid = SETTINGS_SECTIONS.providerBaseUrls({ google: "ftp://bad.example.com" });
+		assert.equal(invalid.ok, false);
 	});
 });
 
