@@ -247,37 +247,36 @@ export function pluginProblemById(messages: readonly LhMessage[], problemId: str
 }
 
 /**
- * A synchronous projection can ask for many problem IDs from one history.
- * Visit each call in source order at most once, without trusting a result
- * that the exact occurrence lookup would reject. Never retain the index
- * across histories or exports.
+ * Each check names the physical result's index, not its problem ID or
+ * tool call ID. The same saved ID in a different batch is not evidence that
+ * this result owns that statement. Reuse the walk only within one export.
  */
-export function createPluginProblemIdCheck(messages: readonly LhMessage[]): (problemId: string) => boolean {
-  const found = new Set<string>();
-  const ids = boundProblemIds(messages);
-  return problemId => {
-    if (found.has(problemId)) return true;
-    // Keep the iterator open for later IDs. Retain only the IDs, not the
-    // validated copies of contracts or payloads.
-    for (let next = ids.next(); !next.done; next = ids.next()) {
+export function createPluginProblemResultCheck(messages: readonly LhMessage[]): (resultIndex: number) => boolean {
+  const found = new Set<number>();
+  const results = boundProblemResults(messages);
+  return resultIndex => {
+    if (found.has(resultIndex)) return true;
+    // Keep the iterator open for later results without retaining contracts.
+    for (let next = results.next(); !next.done; next = results.next()) {
       found.add(next.value);
-      if (next.value === problemId) return true;
+      if (next.value === resultIndex) return true;
     }
     return false;
   };
 }
 
-function* boundProblemIds(messages: readonly LhMessage[]): Generator<string> {
+function* boundProblemResults(messages: readonly LhMessage[]): Generator<number> {
   const owners = new Set<string>();
   for (const [index, owner] of messages.entries()) {
     // The occurrence lookup always uses the first assistant with this ID.
     // Later duplicates cannot bind to a different result batch.
     if (owner.role !== "assistant" || owners.has(owner.id)) continue;
     owners.add(owner.id);
-    for (const [, call] of owner.content.entries()) {
+    if (!Array.isArray(owner.content)) continue;
+    for (const call of owner.content) {
       if (call.type !== "toolCall") continue;
-      const snapshot = pluginProblemAfterCall(messages, index, call.id, call.name);
-      if (snapshot) yield snapshot.problemId;
+      const resultIndex = problemResultAfterCall(messages, index, call.id, call.name);
+      if (resultIndex !== null && problemSnapshotData(messages[resultIndex]) !== undefined) yield resultIndex;
     }
   }
 }
@@ -291,15 +290,20 @@ export function pluginProblemForCall(messages: readonly LhMessage[], occurrence:
   const owner = messages[mi] as { content: { type: string; id?: string; name?: string }[] };
   const call = owner.content[occurrence.contentIndex];
   if (call?.type !== "toolCall" || call.id !== occurrence.toolCallId || call.name !== occurrence.toolName) return null;
-  return pluginProblemAfterCall(messages, mi, call.id, call.name);
+  const resultIndex = problemResultAfterCall(messages, mi, call.id, call.name);
+  return resultIndex === null ? null : readPluginProblemSnapshot(problemSnapshotData(messages[resultIndex]));
 }
 
-function pluginProblemAfterCall(messages: readonly LhMessage[], ownerIndex: number, callId: string, toolName: string): PluginProblemSnapshot | null {
+function problemSnapshotData(message: LhMessage | undefined): unknown {
+  return (message?.role === "toolResult" ? message.details as { pluginProblem?: unknown } | undefined : undefined)?.pluginProblem;
+}
+
+function problemResultAfterCall(messages: readonly LhMessage[], ownerIndex: number, callId: string, toolName: string): number | null {
   for (let index = ownerIndex + 1; index < messages.length; index++) {
-    const result = messages[index] as LhMessage & { toolCallId?: string; toolName?: string; isError?: boolean; details?: { pluginProblem?: unknown } };
+    const result = messages[index]!;
     if (result.role === "assistant") break;
     if (result.role === "toolResult" && result.toolCallId === callId && result.toolName === toolName) {
-      return result.isError ? null : readPluginProblemSnapshot(result.details?.pluginProblem);
+      return result.isError ? null : index;
     }
   }
   return null;

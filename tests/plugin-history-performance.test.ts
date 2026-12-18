@@ -9,7 +9,7 @@ import { pluginQuestionCallsOf, pendingPluginQuestionOf, type LhMessage } from "
 import { projectView } from "../src/core/view.ts";
 import { posedPluginQuestionOfPart, parseQuizInput } from "../src/core/tool-parts.ts";
 import { preparePluginQuestionSchema, readPluginQuestionSnapshot, readPluginQuestionMessageAnnotation, readPluginQuestionAnswer, validatePluginQuestionAnswer, type PluginQuestionSnapshot } from "../src/core/plugin-questions.ts";
-import { createPluginProblemParameters, pluginProblemById, createPluginProblemIdCheck, preparePluginProblemType, readPluginProblemSnapshot, validatePluginProblemSubmission, type PluginProblemSnapshot } from "../src/core/plugin-problems.ts";
+import { createPluginProblemParameters, createPluginProblemResultCheck, preparePluginProblemType, readPluginProblemSnapshot, validatePluginProblemSubmission, type PluginProblemSnapshot } from "../src/core/plugin-problems.ts";
 import { validatePluginSchema } from "../src/core/plugin-validation.ts";
 
 const occurrence = { messageId: "pose", contentIndex: 0, toolCallId: "call", toolName: "code_question" };
@@ -154,18 +154,15 @@ test("a per-projection plugin problem lookup keeps exact call batches and first 
     assistant("d", "abandoned"), assistant("e", "later"), result("abandoned", "other-batch"),
     result("later", "wrong-name", { toolName: "another_tool" }), result("later", "last"),
   ];
-  const hasProblem = createPluginProblemIdCheck(messages);
-  // A successful early look-up must not close the unfinished scan.
-  assert.equal(hasProblem("__proto__"), true);
-  assert.equal(hasProblem("last"), true);
-  for (const id of ["last", "__proto__", "duplicate-owner", "failed", "late-retry", "other-batch", "wrong-name", "missing"]) {
-    assert.equal(hasProblem(id), pluginProblemById(messages, id) !== null, id);
-  }
-  assert.equal(hasProblem("late-retry"), false);
-  assert.equal(hasProblem("other-batch"), false);
-  assert.equal(hasProblem("duplicate-owner"), false);
-  const updated = [...messages, assistant("f", "new"), result("new", "new")];
-  assert.equal(createPluginProblemIdCheck(updated)("new"), true, "a fresh projection sees updated history");
+  const hasResult = createPluginProblemResultCheck(messages);
+  assert.equal(hasResult(1), true);
+  assert.equal(hasResult(13), true, "a successful early look-up does not close the unfinished scan");
+  assert.equal(hasResult(3), true, "an independently bound result can share the same problem ID");
+  for (const index of [0, 5, 7, 8, 11, 12, 14]) assert.equal(hasResult(index), false, `unbound result at index ${index}`);
+  const updated = [...messages, assistant("f", "new"), result("new", "new"), messages[1]!];
+  const checkUpdated = createPluginProblemResultCheck(updated);
+  assert.equal(checkUpdated(15), true, "a fresh projection sees updated history");
+  assert.equal(checkUpdated(16), false, "even an identical object reference cannot bind to a different position");
 });
 
 test("session ownership reuses unchanged history, adopts changed records and detaches streamed partials", () => {
