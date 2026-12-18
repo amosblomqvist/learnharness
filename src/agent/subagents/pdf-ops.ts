@@ -91,7 +91,7 @@ function resolvePdfCacheDir(opts?: PdfReadSessionOptions): string | null {
 	if (opts?.cacheDir === null) return null;
 	if (typeof opts?.cacheDir === "string") {
 		const trimmed = opts.cacheDir.trim();
-		return trimmed ? path.resolve(trimmed) : null;
+		return trimmed ? path.resolve(/* turbopackIgnore: true */ trimmed) : null;
 	}
 	if (opts?.loadTask !== undefined) return null;
 	if ((process.env.NODE_ENV === "test" || Boolean(process.env.NODE_TEST_CONTEXT)) && !process.env.LH_PDF_CACHE_DIR?.trim()) {
@@ -111,7 +111,7 @@ function clonePdfInfo(info: PdfInfo, filePath: string): PdfInfo {
 
 async function openDocument(filePath: string, opts?: PdfReadSessionOptions) {
 	opts?.signal?.throwIfAborted();
-	return openPdfBytes(new Uint8Array(await fs.readFile(filePath)), opts?.signal, opts?.loadTask);
+	return openPdfBytes(new Uint8Array(await fs.readFile(/* turbopackIgnore: true */ filePath)), opts?.signal, opts?.loadTask);
 }
 
 async function loadBytes(data: Uint8Array, signal?: AbortSignal): Promise<PdfLoadingTask> {
@@ -552,11 +552,11 @@ function escapeRegex(s: string): string {
 /** Where rendered pages land (mirrors the skill's /tmp convention). */
 export function renderDir(filePath: string): string {
 	// FNV-1a short hash of the absolute path — stable per file, no deps.
-	const abs = path.resolve(filePath);
+	const abs = path.resolve(/* turbopackIgnore: true */ filePath);
 	let h = 0x811c9dc5;
 	for (let i = 0; i < abs.length; i++) {
 		h ^= abs.charCodeAt(i);
 		h = Math.imul(h, 0x01000193) >>> 0;
 	}
-	return path.join("/tmp", `lh-pdf-${h.toString(16).padStart(8, "0")}`);
+	return path.join(/* turbopackIgnore: true */ "/tmp", `lh-pdf-${h.toString(16).padStart(8, "0")}`);
 }

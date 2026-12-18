@@ -118,9 +118,9 @@ async function withKeyLock<T>(lockKey: string, fn: () => Promise<T>): Promise<T>
 
 /** Compute deterministic 32-hex-char cache key from file metadata + `PDF_CACHE_VERSION`. */
 export async function computePdfCacheKey(filePath: string): Promise<string | null> {
-	const resolvedPath = path.resolve(filePath);
+	const resolvedPath = path.resolve(/* turbopackIgnore: true */ filePath);
 	try {
-		const st = await fs.stat(resolvedPath, { bigint: true });
+		const st = await fs.stat(/* turbopackIgnore: true */ resolvedPath, { bigint: true });
 		if (!st.isFile()) return null;
 		const payload = [
 			resolvedPath,
@@ -207,9 +207,9 @@ export function parseCachedPdfEntry(raw: unknown): CachedPdfEntry | null {
 
 async function ensureSafeCacheDir(cacheDir: string, createIfMissing: boolean): Promise<boolean> {
 	// Normalize with path.resolve so POSIX lstat never follows a trailing-slash symlink.
-	const resolvedDir = path.resolve(cacheDir);
+	const resolvedDir = path.resolve(/* turbopackIgnore: true */ cacheDir);
 	try {
-		const st = await fs.lstat(resolvedDir);
+		const st = await fs.lstat(/* turbopackIgnore: true */ resolvedDir);
 		if (st.isSymbolicLink()) {
 			console.warn(`[pdf-cache] Refusing symlink cache directory: ${resolvedDir}`);
 			return false;
@@ -226,8 +226,8 @@ async function ensureSafeCacheDir(cacheDir: string, createIfMissing: boolean): P
 		}
 		if (!createIfMissing) return false;
 		try {
-			await fs.mkdir(resolvedDir, { recursive: true });
-			const created = await fs.lstat(resolvedDir);
+			await fs.mkdir(/* turbopackIgnore: true */ resolvedDir, { recursive: true });
+			const created = await fs.lstat(/* turbopackIgnore: true */ resolvedDir);
 			if (created.isSymbolicLink() || !created.isDirectory()) {
 				console.warn(`[pdf-cache] Refusing unsafe cache directory after mkdir: ${resolvedDir}`);
 				return false;
@@ -247,7 +247,7 @@ type CacheFileStat =
 
 async function inspectCacheFile(filePath: string): Promise<CacheFileStat> {
 	try {
-		const st = await fs.lstat(filePath);
+		const st = await fs.lstat(/* turbopackIgnore: true */ filePath);
 		if (st.isSymbolicLink()) return { kind: "unsafe", reason: "symlink" };
 		if (!st.isFile()) return { kind: "unsafe", reason: "non-file" };
 		return { kind: "file", size: st.size, mtimeMs: st.mtimeMs };
@@ -259,7 +259,7 @@ async function inspectCacheFile(filePath: string): Promise<CacheFileStat> {
 
 async function readRegularFileUtf8(filePath: string): Promise<string> {
 	const noFollow = (fsConstants as Record<string, number | undefined>).O_NOFOLLOW ?? 0;
-	const handle = await fs.open(filePath, fsConstants.O_RDONLY | noFollow);
+	const handle = await fs.open(/* turbopackIgnore: true */ filePath, fsConstants.O_RDONLY | noFollow);
 	try {
 		return await handle.readFile("utf8");
 	} finally {
@@ -269,9 +269,9 @@ async function readRegularFileUtf8(filePath: string): Promise<string> {
 
 async function safeUnlinkRegularFile(filePath: string): Promise<void> {
 	try {
-		const st = await fs.lstat(filePath);
+		const st = await fs.lstat(/* turbopackIgnore: true */ filePath);
 		if (st.isSymbolicLink() || !st.isFile()) return;
-		await fs.unlink(filePath);
+		await fs.unlink(/* turbopackIgnore: true */ filePath);
 	} catch (error) {
 		if (errnoCode(error) !== "ENOENT") {
 			console.warn(`[pdf-cache] Failed to unlink cache file ${filePath}:`, error);
@@ -281,7 +281,7 @@ async function safeUnlinkRegularFile(filePath: string): Promise<void> {
 
 async function assertNotSymlinkTarget(filePath: string): Promise<void> {
 	try {
-		const st = await fs.lstat(filePath);
+		const st = await fs.lstat(/* turbopackIgnore: true */ filePath);
 		if (st.isSymbolicLink()) {
 			throw new Error(`Refusing to write cache entry through symlink: ${filePath}`);
 		}
@@ -298,7 +298,7 @@ async function isSharingViolation(error: unknown, filePath: string): Promise<boo
 	const code = errnoCode(error);
 	if (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY") return false;
 	try {
-		const st = await fs.lstat(filePath);
+		const st = await fs.lstat(/* turbopackIgnore: true */ filePath);
 		if (st.isSymbolicLink() || !st.isFile()) return false;
 		return (st.mode & 0o200) !== 0;
 	} catch (statErr) {
@@ -319,12 +319,12 @@ export async function writeCacheFileAtomic(
 	await assertNotSymlinkTarget(filePath);
 
 	const tmpPath = `${filePath}${TEMP_MARKER}${randomUUID()}`;
-	const renameFn = opts?.rename ?? ((oldPath: string, newPath: string) => fs.rename(oldPath, newPath));
+	const renameFn = opts?.rename ?? ((oldPath: string, newPath: string) => fs.rename(/* turbopackIgnore: true */ oldPath, /* turbopackIgnore: true */ newPath));
 	const retryTimeoutMs = opts?.retryTimeoutMs ?? DEFAULT_RENAME_RETRY_MS;
 	let createdTemp = false;
 
 	try {
-		const handle = await fs.open(tmpPath, "wx", 0o600);
+		const handle = await fs.open(/* turbopackIgnore: true */ tmpPath, "wx", 0o600);
 		createdTemp = true;
 		try {
 			await handle.writeFile(json, "utf8");
@@ -349,7 +349,7 @@ export async function writeCacheFileAtomic(
 		}
 	} catch (error) {
 		if (createdTemp) {
-			await fs.unlink(tmpPath).catch(() => {});
+			await fs.unlink(/* turbopackIgnore: true */ tmpPath).catch(() => {});
 		}
 		throw error;
 	}
@@ -363,10 +363,10 @@ export async function readPdfCacheEntry(
 	limits?: PdfCacheLimits,
 ): Promise<CachedPdfEntry | null> {
 	if (!CACHE_KEY_RE.test(key)) return null;
-	const normalizedDir = path.resolve(cacheDir);
+	const normalizedDir = path.resolve(/* turbopackIgnore: true */ cacheDir);
 	if (!(await ensureSafeCacheDir(normalizedDir, false))) return null;
 
-	const filePath = path.join(normalizedDir, `${key}.json`);
+	const filePath = path.join(/* turbopackIgnore: true */ normalizedDir, `${key}.json`);
 	const inspected = await inspectCacheFile(filePath);
 	if (inspected.kind === "missing") return null;
 	if (inspected.kind === "unsafe") {
@@ -410,7 +410,7 @@ export async function readPdfCacheEntry(
 
 	// Update mtimeMs on cache hit for Windows-friendly LRU ordering (non-fatal).
 	const now = new Date();
-	await fs.utimes(filePath, now, now).catch(() => {});
+	await fs.utimes(/* turbopackIgnore: true */ filePath, now, now).catch(() => {});
 	return entry;
 }
 
@@ -419,12 +419,12 @@ async function prunePdfCacheDir(
 	limits: Required<PdfCacheLimits>,
 	protectedKey: string,
 ): Promise<void> {
-	const normalizedDir = path.resolve(cacheDir);
+	const normalizedDir = path.resolve(/* turbopackIgnore: true */ cacheDir);
 	if (!(await ensureSafeCacheDir(normalizedDir, false))) return;
 
 	let names: string[];
 	try {
-		names = await fs.readdir(normalizedDir);
+		names = await fs.readdir(/* turbopackIgnore: true */ normalizedDir);
 	} catch (error) {
 		console.warn(`[pdf-cache] Failed to list cache directory for LRU prune ${normalizedDir}:`, error);
 		return;
@@ -435,7 +435,7 @@ async function prunePdfCacheDir(
 
 	for (const name of names) {
 		if (!CACHE_FILE_RE.test(name)) continue;
-		const fullPath = path.join(normalizedDir, name);
+		const fullPath = path.join(/* turbopackIgnore: true */ normalizedDir, name);
 		const inspected = await inspectCacheFile(fullPath);
 		if (inspected.kind !== "file") continue;
 		const key = name.slice(0, 32);
@@ -477,7 +477,7 @@ export async function mergePdfCacheEntry(
 	const hasPages = patch.pages !== undefined && Object.keys(patch.pages).length > 0;
 	if (patch.info === undefined && !hasPages) return false;
 
-	const normalizedDir = path.resolve(cacheDir);
+	const normalizedDir = path.resolve(/* turbopackIgnore: true */ cacheDir);
 	const lockKey = `${normalizedDir}\0${key}`;
 	const normalizedLimits = normalizeLimits(limits);
 
@@ -485,7 +485,7 @@ export async function mergePdfCacheEntry(
 		try {
 			if (!(await ensureSafeCacheDir(normalizedDir, true))) return false;
 
-			const filePath = path.join(normalizedDir, `${key}.json`);
+			const filePath = path.join(/* turbopackIgnore: true */ normalizedDir, `${key}.json`);
 			const inspected = await inspectCacheFile(filePath);
 			if (inspected.kind === "unsafe") {
 				console.warn(`[pdf-cache] Refusing to write unsafe cache target (${inspected.reason}): ${filePath}`);
