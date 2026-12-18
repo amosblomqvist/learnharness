@@ -1,16 +1,25 @@
 /**
- * Server helpers for rendering PDF exam formula pages to PNGs and faithfully
- * transcribing formula-sheet images into Markdown + KaTeX using a configured
- * vision-capable model.
+ * Pure-AI PDF formula-sheet reader & verbatim extractor.
+ *
+ * Zero local regex/text heuristics:
+ * 1. Stage 1 (AI Visual Page Locator): renders every page of the PDF at compact
+ *    triage resolution and lets the configured vision model visually identify
+ *    exactly which page(s) contain official formula sheets / reference tables.
+ * 2. Stage 2 (High-Res Original Capture): renders ONLY the AI-confirmed formula
+ *    pages at crisp high resolution (185 DPI / 2048px) for the right-panel
+ *    original-image viewer.
+ * 3. Stage 3 (AI Verbatim Transcription): transcribes those crisp formula pages
+ *    into clean Markdown + KaTeX without inventing out-of-sheet formulas.
  */
 
 import { normalizeContext, type ImageContent, type Message, type TextContent } from "@earendil-works/pi-ai";
 import {
-	detectFormulaSheetPages,
 	isAutoPageSpec,
+	MAX_AI_SCAN_PDF_PAGES,
+	MAX_PDF_IMPORT_PAGES,
+	parseAiLocatedPages,
 	parsePdfPageSpec,
 	type FormulaDetectionMethod,
-	type PdfPageTextSample,
 } from "../core/contracts/formula-sheets.ts";
 import { ANTIGRAVITY_PROVIDER } from "../core/contracts/antigravity.ts";
 import { CLAUDE_CODE_PROVIDER } from "../agent/claude-code/constants.ts";
@@ -27,106 +36,29 @@ export interface RenderedFormulaPdfPage {
 	png: Buffer;
 }
 
-const MAX_PDF_BYTES = 48 * 1024 * 1024;
-
 export interface RenderFormulaPdfResult {
 	totalPages: number;
 	selectedPages: number[];
 	detectionMethod: FormulaDetectionMethod;
 	detectionReason: string;
+	model?: string;
 	pages: RenderedFormulaPdfPage[];
 }
 
-async function readPdfPageTextSamples(
-	doc: Awaited<ReturnType<typeof openPdfBytes>>["doc"],
-	signal?: AbortSignal,
-): Promise<PdfPageTextSample[]> {
-	const samples: PdfPageTextSample[] = [];
-	for (let pageNum = 1; pageNum <= doc.numPages; pageNum++) {
-		signal?.throwIfAborted();
-		const pdfPage = await doc.getPage(pageNum);
-		try {
-			const content = await pdfPage.getTextContent();
-			const lines: string[] = [];
-			let current = "";
-			for (const item of content.items) {
-				if (item && typeof item === "object" && "str" in item) {
-					const str = (item as { str?: unknown; hasEOL?: unknown }).str;
-					if (typeof str === "string") current += str;
-					if ((item as { hasEOL?: unknown }).hasEOL) {
-						lines.push(current);
-						current = "";
-					} else {
-						current += " ";
-					}
-				}
-			}
-			if (current.trim()) lines.push(current);
-			samples.push({ page: pageNum, text: lines.join("\n") });
-		} finally {
-			pdfPage.cleanup();
-		}
-	}
-	return samples;
-}
+const MAX_PDF_BYTES = 48 * 1024 * 1024;
+const AI_TRIAGE_BATCH_SIZE = 10;
 
-export async function renderFormulaPdfPages(
-	pdfBytes: Uint8Array,
-	pageSpec: string = "",
-	signal?: AbortSignal,
-): Promise<RenderFormulaPdfResult> {
-	if (pdfBytes.byteLength === 0) throw new Error("Uploaded PDF is empty.");
-	if (pdfBytes.byteLength > MAX_PDF_BYTES) throw new Error("PDF exceeds 48 MiB limit.");
-
-	const opened = await openPdfBytes(pdfBytes, signal);
-	try {
-		const totalPages = opened.doc.numPages;
-		let selectedPages: number[];
-		let detectionMethod: FormulaDetectionMethod;
-		let detectionReason: string;
-
-		if (isAutoPageSpec(pageSpec)) {
-			const samples = await readPdfPageTextSamples(opened.doc, signal);
-			const detected = detectFormulaSheetPages(samples);
-			selectedPages = detected.pages;
-			detectionMethod = detected.method;
-			detectionReason = detected.reason;
-		} else {
-			const parsed = parsePdfPageSpec(pageSpec, totalPages);
-			if (!parsed.ok) throw new Error(parsed.error);
-			selectedPages = parsed.pages;
-			detectionMethod = "manual";
-			detectionReason = `Manual page selection: P.${selectedPages.join(", ")}`;
-		}
-
-		const rendered: RenderedFormulaPdfPage[] = [];
-		for (const pageNum of selectedPages) {
-			signal?.throwIfAborted();
-			const pdfPage = await opened.doc.getPage(pageNum);
-			try {
-				const png = await renderOpenPdfPage(pdfPage, { dpi: 180, fitLongSide: 2000 }, signal);
-				rendered.push({ page: pageNum, png });
-			} finally {
-				pdfPage.cleanup();
-			}
-		}
-		return {
-			totalPages,
-			selectedPages,
-			detectionMethod,
-			detectionReason,
-			pages: rendered,
-		};
-	} finally {
-		await opened.task.destroy();
-	}
-}
-
-export interface ExtractImageInput {
-	dataBase64: string;
-	mimeType: string;
-	label?: string;
-}
+const LOCATE_SYSTEM_PROMPT = [
+	"You are inspecting rendered pages from a university exam paper or study PDF.",
+	"Your ONLY job is to identify which 1-based page numbers contain an **Official Formula Sheet / Reference Formulas / Reference Tables** (such as Laplace/Fourier/Z-transform tables, integral/derivative tables, probability distribution tables, trigonometric/vector identities, or physical/mathematical constants tables).",
+	"",
+	"RULES:",
+	"- Visually inspect every attached page carefully — do NOT rely on page order (formula sheets may appear at the front, middle appendix, back, or span the entire PDF).",
+	"- EXCLUDE exam cover pages, candidate instructions, blank pages, grading rubrics, and ordinary numbered exam questions/problems/solutions.",
+	"- INCLUDE a page if it is a formula sheet page, reference table page, constants sheet, OR if it contains a dedicated official 'Useful Formulas / Reference Formulas' box.",
+	"- If NONE of the attached pages in this batch contain formula sheets or reference tables, return an empty array `[]`.",
+	"- Output STRICT JSON ONLY (no markdown prose outside JSON): {\"formulaPages\": [11, 12], \"summary\": \"short 1-sentence description\"}",
+].join("\n");
 
 const EXTRACT_SYSTEM_PROMPT = [
 	"You are a precision verbatim transcriber for university exam Official Formula Sheets.",
@@ -134,7 +66,7 @@ const EXTRACT_SYSTEM_PROMPT = [
 	"",
 	"STRICT RULES:",
 	"1. **Verbatim Fidelity Only**: Transcribe ONLY the formulas, constants, tables, conditions, and headings that are visibly printed in the official formula sheet / reference tables. NEVER invent, add, or 'helpfully complete' missing formulas, derivations, or properties that are NOT printed on the page.",
-	"2. **Filter Out Exam Questions & Deduplicate**: If any attached page is an exam cover page, instruction block, blank page, or numbered exam question/problem rather than part of the official formula sheet / appendix / constants table, IGNORE those exam questions completely. If multiple past papers repeat the same formula verbatim, keep ONE clean copy without duplicating.",
+	"2. **Filter Out Exam Questions & Deduplicate**: If any attached page also contains an exam cover, instruction block, blank space, or numbered exam questions/problems, IGNORE those exam questions completely and transcribe ONLY the official formula sheet / reference tables. If multiple past papers repeat the same formula verbatim, keep ONE clean copy without duplicating.",
 	"3. **Exact Notation**: Preserve exact symbols, subscripts, superscripts, signs, limits of integration/summation, vector/hat/tilde accents, and given constant values verbatim.",
 	"4. **KaTeX Formatting**: Use `$...$` for inline math and `$$...$$` on separate lines for display formulas. Use Markdown tables (`| ... |`) for transform pairs, integral tables, or distribution tables.",
 	"5. **Diagrams & Illegible Spots**: If a page contains a circuit diagram, plot, or unreadable smudge that cannot be accurately represented in text/LaTeX, place a brief marker `[Diagram / illegible spot — verify against original image]` in place rather than guessing.",
@@ -173,6 +105,154 @@ async function resolveVisionEngine(): Promise<PiEngine> {
 	throw new Error("No vision-capable model is configured. Configure an image-capable Vision or Strong model in Settings -> Agent.");
 }
 
+async function runVisionCompletion(
+	engine: PiEngine,
+	systemPrompt: string,
+	content: Array<TextContent | ImageContent>,
+	signal?: AbortSignal,
+): Promise<string> {
+	const messages: Message[] = [
+		{ role: "user", content, timestamp: Date.now() },
+	];
+	const stream = engine.streamFn(
+		engine.model,
+		normalizeContext({ systemPrompt, messages, tools: [] }),
+		{ signal },
+	);
+
+	let text = "";
+	for await (const event of stream) {
+		if (event.type === "text_delta") {
+			text += event.delta;
+		} else if (event.type === "done") {
+			const finalText = event.message.content
+				.filter((part): part is TextContent => part.type === "text")
+				.map((part) => part.text)
+				.join("");
+			if (finalText) text = finalText;
+		} else if (event.type === "error") {
+			throw new Error(event.error.errorMessage || "Vision model call failed.");
+		}
+	}
+	return text.trim();
+}
+
+async function locateFormulaPagesWithAi(
+	doc: Awaited<ReturnType<typeof openPdfBytes>>["doc"],
+	signal?: AbortSignal,
+): Promise<{ pages: number[]; reason: string; model: string }> {
+	const totalPages = doc.numPages;
+	if (totalPages > MAX_AI_SCAN_PDF_PAGES) {
+		throw new Error(
+			`PDF has ${totalPages} pages (exceeds ${MAX_AI_SCAN_PDF_PAGES}-page AI full-scan cap). Open Page Override to specify a page range.`,
+		);
+	}
+
+	const engine = await resolveVisionEngine();
+	const modelId = `${engine.model.provider}:${engine.model.id}`;
+	const found = new Set<number>();
+	const summaries: string[] = [];
+
+	for (let start = 1; start <= totalPages; start += AI_TRIAGE_BATCH_SIZE) {
+		const end = Math.min(totalPages, start + AI_TRIAGE_BATCH_SIZE - 1);
+		const content: Array<TextContent | ImageContent> = [
+			{
+				type: "text",
+				text: `Total PDF pages: ${totalPages}. Inspect pages ${start}–${end} below and return strict JSON {"formulaPages": [...], "summary": "..."} listing ONLY the 1-based page numbers in this batch that contain an official formula sheet or reference tables.`,
+			},
+		];
+
+		for (let pageNum = start; pageNum <= end; pageNum++) {
+			signal?.throwIfAborted();
+			const pdfPage = await doc.getPage(pageNum);
+			try {
+				const thumbPng = await renderOpenPdfPage(pdfPage, { dpi: 84, fitLongSide: 840 }, signal);
+				content.push({ type: "text", text: `Page ${pageNum} of ${totalPages}:` });
+				content.push({
+					type: "image",
+					data: thumbPng.toString("base64"),
+					mimeType: "image/png",
+				});
+			} finally {
+				pdfPage.cleanup();
+			}
+		}
+
+		const rawReply = await runVisionCompletion(engine, LOCATE_SYSTEM_PROMPT, content, signal);
+		const parsed = parseAiLocatedPages(rawReply, totalPages);
+		for (const p of parsed.pages) {
+			if (p >= start && p <= end) found.add(p);
+		}
+		if (parsed.summary) summaries.push(parsed.summary);
+	}
+
+	const selected = [...found].sort((a, b) => a - b).slice(0, MAX_PDF_IMPORT_PAGES);
+	const reason = selected.length > 0
+		? `AI visual scan (${totalPages} pages) located formula pages: P.${selected.join(", ")}${summaries[0] ? ` (${summaries[0]})` : ""}`
+		: `AI scanned all ${totalPages} pages and found no formula sheet pages`;
+	return { pages: selected, reason, model: modelId };
+}
+
+export async function renderFormulaPdfPages(
+	pdfBytes: Uint8Array,
+	pageSpec: string = "",
+	signal?: AbortSignal,
+): Promise<RenderFormulaPdfResult> {
+	if (pdfBytes.byteLength === 0) throw new Error("Uploaded PDF is empty.");
+	if (pdfBytes.byteLength > MAX_PDF_BYTES) throw new Error("PDF exceeds 48 MiB limit.");
+
+	const opened = await openPdfBytes(pdfBytes, signal);
+	try {
+		const totalPages = opened.doc.numPages;
+		let selectedPages: number[];
+		let detectionMethod: FormulaDetectionMethod;
+		let detectionReason: string;
+		let model: string | undefined;
+
+		if (isAutoPageSpec(pageSpec)) {
+			const located = await locateFormulaPagesWithAi(opened.doc, signal);
+			selectedPages = located.pages;
+			detectionMethod = "ai-vision";
+			detectionReason = located.reason;
+			model = located.model;
+		} else {
+			const parsed = parsePdfPageSpec(pageSpec, totalPages);
+			if (!parsed.ok) throw new Error(parsed.error);
+			selectedPages = parsed.pages;
+			detectionMethod = "manual";
+			detectionReason = `Manual page selection: P.${selectedPages.join(", ")}`;
+		}
+
+		const rendered: RenderedFormulaPdfPage[] = [];
+		for (const pageNum of selectedPages) {
+			signal?.throwIfAborted();
+			const pdfPage = await opened.doc.getPage(pageNum);
+			try {
+				const png = await renderOpenPdfPage(pdfPage, { dpi: 185, fitLongSide: 2048 }, signal);
+				rendered.push({ page: pageNum, png });
+			} finally {
+				pdfPage.cleanup();
+			}
+		}
+		return {
+			totalPages,
+			selectedPages,
+			detectionMethod,
+			detectionReason,
+			...(model ? { model } : {}),
+			pages: rendered,
+		};
+	} finally {
+		await opened.task.destroy();
+	}
+}
+
+export interface ExtractImageInput {
+	dataBase64: string;
+	mimeType: string;
+	label?: string;
+}
+
 function stripOuterMarkdownFence(text: string): string {
 	const trimmed = text.trim();
 	const match = /^```(?:markdown|md)?\s*\r?\n([\s\S]*?)\r?\n```\s*$/i.exec(trimmed);
@@ -209,34 +289,8 @@ export async function extractFormulaMarkdownFromImages(opts: {
 		});
 	}
 
-	const messages: Message[] = [
-		{ role: "user", content, timestamp: Date.now() },
-	];
-
-	const stream = engine.streamFn(
-		engine.model,
-		normalizeContext({ systemPrompt: EXTRACT_SYSTEM_PROMPT, messages, tools: [] }),
-		{
-			signal: opts.signal,
-		},
-	);
-
-	let text = "";
-	for await (const event of stream) {
-		if (event.type === "text_delta") {
-			text += event.delta;
-		} else if (event.type === "done") {
-			const finalText = event.message.content
-				.filter((part): part is TextContent => part.type === "text")
-				.map((part) => part.text)
-				.join("");
-			if (finalText) text = finalText;
-		} else if (event.type === "error") {
-			throw new Error(event.error.errorMessage || "Formula extraction model call failed.");
-		}
-	}
-
-	const cleaned = stripOuterMarkdownFence(text);
+	const rawText = await runVisionCompletion(engine, EXTRACT_SYSTEM_PROMPT, content, opts.signal);
+	const cleaned = stripOuterMarkdownFence(rawText);
 	if (!cleaned) {
 		throw new Error("Model returned empty transcription.");
 	}

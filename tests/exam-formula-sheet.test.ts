@@ -4,10 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import { after, describe, it } from "node:test";
 import {
-	detectFormulaSheetPages,
 	examFormulaSheetRule,
 	isAutoPageSpec,
 	isFormulaSheetId,
+	parseAiLocatedPages,
 	parsePdfPageSpec,
 	sideChatExamFormulaRule,
 } from "../src/core/contracts/formula-sheets.ts";
@@ -36,50 +36,40 @@ describe("parsePdfPageSpec", () => {
 	});
 });
 
-describe("detectFormulaSheetPages (automatic PDF formula-sheet detection)", () => {
+describe("parseAiLocatedPages (AI visual PDF page locator)", () => {
 	it("recognizes auto specs", () => {
 		assert.equal(isAutoPageSpec(""), true);
 		assert.equal(isAutoPageSpec("auto"), true);
+		assert.equal(isAutoPageSpec("ai"), true);
 		assert.equal(isAutoPageSpec("自动"), true);
 		assert.equal(isAutoPageSpec("11-12"), false);
 	});
 
-	it("detects multi-page formula sheet at the back of an English exam", () => {
-		const res = detectFormulaSheetPages([
-			{ page: 1, text: "Final Exam\nAnswer all questions.\nQuestion 1 [10 marks]\nCalculate the derivative." },
-			{ page: 2, text: "Question 2 [15 marks]\nProve that the series converges." },
-			{ page: 3, text: "Formula Sheet\nLaplace Transform: F(s) = ∫ f(t) e^{-st} dt" },
-			{ page: 4, text: "Common Integrals & Constants\n∫ e^{ax} dx = (1/a) e^{ax}\ne = 2.71828" },
-		]);
-		assert.equal(res.method, "heading");
-		assert.deepEqual(res.pages, [3, 4]);
-	});
-
-	it("detects formula sheet placed at the front of a Chinese exam without pulling in questions", () => {
-		const res = detectFormulaSheetPages([
-			{ page: 1, text: "常用公式表\n傅里叶变换：X(ω) = ∫ x(t) e^{-jωt} dt\n卷积性质：x*h <-> X·H" },
-			{ page: 2, text: "一、选择题（每题 3 分）\n1. 已知系统函数 H(s)..." },
-			{ page: 3, text: "二、计算题（共 30 分）\n求系统零状态响应。" },
-		]);
-		assert.equal(res.method, "heading");
-		assert.deepEqual(res.pages, [1]);
-	});
-
-	it("imports all pages for a standalone short formula-sheet PDF", () => {
-		const res = detectFormulaSheetPages([
-			{ page: 1, text: "Fourier pairs: rect(t) <-> sinc(f), cos(ω0 t) <-> π[δ(ω-ω0)+δ(ω+ω0)]" },
-			{ page: 2, text: "Gaussian distribution: f(x) = 1/(σ√2π) exp(-(x-μ)^2/(2σ^2))" },
-		]);
-		assert.equal(res.method, "standalone");
-		assert.deepEqual(res.pages, [1, 2]);
-	});
-
-	it("falls back to trailing 3 pages for scanned image-only exam PDFs", () => {
-		const res = detectFormulaSheetPages(
-			Array.from({ length: 10 }, (_, i) => ({ page: i + 1, text: "" })),
+	it("parses clean JSON, fenced JSON, and prose-wrapped JSON while filtering bounds", () => {
+		assert.deepEqual(
+			parseAiLocatedPages('{"formulaPages": [12, 11, 11, 99, 0], "summary": "Appendix formula sheet"}', 14),
+			{ pages: [11, 12], summary: "Appendix formula sheet" },
 		);
-		assert.equal(res.method, "scanned-fallback");
-		assert.deepEqual(res.pages, [8, 9, 10]);
+		assert.deepEqual(
+			parseAiLocatedPages("```json\n{\"formulaPages\": [1, 2]}\n```", 10),
+			{ pages: [1, 2] },
+		);
+		assert.deepEqual(
+			parseAiLocatedPages("Here are the pages:\n{\"pages\": [\"7\", 8], \"summary\": \"Laplace table\"}", 10),
+			{ pages: [7, 8], summary: "Laplace table" },
+		);
+	});
+
+	it("accepts empty formulaPages when a PDF has no formula sheet", () => {
+		assert.deepEqual(
+			parseAiLocatedPages('{"formulaPages": [], "summary": "Questions only"}', 8),
+			{ pages: [], summary: "Questions only" },
+		);
+	});
+
+	it("falls back to bare integer array and throws on garbage", () => {
+		assert.deepEqual(parseAiLocatedPages("[3, 4]", 6), { pages: [3, 4] });
+		assert.throws(() => parseAiLocatedPages("no numbers or json here", 6));
 	});
 });
 

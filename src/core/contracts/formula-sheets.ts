@@ -71,188 +71,76 @@ export function toFormulaSheetSummary(sheet: FormulaSheet): FormulaSheetSummary 
 }
 
 export const MAX_PDF_IMPORT_PAGES = 12;
+export const MAX_AI_SCAN_PDF_PAGES = 60;
 
-export interface PdfPageTextSample {
-	/** 1-based page number. */
-	page: number;
-	text: string;
-}
+export type FormulaDetectionMethod = "ai-vision" | "manual";
 
-export type FormulaDetectionMethod = "standalone" | "heading" | "heuristic" | "scanned-fallback" | "manual";
-
-export interface FormulaPageDetectionResult {
+export interface AiLocatedPagesResult {
 	pages: number[];
-	method: Exclude<FormulaDetectionMethod, "manual">;
-	reason: string;
+	summary?: string;
 }
 
 export function isAutoPageSpec(spec: string | undefined | null): boolean {
 	const trimmed = (spec ?? "").trim().toLowerCase();
-	return trimmed === "" || trimmed === "auto" || trimmed === "自动" || trimmed === "自动识别";
-}
-
-const FORMULA_HEADING_RE = new RegExp(
-	[
-		"\\bformula\\s*sheet\\b",
-		"\\bformulae(\\s*sheet)?\\b",
-		"\\buseful\\s+formula[es]?\\b",
-		"\\breference\\s+formula[es]?\\b",
-		"\\bequation\\s*sheet\\b",
-		"\\bequations?\\s+and\\s+constants?\\b",
-		"\\bphysical\\s+constants?\\b",
-		"\\btable\\s+of\\s+(?:laplace|fourier|z[-\\s]?transforms?|integrals?|derivatives?|distributions?|identities)\\b",
-		"\\bstandard\\s+normal\\s+(?:distribution\\s+)?table\\b",
-		"\\bstatistical\\s+tables?\\b",
-		"公式表",
-		"常用公式",
-		"参考公式",
-		"公式栏",
-		"常用变换表",
-		"拉普拉斯变换表",
-		"傅里叶变换表",
-		"Z\\s*变换表",
-		"标准正态分布表",
-		"常用积分表",
-		"常用物理常数",
-		"数学用表",
-		"附表\\s*[一二三四五六七八九十0-9：:]",
-	].join("|"),
-	"i",
-);
-
-const EXAM_QUESTION_RE = new RegExp(
-	[
-		"(?:^|\\n)\\s*(?:question|problem)\\s+\\d+",
-		"(?:^|\\n)\\s*(?:section|part)\\s+[a-z0-9]+\\b",
-		"\\[\\s*\\d+\\s*(?:marks?|pts?|points?)\\s*\\]",
-		"\\(\\s*\\d+\\s*(?:marks?|pts?|points?)\\s*\\)",
-		"answer\\s+all\\s+questions",
-		"(?:^|\\n)\\s*[一二三四五六七八九十]+\\s*[、.]\\s*(?:选择|填空|判断|简答|计算|证明|综合|解答)",
-		"(?:选择题|填空题|计算题|证明题|解答题|简答题)",
-		"（\\s*(?:本大题)?共?\\s*\\d+\\s*分\\s*）",
-		"\\(\\s*\\d+\\s*分\\s*\\)",
-	].join("|"),
-	"im",
-);
-
-const MATH_CHAR_RE = /[∫∑∏√∂∇∞≈≠≤≥±×÷∈∉⊂⊃∪∩∧∨¬∀∃∅α-ωΑ-Ω=]/g;
-
-function mathSignalScore(text: string): number {
-	const trimmed = text.trim();
-	if (trimmed.length < 25) return 0;
-	const mathHits = (trimmed.match(MATH_CHAR_RE) ?? []).length;
-	const eqHits = (trimmed.match(/=/g) ?? []).length;
-	const density = mathHits / Math.max(trimmed.length, 1);
-	const questionHits = (trimmed.match(new RegExp(EXAM_QUESTION_RE.source, "gim")) ?? []).length;
-	const promptVerbs = (trimmed.match(/\b(calculate|prove\s+that|find\s+the|determine|show\s+that|evaluate|explain\s+why)\b|(?:求|证明|试计算|已知|设)/gi) ?? []).length;
-	return density * 100 + Math.min(eqHits, 25) * 0.6 - questionHits * 6 - promptVerbs * 1.4;
+	return trimmed === "" || trimmed === "auto" || trimmed === "ai" || trimmed === "自动" || trimmed === "自动识别";
 }
 
 /**
- * Automatically detect which page(s) of an exam PDF contain the Official Formula Sheet.
- * Works regardless of whether the formula sheet is at the end, front, middle appendix,
- * or provided as a standalone formula-sheet PDF.
+ * Parse the vision model's JSON response from Stage 1 PDF page triage.
+ * Accepts raw JSON, fenced ```json blocks, or an embedded JSON object with `formulaPages`.
  */
-export function detectFormulaSheetPages(pages: readonly PdfPageTextSample[]): FormulaPageDetectionResult {
-	const sorted = [...pages].sort((a, b) => a.page - b.page);
-	const total = sorted.length;
-	if (total === 0) {
-		return { pages: [], method: "scanned-fallback", reason: "PDF has no readable pages." };
-	}
+export function parseAiLocatedPages(rawText: string, totalPages: number): AiLocatedPagesResult {
+	const trimmed = rawText.trim();
+	const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
+	const candidate = fenced ? fenced[1]!.trim() : trimmed;
+	const jsonSlice = candidate.startsWith("{")
+		? candidate
+		: (() => {
+				const start = candidate.indexOf("{");
+				const end = candidate.lastIndexOf("}");
+				return start >= 0 && end > start ? candidate.slice(start, end + 1) : candidate;
+			})();
 
-	const headingHits = new Set<number>();
-	const questionHits = new Set<number>();
-	for (const sample of sorted) {
-		const head = sample.text.slice(0, 1200);
-		if (FORMULA_HEADING_RE.test(head) || FORMULA_HEADING_RE.test(sample.text)) {
-			headingHits.add(sample.page);
-		}
-		if (EXAM_QUESTION_RE.test(sample.text)) {
-			questionHits.add(sample.page);
-		}
-	}
-
-	const anchorPages = sorted
-		.filter((s) => {
-			if (!headingHits.has(s.page)) return false;
-			if (!questionHits.has(s.page)) return true;
-			return FORMULA_HEADING_RE.test(s.text.slice(0, 250));
-		})
-		.map((s) => s.page);
-
-	if (anchorPages.length > 0) {
-		const picked = new Set<number>(anchorPages);
-		for (const anchor of anchorPages) {
-			const startIdx = sorted.findIndex((s) => s.page === anchor);
-			for (let i = startIdx + 1; i < sorted.length && picked.size < MAX_PDF_IMPORT_PAGES; i++) {
-				const next = sorted[i]!;
-				if (questionHits.has(next.page) && !headingHits.has(next.page)) break;
-				if (next.text.trim().length < 15 && !headingHits.has(next.page)) break;
-				picked.add(next.page);
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(jsonSlice);
+	} catch {
+		const arrMatch = /\[[\s\d,]*\]/.exec(candidate);
+		if (arrMatch) {
+			try {
+				parsed = { formulaPages: JSON.parse(arrMatch[0]) };
+			} catch {
+				throw new Error("AI page-locator returned unreadable output.");
 			}
+		} else {
+			throw new Error("AI page-locator returned unreadable output.");
 		}
-		const resultPages = [...picked].sort((a, b) => a - b).slice(0, MAX_PDF_IMPORT_PAGES);
-		return {
-			pages: resultPages,
-			method: "heading",
-			reason: `Matched formula-sheet heading on P.${resultPages.join(", ")}`,
-		};
 	}
 
-	const meanTextLen = sorted.reduce((sum, s) => sum + s.text.trim().length, 0) / total;
-	if (total <= 4 && questionHits.size === 0) {
-		const all = sorted.map((s) => s.page);
-		return {
-			pages: all,
-			method: meanTextLen < 40 ? "scanned-fallback" : "standalone",
-			reason: meanTextLen < 40
-				? `Scanned short PDF (${total} page${total > 1 ? "s" : ""}); imported all pages`
-				: `Standalone formula sheet PDF (${total} page${total > 1 ? "s" : ""})`,
-		};
+	if (Array.isArray(parsed)) {
+		parsed = { formulaPages: parsed };
+	}
+	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+		throw new Error("AI page-locator output must be a JSON object.");
+	}
+	const record = parsed as Record<string, unknown>;
+	const rawPages = Array.isArray(record.formulaPages)
+		? record.formulaPages
+		: Array.isArray(record.pages)
+			? record.pages
+			: [];
+
+	const valid = new Set<number>();
+	for (const entry of rawPages) {
+		const n = typeof entry === "number" ? entry : typeof entry === "string" ? Number(entry.trim()) : NaN;
+		if (Number.isInteger(n) && n >= 1 && n <= totalPages) {
+			valid.add(n);
+		}
 	}
 
-	if (meanTextLen < 40) {
-		const count = Math.min(3, total);
-		const trailing = sorted.slice(total - count).map((s) => s.page);
-		return {
-			pages: trailing,
-			method: "scanned-fallback",
-			reason: `Scanned PDF without text layer; imported trailing ${count} pages (P.${trailing.join(", ")})`,
-		};
-	}
-
-	const scored = sorted.map((s) => ({ page: s.page, score: mathSignalScore(s.text), hasQ: questionHits.has(s.page) }));
-	const candidates = scored.filter((s) => !s.hasQ && s.score >= 8.5);
-	if (candidates.length > 0 && candidates.length <= MAX_PDF_IMPORT_PAGES) {
-		const resultPages = candidates.map((c) => c.page);
-		return {
-			pages: resultPages,
-			method: "heuristic",
-			reason: `Detected high formula density on P.${resultPages.join(", ")}`,
-		};
-	}
-
-	const trailingNonQ: number[] = [];
-	for (let i = sorted.length - 1; i >= 0 && trailingNonQ.length < 4; i--) {
-		const s = sorted[i]!;
-		if (questionHits.has(s.page)) break;
-		if (s.text.trim().length >= 20) trailingNonQ.unshift(s.page);
-	}
-	if (trailingNonQ.length > 0) {
-		return {
-			pages: trailingNonQ,
-			method: "heuristic",
-			reason: `Detected trailing appendix pages P.${trailingNonQ.join(", ")}`,
-		};
-	}
-
-	const count = Math.min(2, total);
-	const fallback = sorted.slice(total - count).map((s) => s.page);
-	return {
-		pages: fallback,
-		method: "scanned-fallback",
-		reason: `No explicit formula-sheet heading found; defaulted to trailing ${count} pages (P.${fallback.join(", ")})`,
-	};
+	const pages = [...valid].sort((a, b) => a - b).slice(0, MAX_PDF_IMPORT_PAGES);
+	const summary = typeof record.summary === "string" && record.summary.trim() ? record.summary.trim() : undefined;
+	return { pages, ...(summary ? { summary } : {}) };
 }
 
 /**

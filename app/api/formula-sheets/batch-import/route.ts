@@ -118,6 +118,16 @@ export async function POST(req: Request) {
 			if (isPdf) {
 				try {
 					const rendered = await renderFormulaPdfPages(bytes, pageSpec, req.signal);
+					if (rendered.pages.length === 0) {
+						results.push({
+							filename: file.name,
+							addedPages: 0,
+							totalPages: rendered.totalPages,
+							selectedPages: [],
+							detectionReason: `${rendered.detectionReason} (skipped)`,
+						});
+						continue;
+					}
 					let sheet = formulaSheetStore.createSheet({
 						title: titleFromFilename(file.name),
 						course: course || undefined,

@@ -199,7 +199,7 @@ export function FormulaSheetManagerDialog({
 		setUploading(true);
 		setError(null);
 		setImportReport([]);
-		setStatus(`Scanning ${list.length} file(s) and auto-detecting formula sheet pages…`);
+		setStatus(`AI is visually reading ${list.length} file(s) to locate formula sheet pages…`);
 		try {
 			const form = new FormData();
 			form.set("mode", batchMode);
@@ -277,7 +277,7 @@ export function FormulaSheetManagerDialog({
 		setUploading(true);
 		setError(null);
 		setImportReport([]);
-		setStatus(`Scanning ${list.length} file(s) and auto-detecting formula pages…`);
+		setStatus(`AI is visually reading ${list.length} file(s) to locate formula sheet pages…`);
 		try {
 			const form = new FormData();
 			if (showManualPages && manualPageSpec.trim()) form.set("pageSpec", manualPageSpec.trim());
@@ -297,7 +297,11 @@ export function FormulaSheetManagerDialog({
 			setSheet(data.sheet);
 			notifyFormulaSheetsChanged(data.sheet.id);
 			await loadList(data.sheet.id);
-			setStatus(`Auto-detected and imported ${data.addedCount ?? 0} page(s). Click "Transcribe with AI" to convert to Markdown+LaTeX.`);
+			setStatus(
+				(data.addedCount ?? 0) > 0
+					? `AI located and imported ${data.addedCount} formula page(s). Click "Transcribe with AI" to convert to Markdown+LaTeX.`
+					: "AI scanned all pages and found no formula sheet pages (use Page override to force specific pages).",
+			);
 		} catch (e) {
 			setError(e instanceof Error ? e.message : "Import failed");
 			setStatus(null);
@@ -384,7 +388,7 @@ export function FormulaSheetManagerDialog({
 					<div>
 						<h2 className="text-sm font-semibold">Exam Formula Sheet Library</h2>
 						<p className="text-xs text-muted-foreground">
-							Drop or batch-select past exam PDFs & screenshots — formula sheet pages are detected automatically (no manual page ranges required)
+							Drop or batch-select exam PDFs & screenshots — AI visually reads every PDF page to locate and transcribe formula sheets verbatim
 						</p>
 					</div>
 				</div>
@@ -615,7 +619,7 @@ export function FormulaSheetManagerDialog({
 											onClick={() => mixedInputRef.current?.click()}
 										>
 											{uploading ? (
-												<><Loader2 className="mr-1 size-3.5 animate-spin" />Detecting…</>
+												<><Loader2 className="mr-1 size-3.5 animate-spin" />AI reading…</>
 											) : (
 												<><Upload className="mr-1 size-3.5" />Add PDFs / Images</>
 											)}
