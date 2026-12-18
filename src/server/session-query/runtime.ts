@@ -10,7 +10,15 @@ export interface SessionSqlSetup {
 }
 export type SessionSqlBatch = Readonly<Record<string, readonly (readonly (string | number | null)[])[]>>;
 
-export type SavedEvidence = SessionEvidence & { id: string; title: string; kind: "teach" | "practice"; createdAt: string; updatedAt: string };
+export type SavedEvidence = SessionEvidence & {
+	id: string;
+	title: string;
+	kind: "teach" | "practice";
+	createdAt: string;
+	updatedAt: string;
+	folderId?: string | null;
+	folderPath?: string | null;
+};
 
 type WorkerReply<Result> = { type: "ready" | "limit" } | { type: "result"; result: Result } | { type: "error"; error: string };
 type Initialize = { type: "initialize"; sql: string; setup: SessionSqlSetup } | { type: "initialize_grep"; input: SessionGrepInput };

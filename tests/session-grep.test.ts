@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -6,12 +7,13 @@ import test from "node:test";
 import type { ChatRecord } from "../src/core/contracts/chat.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
 import type { SessionGrepHit } from "../src/core/session-evidence.ts";
+import type { SourceOrganization } from "../src/core/source-organization.ts";
 import { createGrepSessionsTool } from "../src/agent/tools/grep-sessions.ts";
 import { cuedCheck, legacyRecall, incompleteChecks, dismissedPractice, pluginCheck, pluginPractice } from "./helpers/session-query-fixtures.ts";
 
 const data = await mkdtemp(path.join(tmpdir(), "lh-session-grep-"));
 process.env.LH_DATA_DIR = data;
-const { grepSavedSessions: grep, querySavedSessions: sql } = await import("../src/server/session-query/evidence.ts");
+const { createSessionMemory, grepSavedSessions: grep, querySavedSessions: sql } = await import("../src/server/session-query/evidence.ts");
 test.after(() => rm(data, { recursive: true, force: true }));
 const chats = path.join(data, "chats");
 await mkdir(chats);
@@ -151,4 +153,192 @@ test("limits keep stable first hits, distinguish caps from exact exhaustion, and
 		assert.deepEqual(bytes.coverage, { sessions: 1, skipped: 0, complete: false, scanFinished: false });
 		assert.ok(Buffer.byteLength(JSON.stringify(bytes)) <= 32 * 1024);
 	} finally { for (const record of [later, earlier, bulky]) await rm(path.join(chats, `${record.id}.json`)); }
+});
+
+test("grep_sessions tool documents folder filtering and hit folder_path metadata", () => {
+	assert.ok("folder" in tool.parameters.properties);
+	assert.match(tool.description, /`folder`/);
+	assert.match(tool.description, /`folder_path`/);
+});
+
+test("folder filter matches exact folder_id and NFC case-insensitive segment-boundary paths, pre-filtering excluded chats before file open", async (t) => {
+	const marker = "folder-filter-sentinel";
+	const bioRoot = { ...first, id: "fld_bio_root", title: "Bio Root", messages: [user(0, `${marker} root`)] };
+	const bioAco = { ...first, id: "fld_bio_aco", title: "Bio Acoustics", messages: [user(0, `${marker} acoustics`)] };
+	const bio2 = { ...first, id: "fld_bio_two", title: "Biophysics II", messages: [user(0, `${marker} two`)] };
+	const biology = { ...first, id: "fld_biology", title: "Biology", messages: [user(0, `${marker} biology`)] };
+	const cafe = { ...first, id: "fld_cafe", title: "Cafe Notes", messages: [user(0, `${marker} cafe`)] };
+	const unfiled = { ...first, id: "fld_unfiled", title: "Unfiled", messages: [user(0, `${marker} unfiled`)] };
+	const created = [bioRoot, bioAco, bio2, biology, cafe, unfiled];
+	for (const record of created) await save(record);
+	const corruptInBiology = path.join(chats, "fld_biology_corrupt.json");
+	await writeFile(corruptInBiology, "{not-valid-json");
+
+	const org: SourceOrganization = {
+		version: 1,
+		folders: [
+			{ id: "f_bio", name: "Biophysics", parentId: null, createdAt: "2026-09-01T00:00:00Z" },
+			{ id: "f_aco", name: "Acoustics", parentId: "f_bio", createdAt: "2026-09-02T00:00:00Z" },
+			{ id: "f_bio2", name: "Biophysics II", parentId: null, createdAt: "2026-09-03T00:00:00Z" },
+			{ id: "f_biol", name: "Biology", parentId: null, createdAt: "2026-09-04T00:00:00Z" },
+			{ id: "f_cafe", name: "Caf\u00e9", parentId: null, createdAt: "2026-09-05T00:00:00Z" },
+			{ id: "f_cafe_sub", name: "Notes", parentId: "f_cafe", createdAt: "2026-09-06T00:00:00Z" },
+		],
+		placements: {
+			[bioRoot.id]: { folderId: "f_bio" },
+			[bioAco.id]: { folderId: "f_aco" },
+			[bio2.id]: { folderId: "f_bio2" },
+			[biology.id]: { folderId: "f_biol" },
+			fld_biology_corrupt: { folderId: "f_biol" },
+			[cafe.id]: { folderId: "f_cafe_sub" },
+		},
+	};
+	const memory = createSessionMemory({ sourceOrganizationStore: { read: () => org } });
+
+	try {
+		// Segment-boundary prefix: "Biophysics" includes "Biophysics" and "Biophysics/Acoustics", excludes "Biophysics II" and "Biology"
+		// Pre-filtering excludes chat_000_bad.json and fld_biology_corrupt.json -> skipped: 0, complete: true!
+		const biophysics = await memory.grep({ pattern: marker, folder: "Biophysics" });
+		assert.deepEqual(
+			biophysics.hits.map(h => [h.session_id, h.folder_path]),
+			[[bioAco.id, "Biophysics/Acoustics"], [bioRoot.id, "Biophysics"]],
+		);
+		assert.deepEqual(biophysics.coverage, { sessions: 2, skipped: 0, complete: true, scanFinished: true });
+
+		// Segment boundary: "Bio" must NOT match "Biology" or "Biophysics"
+		const shortPrefix = await memory.grep({ pattern: marker, folder: "Bio" });
+		assert.deepEqual(shortPrefix.hits, []);
+		assert.deepEqual(shortPrefix.coverage, { sessions: 0, skipped: 0, complete: true, scanFinished: true });
+
+		// Exact folder_id match
+		const exactId = await memory.grep({ pattern: marker, folder: "f_aco" });
+		assert.deepEqual(exactId.hits.map(h => [h.session_id, h.folder_path]), [[bioAco.id, "Biophysics/Acoustics"]]);
+		assert.deepEqual(exactId.coverage, { sessions: 1, skipped: 0, complete: true, scanFinished: true });
+
+		// NFC + case-insensitive prefix match (NFD query against NFC folder)
+		const nfc = await memory.grep({ pattern: marker, folder: "CAFE\u0301" });
+		assert.deepEqual(nfc.hits.map(h => [h.session_id, h.folder_path]), [[cafe.id, "Caf\u00e9/Notes"]]);
+		assert.deepEqual(nfc.coverage, { sessions: 1, skipped: 0, complete: true, scanFinished: true });
+
+		// Corrupt file INSIDE the matched folder is honestly reported as skipped
+		const inBiology = await memory.grep({ pattern: marker, folder: "Biology" });
+		assert.deepEqual(inBiology.hits.map(h => h.session_id), [biology.id]);
+		assert.deepEqual(inBiology.coverage, { sessions: 1, skipped: 1, complete: false, scanFinished: true });
+
+		// Non-empty intersection: folder + session_id match
+		const intersectMatch = await memory.grep({ pattern: marker, folder: "Biophysics", session_id: bioAco.id });
+		assert.deepEqual(intersectMatch.hits.map(h => [h.session_id, h.folder_path]), [[bioAco.id, "Biophysics/Acoustics"]]);
+		assert.deepEqual(intersectMatch.coverage, { sessions: 1, skipped: 0, complete: true, scanFinished: true });
+
+		// Empty intersection: folder + session_id mismatch -> 0 file opens, skipped: 0, complete: true
+		const openSpy = t.mock.method(fs.promises, "open");
+		const opendirSpy = t.mock.method(fs.promises, "opendir");
+		const emptyIntersect = await memory.grep({ pattern: marker, folder: "Biophysics", session_id: biology.id });
+		assert.equal(openSpy.mock.callCount(), 0, "empty folder + session_id intersection must open 0 files");
+		assert.equal(opendirSpy.mock.callCount(), 0, "empty folder + session_id intersection must not enumerate chats dir");
+		assert.deepEqual(emptyIntersect.hits, []);
+		assert.deepEqual(emptyIntersect.coverage, { sessions: 0, skipped: 0, complete: true, scanFinished: true });
+		assert.deepEqual(emptyIntersect.truncated, { hits: false, excerpts: false, bytes: false });
+
+		// Unfiled session hit omits folder_path
+		const unfiledHit = await memory.grep({ pattern: marker, session_id: unfiled.id });
+		assert.equal(unfiledHit.hits.length, 1);
+		assert.equal(unfiledHit.hits[0]?.folder_path, undefined);
+		assert.equal("folder_path" in unfiledHit.hits[0]!, false);
+	} finally {
+		for (const record of created) await rm(path.join(chats, `${record.id}.json`), { force: true });
+		await rm(corruptInBiology, { force: true });
+	}
+});
+
+test("prioritizeIds orders same-root-folder sessions ahead of other sessions in 2 deterministic tiers", async () => {
+	const marker = "two-tier-priority-sentinel";
+	const other = { ...first, id: "prio_a_other", title: "Other Subject", messages: [user(0, `${marker} other`)] };
+	const unfiled = { ...first, id: "prio_b_unfiled", title: "Unfiled", messages: [user(0, `${marker} unfiled`)] };
+	const sibling = { ...first, id: "prio_m_sibling", title: "Same Root Sibling", messages: [user(0, `${marker} sibling`)] };
+	const current = { ...first, id: "prio_z_current", title: "Current Chat", messages: [user(0, `${marker} current`)] };
+	const created = [other, unfiled, sibling, current];
+	for (const record of created) await save(record);
+
+	const org: SourceOrganization = {
+		version: 1,
+		folders: [
+			{ id: "f_bio", name: "Biophysics", parentId: null, createdAt: "2026-09-01T00:00:00Z" },
+			{ id: "f_aco", name: "Acoustics", parentId: "f_bio", createdAt: "2026-09-02T00:00:00Z" },
+			{ id: "f_opt", name: "Optics", parentId: "f_bio", createdAt: "2026-09-03T00:00:00Z" },
+			{ id: "f_chem", name: "Chemistry", parentId: null, createdAt: "2026-09-04T00:00:00Z" },
+		],
+		placements: {
+			[current.id]: { folderId: "f_aco" },
+			[sibling.id]: { folderId: "f_opt" },
+			[other.id]: { folderId: "f_chem" },
+		},
+	};
+	try {
+		const prioritized = createSessionMemory({
+			currentChatId: current.id,
+			sourceOrganizationStore: { read: () => org },
+		});
+		const all = await prioritized.grep({ pattern: marker });
+		assert.deepEqual(
+			all.hits.map(h => h.session_id),
+			[sibling.id, current.id, other.id, unfiled.id],
+			"tier 0 = same root folder (id order), tier 1 = rest (id order)",
+		);
+		const capped = await prioritized.grep({ pattern: marker, limit: 2 });
+		assert.deepEqual(capped.hits.map(h => h.session_id), [sibling.id, current.id]);
+		assert.equal(capped.truncated.hits, true);
+
+		// When currentChatId is unfiled, no prioritization applies (pure ID order).
+		const unfiledCurrent = createSessionMemory({
+			currentChatId: unfiled.id,
+			sourceOrganizationStore: { read: () => org },
+		});
+		const plain = await unfiledCurrent.grep({ pattern: marker });
+		assert.deepEqual(plain.hits.map(h => h.session_id), [other.id, unfiled.id, sibling.id, current.id]);
+	} finally {
+		for (const record of created) await rm(path.join(chats, `${record.id}.json`), { force: true });
+	}
+});
+
+test("hit.folder_path is bounded by excerpt() within the 32 KiB limit and corrupt org falls back safely", async (t) => {
+	const marker = "long-folder-path-sentinel";
+	const record = { ...first, id: "fld_long_path", title: "Deeply nested", messages: [user(0, marker)] };
+	await save(record);
+	const longOrg: SourceOrganization = {
+		version: 1,
+		folders: [
+			{ id: "f_top", name: "🙂" + "A".repeat(320), parentId: null, createdAt: "2026-09-01T00:00:00Z" },
+			{ id: "f_sub", name: "B".repeat(320), parentId: "f_top", createdAt: "2026-09-02T00:00:00Z" },
+		],
+		placements: { [record.id]: { folderId: "f_sub" } },
+	};
+	try {
+		const memory = createSessionMemory({ sourceOrganizationStore: { read: () => longOrg } });
+		const res = await memory.grep({ pattern: marker, session_id: record.id });
+		assert.equal(res.hits.length, 1);
+		assert.ok(res.hits[0]!.folder_path);
+		assert.equal(Array.from(res.hits[0]!.folder_path!).length, 500);
+		assert.equal(res.truncated.excerpts, true);
+		assert.ok(Buffer.byteLength(JSON.stringify(res)) <= 32 * 1024);
+
+		// Corrupt source organization store warns and falls back to empty org without throwing
+		const warned = t.mock.method(console, "warn", () => {});
+		const broken = createSessionMemory({
+			currentChatId: record.id,
+			sourceOrganizationStore: { read: () => { throw new Error("corrupt org"); } },
+		});
+		const unfiltered = await broken.grep({ pattern: marker, session_id: record.id });
+		assert.equal(unfiltered.hits.length, 1);
+		assert.equal(unfiltered.hits[0]?.folder_path, undefined);
+
+		const openSpy = t.mock.method(fs.promises, "open");
+		const filtered = await broken.grep({ pattern: marker, folder: "Biophysics" });
+		assert.equal(openSpy.mock.callCount(), 0);
+		assert.deepEqual(filtered.hits, []);
+		assert.deepEqual(filtered.coverage, { sessions: 0, skipped: 0, complete: true, scanFinished: true });
+		assert.equal(warned.mock.callCount(), 2);
+	} finally {
+		await rm(path.join(chats, `${record.id}.json`), { force: true });
+	}
 });
