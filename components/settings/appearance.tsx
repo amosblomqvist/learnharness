@@ -45,6 +45,7 @@ import {
 	type ThemeColors,
 } from "@/src/core";
 import { applyExpandByDefault } from "@/components/disclosure-store";
+import { useNotifyHub } from "@/components/server-events";
 
 /** The resolved, fully-concrete appearance view (delta + factory merged). */
 export function resolveAppearance(delta: AppearanceSettings | undefined) {
@@ -167,6 +168,10 @@ export function AppearanceProvider({
 	/** The active theme the layout resolved (a custom one included). */
 	initialTheme: Theme;
 }) {
+	const hub = useNotifyHub();
+	const changeEpochRef = useRef(0);
+	const settingsReadSeqRef = useRef(0);
+	const themesReadSeqRef = useRef(0);
 	const [delta, setDelta] = useState<AppearanceSettings | undefined>(initialAppearance);
 	const [themes, setThemes] = useState<Theme[]>(() =>
 		initialTheme.builtin ? [...BUILTIN_THEMES] : [...BUILTIN_THEMES, initialTheme],
@@ -240,11 +245,12 @@ export function AppearanceProvider({
 	}, [mode, background]);
 
 	const refreshThemes = useCallback(async () => {
+		const seq = ++themesReadSeqRef.current;
 		try {
 			const res = await fetch("/api/themes");
 			if (!res.ok) return;
 			const body = (await res.json()) as { themes?: Theme[] };
-			if (Array.isArray(body.themes)) setThemes(body.themes);
+			if (seq === themesReadSeqRef.current && Array.isArray(body.themes)) setThemes(body.themes);
 		} catch {
 			/* the presets stay — not worth a crash */
 		}
@@ -258,8 +264,34 @@ export function AppearanceProvider({
 	const onAppearanceChange = useCallback((next: AppearanceSettings | undefined) => {
 		// There is no startup settings GET to race this save: the layout
 		// seeds the record synchronously into the provider's initial state.
+		changeEpochRef.current += 1;
 		setDelta(next);
 	}, []);
+
+	// Reconnect / reload catch-up: re-read custom themes and saved appearance
+	// without rolling back a newer local save or an out-of-order newer read.
+	useEffect(() => {
+		if (!hub) return;
+		let alive = true;
+		const off = hub.onResync(() => {
+			void refreshThemes();
+			const seq = ++settingsReadSeqRef.current;
+			const readEpoch = changeEpochRef.current;
+			fetch("/api/settings")
+				.then((res) => (res.ok ? (res.json() as Promise<{ settings?: { appearance?: AppearanceSettings } | null }>) : null))
+				.then((body) => {
+					if (!alive || !body || seq !== settingsReadSeqRef.current || changeEpochRef.current !== readEpoch) return;
+					setDelta(body.settings?.appearance);
+				})
+				.catch(() => {
+					/* retain last applied appearance on transient disconnect */
+				});
+		});
+		return () => {
+			alive = false;
+			off();
+		};
+	}, [hub, refreshThemes]);
 
 	const value = useMemo(
 		() => ({ appearance, delta, resolvedMode: mode, activeTheme, colors, themes, refreshThemes, onAppearanceChange }),
