@@ -547,16 +547,17 @@ export class PluginFrontendManager {
 				life.pageWindows.set(id, source); this.publish();
 				return Object.freeze({
 					open: (target?: PluginSurfaceTarget) => {
-						if (!this.current(life) || source.signal.aborted) return inert;
+						if (!this.current(life) || source.signal.aborted || life.pageWindows.get(id) !== source) return inert;
 						if (!this.host.openRegisteredPageWindow) throw new Error("No page window host is available");
 						return this.host.openRegisteredPageWindow(source, target);
 					},
 					dispose: () => {
 						if (!this.current(life) || life.pageWindows.get(id) !== source) return;
 						life.pageWindows.delete(id);
-						controller.abort();
-						this.host.prunePageWindowIntents?.((pluginId, windowId) => pluginId !== info.id || windowId !== id);
-						this.publish();
+						// Abort listeners can register and open the same ID synchronously.
+						// Forget only the retired generation's layout, before they run.
+						try { this.host.prunePageWindowIntents?.((pluginId, windowId) => pluginId !== info.id || windowId !== id); }
+						finally { controller.abort(); this.publish(); }
 					},
 				});
 			},

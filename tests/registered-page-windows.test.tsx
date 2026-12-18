@@ -145,6 +145,10 @@ it("persistent pin commits only after a successful move, coexists with the old p
 		assert.deepEqual(f.mounts.map(mount => mount.id).sort(), ["cover", "float", "old"]);
 		assert(f.mounts.every(mount => (mount.input.value || "") === ""));
 		assert.ok(!boundary().body.querySelector("[data-plugin-session-surface]"), "restore never opens a cover in the main body");
+		await act(async () => { f.oldPanel.open(); panel().hide(); f.cover.open(); });
+		assert.equal(panel().getSnapshot().visible, true, "explicit open reveals the restored pin");
+		assert.equal(panel().getSnapshot().entries.find(entry => entry.id === panel().getSnapshot().active)?.identity?.[2], "cover");
+		assert.equal(f.mounts.length, 3, "revealing the restored pin reuses its mount");
 		await act(async () => { panel().setNarrow(true); panel().show(); });
 		assert.equal(panel().region.hidden, true);
 		assert.equal(layout().visible, true, "narrow does not overwrite requested visibility");
@@ -186,6 +190,34 @@ it("restoration waits for activation, and a failed fresh factory is not a ghost 
 		assert.equal(f.mounts.length, 2);
 		assert.equal(panel().getSnapshot().entries.length, 1);
 	} finally { finish(); await f.close(); }
+});
+
+it("disposing a registration keeps a same-ID opening made by its mount's abort listener", async () => {
+	const f = await fixture(new Map());
+	try {
+		const signals: AbortSignal[] = [];
+		let old!: PluginPageWindowRegistration;
+		let oldOpening!: ReturnType<PluginPageWindowRegistration["open"]>;
+		await act(async () => {
+			old = f.ctx.registerPageWindow({ id: "swap", title: "Old", mount(_root, context) {
+				context.signal.addEventListener("abort", () => {
+					const replacement = f.ctx.registerPageWindow({ id: "swap", title: "New", mount(_root, ctx) { signals.push(ctx.signal); } });
+					replacement.open();
+				}, { once: true });
+			} });
+			oldOpening = old.open();
+		});
+		assert.equal(layout().floating?.at(-1)?.id[2], "swap");
+		await act(async () => { old.dispose(); });
+		await act(async () => { old.open().dispose(); oldOpening.dispose(); old.dispose(); });
+		assert.equal(signals.length, 1, "replacement opens during the old mount's synchronous abort");
+		assert.equal(signals[0]?.aborted, false);
+		await f.enter("second"); await f.enter();
+		assert.equal(signals.length, 2, "return remounts the replacement; old disposal must not forget it");
+		assert.equal(signals[0]?.aborted, true);
+		assert.equal(signals[1]?.aborted, false);
+		assert.equal(layout().floating?.at(-1)?.id[2], "swap");
+	} finally { await f.close(); }
 });
 
 it("six legacy cover call shapes stay in the page body and live-only", async () => {

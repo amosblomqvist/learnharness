@@ -321,7 +321,8 @@ Register a factory, not content or an opening. IDs follow the right-panel regist
 syntax; windows and ordinary panels have independent ID namespaces. Titles must be
 nonblank. `presentation` defaults to `floating`; `dockable` defaults to false. `open()`
 synchronously captures the active page and `open(target)` requires the exact live page;
-a repeated call reuses the opening for that registration and page. Registered windows
+a repeated call reuses the opening for that registration and page. Explicitly opening a
+pinned instance, including a restored pin, selects and reveals its tab. Registered windows
 use the same context shape as registered panels, with a fresh mount container and signal
 on each entry. Scope requests/child UI to the signal and return cleanup. Moving the live
 content between float, cover and pinned presentations uses the same rules as ad hoc Pin.

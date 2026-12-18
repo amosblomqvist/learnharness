@@ -345,9 +345,19 @@ try {
 	const near = (a, b) => ["x", "y", "width", "height"].every(key => Math.abs(a[key] - b[key]) <= 1);
 	await action('Open remembered float'); await visible(rememberedFloat);
 	await page.type(rememberedInput, 'not saved');
+	const beforeResize = await page.$eval(rememberedFloat, el => el.getBoundingClientRect().toJSON());
 	const gripRemembered = await page.$eval(`${rememberedFloat} [data-floating-resize="se"]`, el => el.getBoundingClientRect().toJSON());
 	await page.mouse.move(gripRemembered.x + 5, gripRemembered.y + 5); await page.mouse.down();
 	await page.mouse.move(gripRemembered.x + 48, gripRemembered.y + 42, { steps: 4 }); await page.mouse.up();
+	// Pointer-up can commit the final frame before React paints that same frame.
+	await page.waitForFunction((selector, session, before) => {
+		const rect = document.querySelector(selector)?.getBoundingClientRect();
+		const layout = JSON.parse(localStorage.getItem('lh:right-panel-layout') ?? 'null')?.views
+			.find(view => view.key[0] === 'session' && view.key[1] === session)?.layout;
+		const frame = layout?.floating?.find(entry => entry.id.at(-1) === 'remembered-float')?.frame;
+		return rect && frame && rect.width > before.width && rect.height > before.height &&
+			['x', 'y', 'width', 'height'].every(key => Math.abs(rect[key] - frame[key]) <= 1);
+	}, {}, rememberedFloat, chat, beforeResize);
 	const savedFrame = await page.$eval(rememberedFloat, el => el.getBoundingClientRect().toJSON());
 	await gotoChat(); await visible(rememberedFloat);
 	assert.ok(near(savedFrame, await page.$eval(rememberedFloat, el => el.getBoundingClientRect().toJSON())), 'registered float returns at saved frame');
@@ -393,6 +403,8 @@ try {
 	assert.ok(await page.evaluate(() => window.__savedWidget.signal.aborted));
 	await page.setUserAgent(await browser.userAgent());
 	await gotoChat(); await visible('[data-testid="plan-chip"]');
+	// The server-rendered trigger can paint before hydrated handlers are ready.
+	await page.waitForFunction(() => window.__lhPluginWindow?.manager.getSnapshot().loading === false);
 	await click('[data-testid="side-conversation-button"]'); await visible(nativeFloat);
 	await page.type(helper, "Retained native draft");
 	const start = await page.$eval(nativeFloat, elem => elem.getBoundingClientRect().toJSON());

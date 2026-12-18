@@ -257,9 +257,10 @@ export interface PluginRegisteredPageWindow {
 	mount(container: HTMLElement, context: PluginSidePanelContext): void | PluginCleanup | Promise<void | PluginCleanup>;
 }
 export interface PluginPageWindowRegistration {
-	/** Open once per registration and live page. Omit the target to capture
-	 * the current page synchronously. An expired explicit target throws.
-	 * The returned handle closes and forgets this opening only. */
+	/** Open once per registration and live page. An explicit open selects and
+	 * reveals the tab if the opening is pinned, including a restored pin.
+	 * Omit the target to capture the current page synchronously. An expired
+	 * explicit target throws. The handle closes and forgets this opening only. */
 	open(target?: import("./plugin-ui.ts").PluginSurfaceTarget): { dispose(): void };
 	/** Unregister, abort live mounts and forget this window on all pages. */
 	dispose(): void;

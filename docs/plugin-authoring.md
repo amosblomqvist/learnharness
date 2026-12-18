@@ -990,7 +990,8 @@ const opening = outline.open();
 
 Registration itself opens nothing. `open()` captures the current page synchronously;
 `open(surfaceTarget)` requires the exact live target. Reopening on the same live page
-reuses the instance. `presentation` defaults to `"floating"`; `"surface"` starts as a
+reuses the instance. Explicitly opening a pinned instance, including a restored pin,
+selects and reveals its tab. `presentation` defaults to `"floating"`; `"surface"` starts as a
 full-page cover with a Pin control only if `dockable: true` and a matching right panel
 is available. A cover that was left pinned returns pinned and Unpin brings back the
 cover. An unpinned cover does not reopen. A floating window returns at the saved
