@@ -3,6 +3,7 @@ import type { Static, TSchema } from "typebox";
 import type { PluginCleanup } from "./plugins.ts";
 import type { PluginBadgeProps } from "./plugin-ui.ts";
 import type { LhMessage } from "./native-messages.ts";
+import { problemOwnerIndex } from "./problem-call-owner.ts";
 import { preparePluginProblemSubmissionImages, type PluginProblemSubmissionImages } from "./plugin-submissions.ts";
 import {
   clonePluginQuestionJson, freezePluginQuestionValue, preparePluginQuestionType, preparePluginQuestionSchema, createPluginQuestionParameters,
@@ -250,7 +251,7 @@ export function pluginProblemById(messages: readonly LhMessage[], problemId: str
  * Pose ACKs persist in practice, so no second annotation/stream-ledger protocol is needed.
  */
 export function pluginProblemForCall(messages: readonly LhMessage[], occurrence: PluginQuestionOccurrence): PluginProblemSnapshot | null {
-  const mi = messages.findIndex(message => message.id === occurrence.messageId && message.role === "assistant");
+  const mi = problemOwnerIndex(messages, occurrence.messageId);
   if (mi < 0) return null;
   const owner = messages[mi] as { content: { type: string; id?: string; name?: string }[] };
   const call = owner.content[occurrence.contentIndex];
