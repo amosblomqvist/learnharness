@@ -1,6 +1,7 @@
 "use client";
 
 import { OverlayScrollArea } from "@/components/overlay-scroll";
+import { composingQuestionKey } from "@/components/plugin-question-keys";
 import { TranscriptChevron, TranscriptSummary } from "@/components/transcript-entry";
 import { useMemo, useState, type KeyboardEvent } from "react";
 import type { ArtifactPartProps, LhViewPart } from "@/src/core";
@@ -66,7 +67,7 @@ export function ToolCallCard({ part }: ArtifactPartProps) {
  * the summary and open payloads; Up/Down in a payload scroll it natively.
  * READ retains its existing Up/Down path from the summary to its previews. */
 function toolTraceKey(event: KeyboardEvent<HTMLDetailsElement>, hasReadImage: boolean) {
-	if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+	if (event.defaultPrevented || composingQuestionKey(event) || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
 	const details = event.currentTarget;
 	const summary = details.querySelector("summary");
 	if (!summary) return;

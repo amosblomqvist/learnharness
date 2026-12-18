@@ -800,8 +800,22 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await keyboardFocus(read);
 				await toggle(read, "Enter");
 				assert.ok(await page.$(check), "keyboard-focused READ should not reveal a waiting check");
+				const assertImeUnclaimed = async (selector, key) => {
+					for (const [isComposing, keyCode] of [[true, 0], [false, 229]]) {
+						const result = await page.$eval(selector, (node, { key, isComposing, keyCode }) => {
+							const event = new KeyboardEvent("keydown", { key, isComposing, bubbles: true, cancelable: true });
+							Object.defineProperty(event, "keyCode", { value: keyCode });
+							node.dispatchEvent(event);
+							return { focusPreserved: node === document.activeElement, prevented: event.defaultPrevented };
+						}, { key, isComposing, keyCode });
+						assert.deepEqual(result, { focusPreserved: true, prevented: false }, `${key} should not claim a composing key (${isComposing}, ${keyCode})`);
+					}
+				};
+				const readInput = '[data-tool="read"] [aria-label="Tool input"]';
+				await assertImeUnclaimed(read, "ArrowRight");
 				await page.keyboard.press("ArrowRight");
-				assert.equal(await page.$eval('[data-tool="read"] [aria-label="Tool input"]', node => node === document.activeElement && node.matches(":focus-visible")), true);
+				assert.equal(await page.$eval(readInput, node => node === document.activeElement && node.matches(":focus-visible")), true);
+				await assertImeUnclaimed(readInput, "ArrowLeft");
 				assert.ok(await page.$(check), "entering the payload should leave the waiting check alone");
 				await page.keyboard.press("Enter");
 				assert.ok(await page.$(check), "a focused payload must not reveal a waiting check");
