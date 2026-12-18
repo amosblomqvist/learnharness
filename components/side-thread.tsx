@@ -187,7 +187,7 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 	);
 }
 
-function anchorPlacement(anchor: SideThreadAnchor, page: HTMLElement | null, composer: () => HTMLElement | null, dockAnchor?: () => HTMLElement | null): Pick<Parameters<typeof placeSideThread>[0], "kind" | "rect"> {
+function anchorPlacement(anchor: SideThreadAnchor, composer: () => HTMLElement | null, dockAnchor?: () => HTMLElement | null): Pick<Parameters<typeof placeSideThread>[0], "kind" | "rect"> {
 	if (anchor.kind === "range") {
 		const lines = Array.from(anchor.range.getClientRects()).filter((rect) => rect.width || rect.height);
 		if (lines.length) return { kind: "rect", rect: lines.at(-1)! };
@@ -196,13 +196,6 @@ function anchorPlacement(anchor: SideThreadAnchor, page: HTMLElement | null, com
 	const element = anchor.kind === "element" ? anchor.element : input?.closest('[data-testid="composer"]')?.parentElement ?? input;
 	const kind = anchor.kind === "composer" ? "composer" : "rect";
 	if (element?.isConnected) return { kind, rect: element.getBoundingClientRect() };
-	// A later streamed passage can replace the entry while the question is open.
-	// Retained pages may have the same segment ID, so stay in this transcript.
-	const segment = anchor.kind === "element" && anchor.element.dataset.sideSegmentId;
-	if (segment && page) {
-		const replacement = [...page.querySelectorAll<HTMLElement>("[data-session-find-root] [data-side-segment-id]")].find(button => button.dataset.sideSegmentId === segment);
-		if (replacement) return { kind, rect: replacement.getBoundingClientRect() };
-	}
 	const dock = kind === "composer" ? dockAnchor?.() : null;
 	if (dock?.isConnected) return { kind: "dock", rect: dock.getBoundingClientRect() };
 	return { kind, rect: new DOMRect(Math.max(8, window.innerWidth - 440), 80, 400, 0) };
@@ -259,7 +252,7 @@ export function SideThreadPopover({ state, chatId, composer, dockAnchor, ...hand
 		const content = box.firstElementChild as HTMLElement | null;
 		const scroller = box.querySelector<HTMLElement>("[data-side-scroll]");
 		const natural = (content?.scrollHeight ?? 0) + (scroller ? scroller.scrollHeight - scroller.clientHeight : 0);
-		const next = placeSideThread({ ...anchorPlacement(anchor, box.parentElement, composer, dockAnchor), viewport, contentHeight: natural + 26 });
+		const next = placeSideThread({ ...anchorPlacement(anchor, composer, dockAnchor), viewport, contentHeight: natural + 26 });
 		const { left, width, top, bottom } = next.style;
 		setPlacement(previous => previous?.maxHeight === next.maxHeight && previous.style.left === left && previous.style.width === width
 			&& previous.style.top === top && previous.style.bottom === bottom ? previous : next);

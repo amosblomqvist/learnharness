@@ -7,7 +7,23 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { randomHex, serializeCitation, sideSegmentId, type LhMessage, type TextSelector, type SideChatMessage, type SideChatThread } from "@/src/core";
 import { useServerEvent, useServerResync } from "./server-events";
 
-export type SideThreadAnchor = { kind: "range"; range: Range } | { kind: "element"; element: HTMLElement } | { kind: "composer" };
+export type SideThreadAnchor = { kind: "range"; range: Range } | { kind: "element"; element: HTMLElement | null } | { kind: "composer" };
+/** A streamed passage can replace this button. Keep its identity local to
+ * the originating transcript; positioning still belongs to the popover. */
+export function sideEntryAnchor(button: HTMLElement): Extract<SideThreadAnchor, { kind: "element" }> {
+	const transcript = button.closest("[data-session-find-root]");
+	const segment = button.dataset.sideSegmentId;
+	let current: HTMLElement | null = button;
+	return { kind: "element", get element() {
+		if (!segment || !transcript?.isConnected) return null;
+		const isCurrentEntry = (entry: HTMLElement) => entry.dataset.sideSegmentId === segment && entry.closest("[data-session-find-root]") === transcript;
+		if (!current || !isCurrentEntry(current)) {
+			current = [...transcript.querySelectorAll<HTMLElement>("[data-side-segment-id]")].find(isCurrentEntry) ?? null;
+		}
+		return current;
+	} };
+}
+
 export interface SidePassage { text: string; sourceMessageId: string; selector?: Omit<TextSelector, "text"> }
 export interface SideThreadOpenArgs {
 	anchor: SideThreadAnchor;

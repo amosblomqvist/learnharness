@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { sideThreadReducer as reduce, type SideThreadState } from "../components/use-side-thread.ts";
+import { parseHTML } from "linkedom";
+import { sideEntryAnchor, sideThreadReducer as reduce, type SideThreadState } from "../components/use-side-thread.ts";
 import type { SideChatThread } from "../src/core/contracts/chat.ts";
 
 const anchor = { kind: "composer" as const };
@@ -92,4 +93,34 @@ describe("one durable side companion", () => {
 		assert.equal(failed?.answering, false);
 		assert.equal(reduce(failed, { type: "start", threadId: thread.id })?.error, undefined);
 	});
+});
+
+it("resolves a replaced entry only in the transcript that opened the side question", () => {
+	const { document } = parseHTML('<html><body><main data-session-find-root><button data-side-segment-id="same"></button></main><main data-session-find-root><button data-side-segment-id="same"></button></main></body></html>');
+	const [other, button] = [...document.querySelectorAll("button")];
+	const anchor = sideEntryAnchor(button!);
+	assert.equal(anchor.element, button);
+	const next = button!.cloneNode(true) as HTMLButtonElement;
+	button!.replaceWith(next);
+	assert.equal(anchor.element, next);
+	next.remove();
+	assert.ok(other!.isConnected);
+	assert.equal(anchor.element, null, "never substitutes the same segment in a retained page");
+});
+
+it("cannot follow a still-connected button reused for another segment or moved to another transcript", () => {
+	const { document } = parseHTML('<html><body><main data-session-find-root><button data-side-segment-id="A"></button></main><main data-session-find-root></main></body></html>');
+	const [source, other] = [...document.querySelectorAll("main")];
+	const button = source!.querySelector("button")!;
+	const anchor = sideEntryAnchor(button);
+	const replacement = button.cloneNode() as HTMLButtonElement;
+	source!.append(replacement);
+	button.dataset.sideSegmentId = "B";
+	assert.equal(anchor.element, replacement);
+	other!.append(replacement);
+	assert.equal(anchor.element, null);
+	button.dataset.sideSegmentId = "A";
+	assert.equal(anchor.element, button, "recovers if A appears again in its original transcript");
+	source!.remove();
+	assert.equal(anchor.element, null, "a removed transcript is no longer an anchor");
 });
