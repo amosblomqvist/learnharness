@@ -124,10 +124,23 @@ function listDeclarations(value: unknown, key: string): string[] {
 	if (key === "google" && Array.isArray(obj.functionDeclarations)) return obj.functionDeclarations.map((x: Dict) => String(x.name));
 	return Object.values(obj).flatMap(x => listDeclarations(x,key));
 }
+// Only the route's provider prefix is significant. The dot and short length
+// make these values unusable as Google credentials, including in the Vertex mock.
+const offlineGoogleKeys = {
+	initial: "AIza.invalid-fixture-initial",
+	later: "AIza.invalid-fixture-rotated",
+} as const;
+
+test("Google wire fixtures cannot be mistaken for real keys", () => {
+	for (const value of Object.values(offlineGoogleKeys)) {
+		assert.ok(value.startsWith("AIza.") && value.length < 39, "expected a deliberately invalid fixture");
+	}
+});
+
 const specs = [
 	{ provider:"anthropic", model:"claude-sonnet-4-6", env:"ANTHROPIC_API_KEY", initial:"sk-ant-api03-fixture-primary-fake-key", later:"sk-ant-api03-fixture-later-fake-key",
 		host:"api.anthropic.com", path:"/v1/messages", keyHeader:"x-api-key", main:2, response:anthropicSse },
-	{ provider:"google", model:"gemini-2.5-flash", env:"GEMINI_API_KEY", initial:"AIzaSyABCDEFGHIJKLMNOPQRST0123456789abc", later:"AIzaSyABCDEFGHIJKLMNOPQRST0123456789xyz",
+	{ provider:"google", model:"gemini-2.5-flash", env:"GEMINI_API_KEY", ...offlineGoogleKeys,
 		host:"generativelanguage.googleapis.com", path:"/v1beta/models/gemini-2.5-flash:streamGenerateContent", keyHeader:"x-goog-api-key", main:1, response:googleSse },
 ] as const;
 const rateLimit = () => Response.json({type:"error",error:{ type:"rate_limit_error",status:"RESOURCE_EXHAUSTED",code:429,message:"Offline fixture throttle" }},{status:429,headers:{"retry-after":"0"}});
@@ -262,7 +275,7 @@ for (const mode of ["pose", "decline", "429", "rotate key", "rotate tenant", "ro
 for (const mode of ["pose", "decline", "429", "rotate key"] as const) {
 	test("Vertex Express native API-key request stays on the same Google API: " + mode, async t => {
 		const model = "gemini-3-flash-preview";
-		const key = "AIzaSyABCDEFGHIJKLMNOPQRST0123456789abc";
+		const key = offlineGoogleKeys.initial;
 		const endpoint = "https://aiplatform.googleapis.com/v1/publishers/google/models/" + model + ":streamGenerateContent?alt=sse";
 		assert.equal(piModels().getModel("google-vertex", model)?.api, "google-vertex");
 		envSwap(t, "GOOGLE_CLOUD_API_KEY", key);
