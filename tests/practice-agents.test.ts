@@ -308,21 +308,6 @@ describe("persistent practice nudges", () => {
 		assert.match(prompt, /The learner may discard a problem without concluding it/);
 	});
 
-	it("aligns the conclude description with the canonical ack without changing outcomes or the runtime pause mechanism", async () => {
-		const tool = concludeTool(createPracticeGate(ctxOf(activeProblemRecord())));
-		const description = normalizeWhitespace(tool.description);
-		assert.match(description, /records the outcome \+ verdict, reveals the committed solution, and frees the learner's composer/);
-		assert.match(description, /post-conclude plugin bookkeeping.*say your closing words about the learner's work if useful, then END YOUR TURN/);
-		assert.ok(description.includes(CONCLUDE_ACK_TEXT.slice(CONCLUDE_ACK_TEXT.indexOf("The next problem"))));
-		assert.match(description, /Nothing may conclude unless a problem is active/);
-		assert.doesNotMatch(description, /turn CONTINUES|reveal, then pose the next problem/);
-		assert.deepEqual(concludeInputObject.properties.outcome.anyOf.map((outcome) => outcome.const), [
-			"solved", "solvedWithHints", "movedOn", "surrendered", "dismissed",
-		]);
-		const result = await tool.execute("call_persistent_nudges", CONCLUDE_INPUT as never);
-		assert.equal((result.content[0] as { text: string }).text, CONCLUDE_ACK_TEXT);
-		assert.equal(result.terminate, undefined, "closing prose stays possible; the pause remains an instruction, not a new runtime gate");
-	});
 	it("permits post-conclude plugin bookkeeping while still forbidding posing a next problem before go-ahead", () => {
 		const description = normalizeWhitespace(concludeTool(createPracticeGate(ctxOf(activeProblemRecord()))).description);
 		const ack = normalizeWhitespace((concludeResult().content[0] as { text: string }).text);
@@ -339,6 +324,22 @@ describe("persistent practice nudges", () => {
 			assert.match(text, /explicit go-ahead/i, `${label} must require the learner's explicit go-ahead before the next problem`);
 			assert.match(text, /plugin question tool/i, `${label} must forbid posing another problem via problem or plugin question tools`);
 		}
+	});
+
+	it("aligns the conclude description with the canonical ack without changing outcomes or the runtime pause mechanism", async () => {
+		const tool = concludeTool(createPracticeGate(ctxOf(activeProblemRecord())));
+		const description = normalizeWhitespace(tool.description);
+		assert.match(description, /records the outcome \+ verdict, reveals the committed solution, and frees the learner's composer/);
+		assert.match(description, /post-conclude plugin bookkeeping.*say your closing words about the learner's work if useful, then END YOUR TURN/);
+		assert.ok(description.includes(CONCLUDE_ACK_TEXT.slice(CONCLUDE_ACK_TEXT.indexOf("The next problem"))));
+		assert.match(description, /Nothing may conclude unless a problem is active/);
+		assert.doesNotMatch(description, /turn CONTINUES|reveal, then pose the next problem/);
+		assert.deepEqual(concludeInputObject.properties.outcome.anyOf.map((outcome) => outcome.const), [
+			"solved", "solvedWithHints", "movedOn", "surrendered", "dismissed",
+		]);
+		const result = await tool.execute("call_persistent_nudges", CONCLUDE_INPUT as never);
+		assert.equal((result.content[0] as { text: string }).text, CONCLUDE_ACK_TEXT);
+		assert.equal(result.terminate, undefined, "closing prose stays possible; the pause remains an instruction, not a new runtime gate");
 	});
 });
 
