@@ -1124,6 +1124,12 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 	align-items: center;
 }
 
+/* Do not inherit transition-all's animated visibility from a host button.
+   Switching between the stack and the menu must take one paint. */
+.lh-transcript-action-buttons > button {
+	transition-property: color, background-color, border-color, opacity, box-shadow;
+}
+
 /* The original actions stay in their parent (and remain measurable), but
    only the menu trigger can be hit or focused when the stack won't fit. */
 .lh-transcript-action-buttons[data-overflow] {

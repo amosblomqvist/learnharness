@@ -381,6 +381,34 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				const rect = node.getBoundingClientRect();
 				return new DOMRect(rect.x, rect.y - document.querySelector(column).getBoundingClientRect().top, rect.width, rect.height).toJSON();
 			}, columnSelector);
+			const watchRailFrames = selector => page.$eval(selector, button => {
+				const rail = button.closest('.lh-transcript-action-rail');
+				const frames = [];
+				window.railFrames = frames;
+				const record = () => {
+					const trigger = rail.querySelector('[data-transcript-action-trigger]');
+					const ours = Array.from(rail.querySelectorAll('button')).filter(node => getComputedStyle(node).visibility === 'visible');
+					const overfull = ours.length > 1 && button.parentElement.offsetHeight > rail.offsetHeight;
+					const bad = trigger ? ours.length !== 1 || ours[0] !== trigger : !ours.includes(button) || overfull;
+					frames.push({ mode: trigger ? 'menu' : 'direct', bad, visible: ours.map(node => node.getAttribute('aria-label')) });
+					// Check past layout/ResizeObserver, not at the start of rAF
+					// before the browser has delivered that frame's resize.
+					if (window.railFrames === frames) requestAnimationFrame(() => setTimeout(record, 0));
+				};
+				record();
+			});
+			const verifyRailFrames = async (before, after) => {
+				const frames = await page.evaluate(async () => {
+					for (let i = 0; i < 5; i++) await new Promise(resolve => requestAnimationFrame(resolve));
+					const frames = window.railFrames;
+					window.railFrames = undefined;
+					return frames;
+				});
+				assert.equal(frames[0].mode, before);
+				assert.equal(frames.at(-1).mode, after);
+				assert.deepEqual(frames.filter(frame => frame.bad), [], "every sampled frame shows only the active control mode");
+			};
+			const expectFocus = selector => page.waitForFunction(selector => document.querySelector(selector) === document.activeElement, { timeout: 5000 }, selector);
 			const openFixture = async id => {
 				const [response] = await Promise.all([
 					page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }),
@@ -453,25 +481,28 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await page.$eval(columnSelector, column => { column.parentElement.parentElement.scrollTop = 0; });
 				const sideButton = '[data-side-segment-id="prelude"]';
 				const beforeSibling = await measure();
-				await insertAction(sideButton);
+				const transition = await page.$eval(sideButton, node => getComputedStyle(node).transitionProperty);
+				assert.doesNotMatch(transition, /\b(all|visibility)\b/, "a hidden original does not transition visibility");
 				const trigger = actionTrigger(sideButton);
-				await page.waitForSelector(trigger, { visible: true });
+				await page.focus(sideButton);
+				await watchRailFrames(sideButton);
+				await insertAction(sideButton);
+				await expectFocus(trigger);
+				await verifyRailFrames('direct', 'menu');
 				assert.deepEqual(await measure(), beforeSibling, "adding another action leaves transcript and the visible trigger in place");
-				await page.waitForSelector(sideButton, { hidden: true });
-				await page.focus(trigger);
 				await page.keyboard.press("Enter");
 				await page.waitForSelector(menu, { visible: true });
 				await page.waitForFunction(selector => document.querySelector(selector)?.contains(document.activeElement), {}, menu);
 				await page.keyboard.press("Escape");
 				await page.waitForSelector(menu, { hidden: true });
-				assert.ok(await page.$eval(trigger, node => node === document.activeElement));
+				await expectFocus(trigger);
+				await watchRailFrames(sideButton);
 				await page.$eval(speaker, node => node.remove());
-				await page.waitForFunction(selector => !document.querySelector(selector), {}, trigger);
-				await page.waitForSelector(sideButton, { visible: true });
+				await expectFocus(sideButton);
+				await verifyRailFrames('menu', 'direct');
 				assert.deepEqual(await measure(), beforeSibling);
 				await insertAction(sideButton);
-				await page.waitForSelector(trigger, { visible: true });
-				await page.focus(trigger);
+				await expectFocus(trigger);
 				await page.keyboard.press("Space");
 				await page.waitForSelector(menu, { visible: true });
 				await page.waitForFunction(selector => document.querySelector(selector)?.contains(document.activeElement), {}, menu);
@@ -479,6 +510,34 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await page.keyboard.press("Enter");
 				await assertSpeakerRan();
 				await page.waitForSelector(menu, { hidden: true });
+				const copy = '[data-testid="fixture-side-copy"]';
+				const focusFirstMenuItem = async () => {
+					await page.keyboard.press("Space");
+					await page.waitForFunction(selector => document.querySelector(selector)?.contains(document.activeElement), {}, menu);
+					await page.keyboard.press("ArrowDown");
+					await expectFocus(`${menu} [role="menuitem"]`);
+				};
+				await insertAction(sideButton, "Copy explanation", "fixture-side-copy");
+				await expectFocus(trigger);
+				await focusFirstMenuItem();
+				await page.$eval(speaker, node => node.remove());
+				await expectFocus(trigger); // The rail still overflows.
+				await page.waitForSelector(menu, { hidden: true });
+				await focusFirstMenuItem();
+				await page.$eval(copy, node => node.remove());
+				await expectFocus(sideButton);
+				await page.waitForSelector(menu, { hidden: true });
+				await insertAction(sideButton);
+				await expectFocus(trigger);
+				const preludeEntry = '[data-source-message-id="prelude"]';
+				await watchRailFrames(sideButton);
+				await page.$eval(preludeEntry, node => { node.style.minHeight = '100px'; });
+				await expectFocus(speaker);
+				await verifyRailFrames('menu', 'direct');
+				await watchRailFrames(sideButton);
+				await page.$eval(preludeEntry, node => { node.style.minHeight = ''; });
+				await expectFocus(trigger);
+				await verifyRailFrames('direct', 'menu');
 				await pickMenuItem(sideButton, "Ask a side question");
 				await page.waitForSelector('[data-testid="side-thread-popover"]');
 				await page.keyboard.press("Escape");
@@ -551,7 +610,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				const beforeTall = await rect(tallRow);
 				await insertAction(tallSide);
 				await insertAction(tallSide, "Copy explanation", "fixture-side-copy");
-				const [top, middle, bottom] = await Promise.all([rect(speaker), rect('[data-testid="fixture-side-copy"]'), rect(tallSide)]);
+				const [top, middle, bottom] = await Promise.all([rect(speaker), rect(copy), rect(tallSide)]);
 				assert.equal(top.x, middle.x);
 				assert.equal(middle.x, bottom.x);
 				assert.equal(top.bottom, middle.top);
@@ -561,6 +620,8 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				assert.equal(await page.$(actionTrigger(tallSide)), null);
 				await page.click(speaker);
 				await assertSpeakerRan();
+				await page.$eval(speaker, node => node.remove());
+				await expectFocus(copy);
 			} finally { await page.close(); }
 		});
 		await t.test("the prose rule stays at its seam when a live-only parallel trace disappears", async () => {
