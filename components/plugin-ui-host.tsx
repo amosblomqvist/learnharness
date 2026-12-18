@@ -25,13 +25,28 @@ import { anchorContentScope, bindPluginContentScope } from "./plugin-content-sco
 import { registerEditorTabHandler } from "./plugin-editor-tab";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { HostDialog } from "@/components/host-dialog";
-import { findCurrentSurfaceBoundary, requireSurfaceBoundary } from "./plugin-surface-targets";
+import { findCurrentSurfaceBoundary, requireSurfaceBoundary, type SurfaceBoundary } from "./plugin-surface-targets";
 import { PluginSurface } from "./plugin-surface-shell";
 import { PluginFloatingWindow } from "./plugin-floating-window";
+import type { FloatingFrame } from "./floating-window-geometry";
+import type { PanelIntent } from "./right-panel-layout";
+import type { RegisteredPageWindowSource } from "./plugin-manager";
 import { createDockablePageWidget, type DockablePageWidget } from "./dockable-page-widget";
 import { onRightPanelEntryHidden, type RightPanelState } from "./right-panel-state";
 import { isInteractionElementVisible, useInteractionLayers, useOptionalInteractionLayers, type CloseOutcome, type CloseReason, type InteractionLayersController } from "@/components/interaction-layers";
 export { PluginSettingsRows } from "@/components/plugin-settings-rows";
+
+const openRegisteredWidget = Symbol();
+export interface RegisteredWindowPresentation {
+	boundary: SurfaceBoundary;
+	passive: boolean;
+	pinned?: PanelIntent;
+	frame?: FloatingFrame;
+	intent(frame?: FloatingFrame): PanelIntent;
+	commitFrame(frame: FloatingFrame): void;
+	close(): void;
+	failed(): void;
+}
 
 export interface PluginUiFactoryOptions { signal: AbortSignal; pluginId?: string; onError?: (error: unknown) => void }
 interface Runtime {
@@ -45,6 +60,7 @@ interface Runtime {
 	dock?: DockablePageWidget;
 	anchor?: HTMLElement;
 	closePageWidget?(): CloseOutcome;
+	onRenderError?(): void;
 }
 interface WidgetEntry {
 	id: number;
@@ -132,7 +148,12 @@ export function createPluginUiStore() {
 			interactions = controller;
 			return () => { if (interactions === controller) interactions = null; };
 		},
-		createUi({ signal: lifetime, pluginId, onError }: PluginUiFactoryOptions): PluginUi {
+		mountRegisteredWindow(source: RegisteredPageWindowSource, presentation: RegisteredWindowPresentation) {
+			return store.createUi({ signal: source.signal, pluginId: source.pluginId, onError: source.report })[openRegisteredWidget](source, presentation);
+		},
+		createUi({ signal: lifetime, pluginId, onError }: PluginUiFactoryOptions): PluginUi & {
+			[openRegisteredWidget](source: RegisteredPageWindowSource, presentation: RegisteredWindowPresentation): { dispose(): void };
+		} {
 			const report = (error: unknown) => {
 				if (lifetime.aborted) return;
 				try { if (onError) onError(error); else console.error("Plugin UI failed", error); }
@@ -214,7 +235,7 @@ export function createPluginUiStore() {
 				else {
 					validate?.(current);
 					onMount?.(runtime, () => current);
-					container.append(target);
+					if (!target.parentNode) container.append(target);
 					lifetime.addEventListener("abort", dispose, { once: true });
 					options.signal.addEventListener("abort", dispose, { once: true });
 					nativeSignal?.addEventListener("abort", dispose, { once: true });
@@ -243,22 +264,29 @@ export function createPluginUiStore() {
 				};
 			}
 			function openPageWidget<Props extends PluginFloatingWindowProps & Pick<PluginSurfaceProps, "background">>(kind: "cover" | "floating", targetOrProps: PluginSurfaceTarget | Props,
-				propsOrOptions: Props | PluginDockableWidgetOptions, explicitOptions?: PluginDockableWidgetOptions) {
+				propsOrOptions: Props | PluginDockableWidgetOptions, explicitOptions?: PluginDockableWidgetOptions, registered?: RegisteredWindowPresentation) {
 				const options = explicitOptions ?? propsOrOptions as PluginDockableWidgetOptions;
 				// An expired caller has no authority to capture or validate a page.
 				if (lifetime.aborted || options.signal.aborted) return { update() {}, dispose() {} };
 				const dockable = options.dockable === true;
 				const props = (explicitOptions ? propsOrOptions : targetOrProps) as Props;
-				const boundary = requireSurfaceBoundary(explicitOptions ? targetOrProps as PluginSurfaceTarget : findCurrentSurfaceBoundary(document)?.target);
+				const boundary = registered?.boundary ?? requireSurfaceBoundary(explicitOptions ? targetOrProps as PluginSurfaceTarget : findCurrentSurfaceBoundary(document)?.target);
 				const original = kind === "cover" ? boundary.stack!.querySelector<HTMLElement>("[data-session-surface-mounts]")! : boundary.body;
 				const focused = original.ownerDocument.activeElement;
-				const opener = focused instanceof HTMLElement ? focused : null;
+				const opener = !registered?.passive && focused instanceof HTMLElement ? focused : null;
 				const beforeDispose = {};
+				let frame = registered?.frame;
+				let frameReady: FloatingFrame | undefined;
 				return mount(original, props, options, (props, runtime) => {
 					const content = <PluginContent content={props.content} runtime={runtime} className="h-full w-full" />;
 					const common = { title: props.title, pluginId, boundary, opener, dock: runtime.dock, requestClose: runtime.closePageWidget! };
 					return kind === "cover" ? <PluginSurface {...common} background={props.background} runtime={runtime}>{content}</PluginSurface>
-						: <PluginFloatingWindow {...common} signal={runtime.signal} beforeDispose={beforeDispose}>{content}</PluginFloatingWindow>;
+						: <PluginFloatingWindow {...common} signal={runtime.signal} beforeDispose={beforeDispose} passive={registered?.passive}
+							rememberedFrame={registered?.frame} onFrameReady={registered && (next => { frameReady = next; })}
+							onFrameCommit={registered && (next => {
+								if (runtime.signal.aborted || runtime.dock?.getSnapshot()) return;
+								frame = next; registered.commitFrame(next);
+							})}>{content}</PluginFloatingWindow>;
 				}, boundary.signal, true, props => {
 					if (kind === "floating") validateFloatingWindow(props);
 					else {
@@ -267,6 +295,7 @@ export function createPluginUiStore() {
 					}
 				}, [], (runtime, current) => {
 					runtime.beforeDispose = beforeDispose;
+					runtime.onRenderError = registered?.failed;
 					let closing = false;
 					const close = runtime.closePageWidget = () => {
 						if (!runtime.signal.aborted && !closing) {
@@ -277,9 +306,12 @@ export function createPluginUiStore() {
 						return "closed";
 					};
 					if (dockable) runtime.dock = createDockablePageWidget({ boundary, original, target: runtime.target, signal: runtime.signal,
-						opener, title: () => current().title, close, report, expirePopups: roots => {
+						opener, title: () => current().title, close, report,
+						memory: registered && { pinned: () => registered.intent(frame ?? frameReady), unpinned: () => kind === "floating" ? registered.intent(frame ?? frameReady) : undefined },
+						expirePopups: roots => {
 							for (const item of [...snapshot].reverse()) if (item.runtime.anchor && roots.some(root => root.contains(item.runtime.anchor!))) item.runtime.dispose();
 						} });
+					if (registered?.pinned && !runtime.dock?.attachRestored(registered.pinned)) throw new Error("Pinned page window target is no longer active");
 				});
 			}
 			function focusable<Props extends { disabled?: boolean }>(container: HTMLElement, props: Props, options: PluginWidgetOptions,
@@ -304,6 +336,10 @@ export function createPluginUiStore() {
 				return { ...handle, focus() { focus.current?.(); } };
 			}
 			return {
+				[openRegisteredWidget]: (source, presentation) => openPageWidget(source.presentation === "surface" ? "cover" : "floating", {
+					title: source.title, onClose: presentation.close,
+					content: (container: HTMLElement) => source.mount(container, presentation.boundary.readPanelContext!, () => presentation.failed()),
+				}, { signal: source.signal, dockable: source.dockable }, undefined, presentation),
 				registerEditorTabHandler: (editor, handle, { signal }) => registerEditorTabHandler(editor, handle, {
 					signal, activation: lifetime, report, eligible: () => !!interactions && isInteractionScopeEligible(editor, interactions),
 				}),
@@ -449,7 +485,7 @@ export type PluginUiStore = ReturnType<typeof createPluginUiStore>;
 class WidgetErrorBoundary extends Component<{ children: ReactNode; runtime: Runtime }, { failed: boolean }> {
 	state = { failed: false };
 	static getDerivedStateFromError() { return { failed: true }; }
-	componentDidCatch(error: unknown) { this.props.runtime.report(error); this.props.runtime.dispose(); }
+	componentDidCatch(error: unknown) { this.props.runtime.report(error); this.props.runtime.onRenderError?.(); this.props.runtime.dispose(); }
 	render() { return this.state.failed ? null : this.props.children; }
 }
 

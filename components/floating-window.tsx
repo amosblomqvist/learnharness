@@ -11,7 +11,7 @@ function windowControlsOverlay(win: Window) {
 	return (win.navigator as Navigator & { windowControlsOverlay?: EventTarget & { visible: boolean; getTitlebarAreaRect(): DOMRect } }).windowControlsOverlay;
 }
 
-function floatingViewport(win: Window, avoidWindowControls: boolean): FloatingViewport {
+export function floatingViewport(win: Window, avoidWindowControls: boolean): FloatingViewport {
 	const viewport: FloatingViewport = { width: win.innerWidth, height: win.innerHeight };
 	const root = win.document.documentElement;
 	if (root.classList.contains("lh-electron") && root.dataset.lhPlatform === "darwin") {
@@ -45,7 +45,7 @@ type PlaceWindow = (box: HTMLElement, viewport: FloatingViewport) => FloatingPla
 
 /** A painted floating frame; placement and the lifetime of its contents are
  * supplied by its caller. The chrome never takes focus on drag or resize. */
-export function FloatingWindow({ boxRef, title, place, observeAnchor, onPlaced, testId, resizeTestPrefix,
+export function FloatingWindow({ boxRef, title, place, observeAnchor, onPlaced, initialFrame, onFrameCommit, testId, resizeTestPrefix,
 	zIndex, className, avoidWindowControls = false, docked = false, children }: {
 	boxRef: RefObject<HTMLDivElement | null>;
 	title: string;
@@ -54,6 +54,8 @@ export function FloatingWindow({ boxRef, title, place, observeAnchor, onPlaced, 
 	avoidWindowControls?: boolean;
 	docked?: boolean;
 	onPlaced?: () => void;
+	initialFrame?: FloatingFrame;
+	onFrameCommit?: (frame: FloatingFrame) => void;
 	testId?: string;
 	resizeTestPrefix?: string;
 	zIndex: number;
@@ -61,7 +63,7 @@ export function FloatingWindow({ boxRef, title, place, observeAnchor, onPlaced, 
 	children(startDrag: StartDrag): ReactNode;
 }) {
 	const [placement, setPlacement] = useState<FloatingPlacement | null>(null);
-	const [frame, setFrame] = useState<FloatingFrame | null>(null);
+	const [frame, setFrame] = useState<FloatingFrame | null>(initialFrame ?? null);
 	const frameRef = useRef(frame); frameRef.current = frame;
 	const placedCallback = useRef(onPlaced); placedCallback.current = onPlaced;
 	const followAnchor = !!observeAnchor && frame === null && !docked;
@@ -90,7 +92,7 @@ export function FloatingWindow({ boxRef, title, place, observeAnchor, onPlaced, 
 			} else measurePlacement(box, viewport);
 		};
 		const rePlace = () => { win.cancelAnimationFrame(raf); raf = win.requestAnimationFrame(fit); };
-		if (!observeAnchor) fit();
+		if (!observeAnchor || frameRef.current) fit();
 		const observer = followAnchor ? new MutationObserver(rePlace) : undefined;
 		observer?.observe(box, { childList: true, subtree: true, characterData: true });
 		const chromeObserver = new MutationObserver(rePlace);
@@ -114,17 +116,17 @@ export function FloatingWindow({ boxRef, title, place, observeAnchor, onPlaced, 
 			win.removeEventListener("resize", rePlace);
 		};
 	}, [avoidWindowControls, boxRef, docked, followAnchor, measurePlacement, observeAnchor]);
-	const placed = placement !== null;
+	const placed = !docked && (placement !== null || frame !== null);
 	useEffect(() => { if (placed) placedCallback.current?.(); }, [placed]);
 
 	const dragCleanup = useRef<() => void>(undefined);
-	useLayoutEffect(() => () => dragCleanup.current?.(), []);
-	const track = (event: ReactPointerEvent<HTMLElement>, onMove: (event: PointerEvent) => void) => {
+	useLayoutEffect(() => () => dragCleanup.current?.(), [docked]);
+	const track = (event: ReactPointerEvent<HTMLElement>, onMove: (event: PointerEvent) => void, commit: () => void) => {
 		dragCleanup.current?.();
 		const handle = event.currentTarget, pointer = event.pointerId;
 		handle.setPointerCapture(pointer);
 		const move = (event: PointerEvent) => { if (event.pointerId === pointer) onMove(event); };
-		const end = (event: PointerEvent) => { if (event.pointerId === pointer) cleanup(); };
+		const end = (event: PointerEvent) => { if (event.pointerId === pointer) { cleanup(); commit(); } };
 		const cleanup = () => {
 			handle.removeEventListener("pointermove", move); handle.removeEventListener("pointerup", end);
 			handle.removeEventListener("pointercancel", end); handle.removeEventListener("lostpointercapture", end);
@@ -141,13 +143,15 @@ export function FloatingWindow({ boxRef, title, place, observeAnchor, onPlaced, 
 		const rect = box.getBoundingClientRect();
 		const current = frameRef.current ?? { x: rect.left, y: rect.top, width: rect.width, height: rect.height };
 		const origin = { x: event.clientX, y: event.clientY };
+		let changed: FloatingFrame | undefined;
 		setFrame(current);
 		track(event, move => {
 			const travel = { x: move.clientX - origin.x, y: move.clientY - origin.y };
 			const viewport = floatingViewport(win, avoidWindowControls);
-			setFrame(edge ? resizeFloatingFrame(current, edge, travel, viewport)
-				: fitFloatingFrame({ ...current, x: current.x + travel.x, y: current.y + travel.y }, viewport));
-		});
+			changed = edge ? resizeFloatingFrame(current, edge, travel, viewport)
+				: fitFloatingFrame({ ...current, x: current.x + travel.x, y: current.y + travel.y }, viewport);
+			setFrame(changed);
+		}, () => { if (changed) onFrameCommit?.(changed); });
 	};
 	const style: React.CSSProperties = frame ? { left: frame.x, top: frame.y, width: frame.width, height: frame.height }
 		: placement ? { ...placement.style, maxHeight: placement.maxHeight } : { left: 0, top: 0, visibility: "hidden" };

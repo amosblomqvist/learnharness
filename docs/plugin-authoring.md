@@ -90,6 +90,7 @@ a plugin.
 | Custom practice problem and editor | `registerProblemType` + `registerProblemRenderer`; [problem contract](plugin-problem-contract.md) |
 | Transform learner input or attach images | `registerSubmissionInterceptor`; [session extensions](plugin-session-extension-contract.md) |
 | Cover the current page body | `ctx.ui.openSurface`; [surface contract](plugin-session-extension-contract.md#8-public-surface-contract) |
+| Remember a floating window or a cover pinned in this page | `ctx.registerPageWindow`, then `window.open()`; [page-window guide](#registered-page-windows) |
 | Add an ordinary companion that reopens when the learner returns to this view | `ctx.registerSidePanel`, then `panel.open()`; [right-panel guide](#right-panel) |
 | Show a one-off companion that should disappear when the learner leaves the page | `ctx.ui.openSidePanel`; [right-panel contract](plugin-session-extension-contract.md#9-public-right-panel-contract) |
 | Render code fences or tool results | `registerCodeBlock`, `registerToolRenderer` below |
@@ -961,9 +962,47 @@ temporary anchored popups may dismiss. On browsers without `Element.moveBefore()
 (such as Safari, iOS browsers using WebKit, and older browsers), moving the same
 DOM nodes can still reload embedded frames, pause media, or lose editor focus or
 selection. The host restores focus or selection where safe and possible. The X
-on the tab is a real close. Don't add
-a second copy of the widget or its chrome. A pinned instance is temporary, not a
-registered panel; leaving the page or unloading the plugin always disposes it.
+on the tab is a real close. Don't add a second copy of the widget or its chrome.
+An ad hoc opening remains temporary even when pinned.
+
+#### Registered page windows
+
+Register a factory during activation if the host should remember layout per page:
+
+```ts
+const outline = ctx.registerPageWindow({
+  id: "outline",
+  title: "Outline",
+  dockable: true,
+  mount(container, context) {
+    const heading = container.ownerDocument.createElement("h2");
+    heading.textContent = context.surface === "session" ? "Session outline" : "Outline";
+    container.append(heading);
+    // Use context.signal for per-mount requests and child widgets.
+    return () => heading.remove();
+  },
+});
+// In a learner-invoked action, on the current page or its exact target:
+const opening = outline.open();
+// opening.dispose() closes and forgets this page's opening.
+// outline.dispose() unregisters the factory and forgets every page's opening.
+```
+
+Registration itself opens nothing. `open()` captures the current page synchronously;
+`open(surfaceTarget)` requires the exact live target. Reopening on the same live page
+reuses the instance. `presentation` defaults to `"floating"`; `"surface"` starts as a
+full-page cover with a Pin control only if `dockable: true` and a matching right panel
+is available. A cover that was left pinned returns pinned and Unpin brings back the
+cover. An unpinned cover does not reopen. A floating window returns at the saved
+position and size, fitted to the current viewport. Restored layout does not take focus.
+
+Only placement and layout survive navigation or app restart. Each return mounts
+fresh content and a fresh `context.signal`. To keep plugin data or drafts, use your own
+plugin storage. Existing `ctx.ui.openSurface` and `ctx.ui.openFloatingWindow` calls do
+not gain persistence, even with `dockable: true`. `registerSidePanel` is still the
+simpler choice for content that should always be a side tab. Plugins supporting older
+LearnHarness releases must feature-detect the new method or set their minimum version.
+See the [page-window contract](plugin-session-extension-contract.md#registered-page-windows).
 
 #### Right panel
 

@@ -4,6 +4,7 @@ import { useSyncExternalStore } from "react";
 import { FloatingPinButton } from "./floating-window";
 import { isInteractionElementVisible, type InteractionLayer } from "./interaction-layers";
 import type { SurfaceBoundary } from "./plugin-surface-targets";
+import type { PanelIntent } from "./right-panel-layout";
 
 let serial = 0;
 const subscribeEmpty = () => () => {};
@@ -19,7 +20,7 @@ function moveConnected(node: HTMLElement, destination: HTMLElement) {
 
 /** Private to page-body covers and floating windows. The moving node is a
  * portal target, never a DOM element React expects to remove from its JSX parent. */
-export function createDockablePageWidget({ boundary, target, original, signal, opener, title, close, report, expirePopups }: {
+export function createDockablePageWidget({ boundary, target, original, signal, opener, title, close, report, expirePopups, memory }: {
 	boundary: SurfaceBoundary;
 	target: HTMLElement;
 	original: HTMLElement;
@@ -29,6 +30,7 @@ export function createDockablePageWidget({ boundary, target, original, signal, o
 	close(): void;
 	report(error: unknown): void;
 	expirePopups?: (roots: readonly HTMLElement[]) => void;
+	memory?: { pinned(): PanelIntent; unpinned(): PanelIntent | undefined };
 }) {
 	const panel = boundary.rightPanel;
 	const slot = panel?.region.querySelector<HTMLElement>("[data-right-panel-mounts]");
@@ -107,6 +109,13 @@ export function createDockablePageWidget({ boundary, target, original, signal, o
 	const canMove = (pin: boolean) => live() && !controller.getActiveModal() && (pin
 		? !entry && panel.canPresentPin(boundary.signal) && target.parentElement === original && isInteractionElementVisible(target)
 		: !!entry && panel.getSnapshot().active === id && panel.getSnapshot().visible && target.parentElement === entry);
+	const createRoot = () => {
+		const root = doc.createElement("div");
+		root.tabIndex = -1;
+		root.className = "relative flex min-h-0 min-w-0 flex-1 flex-col outline-none";
+		return root;
+	};
+	const describe = (root: HTMLElement) => ({ id, title: title(), root, opener, close, unpin: () => transition(false) });
 	const transition = (pin: boolean) => {
 		if (moving || !canMove(pin)) return;
 		moving = true;
@@ -114,15 +123,14 @@ export function createDockablePageWidget({ boundary, target, original, signal, o
 			const finish = capture();
 			const retireChildren = captureChildRetirement();
 			if (pin) {
-				const root = doc.createElement("div");
-				root.tabIndex = -1;
-				root.className = "relative flex min-h-0 min-w-0 flex-1 flex-col outline-none";
+				const root = createRoot();
+				const intent = memory?.pinned();
 				// moveBefore needs a connected destination. Until the move succeeds
 				// the empty staging node has no box and isn't a right-panel entry.
 				root.style.display = "contents";
 				slot.append(root);
 				try {
-					if (!panel.attachPin({ id, title: title(), root, opener, close, unpin: () => transition(false) }, boundary.signal, () => {
+					if (!panel.attachPin(describe(root), boundary.signal, () => {
 						if (!canMove(true) || root.parentElement !== slot) return false;
 						moveConnected(target, root);
 						if (!live() || target.parentElement !== root || root.parentElement !== slot) return false;
@@ -130,14 +138,14 @@ export function createDockablePageWidget({ boundary, target, original, signal, o
 						root.dataset.rightPanelEntry = "";
 						entry = root;
 						return true;
-					})) return;
+					}, intent)) return;
 				} finally { if (entry !== root) root.remove(); }
 			} else {
 				const root = entry!;
 				moveConnected(target, original);
 				if (!live()) return;
 				entry = null;
-				panel.remove(id, false);
+				panel.releasePin(id, memory?.pinned().id, memory?.unpinned());
 				root.remove();
 			}
 			retireChildren();
@@ -153,6 +161,18 @@ export function createDockablePageWidget({ boundary, target, original, signal, o
 		subscribeCapacity: panel.subscribe,
 		available: () => live() && panel.canPresentPin(boundary.signal),
 		pin: () => transition(true),
+		/** Restore straight into the tab (even while narrow or hidden). No
+		 * intermediate cover, live move, selection, or focus handoff. */
+		attachRestored(intent: PanelIntent) {
+			if (!live() || entry || target.parentNode) return false;
+			const root = createRoot();
+			root.dataset.rightPanelEntry = "";
+			root.append(target);
+			slot.append(root);
+			entry = root;
+			panel.attachRemembered(describe(root), intent, false);
+			return true;
+		},
 		updateTitle(next: string) { if (entry) panel.update(id, next); },
 		restoreFocus(focusOriginal: () => void) {
 			const next = restore; restore = undefined;

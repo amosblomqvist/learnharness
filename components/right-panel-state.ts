@@ -32,12 +32,16 @@ const touch = (keys: readonly string[], key: string) => [...keys.filter(item => 
 function remember(layout: PanelLayout, intent: PanelIntent): PanelLayout {
 	const exists = layout.entries.some(entry => sameIdentity(entry.id, intent.id));
 	return { ...layout, entries: exists ? layout.entries.map(entry => sameIdentity(entry.id, intent.id) ? intent : entry) : [...layout.entries, intent],
-		recent: [...layout.recent.filter(id => !sameIdentity(id, intent.id)), intent.id], active: intent.id, visible: true };
+		recent: [...layout.recent.filter(id => !sameIdentity(id, intent.id)), intent.id], active: intent.id, visible: true,
+		floating: layout.floating?.filter(entry => !sameIdentity(entry.id, intent.id)) };
 }
 function forget(layout: PanelLayout, id: PanelIdentity): PanelLayout {
 	const entries = layout.entries.filter(entry => !sameIdentity(entry.id, id));
 	const recent = layout.recent.filter(entry => !sameIdentity(entry, id));
 	return { ...layout, entries, recent, active: recent.at(-1) ?? null, visible: entries.length > 0 && layout.visible };
+}
+function float(layout: PanelLayout, intent: PanelIntent): PanelLayout {
+	return { ...forget(layout, intent.id), floating: [...layout.floating?.filter(entry => !sameIdentity(entry.id, intent.id)) ?? [], intent] };
 }
 
 /** Private page-local registry. Live DOM and remembered opening intent have
@@ -221,7 +225,7 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 	};
 	const saveVisibility = (visible: boolean) => savedMutation(previous => ({ ...previous, visible: visible && previous.entries.length > 0 }));
 	const saveSelection = (entry: RightPanelEntry) => {
-		if (entry.unpin) return; // A live pin cannot select or reveal a saved intent.
+		if (entry.unpin && !entry.identity) return; // An ad hoc pin does not select or reveal a saved intent.
 		const intent = attachedIntents.get(entryKey(entry));
 		savedMutation(previous => intent ? remember(previous, intent) : { ...previous, visible: previous.entries.length > 0 });
 	};
@@ -282,7 +286,7 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		order = mergeKeys(order, layout.entries.map(entry => panelIdentityKey(entry.id)));
 		recent = mergeKeys(recent, layout.recent.map(panelIdentityKey));
 		if (!widthDirty) preferredWidth = layout.width ?? layoutStore.legacyWidth;
-		if (!snapshot.entries.some(entry => entry.unpin) && (layout.entries.length || !snapshot.entries.some(entry => !entry.identity))) wantsVisible = layout.visible;
+		if (!snapshot.entries.some(entry => entry.unpin && !entry.identity) && (layout.entries.length || !snapshot.entries.some(entry => !entry.identity))) wantsVisible = layout.visible;
 		const active = passiveActiveFor(snapshot.entries);
 		const retirement = active !== snapshot.active || (snapshot.visible && !wantsVisible)
 			? captureRetirement(snapshot.entries.find(item => item.id === snapshot.active), { wholeRegion: !wantsVisible, includeHeader: true, chromeChanges: active !== snapshot.active, retireTabsExcept: active }) : undefined;
@@ -357,9 +361,12 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		publish(remaining, active, wantsVisible);
 		retire(retirement, entry.opener, restoreFocus && currentPage());
 	};
-	const forgetIntent = (identity: PanelIdentity) => {
+	const forgetIntent = (identity: PanelIdentity, bothPlacements = false) => {
 		if (!currentPage()) return;
-		savedMutation(previous => forget(previous, identity));
+		savedMutation(previous => {
+			const next = forget(previous, identity);
+			return bothPlacements ? { ...next, floating: next.floating?.filter(entry => !sameIdentity(entry.id, identity)) } : next;
+		});
 		const key = panelIdentityKey(identity), attempt = attempts.get(key);
 		attempts.delete(key);
 		// Retire the live root before aborting its content; focus and picker
@@ -430,6 +437,15 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 			savedMutation(previous => ({ ...previous, entries: previous.entries.map(entry => sameIdentity(entry.id, intent.id) ? intent : entry) }));
 		},
 		forgetIntent,
+		/** Explicit placement: remember the floating opening and remove its pin
+		 * in the same store mutation. The adapter owns the live DOM move. */
+		rememberFloating(intent: PanelIntent) { savedMutation(previous => float(previous, intent)); },
+		updateFloating(intent: PanelIntent) {
+			savedMutation(previous => ({ ...previous, floating: previous.floating?.map(entry => sameIdentity(entry.id, intent.id) ? intent : entry) }));
+		},
+		forgetFloating(identity: PanelIdentity) {
+			savedMutation(previous => ({ ...previous, floating: previous.floating?.filter(entry => !sameIdentity(entry.id, identity)) }));
+		},
 		/** Start one mount attempt per exact page and source generation. Failed
 		 * attempts retain intent but don't retry on unrelated store publishes. */
 		requestRemembered(intent: PanelIntent, generation: object, mount: (opening: PanelOpening) => void, signal?: AbortSignal, explicit = false): { dispose(): void } {
@@ -544,13 +560,22 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		closeActive() { snapshot.entries.find(entry => entry.id === snapshot.active)?.close(); },
 		add(entry: RightPanelEntry) { saveVisibility(true); attach(entry, true); },
 		canPresentPin,
-		attachPin(entry: RightPanelEntry & { unpin(): void }, signal: AbortSignal, move: () => boolean) {
+		attachPin(entry: RightPanelEntry & { unpin(): void }, signal: AbortSignal, move: () => boolean, intent?: PanelIntent) {
 			if (!canPresentPin(signal) || !region.contains(entry.root)) return false;
 			// Moving a connected widget may throw. Do not select, reveal, finish
 			// motion, or retire the previous tab until the move has succeeded.
 			if (!move() || pageLifetime !== signal || signal.aborted || !region.contains(entry.root)) return false;
-			attach(entry, true);
+			if (intent) {
+				rememberIntent(intent);
+				attachedIntents.set(panelIdentityKey(intent.id), intent);
+			}
+			attach(intent ? { ...entry, identity: intent.id } : entry, true);
 			return true;
+		},
+		releasePin(id: string, identity?: PanelIdentity, floating?: PanelIntent) {
+			if (floating) savedMutation(previous => float(previous, floating));
+			else if (identity) savedMutation(previous => forget(previous, identity));
+			remove(id, false);
 		},
 		update(id: string, title: string) {
 			if (snapshot.entries.some(entry => entry.id === id && entry.title !== title)) publish(snapshot.entries.map(entry => entry.id === id ? { ...entry, title } : entry), snapshot.active);

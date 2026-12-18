@@ -61,6 +61,15 @@ try {
     const options = {signal:life.signal, dockable};
     return target ? ctx.ui[method](target, props, options) : ctx.ui[method](props, options);
   }
+  const remembered = (id, title, presentation) => ctx.registerPageWindow({ id, title, presentation, dockable:true, mount(root, context) {
+    const input = document.createElement('input'); input.setAttribute('aria-label', title + ' draft'); root.append(input);
+    stats.logs.push(['mount',title]); stats.opens[title]={root,input,signal:context.signal};
+    return () => { stats.logs.push(['cleanup',title]); };
+  }});
+  const savedFloat = remembered('remembered-float', 'Remembered float', 'floating');
+  const savedCover = remembered('remembered-cover', 'Remembered cover', 'surface');
+  action('remembered-float', 'Open remembered float', () => savedFloat.open());
+  action('remembered-cover', 'Open remembered cover', context => savedCover.open(context.surfaceTarget), 'top-bar');
   action('modal', 'Open docking proof modal', () => ctx.ui.openDialog({title:'Docking modal', content:document.createElement('div')}, {signal:ctx.signal}));
   action('float', 'Open dockable window', () => open('openFloatingWindow', 'Window proof', true));
   action('cover', 'Open dockable cover', () => open('openSurface', 'Cover proof', true));
@@ -326,7 +335,39 @@ try {
 	assert.match(await page.evaluate(() => window.__dockSmoke.stale ?? ''), /Surface target is no longer active/);
 	assert.equal((await counts('Cover proof')).cleanup, beforeLeave.cleanup + 1);
 	assert.equal((await counts('Cover proof')).close, beforeLeave.close);
-	await click(`button[data-session-id="${chat}"]`); await visible('[data-testid="plan-chip"]'); await absent(panel); await absent(cover); await absent(plan);
+	await click(`button[data-session-id="${chat}"]`); await visible('[data-testid="plan-chip"]'); await visible(`${panel} ${plan}`); await absent(cover);
+	assert.ok(await page.evaluate(() => !document.querySelector('[data-testid="plan-popup"]').contains(document.activeElement)));
+	await close('Plan'); await absent(plan); await absent(panel);
+
+	const rememberedFloat = `${float}[aria-label="Remembered float"]`;
+	const rememberedInput = '[aria-label="Remembered float draft"]';
+	const rememberedCover = '[data-plugin-session-surface-frame][aria-label="Remembered cover"]';
+	const near = (a, b) => ["x", "y", "width", "height"].every(key => Math.abs(a[key] - b[key]) <= 1);
+	await action('Open remembered float'); await visible(rememberedFloat);
+	await page.type(rememberedInput, 'not saved');
+	const gripRemembered = await page.$eval(`${rememberedFloat} [data-floating-resize="se"]`, el => el.getBoundingClientRect().toJSON());
+	await page.mouse.move(gripRemembered.x + 5, gripRemembered.y + 5); await page.mouse.down();
+	await page.mouse.move(gripRemembered.x + 48, gripRemembered.y + 42, { steps: 4 }); await page.mouse.up();
+	const savedFrame = await page.$eval(rememberedFloat, el => el.getBoundingClientRect().toJSON());
+	await gotoChat(); await visible(rememberedFloat);
+	assert.ok(near(savedFrame, await page.$eval(rememberedFloat, el => el.getBoundingClientRect().toJSON())), 'registered float returns at saved frame');
+	assert.equal(await page.$eval(rememberedInput, input => input.value), '');
+	assert.ok(await page.$eval(rememberedFloat, el => !el.contains(document.activeElement)), 'restored float does not take focus');
+	await action('Open remembered cover'); await visible(rememberedCover);
+	await pin('Remembered cover'); await visible(`${panel} ${rememberedCover}`);
+	await action('Hide right panel'); await absent(panel);
+	await gotoChat(); await visible(rememberedFloat); await absent(panel);
+	await page.waitForSelector(`[data-right-panel][hidden] ${rememberedCover}`);
+	assert.equal(await page.$(`[data-page-main-body] ${rememberedCover}`), null, 'remembered cover goes straight to its saved hidden tab');
+	await action('Show right panel'); await visible(`${panel} ${rememberedCover}`);
+	await unpin('Remembered cover'); await visible(`[data-page-main-body] ${rememberedCover}`);
+	await gotoChat(); await visible(rememberedFloat); await absent(rememberedCover);
+	await pin('Remembered float'); await visible(`${panel} ${rememberedFloat}`);
+	await gotoChat(); await visible(`${panel} ${rememberedFloat}`);
+	await unpin('Remembered float'); await visible(rememberedFloat);
+	assert.ok(near(savedFrame, await page.$eval(rememberedFloat, el => el.getBoundingClientRect().toJSON())));
+	await click(`${rememberedFloat} [data-floating-window-close]`); await absent(rememberedFloat);
+	await gotoChat(); await visible('[data-testid="plan-chip"]'); await absent(rememberedFloat);
 
 	// Synthetic Electron UA/WCO: exercise the existing desktop-only fit
 	// policy. This is Chromium, not an actual Windows/Linux desktop shell.
@@ -370,9 +411,13 @@ try {
 	await action("Float side conversation"); await visible(nativeFloat);
 	await action("Close side conversation"); await absent(nativeFloat);
 	await click(nativeEntry); await visible(nativeFloat); await absent(nativePanel);
+	const savedNative = await page.$eval(nativeFloat, elem => elem.getBoundingClientRect().toJSON());
+	await gotoChat(); await visible(nativeFloat); await absent(nativePanel);
+	assert.ok(near(savedNative, await page.$eval(nativeFloat, elem => elem.getBoundingClientRect().toJSON())), 'native Side Question returns at saved frame');
+	assert.ok(await page.$eval(nativeFloat, el => !el.contains(document.activeElement)), 'restored native float does not take focus');
 	await action("Close side conversation"); await absent(nativeFloat);
 	assert.deepEqual(errors, []); assert.deepEqual(writes, []);
-	console.log(`Live cover/window/Plan pin/unpin and native Side Question resize/restore and remembered mode passed on ${await browser.version()} (${forceFallback ? 'forced capability-absent Chromium; not Safari' : 'native moveBefore'}, real fonts).`);
+	console.log(`Live cover/window/Plan pin/unpin, registered placement/geometry restoration and native Side Question remembered mode passed on ${await browser.version()} (${forceFallback ? 'forced capability-absent Chromium; not Safari' : 'native moveBefore'}, real fonts).`);
 } catch (error) {
 	console.error(logs); throw error;
 } finally {

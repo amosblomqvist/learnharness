@@ -9,7 +9,7 @@ import { MessageResponse } from "./ai-elements/message";
 import { BrailleSpinner } from "./braille-spinner";
 import { Textarea } from "./ui/textarea";
 import { FloatingPinButton, FloatingWindow, FloatingWindowHeader } from "./floating-window";
-import type { FloatingViewport } from "./floating-window-geometry";
+import type { FloatingFrame, FloatingViewport } from "./floating-window-geometry";
 import { placeSideThread } from "./side-thread-float";
 import { nativeSelectionAction, type SelectionAction } from "./selection-action-registry";
 import type { SideThreadAnchor, SideThreadOpenArgs, SideThreadState } from "./use-side-thread";
@@ -199,8 +199,9 @@ function anchorPlacement(anchor: SideThreadAnchor, composer: () => HTMLElement |
  * borders/corners resize the floating window without changing the dock.
  * Render as native session content, not a body portal: whole-session surfaces
  * must cover/inactivate this companion without closing it or losing its draft. */
-export function SideThreadPopover({ state, chatId, composer, dockAnchor, ...handlers }: {
+export function SideThreadPopover({ state, chatId, composer, dockAnchor, onInitialFrame, onFrameCommit, ...handlers }: {
 	state: SideThreadState; chatId: string; composer: () => HTMLElement | null; dockAnchor?: () => HTMLElement | null;
+	onInitialFrame?: (frame: FloatingFrame) => void; onFrameCommit?: (frame: FloatingFrame) => void;
 } & SideThreadHandlers) {
 	const controller = useOptionalInteractionLayers();
 	const boxRef = useRef<HTMLDivElement>(null);
@@ -217,8 +218,16 @@ export function SideThreadPopover({ state, chatId, composer, dockAnchor, ...hand
 		return placeSideThread({ ...anchorPlacement(anchor, composer, dockAnchor), viewport, contentHeight: natural + 26 });
 	}, [anchor, composer, dockAnchor]);
 	return <FloatingWindow boxRef={boxRef} title="Side question" testId="side-thread-popover" resizeTestPrefix="side-thread-resize"
-		zIndex={60} place={place} observeAnchor={observeAnchor}
-		onPlaced={() => { if (isInteractionScopeEligible(boxRef.current, controller)) boxRef.current?.querySelector<HTMLElement>('[data-testid="side-thread-input"]')?.focus({ preventScroll: true }); }}>
+		zIndex={60} place={place} observeAnchor={observeAnchor} initialFrame={state.initialFrame} onFrameCommit={onFrameCommit}
+		onPlaced={() => {
+			const box = boxRef.current;
+			if (!box || state.restored) return;
+			if (onInitialFrame) {
+				const { left: x, top: y, width, height } = box.getBoundingClientRect();
+				if (width > 0 && height > 0) onInitialFrame({ x, y, width, height });
+			}
+			if (isInteractionScopeEligible(box, controller)) box.querySelector<HTMLElement>('[data-testid="side-thread-input"]')?.focus({ preventScroll: true });
+		}}>
 		{startDrag => <SideThreadBody key={state.threadId} state={state} chatId={chatId} {...handlers} onDragStart={startDrag} />}
 	</FloatingWindow>;
 }

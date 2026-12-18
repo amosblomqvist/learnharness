@@ -295,8 +295,51 @@ same nodes using ordinary DOM insertion. Embedded frames can reload, media can
 pause, and editors can lose focus or selection; the host restores focus or
 selection where safe and possible. No move calls the main widget's `onClose` or cleanup. Hiding or changing tabs, including temporary narrow
 suppression, does not unpin or dispose it. The tab's X really closes the widget and
-calls `onClose` once. Pinned instances do not restore after reload or page departure.
+calls `onClose` once. These ad hoc instances do not restore after reload or page departure.
 There is no docking option on dialogs, menus or anchored popovers.
+
+### Registered page windows
+
+```ts
+interface PluginRegisteredPageWindow {
+  id: string;
+  title: string;
+  presentation?: "floating" | "surface";
+  dockable?: boolean;
+  mount(container: HTMLElement, context: PluginSidePanelContext):
+    void | PluginCleanup | Promise<void | PluginCleanup>;
+}
+interface PluginPageWindowRegistration {
+  open(target?: PluginSurfaceTarget): { dispose(): void };
+  dispose(): void;
+}
+// Frontend context:
+registerPageWindow(window: PluginRegisteredPageWindow): PluginPageWindowRegistration;
+```
+
+Register a factory, not content or an opening. IDs follow the right-panel registration
+syntax; windows and ordinary panels have independent ID namespaces. Titles must be
+nonblank. `presentation` defaults to `floating`; `dockable` defaults to false. `open()`
+synchronously captures the active page and `open(target)` requires the exact live page;
+a repeated call reuses the opening for that registration and page. Registered windows
+use the same context shape as registered panels, with a fresh mount container and signal
+on each entry. Scope requests/child UI to the signal and return cleanup. Moving the live
+content between float, cover and pinned presentations uses the same rules as ad hoc Pin.
+
+Only layout survives view departure and app restart. A floating instance returns at its
+remembered position and size, constrained by the current viewport. A pinned instance
+returns directly into its remembered tab; selected tab, MRU, Hide/Show intent and split
+width are shared with ordinary panel entries. Unpin goes back to the original presentation;
+a full-page cover lives only for that page visit unless pinned. Restoring is not a request
+to take focus or keyboard ownership. Factories, implementations, content and drafts do not
+persist. The X or the opening handle's `dispose()` closes and forgets this page's opening;
+registration `dispose()` aborts that registration's mounts and forgets it on all pages.
+An expired page handle does not close a fresh mount on return.
+
+The host reads historical right-panel preferences and still writes the same v1 format for
+panel-only layout. When new window placement is saved, the profile/origin uses v2 in the
+same preference. A downgraded older app cannot restore that preference and leaves its value
+untouched; returning to a version that understands v2 restores the saved layout.
 
 ## 9. Public right-panel contract
 
@@ -350,8 +393,8 @@ including its chrome, not an absolute overlay, modal, second session dock, or re
 area injected by a plugin. Main-only covering surfaces occupy the main column's body
 and leave the companion independently interactive.
 Home/graph, new session, native teaching/practice and plugin views all offer it. Native
-docked Side Questions occupy the same pane; floating Side Questions retain their own
-current behavior. A native thread is owned by its chat, not a plugin or global panel.
+docked Side Questions and pinned Plans occupy the same pane. A native thread or Plan is
+owned by its chat, not a plugin or global panel.
 
 For ad hoc entries, target capture/expiry, controlled shallow updates, content mount
 signals and late cleanup match `openSurface`. Ad hoc open calls create independent

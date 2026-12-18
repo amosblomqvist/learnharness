@@ -25,6 +25,7 @@ import { InteractionLayerOwner } from "./interaction-layers";
 import { PageSurfaceFrame, usePageSurfaceLayer } from "./page-surface-frame";
 import { createDockablePageWidget, PageWidgetPin, useWidgetDocked, type DockablePageWidget } from "./dockable-page-widget";
 import { findSurfaceBoundary } from "./plugin-surface-targets";
+import { NATIVE_PLAN_IDENTITY } from "./session-plan-opening";
 
 /**
  * PLAN BLOCKS — the plan lives in the chat (wave 4): persisted
@@ -609,8 +610,9 @@ interface PlanPopupProps {
 
 /** A stable portal lets the host move the live React diagram without
  * restarting its measurement, pointer handling, or pan/zoom state. */
-export function SessionPlanPopup({ pageTarget, onDockChange, ...props }: PlanPopupProps & {
+export function SessionPlanPopup({ pageTarget, onDockChange, restored = false, ...props }: PlanPopupProps & {
 	pageTarget: PluginSurfaceTarget;
+	restored?: boolean;
 	onDockChange(docked: boolean): void;
 }) {
 	const { onClose } = props;
@@ -625,13 +627,17 @@ export function SessionPlanPopup({ pageTarget, onDockChange, ...props }: PlanPop
 		target.style.display = "contents";
 		const lifetime = new AbortController();
 		const dock = createDockablePageWidget({ boundary, target, original, signal: lifetime.signal,
-			opener: opener instanceof HTMLElement ? opener : null, title: () => "Plan", close: onClose, report: console.error });
+			opener: !restored && opener instanceof HTMLElement ? opener : null, title: () => "Plan", close: onClose, report: console.error,
+			memory: { pinned: () => ({ id: NATIVE_PLAN_IDENTITY }), unpinned: () => undefined } });
 		const retire = () => { lifetime.abort(); dock?.dispose(); target.remove(); };
+		if (restored) {
+			const intent = boundary.rightPanel?.getLayout().entries.find(entry => entry.id[0] === NATIVE_PLAN_IDENTITY[0]);
+			if (!intent || !dock?.attachRestored(intent)) { retire(); return; }
+		} else original.append(target);
 		boundary.signal.addEventListener("abort", retire, { once: true });
-		original.append(target);
 		setMount({ target, dock });
 		return () => { boundary.signal.removeEventListener("abort", retire); retire(); };
-	}, [pageTarget, onClose]);
+	}, [pageTarget, onClose, restored]);
 	return mount ? createPortal(<PlanPopup {...props} dock={mount.dock} onDockChange={onDockChange} />, mount.target) : null;
 }
 
