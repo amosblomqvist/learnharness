@@ -644,6 +644,20 @@ function resultIdsFrom(messages: readonly AgentMessage[]): Set<string> {
 	return ids;
 }
 
+/** Index only the replay tail. Retain the position so a later call cannot
+ * claim an earlier result when a provider reuses a native call id. */
+function indexReplayResults(messages: readonly AgentMessage[], start: number) {
+	const byCall = new Map<string, { index: number; result: LhMessage & ToolResultMessage }[]>();
+	for (let index = start; index < messages.length; index++) {
+		const result = messages[index] as LhMessage;
+		if (result.role !== "toolResult") continue;
+		const existing = byCall.get(result.toolCallId);
+		if (existing) existing.push({ index, result });
+		else byCall.set(result.toolCallId, [{ index, result }]);
+	}
+	return byCall;
+}
+
 function expandUserCitations(message: UserMessage): UserMessage {
 	if (typeof message.content === "string") return { ...message, content: expandCitationsForModel(message.content) };
 	return { ...message, content: message.content.map((block) => (block.type === "text" ? { ...block, text: expandCitationsForModel(block.text) } : block)) };
@@ -706,7 +720,8 @@ export function toLlmMessages(messages: readonly AgentMessage[]): Message[] {
 	const out: Message[] = [];
 	if (leading) out.push(leading);
 	if (head) out.push(head);
-	const replayedAssistants = head ? new Set<string>() : null;
+	const admittedResults = head ? new Set<AgentMessage>() : null;
+	let resultsByCall: ReturnType<typeof indexReplayResults> | undefined;
 	for (let i = leading ? Math.max(start, 1) : start; i < messages.length; i++) {
 		const m = messages[i]!;
 		const role = (m as { role?: string }).role;
@@ -733,10 +748,7 @@ export function toLlmMessages(messages: readonly AgentMessage[]): Message[] {
 		}
 		// A plugin question can be dismissed after its original call was compacted.
 		// Keep the cancellation in the record, but never replay it without its call.
-		if (replayedAssistants && role === "toolResult") {
-			const cancellation = readPluginQuestionCancellation((m as ToolResultMessage).details);
-			if (cancellation && !replayedAssistants.has(cancellation.occurrence.messageId)) continue;
-		}
+		if (admittedResults && role === "toolResult" && readPluginQuestionCancellation((m as ToolResultMessage).details) && !admittedResults.has(m)) continue;
 		// Strip app-only id/CLI context metadata: the wire carries the native shape only.
 		const { id: _id, cliContextWindow: _cliContextWindow, cliContextUsed: _cliContextUsed, lhQuestions: _lhQuestions, lhQuestionOccurrence: _lhQuestionOccurrence, ...native } = m as LhMessage;
 		// Learner citations are links in the record; the wire carries them
@@ -748,15 +760,20 @@ export function toLlmMessages(messages: readonly AgentMessage[]): Message[] {
 		if (role === "assistant") {
 			const assistant = m as AssistantMessage;
 			if (assistant.stopReason === "error" || assistant.stopReason === "aborted") continue;
-			replayedAssistants?.add((m as LhMessage).id);
-			const calls = assistant.content.filter((b) => b.type === "toolCall");
-			if (calls.length === 0) continue;
-			const answered = resultIdsFrom(messages.slice(i + 1));
-			for (const call of calls) {
-				const contentIndex = assistant.content.indexOf(call);
+			for (const [contentIndex, call] of assistant.content.entries()) {
+				if (call.type !== "toolCall") continue;
+				resultsByCall ??= indexReplayResults(messages, start);
 				const annotation = readPluginQuestionMessageAnnotation(m, contentIndex);
 				const occurrence = { messageId: (m as LhMessage).id, contentIndex, toolCallId: call.id, toolName: call.name };
-				if (annotation.status === "absent" || annotation.status === "attempt" ? answered.has(call.id) : messages.slice(i + 1).some(result => pluginQuestionResultMatches(result as LhMessage, occurrence, annotation))) continue;
+				const unbound = annotation.status === "absent" || annotation.status === "attempt";
+				const match = resultsByCall.get(call.id)?.find(({ index, result }) => index > i && (
+					(unbound && (!admittedResults || !readPluginQuestionCancellation(result.details))) ||
+					pluginQuestionResultMatches(result, occurrence, annotation)
+				));
+				if (match) {
+					admittedResults?.add(match.result);
+					continue;
+				}
 				out.push({
 					role: "toolResult",
 					toolCallId: call.id,
