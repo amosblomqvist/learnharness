@@ -299,3 +299,79 @@ export async function extractFormulaMarkdownFromImages(opts: {
 		model: `${engine.model.provider}:${engine.model.id}`,
 	};
 }
+
+const MERGE_SYSTEM_PROMPT = [
+	"You are merging multiple Official Exam Formula Sheets from different past exam papers of the SAME university course into ONE unified, clean Markdown + LaTeX (KaTeX-compatible) Official Formula Sheet.",
+	"",
+	"STRICT RULES:",
+	"1. **Strict Verbatim Union Only**: Include EVERY formula, identity, table, and physical/mathematical constant that appears in ANY of the input sheets. NEVER invent, extrapolate, or add formulas that do NOT appear in at least one input sheet.",
+	"2. **Deduplicate Cleanly**: Remove exact or trivial duplicates that repeat across multiple years' papers so each formula appears once.",
+	"3. **Organize by Topic**: Group related formulas cleanly under concise Markdown headings (`### ...`) and preserve Markdown tables for transform/integral/distribution tables.",
+	"4. **Preserve Variants When Different**: If two past papers give slightly different notation or constant rounding for the same formula, keep the clearest canonical form and briefly note the alternate form in parentheses.",
+	"5. **Clean Output**: Output ONLY the merged Markdown document — no conversational preamble, no closing commentary, and no outer triple-backtick markdown fence.",
+].join("\n");
+
+async function resolveTextEngine(): Promise<PiEngine> {
+	const effective = effectiveSettings();
+	const candidates = [
+		effective.models.strong,
+		effective.models.vision,
+		effective.models.cheap,
+	];
+	const tried = new Set<string>();
+	for (const spec of candidates) {
+		if (!spec) continue;
+		const key = `${spec.provider}:${spec.id}`;
+		if (tried.has(key)) continue;
+		tried.add(key);
+		if (spec.provider === CLAUDE_CODE_PROVIDER || spec.provider === ANTIGRAVITY_PROVIDER) continue;
+		if (isSubscriptionProvider(spec.provider)) {
+			await refreshConnectionCatalog(spec.provider).catch(() => {});
+		}
+		if (!providerKeyPresent(spec.provider)) continue;
+		try {
+			return piEngineForSpec(spec);
+		} catch {
+			// try next slot
+		}
+	}
+	throw new Error("No model is configured for merging sheets. Configure a Strong or Vision model in Settings -> Agent.");
+}
+
+export async function mergeFormulaMarkdownWithAi(opts: {
+	sheets: Array<{ title: string; markdown: string }>;
+	courseHint?: string;
+	signal?: AbortSignal;
+}): Promise<{ markdown: string; model: string }> {
+	const nonEmpty = opts.sheets.filter((s) => s.markdown.trim().length > 0);
+	if (nonEmpty.length === 0) {
+		return { markdown: "", model: "" };
+	}
+	if (nonEmpty.length === 1) {
+		return { markdown: nonEmpty[0]!.markdown.trim(), model: "single-source" };
+	}
+	const engine = await resolveTextEngine();
+	const body = nonEmpty
+		.map((s, idx) => `=== Source Sheet ${idx + 1}: ${s.title} ===\n\n${s.markdown.trim()}`)
+		.join("\n\n");
+	const content: Array<TextContent> = [
+		{
+			type: "text",
+			text: [
+				opts.courseHint?.trim() ? `Course: ${opts.courseHint.trim()}` : undefined,
+				`Merge and deduplicate the following ${nonEmpty.length} official exam formula sheets from the same course into one unified sheet:`,
+				"",
+				body,
+			].filter((v): v is string => v !== undefined).join("\n"),
+		},
+	];
+	const rawText = await runVisionCompletion(engine, MERGE_SYSTEM_PROMPT, content, opts.signal);
+	const cleaned = stripOuterMarkdownFence(rawText);
+	if (!cleaned) {
+		throw new Error("Model returned empty merged formula sheet.");
+	}
+	return {
+		markdown: cleaned,
+		model: `${engine.model.provider}:${engine.model.id}`,
+	};
+}

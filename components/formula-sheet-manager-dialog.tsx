@@ -1,8 +1,22 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BookOpenCheck, FolderUp, Loader2, Plus, SlidersHorizontal, Sparkles, Trash2, Upload, X } from "lucide-react";
-import type { FormulaSheet, FormulaSheetSummary } from "@/src/core";
+import {
+	BookOpenCheck,
+	ChevronDown,
+	ChevronRight,
+	Folder,
+	FolderUp,
+	GitMerge,
+	Loader2,
+	Plus,
+	SlidersHorizontal,
+	Sparkles,
+	Trash2,
+	Upload,
+	X,
+} from "lucide-react";
+import { groupFormulaSheetsByCourse, type FormulaSheet, type FormulaSheetSummary } from "@/src/core";
 import { HostDialog } from "@/components/host-dialog";
 import { HostMarkdown } from "@/components/host-markdown";
 import { Button } from "@/components/ui/button";
@@ -49,10 +63,20 @@ export function FormulaSheetManagerDialog({
 	const [manualPageSpec, setManualPageSpec] = useState("");
 	const [showManualPages, setShowManualPages] = useState(false);
 	const [batchMode, setBatchMode] = useState<"per-file" | "merge">("per-file");
+	const [batchCourse, setBatchCourse] = useState("");
 	const [autoTranscribeBatch, setAutoTranscribeBatch] = useState(true);
 	const [dragActive, setDragActive] = useState(false);
 	const [importReport, setImportReport] = useState<ImportResultLine[]>([]);
 	const [zoomImageUrl, setZoomImageUrl] = useState<string | null>(null);
+
+	const [collapsedCourses, setCollapsedCourses] = useState<Record<string, boolean>>({});
+	const [mergeMode, setMergeMode] = useState(false);
+	const [mergeSelectedIds, setMergeSelectedIds] = useState<string[]>([]);
+	const [mergeTitle, setMergeTitle] = useState("");
+	const [mergeCourse, setMergeCourse] = useState("");
+	const [mergeUseAi, setMergeUseAi] = useState(true);
+	const [mergeDeleteSources, setMergeDeleteSources] = useState(false);
+	const [merging, setMerging] = useState(false);
 
 	const [saving, setSaving] = useState(false);
 	const [uploading, setUploading] = useState(false);
@@ -62,6 +86,12 @@ export function FormulaSheetManagerDialog({
 
 	const mixedInputRef = useRef<HTMLInputElement>(null);
 	const batchInputRef = useRef<HTMLInputElement>(null);
+
+	const courseGroups = useMemo(() => groupFormulaSheetsByCourse(summaries), [summaries]);
+	const existingCourses = useMemo(
+		() => courseGroups.filter((g) => !g.uncategorized).map((g) => g.course),
+		[courseGroups],
+	);
 
 	const loadList = useCallback(async (preferId?: string | null) => {
 		setLoadingList(true);
@@ -107,6 +137,8 @@ export function FormulaSheetManagerDialog({
 		setError(null);
 		setImportReport([]);
 		setZoomImageUrl(null);
+		setMergeMode(false);
+		setMergeSelectedIds([]);
 		void loadList(initialSheetId ?? boundSheetId ?? null);
 	}, [open, initialSheetId, boundSheetId, loadList]);
 
@@ -124,6 +156,80 @@ export function FormulaSheetManagerDialog({
 		void loadSheet(selectedId);
 	}, [open, selectedId, loadSheet]);
 
+	const startCourseMerge = (courseName: string, sheetIds: string[]) => {
+		setMergeMode(true);
+		setMergeSelectedIds(sheetIds);
+		setMergeCourse(courseName);
+		setMergeTitle(courseName ? `${courseName} · Merged Formula Sheet` : "Merged Formula Sheet");
+		setError(null);
+		setStatus(null);
+	};
+
+	const toggleMergeSelect = (id: string) => {
+		setMergeSelectedIds((prev) => {
+			const next = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
+			if (!mergeCourse.trim() && next.length > 0) {
+				const commonCourse = summaries.find((s) => s.id === next[0])?.course ?? "";
+				if (commonCourse) {
+					setMergeCourse(commonCourse);
+					if (!mergeTitle.trim()) setMergeTitle(`${commonCourse} · Merged Formula Sheet`);
+				}
+			}
+			return next;
+		});
+	};
+
+	const handleMergeSheets = async () => {
+		if (mergeSelectedIds.length < 2) {
+			setError("Select at least 2 formula sheets to merge.");
+			return;
+		}
+		setMerging(true);
+		setError(null);
+		setStatus(
+			mergeUseAi
+				? `Merging ${mergeSelectedIds.length} sheets with verbatim AI deduplication…`
+				: `Merging ${mergeSelectedIds.length} sheets…`,
+		);
+		try {
+			const res = await fetch("/api/formula-sheets/merge", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					sourceIds: mergeSelectedIds,
+					title: mergeTitle.trim() || undefined,
+					course: mergeCourse.trim() || undefined,
+					deduplicateWithAi: mergeUseAi,
+					deleteSources: mergeDeleteSources,
+				}),
+			});
+			const data = (await res.json()) as {
+				sheet?: FormulaSheet;
+				mergedCount?: number;
+				aiDeduplicated?: boolean;
+				model?: string;
+				error?: string;
+			};
+			if (!res.ok || !data.sheet) throw new Error(data.error ?? "Merge failed");
+			setMergeMode(false);
+			setMergeSelectedIds([]);
+			setMergeTitle("");
+			notifyFormulaSheetsChanged(data.sheet.id);
+			await loadList(data.sheet.id);
+			setSelectedId(data.sheet.id);
+			setStatus(
+				data.aiDeduplicated
+					? `Merged ${data.mergedCount ?? 0} sheets into "${data.sheet.title}" with AI deduplication (${data.model ?? "model"}).`
+					: `Merged ${data.mergedCount ?? 0} sheets into "${data.sheet.title}".`,
+			);
+		} catch (e) {
+			setError(e instanceof Error ? e.message : "Merge failed");
+			setStatus(null);
+		} finally {
+			setMerging(false);
+		}
+	};
+
 	const handleCreate = async () => {
 		setError(null);
 		setStatus(null);
@@ -132,14 +238,14 @@ export function FormulaSheetManagerDialog({
 			const res = await fetch("/api/formula-sheets", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ title: "New Exam Formula Sheet", course: "", markdown: "" }),
+				body: JSON.stringify({ title: "New Exam Formula Sheet", course: batchCourse.trim(), markdown: "" }),
 			});
 			const data = (await res.json()) as { sheet?: FormulaSheet; error?: string };
 			if (!res.ok || !data.sheet) throw new Error(data.error ?? "Create failed");
 			notifyFormulaSheetsChanged(data.sheet.id);
 			await loadList(data.sheet.id);
 			setSelectedId(data.sheet.id);
-			setStatus("Created a new sheet. Drop exam PDFs or screenshots — formula pages are detected automatically.");
+			setStatus("Created a new sheet. Drop exam PDFs or screenshots — AI locates formula pages visually.");
 		} catch (e) {
 			setError(e instanceof Error ? e.message : "Create failed");
 		}
@@ -203,6 +309,7 @@ export function FormulaSheetManagerDialog({
 		try {
 			const form = new FormData();
 			form.set("mode", batchMode);
+			if (batchCourse.trim()) form.set("course", batchCourse.trim());
 			if (showManualPages && manualPageSpec.trim()) form.set("pageSpec", manualPageSpec.trim());
 			for (const f of list) form.append("files", f);
 			const res = await fetch("/api/formula-sheets/batch-import", {
@@ -252,11 +359,11 @@ export function FormulaSheetManagerDialog({
 				await loadSheet(created[0]!.id);
 				setStatus(
 					failedNames.length === 0
-						? `Batch import complete: created and transcribed ${okCount} formula sheet(s).`
+						? `Batch import complete: created and transcribed ${okCount} formula sheet(s). Merge sheets in the same course anytime on the left.`
 						: `Batch import complete: transcribed ${okCount}/${created.length}; failed: ${failedNames.join("; ")}`,
 				);
 			} else {
-				setStatus(`Batch import complete: created ${created.length} sheet(s) with auto-detected formula pages.`);
+				setStatus(`Batch import complete: created ${created.length} sheet(s).`);
 			}
 		} catch (e) {
 			setError(e instanceof Error ? e.message : "Batch import failed");
@@ -265,7 +372,7 @@ export function FormulaSheetManagerDialog({
 			setUploading(false);
 			setExtracting(false);
 		}
-	}, [batchMode, showManualPages, manualPageSpec, autoTranscribeBatch, loadList, loadSheet]);
+	}, [batchMode, batchCourse, showManualPages, manualPageSpec, autoTranscribeBatch, loadList, loadSheet]);
 
 	const uploadFilesToCurrent = useCallback(async (files: FileList | File[]) => {
 		const list = Array.from(files);
@@ -378,17 +485,21 @@ export function FormulaSheetManagerDialog({
 			frame={
 				<div
 					onPaste={handlePaste}
-					className="relative flex h-[86vh] w-[min(1100px,94vw)] flex-col overflow-hidden rounded-2xl border border-border bg-card text-card-foreground shadow-2xl"
+					className="relative flex h-[86vh] w-[min(1120px,95vw)] flex-col overflow-hidden rounded-2xl border border-border bg-card text-card-foreground shadow-2xl"
 				/>
 			}
 		>
+			<datalist id="formula-course-options">
+				{existingCourses.map((c) => <option key={c} value={c} />)}
+			</datalist>
+
 			<div className="flex items-center justify-between border-b border-border px-5 py-3.5">
 				<div className="flex items-center gap-2.5">
 					<BookOpenCheck className="size-4 text-primary" />
 					<div>
 						<h2 className="text-sm font-semibold">Exam Formula Sheet Library</h2>
 						<p className="text-xs text-muted-foreground">
-							Drop or batch-select exam PDFs & screenshots — AI visually reads every PDF page to locate and transcribe formula sheets verbatim
+							Organize sheets by course, visually scan exam PDFs with AI, and merge multiple past papers of the same course with deduplication
 						</p>
 					</div>
 				</div>
@@ -398,19 +509,34 @@ export function FormulaSheetManagerDialog({
 			</div>
 
 			<div className="flex min-h-0 flex-1">
-				<div className="flex w-64 shrink-0 flex-col border-r border-border bg-muted/20">
+				<div className="flex w-72 shrink-0 flex-col border-r border-border bg-muted/20">
 					<div className="space-y-2 border-b border-border/70 p-3">
-						<div className="flex items-center justify-between gap-1.5">
+						<div className="flex items-center justify-between gap-1">
 							<span className="text-xs font-medium text-muted-foreground">Sheets ({summaries.length})</span>
 							<div className="flex items-center gap-1">
-								<Button type="button" size="xs" variant="outline" onClick={handleCreate}>
-									<Plus className="mr-0.5 size-3.5" />New
+								<Button type="button" size="xs" variant="outline" onClick={handleCreate} title="New blank sheet">
+									<Plus className="size-3.5" />
+								</Button>
+								<Button
+									type="button"
+									size="xs"
+									variant={mergeMode ? "secondary" : "outline"}
+									disabled={summaries.length < 2 || merging}
+									onClick={() => {
+										setMergeMode((v) => !v);
+										setMergeSelectedIds([]);
+										setMergeTitle("");
+										setMergeCourse("");
+									}}
+									title="Select multiple scanned sheets to merge into one course sheet"
+								>
+									<GitMerge className="mr-1 size-3.5" />{mergeMode ? "Cancel" : "Merge"}
 								</Button>
 								<Button
 									type="button"
 									size="xs"
 									variant="default"
-									disabled={uploading || extracting}
+									disabled={uploading || extracting || merging}
 									onClick={() => batchInputRef.current?.click()}
 								>
 									<FolderUp className="mr-1 size-3.5" />Batch
@@ -428,75 +554,210 @@ export function FormulaSheetManagerDialog({
 								e.target.value = "";
 							}}
 						/>
-						<div className="space-y-1.5 rounded-lg border border-border/70 bg-background/70 p-2 text-[11px]">
-							<div className="grid grid-cols-2 gap-1">
-								<button
-									type="button"
-									onClick={() => setBatchMode("per-file")}
-									className={`rounded px-1.5 py-1 transition-colors ${
-										batchMode === "per-file" ? "bg-primary/15 font-medium text-primary" : "text-muted-foreground hover:bg-muted"
-									}`}
-								>
-									1 sheet / PDF
-								</button>
-								<button
-									type="button"
-									onClick={() => setBatchMode("merge")}
-									className={`rounded px-1.5 py-1 transition-colors ${
-										batchMode === "merge" ? "bg-primary/15 font-medium text-primary" : "text-muted-foreground hover:bg-muted"
-									}`}
-								>
-									Merge into 1
-								</button>
-							</div>
-							<label className="flex cursor-pointer items-center gap-1.5 text-muted-foreground">
-								<input
-									type="checkbox"
-									checked={autoTranscribeBatch}
-									onChange={(e) => setAutoTranscribeBatch(e.target.checked)}
-									className="accent-primary"
+
+						{mergeMode ? (
+							<div className="space-y-2 rounded-lg border border-primary/40 bg-primary/5 p-2.5 text-[11px]">
+								<div className="flex items-center justify-between font-medium text-foreground">
+									<span>Select sheets to merge ({mergeSelectedIds.length})</span>
+									{mergeSelectedIds.length > 0 && (
+										<button
+											type="button"
+											onClick={() => setMergeSelectedIds([])}
+											className="text-muted-foreground hover:text-foreground"
+										>
+											Clear
+										</button>
+									)}
+								</div>
+								<Input
+									value={mergeCourse}
+									list="formula-course-options"
+									onChange={(e) => {
+										const nextCourse = e.target.value;
+										setMergeCourse(nextCourse);
+										if (!mergeTitle.trim() || mergeTitle.endsWith("· Merged Formula Sheet")) {
+											setMergeTitle(nextCourse.trim() ? `${nextCourse.trim()} · Merged Formula Sheet` : "");
+										}
+									}}
+									placeholder="Course (e.g. Signals & Systems)"
+									className="h-7 bg-background text-xs"
 								/>
-								<span>Auto-transcribe with AI</span>
-							</label>
-						</div>
+								<Input
+									value={mergeTitle}
+									onChange={(e) => setMergeTitle(e.target.value)}
+									placeholder="Merged sheet title"
+									className="h-7 bg-background text-xs"
+								/>
+								<label className="flex cursor-pointer items-center gap-1.5 text-muted-foreground">
+									<input
+										type="checkbox"
+										checked={mergeUseAi}
+										onChange={(e) => setMergeUseAi(e.target.checked)}
+										className="accent-primary"
+									/>
+									<span>Deduplicate verbatim with AI</span>
+								</label>
+								<label className="flex cursor-pointer items-center gap-1.5 text-muted-foreground">
+									<input
+										type="checkbox"
+										checked={mergeDeleteSources}
+										onChange={(e) => setMergeDeleteSources(e.target.checked)}
+										className="accent-primary"
+									/>
+									<span>Delete source sheets after merge</span>
+								</label>
+								<Button
+									type="button"
+									size="xs"
+									className="w-full"
+									disabled={mergeSelectedIds.length < 2 || merging}
+									onClick={() => void handleMergeSheets()}
+								>
+									{merging ? (
+										<><Loader2 className="mr-1 size-3.5 animate-spin" />Merging…</>
+									) : (
+										<><GitMerge className="mr-1 size-3.5" />Merge selected ({mergeSelectedIds.length})</>
+									)}
+								</Button>
+							</div>
+						) : (
+							<div className="space-y-1.5 rounded-lg border border-border/70 bg-background/70 p-2 text-[11px]">
+								<Input
+									value={batchCourse}
+									list="formula-course-options"
+									onChange={(e) => setBatchCourse(e.target.value)}
+									placeholder="Course tag for batch import (optional)"
+									className="h-6 bg-transparent px-1.5 text-[11px]"
+								/>
+								<div className="grid grid-cols-2 gap-1">
+									<button
+										type="button"
+										onClick={() => setBatchMode("per-file")}
+										className={`rounded px-1.5 py-1 transition-colors ${
+											batchMode === "per-file" ? "bg-primary/15 font-medium text-primary" : "text-muted-foreground hover:bg-muted"
+										}`}
+									>
+										1 sheet / PDF
+									</button>
+									<button
+										type="button"
+										onClick={() => setBatchMode("merge")}
+										className={`rounded px-1.5 py-1 transition-colors ${
+											batchMode === "merge" ? "bg-primary/15 font-medium text-primary" : "text-muted-foreground hover:bg-muted"
+										}`}
+									>
+										Merge on import
+									</button>
+								</div>
+								<label className="flex cursor-pointer items-center gap-1.5 text-muted-foreground">
+									<input
+										type="checkbox"
+										checked={autoTranscribeBatch}
+										onChange={(e) => setAutoTranscribeBatch(e.target.checked)}
+										className="accent-primary"
+									/>
+									<span>Auto-transcribe with AI</span>
+								</label>
+							</div>
+						)}
 					</div>
 
-					<div className="flex-1 overflow-y-auto p-2 space-y-1">
+					<div className="flex-1 overflow-y-auto p-2 space-y-2">
 						{loadingList && summaries.length === 0 && (
 							<div className="px-2 py-4 text-center text-xs text-muted-foreground">Loading…</div>
 						)}
 						{!loadingList && summaries.length === 0 && (
 							<div className="rounded-lg border border-dashed border-border p-3 text-center text-xs text-muted-foreground">
-								Click Batch above or drop multiple exam PDFs on the right to auto-extract formula sheets.
+								Tag a course above and click Batch, or drop multiple exam PDFs on the right.
 							</div>
 						)}
-						{summaries.map((item) => {
-							const active = item.id === selectedId;
-							const isBound = item.id === boundSheetId;
+						{courseGroups.map((group) => {
+							const groupKey = group.uncategorized ? "__uncategorized__" : group.course;
+							const collapsed = Boolean(collapsedCourses[groupKey]);
 							return (
-								<button
-									key={item.id}
-									type="button"
-									onClick={() => setSelectedId(item.id)}
-									className={`flex w-full flex-col rounded-lg px-2.5 py-2 text-left text-xs transition-colors ${
-										active ? "bg-primary/12 text-foreground ring-1 ring-primary/30" : "hover:bg-muted text-foreground/85"
-									}`}
-								>
-									<div className="flex items-center justify-between gap-1">
-										<span className="truncate font-medium">{item.title}</span>
-										{isBound && (
-											<span className="shrink-0 rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-medium text-primary">
-												Bound
-											</span>
+								<div key={groupKey} className="space-y-1">
+									<div className="flex items-center justify-between gap-1 px-1 py-0.5 text-[11px] font-medium text-muted-foreground">
+										<button
+											type="button"
+											onClick={() => setCollapsedCourses((prev) => ({ ...prev, [groupKey]: !prev[groupKey] }))}
+											className="flex min-w-0 flex-1 items-center gap-1 text-left hover:text-foreground"
+										>
+											{collapsed ? <ChevronRight className="size-3 shrink-0" /> : <ChevronDown className="size-3 shrink-0" />}
+											<Folder className="size-3 shrink-0 opacity-70" />
+											<span className="truncate">{group.uncategorized ? "Uncategorized" : group.course}</span>
+											<span className="shrink-0 opacity-70">({group.sheets.length})</span>
+										</button>
+										{group.sheets.length >= 2 && (
+											<button
+												type="button"
+												onClick={() => startCourseMerge(group.course, group.sheets.map((s) => s.id))}
+												className="shrink-0 rounded px-1.5 py-0.5 text-[10px] text-primary hover:bg-primary/10"
+												title="Merge all sheets in this course into one deduplicated sheet"
+											>
+												Merge all
+											</button>
 										)}
 									</div>
-									<div className="mt-0.5 flex items-center gap-2 text-[11px] text-muted-foreground">
-										{item.course && <span className="truncate">{item.course}</span>}
-										<span>{item.pageCount} img</span>
-										{item.hasMarkdown && <span>· LaTeX</span>}
-										{item.mustMemorizeCount > 0 && <span>· {item.mustMemorizeCount} memorize</span>}
-									</div>
-								</button>
+									{!collapsed && (
+										<div className="space-y-1 pl-2">
+											{group.sheets.map((item) => {
+												const active = item.id === selectedId;
+												const isBound = item.id === boundSheetId;
+												const checked = mergeSelectedIds.includes(item.id);
+												return (
+													<div
+														key={item.id}
+														onClick={() => {
+															if (mergeMode) toggleMergeSelect(item.id);
+															else setSelectedId(item.id);
+														}}
+														role="button"
+														tabIndex={0}
+														onKeyDown={(e) => {
+															if (e.key === "Enter" || e.key === " ") {
+																e.preventDefault();
+																if (mergeMode) toggleMergeSelect(item.id);
+																else setSelectedId(item.id);
+															}
+														}}
+														className={`flex w-full cursor-pointer items-start gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors ${
+															mergeMode && checked
+																? "bg-primary/15 text-foreground ring-1 ring-primary/40"
+																: active
+																	? "bg-primary/12 text-foreground ring-1 ring-primary/30"
+																	: "hover:bg-muted text-foreground/85"
+														}`}
+													>
+														{mergeMode && (
+															<input
+																type="checkbox"
+																checked={checked}
+																onChange={() => toggleMergeSelect(item.id)}
+																onClick={(e) => e.stopPropagation()}
+																className="mt-0.5 shrink-0 accent-primary"
+															/>
+														)}
+														<div className="min-w-0 flex-1">
+															<div className="flex items-center justify-between gap-1">
+																<span className="truncate font-medium">{item.title}</span>
+																{isBound && (
+																	<span className="shrink-0 rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+																		Bound
+																	</span>
+																)}
+															</div>
+															<div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+																<span>{item.pageCount} img</span>
+																{item.hasMarkdown && <span>· LaTeX</span>}
+																{item.mustMemorizeCount > 0 && <span>· {item.mustMemorizeCount} memorize</span>}
+															</div>
+														</div>
+													</div>
+												);
+											})}
+										</div>
+									)}
+								</div>
 							);
 						})}
 					</div>
@@ -520,7 +781,7 @@ export function FormulaSheetManagerDialog({
 							<div className="space-y-1">
 								<p className="font-medium text-foreground">Drop multiple past exam PDFs or screenshots here</p>
 								<p className="text-xs text-muted-foreground">
-									Formula sheet pages are auto-detected whether placed at the front, back, or appendix (Ctrl+V paste supported)
+									AI visually scans every page to extract formula sheets; merge papers from the same course anytime on the left
 								</p>
 							</div>
 							<div className="flex items-center gap-2">
@@ -547,9 +808,10 @@ export function FormulaSheetManagerDialog({
 								/>
 								<Input
 									value={course}
+									list="formula-course-options"
 									onChange={(e) => { setCourse(e.target.value); setDirty(true); }}
-									placeholder="Course (optional)"
-									className="h-8 w-40 text-xs"
+									placeholder="Course (group & merge)"
+									className="h-8 w-44 text-xs"
 								/>
 								{onBindSheet && (
 									<Button
@@ -596,7 +858,7 @@ export function FormulaSheetManagerDialog({
 									<div className="text-xs font-medium">
 										Original pages ({sheet.pages.length})
 										<span className="ml-2 font-normal text-muted-foreground">
-											Drop/select multiple PDFs or images (auto-detects formula pages) · Ctrl+V
+											Drop/select PDFs or images (AI visually locates formula pages) · Ctrl+V
 										</span>
 									</div>
 									<div className="flex flex-wrap items-center gap-1.5">
@@ -615,7 +877,7 @@ export function FormulaSheetManagerDialog({
 											type="button"
 											size="xs"
 											variant="outline"
-											disabled={uploading || extracting}
+											disabled={uploading || extracting || merging}
 											onClick={() => mixedInputRef.current?.click()}
 										>
 											{uploading ? (
@@ -629,7 +891,7 @@ export function FormulaSheetManagerDialog({
 											type="button"
 											size="xs"
 											variant={showManualPages ? "secondary" : "ghost"}
-											title="Pages are auto-detected by default; optionally override page numbers"
+											title="AI scans all pages by default; optionally override page numbers"
 											onClick={() => setShowManualPages((v) => !v)}
 										>
 											<SlidersHorizontal className="mr-1 size-3" />
@@ -640,7 +902,7 @@ export function FormulaSheetManagerDialog({
 											type="button"
 											size="xs"
 											variant="default"
-											disabled={extracting || uploading || sheet.pages.length === 0}
+											disabled={extracting || uploading || merging || sheet.pages.length === 0}
 											onClick={handleExtract}
 										>
 											{extracting ? (
@@ -654,11 +916,11 @@ export function FormulaSheetManagerDialog({
 
 								{showManualPages && (
 									<div className="flex items-center gap-2 rounded-lg border border-border/70 bg-background px-2.5 py-1.5 text-xs">
-										<span className="shrink-0 text-muted-foreground">Optional page override (blank = auto-detect):</span>
+										<span className="shrink-0 text-muted-foreground">Optional page override (blank = AI visual scan):</span>
 										<Input
 											value={manualPageSpec}
 											onChange={(e) => setManualPageSpec(e.target.value)}
-											placeholder="Leave blank for auto-detect, or enter e.g. 11-12 / last 2"
+											placeholder="Leave blank for AI scan, or enter e.g. 11-12 / last 2"
 											className="h-6 border-0 bg-transparent px-1 text-xs shadow-none focus-visible:ring-0"
 										/>
 									</div>

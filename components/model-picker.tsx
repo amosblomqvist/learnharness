@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ChatSettings, FormulaSheetSummary, ModelCatalogEntry, ModelCatalogResponse, ModelsSettings, UserSettings } from "@/src/core";
+import { groupFormulaSheetsByCourse, type ChatSettings, type FormulaSheetSummary, type ModelCatalogEntry, type ModelCatalogResponse, type ModelsSettings, type UserSettings } from "@/src/core";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { FormulaSheetManagerDialog } from "@/components/formula-sheet-manager-dialog";
 import {
@@ -444,29 +444,36 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 							No sheets imported yet.
 						</div>
 					) : (
-						<div className="max-h-44 overflow-y-auto space-y-0.5">
-							{formulaSheets.map((item) => {
-								const active = boundFormulaSheetId === item.id;
-								return (
-									<button
-										key={item.id}
-										type="button"
-										data-testid={`formula-sheet-${item.id}`}
-										onClick={() => pickFormulaSheet(item.id)}
-										className={`flex w-full items-start justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-muted ${
-											active ? "bg-primary/12 text-card-foreground" : "text-card-foreground"
-										}`}
-									>
-										<span className="flex min-w-0 flex-col">
-											<span className="truncate font-medium">{item.title}</span>
-											<span className="truncate text-[11px] text-muted-foreground">
-												{[item.course, `${item.pageCount} img`, item.mustMemorizeCount > 0 ? `${item.mustMemorizeCount} memorize` : null].filter(Boolean).join(" · ")}
-											</span>
-										</span>
-										{active && <span aria-hidden className="pt-0.5 text-primary">✓</span>}
-									</button>
-								);
-							})}
+						<div className="max-h-48 overflow-y-auto space-y-1.5">
+							{groupFormulaSheetsByCourse(formulaSheets).map((group) => (
+								<div key={group.uncategorized ? "__uncat__" : group.course} className="space-y-0.5">
+									<div className="px-2 pt-0.5 text-[10px] font-medium text-muted-foreground/80">
+										{group.uncategorized ? "Uncategorized" : group.course}
+									</div>
+									{group.sheets.map((item) => {
+										const active = boundFormulaSheetId === item.id;
+										return (
+											<button
+												key={item.id}
+												type="button"
+												data-testid={`formula-sheet-${item.id}`}
+												onClick={() => pickFormulaSheet(item.id)}
+												className={`flex w-full items-start justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-muted ${
+													active ? "bg-primary/12 text-card-foreground" : "text-card-foreground"
+												}`}
+											>
+												<span className="flex min-w-0 flex-col">
+													<span className="truncate font-medium">{item.title}</span>
+													<span className="truncate text-[11px] text-muted-foreground">
+														{[`${item.pageCount} img`, item.mustMemorizeCount > 0 ? `${item.mustMemorizeCount} memorize` : null].filter(Boolean).join(" · ")}
+													</span>
+												</span>
+												{active && <span aria-hidden className="pt-0.5 text-primary">✓</span>}
+											</button>
+										);
+									})}
+								</div>
+							))}
 						</div>
 					)}
 					<div className="mt-1 flex items-center gap-1 border-t border-border/60 px-1 pt-1.5">

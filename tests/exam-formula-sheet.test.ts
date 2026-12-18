@@ -4,7 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import { after, describe, it } from "node:test";
 import {
+	concatenateSheetMarkdown,
 	examFormulaSheetRule,
+	groupFormulaSheetsByCourse,
 	isAutoPageSpec,
 	isFormulaSheetId,
 	parseAiLocatedPages,
@@ -168,5 +170,63 @@ describe("formulaSheetStore disk persistence", async () => {
 
 		assert.equal(formulaSheetStore.deleteSheet(created.id), true);
 		assert.equal(formulaSheetStore.getSheet(created.id), null);
+	});
+
+	it("groups sheets by course and merges multiple sheets with SHA-256 page & must-memorize dedup", () => {
+		const s1 = formulaSheetStore.createSheet({
+			title: "2023 Signals Final",
+			course: "Signals & Systems",
+			markdown: "$$X(\\omega) = \\int x(t)e^{-j\\omega t}dt$$",
+		});
+		const s2 = formulaSheetStore.createSheet({
+			title: "2024 Signals Final",
+			course: "Signals & Systems",
+			markdown: "$$H(s) = Y(s)/X(s)$$",
+		});
+		const s3 = formulaSheetStore.createSheet({
+			title: "Probability Standalone",
+			markdown: "$$E[X]=\\mu$$",
+		});
+
+		const grouped = groupFormulaSheetsByCourse(formulaSheetStore.listSummaries());
+		assert.equal(grouped.length, 2);
+		assert.equal(grouped[0]!.course, "Signals & Systems");
+		assert.equal(grouped[0]!.sheets.length, 2);
+		assert.equal(grouped[1]!.uncategorized, true);
+		assert.equal(grouped[1]!.sheets.length, 1);
+
+		const sameImg = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
+		const diffImg = Buffer.from([0x89, 0x50, 0x4e, 0x47, 5, 6, 7, 8]);
+		formulaSheetStore.addPageImage(s1.id, { bytes: sameImg, mimeType: "image/png", label: "P.11" });
+		formulaSheetStore.addPageImage(s2.id, { bytes: sameImg, mimeType: "image/png", label: "P.11 dup" });
+		formulaSheetStore.addPageImage(s2.id, { bytes: diffImg, mimeType: "image/png", label: "P.12" });
+
+		formulaSheetStore.addMustMemorize(s1.id, { formula: "$$f(0^+)=\\lim_{s\\to\\infty} sF(s)$$" });
+		formulaSheetStore.addMustMemorize(s2.id, { formula: "$$f(0^+)=\\lim_{s\\to\\infty} sF(s)$$" });
+		formulaSheetStore.addMustMemorize(s2.id, { formula: "$$f(\\infty)=\\lim_{s\\to 0} sF(s)$$" });
+
+		const concat = concatenateSheetMarkdown([
+			{ title: s1.title, markdown: s1.markdown },
+			{ title: s2.title, markdown: s2.markdown },
+		]);
+		assert.match(concat, /## 2023 Signals Final/);
+		assert.match(concat, /## 2024 Signals Final/);
+
+		const { sheet: merged, mergedCount } = formulaSheetStore.mergeSheets({
+			sourceIds: [s1.id, s2.id],
+			title: "Signals & Systems · Merged Formula Sheet",
+			course: "Signals & Systems",
+			markdown: concat,
+			deleteSources: true,
+		});
+		assert.equal(mergedCount, 2);
+		assert.equal(merged.course, "Signals & Systems");
+		assert.equal(merged.pages.length, 2);
+		assert.equal(merged.mustMemorize.length, 2);
+		assert.equal(formulaSheetStore.getSheet(s1.id), null);
+		assert.equal(formulaSheetStore.getSheet(s2.id), null);
+
+		formulaSheetStore.deleteSheet(merged.id);
+		formulaSheetStore.deleteSheet(s3.id);
 	});
 });

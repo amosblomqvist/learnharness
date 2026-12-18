@@ -70,6 +70,49 @@ export function toFormulaSheetSummary(sheet: FormulaSheet): FormulaSheetSummary 
 	};
 }
 
+export interface FormulaSheetCourseGroup {
+	/** Normalized course name, or empty string for uncategorized sheets. */
+	course: string;
+	uncategorized: boolean;
+	sheets: FormulaSheetSummary[];
+}
+
+/** Group formula sheets by course name (sorted alphabetically, uncategorized last). */
+export function groupFormulaSheetsByCourse(
+	sheets: readonly FormulaSheetSummary[],
+): FormulaSheetCourseGroup[] {
+	const buckets = new Map<string, FormulaSheetSummary[]>();
+	for (const sheet of sheets) {
+		const key = sheet.course?.trim() ?? "";
+		const list = buckets.get(key) ?? [];
+		list.push(sheet);
+		buckets.set(key, list);
+	}
+	return [...buckets.entries()]
+		.sort(([a], [b]) => {
+			if (!a && !b) return 0;
+			if (!a) return 1;
+			if (!b) return -1;
+			return a.localeCompare(b, undefined, { sensitivity: "base" });
+		})
+		.map(([course, items]) => ({
+			course,
+			uncategorized: course === "",
+			sheets: items,
+		}));
+}
+
+/** Deterministic offline merge fallback when combining multiple exam sheets without AI deduplication. */
+export function concatenateSheetMarkdown(
+	sources: readonly { title: string; markdown: string }[],
+): string {
+	return sources
+		.map((s) => ({ title: s.title.trim(), markdown: s.markdown.trim() }))
+		.filter((s) => s.markdown.length > 0)
+		.map((s) => `## ${s.title}\n\n${s.markdown}`)
+		.join("\n\n---\n\n");
+}
+
 export const MAX_PDF_IMPORT_PAGES = 12;
 export const MAX_AI_SCAN_PDF_PAGES = 60;
 

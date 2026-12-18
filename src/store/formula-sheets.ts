@@ -7,7 +7,7 @@
  *   pages/<fn>  — original exam page images (PNG / JPEG / WEBP)
  */
 
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { FORMULA_SHEETS_DIR } from "../../config.ts";
@@ -185,6 +185,14 @@ export interface AddMustMemorizeInput {
 	chatId?: string;
 }
 
+export interface MergeFormulaSheetsInput {
+	sourceIds: readonly string[];
+	title: string;
+	course?: string;
+	markdown: string;
+	deleteSources?: boolean;
+}
+
 export const formulaSheetStore = {
 	listSummaries(): FormulaSheetSummary[] {
 		return this.listSheets().map(toFormulaSheetSummary);
@@ -346,5 +354,66 @@ export const formulaSheetStore = {
 		};
 		writeSheetFiles(updated);
 		return updated;
+	},
+
+	mergeSheets(input: MergeFormulaSheetsInput): { sheet: FormulaSheet; mergedCount: number } {
+		const uniqueIds = [...new Set(input.sourceIds)].filter((id) => isFormulaSheetId(id));
+		if (uniqueIds.length < 2) {
+			throw new Error("Select at least 2 formula sheets to merge.");
+		}
+		const sources = uniqueIds
+			.map((id) => readSheet(id))
+			.filter((s): s is FormulaSheet => s !== null);
+		if (sources.length < 2) {
+			throw new Error("At least 2 existing formula sheets are required to merge.");
+		}
+
+		const seenFormulas = new Set<string>();
+		const mergedMustMemorize: MustMemorizeItem[] = [];
+		for (const src of sources) {
+			for (const item of src.mustMemorize) {
+				const norm = item.formula.replace(/\s+/g, " ").trim();
+				if (!norm || seenFormulas.has(norm)) continue;
+				seenFormulas.add(norm);
+				mergedMustMemorize.push({ ...item });
+			}
+		}
+
+		const inferredCourse = input.course?.trim()
+			|| sources.map((s) => s.course?.trim()).find((c): c is string => Boolean(c));
+
+		let merged = this.createSheet({
+			title: input.title.trim() || (inferredCourse ? `${inferredCourse} · Merged Formula Sheet` : `${sources[0]!.title} (Merged)`),
+			course: inferredCourse,
+			markdown: input.markdown,
+			mustMemorize: mergedMustMemorize,
+		});
+
+		const seenImageHashes = new Set<string>();
+		for (const src of sources) {
+			for (const page of src.pages) {
+				const found = this.getPageImage(src.id, page.id);
+				if (!found) continue;
+				const bytes = fs.readFileSync(found.filePath);
+				const hash = createHash("sha256").update(bytes).digest("hex");
+				if (seenImageHashes.has(hash)) continue;
+				seenImageHashes.add(hash);
+				const added = this.addPageImage(merged.id, {
+					bytes,
+					mimeType: page.mimeType,
+					label: page.label ? (page.label.includes(src.title) ? page.label : `${src.title} · ${page.label}`) : src.title,
+					sourcePage: page.sourcePage,
+				});
+				if (added) merged = added.sheet;
+			}
+		}
+
+		if (input.deleteSources) {
+			for (const src of sources) {
+				if (src.id !== merged.id) this.deleteSheet(src.id);
+			}
+		}
+
+		return { sheet: merged, mergedCount: sources.length };
 	},
 };
