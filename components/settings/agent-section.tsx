@@ -81,6 +81,7 @@ import { SettingsGroup, SettingsRow, SettingsMenuTrigger, SettingsSegmentedContr
 import { ModelMenuList, ThinkingMenuList } from "./model-menu";
 import { ChatGPTBackgroundAccess } from "./chatgpt-connection";
 import { NativeSubscriptionBackgroundAccess } from "./subscription-connections";
+import { FormulaSheetManagerDialog } from "@/components/formula-sheet-manager-dialog";
 
 /** One slot's display identity — the tier's roster as the row hint rides
  *  with the resolved default (owner: the hint ALWAYS names the default). */
@@ -821,6 +822,7 @@ export function AgentSection({
 						</SettingsRow>
 					);
 				})()}
+				<ExamFormulaSheetsRow />
 				{TOGGLE_TOOLS.map((id) => (
 					<SettingsRow
 						key={id}
@@ -1001,6 +1003,42 @@ export function AgentSection({
 				onDelete={() => deleteSegment(openSegment.info.path)}
 				onClose={() => setOpenSegment(null)}
 			/>}
+		</>
+	);
+}
+
+function ExamFormulaSheetsRow() {
+	const [open, setOpen] = useState(false);
+	const [count, setCount] = useState<number | null>(null);
+	const loadCount = useCallback(() => {
+		fetch("/api/formula-sheets", { cache: "no-store" })
+			.then((r) => (r.ok ? r.json() : null))
+			.then((body: { sheets?: unknown[] } | null) => {
+				if (body?.sheets) setCount(body.sheets.length);
+			})
+			.catch(() => {});
+	}, []);
+	useEffect(() => {
+		loadCount();
+	}, [loadCount]);
+	return (
+		<>
+			<SettingsRow
+				label="Exam formula sheets"
+				hint={count !== null ? `${count} sheet(s) saved. Bind one to any session for strict exam lookup mode.` : "Import official exam formula sheets from PDFs or screenshots"}
+				testid="exam-formula-sheets-row"
+			>
+				<Button type="button" size="xs" variant="outline" onClick={() => setOpen(true)}>
+					Manage / Import
+				</Button>
+			</SettingsRow>
+			<FormulaSheetManagerDialog
+				open={open}
+				onClose={() => {
+					setOpen(false);
+					loadCount();
+				}}
+			/>
 		</>
 	);
 }

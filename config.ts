@@ -140,6 +140,9 @@ export const PROMPTS_OVERRIDE_DIR = path.join(/* turbopackIgnore: true */ DATA_R
  */
 export const THEMES_DIR = path.join(/* turbopackIgnore: true */ DATA_ROOT, "themes");
 
+/** Official exam formula sheets (per-subject library): `<id>/{meta.json,sheet.md,pages/*}`. */
+export const FORMULA_SHEETS_DIR = path.join(/* turbopackIgnore: true */ DATA_ROOT, "formula-sheets");
+
 /** Explicitly downloaded speech models; never packaged with the app. */
 export const DICTATION_MODELS_DIR = path.join(/* turbopackIgnore: true */ DATA_ROOT, "dictation", "models");
 

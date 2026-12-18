@@ -79,7 +79,7 @@ import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
 import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
-import { ArrowRightIcon, DumbbellIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
+import { ArrowRightIcon, BookmarkPlus, DumbbellIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
 import type { PlanBlockData } from "@/src/core";
 import { QuestionDock } from "@/components/question-dock";
 import { PluginQuestionDockContent } from "./plugin-question-dock";
@@ -92,7 +92,14 @@ import type { PluginQuestionDraft } from "./session-core";
 import { SessionFind } from "@/components/session-find";
 import { SessionMessageNavigation } from "@/components/session-navigation";
 import { SelectionToolbar } from "@/components/selection-toolbar";
-import { selectionActionsFor } from "@/components/selection-action-registry";
+import { nativeSelectionAction, selectionActionsFor } from "@/components/selection-action-registry";
+import { selectionToMarkdown } from "@/components/selection-markdown";
+import { FormulaSheetPanel, type FormulaPanelTab } from "@/components/formula-sheet-panel";
+import {
+	notifyFormulaSheetsChanged,
+	OPEN_FORMULA_SHEET_PANEL_EVENT,
+	useChatFormulaSheetChanged,
+} from "@/components/formula-sheet-signal";
 import { createCiteAction, type CitationEditTarget } from "@/components/citation-actions";
 import { CitationActionsContext, type CitationActions } from "@/components/citation-chip";
 import { CitationCommentPopover } from "@/components/citation-comment-popover";
@@ -1223,11 +1230,81 @@ export function Chat({
 		window.addEventListener(kbdEventForChat("toggle-question-thread"), toggleQuestionThread);
 		return () => window.removeEventListener(kbdEventForChat("toggle-question-thread"), toggleQuestionThread);
 	}, [toggleQuestionThread]);
+	// Bound official exam formula sheet (right-panel companion + must-memorize quick capture)
+	const [boundFormulaSheetId, setBoundFormulaSheetId] = useState<string | undefined>(undefined);
+	const [formulaPanelOpen, setFormulaPanelOpen] = useState(false);
+	const [formulaPanelTitle, setFormulaPanelTitle] = useState("Formula Sheet");
+	const [formulaPanelTab, setFormulaPanelTab] = useState<FormulaPanelTab | undefined>(undefined);
+	const [formulaFocusTick, setFormulaFocusTick] = useState(0);
+
+	useEffect(() => {
+		let cancelled = false;
+		fetch(`/api/chats/${chatId}`, { cache: "no-store" })
+			.then((r) => (r.ok ? r.json() : null))
+			.then((body: { settings?: ChatSettings } | null) => {
+				if (cancelled) return;
+				const nextId = body?.settings?.formulaSheetId;
+				setBoundFormulaSheetId(nextId);
+				if (nextId) setFormulaPanelOpen(true);
+			})
+			.catch(() => {});
+		return () => { cancelled = true; };
+	}, [chatId]);
+
+	useChatFormulaSheetChanged(chatId, (nextId) => {
+		setBoundFormulaSheetId(nextId);
+		if (nextId) {
+			setFormulaPanelOpen(true);
+			setFormulaFocusTick((t) => t + 1);
+		} else {
+			setFormulaPanelOpen(false);
+		}
+	});
+
+	useEffect(() => {
+		const listener = (e: Event) => {
+			const detail = (e as CustomEvent<{ chatId?: string; tab?: FormulaPanelTab }>).detail;
+			if (detail?.chatId && detail.chatId !== chatId) return;
+			if (detail?.tab) setFormulaPanelTab(detail.tab);
+			setFormulaPanelOpen(true);
+			setFormulaFocusTick((t) => t + 1);
+		};
+		window.addEventListener(OPEN_FORMULA_SHEET_PANEL_EVENT, listener);
+		return () => window.removeEventListener(OPEN_FORMULA_SHEET_PANEL_EVENT, listener);
+	}, [chatId]);
+
+	const saveMemorizeAction = useMemo(() => {
+		if (!boundFormulaSheetId) return null;
+		return nativeSelectionAction({
+			id: "save-must-memorize",
+			name: "Memorize",
+			ariaLabel: "Add selected formula to out-of-sheet must-memorize list",
+			icon: BookmarkPlus,
+			onSelect: (capture) => {
+				const md = (selectionToMarkdown(capture) ?? capture.selector.text).trim();
+				if (!md) return false;
+				void fetch(`/api/formula-sheets/${boundFormulaSheetId}/must-memorize`, {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ formula: md, chatId }),
+				}).then((r) => {
+					if (r.ok) notifyFormulaSheetsChanged(boundFormulaSheetId);
+				});
+				return true;
+			},
+		});
+	}, [boundFormulaSheetId, chatId]);
+
 	// Advancing the lesson does not close or disable an old conversation.
 	const sideActions = useMemo(() => createSideQuestionActions({ open: openSideThread }), [openSideThread]);
-	const selectionActions = useMemo(() => selectionActionsFor([citeAction, ...sideActions], pluginSnapshot.plugins, pluginManager, {
-		sessionId: chatId, kind: kind === "practice" ? "practice" : "teaching", surfaceTarget,
-	}), [citeAction, sideActions, pluginSnapshot.plugins, pluginManager, chatId, kind, surfaceTarget]);
+	const selectionActions = useMemo(() => selectionActionsFor(
+		[citeAction, ...sideActions, ...(saveMemorizeAction ? [saveMemorizeAction] : [])],
+		pluginSnapshot.plugins,
+		pluginManager,
+		{
+			sessionId: chatId, kind: kind === "practice" ? "practice" : "teaching", surfaceTarget,
+		},
+	), [citeAction, sideActions, saveMemorizeAction, pluginSnapshot.plugins, pluginManager, chatId, kind, surfaceTarget]);
 	const router = useRouter();
 	const transcriptElementRef = useRef<HTMLElement | null>(null);
 	transcriptElementRef.current = transcriptElement;
@@ -2466,7 +2543,22 @@ export function Chat({
 			</div>
 			<RightPanelRegion regionRef={rightPanelRef} onNativeClose={closeSideThread} onNativeFloat={floatSideThread} nativeTarget={surfaceTarget}
 				nativeThread={sideThread.state?.mode === "panel" ? { threadId: sideThread.state.threadId, segmentId: sideThread.state.segmentId } : undefined}
-				nativeRestored={sideThread.state?.restored} native={sideThread.state?.mode === "panel" && (
+				nativeRestored={sideThread.state?.restored}
+				formulaSheetTitle={formulaPanelTitle}
+				formulaSheetFocusTick={formulaFocusTick}
+				onFormulaSheetClose={() => setFormulaPanelOpen(false)}
+				formulaSheet={boundFormulaSheetId && formulaPanelOpen ? (
+					<FormulaSheetPanel
+						key={boundFormulaSheetId}
+						sheetId={boundFormulaSheetId}
+						chatId={chatId}
+						questionActive={Boolean(pending || pendingPlugin || activeProblem)}
+						requestedTab={formulaPanelTab}
+						onRequestedTabHandled={() => setFormulaPanelTab(undefined)}
+						onTitleChange={(t) => setFormulaPanelTitle(t ? `Sheet: ${t.slice(0, 12)}` : "Formula Sheet")}
+					/>
+				) : undefined}
+				native={sideThread.state?.mode === "panel" && (
 				<SideThreadPanel>
 					<SideThreadBody
 						key={sideThread.state.threadId}
