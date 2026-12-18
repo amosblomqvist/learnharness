@@ -233,3 +233,31 @@ test("a blank text part does not draw a divider until prose arrives after a plai
 		assert.equal(countDividers(document), 1, "after the first prose token");
 	});
 });
+
+test("an open saved READ image survives nearby live tools, retries and a quiet abort", async () => {
+	const image = { type: "image" as const, mimeType: "image/gif", data: "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" };
+	const read = { ...toolStep("read"), content: [fauxToolCall("read", { path: "fixture.gif" }, { id: "call-read" })] };
+	const saved: LhMessage = { id: "saved", role: "toolResult", toolName: "read", toolCallId: "call-read", isError: false, timestamp: 2, content: [image], details: null };
+	await withStreamingTranscript([read, saved], async (document, emit) => {
+		const trace = document.querySelector<HTMLDetailsElement>('[data-slot="collapsible-content"] details[data-tool="read"]')!;
+		assert.ok(trace);
+		assert.equal(trace.querySelector("img"), null);
+		await act(async () => {
+			trace.setAttribute("open", "");
+			Object.defineProperty(trace, "open", { configurable: true, value: true });
+			trace.dispatchEvent(new document.defaultView!.Event("toggle"));
+		});
+		const source = `data:image/gif;base64,${image.data}`;
+		assert.equal(trace.querySelector("img")?.getAttribute("src"), source);
+		for (const [tool, error] of [["ls", "Fixture failure"], ["grep", "Operation aborted"]] as const) {
+			const message = toolStep(tool);
+			await emit({ type: "message_start", message });
+			assert.ok(document.querySelector(`[data-slot="collapsible-content"] [data-testid="live-tool-card"][data-tool="${tool}"]`));
+			await emit({ type: "message_end", message });
+			await emit({ ...reportExecution(tool, true), result: { content: [fauxText(error)], details: null } });
+			assert.equal(document.querySelectorAll('[data-testid="tool-retry"]').length, 1, "only the ordinary failure announces a retry");
+			assert.equal(document.querySelector('[data-slot="collapsible-content"] [data-testid="tool-retry"]'), null);
+			assert.equal(trace.querySelector("img")?.getAttribute("src"), source);
+		}
+	});
+});

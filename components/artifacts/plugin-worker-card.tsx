@@ -44,7 +44,7 @@ export function PluginWorkerCard({ result, toolCallId }: { result: PluginBackgro
 		<section data-testid="plugin-worker-card" className="space-y-2">
 			{result.formatError && <p role="alert" className="text-xs text-destructive">Result formatting failed: {result.formatError}</p>}
 			<PluginWorkerResultSurface label={result.toolName} status={result.outcome.status} text={result.text} presentation={presentation}>
-				<PluginToolRenderer part={part} fallback={fallback} />
+				<PluginToolRenderer part={part} registration={registration} fallback={fallback} />
 			</PluginWorkerResultSurface>
 		</section>
 	);

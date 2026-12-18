@@ -34,7 +34,7 @@ import { PathText } from "@/components/file-path-chip";
 import { AssistantTranscriptParts } from "@/components/assistant-transcript-parts";
 import { Shimmer } from "@/components/ai-elements/shimmer";
 import { BrailleSpinner } from "@/components/braille-spinner";
-import { ToolPartRenderer, transcriptToolPresentation } from "@/components/plugin-renderers";
+import { transcriptToolPresentation } from "@/components/plugin-renderers";
 import { Separator } from "@/components/ui/separator";
 import { AnsweredCard } from "@/components/answered-card";
 import { MalformedQuestion } from "@/components/malformed-question";
@@ -1909,10 +1909,7 @@ export function Chat({
 					return rendered(null, "plain-tool");
 				}
 				default:
-					if (part.type.startsWith("tool-")) {
-						const { display, groupable } = transcriptToolPresentation(part, pluginSnapshot.toolRenderers, jobs);
-						return rendered(<ToolPartRenderer key={pi} part={part} />, display, groupable);
-					}
+					if (part.type.startsWith("tool-")) return transcriptToolPresentation(part, pluginSnapshot.toolRenderers, jobs, pi);
 					return rendered(null, "plain-tool");
 			}
 		});

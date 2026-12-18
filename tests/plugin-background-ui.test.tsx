@@ -103,17 +103,30 @@ describe("default plugin worker transcript presentation", () => {
 	});
 
 	it("uses ACK details first and shares one job lookup between the transcript and its tool renderer", () => {
+		// The rendered card must use the exact decision made for folding and dividers.
+		const flags = ({ display, groupable }: ReturnType<typeof transcriptToolPresentation>) => ({ display, groupable });
 		let jobReads = 0;
 		const jobs = [{ ...job, get kind() { jobReads++; return job.kind; } }];
-		assert.deepEqual(transcriptToolPresentation(ack, [], jobs), { display: "visible", groupable: false });
+		assert.deepEqual(flags(transcriptToolPresentation(ack, [], jobs)), { display: "visible", groupable: false });
 		assert.equal(jobReads, 0, "an ACK does not inspect the jobs snapshot");
 
 		const withoutAck = { ...ack, result: undefined };
-		assert.deepEqual(transcriptToolPresentation(withoutAck, [], jobs), { display: "visible", groupable: false });
-		assert.deepEqual(transcriptToolPresentation({ ...withoutAck, toolCallId: "unrelated" }, [], jobs), { display: "plain-tool", groupable: true });
+		assert.deepEqual(flags(transcriptToolPresentation(withoutAck, [], jobs)), { display: "visible", groupable: false });
+		assert.deepEqual(flags(transcriptToolPresentation({ ...withoutAck, toolCallId: "unrelated" }, [], jobs)), { display: "plain-tool", groupable: true });
 		assert.match(renderToStaticMarkup(<JobsContext.Provider value={jobs}><ToolPartRenderer part={withoutAck} /></JobsContext.Provider>), /dispatch-card/);
 		assert.equal(jobReads, 1, "the transcript and renderer index the same snapshot only once");
-		assert.deepEqual(transcriptToolPresentation(withoutAck, [], [{ ...job, toolCallId: "new-snapshot" }]), { display: "plain-tool", groupable: true });
+		assert.deepEqual(flags(transcriptToolPresentation(withoutAck, [], [{ ...job, toolCallId: "new-snapshot" }])), { display: "plain-tool", groupable: true });
+	});
+
+	it("renders without reclassifying the selected plugin tool", () => {
+		let probes = 0;
+		const registered = { pluginId: "fixture", renderer: { get toolName() { probes++; return "check_sources"; }, mount() {} } };
+		const choice = transcriptToolPresentation({ ...ack, result: undefined }, [registered], []);
+		assert.equal(choice.groupable, false);
+		assert.equal(choice.display, "visible");
+		assert.equal(probes, 1);
+		assert.match(renderToStaticMarkup(choice.node), /tool-call-card/); // no manager: native fallback
+		assert.equal(probes, 1, "rendering the chosen card must not run a second lookup");
 	});
 
 	it("keeps ordinary sync tools and unsuccessful/non-ACK details generic", () => {
