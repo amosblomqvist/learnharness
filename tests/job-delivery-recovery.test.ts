@@ -72,6 +72,16 @@ afterEach(() => {
 });
 after(() => fs.rmSync(directory, { recursive: true, force: true }));
 
+test("recovery scans all job files once even when multiple chats have pending deliveries", (t) => {
+	const first = pending(chat(true).id);
+	const second = pending(chat(true).id);
+	const read = t.mock.method(stores.jobStore, "listJobs");
+	sweep();
+	assert.deepEqual(read.mock.calls.map((call) => call.arguments), [[]]);
+	assert.equal(stores.jobStore.getJob(first.job.id)?.delivery?.status, "pending");
+	assert.equal(stores.jobStore.getJob(second.job.id)?.delivery?.status, "pending");
+});
+
 for (const [kind, input] of Object.entries({
 	research: { question: "Saved research question", context: "Saved context" },
 	demo: { title: "Fixture", brief: "Saved demo brief" },

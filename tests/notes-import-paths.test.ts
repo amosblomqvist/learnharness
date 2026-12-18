@@ -10,6 +10,7 @@ process.env.LH_DATA_DIR = root; process.env.LH_AUTH_FILE = path.join(root, "auth
 after(() => fs.rmSync(root, { recursive: true, force: true }));
 const { POST } = await import("../app/api/graph/import/route.ts");
 const { extraction, stores } = await import("../src/server/index.ts");
+const { activityFeed } = await import("../src/server/observability.ts");
 const { createExtractionPipeline, NotesImportError, extractionStatuses } = await import("../src/agent/subagents/extraction.ts");
 const { DELETE: deleteSources } = await import("../app/api/graph/sources/route.ts");
 const { POST: abortActivity } = await import("../app/api/activity/abort/route.ts");
@@ -181,6 +182,9 @@ for (const outcome of ["aborted", "aborted-rejected", "refused", "failed", "comp
 		assert.equal(queued.phase, "queued");
 		assert.equal(queued.kind, "notes");
 		assert.equal(queued.label, filePath);
+		const activity = activityFeed().extractions.find((run) => run.chatId === id);
+		assert.ok(activity);
+		assert.equal(activity.sessionId, undefined);
 		assert.equal(resolves, 0, "readiness waits for preparation");
 		assert.equal(calls, 0);
 		assert.deepEqual(stores.graphStore.readSources(), beforeSources);
