@@ -133,6 +133,18 @@ it("the picker GET returns only the session and Strong model/level, including an
 	const settings = { model: { provider: "fixture", id: "pinned" } };
 	chatStore.saveSettings(chat.id, settings);
 	assert.deepEqual(await (await read(chat.id)).json(), { settings, strong });
+	// A raw preference without a Strong model is inert in the actual engine.
+	writeSettings({ version: 1, models: { strong: { thinkingLevel: "high", cacheRetention: "long" } } });
+	const { resolveSlot, resolveConversationSpec } = await import("../src/core/settings-resolution.ts");
+	const partial = readSettings()?.models?.strong;
+	assert.equal(partial?.thinkingLevel, "high", "the raw preference is still stored");
+	assert.equal(resolveSlot(partial), null);
+	assert.equal(resolveConversationSpec(settings, resolveSlot(partial))?.thinkingLevel, undefined);
+	const pinnedWithPartial = await read(chat.id);
+	assert.deepEqual(await pinnedWithPartial.json(), { settings });
+	assert.equal(pinnedWithPartial.headers.get("cache-control"), "no-store");
+	const unstamped = chatStore.createChat("A thin legacy record");
+	assert.deepEqual(await (await read(unstamped.id)).json(), { settings: {} });
 	assert.equal((await read("missing")).status, 404);
 });
 

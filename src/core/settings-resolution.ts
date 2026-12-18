@@ -124,7 +124,11 @@ export function sessionModelSnapshot(settings: ChatSettings | undefined, strong:
 		model: model && { provider: model.provider, id: model.id },
 		thinkingLevel,
 	});
-	return { settings: pick(settings ?? {}), strong: strong && pick(strong) };
+	const slot = resolveSlot(strong);
+	return {
+		settings: pick(settings ?? {}),
+		strong: slot ? { model: { provider: slot.provider, id: slot.id }, thinkingLevel: slot.thinkingLevel } : undefined,
+	};
 }
 
 /** The conversation pair's chain (BYOK, owner 2026-09-22): the chat's own

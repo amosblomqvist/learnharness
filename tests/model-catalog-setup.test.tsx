@@ -350,9 +350,36 @@ test("server-seeded picker skips mount reads and ignores failed or superseded se
 	await act(async () => reads[1]!.resolve(Response.json({ settings: pinned, strong })));
 	assert.equal(identities.at(-1), `${a.provider}:${a.id}`, "newer confirmed legacy record wins");
 	assert.deepEqual(paths, Array(3).fill("/api/chats/fixture/settings"));
+	await refresh(); // keep the previous session's response in flight during navigation
 	await render(<StatsBar turns={[]} chatId="next" initialModel={{ settings: pinned }} />);
 	assert.equal(element("stats-model").textContent, "claude-opus-5-5▾", "navigation adopts the new session's seed");
-	assert.equal(paths.length, 3);
+	await act(async () => reads[3]!.resolve(Response.json({ settings: {}, strong })));
+	assert.equal(element("stats-model").textContent, "claude-opus-5-5▾", "the stale network response cannot re-render the previous session");
+	assert.deepEqual(paths, Array(4).fill("/api/chats/fixture/settings"), "no settings or transcript GET for the new seed");
+});
+
+test("cold picker shows the saved model without inheriting an inert Strong thinking preference", async () => {
+	installFetch();
+	const paths: string[] = [];
+	const prior = globalThis.fetch;
+	globalThis.fetch = async (input, init) => { paths.push(String(input)); return prior(input, init); };
+	// This file intentionally shares a stale-while-revalidate cache. Clear
+	// it through the real connection-change path before mounting the picker.
+	await render(<Reader />);
+	await act(async () => notifySettingsSaved("keys"));
+	assert.equal(snapshot.catalog, undefined, "a genuinely cold picker fixture");
+	const pinned = { model: { provider: b.provider, id: b.id } };
+	await render(<><Reader /><StatsBar turns={[]} chatId="cold" initialModel={{ settings: pinned, strong: { thinkingLevel: "high" } }} /></>);
+	assert.equal(element("stats-model").textContent, "claude-opus-5-5▾", "saved label is visible before any catalog reply");
+	assert.equal(element("stats-thinking").textContent, "—▾", "an unconfigured Strong slot cannot supply a thinking level");
+	await click("stats-model");
+	assert.ok(element("model-menu"), "the menu can be opened without waiting for the catalog");
+	assert.equal(document.querySelector('[data-testid="model-option-claude-opus-5-5"]'), null);
+	const catalogRequests = requests.length;
+	for (let i = catalogRequests - 1; i >= 0; i--) await answer(i, catalog());
+	assert.equal(element("model-option-claude-opus-5-5").hasAttribute("disabled"), false, "usable model options appear once catalog data arrives");
+	assert.match(element("stats-thinking").textContent ?? "", /^medium/i, "the displayed level now uses the selected model's ladder");
+	assert.ok(paths.length > 0 && paths.every(path => path === "/api/models"), "no full history or global settings GET during fast open");
 });
 
 test("blocked session recovery opens its ordinary picker, never changes Strong or substitutes a model", async () => {

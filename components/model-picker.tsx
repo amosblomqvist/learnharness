@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ChatSettings, ModelCatalogEntry, ModelCatalogResponse, ModelsSettings, SessionModelSnapshot, UserSettings } from "@/src/core";
+import { resolveConversationSpec, resolveSlot, type ChatSettings, type ModelCatalogEntry, type ModelCatalogResponse, type ModelsSettings, type SessionModelSnapshot, type UserSettings } from "@/src/core";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { prettyModel } from "@/components/usage-format";
 import { ModelMenuList, ThinkingMenuList } from "@/components/settings/model-menu";
@@ -93,19 +93,14 @@ export function ModelControl({ chatId, initial, onModelChange }: {
 	// failed record read must not report a provisional global preference as
 	// this session's identity (including to the Send guard). Draft mode is
 	// the strong slot itself.
-	const strong = chatId ? session?.strong : models?.strong;
-	const override: ChatSettings | undefined = chatId
-		? session ? {
-				model: session.settings?.model ?? strong?.model,
-				thinkingLevel: session.settings?.thinkingLevel ?? strong?.thinkingLevel,
-			} : undefined
-		: strong;
-	const effectiveId = override?.model?.id;
-	const effectiveProvider = override?.model?.provider;
+	const strong = models?.strong;
+	const conversation = chatId && session ? resolveConversationSpec(session.settings, resolveSlot(session.strong)) : null;
+	const effectiveId = chatId ? conversation?.id : strong?.model?.id;
+	const effectiveProvider = chatId ? conversation?.provider : strong?.model?.provider;
 	useEffect(() => {
 		onModelChange?.(effectiveProvider && effectiveId ? `${effectiveProvider}:${effectiveId}` : undefined);
 	}, [effectiveProvider, effectiveId, onModelChange]);
-	const storedLevel = override?.thinkingLevel;
+	const storedLevel = chatId ? conversation?.thinkingLevel : strong?.thinkingLevel;
 	const entry = catalog?.models.find(
 		(m) => m.id === effectiveId && m.provider === effectiveProvider,
 	);
