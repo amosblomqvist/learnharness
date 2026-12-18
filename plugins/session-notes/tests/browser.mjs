@@ -545,7 +545,11 @@ try {
     await scrollUp(); await settlePaint();
     assert.ok(await stillUp(), "reading older notes is not a request to follow the end");
     await click('[aria-label="Hide right panel"]');
-    await click('[aria-label="Show right panel"]'); await atLatest();
+    // Wait until the reveal button has finished moving into the click target.
+    await page.waitForSelector('[data-right-panel][hidden]:not([data-right-panel-motion])');
+    await click('[aria-label="Show right panel"]');
+    await page.waitForSelector('[data-right-panel]:not([hidden]):not([data-right-panel-motion])');
+    await atLatest();
     assert.equal(await page.$eval(edit, node => document.activeElement === node), false, "showing a retained panel does not focus Notes");
     await scrollUp(); await click(action); await focused(edit); await atLatest();
     await scrollUp(); await click(close); await click(action); await focused(edit); await atLatest();
