@@ -385,6 +385,7 @@ export function simplifyChains(lines: GraphChain[]): GraphChain[] {
 // ─── derivation (reads only — everything below is recomputable) ─────────────
 
 type ProvenanceIndex = Map<string, Set<string>>;
+const LINEAR_PROVENANCE_LIMIT = 16;
 
 function indexProvenancePoint(index: ProvenanceIndex, point: ProvenancePoint): boolean {
 	const seen = index.get(point.chatId);
@@ -404,7 +405,7 @@ function createProvenanceJoiner() {
 	return (target: ProvenancePoint[], incoming: readonly ProvenancePoint[]): void => {
 		if (incoming.length === 0) return;
 		let index = indexedPoints?.get(target);
-		if (!index && target.length + incoming.length <= 16) {
+		if (!index && target.length + incoming.length <= LINEAR_PROVENANCE_LIMIT) {
 			for (const point of incoming) if (!target.some((q) => samePoint(q, point))) target.push(point);
 			return;
 		}

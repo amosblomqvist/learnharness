@@ -35,3 +35,39 @@ test("reassertions merge provenance without changing first-line data, equality o
 	});
 	assert.equal(JSON.stringify({ readNodes, readChains }), before, "the input ledgers are not mutated");
 });
+
+for (const count of [16, 17]) test("provenance at the " + count + "-point join boundary matches exact string-pair equality", () => {
+	const initial: ProvenancePoint[] = [
+		{ chatId: "a\0b", messageId: "c" },
+		{ chatId: "a\0b", messageId: "c" }, // Already present on the first ledger line.
+		{ chatId: "__proto__", messageId: "constructor" },
+		{ chatId: "", messageId: "same" },
+		{ chatId: "café", messageId: "same" },
+		...Array.from({ length: count - 9 }, (_, i) => ({ chatId: "pad", messageId: String(i) })),
+	];
+	const incoming: ProvenancePoint[] = [
+		{ chatId: "a", messageId: "b\0c" }, // Same naïve concatenation; different pair.
+		{ chatId: "cafe\u0301", messageId: "same" }, // Not NFC-normalized equality.
+		{ chatId: "a", messageId: "c" },
+		{ chatId: "__proto__", messageId: "constructor" },
+	];
+	assert.equal(initial.length + incoming.length, count);
+	const later = [
+		{ chatId: "", messageId: "same" },
+		{ chatId: "__proto__", messageId: "" },
+		{ chatId: "a", messageId: "b\0c" },
+	];
+	const provenance = [initial, incoming, [], later];
+	const expected = [...initial, ...incoming.slice(0, 3), later[1]!];
+	const nodes = provenance.map((points): GraphNode => ({
+		id: "node", createdAt: "first", name: "Node", statement: "Statement", aliases: [], provenance: points,
+	}));
+	const chains = provenance.map((points, index): GraphChain => ({
+		id: "arg-" + index, premises: index % 2 ? ["b", "a"] : ["a", "b"], conclusion: "node", createdAt: "first", provenance: points,
+	}));
+	const before = JSON.stringify({ nodes, chains });
+	const actual = getGraph({ readNodes: () => nodes, readChains: () => chains });
+	assert.deepEqual(actual.nodes[0]?.provenance, expected);
+	assert.deepEqual(actual.chains, [{ ...chains[0]!, provenance: expected }]);
+	assert.equal(JSON.stringify({ nodes, chains }), before);
+});
