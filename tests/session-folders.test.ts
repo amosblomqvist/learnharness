@@ -71,6 +71,56 @@ describe("buildSessionTree", () => {
 		assert.deepEqual(shape(tree2), [], "folder names are not searched — titles only, as before");
 	});
 
+	it("keeps all ancestors of title matches, and no title-free branches, while searching", () => {
+		const nested = org([
+			folder("child-b", "Unmatched", "root"),
+			folder("grandchild", "Unit 3", "child-a"),
+			folder("root", "Semester"),
+			folder("child-a", "Unit 2", "root"),
+			folder("other", "Wave optics", null),
+		], { a: "grandchild", b: "child-b", c: "other", d: "missing" });
+		const list = [s("a", "Wave optics", 5), { ...s("b", "Wave optics", 6), kind: "practice" as const },
+			s("c", "Unrelated", 8), s("d", "Wave optics", 9)];
+		assert.deepEqual(shape(buildSessionTree(list, nested, { query: "WAVE   optics", include: (entry) => entry.kind !== "practice" })),
+			[{ root: [{ "child-a": [{ grandchild: ["a"] }] }] }, "d"]);
+	});
+
+	it("preserves deep filtered search paths and their visible keyboard order", () => {
+		const ids = Array.from({ length: 96 }, (_, depth) => `path-${depth}`);
+		const last = ids.at(-1)!;
+		const folders = ids.flatMap((id, depth) => [
+			folder(id, id, ids[depth - 1] ?? null),
+			folder(`miss-${depth}`, `Wave optics hidden branch ${depth}`, id),
+		]).reverse();
+		const nested = org([...folders, folder("other", "Other")], {
+			exact: last, prefix: last, wrongKind: "miss-71", weak: "other",
+		});
+		const list = [s("prefix", "Wave optics notes", 8), s("weak", "Intro to wave optics", 11),
+			{ ...s("wrongKind", "Wave optics", 12), kind: "practice" as const },
+			s("unfiled", "Wave optics", 5), s("exact", "Wave optics", 1)];
+		const tree = buildSessionTree(list, nested, { query: "  WAVE  optics ", include: entry => entry.kind !== "practice" });
+		const rows = flattenSessionTree(tree, () => true);
+		assert.deepEqual(rows.flatMap(r => r.type === "folder" ? [r.folder.id] : []), [...ids, "other"]);
+		assert.deepEqual(rows.flatMap(r => r.type === "session" ? [`${r.session.id}@${r.depth}`] : []),
+			["prefix@96", "exact@96", "weak@1", "unfiled@0"], "activity breaks equal title scores within the deep folder");
+		assert.deepEqual(flattenSessionTree(tree, id => id !== "path-47").flatMap(r => r.type === "session" ? [r.session.id] : []),
+			["weak", "unfiled"], "collapsed matches cannot be targeted by the keyboard walk");
+	});
+
+	it("keeps both legacy duplicate branches and hides both copies when their shared id is collapsed", () => {
+		const nested = org([folder("parent-a", "A"), folder("parent-b", "B"),
+			folder("shared", "One", "parent-a"), folder("shared", "Two", "parent-b"),
+			folder("parent-a", "Back edge", "shared")], { a: "shared" });
+		const tree = buildSessionTree([s("a", "Matching", 1), s("unfiled", "Matching", 2)], nested, { query: "matching" });
+		assert.deepEqual(shape(tree), [
+			{ "parent-a": [{ shared: ["a"] }] }, { "parent-b": [{ shared: ["a"] }] }, "unfiled",
+		]);
+		assert.deepEqual(flattenSessionTree(tree, () => true).flatMap(r => r.type === "session" ? [r.session.id] : []),
+			["a", "a", "unfiled"]);
+		assert.deepEqual(flattenSessionTree(tree, id => id !== "shared").flatMap(r => r.type === "session" ? [r.session.id] : []),
+			["unfiled"]);
+	});
+
 	it("without an organization the list is the flat activity order", () => {
 		assert.deepEqual(shape(buildSessionTree(sessions, undefined, { query: "" })), ["s3", "s2", "s1", "s4"]);
 	});
