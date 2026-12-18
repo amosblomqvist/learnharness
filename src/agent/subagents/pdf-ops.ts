@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { documentToMarkdown, type PdfPage } from "./pdf-markdown.ts";
+import { documentTextToMarkdown, documentToMarkdown, type PdfPage } from "./pdf-markdown.ts";
 
 /**
  * PDF plumbing for the pdf-reader sub-agent — sources v0 (2026-09): Node
@@ -255,18 +255,13 @@ export async function convertPdf(data: Uint8Array, maxPages: number, options?: {
 	return defaultPdfConverter(data, maxPages, options);
 }
 
-/** A page's Markdown, or "" for a page with no text (the agent renders those). */
-function pageMarkdown(page: PdfPage): string {
-	return page.kind === "text" ? page.markdown : "";
-}
-
 /** pdf_extract: Markdown of the requested pages, `--- Page N ---` headed. */
 export async function pdfExtract(filePath: string, pageSpec: string): Promise<string> {
 	const { doc } = await openDocument(filePath);
 	const pages = parsePageSpec(pageSpec, doc.numPages);
 	if (pages.length === 0) return "No pages selected — page spec matched nothing.";
-	const converted = await documentToMarkdown(doc, pages);
-	return converted.map((page) => `--- Page ${page.number} ---\n${pageMarkdown(page)}`).join("\n");
+	const converted = await documentTextToMarkdown(doc, pages);
+	return converted.map((page) => `--- Page ${page.number} ---\n${page.markdown}`).join("\n");
 }
 
 export interface PdfSearchHit {
@@ -298,9 +293,9 @@ export async function pdfSearch(
 	}
 	const hits: PdfSearchHit[] = [];
 	const pageTexts = new Map<number, string>();
-	for (const page of await documentToMarkdown(doc)) {
+	for (const page of await documentTextToMarkdown(doc)) {
 		const i = page.number;
-		const text = pageMarkdown(page);
+		const text = page.markdown;
 		pageTexts.set(i, text);
 		const lines = text.split("\n");
 		for (let ln = 0; ln < lines.length; ln++) {
