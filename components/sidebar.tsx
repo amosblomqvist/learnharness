@@ -663,14 +663,15 @@ function SessionsSidebar() {
 	// revision so the graph view refetches (deletion is the one writer
 	// the status poll can't see — no run ever transitions some→none).
 	const onDeleted = useCallback(
-		(id: string, _mode: ChatDeleteMode, graphRevision: number) => {
+		(id: string, _mode: ChatDeleteMode, graphRevision: number, notesCleanupWarning?: string) => {
 			clearOpeningPrompt(id);
 			setDeleting(null);
+			if (notesCleanupWarning) reportFolderFailure(notesCleanupWarning);
 			setChats((prev) => (prev ? prev.filter((c) => c.id !== id) : prev));
 			if (pathname === `/chat/${id}`) router.push("/");
 			window.dispatchEvent(new CustomEvent("lh:graph-revision", { detail: { revision: graphRevision } }));
 		},
-		[pathname, router],
+		[pathname, router, reportFolderFailure],
 	);
 
 	useEffect(() => {
@@ -727,15 +728,18 @@ function SessionsSidebar() {
 	}, [ctxFolderId, interactions]);
 	// A folder deletion's success: the session Delete's, for every session
 	// that went (list patch, home if the open one died, graph refetch).
-	const onFolderDeleted = useCallback(({ deletedChatIds, graphRevision }: { deletedChatIds: string[]; graphRevision: number }) => {
+	const onFolderDeleted = useCallback(({ deletedChatIds, graphRevision, notesCleanupWarning }: {
+		deletedChatIds: string[]; graphRevision: number; notesCleanupWarning?: string;
+	}) => {
 		setDeletingFolder(null);
+		if (notesCleanupWarning) reportFolderFailure(notesCleanupWarning);
 		const gone = new Set(deletedChatIds);
 		for (const id of gone) clearOpeningPrompt(id);
 		setChats((prev) => (prev ? prev.filter((c) => !gone.has(c.id)) : prev));
 		const openId = pathname.startsWith("/chat/") ? pathname.slice("/chat/".length) : null;
 		if (openId !== null && gone.has(openId)) router.push("/");
 		window.dispatchEvent(new CustomEvent("lh:graph-revision", { detail: { revision: graphRevision } }));
-	}, [pathname, router]);
+	}, [pathname, router, reportFolderFailure]);
 	// The folder Delete (owner, 2026-11-18): the folder, its subfolders and
 	// every session inside go — practice sessions hidden by the type filter
 	// included — after the session dialog's confirmation; imported notes

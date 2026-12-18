@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { constants } from "node:fs";
-import { lstat, open, rename, rm } from "node:fs/promises";
+import { constants, renameSync } from "node:fs";
+import { lstat, open, rm } from "node:fs/promises";
 import path from "node:path";
 import type { PluginBackendContext } from "learnharness-plugin-api";
 import type { NoteSnapshot, SaveResult } from "./storage.ts";
@@ -88,8 +88,10 @@ export function activate(ctx: Context): () => Promise<void> {
       try {
         try { await stage.writeFile(content); } finally { await stage.close(); }
         if ((await readFile(file)).revision !== expected) return { status: "conflict" };
+        // The host removes a session and its note synchronously. The final
+        // liveness check and publish cannot yield and recreate a deleted note.
         requireSession(sessionId);
-        await rename(temporary, file);
+        renameSync(temporary, file);
         return { status: "saved", revision };
       } finally { await rm(temporary, { force: true }); }
     });

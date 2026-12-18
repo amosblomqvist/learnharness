@@ -713,6 +713,7 @@ export function ChainTableOverlay({
 	const [directoryPending, setDirectoryPending] = useState(true);
 	const visibleDirectory = useMemo(() => directory && chainSourceDirectory(directory), [directory]);
 	const [directoryFailure, setDirectoryFailure] = useState("");
+	const [notesCleanupWarning, setNotesCleanupWarning] = useState("");
 	const [entrySelection, setEntrySelection] = useState<SourceEntrySelection>(() => ({ sources: new Set(), folders: new Set() }));
 	useEffect(() => {
 		if (!visibleDirectory) return;
@@ -818,6 +819,10 @@ export function ChainTableOverlay({
 			<PageSurfaceFrame ref={rootRef} data-testid="chain-table-overlay"
 				zIndex={registerInteraction ? layer.zIndex : undefined}>
 				{directoryFailure && <p role="alert" className="px-3 py-1 text-xs text-error">{directoryFailure}</p>}
+				{notesCleanupWarning && <div role="alert" className="flex items-start gap-2 px-3 py-1 text-xs text-error">
+					<span className="min-w-0 flex-1">{notesCleanupWarning}</span>
+					<button type="button" className="text-muted-foreground hover:text-foreground" onClick={() => setNotesCleanupWarning("")}>Dismiss</button>
+				</div>}
 				<ChainTableBody
 					pickerChrome={pickerChrome}
 					keyboardActive={keyboardActive && !deleteOpen}
@@ -875,6 +880,7 @@ export function ChainTableOverlay({
 							graphRevision = body.graphRevision;
 							if (opening === directoryOpening.current) {
 								requestVersion.current++; setDirectory(body as SourceDirectory); setDirectoryPending(false); setDirectoryFailure("");
+								if (typeof body.notesCleanupWarning === "string") setNotesCleanupWarning(body.notesCleanupWarning);
 							}
 							setEntrySelection({ sources: new Set(), folders: new Set() });
 						} finally {
