@@ -341,7 +341,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 			const compaction = { id: "cut", role: "custom", customType: "compaction", display: true, content: "Fixture summary", timestamp: 6,
 				details: { firstKeptMessageId: "kept", tokensBefore: 2000, at: "fixture" } };
 			const sendProse = assistant("output", [{ type: "toolCall", id: "send", name: "send_to_user", arguments: { message: "Another paragraph of the same lesson." } }], "toolUse");
-			const messages = [reply("prelude", 1), user("before", "Learner prompt."), ...step("parallel", ["ls", "find"]), ...step("later", ["read"]),
+			const messages = [assistant("prelude", [{ type: "text", text: "A short tutor passage." }]), user("before", "Learner prompt."), ...step("parallel", ["ls", "find"]), ...step("later", ["read"]),
 				assistant("blank", [{ type: "text", text: " " }]), ...step("after_blank", ["grep"]), reply("lesson", 1), sendProse, handoff,
 				reply("plan", 1), user("kept", "Continue."), compaction, reply("tail", 1)];
 			const save = (id, messages) => writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Synthetic Transcript Rhythm", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), messages }));
@@ -392,7 +392,31 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				verify(await measure());
 				await page.addStyleTag({ content: ':root { --lh-prose-size: 20px !important; }' });
 				verify(await measure());
-				await page.click('[data-side-segment-id="prelude"]');
+				await page.setViewport({ width: 640, height: 880 });
+				const sideButton = '[data-side-segment-id="prelude"]';
+				const sibling = '[data-testid="fixture-side-speaker"]';
+				// Simulate Local TTS's observed DOM insertion without loading a plugin.
+				const beforeSibling = await measure();
+				await page.$eval(sideButton, node => {
+					const button = document.createElement("button");
+					button.type = "button";
+					button.dataset.testid = "fixture-side-speaker";
+					button.style.cssText = "width:24px;height:24px;flex-shrink:0";
+					button.textContent = "♫";
+					button.onclick = () => { button.dataset.clicked = ""; };
+					node.before(button);
+				});
+				assert.deepEqual(await measure(), beforeSibling, "adding another action leaves transcript and the host anchor in place");
+				await page.click(sibling);
+				const hit = await page.$eval(sibling, node => {
+					const box = node.getBoundingClientRect();
+					const hits = document.elementsFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+					const row = node.closest("[data-transcript-row]");
+					return { clicked: node.hasAttribute("data-clicked"), box: box.toJSON(), hits: hits.slice(0, 6).map(el => el.outerHTML.split(">")[0]), row: row.getBoundingClientRect().toJSON(), styles: [getComputedStyle(row).contentVisibility, getComputedStyle(row.firstElementChild).overflow] };
+				});
+				assert.ok(hit.clicked, `the inserted action has its own hit target: ${JSON.stringify(hit)}`);
+				assert.equal(await page.$('[data-testid="side-thread-popover"]'), null);
+				await page.click(sideButton);
 				await page.waitForSelector('[data-testid="side-thread-popover"]');
 				await page.keyboard.press("Escape");
 				await page.waitForSelector('[data-testid="side-thread-popover"]', { hidden: true });
@@ -403,9 +427,53 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				assert.equal((await page.goto(`${base}/chat/${questionOnlyId}`, { waitUntil: "domcontentloaded" }))?.status(), 200);
 				const questionSide = '[data-side-segment-id="quiz"]';
 				await page.waitForSelector(questionSide, { visible: true });
-				assert.equal(await page.$eval(questionSide, node => node.parentElement.getBoundingClientRect().height), 0);
+				assert.equal(await page.$eval(questionSide, node => node.closest('[data-transcript-anchor]').getBoundingClientRect().height), 0);
 				await page.click(questionSide);
 				await page.waitForSelector('[data-testid="side-thread-popover"]');
+			} finally { await page.close(); }
+		});
+		await t.test("the prose rule stays at its seam when a live-only parallel trace disappears", async () => {
+			const id = "chat_parallel_live_rhythm";
+			const intro = assistant("intro", [{ type: "text", text: "A saved explanation." }]);
+			await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Synthetic Parallel Tools", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), messages: [intro] }));
+			const page = await browser.newPage();
+			try {
+				await page.setRequestInterception(true);
+				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+				await page.evaluateOnNewDocument(id => {
+					const nativeFetch = window.fetch.bind(window);
+					window.fetch = (input, ...args) => String(input).endsWith(`/api/chats/${id}/stream`)
+						? Promise.resolve(new Response(new ReadableStream({ start(controller) { window.fixtureToolStream = controller; } })))
+						: nativeFetch(input, ...args);
+					window.EventSource = class extends EventTarget {
+						constructor() { super(); window.fixtureSessionEvents = this; }
+						close() {}
+					};
+				}, id);
+				assert.equal((await page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }))?.status(), 200);
+				await page.evaluate(() => document.fonts.ready.then(() => undefined));
+				await page.waitForFunction(() => window.fixtureSessionEvents);
+				await page.evaluate(chatId => window.fixtureSessionEvents.dispatchEvent(new MessageEvent("turn-started", { data: JSON.stringify({ chatId }) })), id);
+				await page.waitForFunction(() => window.fixtureToolStream);
+				const emit = frame => page.evaluate(frame => window.fixtureToolStream.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(frame)}\n\n`)), frame);
+				const pair = assistant("parallel", [{ type: "toolCall", id: "plan", name: "plan_init", arguments: {} },
+					{ type: "toolCall", id: "read", name: "read", arguments: { path: "fixture.txt" } }], "toolUse");
+				await emit({ type: "message_start", message: pair });
+				await page.waitForSelector('[data-testid="live-tool-card"][data-tool="read"]');
+				const measure = () => page.$eval(columnSelector, column => {
+					const prose = column.querySelector('[data-source-message-id="intro"]').getBoundingClientRect();
+					const rule = column.querySelector('[data-testid="transcript-prose-rule"]');
+					return { top: rule.getBoundingClientRect().top - prose.bottom, height: rule.getBoundingClientRect().height, count: column.querySelectorAll('[data-testid="transcript-prose-rule"]').length };
+				});
+				const before = await measure();
+				assert.equal(before.count, 1);
+				assert.ok(Math.abs(before.top) <= 0.5, "the rule follows prose, not the live plan trace");
+				assert.ok(await page.$('[data-tool="plan_init"]'));
+				await emit({ type: "message_end", message: pair });
+				await emit({ type: "tool_execution_end", toolName: "plan_init", toolCallId: "plan", result: { content: [{ type: "text", text: "ACK" }], details: { ok: true } }, isError: false });
+				await page.waitForSelector('[data-tool="plan_init"]', { hidden: true });
+				assert.ok(await page.$('[data-tool="read"]'));
+				assert.deepEqual(await measure(), before, "settling the live-only sibling must not move or duplicate the divider");
 			} finally { await page.close(); }
 		});
 		await t.test("transcript disclosures share their hover and rotation without changing keyboard activation", async () => {

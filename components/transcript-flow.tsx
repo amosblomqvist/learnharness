@@ -5,8 +5,12 @@ export type TranscriptEntryKind = "prose" | "work" | "block" | "learner" | "cut"
 
 type VisibleKind = Exclude<TranscriptEntryKind, "anchor" | "attached">;
 
-export function isVisibleTranscriptEntry({ kind }: Pick<TranscriptEntry, "kind">) {
+function isVisibleKind(kind: TranscriptEntryKind): kind is VisibleKind {
 	return kind !== "anchor" && kind !== "attached";
+}
+
+export function isVisibleTranscriptEntry({ kind }: Pick<TranscriptEntry, "kind">) {
+	return isVisibleKind(kind);
 }
 
 export interface TranscriptEntry {
@@ -26,27 +30,37 @@ export interface TranscriptGroup {
  * end one run of tutor prose before the next kind of entry, never going into
  * tutor prose. Temporary working cues get space without committing a rule. */
 export function renderTranscriptFlow(groups: readonly TranscriptGroup[]) {
+	// Look through temporary traces to find what can commit a seam. A live
+	// plan trace ahead of a lasting sibling belongs *below* that prose rule;
+	// dropping the trace on its ACK must not pull the rule out of position.
+	const committed = groups.flatMap(({ entries }) => entries.map(({ kind }) => kind).filter(kind => isVisibleKind(kind) && kind !== "transient"));
+	let nextCommitted = 0;
 	let previous: VisibleKind | undefined;
-	let previousCommitted: Exclude<VisibleKind, "transient"> | undefined;
-	return groups.map(({ key, entries, wrap }) => {
+	let proseSeamKey = "";
+	return groups.map(({ key: groupKey, entries, wrap }) => {
 		let visible = false;
-		const nodes = entries.map(({ key, kind, node }) => {
-			let seam: ReactNode;
-			if (kind !== "anchor" && kind !== "attached") {
+		const nodes: ReactNode[] = [];
+		for (const { key, kind, node } of entries) {
+			let space: ReactNode;
+			if (isVisibleKind(kind)) {
 				visible = true;
+				const lasting = committed[nextCommitted];
 				if (previous && kind !== "cut" && previous !== "cut") {
-					if (previousCommitted === "prose" && kind !== "prose" && kind !== "transient") seam = <TranscriptRule />;
-					else {
+					if (previous === "prose" && lasting !== undefined && lasting !== "prose" && lasting !== "cut") {
+						// Key by the seam's prose, not its first visible sibling.
+						nodes.push(<TranscriptRule key={proseSeamKey} />);
+					} else {
 						const sameRun = kind === previous || kind === "transient" || previous === "transient";
-						seam = <div aria-hidden="true" className={`lh-transcript-space${sameRun ? "" : " lh-transcript-space-change"}`} />;
+						space = <div aria-hidden="true" className={`lh-transcript-space${sameRun ? "" : " lh-transcript-space-change"}`} />;
 					}
 				}
 				previous = kind;
-				if (kind !== "transient") previousCommitted = kind;
+				if (kind !== "transient") nextCommitted++;
+				if (kind === "prose") proseSeamKey = `rule:${JSON.stringify([groupKey, key])}`;
 			}
-			// Keep the row mounted when a live cue's first token commits a rule.
-			return <Fragment key={key}>{seam}{node}</Fragment>;
-		});
-		return <Fragment key={key}>{wrap ? wrap(nodes, visible) : nodes}</Fragment>;
+			// Rule placement can change without remounting an open disclosure.
+			nodes.push(<Fragment key={`row:${key}`}>{space}{node}</Fragment>);
+		}
+		return <Fragment key={groupKey}>{wrap ? wrap(nodes, visible) : nodes}</Fragment>;
 	});
 }

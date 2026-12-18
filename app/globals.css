@@ -1075,9 +1075,8 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 	block-size: 0;
 }
 
-/* The content keeps its original measure. The assistant's paint box also
-   includes the existing column gutter, so older deferred rows don't clip
-   the 24px side control there. */
+/* Preserve the text measure while incorporating the existing gutter into
+   the assistant's paint box. */
 .lh-transcript-assistant {
 	--lh-side-gutter: calc(var(--spacing) * 6);
 	width: calc(100% + var(--lh-side-gutter));
@@ -1088,14 +1087,17 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 	padding-inline-end: var(--lh-side-gutter);
 }
 
-.lh-transcript-side-anchor > button {
+.lh-transcript-side-actions {
 	position: absolute;
 	inset-inline-start: 100%;
-	inset-block-end: 0;
+	inset-block-start: calc(-1 * var(--lh-side-gutter));
+	display: flex;
+	flex-direction: column-reverse;
+	align-items: center;
 }
 
-.lh-transcript-side-anchor[data-leading] > button {
-	inset-block: 0 auto;
+.lh-transcript-side-actions[data-leading] {
+	inset-block-start: 0;
 }
 
 /* Only the chevron in this trigger rotates, even inside another disclosure. */
@@ -1113,6 +1115,16 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 /* The latest learner turn and the question dock stay fully laid out. */
 [data-older-transcript-row] {
 	content-visibility: auto;
+}
+
+/* Paint containment clips a stacked action on segments as short as one
+   line. Let the stack extend into the next seam without adding a row. */
+.lh-transcript-assistant[data-older-transcript-row]:has(.lh-transcript-side-actions > :nth-child(2)) {
+	content-visibility: visible;
+}
+
+.lh-transcript-assistant > .lh-transcript-flow:has(.lh-transcript-side-actions > :nth-child(2)) {
+	overflow: visible;
 }
 
 /* Source-message arrival: a brief, static theme-colored spotlight. */

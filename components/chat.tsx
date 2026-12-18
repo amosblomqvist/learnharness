@@ -1183,14 +1183,16 @@ export function Chat({
 	};
 	const renderSideAnchor = (sourceMessageId: string, leading: boolean) => {
 		const hasHistory = sideThread.threads.some((thread) => thread.anchor.messageId === sourceMessageId && thread.messages.length > 0);
-		return <div className="lh-transcript-side-anchor relative" data-transcript-anchor="" data-leading={leading ? "" : undefined}>
-			<Button type="button" variant="ghost" size="icon-xs" data-testid="side-conversation-button" data-side-segment-id={sourceMessageId}
-				data-has-history={hasHistory} aria-label={hasHistory ? "Open side conversation" : "Ask a side question"}
-				title={hasHistory ? "Open side conversation" : "Ask a side question"}
-				className={`${hasHistory ? "border border-border/60 text-muted-foreground" : "text-muted-foreground/40 hover:text-muted-foreground"} focus-visible:-outline-offset-2`}
-				onClick={(event) => openSideThread({ sourceMessageId, anchor: { kind: "element", element: event.currentTarget } })}>
-				<MessageCircleQuestionIcon aria-hidden className="size-3.5" fill="currentColor" fillOpacity={hasHistory ? 0.12 : 0} />
-			</Button>
+		return <div className="relative" data-transcript-anchor="">
+			<div className="lh-transcript-side-actions" data-leading={leading ? "" : undefined}>
+				<Button type="button" variant="ghost" size="icon-xs" data-testid="side-conversation-button" data-side-segment-id={sourceMessageId}
+					data-has-history={hasHistory} aria-label={hasHistory ? "Open side conversation" : "Ask a side question"}
+					title={hasHistory ? "Open side conversation" : "Ask a side question"}
+					className={`${hasHistory ? "border border-border/60 text-muted-foreground" : "text-muted-foreground/40 hover:text-muted-foreground"} focus-visible:-outline-offset-2`}
+					onClick={(event) => openSideThread({ sourceMessageId, anchor: { kind: "element", element: event.currentTarget } })}>
+					<MessageCircleQuestionIcon aria-hidden className="size-3.5" fill="currentColor" fillOpacity={hasHistory ? 0.12 : 0} />
+				</Button>
+			</div>
 		</div>;
 	};
 	const sideThreadOpenRef = useRef(false);
