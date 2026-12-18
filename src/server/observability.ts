@@ -93,7 +93,7 @@ export function activityFeed(): {
 	extractions: ActivityExtraction[];
 	graphRevision: number;
 } {
-	const chats = new Map(chatStore.listChats().map((chat) => [chat.id, chat]));
+	const chats = new Map(chatStore.listChats().map((chat, order) => [chat.id, { chat, order }]));
 	let limits: ReturnType<typeof catalogContextLimits> | undefined;
 	const contextLimit = (job: Pick<JobRecord, "usage">) => job.usage
 		? ((limits ??= catalogContextLimits()).get(job.usage.model) ?? null)
@@ -101,7 +101,7 @@ export function activityFeed(): {
 	const jobs: ActivityJob[] = [];
 	if (process.env.NODE_ENV !== "test") recoverStaleJobs();
 	for (const job of chats.size ? stores.jobStore.listJobs() : []) {
-		const chat = chats.get(job.chatId);
+		const chat = chats.get(job.chatId)?.chat;
 		if (!chat || job.status !== "running") continue;
 		jobs.push({ ...job, costUsd: jobCost(job), title: chat.title ?? chat.id, contextLimit: contextLimit(job) });
 	}
@@ -114,7 +114,7 @@ export function activityFeed(): {
 		// status route) — the chat store's title, or the bare id for notes
 		// sources, plus the chunk suffix when the source fanned out.
 		title:
-			(run.label ?? chats.get(run.chatId)?.title ?? run.chatId) +
+			(run.label ?? chats.get(run.chatId)?.chat.title ?? run.chatId) +
 			(run.part ? ` · ${run.part.i}/${run.part.n}` : ""),
 		phase: run.phase,
 		startedAt: run.startedAt,
@@ -128,8 +128,9 @@ export function activityFeed(): {
 		.filter(task => !linked.has(task.id))
 		.map(task => ({ ...task, costUsd: jobCost(task), contextLimit: contextLimit(task) }))
 		.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-	// oldest-first on last activity: the stable blob order (ISO strings sort chronologically)
-	jobs.sort((a, b) => a.updatedAt.localeCompare(b.updatedAt));
+	// A stable time sort used to start from chat order, then that chat's
+	// own file order. A global job scan must not change ties across chats.
+	jobs.sort((a, b) => a.updatedAt.localeCompare(b.updatedAt) || chats.get(a.chatId)!.order - chats.get(b.chatId)!.order);
 	return {
 		jobs,
 		pluginWorkers,

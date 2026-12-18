@@ -65,6 +65,38 @@ test("activityFeed: running jobs across ALL chats, running-only, title-joined, o
 	}
 });
 
+test("activityFeed: equal activity timestamps use chat order, not the global job-file order", (t) => {
+	const chats = [chatStore.createChat("Tie A"), chatStore.createChat("Tie B")];
+	const fixtures: string[] = [];
+	try {
+		for (const chat of chats) for (const suffix of ["one", "two"]) {
+			const job = jobStore.createJob({ kind: "research", chatId: chat.id, toolCallId: "tie-" + suffix });
+			fixtures.push(job.id);
+			jobStore.updateJob(job.id, { updatedAt: "2026-01-03T00:00:00.000Z" });
+		}
+		const selected = new Set(fixtures);
+		const onDisk = jobStore.listJobs().filter(job => selected.has(job.id));
+		assert.equal(onDisk.length, 4);
+		const chatOrder = [...chats].sort((a, b) => Number(a.id === onDisk[0]!.chatId) - Number(b.id === onDisk[0]!.chatId));
+		for (const [i, chat] of chatOrder.entries()) {
+			const file = path.join(PATHS.chats, chat.id + ".json");
+			const saved = JSON.parse(fs.readFileSync(file, "utf8"));
+			fs.writeFileSync(file, JSON.stringify({ ...saved, updatedAt: new Date(Date.UTC(2026, 0, 4 - i)).toISOString() }));
+		}
+		assert.deepEqual(chatStore.listChats().filter(chat => chats.some(x => x.id === chat.id)).map(chat => chat.id),
+			chatOrder.map(chat => chat.id), "the two real stores deliberately disagree about the tie order");
+
+		const expected = chatOrder.flatMap(chat => onDisk.filter(job => job.chatId === chat.id).map(job => job.id));
+		assert.notDeepEqual(onDisk.map(job => job.id), expected, "the fixture would fail if globally encountered files decided ties");
+		const read = t.mock.method(jobStore, "listJobs");
+		assert.deepEqual(activityFeed().jobs.filter(job => selected.has(job.id)).map(job => job.id), expected);
+		assert.deepEqual(read.mock.calls.map(call => call.arguments[0]), [undefined], "exactly one global scan still serves both chats");
+	} finally {
+		for (const chat of chats) fs.rmSync(path.join(PATHS.chats, chat.id + ".json"), { force: true });
+		for (const id of fixtures) fs.rmSync(path.join(PATHS.data, "jobs", id + ".json"), { force: true });
+	}
+});
+
 test("activityFeed: contextLimit is the server's live-catalog join (owner amendment, 2026-09-23)", () => {
 	// keyed-provider federation — the same env-key pattern as the
 	// model-catalog tests; file-local (each test file is its own process)
