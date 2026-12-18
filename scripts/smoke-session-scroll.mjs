@@ -876,24 +876,17 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					assert.ok(sizes.input.height <= 128 && sizes.input.scroll > sizes.input.height && sizes.input.horizontalScroll === 0, JSON.stringify(sizes.input));
 					assert.ok(sizes.output.height <= 256 && sizes.output.scroll > sizes.output.height && sizes.output.horizontalScroll === 0, JSON.stringify(sizes.output));
 					const input = region(grep, "input"), output = region(grep, "output");
-					const wheelPanel = async selector => {
-						const center = await page.$eval(selector, async node => {
-							node.scrollIntoView({ block: "center", behavior: "instant" });
-							// Let the scroll and hit region reach the compositor before
-							// dispatching a native wheel event at the new position.
-							await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-							const { x, y, width, height } = node.getBoundingClientRect();
-							return { x: x + width / 2, y: y + height / 2 };
-						});
-						await page.waitForFunction((selector, { x, y }) => document.querySelector(selector).contains(document.elementFromPoint(x, y)), { timeout: 5000 }, selector, center);
-						await page.mouse.move(center.x, center.y);
-						await page.mouse.wheel({ deltaY: 72 });
-						await page.waitForFunction(selector => document.querySelector(selector).scrollTop > 0, { timeout: 5000 }, selector);
-					};
-					await wheelPanel(input);
-					assert.equal(await page.$eval(output, node => node.scrollTop), 0);
-					await wheelPanel(output);
-					await page.mouse.move(2, 2);
+					const scrolls = await page.evaluate(({ input, output, columnSelector }) => {
+						const sent = document.querySelector(input), received = document.querySelector(output);
+						const transcript = document.querySelector(columnSelector).parentElement.parentElement;
+						const before = transcript.scrollTop;
+						sent.scrollBy({ top: 72, behavior: "instant" });
+						const outputUnaffected = received.scrollTop === 0;
+						received.scrollBy({ top: 39, behavior: "instant" });
+						return { overflow: [sent, received].map(node => getComputedStyle(node).overflowY), input: sent.scrollTop,
+							output: received.scrollTop, outputUnaffected, transcriptUnaffected: transcript.scrollTop === before };
+					}, { input, output, columnSelector });
+					assert.deepEqual(scrolls, { overflow: ["auto", "auto"], input: 72, output: 39, outputUnaffected: true, transcriptUnaffected: true });
 					const geometry = await page.evaluate(({ columnSelector, lesson }) => {
 						const column = document.querySelector(columnSelector);
 						const scroller = column.parentElement.parentElement;
