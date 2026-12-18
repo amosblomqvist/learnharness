@@ -12,8 +12,9 @@ export class SourceOrganizationInputError extends Error {}
 
 export function createSourceDirectory(deps: { chatStore: ChatStore; graphStore: GraphStore; sourceOrganizationStore: SourceOrganizationStore }) {
 	const freshFolder = () => ({ id: `folder_${randomUUID()}`, createdAt: new Date().toISOString() });
+	const readOrganization = () => deps.sourceOrganizationStore.read();
 	function read(): SourceDirectory {
-		const organization = deps.sourceOrganizationStore.read();
+		const organization = readOrganization();
 		const entries = new Map<string, SourceEntry>();
 		for (const c of deps.chatStore.listChats()) entries.set(c.id, { id: c.id, kind: "chat", chatKind: c.kind, label: c.title, createdAt: c.createdAt });
 		for (const s of deps.graphStore.readSources()) entries.set(s.id, {
@@ -66,7 +67,7 @@ export function createSourceDirectory(deps: { chatStore: ChatStore; graphStore: 
 		const next = placeImportedSource(state, id, filePath, freshFolder);
 		if (next !== state) deps.sourceOrganizationStore.write(next);
 	}
-	return { read, change, registerImport };
+	return { read, readOrganization, change, registerImport };
 }
 
 export const sourceDirectory = createSourceDirectory(stores);
