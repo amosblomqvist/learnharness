@@ -42,6 +42,30 @@ test("session images round-trip in content order without changing other blocks o
 	assert.throws(() => unpackSessionMessages([{ ...result, content: [99] }]), /Missing session image/);
 });
 
+
+test("byte-identical PNG/GIF submissions pack only against their own MIME in either order", () => {
+	const data = Buffer.alloc(512 * 1024, 17).toString("base64");
+	const png = image(data);
+	const gif: ImageContent = { ...png, mimeType: "image/gif" };
+	for (const order of [[png, gif], [gif, png]]) {
+		const result = newAnswerResult("call", "ask_user_question", {
+			...answer, images: { answer: order, thinking: [order[0]!] },
+		});
+		const original = JSON.stringify([result]);
+		const packed = packSessionMessages([result]);
+		const item = packed[0]!;
+		assert.ok(item.role === "toolResult");
+		const refs = item.content.filter((block): block is number => typeof block === "number");
+		assert.equal(refs.length, 3, "both MIME types and the repeated channel must be references");
+		const details = [...order, order[0]!];
+		assert.deepEqual(refs.map(index => details[index]!.mimeType), [
+			order[0]!.mimeType, order[1]!.mimeType, order[0]!.mimeType,
+		]);
+		assert.deepEqual(unpackSessionMessages(JSON.parse(JSON.stringify(packed))), JSON.parse(original));
+		assert.equal(JSON.stringify([result]), original);
+	}
+});
+
 test("a stored READ preview remains bound to its own result after a packed session reload", () => {
 	const png = image("YWJj");
 	const call = { ...fauxAssistantMessage([fauxToolCall("read", { path: "example.png" }, { id: "read1" })], { stopReason: "toolUse" }), id: "read-pose" } as LhMessage;
@@ -55,7 +79,7 @@ test("a stored READ preview remains bound to its own result after a packed sessi
 	assert.deepEqual(toolResultImages(storedReadContent(part)), [png]);
 });
 
-test("only an opted-in refresh sends one copy; adoption restores the same pending question", async t => {
+test("only the opted-in refresh sends one copy per MIME; adoption restores the same pending question", async t => {
 	const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "lh-session-image-"));
 	t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
 	process.env.LH_DATA_DIR = scratch;
@@ -69,14 +93,16 @@ test("only an opted-in refresh sends one copy; adoption restores the same pendin
 		...fauxAssistantMessage([fauxToolCall("ask_user_question", { question: "Why?", mode: "text" }, { id: call })], { stopReason: "toolUse" }),
 		id: `pose-${call}`,
 	}) as LhMessage;
-	const result = newAnswerResult("answered", "ask_user_question", { ...answer, images: { answer: [image(data)] } });
+	const png = image(data);
+	const gif: ImageContent = { ...png, mimeType: "image/gif" };
+	const result = newAnswerResult("answered", "ask_user_question", { ...answer, images: { answer: [gif, png] } });
 	chatStore.saveMessages(id, [pose("answered"), result, pose("pending")]);
 	const file = path.join(scratch, "chats", `${id}.json`);
 	const before = fs.readFileSync(file, "utf8");
 	const read = (req: Request) => GET(req, { params: Promise.resolve({ id }) });
 	const ordinary = await read(new Request(`http://localhost/api/chats/${id}`));
 	const full = await ordinary.text();
-	assert.equal(full.split(data).length - 1, 2);
+	assert.equal(full.split(data).length - 1, 4);
 	const original = JSON.parse(full);
 	assert.deepEqual(original.messages, chatStore.getChat(id)!.messages);
 	const model = new SessionModel({ chatId: id, initialMessages: [], fetch: async (url, init) => {
@@ -84,8 +110,8 @@ test("only an opted-in refresh sends one copy; adoption restores the same pendin
 		assert.equal(response.headers.get("content-type"), SESSION_VIEW_MEDIA_TYPE);
 		assert.equal(response.headers.get("vary"), "Accept");
 		const view = await response.clone().text();
-		assert.equal(view.split(data).length - 1, 1);
-		assert.ok(Buffer.byteLength(full) - Buffer.byteLength(view) >= data.length);
+		assert.equal(view.split(data).length - 1, 2);
+		assert.ok(Buffer.byteLength(full) - Buffer.byteLength(view) >= 2 * data.length);
 		return response;
 	} });
 	const record = await model.readRecord();

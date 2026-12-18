@@ -26,11 +26,17 @@ export function packSessionMessages(messages: readonly LhMessage[]): SessionView
 		if (message.role !== "toolResult" || (!message.lhQuestionOccurrence && !QUESTION_TOOLS.some(tool => tool === message.toolName))) return message;
 		const images = submissionImages(message.details);
 		if (!images.length) return message;
-		const byData = new Map(images.map((image, index) => [image.data, index]));
+		// Different MIME types can carry the same bytes. Keep separate indexes
+		// and use the existing base64 string, not an allocated composite key.
+		const byMime = new Map<string, Map<string, number>>();
+		for (const [index, image] of images.entries()) {
+			let byData = byMime.get(image.mimeType);
+			if (!byData) byMime.set(image.mimeType, byData = new Map());
+			byData.set(image.data, index);
+		}
 		return { ...message, content: message.content.map(block => {
 			if (block.type !== "image" || Object.keys(block).length !== 3) return block;
-			const index = byData.get(block.data);
-			return index !== undefined && images[index]!.mimeType === block.mimeType ? index : block;
+			return byMime.get(block.mimeType)?.get(block.data) ?? block;
 		}) };
 	});
 }
