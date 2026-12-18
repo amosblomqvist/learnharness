@@ -7,7 +7,7 @@ import { parseHTML } from "linkedom";
 import { ChainTableBody } from "../components/chain-table.tsx";
 import { DeleteSourceBody } from "../components/delete-source-dialog.tsx";
 import { sourceNameMatches } from "../components/source-folder-tree.tsx";
-import type { GraphNode, SourceDirectory } from "../src/core/index.ts";
+import { indexSourceFolders, type GraphNode, type SourceDirectory } from "../src/core/index.ts";
 const directory: SourceDirectory = {
 	organization: { version: 1, folders: [
 		{ id: "f1", name: "Course", parentId: null, createdAt: "2026-10-30" },
@@ -121,9 +121,9 @@ it("ordinary browsing offers source/folder checks, including empty ones, but onl
 	assert.match(practice, /data-testid="chain-checkbox-a"/); assert.match(practice, /data-testid="prop-checkbox-a"/);
 });
 it("source and folder names are searchable without needing any extracted nodes", () => {
-	assert.equal(sourceNameMatches(directory, "notes", "Named book", "Course"), true);
-	assert.equal(sourceNameMatches(directory, "notes", "Named book", "Named"), true);
-	assert.equal(sourceNameMatches(directory, "notes", "Named book", "xyzxyz"), false);
+	assert.equal(sourceNameMatches(indexSourceFolders(directory), "notes", "Named book", "Course"), true);
+	assert.equal(sourceNameMatches(indexSourceFolders(directory), "notes", "Named book", "Named"), true);
+	assert.equal(sourceNameMatches(indexSourceFolders(directory), "notes", "Named book", "xyzxyz"), false);
 	assert.match(render({ query: "Not yet" }), /Not yet extracted/);
 });
 it("both trees hide empty and graph-backed practice sources without suppressing their shared premises in visible sources", () => {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { folderEntries, folderEntryCheck, toggleSourceEntries, type SourceDirectory, type SourceEntrySelection } from "../src/core/index.ts";
+import { applyOrganizationAction, folderEntries, folderEntryCheck, toggleSourceEntries, type SourceDirectory, type SourceEntrySelection } from "../src/core/index.ts";
 const directory: SourceDirectory = {
 	organization: { version: 1, folders: [
 		{ id: "outer", name: "Outer", parentId: null, createdAt: "now" },
@@ -78,4 +78,38 @@ it("reads each placed source once when toggling one source, regardless of folder
 	const selected = toggleSourceEntries(tree, none(), "source", "a", true);
 	assert.deepEqual([...selected.folders], ["folder-1"]);
 	assert.equal(reads, 2);
+});
+
+it("a folder click reads each source placement once for selection and rollup together", () => {
+	let reads = 0;
+	const tree: SourceDirectory = { ...directory, organization: { ...directory.organization, placements: {
+		get a() { reads++; return { folderId: "inner" }; },
+		get b() { reads++; return { folderId: "inner" }; },
+	} } };
+	const selected = toggleSourceEntries(tree, none(), "folder", "outer", true);
+	assert.deepEqual([...selected.sources], ["a", "b"]);
+	assert.deepEqual([...selected.folders], ["outer", "inner", "empty"]);
+	assert.equal(reads, 2, "subtree selection and rollup share the same operation's placement reads");
+});
+
+it("deep folder selection keeps directory order after reparenting a leaf and deleting the emptied branch", () => {
+	const depth = 48;
+	const folders = Array.from({ length: depth }, (_, i) => ({
+		id: "f" + i, parentId: i === 0 ? null : "f" + (i - 1), name: "Folder " + i, createdAt: "now",
+	})).reverse();
+	const tree: SourceDirectory = {
+		organization: { version: 1, folders, placements: { a: { folderId: "f47" }, b: { folderId: "f1" } } },
+		sources: [directory.sources[1]!, directory.sources[0]!, directory.sources[2]!],
+	};
+	const selected = toggleSourceEntries(tree, none(), "folder", "f0", true);
+	assert.deepEqual([...selected.sources], ["b", "a"]);
+	assert.deepEqual([...selected.folders], ["f0", ...folders.filter(f => f.id !== "f0").map(f => f.id)]);
+	const ids = new Set(tree.sources.map(source => source.id));
+	const moving = applyOrganizationAction(tree.organization, { action: "move", kind: "folder", id: "f47", parentId: null }, ids, { id: "", createdAt: "" });
+	const moved = { ...tree, organization: applyOrganizationAction(moving, { action: "delete-folder", id: "f46" }, ids, { id: "", createdAt: "" }) };
+	assert.deepEqual(folderEntries(moved, "f0").sources, ["b"]);
+	assert.deepEqual(folderEntries(moved, "f47").sources, ["a"]);
+	assert.equal(folderEntries(moved, "f0").folders.includes("f46"), false);
+	assert.deepEqual([...toggleSourceEntries(moved, none(), "folder", "f0", true).sources], ["b"]);
+	assert.deepEqual([...selected.sources], ["b", "a"], "earlier snapshots were never mutated");
 });

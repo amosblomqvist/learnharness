@@ -3,7 +3,7 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, type DragEvent, type HTMLAttributes, type ReactNode } from "react";
 import { FolderIcon, FolderOpenIcon, FolderPlusIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { canMoveFolder, folderIsEmpty, fuzzyScore, placementOf, folderEntryCheck, sourceFolderParents, type SourceEntrySelection, type OrganizationAction, type SourceDirectory } from "@/src/core";
+import { canMoveFolder, fuzzyScore, type FolderEntryCheck, type OrganizationAction, type SourceFolderIndex } from "@/src/core";
 import type { ChainSort } from "./chain-table";
 import { chainRow } from "./chain-navigation";
 import { TreeCell, TreeCheckbox, TreeDisclosure, TreeGuide, TreeSeparator, treeBranchLayout, treeRowLayout } from "./tree-presentation";
@@ -43,18 +43,10 @@ export function SourceDragRow({ kind, id, name, enabled, children, ...props }: H
 }
 
 /** Source/folder names are also searchable, including sources without nodes. */
-export function sourceNameMatches(directory: SourceDirectory | undefined, id: string, label: string | null, query: string): boolean {
-	if (!query.trim()) return true;
-	if (fuzzyScore(query, label ?? "") !== null) return true;
-	if (!directory) return false;
-	let parent = placementOf(directory.organization, id)?.folderId ?? null;
-	const seen = new Set<string>();
-	while (parent !== null && !seen.has(parent)) {
-		seen.add(parent);
-		const folder = directory.organization.folders.find((f) => f.id === parent);
-		if (!folder) break;
+export function sourceNameMatches(index: SourceFolderIndex | undefined, id: string, label: string | null, query: string): boolean {
+	if (!query.trim() || fuzzyScore(query, label ?? "") !== null) return true;
+	if (index) for (const folder of index.ancestors(index.sourceParent(id))) {
 		if (fuzzyScore(query, folder.name) !== null) return true;
-		parent = folder.parentId;
 	}
 	return false;
 }
@@ -100,14 +92,14 @@ export function EditableSourceName({ name, onSave, onCancel, initiallyEditing = 
 interface TreeSource {
 	key: string; birth: string | null; label: string | null; nodeIds: string[]; newestCreatedAt: string;
 }
-export function SourceFolderTree<T extends TreeSource>({ groups, directory, query, sort, renderSource, onAction, expanded,
-	onToggleExpanded, onFolderCreated, selection, selectedFolders, onToggleNodes, onToggleFolder, allSourceNodes, allowEmptySelection = true, collapsedForSearch, sourceSelection }: {
-	groups: T[]; directory?: SourceDirectory; query: string; sort: ChainSort;
+export function SourceFolderTree<T extends TreeSource>({ groups, index, query, sort, renderSource, onAction, expanded,
+	onToggleExpanded, onFolderCreated, selection, selectedFolders, onToggleNodes, onToggleFolder, allSourceNodes, allowEmptySelection = true, collapsedForSearch, folderChecks }: {
+	groups: T[]; index?: SourceFolderIndex; query: string; sort: ChainSort;
 	renderSource: (source: T, depth: number) => ReactNode;
 	allSourceNodes?: ReadonlyMap<string, ReadonlySet<string>>;
 	allowEmptySelection?: boolean;
 	collapsedForSearch?: ReadonlySet<string>;
-	sourceSelection?: SourceEntrySelection;
+	folderChecks?: ReadonlyMap<string, FolderEntryCheck>;
 	onFolderCreated?: (id: string | void, parentId: string) => void;
 	onAction?: OrganizationChange; expanded: ReadonlySet<string>; onToggleExpanded: (id: string) => void;
 	selection: ReadonlySet<string>; selectedFolders: ReadonlySet<string>;
@@ -116,53 +108,46 @@ export function SourceFolderTree<T extends TreeSource>({ groups, directory, quer
 	const [creatingIn, setCreatingIn] = useState<string | null>(null);
 	const [dropTarget, setDropTarget] = useState<string | null | undefined>(undefined);
 	const [draggedItem, setDraggedItem] = useState<{ kind: "source" | "folder"; id: string }>();
-	if (!directory) return <>{groups.map((g) => renderSource(g, 0))}</>;
-	const state = directory.organization;
-	const ids = new Set(directory.sources.map((s) => s.id));
+	if (!index) return <>{groups.map((g) => renderSource(g, 0))}</>;
+	const state = index.organization;
 	const search = query.trim() !== "";
 	const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
-	const parentOf = (g: Pick<T, "birth">) => g.birth === null ? null : placementOf(state, g.birth)?.folderId ?? null;
-	const parents = sourceFolderParents(directory);
-	const groupParents = new Set(groups.map(parentOf));
-	// Index references in source order, not a copy of every graph node at every
-	// depth. Search may hide a row but must not remove it from a folder pick.
-	const sourcesByFolder = new Map<string, Iterable<string>[]>();
+	const parentOf = (birth: string | null) => birth === null ? null : index.sourceParent(birth);
+	const visibleGroups = new Map<string | null, T[]>();
+	for (const group of groups) {
+		const parent = parentOf(group.birth);
+		const peers = visibleGroups.get(parent);
+		if (peers) peers.push(group); else visibleGroups.set(parent, [group]);
+	}
+	// The separate graph-node projection keeps references in source order.
+	// Filtered display groups never remove a node from a folder's pick list.
+	const membersByFolder = new Map<string, Iterable<string>[]>();
 	const collect = (birth: string | null, nodes: Iterable<string>) => {
-		let parent = parentOf({ birth });
-		const seen = new Set<string>();
-		while (parent !== null && !seen.has(parent)) {
-			seen.add(parent);
-			const sources = sourcesByFolder.get(parent) ?? [];
-			sources.push(nodes);
-			sourcesByFolder.set(parent, sources);
-			parent = parents.get(parent) ?? null;
+		for (const { id } of index.ancestors(parentOf(birth))) {
+			const members = membersByFolder.get(id);
+			if (members) members.push(nodes); else membersByFolder.set(id, [nodes]);
 		}
 	};
 	if (state.folders.length) {
-		if (allSourceNodes) {
-			for (const [birth, nodes] of allSourceNodes) collect(birth, nodes);
-		} else {
-			for (const group of groups) collect(group.birth, group.nodeIds);
-		}
+		if (allSourceNodes) for (const [birth, nodes] of allSourceNodes) collect(birth, nodes);
+		else for (const group of groups) collect(group.birth, group.nodeIds);
 	}
 	const nodeIds = (folderId: string) => {
 		const members = new Set<string>();
-		for (const nodes of sourcesByFolder.get(folderId) ?? []) {
+		for (const nodes of membersByFolder.get(folderId) ?? []) {
 			for (const id of nodes) members.add(id);
 		}
 		return [...members];
 	};
-	// Only matching groups and folder names reveal a search path; membership
-	// uses the full inventory above even when one of those groups is hidden.
 	const visible = new Set<string>();
 	if (search) {
-		const reveal = (id: string | null) => {
-			while (id !== null && !visible.has(id)) {
+		const reveal = (parent: string | null) => {
+			for (const { id } of index.ancestors(parent)) {
+				if (visible.has(id)) break;
 				visible.add(id);
-				id = parents.get(id) ?? null;
 			}
 		};
-		for (const id of groupParents) reveal(id);
+		for (const parent of visibleGroups.keys()) reveal(parent);
 		for (const folder of state.folders) if (fuzzyScore(query, folder.name) !== null) reveal(folder.id);
 	}
 	const visibleFolder = (id: string): boolean => !search || visible.has(id);
@@ -194,8 +179,8 @@ export function SourceFolderTree<T extends TreeSource>({ groups, directory, quer
 	} : {};
 	const renderLevel = (parentId: string | null, depth: number): ReactNode => {
 		const items = [
-			...groups.filter((g) => parentOf(g) === parentId).map((g) => ({ kind: "source" as const, source: g, id: g.key, name: g.label ?? "\uffff", count: g.nodeIds.length, date: g.newestCreatedAt })),
-			...state.folders.filter((f) => f.parentId === parentId && visibleFolder(f.id)).map((f) => {
+			...(visibleGroups.get(parentId) ?? []).map((g) => ({ kind: "source" as const, source: g, id: g.key, name: g.label ?? "\uffff", count: g.nodeIds.length, date: g.newestCreatedAt })),
+			...index.childrenOf(parentId).folders.filter((f) => visibleFolder(f.id)).map((f) => {
 				const members = nodeIds(f.id);
 				return { kind: "folder" as const, folder: f, id: f.id, name: f.name, count: members.length, date: f.createdAt, members };
 			}),
@@ -210,10 +195,11 @@ export function SourceFolderTree<T extends TreeSource>({ groups, directory, quer
 			const creatingHere = creatingIn === folder.id;
 			const open = creatingHere || (search ? !collapsedForSearch?.has(folder.id) : expanded.has(folder.id));
 			const members = item.members;
-			const empty = folderIsEmpty(state, folder.id, ids);
+			const children = index.childrenOf(folder.id);
+			const empty = !children.folders.length && !children.sources.length;
 			const selectedCount = members.filter((id) => selection.has(id)).length;
-			const entryCheck = sourceSelection ? folderEntryCheck(directory, folder.id, sourceSelection) : undefined;
-			const hasChildren = creatingHere || state.folders.some((f) => f.parentId === folder.id && visibleFolder(f.id)) || groupParents.has(folder.id);
+			const entryCheck = folderChecks?.get(folder.id);
+			const hasChildren = creatingHere || children.folders.some(f => visibleFolder(f.id)) || visibleGroups.has(folder.id);
 			return <div key={folder.id} data-testid={`source-folder-${folder.id}`} {...treeBranchLayout()} {...dropProps(folder.id)}>
 				<SourceDragRow {...chainRow(["folder", folder.id], depth, open)} kind="folder" id={folder.id} name={folder.name} enabled={Boolean(onAction)} data-testid={`folder-row-${folder.id}`}
 					data-drop-active={dropTarget === folder.id}
@@ -225,7 +211,7 @@ export function SourceFolderTree<T extends TreeSource>({ groups, directory, quer
 					    polish round): a rule under the folder row starting at the
 					    rail, like every rule between its items. */}
 					{open && hasChildren && <TreeSeparator data-testid={`folder-head-separator-${folder.id}`} outside inset={(depth + 1) * 36 + 1} />}
-					<TreeCheckbox aria-label={`Select ${sourceSelection ? "folder" : "contents of"} ${folder.name}`} data-testid={`folder-checkbox-${folder.id}`}
+					<TreeCheckbox aria-label={`Select ${folderChecks ? "folder" : "contents of"} ${folder.name}`} data-testid={`folder-checkbox-${folder.id}`}
 						disabled={entryCheck ? false : empty ? !allowEmptySelection : members.length === 0}
 						checked={entryCheck?.checked ?? (empty ? selectedFolders.has(folder.id) : members.length > 0 && selectedCount === members.length)}
 						indeterminate={entryCheck?.indeterminate ?? (!empty && selectedCount > 0 && selectedCount < members.length)}
