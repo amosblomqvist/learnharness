@@ -801,7 +801,8 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await toggle(read, "Enter");
 				assert.ok(await page.$(check), "keyboard-focused READ should not reveal a waiting check");
 				await page.keyboard.press("ArrowRight");
-				assert.equal(await page.$eval('[data-tool="read"] [aria-label="Tool input"]', node => node === document.activeElement), true);
+				assert.equal(await page.$eval('[data-tool="read"] [aria-label="Tool input"]', node => node === document.activeElement && node.matches(":focus-visible")), true);
+				assert.ok(await page.$(check), "entering the payload should leave the waiting check alone");
 				await page.keyboard.press("Enter");
 				assert.ok(await page.$(check), "a focused payload must not reveal a waiting check");
 				await page.keyboard.press("ArrowLeft");

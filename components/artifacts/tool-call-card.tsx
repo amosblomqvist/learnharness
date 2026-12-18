@@ -82,11 +82,7 @@ function toolTraceKey(event: KeyboardEvent<HTMLDetailsElement>, hasReadImage: bo
 		}
 		return;
 	}
-	if (inPayload) {
-		if (event.key === "Enter") event.stopPropagation();
-		return;
-	}
-	if (!hasReadImage) return;
+	if (!hasReadImage || inPayload) return;
 	const controls = [summary, ...details.querySelectorAll("button")];
 	const index = controls.findIndex(control => control === event.target);
 	if (index < 0) return;

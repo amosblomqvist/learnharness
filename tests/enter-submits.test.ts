@@ -13,7 +13,7 @@
 import assert from "node:assert/strict";
 import { parseHTML } from "linkedom";
 import { describe, it } from "node:test";
-import { buttonKeepsNativeEnter, transcriptSummaryKeepsNativeEnter } from "../components/enter-submits.ts";
+import { buttonKeepsNativeEnter, toolPayloadOwnsEnter, transcriptSummaryKeepsNativeEnter } from "../components/enter-submits.ts";
 import { blurAfterPointerClick } from "../components/focus-hygiene.ts";
 
 const { document } = parseHTML("<html><body></body></html>");
@@ -68,6 +68,17 @@ it("a summary owns Enter only when it is a keyboard-focused host transcript disc
 	assert.equal(transcriptSummaryKeepsNativeEnter(summary), true);
 	keyboardFocus = false;
 	assert.equal(transcriptSummaryKeepsNativeEnter(summary), false, "pointer focus still leaves Enter to the dock");
+});
+
+it("a tool payload keeps Enter away from the dock only with keyboard focus", () => {
+	const region = document.createElement("div");
+	let keyboardFocus = true;
+	region.matches = selector => selector === ":focus-visible" && keyboardFocus;
+	assert.equal(toolPayloadOwnsEnter(region), false, "ordinary focused regions do not change the submit policy");
+	region.setAttribute("data-tool-payload", "");
+	assert.equal(toolPayloadOwnsEnter(region), true);
+	keyboardFocus = false;
+	assert.equal(toolPayloadOwnsEnter(region), false, "pointer focus still leaves Enter to the dock");
 });
 
 describe("blurAfterPointerClick (focus hygiene)", () => {
