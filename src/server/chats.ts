@@ -1,4 +1,10 @@
-import { abortExtraction, extractionStatuses } from "../agent/subagents/extraction.ts";
+import {
+	abortExtraction,
+	clearExtractionError,
+	extractionError,
+	extractionStatuses,
+	isChatExtractionRunning,
+} from "../agent/subagents/extraction.ts";
 import { isJobLive } from "../agent/subagents/aborts.ts";
 import { coverageOf } from "../core/coverage.ts";
 import { deleteChatTraces, type ChatDeleteMode, type ChatDeletionStats } from "../core/graph-deletion.ts";
@@ -9,6 +15,8 @@ import { isTurnRunning } from "./turn-liveness.ts";
 import { clearTurnFailure } from "./turn-runs.ts";
 import { discardChatDeliveries } from "./jobs.ts";
 import { sideChats } from "./side-chat.ts";
+import { closeLiveAcpSession } from "../agent/antigravity/acp-agent.ts";
+import { projectNativePoseMessages } from "./antigravity-pose.ts";
 
 /**
  * Server-side chat entries for the transport layer (app/api/chats*,
@@ -22,7 +30,8 @@ import { sideChats } from "./side-chat.ts";
  * argument.
  */
 
-export const { createChat, getChat, listChats } = stores.chatStore;
+export const { createChat, getChat } = stores.chatStore;
+export const listChats = () => stores.chatStore.listChats(record => projectNativePoseMessages(record));
 export { titleFromPrompt };
 export type { ChatDeleteMode, ChatDeletionStats } from "../core/graph-deletion.ts";
 
@@ -175,8 +184,12 @@ function finishChatDeletion(chatId: string, mode: ChatDeleteMode): Extract<ChatD
 function finishChatRecordDeletion(chatId: string): number {
 	const jobsRemoved = stores.jobStore.deleteJobsForChat(chatId);
 	if (stores.chatStore.deleteChat(chatId)) {
+		// Retire only our local runtime/cache. The native CLI history belongs
+		// to the user's account and is never deleted with a LearnHarness chat.
+		void closeLiveAcpSession(chatId);
 		discardChatDeliveries(chatId);
 		clearTurnFailure(chatId);
+		clearExtractionError(chatId);
 		sideChats.stopAll(chatId); // a running side answer has nowhere left to land
 	}
 	return jobsRemoved;
@@ -198,10 +211,12 @@ export interface SessionCoverage {
 	uncoveredCount: number;
 	coveredTokens: number;
 	uncoveredTokens: number;
-	/** True while a chat-kind extraction run is registered for this session. */
+	/** True while a chat-kind extraction run is registered or starting for this session. */
 	running: boolean;
 	/** ISO of the newest fold in this session's coverage rows; null before any. */
 	lastFoldedAt: string | null;
+	/** Last sanitized extraction failure for this session; null when clear. */
+	lastError: string | null;
 }
 
 /** The per-session coverage block (see SessionCoverage). Null when the
@@ -224,7 +239,8 @@ export function sessionCoverage(chatId: string): SessionCoverage | null {
 		uncoveredCount: cov.uncoveredCount,
 		coveredTokens: cov.coveredTokens,
 		uncoveredTokens: cov.uncoveredTokens,
-		running: extractionStatuses().some((run) => run.kind === "chat" && run.chatId === chatId),
+		running: isChatExtractionRunning(chatId),
 		lastFoldedAt,
+		lastError: extractionError(chatId),
 	};
 }
