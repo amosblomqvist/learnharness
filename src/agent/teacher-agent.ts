@@ -1,4 +1,5 @@
 import { lessonFollowUp, silentFollowUp, type LessonAnswer } from "./lesson-follow-up.ts";
+import { bindApiLessonFollowUp } from "./lesson-follow-up-api.ts";
 import { createAppAgent } from "./app-agent.ts";
 import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
 import type { AcpFrontendOptions } from "./antigravity/acp-agent.ts";
@@ -368,9 +369,10 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const seenInputs = new Set((opts.messages ?? []).map((m) => (m as { id?: string }).id).filter(Boolean));
 	const nativeAcp = engine.model.provider === ANTIGRAVITY_PROVIDER;
 	const quiz = builtinTools.find(t => t.name === "quiz" || t.name === "explain");
+	const directFollow = engine.lessonFollowUpApi && bindApiLessonFollowUp(engine.lessonFollowUpApi, engine.model.id);
 	const follow = kind === "teacher" && opts.lessonAnswer && !opts.tools && nodeExists && quiz && !narrationGuard &&
-		(engine.model.provider === "chatgpt" || engine.model.provider === "openrouter")
-		? lessonFollowUp(opts.lessonAnswer, quiz.name === "quiz" ? "quiz" : "explain", nodeExists, (): boolean => agent.hasQueuedMessages()) : undefined;
+		(engine.model.provider === "chatgpt" || engine.model.provider === "openrouter" || directFollow)
+		? lessonFollowUp(opts.lessonAnswer, quiz.name === "quiz" ? "quiz" : "explain", nodeExists, (): boolean => agent.hasQueuedMessages(), directFollow) : undefined;
 	const normalStream = guardEmptyLengthStream(engine.streamFn);
 	const agent = createAppAgent({
 		identity: APP_IDENTITY,
@@ -417,6 +419,8 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 		// must never throw (pi's convertToLlm contract).
 		convertToLlm: follow ? messages => toLlmMessages(messages.filter(m => !silentFollowUp(m))) : toLlmMessages,
 		...(opts.contextUpdates ? { prepareNextTurnWithContext: ({ context }: { context: { messages: AgentMessage[] } }) => {
+			// A direct API probe must not reserve side context it may never dispatch.
+			if (directFollow && follow?.pending()) return;
 			const messages = opts.contextUpdates!(context.messages);
 			return messages.length ? { messages } : undefined;
 		} } : {}),
@@ -437,7 +441,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 				else if (learner) opts.callPurpose.background = false;
 			}
 			const optional = follow?.prepare(request.context.messages);
-			if (optional && opts.callPurpose) opts.callPurpose.background = true;
+			if (optional && opts.callPurpose && !directFollow) opts.callPurpose.background = true;
 			opts.requestCycle?.prepare(request, optional);
 			try { opts.validateContext?.(request.context.messages); }
 			catch (error) {

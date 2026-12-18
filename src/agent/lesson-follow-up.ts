@@ -1,11 +1,12 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import { createAssistantMessageEventStream, type AssistantMessage, type StreamFunction } from "@earendil-works/pi-ai";
+import { createAssistantMessageEventStream, type AssistantMessage, type StreamFunction, type TranscriptContext } from "@earendil-works/pi-ai";
 import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
 import { Value } from "typebox/value";
 import { quizInputObject, explainInputObject } from "../core/question-core.ts";
 import { isSideQuestionMarker } from "../core/native-messages.ts";
 import { parseQuestionInput } from "../core/tool-parts.ts";
 import { markUnadmittedUsage } from "./subscription-request-cycle.ts";
+import type { ApiLessonFollowUp } from "./lesson-follow-up-api.ts";
 
 export interface LessonAnswer {
 	id: string;
@@ -23,11 +24,11 @@ export function silentFollowUp(m: { role: string; content?: unknown }): boolean 
 /** One chance after the initial response to a real teaching answer. No extra
  * request to classify the prose: the same call either asks the next native
  * question or quietly declines. Never put the decision cue into history. */
-export function lessonFollowUp(answer: LessonAnswer, name: "quiz" | "explain", nodeExists: (id: string) => boolean, queued: () => boolean) {
+export function lessonFollowUp(answer: LessonAnswer, name: "quiz" | "explain", nodeExists: (id: string) => boolean, queued: () => boolean, api?: ApiLessonFollowUp) {
 	let first = true, answering = false, active = false;
 	let pending: AssistantMessage | undefined;
 	const eligible = () => {
-		try { return !answer.newer.aborted && !queued() && answer.allowed(); }
+		try { return !answer.newer.aborted && !queued() && answer.allowed() && (api?.allowed() ?? true); }
 		catch { return false; }
 	};
 	function prepare(messages: AgentMessage[]) {
@@ -62,7 +63,7 @@ export function lessonFollowUp(answer: LessonAnswer, name: "quiz" | "explain", n
 	}
 
 	const wrap = (inner: StreamFunction): StreamFunction => (model, context, options) => {
-		if (!active) return inner(model, context, options);
+		if (!active) return inner(model, context, answering && api ? api.observe(options) : options);
 		const tools = getCurrentTools(context.messages);
 		const out = createAssistantMessageEventStream();
 		// Hold optional output until the entire response passes the ordinary
@@ -73,13 +74,14 @@ export function lessonFollowUp(answer: LessonAnswer, name: "quiz" | "explain", n
 		const timer = setTimeout(() => timeout.abort(), answer.deadlineMs ?? 45_000);
 		timer.unref?.();
 		let settled = false;
+		let apiDispatch: (() => boolean) | undefined;
 		const settle = (result?: AssistantMessage) => {
 			if (settled) return;
 			settled = true;
 			clearTimeout(timer);
 			signal.removeEventListener("abort", cancel);
 			try {
-				if (result && !signal.aborted && eligible() && accept(result)) {
+				if (result && !signal.aborted && eligible() && (!api || apiDispatch?.()) && accept(result)) {
 					out.end(result);
 					return;
 				}
@@ -87,20 +89,34 @@ export function lessonFollowUp(answer: LessonAnswer, name: "quiz" | "explain", n
 			const content: AssistantMessage["content"] = [];
 			silent.add(content);
 			out.end({ role: "assistant", api: model.api, provider: model.provider, model: model.id, timestamp: Date.now(), content,
-				usage: result?.usage ?? zero(), stopReason: options?.signal?.aborted ? "aborted" : "stop" });
+				usage: apiDispatch && !apiDispatch() ? zero() : result?.usage ?? zero(), stopReason: options?.signal?.aborted ? "aborted" : "stop" });
 		};
 		function cancel() { settle(); }
 		signal.addEventListener("abort", cancel, { once: true });
 		if (signal.aborted || !eligible() || !tools.some(t => t.name === name)) cancel();
 		else void (async () => {
 			try {
-				const source = inner(model, { ...context, messages: [...context.messages, { role: "system", timestamp: Date.now(),
+				const cue = { role: "system" as const, timestamp: Date.now(),
 					content: [
 						"Your feedback is already visible. Did you leave out a graded question that the teaching instructions call for now?",
 						"If yes, ask it directly: call " + name + " once with a complete predict or check question and a valid plan node. No extra prose.",
 						"If not, reply only NO_QUESTION. Decline for a deliberate pause, repair-only feedback, a wrap-up, a question already awaiting an answer, or any uncertainty.",
 					].join(" "),
-					toolsRemoved: tools.filter(t => t.name !== name).map(t => ({ name: t.name })) }] }, { ...options, signal });
+					toolsRemoved: tools.filter(t => t.name !== name).map(t => ({ name: t.name })) };
+				let messages: TranscriptContext["messages"] = [...context.messages, cue];
+				if (api) {
+					// Responses additional_tools only accumulate; toolsRemoved becomes
+					// prose on some models. Replay a private declaration set while
+					// retaining the actual historical calls and results unchanged.
+					const tool = tools.find(t => t.name === name)!;
+					messages = messages.map((entry, index) => entry.role === "system"
+						? { ...entry, toolsRemoved: undefined, toolsAdded: index === 0 ? [tool] : undefined }
+						: entry);
+				}
+				const scoped = { ...options, signal };
+				const request = api?.optional(scoped, name, eligible);
+				apiDispatch = request?.dispatched;
+				const source = inner(model, { ...context, messages }, request?.options ?? scoped);
 				for await (const event of source) {
 					if (settled || event.type === "done" || event.type === "error") break;
 				}
@@ -109,7 +125,7 @@ export function lessonFollowUp(answer: LessonAnswer, name: "quiz" | "explain", n
 		})();
 		return out;
 	};
-	return { prepare, finish, wrap };
+	return { prepare, finish, wrap, pending: () => pending !== undefined };
 }
 
 function zero() {

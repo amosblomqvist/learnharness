@@ -28,6 +28,7 @@ import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
 import { rejectAntigravityStream } from "./antigravity/provider.ts";
 import { nativeSubscriptionId, nativeSubscriptionModel } from "./subscription-bridge.ts";
 import { nativeSubscriptionStream } from "./subscription-stream.ts";
+import { directLessonFollowUpProvider, type LessonFollowUpApiProvider } from "./lesson-follow-up-api.ts";
 
 /** App identity is immutable and shared by Models and every native Agent.
  * Agent's default Pi attribution otherwise overrides the Models identity. */
@@ -55,6 +56,8 @@ export interface PiEngine {
 	/** The initially resolved (config-or-settings, CLAMPED) thinking level.
 	 *  Custom streams re-resolve the original preference per operation. */
 	level?: ThinkingLevel;
+	/** A verified builtin transport may opt in; custom and subscription routes cannot. */
+	lessonFollowUpApi?: LessonFollowUpApiProvider;
 }
 
 export type { ThinkingLevel };
@@ -243,9 +246,11 @@ export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (
 	if (model.provider === ANTIGRAVITY_PROVIDER) return { model, level, streamFn: rejectAntigravityStream };
 	// A lesson's agent loop can stay alive through many tool calls. Remember
 	// only that this is a custom route, never its configuration for that run.
+	const lessonFollowUpApi = !custom && !nativeId && model.provider === spec.provider ? directLessonFollowUpProvider(model) : undefined;
 	return {
 		model,
 		level,
+		...(lessonFollowUpApi ? { lessonFollowUpApi } : {}),
 		// The agent loop forwards state.thinkingLevel as `reasoning` (undefined
 		// = off on pi-ai's scale). Built-ins keep the factory clamp; custom
 		// requests re-resolve thinking against their current metadata below.

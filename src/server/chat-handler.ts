@@ -797,8 +797,15 @@ export async function handleChatInput(
 	const newerInput = answer?.role === "toolResult" && (answer.toolName === "quiz" || answer.toolName === "explain") &&
 		input.type === "answer" && input.answer.kind === answer.toolName && nativeInputCause(answer, record.messages) === "learner"
 		? new AbortController() : undefined;
+	const optionalLessonAllowed = () => {
+		if (!connectionBackgroundAllowed(conversation.provider)) return false;
+		if (!engine.lessonFollowUpApi) return true;
+		const current = stores.chatStore.getChat(chatId);
+		return !!current && current.createdAt === capturedSession.createdAt &&
+			JSON.stringify(resolveConversationSpec(current.settings, effectiveSettings().models.strong)) === capturedConversation;
+	};
 	const agentOpts: AgentBuildOptions = {
-		lessonAnswer: answer && newerInput ? { id: answer.id, newer: newerInput.signal, allowed: () => connectionBackgroundAllowed(conversation.provider) } : undefined,
+		lessonAnswer: answer && newerInput ? { id: answer.id, newer: newerInput.signal, allowed: optionalLessonAllowed } : undefined,
 		pluginContributions,
 		engine,
 		callPurpose,
