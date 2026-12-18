@@ -95,6 +95,81 @@ test("aborting between files yields the same partial result contract", async t =
 	assert.equal(output, `${read[0]}:2: needle on a line\n\n[search aborted — partial results]`);
 });
 
+for (const mode of ["direct", "early directory", "fallback directory"] as const) {
+	test(`abort wins over the last successful read (${mode})`, async t => {
+		const folder = path.join(home, `last-abort-${mode.replace(" ", "-")}`);
+		await fs.mkdir(folder);
+		const count = mode === "fallback directory" ? 5 : 1;
+		for (let i = 0; i < count; i++) await fs.writeFile(path.join(folder, `${i}.txt`), "original text");
+		const abort = new AbortController();
+		let reads = 0;
+		intercept(t, "readFile", async (name, forward) => {
+			const content = await forward();
+			if (typeof name !== "string" || !name.startsWith(folder + path.sep) || ++reads < count) return content;
+			// A read can resolve as the request is cancelled; never project its bytes.
+			abort.abort();
+			return "needle returned after abort\n";
+		});
+		assert.equal(await matches({ path: mode === "direct" ? path.join(folder, "0.txt") : folder }, abort.signal),
+			"Search aborted before any results.");
+		assert.equal(reads, count);
+	});
+}
+
+for (const text of ["needle", "not a match"] as const) {
+	test(`last direct read reports exhausted scan budget (${text})`, async t => {
+		const file = path.join(home, `last-budget-${text.replaceAll(" ", "-")}.txt`);
+		await fs.writeFile(file, text);
+		let now = 100;
+		t.mock.method(Date, "now", () => now);
+		intercept(t, "readFile", async (name, forward) => {
+			const result = await forward();
+			if (name === file) now += WALK_TIMEOUT_MS + 1;
+			return result;
+		});
+		assert.equal(await matches({ path: file }), text === "needle"
+			? "last-budget-needle.txt:1: needle\n\n[search timed out after 10s — partial results, narrow the directory]"
+			: "Search timed out after 10s with no matches yet. Narrow the search to a subdirectory.");
+	});
+}
+
+test("sparse fallback reads each file once and keeps real depth-first encounter order", async t => {
+	const folder = await tree("sparse", 13);
+	const siblings = await fs.readdir(folder);
+	const ordered = siblings.map(name => path.join(folder, name, "notes.md"));
+	const hitIndexes = [4, 8, 12];
+	for (const [i, file] of ordered.entries()) {
+		await fs.writeFile(file, hitIndexes.includes(i) ? `needle ${i}\n` : "no match\n");
+	}
+	const reads: string[] = [];
+	intercept(t, "readFile", (name, forward) => {
+		if (typeof name === "string" && name.startsWith(folder + path.sep)) reads.push(name);
+		return forward();
+	});
+	assert.equal(await matches({ path: folder, context: 0 }), hitIndexes.map(i => `${relative(folder, ordered[i]!)}:1: needle ${i}`).join("\n"));
+	assert.deepEqual(reads, ordered);
+});
+
+test("restricted multi-root search keeps configured root order across the final partial read", async t => {
+	const a = await tree("union-ordered-a", 1);
+	const b = await tree("union-ordered-b", 1);
+	const first = path.join(b, "Branch-1", "notes.md");
+	const last = path.join(a, "Branch-1", "notes.md");
+	setFileAccessPolicy(() => ({ restricted: true, folders: [b, a] }));
+	t.after(() => { setFileAccessPolicy(() => ({ restricted: false, folders: [] })); });
+	const controller = new AbortController();
+	const reads: string[] = [];
+	intercept(t, "readFile", async (name, forward) => {
+		const content = await forward();
+		if (name === first || name === last) reads.push(name);
+		if (name === last) controller.abort();
+		return content;
+	});
+	assert.equal(await matches({}, controller.signal),
+		`${first}:2: needle on a line\n\n[search aborted — partial results]`);
+	assert.deepEqual(reads, [first, last]);
+});
+
 test("walking and scanning do not consume one another's time budgets", async t => {
 	const folder = await tree("separate-budgets", 5);
 	let now = 100;
@@ -164,7 +239,7 @@ test("scan timeout right before fallback stops walking immediately", async t => 
 		"Search timed out after 10s with no matches yet. Narrow the search to a subdirectory.",
 	);
 	assert.equal(reads, 4);
-	assert.equal(visited.length, 6);
+	assert.equal(visited.length, 5, "stop after the read that used the remaining scan budget, without entering its sibling");
 });
 
 test("skipped binary files do not disable early stopping", async t => {
