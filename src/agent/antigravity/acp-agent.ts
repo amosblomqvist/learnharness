@@ -9,6 +9,7 @@ import type { Api, AssistantMessage, ImageContent, JsonValue, Model, StopReason,
 import packageMetadata from "../../../package.json" with { type: "json" };
 import { PATHS } from "../../../config.ts";
 import { externalCliEnv } from "../../core/auth-env.ts";
+import { ChatInputError } from "../../core/input-events.ts";
 import { validAntigravityResume, type AntigravityResumeReference } from "../../core/antigravity-resume.ts";
 import { ANTIGRAVITY_TOOL_REQUEST_UNANSWERED } from "../../core/contracts/antigravity.ts";
 import { danglingQuestionOf, nativeAnswerContent, pluginQuestionResultMatches, pluginQuestionCallsOf, toLlmMessages, type LhMessage } from "../../core/native-messages.ts";
@@ -24,6 +25,7 @@ import { AntigravityError } from "./constants.ts";
 import { assertAntigravityRuntime } from "./installation.ts";
 import { ACP_MCP_SERVER_NAME, createDirectMcpServer, type DirectMcpServer } from "./mcp-server.ts";
 import { selectAntigravityModel } from "./model-selection.ts";
+import { ANTIGRAVITY_MAX_PROMPT_BYTES } from "./prompt-budget.ts";
 import { createAcpScratchDirectory } from "./scratch-directory.ts";
 import { ensureNonEmptyAcpPrompt, hasAcpPromptContent, toAcpPromptBlocks } from "./transcript.ts";
 import { agyDiagnostic, agyDiagnosticEnabled, createAgyActionDiagnostics } from "./diagnostics.ts";
@@ -76,6 +78,15 @@ export function acpUsage(usage: AcpUsage): AssistantMessage["usage"] {
 
 export function buildAcpPromptBlocks(messages: readonly AgentMessage[]): AcpContentBlock[] {
 	return toAcpPromptBlocks(toLlmMessages(messages));
+}
+
+// ACP sends images as separate blocks. The CLI's USER_REQUEST limit applies
+// to the concatenated UTF-8 text, including separators, not image payloads
+// or the model's much larger advertised context window.
+function remainingPromptBytes(blocks: readonly AcpContentBlock[]): number {
+	const bytes = blocks.reduce((sum, block) => sum + (block.type === "text" ? Buffer.byteLength(block.text) : 0), 2 * Math.max(0, blocks.length - 1));
+	if (bytes > ANTIGRAVITY_MAX_PROMPT_BYTES) throw new ChatInputError("This input is too long for a single Antigravity request. Shorten it or split it into smaller parts.");
+	return ANTIGRAVITY_MAX_PROMPT_BYTES - bytes;
 }
 
 /** Only explicitly identified LearnHarness MCP tools may receive permission. */
@@ -627,6 +638,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				if (live && (model.id !== live.modelId || level !== live.thinkingLevel)) throw new Error("Antigravity cannot change a model during a running prompt");
 				const blocks = buildAcpPromptBlocks(state.messages.slice(before));
 				if (!hasAcpPromptContent(blocks)) return;
+				remainingPromptBytes(blocks);
 				await acquire();
 				if (!signal.aborted && !appStopped) sendPrompt(blocks);
 			}).catch(() => {}).finally(() => { steeringTask = undefined; scheduleSteer(); });
@@ -634,7 +646,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 		registerSteer(scheduleSteer);
 		try {
 			await emit({ type: "agent_start" });
-			for (const message of [...input, ...drain(steering, base.steeringMode)]) await append(message);
+			for (const message of input) await append(message);
 			const resumeRef = resumeReference ?? (chatId && !opts.invalidateResume ? ephemeralReferences.get(chatId) : undefined);
 			const invalidate = (durableAlreadyInvalidated = false) => {
 				// Durable invalidation must succeed before any native mutation.
@@ -695,8 +707,13 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					requiredResults.add(message);
 				}
 				if (foundResults.size !== resultIds.size) return;
+				// Reserve current input and side context before choosing whole historical
+				// turns. The selection cap counts serialized JSON, a conservative upper
+				// bound on its text; two bytes still allow an empty history block array.
+				const available = remainingPromptBytes(prompt(input));
 				return selectAcpHistoryHandoff(history, {
 					...options,
+					maxBytes: Math.max(2, available - 2),
 					requiredResults,
 					requiredToolCallIds: new Set(results.filter(message => pastCalls.has(message.toolCallId)).map(message => message.toolCallId)),
 					requiredToolCallOccurrences: [...(batch?.calls ?? []), ...results.flatMap(message => {
@@ -763,6 +780,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				return prompt(currentInput, cargo);
 			};
 			let blocks = resumeBlocks ?? freshBlocks();
+			remainingPromptBytes(blocks); // Reject before opening or invalidating a native session.
 			let mutationStarted = false;
 			const openSession = async (target?: AntigravityResumeReference): Promise<LiveAcpChatSession> => {
 				if (chatId && (await retiringSessions.get(chatId) === false || liveChatSessions.has(chatId))) throw new Error("The previous Antigravity process did not stop; its session cannot be safely resumed");
@@ -858,6 +876,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				// back. New process, fresh bearer, at most one prompt dispatch.
 				if (!handoff || !(error instanceof NativeResumeUnavailable) || signal.aborted) throw error;
 				blocks = freshBlocks();
+				remainingPromptBytes(blocks);
 				live = await openSession();
 			}
 			if (chatId) liveChatSessions.set(chatId, live);
@@ -1131,10 +1150,14 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 	function start(input: AgentMessage[] = []): Promise<void> {
 		if (active) return Promise.reject(new Error("Agent is already running"));
 		const controller = new AbortController();
+		// Only input already parked before this run belongs to its opening prompt.
+		// New learner steers, including arrivals during startup, have their own
+		// checked batch rather than competing with the opener's replay budget.
+		const opening = [...input, ...drain(steering, base.steeringMode)];
 		const currentRun = { controller, done: Promise.resolve(), steer: () => {} };
 		active = currentRun;
 		errorMessage = undefined;
-		currentRun.done = Promise.resolve().then(() => run(input, controller.signal, callback => { currentRun.steer = callback; })).finally(() => {
+		currentRun.done = Promise.resolve().then(() => run(opening, controller.signal, callback => { currentRun.steer = callback; })).finally(() => {
 			active = undefined;
 			streamingMessage = undefined;
 			pendingToolCalls.clear();
@@ -1150,7 +1173,15 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				case "subscribe": return (listener: Listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 				case "abort": return () => active?.controller.abort();
 				case "waitForIdle": return () => active?.done ?? Promise.resolve();
-				case "steer": return (message: AgentMessage) => { steering.push(message); active?.steer(); };
+				case "steer": return (message: AgentMessage) => {
+					// Validate the learner's actual projected batch before queueing it:
+					// no durable handoff, stream event or HTTP success for a refusal.
+					if (active && message.role === "user") remainingPromptBytes(buildAcpPromptBlocks(
+						base.steeringMode === "all" ? [...steering, message] : [message],
+					));
+					steering.push(message);
+					active?.steer();
+				};
 				case "followUp": return (message: AgentMessage) => { followUps.push(message); };
 				case "clearSteeringQueue": return () => { steering.length = 0; };
 				case "clearFollowUpQueue": return () => { followUps.length = 0; };

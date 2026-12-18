@@ -355,12 +355,12 @@ export async function prepareAndSteerChat(chatId: string, input: UserSteerInput)
 export function steerLiveChat(chatId: string, message: LhMessage): boolean {
 	const agent = state().liveAgents.get(chatId);
 	if (!agent) return false;
-	const entry: UserSteerEntry = { message };
-	const q = state().userSteers.get(chatId) ?? [];
-	q.push(entry);
-	state().userSteers.set(chatId, q);
+	// A provider can refuse synchronously. Park only accepted input; otherwise
+	// a rejected HTTP submission would silently ride the next run.
 	agent.steer(message);
-	entry.handedTo = agent;
+	const q = state().userSteers.get(chatId) ?? [];
+	q.push({ message, handedTo: agent });
+	state().userSteers.set(chatId, q);
 	return true;
 }
 

@@ -10,6 +10,7 @@ import { createInterface } from "node:readline";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import test, { after } from "node:test";
 import { Agent, type AgentMessage } from "@earendil-works/pi-agent-core";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { askUserQuestionTool } from "../src/agent/tools.ts";
 import { readTool } from "../src/agent/tools/read.ts";
@@ -19,6 +20,7 @@ import { newCompactionMarker } from "../src/core/compaction.ts";
 import { createAcpFrontendAgent, closeLiveAcpSession, commitLiveAcpSession, hasEphemeralAcpResume, verifyAcpResumePrefix, type AcpFrontendOptions, type RunAcpBinary } from "../src/agent/antigravity/acp-agent.ts";
 import { modelFromAntigravityOffer } from "../src/agent/antigravity/catalog.ts";
 import { AcpClient } from "../src/agent/antigravity/acp-client.ts";
+import { ANTIGRAVITY_MAX_PROMPT_BYTES } from "../src/agent/antigravity/prompt-budget.ts";
 import { rejectAntigravityStream } from "../src/agent/antigravity/provider.ts";
 import { PATHS } from "../config.ts";
 
@@ -1200,7 +1202,7 @@ test("expired durable native session falls back only before dispatch, sends curr
 		const saved = transcript(first.state.messages);
 		const reference = commitLiveAcpSession(chatId, saved);
 		assert.ok(reference);
-		const current = "current learner input".repeat(16_384);
+		const current = "current learner input".repeat(8_192);
 		let invalidations = 0;
 		const second = agent({ chatId, runAcp: fixture.run, resume: reference, historyHandoff: { inputStart: saved.length }, invalidateResume() { invalidations++; } }, [...saved, user(current)]);
 		await second.continue();
@@ -1224,6 +1226,122 @@ test("expired durable native session falls back only before dispatch, sends curr
 		assert.equal(fixture.observed.filter(request => request.method === "session/new").length, 2);
 		assert.equal(fixture.observed.filter(request => request.method === "session/resume").length, 2);
 	} finally { await closeLiveAcpSession(chatId); }
+});
+
+test("fresh replay preserves the latest exercise and learner input at the CLI UTF-8 request boundary", { timeout: 5000 }, async () => {
+	const chatId = "runtime-utf8-clipped-handoff";
+	const fixture = fakeAgy((message, respond, update) => {
+		if (message.method !== "session/prompt") return;
+		const blocks = message.params?.prompt as { text: string }[];
+		const wire = blocks.map(block => block.text).join("\n\n");
+		const visible = Buffer.from(wire).subarray(0, 192_000).toString("utf8");
+		update(text(visible.includes("LAST SUBMISSION") && visible.includes("most recent exercise") ? "Received both" : "Missing the answer"));
+		respond({ stopReason: "end_turn" });
+	});
+	try {
+		const history = Array.from({ length: 60 }, (_, i) => [
+			user(`old turn ${i}:` + "期".repeat(1500)),
+			fauxAssistantMessage(i === 59 ? "most recent exercise" : "earlier exercise"),
+		]).flat();
+		const input = "答".repeat(18_000) + " LAST SUBMISSION";
+		const wrapped = agent({ chatId, runAcp: fixture.run, historyHandoff: { inputStart: history.length }, invalidateResume() {} }, [...history, user(input)]);
+		await wrapped.continue();
+		const answer = wrapped.state.messages.at(-1);
+		assert.ok(answer?.role === "assistant" && answer.content.some(part => part.type === "text" && part.text === "Received both"));
+		const blocks = prompts(fixture)[0]!.params!.prompt as { type: string; text: string }[];
+		assert.deepEqual(blocks.at(-1), { type: "text", text: input });
+		assert.match(blocks[0]!.text, /most recent exercise/);
+		assert.doesNotMatch(blocks[0]!.text, /old turn 0:/);
+		assert.ok(Buffer.byteLength(blocks.map(block => block.text).join("\n\n")) <= ANTIGRAVITY_MAX_PROMPT_BYTES);
+	} finally { await closeLiveAcpSession(chatId); }
+});
+
+test("oversized current text is refused intact before dispatch; the reference stays usable", { timeout: 5000 }, async () => {
+	const fixture = fakeAgy((message, respond, update) => {
+		if (message.method === "session/resume") respond(offer);
+		if (message.method === "session/prompt") { update(text("answer")); respond({ stopReason: "end_turn" }); }
+	});
+	const chatId = "runtime-reject-oversized-learner-input";
+	try {
+		const first = agent({ chatId, runAcp: fixture.run, invalidateResume() {} });
+		await first.prompt("short first input");
+		const saved = transcript(first.state.messages);
+		const reference = commitLiveAcpSession(chatId, saved);
+		assert.ok(reference);
+		const current = user("答".repeat(65_000));
+		let invalidated = false;
+		const options = { chatId, runAcp: fixture.run, historyHandoff: { inputStart: saved.length }, resume: reference, invalidateResume() { invalidated = true; } };
+		const refused = agent(options, [...saved, current]);
+		await refused.continue();
+		const failure = refused.state.messages.at(-1);
+		assert.ok(failure?.role === "assistant" && failure.stopReason === "error");
+		assert.match(failure.errorMessage ?? "", /too long for a single Antigravity request/);
+		assert.equal(fixture.processes(), 1);
+		assert.equal(invalidated, false);
+		assert.deepEqual(refused.state.messages.at(-2), current);
+		await agent(options, [...saved, user("shorter corrected input")]).continue();
+		assert.equal(fixture.observed.filter(request => request.method === "session/resume").length, 1);
+		assert.equal(prompts(fixture).length, 2);
+	} finally { await closeLiveAcpSession(chatId); }
+});
+
+test("an oversize learner steer is refused before queueing or streaming; a fitting correction still uses the live turn", { timeout: 5000 }, async () => {
+	const started = Promise.withResolvers<void>();
+	const chatId = "runtime-oversize-steer";
+	let original: number | undefined;
+	const fixture = fakeAgy((message, respond, update) => {
+		if (message.method !== "session/prompt") return;
+		if (original === undefined) { original = message.id; started.resolve(); return; }
+		respond({ stopReason: "cancelled" }, original);
+		update(text("corrected"));
+		respond({ stopReason: "end_turn" });
+	});
+	try {
+		const wrapped = agent({ chatId, runAcp: fixture.run, invalidateResume() {} });
+		const seen: AgentMessage[] = [];
+		wrapped.subscribe(event => { if (event.type === "message_start" || event.type === "message_end") seen.push(event.message); });
+		const running = wrapped.prompt("initial input");
+		await started.promise;
+		const tooLong = user("答".repeat(Math.ceil(ANTIGRAVITY_MAX_PROMPT_BYTES / 3)));
+		assert.throws(() => wrapped.steer(tooLong), /too long for a single Antigravity request/);
+		assert.deepEqual(wrapped.peekQueuedMessages(), []);
+		assert.equal(prompts(fixture).length, 1);
+		// Independently fitting entries can exceed the limit together because
+		// two users receive additional transcript labels and separators.
+		const fitting = user("x".repeat(ANTIGRAVITY_MAX_PROMPT_BYTES));
+		wrapped.steer(fitting);
+		const overflow = user("b");
+		assert.throws(() => wrapped.steer(overflow), /too long for a single Antigravity request/);
+		await running;
+		for (const rejected of [tooLong, overflow]) {
+			assert(!seen.includes(rejected));
+			assert(!wrapped.state.messages.includes(rejected));
+		}
+		assert.equal(prompts(fixture).length, 2);
+		assert.deepEqual(prompts(fixture)[1]?.params?.prompt, [{ type: "text", text: fitting.content }]);
+		assert.ok(seen.includes(fitting));
+		const last = wrapped.state.messages.at(-1);
+		assert.ok(last?.role === "assistant" && last.stopReason === "stop");
+	} finally { await closeLiveAcpSession(chatId); }
+});
+
+test("an early steer does not overfill the opening prompt while the native connection starts", { timeout: 5000 }, async () => {
+	let original: number | undefined;
+	const fixture = fakeAgy((message, respond, update) => {
+		if (message.method !== "session/prompt") return;
+		if (original === undefined) { original = message.id; return; }
+		respond({ stopReason: "cancelled" }, original);
+		update(text("both requests fit"));
+		respond({ stopReason: "end_turn" });
+	});
+	const wrapped = agent({ runAcp: fixture.run });
+	const initial = "a".repeat(ANTIGRAVITY_MAX_PROMPT_BYTES);
+	const running = wrapped.prompt(initial);
+	wrapped.steer(user("early correction"));
+	await running;
+	assert.deepEqual(prompts(fixture).map(p => p.params?.prompt), [
+		[{ type: "text", text: initial }], [{ type: "text", text: "early correction" }],
+	]);
 });
 
 test("switch-back keeps the verified native prefix off the wire and caps only intervening turns", { timeout: 5000 }, async () => {
