@@ -373,6 +373,28 @@ describe("practice prompt composition (own directory + the formatting appendix)"
 		assert.match(teacher, /nothing to rush/, "the goal reiteration composes");
 	});
 
+	it("shared prompt clarity and rendering guards compose across their respective agents", () => {
+		for (const agent of ["practice", "prober", "teacher"] as const) {
+			const instructions = composeInstructions(agent);
+			assert.doesNotMatch(instructions, /Dry register/);
+			assert.match(instructions, /never clinical textbook jargon/);
+			assert.match(instructions, /make the concrete everyday picture click in plain words first/);
+			assert.match(instructions, /drop the framing that missed/);
+			assert.match(instructions, /Never wrap math delimiters in backticks/);
+			assert.match(instructions, /Avoid Mermaid reserved keywords \(`end`, `class`, `subgraph`, `style`, `click`\)/);
+		}
+		for (const agent of ["prober", "teacher"] as const) {
+			const instructions = composeInstructions(agent);
+			assert.match(instructions, /shown to the learner as `Why:` after they answer/);
+			assert.match(instructions, /give the plain everyday physical picture first/);
+			assert.match(instructions, /never prefix option labels with letters or numbers \(`A\.`, `1\.`\)/);
+			assert.doesNotMatch(instructions, /50 is a genuine coin flip/);
+			assert.match(instructions, /50 is the resting default — treat it as ambiguous/);
+			assert.match(instructions, /follow up with a quick fresh-case check when the step is load-bearing/);
+			assert.match(instructions, /address the model, not his calibration/);
+		}
+	});
+
 	it("the prober brackets the learner's edge without a rigid question sequence or forced miss", () => {
 		const prober = composeInstructions("prober");
 		assert.match(prober, /A single question can reveal several strands/);
@@ -416,28 +438,6 @@ describe("practice prompt composition (own directory + the formatting appendix)"
 			assert.ok(!instructions.includes("NEVER `$` or `$$`"));
 		}
 		assert.ok(prompt.indexOf("# The practice session") < prompt.indexOf("## Formatting"), "formatting rides as the appendix");
-	});
-
-	it("shared prompt clarity and rendering guards compose across their respective agents", () => {
-		for (const agent of ["practice", "prober", "teacher"] as const) {
-			const instructions = composeInstructions(agent);
-			assert.doesNotMatch(instructions, /Dry register/);
-			assert.match(instructions, /never clinical textbook jargon/);
-			assert.match(instructions, /make the concrete everyday picture click in plain words first/);
-			assert.match(instructions, /drop the framing that missed/);
-			assert.match(instructions, /Never wrap math delimiters in backticks/);
-			assert.match(instructions, /Avoid Mermaid reserved keywords \(`end`, `class`, `subgraph`, `style`, `click`\)/);
-		}
-		for (const agent of ["prober", "teacher"] as const) {
-			const instructions = composeInstructions(agent);
-			assert.match(instructions, /shown to the learner as `Why:` after they answer/);
-			assert.match(instructions, /give the plain everyday physical picture first/);
-			assert.match(instructions, /never prefix option labels with letters or numbers \(`A\.`, `1\.`\)/);
-			assert.doesNotMatch(instructions, /50 is a genuine coin flip/);
-			assert.match(instructions, /50 is the resting default — treat it as ambiguous/);
-			assert.match(instructions, /follow up with a quick fresh-case check when the step is load-bearing/);
-			assert.match(instructions, /address the model, not his calibration/);
-		}
 	});
 
 	it("base precedes doctrine (00- sorts before 10-)", () => {
