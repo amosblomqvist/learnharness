@@ -31,7 +31,6 @@
  */
 
 import { isBuiltinThemeId, type AgentSettings, type AppearanceSettings, type ChatSettings, type DictationSettings, type ModelsSettings } from "@/src/core";
-import { syncCustomProvider } from "@/src/server/custom-provider";
 import {
 	SETTINGS_SECTIONS,
 	allSegmentPaths,
@@ -43,6 +42,7 @@ import {
 	promptOverrides,
 	readSettingsRecord,
 	refreshWorkerRequestAdmission,
+	syncCustomProvider,
 	themeStore,
 	validateChatSettings,
 	validateModelsSettings,
