@@ -31,10 +31,10 @@ import {
 } from "@/components/ai-elements/conversation";
 import { Message, MessageContent, MessageResponse } from "@/components/ai-elements/message";
 import { PathText } from "@/components/file-path-chip";
-import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/ai-elements/reasoning";
+import { AssistantTranscriptParts } from "@/components/assistant-transcript-parts";
 import { Shimmer } from "@/components/ai-elements/shimmer";
 import { BrailleSpinner } from "@/components/braille-spinner";
-import { ToolPartRenderer, transcriptToolDisplay } from "@/components/plugin-renderers";
+import { transcriptToolPresentation } from "@/components/plugin-renderers";
 import { Separator } from "@/components/ui/separator";
 import { AnsweredCard } from "@/components/answered-card";
 import { MalformedQuestion } from "@/components/malformed-question";
@@ -1857,7 +1857,7 @@ export function Chat({
 		const entries = sideEntries.get(m.id);
 		// A phase flip within the group replaces that step's plain hairline.
 		const teach = mi > 0 && phases[mi] === "teach" && phases[mi - 1] !== "teach" ? teachStepIndex(m.parts) : -1;
-		const rendered = (node: ReactNode, display: TranscriptPartDisplay = "visible") => ({ node, display });
+		const rendered = (node: ReactNode, display: TranscriptPartDisplay = "visible", groupable = false) => ({ node, display, groupable });
 		const parts = m.parts.map((part, pi) => {
 			if (part.pluginProblem) return rendered(<ProblemCard key={pi} part={{ ...part, state: part.state ?? "input-available", toolCallId: part.toolCallId ?? "" }} />);
 			if (part.pluginQuestion) {
@@ -1881,14 +1881,9 @@ export function Chat({
 					);
 				}
 				case "reasoning":
-					// The empty Thinking indicator should not split a plain tool run
-					// before the first tool arrives. Real thinking still breaks it.
-					return rendered(
-						<Reasoning key={pi} isStreaming={streamingMarkdown} className="mb-2">
-							<ReasoningTrigger />
-							<ReasoningContent>{part.text ?? ""}</ReasoningContent>
-						</Reasoning>, part.text?.trim() ? "visible" : "plain-tool",
-					);
+					// The disclosure renders the text, but the original part decides
+					// the divider: only real thinking interrupts a plain tool run.
+					return rendered(null, part.text?.trim() ? "visible" : "plain-tool");
 				case "step-start":
 					return rendered(null, teach === pi ? "teach" : entries?.get(pi) ? "side-entry" : "step");
 				case "data-plan-block":
@@ -1914,21 +1909,30 @@ export function Chat({
 					return rendered(null, "plain-tool");
 				}
 				default:
-					if (part.type.startsWith("tool-")) return rendered(<ToolPartRenderer key={pi} part={part} />, transcriptToolDisplay(part, pluginSnapshot.toolRenderers, jobs));
+					if (part.type.startsWith("tool-")) return transcriptToolPresentation(part, pluginSnapshot.toolRenderers, jobs, pi);
 					return rendered(null, "plain-tool");
 			}
 		});
 		const liveTail = status === "streaming" && mi === messages.length - 1;
 		const dividers = transcriptStepDividers(parts.map(({ display }) => display), liveTail);
-		return parts.map(({ node }, pi) => {
-			const part = m.parts[pi]!;
-			if (part.type !== "step-start") return node;
-			return <Fragment key={`step-${pi}`}>
-				{part.sourceMessageId && !sourceTextParts.has(part.sourceMessageId) && <span id={messageAnchorId(part.sourceMessageId)} />}
-				{renderSideEntry(entries?.get(pi))}
-				{teach === pi ? <PhaseDivider phase="teach" /> : dividers.has(pi) ? <Separator className="my-3" /> : null}
-			</Fragment>;
-		});
+		const renderStepAnchor = (id: string) => sourceTextParts.has(id) ? null : <span key={id} id={messageAnchorId(id)} />;
+		const renderStepDivider = (pi: number) => dividers.has(pi) ? <Separator key={pi} className="my-3" /> : null;
+		return <AssistantTranscriptParts
+			parts={m.parts}
+			activeMarkdownPartId={activeMarkdownPartId}
+			isThinkingTool={pi => parts[pi]!.groupable}
+			hasStepBoundary={pi => parts[pi]!.display !== "step"}
+			renderStepAnchor={renderStepAnchor}
+			renderStepDivider={renderStepDivider}
+			renderPart={(part, pi) => {
+				if (part.type !== "step-start") return parts[pi]!.node;
+				return <Fragment key={`step-${pi}`}>
+					{part.sourceMessageId && renderStepAnchor(part.sourceMessageId)}
+					{renderSideEntry(entries?.get(pi))}
+					{teach === pi ? <PhaseDivider phase="teach" /> : renderStepDivider(pi)}
+				</Fragment>;
+			}}
+		/>;
 	};
 
 	return (

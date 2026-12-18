@@ -7,7 +7,7 @@ import { pluginBackgroundPart } from "../components/artifacts/plugin-worker-card
 import { SubagentSteerCard } from "../components/artifacts/steer-card.tsx";
 import { DispatchCard } from "../components/artifacts/dispatch-card.tsx";
 import { JobsContext } from "../components/jobs-context.ts";
-import { ToolPartRenderer, transcriptToolDisplay } from "../components/plugin-renderers.tsx";
+import { ToolPartRenderer, transcriptToolPresentation } from "../components/plugin-renderers.tsx";
 import { PluginWorkerResultSurface } from "../components/plugin-worker-result.tsx";
 import { ActivitySection, toBlobs, type FeedJob } from "../components/activity-dock.tsx";
 import { buildAbortSteer, buildSubagentSteer, projectView, type LhMarkerMessage, type LhViewPart, type PluginBackgroundResult } from "../src/core/index.ts";
@@ -30,6 +30,7 @@ describe("persisted plugin worker result UI without an active plugin", () => {
 		assert.equal(part.input, result.input); assert.equal(part.output, result.outcome);
 		assert.equal(part.state, "output-available"); assert.equal(Object.hasOwn(part, "result"), false);
 		assert.deepEqual(part.background, { pluginId: result.pluginId, taskId: "task-1", status: "succeeded" });
+		assert.equal(transcriptToolPresentation(part, [], []).groupable, false);
 		for (const data of [null, false, 0, ""]) assert.equal(pluginBackgroundPart({ ...result, data }, job.toolCallId).output, data);
 	});
 
@@ -102,17 +103,30 @@ describe("default plugin worker transcript presentation", () => {
 	});
 
 	it("uses ACK details first and shares one job lookup between the transcript and its tool renderer", () => {
+		// The rendered card must use the exact decision made for folding and dividers.
+		const flags = ({ display, groupable }: ReturnType<typeof transcriptToolPresentation>) => ({ display, groupable });
 		let jobReads = 0;
 		const jobs = [{ ...job, get kind() { jobReads++; return job.kind; } }];
-		assert.equal(transcriptToolDisplay(ack, [], jobs), "visible");
+		assert.deepEqual(flags(transcriptToolPresentation(ack, [], jobs)), { display: "visible", groupable: false });
 		assert.equal(jobReads, 0, "an ACK does not inspect the jobs snapshot");
 
 		const withoutAck = { ...ack, result: undefined };
-		assert.equal(transcriptToolDisplay(withoutAck, [], jobs), "visible");
-		assert.equal(transcriptToolDisplay({ ...withoutAck, toolCallId: "unrelated" }, [], jobs), "plain-tool");
+		assert.deepEqual(flags(transcriptToolPresentation(withoutAck, [], jobs)), { display: "visible", groupable: false });
+		assert.deepEqual(flags(transcriptToolPresentation({ ...withoutAck, toolCallId: "unrelated" }, [], jobs)), { display: "plain-tool", groupable: true });
 		assert.match(renderToStaticMarkup(<JobsContext.Provider value={jobs}><ToolPartRenderer part={withoutAck} /></JobsContext.Provider>), /dispatch-card/);
 		assert.equal(jobReads, 1, "the transcript and renderer index the same snapshot only once");
-		assert.equal(transcriptToolDisplay(withoutAck, [], [{ ...job, toolCallId: "new-snapshot" }]), "plain-tool");
+		assert.deepEqual(flags(transcriptToolPresentation(withoutAck, [], [{ ...job, toolCallId: "new-snapshot" }])), { display: "plain-tool", groupable: true });
+	});
+
+	it("renders without reclassifying the selected plugin tool", () => {
+		let probes = 0;
+		const registered = { pluginId: "fixture", renderer: { get toolName() { probes++; return "check_sources"; }, mount() {} } };
+		const choice = transcriptToolPresentation({ ...ack, result: undefined }, [registered], []);
+		assert.equal(choice.groupable, false);
+		assert.equal(choice.display, "visible");
+		assert.equal(probes, 1);
+		assert.match(renderToStaticMarkup(choice.node), /tool-call-card/); // no manager: native fallback
+		assert.equal(probes, 1, "rendering the chosen card must not run a second lookup");
 	});
 
 	it("keeps ordinary sync tools and unsuccessful/non-ACK details generic", () => {

@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxText, fauxThinking, fauxToolCall } from "@earendil-works/pi-ai";
 import { Chat } from "../components/chat.tsx";
+import { AppearanceProvider } from "../components/settings/appearance.tsx";
+import { DEFAULT_THEME } from "../src/core/themes.ts";
 import { readSourceText, sourceElements } from "../components/selection-text.ts";
 import type { LhMessage } from "../src/core/index.ts";
 import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
@@ -18,7 +20,11 @@ async function withStreamingTranscript(messages: LhMessage[], check: (document: 
 	Object.assign(globalThis, { ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
 	let fixture: Awaited<ReturnType<typeof mountPluginChrome>> | undefined;
 	try {
-		fixture = await mountPluginChrome({ activate() {} }, <Chat chatId="one" title="Markdown fixture" initialMessages={messages} initiallyInFlight />, {
+		// Exercise the live cards and the step rules inside the disclosure.
+		const chat = <AppearanceProvider initialTheme={DEFAULT_THEME} initialAppearance={{ expandByDefault: { agentThinking: true } }}>
+			<Chat chatId="one" title="Markdown fixture" initialMessages={messages} initiallyInFlight />
+		</AppearanceProvider>;
+		fixture = await mountPluginChrome({ activate() {} }, chat, {
 			pathname: "/chat/one",
 			prepareDom(dom) {
 				const prototype = dom.window.HTMLElement.prototype;
@@ -33,6 +39,7 @@ async function withStreamingTranscript(messages: LhMessage[], check: (document: 
 			},
 			fetch: async input => {
 				const url = String(input);
+				if (url === "/api/themes") return Response.json({ themes: [DEFAULT_THEME] });
 				if (url === "/api/models") return Response.json({ providers: [], models: [], slots: {} });
 				if (url === "/api/settings") return Response.json({});
 				if (url === "/api/chats/one") return Response.json({ id: "one", messages });
@@ -168,10 +175,12 @@ for (const previous of ["plain tool", "prose"] as const) {
 			const read = toolStep("read");
 			const placeholder = '[data-slot="collapsible-trigger"]';
 			await emit({ type: "message_start", message: { ...read, content: [] } });
-			assert.match(document.querySelector(placeholder)?.textContent ?? "", /Thinking/);
+			const trigger = document.querySelector(placeholder);
+			assert.match(trigger?.textContent ?? "", /Thinking/);
 			assert.equal(countDividers(document), separators, "while the Thinking row is empty");
 			await emit({ type: "message_update", message: read });
-			assert.equal(document.querySelector(placeholder), null);
+			assert.equal(document.querySelectorAll(placeholder).length, 1);
+			assert.equal(document.querySelector(placeholder), trigger, "the same disclosure now holds the live tool");
 			assert.ok(document.querySelector('[data-testid="live-tool-card"][data-tool="read"]'));
 			assert.equal(countDividers(document), separators, "when the tool replaces the placeholder");
 			await emit({ type: "message_end", message: read });
@@ -222,5 +231,33 @@ test("a blank text part does not draw a divider until prose arrives after a plai
 		await emit({ type: "message_update", message: { ...empty, content: [fauxText("First prose token")] } });
 		assert.equal(readSourceText(sourceElements(document, empty.id)).text, "First prose token");
 		assert.equal(countDividers(document), 1, "after the first prose token");
+	});
+});
+
+test("an open saved READ image survives nearby live tools, retries and a quiet abort", async () => {
+	const image = { type: "image" as const, mimeType: "image/gif", data: "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" };
+	const read = { ...toolStep("read"), content: [fauxToolCall("read", { path: "fixture.gif" }, { id: "call-read" })] };
+	const saved: LhMessage = { id: "saved", role: "toolResult", toolName: "read", toolCallId: "call-read", isError: false, timestamp: 2, content: [image], details: null };
+	await withStreamingTranscript([read, saved], async (document, emit) => {
+		const trace = document.querySelector<HTMLDetailsElement>('[data-slot="collapsible-content"] details[data-tool="read"]')!;
+		assert.ok(trace);
+		assert.equal(trace.querySelector("img"), null);
+		await act(async () => {
+			trace.setAttribute("open", "");
+			Object.defineProperty(trace, "open", { configurable: true, value: true });
+			trace.dispatchEvent(new document.defaultView!.Event("toggle"));
+		});
+		const source = `data:image/gif;base64,${image.data}`;
+		assert.equal(trace.querySelector("img")?.getAttribute("src"), source);
+		for (const [tool, error] of [["ls", "Fixture failure"], ["grep", "Operation aborted"]] as const) {
+			const message = toolStep(tool);
+			await emit({ type: "message_start", message });
+			assert.ok(document.querySelector(`[data-slot="collapsible-content"] [data-testid="live-tool-card"][data-tool="${tool}"]`));
+			await emit({ type: "message_end", message });
+			await emit({ ...reportExecution(tool, true), result: { content: [fauxText(error)], details: null } });
+			assert.equal(document.querySelectorAll('[data-testid="tool-retry"]').length, 1, "only the ordinary failure announces a retry");
+			assert.equal(document.querySelector('[data-slot="collapsible-content"] [data-testid="tool-retry"]'), null);
+			assert.equal(trace.querySelector("img")?.getAttribute("src"), source);
+		}
 	});
 });
