@@ -4,6 +4,7 @@ import type { ComponentProps, ReactNode } from "react";
 import { ChevronRightIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { blurAfterPointerClick } from "./focus-hygiene";
+import { Separator } from "./ui/separator";
 
 const lineClass = "flex w-full items-center gap-2 font-ui text-xs";
 
@@ -36,13 +37,19 @@ export function TranscriptNote({ align = "left", children, className, testId }: 
 	return <div data-testid={testId} className={cn(lineClass, align === "center" ? "justify-center py-1 text-muted-foreground/70" : "text-muted-foreground", className)}>{children}</div>;
 }
 
-/** A named transcript boundary, not the plain rule between prose and activity. */
+/** Plain and named rules consume the same entire seam, including whitespace. */
+function TranscriptDivider({ children, testId }: { children: ReactNode; testId: string }) {
+	return <div data-testid={testId} className="lh-transcript-divider flex w-full flex-none items-center gap-3">{children}</div>;
+}
+
+export function TranscriptRule() {
+	return <TranscriptDivider testId="transcript-prose-rule"><Separator /></TranscriptDivider>;
+}
+
 export function TranscriptCut({ children, testId }: { children: ReactNode; testId: string }) {
-	return (
-		<div data-testid={testId} className="flex w-full items-center gap-3">
-			<span className="h-0 flex-1 border-t-2 border-dotted border-border/50" aria-hidden />
-			<span className="rounded-full border border-border/80 px-2.5 py-0.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">{children}</span>
-			<span className="h-0 flex-1 border-t-2 border-dotted border-border/50" aria-hidden />
-		</div>
-	);
+	return <TranscriptDivider testId={testId}>
+		<span className="h-0 flex-1 border-t-2 border-dotted border-border/50" aria-hidden />
+		<span className="rounded-full border border-border/80 px-2.5 py-0.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">{children}</span>
+		<span className="h-0 flex-1 border-t-2 border-dotted border-border/50" aria-hidden />
+	</TranscriptDivider>;
 }

@@ -114,7 +114,7 @@ import { createPluginSessionActionContext, type PluginPageActionContext, type Pl
 import type { SessionInputViewReader, SessionViewTargets, NativeQuestionViewState, ViewReaderRef } from "./session-view-readers";
 import type { DispatchJobStatus, Phase3, QuestionAnswerData, QuestionFormDraft, TurnUsage, SessionPricing } from "@/src/core";
 import { isSubagentSteer, newestLearnerTurnFrom } from "./transcript-rows";
-import { renderTranscriptFlow, type TranscriptEntry, type TranscriptEntryKind, type TranscriptGroup } from "./transcript-flow";
+import { isVisibleTranscriptEntry, renderTranscriptFlow, type TranscriptEntry, type TranscriptEntryKind, type TranscriptGroup } from "./transcript-flow";
 import { TranscriptNote } from "./transcript-entry";
 import { PhaseChip, PhaseDivider } from "@/components/phase-divider";
 import {
@@ -1181,14 +1181,13 @@ export function Chat({
 			toggle: () => recording.toggleFor({ id: destinationId, append: (text) => sideThread.saveDraft(id, joinDictation(sideThread.draftFor(id), text), true) }),
 			finish: () => recording.finishFor(destinationId) };
 	};
-	const renderSideEntry = (sourceMessageId?: string) => {
-		if (!sourceMessageId) return null;
+	const renderSideAnchor = (sourceMessageId: string, leading: boolean) => {
 		const hasHistory = sideThread.threads.some((thread) => thread.anchor.messageId === sourceMessageId && thread.messages.length > 0);
-		return <div className="flex justify-end">
+		return <div className="lh-transcript-side-anchor relative" data-transcript-anchor="" data-leading={leading ? "" : undefined}>
 			<Button type="button" variant="ghost" size="icon-xs" data-testid="side-conversation-button" data-side-segment-id={sourceMessageId}
 				data-has-history={hasHistory} aria-label={hasHistory ? "Open side conversation" : "Ask a side question"}
 				title={hasHistory ? "Open side conversation" : "Ask a side question"}
-				className={hasHistory ? "border border-border/60 text-muted-foreground" : "text-muted-foreground/40 hover:text-muted-foreground"}
+				className={`${hasHistory ? "border border-border/60 text-muted-foreground" : "text-muted-foreground/40 hover:text-muted-foreground"} focus-visible:-outline-offset-2`}
 				onClick={(event) => openSideThread({ sourceMessageId, anchor: { kind: "element", element: event.currentTarget } })}>
 				<MessageCircleQuestionIcon aria-hidden className="size-3.5" fill="currentColor" fillOpacity={hasHistory ? 0.12 : 0} />
 			</Button>
@@ -1841,17 +1840,17 @@ export function Chat({
 	const canonicalSourceIds = useMemo(() => new Set(canonicalMessages.map(message => message.id)), [canonicalMessages]);
 
 	const renderAssistantPart = (part: LhViewPart, key: TranscriptEntry["key"]): TranscriptEntry | null => {
-		const entry = (node: ReactNode, kind: TranscriptEntryKind = "activity"): TranscriptEntry => ({ key, kind, node });
+		const entry = (node: ReactNode, kind: TranscriptEntryKind = "block"): TranscriptEntry => ({ key, kind, node });
 		if (part.pluginProblem) return entry(<ProblemCard part={{ ...part, state: part.state ?? "input-available", toolCallId: part.toolCallId ?? "" }} />);
 		if (part.pluginQuestion) {
 			const shownInDock = part.pluginQuestion.status === "posed" && part.pluginQuestion.snapshot.questionId === pendingPlugin?.questionId;
 			const presentation = pluginQuestionTranscript(part, shownInDock);
 			if (presentation.kind === "hidden") return null;
-			const kind = presentation.kind === "status" && !presentation.unavailable ? "transient" : "activity";
+			const kind = presentation.kind === "status" && !presentation.unavailable ? "transient" : "block";
 			return entry(<PluginQuestionPart part={part} chatId={chatId} shownInDock={shownInDock} />, kind);
 		}
 		if (part.state === "output-error" && part.type.startsWith("tool-") && part.errorText !== "Operation aborted") {
-			return entry(<TranscriptNote align="center" testId="tool-retry">Retrying…</TranscriptNote>);
+			return entry(<TranscriptNote align="center" testId="tool-retry">Retrying…</TranscriptNote>, "work");
 		}
 		switch (part.type) {
 			case "text": {
@@ -1893,7 +1892,7 @@ export function Chat({
 	const renderAssistantEntries = (m: LhViewMessage, teach: number | null, liveTail: boolean): TranscriptEntry[] => {
 		const side = sideEntries.get(m.id);
 		const entries: TranscriptEntry[] = [];
-		if (teach === -1) entries.push({ key: "teach", kind: "boundary", node: <PhaseDivider phase="teach" /> });
+		if (teach === -1) entries.push({ key: "teach", kind: "cut", node: <PhaseDivider phase="teach" /> });
 		let thoughts: { key: string | number; text: string; streaming: boolean }[] = [];
 		let anchors: TranscriptEntry[] = [];
 		let sourceId: string | undefined;
@@ -1906,7 +1905,7 @@ export function Chat({
 			// history. Only the arriving segment uses streaming Markdown.
 			const working = thoughts.some(({ streaming }) => streaming) || (atTail && liveTail && thoughtFromThisTurn);
 			if (segments.length || working) entries.push({
-				key: `thought:${thoughts[0]!.key}`, kind: segments.length ? "activity" : "transient",
+				key: `thought:${thoughts[0]!.key}`, kind: segments.length ? "work" : "transient",
 				node: <Reasoning isStreaming={working}>
 					<ReasoningTrigger />
 					<ReasoningContent>{segments}</ReasoningContent>
@@ -1925,16 +1924,20 @@ export function Chat({
 			}
 		};
 
+		const attachSide = (segment: string) => {
+			entries.push({ key: `side:${segment}`, kind: "attached", node: renderSideAnchor(segment, !entries.some(isVisibleTranscriptEntry)) });
+		};
+
 		for (const [pi, part] of m.parts.entries()) {
 			if (part.type === "step-start") {
 				sourceId = part.sourceMessageId;
-				// Structural anchors do not split a reasoning run. The side entry
-				// and Teaching cut still have their original seam and order.
-				const sideEntry = renderSideEntry(side?.get(pi));
-				if (sideEntry || teach === pi) flushThinking();
+				// Structural anchors do not split a reasoning run. The side
+				// control and Teaching cut keep their native segment positions.
+				const segment = side?.get(pi);
+				if (segment || teach === pi) flushThinking();
 				if (sourceId && !sourceTextParts.has(sourceId)) add({ key: `anchor:${sourceId}`, kind: "anchor", node: <span id={messageAnchorId(sourceId)} data-transcript-anchor="" /> });
-				if (sideEntry) add({ key: `side:${pi}`, kind: "attached", node: sideEntry });
-				if (teach === pi) add({ key: "teach", kind: "boundary", node: <PhaseDivider phase="teach" /> });
+				if (segment) attachSide(segment);
+				if (teach === pi) add({ key: "teach", kind: "cut", node: <PhaseDivider phase="teach" /> });
 				continue;
 			}
 			if (part.type === "reasoning") {
@@ -1957,6 +1960,8 @@ export function Chat({
 			if (entry) add(entry);
 		}
 		flushThinking(true);
+		const tailSegment = side?.get(m.parts.length);
+		if (tailSegment) attachSide(tailSegment);
 		return entries;
 	};
 
@@ -1968,31 +1973,30 @@ export function Chat({
 			// not above the earlier PlanBlock if both are in the same group.
 			const teach = m.role === "assistant" && mi > 0 && phases[mi] === "teach" && phases[mi - 1] !== "teach"
 				? teachStepIndex(m.parts) : null;
-			const sideTail = renderSideEntry(sideEntries.get(m.id)?.get(m.parts.length));
 			return {
 				key, entries: renderAssistantEntries(m, teach, status === "streaming" && mi === messages.length - 1),
-				wrap: (nodes, visible) => {
-					const hasRow = visible || sideTail !== null;
-					return <Message from="assistant" className="lh-transcript-flow max-w-full" data-transcript-row={hasRow ? "" : undefined}
-						data-older-transcript-row={hasRow ? older : undefined} data-transcript-anchor={hasRow ? undefined : ""}>
-						<MessageContent className="lh-transcript-flow w-full" data-transcript-anchor={visible ? undefined : ""}>{nodes}</MessageContent>
-						{sideTail}
-					</Message>;
-				},
+				wrap: (nodes, visible) => <Message from="assistant" className="lh-transcript-flow lh-transcript-assistant" data-transcript-row={visible ? "" : undefined}
+					data-older-transcript-row={visible ? older : undefined} data-transcript-anchor={visible ? undefined : ""}>
+					<MessageContent className={`lh-transcript-flow w-full${visible ? "" : " overflow-visible"}`} data-transcript-anchor={visible ? undefined : ""}>{nodes}</MessageContent>
+				</Message>,
 			};
 		}
 		const single = (kind: TranscriptEntryKind, node: ReactNode): TranscriptGroup => ({ key, entries: [{ key, kind, node }] });
-		if (isSubagentSteer(m)) return single("activity", <SubagentSteerCard message={m} />);
-		if (m.parts.some(part => part.type === "data-probe-handoff")) return single("boundary", <PhaseDivider phase="plan" />);
+		if (isSubagentSteer(m)) {
+			const result = m.parts.find(part => part.type === "data-subagent-artifact")?.data as { kind?: string } | undefined;
+			return single(result?.kind === "demo" || result?.kind === "visual" ? "block" : "work", <SubagentSteerCard message={m} />);
+		}
+		if (m.parts.some(part => part.type === "data-probe-handoff")) return single("cut", <PhaseDivider phase="plan" />);
 		// User-role system markers are not learner prose or empty bubbles.
 		if (m.parts.length && m.parts.every(part => part.type.startsWith("data-"))) {
 			return { key, entries: m.parts.flatMap((part, pi): TranscriptEntry[] => {
 				let node: ReactNode;
 				switch (part.type) {
 					case "data-graph-context": node = <GraphContextCard data={part.data as GraphContextData} />; break;
-					case "data-compaction": node = <CompactionMomentDivider data={part.data as CompactionDividerData} />; break;
+					case "data-compaction":
+						return [{ key: pi, kind: "work", node: <CompactionMomentDivider data={part.data as CompactionDividerData} /> }];
 					case "data-compaction-cut":
-						return [{ key: pi, kind: "boundary", node: <CompactionCutDivider data={part.data as CompactionDividerData} /> }];
+						return [{ key: pi, kind: "cut", node: <CompactionCutDivider data={part.data as CompactionDividerData} /> }];
 					case "data-plugin-problem-submission": {
 						const submitted = readPluginProblemSubmission(part.data);
 						node = <PluginProblemSubmitted data={part.data} snapshot={submitted ? pluginProblemById(nativeMessages, submitted.problemId) : null} chatId={chatId} />;
@@ -2004,12 +2008,11 @@ export function Chat({
 					</div>; break;
 					default: return [];
 				}
-				return [{ key: pi, kind: "activity", node }];
+				return [{ key: pi, kind: "block", node }];
 			}) };
 		}
-		// The learner's band already separates their own words from tutor
-		// prose. It retains its rail and renders text as written, not Markdown.
-		return single("boundary", <div data-testid="user-message" data-learner-passage="" data-transcript-row="" data-older-transcript-row={older}
+		// Preserve the learner's rail and literal text, not tutor Markdown.
+		return single("learner", <div data-testid="user-message" data-learner-passage="" data-transcript-row="" data-older-transcript-row={older}
 			className="w-full border-l-[calc(3ch-14px)] border-muted-foreground/30 bg-card py-1 pl-[14px] pr-4 font-ui text-xs">
 			<div className="font-medium uppercase tracking-wide text-muted-foreground">You</div>
 			<div className="lh-prose whitespace-pre-wrap text-foreground">
@@ -2018,6 +2021,27 @@ export function Chat({
 			<SubmittedImages images={m.parts.filter(part => part.type === "image").map(part => ({ type: "image" as const, data: part.data as string, mimeType: part.mimeType as string }))} />
 		</div>);
 	};
+
+	const transcriptTail: TranscriptEntry[] = [];
+	if (messages.length === 0 && !busy) transcriptTail.push({ key: "empty", kind: "block", node: <ConversationEmptyState
+		title="New session" description="The teacher will open by probing what you already know." /> });
+	// The submitted cue bridges the provider-connect gap until the first
+	// applied event supplies the streaming Thinking row. Compaction is the
+	// same temporary cue, before beginTurn or after settle. Neither commits a rule.
+	if (compacting) transcriptTail.push({ key: "compacting", kind: "transient", node: (
+		<span className="flex items-center gap-2 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
+			<BrailleSpinner label="Compacting context" />
+			<Shimmer duration={1}>COMPACTING CONTEXT…</Shimmer>
+		</span>
+	) });
+	if (status === "submitted" || turnInFlight) transcriptTail.push({ key: "working", kind: "transient", node: <PendingTurnIndicator evaluating={evaluating} /> });
+	if (openingError) transcriptTail.push({ key: "opening-error", kind: "block", node: <p role="alert" className="text-sm text-destructive">{openingError}</p> });
+	if (error) transcriptTail.push({ key: "error", kind: "block", node: (
+		<div className="flex items-center justify-between gap-3 rounded-lg border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm">
+			<span>Something went wrong: {error.message}</span>
+			{retryable && <Button variant="outline" size="xs" data-testid="retry-failed-turn" onClick={retryFailedTurn}>Retry</Button>}
+		</div>
+	) });
 
 	return (
 		<ChatActionsContext.Provider
@@ -2184,58 +2208,7 @@ export function Chat({
 					<TranscriptElementReporter onElement={setTranscriptElement} />
 					<ConversationContent className="min-h-full gap-0 p-0" style={dockExitFloor ? { minHeight: `max(100%, ${dockExitFloor}px)` } : undefined}>
 						<div ref={transcriptColumnRef} data-session-find-root="" className={`${COLUMN} lh-transcript-flow flex ${dockExitFloor ? "flex-none" : "flex-1"} flex-col pt-4`}>
-							{messages.length === 0 && !busy && (
-								<ConversationEmptyState
-									title="New session"
-									description="The teacher will open by probing what you already know."
-								/>
-							)}
-
-							{renderTranscriptFlow(messages.map(renderTranscriptMessage))}
-
-							{/* THE placeholder, ACTION-gated (owner, optimistic round
-							    3, 2026-10-02): spinner + shimmered Thinking… from the
-							    instant of any action that produces tokens — send,
-							    answer, session start, reattach (status flips to
-							    submitted SYNCHRONOUSLY with the action) — until the
-							    turn's first APPLIED event, where the stream takes over
-							    with the same look: an arrived-but-empty message renders
-							    the thinking ROW (view.ts projects one empty reasoning
-							    part), so submitted ⟺ placeholder and streaming ⟺ a
-							    rendered row, mutually exclusive by construction.
-							    Protocol events (agent_start) apply nothing and release
-							    nothing — the placeholder covers the whole
-							    provider-connect gap. Optional plugin grading/processing
-							    uses EVALUATING… until its POST acknowledges; this changes
-							    only the wording, never the action or stream gates.
-							    turnInFlight: the same state
-							    entered by external discovery (wake) / the poll
-							    fallback. Never collapsible itself. */}
-							{/* Compaction (owner round 15): the same register as the
-						    thinking placeholder — a visible session-wide state while
-						    the summarizer holds the model gate. Mutually exclusive with
-						    the THINKING placeholder by construction (the gate sits
-						    BEFORE beginTurn; the settle kick runs after endTurn). */}
-							{compacting && (
-								<span className="flex items-center gap-2 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
-									<BrailleSpinner label="Compacting context" />
-									<Shimmer duration={1}>COMPACTING CONTEXT…</Shimmer>
-								</span>
-							)}
-							{(status === "submitted" || turnInFlight) && (
-								<PendingTurnIndicator evaluating={evaluating} />
-							)}
-							{openingError && <p role="alert" className="text-sm text-destructive">{openingError}</p>}
-							{error && (
-								<div className="flex items-center justify-between gap-3 rounded-lg border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm">
-									<span>Something went wrong: {error.message}</span>
-									{retryable && (
-										<Button variant="outline" size="xs" data-testid="retry-failed-turn" onClick={retryFailedTurn}>
-											Retry
-										</Button>
-									)}
-								</div>
-							)}
+							{renderTranscriptFlow([...messages.map(renderTranscriptMessage), { key: "session-tail:", entries: transcriptTail }])}
 						</div>
 
 						{/* The dock's reserved tail (DockOverlay reports its height):

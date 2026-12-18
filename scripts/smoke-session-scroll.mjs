@@ -332,14 +332,22 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				}
 			});
 		}
-		await t.test("parallel traces, later steps, and the learner band use the same gap", async () => {
+		await t.test("transcript spacing preserves tool runs, matches divider heights, and floats the side action", async () => {
 			const id = "chat_transcript_rhythm";
 			const step = (id, names) => [assistant(id, names.map(name => ({ type: "toolCall", id: `c_call_${name}`, name, arguments: {} })), "toolUse"),
 				...names.map(name => ({ id: `result_${name}`, role: "toolResult", toolName: name, toolCallId: `c_call_${name}`,
 					content: [{ type: "text", text: "Fixture output" }], details: null, isError: false, timestamp: 3 }))];
-			const messages = [user("before", "Learner prompt."), ...step("parallel", ["ls", "find"]), ...step("later", ["read"]),
-				assistant("blank", [{ type: "text", text: " " }]), ...step("after_blank", ["grep"]), reply("lesson", 1)];
-			await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Synthetic Transcript Rhythm", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), messages }));
+			const handoff = { id: "phase", role: "custom", customType: "probe-handoff", display: true, content: "Fixture handoff", timestamp: 3, details: { chatId: id } };
+			const compaction = { id: "cut", role: "custom", customType: "compaction", display: true, content: "Fixture summary", timestamp: 6,
+				details: { firstKeptMessageId: "kept", tokensBefore: 2000, at: "fixture" } };
+			const sendProse = assistant("output", [{ type: "toolCall", id: "send", name: "send_to_user", arguments: { message: "Another paragraph of the same lesson." } }], "toolUse");
+			const messages = [reply("prelude", 1), user("before", "Learner prompt."), ...step("parallel", ["ls", "find"]), ...step("later", ["read"]),
+				assistant("blank", [{ type: "text", text: " " }]), ...step("after_blank", ["grep"]), reply("lesson", 1), sendProse, handoff,
+				reply("plan", 1), user("kept", "Continue."), compaction, reply("tail", 1)];
+			const save = (id, messages) => writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Synthetic Transcript Rhythm", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), messages }));
+			await save(id, messages);
+			const questionOnlyId = `${id}_question_only`;
+			await save(questionOnlyId, [user("before", "Try a quiz."), quiz]);
 			const page = await browser.newPage();
 			try {
 				await page.setViewport({ width: 1180, height: 880 });
@@ -347,14 +355,57 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
 				assert.equal((await page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }))?.status(), 200);
 				await page.evaluate(() => document.fonts.ready.then(() => undefined));
-				const geometry = await page.$eval(columnSelector, column => {
+				const measure = () => page.$eval(columnSelector, column => {
+					const rect = selector => column.querySelector(selector).getBoundingClientRect();
+					const source = id => `[data-source-message-id="${id}"]`;
 					const rule = '[data-testid="transcript-prose-rule"]';
-					const selectors = ['[data-learner-passage]', ...["ls", "find", "read", "grep"].map(name => `[data-tool="${name}"]`), rule, '[data-source-message-id="lesson"]'];
-					const rows = selectors.map(selector => column.querySelector(selector).getBoundingClientRect());
-					return { rules: column.querySelectorAll(rule).length, gaps: rows.slice(1).map((row, i) => row.top - rows[i].bottom) };
+					const rows = ['[data-learner-passage]', ...["ls", "find", "read", "grep"].map(name => `[data-tool="${name}"]`), source("lesson"), source("output")].map(rect);
+					const prelude = rect(source("prelude"));
+					const side = rect('[data-side-segment-id="prelude"]');
+					const ruleBox = rect(rule);
+					const line = rect(`${rule} [data-slot="separator"]`);
+					return {
+						rules: column.querySelectorAll(rule).length,
+						lineHeight: parseFloat(getComputedStyle(column.querySelector(`${source("lesson")} .lh-prose`)).lineHeight),
+						gaps: rows.slice(1).map((row, i) => row.top - rows[i].bottom),
+						dividerHeights: [ruleBox.height, rect('[data-testid="phase-divider-plan"]').height, rect('[data-testid="compaction-cut-divider"]').height],
+						centerOffset: line.top + line.height / 2 - (ruleBox.top + ruleBox.height / 2),
+						ruleEdges: [ruleBox.top - prelude.bottom, rows[0].top - ruleBox.bottom],
+						side: { horizontal: side.left - prelude.right, vertical: side.bottom - prelude.bottom, width: side.width },
+					};
 				});
-				assert.equal(geometry.rules, 1);
-				assert.ok(geometry.gaps[0] > 0 && geometry.gaps.every(gap => Math.abs(gap - geometry.gaps[0]) <= 0.5), JSON.stringify(geometry));
+				const verify = geometry => {
+					const near = (a, b) => assert.ok(Math.abs(a - b) <= 0.5, JSON.stringify(geometry));
+					assert.equal(geometry.rules, 1, "only the prose-to-learner transition uses a plain rule");
+					const [toTools, ...withinTools] = geometry.gaps.slice(0, 4);
+					near(toTools, geometry.lineHeight);
+					withinTools.forEach(gap => near(gap, 12));
+					near(geometry.gaps[4], geometry.lineHeight); // tools → prose has only air
+					near(geometry.gaps[5], 12); // adjoining prose reads as one passage
+					geometry.dividerHeights.forEach(height => near(height, 2 * geometry.lineHeight));
+					geometry.ruleEdges.forEach(delta => near(delta, 0));
+					near(geometry.centerOffset, 0);
+					near(geometry.side.horizontal, 0);
+					near(geometry.side.vertical, 0);
+					near(geometry.side.width, 24);
+				};
+				verify(await measure());
+				await page.addStyleTag({ content: ':root { --lh-prose-size: 20px !important; }' });
+				verify(await measure());
+				await page.click('[data-side-segment-id="prelude"]');
+				await page.waitForSelector('[data-testid="side-thread-popover"]');
+				await page.keyboard.press("Escape");
+				await page.waitForSelector('[data-testid="side-thread-popover"]', { hidden: true });
+
+				// A teacher segment can consist of nothing but the pending dock
+				// question. Its side action still needs a reachable gutter target.
+				await page.setViewport({ width: 580, height: 880 });
+				assert.equal((await page.goto(`${base}/chat/${questionOnlyId}`, { waitUntil: "domcontentloaded" }))?.status(), 200);
+				const questionSide = '[data-side-segment-id="quiz"]';
+				await page.waitForSelector(questionSide, { visible: true });
+				assert.equal(await page.$eval(questionSide, node => node.parentElement.getBoundingClientRect().height), 0);
+				await page.click(questionSide);
+				await page.waitForSelector('[data-testid="side-thread-popover"]');
 			} finally { await page.close(); }
 		});
 		await t.test("transcript disclosures share their hover and rotation without changing keyboard activation", async () => {

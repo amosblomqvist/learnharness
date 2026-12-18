@@ -213,7 +213,7 @@ test("Thinking and a blank text frame do not flash a rule between adjacent prose
 	});
 });
 
-test("a blank text part does not draw a divider until prose arrives after a plain tool", async () => {
+test("neither blank nor streaming prose draws a leading rule after a tool", async () => {
 	await withStreamingTranscript(settledTool, async (document, emit) => {
 		const empty = { ...fauxAssistantMessage([fauxText("")]), id: "prose" };
 		await emit({ type: "message_start", message: empty });
@@ -221,7 +221,7 @@ test("a blank text part does not draw a divider until prose arrives after a plai
 		assert.equal(countDividers(document), 0, "while the prose row is empty");
 		await emit({ type: "message_update", message: { ...empty, content: [fauxText("First prose token")] } });
 		assert.equal(readSourceText(sourceElements(document, empty.id)).text, "First prose token");
-		assert.equal(countDividers(document), 1, "after the first prose token");
+		assert.equal(countDividers(document), 0, "after the first prose token");
 	});
 });
 

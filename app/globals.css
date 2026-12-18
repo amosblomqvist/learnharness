@@ -1049,18 +1049,53 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 	}
 }
 
-/* The same rhythm governs entries in an assistant group and at the top
-   level. Cards own their inset; even a rule has one ordinary gap per side. */
+/* TranscriptFlow chooses the whole seam: compact within a run, a prose
+   line on a change of kind, and two prose lines for either kind of rule. */
 .lh-transcript-flow {
-	--lh-transcript-gap: calc(var(--spacing) * 3);
-	gap: var(--lh-transcript-gap);
+	--lh-transcript-line: calc(var(--lh-prose-size) * var(--lh-prose-leading));
+	gap: 0;
 }
 
-/* A message jump needs a positioned target, not a row of blank space. */
+.lh-transcript-space {
+	flex: none;
+	block-size: calc(var(--spacing) * 3);
+}
+
+.lh-transcript-space-change {
+	block-size: var(--lh-transcript-line);
+}
+
+.lh-transcript-divider {
+	block-size: calc(2 * var(--lh-transcript-line, var(--lh-prose-size) * var(--lh-prose-leading)));
+}
+
+/* Message jumps and side actions mark a position without consuming a row. */
 .lh-transcript-flow > [data-transcript-anchor] {
 	flex: none;
 	block-size: 0;
-	margin-block-end: calc(-1 * var(--lh-transcript-gap));
+}
+
+/* The content keeps its original measure. The assistant's paint box also
+   includes the existing column gutter, so older deferred rows don't clip
+   the 24px side control there. */
+.lh-transcript-assistant {
+	--lh-side-gutter: calc(var(--spacing) * 6);
+	width: calc(100% + var(--lh-side-gutter));
+	max-width: none;
+}
+
+.lh-transcript-assistant > .lh-transcript-flow {
+	padding-inline-end: var(--lh-side-gutter);
+}
+
+.lh-transcript-side-anchor > button {
+	position: absolute;
+	inset-inline-start: 100%;
+	inset-block-end: 0;
+}
+
+.lh-transcript-side-anchor[data-leading] > button {
+	inset-block: 0 auto;
 }
 
 /* Only the chevron in this trigger rotates, even inside another disclosure. */
