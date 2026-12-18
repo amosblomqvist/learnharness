@@ -1,6 +1,16 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import type { PDFDocumentProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
+import {
+	computePdfCacheKey,
+	defaultPdfCacheDir,
+	mergePdfCacheEntry,
+	readPdfCacheEntry,
+	type CachedPdfEntry,
+	type PdfCacheLimits,
+	type PdfCachePatch,
+} from "./pdf-cache.ts";
 import { documentToMarkdown, type PdfPage } from "./pdf-markdown.ts";
 
 /**
@@ -64,12 +74,45 @@ export function pdfWasmDir(): string {
 	return path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "node_modules", "pdfjs-dist", "wasm") + "/";
 }
 
-async function openDocument(filePath: string) {
-	return openPdfBytes(new Uint8Array(await fs.readFile(filePath)));
+type PdfLoadingTask = Pick<import("pdfjs-dist/legacy/build/pdf.mjs").PDFDocumentLoadingTask, "promise" | "destroy">;
+export type PdfTaskLoader = (data: Uint8Array, signal?: AbortSignal) => PdfLoadingTask | Promise<PdfLoadingTask>;
+
+export interface PdfReadSessionOptions {
+	signal?: AbortSignal;
+	loadTask?: PdfTaskLoader;
+	/** Disk cache directory override. Pass `null` to disable disk caching.
+	 *  When omitted and `loadTask` is provided, disk caching is disabled automatically. */
+	cacheDir?: string | null;
+	/** Optional eviction and entry-size caps for the disk cache. */
+	cacheLimits?: PdfCacheLimits;
 }
 
-type PdfLoadingTask = Pick<import("pdfjs-dist/legacy/build/pdf.mjs").PDFDocumentLoadingTask, "promise" | "destroy">;
-type PdfTaskLoader = (data: Uint8Array, signal?: AbortSignal) => PdfLoadingTask | Promise<PdfLoadingTask>;
+function resolvePdfCacheDir(opts?: PdfReadSessionOptions): string | null {
+	if (opts?.cacheDir === null) return null;
+	if (typeof opts?.cacheDir === "string") {
+		const trimmed = opts.cacheDir.trim();
+		return trimmed ? path.resolve(trimmed) : null;
+	}
+	if (opts?.loadTask !== undefined) return null;
+	if ((process.env.NODE_ENV === "test" || Boolean(process.env.NODE_TEST_CONTEXT)) && !process.env.LH_PDF_CACHE_DIR?.trim()) {
+		return null;
+	}
+	return defaultPdfCacheDir();
+}
+
+function clonePdfInfo(info: PdfInfo, filePath: string): PdfInfo {
+	return {
+		path: filePath,
+		page_count: info.page_count,
+		mean_text_length: info.mean_text_length,
+		pages: info.pages.map((p) => ({ ...p })),
+	};
+}
+
+async function openDocument(filePath: string, opts?: PdfReadSessionOptions) {
+	opts?.signal?.throwIfAborted();
+	return openPdfBytes(new Uint8Array(await fs.readFile(filePath)), opts?.signal, opts?.loadTask);
+}
 
 async function loadBytes(data: Uint8Array, signal?: AbortSignal): Promise<PdfLoadingTask> {
 	signal?.throwIfAborted();
@@ -144,43 +187,262 @@ function mathDensity(text: string): number {
 }
 
 /** Cheap validity probe: getDocument resolves only for parseable PDFs —
- *  no page walk, no text extraction (unlike pdfInfo). The reader's upfront
- *  unreadable-source gate; garbage files throw pdfjs's precise error. */
-export async function pdfProbe(filePath: string): Promise<void> {
-	const { task } = await openDocument(filePath);
+ *  no page walk, no text extraction (unlike pdfInfo). Always bypasses the
+ *  disk cache so corrupt/modified files are probed live. */
+export async function pdfProbe(filePath: string, opts?: PdfReadSessionOptions): Promise<void> {
+	const { task } = await openDocument(filePath, opts);
 	await task.destroy();
 }
 
-/** pdf_info: page count + per-page triage signals. ALWAYS run first. */
-export async function pdfInfo(filePath: string): Promise<PdfInfo> {
-	const pdfjs = await loadPdfjs(); // OPS constant for the operator-list scan
-	const { doc } = await openDocument(filePath);
-	const pages: PdfPageInfo[] = [];
-	let totalText = 0;
-	for (let i = 1; i <= doc.numPages; i++) {
-		const page = await doc.getPage(i);
-		const content = await page.getTextContent();
-		const text = itemsToText(content.items as unknown[]);
-		// count page images: paintImageXObject ops in the operator list
-		const ops = await page.getOperatorList();
-		let imageCount = 0;
-		for (const fn of ops.fnArray) {
-			if (fn === pdfjs.OPS.paintImageXObject) imageCount++;
+export interface PdfReadSession {
+	readonly path: string;
+	readonly numPages: number;
+	info(): Promise<PdfInfo>;
+	extract(pageSpec: string): Promise<string>;
+	search(
+		query: string,
+		opts?: { contextLines?: number; literal?: boolean },
+	): Promise<{ hits: PdfSearchHit[]; pageTexts: Map<number, string> }>;
+	close(): Promise<void>;
+}
+
+/** Open a run-scoped PDF session that parses the document once, shares
+ *  per-page Markdown across search -> extract, persists to the disk cache
+ *  per operation batch, and destroys its loading task on close(). */
+export async function openPdfReadSession(
+	filePath: string,
+	opts?: PdfReadSessionOptions,
+): Promise<PdfReadSession> {
+	opts?.signal?.throwIfAborted();
+
+	const cacheDir = resolvePdfCacheDir(opts);
+	let cacheKey: string | null = null;
+	let cachedEntry: CachedPdfEntry | null = null;
+	if (cacheDir !== null) {
+		cacheKey = await computePdfCacheKey(filePath);
+		opts?.signal?.throwIfAborted();
+		if (cacheKey !== null) {
+			cachedEntry = await readPdfCacheEntry(cacheDir, cacheKey, opts?.cacheLimits);
+			opts?.signal?.throwIfAborted();
 		}
-		totalText += text.length;
-		pages.push({
-			page: i,
-			text_length: text.length,
-			image_count: imageCount,
-			math_density: Math.round(mathDensity(text) * 10000) / 10000,
-		});
 	}
+
+	type OpenedPdf = Awaited<ReturnType<typeof openDocument>>;
+	let opened: OpenedPdf | null = null;
+	let openPromise: Promise<OpenedPdf> | null = null;
+	let closed = false;
+	let closePromise: Promise<void> | undefined;
+	let cachedInfo: PdfInfo | null = null;
+	const pageMarkdownCache = new Map<number, string>();
+	let numPages: number;
+
+	if (cachedEntry?.info !== undefined && cachedEntry.info.page_count >= 1) {
+		// Cache HIT: defer opening the PDF until a missing page is requested.
+		numPages = cachedEntry.info.page_count;
+		cachedInfo = clonePdfInfo(cachedEntry.info, filePath);
+	} else {
+		// Cache MISS: eagerly open so numPages and corrupt-PDF rejection stay upfront.
+		opened = await openDocument(filePath, opts);
+		numPages = opened.doc.numPages;
+	}
+
+	if (cachedEntry) {
+		for (const [k, md] of Object.entries(cachedEntry.pages)) {
+			const pageNum = Number(k);
+			if (Number.isInteger(pageNum) && pageNum >= 1 && pageNum <= numPages) {
+				pageMarkdownCache.set(pageNum, md);
+			}
+		}
+	}
+
+	const assertOpen = () => {
+		if (closed) throw new Error("PdfReadSession is closed");
+	};
+
+	const ensureDoc = async (): Promise<PDFDocumentProxy> => {
+		assertOpen();
+		if (opened) return opened.doc;
+		if (!openPromise) {
+			openPromise = openDocument(filePath, opts).then(
+				async (res) => {
+					if (closed) {
+						await res.task.destroy().catch(() => {});
+						throw new Error("PdfReadSession is closed");
+					}
+					opened = res;
+					return res;
+				},
+				(err) => {
+					openPromise = null;
+					throw err;
+				},
+			);
+		}
+		const res = await openPromise;
+		assertOpen();
+		return res.doc;
+	};
+
+	const persistPatch = async (patch: PdfCachePatch): Promise<void> => {
+		if (cacheDir === null || cacheKey === null || closed || opts?.signal?.aborted) return;
+		const currentKey = await computePdfCacheKey(filePath);
+		if (closed || opts?.signal?.aborted || currentKey !== cacheKey) return;
+		await mergePdfCacheEntry(cacheDir, cacheKey, patch, opts?.cacheLimits);
+	};
+
+	const ensurePages = async (pages: readonly number[]): Promise<void> => {
+		const missing = pages.filter((p) => !pageMarkdownCache.has(p));
+		if (missing.length === 0) return;
+		const doc = await ensureDoc();
+		let converted: PdfPage[];
+		try {
+			converted = await documentToMarkdown(doc, missing, opts?.signal);
+		} catch (error) {
+			opts?.signal?.throwIfAborted();
+			throw error;
+		}
+		opts?.signal?.throwIfAborted();
+		if (closed) return;
+		const batch: Record<string, string> = {};
+		for (const page of converted) {
+			const md = pageMarkdown(page);
+			pageMarkdownCache.set(page.number, md);
+			batch[String(page.number)] = md;
+		}
+		if (Object.keys(batch).length > 0 && !closed && !opts?.signal?.aborted) {
+			await persistPatch({ pages: batch });
+		}
+	};
+
 	return {
 		path: filePath,
-		page_count: doc.numPages,
-		mean_text_length: Math.round(totalText / Math.max(doc.numPages, 1)),
-		pages,
+		numPages,
+
+		async info(): Promise<PdfInfo> {
+			assertOpen();
+			if (cachedInfo) return cachedInfo;
+			const doc = await ensureDoc();
+			const pdfjs = await loadPdfjs(); // OPS constant for the operator-list scan
+			const pages: PdfPageInfo[] = [];
+			let totalText = 0;
+			try {
+				for (let i = 1; i <= doc.numPages; i++) {
+					opts?.signal?.throwIfAborted();
+					const page = await doc.getPage(i);
+					const content = await page.getTextContent();
+					const text = itemsToText(content.items as unknown[]);
+					// count page images: paintImageXObject ops in the operator list
+					const ops = await page.getOperatorList();
+					let imageCount = 0;
+					for (const fn of ops.fnArray) {
+						if (fn === pdfjs.OPS.paintImageXObject) imageCount++;
+					}
+					totalText += text.length;
+					pages.push({
+						page: i,
+						text_length: text.length,
+						image_count: imageCount,
+						math_density: Math.round(mathDensity(text) * 10000) / 10000,
+					});
+				}
+			} catch (error) {
+				opts?.signal?.throwIfAborted();
+				throw error;
+			}
+			opts?.signal?.throwIfAborted();
+			const result: PdfInfo = {
+				path: filePath,
+				page_count: doc.numPages,
+				mean_text_length: Math.round(totalText / Math.max(doc.numPages, 1)),
+				pages,
+			};
+			if (!closed && !opts?.signal?.aborted) {
+				cachedInfo = result;
+				await persistPatch({ info: result });
+			}
+			return result;
+		},
+
+		async extract(pageSpec: string): Promise<string> {
+			assertOpen();
+			const pages = parsePageSpec(pageSpec, numPages);
+			if (pages.length === 0) return "No pages selected — page spec matched nothing.";
+			await ensurePages(pages);
+			return pages.map((p) => `--- Page ${p} ---\n${pageMarkdownCache.get(p) ?? ""}`).join("\n");
+		},
+
+		async search(
+			query: string,
+			searchOpts?: { contextLines?: number; literal?: boolean },
+		): Promise<{ hits: PdfSearchHit[]; pageTexts: Map<number, string> }> {
+			assertOpen();
+			const contextLines = searchOpts?.contextLines ?? 3;
+			let pattern: RegExp;
+			if (searchOpts?.literal) {
+				pattern = new RegExp(escapeRegex(query), "i");
+			} else {
+				try {
+					pattern = new RegExp(query, "i");
+				} catch (err) {
+					throw new Error(`Invalid regex: ${(err as Error).message}`);
+				}
+			}
+			const allPages = Array.from({ length: numPages }, (_, i) => i + 1);
+			await ensurePages(allPages);
+			const hits: PdfSearchHit[] = [];
+			const pageTexts = new Map<number, string>();
+			for (const i of allPages) {
+				const text = pageMarkdownCache.get(i) ?? "";
+				pageTexts.set(i, text);
+				const lines = text.split("\n");
+				for (let ln = 0; ln < lines.length; ln++) {
+					if (!pattern.test(lines[ln]!)) continue;
+					const start = Math.max(0, ln - contextLines);
+					const end = Math.min(lines.length, ln + contextLines + 1);
+					const context = lines
+						.slice(start, end)
+						.map((l, j) => `${start + j === ln ? ">>>" : "   "} ${l}`)
+						.join("\n");
+					hits.push({ page: i, line: ln + 1, context });
+				}
+			}
+			return { hits, pageTexts };
+		},
+
+		async close(): Promise<void> {
+			closed = true;
+			cachedInfo = null;
+			pageMarkdownCache.clear();
+			await (closePromise ??= (async () => {
+				if (opened) {
+					await opened.task.destroy();
+					return;
+				}
+				if (openPromise) {
+					const res = await openPromise.catch(() => null);
+					if (res) await res.task.destroy();
+				}
+			})());
+		},
 	};
+}
+
+async function withPdfReadSession<T>(
+	filePath: string,
+	fn: (session: PdfReadSession) => Promise<T>,
+	opts?: PdfReadSessionOptions,
+): Promise<T> {
+	const session = await openPdfReadSession(filePath, opts);
+	try {
+		return await fn(session);
+	} finally {
+		await session.close();
+	}
+}
+
+/** pdf_info: page count + per-page triage signals. ALWAYS run first. */
+export async function pdfInfo(filePath: string, opts?: PdfReadSessionOptions): Promise<PdfInfo> {
+	return withPdfReadSession(filePath, (session) => session.info(), opts);
 }
 
 /** Parse 'all' | '1-5' | '1,3,7' | '3' into a sorted 1-indexed page list. */
@@ -261,12 +523,8 @@ function pageMarkdown(page: PdfPage): string {
 }
 
 /** pdf_extract: Markdown of the requested pages, `--- Page N ---` headed. */
-export async function pdfExtract(filePath: string, pageSpec: string): Promise<string> {
-	const { doc } = await openDocument(filePath);
-	const pages = parsePageSpec(pageSpec, doc.numPages);
-	if (pages.length === 0) return "No pages selected — page spec matched nothing.";
-	const converted = await documentToMarkdown(doc, pages);
-	return converted.map((page) => `--- Page ${page.number} ---\n${pageMarkdown(page)}`).join("\n");
+export async function pdfExtract(filePath: string, pageSpec: string, opts?: PdfReadSessionOptions): Promise<string> {
+	return withPdfReadSession(filePath, (session) => session.extract(pageSpec), opts);
 }
 
 export interface PdfSearchHit {
@@ -282,39 +540,9 @@ export interface PdfSearchHit {
 export async function pdfSearch(
 	filePath: string,
 	query: string,
-	opts?: { contextLines?: number; literal?: boolean },
+	opts?: { contextLines?: number; literal?: boolean } & PdfReadSessionOptions,
 ): Promise<{ hits: PdfSearchHit[]; pageTexts: Map<number, string> }> {
-	const contextLines = opts?.contextLines ?? 3;
-	const { doc } = await openDocument(filePath);
-	let pattern: RegExp;
-	if (opts?.literal) {
-		pattern = new RegExp(escapeRegex(query), "i");
-	} else {
-		try {
-			pattern = new RegExp(query, "i");
-		} catch (err) {
-			throw new Error(`Invalid regex: ${(err as Error).message}`);
-		}
-	}
-	const hits: PdfSearchHit[] = [];
-	const pageTexts = new Map<number, string>();
-	for (const page of await documentToMarkdown(doc)) {
-		const i = page.number;
-		const text = pageMarkdown(page);
-		pageTexts.set(i, text);
-		const lines = text.split("\n");
-		for (let ln = 0; ln < lines.length; ln++) {
-			if (!pattern.test(lines[ln]!)) continue;
-			const start = Math.max(0, ln - contextLines);
-			const end = Math.min(lines.length, ln + contextLines + 1);
-			const context = lines
-				.slice(start, end)
-				.map((l, j) => `${start + j === ln ? ">>>" : "   "} ${l}`)
-				.join("\n");
-			hits.push({ page: i, line: ln + 1, context });
-		}
-	}
-	return { hits, pageTexts };
+	return withPdfReadSession(filePath, (session) => session.search(query, opts), opts);
 }
 
 function escapeRegex(s: string): string {

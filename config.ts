@@ -32,6 +32,8 @@ export const PATHS = {
 	/** Debug artifacts (env-gated): data/debug/provider-events/<chatId>.jsonl
 	 * raw provider stream recordings (src/agent/provider-events.ts). */
 	debug: path.join(/* turbopackIgnore: true */ DATA_ROOT, "debug"),
+	/** Persistent PDF text/triage cache: data/cache/pdf/<sha256-prefix>.json */
+	pdfCache: path.join(/* turbopackIgnore: true */ DATA_ROOT, "cache", "pdf"),
 } as const;
 
 // ─── Models ────────────────────────────────────────────────────────────────
