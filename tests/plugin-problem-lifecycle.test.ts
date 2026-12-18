@@ -103,3 +103,17 @@ test("shallow-frozen caller history still resolves owners from current data", ()
   assert.equal(pluginProblemForCall(messages, occurrence), null);
   assert.ok(practiceProblemForCall(messages, { ...occurrence, messageId: "changed" })?.pluginProblem);
 });
+
+test("retains live ownership for copied accessors even when the containers are frozen", () => {
+  const [owner, ack] = pose();
+  let currentId = owner!.id;
+  const accessor = { ...owner!, get id() { return currentId; } };
+  const messages = copyImmutableData([accessor, ack!]);
+  const occurrence = { messageId: currentId, contentIndex: 0, toolCallId: "call-p", toolName: "coding_problem" };
+  assert.ok(Object.isFrozen(messages));
+  assert.ok(Object.isFrozen(messages[0]));
+  assert.ok(pluginProblemForCall(messages, occurrence));
+  currentId = "updated-assistant";
+  assert.equal(pluginProblemForCall(messages, occurrence), null);
+  assert.equal(practiceProblemForCall(messages, { ...occurrence, messageId: currentId })?.pluginProblem?.problemId, "p-one");
+});
