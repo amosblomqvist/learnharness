@@ -267,6 +267,7 @@ async function connectBrowserService(): Promise<ConnectedBrowserService | null> 
 				// Cast: the sanitizer is pure over a loose record; NODE_ENV is
 				// always present in a real process.env.
 				env: browserServiceSpawnEnv(process.env) as NodeJS.ProcessEnv,
+				windowsHide: true,
 				stdio: ["ignore", "pipe", "pipe", "ipc"] as const,
 			});
 		} catch (error) {
