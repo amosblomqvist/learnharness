@@ -101,6 +101,24 @@ describe("incrementalLayout", () => {
 		const orphanR = Math.hypot(next.get("orphan")!.x - c.x, next.get("orphan")!.y - c.y);
 		assert.ok(orphanR > coreMax, `orphan at r=${orphanR.toFixed(1)} should sit outside core max r=${coreMax.toFixed(1)}`);
 	});
+
+	it("seeds a new node next to a neighbor that is new too, not on the rim", () => {
+		const core = ["a", "b", "c", "d", "e"].map(node);
+		const coreEdges = [edge("a", "b"), edge("b", "c"), edge("c", "d"), edge("d", "e"), edge("a", "e")];
+		const previous = incrementalLayout(core, coreEdges, new Map());
+		// "y" reaches the core only through the new "x"; "p", "q", "r" are a
+		// new group with no link to the core. Listed before their neighbors,
+		// so node order alone can't help. ticks: 0 returns the seeds.
+		const fresh = ["y", "x", "r", "q", "p"].map(node);
+		const freshEdges = [edge("b", "x"), edge("x", "y"), edge("r", "q"), edge("q", "p")];
+		const seeds = incrementalLayout([...core, ...fresh], [...coreEdges, ...freshEdges], previous, { ticks: 0 });
+		for (const { from, to } of freshEdges) {
+			const a = seeds.get(from)!;
+			const b = seeds.get(to)!;
+			const d = Math.hypot(a.x - b.x, a.y - b.y);
+			assert.ok(d < 10, `${to} seeded ${d.toFixed(1)} away from its neighbor ${from}`);
+		}
+	});
 });
 
 describe("settleGraphLayout", () => {

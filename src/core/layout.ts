@@ -606,50 +606,74 @@ export function incrementalLayout(
 	else if (hasCore) rimRadius = coreRadius * 1.15; // no connected anchors yet: bbox fallback
 	rimRadius += 4;
 
-	// Seed every node.
-	const simNodes: LayoutNode[] = nodes.map((node) => {
-		const rand = seededRandom(node.id);
-		const anchor = anchors.get(node.id);
-		let x: number;
-		let y: number;
-		if (anchor) {
-			// Warm start: resume from the previous rest position.
-			x = anchor.x;
-			y = anchor.y;
-		} else {
-			// New node: seed near its positioned neighbors (the cluster it
-			// arrived with), else on the rim outside the core, else scatter.
+	// Seed every new node: near its positioned neighbors (the cluster it
+	// arrived with), else on the rim outside the core, else scatter.
+	// Neighbors seeded earlier in this settle count as positioned, so a
+	// batch that reaches the core only through other new nodes lands as
+	// one group next to it. Seeding goes in waves (each wave reads only
+	// the previous waves' seeds) to stay independent of node order.
+	const randoms = new Map(nodes.map((node) => [node.id, seededRandom(node.id)]));
+	const seeds = new Map<string, Position>(anchors);
+	const pending = nodes.filter((node) => !anchors.has(node.id) && (adjacency.get(node.id)?.length ?? 0) > 0);
+	const seedFromNeighbors = (): boolean => {
+		const wave: [string, Position][] = [];
+		for (const node of pending) {
+			if (seeds.has(node.id)) continue;
 			let sx = 0;
 			let sy = 0;
 			let found = 0;
 			for (const nbr of adjacency.get(node.id) ?? []) {
-				const na = anchors.get(nbr);
-				if (na) {
-					sx += na.x;
-					sy += na.y;
+				const s = seeds.get(nbr);
+				if (s) {
+					sx += s.x;
+					sy += s.y;
 					found++;
 				}
 			}
-			if (found > 0) {
-				x = sx / found + (rand() - 0.5) * 8;
-				y = sy / found + (rand() - 0.5) * 8;
-			} else if (hasCore) {
-				const angle = rand() * Math.PI * 2;
-				const radius = rimRadius + rand() * 8;
-				x = cx + Math.cos(angle) * radius;
-				y = cy + Math.sin(angle) * radius;
-				// An orphan's intended rest spot IS the rim seed: anchor it
-				// there so gravity cannot sink it into the core. (A later
-				// batch linking it to the graph pulls it in naturally —
-				// but then it also has a previous position, and its anchor
-				// becomes that previous position, exactly like any node.)
-				anchors.set(node.id, { x, y });
-			} else {
-				// Bootstrap: the classic seeded scatter.
-				x = (rand() - 0.5) * 100;
-				y = (rand() - 0.5) * 100;
-			}
+			if (found === 0) continue;
+			const rand = randoms.get(node.id)!;
+			wave.push([node.id, { x: sx / found + (rand() - 0.5) * 8, y: sy / found + (rand() - 0.5) * 8 }]);
 		}
+		for (const [id, p] of wave) seeds.set(id, p);
+		return wave.length > 0;
+	};
+	const rimSeed = (id: string): Position => {
+		const rand = randoms.get(id)!;
+		const angle = rand() * Math.PI * 2;
+		const radius = rimRadius + rand() * 8;
+		return { x: cx + Math.cos(angle) * radius, y: cy + Math.sin(angle) * radius };
+	};
+	if (hasCore) {
+		for (;;) {
+			while (seedFromNeighbors());
+			// A new group with no link to the core starts from one rim spot
+			// (its smallest id, so node order doesn't matter) and is NOT
+			// anchored: its links keep it together while the forces move it.
+			let detached: string | undefined;
+			for (const node of pending) {
+				if (!seeds.has(node.id) && (detached === undefined || node.id < detached)) detached = node.id;
+			}
+			if (detached === undefined) break;
+			seeds.set(detached, rimSeed(detached));
+		}
+	}
+	const simNodes: LayoutNode[] = nodes.map((node) => {
+		let seed = seeds.get(node.id);
+		if (!seed && hasCore) {
+			seed = rimSeed(node.id);
+			// An orphan's intended rest spot IS the rim seed: anchor it there
+			// so gravity cannot sink it into the core. (A later batch linking
+			// it to the graph pulls it in naturally — but then it also has a
+			// previous position, and its anchor becomes that previous
+			// position, exactly like any node.)
+			anchors.set(node.id, seed);
+		} else if (!seed) {
+			// Bootstrap: the classic seeded scatter.
+			const rand = randoms.get(node.id)!;
+			seed = { x: (rand() - 0.5) * 100, y: (rand() - 0.5) * 100 };
+		}
+		let x = seed.x;
+		const y = seed.y;
 		// d3 is fine with coincident seeds (no division), but nudge exact
 		// overlaps of a brand-new node onto its only neighbor anyway.
 		if (x === 0 && y === 0) x = 0.5;
