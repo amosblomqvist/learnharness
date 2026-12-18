@@ -388,36 +388,6 @@ describe("practice prompt composition (own directory + the formatting appendix)"
 		assert.doesNotMatch(prober, /Binary-search every strand|escalate until it does/);
 	});
 
-	it("prober and teacher read reasoning from either channel and treat confidence as a clue", () => {
-		for (const phase of ["prober", "teacher"] as const) {
-			const prompt = composeInstructions(phase);
-			assert.match(prompt, /Free recall and free-form questions carry it in the answer text/);
-			assert.match(prompt, /A confident correct pick alone doesn't establish a floor/);
-			assert.match(prompt, /In teaching, repair a failed check before building on that step/);
-			assert.doesNotMatch(prompt, /solid knowledge — move on/);
-		}
-	});
-
-	it("blocking question guidance composes for prober and teacher without changing practice", () => {
-		for (const phase of ["prober", "teacher"] as const) {
-			const prompt = composeInstructions(phase);
-			assert.match(prompt, /Use each answer to decide what to ask next/);
-			assert.doesNotMatch(prompt, /wait for the answer|ask, then end your turn|one question per turn/i);
-		}
-		assert.doesNotMatch(composeInstructions("practice"), /Use each answer to decide what to ask next/);
-	});
-
-	it("the SHARED formatting guide composes (owner, 2026-10-04 late): LaTeX delimiters in every setting", () => {
-		const prompt = composeInstructions("practice");
-		// The standard delimiter law is shared by all three authoring agents.
-		for (const agent of ["practice", "prober", "teacher"] as const) {
-			const instructions = composeInstructions(agent);
-			assert.ok(instructions.includes("Inline `$f(x)$`, display `$$` fenced on its own lines."));
-			assert.ok(!instructions.includes("NEVER `$` or `$$`"));
-		}
-		assert.ok(prompt.indexOf("# The practice session") < prompt.indexOf("## Formatting"), "formatting rides as the appendix");
-	});
-
 	it("teacher plans recurring foundations as reactivation checkpoints, repairs rust on return, and allows 1–2 node fast-start after plan_init without leaking", () => {
 		const teacher = composeInstructions("teacher");
 		assert.match(teacher, /stay strictly faithful to the target material and goal — cover every required link without dropping essentials or drifting off-path/);
@@ -446,6 +416,36 @@ describe("practice prompt composition (own directory + the formatting appendix)"
 			assert.doesNotMatch(instructions, /keeping one natural family or coupled set together/);
 			assert.doesNotMatch(instructions, /never preview an untaught sibling in advance/);
 		}
+	});
+
+	it("prober and teacher read reasoning from either channel and treat confidence as a clue", () => {
+		for (const phase of ["prober", "teacher"] as const) {
+			const prompt = composeInstructions(phase);
+			assert.match(prompt, /Free recall and free-form questions carry it in the answer text/);
+			assert.match(prompt, /A confident correct pick alone doesn't establish a floor/);
+			assert.match(prompt, /In teaching, repair a failed check before building on that step/);
+			assert.doesNotMatch(prompt, /solid knowledge — move on/);
+		}
+	});
+
+	it("blocking question guidance composes for prober and teacher without changing practice", () => {
+		for (const phase of ["prober", "teacher"] as const) {
+			const prompt = composeInstructions(phase);
+			assert.match(prompt, /Use each answer to decide what to ask next/);
+			assert.doesNotMatch(prompt, /wait for the answer|ask, then end your turn|one question per turn/i);
+		}
+		assert.doesNotMatch(composeInstructions("practice"), /Use each answer to decide what to ask next/);
+	});
+
+	it("the SHARED formatting guide composes (owner, 2026-10-04 late): LaTeX delimiters in every setting", () => {
+		const prompt = composeInstructions("practice");
+		// The standard delimiter law is shared by all three authoring agents.
+		for (const agent of ["practice", "prober", "teacher"] as const) {
+			const instructions = composeInstructions(agent);
+			assert.ok(instructions.includes("Inline `$f(x)$`, display `$$` fenced on its own lines."));
+			assert.ok(!instructions.includes("NEVER `$` or `$$`"));
+		}
+		assert.ok(prompt.indexOf("# The practice session") < prompt.indexOf("## Formatting"), "formatting rides as the appendix");
 	});
 
 	it("base precedes doctrine (00- sorts before 10-)", () => {
