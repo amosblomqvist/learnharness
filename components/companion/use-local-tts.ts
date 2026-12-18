@@ -110,8 +110,10 @@ export function useLocalTts() {
 		try {
 			const res = await fetch("/api/tts/status", { cache: "no-store" });
 			if (!res.ok) return;
-			const data = (await res.json()) as TtsStatusResponse;
-			setServerStatus(data);
+			const data = (await res.json()) as Partial<TtsStatusResponse> | null;
+			if (data?.engines?.kokoro?.setup) {
+				setServerStatus(data as TtsStatusResponse);
+			}
 		} catch {
 			/* ignore transient network errors */
 		}
@@ -123,7 +125,7 @@ export function useLocalTts() {
 	}, [refreshStatus]);
 
 	// Poll status while Kokoro model weights are downloading in background
-	const isDownloadingKokoro = serverStatus?.engines.kokoro.setup.status === "downloading";
+	const isDownloadingKokoro = serverStatus?.engines?.kokoro?.setup?.status === "downloading";
 	useEffect(() => {
 		if (!isDownloadingKokoro) return;
 		const id = window.setInterval(() => {

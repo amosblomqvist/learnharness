@@ -26,7 +26,7 @@ describe("local TTS core sanitizer", () => {
 	});
 
 	it("maps fixed companion bubble lines to pre-rendered static MP3 URLs and leaves dynamic lines live", () => {
-		assert.equal(COMPANION_FIXED_VOICE_LINES.length, 23);
+		assert.equal(COMPANION_FIXED_VOICE_LINES.length, 46);
 		assert.equal(
 			getCompanionBubbleVoiceUrl("学累了可以眨眨眼放松一下，再继续攻克下一题～"),
 			"/companion/teacher/voices/tap_1.mp3",
