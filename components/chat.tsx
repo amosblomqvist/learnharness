@@ -1808,49 +1808,55 @@ export function Chat({
 		void syncFromServer();
 	});
 
-	const onSend = () => {
+	// The exact typed command and any menu entry must use the same guarded route.
+	const runManualCompaction = () => {
 		if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller) || submissionRunner.occupied || manualCompactionPending.current) return;
-		if (textRef.current.trim() === "/compact") {
-			if (composerClipboard.images.length) {
-				setCompactionNotice({ text: "Remove the attached images before running /compact.", error: true });
-				return;
-			}
-			if (busyRef.current || compacting) {
-				setCompactionNotice({ text: "Wait for the current turn or compaction to finish.", error: true });
-				return;
-			}
-			const revision = composerEditRevision.current;
-			manualCompactionPending.current = true;
-			setManualCompacting(true);
-			setCompactionNotice(undefined);
-			void (async () => {
-				try {
-					const response = await fetch(`/api/chats/${encodeURIComponent(chatId)}/compact`, { method: "POST" });
-					const result = await response.json() as { status?: string; error?: string };
-					if (!response.ok || (result.status !== "compacted" && result.status !== "insufficient-history")) {
-						throw new Error(result.error ?? "Context compaction failed. Try again.");
-					}
-					if (!submissionMounted.current) return;
-					if (composerEditRevision.current === revision && textRef.current.trim() === "/compact") applyText("");
-					if (result.status === "insufficient-history") setCompactionNotice({ text: "There is no older context to compact yet." });
-					else {
-						// The SSE event also refreshes this record. This read covers
-						// a disconnected event stream without starting a lesson turn.
-						const record = await readRecord({ isCurrent: () => submissionMounted.current }).catch(() => undefined);
-						if (record && submissionMounted.current) {
-							if (Array.isArray(record.turns)) setTurns(record.turns);
-							setPricing(record.pricing);
-						}
-					}
-				} catch (error) {
-					if (submissionMounted.current) setCompactionNotice({ text: error instanceof Error ? error.message : "Context compaction failed. Try again.", error: true });
-				} finally {
-					manualCompactionPending.current = false;
-					if (submissionMounted.current) setManualCompacting(false);
-				}
-			})();
+		const commandDraft = textRef.current;
+		const token = commandDraft.trim().toLowerCase();
+		if (!token.startsWith("/") || !"/compact".startsWith(token)) return;
+		if (composerClipboard.images.length) {
+			setCompactionNotice({ text: "Remove the attached images before running /compact.", error: true });
 			return;
 		}
+		if (busyRef.current || compacting) {
+			setCompactionNotice({ text: "Wait for the current turn or compaction to finish.", error: true });
+			return;
+		}
+		const revision = composerEditRevision.current;
+		manualCompactionPending.current = true;
+		setManualCompacting(true);
+		setCompactionNotice(undefined);
+		void (async () => {
+			try {
+				const response = await fetch(`/api/chats/${encodeURIComponent(chatId)}/compact`, { method: "POST" });
+				const result = await response.json() as { status?: string; error?: string };
+				if (!response.ok || (result.status !== "compacted" && result.status !== "insufficient-history")) {
+					throw new Error(result.error ?? "Context compaction failed. Try again.");
+				}
+				if (!submissionMounted.current) return;
+				if (composerEditRevision.current === revision && textRef.current === commandDraft) applyText("");
+				if (result.status === "insufficient-history") setCompactionNotice({ text: "There is no older context to compact yet." });
+				else {
+					// The SSE event also refreshes this record. This read covers
+					// a disconnected event stream without starting a lesson turn.
+					const record = await readRecord({ isCurrent: () => submissionMounted.current }).catch(() => undefined);
+					if (record && submissionMounted.current) {
+						if (Array.isArray(record.turns)) setTurns(record.turns);
+						setPricing(record.pricing);
+					}
+				}
+			} catch (error) {
+				if (submissionMounted.current) setCompactionNotice({ text: error instanceof Error ? error.message : "Context compaction failed. Try again.", error: true });
+			} finally {
+				manualCompactionPending.current = false;
+				if (submissionMounted.current) setManualCompacting(false);
+			}
+		})();
+	};
+
+	const onSend = () => {
+		if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller) || submissionRunner.occupied || manualCompactionPending.current) return;
+		if (textRef.current.trim() === "/compact") { runManualCompaction(); return; }
 		setCompactionNotice(undefined);
 		if (openingDraftRef.current !== null) {
 			deliverOpeningPrompt(textRef.current.trim(), { captureNative: true, imageDraft: composerImageDraft, captureImages: composerClipboard.capture });

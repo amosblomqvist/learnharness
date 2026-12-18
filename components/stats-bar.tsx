@@ -160,6 +160,7 @@ export function StatsBar({
 									{contextLabel}
 								</span>
 							</div>
+							{chatId && <p>Type <code>/compact</code> in the main composer to summarize older context.</p>}
 							{(selectedModel?.startsWith(`${CLAUDE_CODE_PROVIDER}:`) || selectedModel?.startsWith(`${ANTIGRAVITY_PROVIDER}:`)) && (
 								<p>Window reported by {selectedModel.startsWith(`${ANTIGRAVITY_PROVIDER}:`) ? "Antigravity" : "Claude Code"}{selectedModel.startsWith(`${CLAUDE_CODE_PROVIDER}:`) ? "; may be lower for auto-compaction." : "."}</p>
 							)}

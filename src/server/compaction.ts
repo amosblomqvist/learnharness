@@ -55,6 +55,8 @@ import type { ChatStore } from "../core/ports.ts";
 import type { PiEngine } from "../agent/models.ts";
 import { runSubagent } from "../agent/subagents/pi-run.ts";
 import { ANTIGRAVITY_PROVIDER } from "../agent/antigravity/constants.ts";
+import { ANTIGRAVITY_MAX_PROMPT_BYTES } from "../agent/antigravity/prompt-budget.ts";
+import { renderAcpHistoryHandoff } from "../agent/antigravity/handoff.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 
 /** The summarizer's system prompt — server-owned operational framing,
@@ -68,6 +70,44 @@ const SUMMARIZER_SYSTEM_PROMPT =
 export type Summarizer = (prompt: string, engine: PiEngine) => Promise<{ summary: string; usage: Usage }>;
 
 class ManualCompactionChanged extends Error {}
+
+class SummaryDoesNotFit extends Error {}
+
+// The fresh native session needs room for both the summary and the retained
+// lesson. Keep every cumulative summary small, and bound a single command's
+// number of native requests before spending anything.
+const NATIVE_SUMMARY_BYTES = 16 * 1024;
+const MAX_NATIVE_SUMMARY_PARTS = 16;
+
+async function summarizeNativeParts(
+	text: string, framing: string, inputBudget: number | undefined, request: (prompt: string) => Promise<string>,
+): Promise<string> {
+	const limit = Math.min(ANTIGRAVITY_MAX_PROMPT_BYTES, inputBudget === undefined ? Infinity : inputBudget * 4 - SUMMARIZER_SYSTEM_PROMPT.length);
+	const source = Buffer.from(text);
+	const header = (prior: string) => framing + "Summarize this section together with any prior summary. Keep the cumulative summary within "
+		+ NATIVE_SUMMARY_BYTES + " UTF-8 bytes.\n\n" + (prior ? "[PRIOR SUMMARY]\n" + prior + "\n\n" : "") + "[TRANSCRIPT SECTION]\n";
+	const available = (prior: string) => limit - Buffer.byteLength(header(prior));
+	// The first section has no preceding digest; subsequent sections reserve
+	// the largest permitted digest and may lose up to three bytes at a split.
+	const first = available("");
+	const later = available("x") + 1 - NATIVE_SUMMARY_BYTES;
+	if (first < 1 || (source.length > first && (later < 4 || source.length > first - 3 + (MAX_NATIVE_SUMMARY_PARTS - 1) * (later - 3)))) {
+		throw new SummaryDoesNotFit();
+	}
+	let prior = "", start = 0;
+	do {
+		const prefix = header(prior);
+		let end = Math.min(source.length, start + limit - Buffer.byteLength(prefix));
+		// Split only at a UTF-8 code point boundary; do not omit a byte.
+		while (end < source.length && end > start && (source[end]! & 0xc0) === 0x80) end--;
+		if (start < source.length && end <= start) throw new SummaryDoesNotFit();
+		prior = (await request(prefix + source.toString("utf8", start, end))).trim();
+		if (!prior) throw new Error("Empty native compaction summary");
+		if (Buffer.byteLength(prior) > NATIVE_SUMMARY_BYTES) throw new SummaryDoesNotFit();
+		start = end;
+	} while (start < source.length);
+	return prior;
+}
 
 /** The production summarizer over the sub-agent seam. */
 async function subagentSummarizer(prompt: string, engine: PiEngine, canRunManually?: () => boolean): Promise<{ summary: string; usage: Usage }> {
@@ -261,6 +301,9 @@ async function compact(deps: CompactionDeps, chatId: string, announce: () => voi
 		firstKeptMessageId: messages[index]!.id, tokensBefore, model: deps.modelId, at: new Date().toISOString(),
 	});
 	const manualLimit = Math.min(deps.thresholdTokens, tokensBefore - 1);
+	const native = !!manual && deps.engine.model.provider === ANTIGRAVITY_PROVIDER;
+	const nativeTailFits = (index: number, marker: LhMarkerMessage): boolean => !native ||
+		!!renderAcpHistoryHandoff([marker, ...messages.slice(index).filter(m => m.role !== "custom" || m.customType !== "compaction")], ANTIGRAVITY_MAX_PROMPT_BYTES);
 	if (manual) {
 		const candidates = manualCutCandidates(messages, prevKept);
 		const preferred = candidates.findLastIndex((index) => index <= cut);
@@ -268,13 +311,13 @@ async function compact(deps: CompactionDeps, chatId: string, announce: () => voi
 		for (const index of candidates.slice(Math.max(0, preferred))) {
 			const baseline = newCompactionMarker("", detailsFor(index));
 			const spare = manualLimit - projectedContextTokens([...messages, baseline], deps.systemPromptTokens, model);
-			if (spare > 0) {
+			if (spare > 0 && nativeTailFits(index, baseline)) {
 				cut = index;
 				maxSummaryCharacters = spare * 4;
 				break;
 			}
 		}
-		if (maxSummaryCharacters === undefined) return tokensBefore > deps.thresholdTokens ? "insufficient-context" : "insufficient-history";
+		if (maxSummaryCharacters === undefined) return native || tokensBefore > deps.thresholdTokens ? "insufficient-context" : "insufficient-history";
 	}
 	if (cut <= 0 || cut >= messages.length) return "insufficient-history";
 	// ANTI-CHURN GUARD: when the cut cannot advance past the previous
@@ -305,12 +348,13 @@ async function compact(deps: CompactionDeps, chatId: string, announce: () => voi
 		? span.filter((m) => m.role !== "custom" || m.customType !== "compaction")
 		: span;
 	let prompt: string;
+	let fullSpan: string;
 	try {
 		const spanText = serializeForSummary(summaryMessages);
-		const fullSpan = priorSummary ? `[SYSTEM NOTE — prior compaction summary, still authoritative where not superseded]\n${priorSummary}\n\n${spanText}` : spanText;
+		fullSpan = priorSummary ? `[SYSTEM NOTE — prior compaction summary, still authoritative where not superseded]\n${priorSummary}\n\n${spanText}` : spanText;
 
 		prompt = buildCompactionPrompt({
-			spanText: fullSpan,
+			spanText: native ? "" : fullSpan,
 			planTreeText: planTreeToText(record.tree, messages),
 			kind: deps.kind,
 		});
@@ -320,15 +364,26 @@ async function compact(deps: CompactionDeps, chatId: string, announce: () => voi
 		return "failed";
 	}
 
-	if (manual?.inputBudget !== undefined && Math.ceil((SUMMARIZER_SYSTEM_PROMPT.length + prompt.length) / 4) > manual.inputBudget) {
+	if (!native && manual?.inputBudget !== undefined && Math.ceil((SUMMARIZER_SYSTEM_PROMPT.length + prompt.length) / 4) > manual.inputBudget) {
 		return "insufficient-context";
 	}
 	announce();
 	try {
-		const { summary, usage } = deps.summarize
-			? await deps.summarize(prompt, deps.engine)
-			: await subagentSummarizer(prompt, deps.engine, manual ? () => !isTurnRunning(chatId) && deps.canStart?.() !== false : undefined);
-		const trimmed = summary.trim();
+		const usages: Usage[] = [];
+		const currentRequest = () => {
+			if (isTurnRunning(chatId) || deps.canStart?.() === false) return false;
+			if (!native) return true;
+			const current = deps.chatStore.getChat(chatId);
+			return !!current && isDeepStrictEqual(current.messages, messages) && isDeepStrictEqual(current.tree, record.tree);
+		};
+		const request = async (input: string) => {
+			if (manual && !currentRequest()) throw new ManualCompactionChanged();
+			const { summary, usage } = deps.summarize ? await deps.summarize(input, deps.engine)
+				: await subagentSummarizer(input, deps.engine, manual ? currentRequest : undefined);
+			usages.push(usage);
+			return summary;
+		};
+		const trimmed = native ? await summarizeNativeParts(fullSpan, prompt, manual?.inputBudget, request) : (await request(prompt)).trim();
 		if (!trimmed) return "failed";
 		const details = detailsFor(cut);
 		const marker = newCompactionMarker(trimmed, details);
@@ -341,7 +396,7 @@ async function compact(deps: CompactionDeps, chatId: string, announce: () => voi
 			if (isTurnRunning(chatId) || deps.canStart?.() === false ||
 				!isDeepStrictEqual(current.messages, messages) || !isDeepStrictEqual(current.tree, record.tree)) return "busy";
 			// The confirmed snapshot still matches, so its marker is appended.
-			if (projectedContextTokens([...current.messages, marker], deps.systemPromptTokens, model) > manualLimit) return "insufficient-context";
+			if (!nativeTailFits(cut, marker) || projectedContextTokens([...current.messages, marker], deps.systemPromptTokens, model) > manualLimit) return "insufficient-context";
 		}
 		const end = messages.length;
 		const next = [...current.messages.slice(0, end), marker, ...current.messages.slice(end)];
@@ -353,16 +408,14 @@ async function compact(deps: CompactionDeps, chatId: string, announce: () => voi
 			messageId: marker.id,
 			at: details.at,
 			model: deps.modelId,
-			steps: [
-				{
-					inputTokens: usage.input,
-					outputTokens: usage.output,
-					cacheReadTokens: usage.cacheRead,
-					cacheWriteTokens: usage.cacheWrite,
-					cacheWrite1hTokens: usage.cacheWrite1h ?? 0,
-					reasoningTokens: usage.reasoning ?? 0,
-				},
-			],
+			steps: usages.map(usage => ({
+				inputTokens: usage.input,
+				outputTokens: usage.output,
+				cacheReadTokens: usage.cacheRead,
+				cacheWriteTokens: usage.cacheWrite,
+				cacheWrite1hTokens: usage.cacheWrite1h ?? 0,
+				reasoningTokens: usage.reasoning ?? 0,
+			})),
 		};
 		deps.chatStore.saveMessages(chatId, next, { usage: turn });
 		// Notify-then-fetch: the record gained the marker (the client's
@@ -371,6 +424,7 @@ async function compact(deps: CompactionDeps, chatId: string, announce: () => voi
 		return "compacted";
 	} catch (err) {
 		if (err instanceof ManualCompactionChanged) return "busy";
+		if (err instanceof SummaryDoesNotFit) return "insufficient-context";
 		console.error("[chat " + chatId + "] compaction failed:", err);
 		return "failed";
 	}
@@ -397,7 +451,6 @@ function startCompaction(deps: CompactionDeps, chatId: string, manual?: { inputB
 }
 
 export async function compactManually(deps: CompactionDeps, chatId: string, inputBudget?: number): Promise<CompactionResult> {
-	if (deps.engine.model.provider === ANTIGRAVITY_PROVIDER) return "failed";
 	if (compactionInFlight(chatId) || isTurnRunning(chatId) || deps.canStart?.() === false) return "busy";
 	return startCompaction(deps, chatId, { inputBudget });
 }

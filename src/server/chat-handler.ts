@@ -260,30 +260,40 @@ setFileAccessPolicy(fileAccessPolicy);
 /** Explicit foreground request to compact a locally managed transcript. */
 export async function handleManualCompaction(chatId: string): Promise<Response> {
 	const notFound = () => Response.json({ error: "Unknown chat" }, { status: 404 });
-	const nativeUnsupported = () => Response.json({ error: "Manual compaction is not supported for native Antigravity conversations. Antigravity manages its own context." }, { status: 422 });
+	const nativeBlocked = (pending: boolean) => Response.json({ error: pending
+		? "Answer or dismiss the pending Antigravity question or exercise before compacting."
+		: "Switch back to the Antigravity conversation model before compacting native context." }, { status: 409 });
 	const sideBusy = () => Object.keys(sideChats.list(chatId)?.answering ?? {}).length > 0;
 	const busy = () => isTurnRunning(chatId) || compactionInFlight(chatId) || sideBusy();
 	const busyResponse = () => Response.json({ error: "This session already has a turn, side answer, or compaction in progress." }, { status: 409 });
 	const changed = () => Response.json({ error: "The session or selected model changed. Try compacting again." }, { status: 409 });
 	const nativeOwned = (record: NonNullable<ReturnType<typeof stores.chatStore.getChat>>) =>
-		!!record.antigravityResume || nativePoseSources(record.messages).length > 0 ||
+		!!record.antigravityResume ||
 		record.messages.findLast((message) => message.role === "assistant")?.provider === ANTIGRAVITY_PROVIDER ||
 		record.sideChats?.some((thread) => !!stores.chatStore.getSideAntigravityResume(chatId, thread.id)) === true ||
 		resolveSideQuestionSpec(record.settings, stores.settingsStore.readSettings())?.provider === ANTIGRAVITY_PROVIDER;
+	// Never retire the native session an outstanding learner input is bound to.
+	// Idle native conversations use a separate tool-free ACP summarizer and
+	// the normal post-marker handoff, never a command sent to the tutor.
+	const nativeBlock = (record: NonNullable<ReturnType<typeof stores.chatStore.getChat>>, provider?: string) =>
+		nativePoseSources(record.messages).length > 0 ? nativeBlocked(true) :
+			provider !== ANTIGRAVITY_PROVIDER && nativeOwned(record) ? nativeBlocked(false) : undefined;
 	const initial = stores.chatStore.getChat(chatId);
 	if (!initial) return notFound();
 	const requested = resolveConversationSpec(initial.settings, effectiveSettings().models.strong);
-	if (requested?.provider === ANTIGRAVITY_PROVIDER || nativeOwned(initial)) return nativeUnsupported();
+	const initialBlock = nativeBlock(initial, requested?.provider);
+	if (initialBlock) return initialBlock;
 	if (busy()) return busyResponse();
 	if (!requested) return Response.json(modelsNotConfigured(["strong"]), { status: 503 });
-	if (isSubscriptionProvider(requested.provider)) await refreshConnectionCatalog(requested.provider);
+	if (isSubscriptionProvider(requested.provider) || requested.provider === ANTIGRAVITY_PROVIDER) await refreshConnectionCatalog(requested.provider);
 	if (busy()) return busyResponse();
 	const record = stores.chatStore.getChat(chatId);
 	if (!record) return notFound();
 	const effective = effectiveSettings();
 	const conversation = resolveConversationSpec(record.settings, effective.models.strong);
 	const captured = JSON.stringify(requested);
-	if (conversation?.provider === ANTIGRAVITY_PROVIDER || nativeOwned(record)) return nativeUnsupported();
+	const block = nativeBlock(record, conversation?.provider);
+	if (block) return block;
 	if (record.createdAt !== initial.createdAt || record.kind !== initial.kind || !conversation || JSON.stringify(conversation) !== captured) return changed();
 	if (!providerKeyPresent(conversation.provider)) return Response.json(providerKeyMissingEnvelope(conversation.provider, ["strong"]), { status: 503 });
 
@@ -314,7 +324,7 @@ export async function handleManualCompaction(chatId: string): Promise<Response> 
 		canStart: () => {
 			const current = stores.chatStore.getChat(chatId);
 			const settings = effectiveSettings();
-			return !!current && current.createdAt === record.createdAt && current.kind === record.kind && !nativeOwned(current) && !sideBusy() &&
+			return !!current && current.createdAt === record.createdAt && current.kind === record.kind && !nativeBlock(current, conversation.provider) && !sideBusy() &&
 				JSON.stringify(resolveConversationSpec(current.settings, settings.models.strong)) === captured &&
 				JSON.stringify(settings.compaction) === capturedPolicy && providerKeyPresent(conversation.provider) &&
 				(!scope || connectionScopeCurrent(conversation.provider, scope));

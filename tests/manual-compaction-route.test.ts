@@ -146,17 +146,23 @@ test("unknown and locally owned sessions are refused before model selection", as
 	assert.equal((await noModel.json()).code, MODELS_NOT_CONFIGURED_CODE);
 });
 
-test("native Antigravity and a cold native resume are explicitly refused, without dispatch or a write", async () => {
+test("disabled native discovery, open native poses and a foreign selected model preserve native authority", async () => {
 	const native = savedChat(...history());
 	chatStore.saveSettings(native, { model: { provider: "antigravity", id: "fixture-native" } });
+	const posed = { ...fauxAssistantMessage(fauxToolCall("quiz", {
+		question: "Which answer?", options: [{ label: "A" }, { label: "B" }], correctAnswer: "A", explanation: "A is right.",
+	})), provider: "antigravity", id: newMessageId() };
+	const pending = savedChat(...history(), posed);
+	chatStore.saveSettings(pending, { model: { provider: "antigravity", id: "fixture-native" } });
+	chatStore.saveAntigravityResume(pending, { sessionId: "pending-native", messageCount: 4, fingerprint: "a".repeat(64) });
 	const cold = savedChat(...history());
 	chatStore.saveAntigravityResume(cold, { sessionId: "native-cold", messageCount: 3, fingerprint: "a".repeat(64) });
 	const coldWithoutRef = savedChat(...history(), { ...fauxAssistantMessage("Native response"), provider: "antigravity", id: newMessageId() });
-	for (const id of [native, cold, coldWithoutRef]) {
+	for (const [id, status, reason] of [[native, 503, null], [pending, 409, /Answer or dismiss/], [cold, 409, /Switch back/], [coldWithoutRef, 409, /Switch back/]] as const) {
 		const original = chatStore.getChat(id);
 		const response = await send(id);
-		assert.equal(response.status, 422);
-		assert.match((await response.json()).error, /Antigravity manages its own context/);
+		assert.equal(response.status, status);
+		if (reason) assert.match((await response.json()).error, reason);
 		assert.deepEqual(chatStore.getChat(id), original);
 	}
 });
@@ -259,7 +265,7 @@ test("native side references are kept (including one saved during compaction)", 
 			saveSide();
 			return fauxAssistantMessage("Must not retire native side authority.");
 		}]);
-		assert.equal((await send(id)).status, before ? 422 : 409);
+		assert.equal((await send(id)).status, 409);
 		assert.equal(dispatched, !before);
 		assert.deepEqual(chatStore.getSideAntigravityResume(id, thread.id), reference);
 		assert.deepEqual(chatStore.getChat(id)?.messages, messages);

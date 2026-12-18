@@ -51,13 +51,16 @@ for (const kind of ["teach", "practice"] as const) test(`the ${kind} composer po
 			field().dispatchEvent(new window.Event("input", { bubbles: true }));
 		});
 		const send = async () => act(async () => form().dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })));
+		await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="stats-summary"]')!.click());
+		assert.match(host.querySelector('[data-testid="stats-detail"]')?.textContent ?? "", /Type \/compact in the main composer/);
+		await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="stats-summary"]')!.click());
 		await type("/compact");
 		await send();
 		await send();
 		assert.deepEqual(posts, ["/api/chats/fixture/compact"], "a second submit cannot start a second request");
 		if (kind === "practice") {
-			await act(async () => settle(Response.json({ error: "Antigravity manages its own context." }, { status: 422 })));
-			assert.match(host.querySelector('[role="alert"]')?.textContent ?? "", /Antigravity manages its own context/);
+			await act(async () => settle(Response.json({ error: "Answer or dismiss the pending Antigravity question before compacting." }, { status: 409 })));
+			assert.match(host.querySelector('[role="alert"]')?.textContent ?? "", /Answer or dismiss the pending Antigravity question/);
 			assert.equal(field().textContent, "/compact");
 		} else {
 			await type("My next draft");

@@ -67,7 +67,7 @@ LearnHarness retains its own educational summary prompt, plan continuity, schedu
 
 Type `/compact` by itself in an idle session's main composer. LearnHarness uses the session's selected model and the existing host summary workflow. The command is not sent as a chat message. The saved transcript, recent complete rounds, and open work are kept. If there is not enough older context, or the selected model cannot fit a useful summary, the session is unchanged. Automatic compaction settings are unchanged.
 
-Antigravity manages its own context. If a native model owns or is selected for the main session or its side questions, LearnHarness reports that manual compaction is unsupported instead of clearing its saved resume reference. The command never sends an ACP prompt. Answer fields, exercise fields, and side-question composers are not command inputs.
+Antigravity still manages automatic compaction. An explicit command in an idle native session uses the selected model in separate, tool-free ACP requests, each under the CLI's input limit. It saves the summary and usage together, then hands the summary and recent turns to a fresh native session on the next input. An unanswered native question or exercise must be answered or dismissed first. No command is sent to the tutor. Answer fields, exercise fields, and side-question composers are not command inputs.
 
 ### Optional reasoning-aware estimates (OpenAI Responses only)
 
