@@ -1,7 +1,7 @@
 "use client";
 
 import {
-	cloneElement, useCallback, useLayoutEffect, useRef, useState,
+	cloneElement, useCallback, useEffect, useLayoutEffect, useRef, useState,
 	type HTMLAttributes, type ReactElement, type ReactNode, type Ref, type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
@@ -100,7 +100,10 @@ function OpenHostDialog({
 		return hideOthers(boundaryRef.current);
 	}, [layer.active]);
 
-	useLayoutEffect(() => {
+	// A passive effect, not a layout effect: FocusScope's trap (a child, so its
+	// effects run first) must already listen, or it never records this focus and
+	// cannot pull focus back when the page behind calls focus() (#1272).
+	useEffect(() => {
 		if (!layer.active || focusedRef.current) return;
 		focusedRef.current = true;
 		// Existing explicit autofocus remains an approved explicit focus choice.

@@ -112,7 +112,9 @@ it("edits one segment with recoverable Settings writes and refreshes without Pro
 		await click(document.body, "Open Settings");
 		assert.match(row().textContent ?? "", /^Doctrine.*In use: Default/);
 		assert.equal(button(row(), "View default").dataset.variant, "ghost");
-		assert.ok(row().querySelector<HTMLButtonElement>('[role="switch"]')?.disabled);
+		const unavailable = row().querySelector<HTMLButtonElement>('[role="switch"]')!;
+		assert.equal(unavailable.getAttribute("aria-disabled"), "true");
+		assert.equal(unavailable.hasAttribute("disabled"), false, "native disabled would drop keyboard focus (#1272)");
 		await click(row(), "View default");
 		assert.equal(field().value, sourceText);
 		assert.ok(field().hasAttribute("readonly"));

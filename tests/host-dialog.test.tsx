@@ -311,3 +311,12 @@ it("keeps covered parents mounted and painted while isolating the child", async 
 	assert.equal(parentFrame.closest("[data-interaction-layer]")?.hasAttribute("inert"), false);
 	assert.ok(document.activeElement === field, `expected resumed parent focus; got ${document.activeElement?.outerHTML}`);
 });
+
+it("pulls focus back from a page element that focuses itself behind the open dialog", async () => {
+	const f = fixture();
+	await f.render(<><HostDialog open onClose={() => "closed"}><h2 data-testid="heading">Settings</h2></HostDialog><div data-testid="page-composer" tabIndex={-1} /></>);
+	const heading = document.querySelector<HTMLElement>("[data-testid='heading']")!;
+	assert.ok(document.activeElement === heading, `expected heading focus; got ${document.activeElement?.outerHTML}`);
+	await act(async () => { document.querySelector<HTMLElement>("[data-testid='page-composer']")!.focus(); });
+	assert.ok(document.activeElement === heading, `expected focus back in the dialog; got ${document.activeElement?.outerHTML}`);
+});
