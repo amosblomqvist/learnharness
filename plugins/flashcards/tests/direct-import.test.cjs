@@ -209,15 +209,17 @@ test('balancedSplit produces exact balanced bucket sizes and never appends (1/1)
   assert.equal(plan25.decks[0].name, 'Biophysics Master Deck');
 });
 
-test('defaultSplitMode NEVER auto-splits by ## headings (60 cards @ 6 headings -> 2x30; 25 cards @ 3 headings -> 1 deck)', () => {
+test('defaultSplitMode NEVER auto-splits by ## headings or by size (60 cards @ 6 headings -> 1 deck; explicit size:30 -> 2x30; 25 cards @ 3 headings -> 1 deck)', () => {
   const md60 = makeHeadingMarkdown(6, 10);
   const parsed60 = directImport.parseImportFile('bio60.md', md60);
   assert.equal(parsed60.hasHeadingSections, true);
   assert.equal(parsed60.headingSections.length, 6);
-  assert.equal(directImport.defaultSplitMode([parsed60]), 'size');
+  assert.equal(directImport.defaultSplitMode([parsed60]), 'single');
   const defaultPlan60 = directImport.planImportDecks([parsed60]);
-  assert.equal(defaultPlan60.splitMode, 'size');
-  assert.deepEqual(defaultPlan60.decks.map(d => [d.name, d.cards.length]), [
+  assert.equal(defaultPlan60.splitMode, 'single');
+  assert.deepEqual(defaultPlan60.decks.map(d => [d.name, d.cards.length]), [['Biophysics Master Deck', 60]]);
+  const sizePlan60 = directImport.planImportDecks([parsed60], { splitMode: 'size', maxCardsPerDeck: 30 });
+  assert.deepEqual(sizePlan60.decks.map(d => [d.name, d.cards.length]), [
     ['Biophysics Master Deck (1/2)', 30],
     ['Biophysics Master Deck (2/2)', 30],
   ]);

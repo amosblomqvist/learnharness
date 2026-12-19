@@ -269,6 +269,10 @@ function parseMarkdownImport(name, rawText) {
   let currentH2 = null;
   let currentH3 = null;
   let fence = null;
+  // Top-level (# Title) sections: every block remembers the nearest preceding H1 index.
+  const h1Titles = [];
+  const rootH1 = [];
+  let h1Idx = -1;
 
   for (const line of lines) {
     const nextFence = updateFenceState(line, fence);
@@ -279,14 +283,14 @@ function parseMarkdownImport(name, rawText) {
     if (!insideFence) {
       const m3 = H3_RE.exec(line);
       if (m3) {
-        currentH3 = { title: m3[1].trim(), lines: [] };
+        currentH3 = { title: m3[1].trim(), lines: [], h1: h1Idx };
         if (currentH2) currentH2.subBlocks.push(currentH3);
         else preambleSubBlocks.push(currentH3);
         continue;
       }
       const m2 = H2_RE.exec(line);
       if (m2) {
-        currentH2 = { title: m2[1].trim(), directLines: [], subBlocks: [] };
+        currentH2 = { title: m2[1].trim(), directLines: [], subBlocks: [], h1: h1Idx };
         h2Sections.push(currentH2);
         currentH3 = null;
         continue;
@@ -294,6 +298,7 @@ function parseMarkdownImport(name, rawText) {
       const m1 = H1_RE.exec(line);
       if (m1) {
         if (!docTitle) docTitle = m1[1].trim();
+        h1Idx = h1Titles.push(m1[1].trim().normalize('NFC')) - 1;
         // Top-level heading starts fresh context outside previous h3.
         currentH3 = null;
         continue;
@@ -302,9 +307,17 @@ function parseMarkdownImport(name, rawText) {
 
     if (currentH3) currentH3.lines.push(line);
     else if (currentH2) currentH2.directLines.push(line);
-    else rootLines.push(line);
+    else {
+      rootLines.push(line);
+      rootH1.push(h1Idx);
+    }
   }
 
+  const titleBuckets = new Map();
+  const addTitled = (card, idx) => {
+    if (!titleBuckets.has(idx)) titleBuckets.set(idx, []);
+    titleBuckets.get(idx).push(card);
+  };
   const cards = [];
   const unsectionedCards = [];
   const headingSections = [];
@@ -315,6 +328,7 @@ function parseMarkdownImport(name, rawText) {
     if (parsed.card) {
       cards.push(parsed.card);
       unsectionedCards.push(parsed.card);
+      addTitled(parsed.card, sub.h1);
     } else {
       skippedInvalidCount++;
     }
@@ -328,6 +342,7 @@ function parseMarkdownImport(name, rawText) {
         if (parsed.card) {
           cards.push(parsed.card);
           sectionCards.push(parsed.card);
+          addTitled(parsed.card, sub.h1);
         } else {
           skippedInvalidCount++;
         }
@@ -341,6 +356,7 @@ function parseMarkdownImport(name, rawText) {
       if (parsed.card) {
         cards.push(parsed.card);
         unsectionedCards.push(parsed.card);
+        addTitled(parsed.card, section.h1);
       } else if (parsed.sawMarker) {
         skippedInvalidCount++;
       }
@@ -348,16 +364,31 @@ function parseMarkdownImport(name, rawText) {
   }
 
   if (h2Sections.length === 0 && preambleSubBlocks.length === 0) {
-    for (const chunk of splitLinesBySeparator(rootLines)) {
-      const parsed = parseCardBlock('', chunk);
-      if (parsed.card) {
-        cards.push(parsed.card);
-        unsectionedCards.push(parsed.card);
-      } else if (parsed.sawMarker) {
-        skippedInvalidCount++;
+    // Never let one separator-chunk span two # sections.
+    let start = 0;
+    while (start < rootLines.length) {
+      let end = start;
+      while (end < rootLines.length && rootH1[end] === rootH1[start]) end++;
+      for (const chunk of splitLinesBySeparator(rootLines.slice(start, end))) {
+        const parsed = parseCardBlock('', chunk);
+        if (parsed.card) {
+          cards.push(parsed.card);
+          unsectionedCards.push(parsed.card);
+          addTitled(parsed.card, rootH1[start]);
+        } else if (parsed.sawMarker) {
+          skippedInvalidCount++;
+        }
       }
+      start = end;
     }
   }
+
+  const titleSections = [];
+  h1Titles.forEach((title, idx) => {
+    const sectionCards = titleBuckets.get(idx);
+    if (sectionCards && sectionCards.length > 0) titleSections.push({ title, cards: sectionCards });
+  });
+  const titlePreambleCards = titleBuckets.get(-1) || [];
 
   return {
     format: 'markdown',
@@ -367,9 +398,12 @@ function parseMarkdownImport(name, rawText) {
     cards,
     unsectionedCards,
     headingSections,
+    titleSections,
+    titlePreambleCards,
     explicitDecks: [],
     hasExplicitDecks: false,
     hasHeadingSections: headingSections.length > 0,
+    hasTitleSections: titleSections.length > 0,
     skippedInvalidCount,
   };
 }
@@ -463,9 +497,12 @@ function parseJsonImport(name, rawText) {
     cards,
     unsectionedCards: cards,
     headingSections: [],
+    titleSections: [],
+    titlePreambleCards: [],
     explicitDecks,
     hasExplicitDecks: hasExplicitDecks && explicitDecks.length > 0,
     hasHeadingSections: false,
+    hasTitleSections: false,
     skippedInvalidCount,
   };
 }
@@ -537,14 +574,19 @@ function uniqueDeckName(name, used) {
   return next;
 }
 
+// True when some file has >=2 top-level `# Title` sections that each hold cards.
+function hasMultipleTitleSections(parsedFiles) {
+  return asParsedList(parsedFiles).some(f => Array.isArray(f?.titleSections) && f.titleSections.length >= 2);
+}
+
 function defaultSplitMode(parsedFiles) {
   const files = asParsedList(parsedFiles);
   if (files.some(f => f && f.hasExplicitDecks && Array.isArray(f.explicitDecks) && f.explicitDecks.length > 0)) {
     return 'json-decks';
   }
+  if (hasMultipleTitleSections(files)) return 'titles';
   if (countFilesWithCards(files) >= 2) return 'files';
-  const totalCards = files.reduce((sum, f) => sum + (f?.cards?.length || 0), 0);
-  if (totalCards > AUTO_SPLIT_THRESHOLD) return 'size';
+  // Balanced/size splitting is never a default: everything stays in ONE deck as received.
   return 'single';
 }
 
@@ -552,12 +594,14 @@ function planImportDecks(parsedFiles, options = {}) {
   const files = asParsedList(parsedFiles);
   const hasExplicitDecks = files.some(f => f?.hasExplicitDecks && f.explicitDecks.length > 0);
   const hasHeadingSections = files.some(f => f?.hasHeadingSections && f.headingSections.length > 0);
+  const hasTitleSections = files.some(f => f?.hasTitleSections && f.titleSections.length > 0);
   const skippedInvalidCount = files.reduce((sum, f) => sum + (f?.skippedInvalidCount || 0), 0);
   const allCards = files.flatMap(f => f?.cards || []);
 
   let splitMode = options.splitMode || defaultSplitMode(files);
   if (splitMode === 'json-decks' && !hasExplicitDecks) splitMode = defaultSplitMode(files);
   if (splitMode === 'headings' && !hasHeadingSections) splitMode = 'single';
+  if (splitMode === 'titles' && !hasTitleSections) splitMode = 'single';
   if (splitMode === 'files' && countFilesWithCards(files) < 2) splitMode = 'single';
   const skippedEmptyFiles = splitMode === 'files'
     ? files.filter(f => f && !(f.cards?.length > 0)).map(f => f.fileName || f.deckName || 'file')
@@ -601,6 +645,34 @@ function planImportDecks(parsedFiles, options = {}) {
           ...(file.folder ? { folder: file.folder } : {}),
           cards: file.cards.slice(),
         });
+      }
+    } else if (splitMode === 'titles') {
+      // One deck per `# Title` section, any size (explicit author intent: never auto-split).
+      const used = new Set();
+      for (const file of files) {
+        if (file?.hasTitleSections) {
+          if (file.titlePreambleCards?.length > 0) {
+            decks.push({
+              name: uniqueDeckName(baseDeckNameFromFilename(file.fileName) || file.deckName || baseName, used),
+              ...(file.folder ? { folder: file.folder } : {}),
+              cards: file.titlePreambleCards.slice(),
+            });
+          }
+          for (const section of file.titleSections) {
+            if (section.cards.length === 0) continue;
+            decks.push({
+              name: uniqueDeckName(section.title.trim().normalize('NFC') || baseName, used),
+              ...(file.folder ? { folder: file.folder } : {}),
+              cards: section.cards.slice(),
+            });
+          }
+        } else if (file?.cards?.length > 0) {
+          decks.push({
+            name: uniqueDeckName(file.deckName || baseDeckNameFromFilename(file.fileName), used),
+            ...(file.folder ? { folder: file.folder } : {}),
+            cards: file.cards.slice(),
+          });
+        }
       }
     } else if (splitMode === 'headings') {
       for (const file of files) {
@@ -649,6 +721,7 @@ function planImportDecks(parsedFiles, options = {}) {
     maxCardsPerDeck,
     baseName,
     hasHeadingSections,
+    hasTitleSections,
     hasExplicitDecks,
     skippedInvalidCount,
     skippedEmptyFiles,
@@ -696,6 +769,7 @@ module.exports = {
   parseImportFile,
   balancedSplit,
   defaultSplitMode,
+  hasMultipleTitleSections,
   planImportDecks,
   validateCardContent,
   deriveCardName,

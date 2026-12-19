@@ -62,13 +62,13 @@ test('planner: duplicate deck names in one batch get a (2) suffix and stay separ
   assert.deepEqual(plan.decks.map(d => [d.name, d.cards.length]), [['Same', 2], ['same (2)', 3], ['Same (3)', 1]]);
 });
 
-test('defaultSplitMode: 1 file unchanged, >=2 files with cards -> files, json-decks wins, headings never default', () => {
+test('defaultSplitMode: 1 file unchanged, >=2 files with cards -> files, json-decks wins, headings never default, size never default', () => {
   const one = parse('one.md', mdFile('One', 6, 'o'));
   const two = parse('two.md', mdFile('Two', 6, 't'));
   const big = parse('big.md', mdFile('Big', 60, 'g'));
   const empty = parse('empty.md', '# Nothing');
   assert.equal(directImport.defaultSplitMode([one]), 'single');
-  assert.equal(directImport.defaultSplitMode([big]), 'size');
+  assert.equal(directImport.defaultSplitMode([big]), 'single');
   assert.equal(directImport.defaultSplitMode([one, two]), 'files');
   assert.equal(directImport.defaultSplitMode([big, two]), 'files');
   assert.equal(directImport.defaultSplitMode([one, empty]), 'single');

@@ -1841,7 +1841,7 @@ test('unmounting library while Create card dialog had Save & Add another does no
   } finally { h.dispose(); }
 });
 
-test('direct import keeps AI file chooser first in DOM, defaults 6-heading 60-card MD to balanced 2x30, live-previews switches, and reveals first imported deck', async () => {
+test('direct import keeps AI file chooser first in DOM, defaults 6-heading 60-card MD to ONE deck (never balanced), live-previews switches, and reveals first imported deck', async () => {
   const h = await setup();
   const selectOption = (selectEl, value) => {
     for (const opt of selectEl.querySelectorAll('option')) {
@@ -1871,7 +1871,7 @@ test('direct import keeps AI file chooser first in DOM, defaults 6-heading 60-ca
     assert.match(importInput.accept, /\.md/);
     assert.match(importInput.accept, /\.json/);
 
-    // 6 ## headings, 60 cards total -> MUST default to balanced 2x30, NEVER 6 heading decks!
+    // 6 ## headings, 60 cards total -> MUST default to ONE deck: never balanced, never 6 heading decks.
     const lines = ['# Biophysics', ''];
     let idx = 1;
     for (let s = 1; s <= 6; s++) {
@@ -1892,10 +1892,15 @@ test('direct import keeps AI file chooser first in DOM, defaults 6-heading 60-ca
     assert.ok(dlg);
     assert.equal(dlg.getAttribute('aria-label'), 'Import flashcards');
     const previewTexts = () => [...dlg.querySelectorAll('.fc-import-preview-item')].map(n => n.textContent);
+    assert.deepEqual(previewTexts(), ['Biophysics · 60 cards']);
+    const splitSelect = dlg.querySelector('.fc-import-split-select');
+    assert.equal(splitSelect.value, 'single');
+
+    // Balanced size splitting stays available as an explicit manual choice.
+    selectOption(splitSelect, 'size:30');
     assert.deepEqual(previewTexts(), ['Biophysics (1/2) · 30 cards', 'Biophysics (2/2) · 30 cards']);
 
     // Switching to manual ## headings live-updates preview to 6 heading decks.
-    const splitSelect = dlg.querySelector('.fc-import-split-select');
     selectOption(splitSelect, 'headings');
     assert.equal(previewTexts().length, 6);
     assert.equal(previewTexts()[0], 'Section 1 · 10 cards');
@@ -2097,5 +2102,66 @@ test('direct import: multiple files default to One deck per file, preview lists 
     dlg = document.querySelector('[role=dialog]');
     assert.equal(dlg.querySelector('.fc-import-split-select').value, 'single');
     assert.ok(![...dlg.querySelector('.fc-import-split-select').options].some(o => o.value === 'files'));
+  } finally { h.dispose(); }
+});
+
+test('direct import: a file with several # titles defaults to By # titles, previews each unit, hides deck name, folder applies to all', async () => {
+  const h = await setup();
+  const chooseImport = files => {
+    const input = h.app.querySelector('.fc-import-file-input');
+    Object.defineProperty(input, 'files', { configurable: true, value: files });
+    input.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
+  };
+  const unit = (title, count, prefix) => [`# ${title}`, ...Array.from({ length: count }, (_, i) => `### C${i}\n**Question:** ${prefix}Q${i}?\n**Answer:** ${prefix}A${i}.\n---`)].join('\n');
+  try {
+    chooseImport([new File([[unit('Unit A', 26, 'a'), unit('Unit B', 43, 'b'), unit('Unit C', 2, 'c')].join('\n')], 'pack.md', { type: 'text/markdown' })]);
+    await flush();
+    let dlg = document.querySelector('[role=dialog]');
+    const select = dlg.querySelector('.fc-import-split-select');
+    assert.equal(select.value, 'titles');
+    assert.ok([...select.options].some(o => o.value === 'titles' && o.textContent === 'By # titles (manual author sections)'));
+    assert.deepEqual([...dlg.querySelectorAll('.fc-import-preview-item')].map(n => n.textContent), ['Unit A · 26 cards', 'Unit B · 43 cards', 'Unit C · 2 cards']);
+    assert.equal(dlg.querySelector('.fc-import-deck-name-field').hidden, true);
+    change(dlg.querySelector('.fc-folder-input'), 'Biophysics');
+    click(h, 'Import', dlg);
+    await flush();
+    const calls = operationCalls(h, 'import-cards');
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0][1].folder, 'Biophysics');
+    assert.deepEqual(calls[0][1].decks.map(d => [d.name, d.cards.length]), [['Unit A', 26], ['Unit B', 43], ['Unit C', 2]]);
+
+    // Exactly one # title: option is not offered and the old default stays.
+    chooseImport([new File([unit('Solo', 5, 's')], 'solo.md', { type: 'text/markdown' })]);
+    await flush();
+    dlg = document.querySelector('[role=dialog]');
+    assert.equal(dlg.querySelector('.fc-import-split-select').value, 'single');
+    assert.ok(![...dlg.querySelector('.fc-import-split-select').options].some(o => o.value === 'titles'));
+  } finally { h.dispose(); }
+});
+
+test('direct import: two files offer One deck per file (default) and Merge into one deck, never a size default', async () => {
+  const h = await setup();
+  const chooseImport = files => {
+    const input = h.app.querySelector('.fc-import-file-input');
+    Object.defineProperty(input, 'files', { configurable: true, value: files });
+    input.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
+  };
+  const md = (title, count, prefix) => [`# ${title}`, ...Array.from({ length: count }, (_, i) => `### C${i}\n**Question:** ${prefix}Q${i}?\n**Answer:** ${prefix}A${i}.\n---`)].join('\n');
+  try {
+    chooseImport([new File([md('Big', 100, 'x')], 'big.md', { type: 'text/markdown' }), new File([md('Small', 3, 'y')], 'small.md', { type: 'text/markdown' })]);
+    await flush();
+    const dlg = document.querySelector('[role=dialog]');
+    const select = dlg.querySelector('.fc-import-split-select');
+    assert.equal(select.value, 'files');
+    const labels = Object.fromEntries([...select.options].map(o => [o.value, o.textContent]));
+    assert.equal(labels.files, 'One deck per file');
+    assert.equal(labels.single, 'Merge into one deck');
+    const previews = () => [...dlg.querySelectorAll('.fc-import-preview-item')].map(n => n.textContent);
+    assert.deepEqual(previews(), ['Big · 100 cards', 'Small · 3 cards']);
+    for (const opt of select.options) { opt.removeAttribute('selected'); opt.selected = false; }
+    const merge = [...select.options].find(o => o.value === 'single'); merge.setAttribute('selected', ''); merge.selected = true;
+    select.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
+    assert.deepEqual(previews(), ['Big · 103 cards']);
+    assert.equal(dlg.querySelector('.fc-import-deck-name-field').hidden, false);
   } finally { h.dispose(); }
 });

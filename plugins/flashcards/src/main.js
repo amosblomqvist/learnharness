@@ -13,6 +13,7 @@ import {
   validateImportFilesMeta,
   parseImportFile,
   defaultSplitMode,
+  hasMultipleTitleSections,
   planImportDecks,
   utf8ByteLength,
 } from './direct-import.cjs';
@@ -573,6 +574,7 @@ export function activate(ctx) {
   function openImportPreview(parsedFiles, parentSignal, onImported) {
     const initialMode = defaultSplitMode(parsedFiles);
     const hasHeadingSections = parsedFiles.some(f => f.hasHeadingSections);
+    const hasTitleSections = hasMultipleTitleSections(parsedFiles);
     const hasExplicitDecks = parsedFiles.some(f => f.hasExplicitDecks);
     const hasMultiFiles = parsedFiles.filter(f => f.cards.length > 0).length >= 2;
     const initialFolder = parsedFiles.find(f => f.folder)?.folder || '';
@@ -597,12 +599,17 @@ export function activate(ctx) {
         opt.value = value;
         splitSelect.append(opt);
       };
-      addOption('single', 'Single deck');
       if (hasMultiFiles) {
         addOption('files', 'One deck per file');
+        addOption('single', 'Merge into one deck');
+      } else {
+        addOption('single', 'Single deck');
       }
       for (const size of SPLIT_SIZE_OPTIONS) {
         addOption(`size:${size}`, `Max ${size} cards per deck (balanced)`);
+      }
+      if (hasTitleSections) {
+        addOption('titles', 'By # titles (manual author sections)');
       }
       if (hasHeadingSections) {
         addOption('headings', 'By ## headings (manual)');
