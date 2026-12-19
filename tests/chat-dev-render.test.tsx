@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { renderToString } from "react-dom/server";
+import { parseHTML } from "linkedom";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
 import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime.js";
 import { Chat } from "../components/chat.tsx";
@@ -225,6 +226,22 @@ describe("chat server render (React development build)", () => {
 		const html = renderChat([prose("intro", "fixture prose before"), user, prose("lesson", "fixture prose after"), ...question("q1"), ...question("q2")]);
 		assert.deepEqual(stepsInOrder(html), ["fixture prose before", "transcript-prose-rule", "user-message", "fixture prose after", "transcript-prose-rule", "answered-card", "answered-card"]);
 		assert.deepEqual(stepsInOrder(renderChat([prose("intro", "fixture prose before"), user, cut])), ["fixture prose before", "compaction-cut-divider", "user-message", "compaction-divider"]);
+	});
+
+	it("places saved reading thinking in the learner run and keeps answer thinking in the native card", () => {
+		const learner = { id: "learner", role: "user", timestamp: 1, content: "Keep going." } as const;
+		const question = assistant("question", [{ type: "toolCall", id: "call", name: "ask_user_question", arguments: { question: "Why?" } }], "toolUse");
+		const answer = newAnswerResult("call", "ask_user_question", { kind: "ask", questionText: "Why?", text: "My answer", readingThinking: "My reading thought", thinking: "My answer thought", answers: [], dontKnow: false, answeredAt: "fixture" });
+		const { document } = parseHTML(renderChat([learner, question, answer]));
+		const reading = document.querySelector('[data-testid="reading-thinking-block"]')!;
+		assert.match(reading.textContent, /My reading thought/);
+		assert.equal(reading.querySelector("button")?.getAttribute("aria-expanded"), "true");
+		assert.equal(reading.previousElementSibling?.className, "lh-transcript-space", "another learner entry starts a compact seam");
+		assert.equal(reading.nextElementSibling?.className, "lh-transcript-space lh-transcript-space-change");
+		const card = document.querySelector('[data-testid="answered-card"]')!;
+		assert.equal(reading.nextElementSibling?.nextElementSibling, card.parentElement);
+		assert.match(card.querySelector('[data-testid="your-thinking"]')?.textContent ?? "", /My answer thought/);
+		assert.ok(card.parentElement?.querySelector('[data-side-segment-id="question"]'), "the card, not the reading row, owns the segment action");
 	});
 
 	it("keeps a READ between thinking disclosures even across provider steps", () => {

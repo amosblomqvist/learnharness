@@ -81,6 +81,34 @@ async function request(base, endpoint, method = "GET", body, headers = {}) {
 	return [response, result];
 }
 
+async function wheelTranscriptPadding(page, deltaY, label) {
+	const margin = await page.$eval(columnSelector, node => {
+		const column = node.getBoundingClientRect();
+		const viewport = node.parentElement.parentElement.getBoundingClientRect();
+		const x = Math.round(column.left + 18);
+		const top = Math.ceil(Math.max(0, column.top, viewport.top));
+		const bottom = Math.min(innerHeight, column.bottom, viewport.bottom);
+		// The dock can overlap the scroll viewport. Aim at the actual
+		// transcript padding, clear of the dock and nested scrollers.
+		const coveredBy = new Set();
+		for (let y = top + 8; y < bottom - 8; y += 8) {
+			const hit = document.elementFromPoint(x, y);
+			if (hit === node) return { x, y };
+			coveredBy.add(hit?.outerHTML.split(">")[0] ?? "outside viewport");
+		}
+		return { x, top, bottom, coveredBy: [...coveredBy] };
+	});
+	assert.ok("y" in margin, `${label} has no exposed transcript padding for the wheel: ${JSON.stringify(margin)}`);
+	await page.mouse.move(margin.x, margin.y);
+	const covering = await page.$eval(columnSelector, (node, { x, y }) => {
+		const hit = document.elementFromPoint(x, y);
+		return hit === node ? null : hit?.outerHTML.split(">")[0] ?? "outside viewport";
+	}, margin);
+	assert.equal(covering, null, `${label} wheel targets the transcript padding`);
+	await page.mouse.wheel({ deltaY });
+	return margin;
+}
+
 async function startTrace(page) {
 	return page.evaluate(({ columnSelector, spacerSelector }) => {
 		const column = document.querySelector(columnSelector);
@@ -332,7 +360,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				}
 			});
 		}
-		await t.test("transcript spacing preserves tool runs, matches divider heights, and floats the side action", async () => {
+		await t.test("reading size scales transcript gaps without moving side actions off their entries", async child => {
 			const id = "chat_transcript_rhythm";
 			const step = (id, names) => [assistant(id, names.map(name => ({ type: "toolCall", id: `c_call_${name}`, name, arguments: {} })), "toolUse"),
 				...names.map(name => ({ id: `result_${name}`, role: "toolResult", toolName: name, toolCallId: `c_call_${name}`,
@@ -445,6 +473,9 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					const rows = ['[data-learner-passage]', ...["ls", "find", "read", "grep"].map(name => `[data-tool="${name}"]`), source("lesson"), source("output")].map(rect);
 					const prelude = rect(source("prelude"));
 					const rail = column.querySelector('[data-side-segment-id="prelude"]').closest('.lh-transcript-action-rail');
+					const railBox = rail.getBoundingClientRect();
+					const scroller = column.parentElement.parentElement;
+					const nativeGutter = (scroller.offsetWidth - scroller.clientWidth) / 2;
 					const side = (rail.querySelector('[data-transcript-action-trigger]') ?? rail.querySelector('[data-side-segment-id]')).getBoundingClientRect();
 					const ruleBox = rect(rule);
 					const line = rect(`${rule} [data-slot="separator"]`);
@@ -455,25 +486,44 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 						dividerHeights: [ruleBox.height, rect('[data-testid="phase-divider-plan"]').height, rect('[data-testid="compaction-cut-divider"]').height],
 						centerOffset: line.top + line.height / 2 - (ruleBox.top + ruleBox.height / 2),
 						ruleEdges: [ruleBox.top - prelude.bottom, rows[0].top - ruleBox.bottom],
-						side: { inset: side.left - prelude.right, center: (side.top + side.bottom - prelude.top - prelude.bottom) / 2, width: side.width, railHeight: rail.getBoundingClientRect().height, passageHeight: prelude.height },
+						side: { inset: side.left - prelude.right, bottomOffset: side.bottom - prelude.bottom, width: side.width,
+							railWidth: railBox.width, railHeight: railBox.height, passageHeight: prelude.height, nativeGutter,
+							horizontalOverflow: scroller.scrollWidth - scroller.clientWidth },
 					};
 				});
 				const verify = geometry => {
-					const near = (a, b) => assert.ok(Math.abs(a - b) <= 0.5, JSON.stringify(geometry));
+					const near = (a, b, tolerance = 0.05) => assert.ok(Math.abs(a - b) <= tolerance, `${a} vs ${b}: ${JSON.stringify(geometry)}`);
 					assert.equal(geometry.rules, 1, "only the prose-to-learner transition uses a plain rule");
 					const [toTools, ...withinTools] = geometry.gaps.slice(0, 4);
 					near(toTools, geometry.lineHeight);
-					withinTools.forEach(gap => near(gap, 12));
-					near(geometry.gaps[4], geometry.lineHeight); // tools → prose has only air
-					near(geometry.gaps[5], 12); // adjoining prose reads as one passage
-					geometry.dividerHeights.forEach(height => near(height, 2 * geometry.lineHeight));
+					withinTools.forEach(gap => near(gap, 0.5 * toTools));
+					near(geometry.gaps[4], toTools); // tools → prose has only air
+					near(geometry.gaps[5], 0.5 * toTools); // adjoining prose reads as one passage
+					geometry.dividerHeights.forEach(height => near(height, 3 * toTools));
 					geometry.ruleEdges.forEach(delta => near(delta, 0));
 					near(geometry.centerOffset, 0);
-					near(geometry.side.inset, 6);
-					near(geometry.side.center, 0);
-					near(geometry.side.width, 24);
-					near(geometry.side.railHeight, geometry.side.passageHeight);
+					const { nativeGutter, railWidth, width: hitWidth, inset } = geometry.side;
+					near(inset + hitWidth / 2, Math.min((railWidth + nativeGutter) / 2, railWidth - hitWidth / 2), 0.5);
+					assert.equal(geometry.side.horizontalOverflow, 0, "the alignment does not create transcript-wide horizontal overflow");
+					near(geometry.side.bottomOffset, 0, 0.5);
+					near(geometry.side.width, 24, 0.5);
+					near(geometry.side.railHeight, geometry.side.passageHeight, 0.5);
 				};
+				const initial = await measure();
+				verify(initial);
+				assert.equal(initial.lineHeight, 24);
+				assert.deepEqual(initial.gaps, [24, 12, 12, 12, 24, 12]);
+				assert.deepEqual(initial.dividerHeights, [72, 72, 72]);
+				for (const proseFontSize of [12, 16, 19, 21, 24]) {
+					await request(base, "/api/settings/appearance", "PUT", { proseFontSize });
+					await openFixture(id);
+					const measured = await measure();
+					assert.equal(measured.lineHeight, proseFontSize * 1.5);
+					verify(measured);
+					child.diagnostic(`Reading ${proseFontSize}px: ${measured.gaps[0]}px gap / ${measured.dividerHeights[0]}px divider / ${measured.gaps[1]}px compact`);
+				}
+				await request(base, "/api/settings/appearance", "PUT", {});
+				await openFixture(id);
 				verify(await measure());
 				await page.addStyleTag({ content: ':root { --lh-prose-size: 20px !important; }' });
 				verify(await measure());
@@ -481,6 +531,10 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await page.$eval(columnSelector, column => { column.parentElement.parentElement.scrollTop = 0; });
 				const sideButton = '[data-side-segment-id="prelude"]';
 				const beforeSibling = await measure();
+				const { inset, railWidth, width: hitWidth, nativeGutter } = beforeSibling.side;
+				assert.equal(hitWidth, 24);
+				assert.equal(inset, Math.min((railWidth + nativeGutter - hitWidth) / 2, railWidth - hitWidth), "the compact button moves toward center but never into the scrollbar");
+				assert.equal(beforeSibling.side.horizontalOverflow, 0);
 				const transition = await page.$eval(sideButton, node => getComputedStyle(node).transitionProperty);
 				assert.doesNotMatch(transition, /\b(all|visibility)\b/, "a hidden original does not transition visibility");
 				const trigger = actionTrigger(sideButton);
@@ -583,14 +637,16 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					await page.waitForSelector('[data-testid="side-thread-popover"]');
 				}
 
+				await request(base, "/api/settings/appearance", "PUT", { proseFontSize: 12 });
 				await openFixture(minReadingId);
-				await page.addStyleTag({ content: ':root { --lh-prose-size: 12px !important; }' });
 				const previousSide = '[data-side-segment-id="answered"]', shortSide = '[data-side-segment-id="short"]';
 				await page.waitForSelector(shortSide, { visible: true });
 				assert.ok(await page.$eval(previousSide, node => !!node.closest('.lh-transcript-action-entry').querySelector('[data-testid="answered-card"]')), "without prose the answered card owns the rail");
 				const prior = await rect(previousSide);
 				const short = await rect(shortSide);
-				assert.equal(await page.$eval('[data-source-message-id="short"]', node => node.getBoundingClientRect().height), 18);
+				const shortRow = await rect('[data-source-message-id="short"]');
+				assert.equal(shortRow.height, 18);
+				assert.ok(Math.abs(short.bottom - shortRow.bottom) <= 0.5, "a short entry's lone action aligns to its bottom");
 				await insertAction(shortSide);
 				await page.waitForSelector(actionTrigger(shortSide), { visible: true });
 				assert.deepEqual(await rect(actionTrigger(shortSide)), short);
@@ -603,6 +659,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await pickMenuItem(shortSide, "Read explanation aloud");
 				await assertSpeakerRan();
 
+				await request(base, "/api/settings/appearance", "PUT", {});
 				await openFixture(tallId);
 				const tallSide = '[data-side-segment-id="tall"]';
 				await page.waitForSelector(tallSide, { visible: true });
@@ -615,10 +672,34 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				assert.equal(middle.x, bottom.x);
 				assert.equal(top.bottom, middle.top);
 				assert.equal(middle.bottom, bottom.top);
-				assert.ok(Math.abs((top.top + bottom.bottom - beforeTall.top - beforeTall.bottom) / 2) <= 0.5, "the full stack is centered in its entry");
+				assert.ok(Math.abs(bottom.bottom - beforeTall.bottom) <= 0.5, "the full stack ends at the bottom of its entry");
 				assert.deepEqual(await rect(tallRow), beforeTall);
 				assert.equal(await page.$(actionTrigger(tallSide)), null);
-				await page.click(speaker);
+				// The pending dock overlaps this viewport. Exercise real scroll
+				// from the start of the passage and expose the stack before clicking.
+				const waitForTallScroll = atTop => page.waitForFunction((selector, atTop) => {
+					const scroll = document.querySelector(selector).parentElement.parentElement;
+					const max = scroll.scrollHeight - scroll.clientHeight;
+					return max > 0 && (atTop ? scroll.scrollTop === 0 : max - scroll.scrollTop <= 2);
+				}, { timeout: 5000 }, columnSelector, atTop);
+				const speakerHit = () => page.$eval(speaker, (node, column) => {
+					const { left, top, width, height } = node.getBoundingClientRect();
+					const x = left + width / 2, y = top + height / 2;
+					const hit = document.elementFromPoint(x, y);
+					const scroll = document.querySelector(column).parentElement.parentElement;
+					return { x, y, scrollTop: scroll.scrollTop, maxScroll: scroll.scrollHeight - scroll.clientHeight,
+						blockedBy: node.contains(hit) ? null : hit?.outerHTML.split(">")[0] ?? "outside viewport",
+						inDock: !!hit?.closest("[data-dock-viewport]") };
+				}, columnSelector);
+				await waitForTallScroll(false);
+				await wheelTranscriptPadding(page, -50000, "tall rail fixture");
+				await waitForTallScroll(true);
+				child.diagnostic(`tall rail at transcript top: ${JSON.stringify(await speakerHit())}`);
+				await wheelTranscriptPadding(page, 50000, "tall rail fixture");
+				await waitForTallScroll(false);
+				const exposed = await speakerHit();
+				assert.equal(exposed.blockedBy, null, `the speaker is reachable after scrolling: ${JSON.stringify(exposed)}`);
+				await page.mouse.click(exposed.x, exposed.y);
 				await assertSpeakerRan();
 				await page.$eval(speaker, node => node.remove());
 				await expectFocus(copy);
@@ -642,6 +723,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 						close() {}
 					};
 				}, id);
+				await request(base, "/api/settings/appearance", "PUT", { proseFontSize: 20 });
 				assert.equal((await page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }))?.status(), 200);
 				await page.evaluate(() => document.fonts.ready.then(() => undefined));
 				await page.waitForFunction(() => window.fixtureSessionEvents);
@@ -659,6 +741,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				});
 				const before = await measure();
 				assert.equal(before.count, 1);
+				assert.equal(before.height, 90, "the live seam uses three reading lines");
 				assert.ok(Math.abs(before.top) <= 0.5, "the rule follows prose, not the live plan trace");
 				assert.ok(await page.$('[data-tool="plan_init"]'));
 				await emit({ type: "message_end", message: pair });
@@ -666,7 +749,10 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await page.waitForSelector('[data-tool="plan_init"]', { hidden: true });
 				assert.ok(await page.$('[data-tool="read"]'));
 				assert.deepEqual(await measure(), before, "settling the live-only sibling must not move or duplicate the divider");
-			} finally { await page.close(); }
+			} finally {
+				await page.close();
+				await request(base, "/api/settings/appearance", "PUT", {});
+			}
 		});
 		await t.test("transcript disclosures share their hover and rotation without changing keyboard activation", async () => {
 			const id = "chat_transcript_disclosures";
@@ -844,6 +930,183 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				assert.equal(submits, 0, "focused disclosures must not submit the valid answer");
 			} finally { await page.close(); }
 		});
+		await t.test("saved reading thoughts are learner entries before native and plugin question cards", async () => {
+			const id = "chat_saved_reading_thoughts";
+			const at = new Date().toISOString();
+			const occurrence = { messageId: "plugin-check", contentIndex: 0, toolCallId: "plugin-call", toolName: "fixture_question" };
+			const input = { question: "Why does order matter here?", payload: {}, type: "check", nodeId: "node" };
+			const identity = { pluginId: "fixture", typeId: "check", questionId: "plugin-question", contractVersion: 1 };
+			const posed = { ...identity, protocolVersion: 1, label: "Fixture check", variant: "teach", occurrence, input,
+				questionSchema: { type: "object" }, answerSchema: { type: "string" }, showThinking: true, requiresAnswerRefinement: false };
+			const messages = [user("before", "Try two examples."), reply("native-lesson", 1), quiz, {
+				id: "native-result", role: "toolResult", toolName: "quiz", toolCallId: "q1", isError: false, timestamp: 3, content: [{ type: "text", text: "Yes" }],
+				details: { kind: "quiz", questionText: quiz.content[0].arguments.question, text: "Yes", answers: [], dontKnow: false,
+					readingThinking: "Native reading thought", thinking: "Native answer thought", answeredAt: at },
+			}, reply("plugin-lesson", 1), {
+				...assistant(occurrence.messageId, [{ type: "toolCall", id: occurrence.toolCallId, name: occurrence.toolName, arguments: input }], "toolUse"),
+				lhQuestions: { 0: posed },
+			}, {
+				id: "plugin-result", role: "toolResult", toolName: occurrence.toolName, toolCallId: occurrence.toolCallId, isError: false, timestamp: 4,
+				content: [{ type: "text", text: "A plugin answer" }], lhQuestionOccurrence: occurrence,
+				details: { ...identity, kind: "plugin-question", answer: "A plugin answer", readingThinking: "Plugin reading thought", thinking: "Plugin answer thought", answeredAt: at },
+			}];
+			await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Saved reading thoughts", createdAt: at, updatedAt: at, messages }));
+			const page = await browser.newPage();
+			try {
+				await page.setRequestInterception(true);
+				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+				for (const [proseFontSize, theme, width] of [[12, "default", 640], [16, "default", 1360], [20, "ivory", 640]]) {
+					await request(base, "/api/settings/appearance", "PUT", { proseFontSize, theme, expandByDefault: { userThinking: true } });
+					await page.setViewport({ width, height: 1100 });
+					assert.equal((await page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }))?.status(), 200);
+					await page.waitForFunction(font => getComputedStyle(document.documentElement).getPropertyValue("--lh-prose-size").trim() === font, { timeout: 5000 }, `${proseFontSize}px`);
+					const rows = await page.evaluate(async () => {
+						await document.fonts.ready;
+						return Promise.all(Array.from(document.querySelectorAll('[data-testid="reading-thinking-block"]'), async reading => {
+							const divider = reading.previousElementSibling;
+							const spacer = reading.nextElementSibling;
+							const card = spacer?.nextElementSibling?.querySelector('[data-testid="answered-card"], [data-testid="plugin-question-answered"]');
+							if (!divider || !card) return null;
+							await Promise.allSettled([reading, card].flatMap(node => node.getAnimations().map(anim => anim.finished)));
+							return { card: card.dataset.testid, reading: reading.textContent, inCard: card.querySelector('[data-testid="your-thinking"]')?.textContent,
+								seam: spacer.className, divider: divider.getAttribute("data-testid"), dividerHeight: divider.getBoundingClientRect().height,
+								gap: card.getBoundingClientRect().top - reading.getBoundingClientRect().bottom };
+						}));
+					});
+					assert.equal(rows.length, 2);
+					for (const [i, [card, kind]] of [["answered-card", "Native"], ["plugin-question-answered", "Plugin"]].entries()) {
+						const row = rows[i];
+						assert.ok(row, `${kind} reading and card have separate transcript entries`);
+						assert.equal(row.card, card);
+						assert.equal(row.seam, "lh-transcript-space lh-transcript-space-change");
+						assert.equal(row.divider, "transcript-prose-rule", "the prose rule precedes the reading entry, not its check card");
+						assert.match(row.reading, new RegExp(`${kind} reading thought`));
+						assert.match(row.inCard, new RegExp(`${kind} answer thought`));
+						const expected = proseFontSize * 1.5;
+						assert.ok(Math.abs(row.gap - expected) <= 0.1, `${kind}: ${row.gap} vs ${expected}`);
+						assert.ok(Math.abs(row.dividerHeight - 3 * expected) <= 0.1, `${kind}: ${row.dividerHeight} vs ${3 * expected}`);
+					}
+				}
+			} finally { await page.close(); }
+		});
+		await t.test("narrow transcript wraps long words and scrolls wide math, code, and tables locally", async () => {
+			const id = "chat_narrow_wrapping";
+			const word = "sampletoken".repeat(32);
+			const tableWords = ["thermodynamics", "electrochemistry", "crystallographic", "bioluminescence"];
+			const table = `| First | Second | Third | Fourth |\n|---|---|---|---|\n| ${tableWords.join(" | ")} |`;
+			const label = String.raw`\text{${"a long synthetic diagram label ".repeat(4).trim()}}`;
+			const brace = String.raw`\overbrace{${label}}^{t}`;
+			const findFormula = String.raw`a = \overbrace{\text{findstart ${"sample diagram label ".repeat(6)} findending}}^{n} + b`;
+			const text = [`A sample token:\n\n${word}`, `A small formula ($x+y$), stays with the text.`, `A bare formula $x = ${label} + y$ follows.`,
+				`A formula with punctuation ($w = ${brace} + z$), follows.`, `> [!NOTE]\n> A callout with $r = ${brace} + s$ as an example.`, `$$\nw = ${brace} + z\n$$`,
+				`Find either end of this formula (**$${findFormula}$**), using Session Find.`,
+				`\`\`\`js\n  const sample = "${word}";\n\`\`\``, table, prose(12)].join("\n\n");
+			const at = new Date().toISOString();
+			const option = `The example $u = ${label} + v$ is long.`;
+			const messages = [user("before", word), assistant("lesson", [{ type: "text", text }]), quiz, {
+				id: "answered", role: "toolResult", toolName: "quiz", toolCallId: "q1", isError: false, timestamp: 3, content: [{ type: "text", text: "Yes" }],
+				details: { kind: "quiz", questionText: quiz.content[0].arguments.question, options: [{ index: 1, label: option }], answers: [1], dontKnow: false, correct: true, answeredAt: at },
+			}];
+			await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Synthetic narrow content", createdAt: at, updatedAt: at, messages }));
+			const page = await browser.newPage();
+			try {
+				await page.setRequestInterception(true);
+				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+				await request(base, "/api/settings/appearance", "PUT", {});
+				await page.setViewport({ width: 640, height: 1100 });
+				assert.equal((await page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }))?.status(), 200);
+				await page.waitForFunction(() => document.querySelector('aside.sidebar-motion[aria-hidden="false"]')?.getBoundingClientRect().width >= 288, { timeout: 5000 });
+				const sizes = await page.$eval(columnSelector, async (column, word) => {
+					await document.fonts.ready;
+					const scroller = column.parentElement.parentElement;
+					const learner = column.querySelector('[data-learner-passage] .lh-prose');
+					const tutor = [...column.querySelectorAll('[data-source-message-id="lesson"] p')].find(p => p.textContent === word);
+					const fits = text => {
+						const bounds = text.getBoundingClientRect();
+						const content = document.createRange();
+						content.selectNodeContents(text);
+						const lines = [...content.getClientRects()];
+						return lines.length > 1 && lines.every(rect => rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1);
+					};
+					const local = target => {
+						for (let p = target; p && p !== column; p = p.parentElement) {
+							if (p.scrollWidth <= p.clientWidth || !/^(auto|scroll)$/.test(getComputedStyle(p).overflowX)) continue;
+							p.scrollLeft = p.scrollWidth;
+							const moved = p.scrollLeft > 0;
+							p.scrollLeft = 0;
+							return moved;
+						}
+						return false;
+					};
+					const p = start => [...column.querySelectorAll('p')].find(node => node.textContent.startsWith(start));
+					const table = column.querySelector('[data-streamdown="table"]');
+					const tableWordLines = [...table.querySelectorAll('td')].map(cell => {
+						const range = document.createRange();
+						range.selectNodeContents(cell);
+						return range.getClientRects().length;
+					});
+					return { learnerWraps: fits(learner), tutorWraps: fits(tutor), codeScrolls: local(column.querySelector('[data-streamdown="code-block"] code')),
+						tableScrolls: local(table), tableWordLines, shortMathScrolls: local(p('A small formula').querySelector('.katex')),
+						bareMathScrolls: local(p('A bare formula').querySelector('.katex')), wrappedMathScrolls: local(p('A formula with punctuation').querySelector('.katex')),
+						displayMathScrolls: local(column.querySelector('.katex-display .katex')), calloutMathScrolls: local(column.querySelector('[data-testid="md-callout"] .katex')),
+						optionMathScrolls: local(column.querySelector('[data-answered-option-label] .katex')),
+						excess: [document.documentElement, scroller.closest('[role="log"]'), scroller].map(el => el.scrollWidth - el.clientWidth) };
+				}, word);
+				assert.deepEqual(sizes, { learnerWraps: true, tutorWraps: true, codeScrolls: true, tableScrolls: true, tableWordLines: [1, 1, 1, 1], shortMathScrolls: false, bareMathScrolls: true,
+					wrappedMathScrolls: true, displayMathScrolls: true, calloutMathScrolls: true, optionMathScrolls: true, excess: [0, 0, 0] });
+
+				await page.evaluate(() => window.dispatchEvent(new Event('lh:kbd-find')));
+				const find = page.locator('[aria-label="Find in session"]');
+				const ensureVisible = async word => {
+					await find.fill(word);
+					await page.waitForFunction(query => [...(CSS.highlights.get('lh-session-find-active') ?? [])][0]?.toString() === query, { timeout: 5000 }, word);
+					const result = await page.$eval(columnSelector, column => {
+						const range = [...CSS.highlights.get('lh-session-find-active')][0];
+						const local = range.startContainer.parentElement.closest('.lh-nobreak');
+						const box = local.getBoundingClientRect();
+						const rect = range.getBoundingClientRect();
+						return { localX: local.scrollLeft, transcriptX: column.parentElement.parentElement.scrollLeft,
+							visible: rect.left >= box.left - 1 && rect.right <= box.right + 1 };
+					});
+					assert.equal(result.transcriptX, 0, "Find never moves the transcript sideways");
+					assert.ok(result.visible, `the active ${word} highlight is inside the formula's scrollport`);
+					return result.localX;
+				};
+				const far = await ensureVisible('findending');
+				assert.ok(far > 0);
+				assert.ok(await ensureVisible('findstart') < far, "a hit on the other end scrolls the formula back");
+
+				// Citation also passes a Range to session navigation, but doesn't
+				// opt into changing the learner's reading position within math.
+				await page.evaluate(() => {
+					const range = [...CSS.highlights.get('lh-session-find-active')][0];
+					document.querySelector('[aria-label="Close Find"]').click();
+					window.getSelection().removeAllRanges();
+					window.getSelection().addRange(range);
+				});
+				await page.locator('[data-testid="selection-toolbar"] button[aria-label="Cite selection in your input"]').setTimeout(5000).click();
+				const comment = '[data-testid="citation-comment-popover"] [aria-label="Comment on selected text"]';
+				await page.waitForSelector(comment, { visible: true });
+				await page.focus(comment);
+				await page.keyboard.press('Enter');
+				const citation = '[data-testid="citation-chip"] button[aria-label^="View cited tutor text:"]';
+				await page.waitForSelector(citation, { visible: true });
+				const position = (prepare = false) => page.$eval(columnSelector, (column, prepare) => {
+					const scroller = column.parentElement.parentElement;
+					const math = [...column.querySelectorAll('.lh-nobreak')].find(node => node.textContent.includes('findstart'));
+					if (prepare) { math.scrollLeft = math.scrollWidth; scroller.scrollTop = scroller.scrollHeight; }
+					return { formulaX: math.scrollLeft, transcriptX: scroller.scrollLeft, transcriptY: scroller.scrollTop };
+				}, prepare);
+				const citationBefore = await position(true);
+				assert.ok(citationBefore.formulaX > far);
+				await page.click(citation);
+				await page.waitForFunction(() => CSS.highlights.get('lh-citation')?.size > 0, { timeout: 5000 });
+				const citationAfter = await position();
+				assert.equal(citationAfter.formulaX, citationBefore.formulaX, 'Go to source preserves the formula scroll position');
+				assert.equal(citationAfter.transcriptX, 0);
+				assert.ok(citationAfter.transcriptY < citationBefore.transcriptY, `Go to source still jumps vertically (${citationBefore.transcriptY} → ${citationAfter.transcriptY})`);
+			} finally { await page.close(); }
+		});
 		await t.test("transcript surfaces keep their own space, scroll, and readable quiet ink", async child => {
 			const id = "chat_transcript_surfaces";
 			const smallInput = { path: "diagram.md" };
@@ -903,11 +1166,12 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					assert.equal((await page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }))?.status(), 200);
 					await page.evaluate(() => document.fonts.ready.then(() => undefined));
 					await page.waitForSelector(thinking, { visible: true });
+					// This fixture uses the browser's default open sidebar. Its
+					// server-rendered closed shell is not the settled layout.
 					await page.waitForFunction(() => {
-						const sidebar = document.querySelector("aside.sidebar-motion");
-						const width = sidebar.getBoundingClientRect().width;
-						return sidebar.getAttribute("aria-hidden") === "true" ? width < 0.1 : width >= 288;
-					});
+						const sidebar = document.querySelector('aside.sidebar-motion[aria-hidden="false"]');
+						return sidebar?.getBoundingClientRect().width >= 288;
+					}, { timeout: 5000 });
 					// The previous test exercises real pointer and keyboard activation.
 					// Open these disclosures directly for layout and payload checks.
 					await page.evaluate(async selectors => {
@@ -957,14 +1221,16 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 							const scroll = document.querySelector(selector).parentElement.parentElement;
 							return scroll.scrollTop > 100 && scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop <= 2;
 						}, { timeout: 5000 }, columnSelector);
-						const margin = await page.$eval(columnSelector, node => {
-							const column = node.getBoundingClientRect();
-							const viewport = node.parentElement.parentElement.getBoundingClientRect();
-							return { x: column.left + 18, y: viewport.top + viewport.height / 2 };
-						});
-						await page.mouse.move(margin.x, margin.y);
-						await page.mouse.wheel({ deltaY: -50000 });
-						await page.waitForFunction(selector => document.querySelector(selector).parentElement.parentElement.scrollTop === 0 && !!document.querySelector('[aria-label="Scroll to bottom"]'), { timeout: 5000 }, columnSelector);
+						const margin = await wheelTranscriptPadding(page, -50000, `${theme}/${width}`);
+						try {
+							await page.waitForFunction(selector => document.querySelector(selector).parentElement.parentElement.scrollTop === 0 && !!document.querySelector('[aria-label="Scroll to bottom"]'), { timeout: 5000 }, columnSelector);
+						} catch (error) {
+							const state = await page.evaluate(({ selector, x, y }) => {
+								const scroll = document.querySelector(selector).parentElement.parentElement;
+								return { top: scroll.scrollTop, total: scroll.scrollHeight, height: scroll.clientHeight, hit: document.elementFromPoint(x, y)?.outerHTML.split(">")[0] };
+							}, { selector: columnSelector, ...margin });
+							throw new Error(`${theme}/${width} did not wheel to top: ${JSON.stringify(state)}`, { cause: error });
+						}
 						await thumbOpacity(input, 0);
 						await thumbOpacity(output, 0);
 						for (const [panel, other] of [[input, output], [output, input]]) {
@@ -1015,20 +1281,28 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 						const dockBlock = viewport.parentElement.parentElement.getBoundingClientRect();
 						const shell = viewport.querySelector('[data-attachment-composer]').getBoundingClientRect();
 						const rootSize = parseFloat(getComputedStyle(document.documentElement).fontSize);
-						return { left: prose.left - box.left, right: box.right - prose.right, prose: prose.width, rootSize,
+						return { left: prose.left - box.left, right: box.right - prose.right, prose: prose.width, rootSize, paneWidth: box.width,
 							column: column.getBoundingClientRect().width, available: column.parentElement.getBoundingClientRect().width,
 							dock: dock.width, dockAvailable: dockBlock.width, dockLeft: shell.left - dock.left, dockRight: dock.right - shell.right,
+							shellLeft: shell.left - box.left, shellRight: box.right - shell.right,
 							gap: card.top - reading.bottom, gutters: scroller.offsetWidth - scroller.clientWidth, gutterRule: getComputedStyle(scroller).scrollbarGutter };
 					}, { columnSelector, lesson });
-					near(geometry.gap, 8, "saved reading thoughts are separated from their quiz card");
+					near(geometry.gap, 24, "at default settings saved reading thoughts use a one-line gap before their quiz card");
 					near(geometry.left, geometry.right, "visible prose is centered including the native gutter");
-					const capBox = cap ? (cap - 2) * geometry.rootSize + 72 : Infinity;
+					const narrow = geometry.paneWidth <= 46 * geometry.rootSize;
+					const rail = narrow ? 28 : 36;
+					const capBox = cap ? (cap - 2) * geometry.rootSize + 2 * rail : Infinity;
 					near(geometry.column, Math.min(geometry.available, capBox), cap ? "capped box includes its padding up to available width" : "unset cap leaves the box full width");
-					near(geometry.prose, geometry.column - 72, "usable prose width excludes the two 36px side pads");
-					if (geometry.available <= capBox) near(geometry.left, 36 + geometry.gutters / 2, "full-width prose includes symmetric native and action space");
+					near(geometry.prose, geometry.column - 2 * rail, "usable prose width excludes the two side pads");
+					if (geometry.available <= capBox) near(geometry.left, rail + geometry.gutters / 2, "full-width prose includes symmetric native and action space");
 					near(geometry.dock, Math.min(geometry.dockAvailable, 46 * geometry.rootSize), "composer dock has its own 46rem limit even when the transcript width changes");
-					near(geometry.dockLeft, 16, "composer shell keeps the dock's left inset");
-					near(geometry.dockRight, 16, "composer shell keeps the dock's right inset");
+					near(geometry.dockLeft, narrow ? rail : 16, "composer shell uses the current layout's inset");
+					near(geometry.dockRight, geometry.dockLeft, "the dock shell has symmetrical padding");
+					near(geometry.shellLeft, geometry.shellRight, "composer is centered in the chat pane, including native gutters");
+					if (narrow) {
+						near(geometry.shellLeft, geometry.left, "composer and transcript left edges match");
+						near(geometry.shellRight, geometry.right, "composer and transcript right edges match");
+					}
 					assert.equal(geometry.gutterRule, "stable both-edges");
 
 					const ink = await page.evaluate(({ thinking, note, input, read }) => {

@@ -145,19 +145,8 @@ function AnsweredQuestion({ answer: savedAnswer, input, toolCallId }: AnsweredCa
 	const freeForm = !isQuiz && !askInput?.options?.length && !answer.options?.length && !answer.other;
 
 	return (
-		<>
-		{/* The reading channel LIFTED (owner round, 2026-10-05): thoughts
-		    captured while reading are chronologically PRIOR to the question —
-		    rendered as its own user-side block ABOVE the card, the unified
-		    ThinkingBlock, instead of an inset inside the answer. Same muted
-		    rail as before; the label is now plain "Your thinking". */}
-		{(answer.readingThinking || answer.images?.readingThinking?.length) && (
-			<ThinkingBlock testId="reading-thinking-block" label="YOUR THINKING" text={answer.readingThinking ?? ""} images={answer.images?.readingThinking} className="mb-2" />
-		)}
-		{/* [&>*:last-child]:mb-0 (owner round, 2026-10-07): on ask cards the
-		    thinking row is the last child — its my-3 stacked with the card's
-		    p-4 into a 28px void below (12px above); the card's own padding is
-		    the bottom rhythm when a row ends the card. */}
+		// The card's own padding is the bottom rhythm when the in-card
+		// answer thinking row is its last child (owner, 2026-10-07).
 		<div
 			ref={cardRef}
 			className={`${QUESTION_TRANSCRIPT_CARD} p-4 [&>*:last-child]:mb-0`}
@@ -269,6 +258,5 @@ function AnsweredQuestion({ answer: savedAnswer, input, toolCallId }: AnsweredCa
 				</div>
 			)}
 		</div>
-		</>
 	);
 }

@@ -216,10 +216,41 @@ body {
    equal native scrollbar space on both sides; keep equal padding here too,
    including the reservation for the action rail. At a capped width X the
    usable text stays X − 2rem, the same measure as a bottom card's content. */
+.lh-chat-session-layout {
+	container: lh-chat-session / inline-size;
+	--lh-compact-action-width: calc(var(--spacing) * 7);
+}
+
 .lh-transcript-column {
 	--lh-transcript-action-width: calc(var(--spacing) * 9);
 	padding-inline: var(--lh-transcript-action-width);
 	max-width: calc(var(--lh-transcript-max) - 2rem + 2 * var(--lh-transcript-action-width));
+	/* The rail needs visible overflow, but one unbroken word must not
+	   widen the transcript. Code and tables still own their scrollports. */
+	overflow-wrap: anywhere;
+}
+
+.lh-chat-dock-overlay {
+	inset-inline: var(--lh-dock-scrollbar-inset, 0px);
+}
+
+/* When the dock fills the available chat pane, its shell shares the
+   transcript's inset. Base the breakpoint on this pane, not the window:
+   either sidebar can leave it narrow even in a wide window. */
+@container lh-chat-session (max-width: 46rem) {
+	.lh-transcript-column {
+		--lh-transcript-action-width: var(--lh-compact-action-width);
+	}
+
+	.lh-chat-dock {
+		padding-inline: var(--lh-compact-action-width);
+	}
+
+	/* The compact rail can sit flush with the clip edge when centered.
+	   Keep its focus ring inside the hit box. */
+	.lh-transcript-action-rail button:focus-visible {
+		--tw-ring-inset: inset;
+	}
 }
 
 /* Keep the portaled stats panel centered above its trigger where it fits.
@@ -569,6 +600,17 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 		white-space: nowrap;
 	}
 }
+/* A formula with several KaTeX bases can wrap between them, but one
+ * indivisible base (for example a wide brace) can still exceed the line.
+ * Contain that overflow on the formula or its punctuation group, never
+ * on the transcript that also holds the side-action rail. */
+.lh-transcript-column :is(:not(.katex-display) > .katex:not(.lh-nobreak *), .lh-nobreak:has(.katex)):not(:where([data-question-preview] *)) {
+	overflow-x: auto;
+	overflow-y: hidden;
+	padding: 0.5em 0.2em;
+	margin: -0.5em -0.2em;
+	max-width: calc(100% + 0.4em);
+}
 /* The adaptive question probe still prefers enough width to keep spans whole.
  * For its hidden width scan only, collect each atom's full overflow locally:
  * looking at the whole probe would miss overflow absorbed by row padding,
@@ -675,6 +717,11 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 	   Unlayered CSS beats the cells' own utility-layer text-sm, and the
 	   :where keeps specificity zero — the override wins on layering alone. */
 	font-size: var(--lh-prose-size);
+}
+/* The transcript breaks long prose tokens to protect its outer scroller.
+   A table already has its own scroller: preserve its natural cell widths. */
+.lh-transcript-column [data-streamdown="table"] {
+	overflow-wrap: normal;
 }
 [data-streamdown="table"] :where(th, td) {
 	font-size: inherit;
@@ -1061,8 +1108,8 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 	}
 }
 
-/* TranscriptFlow chooses the whole seam: compact within a run, a prose
-   line on a change of kind, and two prose lines for either kind of rule. */
+/* TranscriptFlow chooses the whole seam. Its three heights depend on
+   the reading line, not on whether an action mounts. */
 .lh-transcript-flow {
 	--lh-transcript-line: calc(var(--lh-prose-size) * var(--lh-prose-leading));
 	gap: 0;
@@ -1070,7 +1117,7 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 
 .lh-transcript-space {
 	flex: none;
-	block-size: calc(var(--spacing) * 3);
+	block-size: calc(0.5 * var(--lh-transcript-line));
 }
 
 .lh-transcript-space-change {
@@ -1078,7 +1125,7 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 }
 
 .lh-transcript-divider {
-	block-size: calc(2 * var(--lh-transcript-line, var(--lh-prose-size) * var(--lh-prose-leading)));
+	block-size: calc(3 * var(--lh-transcript-line, var(--lh-prose-size) * var(--lh-prose-leading)));
 }
 
 /* Message jumps and side actions mark a position without consuming a row. */
@@ -1116,6 +1163,7 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 }
 
 .lh-transcript-action-rail {
+	--lh-transcript-action-size: calc(var(--spacing) * 6);
 	position: absolute;
 	inset-inline-start: 100%;
 	inset-block: 0;
@@ -1125,16 +1173,22 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 
 .lh-transcript-action-rail[data-at-anchor] {
 	inset-block-end: auto;
-	block-size: calc(var(--spacing) * 6);
+	block-size: var(--lh-transcript-action-size);
 }
 
+/* The scrollbar allowance is part of the full-width column's margin.
+   Aim at its midpoint, but keep the entire hit box inside the scrollport. */
 .lh-transcript-action-buttons,
 .lh-transcript-action-rail > [data-transcript-action-trigger] {
 	position: absolute;
-	inset-block-start: 50%;
-	left: 50%;
-	translate: -50% -50%;
+	inset-block-end: 0;
+	left: min(calc(50% + var(--lh-transcript-native-margin, 0px) / 2), calc(100% - var(--lh-transcript-action-size) / 2));
+	translate: -50% 0;
 	pointer-events: auto;
+}
+
+.lh-transcript-column[data-native-margin] .lh-transcript-action-rail button:focus-visible {
+	--tw-ring-inset: inset;
 }
 
 .lh-transcript-action-buttons {
@@ -1173,8 +1227,8 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 	content-visibility: auto;
 }
 
-/* A short entry's centered trigger or a dock-only action may overhang its
-   row. Let those controls paint without losing their hit box. */
+/* A short entry's bottom-aligned trigger or a dock-only action may overhang
+   its row. Let those controls paint without losing their hit box. */
 .lh-transcript-assistant[data-older-transcript-row]:has(.lh-transcript-action-rail:is([data-at-anchor], [data-bleed])) {
 	content-visibility: visible;
 }
