@@ -248,10 +248,18 @@ const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayout
 /** One immediate optimistic placeholder; only its wording changes during
  * host-managed submission evaluation. The spinner keeps its identity. */
 export function PendingTurnIndicator({ evaluating }: { evaluating: boolean }) {
+	return <TurnActivityIndicator label={evaluating ? "Evaluating" : "Thinking"} />;
+}
+
+export function QuestionGenerationIndicator({ state }: { state?: string }) {
+	return state === "input-streaming" ? <TurnActivityIndicator label="Generating question" /> : null;
+}
+
+function TurnActivityIndicator({ label }: { label: string }) {
 	return (
 		<span className="flex items-center gap-2 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
-			<BrailleSpinner label={evaluating ? "Evaluating" : "Thinking"} />
-			<Shimmer duration={1}>{evaluating ? "EVALUATING…" : "THINKING…"}</Shimmer>
+			<BrailleSpinner label={label} />
+			<Shimmer duration={1}>{`${label.toUpperCase()}…`}</Shimmer>
 		</span>
 	);
 }
@@ -1844,6 +1852,7 @@ export function Chat({
 			before ? [before, { key, kind, node }] : [{ key, kind, node }];
 		if (part.pluginProblem) return entry(<ProblemCard part={{ ...part, state: part.state ?? "input-available", toolCallId: part.toolCallId ?? "" }} />);
 		if (part.pluginQuestion) {
+			if (part.state === "input-streaming") return entry(<QuestionGenerationIndicator state={part.state} />, "transient");
 			const shownInDock = part.pluginQuestion.status === "posed" && part.pluginQuestion.snapshot.questionId === pendingPlugin?.questionId;
 			const presentation = pluginQuestionTranscript(part, shownInDock);
 			if (presentation.kind === "hidden") return [];
@@ -1881,7 +1890,8 @@ export function Chat({
 						draftRef.current = null;
 						void send({ type: "retry-question", messageId: malformed.messageId, contentIndex: malformed.contentIndex, toolCallId: malformed.toolCallId });
 					}} />);
-				// Pending/streaming questions live in the dock.
+				// Show progress until the pending question moves to the dock.
+				if (part.state === "input-streaming") return entry(<QuestionGenerationIndicator state={part.state} />, "transient");
 				if (part.state !== "output-available") return [];
 				const answer = part.output as QuestionAnswerData;
 				// Native records omit a blank channel; plugin records distinguish
