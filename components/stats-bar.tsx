@@ -2,7 +2,7 @@
 
 import { useCallback, useContext, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { ANTIGRAVITY_PROVIDER, CLAUDE_CODE_PROVIDER, sessionCacheHitRate, subscriptionLabels, subscriptionLabel, type cliContextWindowOf, type SessionPricing, type TurnUsage } from "@/src/core";
+import { ANTIGRAVITY_PROVIDER, CLAUDE_CODE_PROVIDER, sessionCacheHitRate, subscriptionLabels, subscriptionLabel, type ChatDockSeed, type cliContextWindowOf, type SessionPricing, type TurnUsage } from "@/src/core";
 import { formatTokens, formatUsd, planCostLabel, prettyModel } from "@/components/usage-format";
 import { ComposerModelSeed, ModelControl, catalogLimits, composerModelLabel, longestThinkingLabel, modelLabelCells, useModelCatalog } from "@/components/model-picker";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
@@ -52,6 +52,7 @@ export function StatsBar({
 	chatId,
 	leadingSlot,
 	onModelChange,
+	initialDock,
 	portalHostRef,
 }: {
 	turns: TurnUsage[];
@@ -65,6 +66,7 @@ export function StatsBar({
 	chatId?: string;
 	/** The same effective identity the visible model control owns. */
 	onModelChange?: (model: string | undefined) => void;
+	initialDock?: ChatDockSeed;
 	/** In a session, the unclipped page body keeps the panel in the same
 	 * paint and interaction stratum as the dock and newer session views. */
 	portalHostRef?: RefObject<HTMLElement | null>;
@@ -79,7 +81,8 @@ export function StatsBar({
 	leadingSlot?: ReactNode;
 }) {
 	const [open, setOpen] = useState(false);
-	const [selectedModel, setSelectedModel] = useState<string | undefined>();
+	const selection = initialDock?.model.settings?.model ?? initialDock?.model.strong?.model;
+	const [selectedModel, setSelectedModel] = useState(selection ? `${selection.provider}:${selection.id}` : undefined);
 	const seed = useContext(ComposerModelSeed);
 	const [{ modelCells, thinkingCells }, setFit] = useState(() => ({
 		modelCells: modelLabelCells(composerModelLabel(seed?.model?.id)),
@@ -124,16 +127,20 @@ export function StatsBar({
 	// The picker reports its effective selection. CLI windows are session-
 	// scoped; unknown metadata always means usage-only, never a guessed maximum.
 	const { catalog } = useModelCatalog();
-	const limits = useMemo(() => (catalog ? catalogLimits(catalog) : undefined), [catalog]);
+	const initialEntry = initialDock?.model.entry;
+	const limits = useMemo(() => catalog ? catalogLimits(catalog) : initialEntry ? catalogLimits({ models: [initialEntry] }) : undefined, [catalog, initialEntry]);
 	const limit = contextLimitForModel(selectedModel, limits, cliContextWindow);
 	const contextLabel = formatContextMeasurement(contextTokens, limit);
-	const cacheHitRate = useMemo(() => sessionCacheHitRate({ turns }), [turns]);
-	const { cost = 0, unpriced = turns.length, subscription = 0 } = pricing ?? {};
+	const measuredCacheHitRate = useMemo(() => sessionCacheHitRate({ turns }), [turns]);
+	const cacheHitRate = pricing ? measuredCacheHitRate : initialDock?.cacheHitRate ?? measuredCacheHitRate;
+	const shownPricing = pricing ?? initialDock?.pricing;
+	const turnCount = pricing ? turns.length : initialDock?.turnCount ?? turns.length;
+	const { cost = 0, unpriced = turnCount, subscription = 0 } = shownPricing ?? {};
 	// Honest cost: show dollars only when at least one turn priced;
 	// otherwise "—" (never a fake $0.0000).
-	const pricedCount = turns.length - unpriced - subscription;
-	const providers = pricing?.subscriptionProviders ?? subscriptionLabels(turns.map((turn) => turn.model));
-	const cliBilled = turns.some((turn) => turn.model.startsWith(`${CLAUDE_CODE_PROVIDER}:`) || turn.model.startsWith(`${ANTIGRAVITY_PROVIDER}:`));
+	const pricedCount = turnCount - unpriced - subscription;
+	const providers = shownPricing?.subscriptionProviders ?? subscriptionLabels(turns.map((turn) => turn.model));
+	const cliBilled = !pricing && initialDock ? initialDock.cliBilled : turns.some((turn) => turn.model.startsWith(`${CLAUDE_CODE_PROVIDER}:`) || turn.model.startsWith(`${ANTIGRAVITY_PROVIDER}:`));
 	const costLabel = planCostLabel(pricedCount > 0 ? cost : null, cliBilled ? [...providers, "CLI"] : providers);
 
 	return (
@@ -251,7 +258,7 @@ export function StatsBar({
 			{/* Stretch dictation against the picker pair, not the wrapped stats. */}
 			<div className="lh-composer-actions">
 				{dictationSlot && <div className="lh-composer-dictation">{dictationSlot}</div>}
-				<ModelControl chatId={chatId} onModelChange={modelChanged} seed={seed} onFit={updateFit} />
+				<ModelControl chatId={chatId} onModelChange={modelChanged} seed={seed} onFit={updateFit} initialModel={initialDock?.model} />
 			</div>
 		</div>
 		</div>

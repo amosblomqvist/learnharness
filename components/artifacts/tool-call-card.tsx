@@ -3,10 +3,11 @@
 import { OverlayScrollArea } from "@/components/overlay-scroll";
 import { composingQuestionKey } from "@/components/plugin-question-keys";
 import { TranscriptChevron, TranscriptSummary } from "@/components/transcript-entry";
-import { useMemo, useState, type KeyboardEvent } from "react";
+import { useMemo, type KeyboardEvent } from "react";
 import type { ArtifactPartProps, LhViewPart } from "@/src/core";
 import { storedReadContent, toolResultImages } from "../stored-read-images";
 import { SubmittedImages } from "../submitted-images";
+import { useTranscriptState } from "../transcript-row-state";
 
 /**
  * The generic tool-call card (sources v1, 2026-09-19): a quiet, collapsed
@@ -98,7 +99,7 @@ function toolTraceKey(event: KeyboardEvent<HTMLDetailsElement>, hasReadImage: bo
 }
 
 function ToolCallTrace({ part: p, tool, arg }: { part: ToolCallPart; tool: string; arg: string }) {
-	const [open, setOpen] = useState(false);
+	const [open, setOpen] = useTranscriptState(JSON.stringify(["tool", p.toolCallId, tool, tool === "read" ? arg : null]), false);
 	const failed = p.state === "output-error" || typeof p.errorText === "string";
 	const readContent = tool === "read" && !failed && p.state === "output-available" ? storedReadContent(p) : undefined;
 	const hasReadImage = Array.isArray(readContent) && readContent.some(block => block?.type === "image");
@@ -111,10 +112,11 @@ function ToolCallTrace({ part: p, tool, arg }: { part: ToolCallPart; tool: strin
 	const shortcuts = [hasPayload ? "ArrowRight" : "", images.length > 0 ? "ArrowDown ArrowUp" : ""].filter(Boolean).join(" ");
 	return (
 		<details
+			open={open}
 			data-testid="tool-call-card"
 			data-tool={tool}
 			className="group w-full max-w-2xl select-none"
-			onToggle={tool === "read" ? event => { if (event.target === event.currentTarget) setOpen(event.currentTarget.open); } : undefined}
+			onToggle={event => { if (event.target === event.currentTarget) setOpen(event.currentTarget.open); }}
 			onKeyDown={event => toolTraceKey(event, hasReadImage)}
 		>
 			<TranscriptSummary aria-keyshortcuts={shortcuts || undefined}>

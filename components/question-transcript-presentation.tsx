@@ -28,8 +28,8 @@ export function QuestionTranscriptPrompt({ question, details, questionRef, detai
 }
 
 /** Why follows the same disclosure setting with or without a verdict. */
-export function QuestionWhy({ explanation }: { explanation: string }) {
-	const [open, setOpen] = useDisclosure("why");
+export function QuestionWhy({ explanation, stateKey }: { explanation: string; stateKey?: string }) {
+	const [open, setOpen] = useDisclosure("why", stateKey ?? explanation);
 	return (
 		<div className="mt-2" data-testid="tucked-explanation">
 			<button
