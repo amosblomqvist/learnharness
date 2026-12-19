@@ -62,7 +62,12 @@ function appWindow() {
 		win.webContents.emit("will-navigate", { preventDefault: () => { prevented = true; } }, target);
 		return prevented;
 	};
-	return { opened, logged, navigate, openWindow: (target: string) => openHandler!({ url: target }) };
+	const redirect = (target: string) => {
+		let prevented = false;
+		win.webContents.emit("will-redirect", { preventDefault: () => { prevented = true; } }, target);
+		return prevented;
+	};
+	return { opened, logged, navigate, redirect, openWindow: (target: string) => openHandler!({ url: target }) };
 }
 
 const allowed = ["https://en.wikipedia.org/wiki/Entropy", "http://example.com/paper", "mailto:teacher@example.com"];
@@ -95,6 +100,20 @@ describe("links leaving the app window", () => {
 		const w = appWindow();
 		assert.equal(w.navigate(`${appUrl}/chat/new`), false);
 		assert.deepEqual(w.opened, []);
+	});
+
+	it("redirects away from the app are cancelled; only http, https and mailto then open outside", () => {
+		const w = appWindow();
+		const targets = [...allowed, ...blocked.filter((target) => target !== "not a url")];
+		for (const target of targets) assert.equal(w.redirect(target), true, target);
+		assert.deepEqual(w.opened, allowed);
+	});
+
+	it("same-origin redirects stay in the app", () => {
+		const w = appWindow();
+		assert.equal(w.redirect(`${appUrl}/chat/new`), false);
+		assert.deepEqual(w.opened, []);
+		assert.deepEqual(w.logged.filter((line) => line.includes("external link blocked")), []);
 	});
 
 	it("logs the blocked scheme, never the URL", () => {

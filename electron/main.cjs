@@ -318,9 +318,9 @@ function openExternalLink(target) {
  *  - deny-by-default permission handler allowing only our loopback origin
  *    (groundwork for the mic/STT milestone — Electron auto-approves by
  *    default, we do not);
- *  - will-navigate pinned to the app origin; window.open always denied —
- *    external links go to the real browser via shell.openExternal, for
- *    http, https and mailto only (openExternalLink). */
+ *  - will-navigate / will-redirect pinned to the app origin; window.open
+ *    always denied — external links go to the real browser via
+ *    shell.openExternal, for http, https and mailto only (openExternalLink). */
 function createWindow(url, beforeLoad) {
 	const win = new BrowserWindow({
 		width: 1440,
@@ -396,12 +396,16 @@ function createWindow(url, beforeLoad) {
 		return fromOwnOrigin(origin, permission);
 	});
 
-	win.webContents.on("will-navigate", (event, target) => {
+	const guardNavigation = (event, target) => {
 		if (new URL(target).origin !== allowedOrigin()) {
 			event.preventDefault();
 			openExternalLink(target);
 		}
-	});
+	};
+	win.webContents.on("will-navigate", guardNavigation);
+	// A same-origin URL can still answer 302 Location: https://external — the
+	// initial navigation passed will-navigate, so redirects need the same guard.
+	win.webContents.on("will-redirect", guardNavigation);
 	win.webContents.setWindowOpenHandler(({ url: target }) => {
 		openExternalLink(target);
 		return { action: "deny" };
