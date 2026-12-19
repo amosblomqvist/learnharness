@@ -299,18 +299,23 @@ test('preflight-file-retry for kind:files retries only failed ranges, skips dele
   await flush();
 
   const batchId = started.batch.id;
+  // One.md succeeds; Two.md first chunk succeeds and rest fail; Three.md fails.
+  // Chunk workers are dispatched at most 4 at a time, so settle them in waves.
+  let firstTwoSeen = false;
+  for (let wave = 0; wave < 20; wave++) {
+    const running = h.workers.service.list().filter(x => x.status === 'running');
+    if (!running.length) break;
+    for (const task of running) {
+      if (task.input.name === 'One.md') h.workers.complete(task.id, factResult('One fact', 'Q1?', 'A1'));
+      else if (task.input.name === 'Two.md' && !firstTwoSeen) { firstTwoSeen = true; h.workers.complete(task.id, factResult('Two first chunk', 'Q2a?', 'A2a')); }
+      else h.workers.complete(task.id, null, 'failed');
+    }
+    await flush();
+  }
   const tasks = h.workers.service.list();
-  const oneTasks = tasks.filter(x => x.input.name === 'One.md');
   const twoTasks = tasks.filter(x => x.input.name === 'Two.md');
   const threeTasks = tasks.filter(x => x.input.name === 'Three.md');
   assert.ok(twoTasks.length >= 2, 'Two.md splits into multiple chunks');
-
-  // One.md succeeds; Two.md first chunk succeeds and rest fail; Three.md fails.
-  for (const task of oneTasks) h.workers.complete(task.id, factResult('One fact', 'Q1?', 'A1'));
-  h.workers.complete(twoTasks[0].id, factResult('Two first chunk', 'Q2a?', 'A2a'));
-  for (const task of twoTasks.slice(1)) h.workers.complete(task.id, null, 'failed');
-  for (const task of threeTasks) h.workers.complete(task.id, null, 'failed');
-  await flush();
 
   const partial = h.state();
   assert.equal(partial.batch.status, 'partial');

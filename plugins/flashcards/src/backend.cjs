@@ -25,6 +25,10 @@ const activeBatch = (s) => s.batches.findLast(b => ['running', 'cancelling'].inc
 const memberships = (s, id) => s.decks.filter(d => d.propositionIds.includes(id)).map(d => d.id);
 const isLocal = p => p.origin === 'file' || p.origin === 'manual';
 const reviewConfiguration = s => fingerprint({ retention: s.retention, learningSteps: s.learningSteps, relearningSteps: s.relearningSteps, dayStart: s.dayStart, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+// At most this many chunk workers run at once; the rest wait as `pending` and start as slots free.
+const MAX_CONCURRENT_CHUNK_WORKERS = 4;
+// A chunk whose worker timed out is requeued automatically this many times (other errors never are).
+const MAX_TIMEOUT_RETRIES = 1;
 const fail = (message) => { throw new Error(message); };
 function requiredText(value, label) { if (typeof value !== 'string' || !value.trim()) fail(`${label} must not be blank.`); return value; }
 function validateSettings(patch, old) {
@@ -103,7 +107,7 @@ function pack(graph, ids, state) {
 function activate(ctx) {
   if (!ctx.workers?.register || !ctx.learning?.graph) fail('This app build does not provide the plugin capabilities required by Flashcards.');
   const store = openStore(ctx.dataDirectory);
-  const preflights = new Map(), tickets = new Map(), observers = new Map(), applicationErrors = new Map();
+  const preflights = new Map(), tickets = new Map(), observers = new Map(), applicationErrors = new Map(), jobs = new Map();
   let disposed = false, sourceCleanupError = null;
   const alive = () => { if (disposed || ctx.signal.aborted) fail('Flashcards is disabled.'); };
   const notify = (topic = 'changed') => { if (!disposed && !ctx.signal.aborted) ctx.events.emit(topic); };
@@ -157,11 +161,16 @@ function activate(ctx) {
   }
   function applyOutcome(batchId, chunkId, task) {
     if (disposed || ctx.signal.aborted) return;
+    let retryQueued = false;
     try {
       change(s => {
         const b = s.batches.find(b => b.id === batchId), c = b?.chunks.find(c => c.id === chunkId);
         if (!c || c.status === 'applied' || ['failed', 'cancelled', 'interrupted'].includes(c.status)) return;
         if (b.cancelRequested) { c.status = 'cancelled'; finishBatch(s, b); return; }
+        if (task.status === 'failed' && task.error?.code === 'timeout' && (c.attempts ?? 0) < MAX_TIMEOUT_RETRIES && jobs.has(batchId)) {
+          // Timeout-only automatic retry: fresh worker request, back of the queue.
+          c.attempts = (c.attempts ?? 0) + 1; c.status = 'pending'; c.requestId = randomUUID(); c.taskId = null; retryQueued = true; return;
+        }
         if (task.status !== 'succeeded') { c.status = task.status === 'cancelled' ? 'cancelled' : task.status === 'interrupted' ? 'interrupted' : 'failed'; c.error = `Worker did not return a result (${task.error?.code || task.status}). Check Background agents for details.`; finishBatch(s, b); return; }
         let added = 0;
         if (isFileBatch(b)) {
@@ -194,6 +203,7 @@ function activate(ctx) {
         c.status = 'applied'; c.added = added; finishBatch(s, b);
       }, 'batch-changed');
       applicationErrors.delete(chunkId);
+      if (retryQueued) jobs.get(batchId)?.requeue(chunkId);
     } catch (error) { applicationErrors.set(chunkId, `Result could not be saved: ${error.message}`); notify('batch-changed'); }
   }
   function watch(batchId, chunkId, taskId) {
@@ -208,7 +218,50 @@ function activate(ctx) {
       if (disposed || ctx.signal.aborted) return;
       applyOutcome(batchId, chunkId, ctx.workers.get(taskId));
       observers.get(taskId)?.(); observers.delete(taskId);
+      jobs.get(batchId)?.done(chunkId);
     }).catch(error => { if (!disposed && !ctx.signal.aborted) { applicationErrors.set(chunkId, error.message); notify('batch-changed'); } });
+  }
+  // Backend-owned dispatcher: bounded concurrency, queued chunks stay `pending` until a slot frees.
+  function dispatchChunks(batchId, plan) {
+    const batchOf = () => store.get().batches.find(b => b.id === batchId);
+    const queue = batchOf().chunks.map((chunk, index) => ({ chunkId: chunk.id, index }));
+    const active = new Set();
+    const launch = ({ chunkId, index }, chunk) => {
+      try {
+        const p = plan.plans[index];
+        // Leave output sizing and context fit to native Pi/provider handling.
+        const limits = { options: { timeoutMs: 120000, maxRetries: 0 } };
+        const filePlan = isFileBatch(plan);
+        const chunkSourceId = p.sourceId ?? plan.sourceId;
+        const task = ctx.workers.start(filePlan ? 'generate-file-facts-v1' : 'generate-cues-v1', { requestId: chunk.requestId, input: filePlan ? { ...p.input, sourceId: chunkSourceId } : p.input, prompt: p.prompt, model: plan.model, purpose: 'user', ...limits });
+        active.add(chunkId);
+        change(s => { const c = s.batches.find(b => b.id === batchId).chunks.find(c => c.id === chunkId); c.taskId = task.id; c.status = 'queued'; }, 'batch-changed');
+        watch(batchId, chunkId, task.id);
+        return true;
+      } catch (error) {
+        // If acceptance happened, the durable request ID is enough to recover it.
+        const accepted = ctx.workers.list().find(t => t.requestId === chunk.requestId);
+        if (accepted) { active.add(chunkId); watch(batchId, chunkId, accepted.id); applicationErrors.set(chunkId, error.message); return true; }
+        try { change(s => { const b = s.batches.find(b => b.id === batchId), c = b.chunks.find(c => c.id === chunkId); c.status = 'failed'; c.error = error.message; finishBatch(s, b); }, 'batch-changed'); } catch (failure) { applicationErrors.set(chunkId, failure.message); }
+        return false;
+      }
+    };
+    const pump = () => {
+      while (active.size < MAX_CONCURRENT_CHUNK_WORKERS && queue.length) {
+        if (disposed || ctx.signal.aborted) return;
+        const batch = batchOf();
+        if (batch.cancelRequested) { queue.length = 0; break; }
+        const item = queue.shift(), chunk = batch.chunks.find(c => c.id === item.chunkId);
+        if (!chunk || chunk.status !== 'pending') continue;
+        launch(item, chunk);
+      }
+      if (!active.size && !queue.length) jobs.delete(batchId);
+    };
+    jobs.set(batchId, {
+      requeue(chunkId) { const index = batchOf().chunks.findIndex(c => c.id === chunkId); queue.push({ chunkId, index }); },
+      done(chunkId) { if (active.delete(chunkId)) pump(); },
+    });
+    pump();
   }
   function reconcile() {
     alive(); const tasks = ctx.workers.list();
@@ -216,6 +269,8 @@ function activate(ctx) {
       if (['applied', 'failed', 'cancelled', 'interrupted'].includes(c.status)) continue;
       const t = tasks.find(t => t.requestId === c.requestId);
       if (!t) {
+        // Still waiting in this activation's dispatch queue: not interrupted, just not started yet.
+        if (c.status === 'pending' && !c.taskId && !b.cancelRequested && jobs.has(b.id)) continue;
         if (c.taskId && !b.cancelRequested) { applicationErrors.set(c.id, 'The worker record could not be read. No result has been assumed.'); continue; }
         change(s => { const batch = s.batches.find(x => x.id === b.id), chunk = batch.chunks.find(x => x.id === c.id); chunk.status = batch.cancelRequested ? 'cancelled' : 'interrupted'; finishBatch(s, batch); }, 'batch-changed'); continue;
       }
@@ -780,27 +835,7 @@ function activate(ctx) {
     }
     preflights.delete(preflightId);
     // Dispatch is backend-owned; navigation cannot stop accepted work.
-    queueMicrotask(() => {
-      const chunks = store.get().batches.find(b => b.id === batchId).chunks;
-      chunks.forEach((chunk, index) => {
-        if (disposed || ctx.signal.aborted) return;
-        try {
-          if (store.get().batches.find(b => b.id === batchId).cancelRequested) return;
-          const p = plan.plans[index];
-          // Leave output sizing and context fit to native Pi/provider handling.
-          const filePlan = isFileBatch(plan);
-          const chunkSourceId = p.sourceId ?? plan.sourceId;
-          const task = ctx.workers.start(filePlan ? 'generate-file-facts-v1' : 'generate-cues-v1', { requestId: chunk.requestId, input: filePlan ? { ...p.input, sourceId: chunkSourceId } : p.input, prompt: p.prompt, model: plan.model, purpose: 'user', options: { timeoutMs: 120000, maxRetries: 0 } });
-          change(s => { const c = s.batches.find(b => b.id === batchId).chunks.find(c => c.id === chunk.id); c.taskId = task.id; c.status = 'queued'; }, 'batch-changed');
-          watch(batchId, chunk.id, task.id);
-        } catch (error) {
-          // If acceptance happened, the durable request ID is enough to recover it.
-          const accepted = ctx.workers.list().find(t => t.requestId === chunk.requestId);
-          if (accepted) { watch(batchId, chunk.id, accepted.id); applicationErrors.set(chunk.id, error.message); }
-          else { try { change(s => { const b = s.batches.find(b => b.id === batchId), c = b.chunks.find(c => c.id === chunk.id); c.status = 'failed'; c.error = error.message; finishBatch(s, b); }, 'batch-changed'); } catch (failure) { applicationErrors.set(chunk.id, failure.message); } }
-        }
-      });
-    });
+    queueMicrotask(() => dispatchChunks(batchId, plan));
     return view();
   });
   register('cancel-generation', ({ batchId }) => {
