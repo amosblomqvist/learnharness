@@ -313,7 +313,22 @@ function fillNotesFindings(raw: FindingsSubmit): FindingsSubmit {
  *  conclusion) chains are NOT errors — they dedupe silently at the
  *  merge (chainKey): restating an argument is a no-op. */
 function validateFindingsChains(value: FindingsSubmit, existingIds: ReadonlySet<string>): string | null {
-	const ids = new Set(value.propositions.map((p) => p.id));
+	const ids = new Set<string>();
+	for (const p of value.propositions) {
+		if (p.id.trim().length === 0) {
+			return 'propositions: every proposition must have a non-empty local id (e.g. "p1").';
+		}
+		if (p.name.trim().length === 0) {
+			return `propositions: "${p.id}" must have a non-empty name.`;
+		}
+		if (p.statement.trim().length === 0) {
+			return `propositions: "${p.id}" must have a non-empty statement.`;
+		}
+		if (ids.has(p.id)) {
+			return `propositions: duplicate local id "${p.id}" — every submitted proposition must have a unique id.`;
+		}
+		ids.add(p.id);
+	}
 	for (const chain of value.chains) {
 		if (chain.premises.length === 0) {
 			return "chains: premises must name at least one proposition — a proposition with no argument stays in the propositions list alone.";
@@ -369,6 +384,31 @@ function fillAudit(raw: Static<typeof auditSchema>): AuditVerdicts {
 	return {
 		links: raw.links,
 	};
+}
+
+/** Identity verdict laws: every link must point from a unique proposed
+ *  finding id to an existing graph node id (omitting a finding creates a
+ *  new node). Prevents mistyped or hallucinated ids from silently creating
+ *  duplicate nodes at merge time. */
+function validateAuditLinks(
+	value: AuditVerdicts,
+	findingIds: ReadonlySet<string>,
+	existingNodeIds: ReadonlySet<string>,
+): string | null {
+	const seenFindingIds = new Set<string>();
+	for (const link of value.links) {
+		if (!findingIds.has(link.id)) {
+			return `links: "${link.id}" is not a proposed finding id — each link.id must match one of the findings.`;
+		}
+		if (seenFindingIds.has(link.id)) {
+			return `links: duplicate verdict for finding "${link.id}" — submit at most one link per finding.`;
+		}
+		seenFindingIds.add(link.id);
+		if (!existingNodeIds.has(link.linkTo)) {
+			return `links: "${link.linkTo}" is not an existing graph node id — link only to existing nodes, or omit the finding to create a new node.`;
+		}
+	}
+	return null;
 }
 
 // ── the extractor's system prompt (owner redesign, 2026-09-30) ──
@@ -591,6 +631,8 @@ function runAuditor(
 	engine: PiEngine | undefined,
 	sourceId: string,
 	prompt: string,
+	findingIds: ReadonlySet<string>,
+	existingNodeIds: ReadonlySet<string>,
 	signal: AbortSignal | undefined,
 	onStep: (usage: Usage, model: string, step: number, finishReason: string, tools: string) => void,
 	tools: Record<string, AgentTool<any>>,
@@ -603,6 +645,7 @@ function runAuditor(
 		toolDescription: "Submit the identity verdicts ONLY (links) — never the propositions themselves.",
 		parameters: auditSchema,
 		fill: fillAudit,
+		validate: (value) => validateAuditLinks(value, findingIds, existingNodeIds),
 		systemPrompt: AUDITOR_INSTRUCTIONS,
 		prompt,
 		engine,
@@ -1163,6 +1206,8 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 					null,
 					2,
 				)}`,
+			new Set(findings.propositions.map((p) => p.id)),
+			new Set(graph.nodes.map((n) => n.id)),
 			signal,
 			(usage, model, step, finishReason, tools) => {
 				recordStep(jobKey, "auditor", callUsage(usage), model);
