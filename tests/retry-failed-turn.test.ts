@@ -29,7 +29,7 @@ fs.writeFileSync(process.env.LH_AUTH_FILE, "{}");
 
 const { SessionModel } = await import("../components/session-core.ts");
 const { createPracticeAgent, createProberAgent, createTeacherAgent } = await import("../src/agent/teacher-agent.ts");
-const { handleChatRequest } = await import("../src/server/chat-handler.ts");
+const { handleChatRequest, projectInputContext } = await import("../src/server/chat-handler.ts");
 const { clearTurnFailure, rememberTurnFailure, runningTurn, turnFailure } = await import("../src/server/turn-runs.ts");
 const { isTurnRunning } = await import("../src/server/turn-liveness.ts");
 const { chatStore } = await import("../src/store/chats.ts");
@@ -611,5 +611,23 @@ describe("Retry eligibility and temporary omissions (pure)", () => {
 			assert.throws(() => retryDrops(messages), ChatInputError);
 		}
 		assert.equal(failedResponseAtEnd([user, failed("old"), aborted]), undefined);
+	});
+});
+
+describe("the compaction gate's input projection", () => {
+	it("Retry omits the failed tail even when no side updates exist", () => {
+		const user = newUserMessage("hi");
+		const failure = failed("a1", "partial answer");
+		const projected = projectInputContext({ messages: [user, failure] }, { type: "retry" }, () => []);
+		assert.deepEqual(projected, [user]);
+	});
+
+	it("a new text input counts even when no side updates exist", () => {
+		const user = newUserMessage("hi");
+		const healthy = { ...fauxAssistantMessage("Done"), id: "healthy" } as LhMessage;
+		const input = { type: "text", text: "new input" } as const;
+		const projected = projectInputContext({ messages: [user, healthy] }, input, () => []);
+		assert.deepEqual(projected.map((m) => m.role), ["user", "assistant", "user"]);
+		assert.equal((projected.at(-1) as { content?: unknown }).content, "new input");
 	});
 });
