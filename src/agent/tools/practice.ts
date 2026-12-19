@@ -105,14 +105,18 @@ export function problemTool(
 					: (healed as never);
 			}
 			const target = (healed as { target?: unknown }).target;
-			if (!Array.isArray(target) || target.length === 0) {
+			if (target === undefined) return healed as never;
+			if (Array.isArray(target) && target.length === 0) {
 				return { ...(healed as Record<string, unknown>), target: undefined } as never;
 			}
+			// Malformed shapes stay intact for validation to reject — never silently untagged.
+			if (typeof target !== "string" && !Array.isArray(target)) return healed as never;
 			const list = graphNodes();
-			const normalized = target.map((t) =>
+			const targets: unknown[] = typeof target === "string" ? [target] : target;
+			const normalized = targets.map((t) =>
 				typeof t === "string" ? (resolveTargetId(t, list) ?? t) : t,
 			);
-			if (normalized.every((t, i) => t === target[i])) return healed as never;
+			if (Array.isArray(target) && normalized.every((t, i) => t === target[i])) return healed as never;
 			return { ...(healed as Record<string, unknown>), target: normalized } as never;
 		},
 		execute: async (_toolCallId, input) => {
