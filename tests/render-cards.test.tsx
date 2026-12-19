@@ -768,26 +768,16 @@ describe("predict vs check rendering", () => {
 		assert.ok(!html.includes("Why:"), "no inline explanation — behind the toggle");
 	});
 
-	it("the reading-thinking channel is LIFTED above the card as its own user-side block", () => {
+	it("the card shows only the in-card answer thinking, including legacy notes", () => {
 		const withReading = buildAnswer(quizQD(), {
 			values: ["Mercury"],
 			thinking: "answering thought",
 			readingThinking: "was unsure mid-paragraph",
 		});
 		const html = renderToStaticMarkup(<AnsweredCard answer={withReading} />);
-		// The unified ThinkingBlock (owner round, 2026-10-05; round two
-		// 2026-10-07): the reading thoughts render BEFORE the card as the
-		// banded user-thinking row, arriving EXPANDED (clearly sent).
-		const blockAt = html.indexOf("reading-thinking-block");
-		const cardAt = html.indexOf("answered-card");
-		assert.ok(blockAt !== -1, "the lifted block renders");
-		assert.ok(blockAt < cardAt, "it sits ABOVE the answered card");
-		assert.ok(html.includes("YOUR THINKING"), "the plain label");
-		assert.ok(!html.includes("Your thinking while reading"), "the old verbose label is gone");
-		assert.ok(!html.includes("your-reading-thinking"), "the in-card inset is gone");
+		assert.doesNotMatch(html, /reading-thinking-block|was unsure mid-paragraph/, "the transcript owns the saved reading row");
 		assert.ok(html.includes('data-testid="your-thinking-trigger"'), "the answer thinking stays inside the card");
-		assert.ok(html.includes("was unsure mid-paragraph"), "the lifted row arrives expanded");
-		assert.ok(html.includes("answering thought"), "the in-card row arrives expanded too");
+		assert.ok(html.includes("answering thought"), "the in-card row arrives expanded");
 		const legacy = { ...buildAnswer(quizQD(), { values: ["Mercury"] }), note: "a 2026-09 answer" };
 		const legacyHtml = renderToStaticMarkup(<AnsweredCard answer={legacy} />);
 		assert.ok(legacyHtml.includes("a 2026-09 answer") || legacyHtml.includes('data-testid="your-thinking-trigger"'), "records from before the rename still render");

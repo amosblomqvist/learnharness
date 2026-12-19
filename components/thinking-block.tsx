@@ -8,6 +8,17 @@ import type { ImageContent } from "@earendil-works/pi-ai";
 import type { ComponentProps } from "react";
 import { SubmittedImages } from "./submitted-images";
 import { PathText } from "@/components/file-path-chip";
+import type { TranscriptEntry } from "./transcript-flow";
+
+/** Saved before the question was opened, so this is a learner entry in its
+ * own right. The transcript places it before the card and owns both seams. */
+export function readingThinkingEntry(key: TranscriptEntry["key"], text?: string, images?: readonly Readonly<ImageContent>[]): TranscriptEntry | null {
+	if (text === undefined && !images?.length) return null;
+	return {
+		key: `reading:${key}`, kind: "learner",
+		node: <ThinkingBlock testId="reading-thinking-block" text={text ?? ""} images={images} />,
+	};
+}
 
 /** Shared authorship rail; each learner passage owns its label and semantics. */
 function LearnerRail({ className, ...props }: ComponentProps<"div">) {

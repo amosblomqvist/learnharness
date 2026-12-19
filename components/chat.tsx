@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { useChatSession } from "@/components/session";
 import { usePlugins } from "./plugins";
@@ -117,6 +117,7 @@ import { isSubagentSteer, newestLearnerTurnFrom } from "./transcript-rows";
 import { renderTranscriptFlow, type TranscriptEntry, type TranscriptEntryKind, type TranscriptGroup } from "./transcript-flow";
 import { TranscriptNote } from "./transcript-entry";
 import { TranscriptEntryActions, transcriptActionAnchor } from "./transcript-entry-actions";
+import { readingThinkingEntry } from "./thinking-block";
 import { PhaseChip, PhaseDivider } from "@/components/phase-divider";
 import {
 	CompactionCutDivider,
@@ -152,7 +153,7 @@ import { toggleAllDisclosures } from "@/components/disclosure-store";
  * Full (unset) is exactly the full-bleed column above.
  */
 const COLUMN = "lh-transcript-column mx-auto w-full";
-const DOCK = "mx-auto w-full max-w-[46rem] px-4";
+const DOCK = "lh-chat-dock mx-auto w-full max-w-[46rem] px-4";
 // The DOCK container's fixed width (46rem, questionCardGeometry at the
 // root font size — with its horizontal chrome, px-4 + the shell's 1px
 // borders: an adapted card's content width plus that chrome is the
@@ -1838,15 +1839,18 @@ export function Chat({
 
 	const canonicalSourceIds = useMemo(() => new Set(canonicalMessages.map(message => message.id)), [canonicalMessages]);
 
-	const renderAssistantPart = (part: LhViewPart, key: TranscriptEntry["key"]): TranscriptEntry | null => {
-		const entry = (node: ReactNode, kind: TranscriptEntryKind = "block"): TranscriptEntry => ({ key, kind, node });
+	const renderAssistantPart = (part: LhViewPart, key: TranscriptEntry["key"]): TranscriptEntry[] => {
+		const entry = (node: ReactNode, kind: TranscriptEntryKind = "block", before?: TranscriptEntry | null): TranscriptEntry[] =>
+			before ? [before, { key, kind, node }] : [{ key, kind, node }];
 		if (part.pluginProblem) return entry(<ProblemCard part={{ ...part, state: part.state ?? "input-available", toolCallId: part.toolCallId ?? "" }} />);
 		if (part.pluginQuestion) {
 			const shownInDock = part.pluginQuestion.status === "posed" && part.pluginQuestion.snapshot.questionId === pendingPlugin?.questionId;
 			const presentation = pluginQuestionTranscript(part, shownInDock);
-			if (presentation.kind === "hidden") return null;
+			if (presentation.kind === "hidden") return [];
 			const kind = presentation.kind === "status" && !presentation.unavailable ? "transient" : "block";
-			return entry(<PluginQuestionPart part={part} chatId={chatId} shownInDock={shownInDock} />, kind);
+			const reading = presentation.kind === "answered"
+				? readingThinkingEntry(key, presentation.answer.readingThinking, presentation.answer.images?.readingThinking) : null;
+			return entry(<PluginQuestionPart part={part} chatId={chatId} shownInDock={shownInDock} />, kind, reading);
 		}
 		if (part.state === "output-error" && part.type.startsWith("tool-") && part.errorText !== "Operation aborted") {
 			return entry(<TranscriptNote align="center" testId="tool-retry">Retrying…</TranscriptNote>, "work");
@@ -1878,12 +1882,16 @@ export function Chat({
 						void send({ type: "retry-question", messageId: malformed.messageId, contentIndex: malformed.contentIndex, toolCallId: malformed.toolCallId });
 					}} />);
 				// Pending/streaming questions live in the dock.
-				return part.state === "output-available"
-					? entry(<AnsweredCard answer={part.output as QuestionAnswerData} input={part.input} toolCallId={part.toolCallId} toolName={part.type.slice(5)} />) : null;
+				if (part.state !== "output-available") return [];
+				const answer = part.output as QuestionAnswerData;
+				// Native records omit a blank channel; plugin records distinguish
+				// a defined empty channel from an absent one.
+				const reading = answer.dismissed ? null : readingThinkingEntry(key, answer.readingThinking || undefined, answer.images?.readingThinking);
+				return entry(<AnsweredCard answer={answer} input={part.input} toolCallId={part.toolCallId} toolName={part.type.slice(5)} />, "block", reading);
 			}
 			default: {
 				const kind = part.type.startsWith("tool-") ? transcriptToolVisibility(part) : null;
-				return kind ? entry(<ToolPartRenderer part={part} />, kind) : null;
+				return kind ? entry(<ToolPartRenderer part={part} />, kind) : [];
 			}
 		}
 	};
@@ -1965,8 +1973,7 @@ export function Chat({
 				toolOccurrences.set(call, occurrence + 1);
 				key = `${call}:${occurrence}`;
 			}
-			const entry = renderAssistantPart(part, key);
-			if (entry) add(entry);
+			for (const entry of renderAssistantPart(part, key)) add(entry);
 		}
 		flushThinking(true);
 		const tailSegment = side?.get(m.parts.length);
@@ -2211,7 +2218,7 @@ export function Chat({
 				</TopBar>
 
 				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
-				<div ref={sessionFindScopeRef} data-page-main-body="" className="relative flex min-h-0 flex-1">
+				<div ref={sessionFindScopeRef} data-page-main-body="" className="lh-chat-session-layout relative flex min-h-0 flex-1">
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
 					<SessionMessageNavigation />
 					<TranscriptElementReporter onElement={setTranscriptElement} />
@@ -2930,8 +2937,8 @@ export function DockOverlay({
 
 	// The overlay must not paint over the scroller's scrollbar (owner, scroll
 	// round 2): the scroller reserves symmetric gutters (scrollbar-gutter:
-	// stable both-edges), so inset the overlay's right edge by the gutter —
-	// zero on macOS overlay scrollbars, the real width on classic platforms.
+	// stable both-edges). Inset both sides of the dock by that same width
+	// to center it alongside the transcript, including on classic platforms.
 	// Budget the whole solid dock, leaving only its question area flexible.
 	// The hook measures natural, visible content before the morph/reserve
 	// effect below. Short windows scroll the reading/question/answer body;
@@ -3135,7 +3142,7 @@ export function DockOverlay({
 	});
 
 	return (
-		<div className="pointer-events-none absolute inset-x-0 bottom-0" style={{ right: sbInset }}>
+		<div className="lh-chat-dock-overlay pointer-events-none absolute bottom-0" style={{ "--lh-dock-scrollbar-inset": `${sbInset}px` } as CSSProperties}>
 			<div className="h-24 bg-gradient-to-t from-background via-background/85 to-transparent" />
 			<div ref={blockRef} className="relative bg-background pb-5">
 				<div ref={dockRef} data-dock-width={adaptedW ?? undefined} className={DOCK} style={adaptedW ? { maxWidth: adaptedW } : undefined}>

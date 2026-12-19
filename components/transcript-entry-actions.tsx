@@ -41,8 +41,8 @@ export function TranscriptEntryActions({ children, atAnchor = false }: { childre
 		const measure = (beforePaint: boolean) => {
 			const buttons = Array.from(actions.children).filter((child): child is HTMLButtonElement => child.tagName === "BUTTON" && !child.hasAttribute("hidden"));
 			const fits = actions.offsetHeight <= frame.offsetHeight;
-			// A single 24px control can straddle a smaller entry. Avoid clipping
-			// it at the boundary of an older, paint-contained message.
+			// A single 24px control can extend above a smaller entry. Avoid
+			// clipping it at the boundary of an older, paint-contained message.
 			frame.toggleAttribute("data-bleed", !fits && frame.offsetHeight < 24);
 			const next = buttons.length > 1 && !fits ? buttons.map(button => {
 				let key = keys.get(button);
