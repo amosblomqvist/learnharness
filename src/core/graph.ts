@@ -239,11 +239,14 @@ export function mergeFindings(
 			mapping.get(endpoint) ?? (existingIds.has(endpoint) ? endpoint : undefined);
 		const conclusion = resolve(chain.conclusion);
 		if (conclusion === undefined) return; // unresolvable endpoint — skip
+		// Any unresolved premise skips the WHOLE chain. Dropping it and
+		// storing the remainder lets the simplification pass treat that
+		// shorter chain as the better derivation and delete the real one.
+		const resolved = chain.premises.map(resolve);
+		if (resolved.some((id) => id === undefined)) return;
 		// Duplicate local ids resolving to one node (two phrasings of one
 		// premise) collapse; a premise equal to the conclusion is dropped.
-		const premises = [...new Set(chain.premises.map(resolve))].filter(
-			(p): p is string => p !== undefined && p !== conclusion,
-		);
+		const premises = [...new Set(resolved.filter((id): id is string => id !== undefined && id !== conclusion))];
 		if (premises.length === 0) return; // a chain IS an argument — bare propositions ride the node ledger alone
 		const key = chainKey(premises, conclusion);
 		if (assertedByChat.has(key)) return; // this chat already asserted this argument
