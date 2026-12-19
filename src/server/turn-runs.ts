@@ -40,7 +40,7 @@ export interface NativeSettlementFailure {
 
 interface LhTurnRunsGlobal {
 	__lhTurnRuns?: Map<string, PiTurnHandle>;
-	__lhTurnFailures?: Map<string, { errorText: string; native?: readonly NativeSettlementFailure[] }>;
+	__lhTurnFailures?: Map<string, { errorText?: string; native?: readonly NativeSettlementFailure[]; foregroundRequired?: true }>;
 }
 
 function runs(): Map<string, PiTurnHandle> {
@@ -48,7 +48,7 @@ function runs(): Map<string, PiTurnHandle> {
 	return (g.__lhTurnRuns ??= new Map<string, PiTurnHandle>());
 }
 
-/** One small, transient notice per failed session. Never stores messages.
+/** Transient notice and wake eligibility per failed session. Never stores messages.
  * Cleared on the next accepted begin, session deletion, or process exit. */
 function failures(): NonNullable<LhTurnRunsGlobal["__lhTurnFailures"]> {
 	const g = globalThis as typeof globalThis & LhTurnRunsGlobal;
@@ -56,7 +56,19 @@ function failures(): NonNullable<LhTurnRunsGlobal["__lhTurnFailures"]> {
 }
 
 export function rememberTurnFailure(chatId: string, errorText: string, native?: readonly NativeSettlementFailure[]): void {
-	failures().set(chatId, { errorText, native });
+	const entries = failures();
+	entries.set(chatId, { ...entries.get(chatId), errorText, native });
+}
+
+/** A local lesson replay refusal already has its own streamed/saved error.
+ * Park idle wakes without projecting a second error to the learner. */
+export function requireForegroundTurn(chatId: string): void {
+	const entries = failures();
+	entries.set(chatId, { ...entries.get(chatId), foregroundRequired: true });
+}
+
+export function turnRequiresForeground(chatId: string): boolean {
+	return failures().get(chatId)?.foregroundRequired === true;
 }
 
 export function turnFailure(chatId: string): string | undefined {

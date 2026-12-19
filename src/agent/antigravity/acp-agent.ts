@@ -86,6 +86,7 @@ function promptTextBytes(blocks: readonly AcpContentBlock[]): number {
 }
 
 const REPLAY_TOO_LARGE = "This lesson's pending input is too large for Antigravity to resume. Switch this lesson to another provider to continue.";
+class LessonReplayRefusal extends Error {}
 
 /** Only explicitly identified LearnHarness MCP tools may receive permission. */
 export function isLearnHarnessPermissionRequest(params: Record<string, unknown>, activeTools: readonly { name: string }[]): boolean {
@@ -443,6 +444,8 @@ export interface AcpFrontendOptions {
 		inputStart: number;
 		/** Main tutoring host only: budget text when the prompt replays history. */
 		tutoringReplay?: true;
+		/** Report this scoped local refusal before the host settles ownership. */
+		onReplayRefused?: (refusal: LessonReplayRefusal) => void;
 		omitHistoryIndices?: ReadonlySet<number>;
 		/** Main host's already validated sibling calls and real saved results. */
 		requiredBatch?: { calls: readonly PluginQuestionOccurrence[]; resultMessageIds: readonly string[] };
@@ -713,7 +716,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				// text units, allowing a separator between history and current input.
 				const currentBlocks = bounded ? prompt(input) : undefined;
 				const available = currentBlocks ? ANTIGRAVITY_MAX_PROMPT_BYTES - promptTextBytes(currentBlocks) : undefined;
-				if (available !== undefined && available < 0) throw new Error(REPLAY_TOO_LARGE);
+				if (available !== undefined && available < 0) throw new LessonReplayRefusal(REPLAY_TOO_LARGE);
 				const cargo = selectAcpHistoryHandoff(history, {
 					...options,
 					...(available !== undefined ? { maxBytes: Math.max(0, available - (currentBlocks?.length ? 2 : 0)), byteMeasure: "rendered-text" } : {}),
@@ -727,11 +730,11 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				if (!cargo) {
 					// A bounded switch-back must not fall through to a fresh prompt
 					// that could omit a result required by the verified native prefix.
-					if (bounded) throw new Error("The required Antigravity handoff context does not fit or its pending input is no longer available. Switch this lesson to another provider to continue.");
+					if (bounded) throw new LessonReplayRefusal("The required Antigravity handoff context does not fit or its pending input is no longer available. Switch this lesson to another provider to continue.");
 					return;
 				}
 				const blocks = prompt(input, cargo);
-				if (bounded && promptTextBytes(blocks) > ANTIGRAVITY_MAX_PROMPT_BYTES) throw new Error(REPLAY_TOO_LARGE);
+				if (bounded && promptTextBytes(blocks) > ANTIGRAVITY_MAX_PROMPT_BYTES) throw new LessonReplayRefusal(REPLAY_TOO_LARGE);
 				return blocks;
 			};
 			let resumeBlocks: AcpContentBlock[] | undefined;
@@ -1135,6 +1138,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			retired ??= await live?.cleanup();
 			if (retired === false || (chatId && appStopped)) uncertain = true;
 			const failure = retired === false ? new Error(RETIREMENT_FAILED) : updateError ?? error;
+			if (!dispatched && !signal.aborted && failure instanceof LessonReplayRefusal) opts.historyHandoff?.onReplayRefused?.(failure);
 			if (!appStopped || signal.aborted || uncertain) await finishTurn(await flushAssistant(signal.aborted ? "aborted" : "error", failure instanceof Error ? failure.message : String(failure)));
 		} finally {
 			release();

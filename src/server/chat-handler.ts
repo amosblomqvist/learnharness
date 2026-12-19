@@ -58,7 +58,7 @@ import { sideConversationEntries } from "../core/side-chat.ts";
 import { sideChats, type SideChatService } from "./side-chat.ts";
 import { savedSessionMemory } from "./session-query/evidence.ts";
 import { ANTIGRAVITY_SIDE_CONTEXT_BUDGET_ERROR, SIDE_CONTEXT_BUDGET_ERROR, nativeSideBudget, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
-import { registerTurn, rememberTurnFailure, unregisterTurn } from "./turn-runs.ts";
+import { registerTurn, rememberTurnFailure, requireForegroundTurn, turnRequiresForeground, unregisterTurn } from "./turn-runs.ts";
 import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
 import { hasProbeDone, hasUnresolvedQuestion, isNeutralTailMarker, pendingPluginQuestionOf, pluginQuestionCallsOf, pluginQuestionResultMatches, questionCallsOf } from "../core/native-messages.ts";
 import { readPluginQuestionMessageAnnotation, samePluginQuestionOccurrence, type PluginQuestionOccurrence } from "../core/plugin-questions.ts";
@@ -661,6 +661,11 @@ export async function handleChatInput(
 		return settledTurnResponse(); // the cheap terminal — no beginTurn, no turn
 	}
 
+	// An idle wake may have entered preflight before an overlapping lesson
+	// refused replay. Recheck at turn entry, before beginTurn clears the pause.
+	if (input.type === "steers" && turnRequiresForeground(chatId))
+		return Response.json({ error: "Automatic follow-up remains deferred in its queue." }, { status: 403 });
+
 	// One turn per chat, ever. A second request while a turn runs means a
 	// stale/remounted client raced a live one — letting it through would
 	// double-run the teacher and clobber the first turn's persist.
@@ -803,7 +808,10 @@ export async function handleChatInput(
 			acpResume: {
 				resume: stores.chatStore.getChat(chatId)?.antigravityResume,
 				invalidateResume: () => stores.chatStore.saveAntigravityResume(chatId),
-				historyHandoff: { inputStart: nativeInputStart(), tutoringReplay: true, requiredBatch },
+				historyHandoff: {
+					inputStart: nativeInputStart(), tutoringReplay: true, requiredBatch,
+					onReplayRefused: () => requireForegroundTurn(chatId),
+				},
 			},
 			onNativePromptDispatched: (messages) => {
 				// Each actual ACP prompt admits its own snapshot, including
