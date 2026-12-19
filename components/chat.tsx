@@ -2028,7 +2028,7 @@ export function Chat({
 		});
 		if (isSubagentSteer(m)) {
 			const result = m.parts.find(part => part.type === "data-subagent-artifact")?.data as { kind?: string } | undefined;
-			return single(result?.kind === "demo" || result?.kind === "visual" ? "block" : "work", <SubagentSteerCard message={m} />, result ? "artifact" : "notice");
+			return single(result?.kind === "demo" || result?.kind === "visual" ? "block" : "work", <SubagentSteerCard message={m} pageTarget={surfaceTarget} />, result ? "artifact" : "notice");
 		}
 		if (m.parts.some(part => part.type === "data-probe-handoff")) return single("cut", <PhaseDivider phase="plan" />, "notice");
 		// User-role system markers are not learner prose or empty bubbles.

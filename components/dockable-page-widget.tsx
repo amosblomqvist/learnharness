@@ -18,9 +18,9 @@ function moveConnected(node: HTMLElement, destination: HTMLElement) {
 	else destination.appendChild(node);
 }
 
-/** Private to page-body covers and floating windows. The moving node is a
- * portal target, never a DOM element React expects to remove from its JSX parent. */
-export function createDockablePageWidget({ boundary, target, original, signal, opener, title, close, report, expirePopups, memory }: {
+/** Private to page widgets. The moving node is a portal target, never a DOM
+ * element React expects to remove from its JSX parent. */
+export function createDockablePageWidget({ boundary, target, original, signal, opener, title, close, report, unpinLabel, expirePopups, memory }: {
 	boundary: SurfaceBoundary;
 	target: HTMLElement;
 	original: HTMLElement;
@@ -29,6 +29,7 @@ export function createDockablePageWidget({ boundary, target, original, signal, o
 	title(): string;
 	close(): void;
 	report(error: unknown): void;
+	unpinLabel?: string;
 	expirePopups?: (roots: readonly HTMLElement[]) => void;
 	memory?: { pinned(): PanelIntent; unpinned(): PanelIntent | undefined };
 }) {
@@ -115,7 +116,7 @@ export function createDockablePageWidget({ boundary, target, original, signal, o
 		root.className = "relative flex min-h-0 min-w-0 flex-1 flex-col outline-none";
 		return root;
 	};
-	const describe = (root: HTMLElement) => ({ id, title: title(), root, opener, close, unpin: () => transition(false) });
+	const describe = (root: HTMLElement) => ({ id, title: title(), root, opener, close, unpinLabel, unpin: () => transition(false) });
 	const transition = (pin: boolean) => {
 		if (moving || !canMove(pin)) return;
 		moving = true;
@@ -155,22 +156,40 @@ export function createDockablePageWidget({ boundary, target, original, signal, o
 		} catch (error) { report(error); }
 		finally { moving = false; }
 	};
+	const mountInPanel = () => {
+		if (!live() || entry || target.parentNode) return;
+		const root = createRoot();
+		root.dataset.rightPanelEntry = "";
+		root.append(target);
+		slot.append(root);
+		entry = root;
+		return describe(root);
+	};
 	return {
 		getSnapshot: () => !!entry,
 		subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
 		subscribeCapacity: panel.subscribe,
 		available: () => live() && panel.canPresentPin(boundary.signal),
 		pin: () => transition(true),
+		/** Open a live-only widget straight into the panel, or select its tab
+		 * if already mounted. There is no inline instance to move on first Open. */
+		openPanel() {
+			if (!live() || controller.getActiveModal()) return false;
+			if (!entry) {
+				const fresh = mountInPanel();
+				if (!fresh) return false;
+				panel.add(fresh);
+				emit();
+			}
+			panel.revealEntry(id);
+			return true;
+		},
 		/** Restore straight into the tab (even while narrow or hidden). No
 		 * intermediate cover, live move, selection, or focus handoff. */
 		attachRestored(intent: PanelIntent) {
-			if (!live() || entry || target.parentNode) return false;
-			const root = createRoot();
-			root.dataset.rightPanelEntry = "";
-			root.append(target);
-			slot.append(root);
-			entry = root;
-			panel.attachRemembered(describe(root), intent, false);
+			const fresh = mountInPanel();
+			if (!fresh) return false;
+			panel.attachRemembered(fresh, intent, false);
 			return true;
 		},
 		updateTitle(next: string) { if (entry) panel.update(id, next); },

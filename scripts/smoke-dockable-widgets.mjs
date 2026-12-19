@@ -11,6 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import puppeteer from "puppeteer-core";
+import { buildSubagentSteer } from "../src/core/contracts/jobs.ts";
 import { boundedSmokeOperation, stopOwnedSmokeServer } from "./lib/owned-smoke-lifetime.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -22,7 +23,7 @@ const home = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "lh-dock-smo
 const data = path.join(home, "data"), auth = path.join(home, "auth.json");
 const id = "dock-smoke";
 const plugin = path.join(data, "plugins", id, "dist");
-const chat = "chat_dock_smoke";
+const chat = "chat_dock_smoke", demoChat = "chat_dock_demos";
 const env = { PATH: process.env.PATH, HOME: home, TMPDIR: home, LH_DATA_DIR: data, LH_AUTH_FILE: auth, LH_IGNORE_ENV_KEYS: "1", NODE_ENV: "development", NEXT_TELEMETRY_DISABLED: "1" };
 let server, browser, logs = "";
 try {
@@ -91,6 +92,13 @@ try {
 		teach("plan", [{ type: "toolCall", id: "plan_init_call", name: "plan_init", arguments: { tree } }]),
 		{ id: "plan_result", role: "toolResult", toolCallId: "plan_init_call", toolName: "plan_init", content: [{ type: "text", text: "ok" }], details: { ok: true, tree }, isError: false, timestamp: 2 },
 		teach("teaching", [{ type: "text", text: "The teaching passage belongs to Alpha." }, { type: "toolCall", id: "alpha_check", name: "quiz", arguments: { type: "check", nodeId: "alpha", question: "Can Plan follow its link?", options: [{ label: "Yes" }, { label: "No" }], correctAnswer: "Yes", explanation: "Yes." } }]),
+	] });
+	const demoHtml = `<!doctype html><body style="margin:0;height:160px"><button onclick="this.textContent = Number(this.textContent) + 1">0</button></body>`;
+	json(path.join(data, "chats", demoChat + ".json"), { version: 1, id: demoChat, title: "Demo dock smoke", kind: "teach", createdAt: at, updatedAt: at, messages: [
+		{ id: "u", role: "user", content: "Synthetic lesson", timestamp: 1 },
+		...['Counter demo', 'Another demo'].map((title, i) => buildSubagentSteer(
+			{ id: `demo${i}`, kind: "demo", toolCallId: `demo_call${i}` }, { title, html: demoHtml, tested: true },
+		)),
 	] });
 	const requestedPort = Number(process.env.LH_DOCK_SMOKE_PORT ?? 0);
 	assert.ok(Number.isInteger(requestedPort) && requestedPort >= 0 && requestedPort <= 65535, "Invalid LH_DOCK_SMOKE_PORT");
@@ -431,8 +439,37 @@ try {
 	assert.ok(near(savedNative, await page.$eval(nativeFloat, elem => elem.getBoundingClientRect().toJSON())), 'native Side Question returns at saved frame');
 	assert.ok(await page.$eval(nativeFloat, el => !el.contains(document.activeElement)), 'restored native float does not take focus');
 	await action("Close side conversation"); await absent(nativeFloat);
+	const gotoDemos = () => page.goto(`${origin}/chat/${demoChat}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+	const demoOpen = title => click(`[aria-label="Open ${title} in right panel"]:not([disabled])`);
+	const iframe = '[data-testid="demo-iframe"]';
+	const counter = `${iframe}[title="Counter demo"]`;
+	const demoPanel = `${panel} ${counter}`;
+	const demoInline = `[data-page-main-body] ${counter}`;
+	const counterFrame = async selector => (await (await visible(selector)).contentFrame());
+	const expectCount = async (selector, count) => {
+		const frame = await counterFrame(selector);
+		await frame.waitForFunction(value => document.querySelector("button")?.textContent === value, {}, String(count));
+	};
+	await gotoDemos(); await visible('[data-testid="demo-preview"]');
+	assert.equal(await page.$(iframe), null, 'opening a session does not execute its demos');
+	await demoOpen('Counter demo');
+	assert.ok(await page.$eval(demoPanel, el => el.clientHeight > 160), 'a docked demo gets the available viewport');
+	await (await counterFrame(demoPanel)).click("button");
+	await demoOpen('Another demo'); await absent(demoPanel);
+	assert.equal((await page.$$(iframe)).length, 2);
+	await demoOpen('Counter demo'); await expectCount(demoPanel, 1);
+	await action('Hide right panel'); await absent(panel);
+	await demoOpen('Counter demo'); await expectCount(demoPanel, 1);
+	await action('Show Counter demo inline');
+	await expectCount(demoInline, forceFallback ? 0 : 1);
+	await page.waitForFunction(selector => document.querySelector(selector)?.clientHeight === 160, {}, demoInline);
+	await pin('Counter demo'); await expectCount(demoPanel, forceFallback ? 0 : 1);
+	await close('Counter demo'); assert.equal(await page.$(counter), null);
+	await demoOpen('Counter demo'); await expectCount(demoPanel, 0);
+	await gotoDemos(); await visible('[data-testid="demo-preview"]');
+	assert.equal(await page.$(iframe), null, 'demo placement is not restored');
 	assert.deepEqual(errors, []); assert.deepEqual(writes, []);
-	console.log(`Live cover/window/Plan pin/unpin, registered placement/geometry restoration and native Side Question remembered mode passed on ${await browser.version()} (${forceFallback ? 'forced capability-absent Chromium; not Safari' : 'native moveBefore'}, real fonts).`);
+	console.log(`Live cover/window/Plan pin/unpin, registered placement/geometry restoration, native Side Question remembered mode and demo docking passed on ${await browser.version()} (${forceFallback ? 'forced capability-absent Chromium; not Safari' : 'native moveBefore'}, real fonts).`);
 } catch (error) {
 	console.error(logs); throw error;
 } finally {
