@@ -54,6 +54,24 @@ describe("pdf-ops — the pdfjs text layer", () => {
 		await assert.rejects(() => pdfSearch(FIXTURE, "([unclosed"), /Invalid regex/);
 	});
 
+	it("pdfSearch rejects empty queries and clamps context_lines to the schema bounds", async () => {
+		await assert.rejects(() => pdfSearch(FIXTURE, "   ", { literal: true }), /must not be empty/);
+		const file = path.join(os.tmpdir(), `pdf-ops-clamp-${process.pid}.pdf`);
+		const runs = Array.from({ length: 30 }, (_, i) => ({ text: i === 15 ? "needle line" : `line ${i}`, x: 72, y: 760 - i * 20, size: 8 }));
+		fs.writeFileSync(file, tinyPdf([{ runs }]));
+		try {
+			const negative = await pdfSearch(file, "needle", { literal: true, contextLines: -5 });
+			assert.equal(negative.hits.length, 1);
+			assert.equal(negative.hits[0]!.context, ">>> needle line", "negative context clamps to the hit line");
+			const huge = await pdfSearch(file, "needle", { literal: true, contextLines: 1000 });
+			assert.equal(huge.hits.length, 1);
+			const lines = huge.hits[0]!.context.split("\n");
+			assert.ok(lines.length <= 17, `context stays within 8 lines each side, got ${lines.length}`);
+		} finally {
+			fs.rmSync(file, { force: true });
+		}
+	});
+
 	it("pdfExtract and pdfSearch see lines and separate words, not one glued string per page", async () => {
 		const file = path.join(os.tmpdir(), `pdf-ops-lines-${process.pid}.pdf`);
 		fs.writeFileSync(file, tinyPdf([{
