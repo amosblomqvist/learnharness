@@ -708,27 +708,33 @@ describe("the merger (mergeFindings)", () => {
 
 describe("graph ledger store", () => {
 	it("round-trips lines and skips corrupt / foreign-shaped lines (strict reads)", () => {
-		const node = {
-			id: "n_storetest",
-			name: "Store test",
-			statement: "Store test, elaborated.",
-			aliases: [] as string[],
-			createdAt: "2026-08-22T00:00:00.000Z",
-			provenance: [{ chatId: "chat_c", messageId: "m1" }],
-		};
-		graphStore.appendNode(node);
-		// A torn append and a pre-name-pivot node (old schema: description, no
-		// name) — both skipped by the strict guard.
-		fs.appendFileSync(
-			LEDGER_FILES.nodes,
-			`{not json}\n${JSON.stringify({ id: "legacy", statement: "Legacy shape", description: "Old schema.", aliases: [], createdAt: "2026-08-22T00:00:00.000Z", provenance: [] })}\n`,
-			"utf-8",
-		);
-		const nodes = graphStore.readNodes().filter((n) => n.id === "n_storetest" || n.id === "legacy");
-		assert.equal(nodes.length, 1);
-		assert.equal(nodes[0]!.name, "Store test");
-		assert.equal(nodes[0]!.statement, "Store test, elaborated.");
-		assert.deepEqual(nodes[0]!.provenance, [{ chatId: "chat_c", messageId: "m1" }]);
+		const original = fs.existsSync(LEDGER_FILES.nodes) ? fs.readFileSync(LEDGER_FILES.nodes) : null;
+		try {
+			const node = {
+				id: "n_storetest",
+				name: "Store test",
+				statement: "Store test, elaborated.",
+				aliases: [] as string[],
+				createdAt: "2026-08-22T00:00:00.000Z",
+				provenance: [{ chatId: "chat_c", messageId: "m1" }],
+			};
+			graphStore.appendNode(node);
+			// A torn append and a pre-name-pivot node (old schema: description, no
+			// name) — both skipped by the strict guard.
+			fs.appendFileSync(
+				LEDGER_FILES.nodes,
+				`{not json}\n${JSON.stringify({ id: "legacy", statement: "Legacy shape", description: "Old schema.", aliases: [], createdAt: "2026-08-22T00:00:00.000Z", provenance: [] })}\n`,
+				"utf-8",
+			);
+			const nodes = graphStore.readNodes().filter((n) => n.id === "n_storetest" || n.id === "legacy");
+			assert.equal(nodes.length, 1);
+			assert.equal(nodes[0]!.name, "Store test");
+			assert.equal(nodes[0]!.statement, "Store test, elaborated.");
+			assert.deepEqual(nodes[0]!.provenance, [{ chatId: "chat_c", messageId: "m1" }]);
+		} finally {
+			if (original !== null) fs.writeFileSync(LEDGER_FILES.nodes, original);
+			else fs.rmSync(LEDGER_FILES.nodes, { force: true });
+		}
 	});
 
 

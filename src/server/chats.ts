@@ -47,6 +47,7 @@ export type ChatDeleteOutcome =
 	| { ok: false; status: 404; code: "not_found"; error: string }
 	| { ok: false; status: 409; code: "turn_in_flight" | "jobs_running"; error: string; jobIds: string[] }
 	| { ok: false; status: 503; code: "extraction_winding_down"; error: string }
+	| { ok: false; status: 500; code: "delete_failed"; error: string }
 	| {
 			ok: true;
 			mode: ChatDeleteMode;
@@ -141,7 +142,7 @@ export async function deleteChatSession(chatId: string, mode: ChatDeleteMode): P
  * true-cancelled and awaited, a timeout is a retryable 503. The caller
  * re-checks synchronously before its own sync block. */
 export async function settleChatsForDeletion(chatIds: readonly string[]):
-	Promise<{ chatId: string; failure: Exclude<ChatDeleteOutcome, { ok: true } | { status: 404 }> } | null> {
+	Promise<{ chatId: string; failure: Exclude<ChatDeleteOutcome, { ok: true } | { status: 404 } | { status: 500 }> } | null> {
 	for (const chatId of chatIds) {
 		const blocker = runningWorkBlocker(chatId);
 		if (blocker) return { chatId, failure: blocker };
@@ -173,17 +174,30 @@ export function deleteIdleChatRecord(chatId: string): Extract<ChatDeleteOutcome,
 	return { ok: true };
 }
 
-function finishChatDeletion(chatId: string, mode: ChatDeleteMode): Extract<ChatDeleteOutcome, { ok: true }> {
+function finishChatDeletion(chatId: string, mode: ChatDeleteMode): Extract<ChatDeleteOutcome, { ok: true } | { status: 500 }> {
 	// THE SYNC BLOCK — no awaits below (see the doc comment). Order:
-	// ledgers → jobs → the chat record.
-	const stats = deleteChatTraces(stores.graphStore, chatId, mode);
-	const jobsRemoved = finishChatRecordDeletion(chatId);
-	return { ok: true, mode, stats, jobsRemoved, graphRevision: graphRevision() };
+	// ledgers → chat record → jobs.
+	try {
+		const stats = deleteChatTraces(stores.graphStore, chatId, mode);
+		const jobsRemoved = finishChatRecordDeletion(chatId);
+		return { ok: true, mode, stats, jobsRemoved, graphRevision: graphRevision() };
+	} catch {
+		return {
+			ok: false,
+			status: 500,
+			code: "delete_failed",
+			error: "Could not delete the session — try again in a moment",
+		};
+	}
 }
 
 function finishChatRecordDeletion(chatId: string): number {
+	const deleted = stores.chatStore.deleteChat(chatId);
+	if (!deleted && stores.chatStore.getChat(chatId)) {
+		throw new Error("Could not remove the selected session record.");
+	}
 	const jobsRemoved = stores.jobStore.deleteJobsForChat(chatId);
-	if (stores.chatStore.deleteChat(chatId)) {
+	if (deleted) {
 		// Retire only our local runtime/cache. The native CLI history belongs
 		// to the user's account and is never deleted with a LearnHarness chat.
 		void closeLiveAcpSession(chatId);

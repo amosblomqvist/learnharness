@@ -41,6 +41,9 @@ for (const varName of [
 	"DEEPSEEK_API_KEY",
 	"OPENAI_API_KEY",
 	"ZAI_API_KEY",
+	"ANTHROPIC_API_KEY",
+	"ANTHROPIC_AUTH_TOKEN",
+	"ANTHROPIC_OAUTH_TOKEN",
 ]) {
 	delete process.env[varName];
 }
@@ -61,12 +64,14 @@ process.env.OPENROUTER_API_KEY = "sk-or-env-env-env";
 process.env.OPENAI_API_KEY = "sk-openai-env-env-env";
 process.env.QWEN_TOKEN_PLAN_API_KEY = "scratch-global-env";
 process.env.QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY = "scratch-individual-cn-env";
+process.env.ANTHROPIC_AUTH_TOKEN = "ant-auth-env-throwaway";
+process.env.ANTHROPIC_OAUTH_TOKEN = "ant-oauth-env-throwaway";
 
 // THE SWITCH — set before first import (exactly how the launcher boots).
 process.env.LH_IGNORE_ENV_KEYS = "1";
 
 // Import AFTER env setup — module init runs the boot deletion + fill-gap.
-const { deleteKey, envKeysIgnored, initAuthEnv, keyStatuses, keyValue, saveKey } = await import(
+const { deleteKey, envKeysIgnored, initAuthEnv, keyStatuses, keyValue, providerKeyPresent, saveKey } = await import(
 	"../src/server/keys.ts"
 );
 const { authStore } = await import("../src/store/auth.ts");
@@ -86,6 +91,9 @@ describe("the fresh-user switch (boot under LH_IGNORE_ENV_KEYS=1)", () => {
 		assert.equal(process.env.OPENROUTER_API_KEY, undefined, "deleted from process.env at boot");
 		assert.equal(process.env.QWEN_TOKEN_PLAN_API_KEY, undefined, "legacy keys are scrubbed");
 		assert.equal(process.env.QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY, undefined, "plan-specific keys are scrubbed");
+		assert.equal(process.env.ANTHROPIC_AUTH_TOKEN, undefined, "Anthropic auth token is scrubbed");
+		assert.equal(process.env.ANTHROPIC_OAUTH_TOKEN, undefined, "Anthropic OAuth token is scrubbed");
+		assert.equal(providerKeyPresent("anthropic"), false, "Anthropic is not present when tokens are scrubbed");
 	});
 
 	it("the env copy of a file-backed var is deleted; the FILE value is what fills the env (only auth.json counts)", () => {
@@ -147,8 +155,12 @@ describe("the fresh-user switch (boot under LH_IGNORE_ENV_KEYS=1)", () => {
 
 	it("re-running initAuthEnv is idempotent — deleted env keys never resurrect", () => {
 		process.env.OPENROUTER_API_KEY = "sk-or-zombie";
+		process.env.ANTHROPIC_AUTH_TOKEN = "ant-auth-zombie";
+		process.env.ANTHROPIC_OAUTH_TOKEN = "ant-oauth-zombie";
 		initAuthEnv();
 		assert.equal(process.env.OPENROUTER_API_KEY, undefined, "a reintroduced env key is re-deleted");
+		assert.equal(process.env.ANTHROPIC_AUTH_TOKEN, undefined, "reintroduced ANTHROPIC_AUTH_TOKEN is re-deleted");
+		assert.equal(process.env.ANTHROPIC_OAUTH_TOKEN, undefined, "reintroduced ANTHROPIC_OAUTH_TOKEN is re-deleted");
 		assert.equal(process.env.OPENAI_API_KEY, "sk-file-fresh-file-fresh", "the file reflection survives re-init");
 	});
 });
