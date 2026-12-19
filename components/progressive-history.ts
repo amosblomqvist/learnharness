@@ -58,6 +58,40 @@ export function useProgressiveHistory(messages: readonly Weighted[]) {
 
 const LOAD_OLDER_DISTANCE = 160;
 
+const HISTORY_DECORATION = '[data-transcript-anchor], .lh-transcript-space, [data-testid="transcript-prose-rule"]';
+
+/** Anchor a painted transcript entry, not a group that may gain a seam
+ * before its first entry when older context is mounted. */
+function historyViewportAnchor(button: HTMLButtonElement | null, scroller: HTMLElement | null): Element | null {
+	const first = button?.nextElementSibling ?? null;
+	const top = scroller?.clientHeight && typeof scroller.getBoundingClientRect === "function"
+		? scroller.getBoundingClientRect().top + scroller.clientTop
+		: null;
+	const belowTop = (entry: Element) => top === null || entry.getBoundingClientRect().bottom > top;
+	let row = first;
+	const rows = button?.parentElement?.children;
+	if (row && rows?.item(0) === button && !belowTop(row)) {
+		// Rows follow the column's block order. Find the first candidate
+		// without measuring every older group when Find is far down.
+		let lo = 1, hi = rows.length;
+		while (lo < hi) {
+			const mid = (lo + hi) >>> 1;
+			if (belowTop(rows.item(mid)!)) hi = mid;
+			else lo = mid + 1;
+		}
+		row = rows.item(lo);
+	}
+	for (; row; row = row.nextElementSibling) {
+		if (row.matches(HISTORY_DECORATION) || !belowTop(row)) continue;
+		const group = row.matches(".lh-transcript-assistant") ? row.firstElementChild : null;
+		if (!group) return row;
+		for (const entry of group.children) {
+			if (!entry.matches(HISTORY_DECORATION) && belowTop(entry)) return entry;
+		}
+	}
+	return first;
+}
+
 function anchorContentTop(scroller: Element, anchor: Element): number {
 	const scrollerTop = typeof scroller.getBoundingClientRect === "function" ? scroller.getBoundingClientRect().top : 0;
 	return anchor.getBoundingClientRect().top - scrollerTop + scroller.scrollTop;
@@ -97,8 +131,8 @@ export function useHistoryViewport({
 		const from = fromRef.current;
 		if (from === 0 || pending.current?.from === from) return;
 		const context = scrollContext.current;
-		const anchor = loadButton.current?.nextElementSibling ?? null;
 		const scroller = context?.scrollRef.current ?? scrollElement;
+		const anchor = historyViewportAnchor(loadButton.current, scroller);
 		if (readerInitiated) context?.stopScroll();
 		pending.current = {
 			from,

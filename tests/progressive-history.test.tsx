@@ -143,6 +143,63 @@ describe("progressive history", () => {
 		assert.equal(releases, 2);
 	});
 
+	it("retains the first real row when a prepend inserts spacing inside its assistant group", async () => {
+		function FlowProbe() {
+			state = useProgressiveHistory(sampleHistory());
+			const control = useRef<HTMLButtonElement>(null);
+			const context = useRef<StickToBottomContext>(scrollContext);
+			viewport = useHistoryViewport({
+				scrollElement: host, scrollContext: context, loadButton: control, renderFrom: state.renderFrom, prepend: state.loadOlder,
+			});
+			return <>
+				{state.renderFrom > 0 && <button ref={control} onClick={viewport.loadOlderFromScroll}>Load earlier messages</button>}
+				{sampleHistory().slice(state.renderFrom).map((m) => {
+					const seam = m.id === "m4" && state.renderFrom < 4 ? 23 : 0;
+					const top = (wrapper: Element) => Array.from(host.children).indexOf(wrapper) * 300 - host.scrollTop;
+					return <div key={m.id} className="lh-transcript-assistant" ref={el => {
+						if (el) el.getBoundingClientRect = () => ({ top: top(el), bottom: top(el) + 300 } as DOMRect);
+					}}>
+						<div className="lh-transcript-flow">
+							<span data-transcript-anchor="" />
+							{seam > 0 && <div aria-hidden className="lh-transcript-space lh-transcript-space-change" />}
+							<p data-row={m.id} ref={el => {
+								if (el) el.getBoundingClientRect = () => { const y = top(el.parentElement!.parentElement!) + seam; return { top: y, bottom: y + 100 } as DOMRect; };
+							}}>{m.id}</p>
+						</div>
+					</div>;
+				})}
+			</>;
+		}
+
+		Object.defineProperties(host, {
+			clientHeight: { value: 400, configurable: true },
+			clientTop: { value: 0, configurable: true },
+			getBoundingClientRect: { value: () => ({ top: 0 } as DOMRect), configurable: true },
+		});
+		try {
+			for (const { top, anchorId } of [{ top: 200, anchorId: "m4" }, { top: 1200, anchorId: "m7" }]) {
+				host.scrollTop = top;
+				root = (await import("react-dom/client")).createRoot(host);
+				await act(async () => { root!.render(<FlowProbe />); });
+				const anchor = host.querySelector('[data-row="' + anchorId + '"]')!;
+				const before = anchor.getBoundingClientRect().top;
+
+				await act(async () => { host.querySelector("button")!.click(); });
+				assert.equal(state.renderFrom, 2);
+				assert.equal(host.querySelector('[data-row="' + anchorId + '"]'), anchor);
+				assert.ok(host.querySelector('[data-row="m4"]')!.previousElementSibling?.classList.contains("lh-transcript-space"));
+				assert.equal(anchor.getBoundingClientRect().top, before, "the current viewport anchor must not move when an existing group gains a seam");
+
+				await act(async () => { root!.unmount(); });
+				root = null;
+			}
+		} finally {
+			Reflect.deleteProperty(host, "clientHeight");
+			Reflect.deleteProperty(host, "clientTop");
+			Reflect.deleteProperty(host, "getBoundingClientRect");
+		}
+	});
+
 	it("a source jump reveals exactly the needed prefix of the current window", async () => {
 		const history = sampleHistory();
 		await render(history);
