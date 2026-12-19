@@ -65,7 +65,9 @@ import { ANTIGRAVITY_PROVIDER } from "../agent/antigravity/constants.ts";
 import {
 	BACKGROUND_MODEL_ROLES,
 	MODEL_SLOTS,
+	ROLE_SLOT,
 	customProviderUsable,
+	type AgentSettings,
 	type BackgroundModelRole,
 	type ModelSlotName,
 	type ModelsSettings,
@@ -281,22 +283,26 @@ export type SettingsValidation =
  *    the model the picker writes against (settings.model, else config's
  *    prober/teacher pin; one controller, so the two specs share it). */
 export function validateChatSettings(settings: ChatSettings): SettingsValidation {
+	if (!settings.model) return { ok: true };
+	return validateModelSelection(settings.model);
+}
+
+function validateModelSelection(model: { provider: string; id: string }): SettingsValidation {
 	const providers = connectionProviderIds();
-	if (settings.model) {
-		const { provider, id } = settings.model;
-		if (!providers.includes(provider)) {
-			return { ok: false, error: `Unknown provider "${provider}" — configured: ${providers.join(", ")}` };
-		}
-		if (!connectionModel(provider, id)) {
-			return { ok: false, error: `No model "${id}" in the ${provider} catalog` };
-		}
+	const { provider, id } = model;
+	if (!providers.includes(provider)) {
+		return { ok: false, error: `Unknown provider "${provider}" — configured: ${providers.join(", ")}` };
+	}
+	if (!connectionModel(provider, id)) {
+		return { ok: false, error: `No model "${id}" in the ${provider} catalog` };
 	}
 	// BYOK interlude (owner, 2026-09-22): thinking levels NEVER reject a
 	// write — a model swap with a pinned level JUST WORKS. The WRITE clamps
-	// the pin to the new model's nearest supported level (clampChatLevel
-	// below, applied by the routes) and stores the clamped result; a bare
-	// level with no model anywhere rides unchecked and clamps against
-	// whatever the chain later holds at engine build.
+	// the pin to the new model's nearest supported level (clampChatLevel /
+	// clampModelsLevels / clampAgentLevels below, applied by the routes) and
+	// stores the clamped result; a bare level with no model anywhere rides
+	// unchecked and clamps against whatever the chain later holds at engine
+	// build.
 	return { ok: true };
 }
 
@@ -308,30 +314,27 @@ export function validateChatSettings(settings: ChatSettings): SettingsValidation
 export function validateModelsSettings(settings: ModelsSettings, stored?: ModelsSettings): SettingsValidation {
 	for (const name of MODEL_SLOTS) {
 		const slot = settings[name];
-		if (!slot) continue;
+		if (!slot?.model) continue;
 		const previous = stored?.[name]?.model;
-		if (slot.model && previous && slot.model.provider === previous.provider && slot.model.id === previous.id) continue;
-		const verdict = validateSlotSpec(name, slot);
+		if (previous && slot.model.provider === previous.provider && slot.model.id === previous.id) continue;
+		const verdict = validateModelSelection(slot.model);
 		if (!verdict.ok) return verdict;
 	}
 	return { ok: true };
 }
 
-function validateSlotSpec(name: ModelSlotName, slot: { model?: { provider: string; id: string }; thinkingLevel?: ThinkingLevel }): SettingsValidation {
-	const providers = connectionProviderIds();
-	if (slot.model) {
-		const { provider, id } = slot.model;
-		if (!providers.includes(provider)) {
-			return { ok: false, error: `Unknown provider "${provider}" — configured: ${providers.join(", ")}` };
-		}
-		if (!connectionModel(provider, id)) {
-			return { ok: false, error: `No model "${id}" in the ${provider} catalog` };
-		}
+/** Validate agent-role model overrides against the catalog. Unchanged saved
+ *  role pins may survive a disconnect (the same per-role repair exemption as
+ *  validateModelsSettings); introduced or replaced role models must resolve. */
+export function validateAgentSettings(settings: AgentSettings, stored?: AgentSettings): SettingsValidation {
+	for (const role of BACKGROUND_MODEL_ROLES) {
+		const model = settings.models?.[role]?.model;
+		if (!model) continue;
+		const previous = stored?.models?.[role]?.model;
+		if (previous && model.provider === previous.provider && model.id === previous.id) continue;
+		const verdict = validateModelSelection(model);
+		if (!verdict.ok) return verdict;
 	}
-	// BYOK interlude (owner, 2026-09-22): the supported-level verdict is
-	// DEAD — a slot write with a pinned level never rejects; the WRITE
-	// clamps the level to the model's nearest supported (clampModelsLevels
-	// below, applied by the route) and stores the clamped result.
 	return { ok: true };
 }
 
@@ -380,4 +383,26 @@ export function clampChatLevel(settings: ChatSettings, strong: EffectiveSlot | n
 	const id = settings.model?.id ?? strong?.id;
 	if (!provider || !id) return settings;
 	return { ...settings, thinkingLevel: clampLevelFor(provider, id, settings.thinkingLevel) };
+}
+
+/** The agent-section write's level translation: each role override's pinned
+ *  thinkingLevel clamps against the role's model — the override's own model
+ *  when present, else the slot the role draws from (ROLE_SLOT). No model
+ *  anywhere → rides unchecked, same as clampChatLevel. */
+export function clampAgentLevels(settings: AgentSettings, slots?: ModelsSettings): AgentSettings {
+	if (!settings.models) return settings;
+	const models: NonNullable<AgentSettings["models"]> = {};
+	for (const role of BACKGROUND_MODEL_ROLES) {
+		const override = settings.models[role];
+		if (!override) continue;
+		const model = override.model ?? slots?.[ROLE_SLOT[role]]?.model;
+		models[role] =
+			override.thinkingLevel !== undefined && model
+				? {
+						...override,
+						thinkingLevel: clampLevelFor(model.provider, model.id, override.thinkingLevel),
+					}
+				: override;
+	}
+	return { ...settings, models };
 }

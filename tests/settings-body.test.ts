@@ -68,6 +68,9 @@ describe("parseAgentSettingsBody", () => {
 		if (!bad.ok) assert.match(bad.error, /unknown role "teacher" \(supported: researcher, demoBuilder, visualMaker, extractor, auditor, sideQuestion\)/);
 		const malformed = parseAgentSettingsBody({ models: { researcher: { model: { provider: 1, id: "x" } } } });
 		assert.equal(malformed.ok, false);
+		const badLevel = parseAgentSettingsBody({ models: { researcher: { thinkingLevel: "banana" } } });
+		assert.equal(badLevel.ok, false);
+		if (!badLevel.ok) assert.match(badLevel.error, /researcher\.thinkingLevel must be one of off, minimal, low, medium, high, xhigh, max/);
 	});
 
 	it("tools and prompts: boolean maps; non-boolean values are 400s", () => {
@@ -353,6 +356,9 @@ describe("parseModelsSettingsBody (model slots wave, 2026-09-20)", () => {
 	it("malformed slot shapes are 400s", () => {
 		assert.equal(parseModelsSettingsBody({ cheap: { model: { provider: "x" } } }).ok, false);
 		assert.equal(parseModelsSettingsBody({ vision: { thinkingLevel: 7 } }).ok, false);
+		const badLevel = parseModelsSettingsBody({ vision: { model: { provider: "zai", id: "glm-5.3-flash" }, thinkingLevel: "banana" } });
+		assert.equal(badLevel.ok, false);
+		if (!badLevel.ok) assert.match(badLevel.error, /vision\.thinkingLevel must be one of/);
 		assert.equal(parseModelsSettingsBody("nope").ok, false);
 	});
 });
