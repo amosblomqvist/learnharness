@@ -496,6 +496,8 @@ export function Chat({
 	const [abortAsk, setAbortAsk] = useState<AbortMode | null>(null);
 	const abortAskRef = useRef<AbortMode | null>(null);
 	abortAskRef.current = abortAsk;
+	const readingSendInFlight = useRef(false);
+	const [readingSending, setReadingSending] = useState(false);
 	const pluginAbortTarget = useRef<PluginQuestionDismissalTarget | null>(null);
 	const pluginDismissal = useRef({ canonicalMessages, reconciliation, stop, dismissPluginQuestion });
 	pluginDismissal.current = { canonicalMessages, reconciliation, stop, dismissPluginQuestion };
@@ -527,6 +529,7 @@ export function Chat({
 	}, [controller]);
 	const confirmAbort = useCallback(
 		(mode: AbortMode) => {
+			if (mode === "question" && readingSendInFlight.current) return;
 			const pluginQuestion = pluginAbortTarget.current;
 			closeAbortAsk();
 			if (mode === "question" && pluginQuestion) {
@@ -698,6 +701,8 @@ export function Chat({
 		setReadingThinkingSeed((previous) => ({ ...previous, value: "", revision: previous.revision + 1 }));
 	}, []);
 	const pendingQuestionId = pendingPlugin ? pluginQuestionOccurrenceKey(pendingPlugin.occurrence) : pending?.key ?? null;
+	const readingQuestionRef = useRef(pendingQuestionId);
+	readingQuestionRef.current = pendingQuestionId;
 	useLayoutEffect(() => {
 		// Different calls never share a draft; a failed submission of THIS
 		// call restores the reading channel alongside the form's snapshot.
@@ -764,7 +769,7 @@ export function Chat({
 	};
 	const prepareBuiltin: PrepareBuiltinSubmission = ({ question, capture, isCurrent, captureImages }: BuiltinSubmissionCapture) => {
 		const target = builtinTarget(question), original = pending;
-		if (!target || !original || busyRef.current || compacting) return;
+		if (!target || !original || busyRef.current || compacting || readingSendInFlight.current) return;
 		let clipboard: ReturnType<CaptureClipboardSubmission> | undefined;
 		void runSubmission(target, signal => {
 			const raw = capture();
@@ -854,7 +859,7 @@ export function Chat({
 	};
 	const preparePluginQuestion: PreparePluginQuestionSubmission = (capture, isCurrent) => {
 		const target = pluginQuestionTarget();
-		if (!target || !pendingPlugin || busyRef.current || compacting) return Promise.resolve(false);
+		if (!target || !pendingPlugin || busyRef.current || compacting || readingSendInFlight.current) return Promise.resolve(false);
 		const original = pendingPlugin;
 		return runSubmission(target, () => {
 			const raw = capture();
@@ -1186,6 +1191,43 @@ export function Chat({
 			}, () => {});
 		} else sideThread.open(args);
 	}, [nativeMessages, recording.active, recording.destinationId, recording.finishFor, sideThread.open, sideThread.state, revealDockedSideThread, surfaceTarget]);
+	const sendReadingThought = async (anchor: HTMLElement, openWhenEmpty?: () => void) => {
+		const sourceMessageId = pendingPlugin?.occurrence.messageId ?? pending?.messageId;
+		const isCurrent = () => submissionMounted.current && pendingQuestionId === readingQuestionRef.current &&
+			isInteractionScopeEligible(anchor, controller);
+		if (!sourceMessageId || readingSendInFlight.current || submissionRunner.occupied || !isCurrent()) return;
+		readingSendInFlight.current = true;
+		setReadingSending(true);
+		try {
+			await recording.finishFor("main");
+			if (!isCurrent()) return;
+			const captured = readingThinkingRef.current;
+			if (!captured.trim()) { openWhenEmpty?.(); return; }
+			const navigation = ++sideNavigation.current;
+			const currentSide = sideThread.state;
+			if (currentSide && currentSide.segmentId !== sideSegmentId(nativeMessages, sourceMessageId)) {
+				await recording.finishFor(`side:${currentSide.threadId}`);
+			}
+			if (navigation !== sideNavigation.current || !isCurrent()) return;
+			revealDockedSideThread();
+			if (currentSide?.mode !== "panel") findSurfaceBoundary(surfaceTarget)?.rightPanel?.forgetIntent(NATIVE_SIDE_PANEL_IDENTITY);
+			const accepted = await sideThread.askReading(captured.trim(), sourceMessageId, { kind: "element", element: anchor });
+			if (!accepted || !submissionMounted.current || pendingQuestionId !== readingQuestionRef.current) return;
+			// Remove the accepted text while retaining edits made during delivery.
+			const current = readingThinkingRef.current;
+			if (!current.startsWith(captured)) return;
+			const remaining = current.slice(captured.length).trimStart();
+			readingThinkingRef.current = remaining;
+			setReadingThinkingSeed(previous => ({ ...previous, value: remaining, revision: previous.revision + 1 }));
+			if (pendingPlugin) pluginQuestionDraft(pendingPlugin).readingThinking = remaining;
+			else if (pending) saveQuestionDraft(pending.key, { readingThinking: remaining });
+		} catch {
+			// Dictation reports delivery failures and the draft remains available.
+		} finally {
+			readingSendInFlight.current = false;
+			if (submissionMounted.current) setReadingSending(false);
+		}
+	};
 	const goToCurrentSideStep = sideThread.state && sideThread.currentSegmentId && sideThread.state.segmentId !== sideThread.currentSegmentId
 		? () => openSideThread({ sourceMessageId: sideThread.currentSegmentId!, anchor: sideThread.state!.anchor }) : undefined;
 	const sideDictationFor = (id: string) => {
@@ -2301,14 +2343,14 @@ export function Chat({
 					onPrepareThinking={prepareThinking}
 					pendingThinkingInput={pendingThinkingInput}
 					onPreparePluginQuestion={preparePluginQuestion}
-					preparing={submissionRunner.occupied}
+					preparing={submissionRunner.occupied || readingSending}
 					preparationStatus={<>
 						{preparationError && <p role="alert" className="px-4 py-2 text-sm text-destructive">{preparationError}</p>}
 					</>}
 					pluginQuestion={pendingPlugin}
 					pluginDraft={pendingPlugin ? pluginQuestionDraft(pendingPlugin) : undefined}
 					pluginAvailable={!!pendingPlugin && pluginQuestionAvailability?.questionId === pendingPlugin.questionId && pluginQuestionAvailability.status === "available"}
-					pluginReady={!busy && !compacting && reconciliation === "ready"}
+					pluginReady={!busy && !compacting && !readingSending && reconciliation === "ready"}
 					onPluginMicAvailable={setPluginMicAvailable}
 					onPluginSend={send}
 					onPluginDismiss={() => pendingPlugin ? dismissPluginQuestion(pendingPlugin.occurrence, pendingPlugin.questionId) : unreadablePlugin ? dismissPluginQuestion(unreadablePlugin.occurrence, unreadablePlugin.annotation.status === "unreadable" ? unreadablePlugin.annotation.identity?.questionId : undefined) : Promise.resolve()}
@@ -2336,6 +2378,9 @@ export function Chat({
 					readingThinking={readingThinkingSeed.value}
 					readingThinkingRevision={readingThinkingSeed.revision}
 					onReadingThinking={(value) => { applyReadingThinking(value); if (pendingPlugin) pluginQuestionDraft(pendingPlugin).readingThinking = value; }}
+					onSendReadingThinking={sendReadingThought}
+					readingSending={readingSending}
+					readingDictationActive={dictation.active}
 					phase={phases.at(-1) ?? "probe"}
 					turns={turns}
 					contextTokens={contextTokens}
@@ -2390,15 +2435,14 @@ export function Chat({
 						/>
 					}
 					onSubmitAnswer={(output) => {
-						if (!pending) return;
+						if (!pending || readingSendInFlight.current) return;
 						// THE ANSWER IS THE QUESTION CALL'S TOOL RESULT (fork 1, owner
 						// 2026-09-26): one input event, one turn — the hook appends
 						// the optimistic graded result (the AnsweredCard shows at
 						// once) and the server's write-ahead persists it before the
 						// turn; the teacher's reaction streams below it. Dismissals
 						// ride the same callback (QuestionAnswerData.dismissed). The
-						// reading-thinking draft rides along (owner 2026-10-03) — the
-						// check answer is its only carrier.
+						// Any unsent reading-thinking draft rides along.
 						saveQuestionDraft(pending.key, { readingThinking: readingThinkingRef.current });
 						const reading = readingThinkingRef.current.trim() || undefined;
 						// The pending-id effect clears this only when the question
@@ -2655,6 +2699,9 @@ export function DockOverlay({
 	readingThinking,
 	readingThinkingRevision,
 	onReadingThinking,
+	onSendReadingThinking,
+	readingSending,
+	readingDictationActive,
 	phase,
 	turns,
 	contextTokens,
@@ -2718,6 +2765,9 @@ export function DockOverlay({
 	readingThinking: string;
 	readingThinkingRevision: number;
 	onReadingThinking: (v: string) => void;
+	onSendReadingThinking?: (anchor: HTMLElement, openWhenEmpty?: () => void) => Promise<void>;
+	readingSending?: boolean;
+	readingDictationActive?: boolean;
 	/** Session phase at the pending question — scales the thinking field. */
 	phase: Phase3;
 	/** The session's usage log — the stats bar beneath the composer folds it. */
@@ -3085,7 +3135,7 @@ export function DockOverlay({
 	// dictation FINISHES FIRST (the flush lands in the reading-thinking
 	// field, its live claim — the nothing-gets-lost law), then the check
 	// opens. A typing surface or a focused button owns its own Enter (the
-	// reading-thinking field opens from INSIDE when the check is closed;
+	// empty reading-thinking field opens from INSIDE when the check is closed;
 	// a focused button activates natively) — this listener claims only
 	// the dead case: plain focus with Enter doing nothing.
 	useEffect(() => {
@@ -3206,7 +3256,7 @@ export function DockOverlay({
 					{/* The reading-thinking field (owner 2026-10-03): mounted while a
 					    teach-phase check waits — the same cue that collapses it. It
 					    claims dictated speech until the learner reveals the check
-					    (the dock reclaims then). Rides the check answer on submit. */}
+					    (the dock reclaims then). Unsent thoughts ride the check answer. */}
 					{(pending || pluginQuestion) && requiresReveal && (
 						<ReadingThinkingField
 							inputRef={readingInputRef}
@@ -3214,12 +3264,17 @@ export function DockOverlay({
 							revision={readingThinkingRevision}
 							onChange={onReadingThinking}
 							onEscape={dictationCancel}
+							onSend={onSendReadingThinking ? openWhenEmpty => {
+								const anchor = readingInputRef.current;
+								if (anchor) void onSendReadingThinking(anchor, openWhenEmpty);
+							} : undefined}
+							sending={readingSending}
+							dictationActive={readingDictationActive}
 							onOpen={
 								!expanded
 									? () => {
-											void finishDictation().then(() => {
-												expandAndRevealRef.current();
-											}, () => {});
+										if (onSendReadingThinking) expandAndRevealRef.current();
+										else void finishDictation().then(() => expandAndRevealRef.current(), () => {});
 										}
 									: undefined
 							}

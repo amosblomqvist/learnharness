@@ -127,9 +127,10 @@ precedence; focused fields and the right panel retain their own bindings.
   practice response when valid, or advances from the practice pause. A
   pointer-clicked transcript button does not steal this submit. Keyboard-focused
   buttons and buttons in open menus/dialogs retain native Enter activation.
-- When a pending check is closed, **Enter** opens it rather than submitting a
-  hidden answer. In **Thinking while reading**, Enter / Mod+Enter opens that
-  waiting check; otherwise Enter makes a newline and Mod+Enter leaves the field.
+- In **Thinking while reading**, **Enter** and **Mod+Enter** send the draft to
+  the step's side conversation while the check waits. **Shift+Enter** inserts
+  a newline. If the field is empty after dictation finishes, **Enter** and
+  **Mod+Enter** open a closed check.
 - The single-line **Other…** answer submits on Enter, including Shift+Enter.
 - Search/menu fields and the nonmodal right panel own their Enter (including
   Mod+Enter); these keys never submit or advance the main session from a companion.

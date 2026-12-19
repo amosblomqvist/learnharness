@@ -4,6 +4,8 @@ import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "
 import { joinDictation, useDictationTarget } from "@/components/dictation";
 import { composingQuestionKey, pluginQuestionKeySuppressed } from "./plugin-question-keys";
 import { PathInput } from "@/components/path-input";
+import { ArrowUp } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 
@@ -14,8 +16,7 @@ import { isInteractionScopeEligible } from "./plugin-input-focus";
  * thinking" gives the answer, opened one phase earlier. It mounts while a
  * teach-phase check waits behind its reveal (the same cue that collapses
  * the check), rides the check answer as the SEPARATE `readingThinking`
- * channel (never conflated with the quiz thinking), and disappears with
- * the question.
+	 * channel unless sent to the step's side conversation first.
  *
  * Dictation: while the check sits UNREVEALED this field is the primary
  * target (the dock releases its claim — dictated reading-thoughts land
@@ -28,6 +29,9 @@ export function ReadingThinkingField({
 	onChange,
 	onEscape,
 	onOpen,
+	onSend,
+	sending,
+	dictationActive,
 	claim,
 	inputRef,
 }: {
@@ -36,11 +40,11 @@ export function ReadingThinkingField({
 	onChange: (v: string) => void;
 	/** Esc in the field stops dictation (threaded from the page's hook). */
 	onEscape?: () => void;
-	/** The check waits CLOSED — Enter opens it (owner, keyboard round
-	 *  2026-10-06). The caller finishes any live dictation FIRST (the
-	 *  flush lands here — the field is the live claim), then reveals.
-	 *  Absent = the check is open: Enter keeps the dumping convention. */
+	/** The empty field can open a waiting check after dictation finishes. */
 	onOpen?: () => void;
+	onSend?: (openWhenEmpty?: () => void) => void;
+	sending?: boolean;
+	dictationActive?: boolean;
 	/** Primary dictation claim — true while the check is behind its reveal. */
 	claim: boolean;
 	inputRef?: RefObject<HTMLDivElement | null>;
@@ -60,17 +64,19 @@ export function ReadingThinkingField({
 		useCallback((text: string) => applyDraft(joinDictation(draftRef.current, text)), [applyDraft]),
 		claim,
 	);
+	const ownsSendKey = !!onSend && !!(onOpen || draft.trim() || dictationActive || sending);
 	return (
 		<div
 			data-testid="reading-thinking-field"
-			className="pointer-events-auto mb-2 rounded-2xl border bg-card/60 px-3 py-2 transition-colors focus-within:border-primary/50"
+			className={`pointer-events-auto mb-2 rounded-2xl border bg-card/60 px-3 py-2 transition-colors focus-within:border-primary/50${onSend ? " grid grid-cols-[minmax(0,1fr)_auto] items-end gap-x-2" : ""}`}
 		>
-			<div className="pb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+			<div className="col-span-full pb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">
 				Thinking while reading
 			</div>
 			<PathInput
 				ref={inputRef}
 				value={draft}
+				data-reading-submit={ownsSendKey ? "" : undefined}
 				onValueChange={applyDraft}
 				/* py-0.5 (owner round, 2026-10-07): the scrollbar fix. Source
 				   Sans 3's font box is 22px at 16px; lh-input's 1.25 leading
@@ -93,20 +99,17 @@ export function ReadingThinkingField({
 						onEscape?.();
 						return;
 					}
-					// ENTER OPENS THE WAITING CHECK (owner, keyboard round
-					// 2026-10-06): while the check sits closed, plain Enter
-					// (and the universal ⌘/Ctrl+Enter) opens it — the dictation
-					// flush lands HERE first via the caller's finishDictation,
-					// so spoken thoughts ride along. Shift+Enter stays a newline.
-					if (e.key === "Enter" && onOpen !== undefined && (!e.shiftKey || e.metaKey || e.ctrlKey)) {
+					if (e.key === "Enter" && !e.altKey && (!e.shiftKey || e.metaKey || e.ctrlKey) &&
+						(onOpen || (onSend && (draftRef.current.trim() || dictationActive || sending)))) {
 						e.preventDefault();
 						e.stopPropagation();
-						onOpen();
+						if (!sending) {
+							if (onSend) onSend(onOpen);
+							else onOpen?.();
+						}
 						return;
 					}
-					// The dock's dumping convention: plain Enter is a newline.
-					// No submit button here — the check's own submit is this
-					// field's carrier — so ⌘↵ just blurs.
+					// With an expanded check and an empty field, plain Enter remains a newline.
 					if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
 						e.preventDefault();
 						e.currentTarget.blur();
@@ -115,6 +118,10 @@ export function ReadingThinkingField({
 				placeholder="Whatever comes to mind as you read."
 				className="field-sizing-content lh-input max-h-40 w-full resize-none bg-transparent py-0.5 outline-none placeholder:text-muted-foreground/70"
 			/>
+			{onSend && <Button type="button" size="icon-xs" aria-label="Send reading thought" title="Send reading thought"
+				disabled={sending || (!draft.trim() && !dictationActive)} onClick={() => onSend()}>
+				<ArrowUp aria-hidden="true" />
+			</Button>}
 		</div>
 	);
 }
