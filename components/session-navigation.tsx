@@ -9,18 +9,18 @@ export type SessionScrollContext = Pick<StickToBottomContext, "scrollRef" | "sto
 /** Scroll only the session's own containers (including tall question/code
  * areas), never sidebar/chrome. Inner containers move first, then the main
  * transcript. stopScroll releases the sticky-bottom animation BEFORE jumping. */
-export function scrollSessionTarget(target: Range | HTMLElement, scope: HTMLElement, context: SessionScrollContext | null): void {
-	const findMatch = "startContainer" in target;
-	const node = findMatch ? target.startContainer : target;
+export function scrollSessionTarget(target: Range | HTMLElement, scope: HTMLElement, context: SessionScrollContext | null, { revealMathX = false }: { revealMathX?: boolean } = {}): void {
+	const isRange = "startContainer" in target;
+	const node = isRange ? target.startContainer : target;
 	const main = context?.scrollRef.current;
 	if (main?.contains(node)) context!.stopScroll();
 	for (let element = node.parentElement; element && scope.contains(element); element = element.parentElement) {
 		const view = element.ownerDocument.defaultView;
 		const style = typeof view?.getComputedStyle === "function" ? view.getComputedStyle(element) : null;
 		const scrollY = element === main || (!!style && /^(auto|scroll)$/.test(style.overflowY) && element.scrollHeight > element.clientHeight);
-		// A find highlight can be inside an overwide formula. Reveal it in
-		// the formula's own scrollport without moving the transcript sideways.
-		const scrollMathX = findMatch && element !== main && !!style && /^(auto|scroll)$/.test(style.overflowX) &&
+		// Find opts into revealing a highlight within an overwide formula.
+		// Citation ranges and message jumps leave the learner's X position alone.
+		const scrollMathX = revealMathX && isRange && element !== main && !!style && /^(auto|scroll)$/.test(style.overflowX) &&
 			element.scrollWidth > element.clientWidth && element.matches(".katex, .katex-display, .lh-nobreak:has(.katex)");
 		if (!scrollY && !scrollMathX) continue;
 		const rect = target.getBoundingClientRect();

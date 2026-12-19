@@ -989,8 +989,8 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 			const findFormula = String.raw`a = \overbrace{\text{findstart ${"sample diagram label ".repeat(6)} findending}}^{n} + b`;
 			const text = [`A sample token:\n\n${word}`, `A small formula ($x+y$), stays with the text.`, `A bare formula $x = ${label} + y$ follows.`,
 				`A formula with punctuation ($w = ${brace} + z$), follows.`, `> [!NOTE]\n> A callout with $r = ${brace} + s$ as an example.`, `$$\nw = ${brace} + z\n$$`,
-				`Find either end of this formula ($${findFormula}$), using Session Find.`,
-				`\`\`\`js\n  const sample = "${word}";\n\`\`\``, table].join("\n\n");
+				`Find either end of this formula (**$${findFormula}$**), using Session Find.`,
+				`\`\`\`js\n  const sample = "${word}";\n\`\`\``, table, prose(12)].join("\n\n");
 			const at = new Date().toISOString();
 			const option = `The example $u = ${label} + v$ is long.`;
 			const messages = [user("before", word), assistant("lesson", [{ type: "text", text }]), quiz, {
@@ -1065,6 +1065,36 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				const far = await ensureVisible('findending');
 				assert.ok(far > 0);
 				assert.ok(await ensureVisible('findstart') < far, "a hit on the other end scrolls the formula back");
+
+				// Citation also passes a Range to session navigation, but doesn't
+				// opt into changing the learner's reading position within math.
+				await page.evaluate(() => {
+					const range = [...CSS.highlights.get('lh-session-find-active')][0];
+					document.querySelector('[aria-label="Close Find"]').click();
+					window.getSelection().removeAllRanges();
+					window.getSelection().addRange(range);
+				});
+				await page.locator('[data-testid="selection-toolbar"] button[aria-label="Cite selection in your input"]').setTimeout(5000).click();
+				const comment = '[data-testid="citation-comment-popover"] [aria-label="Comment on selected text"]';
+				await page.waitForSelector(comment, { visible: true });
+				await page.focus(comment);
+				await page.keyboard.press('Enter');
+				const citation = '[data-testid="citation-chip"] button[aria-label^="View cited tutor text:"]';
+				await page.waitForSelector(citation, { visible: true });
+				const position = (prepare = false) => page.$eval(columnSelector, (column, prepare) => {
+					const scroller = column.parentElement.parentElement;
+					const math = [...column.querySelectorAll('.lh-nobreak')].find(node => node.textContent.includes('findstart'));
+					if (prepare) { math.scrollLeft = math.scrollWidth; scroller.scrollTop = scroller.scrollHeight; }
+					return { formulaX: math.scrollLeft, transcriptX: scroller.scrollLeft, transcriptY: scroller.scrollTop };
+				}, prepare);
+				const citationBefore = await position(true);
+				assert.ok(citationBefore.formulaX > far);
+				await page.click(citation);
+				await page.waitForFunction(() => CSS.highlights.get('lh-citation')?.size > 0, { timeout: 5000 });
+				const citationAfter = await position();
+				assert.equal(citationAfter.formulaX, citationBefore.formulaX, 'Go to source preserves the formula scroll position');
+				assert.equal(citationAfter.transcriptX, 0);
+				assert.ok(citationAfter.transcriptY < citationBefore.transcriptY, `Go to source still jumps vertically (${citationBefore.transcriptY} → ${citationAfter.transcriptY})`);
 			} finally { await page.close(); }
 		});
 		await t.test("transcript surfaces keep their own space, scroll, and readable quiet ink", async child => {
