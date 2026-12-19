@@ -299,7 +299,7 @@ test("no automatic fresh fallback after a native prompt is dispatched; an explic
 
 for (const oversized of [false, true]) test(oversized
  ? "fresh lesson replay refuses an oversized parked steer without consuming it or the saved answer"
- : "fresh lesson replay delivers the answer and an already accepted parked steer exactly once", { timeout: 20_000 }, async () => {
+ : "fresh lesson replay delivers the answer and an already accepted parked steer exactly once", { timeout: 20_000 }, async (t) => {
  const chat = newSession();
  const call = fauxToolCall("ask_user_question", { question: "Bound question for parked steer fixture" }, { id: "parked-fixture-call" });
  const posed = { ...fauxAssistantMessage([call], { stopReason: "toolUse" }), id: "parked-fixture-pose" };
@@ -340,14 +340,30 @@ for (const oversized of [false, true]) test(oversized
    const sent = readFileSync(promptLog, "utf8").slice(before);
    if (oversized) {
      assert.equal(sent, "", "no native prompt was sent");
-     assert.match(wire, /This lesson's pending input is too large for Antigravity to resume\. Switch this lesson to another provider to continue\./);
-     completions.push(queueCompletion("Completed after the refusal"));
+     const notice = "This lesson's pending input is too large for Antigravity to resume. Switch this lesson to another provider to continue.";
+     assert(wire.includes(notice));
+
+     const save = chatStore.saveMessages;
+     const file = join(scratch, "chats", `${chat.id}.json`);
+     const held = t.mock.method(chatStore, "saveMessages", (...args: Parameters<typeof save>) =>
+       args[0] === chat.id ? withHeldChatRename(file, () => save(...args)) : save(...args));
+     try {
+       const failed = await handleChatInput(chat.id, { type: "text", text: "Refused explicit write-ahead" });
+       assert.equal(failed.status, 500);
+       assert.match(await failed.text(), /Your input could not be saved/);
+     } finally { held.mock.restore(); }
+     assert.deepEqual(chatStore.getChat(chat.id)!.messages, saved.messages, "a reservation is not an admitted explicit turn");
+
+     completions.push(queueCompletion("Completed after the refused explicit write"));
      // Wait beyond the idle pump's poll + grace window for real job delivery.
      await delay(1_500);
-     assert.equal(starts, 1, "neither pending completion started an automatic wake");
+     assert.equal(starts, 2, "only the two explicit reservations, no automatic wake");
      assert.equal(readFileSync(promptLog, "utf8").slice(before), "", "no delayed native prompt was sent");
      const raced = await handleChatInput(chat.id, { type: "steers", steers: completions.map(entry => entry.steer) });
      assert.equal(raced.status, 403, "a wake already entering the handler also stays pending");
+     const continued = await handleChatInput(chat.id, { type: "continue" });
+     assert.equal(continued.status, 403, "an automatic Continue from an older client snapshot is not explicit input");
+     assert.equal(await continued.text(), notice);
      assert.deepEqual(chatStore.getChat(chat.id)!.messages, saved.messages);
      assert(!saved.messages.some(message => message.id === input.id));
      for (const { job } of completions) assert.equal(jobStore.getJob(job.id)?.delivery?.status, "pending");
@@ -360,7 +376,7 @@ for (const oversized of [false, true]) test(oversized
        assert.equal(recovered.filter(message => message.id === steer.id).length, 1);
        assert.equal(jobStore.getJob(job.id)?.delivery?.status, "delivered");
      }
-     assert.equal(starts, 2, "recovery needed only the explicit learner turn");
+     assert.equal(starts, 3, "recovery added only the explicit learner turn");
    } else {
      registerLiveAgent(chat.id, priorAgent);
      assert.match(wire, /Continued native output/);

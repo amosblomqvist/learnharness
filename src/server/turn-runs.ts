@@ -49,7 +49,8 @@ function runs(): Map<string, PiTurnHandle> {
 }
 
 /** Transient notice and wake eligibility per failed session. Never stores messages.
- * Cleared on the next accepted begin, session deletion, or process exit. */
+ * Notices clear on begin; a wake pause clears only at explicit handoff.
+ * Session deletion and process exit clear both. */
 function failures(): NonNullable<LhTurnRunsGlobal["__lhTurnFailures"]> {
 	const g = globalThis as typeof globalThis & LhTurnRunsGlobal;
 	return (g.__lhTurnFailures ??= new Map());
@@ -81,6 +82,20 @@ export function nativeTurnFailure(chatId: string): readonly NativeSettlementFail
 
 export function clearTurnFailure(chatId: string): void {
 	failures().delete(chatId);
+}
+
+/** Reserving a turn clears the old notice, but preparation or saving can fail. */
+export function clearTurnFailureNotice(chatId: string): void {
+	if (turnRequiresForeground(chatId)) failures().set(chatId, { foregroundRequired: true });
+	else clearTurnFailure(chatId);
+}
+
+export function clearForegroundTurnRequirement(chatId: string): void {
+	const entries = failures();
+	const entry = entries.get(chatId);
+	if (!entry?.foregroundRequired) return;
+	if (entry.errorText === undefined && entry.native === undefined) entries.delete(chatId);
+	else delete entry.foregroundRequired;
 }
 
 /** Register the chat's running turn (chat-handler, right after the turn
