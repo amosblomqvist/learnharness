@@ -4,7 +4,7 @@ import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from
 import { QUESTION_TOOLS, type ArtifactPartProps, type LhViewPart, type PluginCodeBlockProps, type PluginToolRenderProps } from "@/src/core";
 import { usePlugins } from "@/components/plugins";
 import { type CodeBlockRegistration, type PluginSnapshot, type ToolRendererRegistration, type PluginMount } from "@/components/plugin-manager";
-import { artifactRenderers, showsSettledArtifact } from "@/components/artifacts";
+import { artifactRenderers, artifactTranscriptKind, showsSettledArtifact } from "@/components/artifacts";
 import { LiveToolCard } from "@/components/artifacts/live-tool-card";
 import { ToolCallCard } from "@/components/artifacts/tool-call-card";
 import { DispatchCard } from "@/components/artifacts/dispatch-card";
@@ -124,8 +124,9 @@ function builtinToolPresentation(part: LhViewPart) {
 	const reserved = Builtin || toolName === "plan_init" || (QUESTION_TOOLS as readonly string[]).includes(toolName);
 	if (!reserved) return;
 	const visiblySettled = Builtin && showsSettledArtifact(Builtin, part);
-	if (part.state === "input-streaming") return { Renderer: LiveToolCard, visibility: visiblySettled ? "activity" as const : "transient" as const };
-	return { Renderer: visiblySettled ? Builtin : null, visibility: visiblySettled ? "activity" as const : null };
+	const kind = visiblySettled ? artifactTranscriptKind(Builtin) : null;
+	if (part.state === "input-streaming") return { Renderer: LiveToolCard, visibility: kind ?? "transient" as const };
+	return { Renderer: visiblySettled ? Builtin : null, visibility: kind };
 }
 
 /** Registered plugin bodies and their fallbacks both occupy the same slot. A
@@ -133,7 +134,7 @@ function builtinToolPresentation(part: LhViewPart) {
  * Keep it visible without using it to commit a prose rule. */
 export function transcriptToolVisibility(part: LhViewPart) {
 	const builtin = builtinToolPresentation(part);
-	return builtin ? builtin.visibility : "activity" as const;
+	return builtin ? builtin.visibility : "work" as const;
 }
 
 /** Called by chat's default tool branch AFTER its explicit question/dock

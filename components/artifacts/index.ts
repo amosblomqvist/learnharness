@@ -56,7 +56,14 @@ export const artifactRenderers: Record<string, ComponentType<ArtifactPartProps>>
 	list_propositions: ToolCallCard,
 };
 
+function isDispatchArtifact(Builtin: ComponentType<ArtifactPartProps>) {
+	return Builtin === JobCard || Builtin === PdfJobCard || Builtin === DemoCard || Builtin === VisualCard;
+}
+
 export function showsSettledArtifact(Builtin: ComponentType<ArtifactPartProps>, part: { state?: string }) {
-	if (Builtin === JobCard || Builtin === PdfJobCard || Builtin === DemoCard || Builtin === VisualCard) return showsToolDispatch(part);
-	return true;
+	return !isDispatchArtifact(Builtin) || showsToolDispatch(part);
+}
+
+export function artifactTranscriptKind(Builtin: ComponentType<ArtifactPartProps>): "work" | "block" {
+	return Builtin === ToolCallCard || isDispatchArtifact(Builtin) ? "work" : "block";
 }

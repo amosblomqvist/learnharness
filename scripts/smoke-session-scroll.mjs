@@ -332,29 +332,340 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				}
 			});
 		}
-		await t.test("parallel traces, later steps, and the learner band use the same gap", async () => {
+		await t.test("transcript spacing preserves tool runs, matches divider heights, and floats the side action", async () => {
 			const id = "chat_transcript_rhythm";
 			const step = (id, names) => [assistant(id, names.map(name => ({ type: "toolCall", id: `c_call_${name}`, name, arguments: {} })), "toolUse"),
 				...names.map(name => ({ id: `result_${name}`, role: "toolResult", toolName: name, toolCallId: `c_call_${name}`,
 					content: [{ type: "text", text: "Fixture output" }], details: null, isError: false, timestamp: 3 }))];
-			const messages = [user("before", "Learner prompt."), ...step("parallel", ["ls", "find"]), ...step("later", ["read"]),
-				assistant("blank", [{ type: "text", text: " " }]), ...step("after_blank", ["grep"]), reply("lesson", 1)];
-			await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Synthetic Transcript Rhythm", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), messages }));
+			const handoff = { id: "phase", role: "custom", customType: "probe-handoff", display: true, content: "Fixture handoff", timestamp: 3, details: { chatId: id } };
+			const compaction = { id: "cut", role: "custom", customType: "compaction", display: true, content: "Fixture summary", timestamp: 6,
+				details: { firstKeptMessageId: "kept", tokensBefore: 2000, at: "fixture" } };
+			const sendProse = assistant("output", [{ type: "toolCall", id: "send", name: "send_to_user", arguments: { message: "Another paragraph of the same lesson." } }], "toolUse");
+			const messages = [assistant("prelude", [{ type: "text", text: "A short tutor passage." }]), user("before", "Learner prompt."), ...step("parallel", ["ls", "find"]), ...step("later", ["read"]),
+				assistant("blank", [{ type: "text", text: " " }]), ...step("after_blank", ["grep"]), reply("lesson", 1), sendProse, handoff,
+				reply("plan", 1), user("kept", "Continue."), compaction, reply("tail", 1)];
+			const save = (id, messages) => writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Synthetic Transcript Rhythm", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), messages }));
+			await save(id, messages);
+			const questionOnlyId = `${id}_question_only`;
+			await save(questionOnlyId, [user("before", "Try a quiz."), quiz]);
+			const firstQuestion = assistant("answered", [{ type: "toolCall", id: "answered-call", name: "ask_user_question", arguments: { question: "Describe your first step." } }], "toolUse");
+			const answered = { id: "answered-result", role: "toolResult", toolName: "ask_user_question", toolCallId: "answered-call", isError: false, timestamp: 3,
+				content: [{ type: "text", text: "I drew the route." }], details: { kind: "ask", questionText: "Describe your first step.", text: "I drew the route.", answers: [], dontKnow: false, answeredAt: "fixture" } };
+			const precedingLesson = [user("before", "Try a quiz."), assistant("lesson", [{ type: "text", text: "Try the next route." }]), firstQuestion, answered];
+			const neighboringIds = [false, true].map(thinking => `${id}_neighbor_${thinking}`);
+			await save(neighboringIds[0], [...precedingLesson, quiz]);
+			await save(neighboringIds[1], [...precedingLesson, { ...quiz, content: [{ type: "thinking", thinking: "Help the learner make the connection." }, ...quiz.content] }]);
+			const minReadingId = `${id}_minimum_reading`;
+			await save(minReadingId, [user("before", "Try a quiz."), firstQuestion, answered,
+				assistant("short", [{ type: "text", text: "Try the next route." }]), quiz]);
+			const tallId = `${id}_tall`;
+			await save(tallId, [user("before", "Try a quiz."), reply("tall", 4), quiz]);
 			const page = await browser.newPage();
+			const speaker = '[data-testid="fixture-side-speaker"]';
+			const menu = '[data-testid="transcript-action-menu"]';
+			const actionTrigger = side => `.lh-transcript-action-rail:has(${side}) [data-transcript-action-trigger]`;
+			// Simulate Local TTS's observed DOM insertion without loading a plugin.
+			const insertAction = (selector, label = "Read explanation aloud", testId = "fixture-side-speaker") => page.$eval(selector, (node, { label, testId }) => {
+				const button = document.createElement("button");
+				button.type = "button";
+				button.dataset.testid = testId;
+				button.style.cssText = "width:24px;height:24px;flex-shrink:0";
+				button.setAttribute("aria-label", label);
+				button.textContent = "♫";
+				button.onclick = () => { button.dataset.clicked = ""; };
+				node.before(button);
+			}, { label, testId });
+			// Use transcript coordinates: closing the question popover can
+			// restore a slightly different scroll offset on a narrow window.
+			const rect = selector => page.$eval(selector, (node, column) => {
+				const rect = node.getBoundingClientRect();
+				return new DOMRect(rect.x, rect.y - document.querySelector(column).getBoundingClientRect().top, rect.width, rect.height).toJSON();
+			}, columnSelector);
+			const watchRailFrames = selector => page.$eval(selector, button => {
+				const rail = button.closest('.lh-transcript-action-rail');
+				const frames = [];
+				window.railFrames = frames;
+				const record = () => {
+					const trigger = rail.querySelector('[data-transcript-action-trigger]');
+					const ours = Array.from(rail.querySelectorAll('button')).filter(node => getComputedStyle(node).visibility === 'visible');
+					const overfull = ours.length > 1 && button.parentElement.offsetHeight > rail.offsetHeight;
+					const bad = trigger ? ours.length !== 1 || ours[0] !== trigger : !ours.includes(button) || overfull;
+					frames.push({ mode: trigger ? 'menu' : 'direct', bad, visible: ours.map(node => node.getAttribute('aria-label')) });
+					// Check past layout/ResizeObserver, not at the start of rAF
+					// before the browser has delivered that frame's resize.
+					if (window.railFrames === frames) requestAnimationFrame(() => setTimeout(record, 0));
+				};
+				record();
+			});
+			const verifyRailFrames = async (before, after) => {
+				const frames = await page.evaluate(async () => {
+					for (let i = 0; i < 5; i++) await new Promise(resolve => requestAnimationFrame(resolve));
+					const frames = window.railFrames;
+					window.railFrames = undefined;
+					return frames;
+				});
+				assert.equal(frames[0].mode, before);
+				assert.equal(frames.at(-1).mode, after);
+				assert.deepEqual(frames.filter(frame => frame.bad), [], "every sampled frame shows only the active control mode");
+			};
+			const expectFocus = selector => page.waitForFunction(selector => document.querySelector(selector) === document.activeElement, { timeout: 5000 }, selector);
+			const openFixture = async id => {
+				const [response] = await Promise.all([
+					page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }),
+					page.waitForResponse(response => response.url().endsWith(`/api/chats/${id}/side-chats`)),
+				]);
+				assert.equal(response?.status(), 200);
+				await page.evaluate(() => document.fonts.ready.then(() => undefined));
+				await page.waitForFunction(() => {
+					const sidebar = document.querySelector('aside.sidebar-motion');
+					const width = sidebar.getBoundingClientRect().width;
+					return sidebar.getAttribute('aria-hidden') === 'true' ? width < 0.1 : width >= 288;
+				});
+			};
+			const assertSpeakerRan = async () => {
+				assert.ok(await page.$(`${speaker}[data-clicked]`), "the inserted action still receives clicks");
+				assert.equal(await page.$('[data-testid="side-thread-popover"]'), null);
+			};
+			const pickMenuItem = async (side, label) => {
+				await page.click(actionTrigger(side));
+				await page.waitForSelector(menu, { visible: true });
+				const option = await page.waitForSelector(`::-p-aria([name="${label}"][role="menuitem"])`, { timeout: 5000 });
+				await option.click();
+				await page.waitForSelector(menu, { hidden: true });
+			};
 			try {
 				await page.setViewport({ width: 1180, height: 880 });
 				await page.setRequestInterception(true);
 				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+				await openFixture(id);
+				const measure = () => page.$eval(columnSelector, column => {
+					const rect = selector => column.querySelector(selector).getBoundingClientRect();
+					const source = id => `[data-source-message-id="${id}"]`;
+					const rule = '[data-testid="transcript-prose-rule"]';
+					const rows = ['[data-learner-passage]', ...["ls", "find", "read", "grep"].map(name => `[data-tool="${name}"]`), source("lesson"), source("output")].map(rect);
+					const prelude = rect(source("prelude"));
+					const rail = column.querySelector('[data-side-segment-id="prelude"]').closest('.lh-transcript-action-rail');
+					const side = (rail.querySelector('[data-transcript-action-trigger]') ?? rail.querySelector('[data-side-segment-id]')).getBoundingClientRect();
+					const ruleBox = rect(rule);
+					const line = rect(`${rule} [data-slot="separator"]`);
+					return {
+						rules: column.querySelectorAll(rule).length,
+						lineHeight: parseFloat(getComputedStyle(column.querySelector(`${source("lesson")} .lh-prose`)).lineHeight),
+						gaps: rows.slice(1).map((row, i) => row.top - rows[i].bottom),
+						dividerHeights: [ruleBox.height, rect('[data-testid="phase-divider-plan"]').height, rect('[data-testid="compaction-cut-divider"]').height],
+						centerOffset: line.top + line.height / 2 - (ruleBox.top + ruleBox.height / 2),
+						ruleEdges: [ruleBox.top - prelude.bottom, rows[0].top - ruleBox.bottom],
+						side: { inset: side.left - prelude.right, center: (side.top + side.bottom - prelude.top - prelude.bottom) / 2, width: side.width, railHeight: rail.getBoundingClientRect().height, passageHeight: prelude.height },
+					};
+				});
+				const verify = geometry => {
+					const near = (a, b) => assert.ok(Math.abs(a - b) <= 0.5, JSON.stringify(geometry));
+					assert.equal(geometry.rules, 1, "only the prose-to-learner transition uses a plain rule");
+					const [toTools, ...withinTools] = geometry.gaps.slice(0, 4);
+					near(toTools, geometry.lineHeight);
+					withinTools.forEach(gap => near(gap, 12));
+					near(geometry.gaps[4], geometry.lineHeight); // tools → prose has only air
+					near(geometry.gaps[5], 12); // adjoining prose reads as one passage
+					geometry.dividerHeights.forEach(height => near(height, 2 * geometry.lineHeight));
+					geometry.ruleEdges.forEach(delta => near(delta, 0));
+					near(geometry.centerOffset, 0);
+					near(geometry.side.inset, 6);
+					near(geometry.side.center, 0);
+					near(geometry.side.width, 24);
+					near(geometry.side.railHeight, geometry.side.passageHeight);
+				};
+				verify(await measure());
+				await page.addStyleTag({ content: ':root { --lh-prose-size: 20px !important; }' });
+				verify(await measure());
+				await page.setViewport({ width: 640, height: 880 });
+				await page.$eval(columnSelector, column => { column.parentElement.parentElement.scrollTop = 0; });
+				const sideButton = '[data-side-segment-id="prelude"]';
+				const beforeSibling = await measure();
+				const transition = await page.$eval(sideButton, node => getComputedStyle(node).transitionProperty);
+				assert.doesNotMatch(transition, /\b(all|visibility)\b/, "a hidden original does not transition visibility");
+				const trigger = actionTrigger(sideButton);
+				await page.focus(sideButton);
+				await watchRailFrames(sideButton);
+				await insertAction(sideButton);
+				await expectFocus(trigger);
+				await verifyRailFrames('direct', 'menu');
+				assert.deepEqual(await measure(), beforeSibling, "adding another action leaves transcript and the visible trigger in place");
+				await page.keyboard.press("Enter");
+				await page.waitForSelector(menu, { visible: true });
+				await page.waitForFunction(selector => document.querySelector(selector)?.contains(document.activeElement), {}, menu);
+				await page.keyboard.press("Escape");
+				await page.waitForSelector(menu, { hidden: true });
+				await expectFocus(trigger);
+				await watchRailFrames(sideButton);
+				await page.$eval(speaker, node => node.remove());
+				await expectFocus(sideButton);
+				await verifyRailFrames('menu', 'direct');
+				assert.deepEqual(await measure(), beforeSibling);
+				await insertAction(sideButton);
+				await expectFocus(trigger);
+				await page.keyboard.press("Space");
+				await page.waitForSelector(menu, { visible: true });
+				await page.waitForFunction(selector => document.querySelector(selector)?.contains(document.activeElement), {}, menu);
+				await page.keyboard.press("ArrowDown");
+				await page.keyboard.press("Enter");
+				await assertSpeakerRan();
+				await page.waitForSelector(menu, { hidden: true });
+				const copy = '[data-testid="fixture-side-copy"]';
+				const focusFirstMenuItem = async () => {
+					await page.keyboard.press("Space");
+					await page.waitForFunction(selector => document.querySelector(selector)?.contains(document.activeElement), {}, menu);
+					await page.keyboard.press("ArrowDown");
+					await expectFocus(`${menu} [role="menuitem"]`);
+				};
+				await insertAction(sideButton, "Copy explanation", "fixture-side-copy");
+				await expectFocus(trigger);
+				await focusFirstMenuItem();
+				await page.$eval(speaker, node => node.remove());
+				await expectFocus(trigger); // The rail still overflows.
+				await page.waitForSelector(menu, { hidden: true });
+				await focusFirstMenuItem();
+				await page.$eval(copy, node => node.remove());
+				await expectFocus(sideButton);
+				await page.waitForSelector(menu, { hidden: true });
+				await insertAction(sideButton);
+				await expectFocus(trigger);
+				const preludeEntry = '[data-source-message-id="prelude"]';
+				await watchRailFrames(sideButton);
+				await page.$eval(preludeEntry, node => { node.style.minHeight = '100px'; });
+				await expectFocus(speaker);
+				await verifyRailFrames('menu', 'direct');
+				await watchRailFrames(sideButton);
+				await page.$eval(preludeEntry, node => { node.style.minHeight = ''; });
+				await expectFocus(trigger);
+				await verifyRailFrames('direct', 'menu');
+				await pickMenuItem(sideButton, "Ask a side question");
+				await page.waitForSelector('[data-testid="side-thread-popover"]');
+				await page.keyboard.press("Escape");
+				await page.waitForSelector('[data-testid="side-thread-popover"]', { hidden: true });
+
+				// A teacher segment can consist of nothing but the pending dock
+				// question. Its side action still needs a reachable gutter target.
+				await page.setViewport({ width: 580, height: 880 });
+				await openFixture(questionOnlyId);
+				const questionSide = '[data-side-segment-id="quiz"]';
+				await page.waitForSelector(questionSide, { visible: true });
+				assert.equal(await page.$eval(questionSide, node => node.closest('[data-transcript-anchor]').getBoundingClientRect().height), 0);
+				await page.click(questionSide);
+				await page.waitForSelector('[data-testid="side-thread-popover"]');
+
+				// A dock question after an answered question can start a new
+				// segment with a short Thinking row or no transcript row at all.
+				await page.setViewport({ width: 640, height: 880 });
+				for (const neighborId of neighboringIds) {
+					await openFixture(neighborId);
+					const lessonSide = '[data-side-segment-id="lesson"]';
+					await page.waitForSelector(questionSide, { visible: true });
+					const hit = await page.$eval(questionSide, node => {
+						const box = node.getBoundingClientRect();
+						const hits = document.elementsFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+						return { hit: node.contains(hits[0]), box: box.toJSON(), hits: hits.slice(0, 5).map(el => el.outerHTML.split(">")[0]) };
+					});
+					assert.ok(hit.hit, `${neighborId}: ${JSON.stringify(hit)}`);
+					await page.click(questionSide);
+					await page.waitForSelector('[data-testid="side-thread-popover"]', { timeout: 5000 });
+					await page.keyboard.press("Escape");
+					await page.waitForSelector('[data-testid="side-thread-popover"]', { hidden: true });
+					const hostBoxes = await Promise.all([rect(lessonSide), rect(questionSide)]);
+					assert.ok(hostBoxes[0].bottom <= hostBoxes[1].top + 0.5, `${neighborId}: the segment buttons do not overlap`);
+					assert.ok(await page.$eval(lessonSide, node => !!node.closest('.lh-transcript-action-entry').querySelector('[data-source-message-id="lesson"]')), "in a mixed segment the explanation owns the rail");
+					await insertAction(lessonSide);
+					const lessonTrigger = actionTrigger(lessonSide);
+					await page.waitForSelector(lessonTrigger, { visible: true });
+					assert.deepEqual(await Promise.all([rect(lessonTrigger), rect(questionSide)]), hostBoxes);
+					await pickMenuItem(lessonSide, "Read explanation aloud");
+					await assertSpeakerRan();
+					await page.click(questionSide);
+					await page.waitForSelector('[data-testid="side-thread-popover"]');
+				}
+
+				await openFixture(minReadingId);
+				await page.addStyleTag({ content: ':root { --lh-prose-size: 12px !important; }' });
+				const previousSide = '[data-side-segment-id="answered"]', shortSide = '[data-side-segment-id="short"]';
+				await page.waitForSelector(shortSide, { visible: true });
+				assert.ok(await page.$eval(previousSide, node => !!node.closest('.lh-transcript-action-entry').querySelector('[data-testid="answered-card"]')), "without prose the answered card owns the rail");
+				const prior = await rect(previousSide);
+				const short = await rect(shortSide);
+				assert.equal(await page.$eval('[data-source-message-id="short"]', node => node.getBoundingClientRect().height), 18);
+				await insertAction(shortSide);
+				await page.waitForSelector(actionTrigger(shortSide), { visible: true });
+				assert.deepEqual(await rect(actionTrigger(shortSide)), short);
+				assert.deepEqual(await rect(previousSide), prior);
+				assert.ok(prior.bottom <= short.top + 0.5, "the short successor does not take any of the previous control's area");
+				await page.click(previousSide);
+				await page.waitForSelector('[data-testid="side-thread-popover"]');
+				await page.keyboard.press("Escape");
+				await page.waitForSelector('[data-testid="side-thread-popover"]', { hidden: true });
+				await pickMenuItem(shortSide, "Read explanation aloud");
+				await assertSpeakerRan();
+
+				await openFixture(tallId);
+				const tallSide = '[data-side-segment-id="tall"]';
+				await page.waitForSelector(tallSide, { visible: true });
+				const tallRow = '[data-source-message-id="tall"]';
+				const beforeTall = await rect(tallRow);
+				await insertAction(tallSide);
+				await insertAction(tallSide, "Copy explanation", "fixture-side-copy");
+				const [top, middle, bottom] = await Promise.all([rect(speaker), rect(copy), rect(tallSide)]);
+				assert.equal(top.x, middle.x);
+				assert.equal(middle.x, bottom.x);
+				assert.equal(top.bottom, middle.top);
+				assert.equal(middle.bottom, bottom.top);
+				assert.ok(Math.abs((top.top + bottom.bottom - beforeTall.top - beforeTall.bottom) / 2) <= 0.5, "the full stack is centered in its entry");
+				assert.deepEqual(await rect(tallRow), beforeTall);
+				assert.equal(await page.$(actionTrigger(tallSide)), null);
+				await page.click(speaker);
+				await assertSpeakerRan();
+				await page.$eval(speaker, node => node.remove());
+				await expectFocus(copy);
+			} finally { await page.close(); }
+		});
+		await t.test("the prose rule stays at its seam when a live-only parallel trace disappears", async () => {
+			const id = "chat_parallel_live_rhythm";
+			const intro = assistant("intro", [{ type: "text", text: "A saved explanation." }]);
+			await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Synthetic Parallel Tools", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), messages: [intro] }));
+			const page = await browser.newPage();
+			try {
+				await page.setRequestInterception(true);
+				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+				await page.evaluateOnNewDocument(id => {
+					const nativeFetch = window.fetch.bind(window);
+					window.fetch = (input, ...args) => String(input).endsWith(`/api/chats/${id}/stream`)
+						? Promise.resolve(new Response(new ReadableStream({ start(controller) { window.fixtureToolStream = controller; } })))
+						: nativeFetch(input, ...args);
+					window.EventSource = class extends EventTarget {
+						constructor() { super(); window.fixtureSessionEvents = this; }
+						close() {}
+					};
+				}, id);
 				assert.equal((await page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }))?.status(), 200);
 				await page.evaluate(() => document.fonts.ready.then(() => undefined));
-				const geometry = await page.$eval(columnSelector, column => {
-					const rule = '[data-testid="transcript-prose-rule"]';
-					const selectors = ['[data-learner-passage]', ...["ls", "find", "read", "grep"].map(name => `[data-tool="${name}"]`), rule, '[data-source-message-id="lesson"]'];
-					const rows = selectors.map(selector => column.querySelector(selector).getBoundingClientRect());
-					return { rules: column.querySelectorAll(rule).length, gaps: rows.slice(1).map((row, i) => row.top - rows[i].bottom) };
+				await page.waitForFunction(() => window.fixtureSessionEvents);
+				await page.evaluate(chatId => window.fixtureSessionEvents.dispatchEvent(new MessageEvent("turn-started", { data: JSON.stringify({ chatId }) })), id);
+				await page.waitForFunction(() => window.fixtureToolStream);
+				const emit = frame => page.evaluate(frame => window.fixtureToolStream.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(frame)}\n\n`)), frame);
+				const pair = assistant("parallel", [{ type: "toolCall", id: "plan", name: "plan_init", arguments: {} },
+					{ type: "toolCall", id: "read", name: "read", arguments: { path: "fixture.txt" } }], "toolUse");
+				await emit({ type: "message_start", message: pair });
+				await page.waitForSelector('[data-testid="live-tool-card"][data-tool="read"]');
+				const measure = () => page.$eval(columnSelector, column => {
+					const prose = column.querySelector('[data-source-message-id="intro"]').getBoundingClientRect();
+					const rule = column.querySelector('[data-testid="transcript-prose-rule"]');
+					return { top: rule.getBoundingClientRect().top - prose.bottom, height: rule.getBoundingClientRect().height, count: column.querySelectorAll('[data-testid="transcript-prose-rule"]').length };
 				});
-				assert.equal(geometry.rules, 1);
-				assert.ok(geometry.gaps[0] > 0 && geometry.gaps.every(gap => Math.abs(gap - geometry.gaps[0]) <= 0.5), JSON.stringify(geometry));
+				const before = await measure();
+				assert.equal(before.count, 1);
+				assert.ok(Math.abs(before.top) <= 0.5, "the rule follows prose, not the live plan trace");
+				assert.ok(await page.$('[data-tool="plan_init"]'));
+				await emit({ type: "message_end", message: pair });
+				await emit({ type: "tool_execution_end", toolName: "plan_init", toolCallId: "plan", result: { content: [{ type: "text", text: "ACK" }], details: { ok: true } }, isError: false });
+				await page.waitForSelector('[data-tool="plan_init"]', { hidden: true });
+				assert.ok(await page.$('[data-tool="read"]'));
+				assert.deepEqual(await measure(), before, "settling the live-only sibling must not move or duplicate the divider");
 			} finally { await page.close(); }
 		});
 		await t.test("transcript disclosures share their hover and rotation without changing keyboard activation", async () => {

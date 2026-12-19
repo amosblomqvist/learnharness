@@ -126,6 +126,29 @@ test("after prose the live-only plan trace and its ACK leave the rule to the fir
 	});
 });
 
+test("a lasting parallel tool commits the prose seam above a live-only sibling", async () => {
+	await withStreamingTranscript(earlierProse, async (document, emit) => {
+		const plan = toolStep("plan_init");
+		const parallel = { ...plan, content: [...plan.content, ...toolStep("read").content] };
+		const livePlan = '[data-testid="live-tool-card"][data-tool="plan_init"]';
+		const liveRead = '[data-testid="live-tool-card"][data-tool="read"]';
+		const rule = '[data-testid="transcript-prose-rule"]';
+		await emit({ type: "message_start", message: plan });
+		assert.equal(countDividers(document), 0, "the transient alone cannot commit a rule");
+		await emit({ type: "message_update", message: parallel });
+		const seam = document.querySelector(rule)!;
+		assert.ok(seam);
+		assert.ok(seam.nextElementSibling?.matches(livePlan), "the rule precedes the transient");
+		assert.ok(document.querySelector(liveRead), "READ remains visible beside the plan trace");
+		await emit({ type: "message_end", message: parallel });
+		await emit(reportExecution("plan_init", false));
+		assert.equal(document.querySelector(livePlan), null);
+		assert.equal(countDividers(document), 1);
+		assert.ok(document.querySelector(rule) === seam, "the same rule stays at the seam");
+		assert.ok(seam.nextElementSibling?.matches('[data-tool="read"]'), "READ is now the first row after it");
+	});
+});
+
 test("Retrying replaces a plain live tool trace without introducing a divider", async () => {
 	await withStreamingTranscript(settledTool, async (document, emit) => {
 		const read = toolStep("read");
@@ -213,7 +236,7 @@ test("Thinking and a blank text frame do not flash a rule between adjacent prose
 	});
 });
 
-test("a blank text part does not draw a divider until prose arrives after a plain tool", async () => {
+test("neither blank nor streaming prose draws a leading rule after a tool", async () => {
 	await withStreamingTranscript(settledTool, async (document, emit) => {
 		const empty = { ...fauxAssistantMessage([fauxText("")]), id: "prose" };
 		await emit({ type: "message_start", message: empty });
@@ -221,7 +244,7 @@ test("a blank text part does not draw a divider until prose arrives after a plai
 		assert.equal(countDividers(document), 0, "while the prose row is empty");
 		await emit({ type: "message_update", message: { ...empty, content: [fauxText("First prose token")] } });
 		assert.equal(readSourceText(sourceElements(document, empty.id)).text, "First prose token");
-		assert.equal(countDividers(document), 1, "after the first prose token");
+		assert.equal(countDividers(document), 0, "after the first prose token");
 	});
 });
 
