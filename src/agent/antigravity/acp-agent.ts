@@ -706,15 +706,17 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					requiredResults.add(message);
 				}
 				if (foundResults.size !== resultIds.size) return;
-				const bounded = handoff?.tutoringReplay && history.length > 0;
-				// Keep all current input, including previously accepted parked steers.
-				// The history selector counts serialized JSON, an upper bound on the
-				// historical text. Allow its separator or the empty array (`[]`).
-				const available = bounded ? ANTIGRAVITY_MAX_PROMPT_BYTES - promptTextBytes(prompt(input)) : undefined;
+				// A graph seed is part of the opening prompt, not a prior turn.
+				const bounded = handoff?.tutoringReplay && history.some(message => message.role !== "custom" || message.customType !== "graph-context");
+				// Reserve all current input (including previously accepted parked
+				// steers), then budget the historical block in the same rendered
+				// text units, allowing a separator between history and current input.
+				const currentBlocks = bounded ? prompt(input) : undefined;
+				const available = currentBlocks ? ANTIGRAVITY_MAX_PROMPT_BYTES - promptTextBytes(currentBlocks) : undefined;
 				if (available !== undefined && available < 0) throw new Error(REPLAY_TOO_LARGE);
 				const cargo = selectAcpHistoryHandoff(history, {
 					...options,
-					...(available !== undefined ? { maxBytes: Math.max(2, available - 2) } : {}),
+					...(available !== undefined ? { maxBytes: Math.max(0, available - (currentBlocks?.length ? 2 : 0)), byteMeasure: "rendered-text" } : {}),
 					requiredResults,
 					requiredToolCallIds: new Set(results.filter(message => pastCalls.has(message.toolCallId)).map(message => message.toolCallId)),
 					requiredToolCallOccurrences: [...(batch?.calls ?? []), ...results.flatMap(message => {

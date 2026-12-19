@@ -15,7 +15,7 @@ import { Type } from "typebox";
 import { askUserQuestionTool } from "../src/agent/tools.ts";
 import { readTool } from "../src/agent/tools/read.ts";
 import { questionResult } from "../src/agent/tool-execute.ts";
-import { newAnswerResult, toLlmMessages } from "../src/core/native-messages.ts";
+import { newAnswerResult, newGraphContextMessage, toLlmMessages } from "../src/core/native-messages.ts";
 import { newCompactionMarker } from "../src/core/compaction.ts";
 import { createAcpFrontendAgent, closeLiveAcpSession, commitLiveAcpSession, hasEphemeralAcpResume, verifyAcpResumePrefix, type AcpFrontendOptions, type RunAcpBinary } from "../src/agent/antigravity/acp-agent.ts";
 import { modelFromAntigravityOffer } from "../src/agent/antigravity/catalog.ts";
@@ -1229,6 +1229,23 @@ test("expired durable native session falls back only before dispatch, sends curr
 	} finally { await closeLiveAcpSession(chatId); }
 });
 
+test("an ordinary graph-seeded lesson opening keeps its map context and complete input", { timeout: 5000 }, async () => {
+	const chatId = "runtime-graph-seeded-opening";
+	const fixture = fakeAgy((message, respond, update) => {
+		if (message.method === "session/prompt") { update(text("answer")); respond({ stopReason: "end_turn" }); }
+	});
+	const seed = newGraphContextMessage([{ id: "map-1", name: "Tangent line", statement: "Slope is a local rate of change" }], []);
+	const firstInput = "x".repeat(ANTIGRAVITY_MAX_PROMPT_BYTES + 1);
+	const wrapped = agent({ chatId, runAcp: fixture.run, invalidateResume() {}, historyHandoff: { inputStart: 1, tutoringReplay: true } }, [seed, user(firstInput)]);
+	try {
+		await wrapped.continue();
+		assert.equal(prompts(fixture).length, 1);
+		const blocks = prompts(fixture)[0]?.params?.prompt as { text: string }[];
+		assert.match(blocks[0]!.text, /Slope is a local rate of change/);
+		assert.deepEqual(blocks.slice(1), [{ type: "text", text: firstInput }]);
+	} finally { await closeLiveAcpSession(chatId); }
+});
+
 test("lesson replay counts UTF-8 bytes and block separators without counting the current image payload", { timeout: 5000 }, async () => {
 	const fixture = fakeAgy((message, respond, update) => {
 		if (message.method === "session/prompt") { update(text("answer")); respond({ stopReason: "end_turn" }); }
@@ -1251,6 +1268,30 @@ test("lesson replay counts UTF-8 bytes and block separators without counting the
 			}
 		} finally { await closeLiveAcpSession(chatId); }
 	}
+});
+
+test("lesson replay sends a required question and answer when only the RPC encoding exceeds its budget", { timeout: 5000 }, async () => {
+	const chatId = "runtime-replay-escaped-question";
+	const fixture = fakeAgy((message, respond, update) => {
+		if (message.method === "session/prompt") { update(text("answer")); respond({ stopReason: "end_turn" }); }
+	});
+	const toolId = "escaped-question-call";
+	const question = "Required question: " + "\\".repeat(40_000);
+	const learnerText = "Learner answer: " + "a".repeat(60_000);
+	const history = [user("Ask a question"), fauxAssistantMessage([
+		fauxToolCall("ask_user_question", { question }, { id: toolId }),
+	], { stopReason: "toolUse" })];
+	const answer = newAnswerResult(toolId, "ask_user_question", { kind: "ask", questionText: question, dontKnow: false, answers: [], text: learnerText, answeredAt: new Date().toISOString() });
+	const wrapped = agent({ chatId, runAcp: fixture.run, invalidateResume() {}, historyHandoff: { inputStart: history.length, tutoringReplay: true } }, [...history, answer]);
+	try {
+		await wrapped.continue();
+		assert.equal(prompts(fixture).length, 1);
+		const blocks = prompts(fixture)[0]?.params?.prompt as { text: string }[];
+		assert(blocks[0]?.text.includes(JSON.stringify(question)), "the exact required call is replayed");
+		assert(blocks.at(-1)?.text.includes(learnerText), "the complete current answer is sent");
+		assert(Buffer.byteLength(JSON.stringify(blocks)) > ANTIGRAVITY_MAX_PROMPT_BYTES);
+		assert(Buffer.byteLength(blocks.map(block => block.text).join("\n\n")) <= ANTIGRAVITY_MAX_PROMPT_BYTES);
+	} finally { await closeLiveAcpSession(chatId); }
 });
 
 test("lesson replay refuses when the current answer fits but its required tool call does not", { timeout: 5000 }, async () => {
