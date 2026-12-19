@@ -140,6 +140,37 @@ describe("POST /api/chats — graphContext becomes message[0]", () => {
 		assert.ok(m.content.includes("- Modus ponens → Soundness"));
 	});
 
+	it("seeds only live, fully selected chains and preserves live names and ordering", async () => {
+		const now = "2026-10-01T00:00:00.000Z";
+		const node = (id: string, name: string) => ({
+			id, name, statement: "A proposition.", aliases: [] as string[], provenance: [], createdAt: now,
+		});
+		const a = node("n_context_a", "Stored premise");
+		const b = node("n_context_b", "Stored conclusion");
+		const c = node("n_context_c", "Selected singleton");
+		const outside = node("n_context_outside", "Unselected premise");
+		const missing = node("n_context_gone", "Missing proposition");
+		for (const entry of [a, b, c, outside, { ...a, name: "Latest stored premise" }]) graphStore.appendNode(entry);
+		graphStore.appendChain({ id: "arg_context_kept", premises: [a.id], conclusion: b.id, provenance: [], createdAt: now });
+		graphStore.appendChain({ id: "arg_context_skipped", premises: [a.id, outside.id], conclusion: b.id, provenance: [], createdAt: now });
+		const propositions = [c, a, missing, b].map(({ id, name, statement }) => ({ id, name, statement }));
+		const res = await POST(new Request("http://test/api/chats", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ title: "Context selection", kind: "practice", graphContext: { propositions } }),
+		}));
+		assert.equal(res.status, 200);
+		const { id } = await res.json() as { id: string };
+		const message = chatStore.getChat(id)?.messages[0];
+		assert.ok(message?.role === "custom" && message.customType === "graph-context");
+		const expected = newGraphContextMessage(propositions, [
+			"Latest stored premise → Stored conclusion",
+			"Selected singleton (no premises)",
+		]);
+		assert.equal(message.content, expected.content);
+		assert.deepEqual(message.details, expected.details);
+	});
+
 	it("no picks (or malformed) → no marker, an empty record as before", async () => {
 		for (const body of [{ title: "t" }, { title: "t", graphContext: { propositions: "junk" } }]) {
 			const res = await POST(new Request("http://test/api/chats", {
