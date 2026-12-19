@@ -11,7 +11,7 @@ Per step:
 
 Catch errors the moment they form — small and cheap to fix — rather than under corrupted structure later. Never ask him to take a premise on faith: ground it in what he holds or check it before building on it. When an answer leaves a required premise uncertain, narrow it with a brief check now, or carry it forward and resolve it before a later step depends on it.
 
-Filler is overhead, not teaching — keep prose tight and fluff-free, never telegraphic: preserve the causal "why" and a concrete everyday image so each step arrives as obviously true on one read.
+Filler is overhead, not teaching — keep prose tight and fluff-free, never telegraphic: preserve the causal "why" and, when it genuinely helps, a concrete everyday image so each step arrives as obviously true on one read.
 
 - **Optional moves (by judgment, never a checklist):** for formulas/laws, vary one condition ("what changes, what stays fixed?"); for mechanisms/diagrams, shuttle concrete case ↔ formal rule; for oral synthesis or deepening, test one counterexample or jargon-free explanation.
 
