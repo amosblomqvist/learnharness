@@ -93,7 +93,7 @@ try {
 		{ id: "plan_result", role: "toolResult", toolCallId: "plan_init_call", toolName: "plan_init", content: [{ type: "text", text: "ok" }], details: { ok: true, tree }, isError: false, timestamp: 2 },
 		teach("teaching", [{ type: "text", text: "The teaching passage belongs to Alpha." }, { type: "toolCall", id: "alpha_check", name: "quiz", arguments: { type: "check", nodeId: "alpha", question: "Can Plan follow its link?", options: [{ label: "Yes" }, { label: "No" }], correctAnswer: "Yes", explanation: "Yes." } }]),
 	] });
-	const demoHtml = `<!doctype html><body style="margin:0;height:160px"><button onclick="this.textContent = Number(this.textContent) + 1">0</button></body>`;
+	const demoHtml = `<!doctype html><body style="margin:0;height:160px"><button id="count" onclick="this.textContent = Number(this.textContent) + 1">0</button></body>`;
 	json(path.join(data, "chats", demoChat + ".json"), { version: 1, id: demoChat, title: "Demo dock smoke", kind: "teach", createdAt: at, updatedAt: at, messages: [
 		{ id: "u", role: "user", content: "Synthetic lesson", timestamp: 1 },
 		...['Counter demo', 'Another demo'].map((title, i) => buildSubagentSteer(
@@ -446,24 +446,39 @@ try {
 	const demoPanel = `${panel} ${counter}`;
 	const demoInline = `[data-page-main-body] ${counter}`;
 	const counterFrame = async selector => (await (await visible(selector)).contentFrame());
+	const emitError = async selector => (await counterFrame(selector)).evaluate(() => {
+		window.dispatchEvent(new ErrorEvent("error", { message: "fixture error" }));
+	});
 	const expectCount = async (selector, count) => {
 		const frame = await counterFrame(selector);
-		await frame.waitForFunction(value => document.querySelector("button")?.textContent === value, {}, String(count));
+		await frame.waitForFunction(value => document.querySelector("#count")?.textContent === value, {}, String(count));
 	};
 	await gotoDemos(); await visible('[data-testid="demo-preview"]');
 	assert.equal(await page.$(iframe), null, 'opening a session does not execute its demos');
 	await demoOpen('Counter demo');
 	assert.ok(await page.$eval(demoPanel, el => el.clientHeight > 160), 'a docked demo gets the available viewport');
-	await (await counterFrame(demoPanel)).click("button");
+	await (await counterFrame(demoPanel)).click("#count");
 	await demoOpen('Another demo'); await absent(demoPanel);
 	assert.equal((await page.$$(iframe)).length, 2);
 	await demoOpen('Counter demo'); await expectCount(demoPanel, 1);
 	await action('Hide right panel'); await absent(panel);
 	await demoOpen('Counter demo'); await expectCount(demoPanel, 1);
+	await emitError(demoPanel);
+	const chip = '[data-testid="demo-error-chip"]';
+	const inlineChip = `[data-page-main-body] ${chip}`;
+	const panelChip = `${panel} ${chip}`;
+	await visible(panelChip);
+	assert.match(await page.$eval(panelChip, element => element.textContent), /fixture error/);
 	await action('Show Counter demo inline');
 	await expectCount(demoInline, forceFallback ? 0 : 1);
 	await page.waitForFunction(selector => document.querySelector(selector)?.clientHeight === 160, {}, demoInline);
+	if (forceFallback) assert.equal(await page.$(inlineChip), null, 'a fresh iframe does not inherit old errors');
+	else await visible(inlineChip);
+	await emitError(demoInline);
+	await visible(inlineChip);
 	await pin('Counter demo'); await expectCount(demoPanel, forceFallback ? 0 : 1);
+	if (forceFallback) assert.equal(await page.$(panelChip), null, 'repinning also clears the restarted iframe');
+	else await visible(panelChip);
 	await close('Counter demo'); assert.equal(await page.$(counter), null);
 	await demoOpen('Counter demo'); await expectCount(demoPanel, 0);
 	await gotoDemos(); await visible('[data-testid="demo-preview"]');

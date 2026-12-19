@@ -1,6 +1,6 @@
 "use client";
 
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { DownloadIcon, PanelRightOpenIcon, SlidersHorizontalIcon } from "lucide-react";
 import { Toggle } from "@/components/settings/controls";
@@ -131,6 +131,9 @@ export function DemoOutputCard({
 	);
 }
 
+const noPanelSubscription = () => () => {};
+const roomAvailable = () => true;
+
 type DemoMount = {
 	pageTarget: PluginSurfaceTarget;
 	target: HTMLElement;
@@ -151,6 +154,8 @@ function DemoPresentation({ title, html, messageId, initialInverted, pageTarget 
 	const [mount, setMount] = useState<DemoMount | null>(null);
 	const current = mount?.pageTarget === pageTarget ? mount : null;
 	const docked = useWidgetDocked(current?.dock);
+	const fits = useSyncExternalStore(current?.dock.subscribeCapacity ?? noPanelSubscription, current?.dock.available ?? roomAvailable, roomAvailable);
+	const panelSlot = findSurfaceBoundary(pageTarget)?.rightPanel?.region.querySelector("[data-right-panel-mounts]");
 	useLayoutEffect(() => () => live.current?.dispose(), [pageTarget]);
 
 	const open = (opener: HTMLButtonElement) => {
@@ -198,11 +203,12 @@ function DemoPresentation({ title, html, messageId, initialInverted, pageTarget 
 			<div className="flex w-fit max-w-full items-center gap-2 rounded-lg border bg-card py-1 pr-1 pl-2.5 font-ui text-xs" data-testid="demo-preview">
 				<SlidersHorizontalIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
 				<span className="truncate" title={title}>{title}</span>
-				<Button type="button" size="xs" variant="ghost" disabled={!pageTarget} aria-label={`Open ${title} in right panel`}
+				<Button type="button" size="xs" variant="ghost" disabled={!panelSlot?.isConnected} aria-label={`Open ${title} in right panel`}
 					onClick={event => open(event.currentTarget)}>
 					Open <PanelRightOpenIcon aria-hidden="true" />
 				</Button>
 			</div>
+			{docked && !fits && <p role="status" className="mt-1 text-xs text-muted-foreground">Widen the window to show this demo.</p>}
 		</div>
 		<div ref={original} style={{ display: "contents" }} />
 		{current && createPortal(<DemoFrame title={title} html={html} dock={current.dock} docked={docked} inverted={inverted} onInvert={toggleInverted} />, current.target)}
@@ -220,9 +226,17 @@ function DemoFrame({ title, html, dock, docked, inverted, onInvert }: {
 	const actions = useContext(ChatActionsContext);
 	const frameRef = useRef<HTMLDivElement>(null);
 	const iframeRef = useRef<HTMLIFrameElement>(null);
+	const bridgeWindow = useRef<Window | null>(null);
 	const [state, setState] = useState<DemoBridgeState>(INITIAL_DEMO_BRIDGE_STATE);
 	const srcDoc = useMemo(() => buildDemoSrcDoc(html), [html]);
 	useLayoutEffect(() => {
+		const source = iframeRef.current?.contentWindow ?? null;
+		// An ordinary DOM move keeps the iframe element but creates a new
+		// browsing context. Don't attach the old instance's error or size to it.
+		if (bridgeWindow.current !== source) {
+			bridgeWindow.current = source;
+			setState(INITIAL_DEMO_BRIDGE_STATE);
+		}
 		dock.restoreFocus(() => {
 			if (isInteractionElementVisible(frameRef.current)) {
 				frameRef.current.scrollIntoView?.({ block: "nearest", inline: "nearest" });

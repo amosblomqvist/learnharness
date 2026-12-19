@@ -48,6 +48,7 @@ import { pluginQuestionOccurrenceKey, samePluginQuestionOccurrence, type PluginQ
 import type { PluginProblemSnapshot, PluginProblemSubmissionState } from "../src/core/index.ts";
 import { ClipboardImageDraft } from "./clipboard-images";
 import { bindStoredReadContents } from "./stored-read-images";
+import { isPlayableDemoSteer } from "./transcript-entry-identity";
 
 type NativeQuestionDraft = QuestionDraft & { clipboard?: ClipboardImageDraft };
 
@@ -66,7 +67,8 @@ export interface SessionRecordSnapshot {
 export type SessionStatsSnapshot = Pick<SessionRecordSnapshot, "turns" | "pricing">;
 
 export interface SessionRecordReadOptions {
-	adoption?: "replace" | "append" | "none";
+	/** A pre-replay replacement keeps already-visible demo cards mounted. */
+	adoption?: "replace" | "append" | "replay" | "none";
 	signal?: AbortSignal;
 	/** Local React cancellation must be checked after the complete body read. */
 	isCurrent?: () => boolean;
@@ -365,6 +367,10 @@ export class SessionModel {
 	readyRef = true;
 
 	private history?: { base: LhMessage[]; tail: LhMessage[]; messages: LhMessage[] };
+	// Rendering only: a connection replay clears the provisional tail before
+	// the same demo marker can arrive again. Keep its card/iframe owner alive
+	// during that gap, never reinsert provisional artifacts into native history.
+	private replayDemoPreviews = new Map<string, LhMessage>();
 
 	constructor(opts: SessionModelOptions) {
 		this.chatId = opts.chatId;
@@ -413,7 +419,7 @@ export class SessionModel {
 			!this.incompleteUsageIds.has(latest.id) && (!live || latest.id === this.liveFailureId)
 				? { message: latest.errorMessage ?? "An error occurred." }
 				: null;
-		const view = projectView(messages, live);
+		const view = projectView(this.replayDemoPreviews.size ? [...messages, ...this.replayDemoPreviews.values()] : messages, live);
 		bindStoredReadContents(view, this.base);
 		const activeMessage = live && this.streamingMessageId !== null
 			? this.tail.findLast(m => m.id === this.streamingMessageId) : undefined;
@@ -507,13 +513,13 @@ export class SessionModel {
 		// Returning undefined also prevents callers from certifying a deferred
 		// append/replace as applied canonical authority. No stale snapshot is queued.
 		if (mode !== "none" && this.imagePostOwner) return undefined;
-		if (mode === "replace" && !options.allowInFlight && (this.statusValue === "submitted" || this.statusValue === "streaming")) return undefined;
+		if ((mode === "replace" || mode === "replay") && !options.allowInFlight && (this.statusValue === "submitted" || this.statusValue === "streaming")) return undefined;
 		if (mode === "append") {
 			if (!this.appendMessages(record.messages, record.pluginQuestionAvailability, true, record.pluginProblemAvailability)) return undefined;
 			this.canonicalAcknowledged = Math.max(this.canonicalAcknowledged, ticket);
-		} else if (mode === "replace") {
+		} else if (mode === "replace" || mode === "replay") {
 			this.canonicalAcknowledged = Math.max(this.canonicalAcknowledged, ticket);
-			this.replaceMessages(record.messages, record.turnError, record.pluginQuestionAvailability, record.pluginProblemAvailability);
+			this.replaceMessages(record.messages, record.turnError, record.pluginQuestionAvailability, record.pluginProblemAvailability, mode === "replay");
 		}
 		return record;
 	}
@@ -680,6 +686,7 @@ export class SessionModel {
 					// adding it to the tail would duplicate it until the next sync.
 					if (this.base.some((m) => m.id === mid)) return false;
 					this.mutate(() => {
+						this.replayDemoPreviews.delete(mid);
 						const idx = this.tail.findIndex((m) => m.id === mid);
 						const update = copyImmutableData(message);
 						if (idx !== -1 && agent.type === "message_end") continueTranscriptSource(this.tail[idx]!, update);
@@ -829,6 +836,14 @@ export class SessionModel {
 		}
 	}
 
+	private resetTailForReplay(): void {
+		for (const message of this.tail) if (isPlayableDemoSteer(message)) this.replayDemoPreviews.set(message.id, message);
+		if (this.replayDemoPreviews.size) for (const { id } of this.base) this.replayDemoPreviews.delete(id);
+		this.incompleteUsageIds.clear();
+		this.tail = [];
+		this.streamingMessageId = null;
+	}
+
 	/**
 	 * Reattach (the wake/handoff/mount path): a server-side turn with no
 	 * live view of ours. ATTACH-FIRST (owner, reattach round 2026-10-02):
@@ -867,27 +882,15 @@ export class SessionModel {
 		// The refetch block below swaps base+tail ATOMICALLY when the record
 		// arrives (and clears on failure — the clean-slate guard holds on
 		// every path that actually replays onto a stale tail).
-		if (!refetchRecordFirst) {
-			this.mutate(() => {
-				this.incompleteUsageIds.clear();
-				this.tail = [];
-				this.streamingMessageId = null;
-			});
-		}
+		if (!refetchRecordFirst) this.mutate(() => this.resetTailForReplay());
 		this.setStatus("submitted");
 		try {
 			if (refetchRecordFirst) {
-				const record = await this.readRecord({ signal: controller.signal, allowInFlight: true, recoveringDrop: !allowRecovery, tolerateHttpFailure: true, isCurrent: () => this.consumeAbort === controller });
+				const record = await this.readRecord({ adoption: "replay", signal: controller.signal, allowInFlight: true, recoveringDrop: !allowRecovery, tolerateHttpFailure: true, isCurrent: () => this.consumeAbort === controller });
 				if (this.consumeAbort !== controller) return;
-				if (!record) {
-					// The record did not land — restore the clean-slate guard
-					// before the replay (no atomic swap is coming).
-					this.mutate(() => {
-						this.incompleteUsageIds.clear();
-						this.tail = [];
-						this.streamingMessageId = null;
-					});
-				}
+				// The record did not land — restore the clean-slate guard before
+				// the replay (no atomic swap is coming).
+				if (!record) this.mutate(() => this.resetTailForReplay());
 			}
 			const res = await this.fetchView(`/api/chats/${encodeURIComponent(this.chatId)}/stream`, controller.signal, !allowRecovery);
 			if (this.consumeAbort !== controller) return;
@@ -1256,7 +1259,7 @@ export class SessionModel {
 		this.replaceMessages(record, turnError, availability, problemAvailability);
 	}
 
-	private replaceMessages(record: LhMessage[], turnError?: string, availability?: PluginQuestionAvailability, problemAvailability?: PluginProblemAvailability): void {
+	private replaceMessages(record: LhMessage[], turnError?: string, availability?: PluginQuestionAvailability, problemAvailability?: PluginProblemAvailability, preparingReplay = false): void {
 		if (this.imagePostOwner) return;
 		record = copyImmutableData(record);
 		this.mutate(() => {
@@ -1272,10 +1275,14 @@ export class SessionModel {
 			this.forgetResolvedDrafts(record);
 			const pluginKeys = new Set(pluginQuestionCallsOf(record).map(call => pluginQuestionOccurrenceKey(call.occurrence)));
 			for (const key of this.pluginQuestionDrafts.keys()) if (!pluginKeys.has(key)) this.pluginQuestionDrafts.delete(key);
-			this.incompleteUsageIds.clear();
-			this.tail = [];
+			if (preparingReplay) this.resetTailForReplay();
+			else {
+				this.replayDemoPreviews.clear();
+				this.incompleteUsageIds.clear();
+				this.tail = [];
+				this.streamingMessageId = null; // the tail (and its slot) is gone
+			}
 			this.imagePreview = null;
-			this.streamingMessageId = null; // the tail (and its slot) is gone
 		});
 	}
 
@@ -1301,6 +1308,7 @@ export class SessionModel {
 			this.base = record;
 			if (updateAvailability) { this.pluginQuestionAvailability = availability; this.pluginProblemAvailability = problemAvailability; }
 			this.tail = this.tail.filter((m) => !(typeof m.id === "string" && recordIds.has(m.id)) && !absorbed(m, record));
+			for (const id of this.replayDemoPreviews.keys()) if (recordIds.has(id)) this.replayDemoPreviews.delete(id);
 			// Append-only refreshes can precede a live question's durable pose.
 			this.forgetResolvedDrafts(record, pendingQuestionOf(this.nativeHistory())?.key);
 		});
