@@ -31,6 +31,7 @@ import {
 } from "../src/core/index.ts";
 import type { Api, AssistantMessage, Model, ToolResultMessage } from "@earendil-works/pi-ai";
 import { projectView } from "../src/core/view.ts";
+import { INTERRUPTED_TEXT } from "../src/core/native-messages.ts";
 
 /**
  * COMPACTION (owner round 14, 2026-10-05) — the pure core: the cut walk,
@@ -390,6 +391,21 @@ describe("toLlmMessages honors the cut", () => {
 		const out = toLlmMessages([big("m0"), ...kept, marker] as never);
 		const synthesis = out.find((m) => (m as never as { toolCallId?: string }).toolCallId === "call_1");
 		assert.ok(synthesis, "the dangling kept call is synthesized, not stranded");
+	});
+
+	it("repairs only a retained call that lacks a later result, even if a prior call used the same ID", () => {
+		const older = assistantWithCall("older", "shared");
+		const retained = assistantWithCall("retained", "shared");
+		const prefix = [older, resultFor("shared", "The earlier answer.")];
+		const marker = newCompactionMarker("S", { firstKeptMessageId: retained.id, tokensBefore: 1, at: "t" });
+		const messages = [...prefix, retained, marker];
+		const interruptedResults = () => toLlmMessages(messages).filter(m => m.role === "toolResult").map(r => r.content);
+		assert.deepEqual(interruptedResults(), [[{ type: "text", text: INTERRUPTED_TEXT }]]);
+		const failedResult = { ...resultFor("shared", "The later call returned an error."), isError: true };
+		messages.push(failedResult);
+		assert.deepEqual(interruptedResults(), [failedResult.content], "an actual error result still answers an ordinary call");
+		messages.pop();
+		assert.deepEqual(interruptedResults(), [[{ type: "text", text: INTERRUPTED_TEXT }]], "a fresh projection sees the removed result");
 	});
 
 	it("a corrupt cut (missing kept id) degrades honestly: everything renders, marker text included once", () => {

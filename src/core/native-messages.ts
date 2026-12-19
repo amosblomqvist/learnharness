@@ -644,6 +644,21 @@ function resultIdsFrom(messages: readonly AgentMessage[]): Set<string> {
 	return ids;
 }
 
+/** Index a request's remaining results once. Keep positions so a reused
+ * call id can never borrow an earlier result, and plugin questions can
+ * still verify the exact saved occurrence. */
+function indexToolResults(messages: readonly AgentMessage[], start: number): Map<string, number[]> {
+	const byCallId = new Map<string, number[]>();
+	for (let i = start; i < messages.length; i++) {
+		const message = messages[i]!;
+		if (message.role !== "toolResult") continue;
+		const indexes = byCallId.get(message.toolCallId);
+		if (indexes) indexes.push(i);
+		else byCallId.set(message.toolCallId, [i]);
+	}
+	return byCallId;
+}
+
 function expandUserCitations(message: UserMessage): UserMessage {
 	if (typeof message.content === "string") return { ...message, content: expandCitationsForModel(message.content) };
 	return { ...message, content: message.content.map((block) => (block.type === "text" ? { ...block, text: expandCitationsForModel(block.text) } : block)) };
@@ -706,6 +721,7 @@ export function toLlmMessages(messages: readonly AgentMessage[]): Message[] {
 	const out: Message[] = [];
 	if (leading) out.push(leading);
 	if (head) out.push(head);
+	let resultIndexes: Map<string, number[]> | undefined;
 	for (let i = leading ? Math.max(start, 1) : start; i < messages.length; i++) {
 		const m = messages[i]!;
 		const role = (m as { role?: string }).role;
@@ -743,12 +759,16 @@ export function toLlmMessages(messages: readonly AgentMessage[]): Message[] {
 			if (assistant.stopReason === "error" || assistant.stopReason === "aborted") continue;
 			const calls = assistant.content.filter((b) => b.type === "toolCall");
 			if (calls.length === 0) continue;
-			const answered = resultIdsFrom(messages.slice(i + 1));
+			resultIndexes ??= indexToolResults(messages, i + 1);
 			for (const call of calls) {
 				const contentIndex = assistant.content.indexOf(call);
 				const annotation = readPluginQuestionMessageAnnotation(m, contentIndex);
-				const occurrence = { messageId: (m as LhMessage).id, contentIndex, toolCallId: call.id, toolName: call.name };
-				if (annotation.status === "absent" || annotation.status === "attempt" ? answered.has(call.id) : messages.slice(i + 1).some(result => pluginQuestionResultMatches(result as LhMessage, occurrence, annotation))) continue;
+				const indexes = resultIndexes.get(call.id);
+				if (indexes && indexes[indexes.length - 1]! > i) {
+					const occurrence = { messageId: (m as LhMessage).id, contentIndex, toolCallId: call.id, toolName: call.name };
+					if (annotation.status === "absent" || annotation.status === "attempt" ||
+						indexes.some(index => index > i && pluginQuestionResultMatches(lhMessages[index]!, occurrence, annotation))) continue;
+				}
 				out.push({
 					role: "toolResult",
 					toolCallId: call.id,
