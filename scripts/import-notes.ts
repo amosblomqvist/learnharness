@@ -21,6 +21,11 @@ import { effectiveSettings, stores } from "../src/server/stores.ts";
 async function main() {
 	const dir = process.argv[2] ?? "real-data-extraction/learn-sessions";
 	const limit = Number(process.argv[3] ?? 4);
+	if (!Number.isSafeInteger(limit) || limit < 1) {
+		console.error("[import-notes] concurrency must be a positive integer");
+		process.exitCode = 1;
+		return;
+	}
 	const files = fs
 		.readdirSync(dir)
 		.filter((f) => f.endsWith(".md") || f.endsWith(".markdown") || f.endsWith(".txt"))
