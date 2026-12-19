@@ -469,7 +469,7 @@ export function CoverageRingDetail({ coverage, chunkTokens }: { coverage: Sessio
 				<div className="flex justify-between gap-2">
 					<span>Messages</span>
 					<span className="tabular-nums text-card-foreground">
-						{coverage.coveredCount} / {coverage.totalMessages}
+						{coverage.coveredCount} / {coverage.coveredCount + coverage.uncoveredCount}
 					</span>
 				</div>
 				<div className="flex justify-between gap-2">
