@@ -108,6 +108,69 @@ describe("web_search on the injected port (web.ts)", () => {
 	});
 });
 
+describe("web_fetch content handling (web.ts)", () => {
+	const shortHtml =
+		"<html><head><title>Short</title></head><body><article><h1>Short</h1><p>" +
+		"Short but real article text. ".repeat(5) +
+		"</p></article></body></html>";
+
+	async function fetchWith(
+		body: string,
+		contentType: string,
+		check: (out: string) => void,
+	): Promise<void> {
+		const originalFetch = globalThis.fetch;
+		let networkCalls = 0;
+		globalThis.fetch = (async () => {
+			networkCalls++;
+			throw new Error("network disabled in tests");
+		}) as typeof fetch;
+		safeFetchOverride.current = (async () =>
+			new Response(body, { headers: { "content-type": contentType } })) as typeof fetch;
+		try {
+			const { web_fetch } = createWebTools(() => null);
+			const out = await web_fetch!.execute!("c1", { url: "https://example.com/page" });
+			check(String(out.details));
+			assert.equal(networkCalls, 0, "no fallback network request");
+		} finally {
+			safeFetchOverride.current = undefined;
+			globalThis.fetch = originalFetch;
+		}
+	}
+
+	it("accepts short readable HTML without falling back to Jina", async () => {
+		await fetchWith(shortHtml, "text/html", (out) => {
+			assert.match(out, /Source: https:\/\/example\.com\/page \(HTTP 200\)/);
+			assert.match(out, /# Short/);
+			assert.match(out, /Short but real article text\./);
+			assert.doesNotMatch(out, /Could not extract/);
+		});
+	});
+
+	it("treats TEXT/HTML as HTML, not raw text", async () => {
+		await fetchWith(shortHtml, "TEXT/HTML; charset=UTF-8", (out) => {
+			assert.match(out, /# Short/);
+			assert.match(out, /Short but real article text\./);
+			assert.doesNotMatch(out, /<html>/);
+		});
+	});
+
+	it("points Application/PDF at web_fetch_pdf instead of returning raw bytes", async () => {
+		await fetchWith("%PDF-1.7\nraw pdf bytes", "Application/PDF", (out) => {
+			assert.match(out, /web_fetch_pdf/);
+			assert.doesNotMatch(out, /%PDF/);
+		});
+	});
+
+	it("rejects IMAGE/PNG as unsupported media", async () => {
+		await fetchWith("raw-png-bytes", "IMAGE/PNG", (out) => {
+			assert.match(out, /web_fetch failed/);
+			assert.match(out, /Unsupported content type: image\/png/);
+			assert.doesNotMatch(out, /raw-png-bytes/);
+		});
+	});
+});
+
 describe("keyless researcher loop", () => {
 	it("sends the exact approved missing-credentials guidance in the researcher system prompt", async () => {
 		const approved = "If web_search reports that search is unavailable because credentials are missing, do not retry it with different queries. Use web_fetch when you have source URLs, and continue with any other available sources. If the missing search capability materially limits your work, state the limitation and the missing-key setup needed in your brief. Never invent search results or sources.";
