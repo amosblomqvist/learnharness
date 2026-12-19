@@ -76,7 +76,7 @@ function htmlToMarkdown(html: string): { title: string; content: string } | null
 	const article = new Readability(document as unknown as Document).parse();
 	if (!article?.content) return null;
 	const markdown = turndown.turndown(article.content);
-	if (markdown.trim().length < MIN_USEFUL_CONTENT) return null;
+	if (!markdown.trim()) return null;
 	return { title: article.title ?? "", content: markdown };
 }
 
@@ -96,7 +96,7 @@ async function fetchAndExtract(url: string): Promise<string> {
 	// "ill-formed request" case: the SITE answered, we just relayed it).
 	const sourceLine = `Source: ${resp.url || url} (HTTP ${resp.status})`;
 
-	const contentType = resp.headers.get("content-type") ?? "";
+	const contentType = (resp.headers.get("content-type") ?? "").toLowerCase();
 	if (contentType.includes("application/pdf")) {
 		// Pointer, not dead-end (researcher PDF wave, 2026-10-07): the
 		// researcher's web_fetch_pdf tool downloads + triages PDFs.
