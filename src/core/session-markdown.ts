@@ -30,7 +30,7 @@ import {
 	pluginQuestionResultMatches,
 } from "./native-messages.ts";
 import { readPluginQuestionMessageAnnotation, readPluginQuestionAnswer, readPluginQuestionCancellation } from "./plugin-questions.ts";
-import { readPluginProblemSnapshot, readPluginProblemSubmission, pluginProblemById } from "./plugin-problems.ts";
+import { readPluginProblemSnapshot, readPluginProblemSubmission, pluginProblemById, createPluginProblemResultCheck } from "./plugin-problems.ts";
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
 import type { QuestionAnswerData, QuestionKind } from "./question-core.ts";
 import { answeredOptionLetters, answerForPresentation } from "./answer-presentation.ts";
@@ -50,6 +50,8 @@ export interface MarkdownContext {
 	learnerRecord?: boolean;
 	/** The preceding matching call per result, never a later reuse of its id. */
 	answeredInputs?: ReadonlyMap<ToolResultMessage, Record<string, unknown>>;
+	/** Check the saved result position in this one learner-record export. */
+	hasPluginProblemResult?: ReturnType<typeof createPluginProblemResultCheck>;
 }
 
 function markdownContext(messages: ReadonlyArray<LhMessage>, learnerRecord?: boolean): MarkdownContext {
@@ -73,7 +75,7 @@ function markdownContext(messages: ReadonlyArray<LhMessage>, learnerRecord?: boo
 			}
 		}
 	}
-	return { messages, calls, failedOutputCalls: failedOutputCallIds(messages), learnerRecord, answeredInputs };
+	return { messages, calls, failedOutputCalls: failedOutputCallIds(messages), learnerRecord, answeredInputs, ...(learnerRecord ? { hasPluginProblemResult: createPluginProblemResultCheck(messages) } : {}) };
 }
 
 /** solvedWithHints → "Solved with hints" — the outcome enum reads as prose. */
@@ -212,8 +214,14 @@ function optionBody(answer: SavedAnswer | undefined, kind: QuestionKind, input: 
 	return body;
 }
 
+/** Full exports pass the known position and reuse their lookup. Single-message
+ * callers can omit both without changing which saved result owns the exercise. */
+function hasLearnerPluginResult(ctx: MarkdownContext, result: ToolResultMessage, index = ctx.messages.findIndex(message => message === result)): boolean {
+	return ctx.messages[index] === result && (ctx.hasPluginProblemResult ?? createPluginProblemResultCheck(ctx.messages))(index);
+}
+
 /** One tool result's learner-visible outcome, rendered as body lines. */
-function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { heading: string; body: BodyLine[] } {
+function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext, resultIndex?: number): { heading: string; body: BodyLine[] } {
 	const learnerRecord = ctx?.learnerRecord === true;
 	const pluginAnswer = readPluginQuestionAnswer(result.details);
 	const cancellation = readPluginQuestionCancellation(result.details);
@@ -281,7 +289,9 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 	}
 
 	const pluginProblem = readPluginProblemSnapshot((result.details as { pluginProblem?: unknown } | undefined)?.pluginProblem);
-	if (pluginProblem && ctx && pluginProblemById(ctx.messages, pluginProblem.problemId)) {
+	if (pluginProblem && ctx && (learnerRecord
+		? hasLearnerPluginResult(ctx, result, resultIndex)
+		: pluginProblemById(ctx.messages, pluginProblem.problemId))) {
 		return { heading: "Problem", body: [pluginProblem.input.statement] };
 	}
 	if (ctx !== undefined && result.toolName === PRACTICE_PROBLEM_TOOL) {
@@ -342,6 +352,7 @@ export function messageMarkdown(
 	mid: string,
 	anchors = true,
 	ctx?: MarkdownContext,
+	resultIndex?: number,
 ): string | null {
 	const role = (message as { role?: string }).role;
 	const learnerRecord = ctx?.learnerRecord === true;
@@ -372,7 +383,7 @@ export function messageMarkdown(
 	} else if (role === "toolResult") {
 		const result = message as ToolResultMessage;
 		if (result.isError || result.toolName === SEND_TO_USER_TOOL) return null; // retry context or output ack, not learning evidence
-		const { heading, body } = toolResultBody(result, ctx);
+		const { heading, body } = toolResultBody(result, ctx, resultIndex);
 		const rendered = learnerRecord
 			? body.map(line => typeof line === "string" ? citationsToReadableText(line) : quotedMarkdown(line.quotedText, line.preserveTabStops)).join("\n\n")
 			: citationsToReadableText(body.join("\n\n"));
@@ -397,8 +408,8 @@ export function sessionMarkdown(
 	if (opts.title !== undefined && opts.title.length > 0) blocks.push(`# ${opts.title}`);
 	if (opts.learnerRecord && opts.createdAt !== undefined) blocks.push(`**Created:** ${formattedTime(opts.createdAt)}`);
 	const ctx = markdownContext(messages, opts.learnerRecord);
-	for (const message of messages) {
-		const block = messageMarkdown(message, (message as { id?: string }).id ?? "", opts.anchors ?? true, ctx);
+	for (const [index, message] of messages.entries()) {
+		const block = messageMarkdown(message, (message as { id?: string }).id ?? "", opts.anchors ?? true, ctx, index);
 		if (block !== null) blocks.push(block);
 	}
 	return blocks.join("\n\n");

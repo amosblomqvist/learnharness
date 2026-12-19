@@ -167,6 +167,47 @@ describe("GET /api/chats/:id/markdown", () => {
 		assert.match(body, /x²\/2 \+ C/);
 	});
 
+	it("exports only the statement from each exact bound plugin result, even if problem IDs repeat", async () => {
+		const chat = createChat("Plugin exercises", "practice");
+		const pluginProblem = (problemId: string, statement: string) => ({
+			protocolVersion: 1, problemId, pluginId: "coding", typeId: "code", label: "Coding practice", contractVersion: 1,
+			input: { statement, mode: "composition", modelSolution: "PRIVATE-SOLUTION", payload: "PRIVATE-PAYLOAD" },
+			problemSchema: { type: "string" }, submissionSchema: { type: "string" },
+			requiresSubmissionRefinement: false, requiresProcessing: false,
+		});
+		const pose = (id: string, toolCallId: string) => ({
+			id, role: "assistant", content: [{ type: "toolCall", id: toolCallId, name: "code_problem", arguments: {} }], timestamp: 1796716800000,
+		});
+		const ack = (id: string, toolCallId: string, statement: string, problemId = "shared") => ({
+			id: `ack-${id}`, role: "toolResult", toolName: "code_problem", toolCallId, isError: false, timestamp: 1796716801000,
+			details: { pluginProblem: pluginProblem(problemId, statement) },
+		});
+		const before = [
+			ack("orphan", "reused", "UNBOUND-ORPHAN"),
+			pose("first", "reused"), ack("one", "reused", "First bound exercise."),
+			ack("late-duplicate", "reused", "UNBOUND-SECOND-ACK"),
+			pose("next", "missing"), ack("unbound", "reused", "UNBOUND-WRONG-BATCH"),
+			pose("first", "reused"), ack("different-owner", "reused", "UNBOUND-DUPLICATE-OWNER"),
+			pose("second", "reused"), ack("two", "reused", "Second bound exercise."),
+		];
+		saveMessages(chat.id, before);
+		const download = async () => {
+			const response = await GET(new Request("http://x/api"), { params: Promise.resolve({ id: chat.id }) });
+			assert.equal(response.status, 200);
+			return response.text();
+		};
+		const body = await download();
+		assert.match(body, /### Problem · [^\n]+\n\nFirst bound exercise\./);
+		assert.match(body, /### Problem · [^\n]+\n\nSecond bound exercise\./);
+		assert.equal(body.match(/^### Problem · /gm)?.length, 2);
+		assert.ok(body.indexOf("First bound exercise.") < body.indexOf("Second bound exercise."));
+		assert.doesNotMatch(body, /PRIVATE-|UNBOUND-/);
+		saveMessages(chat.id, [...before.slice(0, -1), ack("two", "reused", "Updated second exercise.")]);
+		const updated = await download();
+		assert.match(updated, /Updated second exercise\./);
+		assert.doesNotMatch(updated, /Second bound exercise\.|PRIVATE-|UNBOUND-/);
+	});
+
 	it("an empty session exports the header and creation time", async () => {
 		const chat = createChat("Quiet one");
 		const res = await GET(new Request("http://x/api"), { params: Promise.resolve({ id: chat.id }) });
