@@ -166,6 +166,76 @@ describe("estimateMessageTokens (wire text only — the 3x-inflation fix)", () =
 		assert.equal(estimateMessageTokens(m), expected); // usage/responseId/signature inflate nothing
 	});
 
+	it("counts projected custom-marker images in token estimates", () => {
+		const image = (data = "YQ==") => ({ type: "image" as const, data, mimeType: "image/png" });
+		const thinkingMarker = (images: unknown): LhMarkerMessage => ({
+			id: "m_thinking",
+			role: "custom",
+			customType: "practice-thinking",
+			content: "Your thinking:\nlook",
+			display: true,
+			details: { problemCallId: "p1", text: "look", images },
+			timestamp: 1,
+		});
+		const baseThinking = estimateMessageTokens(thinkingMarker([]));
+		for (const count of [0, 1, 3]) {
+			const marker = thinkingMarker(Array.from({ length: count }, () => image()));
+			assert.equal(estimateMessageTokens(marker), estimateTokens(toLlmMessages([marker])));
+			assert.equal(estimateMessageTokens(marker), baseThinking + count * 1_200);
+		}
+		const mixedImages = thinkingMarker([image(), { type: "text", text: "note" }, { type: "other" }]);
+		assert.equal(estimateMessageTokens(mixedImages), estimateTokens(toLlmMessages([mixedImages])), "mirrors only blocks the projection counts");
+		for (const details of [null, undefined, {}, { images: null }, { images: [] }] as unknown[]) {
+			const marker = { ...thinkingMarker([]), details } as LhMarkerMessage;
+			assert.equal(estimateMessageTokens(marker), estimateTokens(toLlmMessages([marker])));
+			assert.equal(estimateMessageTokens(marker), baseThinking);
+		}
+
+		const submissionDetails = (images?: unknown) => ({
+			kind: "plugin-problem-submission",
+			problemId: "p1",
+			pluginId: "fixture",
+			typeId: "code",
+			contractVersion: 1,
+			submission: "code",
+			thinking: "words",
+			submittedAt: "2026-01-01T00:00:00.000Z",
+			...(images === undefined ? {} : { images }),
+		});
+		const submissionMarker = (details: unknown): LhMarkerMessage => ({
+			id: "m_submission",
+			role: "custom",
+			customType: "plugin-problem-submission",
+			content: "Submitted work",
+			display: true,
+			details,
+			timestamp: 1,
+		});
+		const plainSubmission = submissionMarker(submissionDetails());
+		const plainEstimate = estimateMessageTokens(plainSubmission);
+		const withImages = submissionMarker(submissionDetails({ submission: [image(), image()], thinking: [image()] }));
+		assert.equal(estimateMessageTokens(withImages), estimateTokens(toLlmMessages([withImages])));
+		assert.ok(estimateMessageTokens(withImages) > plainEstimate + 3 * 1_200, "labels plus three image allowances");
+		const emptyImages = submissionMarker(submissionDetails({ submission: [], thinking: [] }));
+		assert.equal(estimateMessageTokens(emptyImages), estimateTokens(toLlmMessages([emptyImages])));
+		assert.equal(estimateMessageTokens(emptyImages), plainEstimate);
+		const malformed: unknown[] = [
+			null,
+			undefined,
+			{},
+			{ kind: "plugin-problem-submission" },
+			submissionDetails({ submission: [{ type: "image", data: "not base64!", mimeType: "image/png" }] }),
+			submissionDetails({ thinking: [{ type: "image", data: "YQ==", mimeType: "image/svg+xml" }] }),
+			submissionDetails({ submission: "not-an-array" }),
+			submissionDetails({ answer: [image()] }),
+		];
+		for (const details of malformed) {
+			const marker = submissionMarker(details);
+			assert.equal(estimateMessageTokens(marker), estimateTokens(toLlmMessages([marker])));
+			assert.equal(estimateMessageTokens(marker), plainEstimate);
+		}
+	});
+
 	it("calculateContextTokens: totalTokens wins, else the field sum", () => {
 		assert.equal(calculateContextTokens({ totalTokens: 42, input: 1, output: 2 }), 42);
 		assert.equal(calculateContextTokens({ input: 10, output: 5, cacheRead: 3, cacheWrite: 2 }), 20);
