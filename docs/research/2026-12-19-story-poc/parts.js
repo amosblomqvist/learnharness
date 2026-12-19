@@ -176,8 +176,7 @@ function drawScene(scene, i) {
 	}
 
 	base[id("all")] = { o: i ? 0 : 1 };
-	if (i) moves.push([here - 0.2, id("all"), { o: 1 }, 0.1, "line"]);
-	if (timeline.scenes[i + 1]) moves.push([timeline.scenes[i + 1].start - 0.38, id("all"), { o: 0 }, 0.16, "line"]);
+	if (i) moves.push([here - 0.38, `s${i - 1}.all`, { o: 0 }, 0.16, "line"], [here - 0.2, id("all"), { o: 1 }, 0.1, "line"]);
 	return `<g id="${id("all")}">${text(L, 150, scene.title, 40, 'fill="rgb(141,141,141)" font-weight="500"')}${svg}</g>`;
 }
 

@@ -16,6 +16,33 @@ node build.mjs sql --sheet  # one frame per second in .build/sql/sheet, to revie
 node check.mjs index.story.json   # draws every scene without a voice, reports overlaps and text off the canvas
 ```
 
+## Live engine: type a topic, watch while the rest is still being made
+
+```sh
+bash engine/setup.sh      # once: builds the voice from ~/code/pocket-reader into .build/voice (544 MB)
+node engine/server.mjs    # http://127.0.0.1:8796
+```
+
+It listens on this computer only. There is no login, and every story uses the signed-in Claude account, so only put a private proxy such as `tailscale serve` in front of it.
+
+| File | Job |
+|---|---|
+| `engine/server.mjs` | Runs a story: scenes are checked, voiced and sent to the page one by one. Logs the times of each story. |
+| `engine/write.mjs` | The one model call (Sonnet, no tools), the check of each scene, and the rewrite of a broken one. |
+| `engine/sound.mjs`, `listen.py` | Voice (PocketTTS.cpp), word times, and a listening check that speaks a scene again if words are missing. The check only uses time left before the scene is needed. |
+| `engine/live.js`, `ask.html`, `live.css` | The page. It survives a lost connection. |
+
+Measured on brick in a phone-sized Chromium, from the tap on the button, for stories of 59 to 65 seconds:
+
+| | Sound starts | Whole story ready | Waiting while playing |
+|---|---|---|---|
+| Five topics in a row | 2.5 to 6.7 s | 20.5 to 23.9 s | none |
+| One with scene 2 broken on purpose (`BREAK=2`) | 3.1 s | 19.0 s | none |
+
+The start depends on the model's first words: about 1 s usually, 3 to 5 s in two of the five. Scene 1 skips the listening check, so a swallowed word there goes unnoticed. Facts are not checked.
+
+## Films
+
 | File | Job |
 |---|---|
 | `<name>.story.js` | Title and narration. `{name}` marks a word so a picture can move when it is spoken. |
@@ -23,8 +50,10 @@ node check.mjs index.story.json   # draws every scene without a voice, reports o
 | `<name>.story.json` | Used instead of the two files above: scenes as data, in the format of `contract.md`. |
 | `contract.md` | The instructions a model gets to write such a story. |
 | `parts.js`, `parts.css` | The six parts: table, code, flow, steps, bars, pair. The accent marks only what the voice is explaining. |
-| `player.js`, `player.html` | Shared player. `render(t)` draws any moment, for playback and for film frames. |
+| `stage.js` | Motion and captions at any moment. Used by films and the live engine. |
+| `player.js`, `player.html` | Film player. `render(t)` draws any moment, for playback and for film frames. |
 | `voice.py` | Pocket TTS, voice `michael`. |
+| `speech.mjs` | Marks in the narration, and the time of each word. |
 | `build.mjs` | Voice, word times, page, film. |
 | `check.mjs` | Layout check for any number of data stories. |
 

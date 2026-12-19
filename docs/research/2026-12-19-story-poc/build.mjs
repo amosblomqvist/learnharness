@@ -2,8 +2,8 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { loadAligner, parse, times } from "./speech.mjs";
 
 const name = process.argv[2];
 if (!/^\w+$/.test(name ?? "")) throw Error("Which story? node build.mjs <cache|sql|index> [--video|--sheet]");
@@ -20,16 +20,9 @@ function fromData({ title, about, scenes }) {
 		// Marks are unique in a scene, so each gets its scene's number.
 		scenes: scenes.map((s, i) => ({ say: s.say.replace(/\{(\w+)\}/g, `{s${i}$1}`) })) };
 }
-// "mia@x.io" and "lower(email)" need help to be read aloud.
-const aloud = (w) => w.replace(/@/g, " at ").replace(/(\w)\.(?=\w)/g, "$1 dot ");
-
 // 1. Words, marks and what the voice should actually say.
 const parsed = scenes.map(({ say, hold = 0 }) => {
-	const words = say.split(/\s+/).map((raw) => {
-		const [, mark, text] = raw.match(/^(?:\{(\w+)\})?(.+)$/);
-		const bare = text.replace(/[^\w']/g, "");
-		return { mark, text, speak: spoken[bare] ? text.replace(bare, spoken[bare]) : aloud(text) };
-	});
+	const words = parse(say, spoken);
 	return { words, hold, text: words.map((w) => w.speak).join(" ") };
 });
 
@@ -56,25 +49,14 @@ async function align(audioFile, text) {
 	return words;
 }
 let aligner;
-async function loadAligner() {
-	const t3 = join(homedir(), ".local/share/t3-phonon/t3code"), speech = join(homedir(), ".t3/userdata/speech");
-	const { bindAudioCpp } = await import(join(t3, "packages/audio-cpp/src/bindings.ts"));
-	const koffi = createRequire(join(t3, "node_modules/.pnpm/koffi@3.3.6/node_modules/koffi/package.json"))("koffi");
-	return bindAudioCpp(koffi, join(speech, "runtime/audio-cpp-t3-2026.11.30-linux-x64/libs/libaudiocpp.so"))
-		.loadAligner(join(speech, "models/mms-forced-aligner-q4_k.gguf"), { backend: process.env.ALIGN ?? "vulkan", threads: 6 });
-}
 let clock = 0.5;
 const timeline = { scenes: [], words: [], marks: {} };
 for (const [i, s] of parsed.entries()) {
 	const found = await align(jobs[i].out, s.text);
-	const want = s.words.reduce((n, w) => n + w.speak.split(" ").length, 0);
-	if (found.length !== want) throw Error(`Scene ${i + 1}: ${found.length} timed words for ${want} spoken: ${found.map((w) => w.word)}`);
-	let k = 0;
-	for (const w of s.words) {
-		const first = found[k], last = found[(k += w.speak.split(" ").length) - 1];
+	for (const w of times(s.words, found)) {
 		if (w.mark in timeline.marks) throw Error("Mark used twice: " + w.mark);
-		if (w.mark) timeline.marks[w.mark] = +(clock + first.startSeconds).toFixed(3);
-		timeline.words.push({ text: w.text, scene: i, start: +(clock + first.startSeconds).toFixed(3), end: +(clock + last.endSeconds).toFixed(3) });
+		if (w.mark) timeline.marks[w.mark] = +(clock + w.start).toFixed(3);
+		timeline.words.push({ text: w.text, scene: i, start: +(clock + w.start).toFixed(3), end: +(clock + w.end).toFixed(3) });
 	}
 	const length = Number(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", jobs[i].out]));
 	s.at = clock;
@@ -96,7 +78,7 @@ const read = (file) => readFileSync(join(dir, file), "utf8");
 const art = story ? { css: read("parts.css"), svg: "" } : await import(`./${name}.art.js`);
 const repo = join(dir, "../../..");
 const font = (family) => readFileSync(join(repo, `node_modules/@fontsource-variable/${family}/files/${family}-latin-wght-normal.woff2`), "base64");
-const code = `const timeline=${JSON.stringify(timeline)};\n` + (story ? `const story=${JSON.stringify(story.scenes).replaceAll("</", "<\\/")};\n` + read("parts.js") : read(name + ".art.js").replace(/^export /gm, "")) + read("player.js");
+const code = `const timeline=${JSON.stringify(timeline)};\n` + (story ? `const story=${JSON.stringify(story.scenes).replaceAll("</", "<\\/")};\n` + read("parts.js") : read(name + ".art.js").replace(/^export /gm, "")) + read("stage.js") + read("player.js");
 const parts = { TITLE: title, ABOUT: about, FONT: font("geist"), MONO: font("geist-mono"), CSS: art.css ?? "", SVG: art.svg, AUDIO: readFileSync(track, "base64"), CODE: code };
 const page = read("player.html").replace(/\/\*(TITLE|ABOUT|FONT|MONO|CSS|SVG|AUDIO|CODE)\*\//g, (_, k) => parts[k]);
 writeFileSync(out + ".html", page);
