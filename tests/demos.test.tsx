@@ -57,6 +57,7 @@ import { createJobRunner, demoModelOverride, visualModelOverride } from "../src/
 import { runVisualMaker } from "../src/agent/subagents/visual-maker.ts";
 import { buildAbortSteer, buildSubagentSteer, isSubagentFailure, setSteerUiInverted, type SteerMessage } from "../src/core/contracts.ts";
 import type { JobRecord } from "../src/core/contracts.ts";
+import type { JobStore } from "../src/core/ports.ts";
 import { createTeacherTools } from "../src/agent/tools.ts";
 import { chatStore } from "../src/store/chats.ts";
 import { jobStore } from "../src/store/jobs.ts";
@@ -1046,6 +1047,50 @@ describe("demo/visual job runners", () => {
 			demoModelOverride.current = undefined;
 			headlessOverride.current = undefined;
 		}
+	});
+});
+
+// ─── visual annotation-slot healing ─────────────────────────────────────────
+
+describe("visual annotation-slot healing", () => {
+	function recordingTools() {
+		const saved: unknown[] = [];
+		const spawned: unknown[] = [];
+		const store = {
+			findJobByToolCallId: () => undefined,
+			createJob: (record: Pick<JobRecord, "input">) => {
+				saved.push(record.input);
+				return { ...record, id: `job_${saved.length}` } as JobRecord;
+			},
+		} as unknown as JobStore;
+		const tools = jobTools({ chatId: "chat_heal", jobStore: store, spawn: (_job, input) => void spawned.push(input) });
+		return { tools, saved, spawned };
+	}
+
+	it("drops placeholder values for omitted optional slots (blank image + separator-only pdf path)", async () => {
+		const { tools, saved, spawned } = recordingTools();
+		await tools.visual!.execute("heal-1", { brief: "draw it", image: "", pdf: { path: " /", page: 1 } });
+		assert.deepEqual(saved, [{ brief: "draw it" }], "placeholder paths never reach the job record");
+		assert.deepEqual(spawned, [{ brief: "draw it" }], "nor the visual maker");
+	});
+
+	it("treats separator/dot-only paths as absent", async () => {
+		const { tools, saved, spawned } = recordingTools();
+		await tools.visual!.execute("heal-2", { brief: "b", image: "/" });
+		await tools.visual!.execute("heal-3", { brief: "b", pdf: { path: "./", page: 1 } });
+		await tools.visual!.execute("heal-4", { brief: "b", image: ".", pdf: { path: "\\", page: 2 } });
+		assert.deepEqual(saved, [{ brief: "b" }, { brief: "b" }, { brief: "b" }]);
+		assert.deepEqual(spawned, saved);
+	});
+
+	it("still rejects two real annotation paths", async () => {
+		const { tools, saved, spawned } = recordingTools();
+		await assert.rejects(
+			tools.visual!.execute("heal-5", { brief: "b", image: "/tmp/figure.png", pdf: { path: "/tmp/lecture.pdf", page: 1 } }),
+			/Pass either image or pdf, not both\./,
+		);
+		assert.deepEqual(saved, [], "no job is created");
+		assert.deepEqual(spawned, []);
 	});
 });
 
