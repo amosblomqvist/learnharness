@@ -76,8 +76,9 @@ export const grepTool: AgentTool<typeof grepInput> = {
 		let aborted = false;
 		function scanDone(elapsed: number): boolean {
 			aborted ||= signal?.aborted === true;
-			scanTimedOut ||= !aborted && elapsed > WALK_TIMEOUT_MS;
-			return aborted || scanTimedOut || matchCount >= effectiveLimit;
+			if (aborted || matchCount >= effectiveLimit) return true;
+			scanTimedOut ||= elapsed > WALK_TIMEOUT_MS;
+			return scanTimedOut;
 		}
 
 		type Candidate = { filePath: string; searchPath: string; isDirectory: boolean };

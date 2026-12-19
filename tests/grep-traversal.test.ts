@@ -133,6 +133,30 @@ for (const text of ["needle", "not a match"] as const) {
 	});
 }
 
+for (const mode of ["direct", "early directory", "fallback directory"] as const) {
+	test(`the final read that supplies all requested matches is not a partial timeout (${mode})`, async t => {
+		const folder = path.join(home, `limit-and-budget-${mode.replace(" ", "-")}`);
+		await fs.mkdir(folder);
+		// Four non-matches move a sparse directory out of the early scan.
+		const finalRead = mode === "fallback directory" ? 5 : 1;
+		for (let i = 0; i < finalRead; i++) await fs.writeFile(path.join(folder, `${i}.txt`), "no match");
+		let now = 100;
+		let reads = 0;
+		let last = "";
+		t.mock.method(Date, "now", () => now);
+		intercept(t, "readFile", async (name, forward) => {
+			const content = await forward();
+			if (typeof name !== "string" || !name.startsWith(folder + path.sep) || ++reads !== finalRead) return content;
+			last = path.basename(name);
+			now += WALK_TIMEOUT_MS + 1;
+			return "needle\ncontext";
+		});
+		const output = await matches({ path: mode === "direct" ? path.join(folder, "0.txt") : folder, limit: 1, context: 1 });
+		assert.equal(reads, finalRead);
+		assert.equal(output, `${last}:1: needle\n${last}-2- context\n\n[1 matches limit reached]`);
+	});
+}
+
 test("sparse fallback reads each file once and keeps real depth-first encounter order", async t => {
 	const folder = await tree("sparse", 13);
 	const siblings = await fs.readdir(folder);
