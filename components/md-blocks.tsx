@@ -24,6 +24,12 @@
  * math → TeX with display delimiters). Hover doesn't shift layout; the icon
  * lives in dead corner space or outside the plugin mount. Mermaid also gets
  * an EXPAND icon (opens the session overlay) when a chat page is mounted.
+ *
+ * EDITING (owner-approved follow-up): when chat mounts a
+ * MarkdownEditContext (components/markdown-block-editor.tsx), code, mermaid
+ * (good AND failed), display math and inline math ALSO get a pencil in the
+ * same corner — opening an inline textarea editor over the block. Without
+ * the context (host snapshots, passive docs, tool content) nothing changes.
  */
 
 import { cloneElement, createContext, isValidElement, useContext, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
@@ -31,6 +37,7 @@ import { CheckIcon, CopyIcon, MaximizeIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
 	CodeBlock,
+	StreamdownContext,
 	extractTableDataFromElement,
 	tableDataToMarkdown,
 	useIsCodeFenceIncomplete,
@@ -42,6 +49,14 @@ import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { chartSize, useChartFont, useSessionMermaid } from "@/components/session-overlay";
 import { Hint } from "@/components/ui/hint";
 import { BUILTIN_MERMAID_LANGUAGE, PluginCodeBlock } from "@/components/plugin-renderers";
+import {
+	BlockSourceEditor,
+	EditCorner,
+	MarkdownEditContext,
+	blockStampFromNode,
+	normalizeBlockSource,
+	type MarkdownBlockEditTarget,
+} from "@/components/markdown-block-editor";
 
 /** Local rendering profile for host-mounted, display-only Markdown. Ordinary
  * transcript rendering (including SSR/static Streamdown) stays interactive. */
@@ -159,11 +174,18 @@ function fencedMarkdown(language: string, meta: string, source: string): string 
  *  corner with copy + expand, and the house error fallback. No container
  *  chrome, no zoom pill — zoom/pan lives in the session overlay. While the
  *  fence is still streaming, a quiet skeleton avoids doomed parses. */
-function MermaidInline({ chart, getSource }: { chart: string; getSource: () => string }) {
+function MermaidInline({ chart, getSource, editTarget }: { chart: string; getSource: () => string; editTarget: MarkdownBlockEditTarget | null }) {
 	const displayOnly = useContext(MarkdownDisplayOnlyContext);
+	const editCtx = useContext(MarkdownEditContext);
+	const streaming = useContext(StreamdownContext)?.mode === "streaming";
 	const chartId = useId();
 	const holderRef = useRef<HTMLDivElement>(null);
 	const [attempt, setAttempt] = useState(0);
+	const [editing, setEditing] = useState(false);
+	// The stamped target only becomes a pencil when the chat-level context
+	// allows editing here (live transcript, not display-only/host surfaces,
+	// and never while the message is still streaming).
+	const editable = editTarget !== null && editCtx?.enabled === true && !displayOnly && !streaming;
 	const overlay = useSessionMermaid();
 	const incomplete = useIsCodeFenceIncomplete();
 	const { fontFamily: chartFont, fontEpoch } = useChartFont(holderRef);
@@ -190,12 +212,25 @@ function MermaidInline({ chart, getSource }: { chart: string; getSource: () => s
 		);
 	}
 	if (error !== null) {
-		return <MermaidError chart={chart} error={error} retry={() => setAttempt((a) => a + 1)} displayOnly={displayOnly} />;
+		// Editing a FAILED chart is the point of the pencil here: swap the
+		// error panel for the source editor; Retry below stays untouched.
+		if (editing && editable && editTarget && editCtx) {
+			return (
+				<div data-testid="md-mermaid" className="group/md relative my-4">
+					<BlockSourceEditor target={editTarget} onCancel={() => setEditing(false)} onSaved={() => setEditing(false)} />
+				</div>
+			);
+		}
+		return <MermaidError chart={chart} error={error} retry={() => setAttempt((a) => a + 1)} displayOnly={displayOnly}
+			edit={editable && editTarget ? <EditCorner className="absolute top-2 right-2 z-10" label="Edit diagram source" onActivate={() => setEditing(true)} /> : undefined} />;
 	}
 	return (
 		// data-streamdown="mermaid" keeps the house CSS hook (the svg
 		// width/max-width rules in globals.css) alive for this app-owned block.
 		<div data-testid="md-mermaid" data-streamdown="mermaid" data-selection-markdown={displayOnly ? undefined : getSource()} className="group/md relative my-4">
+			{editing && editable && editTarget && editCtx ? (
+				<BlockSourceEditor target={editTarget} onCancel={() => setEditing(false)} onSaved={() => setEditing(false)} />
+			) : <>
 			<div
 				ref={holderRef}
 				className="mx-auto flex w-full justify-center"
@@ -204,6 +239,7 @@ function MermaidInline({ chart, getSource }: { chart: string; getSource: () => s
 			/>
 			{!displayOnly && <div className="absolute top-0 right-0 flex items-start gap-0.5">
 				<CopyCorner getText={getSource} label="Copy diagram source" />
+				{editable && <EditCorner label="Edit diagram source" onActivate={() => setEditing(true)} />}
 				{overlay && (
 					<Hint
 					// Full-screen overlay copy (tooltip wave) — "session view" was
@@ -226,6 +262,7 @@ function MermaidInline({ chart, getSource }: { chart: string; getSource: () => s
 				</Hint>
 				)}
 			</div>}
+			</>}
 		</div>
 	);
 }
@@ -239,7 +276,10 @@ function MermaidInline({ chart, getSource }: { chart: string; getSource: () => s
  *  (data-streamdown="code-block"…). */
 export function MarkdownCode(props: ComponentProps<"code"> & ExtraProps & { passive?: boolean }) {
 	const displayOnly = useContext(MarkdownDisplayOnlyContext);
+	const editCtx = useContext(MarkdownEditContext);
+	const streaming = useContext(StreamdownContext)?.mode === "streaming";
 	const incomplete = useIsCodeFenceIncomplete();
+	const [editing, setEditing] = useState(false);
 	const { children, className, node, passive, ...rest } = props;
 
 	// Inline code: no data-block (the pre handler stamps block fences only).
@@ -256,16 +296,43 @@ export function MarkdownCode(props: ComponentProps<"code"> & ExtraProps & { pass
 	const source = codeSource(children);
 	const getFence = () => fencedMarkdown(language, meta, source);
 
+	// The stamped edit target: present only when the stamping plugin ran AND
+	// the chat context allows editing here (live transcript — never on
+	// display-only/host, passive, or still-streaming fences). The stamp's
+	// kind must agree with the fence language branch below.
+	const stamp = blockStampFromNode(node);
+	const fenceKind = language.toLowerCase() === BUILTIN_MERMAID_LANGUAGE ? "mermaid" : "code";
+	const target: MarkdownBlockEditTarget | null =
+		stamp?.kind === fenceKind && editCtx?.enabled === true && !displayOnly && !passive && !incomplete && !streaming
+			? { kind: fenceKind, index: stamp.index, source: normalizeBlockSource(source) }
+			: null;
+
 	// Remote documents use the same code presentation but never dispatch
 	// charts or third-party fence renderers.
-	if (language === BUILTIN_MERMAID_LANGUAGE && !passive) return <MermaidInline chart={source} getSource={getFence} />;
+	if (language.toLowerCase() === BUILTIN_MERMAID_LANGUAGE && !passive) return <MermaidInline chart={source} getSource={getFence} editTarget={target} />;
+
+	// Editing replaces the highlighted/plugin body in place (same wrapper),
+	// so a plugin renderer never mounts underneath the editor.
+	if (editing && target && editCtx) {
+		return (
+			<div className="group/md relative" data-testid="md-code">
+				<BlockSourceEditor target={target} onCancel={() => setEditing(false)} onSaved={() => setEditing(false)} />
+			</div>
+		);
+	}
 
 	const startMatch = /startLine=(\d+)/.exec(meta);
 	const startLine = startMatch ? Number.parseInt(startMatch[1]!, 10) : undefined;
 	const lineNumbers = !/\bnoLineNumbers\b/.test(meta);
+	const editCorner = target ? <EditCorner label="Edit code source" onActivate={() => setEditing(true)} /> : null;
 	const fallback = (
 		<div className="group/md relative" data-testid="md-code">
-			{!displayOnly && !passive && <CopyCorner className="absolute top-1.5 right-2 z-10" getText={() => source} label="Copy code" />}
+			{!displayOnly && !passive && (target ? (
+				<div className="absolute top-1.5 right-2 z-10 flex items-start gap-0.5">
+					<CopyCorner getText={() => source} label="Copy code" />
+					{editCorner}
+				</div>
+			) : <CopyCorner className="absolute top-1.5 right-2 z-10" getText={() => source} label="Copy code" />)}
 			<CodeBlock
 				code={source}
 				language={language}
@@ -276,8 +343,16 @@ export function MarkdownCode(props: ComponentProps<"code"> & ExtraProps & { pass
 			/>
 		</div>
 	);
+	// The plugin corner is a single grid item in RendererMount — a flex span
+	// holds copy + edit side by side (a bare fragment would split columns).
+	const pluginCorner = target ? (
+		<span className="flex items-start gap-0.5">
+			<CopyCorner getText={getFence} label="Copy source" />
+			{editCorner}
+		</span>
+	) : <CopyCorner getText={getFence} label="Copy source" />;
 	return displayOnly || passive ? fallback : <PluginCodeBlock language={language} source={source} meta={meta} incomplete={incomplete} fallback={fallback}
-		getMarkdown={getFence} corner={<CopyCorner getText={getFence} label="Copy source" />} />;
+		getMarkdown={getFence} corner={pluginCorner} />;
 }
 
 // ─── Key-idea callouts (the Streamdown `blockquote` override) ────────────────
@@ -549,18 +624,102 @@ export function MarkdownTable(props: ComponentProps<"table"> & ExtraProps) {
 
 // ─── Display math (the Streamdown `span` override) ────────────────────────────
 
+/** The TeX source stamped on a formula span's data-tex prop (transcript-math
+ *  stamps it for the copy corner; the editor reads the same value). Display
+ *  spans carry it on their inner .katex child element, inline spans and
+ *  failed formulas on their own props — hence the lookups below. Pure. */
+function texFromChildren(children: ReactNode): string {
+	const list = Array.isArray(children) ? children : [children];
+	for (const child of list) {
+		if (isValidElement(child)) {
+			const tex = (child.props as Record<string, unknown>)?.["data-tex"];
+			if (typeof tex === "string") return tex;
+		}
+	}
+	return "";
+}
+
 /** KaTeX display equations are wrapped in a SPAN.katex-display (rehype-katex
  *  renders them as spans with display:block CSS — NOT divs; verified in the
  *  static render). The corner wraps TeX from data-tex (or the legacy MathML
  *  annotation) in standalone display delimiters. No re-parse.
- *  Every other span passes through untouched. */
+ *  Every other span passes through untouched — except stamped INLINE math
+ *  under an edit context, which gains a compact pencil in a plain inline
+ *  `relative` wrapper (no layout shift: the pencil is absolutely positioned).
+ *  A FAILED display formula renders as span.katex-error (no .katex, no
+ *  .katex-display); its display-math stamp keeps it a block-level editable
+ *  wrapper like successful display math, while without an edit affordance it
+ *  keeps the old passthrough markup. */
 export function MathDisplay(props: ComponentProps<"span"> & ExtraProps) {
 	const displayOnly = useContext(MarkdownDisplayOnlyContext);
+	const editCtx = useContext(MarkdownEditContext);
+	const streaming = useContext(StreamdownContext)?.mode === "streaming";
 	const { children, className, node, ...rest } = props;
 	const ref = useRef<HTMLSpanElement>(null);
-	if (!className?.includes("katex-display")) {
+	const [editing, setEditing] = useState(false);
+	// Stamped edit coordinates (transcript-math). Consumed here and stripped
+	// from every DOM spread below, so spans without an edit affordance are
+	// byte-identical to the pre-editor markup (data-tex itself stays).
+	const stamp = blockStampFromNode(node);
+	const domRest = { ...rest } as Record<string, unknown>;
+	delete domRest["data-lh-block-kind"];
+	delete domRest["data-lh-block-index"];
+	// A failed formula renders as span.katex-error with NO katex-display
+	// class, so the markdown-context stamp decides display math when KaTeX
+	// gave up (the server still counts it as its display/inline math node).
+	const stampedDisplay = stamp?.kind === "display-math";
+	const displayResult = className?.includes("katex-display") === true;
+
+	if (!displayResult && !stampedDisplay) {
+		const canEditInline = stamp?.kind === "inline-math" && editCtx?.enabled === true && !displayOnly && !streaming;
+		if (!canEditInline) {
+			return (
+				<span className={className} {...domRest}>
+					{children}
+				</span>
+			);
+		}
+		const tex = (props as Record<string, unknown>)["data-tex"];
+		const target: MarkdownBlockEditTarget = {
+			kind: "inline-math",
+			index: stamp!.index,
+			source: typeof tex === "string" ? tex : "",
+		};
 		return (
-			<span className={className} {...rest}>
+			// Plain inline `relative` keeps the paragraph's inline flow intact;
+			// only the editing state needs inline-block to host the textarea.
+			<span className={cn("group/md relative", editing && "inline-block")}>
+				{editing && editCtx ? (
+					<BlockSourceEditor target={target} className="min-w-56 align-top" onCancel={() => setEditing(false)} onSaved={() => setEditing(false)} />
+				) : <>
+					<EditCorner className="absolute -top-2 -right-2 z-10" label="Edit equation source" onActivate={() => setEditing(true)} />
+					<span className={className} {...domRest}>
+						{children}
+					</span>
+				</>}
+			</span>
+		);
+	}
+
+	const getTexCopy = () => {
+		const root = ref.current;
+		const tex = root?.getAttribute("data-tex")
+			?? root?.querySelector(".katex[data-tex]")?.getAttribute("data-tex")
+			?? root?.querySelector("[data-tex]")?.getAttribute("data-tex")
+			?? root?.querySelector('annotation[encoding="application/x-tex"]')?.textContent;
+		return tex ? `$$\n${tex}\n$$` : "";
+	};
+	const canEditDisplay = stampedDisplay && editCtx?.enabled === true && !displayOnly && !streaming;
+	// Successful display math carries the TeX on its inner .katex child; a
+	// failed one has only itself, and domRest keeps its stamped data-tex.
+	const texProp = (props as Record<string, unknown>)["data-tex"];
+	const target: MarkdownBlockEditTarget | null = canEditDisplay
+		? { kind: "display-math", index: stamp!.index, source: typeof texProp === "string" ? texProp : texFromChildren(children) }
+		: null;
+	if (!displayResult && !target) {
+		// Failed formula without an edit affordance: the pre-editor markup.
+		return (
+			<span className={className} {...domRest}>
 				{children}
 			</span>
 		);
@@ -574,18 +733,23 @@ export function MathDisplay(props: ComponentProps<"span"> & ExtraProps) {
 		// nor copies; everything else works). display:block gives the corner a
 		// real box; z-10 keeps it above the equation spans it overlays.
 		<span className="group/md relative block z-0" data-testid="md-math">
-			{!displayOnly && <CopyCorner
+			{!displayOnly && !editing && (target ? (
+				<div className="absolute top-0 right-0 z-10 flex items-start gap-0.5">
+					<CopyCorner label="Copy equation source" getText={getTexCopy} />
+					<EditCorner label="Edit equation source" onActivate={() => setEditing(true)} />
+				</div>
+			) : <CopyCorner
 				className="absolute top-0 right-0 z-10"
 				label="Copy equation source"
-				getText={() => {
-					const tex = ref.current?.querySelector(".katex[data-tex]")?.getAttribute("data-tex")
-						?? ref.current?.querySelector('annotation[encoding="application/x-tex"]')?.textContent;
-					return tex ? `$$\n${tex}\n$$` : "";
-				}}
-			/>}
-			<span ref={ref} className={className} {...rest}>
-				{children}
-			</span>
+				getText={getTexCopy}
+			/>)}
+			{editing && target && editCtx ? (
+				<BlockSourceEditor target={target} onCancel={() => setEditing(false)} onSaved={() => setEditing(false)} />
+			) : (
+				<span ref={ref} className={className} {...domRest}>
+					{children}
+				</span>
+			)}
 		</span>
 	);
 }
