@@ -1063,6 +1063,11 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 	margin-block-end: calc(-1 * var(--lh-transcript-gap));
 }
 
+/* Only the chevron in this trigger rotates, even inside another disclosure. */
+:is(details[open] > summary, [aria-expanded="true"]) > .lh-transcript-chevron {
+	rotate: 90deg;
+}
+
 /* Let Chromium remember a row's measured height before it becomes older.
    Adding the estimate only at that transition can use the 800px fallback
    for a frame and clamp the transcript's scroll position. */

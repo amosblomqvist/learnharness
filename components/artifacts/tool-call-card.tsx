@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronRight } from "lucide-react";
+import { TranscriptChevron, TranscriptSummary } from "@/components/transcript-entry";
 import { useMemo, useState, type KeyboardEvent } from "react";
 import type { ArtifactPartProps, LhViewPart } from "@/src/core";
 import { storedReadContent, toolResultImages } from "../stored-read-images";
@@ -98,14 +98,13 @@ function ToolCallTrace({ part: p, tool, arg }: { part: ToolCallPart; tool: strin
 			onToggle={tool === "read" ? event => { if (event.target === event.currentTarget) setOpen(event.currentTarget.open); } : undefined}
 			onKeyDown={hasReadImage ? readTraceKey : undefined}
 		>
-			<summary aria-keyshortcuts={images.length > 0 ? "ArrowDown ArrowUp" : undefined}
-				className="flex cursor-pointer list-none items-center gap-2 text-xs text-muted-foreground [&::-webkit-details-marker]:hidden">
+			<TranscriptSummary aria-keyshortcuts={images.length > 0 ? "ArrowDown ArrowUp" : undefined}>
 				<span className={`font-medium uppercase tracking-wide ${failed ? "text-error" : ""}`}>
 					{tool}
 				</span>
 				{arg && <span className="truncate">{arg}</span>}
-				<ChevronRight className="size-3 shrink-0 opacity-50 transition-transform group-open:rotate-90" />
-			</summary>
+				<TranscriptChevron />
+			</TranscriptSummary>
 			<div className="mt-2 space-y-2 rounded-xl border bg-card p-3 text-xs">
 				{p.input != null && (
 					<div>
