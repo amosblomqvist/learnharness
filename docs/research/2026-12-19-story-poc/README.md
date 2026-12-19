@@ -7,6 +7,7 @@ Voice, pictures that move on the spoken word, and captions that follow it. `cach
 | `cache`: why caches go stale | A tale with characters: a milk stall and a warehouse | 1:32 |
 | `sql`: SQL and NoSQL, and when to use each | For engineers: one real order followed through tables, queries, a transaction, a document and partitions | 2:19 |
 | `index`: what a database index is | Minimal. No drawing code: a model wrote the scenes as data and ready-made parts draw them | 1:16 |
+| `engine`: how the planned story engine works | Same parts. Written by a coding agent from our own measurements | 1:32 |
 
 ```sh
 node build.mjs sql          # sql-story.html

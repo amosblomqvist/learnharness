@@ -92,9 +92,10 @@ function drawScene(scene, i) {
 			}).join("") };
 		},
 		flow({ id: p, nodes, links = [] }) {
-			// Rows follow the arrows: a node sits below everything that leads to it. Links that would go back up don't count.
-			const row = {}, walk = (n, seen) => (seen.includes(n) ? -1 : (row[n] ??= 1 + Math.max(-1, ...links.filter((l) => l[1] === n).map((l) => walk(l[0], [...seen, n])))));
-			nodes.forEach((n) => walk(n.id, []));
+			// Rows follow the arrows: a node sits below everything that leads to it. In a circle, the link back to an earlier node doesn't count.
+			const place = (n) => nodes.findIndex((x) => x.id === n), leads = (a, b, seen = []) => a === b || links.some((l) => l[0] === a && !seen.includes(l[1]) && leads(l[1], b, [...seen, l[1]]));
+			const down = links.filter(([a, b]) => place(a) < place(b) || !leads(b, a)), row = {}, walk = (n) => (row[n] ??= 1 + Math.max(-1, ...down.filter((l) => l[1] === n).map((l) => walk(l[0]))));
+			nodes.forEach((n) => walk(n.id));
 			const wide = (n, size) => longest(all(`${p}.${n.id}`, n.text)) * size * SANS;
 			const order = [...nodes].sort((a, b) => row[a.id] - row[b.id]), chain = links.length === nodes.length - 1 && new Set(Object.values(row)).size === nodes.length;
 			const flat = links.length ? scene.parts.length > 1 && chain && nodes.length < 4 && order.reduce((n, x) => n + wide(x, 40), 0) + (nodes.length - 1) * 110 <= W : nodes.length < 4;
@@ -115,7 +116,7 @@ function drawScene(scene, i) {
 				const [x1, y1, x2, y2] = flat ? [a.x + a.w / 2 + 14, 30, b.x - b.w / 2 - 14, 30] : row[to] > row[from] ? [a.x, a.y + 36 * k1, b.x, b.y - 36 * k1] : [a.x, a.y - 36 * k1, b.x, b.y + 36 * k1];
 				const turn = Math.atan2(y2 - y1, x2 - x1), tip = (d) => `${(x2 - 14 * Math.cos(turn + d)).toFixed(1)} ${(y2 - 14 * Math.sin(turn + d)).toFixed(1)}`;
 				const skip = !flat && Math.abs(row[to] - row[from]) > 1;
-				return line((skip ? `M${W - 60} ${a.y}H${W - 20}V${b.y}H${W - 60}` : `M${x1.toFixed(1)} ${y1.toFixed(1)}L${x2.toFixed(1)} ${y2.toFixed(1)}`) + (skip ? "" : `M${tip(0.5)}L${x2.toFixed(1)} ${y2.toFixed(1)}L${tip(-0.5)}`), 2.5);
+				return line((skip ? `M${W - 60} ${a.y}H${W - 20}V${b.y}H${W - 60}M${W - 48} ${b.y - 7}L${W - 60} ${b.y}L${W - 48} ${b.y + 7}` : `M${x1.toFixed(1)} ${y1.toFixed(1)}L${x2.toFixed(1)} ${y2.toFixed(1)}`) + (skip ? "" : `M${tip(0.5)}L${x2.toFixed(1)} ${y2.toFixed(1)}L${tip(-0.5)}`), 2.5);
 			};
 			return { h, svg: links.map((l, k) => {
 				const late = l.map((n) => `${p}.${n}`).filter((n) => hidden.has(n));
