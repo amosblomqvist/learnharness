@@ -11,6 +11,10 @@
  * surfaces entirely).
  *
  * What the window listener refuses to touch:
+ * - keyboard-focused transcript summaries — Enter opens or closes the
+ *   native disclosure; a pointer-clicked summary still leaves Enter to us;
+ * - keyboard-focused tool payloads — a learner navigating a scroll box
+ *   should not reveal or submit a pending question from that box;
  * - typing surfaces (input/textarea/select/contenteditable) — the focused
  *   surface owns its Enter (the dock field, the composer, settings);
  * - focused app dropdowns — Enter opens the menu or activates its choice;
@@ -47,24 +51,30 @@ import { isFocusedThinSelectKey } from "./thin-select-keys";
  *  themselves data-lh-menu; Radix poppers/dialogs carry their own attrs). */
 const OVERLAY_ROOTS = '[data-lh-menu], [data-radix-popper-content-wrapper], [role="menu"], [role="dialog"]';
 
-/** Pure decision, exported for pins: does a focused BUTTON keep native
- *  Enter (true) or does Enter belong to submit (false)? */
+function hasKeyboardFocus(el: HTMLElement): boolean {
+	// A selector engine without the pseudo (linkedom in tests) degrades
+	// to pointer focus rather than throwing on every Enter.
+	try { return el.matches(":focus-visible"); }
+	catch { return false; }
+}
+
+/** A keyboard-walked button activates; an open overlay owns its buttons. */
 export function buttonKeepsNativeEnter(el: HTMLElement): boolean {
-	// Keyboard-walked focus: the menu arrows landed here — Enter activates.
-	// (Guarded: a selector engine without the pseudo — linkedom in the
-	// test harness — degrades to "not keyboard focus", never throws on
-	// every Enter.)
-	try {
-		if (el.matches(":focus-visible")) return true;
-	} catch {
-		// unsupported pseudo — treat as pointer focus
-	}
-	// Inside an open overlay: the overlay owns its keys.
-	return !!el.closest(OVERLAY_ROOTS);
+	return hasKeyboardFocus(el) || !!el.closest(OVERLAY_ROOTS);
+}
+
+/** Scope the keyboard exemption to host transcript disclosures, not every
+ *  native details element elsewhere in the app or in a plugin body. */
+export function transcriptSummaryKeepsNativeEnter(el: HTMLElement | null): boolean {
+	return el?.tagName === "SUMMARY" && el.hasAttribute("data-transcript-summary") && hasKeyboardFocus(el);
+}
+
+export function toolPayloadOwnsEnter(el: HTMLElement | null): boolean {
+	return !!el?.hasAttribute("data-tool-payload") && hasKeyboardFocus(el);
 }
 
 /** Mount-scoped: while the dock is mounted (a problem/question is active),
- *  plain Enter anywhere outside a typing surface or button submits it. */
+ *  plain Enter submits unless a focused control owns it. */
 export function useEnterSubmits(submit: () => void, scopeRef?: RefObject<HTMLElement | null>): void {
 	const controller = useOptionalInteractionLayers();
 	const submitRef = useRef(submit);
@@ -76,7 +86,7 @@ export function useEnterSubmits(submit: () => void, scopeRef?: RefObject<HTMLEle
 			if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
 			if (isTypingSurface(e) || isFocusedThinSelectKey(e, controller)) return;
 			const target = e.target as HTMLElement | null;
-			if (target?.tagName === "BUTTON" && buttonKeepsNativeEnter(target)) return;
+			if ((target?.tagName === "BUTTON" && buttonKeepsNativeEnter(target)) || transcriptSummaryKeepsNativeEnter(target) || toolPayloadOwnsEnter(target)) return;
 			e.preventDefault();
 			submitRef.current();
 		};

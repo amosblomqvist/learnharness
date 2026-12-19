@@ -155,7 +155,8 @@ test("only native, local raster data reaches a READ preview", () => {
 
 test("only the opened READ trace mounts previews and launches the shared viewer", async () => {
 	const dom = parseHTML("<html><body><div id='root'></div></body></html>");
-	const globals = { window: dom.window, document: dom.document, Element: dom.window.Element, HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true };
+	const globals = { window: dom.window, document: dom.document, Element: dom.window.Element, HTMLElement: dom.window.HTMLElement,
+		ResizeObserver: class { observe() {} disconnect() {} }, IS_REACT_ACT_ENVIRONMENT: true };
 	const previous = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
 	Object.assign(globalThis, globals);
 	const restoreDom = installModalDom(dom);

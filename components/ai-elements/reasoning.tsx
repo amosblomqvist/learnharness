@@ -9,7 +9,7 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
 import { cn } from "@/lib/utils";
-import { ChevronDownIcon } from "lucide-react";
+import { TranscriptChevron, transcriptDisclosureTriggerClass } from "@/components/transcript-entry";
 import { BrailleSpinner } from "@/components/braille-spinner";
 import type { ComponentProps, ReactNode } from "react";
 import {
@@ -84,6 +84,7 @@ export const Reasoning = memo(
     // of the kind is open, by the setting or a shortcut, closing this one
     // would leave the chat in mixed states, so it stays open.
     useEffect(() => {
+      if (isStreaming) hasEverStreamedRef.current = true;
       if (
         !kindOpen("agentThinking", expandByDefault) &&
         hasEverStreamedRef.current &&
@@ -116,7 +117,7 @@ export const Reasoning = memo(
     return (
       <ReasoningContext.Provider value={contextValue}>
         <Collapsible
-          className={cn("not-prose mb-4", className)}
+          className={cn("not-prose", className)}
           onOpenChange={handleOpenChange}
           open={isOpen}
           {...props}
@@ -153,7 +154,7 @@ export const ReasoningTrigger = memo(
     getThinkingMessage = defaultGetThinkingMessage,
     ...props
   }: ReasoningTriggerProps) => {
-    const { isStreaming, isOpen } = useReasoning();
+    const { isStreaming } = useReasoning();
 
     return (
       <CollapsibleTrigger
@@ -161,7 +162,7 @@ export const ReasoningTrigger = memo(
           /* The heading register (owner round 4, 2026-10-05): the small
              mono caps of the card eyebrows — matching YOUR THINKING, whose
              rail offsets it by exactly the one-character difference. */
-          "flex w-full items-center gap-2 text-muted-foreground text-xs font-medium uppercase tracking-wide transition-colors hover:text-foreground",
+          transcriptDisclosureTriggerClass, "font-medium uppercase tracking-wide",
           className
         )}
         {...props}
@@ -182,12 +183,7 @@ export const ReasoningTrigger = memo(
                 states must be visually seamless, one size everywhere. */}
             {isStreaming && <BrailleSpinner label="Thinking" />}
             {getThinkingMessage(isStreaming)}
-            <ChevronDownIcon
-              className={cn(
-                "size-4 transition-transform",
-                isOpen ? "rotate-180" : "rotate-0"
-              )}
-            />
+            <TranscriptChevron />
           </>
         )}
       </CollapsibleTrigger>
@@ -195,18 +191,19 @@ export const ReasoningTrigger = memo(
   }
 );
 
-export type ReasoningContentProps = ComponentProps<
-  typeof CollapsibleContent
-> & {
-  children: string;
+type ReasoningSegment = { key: string | number; text: string; streaming: boolean };
+
+export type ReasoningContentProps = Omit<ComponentProps<typeof CollapsibleContent>, "children"> & {
+  children: string | readonly ReasoningSegment[];
 };
 
 // Shares message.tsx's Streamdown config (math delimiters, dark mermaid,
 // remark-breaks) — reasoning renders the same contract as message text.
 
 /** Repairs unfinished Markdown only while the thinking streams (see MessageResponse). */
-function ReasoningMarkdown({ children }: { children: string }) {
-  const { isStreaming } = useReasoning();
+function ReasoningMarkdown({ children, streaming }: { children: string; streaming?: boolean }) {
+  const context = useReasoning();
+  const isStreaming = streaming ?? context.isStreaming;
   return (
     <Streamdown components={mdComponents} plugins={streamdownPlugins} rehypePlugins={streamdownRehypePlugins} remend={streamdownRemend} mode={isStreaming ? "streaming" : "static"} parseIncompleteMarkdown={isStreaming}>
       {transformMathDelimiters(children)}
@@ -218,13 +215,14 @@ export const ReasoningContent = memo(
   ({ className, children, ...props }: ReasoningContentProps) => (
     <CollapsibleContent
       className={cn(
-        "mt-4 text-sm",
-        "data-[state=closed]:fade-out-0 data-[state=closed]:slide-out-to-top-2 data-[state=open]:slide-in-from-top-2 text-muted-foreground outline-none data-[state=closed]:animate-out data-[state=open]:animate-in",
+        "mt-4 text-sm [&>*+*]:mt-3",
+        "data-[state=closed]:fade-out-0 data-[state=closed]:slide-out-to-top-2 data-[state=open]:slide-in-from-top-2 text-(--lh-transcript-quiet) outline-none data-[state=closed]:animate-out data-[state=open]:animate-in",
         className
       )}
       {...props}
     >
-      <ReasoningMarkdown>{children}</ReasoningMarkdown>
+      {typeof children === "string" ? <ReasoningMarkdown>{children}</ReasoningMarkdown> :
+        children.map(segment => <ReasoningMarkdown key={segment.key} streaming={segment.streaming}>{segment.text}</ReasoningMarkdown>)}
     </CollapsibleContent>
   )
 );
