@@ -253,6 +253,168 @@ body {
 	}
 }
 
+/* Only this toolbar reflows. The queried width is the unmodified dock
+   content box; neither the stacked row's height nor overhang feeds back. */
+.lh-composer-fit {
+	container: lh-composer-fit / inline-size;
+	font: var(--text-xs)/var(--text-xs--line-height) var(--font-ui);
+}
+
+.lh-composer-layout {
+	container-name: lh-composer-layout;
+	--lh-composer-layout: row;
+	--lh-composer-stats: full;
+	--lh-composer-mic: labeled;
+	--lh-composer-leading: inline;
+	/* Tighten the stacked chrome continuously towards the 105px floor. */
+	--lh-composer-room: clamp(0px, 100cqi - 6.5625rem, 5rem);
+	--lh-composer-tight-gap: calc(0.125rem + var(--lh-composer-room) * 0.05);
+}
+
+.lh-composer-actions {
+	display: flex;
+	flex: 1;
+	min-width: 0;
+	align-items: center;
+	gap: 0.75rem;
+}
+
+.lh-composer-dictation {
+	container: lh-composer-dictation / inline-size;
+	display: flex;
+	flex: 1 0 1.75rem;
+	align-items: center;
+	/* Keep the vertical shadow but clip all horizontal paint at the lane.
+	   Its focus outline is inset so clipping never erases it. Tooltip and
+	   menu content are portaled, not inside this clip. */
+	clip-path: inset(-1.5rem 0);
+}
+.lh-composer-dictation [data-testid="dictation-toggle"]:focus-visible {
+	outline: 1px solid var(--color-ring);
+	outline-offset: -2px;
+}
+.lh-composer-dictation > button { padding-inline: 0.75rem; }
+/* Error copy remains in the accessible name and hint; the red mic and
+   short label cannot grow the lane. */
+.lh-composer-dictation [data-dictation-error] > svg { color: var(--color-destructive); }
+.lh-composer-dictation .lh-dictate-error { display: none; }
+.lh-composer-dictation .lh-dictate-retry { display: inline; }
+
+.lh-composer-stats { flex: none; }
+.lh-composer-summary { display: block; }
+.lh-composer-stats-full {
+	display: block;
+	max-width: calc(20ch + 0.75rem);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.lh-composer-model { flex: none; }
+.lh-composer-model > button { white-space: nowrap; }
+
+@container lh-composer-layout style(--lh-composer-stats: compact) {
+	.lh-composer-summary {
+		display: grid;
+		width: 1.25rem;
+		height: 1.75rem;
+		place-items: center;
+	}
+	.lh-composer-stats-full { display: none; }
+	.lh-composer-stats-compact { display: block; }
+}
+
+@container lh-composer-layout style(--lh-composer-mic: icon) {
+	.lh-composer-dictation > button { padding-inline: 0; }
+	.lh-dictate-label { display: none; }
+}
+
+@container lh-composer-layout style(--lh-composer-leading: above) {
+	.lh-composer-toolbar { flex-wrap: wrap; }
+	.lh-composer-leading { flex-basis: 100%; }
+	.lh-composer-leading > div { width: fit-content; max-width: 100%; flex-wrap: wrap; }
+}
+
+@container lh-composer-layout style(--lh-composer-layout: stacked) {
+	.lh-composer-toolbar {
+		gap: var(--lh-composer-tight-gap);
+		padding-inline: calc(var(--lh-composer-room) * 0.075);
+	}
+
+	.lh-composer-actions {
+		gap: var(--lh-composer-tight-gap);
+		align-items: stretch;
+	}
+	.lh-composer-dictation > :is(button, [data-testid="dictation-bar"]) {
+		align-self: stretch;
+		height: auto;
+	}
+	.lh-composer-dictation .lh-dictation-stop {
+		align-self: stretch;
+		height: auto;
+		min-height: 1.75rem;
+	}
+
+	.lh-composer-model {
+		flex: 0 1 auto;
+		flex-direction: column;
+		align-items: stretch;
+		/* The mic gets at least 28px. The model may surrender space, but
+		   no narrower than the full thinking label and its pill chrome. */
+		--lh-pill-padding: calc(0.125rem + var(--lh-composer-room) * 0.1);
+		--lh-pill-gap: calc(var(--lh-composer-room) * 0.075);
+		--lh-pill-caret: min(1ch, var(--lh-composer-room) * 0.1);
+		min-width: calc(var(--lh-thinking-label-width) + var(--lh-pill-caret) + 2 * var(--lh-pill-padding) + var(--lh-pill-gap) + 2px);
+	}
+	.lh-composer-model > button {
+		justify-content: space-between;
+		padding-inline: var(--lh-pill-padding);
+		gap: var(--lh-pill-gap);
+	}
+	.lh-composer-model > button > [aria-hidden] { flex: 0 0 var(--lh-pill-caret); overflow: hidden; }
+	.lh-composer-model > button:first-of-type > span:first-child {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+}
+
+/* The absolute corner is the browser with both panels open: a 50px
+   toolbar between 28px rails. Reclaim up to those rails for the toolbar
+   alone, only to the 105px needed for stats, mic and the thinking label. */
+@container lh-composer-fit (width < 6.5625rem) {
+	.lh-composer-toolbar:has(.lh-composer-stats) {
+		min-width: 6.5625rem;
+		margin-inline: min(0px, (100% - 6.5625rem) / 2);
+	}
+}
+
+@container lh-composer-fit (width < 10.75rem) {
+	.lh-composer-model > button > [aria-hidden] { visibility: hidden; }
+}
+
+@container lh-composer-dictation (width < 6rem) {
+	.lh-dictation-stop { justify-content: center; padding-inline: 0.4375rem; }
+	.lh-dictation-stop-label, .lh-dictation-stop-mic { display: none; }
+	.lh-dictation-stop .lh-dictation-stop-square { display: block; }
+}
+
+@container lh-composer-dictation (width < 4.5rem) {
+	.lh-composer-dictation .lh-dictation-recording-dot { display: none; }
+}
+
+@container lh-composer-dictation (width < 3rem) {
+	.lh-composer-dictation > [data-testid="dictation-bar"] {
+		flex-direction: column;
+		justify-content: center;
+		gap: 0.125rem;
+	}
+	.lh-composer-dictation [data-testid="dictation-meter"] {
+		flex: 0 0 auto;
+		width: 100%;
+	}
+}
+
 /* Keep the portaled stats panel centered above its trigger where it fits.
    A browser without anchor positioning gets a viewport-centered panel
    above the bottom stats row instead. The top inset and stretch cap let
