@@ -236,12 +236,16 @@ describe("chat server render (React development build)", () => {
 		const reading = document.querySelector('[data-testid="reading-thinking-block"]')!;
 		assert.match(reading.textContent, /My reading thought/);
 		assert.equal(reading.querySelector("button")?.getAttribute("aria-expanded"), "true");
-		assert.equal(reading.previousElementSibling?.className, "lh-transcript-space", "another learner entry starts a compact seam");
-		assert.equal(reading.nextElementSibling?.className, "lh-transcript-space lh-transcript-space-change");
+		const readingRow = reading.closest(".lh-transcript-action-entry");
+		assert.ok(readingRow);
+		assert.equal(readingRow.previousElementSibling?.className, "lh-transcript-space", "another learner entry starts a compact seam");
+		assert.equal(readingRow.nextElementSibling?.className, "lh-transcript-space lh-transcript-space-change");
 		const card = document.querySelector('[data-testid="answered-card"]')!;
-		assert.equal(reading.nextElementSibling?.nextElementSibling, card.parentElement);
+		const cardRow = card.closest(".lh-transcript-action-entry");
+		assert.ok(cardRow);
+		assert.equal(readingRow.nextElementSibling?.nextElementSibling, cardRow);
 		assert.match(card.querySelector('[data-testid="your-thinking"]')?.textContent ?? "", /My answer thought/);
-		assert.ok(card.parentElement?.querySelector('[data-side-segment-id="question"]'), "the card, not the reading row, owns the segment action");
+		assert.ok(cardRow.querySelector('[data-side-segment-id="question"]'), "the card, not the reading row, owns the segment action");
 	});
 
 	it("keeps a READ between thinking disclosures even across provider steps", () => {

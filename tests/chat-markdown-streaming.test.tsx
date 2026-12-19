@@ -5,10 +5,11 @@ import { test } from "node:test";
 import { fauxAssistantMessage, fauxText, fauxThinking, fauxToolCall } from "@earendil-works/pi-ai";
 import { Chat } from "../components/chat.tsx";
 import { readSourceText, sourceElements } from "../components/selection-text.ts";
-import type { LhMessage } from "../src/core/index.ts";
+import type { LhMessage, PluginFrontendModule, PluginTranscriptEntryActionRegistration } from "../src/core/index.ts";
 import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
 
-async function withStreamingTranscript(messages: LhMessage[], check: (document: Document, emit: (event: object) => Promise<void>) => Promise<void>) {
+async function withStreamingTranscript(messages: LhMessage[], check: (document: Document, emit: (event: object) => Promise<void>) => Promise<void>,
+	frontend: PluginFrontendModule = { activate() {} }) {
 	let writer!: ReadableStreamDefaultController<Uint8Array>;
 	const stream = new ReadableStream<Uint8Array>({ start(controller) { writer = controller; } });
 	const emit = async (event: object) => {
@@ -18,7 +19,7 @@ async function withStreamingTranscript(messages: LhMessage[], check: (document: 
 	Object.assign(globalThis, { ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
 	let fixture: Awaited<ReturnType<typeof mountPluginChrome>> | undefined;
 	try {
-		fixture = await mountPluginChrome({ activate() {} }, <Chat chatId="one" title="Markdown fixture" initialMessages={messages} initiallyInFlight />, {
+		fixture = await mountPluginChrome(frontend, <Chat chatId="one" title="Markdown fixture" initialMessages={messages} initiallyInFlight />, {
 			pathname: "/chat/one",
 			prepareDom(dom) {
 				const prototype = dom.window.HTMLElement.prototype;
@@ -138,14 +139,18 @@ test("a lasting parallel tool commits the prose seam above a live-only sibling",
 		await emit({ type: "message_update", message: parallel });
 		const seam = document.querySelector(rule)!;
 		assert.ok(seam);
-		assert.ok(seam.nextElementSibling?.matches(livePlan), "the rule precedes the transient");
+		const planRow = document.querySelector(livePlan)?.closest(".lh-transcript-action-entry");
+		assert.ok(planRow);
+		assert.equal(seam.nextElementSibling, planRow, "the rule immediately precedes the transient row");
 		assert.ok(document.querySelector(liveRead), "READ remains visible beside the plan trace");
 		await emit({ type: "message_end", message: parallel });
 		await emit(reportExecution("plan_init", false));
 		assert.equal(document.querySelector(livePlan), null);
 		assert.equal(countDividers(document), 1);
 		assert.ok(document.querySelector(rule) === seam, "the same rule stays at the seam");
-		assert.ok(seam.nextElementSibling?.matches('[data-tool="read"]'), "READ is now the first row after it");
+		const readRow = document.querySelector('[data-tool="read"]')?.closest(".lh-transcript-action-entry");
+		assert.ok(readRow);
+		assert.equal(seam.nextElementSibling, readRow, "READ is now the first row after it");
 	});
 });
 
@@ -301,4 +306,57 @@ test("an open Thinking row stays mounted when the first token commits a prose ru
 		await emit({ type: "message_end", message: next });
 		assert.deepEqual([...document.querySelectorAll('[data-testid="transcript-prose-rule"]')], [rule]);
 	});
+});
+
+test("admitting and refreshing a Thinking action leaves the open disclosure and entry in place", async () => {
+	let register!: () => PluginTranscriptEntryActionRegistration;
+	let entryId: string | undefined;
+	let label = "Inspect thinking";
+	const origins: string[] = [];
+	await withStreamingTranscript(earlierProse, async (document, emit) => {
+		const triggerSelector = '[data-session-find-root] [data-slot="collapsible-trigger"]';
+		const empty = { ...fauxAssistantMessage([]), id: "thinking-with-action" };
+		await emit({ type: "message_start", message: empty });
+		const trigger = document.querySelector<HTMLElement>(triggerSelector)!;
+		const row = trigger.closest(".lh-transcript-action-entry")!;
+		assert.ok(row);
+		await act(async () => { trigger.focus(); trigger.click(); });
+		const assertDisclosure = () => {
+			assert.equal(document.querySelector(triggerSelector), trigger);
+			assert.equal(trigger.closest(".lh-transcript-action-entry"), row);
+			assert.equal(trigger.getAttribute("aria-expanded"), "true");
+			assert.equal(document.activeElement, trigger);
+		};
+		let handle!: PluginTranscriptEntryActionRegistration;
+		await act(async () => { handle = register(); });
+		assertDisclosure();
+		assert.equal(entryId, undefined, "the empty working cue is not a plugin entry");
+
+		const thought = { ...empty, content: [fauxThinking("First token")] };
+		await emit({ type: "message_update", message: thought });
+		assertDisclosure();
+		const admittedId = entryId;
+		assert.ok(admittedId);
+		const button = row.querySelector<HTMLButtonElement>('[aria-label="Inspect thinking"]')!;
+		assert.ok(button);
+
+		await emit({ type: "message_update", message: { ...thought, content: [fauxThinking("First token and more")] } });
+		label = "Inspect updated thinking";
+		await act(async () => handle.refresh(admittedId));
+		assertDisclosure();
+		assert.equal(entryId, admittedId);
+		assert.equal(row.querySelector('[aria-label="Inspect updated thinking"]'), button);
+		await act(async () => button.click());
+		assert.deepEqual(origins, [admittedId]);
+	}, { activate(ctx) {
+		register = () => ctx.registerTranscriptEntryAction({
+			id: "inspect-thinking",
+			button(entry) {
+				if (entry.kind !== "thinking") return null;
+				entryId = entry.id;
+				return { label };
+			},
+			run({ entry }) { origins.push(entry.id); },
+		});
+	} });
 });

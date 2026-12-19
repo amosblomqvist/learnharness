@@ -29,6 +29,7 @@ import {
 	newThinkingMessage,
 	newUserMessage,
 	projectView,
+	continueTranscriptSource,
 	sendToUserText,
 	type ChatInput,
 	type LhMarkerMessage,
@@ -680,8 +681,9 @@ export class SessionModel {
 					if (this.base.some((m) => m.id === mid)) return false;
 					this.mutate(() => {
 						const idx = this.tail.findIndex((m) => m.id === mid);
-						this.tail =
-							idx === -1 ? [...this.tail, message as LhMessage] : this.tail.with(idx, message as LhMessage);
+						const update = copyImmutableData(message);
+						if (idx !== -1 && agent.type === "message_end") continueTranscriptSource(this.tail[idx]!, update);
+						this.tail = idx === -1 ? [...this.tail, update] : this.tail.with(idx, update);
 					});
 					return true;
 				}
@@ -698,7 +700,7 @@ export class SessionModel {
 				// unambiguous. An explicit message.id (if one ever appears on
 				// the wire) still wins.
 				const id = message.id ?? this.streamingMessageId ?? localId();
-				const withId = { ...message, id } as LhMessage;
+				const withId = copyImmutableData({ ...message, id } as LhMessage);
 				if (agent.type === "message_end") {
 					this.incompleteUsageIds.delete(id);
 					if (message.role === "assistant" && message.stopReason === "error") {
@@ -720,6 +722,7 @@ export class SessionModel {
 				} else {
 					this.mutate(() => {
 						const idx = this.tail.findIndex((m) => m.id === id);
+						if (idx !== -1 && (message.id === undefined || this.tail.findLastIndex(m => m.id === id) === idx)) continueTranscriptSource(this.tail[idx]!, withId);
 						this.tail = idx === -1 ? [...this.tail, withId] : this.tail.with(idx, withId);
 					});
 				}
