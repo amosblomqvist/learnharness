@@ -1,0 +1,2 @@
+[console_scripts]
+cli-anything-learnharness = cli_anything.learnharness.learnharness_cli:main
