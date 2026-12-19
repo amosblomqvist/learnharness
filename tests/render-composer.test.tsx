@@ -14,7 +14,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { Composer, enterAction } from "../components/composer.tsx";
 
 function render(
-	opts: { busy?: boolean; canSend?: boolean; placeholder?: string; nextProblem?: boolean } = {},
+	opts: { busy?: boolean; canSend?: boolean; placeholder?: string; nextProblem?: boolean; useSubmitPreference?: boolean } = {},
 ) {
 	return renderToStaticMarkup(
 		<Composer
@@ -24,6 +24,7 @@ function render(
 			onSend={() => {}}
 			onStop={() => {}}
 			canSend={opts.canSend ?? true}
+			useSubmitPreference={opts.useSubmitPreference}
 			{...(opts.placeholder ? { placeholder: opts.placeholder } : {})}
 			{...(opts.nextProblem ? { nextProblem: true, onNext: () => {} } : {})}
 		/>,
@@ -35,6 +36,18 @@ describe("Composer", () => {
 		const html = render();
 		assert.match(html, /Ask, answer, or steer the lesson/, "the default — active sessions");
 		assert.ok(html.includes('aria-label="Send"'), "send button present");
+	});
+
+	it("normal native send shows its current key and describes the newline; empty commands and plugin composers keep their own hints", () => {
+		const html = render({ useSubmitPreference: true });
+		assert.match(html, /aria-keyshortcuts="Enter Control\+Enter Meta\+Enter"/);
+		assert.match(html, /aria-description="Enter submits\. Shift\+Enter inserts a newline\. Ctrl\/Cmd\+Enter also submits\."/);
+		assert.match(html, /title="Send \(Enter\)"/);
+		assert.match(html, /lucide-corner-down-left/);
+		assert.doesNotMatch(render(), /title="Send \(Enter\)"|aria-description=/);
+		for (const state of [{ nextProblem: true }, { busy: true }]) {
+			assert.doesNotMatch(render({ ...state, useSubmitPreference: true, canSend: false }), /title="Send \(Enter\)"|aria-description=/);
+		}
 	});
 
 	it("placeholder is overridable — the new-session page asks the graph view's question", () => {

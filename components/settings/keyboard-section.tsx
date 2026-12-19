@@ -21,9 +21,11 @@ import { useOptionalInteractionLayers } from "../interaction-layers";
 import { isInteractionScopeEligible } from "../plugin-input-focus";
 import {
 	KEYBOARD_ACTIONS,
+	displayKeyBinding,
 	eventBinding,
 	formatBinding,
 	loadOverrides,
+	multilineSubmitKeys,
 	saveOverrides,
 	type KeyAction,
 	type KeymapAction,
@@ -32,8 +34,13 @@ import {
 	isPluginShortcutBinding,
 	resolvePluginShortcuts,
 } from "@/src/core";
-import { SettingsRow } from "./controls.tsx";
+import { useShiftEnterSubmits } from "../multiline-submit";
+import { resetKeyboardPreferences, setSubmitPreference } from "../submit-preference";
+import { SettingsRow, Toggle } from "./controls.tsx";
 import { coreShortcutBindings, pluginShortcutScopeLabel, useKeymapRevision, usePluginShortcutRows } from "../plugin-shortcuts";
+
+const { submit: enterKey, newline: shiftEnterKey } = multilineSubmitKeys(false);
+const SWAP_ENTER_LABEL = "Swap Enter and Shift+Enter";
 
 const SCOPES: { scope: KeyScope; label: string }[] = [
 	{ scope: "global", label: "Global" },
@@ -63,6 +70,7 @@ export function KeyboardSection() {
 	const [rebindError, setRebindError] = useState<string | null>(null);
 	const [nonce, setNonce] = useState(0);
 	const revision = useKeymapRevision();
+	const shiftSubmits = useShiftEnterSubmits();
 	const { candidates, rows: pluginRows } = usePluginShortcutRows();
 	const beginRebind = (id: KeymapAction) => { setRebindError(null); setRebinding(id); };
 
@@ -111,7 +119,7 @@ export function KeyboardSection() {
 	}
 
 	function resetAll() {
-		saveOverrides({});
+		resetKeyboardPreferences();
 		setNonce((n) => n + 1);
 	}
 
@@ -127,8 +135,16 @@ export function KeyboardSection() {
 					<div key={scope} ref={scope === "global" ? rootRef : undefined} data-testid={`kbd-scope-${scope}`}>
 						<p className="mb-1 text-xs uppercase tracking-widest text-muted-foreground/70">{label}</p>
 						<div className="flex flex-col gap-2">
+							{scope === "chat" && (
+								<SettingsRow
+									label={<span aria-hidden="true">Swap <kbd className="font-ui">{enterKey.symbol}</kbd> and <kbd className="font-ui">{shiftEnterKey.symbol}</kbd></span>}
+									testid="row-shift-enter-submits"
+								>
+									<Toggle checked={shiftSubmits} label={SWAP_ENTER_LABEL} onChange={setSubmitPreference} />
+								</SettingsRow>
+							)}
 							{actions.map((def) => {
-								const effective = overrides[def.id] ?? def.binding;
+								const effective = displayKeyBinding(def, overrides);
 								return (
 									<SettingsRow
 										key={def.id}
@@ -193,7 +209,7 @@ export function KeyboardSection() {
 				</SettingsRow>)}</div>
 			</div>)}
 			<div className="mt-1 flex items-center justify-between">
-				<span className="text-xs text-muted-foreground/70">Stored on this device (lh:keymap) — overrides only.</span>
+				<span className="text-xs text-muted-foreground/70">Stored on this device — overrides only.</span>
 				<button
 					type="button"
 					onClick={resetAll}
