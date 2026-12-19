@@ -48,6 +48,7 @@ import { pluginQuestionOccurrenceKey, samePluginQuestionOccurrence, type PluginQ
 import type { PluginProblemSnapshot, PluginProblemSubmissionState } from "../src/core/index.ts";
 import { ClipboardImageDraft } from "./clipboard-images";
 import { bindStoredReadContents } from "./stored-read-images";
+import { isPlayableDemoSteer } from "./transcript-entry-identity";
 
 type NativeQuestionDraft = QuestionDraft & { clipboard?: ClipboardImageDraft };
 
@@ -66,7 +67,8 @@ export interface SessionRecordSnapshot {
 export type SessionStatsSnapshot = Pick<SessionRecordSnapshot, "turns" | "pricing">;
 
 export interface SessionRecordReadOptions {
-	adoption?: "replace" | "append" | "none";
+	/** A pre-replay replacement keeps already-visible demo cards mounted. */
+	adoption?: "replace" | "append" | "replay" | "none";
 	signal?: AbortSignal;
 	/** Local React cancellation must be checked after the complete body read. */
 	isCurrent?: () => boolean;
@@ -247,6 +249,8 @@ function activeMarkdownPartId(message: LhMessage | undefined, view: readonly LhV
 export interface SessionState {
 	pluginProblemAvailability?: PluginProblemAvailability;
 	messages: LhViewMessage[];
+	/** Inline widget owners may bridge this connection's replay gap. Never transcript data. */
+	replayDemoIds: readonly string[];
 	/** Client-only presentation: the active Markdown part, distinct from turn/tool liveness. */
 	activeMarkdownPartId: string | undefined;
 	nativeMessages: LhMessage[];
@@ -365,6 +369,7 @@ export class SessionModel {
 	readyRef = true;
 
 	private history?: { base: LhMessage[]; tail: LhMessage[]; messages: LhMessage[] };
+	private replayDemos?: { owner: AbortController; ids: readonly string[] };
 
 	constructor(opts: SessionModelOptions) {
 		this.chatId = opts.chatId;
@@ -419,6 +424,7 @@ export class SessionModel {
 			? this.tail.findLast(m => m.id === this.streamingMessageId) : undefined;
 		return {
 			messages: view,
+			replayDemoIds: this.replayDemos?.owner === this.consumeAbort ? this.replayDemos.ids : [],
 			activeMarkdownPartId: activeMarkdownPartId(activeMessage, view),
 			nativeMessages: messages,
 			canonicalMessages: this.base,
@@ -507,13 +513,13 @@ export class SessionModel {
 		// Returning undefined also prevents callers from certifying a deferred
 		// append/replace as applied canonical authority. No stale snapshot is queued.
 		if (mode !== "none" && this.imagePostOwner) return undefined;
-		if (mode === "replace" && !options.allowInFlight && (this.statusValue === "submitted" || this.statusValue === "streaming")) return undefined;
+		if ((mode === "replace" || mode === "replay") && !options.allowInFlight && (this.statusValue === "submitted" || this.statusValue === "streaming")) return undefined;
 		if (mode === "append") {
 			if (!this.appendMessages(record.messages, record.pluginQuestionAvailability, true, record.pluginProblemAvailability)) return undefined;
 			this.canonicalAcknowledged = Math.max(this.canonicalAcknowledged, ticket);
-		} else if (mode === "replace") {
+		} else if (mode === "replace" || mode === "replay") {
 			this.canonicalAcknowledged = Math.max(this.canonicalAcknowledged, ticket);
-			this.replaceMessages(record.messages, record.turnError, record.pluginQuestionAvailability, record.pluginProblemAvailability);
+			this.replaceMessages(record.messages, record.turnError, record.pluginQuestionAvailability, record.pluginProblemAvailability, mode === "replay");
 		}
 		return record;
 	}
@@ -806,8 +812,13 @@ export class SessionModel {
 				if (sawDone) {
 					// Do not expose live annotations as canonical editor authority.
 					await this.reconcile();
-					if (this.consumeAbort === controller && this.statusValue !== "error") this.setStatus("ready");
-					if (this.consumeAbort === controller && this.reconciliationValue === "ready") this.onReattachSettled?.();
+					if (this.consumeAbort === controller) {
+						const retiredReplay = this.replayDemos !== undefined;
+						this.replayDemos = undefined;
+						if (this.statusValue !== "error") this.setStatus("ready");
+						else if (retiredReplay) this.onChange?.();
+						if (this.reconciliationValue === "ready") this.onReattachSettled?.();
+					}
 				}
 			}
 		}
@@ -827,6 +838,17 @@ export class SessionModel {
 			if (recoveringDrop && !signal?.aborted) throw new StreamReadError(err);
 			throw err;
 		}
+	}
+
+	private resetTailForReplay(): void {
+		const owner = this.consumeAbort;
+		const candidates = this.tail.filter(isPlayableDemoSteer);
+		const saved = candidates.length ? new Set(this.base.map(message => message.id)) : undefined;
+		const ids = candidates.filter(message => !saved?.has(message.id)).map(message => message.id);
+		this.replayDemos = owner && ids.length ? { owner, ids } : undefined;
+		this.incompleteUsageIds.clear();
+		this.tail = [];
+		this.streamingMessageId = null;
 	}
 
 	/**
@@ -851,6 +873,7 @@ export class SessionModel {
 		const controller = new AbortController();
 		this.consumeAbort = controller;
 		this.latestRequest = controller;
+		this.replayDemos = undefined;
 		// REPLAY ONTO A CLEAN SLATE (owner, optimistic round 3, 2026-10-02):
 		// the reattach stream replays the turn from its FIRST event — an
 		// aborted earlier attempt (React StrictMode's simulated remount)
@@ -867,27 +890,15 @@ export class SessionModel {
 		// The refetch block below swaps base+tail ATOMICALLY when the record
 		// arrives (and clears on failure — the clean-slate guard holds on
 		// every path that actually replays onto a stale tail).
-		if (!refetchRecordFirst) {
-			this.mutate(() => {
-				this.incompleteUsageIds.clear();
-				this.tail = [];
-				this.streamingMessageId = null;
-			});
-		}
+		if (!refetchRecordFirst) this.mutate(() => this.resetTailForReplay());
 		this.setStatus("submitted");
 		try {
 			if (refetchRecordFirst) {
-				const record = await this.readRecord({ signal: controller.signal, allowInFlight: true, recoveringDrop: !allowRecovery, tolerateHttpFailure: true, isCurrent: () => this.consumeAbort === controller });
+				const record = await this.readRecord({ adoption: "replay", signal: controller.signal, allowInFlight: true, recoveringDrop: !allowRecovery, tolerateHttpFailure: true, isCurrent: () => this.consumeAbort === controller });
 				if (this.consumeAbort !== controller) return;
-				if (!record) {
-					// The record did not land — restore the clean-slate guard
-					// before the replay (no atomic swap is coming).
-					this.mutate(() => {
-						this.incompleteUsageIds.clear();
-						this.tail = [];
-						this.streamingMessageId = null;
-					});
-				}
+				// The record did not land — restore the clean-slate guard before
+				// the replay (no atomic swap is coming).
+				if (!record) this.mutate(() => this.resetTailForReplay());
 			}
 			const res = await this.fetchView(`/api/chats/${encodeURIComponent(this.chatId)}/stream`, controller.signal, !allowRecovery);
 			if (this.consumeAbort !== controller) return;
@@ -899,6 +910,7 @@ export class SessionModel {
 			// A failed record read can leave the optimistic answer in the tail.
 			// Restore its Submit affordance; the next attempt reconciles first.
 			this.mutate(() => {
+				this.replayDemos = undefined;
 				this.tail = this.tail.filter(m => !this.unconfirmedAnswers.has(m.id));
 				this.unconfirmedAnswers.clear();
 			});
@@ -1217,6 +1229,7 @@ export class SessionModel {
 		this.invalidateCanonicalReads();
 		this.consumeAbort?.abort();
 		this.consumeAbort = null;
+		this.replayDemos = undefined;
 		this.streamingIds = new Set();
 		this.streamingMessageId = null;
 		this.executions = new Map();
@@ -1256,7 +1269,7 @@ export class SessionModel {
 		this.replaceMessages(record, turnError, availability, problemAvailability);
 	}
 
-	private replaceMessages(record: LhMessage[], turnError?: string, availability?: PluginQuestionAvailability, problemAvailability?: PluginProblemAvailability): void {
+	private replaceMessages(record: LhMessage[], turnError?: string, availability?: PluginQuestionAvailability, problemAvailability?: PluginProblemAvailability, preparingReplay = false): void {
 		if (this.imagePostOwner) return;
 		record = copyImmutableData(record);
 		this.mutate(() => {
@@ -1272,10 +1285,14 @@ export class SessionModel {
 			this.forgetResolvedDrafts(record);
 			const pluginKeys = new Set(pluginQuestionCallsOf(record).map(call => pluginQuestionOccurrenceKey(call.occurrence)));
 			for (const key of this.pluginQuestionDrafts.keys()) if (!pluginKeys.has(key)) this.pluginQuestionDrafts.delete(key);
-			this.incompleteUsageIds.clear();
-			this.tail = [];
+			if (preparingReplay) this.resetTailForReplay();
+			else {
+				this.replayDemos = undefined;
+				this.incompleteUsageIds.clear();
+				this.tail = [];
+				this.streamingMessageId = null; // the tail (and its slot) is gone
+			}
 			this.imagePreview = null;
-			this.streamingMessageId = null; // the tail (and its slot) is gone
 		});
 	}
 

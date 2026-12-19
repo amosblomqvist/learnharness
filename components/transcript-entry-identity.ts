@@ -1,6 +1,13 @@
-import { provisionalTranscriptSource, transcriptViewSource, type LhMessage, type LhViewMessage, type LhViewPart } from "@/src/core";
+import { provisionalTranscriptSource, transcriptViewSource, type DemoResult, type LhMessage, type LhViewMessage, type LhViewPart, type SteerDetails } from "@/src/core";
 
 let viewGeneration = 0;
+
+export function isPlayableDemoSteer(message: LhMessage): boolean {
+	if (message.role !== "custom" || message.customType !== "subagent-steer" || !message.id) return false;
+	const details = message.details as Partial<SteerDetails> | undefined;
+	const result = details?.result as DemoResult | undefined;
+	return details?.kind === "demo" && typeof result?.title === "string" && typeof result.html === "string" && result.html.length > 0;
+}
 
 /** Built once per canonical base, not once per stream update or button. A
  * stable history ID addresses a native occurrence, never an assistant group,
@@ -23,6 +30,12 @@ export function transcriptEntryIdentity(canonical: readonly LhMessage[]) {
 		},
 		group(view: LhViewMessage, index: number): string {
 			const source = transcriptViewSource(view);
+			// The server assigns a demo's marker ID before it reaches either the
+			// stream or the record. Keep the React owner of its iframe across that
+			// handoff without promoting provisional plugin actions to saved IDs.
+			if (source && unique.get(source.message.id) !== false && isPlayableDemoSteer(source.message)) {
+				return JSON.stringify(["demo", source.message.id]);
+			}
 			const saved = source && canonical[source.messageIndex] === source.message && unique.get(source.message.id) === true;
 			return JSON.stringify(["group", view.id, saved ? null : source?.messageIndex ?? index]);
 		},
