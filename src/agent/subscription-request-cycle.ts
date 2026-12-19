@@ -43,7 +43,7 @@ export class SubscriptionRequestCycle implements SubscriptionDispatchLifecycle {
  private foregroundOwed: boolean;
  private inheritedBackground: boolean;
  private resumed = false;
- private optional = false;
+ private optionalAllowed?: () => boolean;
  private userAborted = false;
  private stagedCommitted = false;
  private started = false;
@@ -71,8 +71,8 @@ export class SubscriptionRequestCycle implements SubscriptionDispatchLifecycle {
  }
  abort(): void { this.userAborted = true; }
  bindRelease(release: (event: AgentEvent) => void): () => void { this.release = release; return () => { this.release = undefined; }; }
- prepare(request: PrepareRequestContext, optional = false): void {
-  this.optional = optional;
+ prepare(request: PrepareRequestContext, optionalAllowed?: () => boolean): void {
+  this.optionalAllowed = optionalAllowed;
   const messages = request.context.messages as AgentMessage[];
   this.snapshot = [...messages]; this.automatic = new Set();
   let learner = false;
@@ -100,12 +100,14 @@ export class SubscriptionRequestCycle implements SubscriptionDispatchLifecycle {
   return false;
  }
  captured(scope: AdmissionScope): void {
-  if (this.originalScope && (this.resumed || this.optional) && JSON.stringify(scope) !== JSON.stringify(this.originalScope)) throw new Error("Subscription recovery scope changed");
+  if (this.originalScope && (this.resumed || this.optionalAllowed) && JSON.stringify(scope) !== JSON.stringify(this.originalScope)) throw new Error("Subscription recovery scope changed");
   this.scope = { ...scope };
   this.originalScope ??= { ...scope };
  }
  beforeDispatch(scope: AdmissionScope): void {
   if (this.userAborted || this.denied || this.committed || !this.scope || JSON.stringify(scope) !== JSON.stringify(this.scope) || !this.options.scopeCurrent(scope)) throw new Error("Subscription admission cancelled");
+  // The learner can switch the session model while the optional lease is pending.
+  if (this.optionalAllowed && !this.optionalAllowed()) throw new Error("Optional lesson no longer current");
   if (!this.stagedCommitted && (this.options.staged?.length ?? 0) > 0) {
    this.options.commitStaged?.(); // synchronous durable prefix, before visibility and fetch
    this.stagedCommitted = true;
@@ -143,7 +145,7 @@ export class SubscriptionRequestCycle implements SubscriptionDispatchLifecycle {
   this.options.restoreAutomatic(this.automatic, retainedIds);
   this.resolveFirst(false); // queue deferral is installed before initial fire cargo returns
   this.held = this.held.filter((e) => (e.type === "turn_start") || ((e.type === "message_start" || e.type === "message_end") && e.message.role !== "assistant" && !this.automatic.has(idOf(e.message) ?? "")));
-  const retry = !this.optional && this.denied === "background" && !this.userAborted && !this.resumed && this.foregroundOwed && !!this.scope && this.options.scopeCurrent(this.scope);
+  const retry = !this.optionalAllowed && this.denied === "background" && !this.userAborted && !this.resumed && this.foregroundOwed && !!this.scope && this.options.scopeCurrent(this.scope);
   if (retry) {
    this.resumed = true; this.options.purpose.background = false;
    this.seen = retainedIds;

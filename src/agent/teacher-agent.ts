@@ -442,7 +442,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 			}
 			const optional = follow?.prepare(request.context.messages);
 			if (optional && opts.callPurpose && !directFollow) opts.callPurpose.background = true;
-			opts.requestCycle?.prepare(request, optional);
+			opts.requestCycle?.prepare(request, optional ? opts.lessonAnswer?.allowed : undefined);
 			try { opts.validateContext?.(request.context.messages); }
 			catch (error) {
 				opts.requestCycle?.rejectLocalRequest();

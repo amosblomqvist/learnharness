@@ -799,7 +799,6 @@ export async function handleChatInput(
 		? new AbortController() : undefined;
 	const optionalLessonAllowed = () => {
 		if (!connectionBackgroundAllowed(conversation.provider)) return false;
-		if (!engine.lessonFollowUpApi) return true;
 		const current = stores.chatStore.getChat(chatId);
 		return !!current && current.createdAt === capturedSession.createdAt &&
 			JSON.stringify(resolveConversationSpec(current.settings, effectiveSettings().models.strong)) === capturedConversation;

@@ -19,6 +19,7 @@ after(() => {
 });
 
 const { handleChatRequest } = await import("../src/server/chat-handler.ts");
+const { PUT: saveChatSettings } = await import("../app/api/chats/[id]/settings/route.ts");
 const { chatStore } = await import("../src/store/chats.ts");
 const { runningTurn } = await import("../src/server/turn-runs.ts");
 const { steerLiveChat } = await import("../src/server/jobs.ts");
@@ -57,7 +58,7 @@ function stream(text?: string, tool?: { name: string; args: object }) {
 }
 
 let revision = 0;
-for (const mode of ["success", "declined", "disabled", "denied", "changed account", "changed epoch", "changed authority", "interrupted"] as const) {
+for (const mode of ["success", "declined", "disabled", "denied", "changed account", "changed epoch", "changed authority", "model changed before check", "model changed before dispatch", "model changed during check", "interrupted"] as const) {
 	test(`ChatGPT optional question: ${mode}`, { timeout: 5000 }, async t => {
 		const { id } = chatStore.createChat("Offline subscription fixture");
 		chatStore.saveSettings(id, { model: { provider: "chatgpt", id: model.id } });
@@ -68,6 +69,14 @@ for (const mode of ["success", "declined", "disabled", "denied", "changed accoun
 			{ role: "toolResult", id: "probed", toolName: "probe_done", toolCallId: "probe", content: [], details: { ok: true }, timestamp: 1, isError: false },
 			{ ...fauxAssistantMessage(fauxToolCall("quiz", quiz, { id: "previous" }), { stopReason: "toolUse" }), id: "initial" },
 		]);
+
+		// Use the same settings route as the learner's model picker.
+		const changeModel = async () => {
+			const response = await saveChatSettings(new Request(`http://fixture/api/chats/${id}/settings`, {
+				method: "PUT", body: JSON.stringify({ model: { provider: "openai", id: model.id } }),
+			}), { params: Promise.resolve({ id }) });
+			assert.equal(response.status, 200);
+		};
 
 		const leases: boolean[] = [], tools: string[][] = [], payloads: string[] = [];
 		let account = "fixture", allowed = mode !== "disabled";
@@ -93,6 +102,7 @@ for (const mode of ["success", "declined", "disabled", "denied", "changed accoun
 			};
 			if (m.op === "lease") {
 				leases.push(m.background);
+				if (m.background && mode === "model changed before dispatch") return void changeModel().then(() => reply(true));
 				if (m.background && mode === "denied") { allowed = false; revision++; return queueMicrotask(() => reply(false)); }
 				if (m.background && mode === "interrupted") {
 					denyLate = () => reply(false);
@@ -113,6 +123,8 @@ for (const mode of ["success", "declined", "disabled", "denied", "changed accoun
 			payloads.push(body);
 			const names = JSON.parse(body).tools[0].tools.map((tool: { name: string }) => tool.name);
 			tools.push(names);
+			if ((mode === "model changed before check" && tools.length === 1) ||
+				(mode === "model changed during check" && tools.length === 2)) await changeModel();
 			if (tools.length === 1) {
 				if (mode.startsWith("changed ")) {
 					if (mode === "changed account") account = "other";
@@ -137,11 +149,13 @@ for (const mode of ["success", "declined", "disabled", "denied", "changed accoun
 		assert.ok(turn);
 		const wire = await new Response(turn.subscribe()).text();
 		const saved = chatStore.getChat(id)!;
+		if (mode.startsWith("model changed")) assert.deepEqual(saved.settings?.model, { provider: "openai", id: model.id });
 		const delivered = saved.messages.flatMap(m => m.role === "assistant" ? userFacingTextOf(m.content) : []);
 		const interrupted = mode === "interrupted";
-		const checked = mode === "success" || mode === "declined";
+		const checked = mode === "success" || mode === "declined" || mode === "model changed during check";
+		const requestedLease = checked || mode === "denied" || mode === "model changed before dispatch";
 		assert.deepEqual(delivered, interrupted ? [feedback, follow] : mode === "declined" ? [follow] : [feedback]);
-		assert.deepEqual(leases, interrupted ? [false, true, false] : checked || mode === "denied" ? [false, true] : [false]);
+		assert.deepEqual(leases, interrupted ? [false, true, false] : requestedLease ? [false, true] : [false]);
 		assert.equal(tools.length, checked || interrupted ? 2 : 1);
 		assert.equal(saved.turns?.at(-1)?.steps?.length, tools.length);
 		assert.doesNotMatch(payloads[0]!, /next_question|NO_QUESTION/);
