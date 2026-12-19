@@ -48,27 +48,10 @@ function getReplayParts(message: Message): ReplayPart[] {
 	}
 }
 
+/** Emit one block per replay part so earlier turns stay byte-identical across
+ *  fresh replays and preserve the prompt-cache prefix. */
 function toContentBlocks(parts: ReplayPart[]): ClaudeContentBlock[] {
-	const blocks: ClaudeContentBlock[] = [];
-	let pendingText: string[] = [];
-
-	const flushText = () => {
-		if (pendingText.length > 0) blocks.push({ type: "text", text: pendingText.join("\n\n") });
-		pendingText = [];
-	};
-
-	for (const part of parts) {
-		if (typeof part === "string") {
-			pendingText.push(part);
-		} else {
-			flushText();
-			blocks.push(toImageBlock(part));
-		}
-	}
-
-	flushText();
-
-	return blocks;
+	return parts.map((part) => (typeof part === "string" ? { type: "text", text: part } : toImageBlock(part)));
 }
 
 function toUnlabelledBlocks(content: string | (TextContent | ImageContent)[]): ClaudeContentBlock[] {
