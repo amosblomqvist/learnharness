@@ -90,6 +90,20 @@ test("Windows paths and correctly written n-commands are not document escapes", 
 	const source = math`Path C:\new\notes; symbols $\nu+\ni+\neq+\nabla f$.\n\nNext paragraph.`;
 	assert.equal(repairMathForDisplay(source), math`Path C:\new\notes; symbols $\nu+\ni+\neq+\nabla f$.` + "\n\nNext paragraph.");
 });
+
+test("wrapped and relative paths are protected from document-escape decoding", () => {
+	for (const source of [
+		math`Open logs\new\notes.txt`,
+		math`Open "C:\new\notes"`,
+		math`See (C:\new\notes)`,
+		math`[file](https://x.example/\new\notes)`,
+		math`[file](docs/new\notes)`,
+		math`See $\text{C:\new\notes}$`,
+		math`Open \\server\new\share`,
+	]) {
+		assert.equal(repairMathForDisplay(source), source);
+	}
+});
 test("declared n-prefixed macros are commands, not document escapes", () => {
 	const source = math`$\newcommand{\nThing}{x}\nThing$.\n\nNext.`;
 	assert.equal(repairMathForDisplay(source), math`$\newcommand{\nThing}{x}\nThing$.` + "\n\nNext.");
