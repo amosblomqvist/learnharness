@@ -48,6 +48,7 @@ import type { PrepareBuiltinSubmission } from "./plugin-submission-adapters";
 import { LearnerImageStrip, useLearnerImageClipboard } from "./learner-image-clipboard";
 import type { ClipboardImageDraft } from "./clipboard-images";
 import { ConfidenceControl, QC_CONFIDENCE_ROW, QC_CONFIDENCE_LABEL, QC_CONFIDENCE_TRACK, QC_CONFIDENCE_VALUE } from "@/components/confidence-rail";
+import { useAppearance } from "@/components/settings/appearance";
 import { QuestionOptionRow, QuestionOptionMark, QC_OPTION_LIST, QC_OPTION_ROW, QC_OPTION_MARK, QC_OPTION_LABEL, QC_OPTION_LETTER } from "@/components/question-option-presentation";
 import {
 	ANSWER_COLUMN_FRAME,
@@ -397,6 +398,7 @@ function QuestionDockForm({
 	onLayout,
 }: Omit<QuestionDockProps, "expanded" | "onExpand" | "reveal">) {
 	const kind = toolQuestionKind(toolName);
+	const requireConfidence = useAppearance().appearance.startConfidenceUnset;
 	const controller = useOptionalInteractionLayers();
 	const clipboard = useLearnerImageClipboard(Boolean(active && onPrepareSubmission), imageDraft);
 	const rootRef = useRef<HTMLDivElement>(null);
@@ -475,9 +477,13 @@ function QuestionDockForm({
 	const answerTextRef = useRef(initialDraft?.text ?? "");
 	// Confidence (owner, 2026-10-01): an index into CONFIDENCE_STOPS,
 	// resting at 50 — a real coin flip by definition, untouched or
-	// deliberate (the same number, the same meaning). The dock unmounts
-	// between questions, so each question starts fresh at 50.
-	const [confIdx, setConfIdx] = useState<number>(initialDraft?.confidenceIndex ?? DEFAULT_CONFIDENCE_INDEX);
+	// deliberate (the same number, the same meaning). With the opt-in
+	// "Start confidence unset" setting it starts null instead, and the
+	// learner must pick a stop (or "I don't know"). The dock unmounts
+	// between questions, so each question starts fresh.
+	const [confIdx, setConfIdx] = useState<number | null>(
+		() => initialDraft?.confidenceIndex ?? (requireConfidence ? null : DEFAULT_CONFIDENCE_INDEX),
+	);
 	const selectMode: SelectMode = qd.mode === "multi-select" ? "multi-select" : "single-select";
 
 	// The PRIMARY dictation input (owner, STT round 1): while a question
@@ -510,12 +516,13 @@ function QuestionDockForm({
 
 	const toggle = (idx: number) => setSel(toggleOption(selectMode, sel, idx));
 
+	const missingConfidence = kind === "quiz" && requireConfidence && !sel.dontKnow && confIdx === null;
 	const nativeCanSubmit =
 		qd.mode === "text"
 			? text.trim().length > 0 || clipboard.images.length > 0
 			: sel.dontKnow || (sel.otherSelected && other.trim().length > 0) || sel.selected.size > 0;
 
-	const canSubmit = nativeCanSubmit || hasPendingInput?.(qd) === true;
+	const canSubmit = (nativeCanSubmit || hasPendingInput?.(qd) === true) && !missingConfidence;
 	const currentQuestion = useRef(qd); currentQuestion.current = qd;
 	const mounted = useRef(true);
 	useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
@@ -527,7 +534,7 @@ function QuestionDockForm({
 			return { question: qd, draft: { dontKnow: sel.dontKnow,
 				values: [...sel.selected].flatMap(index => qd.options[index] ? [qd.options[index]!.value] : []),
 				otherSelected: sel.otherSelected, other, text: answerTextRef.current, thinking: thinkingTextRef.current,
-				...(kind === "quiz" ? { confidence: CONFIDENCE_STOPS[confIdx] } : {}) } };
+				...(kind === "quiz" && confIdx !== null ? { confidence: CONFIDENCE_STOPS[confIdx] } : {}) } };
 		};
 		viewReader.current = read;
 		return () => { if (viewReader.current === read) viewReader.current = null; };
@@ -561,9 +568,9 @@ function QuestionDockForm({
 			other: sel.otherSelected ? other : undefined,
 			text: qd.mode === "text" ? answerTextRef.current : undefined,
 			thinking: qd.mode !== "text" ? thinkingTextRef.current.trim() || undefined : undefined,
-			// Always sent on quiz answers (owner: 50 must mean 50, never
-			// "untouched"); buildAnswer drops it on "I don't know".
-			confidence: kind === "quiz" ? CONFIDENCE_STOPS[confIdx] : undefined,
+			// Sent on quiz answers once a stop is picked (owner: 50 must mean
+			// 50, never "untouched"); omitted when unset or on "I don't know".
+			confidence: kind === "quiz" && confIdx !== null ? CONFIDENCE_STOPS[confIdx] : undefined,
 		};
 		// Snapshot before optimistic submission unmounts the form. Ref values
 		// include the dictation finals that just landed, unlike stale closures.
@@ -736,14 +743,17 @@ function QuestionDockForm({
 				// Global confidence cycling (owner, UI round 2026-10-01): the
 				// SAME pattern as ↑/↓ over the rows — works wherever focus
 				// sits, no click-in, no focus ring. Dead on "I don't know"
-				// (the slider grays out and nothing is sent).
+				// (the slider grays out and nothing is sent). From unset the
+				// first press picks the default stop; later presses cycle.
 				if (kind !== "quiz" || sel.dontKnow) return;
 				e.preventDefault();
 				setConfIdx((i) =>
-					Math.min(
-						CONFIDENCE_STOPS.length - 1,
-						Math.max(0, i + (e.key === "ArrowRight" ? 1 : -1)),
-					),
+					i === null
+						? DEFAULT_CONFIDENCE_INDEX
+						: Math.min(
+								CONFIDENCE_STOPS.length - 1,
+								Math.max(0, i + (e.key === "ArrowRight" ? 1 : -1)),
+							),
 				);
 				// Confidence scrolls with the options: keep it in view.
 				confidenceRef.current?.scrollIntoView({ block: "nearest" });
@@ -854,8 +864,11 @@ function QuestionDockForm({
 			<div ref={confidenceRef} data-question-confidence="" className={CONFIDENCE_ROW_PAD}>
 				<ConfidenceControl label="Confidence" ariaLabel="Confidence — the probability your selected answer is correct"
 					title="The probability your selected answer is correct — 50% is a coin flip. Adjust with ←/→."
-					value={CONFIDENCE_STOPS[confIdx]!} disabled={sel.dontKnow}
+					value={confIdx === null ? null : CONFIDENCE_STOPS[confIdx]!} disabled={sel.dontKnow}
 					onChange={value => setConfIdx(CONFIDENCE_STOPS.indexOf(value))} />
+				{requireConfidence && confIdx === null && !sel.dontKnow && (
+					<div data-testid="confidence-hint" className="mt-1 text-xs text-muted-foreground">Pick a confidence</div>
+				)}
 			</div>
 	) : null;
 
