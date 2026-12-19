@@ -56,3 +56,25 @@ test("plugin and plugin-linked native jobs fail atomically after Windows retries
 		held.restorePlatform();
 	}
 });
+
+test("malformed job files are skipped per file and never hide healthy jobs", t => {
+	const logged = t.mock.method(console, "error", () => {});
+	const chatId = "chat_list_isolation";
+	const healthy = jobStore.createJob({ kind: "research", chatId, toolCallId: "healthy-call" });
+	const other = jobStore.createJob({ kind: "demo", chatId: "chat_list_other", toolCallId: "other-call" });
+	const dir = path.join(root, "data", "jobs");
+	const badUpdatedAt = JSON.stringify({ ...healthy, id: "job_bad_updated", updatedAt: 5 });
+	const minimalBad = JSON.stringify({ id: "job_bad_minimal", chatId, updatedAt: 5 });
+	fs.writeFileSync(path.join(dir, "job_bad_updated.json"), badUpdatedAt);
+	fs.writeFileSync(path.join(dir, "job_bad_minimal.json"), minimalBad);
+
+	assert.deepEqual(jobStore.listJobs(chatId).map(job => job.id), [healthy.id]);
+	assert.equal(jobStore.getJob("job_bad_updated"), null);
+	assert.equal(jobStore.getJob("job_bad_minimal"), null);
+	assert.deepEqual(jobStore.listJobs("chat_list_other").map(job => job.id), [other.id]);
+	assert.deepEqual(jobStore.listJobs("chat_list_empty"), []);
+	assert.ok(logged.mock.calls.some(call => /\[job job_bad_updated\]/.test(String(call.arguments[0]))));
+	assert.ok(logged.mock.calls.some(call => /\[job job_bad_minimal\]/.test(String(call.arguments[0]))));
+	assert.equal(fs.readFileSync(path.join(dir, "job_bad_updated.json"), "utf-8"), badUpdatedAt);
+	assert.equal(fs.readFileSync(path.join(dir, "job_bad_minimal.json"), "utf-8"), minimalBad);
+});
