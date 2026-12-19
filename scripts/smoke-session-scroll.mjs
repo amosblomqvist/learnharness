@@ -676,8 +676,8 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				const [top, middle, bottom] = await Promise.all([rect(speaker), rect(copy), rect(tallSide)]);
 				assert.equal(top.x, middle.x);
 				assert.equal(middle.x, bottom.x);
-				assert.equal(top.bottom, middle.top);
-				assert.equal(middle.bottom, bottom.top);
+				assert.equal(middle.top - top.bottom, 2, "the first pair has a 2px vertical gap");
+				assert.equal(bottom.top - middle.bottom, 2, "the second pair has a 2px vertical gap");
 				assert.ok(Math.abs(bottom.bottom - beforeTall.bottom) <= 0.5, "the full stack ends at the bottom of its entry");
 				assert.deepEqual(await rect(tallRow), beforeTall);
 				assert.equal(await page.$(actionTrigger(tallSide)), null);
@@ -969,8 +969,9 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					const rows = await page.evaluate(async () => {
 						await document.fonts.ready;
 						return Promise.all(Array.from(document.querySelectorAll('[data-testid="reading-thinking-block"]'), async reading => {
-							const divider = reading.previousElementSibling;
-							const spacer = reading.nextElementSibling;
+							const entry = reading.closest(".lh-transcript-action-entry");
+							const divider = entry?.previousElementSibling;
+							const spacer = entry?.nextElementSibling;
 							const card = spacer?.nextElementSibling?.querySelector('[data-testid="answered-card"], [data-testid="plugin-question-answered"]');
 							if (!divider || !card) return null;
 							await Promise.allSettled([reading, card].flatMap(node => node.getAnimations().map(anim => anim.finished)));
