@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, it } from "node:test";
 import { BATCH_DICTATION_LANGUAGES, DICTATION_LANGUAGES, batchDictationLanguageHint, deepgramListenUrl, isDictationLanguage } from "../src/core/dictation.ts";
-import { sanitizeUserSettings } from "../src/core/settings.ts";
+import { FACTORY_SETTINGS, sanitizeUserSettings } from "../src/core/settings.ts";
 import { resolveSettings } from "../src/core/settings-resolution.ts";
 import { parseDictationSettingsBody } from "../src/server/settings-body.ts";
 
@@ -54,6 +54,33 @@ describe("Nova-3 dictation language contract", () => {
 			const record = sanitizeUserSettings({ version: 1, dictation, general: { autoUpdate: false } });
 			assert.equal(resolveSettings(record).dictation.language, "en");
 			assert.equal(record?.general?.autoUpdate, false);
+		}
+	});
+});
+
+describe("Dictate button visibility contract", () => {
+	it("defaults to showing the button and drops invalid stored showButton values", () => {
+		assert.equal(FACTORY_SETTINGS.dictation.showButton, true);
+		assert.equal(resolveSettings(null).dictation.showButton, true);
+		assert.equal(resolveSettings({ version: 1 }).dictation.showButton, true);
+		assert.equal(resolveSettings({ version: 1, dictation: {} }).dictation.showButton, true);
+		for (const showButton of [true, false]) {
+			const record = sanitizeUserSettings({ version: 1, dictation: { showButton } });
+			assert.deepEqual(record, { version: 1, dictation: { showButton } });
+			assert.equal(resolveSettings(record).dictation.showButton, showButton);
+		}
+		for (const showButton of ["false", 0, null, {}, []]) {
+			const record = sanitizeUserSettings({ version: 1, dictation: { showButton, language: "pl" } });
+			assert.deepEqual(record, { version: 1, dictation: { language: "pl" } });
+			assert.equal(resolveSettings(record).dictation.showButton, true);
+		}
+	});
+
+	it("validates showButton in the dictation settings body", () => {
+		assert.deepEqual(parseDictationSettingsBody({ showButton: false }), { ok: true, settings: { showButton: false } });
+		assert.deepEqual(parseDictationSettingsBody({ showButton: true, language: "pl" }), { ok: true, settings: { showButton: true, language: "pl" } });
+		for (const showButton of ["false", 0, null, {}, []]) {
+			assert.equal(parseDictationSettingsBody({ showButton }).ok, false, String(showButton));
 		}
 	});
 });

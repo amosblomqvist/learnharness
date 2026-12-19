@@ -9,7 +9,7 @@ import { customSttKey } from "./custom-stt-key.ts";
 import { keyValue } from "./keys.ts";
 import { transcribeParakeet } from "./local-stt/http.ts";
 
-type Config = Required<DictationSettings>;
+type Config = Required<Omit<DictationSettings, "showButton">>;
 const HEADER_LIMIT = 8192;
 const RESPONSE_LIMIT = 1024 * 1024;
 const OPENAI_ERROR_LIMIT = 16 * 1024;

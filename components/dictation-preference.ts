@@ -61,7 +61,7 @@ export function createDictationLanguageStore(request: typeof fetch, saved: () =>
 	function savePatch(patch: Partial<DictationSettings>): Promise<boolean> {
 		if (writing || snapshot.section === undefined) return Promise.resolve(false);
 		const desired = sanitizeDictationSettings({ ...snapshot.section, ...patch });
-		const changesRouting = Object.keys(patch).some(key => key !== "language");
+		const changesRouting = Object.keys(patch).some(key => key !== "language" && key !== "showButton");
 		revision++;
 		reading = null;
 		writing = Promise.resolve().then(async () => {

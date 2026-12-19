@@ -250,7 +250,7 @@ export function StatsBar({
 			)}
 			{/* Stretch dictation against the picker pair, not the wrapped stats. */}
 			<div className="lh-composer-actions">
-				{dictationSlot && <div className="lh-composer-dictation">{dictationSlot}</div>}
+				{dictationSlot && <div className="lh-composer-dictation empty:hidden">{dictationSlot}</div>}
 				<ModelControl chatId={chatId} onModelChange={modelChanged} seed={seed} onFit={updateFit} />
 			</div>
 		</div>
