@@ -253,6 +253,172 @@ body {
 	}
 }
 
+/* Only this toolbar reflows. The queried width is the unmodified dock
+   content box; neither the stacked row's height nor overhang feeds back. */
+.lh-composer-fit {
+	container: lh-composer-fit / inline-size;
+	font: var(--text-xs)/var(--text-xs--line-height) var(--font-ui);
+}
+
+.lh-composer-layout {
+	container-name: lh-composer-layout;
+	--lh-composer-layout: row;
+	/* Tighten gutters/chrome continuously over 105–185px. Releasing
+	   space in discrete steps could bring the Dictate label back as the
+	   pane narrows, particularly with a short model name. */
+	--lh-composer-room: clamp(0px, 100cqi - 6.5625rem, 5rem);
+	--lh-composer-tight-gap: calc(0.125rem + var(--lh-composer-room) * 0.05);
+}
+
+.lh-composer-actions {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	gap: 0.75rem;
+}
+
+.lh-composer-dictation {
+	container: lh-composer-dictation / inline-size;
+	display: flex;
+	flex: 1 0 calc(1.25rem + 7ch + 2px);
+	align-items: center;
+}
+
+.lh-composer-stats {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.lh-composer-model > button {
+	white-space: nowrap;
+}
+
+/* An unusually long combined billing label must not grow the single row
+   between turns. The summary remains usable, with all text in its popup. */
+.lh-composer-summary {
+	max-width: 100%;
+	overflow-x: auto;
+	scrollbar-width: none;
+	white-space: nowrap;
+}
+
+@container lh-composer-layout style(--lh-composer-layout: stacked) {
+	.lh-composer-toolbar {
+		gap: var(--lh-composer-tight-gap);
+		padding-inline: calc(var(--lh-composer-room) * 0.075);
+	}
+
+	/* Move the home switch at the same transition, not after the mic
+	   has already given up its label. */
+	.lh-composer-toolbar:has(.lh-composer-leading) { flex-wrap: wrap; }
+	.lh-composer-leading { flex-basis: 100%; }
+	.lh-composer-leading > div { width: fit-content; max-width: 100%; flex-wrap: wrap; }
+
+	.lh-composer-stats {
+		flex: 0 0 clamp(1.25rem, 20cqi, 4rem);
+	}
+
+	.lh-composer-summary {
+		/* Two 15.4px labels with chrome and the 6px gap. Long billing
+		   combinations can scroll here or be read in full in the popover. */
+		display: block;
+		width: 100%;
+		max-height: calc(2 * (var(--text-xs) * var(--text-xs--line-height) + 0.5rem + 2px) + 0.375rem);
+		overflow-y: auto;
+		scrollbar-width: auto;
+		text-align: left;
+		white-space: normal;
+	}
+
+	.lh-composer-summary > [aria-hidden] { display: none; }
+	.lh-composer-summary > :not([aria-hidden]) { display: block; }
+
+	.lh-composer-actions {
+		gap: var(--lh-composer-tight-gap);
+		align-items: stretch;
+		min-width: 0;
+	}
+
+	.lh-composer-dictation { flex-basis: 1.75rem; }
+	/* In the stack, error copy stays in the accessible name and hint,
+	   so the visible label keeps its known width. */
+	.lh-composer-dictation [data-dictation-error] > svg { color: var(--color-destructive); }
+	.lh-composer-dictation .lh-dictate-error { display: none; }
+	.lh-composer-dictation .lh-dictate-retry { display: inline; }
+	.lh-composer-dictation > :is(button, [data-testid="dictation-bar"]) {
+		align-self: stretch;
+		height: auto;
+	}
+	.lh-composer-dictation .lh-dictation-stop {
+		align-self: stretch;
+		height: auto;
+		min-height: 1.75rem;
+	}
+
+	.lh-composer-model {
+		flex-direction: column;
+		align-items: stretch;
+		/* The mic gets at least 28px. The model may surrender space, but
+		   no narrower than the full thinking label and its pill chrome. */
+		--lh-pill-padding: calc(0.125rem + var(--lh-composer-room) * 0.1);
+		--lh-pill-gap: calc(var(--lh-composer-room) * 0.075);
+		--lh-pill-caret: min(1ch, var(--lh-composer-room) * 0.1);
+		min-width: calc(var(--lh-thinking-label-width) + var(--lh-pill-caret) + 2 * var(--lh-pill-padding) + var(--lh-pill-gap) + 2px);
+	}
+	.lh-composer-model > button {
+		justify-content: space-between;
+		padding-inline: var(--lh-pill-padding);
+		gap: var(--lh-pill-gap);
+	}
+	.lh-composer-model > button > [aria-hidden] { flex: 0 0 var(--lh-pill-caret); overflow: hidden; }
+	.lh-composer-model > button:first-of-type > span:first-child {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+}
+
+/* The absolute corner is the browser with both panels open: a 50px
+   toolbar between 28px rails. Reclaim up to those rails for the toolbar
+   alone, only to the 105px needed for stats, mic and the thinking label. */
+@container lh-composer-fit (width < 6.5625rem) {
+	.lh-composer-toolbar {
+		min-width: 6.5625rem;
+		margin-inline: min(0px, (100% - 6.5625rem) / 2);
+	}
+}
+
+@container lh-composer-fit (width < 10.75rem) {
+	.lh-composer-summary { max-height: none; }
+	.lh-composer-model > button > [aria-hidden] { visibility: hidden; }
+}
+
+@container lh-composer-dictation (width < calc(1.25rem + 7ch + 2px)) {
+	.lh-dictate-label { display: none; }
+}
+
+@container lh-composer-dictation (width < 6rem) {
+	.lh-dictation-stop { justify-content: center; padding-inline: 0.4375rem; }
+	.lh-dictation-stop-label, .lh-dictation-stop-mic { display: none; }
+	.lh-dictation-stop .lh-dictation-stop-square { display: block; }
+}
+
+@container lh-composer-dictation (width < 4.5rem) {
+	.lh-composer-dictation .lh-dictation-recording-dot { display: none; }
+}
+
+@container lh-composer-dictation (width < 3rem) {
+	.lh-composer-dictation > [data-testid="dictation-bar"] {
+		flex-direction: column;
+		justify-content: center;
+		gap: 0.125rem;
+	}
+	.lh-composer-dictation [data-testid="dictation-meter"] {
+		flex: 0 0 auto;
+		width: 100%;
+	}
+}
+
 /* Keep the portaled stats panel centered above its trigger where it fits.
    A browser without anchor positioning gets a viewport-centered panel
    above the bottom stats row instead. The top inset and stretch cap let

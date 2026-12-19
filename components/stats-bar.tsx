@@ -1,10 +1,10 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useContext, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { ANTIGRAVITY_PROVIDER, CLAUDE_CODE_PROVIDER, sessionCacheHitRate, subscriptionLabels, subscriptionLabel, type cliContextWindowOf, type SessionPricing, type TurnUsage } from "@/src/core";
 import { formatTokens, formatUsd, planCostLabel, prettyModel } from "@/components/usage-format";
-import { ModelControl, catalogLimits, useModelCatalog } from "@/components/model-picker";
+import { ComposerModelSeed, ModelControl, catalogLimits, composerModelLabel, longestThinkingLabel, modelLabelCells, useModelCatalog } from "@/components/model-picker";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
 import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
 import { useInteractionLayers } from "@/components/interaction-layers";
@@ -79,6 +79,20 @@ export function StatsBar({
 }) {
 	const [open, setOpen] = useState(false);
 	const [selectedModel, setSelectedModel] = useState<string | undefined>();
+	const seed = useContext(ComposerModelSeed);
+	const [{ modelCells, thinkingCells }, setFit] = useState(() => ({
+		modelCells: modelLabelCells(composerModelLabel(seed?.model?.id)),
+		thinkingCells: longestThinkingLabel(seed?.levels, seed?.thinkingLevel),
+	}));
+	const updateFit = useCallback((modelCells: number, thinkingCells: number) => setFit({ modelCells, thinkingCells }), []);
+	const scope = useId().replace(/[^a-zA-Z0-9-]/g, "");
+	const hasStats = !!(chatId || turns.length);
+	// The single row needs its insets/gaps, both pills and the complete
+	// Dictate label. Budget 16 mono cells for stats, independently of live
+	// context/cost. The only other leading control is the home mode switch
+	// (149px at 16px root). Query the fixed outer width, not the reflowed row.
+	const fitRem = 7.125 + (hasStats ? .75 : 0) + (leadingSlot ? 10.125 : 0);
+	const fitCells = 9 + modelCells + thinkingCells + (hasStats ? 16 : 0);
 	const modelChanged = useCallback((model: string | undefined) => {
 		setSelectedModel(model);
 		onModelChange?.(model);
@@ -107,13 +121,20 @@ export function StatsBar({
 	const costLabel = planCostLabel(pricedCount > 0 ? cost : null, cliBilled ? [...providers, "CLI"] : providers);
 
 	return (
+		<div className="lh-composer-fit">
+			{/* A per-instance length (only numbers, no model text) lets the
+			    browser do the first layout and live resize in one CSS pass. */}
+			<style>{`@container lh-composer-fit (width < calc(${fitRem}rem + ${fitCells}ch + 6px)) {
+				[data-lh-composer-layout="${scope}"] { --lh-composer-layout: stacked; }
+			}`}</style>
+		<div className="lh-composer-layout" data-lh-composer-layout={scope}>
 		<div
 			data-testid="stats-bar"
 			// pointer-events-auto: the sticky composer wrapper is pointer-events-none
 			// (so its transparent gradient area never blocks scrolling) — this row
 			// must re-enable events or every control on it is dead (the model-
 			// control wave caught this live: buttons rendered, clicks never landed).
-			className="pointer-events-auto relative flex items-center justify-between gap-3 px-3 pt-2 text-xs text-muted-foreground"
+			className="lh-composer-toolbar pointer-events-auto relative flex items-center justify-between gap-3 px-3 pt-2 text-xs text-muted-foreground"
 		>
 			{/* The summary button + its popover: the popover anchors to this
 			    wrapper, CENTERED over the button itself (owner, stats round 2)
@@ -123,11 +144,11 @@ export function StatsBar({
 			    counted as outside — the asymmetry the owner observed. */}
 			{/* The leading slot (2026-10-04): the leftmost control surface —
 			    the home composer's mode switch. */}
-			{leadingSlot}
+			{leadingSlot && <div className="lh-composer-leading">{leadingSlot}</div>}
 			{/* The left side: the session-data summary — only once a session
 			    exists (turns). Pre-chat renders nothing (see the header). */}
-			{(chatId || turns.length > 0) && (
-			<div ref={barRef} style={{ anchorName }}>
+			{hasStats && (
+			<div ref={barRef} style={{ anchorName }} className="lh-composer-stats">
 				{/* No tooltip — the numbers describe themselves and the popover
 			    speaks on click (owner, subtlety round 2026-09-25). */}
 			<button
@@ -135,7 +156,7 @@ export function StatsBar({
 				onClick={() => setOpen((o) => !o)}
 				aria-expanded={open}
 				data-testid="stats-summary"
-				className="flex items-center gap-1.5 tabular-nums transition-colors hover:text-foreground"
+				className="lh-composer-summary flex items-center gap-1.5 tabular-nums transition-colors hover:text-foreground"
 			>
 				<span data-testid="stats-context">
 					{contextLabel}
@@ -209,16 +230,13 @@ export function StatsBar({
 				)}
 			</div>
 			)}
-			{/* The middle slot: dictation (owner, 2026-09-17). flex-1 lets the
-			    meter expand into the row's free width; justify-center keeps the
-			    lone idle mic button visually centered. */}
-			{dictationSlot && (
-				<div className="flex min-w-0 flex-1 items-center justify-center">{dictationSlot}</div>
-			)}
-			{/* The model + thinking control — one controller for the conversation
-			    agents (prober/teacher); the record's `turns` above still folds
-			    the ACTUAL models billed, regardless of what the picker says. */}
-			<ModelControl chatId={chatId} onModelChange={modelChanged} />
+			{/* Stretch dictation against the picker pair, not the wrapped stats. */}
+			<div className="lh-composer-actions">
+				{dictationSlot && <div className="lh-composer-dictation">{dictationSlot}</div>}
+				<ModelControl chatId={chatId} onModelChange={modelChanged} seed={seed} onFit={updateFit} />
+			</div>
+		</div>
+		</div>
 		</div>
 	);
 }

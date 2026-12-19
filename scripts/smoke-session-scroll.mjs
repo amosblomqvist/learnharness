@@ -11,6 +11,7 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import puppeteer from "puppeteer-core";
 import { stopOwnedSmokeServer } from "./lib/owned-smoke-lifetime.mjs";
+import { checkNarrowComposer } from "./lib/narrow-composer-smoke.mjs";
 
 const loopback = "127.0.0.1";
 const model = "scroll-fixture";
@@ -206,6 +207,11 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 		await request(base, "/api/settings/graph", "PUT", { enabled: false, rendering: false });
 		browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
 			env: childEnv, userDataDir: path.join(home, "browser"), headless: true, args: ["--disable-background-networking", "--disable-sync", "--no-first-run", "--disable-default-apps"] });
+		await t.test("narrow composer controls", async child => {
+			try { await checkNarrowComposer({ browser, base, data, request, child, customModel: model }); }
+			finally { await request(base, "/api/settings/appearance", "PUT", {}); }
+		});
+		if (process.env.LH_SCROLL_SMOKE_CASE === "narrow-composer") return;
 		await t.test("plan marginalia stays inside the log on resize and still opens the plan", async child => {
 			const id = "chat_scroll_plan";
 			const tree = { nodes: [{ id: "a", title: "Short paths" }, { id: "b", title: "Vector spaces" }], edges: [{ from: "a", to: "b" }], version: 1 };
