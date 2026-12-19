@@ -10,9 +10,10 @@
  *
  * Layout EVOLVES instead of reshuffling (Option A): each settle warm-starts
  * from the positions ledger and spring-ties every previously-positioned
- * node toward its anchor (a per-node anchor force). New nodes seed near
- * their positioned neighbors; orphans seed on the rim OUTSIDE the core and
- * are anchored there, so they read as "not yet connected knowledge".
+ * node toward its anchor. When there are anchors, new nodes seed near their
+ * positioned neighbors, including neighbors seeded in an earlier wave.
+ * Detached linked groups start together on the rim and are free to settle;
+ * only edgeless orphans get rim anchors.
  *
  * Design constraints (kept deliberately, for live physics):
  *  - PURE: no fs, no server types — this module runs server-side (the
@@ -606,70 +607,69 @@ export function incrementalLayout(
 	else if (hasCore) rimRadius = coreRadius * 1.15; // no connected anchors yet: bbox fallback
 	rimRadius += 4;
 
-	// Seed every new node: near its positioned neighbors (the cluster it
-	// arrived with), else on the rim outside the core, else scatter.
-	// Neighbors seeded earlier in this settle count as positioned, so a
-	// batch that reaches the core only through other new nodes lands as
-	// one group next to it. Seeding goes in waves (each wave reads only
-	// the previous waves' seeds) to stay independent of node order.
-	const randoms = new Map(nodes.map((node) => [node.id, seededRandom(node.id)]));
 	const seeds = new Map<string, Position>(anchors);
-	const pending = nodes.filter((node) => !anchors.has(node.id) && (adjacency.get(node.id)?.length ?? 0) > 0);
-	const seedFromNeighbors = (): boolean => {
-		const wave: [string, Position][] = [];
-		for (const node of pending) {
-			if (seeds.has(node.id)) continue;
-			let sx = 0;
-			let sy = 0;
-			let found = 0;
-			for (const nbr of adjacency.get(node.id) ?? []) {
-				const s = seeds.get(nbr);
-				if (s) {
-					sx += s.x;
-					sy += s.y;
-					found++;
-				}
-			}
-			if (found === 0) continue;
-			const rand = randoms.get(node.id)!;
-			wave.push([node.id, { x: sx / found + (rand() - 0.5) * 8, y: sy / found + (rand() - 0.5) * 8 }]);
-		}
-		for (const [id, p] of wave) seeds.set(id, p);
-		return wave.length > 0;
-	};
 	const rimSeed = (id: string): Position => {
-		const rand = randoms.get(id)!;
+		const rand = seededRandom(id);
 		const angle = rand() * Math.PI * 2;
 		const radius = rimRadius + rand() * 8;
 		return { x: cx + Math.cos(angle) * radius, y: cy + Math.sin(angle) * radius };
 	};
 	if (hasCore) {
-		for (;;) {
-			while (seedFromNeighbors());
-			// A new group with no link to the core starts from one rim spot
-			// (its smallest id, so node order doesn't matter) and is NOT
-			// anchored: its links keep it together while the forces move it.
-			let detached: string | undefined;
-			for (const node of pending) {
-				if (!seeds.has(node.id) && (detached === undefined || node.id < detached)) detached = node.id;
+		const pending = new Set<string>();
+		for (const { id } of nodes) {
+			if (!anchors.has(id) && adjacency.has(id)) pending.add(id);
+		}
+		// Follow only the previous wave's edges to find candidates. Read
+		// seeds before publishing the next wave so peers cannot influence
+		// one another's seeds based on traversal order.
+		const seedConnected = (start: Iterable<string>): void => {
+			let frontier = start;
+			while (pending.size > 0) {
+				const wave: string[] = [];
+				for (const id of frontier) {
+					for (const neighbor of adjacency.get(id) ?? []) {
+						if (pending.delete(neighbor)) wave.push(neighbor);
+					}
+				}
+				if (wave.length === 0) break;
+				const positions = wave.map((id): Position => {
+					let sx = 0;
+					let sy = 0;
+					let found = 0;
+					for (const neighbor of adjacency.get(id)!) {
+						const seed = seeds.get(neighbor);
+						if (!seed) continue;
+						sx += seed.x;
+						sy += seed.y;
+						found++;
+					}
+					// Each candidate was found through at least one seeded neighbor.
+					const rand = seededRandom(id);
+					return { x: sx / found + (rand() - 0.5) * 8, y: sy / found + (rand() - 0.5) * 8 };
+				});
+				wave.forEach((id, i) => seeds.set(id, positions[i]!));
+				frontier = wave;
 			}
-			if (detached === undefined) break;
-			seeds.set(detached, rimSeed(detached));
+		};
+		seedConnected(anchors.keys());
+		// Each remaining linked group starts at one rim spot, chosen by its
+		// smallest id. Seed its neighbors without anchoring the group; the
+		// ordinary settle is free to move it. Walk the sorted ids just once.
+		for (const root of [...pending].sort()) {
+			if (!pending.delete(root)) continue;
+			seeds.set(root, rimSeed(root));
+			seedConnected([root]);
 		}
 	}
 	const simNodes: LayoutNode[] = nodes.map((node) => {
 		let seed = seeds.get(node.id);
 		if (!seed && hasCore) {
 			seed = rimSeed(node.id);
-			// An orphan's intended rest spot IS the rim seed: anchor it there
-			// so gravity cannot sink it into the core. (A later batch linking
-			// it to the graph pulls it in naturally — but then it also has a
-			// previous position, and its anchor becomes that previous
-			// position, exactly like any node.)
+			// Only edgeless newcomers need an anchor to stay on the rim.
 			anchors.set(node.id, seed);
 		} else if (!seed) {
 			// Bootstrap: the classic seeded scatter.
-			const rand = randoms.get(node.id)!;
+			const rand = seededRandom(node.id);
 			seed = { x: (rand() - 0.5) * 100, y: (rand() - 0.5) * 100 };
 		}
 		let x = seed.x;
