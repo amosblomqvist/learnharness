@@ -5,8 +5,27 @@ import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { useDisclosure } from "@/components/disclosure-store";
 import { cn } from "@/lib/utils";
 import type { ImageContent } from "@earendil-works/pi-ai";
+import type { ComponentProps } from "react";
 import { SubmittedImages } from "./submitted-images";
 import { PathText } from "@/components/file-path-chip";
+
+/** Shared authorship rail; each learner passage owns its label and semantics. */
+function LearnerRail({ className, ...props }: ComponentProps<"div">) {
+	return <div {...props} className={cn("w-full border-l-[calc(3ch-14px)] border-muted-foreground/30 py-1 pl-[14px] pr-4 font-ui text-xs", className)} />;
+}
+
+/** The recorded answer is not a thinking disclosure. It stays readable even
+ * when the learner collapses all thinking rows. */
+export function LearnerAnswer({ text, images }: { text?: string; images?: readonly Readonly<ImageContent>[] }) {
+	if (!text && !images?.length) return null;
+	return (
+		<LearnerRail data-testid="your-answer" className="mt-2">
+			<div className="font-medium uppercase tracking-wide text-muted-foreground">Your answer</div>
+			{text && <div className="lh-prose mt-1.5 whitespace-pre-wrap text-foreground"><PathText text={text} /></div>}
+			<SubmittedImages images={images} />
+		</LearnerRail>
+	);
+}
 
 /** The unified user-thinking row (owner round, 2026-10-05): ONE visual
  *  language for every surface where the learner's own thinking renders —
@@ -66,17 +85,10 @@ export function ThinkingBlock({
 		   cramped single-char rail. The heading
 		   register is the card eyebrows' small mono caps (text-xs = the
 		   11px rung). */
-		<div
+		<LearnerRail
 			data-testid={testId}
 			data-commit={dataCommit === undefined ? undefined : dataCommit ? "true" : "false"}
-			className={cn(
-				// Round five (owner, 2026-10-07): total inset still 3ch (the
-				// chevron law); the rail narrows (14px gap), padding 4px, pr-4
-				// keeps the text off the band's right edge. In-card rows take
-				// NO band — the accent lift read too light; rail only.
-				"lh-card-enter w-full border-l-[calc(3ch-14px)] border-muted-foreground/30 py-1 pl-[14px] pr-4 font-ui text-xs",
-				inCard ? "my-2" : "bg-card",
-			)}
+			className={cn("lh-card-enter", inCard ? "my-2" : "bg-card")}
 		>
 			<button
 				type="button"
@@ -94,6 +106,6 @@ export function ThinkingBlock({
 			{open && (
 				<div>{text && <span className="lh-prose mt-1.5 block whitespace-pre-wrap text-[15px] italic text-foreground/50"><PathText text={text} /></span>}<SubmittedImages images={images} /></div>
 			)}
-		</div>
+		</LearnerRail>
 	);
 }

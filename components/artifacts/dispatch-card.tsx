@@ -100,7 +100,8 @@ function DispatchActivityCard({ job, label }: { job: DispatchJobStatus; label: s
 	const elapsed = now !== undefined && Number.isFinite(createdMs) ? Math.max(0, Math.round((now - createdMs) / 1000)) : null;
 	return (
 		<TranscriptNote testId="dispatch-card">
-			<BrailleSpinner label={`${label} running`} />
+			{/* Keep the label at the same x-position when the spinner becomes the settled icon. */}
+			<span className="flex w-3.5 shrink-0 justify-center"><BrailleSpinner label={`${label} running`} /></span>
 			<span className="min-w-0 truncate font-medium uppercase tracking-wide">{label}</span>
 			{elapsed !== null && <span className="shrink-0">· {elapsed}s</span>}
 			{job.activity && <span data-testid="dispatch-activity-line" className="min-w-0 truncate">· {job.activity}</span>}

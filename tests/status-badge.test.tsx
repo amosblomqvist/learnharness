@@ -108,11 +108,12 @@ for (const kind of ["ask", "explain"] as const) {
 	});
 }
 
-it("AnsweredCard keeps dismissed questions as a skipped line without a badge", () => {
+it("AnsweredCard keeps dismissed questions free of verdict badges", () => {
 	const answer = { ...buildAnswer(question(), { dontKnow: true }), dismissed: true };
-	const html = renderToStaticMarkup(<AnsweredCard answer={answer} />);
-	assert.match(html, /skipped/);
-	assert.equal(parseHTML(html).document.querySelector(badgeSelector), null);
+	const { document } = parseHTML(renderToStaticMarkup(<AnsweredCard answer={answer} />));
+	const card = document.querySelector('details[data-testid="dismissed-question-card"]')!;
+	assert.match(card.querySelector("summary")?.textContent ?? "", /Dismissed/);
+	assert.equal(card.querySelector(badgeSelector), null);
 });
 
 function conclude(outcome?: string) {

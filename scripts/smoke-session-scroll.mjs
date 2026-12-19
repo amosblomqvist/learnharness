@@ -367,6 +367,8 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				call("grep", { pattern: "fixture" }), { ...result("grep", null), isError: true },
 				call("probe_done", { assessment: { strands: [{ strand: "Fixture", assessment: "Understood." }], summary: "A saved assessment." } }), result("probe_done", { ok: true }),
 				call("ask_user_question", { question: "Why?" }), result("ask_user_question", { kind: "ask", questionText: "Why?", text: "A response", answers: [], dontKnow: false, thinking: "Learner thought.", answeredAt: "fixture" }),
+				call("probe", { ...quiz.content[0].arguments, question: "Which option is **supported**?", details: "Compare $x^2$." }),
+				result("probe", { kind: "quiz", questionText: "Which option is **supported**?", dismissed: true, answers: [], dontKnow: false, answeredAt: "fixture" }),
 				{ id: "steer_fixture", role: "custom", customType: "subagent-steer", display: true, content: "Research complete.", timestamp: 4,
 					details: { jobId: "fixture", kind: "research", toolCallId: "research_call", result: { brief: "A saved brief.", sources: [] } } },
 				{ id: "compaction_fixture", role: "custom", customType: "compaction", display: true, content: "Synthetic summary", timestamp: 5,
@@ -393,7 +395,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				});
 				assert.equal((await page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }))?.status(), 200);
 				await page.evaluate(() => document.fonts.ready.then(() => undefined));
-				const selectors = ['[data-slot="collapsible-trigger"]', '[data-tool="read"] > summary', '[data-testid="your-thinking-trigger"]', '[data-testid="research-complete-badge"] > summary', '[data-testid="probe-done-card"] > summary']
+				const selectors = ['[data-slot="collapsible-trigger"]', '[data-tool="read"] > summary', '[data-testid="your-thinking-trigger"]', '[data-testid="research-complete-badge"] > summary', '[data-testid="probe-done-card"] > summary', '[data-testid="dismissed-question-card"] > summary']
 					.map(selector => `${columnSelector} ${selector}`);
 				assert.match(await page.$eval(selectors[1], node => node.textContent), /inline-argument\.txt/);
 				assert.doesNotMatch(await page.$eval(selectors[3], node => node.textContent), /view brief|hide brief/);
@@ -408,8 +410,15 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				const keyboardFocus = async selector => {
 					await page.mouse.move(2, 2);
 					await page.keyboard.press("ArrowRight");
-					await page.focus(selector);
-					assert.equal(await page.$eval(selector, node => node.matches(":focus-visible")), true, `${selector} must have keyboard focus`);
+					// Avoid folding the active dock by scrolling to an old card.
+					await page.$eval(selector, node => node.focus({ preventScroll: true }));
+					await page.keyboard.press("ArrowRight");
+					const focus = await page.$eval(selector, node => ({
+						active: document.activeElement === node, visible: node.matches(":focus-visible"),
+						detailsOpen: node.closest("details")?.open,
+						activeElement: document.activeElement?.outerHTML.slice(0, 180),
+					}));
+					assert.ok(focus.active && focus.visible, `${selector} must have keyboard focus: ${JSON.stringify(focus)}`);
 				};
 				const toggle = async (selector, key) => {
 					const wasOpen = await isOpen(selector);
@@ -428,6 +437,28 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					await toggle(selector, "Enter");
 					await toggle(selector, "Space");
 				}
+				const dismissed = '[data-testid="dismissed-question-card"]';
+				const dismissedTrigger = `${dismissed} > summary`;
+				const prompt = `${dismissed} strong`;
+				const why = `${dismissed} [data-testid="tucked-explanation"] button`;
+				assert.equal(await isOpen(dismissedTrigger), false, "dismissal starts collapsed");
+				assert.equal(await page.$eval(prompt, node => node.checkVisibility({ contentVisibilityAuto: true })), false);
+				await keyboardFocus(dismissedTrigger);
+				await toggle(dismissedTrigger, "Enter");
+				await page.waitForSelector(prompt, { visible: true });
+				assert.equal(await page.$eval(prompt, node => node.textContent), "supported");
+				assert.equal(await page.$$eval(`${dismissed} [data-answered-option-label]`, list => list.length), 2);
+				assert.equal(await page.$(`${dismissed} [data-mark], ${dismissed} input`), null);
+				await keyboardFocus(why);
+				await toggle(why, "Space");
+				assert.match(await page.$eval(dismissed, node => node.textContent), /Yes is correct\./);
+				await keyboardFocus(dismissedTrigger);
+				await toggle(dismissedTrigger, "Enter");
+				assert.equal(await isOpen(why), true, "closing a card does not reset its nested Why disclosure");
+				const learnerAnswer = '[data-testid="your-answer"]';
+				assert.equal(await page.$eval(learnerAnswer, node => node.querySelector('.whitespace-pre-wrap').textContent), "A response");
+				assert.equal(await page.$(`${learnerAnswer} button`), null);
+
 				await keyboardFocus(selectors[3]);
 				await toggle(selectors[3], "Enter");
 				assert.equal(await page.$eval('[data-testid="research-complete-badge"]', node => node.open && node.textContent.includes("A saved brief.")), true);
@@ -453,11 +484,14 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await page.waitForSelector(check, { hidden: true });
 				assert.equal(await isOpen(read), false, "Enter after a pointer click should reveal the check, not re-toggle READ");
 
-				await page.click('[data-testid="plugin-worker-result"] > summary');
+				const worker = '[data-testid="plugin-worker-result"] > summary';
+				await keyboardFocus(worker);
+				await toggle(worker, "Enter");
+				assert.equal(await isOpen(worker), true);
 				const choices = '[data-testid="question-dock"] button[role="radio"]';
 				await page.click(choices);
 				await page.waitForSelector(`${choices}[aria-checked="true"]`);
-				for (const selector of ['[data-testid="plugin-worker-fallback"] summary', '[data-streamdown="mermaid-error"] summary']) {
+				for (const selector of ['[data-testid="plugin-worker-fallback"] summary', '[data-streamdown="mermaid-error"] summary', dismissedTrigger]) {
 					await page.waitForSelector(selector, { visible: true });
 					await keyboardFocus(selector);
 					await toggle(selector, "Enter");

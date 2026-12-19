@@ -209,6 +209,27 @@ test("SourcePart delegates thinking once and preserves answer images outside the
 	assert.equal((source.match(/<SubmittedImages\b/g) ?? []).length, 1);
 });
 
+test("plugin question dismissals use the saved prompt and never expose plugin payload or render an answer", async () => {
+	const { PluginQuestionPart } = await import("../components/plugin-question-part.tsx");
+	const posed = { ...snapshot, input: { ...snapshot.input, question: "Saved **public** question" } };
+	const part = { type: "tool-code", state: "output-available" as const, pluginQuestion: { status: "posed" as const, snapshot: posed },
+		output: { kind: "plugin-question-cancelled", occurrence: posed.occurrence, questionId: posed.questionId, reason: "dismissed" } };
+	const render = (part: React.ComponentProps<typeof PluginQuestionPart>["part"]) => renderToStaticMarkup(<PluginQuestionPart part={part} chatId="chat" />);
+	const html = render(part);
+	const card = parseHTML(html).document.querySelector('details[data-testid="dismissed-question-card"]')!;
+	assert.equal(card.hasAttribute("open"), false);
+	assert.equal(card.querySelector("summary")?.textContent, "CodeDismissed");
+	assert.equal(card.querySelector("strong")?.textContent, "public");
+	assert.doesNotMatch(html, /PRIVATE_REFERENCE|plugin-question-answered|your-thinking/);
+	const cancelled = render({ ...part, output: { ...part.output, reason: "incompatible" } });
+	assert.match(cancelled, /Question unavailable/);
+	assert.doesNotMatch(cancelled, /dismissed-question-card|PRIVATE_REFERENCE/);
+	const unreadable = render({ ...part, pluginQuestion: { status: "unreadable" }, input: { question: "RAW PRIVATE ARGUMENT" } });
+	assert.match(unreadable, /dismissed-question-card/);
+	assert.match(unreadable, /Question text unavailable/);
+	assert.doesNotMatch(unreadable, /RAW PRIVATE ARGUMENT/);
+});
+
 test("a pending plugin question shown in the dock leaves no \"Preparing question…\" line in the transcript", async () => {
 	const { PluginQuestionPart } = await import("../components/plugin-question-part.tsx");
 	const part = { type: "tool-code", toolCallId: "call", sourceMessageId: "assistant", sourceContentIndex: 0, state: "input-available" as const, pluginQuestion: { status: "posed" as const, snapshot } };
