@@ -295,11 +295,13 @@ export function newHandoffMessage(chatId: string): LhMarkerMessage {
 }
 
 /** The plan presentation block: pure UI history (a frozen snapshot), no
- *  model face — toLlmMessages filters it. `planCallId` keys idempotent
- *  emission (one block per successful plan_init call). */
+ *  model face — toLlmMessages filters it. `planCallId` + `planCallOccurrence`
+ *  (the result's ordinal among successful plan_init results with that call
+ *  id; absent on legacy markers) key idempotent emission. */
 export function newPlanBlockMessage(
 	planCallId: string,
 	block: unknown,
+	planCallOccurrence?: number,
 ): LhMarkerMessage {
 	return {
 		id: `pb_${Date.now().toString(36)}_${randomHex(4)}`,
@@ -307,7 +309,10 @@ export function newPlanBlockMessage(
 		customType: "plan-block",
 		content: "",
 		display: true,
-		details: { planCallId, block },
+		details:
+			planCallOccurrence === undefined
+				? { planCallId, block }
+				: { planCallId, planCallOccurrence, block },
 		timestamp: Date.now(),
 	};
 }
