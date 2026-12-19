@@ -34,8 +34,8 @@ export type PathInputProps = Omit<React.HTMLAttributes<HTMLDivElement>, "childre
 	fileInsertion?: boolean;
 	/** Native text-input semantics: strip CR/LF and leave Enter to the caller. */
 	singleLine?: boolean;
-	/** Opt-in for native image-capable editors; ordinary text still pastes. */
-	onPasteImages?: (event: ClipboardEvent) => void;
+	/** Opt-in for native image-capable editors. Return false to preserve text when attachment fails. */
+	onPasteImages?: (event: ClipboardEvent) => boolean | void;
 };
 
 type Controller = {
@@ -285,8 +285,8 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 		}
 		function paste(event: ClipboardEvent) {
 			if (event.defaultPrevented) return;
-			callbacks.current.onPasteImages?.(event);
-			const { paths, text } = clipboardFilePaste(event.clipboardData, callbacks.current.fileInsertion ? window.lh : undefined, event.defaultPrevented);
+			const accepted = callbacks.current.onPasteImages?.(event);
+			const { paths, text } = clipboardFilePaste(event.clipboardData, callbacks.current.fileInsertion ? window.lh : undefined, event.defaultPrevented && accepted !== false);
 			event.preventDefault();
 			applyPaste(paths, text);
 		}

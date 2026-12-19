@@ -115,6 +115,6 @@ export function clipboardFilePaste(data: Clipboard | null | undefined, bridge: P
 			if (available && !available.some(path => IMAGE_NAME.test(path))) { paths = available; break; }
 		}
 	}
-	if (!paths.length) return ordinary;
+	// An image-only listing can be fully represented by attachments, without path chips.
 	return { paths, text: listed && (samePaths(listed, paths) || samePaths(listed, represented)) ? "" : text };
 }
