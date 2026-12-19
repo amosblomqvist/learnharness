@@ -12,7 +12,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { PATHS } from "../../config.ts";
-import { emit } from "../core/events.ts";
+import { emit, subscribe } from "../core/events.ts";
 import type { JobStore } from "../core/ports.ts";
 import type { CreateJobInit, JobPatch } from "../core/ports.ts";
 import type { JobRecord } from "../core/contracts.ts";
@@ -104,6 +104,69 @@ function listJobs(chatId: string): JobRecord[] {
 	}
 }
 
+function listJobsForChats(chatIds: ReadonlySet<string>): Map<string, JobRecord[]> | null {
+	const byChat = new Map<string, JobRecord[]>();
+	try {
+		fs.mkdirSync(JOBS_DIR, { recursive: true });
+		for (const f of fs.readdirSync(/* turbopackIgnore: true */ JOBS_DIR)) {
+			if (!f.endsWith(".json")) continue;
+			const id = f.slice(0, -5);
+			const job = getJob(id);
+			// A failed read could be transient. Do not treat it as an empty
+			// shared inventory and hide a job from another chat's later gate.
+			// A mismatched record also needs the existing per-chat behavior.
+			if (!job || job.id !== id) return null;
+			if (!chatIds.has(job.chatId)) continue;
+			const list = byChat.get(job.chatId);
+			if (list) list.push(job);
+			else byChat.set(job.chatId, [job]);
+		}
+		// Keep newest-first order. If a record can't be sorted, fall back
+		// to the individual read so one corrupt chat doesn't hide another.
+		for (const list of byChat.values()) list.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+	} catch { return null; }
+	return byChat;
+}
+
+type DeletionJobs = Pick<JobStore, "listJobs" | "deleteJobsForChat">;
+
+/** One fresh, lazy directory scan for a synchronous deletion phase. No
+ * job snapshot crosses the awaited wind-down or survives this callback.
+ * Store notifications can be synchronous, so a change to any remaining
+ * target invalidates the snapshot before that chat's next gate. */
+function withDeletionJobs<T>(chatIds: readonly string[], run: (jobs: DeletionJobs) => T): T {
+	if (chatIds.length <= 1) return run(jobStore);
+	const targets = new Set(chatIds);
+	const processed = new Set<string>();
+	let byChat: ReturnType<typeof listJobsForChats> | undefined;
+	const resolve = (...args: Parameters<JobStore["listJobs"]>): JobRecord[] => {
+		const [chatId] = args;
+		if (chatId === undefined || !targets.has(chatId) || processed.has(chatId)) return listJobs(...args);
+		if (byChat === undefined) byChat = listJobsForChats(targets);
+		return byChat ? byChat.get(chatId) ?? [] : listJobs(chatId);
+	};
+	const unsubscribe = subscribe((event) => {
+		if (event.type === "jobs-changed" &&
+			(event.chatId === undefined || (targets.has(event.chatId) && !processed.has(event.chatId)))) {
+			byChat = undefined;
+		}
+	});
+	try {
+		return run({
+			listJobs: resolve,
+			deleteJobsForChat(chatId) {
+				const jobs = resolve(chatId);
+				processed.add(chatId);
+				return deleteListedJobs(chatId, jobs);
+			},
+		});
+	} finally {
+		unsubscribe();
+		targets.clear();
+		byChat = undefined;
+	}
+}
+
 /** The job fulfilling a given tool part, if any (spawn-hook dedup). */
 function findJobByToolCallId(chatId: string, toolCallId: string): JobRecord | null {
 	return listJobs(chatId).find((j) => j.toolCallId === toolCallId) ?? null;
@@ -114,8 +177,12 @@ function findJobByToolCallId(chatId: string, toolCallId: string): JobRecord | nu
  *  Returns how many files were removed. The deletion route refuses while
  *  jobs are still running, so every record here is terminal. */
 function deleteJobsForChat(chatId: string): number {
+	return deleteListedJobs(chatId, listJobs(chatId));
+}
+
+function deleteListedJobs(chatId: string, jobs: readonly JobRecord[]): number {
 	let removed = 0;
-	for (const job of listJobs(chatId)) {
+	for (const job of jobs) {
 		try {
 			fs.unlinkSync(jobFile(job.id));
 			removeLeftoverTemps(jobFile(job.id));
@@ -130,11 +197,12 @@ function deleteJobsForChat(chatId: string): number {
 	return removed;
 }
 
-export const jobStore: JobStore = {
+export const jobStore = {
 	createJob,
 	getJob,
 	updateJob,
 	listJobs,
 	findJobByToolCallId,
 	deleteJobsForChat,
-};
+	withDeletionJobs,
+} satisfies JobStore & { withDeletionJobs: typeof withDeletionJobs };
