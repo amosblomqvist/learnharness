@@ -24,6 +24,12 @@ async function make(story) {
 	};
 	let line = "", early, count = 0, queue = Promise.resolve();
 	const lengths = [], report = { topic: story.topic, scenes: [], repaired: 0 };
+	// The plan comes before the scenes. It isn't shown, only logged: it tells what the story was meant to do.
+	const planned = (raw) => {
+		try { report.plan = JSON.parse(raw).plan; } catch {}
+		report.planned = at();
+		send("planned", {});
+	};
 	const finish = (raw, voice, n) => {
 		const wrote = at();
 		let heard;
@@ -52,7 +58,8 @@ async function make(story) {
 			const spoken = voice?.say === scene.say ? voice.started : sound.begin(scene.say);
 			spoken.sound.then((s) => ((heard = at()), (lengths[n] = s.length / 24000)), () => {});
 			// Seconds left until the viewer gets here, if they watch at normal speed.
-			const left = () => (n ? (report.scenes[0]?.ready ?? at()) + lengths.slice(0, n).reduce((a, b) => a + b, 0) - at() : 0);
+			// The first scene is waited for anyway, so it gets the check too.
+			const left = () => (n ? (report.scenes[0]?.ready ?? at()) + lengths.slice(0, n).reduce((a, b) => a + b, 0) - at() : 6);
 			return { scene, ...(await sound.finish(spoken, `${story.id}-${n}`, left)) };
 		})();
 		ready.catch(() => {});
@@ -70,7 +77,7 @@ async function make(story) {
 	try {
 		for await (const text of ask("Explain: " + story.topic)) {
 			line += text;
-			for (let i; (i = line.indexOf("\n")) >= 0; line = line.slice(i + 1), early = undefined) if (line.slice(0, i).trim()) finish(process.env.BREAK === String(count + 1) ? line.slice(0, i).replace('"moves"', '"moves') : line.slice(0, i), early, count++);
+			for (let i; (i = line.indexOf("\n")) >= 0; line = line.slice(i + 1), early = undefined) if (/^\s*\{\s*"plan"/.test(line)) planned(line.slice(0, i)); else if (line.slice(0, i).trim()) finish(process.env.BREAK === String(count + 1) ? line.slice(0, i).replace('"moves"', '"moves') : line.slice(0, i), early, count++);
 			// The narration comes before the drawing, so the voice can start while the model still writes.
 			const say = !early && line.match(/"say"\s*:\s*("(?:[^"\\]|\\.)*")/)?.[1];
 			if (say) { const s = JSON.parse(say).replace(/\{(\w+)\}\s+/g, "{$1}"); early = { say: s, at: at(), started: sound.begin(s) }; early.started.sound.catch(() => {}); }

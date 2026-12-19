@@ -9,6 +9,13 @@ const download = async (url, tries = 6) => {
 	await new Promise((r) => setTimeout(r, 1000)); // a phone on the move loses its connection now and then
 	return download(url, tries - 1);
 };
+// A phone would lock itself during the wait or the story.
+let awake;
+const stayAwake = async () => {
+	if (document.hidden || document.body.classList.contains("asking") || (awake && !awake.released)) return;
+	awake = await navigator.wakeLock?.request("screen").catch(() => {});
+};
+document.addEventListener("visibilitychange", stayAwake);
 let run = 0, source, sounds, now, t, playing, waiting, over, speed = 1, asked, started, readyIn;
 
 function clear() {
@@ -122,6 +129,8 @@ $("speed").onclick = () => {
 };
 
 function ask(after) {
+	awake?.release();
+	awake = undefined;
 	document.body.classList.add("asking");
 	$("question").hidden = false;
 	$("new").hidden = true;
@@ -155,11 +164,12 @@ $("question").onsubmit = async (e) => {
 	document.body.classList.remove("asking");
 	$("question").hidden = true;
 	$("new").hidden = false;
-	$("status").textContent = "Writing the first scene…";
+	$("status").textContent = "Planning the story, about 30 seconds";
 	clear();
 	waiting = playing = true;
 	show();
 	const mine = run;
+	stayAwake();
 	let order = Promise.resolve();
 	source = new EventSource(`events/${reply.id}`);
 	source.addEventListener("scene", (e) => {
@@ -170,6 +180,7 @@ $("question").onsubmit = async (e) => {
 			if (mine === run) add(scene, url), show();
 		}).catch(() => {});
 	});
+	source.addEventListener("planned", () => mine === run && ($("status").textContent = "Writing the first scene…"));
 	source.addEventListener("done", () => {
 		source.close();
 		order = order.then(() => {

@@ -1,4 +1,5 @@
-// The one part that is an agent: a model writes scenes as data, one JSON line each. No tools.
+// The one part that is an agent: Opus plans a story and writes its scenes as data, one JSON line each. No tools.
+// Sonnet repairs a broken scene: it answers in seconds, and only the form is wrong, not the story.
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -6,28 +7,27 @@ import { join } from "node:path";
 
 const icons = new Set([...readFileSync(join(import.meta.dirname, "../icons.js"), "utf8").matchAll(/^\t(\w+):/gm)].map((m) => m[1]));
 const contract = readFileSync(join(import.meta.dirname, "../contract.md"), "utf8") + `
-Scene 1 is a short opening: its "say" has 12 to 18 words and it has exactly one part. The story starts playing as soon as it is ready.
 Write the keys of a scene in this order: title, say, parts, moves.
 `;
 
 // Claude takes about a second to start, so two are always started ahead: one for the next question, one for a repair.
-const start = () => {
-	const p = spawn("claude", ["-p", "--model", process.env.MODEL ?? "sonnet", "--system-prompt", contract, "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence",
+const writer = process.env.MODEL ?? "opus", fixer = "sonnet";
+const start = (model) => {
+	const p = spawn("claude", ["-p", "--model", model, "--system-prompt", contract, "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence",
 		"--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--verbose"], { cwd: tmpdir(), stdio: ["pipe", "pipe", "ignore"] });
 	p.on("error", () => {});
 	p.stdin.on("error", () => {});
 	return p;
 };
-const spares = [start(), start()];
+const spares = { [writer]: start(writer), [fixer]: start(fixer) };
 let filling;
 
-export async function* ask(question) {
-	let p = spares.shift();
-	while (p && p.exitCode !== null) p = spares.shift();
-	p ??= start();
+export async function* ask(question, model = writer) {
+	const p = spares[model]?.exitCode === null ? spares[model] : start(model);
+	delete spares[model];
 	// Starting one takes a lot of the processor, so it waits until the first scene is spoken.
 	clearTimeout(filling);
-	filling = setTimeout(() => { while (spares.length < 2) spares.push(start()); }, 5000);
+	filling = setTimeout(() => { for (const m of [writer, fixer]) spares[m] ??= start(m); }, 5000);
 	p.stdin.end(JSON.stringify({ type: "user", message: { role: "user", content: question } }) + "\n");
 	let buffer = "";
 	try {
@@ -46,7 +46,7 @@ export async function* ask(question) {
 	}
 }
 
-export const stop = () => (clearTimeout(filling), spares.forEach((p) => p.kill()));
+export const stop = () => (clearTimeout(filling), Object.values(spares).forEach((p) => p.kill()));
 
 // What would break the drawing. Text that is a little too long is fine: the parts shrink to fit.
 export function problems(scene) {
@@ -93,7 +93,7 @@ export function dropBadMoves(scene) {
 // Anything else that is broken is written again, only that scene.
 export async function repair(topic, line, bad) {
 	let text = "";
-	for await (const t of ask(`This is one scene of a story about: ${topic}\n\n${line}\n\nIt cannot be drawn: ${bad.join("; ")}.\nOutput only this one scene, corrected, as one JSON line. Keep its narration.`)) text += t;
+	for await (const t of ask(`This is one scene of a story about: ${topic}\n\n${line}\n\nIt cannot be drawn: ${bad.join("; ")}.\nOutput only this one scene, corrected, as one JSON line. Keep its narration.`, fixer)) text += t;
 	const scene = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
 	dropBadMoves(scene);
 	const left = problems(scene);

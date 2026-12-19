@@ -28,7 +28,7 @@ It listens on this computer only. There is no login, and every story uses the si
 | File | Job |
 |---|---|
 | `engine/server.mjs` | Runs a story: scenes are checked, voiced and sent to the page one by one. Logs the times of each story. |
-| `engine/write.mjs` | The one model call (Sonnet, no tools), the check of each scene, and the rewrite of a broken one. |
+| `engine/write.mjs` | The one model call (Opus, no tools): first a plan, then the scenes. Checks each scene; Sonnet rewrites a broken one, because it answers in seconds. `MODEL=sonnet` starts sooner with weaker scripts. |
 | `engine/sound.mjs`, `listen.py` | Voice (PocketTTS.cpp), word times, and a listening check that speaks a scene again if words are missing. The check only uses time left before the scene is needed. |
 | `engine/live.js`, `ask.html`, `live.css` | The page. It survives a lost connection. |
 
@@ -39,7 +39,11 @@ Measured on brick in a phone-sized Chromium, from the tap on the button, for sto
 | Five topics in a row | 2.5 to 6.7 s | 20.5 to 23.9 s | none |
 | One with scene 2 broken on purpose (`BREAK=2`) | 3.1 s | 19.0 s | none |
 
-The start depends on the model's first words: about 1 s usually, 3 to 5 s in two of the five. Scene 1 skips the listening check, so a swallowed word there goes unnoticed. Facts are not checked.
+These runs used Sonnet and an older brief. With Opus and the new brief, three stories of 84 to 102 seconds started after 18 to 24 s and never had to wait; all scenes were ready after 44 to 53 s.
+
+**Scripts.** The first brief asked what a thing is for and when not to use it, and got small encyclopedia entries. `contract.md` now asks for a plan first: the question, the obvious guess, where it breaks, and the one idea that repairs it. The last scene asks a new question and stops. Nobody has tested yet whether people learn more from it.
+
+Facts are not checked.
 
 ## Films
 
