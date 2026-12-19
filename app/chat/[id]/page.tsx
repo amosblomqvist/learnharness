@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { Chat } from "@/components/chat";
 import { ComposerModelDisplay } from "@/components/model-picker";
-import { slotsConfigured } from "@/src/core";
+import { sessionModelSnapshot, slotsConfigured } from "@/src/core";
 import { compactionInFlight, firstComposerModel, getChat, isTurnRunning, readDispatchJobStatuses, readSettingsRecord, turnFailure } from "@/src/server";
 
 export const dynamic = "force-dynamic";
@@ -34,6 +34,7 @@ export default async function ChatPage({
 			initialJobs={readDispatchJobStatuses(chat.id)}
 			initialError={turnFailure(chat.id)}
 			initialConfigured={slotsConfigured(record?.models)}
+			initialModel={sessionModelSnapshot(chat.settings, record?.models?.strong)}
 			initialPrompt={prompt}
 			// A teacher turn that outlived its client: the remounted view must
 			// attach (busy shimmer + poll), never resurrect the stale record.
