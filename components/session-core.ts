@@ -1158,16 +1158,18 @@ export class SessionModel {
 	 * toolResult lands optimistically, then the SILENT route persists it
 	 * — no turn, no stream, nothing wakes. The session pauses at the
 	 * user's choice; the next plain send is the wake. On failure the
-	 * durable record wins: the error surfaces, the record-changed sync
-	 * (or any later refetch) replaces the optimistic append with truth. */
+	 * optimistic append rolls back so the dock stays available; canonical
+	 * truth is then reconciled read-only when reachable (a lost response
+	 * may still hide a persisted dismissal). */
 	async dismissQuestion(toolCallId: string, answer: QuestionAnswerData, questionKey?: string): Promise<void> {
 		if (!this.readyRef || pluginQuestionCallsOf(this.base).some(call => call.status === "answerable" || call.status === "unreadable")) return;
 		const subject = pendingQuestionOf(this.nativeHistory());
 		if (questionKey !== undefined && (subject?.key !== questionKey || subject.toolCallId !== toolCallId)) return;
 		const tool = pendingCallTool(this.nativeHistory(), toolCallId) ?? "quiz";
+		const optimisticId = localId();
 		this.invalidateCanonicalReads();
 		this.mutate(() => {
-			this.tail = [...this.tail, { ...newAnswerResult(toolCallId, tool, answer), id: localId() }];
+			this.tail = [...this.tail, { ...newAnswerResult(toolCallId, tool, answer), id: optimisticId }];
 		});
 		try {
 			const res = await this.fetch(`/api/chats/${this.chatId}/dismiss`, {
@@ -1178,7 +1180,9 @@ export class SessionModel {
 			if (!res.ok) throw new Error(`The dismissal failed (${res.status}).`);
 			this.invalidateCanonicalReads();
 		} catch (err) {
+			this.mutate(() => { this.tail = this.tail.filter(m => m.id !== optimisticId); });
 			this.setError((err as Error).message);
+			await this.readRecord({ allowInFlight: true }).catch(() => {});
 		}
 	}
 
@@ -1188,9 +1192,10 @@ export class SessionModel {
 	 *  returns; the conclude synthesis rides the user's next input. */
 	async dismissProblem(problemCallId: string): Promise<void> {
 		if (!this.readyRef) return;
+		const optimisticId = localId();
 		this.invalidateCanonicalReads();
 		this.mutate(() => {
-			this.tail = [...this.tail, { ...newProblemDismissedMarker(problemCallId), id: localId() }];
+			this.tail = [...this.tail, { ...newProblemDismissedMarker(problemCallId), id: optimisticId }];
 		});
 		try {
 			const res = await this.fetch(`/api/chats/${this.chatId}/dismiss`, {
@@ -1201,7 +1206,9 @@ export class SessionModel {
 			if (!res.ok) throw new Error(`The dismissal failed (${res.status}).`);
 			this.invalidateCanonicalReads();
 		} catch (err) {
+			this.mutate(() => { this.tail = this.tail.filter(m => m.id !== optimisticId); });
 			this.setError((err as Error).message);
+			await this.readRecord({ allowInFlight: true }).catch(() => {});
 		}
 	}
 
