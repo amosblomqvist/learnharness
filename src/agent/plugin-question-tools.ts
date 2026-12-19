@@ -112,6 +112,10 @@ export class PluginQuestionLedger {
 		});
 	}
 
+	hasTool(name: string): boolean {
+		return this.definitions.has(name);
+	}
+
 	isAcknowledgment(value: unknown): boolean {
 		if (!value || typeof value !== "object") return false;
 		const result = value as { isError?: boolean; details?: unknown };

@@ -119,6 +119,24 @@ describe("parseAgentSettingsBody", () => {
 		assert.equal(parseAgentSettingsBody({ graphTools: null }).ok, false);
 	});
 
+	it("teachQuestionMode: accepts choice/free/adaptive, clears on null/undefined, rejects invalid values", () => {
+		for (const mode of ["choice", "free", "adaptive"] as const) {
+			const ok = parseAgentSettingsBody({ teachQuestionMode: mode, tools: { explain: false } });
+			assert.ok(ok.ok, mode);
+			assert.deepEqual(ok.settings, { teachQuestionMode: mode, tools: { explain: false } });
+		}
+		for (const clear of [undefined, null]) {
+			const ok = parseAgentSettingsBody({ teachQuestionMode: clear });
+			assert.ok(ok.ok);
+			assert.equal("teachQuestionMode" in ok.settings, false);
+		}
+		for (const bad of ["turbo", "", true, 42, [], {}]) {
+			const res = parseAgentSettingsBody({ teachQuestionMode: bad });
+			assert.equal(res.ok, false, JSON.stringify(bad));
+			if (!res.ok) assert.equal(res.error, 'teachQuestionMode must be "choice", "free", or "adaptive"');
+		}
+	});
+
 	it("an empty {} agent section parses to {} (replace-whole clear)", () => {
 		const r = parseAgentSettingsBody({});
 		assert.ok(r.ok);

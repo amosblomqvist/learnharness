@@ -8,7 +8,7 @@ import { QuestionDock } from "../components/question-dock.tsx";
 import { SessionModel } from "../components/session-core.ts";
 import { findPendingToolCall } from "../src/core/pending.ts";
 import { pendingQuestionOf, type LhMessage } from "../src/core/native-messages.ts";
-import type { QuizToolInput } from "../src/core/question-core.ts";
+import type { ExplainToolInput, QuestionAnswerData, QuizToolInput } from "../src/core/question-core.ts";
 
 const dom = parseHTML("<html><body></body></html>");
 Object.assign(globalThis, {
@@ -129,4 +129,64 @@ test("saving a unique live question preserves its mounted form and selection", a
 		assert.equal(host.querySelector('[data-testid="question-dock"]'), form);
 		assert.ok(host.querySelector('[role="radio"][aria-checked="true"]'));
 	} finally { await act(async () => root.unmount()); host.remove(); }
+});
+
+test("QuestionDock records questionType on Teach explain (check/predict) and leaves Prober recall undefined", async () => {
+	const cases: Array<{
+		toolName: "explain" | "recall";
+		input: Omit<ExplainToolInput, "type" | "nodeId"> & { type?: "check" | "predict"; nodeId?: string };
+		expectedType: "check" | "predict" | undefined;
+	}> = [
+		{
+			toolName: "explain",
+			input: { question: "Name the cranial nerve.", details: "Parasympathetic cardiac efferent.", correctAnswer: "Vagus nerve (CN X)", type: "check", nodeId: "cn-x" },
+			expectedType: "check",
+		},
+		{
+			toolName: "explain",
+			input: { question: "Predict what happens when pressure drops.", correctAnswer: "Baroreceptor firing decreases.", type: "predict", nodeId: "baro" },
+			expectedType: "predict",
+		},
+		{
+			toolName: "recall",
+			input: { question: "What is Ohm's law?", correctAnswer: "V = IR" },
+			expectedType: undefined,
+		},
+	];
+	for (const tc of cases) {
+		const host = document.createElement("div"); document.body.append(host);
+		const root = createRoot(host);
+		let submitted: QuestionAnswerData | undefined;
+		try {
+			await act(async () => root.render(
+				<QuestionDock
+					toolName={tc.toolName}
+					toolCallId={`call-${tc.toolName}-${tc.expectedType ?? "none"}`}
+					input={tc.input as never}
+					expanded
+					onExpand={() => {}}
+					onSubmit={(ans) => { submitted = ans; }}
+					dictationClaim={false}
+				/>,
+			));
+			// Commitment must NEVER leak into the pre-submit dock DOM
+			assert.equal(host.textContent?.includes(tc.input.correctAnswer), false, "committed answer must not leak pre-submit");
+			const editor = host.querySelector<HTMLElement>("[data-file-path-input]");
+			assert.ok(editor, `text editor renders for ${tc.toolName}`);
+			await act(async () => {
+				editor.textContent = "My concise recall answer";
+				editor.dispatchEvent(new window.Event("input", { bubbles: true }));
+			});
+			await act(async () => {
+				host.querySelector("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+			});
+			assert.ok(submitted, `${tc.toolName} submitted`);
+			assert.equal(submitted.kind, "explain");
+			assert.equal(submitted.questionType, tc.expectedType, `${tc.toolName} (${tc.expectedType}) questionType`);
+			assert.equal(submitted.committed, tc.input.correctAnswer, "committed answer attaches on submit");
+		} finally {
+			await act(async () => root.unmount());
+			host.remove();
+		}
+	}
 });

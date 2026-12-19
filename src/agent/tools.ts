@@ -13,6 +13,7 @@ import {
 	quizInputProblems,
 } from "../core/question-core.ts";
 import { filterEnabledTools, type EnabledTools } from "../core/pending.ts";
+import type { TeacherQuestionMode } from "../core/settings.ts";
 import type { JobRecord } from "../core/contracts.ts";
 import type { JobStore } from "../core/ports.ts";
 import { jobTools, type DemoInput, type PdfInput, type ResearchInput, type VisualInput } from "./tools/jobs.ts";
@@ -179,6 +180,20 @@ function quizDescription(delta: { name: "quiz" | "probe"; nodeId: boolean; types
  *  `name`: the teach tool self-references as explain, the probe variant
  *  as recall (owner 2026-10-09). */
 function explainDescription(name: "explain" | "recall", nodeId: boolean): string {
+	if (name === "explain") {
+		return (
+			"Ask the learner for a GRADED free-text response with NO options — from a concise 1–5 word unaided recall " +
+			"(exact term, Latin name, acronym expansion, or ordered list/sequence) to a brief explanation in his own " +
+			"words. Unlike ask_user_question (no right answer), explain always has one. THE COMMITMENT RULE: " +
+			"correctAnswer is the FULL correct answer (and key reasoning/elements where applicable), COMMITTED before " +
+			"he ever sees the question. When his answer returns, grade it strictly against the commitment — never " +
+			"revise it after seeing his words. He sees the committed answer on submit. Every call declares `type` — " +
+			"the question's role in the teaching cycle; the field's own description says when each kind fires. " +
+			(nodeId
+				? "Set `nodeId` (required) to the plan node this question is about — validated at call time against the session's plan map. "
+				: "")
+		);
+	}
 	return (
 		"Ask the learner to EXPLAIN something in his own words — a graded check with NO options: he types a free-text " +
 		"answer. Unlike ask_user_question (no right answer), " +
@@ -422,6 +437,11 @@ export function quizMechanics(enabled?: EnabledTools): "choice" | "free" {
 	return enabled?.explain === true ? "free" : "choice";
 }
 
+/** Teacher quizzing mode: explicit teachQuestionMode wins over legacy tools.explain. */
+export function teacherQuestionMode(enabled?: EnabledTools, mode?: TeacherQuestionMode): TeacherQuestionMode {
+	return mode ?? quizMechanics(enabled);
+}
+
 /** Strip the mechanics keys so filterEnabledTools can never drop the
  *  quizzing tools (the derivation above is their only switch). */
 function withoutMechanics(enabled?: EnabledTools): EnabledTools | undefined {
@@ -433,15 +453,19 @@ function withoutMechanics(enabled?: EnabledTools): EnabledTools | undefined {
 export function createTeacherTools(
 	ctx: TeacherToolContext,
 	enabled?: EnabledTools,
+	mode?: TeacherQuestionMode,
 ): Record<string, AgentTool<any>> {
-	// Quizzing mechanics (owner 2026-09-27): free-recall swaps the teach
-	// quiz for the teach explain — one quizzing tool at a time, whichever
-	// the settings arm. ask stays always-on.
-	const mechanics = quizMechanics(enabled);
+	// Quizzing mode: "choice" registers quiz, "free" registers explain, and
+	// "adaptive" registers both so Teacher picks per check. ask stays always-on.
+	const mechanics = teacherQuestionMode(enabled, mode);
 	// Same widening as the prober's (see above) — the conditional spread of
-	// two differently-typed literals collapses into an unusable union type.
+	// differently-typed literals collapses into an unusable union type.
 	const quizzing: Record<string, AgentTool<any>> =
-		mechanics === "free" ? { explain: teachExplainToolFor(ctx) } : { quiz: teachQuizToolFor(ctx) };
+		mechanics === "free"
+			? { explain: teachExplainToolFor(ctx) }
+			: mechanics === "adaptive"
+				? { quiz: teachQuizToolFor(ctx), explain: teachExplainToolFor(ctx) }
+				: { quiz: teachQuizToolFor(ctx) };
 	// healToolRecord — same standard as the prober's registry (above).
 	return healToolRecord(
 		filterEnabledTools(
