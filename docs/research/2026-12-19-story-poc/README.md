@@ -49,7 +49,8 @@ The start depends on the model's first words: about 1 s usually, 3 to 5 s in two
 | `<name>.art.js` | The picture, the moves tied to those marks, and the check question. |
 | `<name>.story.json` | Used instead of the two files above: scenes as data, in the format of `contract.md`. |
 | `contract.md` | The instructions a model gets to write such a story. |
-| `parts.js`, `parts.css` | The six parts: table, code, flow, steps, bars, pair. The accent marks only what the voice is explaining. |
+| `parts.js`, `parts.css` | The eight parts: table, code, flow, steps, bars, pair, count (a number and a grid drawn to scale) and tree (a search from the top down). What the voice is explaining fills with the accent and the rest goes grey. Table rows the story never points at are grey bars, not text. |
+| `icons.js` | 28 Lucide icons a flow or a pair can use. |
 | `stage.js` | Motion and captions at any moment. Used by films and the live engine. |
 | `player.js`, `player.html` | Film player. `render(t)` draws any moment, for playback and for film frames. |
 | `voice.py` | Pocket TTS, voice `michael`. |

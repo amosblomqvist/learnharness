@@ -27,7 +27,7 @@ for (const file of process.argv.slice(2)) {
 	});
 	timeline.duration = t;
 	const parts = { TITLE: "", ABOUT: "", FONT: font("geist"), MONO: font("geist-mono"), CSS: read("parts.css"), SVG: "", AUDIO: "",
-		CODE: `const timeline=${JSON.stringify(timeline)},story=${JSON.stringify(scenes)};\n` + read("parts.js") + read("stage.js") + read("player.js") };
+		CODE: `const timeline=${JSON.stringify(timeline)},story=${JSON.stringify(scenes)};\n` + read("icons.js") + read("parts.js") + read("stage.js") + read("player.js") };
 	const page = join(out, "page.html");
 	writeFileSync(page, read("player.html").replace(/\/\*(TITLE|ABOUT|FONT|MONO|CSS|SVG|AUDIO|CODE)\*\//g, (_, k) => parts[k]).replace("<body>", '<body class="film">'));
 	failed = undefined;

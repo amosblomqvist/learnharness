@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+const icons = new Set([...readFileSync(join(import.meta.dirname, "../icons.js"), "utf8").matchAll(/^\t(\w+):/gm)].map((m) => m[1]));
 const contract = readFileSync(join(import.meta.dirname, "../contract.md"), "utf8") + `
 Scene 1 is a short opening: its "say" has 12 to 18 words and it has exactly one part. The story starts playing as soon as it is ready.
 Write the keys of a scene in this order: title, say, parts, moves.
@@ -66,7 +67,11 @@ export function problems(scene) {
 			else if (p.kind === "flow") {
 				const ids = p.nodes.map((n) => (piece(n.id), is(n.text, "a node"), n.id));
 				for (const l of p.links ?? []) if (!ids.includes(l[0]) || !ids.includes(l[1])) bad.push(`link ${l} goes nowhere`);
-			} else bad.push(`there is no part called ${p.kind}`);
+				// A picture we don't have is left out; the name still says what it is.
+				for (const n of p.nodes) if (!icons.has(n.icon)) delete n.icon;
+			} else if (p.kind === "tree") p.levels.forEach((l) => (piece(l.id), p.levels.length < 5 || bad.push(`${p.id} has too many levels`), l.items.forEach((s) => is(s, "a box")), l.items[l.on] !== undefined || bad.push(`"on" of ${l.id} must be the position of a box`)));
+			else if (p.kind === "count") is(p.label, "a label"), p.value >= 0 || bad.push("a count needs a number"), p.of === undefined || p.of >= p.value || bad.push(`"of" must be at least "value"`);
+			else bad.push(`there is no part called ${p.kind}`);
 		} catch {
 			bad.push(`part ${p.id} is not complete`);
 		}

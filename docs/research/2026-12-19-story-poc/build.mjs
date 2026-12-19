@@ -78,7 +78,7 @@ const read = (file) => readFileSync(join(dir, file), "utf8");
 const art = story ? { css: read("parts.css"), svg: "" } : await import(`./${name}.art.js`);
 const repo = join(dir, "../../..");
 const font = (family) => readFileSync(join(repo, `node_modules/@fontsource-variable/${family}/files/${family}-latin-wght-normal.woff2`), "base64");
-const code = `const timeline=${JSON.stringify(timeline)};\n` + (story ? `const story=${JSON.stringify(story.scenes).replaceAll("</", "<\\/")};\n` + read("parts.js") : read(name + ".art.js").replace(/^export /gm, "")) + read("stage.js") + read("player.js");
+const code = `const timeline=${JSON.stringify(timeline)};\n` + (story ? `const story=${JSON.stringify(story.scenes).replaceAll("</", "<\\/")};\n` + read("icons.js") + read("parts.js") : read(name + ".art.js").replace(/^export /gm, "")) + read("stage.js") + read("player.js");
 const parts = { TITLE: title, ABOUT: about, FONT: font("geist"), MONO: font("geist-mono"), CSS: art.css ?? "", SVG: art.svg, AUDIO: readFileSync(track, "base64"), CODE: code };
 const page = read("player.html").replace(/\/\*(TITLE|ABOUT|FONT|MONO|CSS|SVG|AUDIO|CODE)\*\//g, (_, k) => parts[k]);
 writeFileSync(out + ".html", page);

@@ -9,7 +9,7 @@ import { ask, dropBadMoves, problems, repair, stop } from "./write.mjs";
 const dir = join(import.meta.dirname, ".."), home = join(dir, ".build"), port = Number(process.env.PORT ?? 8796);
 const read = (f) => readFileSync(join(dir, f), "utf8"), font = (f) => readFileSync(join(dir, `../../../node_modules/@fontsource-variable/${f}/files/${f}-latin-wght-normal.woff2`), "base64");
 const page = () => {
-	const fill = { TITLE: "Stories", ABOUT: "", FONT: font("geist"), MONO: font("geist-mono"), CSS: read("parts.css") + read("engine/live.css"), SVG: "", AUDIO: "", CODE: read("engine/live-start.js") + read("parts.js") + read("stage.js") + read("engine/live.js") };
+	const fill = { TITLE: "Stories", ABOUT: "", FONT: font("geist"), MONO: font("geist-mono"), CSS: read("parts.css") + read("engine/live.css"), SVG: "", AUDIO: "", CODE: read("engine/live-start.js") + read("icons.js") + read("parts.js") + read("stage.js") + read("engine/live.js") };
 	return read("player.html").replace(/\/\*(TITLE|ABOUT|FONT|MONO|CSS|SVG|AUDIO|CODE)\*\//g, (_, k) => fill[k]).replace("</main>", read("engine/ask.html") + "</main>");
 };
 
