@@ -1,6 +1,7 @@
 import type { ButtonHTMLAttributes, HTMLAttributes, ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { GlyphMark } from "@/components/ui/glyph-mark";
+import { MarkdownDisplayOnlyContext } from "@/components/md-blocks";
 
 // Shared with the detached native layout stand-in; no selection or grading policy.
 export const QC_OPTION_LIST = "flex flex-col gap-2 pb-2";
@@ -27,7 +28,12 @@ export function QuestionOptionRow({ multiple, selected, highlighted, letter, chi
 		className={cn(QC_OPTION_ROW, selected ? "border-primary bg-accent" : "hover:bg-accent/50",
 			highlighted && !selected && "ring-1 ring-border bg-accent/40", className)}>
 		<QuestionOptionMark multiple={multiple} selected={selected} letter={letter} />
-		<span className={QC_OPTION_LABEL}>{children}</span>
+		{/* The row is a <button>: Markdown blocks (code, tables, math, mermaid) must
+		    not render their own copy/expand buttons inside it. Nested buttons are
+		    invalid HTML and break hydration. */}
+		<MarkdownDisplayOnlyContext.Provider value={true}>
+			<span className={QC_OPTION_LABEL}>{children}</span>
+		</MarkdownDisplayOnlyContext.Provider>
 	</button>;
 }
 
