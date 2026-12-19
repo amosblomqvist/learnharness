@@ -92,6 +92,8 @@ import { pluginQuestionOccurrenceKey, type PluginQuestionSnapshot } from "@/src/
 import type { PluginQuestionDraft } from "./session-core";
 import { SessionFind } from "@/components/session-find";
 import { SessionMessageNavigation } from "@/components/session-navigation";
+import { isSubagentSteer, transcriptRows } from "./transcript-rows";
+import { VirtualTranscript, type VirtualTranscriptHandle } from "./virtual-transcript";
 import { SelectionToolbar } from "@/components/selection-toolbar";
 import { selectionActionsFor } from "@/components/selection-action-registry";
 import { createCiteAction, type CitationEditTarget } from "@/components/citation-actions";
@@ -115,8 +117,7 @@ import { usePluginShortcutPage } from "@/components/plugin-shortcuts";
 import { createPluginSessionActionContext, type PluginPageActionContext, type PluginSessionViewInput } from "@/src/core";
 import type { SessionInputViewReader, SessionViewTargets, NativeQuestionViewState, ViewReaderRef } from "./session-view-readers";
 import type { DispatchJobStatus, Phase3, QuestionAnswerData, QuestionFormDraft, TurnUsage, SessionPricing } from "@/src/core";
-import { isSubagentSteer, newestLearnerTurnFrom } from "./transcript-rows";
-import { renderTranscriptFlow, type TranscriptEntry, type TranscriptEntryKind, type TranscriptGroup } from "./transcript-flow";
+import { renderTranscriptFlow, splitTranscriptGroups, type TranscriptEntry, type TranscriptEntryKind, type TranscriptGroup } from "./transcript-flow";
 import { TranscriptNote } from "./transcript-entry";
 import { TranscriptEntryActions, transcriptActionAnchor } from "./transcript-entry-actions";
 import { readingThinkingEntry } from "./thinking-block";
@@ -369,8 +370,9 @@ export function Chat({
 	};
 	const textTarget = (): Extract<PluginSubmissionTarget, { type: "text" }> | undefined => surfaceTarget ? { type: "text", sessionId: chatId, sessionKind: kind === "practice" ? "practice" : "teaching", surfaceTarget, channels: ["content"] } : undefined;
 	const scrollContextRef = useRef<StickToBottomContext | null>(null);
+	const virtualTranscriptRef = useRef<VirtualTranscriptHandle | null>(null);
+	const rows = useMemo(() => transcriptRows(messages).map(row => ({ ...row, gapAfter: 0 })), [messages]);
 	const sourceTextParts = useMemo(() => firstSourceTextParts(messages), [messages]);
-	const newestTurnFrom = newestLearnerTurnFrom(messages);
 	const sideEntries = useMemo(() => sideEntryPoints(nativeMessages, messages), [nativeMessages, messages]);
 
 	// The reattach settled terminal → the sync-and-continue seam (below).
@@ -1221,14 +1223,18 @@ export function Chat({
 	const citationActions = useMemo<CitationActions>(() => ({
 		editComment: (citation, source) => setCitationEdit({ citation, link: source.link, start: source.start, host: source.host, input: source.host.closest<HTMLElement>("[data-file-path-input]") ?? undefined }),
 		openSource: (citation) => {
-			const context = scrollContextRef.current;
-			revealCitationSource({
-				transcript: transcriptElementRef.current,
-				scroll: context ? { scrollRef: context.scrollRef, stopScroll: context.stopScroll } : null,
-				citation,
-				currentChatId: chatId,
-				navigate: (href) => router.push(href),
-			});
+			const reveal = async () => {
+				if (citation.chatId === chatId) await virtualTranscriptRef.current?.revealMessage(citation.messageId);
+				const context = scrollContextRef.current;
+				revealCitationSource({
+					transcript: transcriptElementRef.current,
+					scroll: context ? { scrollRef: context.scrollRef, stopScroll: context.stopScroll } : null,
+					citation,
+					currentChatId: chatId,
+					navigate: (href) => router.push(href),
+				});
+			};
+			void reveal();
 		},
 	}), [chatId, router]);
 	useEffect(() => {
@@ -1887,7 +1893,7 @@ export function Chat({
 				// Native records omit a blank channel; plugin records distinguish
 				// a defined empty channel from an absent one.
 				const reading = answer.dismissed ? null : readingThinkingEntry(key, answer.readingThinking || undefined, answer.images?.readingThinking);
-				return entry(<AnsweredCard answer={answer} input={part.input} toolCallId={part.toolCallId} toolName={part.type.slice(5)} />, "block", reading);
+				return entry(<AnsweredCard stateKey={String(key)} answer={answer} input={part.input} toolCallId={part.toolCallId} toolName={part.type.slice(5)} />, "block", reading);
 			}
 			default: {
 				const kind = part.type.startsWith("tool-") ? transcriptToolVisibility(part) : null;
@@ -1900,7 +1906,7 @@ export function Chat({
 		const side = sideEntries.get(m.id);
 		const entries: TranscriptEntry[] = [];
 		if (teach === -1) entries.push({ key: "teach", kind: "cut", node: <PhaseDivider phase="teach" /> });
-		let thoughts: { key: string | number; text: string; streaming: boolean }[] = [];
+		let thoughts: { key: string | number; partIndex: number; text: string; streaming: boolean }[] = [];
 		let anchors: TranscriptEntry[] = [];
 		let sourceId: string | undefined;
 		let thoughtFromThisTurn = false;
@@ -1912,13 +1918,13 @@ export function Chat({
 			// history. Only the arriving segment uses streaming Markdown.
 			const working = thoughts.some(({ streaming }) => streaming) || (atTail && liveTail && thoughtFromThisTurn);
 			if (segments.length || working) entries.push({
-				key: `thought:${thoughts[0]!.key}`, kind: segments.length ? "work" : "transient",
-				node: <Reasoning isStreaming={working}>
+				key: `thought:${thoughts[0]!.key}`, partIndex: thoughts[0]!.partIndex, kind: segments.length ? "work" : "transient",
+				node: <Reasoning stateKey={String(thoughts[0]!.key)} isStreaming={working}>
 					<ReasoningTrigger />
 					<ReasoningContent>{segments}</ReasoningContent>
 				</Reasoning>,
 			});
-			entries.push(...anchors);
+			entries.push(...anchors.map(anchor => ({ ...anchor, partIndex: thoughts[0]!.partIndex })));
 			thoughts = [];
 			anchors = [];
 			thoughtFromThisTurn = false;
@@ -1932,14 +1938,14 @@ export function Chat({
 		};
 
 		let segmentStart = 0;
-		const attachSide = (segment: string) => {
+		const attachSide = (segment: string, partIndex: number) => {
 			const visible = entries.slice(segmentStart);
 			const host = visible.findLast(entry => entry.kind === "prose") ?? visible.findLast(entry => entry.kind === "block");
 			const action = renderSideAction(segment);
 			if (host) host.actions = action;
 			// A pending question may have no prose or card in the transcript.
 			// Keep its action at its own anchor, not on the previous segment.
-			else entries.push({ key: `side:${segment}`, kind: "attached", node: <div className="relative" data-transcript-anchor="">
+			else entries.push({ key: `side:${segment}`, partIndex, kind: "attached", node: <div className="relative" data-transcript-anchor="">
 				<TranscriptEntryActions atAnchor>{action}</TranscriptEntryActions>
 			</div> });
 			segmentStart = entries.length;
@@ -1952,17 +1958,17 @@ export function Chat({
 				// control and Teaching cut keep their native segment positions.
 				const segment = side?.get(pi);
 				if (segment || teach === pi) flushThinking();
-				if (sourceId && !sourceTextParts.has(sourceId)) add({ key: `anchor:${sourceId}`, kind: "anchor", node: <span id={messageAnchorId(sourceId)} data-transcript-anchor="" /> });
-				if (segment) attachSide(segment);
-				if (teach === pi) add({ key: "teach", kind: "cut", node: <PhaseDivider phase="teach" /> });
+				if (sourceId && !sourceTextParts.has(sourceId)) add({ key: `anchor:${sourceId}`, partIndex: pi, sourceId, kind: "anchor", node: <span id={messageAnchorId(sourceId)} data-transcript-anchor="" /> });
+				if (segment) attachSide(segment, pi);
+				if (teach === pi) add({ key: "teach", partIndex: pi, kind: "cut", node: <PhaseDivider phase="teach" /> });
 				continue;
 			}
 			if (part.type === "reasoning") {
 				// A jump to a later step inside a collapsed run lands at its
 				// disclosure, not at an invisible target inside the content.
-				entries.push(...anchors);
+				entries.push(...anchors.map(anchor => ({ ...anchor, partIndex: thoughts[0]?.partIndex ?? pi })));
 				anchors = [];
-				thoughts.push({ key: part.id ?? pi, text: part.text ?? "", streaming: part.id !== undefined && part.id === activeMarkdownPartId });
+				thoughts.push({ key: part.id ?? pi, partIndex: pi, text: part.text ?? "", streaming: part.id !== undefined && part.id === activeMarkdownPartId });
 				thoughtFromThisTurn ||= sourceId !== undefined && !canonicalSourceIds.has(sourceId);
 				continue;
 			}
@@ -1973,17 +1979,17 @@ export function Chat({
 				toolOccurrences.set(call, occurrence + 1);
 				key = `${call}:${occurrence}`;
 			}
-			for (const entry of renderAssistantPart(part, key)) add(entry);
+			for (const entry of renderAssistantPart(part, key)) add({ ...entry, partIndex: pi });
 		}
 		flushThinking(true);
 		const tailSegment = side?.get(m.parts.length);
-		if (tailSegment) attachSide(tailSegment);
+		if (tailSegment) attachSide(tailSegment, Math.max(0, m.parts.length - 1));
 		return entries;
 	};
 
 	const renderTranscriptMessage = (m: LhViewMessage, mi: number): TranscriptGroup => {
 		const key = m.id || `m-${mi}`; // Legacy transcripts may have empty IDs.
-		const older = mi < newestTurnFrom ? "" : undefined;
+
 		if (m.role !== "user") {
 			// Teaching first begins at the node-tagged quiz's provider step,
 			// not above the earlier PlanBlock if both are in the same group.
@@ -1991,8 +1997,7 @@ export function Chat({
 				? teachStepIndex(m.parts) : null;
 			return {
 				key, actionRail: m.role === "assistant", entries: renderAssistantEntries(m, teach, status === "streaming" && mi === messages.length - 1),
-				wrap: (nodes, visible) => <Message from="assistant" className="lh-transcript-flow lh-transcript-assistant" data-transcript-row={visible ? "" : undefined}
-					data-older-transcript-row={visible ? older : undefined} data-transcript-anchor={visible ? undefined : ""}>
+				wrap: (nodes, visible) => <Message from="assistant" className="lh-transcript-flow lh-transcript-assistant" data-transcript-anchor={visible ? undefined : ""}>
 					<MessageContent className={`lh-transcript-flow w-full${visible ? "" : " overflow-visible"}`} data-transcript-anchor={visible ? undefined : ""}>{nodes}</MessageContent>
 				</Message>,
 			};
@@ -2028,7 +2033,7 @@ export function Chat({
 			}) };
 		}
 		// Preserve the learner's rail and literal text, not tutor Markdown.
-		return single("learner", <div data-testid="user-message" data-learner-passage="" data-transcript-row="" data-older-transcript-row={older}
+		return single("learner", <div data-testid="user-message" data-learner-passage=""
 			className="w-full border-l-[calc(3ch-14px)] border-muted-foreground/30 bg-card py-1 pl-[14px] pr-4 font-ui text-xs">
 			<div className="font-medium uppercase tracking-wide text-muted-foreground">You</div>
 			<div className="lh-prose whitespace-pre-wrap text-foreground">
@@ -2058,6 +2063,19 @@ export function Chat({
 			{retryable && <Button variant="outline" size="xs" data-testid="retry-failed-turn" onClick={retryFailedTurn}>Retry</Button>}
 		</div>
 	) });
+
+
+	// Lay out the upstream seams once across the whole transcript, then mount
+	// only the visible native-step groups. This keeps cross-row prose rules and
+	// collapsed reasoning intact without rendering history into the DOM.
+	const groups = splitTranscriptGroups(messages.map(renderTranscriptMessage), rows);
+	const preferredSourceRows = new Map<string, string>();
+	for (const group of groups) for (const entry of group.entries) {
+		if (entry.sourceId) preferredSourceRows.set(entry.sourceId, group.key);
+	}
+	const flow = renderTranscriptFlow([...groups, { key: "session-tail:", entries: transcriptTail }]);
+	const renderedRows = new Map(rows.map((row, i) => [row.key, flow[i]]));
+	const renderedTail = flow.at(-1);
 
 	return (
 		<ChatActionsContext.Provider
@@ -2217,14 +2235,15 @@ export function Chat({
 					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 				</TopBar>
 
-				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
+				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} rows={rows} virtualTranscriptRef={virtualTranscriptRef} />
 				<div ref={sessionFindScopeRef} data-page-main-body="" className="lh-chat-session-layout relative flex min-h-0 flex-1">
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
-					<SessionMessageNavigation />
+					<SessionMessageNavigation virtualTranscriptRef={virtualTranscriptRef} />
 					<TranscriptElementReporter onElement={setTranscriptElement} />
 					<ConversationContent className="min-h-full gap-0 p-0" style={dockExitFloor ? { minHeight: `max(100%, ${dockExitFloor}px)` } : undefined}>
 						<div ref={transcriptColumnRef} data-session-find-root="" className={`${COLUMN} lh-transcript-flow flex ${dockExitFloor ? "flex-none" : "flex-1"} flex-col pt-4`}>
-							{renderTranscriptFlow([...messages.map(renderTranscriptMessage), { key: "session-tail:", entries: transcriptTail }])}
+							<VirtualTranscript rows={rows} handleRef={virtualTranscriptRef} preferredSourceRows={preferredSourceRows}>{row => renderedRows.get(row.key)}</VirtualTranscript>
+							{renderedTail}
 						</div>
 
 						{/* The dock's reserved tail (DockOverlay reports its height):
@@ -2241,6 +2260,7 @@ export function Chat({
 				    height morph (typing, a question growing the band, the
 				    fold) and NEVER overlaps the composer. */}
 				<DockOverlay
+					onScrollToBottom={() => { void virtualTranscriptRef.current?.scrollToBottom(); }}
 					statsPortalHostRef={sessionFindScopeRef}
 					viewReader={inputViewReader}
 					viewTargets={surfaceTarget ? { text: textTarget()!, answer: builtinTarget, thinking: thinkingTarget(), pluginQuestion: pluginQuestionTarget(), pluginProblem: pluginProblemTarget() } : undefined}
@@ -2594,6 +2614,7 @@ function TranscriptElementReporter({ onElement }: { onElement: (element: HTMLEle
 
 /** Host-only composition/test seam; never part of the plugin SDK. */
 export function DockOverlay({
+	onScrollToBottom,
 	viewReader, viewTargets, unavailableOccurrence, statsPortalHostRef,
 	pending,
 	onPrepareBuiltin, onBuiltinPendingInput, onPrepareThinking, pendingThinkingInput, onPreparePluginQuestion, preparing, preparationStatus,
@@ -2627,6 +2648,7 @@ export function DockOverlay({
 	queuedSteers,
 }: {
 	viewReader?: SessionInputViewReader;
+	onScrollToBottom?: () => void;
 	viewTargets?: SessionViewTargets;
 	unavailableOccurrence?: import("@/src/core").PluginSubmissionOccurrence;
 	/** The local session body, outside the transcript's clipping container. */
@@ -3289,7 +3311,7 @@ export function DockOverlay({
 					    overlay is none by default. The isAtBottom/scrollToBottom
 					    context still reaches it — DockOverlay is a Conversation
 					    child. */}
-					<ConversationScrollButton className="pointer-events-auto bottom-full mb-2" />
+					<ConversationScrollButton className="pointer-events-auto bottom-full mb-2" {...(onScrollToBottom ? { onClick: onScrollToBottom } : {})} />
 				</div>
 				{/* The plan marginalia (owner, plan-placement round): the bare
 				    diagram in the band's right flank — boundaless, meet-fitted, part

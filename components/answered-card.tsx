@@ -31,7 +31,12 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
 	return null;
 }
 
-type AnsweredCardProps = { answer: QuestionAnswerData; input?: unknown; toolCallId?: string; toolName?: string };
+type AnsweredCardProps = {
+	stateKey?: string;
+	answer: QuestionAnswerData; input?: unknown;
+	toolCallId?: string;
+	toolName?: string;
+};
 
 export function AnsweredCard(props: AnsweredCardProps) {
 	return props.answer.dismissed ? <DismissedNativeQuestionCard {...props} /> : <AnsweredQuestion {...props} />;
@@ -47,7 +52,7 @@ export function AnsweredCard(props: AnsweredCardProps) {
  * client — the card reveals his answer, the committed correct answer, and
  * the explanation, with NO verdict chips (owner ruling 2026-09-27).
  */
-function AnsweredQuestion({ answer: savedAnswer, input, toolCallId }: AnsweredCardProps) {
+function AnsweredQuestion({ answer: savedAnswer, input, stateKey, toolCallId }: AnsweredCardProps) {
 	const answer = answerForPresentation(savedAnswer, input);
 	const optionLetters = answeredOptionLetters(savedAnswer, input);
 
@@ -246,7 +251,7 @@ function AnsweredQuestion({ answer: savedAnswer, input, toolCallId }: AnsweredCa
 				/>
 			)}
 
-			{isQuiz && answer.explanation && <QuestionWhy explanation={answer.explanation} />}
+			{isQuiz && answer.explanation && <QuestionWhy explanation={answer.explanation} stateKey={stateKey} />}
 
 			{/* The explain reveal (owner ruling 2026-09-27): the committed answer
 			    — one field, reasoning included — shown on submit; no verdict,

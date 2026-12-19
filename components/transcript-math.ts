@@ -9,6 +9,7 @@ type RenderKatex = (this: ThisParameterType<Plugin>, options: KatexOptions) => (
 // @streamdown/math supplies a [rehype-katex, options] tuple. Keep its
 // parsing, error recovery and defaults, changing only the output format.
 const [renderKatex, options] = math.rehypePlugin as [RenderKatex, KatexOptions];
+export const transcriptKatexOptions = { ...options, output: "html" } as const;
 
 function hasClass(node: Element, name: string): boolean {
 	const classes = node.properties.className;
@@ -16,7 +17,7 @@ function hasClass(node: Element, name: string): boolean {
 }
 
 const htmlWithSource: Plugin<[], Root> = function () {
-	const render = renderKatex.call(this, { ...options, output: "html" });
+	const render = renderKatex.call(this, transcriptKatexOptions);
 	return (tree, file) => {
 		const sources: { parent: Root | Element; index: number; tex: string }[] = [];
 		const collect = (parent: Root | Element) => {

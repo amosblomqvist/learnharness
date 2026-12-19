@@ -8,6 +8,7 @@ import type { AssistantMessage, ToolResultMessage } from "@earendil-works/pi-ai"
 import { ToolCallCard } from "../components/artifacts/tool-call-card.tsx";
 import { InteractionLayersProvider, useInteractionLayer } from "../components/interaction-layers.tsx";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "../components/session-overlay.tsx";
+import { TranscriptRowState } from "../components/transcript-row-state";
 import { SessionModel } from "../components/session-core.ts";
 import { bindStoredReadContents, storedReadContent, toolResultImages } from "../components/stored-read-images.ts";
 import { newCompactionMarker } from "../src/core/compaction.ts";
@@ -261,6 +262,53 @@ test("only the opened READ trace mounts previews and launches the shared viewer"
 		assert.equal(neighborImage.getAttribute("src"), `data:${gif.mimeType};base64,${gif.data}`);
 		await act(async () => { neighborImage.dispatchEvent(new dom.window.Event("error")); });
 		assert.equal(neighbor.querySelector("img"), null, "failed decode leaves no broken thumbnail control");
+	} finally {
+		await act(async () => root.unmount());
+		restoreDom();
+		for (const [key, descriptor] of previous) {
+			if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+			else Reflect.deleteProperty(globalThis, key);
+		}
+	}
+});
+
+test("a virtual READ row remembers its disclosure without reusing it for a changed path", async () => {
+	const dom = parseHTML("<html><body><div id='root'></div></body></html>");
+	const globals = { window: dom.window, document: dom.document, Element: dom.window.Element, HTMLElement: dom.window.HTMLElement,
+		ResizeObserver: class { observe() {} disconnect() {} }, IS_REACT_ACT_ENVIRONMENT: true };
+	const previous = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+	Object.assign(globalThis, globals);
+	const restoreDom = installModalDom(dom);
+	const root = createRoot(document.getElementById("root")!);
+	const cache = new Map<string, unknown>();
+	const [before] = readParts(viewWithStoredReads([call, result]));
+	const changed = assistant("assistant", block("read1", "read", "replacement.gif"));
+	const [after] = readParts(viewWithStoredReads([changed, { ...result, content: [gif] }]));
+	const selector = '[data-testid="tool-call-card"]';
+	const render = async (part?: LhViewPart) => act(async () => {
+		root.render(<TranscriptRowState.Provider value={cache}>{part && trace(part)}</TranscriptRowState.Provider>);
+	});
+	async function open() {
+		const details = document.querySelector(selector)!;
+		await act(async () => {
+			details.setAttribute("open", "");
+			Object.defineProperty(details, "open", { configurable: true, value: true });
+			details.dispatchEvent(new dom.window.Event("toggle"));
+		});
+	}
+	try {
+		await render(before);
+		assert.equal(document.querySelector(`${selector} img`), null);
+		await open();
+		assert.equal(document.querySelector(`${selector} img`)?.getAttribute("src"), source);
+		await render();
+		assert.equal(document.querySelector(selector), null);
+		await render(before);
+		assert.equal(document.querySelector(`${selector} img`)?.getAttribute("src"), source);
+		await render(after);
+		assert.equal(document.querySelector(`${selector} img`), null);
+		await open();
+		assert.equal(document.querySelector(`${selector} img`)?.getAttribute("src"), `data:${gif.mimeType};base64,${gif.data}`);
 	} finally {
 		await act(async () => root.unmount());
 		restoreDom();

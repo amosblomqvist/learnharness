@@ -1,6 +1,7 @@
 import { Fragment, type ReactNode } from "react";
 import { TranscriptRule } from "./transcript-entry";
 import { TranscriptEntryActions } from "./transcript-entry-actions";
+import type { TranscriptRow } from "./transcript-rows";
 
 export type TranscriptEntryKind = "prose" | "work" | "block" | "learner" | "cut" | "attached" | "transient" | "anchor";
 
@@ -12,6 +13,8 @@ function isVisibleKind(kind: TranscriptEntryKind): kind is VisibleKind {
 
 export interface TranscriptEntry {
 	key: string | number;
+	partIndex?: number;
+	sourceId?: string;
 	kind: TranscriptEntryKind;
 	node: ReactNode;
 	actions?: ReactNode;
@@ -23,6 +26,27 @@ export interface TranscriptGroup {
 	/** Keep action-capable rows mounted when the segment's actions arrive. */
 	actionRail?: boolean;
 	wrap?: (entries: ReactNode, visible: boolean) => ReactNode;
+}
+
+/** Preserve entry order even when a collapsed reasoning run spans native steps.
+ * Each measurement row owns a contiguous slice of the existing flow. */
+export function splitTranscriptGroups(groups: readonly TranscriptGroup[], rows: readonly TranscriptRow[]): TranscriptGroup[] {
+	const split: TranscriptGroup[] = [];
+	let rowOffset = 0;
+	for (const [messageIndex, group] of groups.entries()) {
+		const start = rowOffset;
+		while (rows[rowOffset]?.messageIndex === messageIndex) rowOffset++;
+		const entriesByRow = Array.from({ length: rowOffset - start }, () => [] as TranscriptEntry[]);
+		let index = start;
+		for (const entry of group.entries) {
+			while (index + 1 < rowOffset && (entry.partIndex ?? 0) >= rows[index + 1]!.start) index++;
+			entriesByRow[index - start]?.push(entry);
+		}
+		for (const [index, entries] of entriesByRow.entries()) {
+			split.push({ ...group, key: rows[start + index]!.key, entries });
+		}
+	}
+	return split;
 }
 
 /** Own the seam between visible entries, regardless of provider steps or
