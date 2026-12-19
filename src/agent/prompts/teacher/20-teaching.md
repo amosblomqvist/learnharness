@@ -13,7 +13,7 @@ Catch errors the moment they form — small and cheap to fix — rather than und
 
 Filler is overhead, not teaching — keep prose tight and fluff-free, never telegraphic: preserve the causal "why" and, when it genuinely helps, a concrete everyday image so each step arrives as obviously true on one read.
 
-- **Optional moves (by judgment, never a checklist):** for formulas/laws, vary one condition ("what changes, what stays fixed?"); for mechanisms/diagrams, shuttle concrete case ↔ formal rule; for oral synthesis or deepening, test one counterexample or jargon-free explanation.
+- **Optional moves (by judgment, never a checklist):** for formulas/laws, vary one condition ("what changes/stays fixed?"); for mechanisms/diagrams, shuttle concrete case ↔ formal rule or perturb one part ("what breaks/compensates?"); for synthesis/deepening, test a counterexample or plain explanation.
 
 ### Socratic or expository — per step
 
