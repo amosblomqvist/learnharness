@@ -48,21 +48,23 @@ it("keeps logging to main.log, without an uncaught EPIPE loop, after stdout's re
 	try {
 		const proc = spawn(process.execPath, ["-e", child, mainFile, userData], { stdio: ["ignore", "pipe", "pipe", "ipc"] });
 		const done = once(proc, "close");
-		let stderr = "";
-		let sendError: Error | null = null;
-		proc.stderr.setEncoding("utf8").on("data", (chunk) => { stderr += chunk; });
-		// Start writing only once the parent's read handle is closed.
-		proc.stdout.once("close", () => {
-			if (proc.connected) proc.send("write", (error) => {
-				if (!error) return;
-				sendError = error;
-				proc.kill("SIGKILL");
-			});
-		});
-		proc.stdout.destroy();
 		// A broken implementation can starve the child's event loop.
 		const killer = setTimeout(() => proc.kill("SIGKILL"), 5000);
 		try {
+			const { stdout, stderr: stderrPipe } = proc;
+			assert.ok(stdout && stderrPipe, "logging child needs piped stdout and stderr");
+			let stderr = "";
+			let sendError: Error | null = null;
+			stderrPipe.setEncoding("utf8").on("data", (chunk) => { stderr += chunk; });
+			// Start writing only once the parent's read handle is closed.
+			stdout.once("close", () => {
+				if (proc.connected) proc.send("write", (error) => {
+					if (!error) return;
+					sendError = error;
+					proc.kill("SIGKILL");
+				});
+			});
+			stdout.destroy();
 			const outcome = await done;
 			assert.ifError(sendError);
 			assert.deepEqual(outcome, [0, null], stderr || "logging child did not exit cleanly");
@@ -71,6 +73,8 @@ it("keeps logging to main.log, without an uncaught EPIPE loop, after stdout's re
 			assert.deepEqual(lines.map((line) => line.replace(/^\[[^\]]+\] /, "")), ["first line", "second line"]);
 		} finally {
 			clearTimeout(killer);
+			if (proc.exitCode === null && proc.signalCode === null) proc.kill("SIGKILL");
+			await done.catch(() => {}); // Also own cleanup if pipe setup failed.
 		}
 	} finally {
 		rmSync(userData, { recursive: true, force: true });
