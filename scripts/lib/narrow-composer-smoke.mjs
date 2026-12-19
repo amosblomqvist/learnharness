@@ -4,6 +4,7 @@ import path from "node:path";
 
 const id = "chat_narrow_composer";
 const longId = "chat_narrow_composer_long_id";
+const quizId = "chat_narrow_composer_quiz";
 const model = "claude-sonnet-4-6";
 const longModel = "gemini-3.1-flash-lite-preview";
 const bar = '[data-testid="stats-bar"]';
@@ -48,17 +49,18 @@ async function geometry(page) {
 		const dictate = get("dictation-toggle"), label = dictate.querySelector("span");
 		const model = get("stats-model"), thinking = get("stats-thinking"), stats = get("stats-summary"), meter = get("dictation-meter");
 		const m = box(model), t = box(thinking), d = box(dictate);
+		const lane = dictate.closest(".lh-composer-dictation");
+		const statsCompact = stats && getComputedStyle(stats.querySelector(".lh-composer-stats-compact")).display !== "none";
 		const logWidth = log?.clientWidth;
-		const statsLabel = stats && box(get("stats-cost"));
 		const modelText = model.firstElementChild, thinkingText = thinking.firstElementChild;
 		const stacked = t.y >= m.bottom;
 		const truncated = modelText.scrollWidth > modelText.clientWidth;
 		const labelShown = label && getComputedStyle(label).display !== "none";
-		const stage = !stacked ? "wide" : truncated ? "truncated" : labelShown ? "stacked" : "icon";
+		const stage = truncated ? "truncated" : stacked ? "stacked" : !labelShown ? "icon" : statsCompact ? "stats-ellipsis" : "wide";
 		return { stage, stacked, truncated, labelShown, mic: d, name: dictate.getAttribute("aria-label"), model: m, thinking: t,
 			thinkingClipped: thinkingText.scrollWidth > thinkingText.clientWidth,
 			labelClipped: !!(labelShown && label.scrollWidth > label.clientWidth),
-			stats: stats && box(stats), statsWrap: statsLabel && statsLabel.y >= box(get("stats-context")).bottom,
+			stats: stats && box(stats), statsCompact, lane: box(lane), paintClip: getComputedStyle(lane).clipPath,
 			meter: meter && box(meter), stackHeight: stacked ? t.bottom - m.y : 0,
 			bar: box(bar), baseWidth: bar.closest(".lh-composer-fit")?.clientWidth ?? bar.clientWidth, pane: logWidth,
 			excess: [document.documentElement, log, dock, overlay, bar, meter].filter(Boolean).map(el => el.scrollWidth - el.clientWidth),
@@ -78,21 +80,52 @@ async function stageBoundaries(page) {
 		const model = bar.querySelector('[data-testid="stats-model"]');
 		const thinking = bar.querySelector('[data-testid="stats-thinking"]');
 		const labelOf = model.firstElementChild;
-		const points = [];
+		const stats = bar.querySelector('[data-testid="stats-summary"]');
+		const compact = stats?.querySelector(".lh-composer-stats-compact");
+		const cost = stats?.querySelector('[data-testid="stats-cost"]')?.firstChild;
+		const lane = dictate.closest(".lh-composer-dictation");
+		const start = fit.clientWidth;
+		const end = stats ? 50 : 105;
 		const before = fit.style.width;
-		for (let w = fit.clientWidth; w >= 50; --w) {
-			fit.style.width = `${w}px`;
-			const stacked = thinking.offsetTop > model.offsetTop;
-			const icon = getComputedStyle(label).display === "none";
-			const clipped = labelOf.scrollWidth > labelOf.clientWidth;
-			if ((!stacked && icon) || (!icon && label.scrollWidth > label.clientWidth) || (clipped && Math.abs(dictate.getBoundingClientRect().width - 28) > .5)) {
-				throw Error(`unexpected toolbar fit at ${w}px: stacked=${stacked} icon=${icon} clip=${clipped}`);
+		const originalCost = cost?.nodeValue;
+		const scan = () => {
+			const points = [];
+			for (let w = start; w >= end; --w) {
+				fit.style.width = `${w}px`;
+				const controls = [stats, lane, model, thinking].filter(Boolean).map(node => [node.dataset.testid ?? "Dictate", node.getBoundingClientRect()]);
+				for (const [i, [name, a]] of controls.entries()) for (const [other, b] of controls.slice(i + 1)) {
+					if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > .1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > .1)
+						throw Error(`${w}px: ${name} intersects ${other}`);
+				}
+				const stacked = thinking.offsetTop > model.offsetTop;
+				const icon = getComputedStyle(label).display === "none";
+				const statsCompact = compact && getComputedStyle(compact).display !== "none";
+				const clipped = labelOf.scrollWidth > labelOf.clientWidth;
+				const micWidth = dictate.getBoundingClientRect().width;
+				const thinkingText = thinking.firstElementChild;
+				if ((stacked && !icon) || (stats && icon && !statsCompact) || thinkingText.scrollWidth > thinkingText.clientWidth ||
+					(!icon && (micWidth < 92 || label.scrollWidth > label.clientWidth)) || (clipped && (!stacked || Math.abs(micWidth - 28) > .5))) {
+					throw Error(`${w}px: unexpected fit (stacked=${stacked}, icon=${icon}, model clipped=${clipped}, mic=${micWidth})`);
+				}
+				const stage = clipped ? "truncated" : stacked ? "stacked" : icon ? "icon" : statsCompact ? "stats-ellipsis" : "wide";
+				if (points.at(-1)?.stage !== stage) points.push({ w, stage });
 			}
-			const stage = !stacked ? "wide" : clipped ? "truncated" : icon ? "icon" : "stacked";
-			if (points.at(-1)?.stage !== stage) points.push({ w, stage });
+			return points;
+		};
+		try {
+			const points = scan();
+			if (cost) {
+				cost.nodeValue = "$1234.56 + ChatGPT + Claude + CLI";
+				if (JSON.stringify(scan()) !== JSON.stringify(points)) throw Error("live stats changed toolbar breakpoints");
+				fit.style.width = `${start}px`;
+				const full = stats.querySelector(".lh-composer-stats-full");
+				if (!(full.scrollWidth > full.clientWidth && getComputedStyle(full).textOverflow === "ellipsis")) throw Error("long stats are not ellipsized in place");
+			}
+			return points;
+		} finally {
+			fit.style.width = before;
+			if (cost) cost.nodeValue = originalCost;
 		}
-		fit.style.width = before;
-		return points;
 	});
 }
 
@@ -101,11 +134,12 @@ function usable(g, label) {
 	assert.ok(g.excess.every(n => n === 0), `${label}: sideways overflow ${JSON.stringify(g)}`);
 	assert.ok(g.mic.w >= 27.5 && !g.labelClipped && !g.thinkingClipped, `${label}: clipped controls ${JSON.stringify(g)}`);
 	assert.ok(g.fontLoaded && g.font.includes("JetBrains Mono") && g.rem === "16px", `${label}: real font at default size`);
+	assert.ok((g.stats?.right ?? g.lane.x) <= g.lane.x && g.lane.right <= g.model.x && g.lane.right <= g.thinking.x, `${label}: mic lane is between its neighbors`);
+	assert.equal(g.paintClip, "inset(-24px 0px)", `${label}: mic shadow and focus paint clipped to its horizontal lane`);
 	if (g.stacked) {
 		assert.ok(closeTo(g.model.w, g.thinking.w), `${label}: equal stacked pill widths`);
-		if (!g.meter) assert.ok(closeTo(g.stackHeight, g.mic.h), `${label}: mic matches the stack height`);
-		if (g.stats) assert.ok(g.statsWrap, `${label}: stats wrap in place`);
-		if (g.baseWidth >= 240 && g.stats) assert.ok(g.stats.h <= g.stackHeight + 0.5, `${label}: stats fit the stack height`);
+		if (!g.meter) assert.ok(closeTo(g.stackHeight, g.mic.h) && !g.labelShown, `${label}: icon-only mic matches the stack height`);
+		if (g.stats) assert.ok(g.statsCompact && g.stats.h <= g.stackHeight + 0.5, `${label}: centered stats ellipsis doesn't grow the stack`);
 		if (g.truncated && !g.meter) assert.ok(!g.labelShown && closeTo(g.mic.w, 28), `${label}: model truncates only at the mic minimum`);
 	}
 	if (g.meter) assert.ok(g.meter.w >= 12 && g.meter.h > 0 && g.name === "Stop dictation", `${label}: Stop and meter usable`);
@@ -146,30 +180,47 @@ async function screenshot(page, name) {
 	}
 }
 
-async function recording(page, description, prefix) {
+async function checkMicPaint(page, label) {
+	const cdp = await page.createCDPSession();
+	try {
+		await cdp.send("DOM.enable");
+		await cdp.send("CSS.enable");
+		const { root } = await cdp.send("DOM.getDocument");
+		const { nodeId } = await cdp.send("DOM.querySelector", { nodeId: root.nodeId, selector: mic });
+		await cdp.send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: ["hover", "focus-visible"] });
+		const paint = await page.$eval(mic, button => {
+			const { outlineStyle, outlineWidth, outlineOffset } = getComputedStyle(button);
+			return [outlineStyle, outlineWidth, outlineOffset, getComputedStyle(button.parentElement).clipPath];
+		});
+		assert.deepEqual(paint, ["solid", "1px", "-2px", "inset(-24px 0px)"], `${label}: hover paint is clipped and focus outline remains inside the button`);
+		await cdp.send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: [] });
+	} finally { await cdp.detach(); }
+}
+
+async function recording(page, description) {
 	await page.click(mic);
 	await page.waitForFunction(() => document.querySelector('[data-testid="dictation-meter"]')?.childElementCount > 0);
 	await page.waitForFunction(() => [...document.querySelector('[data-testid="dictation-meter"]').children].some(cell => parseFloat(cell.style.height) > 2));
 	const g = await geometry(page);
 	usable(g, description);
-	if (prefix) await screenshot(page, prefix + "-recording");
 	await page.click(mic);
 	await page.waitForSelector(`${mic}[aria-label="Dictate"]`, { visible: true });
 }
 
-export async function checkNarrowComposer({ browser, base, data, request, child, customModel }) {
+export async function checkNarrowComposer({ browser, base, data, request, child, customModel, quiz }) {
 	const at = new Date().toISOString();
 	const levels = ["off", "minimal", "medium", "high"];
 	const pick = id => ({ model: { provider: "custom", id }, thinkingLevel: "minimal" });
 	const modelEntries = [model, longModel, customModel].map(id => ({ id, name: id, provider: "custom", reasoning: true, input: ["text"], supportedLevels: levels,
 		contextWindow: 200_000, cost: null, maxTokens: null }));
 	const slots = { strong: pick(customModel), cheap: pick(customModel), vision: pick(customModel) };
-	for (const [chat, chosen] of [[id, model], [longId, longModel]]) {
+	for (const [chat, chosen] of [[id, model], [longId, longModel], [quizId, model]]) {
 		const messages = [{ id: "learner", role: "user", content: "Can we compare two small graphs?", timestamp: 1 }, {
 			id: "tutor", role: "assistant", content: [{ type: "text", text: "A triangle has three edges. Each of its three vertices has two neighbours." }],
 			api: "openai-completions", provider: "custom", model: chosen, stopReason: "stop", timestamp: 2,
 			usage: { input: 38_000, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 38_000, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
 		}];
+		if (chat === quizId) messages.push({ ...quiz, model: chosen, timestamp: 3 });
 		await writeFile(path.join(data, "chats", `${chat}.json`), JSON.stringify({ id: chat, title: "Narrow composer controls", createdAt: at, updatedAt: at,
 			settings: pick(chosen), messages }));
 	}
@@ -207,22 +258,34 @@ export async function checkNarrowComposer({ browser, base, data, request, child,
 		return page;
 	};
 	const goto = async (page, route) => {
-		assert.equal((await page.goto(base + route, { waitUntil: "domcontentloaded" }))?.status(), 200);
+		const response = await page.goto(base + route, { waitUntil: "domcontentloaded", timeout: 45_000 })
+			.catch(cause => { throw new Error(`Could not load composer fixture ${route}`, { cause }); });
+		assert.equal(response?.status(), 200, route);
 		await page.waitForSelector(mic, { visible: true });
 		await page.addStyleTag({ content: "nextjs-portal { display: none; }" });
 		await page.evaluate(() => document.fonts.ready.then(() => undefined));
 	};
 	const openSession = (page, session = id) => goto(page, `/chat/${session}`);
+	const sessionStages = ["wide", "stats-ellipsis", "icon", "stacked", "truncated"];
+	const sweep = async (page, label, expected) => {
+		const points = await stageBoundaries(page);
+		assert.deepEqual(points.map(({ stage }) => stage), expected, label);
+		child.diagnostic(`${label} toolbar breakpoints: ${points.map(({ w, stage }) => `${stage} ${w}px`).join(", ")}`);
+	};
 	const report = (label, g) => child.diagnostic(`${label}: pane ${g.pane}px, toolbar ${g.baseWidth}→${g.bar.w}px × ${g.bar.h.toFixed(1)}px; mic ${g.mic.w.toFixed(1)}px, ${g.stage}`);
 	for (const theme of ["default", "ivory"]) {
 		await request(base, "/api/settings/appearance", "PUT", { theme });
-		const page = await newPage();
+		let page = await newPage();
+		const freshPage = async () => {
+			// A fresh document for each fixture cannot inherit an open
+			// menu, live dock animation, interception or audio worklet.
+			await page.browserContext().close();
+			page = await newPage();
+		};
 		try {
 			await width(page, 1920);
 			await openSession(page);
 			await openPanel(page);
-			// First assert the original bug, so the exact pre-fix page fails
-			// for overflow, not for missing markup or a later interaction.
 			for (const w of [640, 660, 680]) {
 				await width(page, w);
 				await paneState(page, true, true);
@@ -230,22 +293,21 @@ export async function checkNarrowComposer({ browser, base, data, request, child,
 				usable(g, `${theme}/${w} both panels`);
 				report(`${theme}/${w} both panels`, g);
 			}
-			for (const [w, stage] of [[1920, "wide"], [1100, "stacked"], [980, "icon"], [928, "truncated"], [640, "truncated"]]) {
+			for (const [w, stage] of [[1920, "wide"], [1160, "stats-ellipsis"], [1065, "icon"], [928, "stacked"], [640, "truncated"]]) {
 				await width(page, w);
 				const g = await geometry(page);
 				assert.equal(g.stage, stage, JSON.stringify(g));
 				usable(g, `${theme}/${stage}`);
-				if (stage === "wide" || stage === "stacked") assert.ok(g.labelShown && g.name === "Dictate");
-				if (stage === "wide") {
-					const points = await stageBoundaries(page);
-					assert.deepEqual(points.map(({ stage }) => stage), ["wide", "stacked", "icon", "truncated"]);
-					child.diagnostic(`${theme}/${model} toolbar breakpoints: ${points.map(({ w, stage }) => `${stage} ${w}px`).join(", ")}`);
-				}
-				const prefix = `composer-${theme}-session-${w}-${stage}`;
+				assert.equal(g.name, "Dictate");
+				if (stage === "wide") await sweep(page, `${theme}/${model}`, sessionStages);
+				const prefix = `composer-${theme}-session-${stage}`;
 				report(prefix, g);
-				await screenshot(page, prefix);
-				if (theme === "default") await menus(page);
-				if (shots || w === 640) await recording(page, prefix, prefix);
+				if (theme === "default") {
+					await screenshot(page, prefix);
+					await checkMicPaint(page, prefix);
+					await menus(page);
+					await recording(page, prefix);
+				}
 			}
 			assert.deepEqual(await page.$$eval(`${bar} button`, buttons => buttons.map(button => button.dataset.testid)),
 				["stats-summary", "dictation-toggle", "stats-model", "stats-thinking"]);
@@ -256,7 +318,6 @@ export async function checkNarrowComposer({ browser, base, data, request, child,
 			await page.waitForSelector(`${mic}[aria-label="Dictation failed: Microphone permission denied"]`);
 			await page.hover(mic);
 			await page.waitForFunction(() => [...document.querySelectorAll('[role="tooltip"]')].some(node => node.textContent === "Microphone permission denied"));
-			if (shots) await page.screenshot({path: path.join(shots, `composer-${theme}-session-error.png`)});
 			await page.evaluate(() => { window.denyFixtureMic = false; });
 			await recording(page, `${theme}/error recovery`);
 
@@ -274,42 +335,43 @@ export async function checkNarrowComposer({ browser, base, data, request, child,
 					await width(page, w);
 					usable(await geometry(page), `${theme}/${w} sidebar ${left}, companion ${right}`);
 				}
-				if (theme === "default" && !left && right && shots) {
-					// Unlike Electron, an ordinary browser can keep its panel
-					// open here. This is diagnostic, outside the supported floor.
-					await width(page, 320);
-					const g = await geometry(page);
-					report(`unsupported browser 320px with its right panel forced open, excess [${g.excess}]`, g);
-					await width(page, 640);
-				}
 			}
 
-			if (shots) {
+			if (theme === "default") {
+				await freshPage();
 				await width(page, 1440);
 				await openSession(page, longId);
 				await paneState(page, true, false);
-				const points = await stageBoundaries(page);
-				assert.deepEqual(points.map(({ stage }) => stage), ["wide", "stacked", "icon", "truncated"]);
-				child.diagnostic(`${theme}/${longModel} toolbar breakpoints: ${points.map(({ w, stage }) => `${stage} ${w}px`).join(", ")}`);
-				const truncate = points.at(-1).w;
-				for (const frame of [truncate + 8, truncate - 8]) {
-					// Pane = window minus sidebar; dock = pane minus the two
-					// native gutters and the two compact transcript rails.
-					await width(page, frame + 288 + 78);
-					const g = await geometry(page);
-					report(`${theme}/long-id`, g);
-					await screenshot(page, `composer-${theme}-long-id-${g.baseWidth}-${g.stage}`);
-				}
+				await sweep(page, `${theme}/${longModel}`, sessionStages);
+
+				// The pending-question dock must borrow from the same rails as
+				// the idle composer, even while its own shell is adapting.
+				await freshPage();
+				await width(page, 1920, 900);
+				await openSession(page, quizId);
+				const option = '[data-testid="question-dock"] button[role="radio"]';
+				await page.waitForSelector(option, { visible: true });
+				await openPanel(page);
+				await sweep(page, "pending quiz", sessionStages);
+				await width(page, 640, 900);
+				await paneState(page, true, true);
+				await page.waitForSelector(option, { visible: true });
+				const quizGeometry = await geometry(page);
+				assert.equal(quizGeometry.pane, 128);
+				assert.equal(quizGeometry.stage, "truncated");
+				usable(quizGeometry, "pending quiz at 640×900 with both panels");
+				report("pending quiz at 640×900 with both panels", quizGeometry);
 			}
 
 			for (const [surface, route] of [["home", "/"], ["new", "/chat/new"]]) {
+				await freshPage();
 				await width(page, 1100);
 				await goto(page, route);
 				// SSR starts with the sidebar closed. Wait for the saved open
 				// state to finish animating so the dock can't move under a click.
 				await paneState(page, true, false);
-				const samples = surface === "home" ? [["wide", 640], ["stacked", 380], ["icon", 205], ["truncated", 120]]
-					: [["wide", 640], ["stacked", 270], ["icon", 205], ["truncated", 120]];
+				await sweep(page, `${theme}/${surface}`, ["wide", "icon", "stacked", "truncated"]);
+				const samples = [["wide", 640], ["wide", 400], ["icon", 310], ["stacked", 240], ["truncated", 120]];
 				for (const [stage, frame] of samples) {
 					// A constrained draft dock models the available width a
 					// plugin companion can leave without installing test plugins.
@@ -328,9 +390,6 @@ export async function checkNarrowComposer({ browser, base, data, request, child,
 								.catch(cause => { throw new Error(`${theme}/home/${stage} (${frame}px): click did not switch to ${mode}`, { cause }); });
 						}
 					}
-					const prefix = `composer-${theme}-${surface}-${stage}`;
-					await screenshot(page, prefix);
-					if (shots) await recording(page, prefix, prefix);
 				}
 			}
 		} finally { await page.browserContext().close(); }
@@ -342,15 +401,12 @@ export async function checkNarrowComposer({ browser, base, data, request, child,
 		await width(desktop, 1920);
 		await openSession(desktop);
 		if (!await desktop.$(panel)) await openPanel(desktop);
-		for (const zoom of [.75, .9, 1, 1.1, 1.25, 1.5, 1.75, 2]) {
-			const w = Math.round(640 / zoom);
-			await width(desktop, w, Math.round(600 / zoom));
-			await paneState(desktop, false, w >= 560);
+		for (const [w, companion] of [[582, true], [320, false]]) {
+			await width(desktop, w);
+			await paneState(desktop, false, companion);
 			const g = await geometry(desktop);
-			usable(g, `desktop layout at ${zoom}×`);
-			assert.ok(g.pane >= 320 && closeTo(g.baseWidth, g.bar.w), `no rails borrowed at ${zoom}×`);
-			report(`desktop UA, CSS viewport ${w}px for 640px at ${zoom}×`, g);
-			await screenshot(desktop, `composer-desktop-${zoom}x`);
+			usable(g, `desktop CSS viewport ${w}px`);
+			assert.ok(g.pane >= 320 && closeTo(g.baseWidth, g.bar.w), `no rails borrowed at ${w}px`);
 			await menus(desktop);
 		}
 	} finally { await desktop.browserContext().close(); }

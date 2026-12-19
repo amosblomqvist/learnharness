@@ -8,6 +8,7 @@ import { ComposerModelSeed, ModelControl, catalogLimits, composerModelLabel, lon
 import { usePopoverDismiss } from "@/components/popover-dismiss";
 import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
 import { useInteractionLayers } from "@/components/interaction-layers";
+import { Hint } from "@/components/ui/hint";
 
 export function formatContextMeasurement(tokens: number | null, limit: number | null): string {
 	const numerator = tokens === null ? "?" : formatTokens(tokens);
@@ -87,12 +88,27 @@ export function StatsBar({
 	const updateFit = useCallback((modelCells: number, thinkingCells: number) => setFit({ modelCells, thinkingCells }), []);
 	const scope = useId().replace(/[^a-zA-Z0-9-]/g, "");
 	const hasStats = !!(chatId || turns.length);
-	// The single row needs its insets/gaps, both pills and the complete
-	// Dictate label. Budget 16 mono cells for stats, independently of live
-	// context/cost. The only other leading control is the home mode switch
-	// (149px at 16px root). Query the fixed outer width, not the reflowed row.
-	const fitRem = 7.125 + (hasStats ? .75 : 0) + (leadingSlot ? 10.125 : 0);
-	const fitCells = 9 + modelCells + thinkingCells + (hasStats ? 16 : 0);
+	// Query the fixed dock width, not the reflowed row. The row budget is
+	// its padding/gaps, both pills' chrome + borders, and their mono labels
+	// (including the two carets). Then add the mic and stats allowances.
+	const rowRem = 5.875;
+	// A catalog can hydrate a longer thinking label for the same model
+	// than the first-paint record knows. Reserve all built-in spellings so
+	// that never squeezes the mic or moves a breakpoint after paint.
+	const rowCells = modelCells + Math.max(thinkingCells, longestThinkingLabel()) + 2;
+	const labeledMicRem = 2.75; // icon, gap and 12px horizontal padding per side
+	const compactStatsRem = hasStats ? 2 : 0; // 20px button + 12px gap
+	const rule = (rem: number, cells: number, px: number, style: string) =>
+		`@container lh-composer-fit (width < calc(${rem}rem + ${cells}ch + ${px}px)) { [data-lh-composer-layout="${scope}"] { ${style} } }`;
+	const queries = [
+		// The full summary can use at most 20 cells and two separator gaps.
+		hasStats && rule(rowRem + labeledMicRem + 1.5, rowCells + 7 + 20, 6, "--lh-composer-stats: compact"),
+		rule(rowRem + labeledMicRem + compactStatsRem, rowCells + 7, 6, "--lh-composer-mic: icon"),
+		rule(rowRem + 1.75 + compactStatsRem, rowCells, 4, "--lh-composer-layout: stacked"),
+		// Keep the Home switch on the left when wide and above the actions
+		// when compact. Allow for the switch (~149px) and its gap before it moves.
+		leadingSlot && rule(rowRem + labeledMicRem + 10.125, rowCells + 7, 6, "--lh-composer-leading: above"),
+	].filter(Boolean).join("\n");
 	const modelChanged = useCallback((model: string | undefined) => {
 		setSelectedModel(model);
 		onModelChange?.(model);
@@ -124,9 +140,7 @@ export function StatsBar({
 		<div className="lh-composer-fit">
 			{/* A per-instance length (only numbers, no model text) lets the
 			    browser do the first layout and live resize in one CSS pass. */}
-			<style>{`@container lh-composer-fit (width < calc(${fitRem}rem + ${fitCells}ch + 6px)) {
-				[data-lh-composer-layout="${scope}"] { --lh-composer-layout: stacked; }
-			}`}</style>
+			<style>{queries}</style>
 		<div className="lh-composer-layout" data-lh-composer-layout={scope}>
 		<div
 			data-testid="stats-bar"
@@ -149,21 +163,25 @@ export function StatsBar({
 			    exists (turns). Pre-chat renders nothing (see the header). */}
 			{hasStats && (
 			<div ref={barRef} style={{ anchorName }} className="lh-composer-stats">
-				{/* No tooltip — the numbers describe themselves and the popover
-			    speaks on click (owner, subtlety round 2026-09-25). */}
-			<button
-				type="button"
-				onClick={() => setOpen((o) => !o)}
-				aria-expanded={open}
-				data-testid="stats-summary"
-				className="lh-composer-summary flex items-center gap-1.5 tabular-nums transition-colors hover:text-foreground"
-			>
-				<span data-testid="stats-context">
-					{contextLabel}
-				</span>
-				<span aria-hidden>·</span>
-				<span data-testid="stats-cost">{costLabel}</span>
-			</button>
+				<Hint label="Session stats" side="top">
+					<button
+						type="button"
+						onClick={() => setOpen((o) => !o)}
+						aria-expanded={open}
+						data-testid="stats-summary"
+						className="lh-composer-summary tabular-nums transition-colors hover:text-foreground"
+					>
+						<span className="lh-composer-stats-full">
+							<span data-testid="stats-context">{contextLabel}</span>
+							<span aria-hidden className="mx-1.5">·</span>
+							<span data-testid="stats-cost">{costLabel}</span>
+						</span>
+						<span className="lh-composer-stats-compact hidden">
+							<span aria-hidden>…</span>
+							<span className="sr-only">Session stats</span>
+						</span>
+					</button>
+				</Hint>
 				{portal && createPortal(
 					<div
 						ref={panelRef}

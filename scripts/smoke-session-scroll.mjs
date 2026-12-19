@@ -208,7 +208,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 		browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
 			env: childEnv, userDataDir: path.join(home, "browser"), headless: true, args: ["--disable-background-networking", "--disable-sync", "--no-first-run", "--disable-default-apps"] });
 		await t.test("narrow composer controls", async child => {
-			try { await checkNarrowComposer({ browser, base, data, request, child, customModel: model }); }
+			try { await checkNarrowComposer({ browser, base, data, request, child, customModel: model, quiz }); }
 			finally { await request(base, "/api/settings/appearance", "PUT", {}); }
 		});
 		if (process.env.LH_SCROLL_SMOKE_CASE === "narrow-composer") return;

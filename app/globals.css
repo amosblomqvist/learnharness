@@ -263,9 +263,10 @@ body {
 .lh-composer-layout {
 	container-name: lh-composer-layout;
 	--lh-composer-layout: row;
-	/* Tighten gutters/chrome continuously over 105–185px. Releasing
-	   space in discrete steps could bring the Dictate label back as the
-	   pane narrows, particularly with a short model name. */
+	--lh-composer-stats: full;
+	--lh-composer-mic: labeled;
+	--lh-composer-leading: inline;
+	/* Tighten the stacked chrome continuously towards the 105px floor. */
 	--lh-composer-room: clamp(0px, 100cqi - 6.5625rem, 5rem);
 	--lh-composer-tight-gap: calc(0.125rem + var(--lh-composer-room) * 0.05);
 }
@@ -273,6 +274,7 @@ body {
 .lh-composer-actions {
 	display: flex;
 	flex: 1;
+	min-width: 0;
 	align-items: center;
 	gap: 0.75rem;
 }
@@ -280,26 +282,57 @@ body {
 .lh-composer-dictation {
 	container: lh-composer-dictation / inline-size;
 	display: flex;
-	flex: 1 0 calc(1.25rem + 7ch + 2px);
+	flex: 1 0 1.75rem;
 	align-items: center;
+	/* Keep the vertical shadow but clip all horizontal paint at the lane.
+	   Its focus outline is inset so clipping never erases it. Tooltip and
+	   menu content are portaled, not inside this clip. */
+	clip-path: inset(-1.5rem 0);
 }
-
-.lh-composer-stats {
-	min-width: 0;
-	overflow-wrap: anywhere;
+.lh-composer-dictation [data-testid="dictation-toggle"]:focus-visible {
+	outline: 1px solid var(--color-ring);
+	outline-offset: -2px;
 }
+.lh-composer-dictation > button { padding-inline: 0.75rem; }
+/* Error copy remains in the accessible name and hint; the red mic and
+   short label cannot grow the lane. */
+.lh-composer-dictation [data-dictation-error] > svg { color: var(--color-destructive); }
+.lh-composer-dictation .lh-dictate-error { display: none; }
+.lh-composer-dictation .lh-dictate-retry { display: inline; }
 
-.lh-composer-model > button {
+.lh-composer-stats { flex: none; }
+.lh-composer-summary { display: block; }
+.lh-composer-stats-full {
+	display: block;
+	max-width: calc(20ch + 0.75rem);
+	overflow: hidden;
+	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 
-/* An unusually long combined billing label must not grow the single row
-   between turns. The summary remains usable, with all text in its popup. */
-.lh-composer-summary {
-	max-width: 100%;
-	overflow-x: auto;
-	scrollbar-width: none;
-	white-space: nowrap;
+.lh-composer-model { flex: none; }
+.lh-composer-model > button { white-space: nowrap; }
+
+@container lh-composer-layout style(--lh-composer-stats: compact) {
+	.lh-composer-summary {
+		display: grid;
+		width: 1.25rem;
+		height: 1.75rem;
+		place-items: center;
+	}
+	.lh-composer-stats-full { display: none; }
+	.lh-composer-stats-compact { display: block; }
+}
+
+@container lh-composer-layout style(--lh-composer-mic: icon) {
+	.lh-composer-dictation > button { padding-inline: 0; }
+	.lh-dictate-label { display: none; }
+}
+
+@container lh-composer-layout style(--lh-composer-leading: above) {
+	.lh-composer-toolbar { flex-wrap: wrap; }
+	.lh-composer-leading { flex-basis: 100%; }
+	.lh-composer-leading > div { width: fit-content; max-width: 100%; flex-wrap: wrap; }
 }
 
 @container lh-composer-layout style(--lh-composer-layout: stacked) {
@@ -308,43 +341,10 @@ body {
 		padding-inline: calc(var(--lh-composer-room) * 0.075);
 	}
 
-	/* Move the home switch at the same transition, not after the mic
-	   has already given up its label. */
-	.lh-composer-toolbar:has(.lh-composer-leading) { flex-wrap: wrap; }
-	.lh-composer-leading { flex-basis: 100%; }
-	.lh-composer-leading > div { width: fit-content; max-width: 100%; flex-wrap: wrap; }
-
-	.lh-composer-stats {
-		flex: 0 0 clamp(1.25rem, 20cqi, 4rem);
-	}
-
-	.lh-composer-summary {
-		/* Two 15.4px labels with chrome and the 6px gap. Long billing
-		   combinations can scroll here or be read in full in the popover. */
-		display: block;
-		width: 100%;
-		max-height: calc(2 * (var(--text-xs) * var(--text-xs--line-height) + 0.5rem + 2px) + 0.375rem);
-		overflow-y: auto;
-		scrollbar-width: auto;
-		text-align: left;
-		white-space: normal;
-	}
-
-	.lh-composer-summary > [aria-hidden] { display: none; }
-	.lh-composer-summary > :not([aria-hidden]) { display: block; }
-
 	.lh-composer-actions {
 		gap: var(--lh-composer-tight-gap);
 		align-items: stretch;
-		min-width: 0;
 	}
-
-	.lh-composer-dictation { flex-basis: 1.75rem; }
-	/* In the stack, error copy stays in the accessible name and hint,
-	   so the visible label keeps its known width. */
-	.lh-composer-dictation [data-dictation-error] > svg { color: var(--color-destructive); }
-	.lh-composer-dictation .lh-dictate-error { display: none; }
-	.lh-composer-dictation .lh-dictate-retry { display: inline; }
 	.lh-composer-dictation > :is(button, [data-testid="dictation-bar"]) {
 		align-self: stretch;
 		height: auto;
@@ -356,6 +356,7 @@ body {
 	}
 
 	.lh-composer-model {
+		flex: 0 1 auto;
 		flex-direction: column;
 		align-items: stretch;
 		/* The mic gets at least 28px. The model may surrender space, but
@@ -382,19 +383,14 @@ body {
    toolbar between 28px rails. Reclaim up to those rails for the toolbar
    alone, only to the 105px needed for stats, mic and the thinking label. */
 @container lh-composer-fit (width < 6.5625rem) {
-	.lh-composer-toolbar {
+	.lh-composer-toolbar:has(.lh-composer-stats) {
 		min-width: 6.5625rem;
 		margin-inline: min(0px, (100% - 6.5625rem) / 2);
 	}
 }
 
 @container lh-composer-fit (width < 10.75rem) {
-	.lh-composer-summary { max-height: none; }
 	.lh-composer-model > button > [aria-hidden] { visibility: hidden; }
-}
-
-@container lh-composer-dictation (width < calc(1.25rem + 7ch + 2px)) {
-	.lh-dictate-label { display: none; }
 }
 
 @container lh-composer-dictation (width < 6rem) {
