@@ -15,6 +15,7 @@ import { Value } from "typebox/value";
 import { repairMathForDisplay, restoreMathEscapes } from "../src/core/math-delims.ts";
 import {
 	parseAskInput,
+	parseProblemInput,
 	parseProbeDoneInput,
 	parseQuizInput,
 	parseExplainInput,
@@ -474,5 +475,39 @@ describe("over-escaped command recovery after shape parsing", () => {
 		const parsed = parseQuizInput({ ...BASE, question: matrix });
 		assert.ok(parsed, "parses");
 		assert.equal(parsed.question, matrix);
+	});
+
+	it("parseProbeDoneInput heals the CR padding mirror on read (the tool-parts law)", () => {
+		const parsed = parseProbeDoneInput({
+			assessment: {
+				strands: [{ strand: "梯度下降\r:更新方向", assessment: "已掌握\r,可继续" }],
+				summary: "从梯度下降\r开始教",
+			},
+		});
+		assert.ok(parsed, "the padded probe record must parse");
+		assert.equal(parsed?.assessment.strands[0]?.strand, "梯度下降:更新方向");
+		assert.equal(parsed?.assessment.strands[0]?.assessment, "已掌握,可继续");
+		assert.equal(parsed?.assessment.summary, "从梯度下降开始教");
+	});
+
+	it("parseProblemInput heals the CR padding mirror on read (the tool-parts law)", () => {
+		const parsed = parseProblemInput({
+			statement: "证明\r:每个收敛序列有界\r",
+			mode: "recall",
+			target: [String.raw`seq\r`],
+			modelSolution: "由单调有界定理。",
+		});
+		assert.ok(parsed, "the padded problem record must parse");
+		assert.equal(parsed?.statement, "证明:每个收敛序列有界");
+		assert.deepEqual(parsed?.target, ["seq"]);
+		const emptyTarget = parseProblemInput({
+			statement: "证明\r:每个收敛序列有界\r",
+			mode: "recall",
+			target: [],
+			modelSolution: "由单调有界定理。",
+		});
+		assert.ok(emptyTarget, "the boundary-normalized empty target must parse on read");
+		assert.equal(emptyTarget?.statement, "证明:每个收敛序列有界");
+		assert.equal(emptyTarget && "target" in emptyTarget, false);
 	});
 });

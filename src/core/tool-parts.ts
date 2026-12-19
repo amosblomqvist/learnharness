@@ -28,8 +28,9 @@
  */
 
 import { Value } from "typebox/value";
-import type { TSchema } from "typebox";
+import type { Static, TSchema } from "typebox";
 import { quizDisplayInputSchema, askInputSchema, askOptionProblems, quizInputProblems, explainInputProblems, explainDisplayInputSchema, type AskToolInput, type QuizToolInput, type ExplainToolInput } from "./question-core.ts";
+import { normalizePracticeProblemTarget, practiceProblemInputSchema } from "./practice-problems.ts";
 import { healEncodedArguments } from "./argument-heal.ts";
 import { probeDoneInputSchema, type ProbeDoneInput } from "./contracts/probe.ts";
 import { readPluginQuestionSnapshot, type PluginQuestionSnapshot } from "./plugin-questions.ts";
@@ -74,9 +75,10 @@ function boundaryParse<T>(schema: TSchema, input: unknown): T | undefined {
  * never have been posed (e.g. `correctAnswer: undefined`, which Convert
  * widens to "") renders as a quiet fallback, not a broken quiz.
  */
-/** Shape parsing never repairs authored text. The dock builds its answer
- * data from this source copy; recovery belongs exclusively to presentation
- * (ToolContentResponse), never option identities, grading, or snapshots. */
+/** Shape parsing never repairs authored text beyond the mechanical
+ * CR-padding hygiene in healEncodedArguments. The dock builds its answer
+ * data from this source copy; presentation-only recovery (ToolContentResponse)
+ * owns math escapes, never option identities, grading, or snapshots. */
 export function parseQuizInput(input: unknown): QuizToolInput | undefined {
 	// quizDisplayInputSchema (question-core, owner 2026-10-03): base + the
 	// OPTIONAL `type` — new teach-phase records carry predict|check and the
@@ -134,5 +136,19 @@ export function parseQuestionInput(tool: string, input: unknown): QuizToolInput 
 
 /** probe_done parse — the core-owned schema the tool itself declares. */
 export function parseProbeDoneInput(input: unknown): ProbeDoneInput | undefined {
-	return boundaryParse<ProbeDoneInput>(probeDoneInputSchema, input);
+	// The display mirror of the boundary heal (the tool-parts law): the
+	// assessment is free-form model prose and the record keeps RAW
+	// arguments, so CR padding heals here like its quiz/ask/explain siblings.
+	return boundaryParse<ProbeDoneInput>(probeDoneInputSchema, healEncodedArguments(input, probeDoneInputSchema));
+}
+
+/** Practice problem parse for DISPLAY: the pose statement is learner-facing
+ * model prose and the record keeps RAW arguments, so CR padding heals here
+ * like its question siblings (the tool-parts law). The boundary schema
+ * doubles as the display schema — anything that passed the practice
+ * boundary parses here. */
+type ProblemInput = Static<typeof practiceProblemInputSchema>;
+export function parseProblemInput(input: unknown): ProblemInput | undefined {
+	const healed = healEncodedArguments(input, practiceProblemInputSchema);
+	return boundaryParse<ProblemInput>(practiceProblemInputSchema, normalizePracticeProblemTarget(healed));
 }
