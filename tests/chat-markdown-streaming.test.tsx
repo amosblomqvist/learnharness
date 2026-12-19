@@ -79,6 +79,30 @@ test("the real transcript repairs only the arriving Markdown part, and finishes 
 	});
 });
 
+test("the open side question follows the last streamed passage in its own transcript", async () => {
+	const first = { ...fauxAssistantMessage("Opening line."), id: "opening" };
+	await withStreamingTranscript([first], async (document, emit) => {
+		const entry = () => document.querySelector<HTMLElement>('[data-session-find-root] [data-side-segment-id="opening"]')!;
+		const before = entry();
+		await act(async () => { before.click(); });
+		const popover = document.querySelector<HTMLElement>('[data-testid="side-thread-popover"]')!;
+		const input = popover.querySelector('[data-testid="side-thread-input"]')!;
+		const left = popover.style.left;
+		// A retained page can have a button with the same segment ID.
+		const other = before.cloneNode(true) as HTMLElement;
+		other.getBoundingClientRect = () => ({ ...before.getBoundingClientRect(), left: 740, right: 764 });
+		document.body.prepend(other);
+
+		const message = { ...fauxAssistantMessage([fauxText("Another line."), fauxToolCall("send_to_user", { message: "Last line." }, { id: "send" })]), id: "continued" };
+		await emit({ type: "message_start", message });
+		assert.equal(before.isConnected, false);
+		assert.equal(entry().closest(".lh-transcript-action-entry")?.querySelector("[data-source-message-id]"), sourceElements(document, "continued").at(-1));
+		assert.equal(document.querySelectorAll("[data-session-find-root] [data-side-segment-id]").length, 1);
+		assert.equal(popover.style.left, left, "not the detached-element fallback or a different page");
+		assert.equal(document.activeElement, input);
+	});
+});
+
 const toolStep = (toolName: string) => ({
 	...fauxAssistantMessage([fauxToolCall(toolName, {}, { id: `call-${toolName}` })], { stopReason: "toolUse" }), id: `step-${toolName}`,
 });

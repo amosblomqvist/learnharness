@@ -106,6 +106,14 @@ export function sideSegmentId(messages: readonly LhMessage[], sourceMessageId?: 
  * one at the group's end. The final entry is keyed by parts.length. */
 export function sideEntryPoints(messages: readonly LhMessage[], view: readonly LhViewMessage[]): ReadonlyMap<string, ReadonlyMap<number, string>> {
 	const { byMessage } = scanSideSegments(messages);
+	// Compaction may split one segment across display groups. Retain its
+	// last visible boundary; the renderer still chooses the host and rail.
+	let previous: { segment: string; entries: Map<number, string>; index: number } | undefined;
+	const record = (entries: Map<number, string>, index: number, segment: string) => {
+		if (previous?.segment === segment) previous.entries.delete(previous.index);
+		entries.set(index, segment);
+		previous = { segment, entries, index };
+	};
 	const forParts = (parts: readonly LhViewPart[]) => {
 		const entries = new Map<number, string>();
 		let source: string | null = null;
@@ -114,14 +122,14 @@ export function sideEntryPoints(messages: readonly LhMessage[], view: readonly L
 			if (part.type === "step-start") {
 				const next = byMessage.get(part.sourceMessageId ?? "") ?? null;
 				if (next !== source) {
-					if (source && visible && !source.startsWith("c_")) entries.set(index, source);
+					if (source && visible && !source.startsWith("c_")) record(entries, index, source);
 					source = next; visible = false;
 				}
 			}
 			visible ||= (part.type === "text" && !!part.text?.trim()) || !!part.pluginQuestion || !!part.pluginProblem || part.type === "tool-problem" ||
 				(part.type.startsWith("tool-") && (QUESTION_TOOLS as readonly string[]).includes(part.type.slice(5)));
 		}
-		if (source && visible && !source.startsWith("c_")) entries.set(parts.length, source);
+		if (source && visible && !source.startsWith("c_")) record(entries, parts.length, source);
 		return entries;
 	};
 	return new Map(view.filter((message) => message.role === "assistant").map((message) => [message.id, forParts(message.parts)]));

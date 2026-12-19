@@ -104,6 +104,23 @@ const sideInput = () => document.querySelector<HTMLTextAreaElement>('[data-testi
 const nativeRoot = () => findCurrentSurfaceBoundary(document)?.rightPanel?.getSnapshot().entries.find(entry => entry.id === NATIVE_SIDE_PANEL)?.root;
 const mainInput = () => document.querySelector<HTMLElement>('[data-file-path-input]')!;
 
+test("side-question buttons follow the matching passage, outside selectable tutor text", async () => {
+	const f = await fixture();
+	try {
+		const buttons = [...document.querySelectorAll<HTMLButtonElement>('[data-testid="side-conversation-button"]')];
+		assert.deepEqual(buttons.map(b => b.dataset.sideSegmentId), ["earlier", "current"]);
+		assert.deepEqual(buttons.map(b => b.getAttribute("aria-label")), ["Open side conversation", "Ask a side question"]);
+		assert.deepEqual(buttons.map(b => b.querySelector("svg")?.getAttribute("fill-opacity")), ["0.12", "0"]);
+		for (const button of buttons) {
+			assert.equal(button.dataset.variant, "ghost");
+			assert.ok(button.closest(".lh-transcript-action-rail"), "use the native rail and its overflow handling");
+			assert.equal(button.closest("[data-source-message-id]"), null);
+			const entry = button.closest(".lh-transcript-action-entry");
+			assert.equal(entry?.querySelector("[data-source-message-id]")?.getAttribute("data-source-message-id"), button.dataset.sideSegmentId);
+		}
+	} finally { await f.close(); }
+});
+
 test("actual Chat restores a hidden older native dock beside a registered tab across retained Activity", async () => {
 	const storage = new Map<string, string>();
 	const f = await fixture(storage);

@@ -8,7 +8,24 @@ import { randomHex, serializeCitation, sideSegmentId, type LhMessage, type TextS
 import { useServerEvent, useServerResync } from "./server-events";
 import type { FloatingFrame } from "./floating-window-geometry";
 
-export type SideThreadAnchor = { kind: "range"; range: Range } | { kind: "element"; element: HTMLElement } | { kind: "composer" };
+export type SideThreadAnchor = { kind: "range"; range: Range } | { kind: "element"; element: HTMLElement | null } | { kind: "composer" };
+/** A streamed passage can replace this button. Keep its identity local to
+ * the originating transcript; positioning still belongs to the popover. */
+export function sideEntryAnchor(button: HTMLButtonElement, visibleAnchor: (entry: HTMLButtonElement) => HTMLElement = entry => entry): Extract<SideThreadAnchor, { kind: "element" }> {
+	const transcript = button.closest("[data-session-find-root]");
+	const segment = button.dataset.sideSegmentId;
+	let current: HTMLButtonElement | null = button;
+	return { kind: "element", get element() {
+		if (!segment || !transcript?.isConnected) return null;
+		const isCurrentEntry = (entry: HTMLButtonElement) => entry.dataset.sideSegmentId === segment && entry.closest("[data-session-find-root]") === transcript;
+		if (!current || !isCurrentEntry(current)) {
+			current = [...transcript.querySelectorAll<HTMLButtonElement>("button[data-side-segment-id]")].find(isCurrentEntry) ?? null;
+		}
+		// Resolve the rail's visible button (or overflow trigger) at placement time.
+		return current && visibleAnchor(current);
+	} };
+}
+
 export interface SidePassage { text: string; sourceMessageId: string; selector?: Omit<TextSelector, "text"> }
 export interface SideThreadOpenArgs {
 	anchor: SideThreadAnchor;

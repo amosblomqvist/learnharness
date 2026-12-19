@@ -4,7 +4,7 @@ import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { sideConversationEntries, sideSegmentId, sideEntryPoints, sideChatLessonDocument } from "../src/core/side-chat.ts";
 import { asAgentMessages, endsInDismissal, nativeInputCause, needsContinuation, toLlmMessages, type LhMessage } from "../src/core/native-messages.ts";
 import { projectView } from "../src/core/view.ts";
-import { serializeForSummary } from "../src/core/compaction.ts";
+import { newCompactionMarker, serializeForSummary } from "../src/core/compaction.ts";
 import { sessionMarkdown } from "../src/core/session-markdown.ts";
 import type { SideChatThread } from "../src/core/contracts/chat.ts";
 
@@ -145,6 +145,17 @@ describe("one explanation/check segment", () => {
 		const indices = [...points.keys()]; assert.equal(group.parts[indices[0]!]!.sourceMessageId, "next"); assert.equal(indices[1], group.parts.length);
 		assert.equal(sideSegmentId(messages, "lesson"), "work"); assert.equal(sideSegmentId(messages, "question"), "work"); assert.equal(sideSegmentId(messages, "associated"), "next");
 		assert.deepEqual([...sideEntryPoints([work], projectView([work])).get("work")!.values()], []);
+	});
+	it("keeps just the last visible rail boundary if a compaction divider splits a segment", () => {
+		for (const lastText of ["End", "  "]) {
+			const messages = [teacher("first", "Beginning"), teacher("last", lastText),
+				newCompactionMarker("Summary", { firstKeptMessageId: "last", tokensBefore: 12, at: "2026-11-06T00:00:00Z" })];
+			const view = projectView(messages);
+			const points = sideEntryPoints(messages, view);
+			const host = lastText.trim() ? "last" : "first";
+			assert.deepEqual([...points].flatMap(([group, entries]) => [...entries].map(([index, segment]) => [group, index, segment])),
+				[[host, view.find(message => message.id === host)!.parts.length, "first"]]);
+		}
 	});
 	it("groups assistant steps and source references, but ends on real learner input", () => {
 		const messages = [learner("start", "Teach me"), teacher("lesson", "Explanation"), teacher("check", "Question")];
