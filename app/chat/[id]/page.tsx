@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { Chat } from "@/components/chat";
 import { ComposerModelDisplay } from "@/components/model-picker";
-import { slotsConfigured } from "@/src/core";
+import { packSessionMessages, slotsConfigured } from "@/src/core";
 import { compactionInFlight, firstComposerModel, getChat, isTurnRunning, readDispatchJobStatuses, readSettingsRecord, turnFailure } from "@/src/server";
 
 export const dynamic = "force-dynamic";
@@ -27,10 +27,8 @@ export default async function ChatPage({
 			chatId={chat.id}
 			title={chat.title}
 			kind={chat.kind ?? "teach"}
-			// Wave D: the record IS native agent history — the client view is
-				// derived app-side (core/view.ts projectView; GET serves the same
-				// native messages).
-				initialMessages={chat.messages}
+			// The client restores native history before projecting the lesson.
+			initialMessages={packSessionMessages(chat.messages)}
 			initialJobs={readDispatchJobStatuses(chat.id)}
 			initialError={turnFailure(chat.id)}
 			initialConfigured={slotsConfigured(record?.models)}

@@ -1,5 +1,5 @@
 import { compactionInFlight, deleteChatSession, getChat, isTurnRunning, sessionCoverage, sessionCost, stores, turnFailure, type ChatDeleteMode, pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, type QuestionTypeResolver, getPluginQuestionTypeResolver, getPluginHost, pluginProblemAvailabilityOf, type ProblemTypeResolver, projectNativePoseMessages, sideChats } from "@/src/server";
-import { pendingPluginQuestionOf, activeProblemOf } from "@/src/core";
+import { pendingPluginQuestionOf, activeProblemOf, packSessionMessages, SESSION_VIEW_MEDIA_TYPE } from "@/src/core";
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
 	const { id } = await params;
@@ -39,8 +39,10 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 	// Snapshot bytes have a session-scoped endpoint; do not resend the whole image pool on every poll.
 	const { imageSnapshots: _imageSnapshots, antigravityResume: _nativeSession, ...record } = chat;
 	const projected = { ...record, messages: projectNativePoseMessages(chat), ...(record.sideChats ? { sideChats: sideChats.projectThreads(chat) } : {}) };
+	const sessionView = req.headers.get("Accept") === SESSION_VIEW_MEDIA_TYPE;
 	return Response.json({
 		...projected,
+		messages: sessionView ? packSessionMessages(projected.messages) : projected.messages,
 		pluginQuestionAvailability: pluginQuestionAvailabilityOf(projected, questionResolver),
 		pluginProblemAvailability: pluginProblemAvailabilityOf(projected, problemResolver),
 		pricing: sessionCost(chat),
@@ -49,7 +51,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 		turnError: turnFailure(id),
 		compacting: compactionInFlight(id),
 		coverage: sessionCoverage(id),
-	});
+	}, { headers: { Vary: "Accept", ...(sessionView && { "Content-Type": SESSION_VIEW_MEDIA_TYPE, "Cache-Control": "no-store" }) } });
 }
 
 /**
