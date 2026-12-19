@@ -982,11 +982,14 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 		await t.test("narrow transcript wraps long words and scrolls wide math, code, and tables locally", async () => {
 			const id = "chat_narrow_wrapping";
 			const word = "sampletoken".repeat(32);
-			const table = "| Component | Observed shape | Recorded label | Example | Outcome |\n|---|---|---|---|---|\n| one | elongated horizontal surface | classification column | third observation | contour |";
+			const tableWords = ["thermodynamics", "electrochemistry", "crystallographic", "bioluminescence"];
+			const table = `| First | Second | Third | Fourth |\n|---|---|---|---|\n| ${tableWords.join(" | ")} |`;
 			const label = String.raw`\text{${"a long synthetic diagram label ".repeat(4).trim()}}`;
 			const brace = String.raw`\overbrace{${label}}^{t}`;
+			const findFormula = String.raw`a = \overbrace{\text{findstart ${"sample diagram label ".repeat(6)} findending}}^{n} + b`;
 			const text = [`A sample token:\n\n${word}`, `A small formula ($x+y$), stays with the text.`, `A bare formula $x = ${label} + y$ follows.`,
 				`A formula with punctuation ($w = ${brace} + z$), follows.`, `> [!NOTE]\n> A callout with $r = ${brace} + s$ as an example.`, `$$\nw = ${brace} + z\n$$`,
+				`Find either end of this formula ($${findFormula}$), using Session Find.`,
 				`\`\`\`js\n  const sample = "${word}";\n\`\`\``, table].join("\n\n");
 			const at = new Date().toISOString();
 			const option = `The example $u = ${label} + v$ is long.`;
@@ -1026,15 +1029,42 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 						return false;
 					};
 					const p = start => [...column.querySelectorAll('p')].find(node => node.textContent.startsWith(start));
+					const table = column.querySelector('[data-streamdown="table"]');
+					const tableWordLines = [...table.querySelectorAll('td')].map(cell => {
+						const range = document.createRange();
+						range.selectNodeContents(cell);
+						return range.getClientRects().length;
+					});
 					return { learnerWraps: fits(learner), tutorWraps: fits(tutor), codeScrolls: local(column.querySelector('[data-streamdown="code-block"] code')),
-						tableScrolls: local(column.querySelector('[data-streamdown="table"]')), shortMathScrolls: local(p('A small formula').querySelector('.katex')),
+						tableScrolls: local(table), tableWordLines, shortMathScrolls: local(p('A small formula').querySelector('.katex')),
 						bareMathScrolls: local(p('A bare formula').querySelector('.katex')), wrappedMathScrolls: local(p('A formula with punctuation').querySelector('.katex')),
 						displayMathScrolls: local(column.querySelector('.katex-display .katex')), calloutMathScrolls: local(column.querySelector('[data-testid="md-callout"] .katex')),
 						optionMathScrolls: local(column.querySelector('[data-answered-option-label] .katex')),
 						excess: [document.documentElement, scroller.closest('[role="log"]'), scroller].map(el => el.scrollWidth - el.clientWidth) };
 				}, word);
-				assert.deepEqual(sizes, { learnerWraps: true, tutorWraps: true, codeScrolls: true, tableScrolls: true, shortMathScrolls: false, bareMathScrolls: true,
+				assert.deepEqual(sizes, { learnerWraps: true, tutorWraps: true, codeScrolls: true, tableScrolls: true, tableWordLines: [1, 1, 1, 1], shortMathScrolls: false, bareMathScrolls: true,
 					wrappedMathScrolls: true, displayMathScrolls: true, calloutMathScrolls: true, optionMathScrolls: true, excess: [0, 0, 0] });
+
+				await page.evaluate(() => window.dispatchEvent(new Event('lh:kbd-find')));
+				const find = page.locator('[aria-label="Find in session"]');
+				const ensureVisible = async word => {
+					await find.fill(word);
+					await page.waitForFunction(query => [...(CSS.highlights.get('lh-session-find-active') ?? [])][0]?.toString() === query, { timeout: 5000 }, word);
+					const result = await page.$eval(columnSelector, column => {
+						const range = [...CSS.highlights.get('lh-session-find-active')][0];
+						const local = range.startContainer.parentElement.closest('.lh-nobreak');
+						const box = local.getBoundingClientRect();
+						const rect = range.getBoundingClientRect();
+						return { localX: local.scrollLeft, transcriptX: column.parentElement.parentElement.scrollLeft,
+							visible: rect.left >= box.left - 1 && rect.right <= box.right + 1 };
+					});
+					assert.equal(result.transcriptX, 0, "Find never moves the transcript sideways");
+					assert.ok(result.visible, `the active ${word} highlight is inside the formula's scrollport`);
+					return result.localX;
+				};
+				const far = await ensureVisible('findending');
+				assert.ok(far > 0);
+				assert.ok(await ensureVisible('findstart') < far, "a hit on the other end scrolls the formula back");
 			} finally { await page.close(); }
 		});
 		await t.test("transcript surfaces keep their own space, scroll, and readable quiet ink", async child => {

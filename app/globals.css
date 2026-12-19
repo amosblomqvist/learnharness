@@ -718,6 +718,11 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 	   :where keeps specificity zero — the override wins on layering alone. */
 	font-size: var(--lh-prose-size);
 }
+/* The transcript breaks long prose tokens to protect its outer scroller.
+   A table already has its own scroller: preserve its natural cell widths. */
+.lh-transcript-column [data-streamdown="table"] {
+	overflow-wrap: normal;
+}
 [data-streamdown="table"] :where(th, td) {
 	font-size: inherit;
 }
