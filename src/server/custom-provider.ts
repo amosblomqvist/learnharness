@@ -5,7 +5,7 @@
  * local servers work via a placeholder key resolved at request time.
  */
 
-import { createProvider, type Api, type Model, type Provider } from "@earendil-works/pi-ai";
+import { createProvider, type Api, type Model, type Provider, type ThinkingLevelMap } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { configureProviderSource, piModels } from "../agent/models.ts";
 import { readSettings } from "../store/settings.ts";
@@ -18,6 +18,7 @@ import {
 	CUSTOM_MODEL_DEFAULT_MAX_TOKENS,
 	customProviderUsable,
 	normalizeBaseUrl,
+	parseThinkingLevels,
 	type CustomModel,
 	type CustomModelOverride,
 } from "../core/settings.ts";
@@ -57,6 +58,15 @@ export function customProviderAvailable(): boolean {
 	return piModels().getProvider(CUSTOM_PROVIDER.id) !== undefined;
 }
 
+/** Offer exactly the advertised levels (plus "off", which keeps pi's
+ *  default): each is sent under its own name, every other level is null
+ *  (unsupported). */
+function advertisedLevelMap(levels: NonNullable<CustomModel["thinkingLevels"]>): ThinkingLevelMap {
+	const map: ThinkingLevelMap = { minimal: null, low: null, medium: null, high: null, xhigh: null, max: null };
+	for (const level of levels) if (level !== "off") map[level] = level;
+	return map;
+}
+
 /** Map a discovered model to a pi-ai entry: image→input, reasoning→thinking
  *  levels, context/maxTokens→limits. Resolution ladder (owner, 2026-10-27):
  *  the user's pin wins, then the endpoint's own metadata, then the compiled
@@ -75,10 +85,12 @@ function toPiModel(
 		provider: CUSTOM_PROVIDER.id,
 		baseUrl,
 		// Pin wins; else detected from the endpoint's metadata (see
-		// detectReasoning). true makes pi-ai offer the standard levels and send
-		// reasoning_effort on the wire; no thinkingLevelMap → the default
+		// detectReasoning). true makes pi-ai offer the levels and send
+		// reasoning_effort on the wire: the endpoint's advertised
+		// thinking_levels when it lists any, else the default
 		// off/minimal/low/medium/high set.
 		reasoning: pin?.reasoning ?? Boolean(model.reasoning),
+		...(model.thinkingLevels?.length ? { thinkingLevelMap: advertisedLevelMap(model.thinkingLevels) } : {}),
 		input: model.image ? ["text", "image"] : ["text"],
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 		contextWindow: pin?.context ?? model.context ?? CUSTOM_MODEL_DEFAULT_CONTEXT_WINDOW,
@@ -194,12 +206,15 @@ function detectImage(row: Record<string, unknown>): boolean {
 /** Does a /models row advertise reasoning? Metadata only — no name guessing,
  *  because a false positive sends reasoning_effort an endpoint will reject.
  *  Trusted signals: an explicit boolean (reasoning / supports_reasoning /
- *  thinking) or a reasoning token in the capability/parameter lists servers
- *  publish (vLLM + OpenRouter's supported_parameters, capabilities, tags).
+ *  thinking), at the top level or in a capabilities object (9Router's
+ *  `capabilities: { reasoning: true }`), or a reasoning token in the
+ *  capability/parameter lists servers publish (vLLM + OpenRouter's
+ *  supported_parameters, capabilities, tags).
  *  Absent or unrecognized → false (thinking stays "off"). */
 function detectReasoning(row: Record<string, unknown>): boolean {
+	const capabilities = isRecord(row.capabilities) ? row.capabilities : {};
 	for (const key of ["reasoning", "supports_reasoning", "thinking"] as const) {
-		if (row[key] === true) return true;
+		if (row[key] === true || capabilities[key] === true) return true;
 	}
 	const architecture = isRecord(row.architecture) ? row.architecture : undefined;
 	const candidates = [row.supported_parameters, row.capabilities, row.tags, architecture?.output_modalities];
@@ -229,7 +244,7 @@ const MAX_TOKEN_KEYS = ["max_output_tokens"] as const;
 const META_CONTEXT_KEYS = ["n_ctx"] as const;
 
 /** Pull models from a list response (objects with `id` or bare strings), each
- *  with detected image + token limits. Null if the shape is unrecognized. */
+ *  with detected image, reasoning, thinking levels + token limits. Null if the shape is unrecognized. */
 function extractModels(body: unknown): CustomModel[] | null {
 	const rows = modelRows(body);
 	if (rows === null) return null;
@@ -243,7 +258,10 @@ function extractModels(body: unknown): CustomModel[] | null {
 		if (isRecord(row) && typeof row.id === "string" && row.id.trim()) {
 			const model: CustomModel = { id: row.id };
 			if (detectImage(row)) model.image = true;
-			if (detectReasoning(row)) model.reasoning = true;
+			// A thinking_levels list with a known level is itself a reasoning claim.
+			const thinkingLevels = parseThinkingLevels(row.thinking_levels);
+			if (detectReasoning(row) || thinkingLevels.length) model.reasoning = true;
+			if (thinkingLevels.length) model.thinkingLevels = thinkingLevels;
 			const limit = isRecord(row.limit) ? row.limit : {};
 			const context =
 				firstPositive(row, CONTEXT_KEYS) ??
