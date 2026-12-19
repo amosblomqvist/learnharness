@@ -23,6 +23,7 @@ const EMPTY: PanelSnapshot = { entries: [], active: null, visible: false };
 const regions = new WeakMap<HTMLElement, ReturnType<typeof createRightPanelState>>();
 export const NATIVE_SIDE_PANEL = "native-side-question";
 export const NATIVE_SIDE_PANEL_IDENTITY = [NATIVE_SIDE_PANEL] as const;
+export const NATIVE_FORMULA_PANEL = "native-formula-sheet";
 const entryKey = (entry: RightPanelEntry) => entry.identity ? panelIdentityKey(entry.identity) : `live:${entry.id}`;
 const sameIdentity = (a: PanelIdentity, b: PanelIdentity) => panelIdentityKey(a) === panelIdentityKey(b);
 const emptyLayout: PanelLayout = { entries: [], recent: [], active: null, visible: false };

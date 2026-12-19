@@ -67,6 +67,9 @@ export interface ChatSettings {
 	/** pi thinking level — must be in the chosen model's supported list
 	 *  (getSupportedThinkingLevels; enforced by the settings route). */
 	thinkingLevel?: ThinkingLevel;
+	/** Optional bound official exam formula sheet id (from data/formula-sheets/).
+	 *  When set, activates strict exam formula-sheet mode for this session. */
+	formulaSheetId?: string;
 }
 
 

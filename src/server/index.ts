@@ -31,6 +31,8 @@ export {
 } from "../store/settings.ts";
 export { promptOverrides } from "../store/prompt-overrides.ts";
 export { themeStore } from "../store/themes.ts";
+export { formulaSheetStore } from "../store/formula-sheets.ts";
+export { renderFormulaPdfPages, extractFormulaMarkdownFromImages, mergeFormulaMarkdownWithAi } from "./formula-sheet-extract.ts";
 export { readThemeBoot, type ThemeBoot } from "./theme-boot.ts";
 export { isValidSegmentPath } from "../core/prompt-segments.ts";
 // The canonical segment discovery/resolution lives in the agent layer

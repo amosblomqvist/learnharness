@@ -1,8 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ChatSettings, ModelCatalogEntry, ModelCatalogResponse, ModelsSettings, UserSettings } from "@/src/core";
+import { groupFormulaSheetsByCourse, type ChatSettings, type FormulaSheetSummary, type ModelCatalogEntry, type ModelCatalogResponse, type ModelsSettings, type UserSettings } from "@/src/core";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
+import { FormulaSheetManagerDialog } from "@/components/formula-sheet-manager-dialog";
+import {
+	notifyChatFormulaSheetChanged,
+	OPEN_FORMULA_SHEET_MANAGER_EVENT,
+	requestOpenFormulaSheetPanel,
+	useFormulaSheetsChanged,
+} from "@/components/formula-sheet-signal";
 import { prettyModel } from "@/components/usage-format";
 import { ModelMenuList, ThinkingMenuList } from "@/components/settings/model-menu";
 import { composeSlotModel } from "@/components/settings/agent-section";
@@ -46,7 +53,10 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	// A successful read with no settings is a legacy session; undefined
 	// means no session record is known yet, not permission to inherit Strong.
 	const [session, setSession] = useState<{ settings?: ChatSettings }>();
-	const [open, setOpen] = useState<"model" | "thinking" | null>(null);
+	const [open, setOpen] = useState<"model" | "thinking" | "sheet" | null>(null);
+	const [formulaSheets, setFormulaSheets] = useState<FormulaSheetSummary[]>([]);
+	const [sheetManagerOpen, setSheetManagerOpen] = useState(false);
+	const [sheetManagerInitialId, setSheetManagerInitialId] = useState<string | undefined>();
 	const [error, setError] = useState<string | null>(null);
 	const containerRef = useRef<HTMLDivElement>(null);
 	const interactions = useInteractionLayers();
@@ -77,9 +87,35 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 			});
 	}, [chatId]);
 
+	const readFormulaSheets = useCallback(() => {
+		fetch("/api/formula-sheets", { cache: "no-store" })
+			.then((r) => (r.ok ? r.json() : null))
+			.then((body: { sheets?: FormulaSheetSummary[] } | null) => {
+				if (body?.sheets) setFormulaSheets(body.sheets);
+			})
+			.catch(() => {});
+	}, []);
+
 	useEffect(() => {
 		readRecord();
-	}, [readRecord]);
+		readFormulaSheets();
+	}, [readRecord, readFormulaSheets]);
+
+	useFormulaSheetsChanged(() => {
+		readFormulaSheets();
+	});
+
+	useEffect(() => {
+		const listener = (e: Event) => {
+			const detail = (e as CustomEvent<{ sheetId?: string; chatId?: string }>).detail;
+			if (detail?.chatId && chatId && detail.chatId !== chatId) return;
+			if (detail?.chatId && !chatId) return;
+			setSheetManagerInitialId(detail?.sheetId);
+			setSheetManagerOpen(true);
+		};
+		window.addEventListener(OPEN_FORMULA_SHEET_MANAGER_EVENT, listener);
+		return () => window.removeEventListener(OPEN_FORMULA_SHEET_MANAGER_EVENT, listener);
+	}, [chatId]);
 
 	useSettingsSaved((section) => {
 		if (section === "models") readRecord();
@@ -192,7 +228,9 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 					return;
 				}
 				const stored = (await res.json().catch(() => null)) as { settings?: ChatSettings } | null;
-				setSession({ settings: stored?.settings ?? next });
+				const nextSettings = stored?.settings ?? next;
+				setSession({ settings: nextSettings });
+				if (chatId) notifyChatFormulaSheetChanged(chatId, nextSettings.formulaSheetId);
 				setOpen(null);
 			} catch {
 				setError("Could not reach the server — try again.");
@@ -208,14 +246,30 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	const apply = useCallback(
 		(provider: string, id: string, level: ThinkingLevel | undefined) => {
 			if (chatId) {
-				void saveChat({ model: { provider, id }, thinkingLevel: level });
+				void saveChat({
+					model: { provider, id },
+					thinkingLevel: level,
+					...(session?.settings?.formulaSheetId ? { formulaSheetId: session.settings.formulaSheetId } : {}),
+				});
 			} else {
 				// composeSlotModel's empty-string convention: no level = unset.
 				void save(composeSlotModel(models, "strong", provider, id, level ?? ""));
 			}
 		},
-		[chatId, models, save, saveChat],
+		[chatId, models, save, saveChat, session?.settings?.formulaSheetId],
 	);
+
+	const pickFormulaSheet = (sheetId: string | undefined) => {
+		if (!chatId || !session) return;
+		const nextChat: ChatSettings = {
+			...(session.settings?.model ? { model: session.settings.model } : {}),
+			...(session.settings?.thinkingLevel ? { thinkingLevel: session.settings.thinkingLevel } : {}),
+			...(sheetId ? { formulaSheetId: sheetId } : {}),
+		};
+		void saveChat(nextChat).then(() => {
+			if (sheetId) requestOpenFormulaSheetPanel(chatId, "latex");
+		});
+	};
 
 	// Shortcut seams (keyboard wave A): ⌘K opens the model menu (the
 	// universal command convention); Shift+Tab cycles the thinking level
@@ -264,14 +318,34 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	// Stale-while-revalidate on manual open too (⌘K covers the keyboard
 	// path above): the cached list shows instantly, the fresh federation
 	// swaps in when it lands.
-	const openMenu = (kind: "model" | "thinking") => {
+	const openMenu = (kind: "model" | "thinking" | "sheet") => {
 		setOpen((o) => (o === kind ? null : kind));
 		setError(null);
 		if (kind === "model") refresh();
+		if (kind === "sheet") readFormulaSheets();
 	};
+
+	const boundFormulaSheetId = chatId ? session?.settings?.formulaSheetId : undefined;
+	const boundFormulaSheet = boundFormulaSheetId
+		? formulaSheets.find((s) => s.id === boundFormulaSheetId)
+		: undefined;
 
 	return (
 		<div ref={containerRef} className="relative flex items-center gap-1.5" data-testid="model-control">
+			{chatId && (
+				<Hint
+					label={boundFormulaSheetId ? `Exam sheet: ${boundFormulaSheet?.title ?? boundFormulaSheetId}` : "Bind official exam formula sheet"}
+					side="bottom"
+				>
+					<ModelPickerPill
+						data-testid="stats-formula-sheet"
+						onClick={() => openMenu("sheet")}
+						aria-expanded={open === "sheet"}
+					>
+						{boundFormulaSheetId ? `Sheet: ${(boundFormulaSheet?.title ?? boundFormulaSheetId).slice(0, 14)}` : "Exam sheet"}
+					</ModelPickerPill>
+				</Hint>
+			)}
 			<Hint
 				label={effectiveId ? `${effectiveProvider ? `${effectiveProvider}:` : ""}${effectiveId}` : "Model selector"}
 				action="open-model-picker"
@@ -342,6 +416,99 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 					{error && <div className="mt-1 text-destructive">{error}</div>}
 				</MenuShell>
 			)}
+
+			{open === "sheet" && chatId && (
+				<MenuShell
+					anchorRef={containerRef}
+					testid="formula-sheet-menu" onClose={() => { setOpen(null); return "closed"; }}
+					preferredSide="up"
+					menuClass="flex w-72 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
+				>
+					<div className="flex items-center justify-between px-2 py-1 text-[11px] font-medium text-muted-foreground">
+						<span>Official Exam Formula Sheets</span>
+						{boundFormulaSheetId && (
+							<button
+								type="button"
+								onClick={() => {
+									setOpen(null);
+									requestOpenFormulaSheetPanel(chatId, "latex");
+								}}
+								className="text-primary hover:underline"
+							>
+								Open panel
+							</button>
+						)}
+					</div>
+					{formulaSheets.length === 0 ? (
+						<div className="px-2 py-1.5 text-[11px] text-muted-foreground">
+							No sheets imported yet.
+						</div>
+					) : (
+						<div className="max-h-48 overflow-y-auto space-y-1.5">
+							{groupFormulaSheetsByCourse(formulaSheets).map((group) => (
+								<div key={group.uncategorized ? "__uncat__" : group.course} className="space-y-0.5">
+									<div className="px-2 pt-0.5 text-[10px] font-medium text-muted-foreground/80">
+										{group.uncategorized ? "Uncategorized" : group.course}
+									</div>
+									{group.sheets.map((item) => {
+										const active = boundFormulaSheetId === item.id;
+										return (
+											<button
+												key={item.id}
+												type="button"
+												data-testid={`formula-sheet-${item.id}`}
+												onClick={() => pickFormulaSheet(item.id)}
+												className={`flex w-full items-start justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-muted ${
+													active ? "bg-primary/12 text-card-foreground" : "text-card-foreground"
+												}`}
+											>
+												<span className="flex min-w-0 flex-col">
+													<span className="truncate font-medium">{item.title}</span>
+													<span className="truncate text-[11px] text-muted-foreground">
+														{[`${item.pageCount} img`, item.mustMemorizeCount > 0 ? `${item.mustMemorizeCount} memorize` : null].filter(Boolean).join(" · ")}
+													</span>
+												</span>
+												{active && <span aria-hidden className="pt-0.5 text-primary">✓</span>}
+											</button>
+										);
+									})}
+								</div>
+							))}
+						</div>
+					)}
+					<div className="mt-1 flex items-center gap-1 border-t border-border/60 px-1 pt-1.5">
+						<button
+							type="button"
+							data-testid="formula-sheet-manage"
+							onClick={() => {
+								setOpen(null);
+								setSheetManagerInitialId(boundFormulaSheetId);
+								setSheetManagerOpen(true);
+							}}
+							className="flex-1 rounded-md border border-border/80 px-2 py-1 text-center text-[11px] font-medium text-foreground transition-colors hover:bg-muted"
+						>
+							Manage / Import sheets…
+						</button>
+						{boundFormulaSheetId && (
+							<button
+								type="button"
+								onClick={() => pickFormulaSheet(undefined)}
+								className="rounded-md px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
+							>
+								Unbind
+							</button>
+						)}
+					</div>
+					{error && <div className="mt-1 px-2 text-destructive">{error}</div>}
+				</MenuShell>
+			)}
+			<FormulaSheetManagerDialog
+				open={sheetManagerOpen}
+				onClose={() => setSheetManagerOpen(false)}
+				initialSheetId={sheetManagerInitialId}
+				boundSheetId={boundFormulaSheetId}
+				onBindSheet={chatId ? (id) => pickFormulaSheet(id) : undefined}
+			/>
 		</div>
 	);
 }

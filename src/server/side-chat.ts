@@ -4,7 +4,7 @@
  * is append-only; a live helper never delays the teacher. */
 import { createHash, randomUUID } from "node:crypto";
 import { emit } from "../core/events.ts";
-import type { ChatRecord, SideChatMessage, SideChatThread } from "../core/contracts.ts";
+import { sideChatExamFormulaRule, type ChatRecord, type SideChatMessage, type SideChatThread } from "../core/contracts.ts";
 import type { ChatStore } from "../core/ports.ts";
 import { failedOutputCallIds, newMessageId, userFacingTextOf } from "../core/native-messages.ts";
 import {
@@ -40,7 +40,7 @@ export interface SideChatDeps {
 	engineFor: (record: ChatRecord) => Promise<SideEngine | Response>;
 	/** Pure cached resolution for read projections; never probes a provider. */
 	cachedEngineFor?: (record: ChatRecord) => CachedSideEngine;
-	instructions: () => string;
+	instructions: (record?: ChatRecord) => string;
 	beforeAsk?: (chatId: string) => Promise<void>;
 	/** Host-only offline transport fixture. */
 	runAcp?: RunAcpBinary;
@@ -262,7 +262,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 		const working = input.working?.trim();
 		const workingContext = working ? `Learner's current working (not submitted):\n${working}` : undefined;
 		if (!native && workingContext) turns[turns.length - 1]!.text += `\n\n${workingContext}`;
-		const instructions = deps.instructions();
+		const instructions = deps.instructions(record);
 		const estimatedTokens = Math.ceil((instructions.length + turns.reduce((sum, turn) => sum + turn.text.length, 0)) / 4);
 		// A fresh native task has no session-reported capacity yet; its
 		// catalogue placeholder is not a context measurement.
@@ -428,5 +428,10 @@ async function productionEngineFor(record: ChatRecord): Promise<SideEngine | Res
 interface SideChatGlobal { __lhSideChatService?: SideChatService }
 export const sideChats: SideChatService = ((globalThis as typeof globalThis & SideChatGlobal).__lhSideChatService ??= createSideChatService({
 	chatStore: stores.chatStore, engineFor: productionEngineFor, cachedEngineFor: cachedNativeSideEngine, beforeAsk: awaitCompaction,
-	instructions: () => composeSideChatInstructions(effectiveSettings().agent.prompts),
+	instructions: (record) => {
+		const base = composeSideChatInstructions(effectiveSettings().agent.prompts);
+		const sheetId = record?.settings?.formulaSheetId;
+		const sheet = sheetId ? stores.formulaSheetStore.getSheet(sheetId) : null;
+		return sheet ? `${base}\n\n---\n\n${sideChatExamFormulaRule(sheet)}` : base;
+	},
 }));

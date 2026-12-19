@@ -304,6 +304,7 @@ export interface ChatSettings {
         id: string;
     };
     thinkingLevel?: ThinkingLevel;
+    formulaSheetId?: string;
 }
 ```
 
@@ -313,6 +314,7 @@ export interface ChatSettings {
 - [model.provider](#chatsettings-modelprovider)
 - [model.id](#chatsettings-modelid)
 - [thinkingLevel](#chatsettings-thinkinglevel)
+- [formulaSheetId](#chatsettings-formulasheetid)
 
 ### ChatSettings model
 
@@ -344,6 +346,15 @@ pi thinking level — must be in the chosen model's supported list
 
 ```ts
 thinkingLevel?: ThinkingLevel;
+```
+
+### ChatSettings formulaSheetId
+
+Optional bound official exam formula sheet id (from data/formula-sheets/).
+When set, activates strict exam formula-sheet mode for this session.
+
+```ts
+formulaSheetId?: string;
 ```
 
 ## ChatSummary

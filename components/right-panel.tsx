@@ -10,7 +10,7 @@ import { useInteractionLayers } from "./interaction-layers";
 import { findCurrentSurfaceBoundary, findSurfaceBoundary } from "./plugin-surface-targets";
 import { rootRem } from "./question-layout";
 import { SIDEBAR_AUTOCLOSE, useSidebar } from "./sidebar";
-import { NATIVE_SIDE_PANEL, NATIVE_SIDE_PANEL_IDENTITY, panelChromeMinimum, panelExpansionTarget, panelMinimumFrame, panelWidth, rightPanelState, type RightPanelState } from "./right-panel-state";
+import { NATIVE_FORMULA_PANEL, NATIVE_SIDE_PANEL, NATIVE_SIDE_PANEL_IDENTITY, panelChromeMinimum, panelExpansionTarget, panelMinimumFrame, panelWidth, rightPanelState, type RightPanelState } from "./right-panel-state";
 import { rightPanelLayouts, type PanelIntent } from "./right-panel-layout";
 const INITIAL = { entries: [], active: null, visible: false } as const;
 const NativePanelChrome = createContext(false);
@@ -38,23 +38,27 @@ function desiredWidth(element: HTMLElement, state: RightPanelState | undefined) 
 
 /** Full-height companion, sibling of the entire main column. Native and plugin
  * mounts share geometry; hidden/inactive entries retain actual mounted DOM. */
-export function RightPanelRegion({ regionRef: region, native, nativeThread, nativeRestored, nativeTarget, onNativeClose, onNativeFloat }: {
+export function RightPanelRegion({ regionRef: region, native, nativeThread, nativeRestored, nativeTarget, onNativeClose, onNativeFloat, formulaSheet, formulaSheetTitle, formulaSheetFocusTick, onFormulaSheetClose }: {
 	regionRef: RefObject<HTMLElement | null>; native?: ReactNode;
 	nativeThread?: { threadId: string; segmentId: string }; nativeRestored?: boolean; nativeTarget?: PluginSurfaceTarget;
 	onNativeClose?: () => void; onNativeFloat?: () => void;
+	formulaSheet?: ReactNode; formulaSheetTitle?: string; formulaSheetFocusTick?: number; onFormulaSheetClose?: () => void;
 }) {
 	const interaction = useInteractionLayers();
 	const { requestedOpen: sidebarRequested } = useSidebar();
 	const id = useId();
 	const nativeRoot = useRef<HTMLDivElement>(null);
+	const formulaRoot = useRef<HTMLDivElement>(null);
 	const overlayProbe = useRef<HTMLDivElement>(null);
 	const nativeClose = useRef(onNativeClose); nativeClose.current = onNativeClose;
+	const formulaClose = useRef(onFormulaSheetClose); formulaClose.current = onFormulaSheetClose;
 	const nativeLayout = useRef({ nativeThread, nativeRestored }); nativeLayout.current = { nativeThread, nativeRestored };
 	const attachedNative = useRef<string | undefined>(undefined);
 	const [state, setState] = useState<RightPanelState>();
 	const [geometry, setGeometry] = useState({ width: 352, total: 0, chromeMinimum: 0 });
 	const snapshot = useSyncExternalStore(state?.subscribe ?? subscribeEmpty, state?.getSnapshot ?? empty, empty);
 	const hasNative = native !== undefined && native !== null && native !== false;
+	const hasFormula = formulaSheet !== undefined && formulaSheet !== null && formulaSheet !== false;
 	useLayoutEffect(() => {
 		if (!region.current) return;
 		setState(rightPanelState(region.current, interaction));
@@ -110,6 +114,32 @@ export function RightPanelRegion({ regionRef: region, native, nativeThread, nati
 			state.remove(NATIVE_SIDE_PANEL, findCurrentSurfaceBoundary(root.ownerDocument)?.rightPanel === state);
 		};
 	}, [state, hasNative, nativeTarget]);
+	const formulaTitleRef = useRef(formulaSheetTitle);
+	formulaTitleRef.current = formulaSheetTitle;
+	useLayoutEffect(() => {
+		if (!state || !hasFormula || !formulaRoot.current) return;
+		const root = formulaRoot.current;
+		const entry = {
+			id: NATIVE_FORMULA_PANEL,
+			title: formulaTitleRef.current || "Formula Sheet",
+			root,
+			opener: null,
+			close: () => formulaClose.current?.(),
+		};
+		state.add(entry);
+		return () => {
+			state.remove(NATIVE_FORMULA_PANEL, findCurrentSurfaceBoundary(root.ownerDocument)?.rightPanel === state);
+		};
+	}, [state, hasFormula]);
+	useLayoutEffect(() => {
+		if (!state || !hasFormula) return;
+		state.update(NATIVE_FORMULA_PANEL, formulaSheetTitle || "Formula Sheet");
+	}, [state, hasFormula, formulaSheetTitle]);
+	useLayoutEffect(() => {
+		if (!state || !hasFormula || !formulaSheetFocusTick) return;
+		state.select(NATIVE_FORMULA_PANEL);
+		state.show();
+	}, [state, hasFormula, formulaSheetFocusTick]);
 	// Switching a pinned conversation updates the exact identity data without
 	// replacing its tab or changing the remembered tab order.
 	useLayoutEffect(() => {
@@ -152,6 +182,7 @@ export function RightPanelRegion({ regionRef: region, native, nativeThread, nati
 				{active?.id === NATIVE_SIDE_PANEL && <Button type="button" size="icon-xs" variant="ghost" className="shrink-0" data-right-panel-native-pin="" aria-label="Float side conversation" title="Unpin to float" onClick={onNativeFloat}><PinOff aria-hidden="true" /></Button>}
 			</TopBar></div>}
 			{hasNative && <div ref={nativeRoot} tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 flex-col outline-none" data-right-panel-entry=""><NativePanelChrome.Provider value>{native}</NativePanelChrome.Provider></div>}
+			{hasFormula && <div ref={formulaRoot} tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 flex-col outline-none" data-right-panel-entry=""><NativePanelChrome.Provider value>{formulaSheet}</NativePanelChrome.Provider></div>}
 			<div data-right-panel-mounts="" style={{ display: "contents" }} />
 		</div>
 		{/* Last in DOM: the resize hitbox carves out even the native drag band. */}
