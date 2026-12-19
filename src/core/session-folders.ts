@@ -133,14 +133,14 @@ export function folderAndDescendants(organization: SourceOrganization, id: strin
  * source (session or notes file) with propositions in the graph. */
 export function graphFolderIds(organization: SourceOrganization, graphSourceIds: ReadonlySet<string>): Set<string> {
 	const listed = new Set<string>();
-	const folderIds = new Set(organization.folders.map((f) => f.id));
+	const parents = new Map(organization.folders.map((f) => [f.id, f.parentId]));
 	for (const sourceId of graphSourceIds) {
 		let folder = placementOf(organization, sourceId)?.folderId ?? null;
-		const seen = new Set<string>();
-		while (folder !== null && folderIds.has(folder) && !seen.has(folder)) {
-			seen.add(folder);
+		// An already listed folder's ancestors have been visited too. This
+		// also stops a cycle without a fresh visited set for every source.
+		while (folder !== null && parents.has(folder) && !listed.has(folder)) {
 			listed.add(folder);
-			folder = organization.folders.find((f) => f.id === folder)?.parentId ?? null;
+			folder = parents.get(folder) ?? null;
 		}
 	}
 	return listed;
