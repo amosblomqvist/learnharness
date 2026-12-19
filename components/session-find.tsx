@@ -178,7 +178,7 @@ export function SessionFind({ scopeRef, scrollContextRef, history }: {
 			publishHighlights(ranges, active);
 			if (selectFirst && ranges[active]) {
 				selectFirstRef.current = false;
-				scrollSessionTarget(ranges[active]!, scope, scrollContextRef.current);
+				scrollSessionTarget(ranges[active]!, scope, scrollContextRef.current, { revealMathX: true });
 			}
 			if (renderFrom > 0 && loadMore && !requestedOlder) {
 				// Finish one batch's DOM work before asking React for another.
@@ -218,7 +218,7 @@ export function SessionFind({ scopeRef, scrollContextRef, history }: {
 		identityRef.current = ranges[index] ? sessionRangeIdentity(ranges[index]!) : null;
 		setResult((old) => ({ ...old, index }));
 		publishActiveHighlight(ranges[index]);
-		if (ranges[index] && scopeRef.current) scrollSessionTarget(ranges[index]!, scopeRef.current, scrollContextRef.current);
+		if (ranges[index] && scopeRef.current) scrollSessionTarget(ranges[index]!, scopeRef.current, scrollContextRef.current, { revealMathX: true });
 	};
 
 	if (!open) return null;

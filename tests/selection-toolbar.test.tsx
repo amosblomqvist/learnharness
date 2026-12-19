@@ -9,7 +9,7 @@ import { SelectionToolbarButtons, resolveSelectionButtons } from "../components/
 import { nativeSelectionAction, type SelectionAction } from "../components/selection-action-registry.ts";
 import type { CapturedSelection } from "../components/selection-text.ts";
 
-const capture = { messageId: "m", range: {} as Range, selector: { text: "x", start: 0, end: 1, prefix: "", suffix: "" } } satisfies CapturedSelection;
+const capture = { viewport: {} as Element, messageId: "m", range: {} as Range, selector: { text: "x", start: 0, end: 1, prefix: "", suffix: "" } } satisfies CapturedSelection;
 const action = (over: Partial<Parameters<typeof nativeSelectionAction>[0]> = {}) => nativeSelectionAction({
 	id: "a", name: "A", ariaLabel: "Do A", icon: Quote, visible: () => true, onSelect: () => true, ...over,
 });
