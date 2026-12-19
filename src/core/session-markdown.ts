@@ -160,6 +160,12 @@ function optionBody(answer: SavedAnswer | undefined, kind: QuestionKind, input: 
 	return body;
 }
 
+/** Full exports pass the known position and reuse their lookup. Single-message
+ * callers can omit both without changing which saved result owns the exercise. */
+function hasLearnerPluginResult(ctx: MarkdownContext, result: ToolResultMessage, index = ctx.messages.findIndex(message => message === result)): boolean {
+	return ctx.messages[index] === result && (ctx.hasPluginProblemResult ?? createPluginProblemResultCheck(ctx.messages))(index);
+}
+
 /** One tool result's learner-visible outcome, rendered as body lines. */
 function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext, resultIndex?: number): { heading: string; body: BodyLine[] } {
 	const learnerRecord = ctx?.learnerRecord === true;
@@ -231,7 +237,7 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext, result
 
 	const pluginProblem = readPluginProblemSnapshot((result.details as { pluginProblem?: unknown } | undefined)?.pluginProblem);
 	if (pluginProblem && ctx && (learnerRecord
-		? resultIndex !== undefined && ctx.messages[resultIndex] === result && ctx.hasPluginProblemResult?.(resultIndex)
+		? hasLearnerPluginResult(ctx, result, resultIndex)
 		: pluginProblemById(ctx.messages, pluginProblem.problemId))) {
 		return { heading: "Problem", body: [pluginProblem.input.statement] };
 	}
