@@ -39,7 +39,7 @@ import { AnsweredCard } from "@/components/answered-card";
 import { MalformedQuestion } from "@/components/malformed-question";
 import { SubagentSteerCard } from "@/components/artifacts/steer-card";
 import { ChatSessionComposer } from "@/components/composer";
-import { transcriptSummaryKeepsNativeEnter, useEnterSubmits } from "@/components/enter-submits";
+import { toolPayloadOwnsEnter, transcriptSummaryKeepsNativeEnter, useEnterSubmits } from "@/components/enter-submits";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { dockStateKey } from "@/components/dock-state-key";
 import { clearOpeningPrompt, readOpeningPromptEntry, stashOpeningPrompt, updateOpeningPromptAfterImageRemoval, OPENING_IMAGES_LOST, OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
@@ -3029,7 +3029,7 @@ export function DockOverlay({
 	// dictation FINISHES FIRST (the flush lands in the reading-thinking
 	// field, its live claim — the nothing-gets-lost law), then the check
 	// opens. Typing surfaces, focused buttons, and keyboard-focused
-	// transcript summaries keep their own Enter. The reading-thinking field
+	// transcript summaries and payloads keep their own Enter. The reading-thinking field
 	// opens from inside; a mouse click on a transcript summary does not
 	// take Enter away from the waiting check.
 	useEffect(() => {
@@ -3044,7 +3044,7 @@ export function DockOverlay({
 				t.tagName === "TEXTAREA" ||
 				t.isContentEditable ||
 				t.closest("button") ||
-				transcriptSummaryKeepsNativeEnter(t))
+				transcriptSummaryKeepsNativeEnter(t) || toolPayloadOwnsEnter(t))
 			)
 				return;
 			e.preventDefault();

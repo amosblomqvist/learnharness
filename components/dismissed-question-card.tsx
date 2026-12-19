@@ -2,8 +2,9 @@
 
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { AnsweredOptionRow, ANSWERED_OPTION_LIST } from "@/components/question-option-presentation";
-import { QUESTION_TRANSCRIPT_CARD, QuestionTranscriptPrompt, QuestionWhy } from "@/components/question-transcript-presentation";
+import { QUESTION_NEUTRAL_STATUS_COLOR, QUESTION_TRANSCRIPT_CARD, QuestionTranscriptPrompt, QuestionWhy } from "@/components/question-transcript-presentation";
 import { TranscriptChevron, TranscriptSummary } from "@/components/transcript-entry";
+import { StatusBadge } from "@/components/ui/status-badge";
 import { questionCardLabel } from "@/components/question-dock";
 import {
 	displayedOptionLetter, normalizeOptions, parseAskInput, parseExplainInput, parseQuizInput, questionDisplayOptions,
@@ -22,10 +23,10 @@ export function DismissedQuestionCard({ label, question, details, options, expla
 }) {
 	return (
 		<details data-testid="dismissed-question-card" className={QUESTION_TRANSCRIPT_CARD}>
-			<TranscriptSummary className="px-4 py-3">
+			<TranscriptSummary className="group/dismissed px-4 py-3">
 				<span className="font-medium uppercase tracking-wide">{label}</span>
-				<span>Dismissed</span>
-				<TranscriptChevron />
+				<StatusBadge text="Dismissed" color={QUESTION_NEUTRAL_STATUS_COLOR} />
+				<TranscriptChevron className="ml-auto motion-safe:transition-[color,rotate] group-hover/dismissed:text-foreground group-focus-visible/dismissed:text-foreground" />
 			</TranscriptSummary>
 			<div className="px-4 pb-4 [&>*:last-child]:mb-0">
 				<QuestionTranscriptPrompt question={typeof question === "string" && question.trim() ? question : "Question text unavailable."} details={details} />

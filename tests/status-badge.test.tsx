@@ -91,7 +91,7 @@ function question(kind: QuestionData["kind"] = "quiz"): QuestionData {
 const quizBadges: Array<[string, Parameters<typeof buildAnswer>[1], string | undefined]> = [
 	["correct", { values: ["a"] }, "var(--lh-success)"],
 	["incorrect", { values: ["b"] }, "var(--lh-error)"],
-	["didn't know", { dontKnow: true }, undefined],
+	["Didn't know", { dontKnow: true }, "var(--muted-foreground)"],
 ];
 for (const [label, submission, color] of quizBadges) {
 	it(`AnsweredCard preserves the ${label} badge label and color`, () => {
@@ -108,12 +108,16 @@ for (const kind of ["ask", "explain"] as const) {
 	});
 }
 
-it("AnsweredCard keeps dismissed questions free of verdict badges", () => {
+it("AnsweredCard shows only the neutral Dismissed badge, never a quiz verdict", () => {
 	const answer = { ...buildAnswer(question(), { dontKnow: true }), dismissed: true };
 	const { document } = parseHTML(renderToStaticMarkup(<AnsweredCard answer={answer} />));
 	const card = document.querySelector('details[data-testid="dismissed-question-card"]')!;
-	assert.match(card.querySelector("summary")?.textContent ?? "", /Dismissed/);
-	assert.equal(card.querySelector(badgeSelector), null);
+	const summary = card.querySelector("summary")!;
+	assert.equal(card.querySelectorAll(badgeSelector).length, 1);
+	const badge = summary.querySelector<HTMLElement>(badgeSelector);
+	assert.ok(badge);
+	assertAppearance(badge, "Dismissed", "var(--muted-foreground)");
+	assert.doesNotMatch(summary.textContent ?? "", /Which answer\?/);
 });
 
 function conclude(outcome?: string) {

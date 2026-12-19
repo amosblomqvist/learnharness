@@ -13,6 +13,8 @@
  * What the window listener refuses to touch:
  * - keyboard-focused transcript summaries — Enter opens or closes the
  *   native disclosure; a pointer-clicked summary still leaves Enter to us;
+ * - keyboard-focused tool payloads — a learner navigating a scroll box
+ *   should not reveal or submit a pending question from that box;
  * - typing surfaces (input/textarea/select/contenteditable) — the focused
  *   surface owns its Enter (the dock field, the composer, settings);
  * - focused app dropdowns — Enter opens the menu or activates its choice;
@@ -67,6 +69,10 @@ export function transcriptSummaryKeepsNativeEnter(el: HTMLElement | null): boole
 	return el?.tagName === "SUMMARY" && el.hasAttribute("data-transcript-summary") && hasKeyboardFocus(el);
 }
 
+export function toolPayloadOwnsEnter(el: HTMLElement | null): boolean {
+	return !!el?.hasAttribute("data-tool-payload") && hasKeyboardFocus(el);
+}
+
 /** Mount-scoped: while the dock is mounted (a problem/question is active),
  *  plain Enter submits unless a focused control owns it. */
 export function useEnterSubmits(submit: () => void, scopeRef?: RefObject<HTMLElement | null>): void {
@@ -80,7 +86,7 @@ export function useEnterSubmits(submit: () => void, scopeRef?: RefObject<HTMLEle
 			if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
 			if (isTypingSurface(e) || isFocusedThinSelectKey(e, controller)) return;
 			const target = e.target as HTMLElement | null;
-			if ((target?.tagName === "BUTTON" && buttonKeepsNativeEnter(target)) || transcriptSummaryKeepsNativeEnter(target)) return;
+			if ((target?.tagName === "BUTTON" && buttonKeepsNativeEnter(target)) || transcriptSummaryKeepsNativeEnter(target) || toolPayloadOwnsEnter(target)) return;
 			e.preventDefault();
 			submitRef.current();
 		};

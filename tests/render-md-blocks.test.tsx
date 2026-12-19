@@ -49,7 +49,8 @@ describe("md-blocks — code", () => {
 			"border: 1px solid var(--border)",
 			"background: var(--lh-code-well)",
 		], "share the border and background and define the radius token without applying block geometry");
-		assert.match(css, /(?:^|\n)\[data-streamdown="code-block"\],\s*\.lh-tool-payload\s*\{\s*border-radius: var\(--lh-md-code-radius\);\s*padding: 0\.375rem;\s*\}/, "block geometry stays block-only and unchanged");
+		assert.match(css, /(?:^|\n)\[data-streamdown="code-block"\],\s*\.lh-tool-payload\s*\{\s*border-radius: var\(--lh-md-code-radius\);\s*\}/, "block surfaces keep the shared radius");
+		assert.match(css, /(?:^|\n)\[data-streamdown="code-block"\]\s*\{\s*padding: 0\.375rem;\s*\}/, "fenced code keeps its existing padding");
 	});
 
 	it("code fences delegate to streamdown's CodeBlock with a hover copy corner", () => {
