@@ -8,6 +8,7 @@ import { Sheets, type SessionSheet } from "./state.ts";
 import { appendDrawing } from "./submission.ts";
 import { PEN } from "./icons.ts";
 import { appPalette, recolorReference } from "./theme.ts";
+import { forgetCaptures } from "./recent.ts";
 type SessionAction = Extract<PluginActionContext, { surface: "session" }>;
 interface OpenPad {
   session: SessionSheet;
@@ -152,7 +153,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
         for (const state of sheets.sessions.values()) {
           const draft = state.draft;
           if (draft && draft.palette !== palette.key) backgrounds.set(state,
-            { id: draft.id, ...await recolorReference(draft, ctx, paletteController.signal) });
+            { id: draft.id, ...await recolorReference(draft, ctx, paletteController.signal, state.id) });
         }
         if (disposed || ctx.signal.aborted) return;
         if (palette.key !== appPalette().key) continue;
@@ -184,7 +185,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     paletteController.abort();
     if (open) close(open);
     for (const cleanup of cleanups.splice(0)) cleanup();
-    settings?.dispose(); sheets.dispose(); pageSessions.clear();
+    settings?.dispose(); sheets.dispose(); pageSessions.clear(); forgetCaptures();
   };
   ctx.cleanup(dispose);
   cleanups.push(ctx.onNotification(event => {
