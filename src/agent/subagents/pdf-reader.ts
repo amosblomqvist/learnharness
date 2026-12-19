@@ -148,7 +148,9 @@ async function pdfInfoText(pdfPath: string): Promise<string> {
 async function pdfExtractText(pdfPath: string, pages: string): Promise<string> {
 	const text = await pdfExtract(pdfPath, pages);
 	if (text.length > EXTRACT_CAP) {
-		return `${text.slice(0, EXTRACT_CAP)}\n\n[Output truncated at ${EXTRACT_CAP} chars — narrow the page spec and extract in smaller batches.]`;
+		// A page header with no body under the cap is not a delivered page.
+		const cut = text.slice(0, EXTRACT_CAP).replace(/\n?--- Page \d+ ---\r?\n?$/, "");
+		return `${cut}\n\n[Output truncated at ${EXTRACT_CAP} chars — narrow the page spec and extract in smaller batches.]`;
 	}
 	return text;
 }
