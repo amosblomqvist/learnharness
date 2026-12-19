@@ -49,6 +49,7 @@ export function StatsBar({
 	pricing,
 	dictationSlot,
 	chatId,
+	compactionUnavailableReason,
 	leadingSlot,
 	onModelChange,
 	portalHostRef,
@@ -62,6 +63,7 @@ export function StatsBar({
 	 *  record; absent on the draft surfaces, where it binds the strong
 	 *  slot (the new-session default). */
 	chatId?: string;
+	compactionUnavailableReason?: string;
 	/** The same effective identity the visible model control owns. */
 	onModelChange?: (model: string | undefined) => void;
 	/** In a session, the unclipped page body keeps the panel in the same
@@ -160,6 +162,9 @@ export function StatsBar({
 									{contextLabel}
 								</span>
 							</div>
+							{chatId && (compactionUnavailableReason
+							? <p><code>/compact</code> is unavailable. {compactionUnavailableReason}</p>
+							: <p>Type <code>/compact</code> in the main composer to summarize older context.</p>)}
 							{(selectedModel?.startsWith(`${CLAUDE_CODE_PROVIDER}:`) || selectedModel?.startsWith(`${ANTIGRAVITY_PROVIDER}:`)) && (
 								<p>Window reported by {selectedModel.startsWith(`${ANTIGRAVITY_PROVIDER}:`) ? "Antigravity" : "Claude Code"}{selectedModel.startsWith(`${CLAUDE_CODE_PROVIDER}:`) ? "; may be lower for auto-compaction." : "."}</p>
 							)}

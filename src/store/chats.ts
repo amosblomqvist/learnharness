@@ -12,7 +12,7 @@ import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { PATHS } from "../../config.ts";
 import { emit } from "../core/events.ts";
-import type { ChatStore, ChatWriteOptions } from "../core/ports.ts";
+import type { ChatStore, ChatWriteOptions, SaveMessagesOptions } from "../core/ports.ts";
 import type { ChatRecord, ChatSettings, ChatSummary, ExtractionRunUsage, ImageSnapshot, PlanTree, SideChatThread, TurnUsage } from "../core/contracts.ts";
 import { CURRENT_CHAT_VERSION } from "../core/contracts.ts";
 import { sameAntigravityResume, validAntigravityResume, type AntigravityResumeReference, type StoredChatRecord, type StoredSideChatThread } from "../core/antigravity-resume.ts";
@@ -63,7 +63,7 @@ function publicChat(record: StoredChatWithSideResume): StoredChatRecord {
 	return { ...record, ...(record.sideChats ? { sideChats: record.sideChats.map(publicSide) } : {}) };
 }
 // Ordinary saves keep the Windows in-place fallback even if they carry a
-// resume reference forward. Native input, settlement and reference barriers do not.
+// resume reference forward. Native writes and combined compaction writes do not.
 function writeChat(record: StoredChatWithSideResume, requireAtomic = false): void {
 	writeFileAtomicSync(chatFile(record.id), JSON.stringify({ ...record, version: CURRENT_CHAT_VERSION }, null, "\t"), { allowInPlaceFallback: !requireAtomic });
 }
@@ -236,7 +236,7 @@ function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMe
 /** Persist the full native message list (the record IS the agent state —
  *  Wave B: replay is state.messages = record.messages). SILENT by the
  *  events law — see the SILENCE LAW comment at createChat. */
-function saveMessages(id: string, messages: LhMessage[], options?: ChatWriteOptions): void {
+function saveMessages(id: string, messages: LhMessage[], options?: SaveMessagesOptions): void {
 	const record = getStoredChat(id);
 	if (!record) throw new Error(`Chat not found: ${id}`);
 	// Invalidate a synchronized prefix on rewrite/truncation or compaction.
@@ -256,7 +256,9 @@ function saveMessages(id: string, messages: LhMessage[], options?: ChatWriteOpti
 	}
 	record.messages = messages;
 	record.updatedAt = new Date().toISOString();
-	writeChat(record, options?.nativeSettlement === true);
+	const usage = options?.usage;
+	if (usage && !record.turns?.some((turn) => turn.id === usage.id)) record.turns = [...(record.turns ?? []), usage];
+	writeChat(record, options?.nativeSettlement === true || usage !== undefined);
 }
 
 /** Persist only a verified native reference, never a transcript or prompt.
