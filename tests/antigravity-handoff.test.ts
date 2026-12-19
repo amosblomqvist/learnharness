@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AssistantMessage, ImageContent, ToolResultMessage, UserMessage } from "@earendil-works/pi-ai";
-import { renderAcpHistoryHandoff, selectAcpHistoryHandoff } from "../src/agent/antigravity/handoff.ts";
+import { ACP_HANDOFF_MAX_BYTES, renderAcpHistoryHandoff, selectAcpHistoryHandoff } from "../src/agent/antigravity/handoff.ts";
 import type { LhMarkerMessage } from "../src/core/native-messages.ts";
 
 // Synthetic canonical record. No CLI, provider or local user data is needed.
@@ -125,6 +125,7 @@ test("history keeps newest whole turns within 64 KiB, 256 KiB, or no ceiling", (
 		assert.deepEqual(selected, renderAcpHistoryHandoff(expected));
 		if (maxBytes !== undefined) assert(Buffer.byteLength(JSON.stringify(selected)) <= maxBytes);
 	}
+	assert.equal(ACP_HANDOFF_MAX_BYTES, 256 * 1024);
 	assert.deepEqual(selectAcpHistoryHandoff(history), renderAcpHistoryHandoff([...middle, ...newest]));
 	assert.deepEqual(selectAcpHistoryHandoff([input("tiny old turn"), reply("old answer"), ...middle, ...newest], { maxBytes: 64 * 1024 }), renderAcpHistoryHandoff(newest));
 });

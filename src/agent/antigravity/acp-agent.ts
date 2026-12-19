@@ -9,7 +9,6 @@ import type { Api, AssistantMessage, ImageContent, JsonValue, Model, StopReason,
 import packageMetadata from "../../../package.json" with { type: "json" };
 import { PATHS } from "../../../config.ts";
 import { externalCliEnv } from "../../core/auth-env.ts";
-import { ChatInputError } from "../../core/input-events.ts";
 import { validAntigravityResume, type AntigravityResumeReference } from "../../core/antigravity-resume.ts";
 import { ANTIGRAVITY_TOOL_REQUEST_UNANSWERED } from "../../core/contracts/antigravity.ts";
 import { danglingQuestionOf, nativeAnswerContent, pluginQuestionResultMatches, pluginQuestionCallsOf, toLlmMessages, type LhMessage } from "../../core/native-messages.ts";
@@ -80,14 +79,13 @@ export function buildAcpPromptBlocks(messages: readonly AgentMessage[]): AcpCont
 	return toAcpPromptBlocks(toLlmMessages(messages));
 }
 
-// ACP sends images as separate blocks. The CLI's USER_REQUEST limit applies
-// to the concatenated UTF-8 text, including separators, not image payloads
-// or the model's much larger advertised context window.
-function remainingPromptBytes(blocks: readonly AcpContentBlock[]): number {
-	const bytes = blocks.reduce((sum, block) => sum + (block.type === "text" ? Buffer.byteLength(block.text) : 0), 2 * Math.max(0, blocks.length - 1));
-	if (bytes > ANTIGRAVITY_MAX_PROMPT_BYTES) throw new ChatInputError("This input is too long for a single Antigravity request. Shorten it or split it into smaller parts.");
-	return ANTIGRAVITY_MAX_PROMPT_BYTES - bytes;
+// Budget the text projection, not the RPC JSON or separate image payloads.
+// Conservatively allow two separator bytes at every block boundary.
+function promptTextBytes(blocks: readonly AcpContentBlock[]): number {
+	return blocks.reduce((sum, block) => sum + (block.type === "text" ? Buffer.byteLength(block.text) : 0), 2 * Math.max(0, blocks.length - 1));
 }
+
+const REPLAY_TOO_LARGE = "This lesson's pending input is too large for Antigravity to resume. Switch this lesson to another provider to continue.";
 
 /** Only explicitly identified LearnHarness MCP tools may receive permission. */
 export function isLearnHarnessPermissionRequest(params: Record<string, unknown>, activeTools: readonly { name: string }[]): boolean {
@@ -443,6 +441,8 @@ export interface AcpFrontendOptions {
 	 * historical indices its ordinary model projection already excludes. */
 	historyHandoff?: {
 		inputStart: number;
+		/** Main tutoring host only: budget text when the prompt replays history. */
+		tutoringReplay?: true;
 		omitHistoryIndices?: ReadonlySet<number>;
 		/** Main host's already validated sibling calls and real saved results. */
 		requiredBatch?: { calls: readonly PluginQuestionOccurrence[]; resultMessageIds: readonly string[] };
@@ -638,7 +638,6 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				if (live && (model.id !== live.modelId || level !== live.thinkingLevel)) throw new Error("Antigravity cannot change a model during a running prompt");
 				const blocks = buildAcpPromptBlocks(state.messages.slice(before));
 				if (!hasAcpPromptContent(blocks)) return;
-				remainingPromptBytes(blocks);
 				await acquire();
 				if (!signal.aborted && !appStopped) sendPrompt(blocks);
 			}).catch(() => {}).finally(() => { steeringTask = undefined; scheduleSteer(); });
@@ -646,7 +645,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 		registerSteer(scheduleSteer);
 		try {
 			await emit({ type: "agent_start" });
-			for (const message of input) await append(message);
+			for (const message of [...input, ...drain(steering, base.steeringMode)]) await append(message);
 			const resumeRef = resumeReference ?? (chatId && !opts.invalidateResume ? ephemeralReferences.get(chatId) : undefined);
 			const invalidate = (durableAlreadyInvalidated = false) => {
 				// Durable invalidation must succeed before any native mutation.
@@ -692,7 +691,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				return [...history, ...(legacySideBefore ? [{ type: "text" as const, text: legacySideBefore }] : []), ...cargo, ...(after ? [{ type: "text" as const, text: after }] : [])];
 			};
 			const archive = (start: number) => canonical.slice(start, handoff?.inputStart).filter((_message, index) => !handoff?.omitHistoryIndices?.has(start + index));
-			const handoffBlocks = (history: readonly AgentMessage[], input: readonly AgentMessage[], options: AcpHistoryHandoffOptions = {}): AcpContentBlock[] | undefined => {
+			const replayPrompt = (history: readonly AgentMessage[], input: readonly AgentMessage[], options: AcpHistoryHandoffOptions = {}): AcpContentBlock[] | undefined => {
 				const results = input.filter(message => message.role === "toolResult");
 				const pastCalls = new Set(history.flatMap(message => message.role === "assistant" ? message.content.flatMap(block => block.type === "toolCall" ? [block.id] : []) : []));
 				const batch = handoff?.requiredBatch;
@@ -707,13 +706,15 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					requiredResults.add(message);
 				}
 				if (foundResults.size !== resultIds.size) return;
-				// Reserve current input and side context before choosing whole historical
-				// turns. The selection cap counts serialized JSON, a conservative upper
-				// bound on its text; two bytes still allow an empty history block array.
-				const available = remainingPromptBytes(prompt(input));
-				return selectAcpHistoryHandoff(history, {
+				const bounded = handoff?.tutoringReplay && history.length > 0;
+				// Keep all current input, including previously accepted parked steers.
+				// The history selector counts serialized JSON, an upper bound on the
+				// historical text. Allow its separator or the empty array (`[]`).
+				const available = bounded ? ANTIGRAVITY_MAX_PROMPT_BYTES - promptTextBytes(prompt(input)) : undefined;
+				if (available !== undefined && available < 0) throw new Error(REPLAY_TOO_LARGE);
+				const cargo = selectAcpHistoryHandoff(history, {
 					...options,
-					maxBytes: Math.max(2, available - 2),
+					...(available !== undefined ? { maxBytes: Math.max(2, available - 2) } : {}),
 					requiredResults,
 					requiredToolCallIds: new Set(results.filter(message => pastCalls.has(message.toolCallId)).map(message => message.toolCallId)),
 					requiredToolCallOccurrences: [...(batch?.calls ?? []), ...results.flatMap(message => {
@@ -721,6 +722,15 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 						return occurrence && pastCalls.has(occurrence.toolCallId) ? [occurrence] : [];
 					})],
 				});
+				if (!cargo) {
+					// A bounded switch-back must not fall through to a fresh prompt
+					// that could omit a result required by the verified native prefix.
+					if (bounded) throw new Error("The required Antigravity handoff context does not fit or its pending input is no longer available. Switch this lesson to another provider to continue.");
+					return;
+				}
+				const blocks = prompt(input, cargo);
+				if (bounded && promptTextBytes(blocks) > ANTIGRAVITY_MAX_PROMPT_BYTES) throw new Error(REPLAY_TOO_LARGE);
+				return blocks;
 			};
 			let resumeBlocks: AcpContentBlock[] | undefined;
 			if (resumeOwner && validAntigravityResume(resumeRef, canonical.length) && (!handoff || handoff.inputStart >= resumeRef.messageCount)) {
@@ -750,8 +760,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 							&& !currentInput.some(message => message.role === "assistant")
 							&& synchronizedDelta(prefix, boundary, pending, externalNames)) {
 							const requiredResults = new Set(boundary.filter(message => message.role === "toolResult"));
-							const history = handoffBlocks(archive(prefix.length), currentInput, { applyCompaction: false, requiredResults });
-							if (history) resumeBlocks = prompt(currentInput, history);
+							resumeBlocks = replayPrompt(archive(prefix.length), currentInput, { applyCompaction: false, requiredResults });
 						}
 					}
 				}
@@ -775,12 +784,11 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					const contentIndex = owner.content.findIndex(block => block.type === "toolCall" && block.id === answer.toolCallId && block.name === answer.toolName);
 					preparedInput = { message: owner, contentIndex, arguments: opts.preparedExternalInput };
 				}
-				const cargo = handoffBlocks(history, currentInput, { compactionTail: currentTail, lessonContext: opts.sidePromptContext?.before, ...opts.sidePromptContext?.freshLesson?.(), preparedInput });
-				if (!cargo) throw new Error("The required Antigravity handoff context does not fit or its pending input is no longer available");
-				return prompt(currentInput, cargo);
+				const blocks = replayPrompt(history, currentInput, { compactionTail: currentTail, lessonContext: opts.sidePromptContext?.before, ...opts.sidePromptContext?.freshLesson?.(), preparedInput });
+				if (!blocks) throw new Error("The required Antigravity handoff context does not fit or its pending input is no longer available");
+				return blocks;
 			};
 			let blocks = resumeBlocks ?? freshBlocks();
-			remainingPromptBytes(blocks); // Reject before opening or invalidating a native session.
 			let mutationStarted = false;
 			const openSession = async (target?: AntigravityResumeReference): Promise<LiveAcpChatSession> => {
 				if (chatId && (await retiringSessions.get(chatId) === false || liveChatSessions.has(chatId))) throw new Error("The previous Antigravity process did not stop; its session cannot be safely resumed");
@@ -876,7 +884,6 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				// back. New process, fresh bearer, at most one prompt dispatch.
 				if (!handoff || !(error instanceof NativeResumeUnavailable) || signal.aborted) throw error;
 				blocks = freshBlocks();
-				remainingPromptBytes(blocks);
 				live = await openSession();
 			}
 			if (chatId) liveChatSessions.set(chatId, live);
@@ -1150,14 +1157,10 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 	function start(input: AgentMessage[] = []): Promise<void> {
 		if (active) return Promise.reject(new Error("Agent is already running"));
 		const controller = new AbortController();
-		// Only input already parked before this run belongs to its opening prompt.
-		// New learner steers, including arrivals during startup, have their own
-		// checked batch rather than competing with the opener's replay budget.
-		const opening = [...input, ...drain(steering, base.steeringMode)];
 		const currentRun = { controller, done: Promise.resolve(), steer: () => {} };
 		active = currentRun;
 		errorMessage = undefined;
-		currentRun.done = Promise.resolve().then(() => run(opening, controller.signal, callback => { currentRun.steer = callback; })).finally(() => {
+		currentRun.done = Promise.resolve().then(() => run(input, controller.signal, callback => { currentRun.steer = callback; })).finally(() => {
 			active = undefined;
 			streamingMessage = undefined;
 			pendingToolCalls.clear();
@@ -1173,15 +1176,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				case "subscribe": return (listener: Listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 				case "abort": return () => active?.controller.abort();
 				case "waitForIdle": return () => active?.done ?? Promise.resolve();
-				case "steer": return (message: AgentMessage) => {
-					// Validate the learner's actual projected batch before queueing it:
-					// no durable handoff, stream event or HTTP success for a refusal.
-					if (active && message.role === "user") remainingPromptBytes(buildAcpPromptBlocks(
-						base.steeringMode === "all" ? [...steering, message] : [message],
-					));
-					steering.push(message);
-					active?.steer();
-				};
+				case "steer": return (message: AgentMessage) => { steering.push(message); active?.steer(); };
 				case "followUp": return (message: AgentMessage) => { followUps.push(message); };
 				case "clearSteeringQueue": return () => { steering.length = 0; };
 				case "clearFollowUpQueue": return () => { followUps.length = 0; };

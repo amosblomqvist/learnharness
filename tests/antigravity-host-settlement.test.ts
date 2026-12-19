@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import { Agent } from "@earendil-works/pi-agent-core";
 import { createFauxCore, createProvider, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import type { LhMessage } from "../src/core/native-messages.ts";
@@ -74,6 +75,7 @@ after(() => { process.env.PATH = oldPath; rmSync(scratch, { recursive: true, for
 const { settingsStore } = await import("../src/store/settings.ts");
 const { chatStore } = await import("../src/store/chats.ts");
 const { handleChatInput } = await import("../src/server/chat-handler.ts");
+const { discardChatDeliveries, registerLiveAgent, unregisterLiveAgent } = await import("../src/server/jobs.ts");
 const { clearTurnFailure, runningTurn, turnFailure } = await import("../src/server/turn-runs.ts");
 const { danglingQuestionOf, activeProblemOf, newUserMessage, newAnswerResult, newProblemDismissedMarker, pendingPluginQuestionOf, pluginQuestionCallsOf, PRACTICE_PROBLEM_TOOL } = await import("../src/core/native-messages.ts");
 const { newSideThread, newSideQuestion, sideChatLessonDocument, sideConversationEntries } = await import("../src/core/side-chat.ts");
@@ -84,6 +86,7 @@ const { closeLiveAcpSession } = await import("../src/agent/antigravity/acp-agent
 const { antigravityModels, setAntigravityModels } = await import("../src/agent/antigravity/catalog.ts");
 const { refreshAntigravityCatalog } = await import("../src/server/antigravity-config.ts");
 const { POST: postChat } = await import("../app/api/chat/route.ts");
+const { POST: postSteer } = await import("../app/api/chats/[id]/steer/route.ts");
 const { GET: getChat } = await import("../app/api/chats/[id]/route.ts");
 const { GET: listChats } = await import("../app/api/chats/route.ts");
 const { projectNativePoseMessages } = await import("../src/server/antigravity-pose.ts");
@@ -288,6 +291,61 @@ test("no automatic fresh fallback after a native prompt is dispatched; an explic
    const continued = await continueWithNative(chat.id, { type: "retry" }, failedInput);
    assert.deepEqual(continued.messages.slice(0, failed.messages.length), failed.messages, "the failed attempt remains on disk");
  } finally { await closeLiveAcpSession(chat.id); }
+});
+
+for (const oversized of [false, true]) test(oversized
+ ? "fresh lesson replay refuses an oversized parked steer without consuming it or the saved answer"
+ : "fresh lesson replay delivers the answer and an already accepted parked steer exactly once", { timeout: 20_000 }, async () => {
+ const chat = newSession();
+ const call = fauxToolCall("ask_user_question", { question: "Bound question for parked steer fixture" }, { id: "parked-fixture-call" });
+ const posed = { ...fauxAssistantMessage([call], { stopReason: "toolUse" }), id: "parked-fixture-pose" };
+ const input = { type: "steer", id: "parked-fixture-input", text: "Parked learner steer" + (oversized ? "答".repeat(65_000) : "") };
+ const faux = createFauxCore({});
+ const priorAgent = new Agent({ initialState: { model: faux.getModel() }, streamFn: faux.streamSimple });
+ try {
+   // Model a steer accepted by the previous ordinary run but not delivered
+   // before its stopping question. Only the canonical pose survives that run.
+   registerLiveAgent(chat.id, priorAgent);
+   const ack = await postSteer(new Request("http://localhost/api/chats/fixture/steer", { method: "POST", body: JSON.stringify({ input }) }), { params: Promise.resolve({ id: chat.id }) });
+   assert.equal(ack.status, 200, await ack.text());
+   const parked = priorAgent.peekQueuedMessages();
+   assert.equal(parked.length, 1);
+   unregisterLiveAgent(chat.id);
+   priorAgent.clearSteeringQueue();
+   chatStore.saveMessages(chat.id, [newUserMessage("Earlier learner input"), posed]);
+
+   const before = readFileSync(promptLog, "utf8").length;
+   const wire = await runInput(chat.id, questionAnswer(call.id));
+   const saved = chatStore.getChat(chat.id)!;
+   const answers = saved.messages.filter(message => message.role === "toolResult" && message.toolCallId === call.id);
+   assert.equal(answers.length, 1, "the learner's answer remains saved");
+   assert.match(JSON.stringify(answers[0]), /Continuation fixture input/);
+   const sent = readFileSync(promptLog, "utf8").slice(before);
+   registerLiveAgent(chat.id, priorAgent);
+   if (oversized) {
+     assert.equal(sent, "", "no native prompt was sent");
+     assert.match(wire, /This lesson's pending input is too large for Antigravity to resume\. Switch this lesson to another provider to continue\./);
+     assert(!saved.messages.some(message => message.id === input.id));
+     assert.deepEqual(priorAgent.peekQueuedMessages(), parked, "the original acknowledged input is still parked");
+     unregisterLiveAgent(chat.id);
+     await runOtherModel(chat.id);
+     const recovered = chatStore.getChat(chat.id)!.messages;
+     assert.deepEqual(recovered.slice(0, saved.messages.length), saved.messages);
+     assert.equal(recovered.filter(message => message.id === input.id).length, 1, "an explicit switch delivers the original steer once");
+   } else {
+     assert.match(wire, /Continued native output/);
+     assert.equal(sent.trim().split("\n").length, 1);
+     assert.match(sent, /Bound question for parked steer fixture/);
+     assert.equal(sent.split(continueText).length - 1, 1);
+     assert.equal(sent.split(input.text).length - 1, 1);
+     assert.equal(saved.messages.filter(message => message.id === input.id).length, 1);
+     assert.deepEqual(priorAgent.peekQueuedMessages(), [], "delivered input is not parked again");
+   }
+ } finally {
+   unregisterLiveAgent(chat.id);
+   discardChatDeliveries(chat.id);
+   await closeLiveAcpSession(chat.id);
+ }
 });
 
 test("fresh handoff keeps the entire answered sibling batch even if its assistant prose does not fit", { timeout: 20_000 }, async () => {

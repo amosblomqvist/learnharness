@@ -803,7 +803,7 @@ export async function handleChatInput(
 			acpResume: {
 				resume: stores.chatStore.getChat(chatId)?.antigravityResume,
 				invalidateResume: () => stores.chatStore.saveAntigravityResume(chatId),
-				historyHandoff: { inputStart: nativeInputStart(), requiredBatch },
+				historyHandoff: { inputStart: nativeInputStart(), tutoringReplay: true, requiredBatch },
 			},
 			onNativePromptDispatched: (messages) => {
 				// Each actual ACP prompt admits its own snapshot, including
