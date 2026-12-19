@@ -369,13 +369,28 @@ export async function walkFiles(
 	return { timedOut, aborted };
 }
 
-/** True if the first 8KB chunk contains a NUL byte — pi/rg's binary skip. */
+function utf16Encoding(buffer: Uint8Array): "utf-16le" | "utf-16be" | undefined {
+	if (buffer[0] === 0xff && buffer[1] === 0xfe) return "utf-16le";
+	if (buffer[0] === 0xfe && buffer[1] === 0xff) return "utf-16be";
+	return undefined;
+}
+
+/** Decode text using a UTF-16 BOM when present (PowerShell Out-File writes
+ *  UTF-16LE), else UTF-8. TextDecoder strips the BOM by default. */
+export function decodeText(buffer: Uint8Array): string {
+	return new TextDecoder(utf16Encoding(buffer) ?? "utf-8").decode(buffer);
+}
+
+/** True if the first 8KB chunk contains a NUL byte — pi/rg's binary skip.
+ *  UTF-16 BOM files contain NUL bytes but are text. */
 export async function isBinaryFile(filePath: string): Promise<boolean> {
 	const handle = await fs.open(filePath, "r");
 	try {
 		const buf = Buffer.alloc(8192);
 		const { bytesRead } = await handle.read(buf, 0, 8192, 0);
-		return buf.subarray(0, bytesRead).includes(0);
+		const head = buf.subarray(0, bytesRead);
+		if (utf16Encoding(head)) return false;
+		return head.includes(0);
 	} finally {
 		await handle.close();
 	}
