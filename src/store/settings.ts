@@ -70,18 +70,6 @@ function settingsAreAbsent(): boolean {
 	}
 }
 
-export function readFileAccessSettings(): FileAccessSettingsResult {
-	let raw: string;
-	try { raw = fs.readFileSync(SETTINGS_FILE, "utf-8"); }
-	catch (error) {
-		return (error as NodeJS.ErrnoException).code === "ENOENT" && settingsAreAbsent()
-			? { ok: true, settings: { restricted: false, folders: [] } }
-			: { ok: false, error: FILE_ACCESS_ERROR };
-	}
-	try { return fileAccessFromRecord(JSON.parse(raw)); }
-	catch { return { ok: false, error: FILE_ACCESS_ERROR }; }
-}
-
 /** Validate the unsanitized routing choice: a genuinely absent engine is
  * eligible for the legacy Deepgram default; a malformed explicit choice
  * must never be silently converted to that default. */
@@ -94,9 +82,94 @@ function dictationRoutingValid(raw: unknown): boolean {
 	return engine === undefined || isDictationEngineId(engine);
 }
 
+interface CachedSettingsEntry {
+	mtimeMs: number;
+	size: number;
+	record: UserSettings | null;
+	fileAccess: FileAccessSettingsResult;
+	dictationRoutingValid: boolean;
+}
+
+let settingsCache: CachedSettingsEntry | null = null;
+
+function readCachedSettingsEntry(): CachedSettingsEntry | null {
+	let stat: fs.Stats;
+	try {
+		stat = fs.statSync(/* turbopackIgnore: true */ SETTINGS_FILE);
+	} catch {
+		settingsCache = null;
+		return null;
+	}
+	if (settingsCache && settingsCache.mtimeMs === stat.mtimeMs && settingsCache.size === stat.size) {
+		return settingsCache;
+	}
+	let raw: string;
+	try {
+		raw = fs.readFileSync(SETTINGS_FILE, "utf-8");
+	} catch {
+		settingsCache = null;
+		return null;
+	}
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(raw);
+	} catch {
+		// Never cache JSON parse errors so transient or repaired writes recover immediately.
+		settingsCache = null;
+		return null;
+	}
+	const fileAccess = fileAccessFromRecord(parsed);
+	const record = sanitizeUserSettings(parsed);
+	const routingValid = record !== null && dictationRoutingValid(parsed);
+	if (record && !fileAccess.ok) {
+		// Unrelated section writes carry this safe placeholder, not a dropped
+		// malformed policy that would silently restore unrestricted reads.
+		record.agent = { ...record.agent, fileAccess: { restricted: true, folders: [] } };
+	}
+	const entry: CachedSettingsEntry = {
+		mtimeMs: stat.mtimeMs,
+		size: stat.size,
+		record,
+		fileAccess,
+		dictationRoutingValid: routingValid,
+	};
+	settingsCache = entry;
+	return entry;
+}
+
+function cloneFileAccess(res: FileAccessSettingsResult): FileAccessSettingsResult {
+	return res.ok
+		? { ok: true, settings: { restricted: res.settings.restricted, folders: [...res.settings.folders] } }
+		: { ok: false, error: res.error };
+}
+
+export function readFileAccessSettings(): FileAccessSettingsResult {
+	const cached = readCachedSettingsEntry();
+	if (cached) return cloneFileAccess(cached.fileAccess);
+	let raw: string;
+	try { raw = fs.readFileSync(SETTINGS_FILE, "utf-8"); }
+	catch (error) {
+		return (error as NodeJS.ErrnoException).code === "ENOENT" && settingsAreAbsent()
+			? { ok: true, settings: { restricted: false, folders: [] } }
+			: { ok: false, error: FILE_ACCESS_ERROR };
+	}
+	try { return fileAccessFromRecord(JSON.parse(raw)); }
+	catch { return { ok: false, error: FILE_ACCESS_ERROR }; }
+}
+
 /** One disk snapshot. Keep the ordinary settings API's sanitized defaults,
  * but report whether the raw engine choice can safely determine audio routing. */
 export function readSettingsSnapshot(): { settings: UserSettings | null; dictationRoutingValid: boolean } {
+	const cached = readCachedSettingsEntry();
+	if (cached) {
+		// Version chain (empty today): a future v2 migration slots in here —
+		// `if (record.version > CURRENT_SETTINGS_VERSION) …`. Unknown NEWER
+		// versions pass through untouched (the sanitizer preserved unknowns).
+		return {
+			settings: cached.record ? structuredClone(cached.record) : null,
+			dictationRoutingValid: cached.dictationRoutingValid,
+		};
+	}
 	let raw: string;
 	try {
 		raw = fs.readFileSync(SETTINGS_FILE, "utf-8");
@@ -112,13 +185,8 @@ export function readSettingsSnapshot(): { settings: UserSettings | null; dictati
 	const record = sanitizeUserSettings(parsed);
 	if (!record) return { settings: null, dictationRoutingValid: false };
 	if (!fileAccessFromRecord(parsed).ok) {
-		// Unrelated section writes carry this safe placeholder, not a dropped
-		// malformed policy that would silently restore unrestricted reads.
 		record.agent = { ...record.agent, fileAccess: { restricted: true, folders: [] } };
 	}
-	// Version chain (empty today): a future v2 migration slots in here —
-	// `if (record.version > CURRENT_SETTINGS_VERSION) …`. Unknown NEWER
-	// versions pass through untouched (the sanitizer preserved unknowns).
 	return { settings: record, dictationRoutingValid: dictationRoutingValid(parsed) };
 }
 
@@ -139,6 +207,7 @@ export function writeSettings(raw: unknown): UserSettings {
 	}
 	fs.mkdirSync(path.dirname(SETTINGS_FILE), { recursive: true });
 	writeFileAtomicSync(SETTINGS_FILE, JSON.stringify(settings, null, "\t"), { allowInPlaceFallback: true });
+	settingsCache = null;
 	return settings;
 }
 
