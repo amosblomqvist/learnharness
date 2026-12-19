@@ -1924,18 +1924,22 @@ export function Chat({
 		const teachingCut = (source: LhViewMessage | LhViewPart): TranscriptEntry => ({ key: "teach", kind: "cut", node: <PhaseDivider phase="teach" />,
 			rail: true, descriptor: describeEntry(source, "notice", "teaching") });
 		if (teach === -1) entries.push(teachingCut(m));
-		let thoughts: { key: string | number; text: string; streaming: boolean; part: LhViewPart }[] = [];
+		let thoughts: { key: TranscriptEntry["key"]; stepKey?: TranscriptEntry["key"]; text: string; streaming: boolean; part: LhViewPart }[] = [];
 		let anchors: TranscriptEntry[] = [];
 		let sourceId: string | undefined;
+		let sourceStepKey: TranscriptEntry["key"] | undefined;
 		let thoughtFromThisTurn = false;
 		const flushThinking = (atTail = false) => {
-			if (!thoughts.length) return;
+			const first = thoughts[0];
+			if (!first) return;
 			const segments = thoughts.filter(({ text }) => text.trim());
 			// Hold the working cue between adjacent live steps, not over old
 			// history. Only the arriving segment uses streaming Markdown.
 			const working = thoughts.some(({ streaming }) => streaming) || (atTail && liveTail && thoughtFromThisTurn);
 			if (segments.length || working) entries.push({
-				key: `thought:${thoughts[0]!.key}`, kind: segments.length ? "work" : "transient", rail: true,
+				// The empty live cue and the first real token share a disclosure
+				// for this step, even though only the real part has plugin provenance.
+				key: `thought:${first.stepKey ?? first.key}`, kind: segments.length ? "work" : "transient", rail: true,
 				descriptor: segments[0] && describeEntry(segments[0].part, "thinking", "reasoning", working, "tutor"),
 				node: <Reasoning isStreaming={working}>
 					<ReasoningTrigger />
@@ -1976,11 +1980,12 @@ export function Chat({
 		for (const [pi, part] of m.parts.entries()) {
 			if (part.type === "step-start") {
 				sourceId = part.sourceMessageId;
+				sourceStepKey = transcriptIds.part(part) ?? pi;
 				// Structural anchors do not split a reasoning run. The side
 				// control and Teaching cut keep their native segment positions.
 				const segment = side?.get(pi);
 				if (segment || teach === pi) flushThinking();
-				if (sourceId && !sourceTextParts.has(sourceId)) add({ key: `anchor:${transcriptIds.part(part) ?? pi}`, kind: "anchor", node: <span id={messageAnchorId(sourceId)} data-transcript-anchor="" /> });
+				if (sourceId && !sourceTextParts.has(sourceId)) add({ key: `anchor:${sourceStepKey}`, kind: "anchor", node: <span id={messageAnchorId(sourceId)} data-transcript-anchor="" /> });
 				if (segment) attachSide(segment);
 				if (teach === pi) add(teachingCut(part));
 				continue;
@@ -1990,7 +1995,7 @@ export function Chat({
 				// disclosure, not at an invisible target inside the content.
 				entries.push(...anchors);
 				anchors = [];
-				thoughts.push({ key: transcriptIds.part(part) ?? part.id ?? pi, part, text: part.text ?? "", streaming: part.id !== undefined && part.id === activeMarkdownPartId });
+				thoughts.push({ key: transcriptIds.part(part) ?? part.id ?? pi, stepKey: sourceStepKey, part, text: part.text ?? "", streaming: part.id !== undefined && part.id === activeMarkdownPartId });
 				thoughtFromThisTurn ||= sourceId !== undefined && !canonicalSourceIds.has(sourceId);
 				continue;
 			}
