@@ -266,3 +266,27 @@ test("chat-handler saves the genuine native answer before teacher construction, 
 		assert.equal(isTurnRunning(compatChat.id), false, "compatibility cancellation never runs the teacher");
 	} finally { global.__lhPlugins = previous; }
 });
+
+test("a same-turn plugin question pose refuses probe_done and ends in one model call", async () => {
+	const chatId = "fixture-plugin-pose-gate";
+	const delivered: unknown[] = [];
+	const chatStore = { getChat: (id: string) => id === chatId ? { id, messages: [] } : null };
+	const faux = createFauxCore({});
+	faux.setResponses([
+		fauxAssistantMessage([
+			fauxToolCall("plugin_code", { question: "Write a value.\n", payload: { privateReference: "SECRET" } }, { id: "pq" }),
+			fauxToolCall("probe_done", { assessment: { strands: [{ strand: "s", assessment: "a" }], summary: "sum" } }, { id: "pd" }),
+		], { stopReason: "toolUse" }),
+		fauxAssistantMessage("Must not run over an unanswered pose."),
+	]);
+	const agent = createProberAgent({ chatId, chatStore, deliver: (steer: unknown) => delivered.push(steer), spawn: () => {} } as any, {
+		chatId,
+		engine: { model: faux.getModel(), streamFn: faux.streamSimple },
+		pluginContributions: () => ({ instructions: [], tools: [], questionTypes: [contribution] }),
+	});
+	await agent.prompt("Start");
+	assert.equal(faux.state.callCount, 1);
+	assert.equal(delivered.length, 0);
+	const probeDoneResult = agent.state.messages.find((message: any) => message.role === "toolResult" && message.toolCallId === "pd") as any;
+	assert.equal(probeDoneResult?.details?.ok, false);
+});
