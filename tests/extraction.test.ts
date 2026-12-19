@@ -2468,6 +2468,21 @@ describe("chain simplification (the merger's maintenance pass, owner 2026-09-30 
 		assert.deepEqual(simplifyChains(kept), kept);
 	});
 
+	it("simplification is deterministic and idempotent when a cycle truncates ancestry", () => {
+		const lines = [
+			chain("arg_0", ["n_b", "n_a"], "n_c", "2026-09-30T01:00:00.000Z"),
+			chain("arg_1", ["n_c"], "n_b", "2026-09-30T01:00:01.000Z"),
+			chain("arg_2", ["n_b"], "n_y", "2026-09-30T01:00:02.000Z"),
+			chain("arg_3", ["n_y"], "n_c", "2026-09-30T01:00:03.000Z"),
+			chain("arg_6", ["n_x", "n_c"], "n_y", "2026-09-30T01:00:06.000Z"),
+		];
+		const kept = simplifyChains(lines);
+		assert.deepEqual(kept.map((c) => c.id).sort(), ["arg_1", "arg_2", "arg_3"]);
+		assert.deepEqual(simplifyChains(kept), kept, "already simplified after one pass");
+		const reordered = [lines[4]!, lines[3]!, lines[2]!, lines[1]!, lines[0]!];
+		assert.deepEqual(simplifyChains(reordered).map((c) => c.id).sort(), ["arg_1", "arg_2", "arg_3"], "order independent");
+	});
+
 	it("does not derive an alternative's premise using the conclusion under consideration", () => {
 		const lines = [
 			chain("arg_ayx", ["n_a", "n_y"], "n_x", "2026-09-30T01:00:00.000Z"),
