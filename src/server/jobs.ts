@@ -69,10 +69,12 @@ import {
 	type SteerMessage,
 } from "../core/contracts.ts";
 import type { TurnInput, UserSteerInput } from "../core/input-events.ts";
+import { subscribe } from "../core/events.ts";
 import { hasUnresolvedQuestion, endsInDismissal, endsInQuestionRecovery, newUserSteer, probeHandoffOwed, type LhMessage } from "../core/native-messages.ts";
 import { prepareSubmissionImages, submissionImagePolicyKey } from "./submission-images.ts";
 import { fireJobAbort, isJobLive } from "../agent/subagents/aborts.ts";
 import { stores, effectiveSettings } from "./stores.ts";
+import { onChatMessagesChanged } from "../store/chats.ts";
 import { resolveConversationSpec } from "../core/settings-resolution.ts";
 import { connectionBackgroundAllowed, isSubscriptionProvider, onSubscriptionChange } from "../agent/subscription-connections.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
@@ -136,6 +138,8 @@ interface WakeState {
 	automaticDeferred: WeakSet<Agent>;
 	/** Chats whose probe-handoff wake failed; suppressed on poll until a foreground run, delivery, or restart. */
 	failedHandoffs: Set<string>;
+	/** Per-chat resolvers parked inside waitForIdle so queue/record/turn transitions wake immediately. */
+	idleWaiters?: Map<string, Set<() => void>>;
 }
 
 interface LhWakeGlobal {
@@ -144,8 +148,9 @@ interface LhWakeGlobal {
 
 function state(): WakeState {
 	const g = globalThis as typeof globalThis & LhWakeGlobal;
-	const s = (g.__lhWakePipeline ??= { queues: new Map(), liveAgents: new Map(), userSteers: new Map(), pumping: new Set(), lastSweepAt: 0, automaticDeferred: new WeakSet(), failedHandoffs: new Set() });
+	const s = (g.__lhWakePipeline ??= { queues: new Map(), liveAgents: new Map(), userSteers: new Map(), pumping: new Set(), lastSweepAt: 0, automaticDeferred: new WeakSet(), failedHandoffs: new Set(), idleWaiters: new Map() });
 	s.failedHandoffs ??= new Set();
+	s.idleWaiters ??= new Map();
 	return s;
 }
 
@@ -160,6 +165,9 @@ export function setJobRespawn(respawn: JobRespawn): void {
 }
 
 const POLL_MS = 400;
+/** Safety backstop for the event-free 30-minute turn-liveness TTL eviction
+ *  while a turn is running (memory-only check; zero chat-file reads). */
+const TURN_TTL_BACKSTOP_MS = 30_000;
 /** After the gates open, wait a beat before firing — a client that just
  *  answered a question is about to send its continuation; don't 409 it.
  *
@@ -208,6 +216,7 @@ function removeEntry(chatId: string, entry: QueuedSteer): void {
 	const remaining = (state().queues.get(chatId) ?? []).filter((candidate) => candidate !== entry);
 	if (remaining.length > 0) state().queues.set(chatId, remaining);
 	else state().queues.delete(chatId);
+	notifyIdleWaiters(chatId);
 }
 
 function completeEntry(chatId: string, entry: QueuedSteer): void {
@@ -224,6 +233,7 @@ export function discardChatDeliveries(chatId: string): void {
 	s.queues.delete(chatId);
 	s.userSteers.delete(chatId);
 	s.failedHandoffs.delete(chatId);
+	notifyIdleWaiters(chatId);
 	for (const entry of queue) entry.resolve();
 }
 
@@ -281,12 +291,15 @@ function handOffEligible(chatId: string, agent: Agent): void {
 	// foreground batch without express account consent. Learner steers below
 	// remain deliverable, including the first poll of an answer run.
 	if (automaticFollowUpAllowed(chatId, agent) && queue && queue.length > 0) {
+		let handed = false;
 		for (const entry of queue) {
 			if (!entry.waking && !entry.deferred && entry.handedTo !== agent && entry.steer.customType !== "probe-handoff") {
 				agent.steer(entry.steer);
 				entry.handedTo = agent;
+				handed = true;
 			}
 		}
+		if (handed) notifyIdleWaiters(chatId);
 	}
 	// User steers (2026-10-03): same hand-off, any live run — a steer
 	// stranded behind a question or abort rides the chat's next run's
@@ -431,9 +444,12 @@ export function settleSteers(chatId: string, persisted: { id?: string }[], faile
 			remaining.push(entry);
 		}
 	}
-	if (remaining.length === 0) state().queues.delete(chatId);
-	else {
+	if (remaining.length === 0) {
+		state().queues.delete(chatId);
+		notifyIdleWaiters(chatId);
+	} else {
 		state().queues.set(chatId, remaining);
+		notifyIdleWaiters(chatId);
 		void pump(chatId);
 	}
 }
@@ -676,6 +692,7 @@ function deferOrReject(chatId: string, entry: QueuedSteer, error: Error): void {
 	entry.wakeAgent = undefined;
 	if (jobIdOf(entry.steer)) {
 		entry.deferred = true;
+		notifyIdleWaiters(chatId);
 		console.error(`[steer ${entry.steer.id}] delivery remains pending:`, error.message);
 	} else {
 		if (entry.steer.customType === "probe-handoff") state().failedHandoffs.add(chatId);
@@ -731,30 +748,86 @@ function restorePendingDeliveries(chatId: string): void {
 	}
 }
 
+function hasPendingIdleSteer(chatId: string): boolean {
+	return (state().queues.get(chatId) ?? []).some((entry) => !entry.waking && !entry.deferred && !entry.handedTo);
+}
+
+function notifyIdleWaiters(chatId: string): void {
+	const waiters = state().idleWaiters?.get(chatId);
+	if (!waiters || waiters.size === 0) return;
+	state().idleWaiters?.delete(chatId);
+	for (const wake of [...waiters]) wake();
+}
+
+function waitForIdleSignal(chatId: string, withTurnTtlBackstop: boolean): Promise<void> {
+	return new Promise((resolve) => {
+		let done = false;
+		const waitersMap = (state().idleWaiters ??= new Map());
+		let waiters = waitersMap.get(chatId);
+		if (!waiters) {
+			waiters = new Set();
+			waitersMap.set(chatId, waiters);
+		}
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const wake = () => {
+			if (done) return;
+			done = true;
+			if (timer) clearTimeout(timer);
+			offEvent();
+			offWrite();
+			waiters!.delete(wake);
+			if (waiters!.size === 0) waitersMap.delete(chatId);
+			resolve();
+		};
+		waiters.add(wake);
+		const offEvent = subscribe((event) => {
+			if (
+				(event.type === "turn-settled" && event.chatId === chatId) ||
+				(event.type === "record-changed" && event.chatId === chatId) ||
+				event.type === "chats-changed"
+			) {
+				wake();
+			}
+		});
+		const offWrite = onChatMessagesChanged((writtenId) => {
+			if (writtenId === chatId) wake();
+		});
+		if (withTurnTtlBackstop) {
+			timer = setTimeout(wake, TURN_TTL_BACKSTOP_MS);
+			timer.unref?.();
+		}
+	});
+}
+
 /**
  * Wait until the chat can take a wake turn: no turn in flight AND no
  * unanswered question call (the record's dangling question — the answer
- * arrives as its tool result, and no turn may run in the window). Poll;
- * the learner may take arbitrarily long to answer, and that is correct —
- * the steer fires right after their answer turn completes.
+ * arrives as its tool result, and no turn may run in the window). Parked
+ * waiters sleep on server events and chatStore transcript writes rather than
+ * polling and re-parsing the full chat JSON every 400ms; the learner may take
+ * arbitrarily long to answer with zero idle read I/O.
  */
 async function waitForIdle(chatId: string): Promise<void> {
 	for (;;) {
-		const record = stores.chatStore.getChat(chatId);
-		if (!record || !(state().queues.get(chatId) ?? []).some((entry) => !entry.waking && !entry.deferred && !entry.handedTo)) return;
-		const blocked = isTurnRunning(chatId) || hasUnresolvedQuestion(record.messages);
-		if (!blocked) {
-			await delay(GRACE_MS);
-			const recheck = stores.chatStore.getChat(chatId);
-			if (
-				!isTurnRunning(chatId) &&
-				recheck &&
-				!hasUnresolvedQuestion(recheck.messages)
-			) {
-				return;
-			}
+		if (!hasPendingIdleSteer(chatId)) return;
+		if (isTurnRunning(chatId)) {
+			await waitForIdleSignal(chatId, true);
+			continue;
 		}
-		await delay(POLL_MS);
+		const record = stores.chatStore.getChat(chatId);
+		if (!record || !hasPendingIdleSteer(chatId)) return;
+		if (!hasUnresolvedQuestion(record.messages)) {
+			await delay(GRACE_MS);
+			if (!hasPendingIdleSteer(chatId)) return;
+			if (isTurnRunning(chatId)) {
+				await waitForIdleSignal(chatId, true);
+				continue;
+			}
+			const recheck = stores.chatStore.getChat(chatId);
+			if (!recheck) return;
+			if (!hasUnresolvedQuestion(recheck.messages)) return;
+		}
+		await waitForIdleSignal(chatId, false);
 	}
 }
 
