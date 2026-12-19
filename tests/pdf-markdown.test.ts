@@ -70,6 +70,18 @@ describe("pdf-markdown — structure", () => {
 		assert.match(md, /\n\nEnzyme Km Vmax\n\nLactase 2\.4 9\.1\n\nCatalase 25 40$/);
 	});
 
+	it("keeps all technical table rows when gutter seeds repeat", async () => {
+		const rows = Array.from({ length: 28 }, (_, i) => [
+			`PARAM ${String(i).padStart(2, "0")}`, "0.12", "0.28", "0.45", "mA", "TEST1",
+		]);
+		const [page] = await convert(tinyPdf([{
+			runs: rows.flatMap((cells, i) => cells.map((text, col) => ({
+				text, x: [48, 210, 280, 350, 420, 490][col]!, y: 726 - 16 * i, size: 10,
+			}))),
+		}]));
+		assert.equal(markdownOf(page), rows.map(cells => cells.join(" ")).join("\n\n"));
+	});
+
 	it("preserves running footers and their original page numbers", async () => {
 		const pages: TinyPage[] = ["Cells", "Tissues", "Organs"].map((topic, i) => ({
 			runs: [{ text: `${topic} are covered here.`, x: 72, y: 600 }, { text: `Biology 101 - page ${i + 1}`, x: 72, y: 30, size: 8 }],
