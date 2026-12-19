@@ -1,7 +1,7 @@
 import { createAppAgent } from "./app-agent.ts";
 import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
 import type { AcpFrontendOptions } from "./antigravity/acp-agent.ts";
-import type { AgentEvent, AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
+import type { AfterToolCallContext, AgentEvent, AgentMessage, AgentTool, BeforeToolCallContext } from "@earendil-works/pi-agent-core";
 import { invalidInputResult, questionResult } from "./tool-execute.ts";
 import { providerEventObserver } from "./provider-events.ts";
 import {
@@ -32,6 +32,7 @@ import { createQuerySessionsTool } from "./tools/query-sessions.ts";
 import { createGrepSessionsTool, GREP_SESSIONS_TOOL } from "./tools/grep-sessions.ts";
 import type { SessionMemory } from "../core/session-evidence.ts";
 import { makeNarrationGuard, narrationGuardApplies, SEND_TO_USER_DELIVERY_RULE } from "./narration-guard.ts";
+import { teachingCheckGuard } from "./check-teaching.ts";
 import { createReadTool, readTool } from "./tools/read.ts";
 import { quizInputObject, quizInputProblems } from "../core/question-core.ts";
 import { QUERY_SESSIONS_TOOL, QUESTION_TOOLS, TOGGLEABLE_TOOLS, type EnabledTools } from "../core/pending.ts";
@@ -321,7 +322,8 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const stopper = makeQuestionStopper(kind);
 	const narrationGuard = narrationGuardApplies(kind, engine.model, opts.tools !== undefined);
 	const narrationHooks = narrationGuard ? makeNarrationGuard() : undefined;
-	// Bind native read and preserve the kind/model-aware Claude output gate
+	const checkHooks = kind === "teacher" ? teachingCheckGuard() : undefined;
+	// Bind native read and preserve the kind/model-aware output gate
 	// before resolving additive plugins. Explicit registries remain caller-owned.
 	const memory = opts.tools === undefined && opts.chatId && opts.toolToggles?.[QUERY_SESSIONS_TOOL] !== false
 		? opts.sessionMemory : undefined;
@@ -369,14 +371,22 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 		...(providerEvents ? { onProviderStreamEvent: providerEvents } : {}),
 		// Both policies share the SDK hook: preserve delivered-prose tracking
 		// and exact plugin occurrence binding rather than overwriting either.
-		...(questionLedger || narrationHooks ? {
-			...narrationHooks,
-			beforeToolCall: async (context: import("@earendil-works/pi-agent-core").BeforeToolCallContext) => {
+		...(questionLedger || narrationHooks || checkHooks ? {
+			beforeToolCall: async (context: BeforeToolCallContext) => {
 				const guarded = await narrationHooks?.beforeToolCall?.(context);
 				if (guarded?.block) return guarded;
+				const checked = await checkHooks?.beforeToolCall?.(context);
+				if (checked?.block) return checked;
 				questionLedger?.validatedCall(context);
 				return undefined;
 			},
+			...(narrationHooks || checkHooks ? {
+				afterToolCall: async (context: AfterToolCallContext) => {
+					await narrationHooks?.afterToolCall?.(context);
+					await checkHooks?.afterToolCall?.(context);
+					return undefined;
+				},
+			} : {}),
 		} : {}),
 		// 0.87.1: shouldStopAfterTurn → finishTurn. Same call point (after
 		// tool results attach, before turn_end) and `{ action: "end" }` still

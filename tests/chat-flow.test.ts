@@ -70,7 +70,7 @@ const QUIZ_INPUT = {
 	nodeId: "planet-order",
 };
 
-/** Turn 1: a bit of reasoning, then the quiz tool call. Turn 2: plain text.
+/** Turn 1: teaching prose, then the quiz tool call. Turn 2: plain text.
  *  Each response factory records the prompt it received (the transcript the
  *  model saw) — the old doStream capture, engine-shaped. */
 function scriptedTeacher(steps: (calls: string[][]) => FauxResponseStep[]): {
@@ -89,7 +89,7 @@ function defaultLesson(calls: string[][]): FauxResponseStep[] {
 		(context) => {
 			calls.push(context.messages.map((m) => JSON.stringify((m as { content: unknown }).content)));
 			return fauxAssistantMessage(
-				[fauxThinking("Probe the basics first."), fauxToolCall("quiz", QUIZ_INPUT, { id: "call-1" })],
+				[fauxThinking("Probe the basics first."), fauxText("Mercury is the innermost planet."), fauxToolCall("quiz", QUIZ_INPUT, { id: "call-1" })],
 				{ stopReason: "toolUse" },
 			);
 		},
@@ -333,7 +333,7 @@ describe("teacher chat flow (scripted model)", () => {
 		const view2 = projectView(saved2.messages);
 		assert.equal(view2.length, 2, "the reaction continues the same assistant message (one group)");
 		const finalParts = view2[1]!.parts;
-		const textPart = finalParts.find((p) => p.type === "text");
+		const textPart = finalParts.findLast((p) => p.type === "text");
 		assert.ok(textPart && textPart.type === "text", "reaction text appended after the tool part");
 		assert.match((textPart as { text?: string }).text!, /Mercury it is/);
 		// The answered quiz part is still there, now with its output.
@@ -678,14 +678,14 @@ describe("teacher chat flow (scripted model)", () => {
 			(context) => {
 				calls.push(context.messages.map((m) => JSON.stringify((m as { content: unknown }).content)));
 				return fauxAssistantMessage(
-					[fauxToolCall("quiz", BAD_QUIZ_INPUT, { id: "call-bad" })],
+					[fauxText("Genealogy diagnoses cultural beliefs."), fauxToolCall("quiz", BAD_QUIZ_INPUT, { id: "call-bad" })],
 					{ stopReason: "toolUse" },
 				);
 			},
 			(context) => {
 				calls.push(context.messages.map((m) => JSON.stringify((m as { content: unknown }).content)));
 				return fauxAssistantMessage(
-					[fauxToolCall("quiz", QUIZ_INPUT, { id: "call-good" })],
+					[fauxText("Mercury is the innermost planet."), fauxToolCall("quiz", QUIZ_INPUT, { id: "call-good" })],
 					{ stopReason: "toolUse" },
 				);
 			},
@@ -756,7 +756,7 @@ describe("teacher chat flow (scripted model)", () => {
 
 		const steps: FauxResponseStep[] = [
 			() => fauxAssistantMessage([fauxToolCall("quiz", STRINGY_QUIZ_INPUT, { id: "call-stringy" })], { stopReason: "toolUse" }),
-			() => fauxAssistantMessage([fauxToolCall("quiz", QUIZ_INPUT, { id: "call-clean" })], { stopReason: "toolUse" }),
+			() => fauxAssistantMessage([fauxText("Mercury is the innermost planet."), fauxToolCall("quiz", QUIZ_INPUT, { id: "call-clean" })], { stopReason: "toolUse" }),
 		];
 		const { engine } = scriptedTeacher(() => steps);
 
@@ -794,7 +794,7 @@ describe("teacher chat flow (scripted model)", () => {
 		const { engine } = scriptedTeacher(() => [
 			() =>
 				fauxAssistantMessage(
-					[fauxToolCall("quiz", QUIZ_A, { id: "call-a" }), fauxToolCall("quiz", QUIZ_B, { id: "call-b" })],
+					[fauxText("Mercury is closest to the Sun; Jupiter is largest."), fauxToolCall("quiz", QUIZ_A, { id: "call-a" }), fauxToolCall("quiz", QUIZ_B, { id: "call-b" })],
 					{ stopReason: "toolUse" },
 			),
 		]);
@@ -1338,7 +1338,7 @@ it("explain tool call persists as a pending part; the free-text answer reveals t
 		(context) => {
 			cs.push(context.messages.map((m) => JSON.stringify((m as { content: unknown }).content)));
 			return fauxAssistantMessage(
-				[fauxThinking("Free recall this time."), fauxToolCall("explain", EXPLAIN_INPUT, { id: "call-1" })],
+				[fauxThinking("Free recall this time."), fauxText("Mercury orbits closest to the Sun."), fauxToolCall("explain", EXPLAIN_INPUT, { id: "call-1" })],
 				{ stopReason: "toolUse" },
 			);
 		},
@@ -1500,6 +1500,7 @@ describe("parallel question calls: the answer defers its wake while a sibling da
 				return fauxAssistantMessage(
 					[
 						fauxThinking("Batch a graded and a non-graded check."),
+						fauxText("Mercury is the innermost planet."),
 						fauxToolCall("quiz", QUIZ_INPUT, { id: "call-1" }),
 						fauxToolCall("ask_user_question", ASK_INPUT, { id: "call-2" }),
 					],
@@ -1568,6 +1569,7 @@ describe("parallel rounds: the LAST resolution decides the wake (owner ruling 20
 				return fauxAssistantMessage(
 					[
 						fauxThinking("Batch again."),
+						fauxText("Mercury is the innermost planet."),
 						fauxToolCall("quiz", QUIZ_INPUT, { id: "call-1" }),
 						fauxToolCall("ask_user_question", { question: "Next topic?", options: [{ label: "Chemistry" }, { label: "History" }] }, { id: "call-2" }),
 					],

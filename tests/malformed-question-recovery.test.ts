@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { createFauxCore, fauxAssistantMessage, fauxToolCall, type FauxResponseStep, type AssistantMessage, type JsonObject } from "@earendil-works/pi-ai";
+import { createFauxCore, fauxAssistantMessage, fauxText, fauxToolCall, type FauxResponseStep, type AssistantMessage, type JsonObject } from "@earendil-works/pi-ai";
 import { streamSimple } from "@earendil-works/pi-ai/api/openai-completions";
 import type { PiEngine } from "../src/agent/models.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
@@ -30,8 +30,12 @@ const { inputAppends, parseChatInput, questionRecoveryAppends, endsInFailedTurn 
 
 const valid = { type: "check", nodeId: "fixture", question: "Which is even?", options: [{ label: "2", value: "a" }, { label: "3", value: "b" }], correctAnswer: "a", explanation: "2 is divisible by 2." };
 const partial = { type: "check", nodeId: "fixture", question: "What follows from $\\frac" };
-function assistant(input: unknown = partial, stopReason = "toolUse", id = "fixture-assistant", callId = "bad", tool = "quiz"): AssistantMessage & { id: string } {
-	return { ...fauxAssistantMessage([fauxToolCall(tool, input as JsonObject, { id: callId })], { stopReason: stopReason as AssistantMessage["stopReason"] }), id };
+function assistant(input: unknown = partial, stopReason = "toolUse", id = "fixture-assistant", callId = "bad", tool = "quiz", teaching = false): AssistantMessage & { id: string } {
+	const call = fauxToolCall(tool, input as JsonObject, { id: callId });
+	return {
+		...fauxAssistantMessage(teaching ? [fauxText("Visible teaching."), call] : [call], { stopReason: stopReason as AssistantMessage["stopReason"] }),
+		id,
+	};
 }
 function scripted(steps: FauxResponseStep[]) {
 	const histories: unknown[] = [];
@@ -42,7 +46,7 @@ function scripted(steps: FauxResponseStep[]) {
 	}));
 	return { engine: { model: faux.getModel(), streamFn: faux.streamSimple } as PiEngine, histories };
 }
-const replacement = () => fauxAssistantMessage([fauxToolCall("quiz", valid, { id: "replacement" })], { stopReason: "toolUse" });
+const replacement = () => fauxAssistantMessage([fauxText("Visible teaching."), fauxToolCall("quiz", valid, { id: "replacement" })], { stopReason: "toolUse" });
 function configured(messages: LhMessage[] = []) {
 	const chat = chatStore.createChat("Offline malformed question");
 	chatStore.saveSettings(chat.id, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
@@ -107,7 +111,7 @@ for (const tool of ["quiz", "probe", "ask_user_question", "explain", "recall"]) 
 		assert.ok(parseQuestionInput(tool, raw));
 		if (tool !== "ask_user_question" && tool !== "quiz") return; // production registries covered by existing question-tool tests
 		const before = structuredClone(raw);
-		const { engine } = scripted([() => assistant(raw, "toolUse", "raw", "raw-call", tool)]);
+		const { engine } = scripted([() => assistant(raw, "toolUse", "raw", "raw-call", tool, tool === "quiz")]);
 		const id = configured();
 		await turn(id, { type: "text", text: "offline fixture" }, engine);
 		const messages = chatStore.getChat(id)!.messages;
