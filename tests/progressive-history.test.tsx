@@ -69,7 +69,7 @@ function Probe({ messages }: { messages: Row[] }) {
 		scrollElement: host, scrollContext: context, loadButton: control, renderFrom: state.renderFrom, prepend: state.loadOlder,
 	});
 	return <>
-		{state.renderFrom > 0 && <button ref={control} onClick={viewport.loadOlderFromScroll}>Load earlier messages</button>}
+		{state.renderFrom > 0 && <button ref={control} onClick={viewport.loadOlderFromButton}>Load earlier messages</button>}
 		{messages.slice(state.renderFrom).map((m) => <div key={m.id} data-row={m.id} ref={(el) => {
 			if (el) el.getBoundingClientRect = () => ({ top: Array.from(host.children).indexOf(el) * 300 - host.scrollTop } as DOMRect);
 		}}>{m.id}</div>)}
@@ -197,6 +197,51 @@ describe("progressive history", () => {
 			Reflect.deleteProperty(host, "clientHeight");
 			Reflect.deleteProperty(host, "clientTop");
 			Reflect.deleteProperty(host, "getBoundingClientRect");
+		}
+	});
+
+	it("moves keyboard focus from a removed Load button without taking it from another control", async () => {
+		const proto = window.HTMLElement.prototype;
+		const priorFocus = Object.getOwnPropertyDescriptor(proto, "focus");
+		const priorActive = Object.getOwnPropertyDescriptor(document, "activeElement");
+		let active: HTMLElement | null = null;
+		let preventScroll = false;
+		Object.defineProperty(document, "activeElement", {
+			configurable: true, get: () => active?.isConnected ? active : document.body,
+		});
+		Object.defineProperty(proto, "focus", {
+			configurable: true,
+			value(this: HTMLElement, options?: FocusOptions) { active = this; preventScroll = !!options?.preventScroll; },
+		});
+		const unrelated = document.createElement("button") as unknown as HTMLButtonElement;
+		document.body.append(unrelated);
+		try {
+			await render(sampleHistory());
+			const button = host.querySelector("button")!;
+			button.focus();
+			await act(async () => { button.click(); });
+			assert.equal(document.activeElement, button, "intermediate loads keep their button and its focus");
+			await act(async () => { button.click(); });
+			assert.equal(state.renderFrom, 0);
+			assert.ok(!button.isConnected);
+			assert.ok(document.activeElement?.matches("[data-row]"));
+			assert.equal(document.activeElement?.getAttribute("tabindex"), "-1");
+			assert.equal(preventScroll, true);
+
+			await act(async () => { root!.unmount(); });
+			root = null;
+			await render(sampleHistory());
+			unrelated.focus();
+			await act(async () => { viewport.loadOlder(); });
+			await act(async () => { viewport.loadOlder(); });
+			assert.equal(state.renderFrom, 0);
+			assert.equal(document.activeElement, unrelated, "background prepends must not steal focus");
+		} finally {
+			unrelated.remove();
+			if (priorFocus) Object.defineProperty(proto, "focus", priorFocus);
+			else Reflect.deleteProperty(proto, "focus");
+			if (priorActive) Object.defineProperty(document, "activeElement", priorActive);
+			else Reflect.deleteProperty(document, "activeElement");
 		}
 	});
 

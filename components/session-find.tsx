@@ -72,7 +72,12 @@ export function sessionFindHasForegroundLayer(doc: Document, scope?: HTMLElement
 export function SessionFind({ scopeRef, scrollContextRef, history }: {
 	scopeRef: RefObject<HTMLDivElement | null>;
 	scrollContextRef: RefObject<SessionScrollContext | null>;
-	history?: { renderFrom: number; loadMore: () => void };
+	history?: {
+		renderFrom: number;
+		loadMore: () => void;
+		loadButton?: RefObject<HTMLButtonElement | null>;
+		restoreLoadFocus?: () => void;
+	};
 }) {
 	const controller = useOptionalInteractionLayers();
 	const [open, setOpen] = useState(false);
@@ -81,7 +86,9 @@ export function SessionFind({ scopeRef, scrollContextRef, history }: {
 	const [result, setResult] = useState({ query: "", index: -1, count: 0, renderFrom: 0 });
 	useEffect(injectFindStyles, []);
 	const inputRef = useRef<HTMLInputElement | null>(null);
+	const findBarRef = useRef<HTMLDivElement | null>(null);
 	const previousFocus = useRef<HTMLElement | null>(null);
+	const previousFocusWasLoad = useRef(false);
 	const rangesRef = useRef<Range[]>([]);
 	const indexRef = useRef(-1);
 	const identityRef = useRef<SessionRangeIdentity | null>(null);
@@ -92,6 +99,8 @@ export function SessionFind({ scopeRef, scrollContextRef, history }: {
 	const indexLease = useRef<{ index: ReturnType<typeof createSessionFindIndex>; dispose: () => void } | null>(null);
 	const renderFrom = history?.renderFrom ?? 0;
 	const loadMore = history?.loadMore;
+	const historyLoadButton = history?.loadButton;
+	const restoreLoadFocus = history?.restoreLoadFocus;
 
 	const discardIndex = useCallback(() => {
 		cancelSearch.current?.();
@@ -105,20 +114,30 @@ export function SessionFind({ scopeRef, scrollContextRef, history }: {
 		discardIndex();
 		setReady(false);
 		setOpen(false);
-		if (isInteractionScopeEligible(previousFocus.current, controller)) previousFocus.current!.focus({ preventScroll: true });
-	}, [controller, discardIndex]);
+		const previous = previousFocus.current;
+		if (previous && isInteractionScopeEligible(previous, controller)) {
+			previous.focus({ preventScroll: true });
+		} else if (previousFocusWasLoad.current && previous && !previous.isConnected
+			&& findBarRef.current?.contains(previous.ownerDocument.activeElement)
+			&& isInteractionScopeEligible(scopeRef.current, controller)) {
+			restoreLoadFocus?.();
+		}
+	}, [controller, discardIndex, restoreLoadFocus, scopeRef]);
 
 	useEffect(() => {
 		const onFind = () => {
 			if (!isInteractionScopeEligible(scopeRef.current, controller)) return;
-			if (!open) previousFocus.current = document.activeElement as HTMLElement | null;
+			if (!open) {
+				previousFocus.current = document.activeElement as HTMLElement | null;
+				previousFocusWasLoad.current = !!previousFocus.current && previousFocus.current === historyLoadButton?.current;
+			}
 			setOpen(true);
 			// A second Mod+F focuses/selects the retained query, not a second bar.
 			if (open) { inputRef.current?.focus({ preventScroll: true }); inputRef.current?.select(); }
 		};
 		window.addEventListener(kbdEventForAction("find"), onFind);
 		return () => window.removeEventListener(kbdEventForAction("find"), onFind);
-	}, [open, controller, scopeRef]);
+	}, [open, controller, historyLoadButton, scopeRef]);
 
 	useEffect(() => {
 		if (!open || !isInteractionScopeEligible(scopeRef.current, controller)) return;
@@ -227,6 +246,7 @@ export function SessionFind({ scopeRef, scrollContextRef, history }: {
 	const buttonClass = "flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40";
 	return (
 		<div
+			ref={findBarRef}
 			role="search"
 			aria-label="Session Find"
 			data-testid="session-find"

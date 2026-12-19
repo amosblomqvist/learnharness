@@ -310,6 +310,68 @@ for (const oldestOnly of [false, true]) it(oldestOnly
 	}
 });
 
+it("Find uses the history fallback only when its focused Load opener disappears", async () => {
+	document.body.innerHTML = '<div id="find-focus-fixture"></div>';
+	const restore = installModalDom(dom);
+	const inputProto = dom.window.HTMLInputElement.prototype;
+	const savedSelect = Object.getOwnPropertyDescriptor(inputProto, "select");
+	Object.defineProperty(inputProto, "select", { configurable: true, value() {} });
+	const restoreReactAct = Object.getOwnPropertyDescriptor(globalThis, "IS_REACT_ACT_ENVIRONMENT");
+	Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+	const { createRoot } = await import("react-dom/client");
+	const host = document.getElementById("find-focus-fixture")!;
+	const view = createRoot(host);
+	let consumeOlder: () => void = () => {};
+	let fallbacks = 0;
+	function Fixture() {
+		const [renderFrom, setRenderFrom] = useState(1);
+		const transcript = useRef<HTMLDivElement>(null);
+		const scroll = useRef(null);
+		const loadButton = useRef<HTMLButtonElement>(null);
+		const anchor = useRef<HTMLParagraphElement>(null);
+		const restoreLoadFocus = useCallback(() => {
+			fallbacks++;
+			anchor.current?.focus({ preventScroll: true });
+		}, []);
+		consumeOlder = () => setRenderFrom(0);
+		return <>
+			<SessionFind scopeRef={transcript} scrollContextRef={scroll}
+				history={{ renderFrom, loadMore: consumeOlder, loadButton, restoreLoadFocus }} />
+			<div ref={transcript} data-session-find-root="" data-session-find-transcript="">
+				{renderFrom > 0 && <button ref={loadButton} data-load="">Load earlier messages</button>}
+				<p ref={anchor} data-anchor="" tabIndex={-1}>A retained response</p>
+				<button data-other="">Unrelated control</button>
+			</div>
+		</>;
+	}
+	try {
+		for (const scenario of ["kept", "removed", "focus elsewhere", "different opener"]) {
+			await act(async () => view.render(<Fixture key={scenario} />));
+			const load = host.querySelector<HTMLButtonElement>("[data-load]")!;
+			const other = host.querySelector<HTMLButtonElement>("[data-other]")!;
+			const opener = scenario === "different opener" ? other : load;
+			opener.focus();
+			await act(async () => { window.dispatchEvent(new dom.window.CustomEvent(kbdEventForAction("find"))); });
+			const find = host.querySelector<HTMLInputElement>("input")!;
+			assert.equal(document.activeElement, find);
+			if (scenario !== "kept") await act(async () => consumeOlder());
+			assert.equal(document.activeElement, find, "history adoption itself leaves Find focused");
+			if (scenario === "focus elsewhere") other.focus();
+			await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Close Find"]')!.click());
+			const expected = scenario === "kept" ? load : scenario === "removed" ? host.querySelector("[data-anchor]") : other;
+			assert.equal(document.activeElement, expected, scenario);
+		}
+		assert.equal(fallbacks, 1, "only the disappeared opener of an active Find session uses the fallback");
+	} finally {
+		await act(async () => view.unmount());
+		if (savedSelect) Object.defineProperty(inputProto, "select", savedSelect);
+		else Reflect.deleteProperty(inputProto, "select");
+		restore();
+		if (restoreReactAct) Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", restoreReactAct);
+		else Reflect.deleteProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT");
+	}
+});
+
 describe("sessionFindHasForegroundLayer — the one-Esc law", () => {
 	const mount = (html: string): void => {
 		document.body.innerHTML = html;

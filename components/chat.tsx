@@ -1094,7 +1094,7 @@ export function Chat({
 	// arrives late (StickToBottom attaches it), so it is reported up.
 	const [transcriptElement, setTranscriptElement] = useState<HTMLElement | null>(null);
 	const loadOlderButton = useRef<HTMLButtonElement | null>(null);
-	const { loadOlder, loadOlderFromScroll, ignoreScrollEventAt, cancelPendingAnchor } = useHistoryViewport({
+	const { loadOlder, loadOlderFromButton, ignoreScrollEventAt, cancelPendingAnchor, restoreLoadFocus } = useHistoryViewport({
 		scrollElement: transcriptElement, scrollContext: scrollContextRef,
 		loadButton: loadOlderButton, renderFrom, prepend: prependHistory,
 	});
@@ -2237,7 +2237,7 @@ export function Chat({
 					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 				</TopBar>
 
-				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} history={{ renderFrom, loadMore: loadOlder }} />
+				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} history={{ renderFrom, loadMore: loadOlder, loadButton: loadOlderButton, restoreLoadFocus }} />
 				<div ref={sessionFindScopeRef} data-page-main-body="" className="lh-chat-session-layout relative flex min-h-0 flex-1">
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
 					<SessionMessageNavigation onMissingTarget={revealSourceMessage} onJumpScroll={ignoreScrollEventAt} />
@@ -2245,7 +2245,7 @@ export function Chat({
 					<ConversationContent className="min-h-full gap-0 p-0" style={dockExitFloor ? { minHeight: `max(100%, ${dockExitFloor}px)` } : undefined}>
 						<div ref={transcriptColumnRef} data-session-find-root="" data-session-find-transcript="" className={`${COLUMN} lh-transcript-flow flex ${dockExitFloor ? "flex-none" : "flex-1"} flex-col pt-4`}>
 							{renderFrom > 0 && (
-								<button ref={loadOlderButton} type="button" onClick={loadOlderFromScroll} data-session-find-exclude=""
+								<button ref={loadOlderButton} type="button" onClick={loadOlderFromButton} data-session-find-exclude=""
 									className="self-center rounded-sm px-2 py-1 font-ui text-xs text-muted-foreground hover:text-foreground focus-visible:outline-primary">
 									Load earlier messages
 								</button>

@@ -62,18 +62,18 @@ const HISTORY_DECORATION = '[data-transcript-anchor], .lh-transcript-space, [dat
 
 /** Anchor a painted transcript entry, not a group that may gain a seam
  * before its first entry when older context is mounted. */
-function historyViewportAnchor(button: HTMLButtonElement | null, scroller: HTMLElement | null): Element | null {
-	const first = button?.nextElementSibling ?? null;
+function historyViewportAnchor(column: Element | null, scroller: HTMLElement | null, start: number): Element | null {
+	const rows = column?.children;
+	const first = rows?.item(start) ?? null;
 	const top = scroller?.clientHeight && typeof scroller.getBoundingClientRect === "function"
 		? scroller.getBoundingClientRect().top + scroller.clientTop
 		: null;
 	const belowTop = (entry: Element) => top === null || entry.getBoundingClientRect().bottom > top;
 	let row = first;
-	const rows = button?.parentElement?.children;
-	if (row && rows?.item(0) === button && !belowTop(row)) {
+	if (row && rows && !belowTop(row)) {
 		// Rows follow the column's block order. Find the first candidate
 		// without measuring every older group when Find is far down.
-		let lo = 1, hi = rows.length;
+		let lo = start, hi = rows.length;
 		while (lo < hi) {
 			const mid = (lo + hi) >>> 1;
 			if (belowTop(rows.item(mid)!)) hi = mid;
@@ -90,6 +90,42 @@ function historyViewportAnchor(button: HTMLButtonElement | null, scroller: HTMLE
 		}
 	}
 	return first;
+}
+
+function temporaryLayoutStyle(element: HTMLElement, name: string, value: string): () => void {
+	const previous = element.style.getPropertyValue(name);
+	const priority = typeof element.style.getPropertyPriority === "function" ? element.style.getPropertyPriority(name) : "";
+	element.style.setProperty(name, value);
+	return () => {
+		if (element.style.getPropertyValue(name) !== value) return;
+		if (previous) element.style.setProperty(name, previous, priority);
+		else element.style.removeProperty(name);
+	};
+}
+
+/** Measure just the new prefix before using its height as a scroll delta.
+ * An unseen upstream row would otherwise contribute an 800px estimate. */
+function pinHistoryPrefix(column: Element | null, retainedFirst: Element | null): () => void {
+	const release: Array<() => void> = [];
+	if (column && retainedFirst?.parentElement === column) {
+		for (let row = column.firstElementChild; row && row !== retainedFirst; row = row.nextElementSibling) {
+			if (row instanceof HTMLElement && row.hasAttribute("data-older-transcript-row")) {
+				release.push(temporaryLayoutStyle(row, "content-visibility", "visible"));
+			}
+		}
+	}
+	return () => { for (const restore of release) restore(); };
+}
+
+function focusHistoryEntry(entry: Element | null): void {
+	if (!(entry instanceof HTMLElement)) return;
+	const temporary = entry.tabIndex < 0 && !entry.hasAttribute("tabindex");
+	if (temporary) entry.setAttribute("tabindex", "-1");
+	entry.focus({ preventScroll: true });
+	if (!temporary) return;
+	const release = () => { if (entry.getAttribute("tabindex") === "-1") entry.removeAttribute("tabindex"); };
+	if (entry.ownerDocument.activeElement === entry) entry.addEventListener("blur", release, { once: true });
+	else release();
 }
 
 function anchorContentTop(scroller: Element, anchor: Element): number {
@@ -109,42 +145,99 @@ export function useHistoryViewport({
 	prepend: () => void;
 }) {
 	const fromRef = useRef(renderFrom);
-	const pending = useRef<{ from: number; anchor: Element | null; contentTop: number; readerInitiated: boolean } | null>(null);
+	const pending = useRef<{
+		from: number;
+		anchor: Element | null;
+		contentTop: number;
+		readerInitiated: boolean;
+		focusedButton: HTMLButtonElement | null;
+		column: Element | null;
+		retainedFirst: Element | null;
+	} | null>(null);
+	const layoutLease = useRef<(() => void) | null>(null);
+	const releaseLayout = useCallback(() => {
+		const release = layoutLease.current;
+		layoutLease.current = null;
+		release?.();
+	}, []);
+	useEffect(() => releaseLayout, [releaseLayout]);
 	// The source navigator already requested the target's history range.
 	const sourceScroll = useRef<number | null>(null);
 	const ignoreScrollEventAt = useCallback((top: number) => { sourceScroll.current = top; }, []);
-	const cancelPendingAnchor = useCallback(() => { pending.current = null; }, []);
+	const cancelPendingAnchor = useCallback(() => { pending.current = null; releaseLayout(); }, [releaseLayout]);
+	const restoreLoadFocus = useCallback(() => {
+		const scroller = scrollContext.current?.scrollRef.current ?? scrollElement;
+		const column = scroller?.querySelector("[data-session-find-transcript]") ?? null;
+		focusHistoryEntry(historyViewportAnchor(column, scroller, loadButton.current ? 1 : 0));
+	}, [loadButton, scrollContext, scrollElement]);
 	useLayoutEffect(() => {
 		fromRef.current = renderFrom;
 		const saved = pending.current;
 		if (!saved || saved.from === renderFrom) return;
 		pending.current = null;
 		const context = scrollContext.current;
-		const scroller = context?.scrollRef.current;
-		if (!saved.readerInitiated && context?.isAtBottom) return;
-		if (!saved.anchor || !scroller?.contains(saved.anchor)) return;
-		const shift = anchorContentTop(scroller, saved.anchor) - saved.contentTop;
-		if (Math.abs(shift) > 0.5) scroller.scrollTop += shift;
-	}, [renderFrom, scrollContext]);
+		const scroller = context?.scrollRef.current ?? scrollElement;
+		if (!saved.readerInitiated && context?.isAtBottom) { releaseLayout(); return; }
+		const retained = saved.anchor && scroller?.contains(saved.anchor) ? saved.anchor : null;
+		if (retained && scroller) {
+			const unpin = pinHistoryPrefix(saved.column, saved.retainedFirst);
+			const restoreNative = layoutLease.current;
+			const shift = anchorContentTop(scroller, retained) - saved.contentTop;
+			if (Math.abs(shift) > 0.5) scroller.scrollTop += shift;
+			// Give the measured prefix one paint. Re-enable the browser's
+			// own anchoring before returning the rows to normal visibility.
+			let frame: number | undefined;
+			const finish = () => {
+				if (frame !== undefined) window.cancelAnimationFrame(frame);
+				restoreNative?.();
+				unpin();
+			};
+			layoutLease.current = finish;
+			if (typeof window.requestAnimationFrame === "function") {
+				frame = window.requestAnimationFrame(() => {
+					restoreNative?.();
+					frame = window.requestAnimationFrame(releaseLayout);
+				});
+			} else releaseLayout();
+		} else releaseLayout();
+		const trigger = saved.focusedButton;
+		if (trigger && !trigger.isConnected) {
+			const doc = trigger.ownerDocument;
+			if (!doc.activeElement || doc.activeElement === doc.body) {
+				if (retained) focusHistoryEntry(retained);
+				else restoreLoadFocus();
+			}
+		}
+	}, [renderFrom, scrollContext, restoreLoadFocus, releaseLayout, scrollElement]);
 
-	const requestOlder = useCallback((readerInitiated: boolean) => {
+	const requestOlder = useCallback((readerInitiated: boolean, preserveControlFocus = false) => {
 		const from = fromRef.current;
 		if (from === 0 || pending.current?.from === from) return;
 		const context = scrollContext.current;
 		const scroller = context?.scrollRef.current ?? scrollElement;
-		const anchor = historyViewportAnchor(loadButton.current, scroller);
+		const button = loadButton.current;
+		const column = button?.parentElement ?? null;
+		const anchor = historyViewportAnchor(column, scroller, 1);
 		if (readerInitiated) context?.stopScroll();
+		releaseLayout();
+		// Native anchoring and our explicit offset must not both apply
+		// the same prepend delta.
+		if (anchor && scroller) layoutLease.current = temporaryLayoutStyle(scroller, "overflow-anchor", "none");
 		pending.current = {
 			from,
 			anchor,
 			contentTop: scroller && anchor ? anchorContentTop(scroller, anchor) : 0,
 			readerInitiated,
+			focusedButton: preserveControlFocus && button?.ownerDocument.activeElement === button ? button : null,
+			column,
+			retainedFirst: button?.nextElementSibling ?? null,
 		};
 		if (readerInitiated) prepend();
 		else startTransition(prepend);
-	}, [loadButton, scrollContext, scrollElement, prepend]);
+	}, [loadButton, scrollContext, scrollElement, prepend, releaseLayout]);
 	const loadOlder = useCallback(() => requestOlder(false), [requestOlder]);
 	const loadOlderFromScroll = useCallback(() => requestOlder(true), [requestOlder]);
+	const loadOlderFromButton = useCallback(() => requestOlder(true, true), [requestOlder]);
 
 	useEffect(() => {
 		if (!scrollElement || renderFrom === 0) return;
@@ -171,5 +264,5 @@ export function useHistoryViewport({
 			scrollElement.removeEventListener("wheel", onWheel);
 		};
 	}, [loadOlderFromScroll, renderFrom, scrollElement]);
-	return { loadOlder, loadOlderFromScroll, ignoreScrollEventAt, cancelPendingAnchor };
+	return { loadOlder, loadOlderFromScroll, loadOlderFromButton, ignoreScrollEventAt, cancelPendingAnchor, restoreLoadFocus };
 }
