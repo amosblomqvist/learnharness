@@ -3,6 +3,8 @@ import { createHash } from "node:crypto";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { Static, TSchema } from "typebox";
 import { buildJobFailureSteer, buildSubagentSteer, type JobRecord, type SteerMessage } from "../core/contracts/jobs.ts";
+import { derivePluginWorkerProgress } from "../core/job-progress.ts";
+import { clearLiveJobProgress, setLiveJobProgress } from "../agent/subagents/live-progress.ts";
 import type { JobStore } from "../core/ports.ts";
 import type { PluginToolContext } from "../core/plugins.ts";
 import type { PluginBackgroundResult, PluginBackgroundTool, PluginTaskOutcome, PluginTaskRecord, PluginWorkerService } from "../core/plugin-workers.ts";
@@ -124,6 +126,7 @@ export function createPluginBackgroundTool<T extends TSchema>(deps: PluginBackgr
 		const finish = async (outcome: PluginTaskOutcome): Promise<void> => {
 			if (terminal) return;
 			terminal = true;
+			clearLiveJobProgress(job.id);
 			unsubscribe?.();
 			let result = fallback(job, outcome);
 			try {
@@ -168,7 +171,16 @@ export function createPluginBackgroundTool<T extends TSchema>(deps: PluginBackgr
 		try {
 			const update = (task: PluginTaskRecord) => {
 				if (terminal) return;
-				jobStore.updateJob(job.id, { usage: task.usage, ...(jobStore.getJob(job.id)?.status === "running" ? { activity: task.activity ?? task.status } : {}) });
+				const running = jobStore.getJob(job.id)?.status === "running";
+				if (running && (task.status === "queued" || task.status === "running")) {
+					setLiveJobProgress(
+						job.id,
+						context.chatId,
+						derivePluginWorkerProgress(task.status, task.activity, task.turns, task.maxTurns),
+						{ immediate: true },
+					);
+				}
+				jobStore.updateJob(job.id, { usage: task.usage, ...(running ? { activity: task.activity ?? task.status } : {}) });
 				const outcome = taskOutcome(task);
 				if (outcome) void finish(outcome);
 			};
@@ -178,6 +190,7 @@ export function createPluginBackgroundTool<T extends TSchema>(deps: PluginBackgr
 			void workers.wait(snapshot.id).then(finish, async (error: unknown) => {
 				if (terminal) return;
 				terminal = true;
+				clearLiveJobProgress(job.id);
 				unsubscribe?.();
 				try { await notifyFailure(job, `Worker outcome unavailable: ${reason(error)}`, deps); }
 				finally { deps.unregisterAbort(job.id); }
@@ -186,6 +199,7 @@ export function createPluginBackgroundTool<T extends TSchema>(deps: PluginBackgr
 			if (terminal) unsubscribe();
 		} catch (error) {
 			// A linkage/subscription failure is not a worker failure.
+			clearLiveJobProgress(job.id);
 			unsubscribe?.();
 			void notifyFailure(job, `Worker dispatch linkage failed: ${reason(error)}`, deps).finally(() => deps.unregisterAbort(job.id));
 		}

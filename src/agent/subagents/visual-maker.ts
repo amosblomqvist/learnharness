@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { AgentEvent, AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
 import { createAppAgent } from "../app-agent.ts";
-import type { AssistantMessage, Message, Tool, ToolResultMessage, Usage } from "@earendil-works/pi-ai";
+import type { AssistantMessage, AssistantMessageEvent, Message, Tool, ToolResultMessage, Usage } from "@earendil-works/pi-ai";
 import { normalizeContext } from "@earendil-works/pi-ai";
 import { processImage, type ProcessImageResult } from "../image-processing/index.ts";
 import { Type } from "typebox";
@@ -10,7 +10,7 @@ import { ANTIGRAVITY_PROVIDER } from "../antigravity/constants.ts";
 import { closeLiveAcpSession, commitLiveAcpSession, type RunAcpBinary } from "../antigravity/acp-agent.ts";
 import { providerEventObserver, type ProviderEventObserver } from "../provider-events.ts";
 import { backgroundCaptureStream, createBackgroundCapture, type BackgroundCapture } from "../background-capture.ts";
-import { acquireNativeWorkerRequest, createWorkerRequestScope } from "../worker-request-admission.ts";
+import { acquireNativeWorkerRequest, createWorkerRequestScope, type WorkerAdmissionObserver } from "../worker-request-admission.ts";
 import type { VisualResult } from "../../core/contracts.ts";
 import type { LearnerImage } from "../tools/learner-image.ts";
 import type { PdfFigureImage, PdfFigureSource } from "../tools/pdf-figure.ts";
@@ -70,6 +70,14 @@ export interface VisualMakerOptions {
 	maxIterations?: number;
 	/** Live activity-line callback (updates the job record). */
 	onActivity?: (line: string) => void;
+	/** Stage milestone notifications for progress UI. */
+	onStage?: (stage: "preparing" | "drawing" | "inspecting" | "finishing") => void;
+	/** Tool start notifications for live progress UI. */
+	onToolStart?: (toolName: string) => void;
+	/** Model streaming events for live progress UI. */
+	onStreamEvent?: (event: AssistantMessageEvent) => void;
+	/** Worker request admission notifications for live progress UI. */
+	onAdmission?: WorkerAdmissionObserver;
 	/** Kills the run mid-model-call (2026-09 real-kill abort semantics). */
 	abortSignal?: AbortSignal;
 	/** Money channel: one call per loop iteration (streamSimple), folded
@@ -285,7 +293,7 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 	let renderedSvg: string | null = null;
 	let finalText = "";
 	let captureError: unknown;
-	const requests = createWorkerRequestScope(engine.streamFn, opts.abortSignal);
+	const requests = createWorkerRequestScope(engine.streamFn, opts.abortSignal, opts.onAdmission);
 	const streamEngine = { ...engine, streamFn: backgroundCaptureStream(requests.streamFn, capture) };
 
 	// A single task-owned tool executor enforces placement, exact edits,
@@ -309,6 +317,7 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 			const problem = placementProblem(svg);
 			if (problem) return textResult(`ERROR: ${problem}.`);
 			currentSvg = svg;
+			opts.onStage?.("drawing");
 			opts.onActivity?.(`write_svg: ${(svg.length / 1024).toFixed(1)} KB`);
 			return textResult(`Saved (${svg.length} bytes). Call render_svg to look at it.`);
 		}
@@ -322,12 +331,15 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 			const problem = placementProblem(edited);
 			if (problem) return textResult(`ERROR: edit not applied — ${problem}.`);
 			currentSvg = edited;
+			opts.onStage?.("drawing");
 			opts.onActivity?.("edit_svg: applied");
 			return textResult("OK — replaced 1 occurrence. Call render_svg to look at the edited SVG.");
 		}
 		if (name === "render_svg") {
 			if (!currentSvg) return textResult("ERROR: nothing to render — call write_svg first.");
 			try {
+				opts.onStage?.("inspecting");
+				opts.onToolStart?.("render_svg");
 				const png = await render(currentSvg);
 				const image = await processImage(png, "image/png", { resizeOptions: engine.model.inputLimits?.images?.resize });
 				opts.abortSignal?.throwIfAborted();
@@ -347,6 +359,8 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 				return textResult("ERROR: expected numbers x, y, width and height (page-image pixels).");
 			}
 			try {
+				opts.onStage?.("preparing");
+				opts.onToolStart?.("crop_page");
 				const cropped = await pdf.crop({ x, y, width, height }, opts.abortSignal);
 				const shown = await processImage(Buffer.from(cropped.data, "base64"), cropped.mimeType, { resizeOptions: engine.model.inputLimits?.images?.resize });
 				opts.abortSignal?.throwIfAborted();
@@ -496,6 +510,12 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 				opts.abortSignal,
 				opts.chatId ? providerEventObserver(opts.chatId, "job:visualMaker") : undefined,
 				capture,
+				(event) => {
+					if (event.type === "text_start" && currentSvg !== null && renderedSvg === currentSvg) {
+						opts.onStage?.("finishing");
+					}
+					opts.onStreamEvent?.(event);
+				},
 			);
 			// Money channel: each iteration is one model call.
 			opts.onUsage?.(result.usage);
@@ -512,6 +532,8 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 				// changed since its last render (or was never rendered), show it now
 				// and make the model look before accepting the finish.
 				if (currentSvg && renderedSvg !== currentSvg) {
+					opts.onStage?.("inspecting");
+					opts.onToolStart?.("render_svg");
 					let png: Buffer;
 					try {
 						png = await render(currentSvg);
@@ -628,6 +650,7 @@ async function streamOnce(
 	abortSignal?: AbortSignal,
 	onProviderStreamEvent?: ProviderEventObserver,
 	capture?: BackgroundCapture,
+	onStreamEvent?: (event: AssistantMessageEvent) => void,
 ): Promise<AssistantMessage> {
 	// 0.87.1: provider-facing contexts are TranscriptContexts — the prompt
 	// and tool declarations fold into a leading system message.
@@ -639,6 +662,7 @@ async function streamOnce(
 		onProviderStreamEvent: onProviderStreamEvent as never,
 	} as never);
 	for await (const event of stream) {
+		onStreamEvent?.(event);
 		if (event.type === "done") { capture?.reply(event.message); return event.message; }
 		if (event.type === "error") {
 			capture?.reply(event.error);

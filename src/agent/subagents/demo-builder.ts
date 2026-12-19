@@ -1,8 +1,9 @@
 import { Type } from "typebox";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
-import type { Usage } from "@earendil-works/pi-ai";
+import type { AssistantMessageEvent, Usage } from "@earendil-works/pi-ai";
 import { serverExecute } from "../tool-execute.ts";
 import type { PiEngine } from "../models.ts";
+import type { WorkerAdmissionObserver } from "../worker-request-admission.ts";
 import { runSubagent } from "./pi-run.ts";
 import type { DemoResult } from "../../core/contracts.ts";
 import { getHeadless, type DemoRunResult, type HeadlessApi } from "./headless.ts";
@@ -38,6 +39,14 @@ export interface DemoBuilderOptions {
 	maxSteps?: number;
 	/** Live activity-line callback (updates the job record). */
 	onActivity?: (line: string) => void;
+	/** Stage milestone notifications for progress UI. */
+	onStage?: (stage: "writing" | "testing" | "verifying") => void;
+	/** Tool execution start callback for live progress UI. */
+	onToolStart?: (toolName: string) => void;
+	/** Model streaming events for live progress UI. */
+	onStreamEvent?: (event: AssistantMessageEvent) => void;
+	/** Worker request admission notifications for live progress UI. */
+	onAdmission?: WorkerAdmissionObserver;
 	/** Kills the run mid-model-call (2026-09 real-kill abort semantics). */
 	abortSignal?: AbortSignal;
 	/** Money channel: one call per agent step, folded into JobRecord.usage. */
@@ -100,6 +109,7 @@ export function createDemoBuilderTools(
 	state: BuilderState,
 	headless: HeadlessApi,
 	onActivity?: (line: string) => void,
+	onStage?: (stage: "writing" | "testing" | "verifying") => void,
 ): Record<string, AgentTool<any>> {
 	return healToolRecord({
 		write_demo: {
@@ -112,6 +122,7 @@ export function createDemoBuilderTools(
 			execute: serverExecute("write_demo", writeDemoInput, async ({ html }) => {
 				if (!html || html.trim().length === 0) return "ERROR: empty document — write the full HTML.";
 				state.html = html;
+				onStage?.("writing");
 				onActivity?.(`write_demo: ${(html.length / 1024).toFixed(1)} KB`);
 				return `Saved (${html.length} bytes). Now call run_demo to test it — never deliver untested.`;
 			}),
@@ -127,6 +138,7 @@ export function createDemoBuilderTools(
 				if (!state.html) return "ERROR: nothing to run — call write_demo first.";
 				const reason = headless.unavailableReason();
 				if (reason) return `HEADLESS UNAVAILABLE: ${reason}`;
+				onStage?.("testing");
 				let result: DemoRunResult;
 				try {
 					result = await headless.runDemo(state.html, probe ? { probe } : undefined);
@@ -137,6 +149,7 @@ export function createDemoBuilderTools(
 				}
 				state.testedHtml = state.html;
 				state.lastResult = result;
+				if (result.ok) onStage?.("verifying");
 				onActivity?.(
 					result.ok ? "run_demo: clean" : `run_demo: ${summarizeCounts(result)}`,
 				);
@@ -204,7 +217,8 @@ export async function runDemoBuilder(input: DemoBuilderInput, opts: DemoBuilderO
 
 	let finalText = "";
 	try {
-		const result = await runSubagent(Object.values(createDemoBuilderTools(state, headless, opts.onActivity)), {
+		opts.onStage?.("writing");
+		const result = await runSubagent(Object.values(createDemoBuilderTools(state, headless, opts.onActivity, opts.onStage)), {
 			role: "demoBuilder",
 			engine: opts.engine,
 			systemPrompt: INSTRUCTIONS,
@@ -212,7 +226,14 @@ export async function runDemoBuilder(input: DemoBuilderInput, opts: DemoBuilderO
 			maxTurns: opts.maxSteps,
 			abortSignal: opts.abortSignal,
 			onUsage: (usage) => opts.onUsage?.(usage),
-			onToolStart: (toolName) => opts.onActivity?.(toolName),
+			onToolStart: (toolName) => {
+				if (toolName === "write_demo") opts.onStage?.("writing");
+				else if (toolName === "run_demo") opts.onStage?.("testing");
+				opts.onToolStart?.(toolName);
+				opts.onActivity?.(toolName);
+			},
+			onStreamEvent: opts.onStreamEvent,
+			onAdmission: opts.onAdmission,
 			chatId: opts.chatId,
 		});
 		finalText = result.text;
@@ -234,6 +255,7 @@ export async function runDemoBuilder(input: DemoBuilderInput, opts: DemoBuilderO
 	// The verify gate: the delivered html must have a clean headless run —
 	// even when the model claims success or forgets the final run_demo.
 	if (state.testedHtml !== state.html || !state.lastResult?.ok) {
+		opts.onStage?.("verifying");
 		opts.onActivity?.("final verification");
 		let verify: DemoRunResult;
 		try {
