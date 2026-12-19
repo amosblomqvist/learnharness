@@ -175,8 +175,10 @@ export function concludeTool(gate: PracticeGate): AgentTool<typeof concludeInput
 		label: "conclude",
 		description:
 			"Conclude the active problem: records the outcome + verdict, reveals the committed solution, and frees " +
-			"the learner's composer. After the result, say your closing words about the learner's work if useful, then " +
-			"END YOUR TURN — no further tool calls. The next problem is NEVER posed here: it waits for the learner's " +
+			"the learner's composer. Lightweight post-conclude plugin bookkeeping tools (such as logging a mistake proposal " +
+			"or proposing progress) are allowed alongside or right after conclude; after the result, finish any needed " +
+			"bookkeeping, say your closing words about the learner's work if useful, then END YOUR TURN. " +
+			"The next problem is NEVER posed here (no `problem` or plugin question tool call): it waits for the learner's " +
 			"explicit go-ahead (a *Next problem* message, or their own words asking for the next one). Between problems, " +
 			"answer their questions about the concluded one. Nothing may conclude unless a problem is active.",
 		parameters: concludeInputObject,

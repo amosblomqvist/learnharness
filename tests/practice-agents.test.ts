@@ -19,6 +19,7 @@ import {
 	type LhMessage,
 } from "../src/core/native-messages.ts";
 import { CONCLUDE_ACK_TEXT } from "../src/core/contracts/chat.ts";
+import { concludeResult } from "../src/agent/tool-execute.ts";
 import { concludeInputObject, concludeTool, createPracticeGate, problemTool, practiceTools } from "../src/agent/tools/practice.ts";
 import { composeInstructions, createPracticeAgent } from "../src/agent/teacher-agent.ts";
 import { allSegmentPaths } from "../src/agent/prompt-segments.ts";
@@ -302,16 +303,34 @@ describe("persistent practice nudges", () => {
 			assert.ok(prompt.includes(`**${rung} —`));
 		}
 		assert.match(prompt, /Concluding ends your turn; the next problem is posed only when the learner explicitly moves on/);
-		assert.match(prompt, /After the conclude's result.*END YOUR TURN: no further tool calls in that reply, never another problem/);
+		assert.match(prompt, /After the conclude's result.*post-conclude plugin bookkeeping.*END YOUR TURN: never pose another problem/);
 		assert.match(prompt, /A clarification question is never the go-ahead; when in doubt, answer and wait/);
 		assert.match(prompt, /The learner may discard a problem without concluding it/);
+	});
+
+	it("permits post-conclude plugin bookkeeping while still forbidding posing a next problem before go-ahead", () => {
+		const description = normalizeWhitespace(concludeTool(createPracticeGate(ctxOf(activeProblemRecord()))).description);
+		const ack = normalizeWhitespace((concludeResult().content[0] as { text: string }).text);
+		const prompt = normalizeWhitespace(composeInstructions("practice"));
+
+		for (const [label, text] of [
+			["concludeTool.description", description],
+			["concludeResult()", ack],
+			["practice prompt", prompt],
+		] as const) {
+			assert.doesNotMatch(text, /no further tool calls/i, `${label} must not issue a blanket ban on post-conclude tool calls`);
+			assert.match(text, /post-conclude plugin bookkeeping/i, `${label} must explicitly allow post-conclude plugin bookkeeping tools`);
+			assert.match(text, /END YOUR TURN/, `${label} must keep the turn-end pause law`);
+			assert.match(text, /explicit go-ahead/i, `${label} must require the learner's explicit go-ahead before the next problem`);
+			assert.match(text, /plugin question tool/i, `${label} must forbid posing another problem via problem or plugin question tools`);
+		}
 	});
 
 	it("aligns the conclude description with the canonical ack without changing outcomes or the runtime pause mechanism", async () => {
 		const tool = concludeTool(createPracticeGate(ctxOf(activeProblemRecord())));
 		const description = normalizeWhitespace(tool.description);
 		assert.match(description, /records the outcome \+ verdict, reveals the committed solution, and frees the learner's composer/);
-		assert.match(description, /After the result, say your closing words about the learner's work if useful, then END YOUR TURN — no further tool calls/);
+		assert.match(description, /post-conclude plugin bookkeeping.*say your closing words about the learner's work if useful, then END YOUR TURN/);
 		assert.ok(description.includes(CONCLUDE_ACK_TEXT.slice(CONCLUDE_ACK_TEXT.indexOf("The next problem"))));
 		assert.match(description, /Nothing may conclude unless a problem is active/);
 		assert.doesNotMatch(description, /turn CONTINUES|reveal, then pose the next problem/);
