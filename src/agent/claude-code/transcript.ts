@@ -1,5 +1,7 @@
 import type { ImageContent, Message, TextContent, Tool } from "@earendil-works/pi-ai";
-import { getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
+import { getCurrentSystemPrompt, getCurrentTools, getDeclaredTools } from "@earendil-works/pi-ai/utils/transcript";
+
+import { MCP_TOOL_PREFIX } from "./tool-bridge.ts";
 
 export type ClaudeContentBlock =
 	| { type: "text"; text: string }
@@ -26,7 +28,11 @@ function getLabelledParts(label: string, content: string | (TextContent | ImageC
 	return [text ? `${label}\n${text}` : label, ...images];
 }
 
-function getReplayParts(message: Message): ReplayPart[] {
+function toReplayToolName(name: string, harnessToolNames: ReadonlySet<string>): string {
+	return harnessToolNames.has(name) ? `${MCP_TOOL_PREFIX}${name}` : name;
+}
+
+function getReplayParts(message: Message, harnessToolNames: ReadonlySet<string>): ReplayPart[] {
 	switch (message.role) {
 		case "system":
 			return [];
@@ -37,12 +43,16 @@ function getReplayParts(message: Message): ReplayPart[] {
 		case "assistant":
 			return message.content.flatMap((block) => {
 				if (block.type === "text") return [`[assistant]\n${block.text}`];
-				if (block.type === "toolCall") return [`[tool call ${block.name}] ${JSON.stringify(block.arguments)}`];
+				if (block.type === "toolCall") {
+					const name = toReplayToolName(block.name, harnessToolNames);
+					return [`[tool call ${name}] ${JSON.stringify(block.arguments)}`];
+				}
 				return [];
 			});
 
 		case "toolResult": {
-			const label = message.isError ? `[tool result ${message.toolName} error]` : `[tool result ${message.toolName}]`;
+			const toolName = toReplayToolName(message.toolName, harnessToolNames);
+			const label = message.isError ? `[tool result ${toolName} error]` : `[tool result ${toolName}]`;
 			return getLabelledParts(label, message.content);
 		}
 	}
@@ -77,20 +87,21 @@ function toUnlabelledBlocks(content: string | (TextContent | ImageContent)[]): C
 	return content.map((block) => (block.type === "text" ? { type: "text", text: block.text } : toImageBlock(block)));
 }
 
-function toUserContent(conversation: Message[]): ClaudeContentBlock[] {
+function toUserContent(conversation: Message[], harnessToolNames: ReadonlySet<string>): ClaudeContentBlock[] {
 	const [first] = conversation;
 	if (conversation.length === 1 && first?.role === "user") return toUnlabelledBlocks(first.content);
 
-	return toContentBlocks(conversation.flatMap(getReplayParts));
+	return toContentBlocks(conversation.flatMap((message) => getReplayParts(message, harnessToolNames)));
 }
 
 export function toClaudeInput(messages: Message[]): ClaudeInput {
 	const conversation = messages.filter((message) => message.role !== "system");
+	const harnessToolNames = new Set(getDeclaredTools(messages).map((tool) => tool.name));
 
 	return {
 		systemPrompt: getCurrentSystemPrompt(messages),
 		tools: getCurrentTools(messages),
-		userContent: toUserContent(conversation),
+		userContent: toUserContent(conversation, harnessToolNames),
 	};
 }
 
