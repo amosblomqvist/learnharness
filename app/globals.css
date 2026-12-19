@@ -600,6 +600,17 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 		white-space: nowrap;
 	}
 }
+/* A formula with several KaTeX bases can wrap between them, but one
+ * indivisible base (for example a wide brace) can still exceed the line.
+ * Contain that overflow on the formula or its punctuation group, never
+ * on the transcript that also holds the side-action rail. */
+.lh-transcript-column :is(:not(.katex-display) > .katex:not(.lh-nobreak *), .lh-nobreak:has(.katex)):not(:where([data-question-preview] *)) {
+	overflow-x: auto;
+	overflow-y: hidden;
+	padding: 0.5em 0.2em;
+	margin: -0.5em -0.2em;
+	max-width: calc(100% + 0.4em);
+}
 /* The adaptive question probe still prefers enough width to keep spans whole.
  * For its hidden width scan only, collect each atom's full overflow locally:
  * looking at the whole probe would miss overflow absorbed by row padding,

@@ -979,12 +979,22 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				}
 			} finally { await page.close(); }
 		});
-		await t.test("long text wraps in a narrow chat without widening the transcript, while code and tables scroll locally", async () => {
+		await t.test("narrow transcript wraps long words and scrolls wide math, code, and tables locally", async () => {
 			const id = "chat_narrow_wrapping";
 			const word = "sampletoken".repeat(32);
 			const table = "| Component | Observed shape | Recorded label | Example | Outcome |\n|---|---|---|---|---|\n| one | elongated horizontal surface | classification column | third observation | contour |";
-			const messages = [user("before", word), assistant("lesson", [{ type: "text", text: `A sample token:\n\n${word}\n\n\`\`\`text\n${word}\n\`\`\`\n\n${table}` }])];
-			await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Synthetic narrow content", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), messages }));
+			const label = String.raw`\text{${"a long synthetic diagram label ".repeat(4).trim()}}`;
+			const brace = String.raw`\overbrace{${label}}^{t}`;
+			const text = [`A sample token:\n\n${word}`, `A small formula ($x+y$), stays with the text.`, `A bare formula $x = ${label} + y$ follows.`,
+				`A formula with punctuation ($w = ${brace} + z$), follows.`, `> [!NOTE]\n> A callout with $r = ${brace} + s$ as an example.`, `$$\nw = ${brace} + z\n$$`,
+				`\`\`\`js\n  const sample = "${word}";\n\`\`\``, table].join("\n\n");
+			const at = new Date().toISOString();
+			const option = `The example $u = ${label} + v$ is long.`;
+			const messages = [user("before", word), assistant("lesson", [{ type: "text", text }]), quiz, {
+				id: "answered", role: "toolResult", toolName: "quiz", toolCallId: "q1", isError: false, timestamp: 3, content: [{ type: "text", text: "Yes" }],
+				details: { kind: "quiz", questionText: quiz.content[0].arguments.question, options: [{ index: 1, label: option }], answers: [1], dontKnow: false, correct: true, answeredAt: at },
+			}];
+			await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Synthetic narrow content", createdAt: at, updatedAt: at, messages }));
 			const page = await browser.newPage();
 			try {
 				await page.setRequestInterception(true);
@@ -1005,16 +1015,26 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 						const lines = [...content.getClientRects()];
 						return lines.length > 1 && lines.every(rect => rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1);
 					};
-					const local = selector => {
-						for (let p = column.querySelector(selector); p && p !== column; p = p.parentElement) {
-							if (p.scrollWidth > p.clientWidth && /^(auto|scroll)$/.test(getComputedStyle(p).overflowX)) return true;
+					const local = target => {
+						for (let p = target; p && p !== column; p = p.parentElement) {
+							if (p.scrollWidth <= p.clientWidth || !/^(auto|scroll)$/.test(getComputedStyle(p).overflowX)) continue;
+							p.scrollLeft = p.scrollWidth;
+							const moved = p.scrollLeft > 0;
+							p.scrollLeft = 0;
+							return moved;
 						}
 						return false;
 					};
-					return { learnerWraps: fits(learner), tutorWraps: fits(tutor), codeScrolls: local('[data-streamdown="code-block"] code'), tableScrolls: local('[data-streamdown="table"]'),
+					const p = start => [...column.querySelectorAll('p')].find(node => node.textContent.startsWith(start));
+					return { learnerWraps: fits(learner), tutorWraps: fits(tutor), codeScrolls: local(column.querySelector('[data-streamdown="code-block"] code')),
+						tableScrolls: local(column.querySelector('[data-streamdown="table"]')), shortMathScrolls: local(p('A small formula').querySelector('.katex')),
+						bareMathScrolls: local(p('A bare formula').querySelector('.katex')), wrappedMathScrolls: local(p('A formula with punctuation').querySelector('.katex')),
+						displayMathScrolls: local(column.querySelector('.katex-display .katex')), calloutMathScrolls: local(column.querySelector('[data-testid="md-callout"] .katex')),
+						optionMathScrolls: local(column.querySelector('[data-answered-option-label] .katex')),
 						excess: [document.documentElement, scroller.closest('[role="log"]'), scroller].map(el => el.scrollWidth - el.clientWidth) };
 				}, word);
-				assert.deepEqual(sizes, { learnerWraps: true, tutorWraps: true, codeScrolls: true, tableScrolls: true, excess: [0, 0, 0] });
+				assert.deepEqual(sizes, { learnerWraps: true, tutorWraps: true, codeScrolls: true, tableScrolls: true, shortMathScrolls: false, bareMathScrolls: true,
+					wrappedMathScrolls: true, displayMathScrolls: true, calloutMathScrolls: true, optionMathScrolls: true, excess: [0, 0, 0] });
 			} finally { await page.close(); }
 		});
 		await t.test("transcript surfaces keep their own space, scroll, and readable quiet ink", async child => {
