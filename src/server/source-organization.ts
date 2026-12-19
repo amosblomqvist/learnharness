@@ -21,7 +21,8 @@ export function createSourceDirectory(deps: { chatStore: ChatStore; graphStore: 
 			filePath: s.filePath, createdAt: s.importedAt,
 		});
 		// Preserve graph groups whose naming record is gone; do not resurrect a chat.
-		for (const node of getGraph(deps.graphStore).nodes) for (const p of node.provenance) {
+		const graph = getGraph(deps.graphStore);
+		for (const p of [...graph.nodes, ...graph.chains].flatMap((line) => line.provenance)) {
 			if (!entries.has(p.chatId)) entries.set(p.chatId, { id: p.chatId, kind: "missing", label: null, createdAt: null });
 		}
 		return { organization, sources: [...entries.values()] };
