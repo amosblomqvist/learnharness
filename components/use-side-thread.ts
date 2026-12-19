@@ -280,9 +280,11 @@ export function useSideThread(chatId: string, messages: readonly LhMessage[], ge
 		const segmentId = sideSegmentId(messagesRef.current, source);
 		if (!segmentId) return;
 		const thread = threadsRef.current.find((entry) => entry.anchor.messageId === segmentId);
+		const previous = stateRef.current;
+		const threadId = thread?.id ?? `side_${segmentId}`;
 		dispatch({ type: "open", segmentId, anchor, passage, thread, mode: preferredSideThreadMode() });
 		if (thread) attach(thread);
-		else detach();
+		else if (previous?.threadId !== threadId) detach();
 		return stateRef.current;
 	}, [attach, cancelRestore, detach, dispatch]);
 	const close = useCallback((expectedThreadId?: string) => {
