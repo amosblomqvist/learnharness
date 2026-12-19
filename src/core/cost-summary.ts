@@ -112,11 +112,14 @@ function mergeTokens(into: CallUsage, steps: readonly CallUsage[]): void {
 	// Fold this before updating total writes, so an older write-bearing
 	// aggregate with a missing split remains unknown even after fresh data.
 	into.cacheWrite1hTokens = sumSteps([into, summed]).cacheWrite1hTokens;
-	into.inputTokens = (into.inputTokens ?? 0) + (summed.inputTokens ?? 0);
-	into.outputTokens = (into.outputTokens ?? 0) + (summed.outputTokens ?? 0);
-	into.cacheReadTokens = (into.cacheReadTokens ?? 0) + (summed.cacheReadTokens ?? 0);
-	into.cacheWriteTokens = (into.cacheWriteTokens ?? 0) + (summed.cacheWriteTokens ?? 0);
-	into.reasoningTokens = (into.reasoningTokens ?? 0) + (summed.reasoningTokens ?? 0);
+	// Absent stays absent unless either side reported it; explicit 0 counts as reported.
+	const add = (a: number | undefined, b: number | undefined): number | undefined =>
+		a === undefined && b === undefined ? undefined : (a ?? 0) + (b ?? 0);
+	into.inputTokens = add(into.inputTokens, summed.inputTokens);
+	into.outputTokens = add(into.outputTokens, summed.outputTokens);
+	into.cacheReadTokens = add(into.cacheReadTokens, summed.cacheReadTokens);
+	into.cacheWriteTokens = add(into.cacheWriteTokens, summed.cacheWriteTokens);
+	into.reasoningTokens = add(into.reasoningTokens, summed.reasoningTokens);
 }
 
 /** Fold every usage channel into the pill's payload. Pure: same input,
