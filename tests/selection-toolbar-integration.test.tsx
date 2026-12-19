@@ -21,6 +21,13 @@ import { waitForPluginIcon } from "./helpers/plugin-icon.ts";
 import type { PluginFrontendContext, PluginSelection } from "../src/core/plugins.ts";
 import type { parseHTML } from "linkedom";
 
+// Follow the observer's queued timer and layout frame. Two Windows timer
+// ticks can exceed a fixed 20 ms wait even when no work is pending.
+async function settleSelection() {
+	await new Promise<void>(resolve => window.setTimeout(resolve, 0));
+	await new Promise<number>(resolve => window.requestAnimationFrame(resolve));
+}
+
 /** Linkedom supplies actual markup/events, not browser Selection geometry.
  * This shim models offsets in the test's text nodes, never captures preset
  * DTOs: the real captureSelection/readSourceText path still runs. */
@@ -84,7 +91,7 @@ it("the real shared toolbar admits only current selection/page/action, owns loca
 		await act(async () => {
 			dom.select(text(id), start, end);
 			f.document.dispatchEvent(new window.Event("selectionchange"));
-			await new Promise(resolve => setTimeout(resolve, 20));
+			await settleSelection();
 		});
 	}
 	async function key(target: EventTarget, value: string, extra: Partial<KeyboardEvent> = {}) {
@@ -148,13 +155,13 @@ it("the real shared toolbar admits only current selection/page/action, owns loca
 		await act(async () => {
 			dom.select(text(), 0, 5, text("m2"));
 			f.document.dispatchEvent(new window.Event("selectionchange"));
-			await new Promise(resolve => setTimeout(resolve, 20));
+			await settleSelection();
 		});
 		assert.ok(!toolbar(), "a selection crossing native message identities is ineligible");
 		await act(async () => {
 			dom.select(f.document.querySelector('[data-learner-passage]')!.firstChild!, 0, 5, text());
 			f.document.dispatchEvent(new window.Event("selectionchange"));
-			await new Promise(resolve => setTimeout(resolve, 20));
+			await settleSelection();
 		});
 		assert.ok(!toolbar(), "a learner-to-tutor selection is not a single tutor passage");
 		await show(0, 5);
@@ -214,7 +221,7 @@ it("passes the same pasteable block Markdown and selector to real Ask, Cite and 
 			await act(async () => {
 				dom.select(prose("Opening"), 2, 6, prose("Ending"), cell, mermaid, mounted);
 				f.document.dispatchEvent(new window.Event("selectionchange"));
-				await new Promise(resolve => setTimeout(resolve, 20));
+				await settleSelection();
 			});
 			const button = [...f.document.querySelectorAll<HTMLButtonElement>('[data-testid="selection-toolbar"] button')].find(button => button.textContent === name);
 			assert.ok(button, name);
