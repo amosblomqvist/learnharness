@@ -26,9 +26,9 @@ import { jobTools, type JobToolContext } from "./jobs.ts";
 import { proberGraphTools, type GraphToolContext } from "./graph.ts";
 import { createShowImageTool } from "./show-image.ts";
 import type { ChatStore } from "../../core/ports.ts";
-import { activeProblemOf } from "../../core/native-messages.ts";
+import { activeProblemOf, amendableConcludeCallIdOf } from "../../core/native-messages.ts";
 import type { LhMessage } from "../../core/native-messages.ts";
-import { concludeResult, invalidInputResult, problemResult } from "../tool-execute.ts";
+import { amendConcludeResult, concludeResult, invalidInputResult, problemResult } from "../tool-execute.ts";
 import { healEncodedArguments, healToolRecord } from "./heal.ts";
 
 
@@ -61,13 +61,19 @@ export interface PracticeToolContext {
  *  this closure — the intra-turn truth the record cannot hold yet. */
 export interface PracticeGate {
 	problemActive: boolean;
+	lastConcludeCallId?: string | null;
 }
 
 /** Seed the turn's gate from the record (result-aware activeProblemOf —
  *  only a cleanly-posed problem counts). */
 export function createPracticeGate(ctx: PracticeToolContext): PracticeGate {
 	const record = ctx.chatStore.getChat(ctx.chatId);
-	return { problemActive: record ? activeProblemOf(record.messages) !== null : false };
+	if (!record) return { problemActive: false, lastConcludeCallId: null };
+	const problemActive = activeProblemOf(record.messages) !== null;
+	return {
+		problemActive,
+		lastConcludeCallId: problemActive ? null : amendableConcludeCallIdOf(record.messages),
+	};
 }
 
 // ─── problem: the pose ───────────────────────────────────────────────────────
@@ -130,6 +136,7 @@ export function admitPracticeProblem(gate: PracticeGate, input: { target?: strin
 		if (unknown.length) return invalidInputResult(toolName, [`target ${JSON.stringify(unknown)} is not a known proposition — targets must be proposition ids from the session context; if the material is not in the map, omit target entirely`]);
 	}
 	gate.problemActive = true;
+	gate.lastConcludeCallId = null;
 	return undefined;
 }
 
@@ -175,19 +182,106 @@ export function concludeTool(gate: PracticeGate): AgentTool<typeof concludeInput
 		label: "conclude",
 		description:
 			"Conclude the active problem: records the outcome + verdict, reveals the committed solution, and frees " +
-			"the learner's composer. After the result, say your closing words about the learner's work if useful, then " +
-			"END YOUR TURN — no further tool calls. The next problem is NEVER posed here: it waits for the learner's " +
-			"explicit go-ahead (a *Next problem* message, or their own words asking for the next one). Between problems, " +
+			"the learner's composer. Lightweight post-conclude plugin bookkeeping tools (such as logging a mistake proposal " +
+			"or proposing progress) are allowed alongside or right after conclude; after the result, finish any needed " +
+			"bookkeeping, say your closing words about the learner's work if useful, then END YOUR TURN. " +
+			"The next problem is not posed here by default (no `problem` or plugin question tool call): it waits for the learner's " +
+			"explicit go-ahead (a *Next problem* message, asking to continue, or a brief acknowledgement without a question like " +
+			"\"ok\"/\"sure\"/\"next\"). One opt-in exception: ONLY if the learner explicitly opted into continuous/auto-advance flow " +
+			"(until paused), you may pose the next problem in the same turn after conclude, any lightweight bookkeeping, and a 1-line " +
+			"note for clean `solved` (`retest: false`), low-friction `cue`/slip, or clean R5 atomic-fact reveal (`retest: true`) with " +
+			"no `structural` misconception, contested/uncertain verdict, or complex derivation breakdown; always pause on " +
+			"`missClass: \"structural\"`, contested/uncertain verdicts, or complex derivation/misconception breakdowns. Between problems, " +
 			"answer their questions about the concluded one. Nothing may conclude unless a problem is active.",
 		parameters: concludeInputObject,
 		prepareArguments: (args: unknown) => healEncodedArguments(args, concludeInputObject) as never,
 		executionMode: "sequential",
-		execute: async (_toolCallId, _input) => {
+		execute: async (toolCallId, _input) => {
 			if (!gate.problemActive) {
 				return invalidInputResult("conclude", ["no active problem to conclude — pose one first"]);
 			}
 			gate.problemActive = false;
+			gate.lastConcludeCallId = toolCallId;
 			return concludeResult();
+		},
+	};
+}
+
+// ─── amend_conclude: append-only verdict amendment during pause ──────────────
+
+export const amendConcludeInputObject = Type.Object({
+	...concludeInputObject.properties,
+	reason: Type.String({
+		description:
+			"REQUIRED — concise factual justification grounded in the learner's pre-conclude submission or a tutor grading/key error.",
+	}),
+});
+
+export type AmendConcludeInput = Static<typeof amendConcludeInputObject>;
+
+const HINT_RUNGS = new Set<ConcludeInput["rung"]>(["R1", "R2", "R3", "R4", "R5"]);
+const RETEST_RUNGS = new Set<ConcludeInput["rung"]>(["R3", "R4", "R5"]);
+
+/** Runtime invariants for amend_conclude (validates honest conclusion fields + non-blank reason). */
+export function amendConcludeInputProblems(input: AmendConcludeInput): string[] {
+	const problems: string[] = [];
+	if (input.outcome === "dismissed") {
+		problems.push(
+			"dismissed is synthesized by the UI when the learner discards a problem — use solved, solvedWithHints, movedOn, or surrendered",
+		);
+	}
+	if (input.verdict.trim().length === 0) {
+		problems.push("verdict must not be blank — state what was credited or where reasoning broke");
+	}
+	if (input.outcome === "solved" && HINT_RUNGS.has(input.rung)) {
+		problems.push(
+			"outcome 'solved' is for unaided completion (rung null or R0) — use 'solvedWithHints' when R1–R5 hints were given",
+		);
+	}
+	if (input.outcome === "solved" && input.missClass === "structural") {
+		problems.push(
+			"outcome 'solved' cannot carry missClass 'structural' — use 'solvedWithHints' or 'surrendered' with retest: true",
+		);
+	}
+	if (!input.retest && (RETEST_RUNGS.has(input.rung) || input.missClass === "structural" || input.outcome === "surrendered")) {
+		problems.push("retest must be true whenever rung is R3–R5, missClass is 'structural', or outcome is 'surrendered'");
+	}
+	if (input.reason.trim().length === 0) {
+		problems.push(
+			"reason must not be blank — state the concrete pre-conclude evidence or grading error that justifies the amendment",
+		);
+	}
+	return problems;
+}
+
+export function amendConcludeTool(gate: PracticeGate): AgentTool<typeof amendConcludeInputObject> {
+	return {
+		name: "amend_conclude",
+		label: "amend_conclude",
+		description:
+			"Amend the recorded outcome, verdict, rung, missClass, and retest of the immediately preceding " +
+			"non-dismissed concluded problem during the between-problems pause. Automatically targets that conclusion " +
+			"with a factual reason and keeps the between-problems pause open without posing a new problem.",
+		parameters: amendConcludeInputObject,
+		prepareArguments: (args: unknown) => healEncodedArguments(args, amendConcludeInputObject) as never,
+		executionMode: "sequential",
+		execute: async (_toolCallId, input) => {
+			if (gate.problemActive) {
+				return invalidInputResult("amend_conclude", [
+					"cannot amend while a problem is active — conclude or work on the current problem instead",
+				]);
+			}
+			const targetConcludeCallId = gate.lastConcludeCallId ?? null;
+			if (!targetConcludeCallId) {
+				return invalidInputResult("amend_conclude", [
+					"no immediately preceding non-dismissed conclusion to amend",
+				]);
+			}
+			const problems = amendConcludeInputProblems(input);
+			if (problems.length) {
+				return invalidInputResult("amend_conclude", problems);
+			}
+			return amendConcludeResult(targetConcludeCallId);
 		},
 	};
 }
@@ -210,6 +304,7 @@ export function practiceTools(ctx: PracticeToolContext, gate: PracticeGate = cre
 	return healToolRecord({
 		problem: problemTool(gate, ctx.graphNodes),
 		conclude: concludeTool(gate),
+		amend_conclude: amendConcludeTool(gate),
 		read: readTool,
 		ls: lsTool,
 		find: findTool,
