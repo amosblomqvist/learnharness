@@ -117,6 +117,18 @@ test("native default dimensions are 2000x2000 and dimension hints use the native
 	assert.equal(tall.height, 2000);
 });
 
+test("extreme aspect ratios keep a one-pixel short side instead of omitting the image", async () => {
+	for (const [width, height, expectedWidth, expectedHeight] of [[10000, 1, 2000, 1], [1, 10000, 1, 2000]]) {
+		const result = await processImage(png(width, height), "image/png");
+		assert.ok(result.ok, `${width}x${height} should remain a valid inline image`);
+		const decoded = photon.PhotonImage.new_from_byteslice(Buffer.from(result.data, "base64"));
+		try {
+			assert.equal(decoded.get_width(), expectedWidth);
+			assert.equal(decoded.get_height(), expectedHeight);
+		} finally { decoded.free(); }
+	}
+});
+
 test("model dimensions use sequential rounding, not a one-step scale", async () => {
 	const result = await resizeImage(png(301, 503), "image/png", { maxWidth: 101, maxHeight: 100 });
 	assert.ok(result);
