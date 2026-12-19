@@ -120,7 +120,7 @@ export function SessionFind({ scopeRef, scrollContextRef }: {
 			identityRef.current = ranges[index] ? sessionRangeIdentity(ranges[index]!) : null;
 			setResult((old) => old.index === index && old.count === ranges.length ? old : { index, count: ranges.length });
 			publishHighlights(ranges, index);
-			if (selectFirst && ranges[index]) scrollSessionTarget(ranges[index]!, scope, scrollContextRef.current);
+			if (selectFirst && ranges[index]) scrollSessionTarget(ranges[index]!, scope, scrollContextRef.current, { revealMathX: true });
 		};
 		// New queries start at the session's first match. Reopening the retained
 		// query or receiving streamed content only refreshes; neither yanks scroll.
@@ -152,7 +152,7 @@ export function SessionFind({ scopeRef, scrollContextRef }: {
 		identityRef.current = ranges[index] ? sessionRangeIdentity(ranges[index]!) : null;
 		setResult({ index, count: ranges.length });
 		publishHighlights(ranges, index);
-		if (ranges[index] && scopeRef.current) scrollSessionTarget(ranges[index]!, scopeRef.current, scrollContextRef.current);
+		if (ranges[index] && scopeRef.current) scrollSessionTarget(ranges[index]!, scopeRef.current, scrollContextRef.current, { revealMathX: true });
 	};
 
 	if (!open) return null;

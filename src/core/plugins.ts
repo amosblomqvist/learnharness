@@ -243,6 +243,29 @@ export interface PluginSidePanelRegistration {
 	/** Unregister, abort mounts and forget this panel's saved openings. */
 	dispose(): void;
 }
+/** Register a page-owned window factory, not a separate desktop window. */
+export interface PluginRegisteredPageWindow {
+	/** Stable, plugin-local ID. Never encode drafts or content. */
+	id: string;
+	title: string;
+	/** Presentation before Pin and after Unpin. Defaults to floating. */
+	presentation?: "floating" | "surface";
+	/** Offer host Pin in pages with an exact right panel. Off by default. */
+	dockable?: boolean;
+	/** Fresh content and signal on each page entry. Pin and Unpin keep this
+	 * same live mount. Return cleanup and scope child UI to context.signal. */
+	mount(container: HTMLElement, context: PluginSidePanelContext): void | PluginCleanup | Promise<void | PluginCleanup>;
+}
+export interface PluginPageWindowRegistration {
+	/** Open once per registration and live page. An explicit open selects the
+	 * tab of a pinned opening, including a restored pin, and requests that the
+	 * right panel show, subject to narrow-width suppression. Omit the target
+	 * to capture the current page synchronously. An expired explicit target
+	 * throws. The handle closes and forgets this opening only. */
+	open(target?: import("./plugin-ui.ts").PluginSurfaceTarget): { dispose(): void };
+	/** Unregister, abort live mounts and forget this window on all pages. */
+	dispose(): void;
+}
 export type PluginActionContext =
 	| ({ placement: "top-bar" } & Exclude<PluginPageActionContext, { surface: "app" }>)
 	| ({ placement: "keyboard" } & PluginPageActionContext)
@@ -265,10 +288,17 @@ export interface PluginAction {
 export type PluginSelectionSource = { readonly kind: "message"; readonly messageId: string };
 /** Detached tutor-text selection. No live DOM or browser range is exposed. */
 export interface PluginSelection {
-	/** Rendered source text, including block breaks and atomic TeX formulas. */
+	/** The selected passage reconstructed as Markdown for an admitted run.
+	 * Omitted from predicates and when conversion is uncertain; fall back to text.
+	 * Atomic Markdown blocks are the same as in text. Prose links keep only labels.
+	 * run may receive a different frozen object than the selection predicates. */
+	readonly markdown?: string;
+	/** Selected text as used by Ask and Cite: rendered prose and ordinary code,
+	 * TeX formulas, GFM tables, and full Mermaid and plugin Markdown fences.
+	 * A selection touching part of one of those rendered blocks includes it all. */
 	readonly text: string;
 	readonly source: PluginSelectionSource;
-	/** UTF-16 offsets into the whitespace-normalized rendered message, with
+	/** UTF-16 offsets into the whitespace-normalized projected message text, with
 	 * up to 32 normalized units of context on each side. */
 	readonly selector: Readonly<{ start: number; end: number; prefix: string; suffix: string }>;
 	readonly sessionId: string;
@@ -323,7 +353,9 @@ export interface PluginTopBarItem {
 /** Registration alone never creates chrome. Each placement is explicit. */
 export type PluginActionPlacement =
 	| { id: string; actionId: string; location: "sidebar" | "graph" }
-	| { id: string; actionId: string; location: "top-bar"; sessions?: ("teaching" | "practice")[]; views?: string[] };
+	| { id: string; actionId: string; location: "top-bar"; sessions?: ("teaching" | "practice")[]; views?: string[];
+		/** Hide the inline label only. The accessible name, tooltip and More menu still use the action name. Older hosts ignore this flag. */
+		iconOnly?: boolean };
 export type PluginSettingsRegistration = PluginView["mount"] | import("./plugin-ui.ts").PluginSettingsSchema;
 export interface PluginCodeBlockProps {
 	language: string;
@@ -379,6 +411,10 @@ export interface PluginFrontendContext {
 	 * Invalid/duplicate IDs throw. Explicit open remembers layout, not content;
 	 * ordinary ad hoc ui.openSidePanel calls remain ephemeral. */
 	registerSidePanel(panel: PluginRegisteredSidePanel): PluginSidePanelRegistration;
+	/** Register an activation-owned page window. Registration alone never
+	 * opens anything. Layout, not content, is remembered; a cover only returns
+	 * if pinned. Ad hoc surfaces and floating windows remain live-only. */
+	registerPageWindow(window: PluginRegisteredPageWindow): PluginPageWindowRegistration;
 	/** Register an invokable action and optional shortcut, but no button placement.
 	 * Invalid/duplicate registrations throw. Returns unregister; shortcut scope and
 	 * default are captured here, not changed by refreshActions. */

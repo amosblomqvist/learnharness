@@ -74,7 +74,7 @@ Code/data locations are explicit:
 | Automatic update opt-ins | `automaticUpdates` in `<learning data>/plugins-state.json` (plugin ID and attested repository only) |
 | Terminal community-update result, host-owned | `<learning data>/plugin-updates/<id>.failed` (installed attestation and failed version/SHA only) |
 
-`core-plugins.json` selects Flashcards, Coding Questions, Drawing Pad and Rich Code Blocks.
+`core-plugins.json` selects Flashcards, Coding Questions, Drawing Pad, Rich Code Blocks and Session Notes.
 `plugins:build-core` builds/stages those packages, assets and licenses before supported
 web/desktop dev and production builds. UI Showcase stays a developer example. Staging
 validates before replacing old generated output; failed builds preserve the previous
@@ -118,7 +118,7 @@ and publication.
 Browse chooses the highest compatible listed release and refetches the catalog before
 installing. It verifies the pinned public GitHub ZIP against its SHA-256, package
 identity, manifest compatibility and built layout; see the package convention in
-[plugin-authoring.md](plugin-authoring.md). Install leaves the plugin off; updating
+[Get your plugin discovered](plugin-authoring.md#get-your-plugin-discovered). Install leaves the plugin off; updating
 requires a disabled, unchanged catalog build from the same repository, and requires
 restart before explicit Enable. Delisting affects later catalog installs, not existing
 local builds. There is no offline install fallback.
@@ -300,6 +300,11 @@ ordinary stack siblings do not acquire each other's lifetimes. Navigation expire
 boundaries; tokens never revive on return. Dialogs/Settings remain in front regardless
 of opening order. Titles are accessible names, not forced visible headings. See the
 [surface contract](plugin-session-extension-contract.md#8-public-surface-contract).
+Plugin floating windows share the native Side Question's floating chrome and geometry.
+A cover or floating window can opt in to a host Pin control. The original widget
+and its mount lifetime stay intact when it moves between that presentation and a
+live-only companion tab. Native Plan uses the same pinning path; remembered native
+Side Questions and registered plugin panels retain their own restoration contract.
 
 Right-panel entries share the same live page boundary but are not interaction layers.
 Actual sibling layout reflows the page body. Inactive content remains mounted but
@@ -461,7 +466,7 @@ project README instructions consistent when adding a capability or source exampl
 
 ## Non-goals
 
-No sandbox/per-plugin process, automatic community updates, hot replacement,
-programmable core-data writes, generic forms/UI or raw keyboard-event framework, persistent arbitrary
+No sandbox/per-plugin process, hot replacement, programmable core-data writes,
+generic forms/UI or raw keyboard-event framework, persistent arbitrary
 editor drafts, or automatic replay/exactly-once external effects. Host infrastructure
 must not choose plugin product prompts, algorithms, defaults or deletion policy.
