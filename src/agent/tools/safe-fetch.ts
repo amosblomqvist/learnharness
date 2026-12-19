@@ -92,6 +92,45 @@ const publicOnly = createAddressCheckedAgent();
  *  reaches these tools, which use undici's own fetch). */
 export const safeFetchOverride: { current?: (url: string, init: RequestInit) => Promise<Response> } = {};
 
+/** Compose a tool's abort signal with the per-request deadline. */
+export function requestSignal(signal: AbortSignal | undefined, timeoutMs: number): AbortSignal {
+	const deadline = AbortSignal.timeout(timeoutMs);
+	return signal ? AbortSignal.any([signal, deadline]) : deadline;
+}
+
+/** Read a response body while honoring the request signal: a stalled body is
+ *  cancelled on abort instead of outliving the tool call. */
+export async function readResponseBytes(response: Response, signal: AbortSignal): Promise<Uint8Array> {
+	const reader = response.body?.getReader();
+	if (!reader) return new Uint8Array();
+	const cancel = () => { void reader.cancel().catch(() => undefined); };
+	if (signal.aborted) cancel();
+	else signal.addEventListener("abort", cancel, { once: true });
+	const chunks: Uint8Array[] = [];
+	let length = 0;
+	try {
+		signal.throwIfAborted();
+		for (;;) {
+			const { done, value } = await reader.read();
+			signal.throwIfAborted();
+			if (done) break;
+			chunks.push(value);
+			length += value.byteLength;
+		}
+	} finally {
+		signal.removeEventListener("abort", cancel);
+		cancel();
+		reader.releaseLock();
+	}
+	const bytes = new Uint8Array(length);
+	let offset = 0;
+	for (const chunk of chunks) {
+		bytes.set(chunk, offset);
+		offset += chunk.byteLength;
+	}
+	return bytes;
+}
+
 /** fetch() limited to public addresses. A refusal surfaces as its own
  *  message instead of undici's generic "fetch failed". */
 export async function safeFetch(url: string, init: RequestInit = {}, dispatcher: Agent = publicOnly): Promise<Response> {

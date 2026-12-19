@@ -108,6 +108,55 @@ describe("web_search on the injected port (web.ts)", () => {
 	});
 });
 
+for (const guard of ["Stop", "tool deadline"] as const) {
+	it(`web_fetch releases a stalled response on ${guard}`, { timeout: 1_000 }, async () => {
+		const { web_fetch } = createWebTools(() => null);
+		const { toolTimeoutMs } = await import("../src/agent/tool-execute.ts");
+		let cancelled = false;
+		const state: { calls: number; signal?: AbortSignal } = { calls: 0 };
+		const reading = Promise.withResolvers<void>();
+		safeFetchOverride.current = async (_url, init) => {
+			state.calls++;
+			state.signal = init.signal ?? undefined;
+			assert.ok(state.signal && !state.signal.aborted);
+			return new Response(new ReadableStream({
+				pull() { reading.resolve(); },
+				cancel() {
+					assert.ok(state.signal?.aborted);
+					cancelled = true;
+				},
+			}, { highWaterMark: 0 }), { headers: { "content-type": "text/html" } });
+		};
+		const previousTimeout = toolTimeoutMs.current;
+		try {
+			const stopped = AbortSignal.abort(new Error("fake-cancellation-reason"));
+			const pre = await web_fetch!.execute!("stopped", { url: "https://example.com/page" }, stopped);
+			assert.match(String(pre.details), /web_fetch failed/);
+			assert.equal(state.calls, 0, "an already-stopped fetch never dispatches");
+			if (guard === "tool deadline") toolTimeoutMs.current = 50;
+			const stop = new AbortController();
+			const pending = web_fetch!.execute!(
+				"pending",
+				{ url: "https://example.com/page" },
+				guard === "Stop" ? stop.signal : undefined,
+			);
+			if (guard === "Stop") {
+				await reading.promise;
+				stop.abort(new Error("fake-cancellation-reason"));
+			}
+			const out = await pending;
+			assert.match(String(out.details), /web_fetch failed for https:\/\/example\.com\/page/);
+			assert.match(String(out.details), /abort|timed out/i);
+			assert.equal(state.calls, 1);
+			assert.equal(state.signal?.aborted, true);
+			assert.equal(cancelled, true);
+		} finally {
+			toolTimeoutMs.current = previousTimeout;
+			safeFetchOverride.current = undefined;
+		}
+	});
+}
+
 describe("keyless researcher loop", () => {
 	it("sends the exact approved missing-credentials guidance in the researcher system prompt", async () => {
 		const approved = "If web_search reports that search is unavailable because credentials are missing, do not retry it with different queries. Use web_fetch when you have source URLs, and continue with any other available sources. If the missing search capability materially limits your work, state the limitation and the missing-key setup needed in your brief. Never invent search results or sources.";

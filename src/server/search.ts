@@ -35,18 +35,18 @@ type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
 export function tavilyProvider(apiKey: string, fetchFn: FetchLike = fetch): SearchProvider {
 	return {
 		id: "tavily",
-		async search(query: string, count: number): Promise<SearchHit[]> {
-			const resp = await fetchFn("https://api.tavily.com/search", {
+		async search(query: string, count: number, toolSignal?: AbortSignal): Promise<SearchHit[]> {
+			const signal = searchSignal(toolSignal);
+			const resp = await searchFetch(fetchFn, "https://api.tavily.com/search", {
 				method: "POST",
 				headers: {
 					"content-type": "application/json",
 					authorization: `Bearer ${apiKey}`,
 				},
 				body: JSON.stringify({ query, max_results: Math.min(count, 20) }),
-				signal: AbortSignal.timeout(30_000),
-			});
+			}, "Tavily", signal);
 			if (!resp.ok) {
-				const body = await resp.text();
+				const body = await readSearchBody(resp, "Tavily", signal);
 				// Their error body is {detail: {error: "…"}} — surface the
 				// message when present, else the raw slice.
 				let detail = body.slice(0, 200);
@@ -58,7 +58,7 @@ export function tavilyProvider(apiKey: string, fetchFn: FetchLike = fetch): Sear
 				}
 				throw new Error(`Tavily search API ${resp.status}: ${detail}`);
 			}
-			const data = (await resp.json()) as {
+			const data = (await searchJson(resp, "Tavily", signal)) as {
 				results?: Array<{ title?: string; url?: string; content?: string }>;
 			};
 			return (data.results ?? [])
@@ -79,22 +79,22 @@ export function tavilyProvider(apiKey: string, fetchFn: FetchLike = fetch): Sear
 export function braveProvider(apiKey: string, fetchFn: FetchLike = fetch): SearchProvider {
 	return {
 		id: "brave",
-		async search(query: string, count: number): Promise<SearchHit[]> {
+		async search(query: string, count: number, toolSignal?: AbortSignal): Promise<SearchHit[]> {
+			const signal = searchSignal(toolSignal);
 			const url = new URL("https://api.search.brave.com/res/v1/web/search");
 			url.searchParams.set("q", query);
 			url.searchParams.set("count", String(Math.min(count, 20)));
-			const resp = await fetchFn(url.toString(), {
+			const resp = await searchFetch(fetchFn, url.toString(), {
 				headers: {
 					accept: "application/json",
 					"x-subscription-token": apiKey,
 				},
-				signal: AbortSignal.timeout(30_000),
-			});
+			}, "Brave", signal);
 			if (!resp.ok) {
-				const body = await resp.text();
+				const body = await readSearchBody(resp, "Brave", signal);
 				throw new Error(`Brave search API ${resp.status}: ${body.slice(0, 200)}`);
 			}
-			const data = (await resp.json()) as {
+			const data = (await searchJson(resp, "Brave", signal)) as {
 				web?: { results?: Array<{ title?: string; url?: string; description?: string }> };
 			};
 			return (data.web?.results ?? [])
@@ -108,10 +108,82 @@ export function braveProvider(apiKey: string, fetchFn: FetchLike = fetch): Searc
 	};
 }
 
-/** Invalid JSON must not echo provider response bodies into tool results. */
-async function searchJson(response: Response, label: string): Promise<unknown> {
+const SEARCH_TIMEOUT_MS = 30_000;
+
+/** Compose a search adapter's request deadline with the tool's abort signal. */
+function searchSignal(toolSignal: AbortSignal | undefined, timeoutMs = SEARCH_TIMEOUT_MS): AbortSignal {
+	const deadline = AbortSignal.timeout(timeoutMs);
+	return toolSignal ? AbortSignal.any([toolSignal, deadline]) : deadline;
+}
+
+function searchAbortError(label: string, signal: AbortSignal): Error {
+	const timedOut = signal.reason instanceof DOMException && signal.reason.name === "TimeoutError";
+	return new Error(`${label} search API ${timedOut ? "timed out" : "request cancelled or timed out"}`);
+}
+
+/** Dispatch through the injected fetch, mapping an abort (or a response
+ *  arriving after abort) to the adapter's cancellation error. */
+async function searchFetch(
+	fetchFn: FetchLike,
+	url: string,
+	init: RequestInit,
+	label: string,
+	signal: AbortSignal,
+): Promise<Response> {
+	if (signal.aborted) throw searchAbortError(label, signal);
 	try {
-		return await response.json();
+		const response = await fetchFn(url, { ...init, signal });
+		if (signal.aborted) {
+			void response.body?.cancel().catch(() => undefined);
+			throw searchAbortError(label, signal);
+		}
+		return response;
+	} catch (err) {
+		if (signal.aborted) throw searchAbortError(label, signal);
+		throw err;
+	}
+}
+
+/** Read the body while honoring the signal, cancelling a stalled stream on
+ *  abort so it cannot outlive the tool call. */
+async function readSearchBody(response: Response, label: string, signal: AbortSignal): Promise<string> {
+	const reader = response.body?.getReader();
+	if (!reader) return "";
+	const cancel = () => { void reader.cancel().catch(() => undefined); };
+	if (signal.aborted) cancel();
+	else signal.addEventListener("abort", cancel, { once: true });
+	const decoder = new TextDecoder();
+	let text = "";
+	try {
+		signal.throwIfAborted();
+		for (;;) {
+			const { done, value } = await reader.read();
+			signal.throwIfAborted();
+			if (done) break;
+			text += decoder.decode(value, { stream: true });
+		}
+		return text + decoder.decode();
+	} catch (err) {
+		if (signal.aborted) throw searchAbortError(label, signal);
+		throw err;
+	} finally {
+		signal.removeEventListener("abort", cancel);
+		cancel();
+		reader.releaseLock();
+	}
+}
+
+/** Invalid JSON must not echo provider response bodies into tool results. */
+async function searchJson(response: Response, label: string, signal: AbortSignal): Promise<unknown> {
+	let text: string;
+	try {
+		text = await readSearchBody(response, label, signal);
+	} catch (err) {
+		if (signal.aborted) throw err;
+		throw new Error(`${label} search API returned an invalid response`);
+	}
+	try {
+		return JSON.parse(text);
 	} catch {
 		throw new Error(`${label} search API returned an invalid response`);
 	}
@@ -123,15 +195,18 @@ async function searchJson(response: Response, label: string): Promise<unknown> {
 export function exaProvider(apiKey: string, fetchFn: FetchLike = fetch): SearchProvider {
 	return {
 		id: "exa",
-		async search(query: string, count: number): Promise<SearchHit[]> {
-			const resp = await fetchFn("https://api.exa.ai/search", {
+		async search(query: string, count: number, toolSignal?: AbortSignal): Promise<SearchHit[]> {
+			const signal = searchSignal(toolSignal);
+			const resp = await searchFetch(fetchFn, "https://api.exa.ai/search", {
 				method: "POST",
 				headers: { "content-type": "application/json", "x-api-key": apiKey },
 				body: JSON.stringify({ query, type: "auto", numResults: Math.min(100, Math.max(1, Math.floor(count))), contents: { highlights: true } }),
-				signal: AbortSignal.timeout(30_000),
-			});
-			if (!resp.ok) throw new Error(`Exa search API ${resp.status}`);
-			const data = await searchJson(resp, "Exa");
+			}, "Exa", signal);
+			if (!resp.ok) {
+				void resp.body?.cancel().catch(() => undefined);
+				throw new Error(`Exa search API ${resp.status}`);
+			}
+			const data = await searchJson(resp, "Exa", signal);
 			if (!data || typeof data !== "object" || !Array.isArray((data as { results?: unknown }).results)) {
 				throw new Error("Exa search API returned an invalid response");
 			}
@@ -157,18 +232,21 @@ export function exaProvider(apiKey: string, fetchFn: FetchLike = fetch): SearchP
 export function firecrawlProvider(apiKey: string, fetchFn: FetchLike = fetch): SearchProvider {
 	return {
 		id: "firecrawl",
-		async search(query: string, count: number): Promise<SearchHit[]> {
-			const resp = await fetchFn("https://api.firecrawl.dev/v2/search", {
+		async search(query: string, count: number, toolSignal?: AbortSignal): Promise<SearchHit[]> {
+			const signal = searchSignal(toolSignal);
+			const resp = await searchFetch(fetchFn, "https://api.firecrawl.dev/v2/search", {
 				method: "POST",
 				headers: {
 					"content-type": "application/json",
 					authorization: `Bearer ${apiKey}`,
 				},
 				body: JSON.stringify({ query, limit: Math.min(100, Math.max(1, Math.floor(count))) }),
-				signal: AbortSignal.timeout(30_000),
-			});
-			if (!resp.ok) throw new Error(`Firecrawl search API ${resp.status}`);
-			const data = await searchJson(resp, "Firecrawl");
+			}, "Firecrawl", signal);
+			if (!resp.ok) {
+				void resp.body?.cancel().catch(() => undefined);
+				throw new Error(`Firecrawl search API ${resp.status}`);
+			}
+			const data = await searchJson(resp, "Firecrawl", signal);
 			if (!data || typeof data !== "object" || (data as { success?: unknown }).success !== true) {
 				throw new Error("Firecrawl search API returned an invalid response");
 			}
@@ -190,15 +268,18 @@ export function firecrawlProvider(apiKey: string, fetchFn: FetchLike = fetch): S
 export function ollamaProvider(apiKey: string, fetchFn: FetchLike = fetch): SearchProvider {
 	return {
 		id: "ollama",
-		async search(query: string, count: number): Promise<SearchHit[]> {
-			const resp = await fetchFn("https://ollama.com/api/web_search", {
+		async search(query: string, count: number, toolSignal?: AbortSignal): Promise<SearchHit[]> {
+			const signal = searchSignal(toolSignal);
+			const resp = await searchFetch(fetchFn, "https://ollama.com/api/web_search", {
 				method: "POST",
 				headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
 				body: JSON.stringify({ query, max_results: Math.min(10, Math.max(1, Math.floor(count))) }),
-				signal: AbortSignal.timeout(30_000),
-			});
-			if (!resp.ok) throw new Error(`Ollama search API ${resp.status}`);
-			const data = await searchJson(resp, "Ollama");
+			}, "Ollama", signal);
+			if (!resp.ok) {
+				void resp.body?.cancel().catch(() => undefined);
+				throw new Error(`Ollama search API ${resp.status}`);
+			}
+			const data = await searchJson(resp, "Ollama", signal);
 			if (!data || typeof data !== "object" || !Array.isArray((data as { results?: unknown }).results)) {
 				throw new Error("Ollama search API returned an invalid response");
 			}
@@ -246,12 +327,6 @@ async function readDeepSeekJson(response: Response, signal: AbortSignal): Promis
 	}
 }
 
-function deepseekAbortError(signal: AbortSignal): Error {
-	const timedOut = signal.reason instanceof DOMException && signal.reason.name === "TimeoutError";
-	// The tool guard uses AbortError for both Stop and its outer deadline.
-	return new Error(timedOut ? "DeepSeek search API timed out" : "DeepSeek search API request cancelled or timed out");
-}
-
 /** Standalone search uses its own credential; no retries or redirects. */
 export function deepseekSearchProvider(
 	apiKey: string,
@@ -261,15 +336,14 @@ export function deepseekSearchProvider(
 	return {
 		id: "deepseek-search",
 		async search(query: string, count: number, toolSignal?: AbortSignal): Promise<SearchHit[]> {
-			if (toolSignal?.aborted) throw deepseekAbortError(toolSignal);
+			const signal = searchSignal(toolSignal, timeoutMs);
+			if (signal.aborted) throw searchAbortError("DeepSeek", signal);
 			if (typeof query !== "string" || query.length > 20_000 || !query.trim() || [...query].length > 10_000) {
 				throw new Error("DeepSeek search query must be 1 to 10000 characters and cannot be blank");
 			}
 			if (!Number.isFinite(count)) throw new Error("DeepSeek search result count must be finite");
 			const limit = Math.min(DEEPSEEK_MAX_RESULTS, Math.max(1, Math.floor(count)));
 
-			const deadline = AbortSignal.timeout(timeoutMs);
-			const signal = toolSignal ? AbortSignal.any([toolSignal, deadline]) : deadline;
 			let resp: Response;
 			try {
 				resp = await fetchFn("https://api.deepseek.com/v1/tools/search", {
@@ -283,13 +357,13 @@ export function deepseekSearchProvider(
 					signal,
 				});
 			} catch {
-				if (signal.aborted) throw deepseekAbortError(signal);
+				if (signal.aborted) throw searchAbortError("DeepSeek", signal);
 				throw new Error("DeepSeek search API request failed");
 			}
 
 			if (!resp.ok || signal.aborted) {
 				void resp.body?.cancel().catch(() => undefined);
-				if (signal.aborted) throw deepseekAbortError(signal);
+				if (signal.aborted) throw searchAbortError("DeepSeek", signal);
 				throw new Error(`DeepSeek search API ${resp.status}`);
 			}
 
@@ -297,7 +371,7 @@ export function deepseekSearchProvider(
 			try {
 				data = await readDeepSeekJson(resp, signal);
 			} catch (err) {
-				if (signal.aborted) throw deepseekAbortError(signal);
+				if (signal.aborted) throw searchAbortError("DeepSeek", signal);
 				if (err instanceof DeepSeekResponseLimitError) throw new Error("DeepSeek search API response is too large");
 				if (err instanceof SyntaxError) throw new Error("DeepSeek search API returned an invalid response");
 				throw new Error("DeepSeek search API request failed");
