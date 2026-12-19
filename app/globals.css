@@ -292,15 +292,12 @@ body {
 	color: var(--lh-ink-italic);
 }
 
-/* Markdown lists indent from the prose edge (owner ask, 2026-09-24):
-   streamdown ships list-inside with no container padding (top-level
-   markers sit ON the text edge — nested lists get their pl-6 only via
-   [li_&]). 24px — the same measure as that nested-case pl-6 — pulls
-   the whole list right as a block. Unlayered CSS beats the utility
-   layer; :where keeps specificity zero. */
-.lh-prose :where(ul, ol, [data-lh-md-list]) {
-	--lh-md-list-inset: 1.5rem;
-	padding-left: var(--lh-md-list-inset);
+/* Keep numbering flush and give bullets half the former inset per level.
+   Streamdown also renders outside lh-prose (e.g. reasoning). */
+.lh-prose, ul[data-streamdown] { --lh-md-bullet-inset: 0.75rem; }
+.lh-prose :where(ol), ol[data-streamdown] { padding-inline: 0; }
+.lh-prose :where(ul), ul[data-streamdown] {
+	padding-inline: var(--lh-md-bullet-inset) 0;
 }
 
 /* A flat editable line carries its parser-proven container depth instead of
@@ -312,7 +309,7 @@ body {
 
 .lh-prose.cm-content :is([data-lh-md-list], [data-lh-md-quote]) {
 	padding-right: 0;
-	padding-left: calc(var(--lh-md-list-inset, 0px) * var(--lh-md-list-depth, 0) + var(--lh-md-quote-inset, 0px) * var(--lh-md-quote-depth, 0));
+	padding-left: calc(var(--lh-md-quote-inset, 0px) * var(--lh-md-quote-depth, 0) + var(--lh-md-bullet-inset, 0px) * var(--lh-md-bullet-depth, 0));
 }
 
 .lh-prose :where(ol, ul, [data-lh-md-marker]) { list-style-position: inside; }
