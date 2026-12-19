@@ -57,7 +57,7 @@ export const findTool: AgentTool<typeof findInput> = {
 			? "Search timed out after 10s with no matches yet. Narrow the search to a subdirectory."
 			: "No files found matching pattern");
 		const { content, truncated } = capOutput(matches);
-		if (limitReached || matches.length >= effectiveLimit) notices.push(`${effectiveLimit} results limit reached`);
+		if (limitReached) notices.push(`${effectiveLimit} results limit reached`);
 		if (truncated) notices.push(`${formatSize(MAX_OUTPUT_BYTES)} limit reached`);
 		if (timedOut) notices.push("search timed out after 10s — partial results, narrow the directory");
 		return finish(content);
