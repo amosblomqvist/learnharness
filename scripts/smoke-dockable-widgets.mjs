@@ -1,6 +1,7 @@
 /** Real-font, keyless Chromium smoke against a fresh loopback dev server.
  * First run npm run plugins:setup && npm run plugins:build-core.
- * Re-run with LH_DOCK_SMOKE_FALLBACK=1 to cover missing moveBefore. */
+ * Re-run with LH_DOCK_SMOKE_FALLBACK=1 to cover missing moveBefore.
+ * Set LH_DOCK_SMOKE_PORT to use a specific loopback port. */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -91,7 +92,9 @@ try {
 		{ id: "plan_result", role: "toolResult", toolCallId: "plan_init_call", toolName: "plan_init", content: [{ type: "text", text: "ok" }], details: { ok: true, tree }, isError: false, timestamp: 2 },
 		teach("teaching", [{ type: "text", text: "The teaching passage belongs to Alpha." }, { type: "toolCall", id: "alpha_check", name: "quiz", arguments: { type: "check", nodeId: "alpha", question: "Can Plan follow its link?", options: [{ label: "Yes" }, { label: "No" }], correctAnswer: "Yes", explanation: "Yes." } }]),
 	] });
-	const listener = net.createServer(); listener.listen(0, "127.0.0.1"); await once(listener, "listening");
+	const requestedPort = Number(process.env.LH_DOCK_SMOKE_PORT ?? 0);
+	assert.ok(Number.isInteger(requestedPort) && requestedPort >= 0 && requestedPort <= 65535, "Invalid LH_DOCK_SMOKE_PORT");
+	const listener = net.createServer(); listener.listen(requestedPort, "127.0.0.1"); await once(listener, "listening");
 	const port = listener.address().port;
 	await new Promise(resolve => listener.close(resolve));
 	const origin = `http://127.0.0.1:${port}`;
@@ -405,7 +408,8 @@ try {
 	await gotoChat(); await visible('[data-testid="plan-chip"]');
 	// The server-rendered trigger can paint before hydrated handlers are ready.
 	await page.waitForFunction(() => window.__lhPluginWindow?.manager.getSnapshot().loading === false);
-	await click('[data-testid="side-conversation-button"]'); await visible(nativeFloat);
+	const nativeEntry = '.lh-transcript-action-rail [data-testid="side-conversation-button"]';
+	await click(nativeEntry); await visible(nativeFloat);
 	await page.type(helper, "Retained native draft");
 	const start = await page.$eval(nativeFloat, elem => elem.getBoundingClientRect().toJSON());
 	const edge = await page.$eval('[data-testid="side-thread-resize-se"]', elem => elem.getBoundingClientRect().toJSON());
@@ -416,7 +420,6 @@ try {
 	await action("Dock side conversation"); await visible('[data-testid="side-thread-panel"]');
 	assert.equal(await page.$eval(helper, input => input.value), "Retained native draft");
 	const nativePanel = '[data-testid="side-thread-panel"]';
-	const nativeEntry = '[data-testid="side-conversation-button"]';
 	await gotoChat(); await visible(nativePanel);
 	await action("Close side conversation"); await absent(nativePanel);
 	await click(nativeEntry); await visible(nativePanel); await absent(nativeFloat);

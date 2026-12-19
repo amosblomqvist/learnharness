@@ -1941,10 +1941,11 @@ export interface PluginPageWindowRegistration {
 
 ### PluginPageWindowRegistration open
 
-Open once per registration and live page. An explicit open selects and
-reveals the tab if the opening is pinned, including a restored pin.
-Omit the target to capture the current page synchronously. An expired
-explicit target throws. The handle closes and forgets this opening only.
+Open once per registration and live page. An explicit open selects the
+tab of a pinned opening, including a restored pin, and requests that the
+right panel show, subject to narrow-width suppression. Omit the target
+to capture the current page synchronously. An expired explicit target
+throws. The handle closes and forgets this opening only.
 
 ```ts
 open(target?: import("./plugin-ui.ts").PluginSurfaceTarget): {

@@ -42,14 +42,15 @@ describe("md-blocks — code", () => {
 
 	it("inline and fenced code share only the existing block background and border", () => {
 		const css = readFileSync("app/globals.css", "utf8");
-		const surface = css.match(/(?:^|\n)\[data-streamdown="inline-code"\],\s*\[data-streamdown="code-block"\],\s*\[data-lh-md-code\]\s*\{([^}]+)\}/)?.[1];
-		assert.ok(surface, "native inline and fenced code and editable code share one surface rule");
+		const surface = css.match(/(?:^|\n)\[data-streamdown="inline-code"\],\s*\[data-streamdown="code-block"\],\s*\[data-lh-md-code\],\s*\.lh-tool-payload\s*\{([^}]+)\}/)?.[1];
+		assert.ok(surface, "native inline and fenced code, editable code and tool payloads share one surface rule");
 		assert.deepEqual(surface.trim().split(/;\s*/).filter(Boolean), [
 			"--lh-md-code-radius: 0.75rem",
 			"border: 1px solid var(--border)",
-			"background: color-mix(in oklab, var(--background) 86%, black)",
+			"background: var(--lh-code-well)",
 		], "share the border and background and define the radius token without applying block geometry");
-		assert.match(css, /(?:^|\n)\[data-streamdown="code-block"\]\s*\{\s*border-radius: var\(--lh-md-code-radius\);\s*padding: 0\.375rem;\s*\}/, "block geometry stays block-only and unchanged");
+		assert.match(css, /(?:^|\n)\[data-streamdown="code-block"\],\s*\.lh-tool-payload\s*\{\s*border-radius: var\(--lh-md-code-radius\);\s*\}/, "block surfaces keep the shared radius");
+		assert.match(css, /(?:^|\n)\[data-streamdown="code-block"\]\s*\{\s*padding: 0\.375rem;\s*\}/, "fenced code keeps its existing padding");
 	});
 
 	it("code fences delegate to streamdown's CodeBlock with a hover copy corner", () => {
