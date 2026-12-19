@@ -1,7 +1,8 @@
 import { notFound } from "next/navigation";
 import { Chat } from "@/components/chat";
+import { ComposerModelDisplay } from "@/components/model-picker";
 import { packSessionMessages, slotsConfigured } from "@/src/core";
-import { compactionInFlight, getChat, isTurnRunning, readDispatchJobStatuses, readSettingsRecord, turnFailure } from "@/src/server";
+import { compactionInFlight, firstComposerModel, getChat, isTurnRunning, readDispatchJobStatuses, readSettingsRecord, turnFailure } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +21,7 @@ export default async function ChatPage({
 	// server's 503 stays the truth; this only decides whether the pill rides.
 	const record = readSettingsRecord();
 	return (
+		<ComposerModelDisplay seed={firstComposerModel(record?.models, chat.settings)}>
 		<Chat
 			key={chat.id}
 			chatId={chat.id}
@@ -36,5 +38,6 @@ export default async function ChatPage({
 			initiallyInFlight={isTurnRunning(chat.id)}
 			initiallyCompacting={compactionInFlight(chat.id)}
 		/>
+		</ComposerModelDisplay>
 	);
 }
