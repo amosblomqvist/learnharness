@@ -1,4 +1,4 @@
-import * as fs from "node:fs";
+import fs from "node:fs";
 import * as path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
@@ -131,7 +131,8 @@ const safeSegment = (p: string) => /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(p);
 
 function readStateSource(filename: string): Buffer | undefined {
 	if (!exists(filename)) return undefined;
-	if (!fs.lstatSync(filename).isFile() || fs.lstatSync(filename).isSymbolicLink()) throw new Error("Unsafe plugins-state.json");
+	const stateStat = fs.lstatSync(filename);
+	if (!stateStat.isFile() || stateStat.isSymbolicLink()) throw new Error("Unsafe plugins-state.json");
 	return fs.readFileSync(/* turbopackIgnore: true */ filename);
 }
 function readState(filename: string): State { return parseState(readStateSource(filename)); }
@@ -181,18 +182,36 @@ function writeState(filename: string, state: State | Buffer): void {
 		throw error;
 	}
 }
-function regularFile(root: string, relative: string): string {
+interface RegularFileCache {
+	realRoot: string;
+	verifiedDirs: Set<string>;
+}
+function regularFile(root: string, relative: string, cache?: RegularFileCache): string {
 	const segments = relative.split("/");
 	if (!segments.every(safeSegment)) throw new Error("Invalid plugin file path");
+	let realRoot: string;
+	if (cache) {
+		realRoot = cache.realRoot;
+	} else {
+		const rootStat = fs.lstatSync(root);
+		if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) throw new Error("Unsafe plugin directory");
+		realRoot = fs.realpathSync(/* turbopackIgnore: true */ root);
+	}
 	let current = root;
-	if (!fs.lstatSync(root).isDirectory() || fs.lstatSync(root).isSymbolicLink()) throw new Error("Unsafe plugin directory");
-	const realRoot = fs.realpathSync(/* turbopackIgnore: true */ root);
+	let dirRel = "";
 	for (let i = 0; i < segments.length; i++) {
-		current = path.join(current, segments[i]!);
+		const segment = segments[i]!;
+		current = path.join(current, segment);
+		const isLeaf = i === segments.length - 1;
+		if (!isLeaf) {
+			dirRel = dirRel ? `${dirRel}/${segment}` : segment;
+			if (cache?.verifiedDirs.has(dirRel)) continue;
+		}
 		const stat = fs.lstatSync(current);
-		if (stat.isSymbolicLink() || (i === segments.length - 1 ? !stat.isFile() : !stat.isDirectory())) throw new Error("Symlinks and non-files are not plugin assets");
+		if (stat.isSymbolicLink() || (isLeaf ? !stat.isFile() : !stat.isDirectory())) throw new Error("Symlinks and non-files are not plugin assets");
 		const real = fs.realpathSync(/* turbopackIgnore: true */ current);
 		if (!real.startsWith(realRoot + path.sep)) throw new Error("Plugin file escapes its package");
+		if (!isLeaf) cache?.verifiedDirs.add(dirRel);
 	}
 	return current;
 }
@@ -205,8 +224,12 @@ function snapshot(rootDirectory: string, id: string, appVersion: string, origin:
 	const directory = origin === "core" ? rootDirectory : path.join(/* turbopackIgnore: true */ rootDirectory, "dist");
 	if (!exists(directory)) throw new Error("Missing plugin build: expected dist/manifest.json. Build the plugin into dist/ or install a built package there.");
 	pluginRoot(directory);
+	const fileCache: RegularFileCache = {
+		realRoot: fs.realpathSync(/* turbopackIgnore: true */ directory),
+		verifiedDirs: new Set(),
+	};
 	const files = new Map<string, Buffer>();
-	const manifestBytes = fs.readFileSync(/* turbopackIgnore: true */ regularFile(directory, "manifest.json"));
+	const manifestBytes = fs.readFileSync(/* turbopackIgnore: true */ regularFile(directory, "manifest.json", fileCache));
 	const manifest = Object.freeze(parsePluginManifest(JSON.parse(manifestBytes.toString("utf8")), id, appVersion));
 	function collect(relative: string): void {
 		for (const name of fs.readdirSync(/* turbopackIgnore: true */ path.join(/* turbopackIgnore: true */ directory, relative)).sort()) {
@@ -216,7 +239,7 @@ function snapshot(rootDirectory: string, id: string, appVersion: string, origin:
 			if (stat.isSymbolicLink()) throw new Error(`Symlinks are not allowed in plugin package files: ${file}`);
 			if (stat.isDirectory()) {
 				if (file === "assets" || file.startsWith("assets/")) collect(file);
-			} else if (stat.isFile()) files.set(file, fs.readFileSync(/* turbopackIgnore: true */ regularFile(directory, file)));
+			} else if (stat.isFile()) files.set(file, fs.readFileSync(/* turbopackIgnore: true */ regularFile(directory, file, fileCache)));
 			else throw new Error(`Invalid plugin file: ${file}`);
 		}
 	}
