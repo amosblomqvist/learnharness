@@ -1,12 +1,42 @@
 "use client";
 
-import { ChevronDownIcon } from "lucide-react";
+import { TranscriptChevron, transcriptDisclosureTriggerClass } from "@/components/transcript-entry";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { useDisclosure } from "@/components/disclosure-store";
 import { cn } from "@/lib/utils";
 import type { ImageContent } from "@earendil-works/pi-ai";
+import type { ComponentProps } from "react";
 import { SubmittedImages } from "./submitted-images";
 import { PathText } from "@/components/file-path-chip";
+import type { TranscriptEntry } from "./transcript-flow";
+
+/** Saved before the question was opened, so this is a learner entry in its
+ * own right. The transcript places it before the card and owns both seams. */
+export function readingThinkingEntry(key: TranscriptEntry["key"], text?: string, images?: readonly Readonly<ImageContent>[]): TranscriptEntry | null {
+	if (text === undefined && !images?.length) return null;
+	return {
+		key: `reading:${key}`, kind: "learner",
+		node: <ThinkingBlock testId="reading-thinking-block" text={text ?? ""} images={images} />,
+	};
+}
+
+/** Shared authorship rail; each learner passage owns its label and semantics. */
+function LearnerRail({ className, ...props }: ComponentProps<"div">) {
+	return <div {...props} className={cn("w-full border-l-[calc(3ch-14px)] border-muted-foreground/30 py-1 pl-[14px] pr-4 font-ui text-xs", className)} />;
+}
+
+/** The recorded answer is not a thinking disclosure. It stays readable even
+ * when the learner collapses all thinking rows. */
+export function LearnerAnswer({ text, images }: { text?: string; images?: readonly Readonly<ImageContent>[] }) {
+	if (!text && !images?.length) return null;
+	return (
+		<LearnerRail data-testid="your-answer" className="mt-2">
+			<div className="font-medium uppercase tracking-wide text-muted-foreground">Your answer</div>
+			{text && <div className="lh-prose mt-1.5 whitespace-pre-wrap text-foreground"><PathText text={text} /></div>}
+			<SubmittedImages images={images} />
+		</LearnerRail>
+	);
+}
 
 /** The unified user-thinking row (owner round, 2026-10-05): ONE visual
  *  language for every surface where the learner's own thinking renders —
@@ -44,6 +74,7 @@ export function ThinkingBlock({
 	testId,
 	dataCommit,
 	inCard = false,
+	className,
 }: {
 	label?: string;
 	text: string;
@@ -53,6 +84,7 @@ export function ThinkingBlock({
 	dataCommit?: boolean;
 	/** On the card's own background: no band (the accent read too light). */
 	inCard?: boolean;
+	className?: string;
 }) {
 	const [open, setOpen] = useDisclosure("userThinking");
 	return (
@@ -66,17 +98,10 @@ export function ThinkingBlock({
 		   cramped single-char rail. The heading
 		   register is the card eyebrows' small mono caps (text-xs = the
 		   11px rung). */
-		<div
+		<LearnerRail
 			data-testid={testId}
 			data-commit={dataCommit === undefined ? undefined : dataCommit ? "true" : "false"}
-			className={cn(
-				// Round five (owner, 2026-10-07): total inset still 3ch (the
-				// chevron law); the rail narrows (14px gap), padding 4px, pr-4
-				// keeps the text off the band's right edge. In-card rows take
-				// NO band — the accent lift read too light; rail only.
-				"lh-card-enter my-2 w-full border-l-[calc(3ch-14px)] border-muted-foreground/30 py-1 pl-[14px] pr-4 font-ui text-xs",
-				inCard ? "" : "bg-card",
-			)}
+			className={cn("lh-card-enter", inCard ? "my-2" : "bg-card", className)}
 		>
 			<button
 				type="button"
@@ -86,14 +111,14 @@ export function ThinkingBlock({
 					blurAfterPointerClick(e);
 				}}
 				aria-expanded={open}
-				className="flex w-full items-center gap-2 font-medium uppercase tracking-wide text-muted-foreground transition-colors hover:text-foreground"
+				className={cn(transcriptDisclosureTriggerClass, "font-medium uppercase tracking-wide")}
 			>
 				{label}
-				<ChevronDownIcon className={cn("size-4 shrink-0 transition-transform", open ? "rotate-180" : "rotate-0")} />
+				<TranscriptChevron />
 			</button>
 			{open && (
 				<div>{text && <span className="lh-prose mt-1.5 block whitespace-pre-wrap text-[15px] italic text-foreground/50"><PathText text={text} /></span>}<SubmittedImages images={images} /></div>
 			)}
-		</div>
+		</LearnerRail>
 	);
 }

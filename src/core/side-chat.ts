@@ -24,7 +24,7 @@
 import type { AssistantMessage, ToolResultMessage } from "@earendil-works/pi-ai";
 import type { ChatRecord, SideChatAnchor, SideChatMessage, SideChatThread } from "./contracts/chat.ts";
 import type { LhMarkerMessage, LhMessage } from "./native-messages.ts";
-import type { LhViewMessage } from "./view.ts";
+import type { LhViewMessage, LhViewPart } from "./view.ts";
 import {
 	activeProblemOf,
 	failedOutputCallIds,
@@ -101,43 +101,38 @@ export function sideSegmentId(messages: readonly LhMessage[], sourceMessageId?: 
 	return sourceMessageId ? segments.byMessage.get(sourceMessageId) ?? null : segments.current;
 }
 
-/** A segment can span a compaction divider, and a single view group can
- * contain several segments. Place the original conversation's entry at
- * the last nonblank passage, or at the boundary for a card-only segment. */
+/** Native answer results do not break the continuous assistant view group.
+ * Put one quiet entry at each segment boundary within that group, not merely
+ * one at the group's end. The final entry is keyed by parts.length. */
 export function sideEntryPoints(messages: readonly LhMessage[], view: readonly LhViewMessage[]): ReadonlyMap<string, ReadonlyMap<number, string>> {
 	const { byMessage } = scanSideSegments(messages);
-	const groups = new Map<string, Map<number, string>>();
-	type Position = { entries: Map<number, string>; index: number };
-	let source: string | null = null;
-	let passage: Position | undefined;
-	let card: Position | undefined;
-	const finish = () => {
-		const target = passage ?? card;
-		if (source && !source.startsWith("c_") && target) target.entries.set(target.index, source);
-		passage = card = undefined;
+	// Compaction may split one segment across display groups. Retain its
+	// last visible boundary; the renderer still chooses the host and rail.
+	let previous: { segment: string; entries: Map<number, string>; index: number } | undefined;
+	const record = (entries: Map<number, string>, index: number, segment: string) => {
+		if (previous?.segment === segment) previous.entries.delete(previous.index);
+		entries.set(index, segment);
+		previous = { segment, entries, index };
 	};
-	for (const { id, role, parts } of view) {
-		if (role !== "assistant") continue;
+	const forParts = (parts: readonly LhViewPart[]) => {
 		const entries = new Map<number, string>();
-		groups.set(id, entries);
+		let source: string | null = null;
+		let visible = false;
 		for (const [index, part] of parts.entries()) {
 			if (part.type === "step-start") {
 				const next = byMessage.get(part.sourceMessageId ?? "") ?? null;
 				if (next !== source) {
-					if (card?.entries === entries) card.index = index;
-					finish();
-					source = next;
+					if (source && visible && !source.startsWith("c_")) record(entries, index, source);
+					source = next; visible = false;
 				}
-			} else if (part.type === "text" && part.text?.trim()) {
-				passage = { entries, index };
-			} else if (part.pluginQuestion || part.pluginProblem || part.type === "tool-problem" ||
-				(part.type.startsWith("tool-") && (QUESTION_TOOLS as readonly string[]).includes(part.type.slice(5)))) {
-				card = { entries, index: parts.length };
 			}
+			visible ||= (part.type === "text" && !!part.text?.trim()) || !!part.pluginQuestion || !!part.pluginProblem || part.type === "tool-problem" ||
+				(part.type.startsWith("tool-") && (QUESTION_TOOLS as readonly string[]).includes(part.type.slice(5)));
 		}
-	}
-	finish();
-	return groups;
+		if (source && visible && !source.startsWith("c_")) record(entries, parts.length, source);
+		return entries;
+	};
+	return new Map(view.filter((message) => message.role === "assistant").map((message) => [message.id, forParts(message.parts)]));
 }
 
 function replyState(message: SideChatMessage): string {

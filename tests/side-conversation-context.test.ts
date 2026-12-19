@@ -142,36 +142,20 @@ describe("one explanation/check segment", () => {
 		assert.equal(view.filter((message) => message.role === "assistant").length, 1);
 		const points = sideEntryPoints(messages, view).get(group.id)!;
 		assert.deepEqual([...points.values()], ["work", "next"]);
-		assert.deepEqual([...points.keys()].map(index => group.parts[index]?.text), ["First explanation", "Its associated question"]);
+		const indices = [...points.keys()]; assert.equal(group.parts[indices[0]!]!.sourceMessageId, "next"); assert.equal(indices[1], group.parts.length);
 		assert.equal(sideSegmentId(messages, "lesson"), "work"); assert.equal(sideSegmentId(messages, "question"), "work"); assert.equal(sideSegmentId(messages, "associated"), "next");
 		assert.deepEqual([...sideEntryPoints([work], projectView([work])).get("work")!.values()], []);
 	});
-	it("keeps card-only entries at both the next step boundary and the end of the group", () => {
-		const quiz = (id: string): LhMessage => ({ ...fauxAssistantMessage([fauxToolCall("quiz", { question: "Test" }, { id })], { stopReason: "toolUse" }), id });
-		const answer: LhMessage = { id: "result", role: "toolResult", toolName: "quiz", toolCallId: "first", content: [], isError: false, timestamp: 1 };
-		const messages = [quiz("first"), answer, quiz("second")];
-		const view = projectView(messages);
-		const group = view[0]!;
-		const boundary = group.parts.findIndex(part => part.type === "step-start" && part.sourceMessageId === "second");
-		assert.deepEqual([...sideEntryPoints(messages, view).get(group.id)!], [[boundary, "first"], [group.parts.length, "second"]]);
-	});
-	it("follows the last nonblank passage during streaming and after reload without changing the segment", () => {
-		const messages = [teacher("start", "   "), teacher("visible", "First line"), teacher("more", "Second line"), teacher("blank", "  ")];
-		for (const streaming of [true, false]) {
-			const view = projectView(messages, streaming ? { inFlight: true, streamingIds: new Set(["blank"]), executions: new Map() } : undefined);
-			const group = view[0]!;
-			const points = sideEntryPoints(messages, view).get(group.id)!;
-			assert.deepEqual([...points.values()], ["start"]);
-			assert.deepEqual([...points.keys()].map(index => group.parts[index]?.text), ["Second line"]);
+	it("keeps just the last visible rail boundary if a compaction divider splits a segment", () => {
+		for (const lastText of ["End", "  "]) {
+			const messages = [teacher("first", "Beginning"), teacher("last", lastText),
+				newCompactionMarker("Summary", { firstKeptMessageId: "last", tokensBefore: 12, at: "2026-11-06T00:00:00Z" })];
+			const view = projectView(messages);
+			const points = sideEntryPoints(messages, view);
+			const host = lastText.trim() ? "last" : "first";
+			assert.deepEqual([...points].flatMap(([group, entries]) => [...entries].map(([index, segment]) => [group, index, segment])),
+				[[host, view.find(message => message.id === host)!.parts.length, "first"]]);
 		}
-	});
-	it("does not duplicate a segment when a compaction divider separates its passages", () => {
-		const messages = [teacher("first", "Beginning"), teacher("last", "End"),
-			newCompactionMarker("Summary", { firstKeptMessageId: "last", tokensBefore: 12, at: "2026-11-06T00:00:00Z" })];
-		const view = projectView(messages);
-		const points = sideEntryPoints(messages, view);
-		assert.deepEqual([...points.get("first")!], []);
-		assert.deepEqual([...points.get("last")!], [[1, "first"]]);
 	});
 	it("groups assistant steps and source references, but ends on real learner input", () => {
 		const messages = [learner("start", "Teach me"), teacher("lesson", "Explanation"), teacher("check", "Question")];

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { parseHTML } from "linkedom";
+import { transcriptActionAnchor } from "../components/transcript-entry-actions.tsx";
 import { sideEntryAnchor, sideThreadReducer as reduce, type SideThreadState } from "../components/use-side-thread.ts";
 import type { SideChatThread } from "../src/core/contracts/chat.ts";
 
@@ -123,4 +124,17 @@ it("cannot follow a still-connected button reused for another segment or moved t
 	assert.equal(anchor.element, button, "recovers if A appears again in its original transcript");
 	source!.remove();
 	assert.equal(anchor.element, null, "a removed transcript is no longer an anchor");
+});
+
+it("uses the currently visible rail trigger after a streamed button is replaced or overflow changes", () => {
+	const { document } = parseHTML('<main data-session-find-root><div class="lh-transcript-action-rail"><button data-side-segment-id="A"></button><button data-transcript-action-trigger></button></div></main>');
+	const button = document.querySelector<HTMLButtonElement>("[data-side-segment-id]")!;
+	const trigger = document.querySelector<HTMLButtonElement>("[data-transcript-action-trigger]")!;
+	const anchor = sideEntryAnchor(button, transcriptActionAnchor);
+	assert.equal(anchor.element, trigger);
+	const replacement = button.cloneNode(true) as HTMLButtonElement;
+	button.replaceWith(replacement);
+	assert.equal(anchor.element, trigger);
+	trigger.remove();
+	assert.equal(anchor.element, replacement);
 });
