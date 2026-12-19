@@ -9,7 +9,7 @@ import test from "node:test";
 
 import type { AssistantMessage, Message, SystemMessage, Tool, ToolResultMessage, UserMessage } from "@earendil-works/pi-ai";
 
-import { toClaudeInput, toStreamJsonLine } from "../src/agent/claude-code/transcript.ts";
+import { REPLAY_PREAMBLE, toClaudeInput, toStreamJsonLine } from "../src/agent/claude-code/transcript.ts";
 
 const READ_TOOL: Tool = { name: "read", description: "Read a file", parameters: { type: "object", properties: {} } };
 const WRITE_TOOL: Tool = { name: "write", description: "Write a file", parameters: { type: "object", properties: {} } };
@@ -93,7 +93,7 @@ test("history renders user, assistant text, tool call name+JSON args and tool re
 		"[assistant]\nIt has a heading.",
 		"[user]\nsummarise it",
 	].join("\n\n");
-	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: expected }]);
+	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: `${REPLAY_PREAMBLE}\n\n${expected}` }]);
 });
 
 test("error tool results are marked as errors in the replay", () => {
@@ -109,7 +109,7 @@ test("error tool results are marked as errors in the replay", () => {
 		"[tool result read error]\nENOENT",
 		"[user]\nwhy?",
 	].join("\n\n");
-	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: expected }]);
+	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: `${REPLAY_PREAMBLE}\n\n${expected}` }]);
 });
 
 test("images in user and tool-result content become base64 image blocks", () => {
@@ -123,7 +123,7 @@ test("images in user and tool-result content become base64 image blocks", () => 
 		user("compare"),
 	];
 	assert.deepEqual(toClaudeInput(messages).userContent, [
-		{ type: "text", text: "[user]\nlook" },
+		{ type: "text", text: `${REPLAY_PREAMBLE}\n\n[user]\nlook` },
 		{ type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } },
 		{ type: "text", text: "[tool call screenshot] {}\n\n[tool result screenshot]" },
 		{ type: "image", source: { type: "base64", media_type: "image/jpeg", data: "BBBB" } },
@@ -138,7 +138,23 @@ test("transcript ending on a tool result renders as history with no trailing use
 		toolResult("read", [{ type: "text", text: "# Notes" }]),
 	];
 	const expected = ["[user]\nopen notes.md", '[tool call read] {"path":"notes.md"}', "[tool result read]\n# Notes"].join("\n\n");
-	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: expected }]);
+	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: `${REPLAY_PREAMBLE}\n\n${expected}` }]);
+});
+
+test("a multi-message replay opens with the note that tool-call records are history", () => {
+	const messages: Message[] = [
+		user("quiz me"),
+		assistant([{ type: "toolCall", id: "quiz-1", name: "quiz", arguments: { question: "2+2?" } }]),
+		toolResult("quiz", [{ type: "text", text: "4" }]),
+		user("next"),
+	];
+	const [first] = toClaudeInput(messages).userContent;
+	assert.equal(first?.type, "text");
+	assert.ok(first?.type === "text" && first.text.startsWith(`${REPLAY_PREAMBLE}\n\n[user]\nquiz me`));
+});
+
+test("a single first user message is sent without the replay note", () => {
+	assert.deepEqual(toClaudeInput([user("hi")]).userContent, [{ type: "text", text: "hi" }]);
 });
 
 test("thinking blocks are omitted from replay", () => {
@@ -150,7 +166,7 @@ test("thinking blocks are omitted from replay", () => {
 		]),
 		user("bye"),
 	];
-	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: "[user]\nhi\n\n[assistant]\nHello.\n\n[user]\nbye" }]);
+	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: `${REPLAY_PREAMBLE}\n\n[user]\nhi\n\n[assistant]\nHello.\n\n[user]\nbye` }]);
 });
 
 test('toStreamJsonLine emits {"type":"user","message":{"role":"user","content":[...]}}', () => {

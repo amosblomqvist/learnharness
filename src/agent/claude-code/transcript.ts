@@ -13,6 +13,20 @@ export type ClaudeInput = {
 
 type ReplayPart = string | ImageContent;
 
+/**
+ * Leads every multi-message replay. The replay writes earlier tool calls as
+ * `[tool call NAME] {json}` text, and a model reading its own history in that
+ * shape can imitate it: it writes the call as reply text instead of calling
+ * the tool, and the learner sees raw JSON where a question card should be.
+ * The note marks the records as history. `textToolCallGuard` (teacher-agent)
+ * catches any reply that still copies the shape.
+ */
+export const REPLAY_PREAMBLE =
+	"[replay note] This is the conversation so far, replayed as text. " +
+	"Lines labelled [tool call NAME] and [tool result NAME] are records of tool calls that already ran. " +
+	"They are history, not a format to write: to call a tool now, call it through the tool interface. " +
+	"Never write a [tool call ...] line in your reply; the learner would see it as raw text.";
+
 function toImageBlock(image: ImageContent): ClaudeContentBlock {
 	return { type: "image", source: { type: "base64", media_type: image.mimeType, data: image.data } };
 }
@@ -81,7 +95,7 @@ function toUserContent(conversation: Message[]): ClaudeContentBlock[] {
 	const [first] = conversation;
 	if (conversation.length === 1 && first?.role === "user") return toUnlabelledBlocks(first.content);
 
-	return toContentBlocks(conversation.flatMap(getReplayParts));
+	return toContentBlocks([REPLAY_PREAMBLE, ...conversation.flatMap(getReplayParts)]);
 }
 
 export function toClaudeInput(messages: Message[]): ClaudeInput {
