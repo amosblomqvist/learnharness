@@ -15,7 +15,8 @@ export function slugFilename(title: string): string {
 		.replace(/[\u0300-\u036f]/g, "")
 		.replace(/[^a-z0-9]+/g, "-")
 		.replace(/^-+|-+$/g, "")
-		.slice(0, 64);
+		.slice(0, 64)
+		.replace(/-+$/, "");
 	return slug || "demo";
 }
 
