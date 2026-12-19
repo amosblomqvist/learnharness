@@ -113,14 +113,15 @@ export function initAuthEnv(): void {
 			delete process.env[name];
 		}
 	} else if (record.realEnv.size === 0 && record.fillGap.size === 0) {
-		// First init in this process: what's already in the env is REAL env.
+		// First init in this process: what's already in the env is REAL env
+		// (empty vars are absent, matching pi-ai's truthy env-key reads).
 		for (const name of managed) {
-			if (process.env[name] !== undefined) record.realEnv.add(name);
+			if (process.env[name]) record.realEnv.add(name);
 		}
 	}
 	for (const [name, value] of Object.entries(fileVars)) {
 		if (!isManagedName(name)) continue;
-		if (process.env[name] === undefined) {
+		if (!process.env[name]) {
 			process.env[name] = value;
 			record.fillGap.add(name);
 		}
@@ -148,14 +149,14 @@ export function resolveKeyStatuses(
 ): AuthKeyStatus[] {
 	const ids = new Set<string>([...AUTH_KEYS.map((k) => k.id), ...Object.keys(fileVars)]);
 	for (const envVar of providerEnvVars) {
-		if (env[envVar] !== undefined || fileVars[envVar] !== undefined) ids.add(envVar);
+		if (env[envVar] || fileVars[envVar] !== undefined) ids.add(envVar);
 	}
 	const rows: AuthKeyStatus[] = [];
 	for (const id of ids) {
 		if (id === CUSTOM_AUTH_BINDING) continue;
-		const envValue = env[id];
+		const envValue = env[id] || undefined;
 		const fileValue = fileVars[id];
-		const isRealEnv = realEnv.has(id);
+		const isRealEnv = envValue !== undefined && realEnv.has(id);
 		// Env wins: the live value is the env's when set (real or reflected —
 		// post fill-gap the file's values LIVE in env, so realEnv is what
 		// distinguishes a REAL env var from the store's own reflection).
@@ -189,7 +190,7 @@ export function keyValue(id: string): string | undefined {
 	// suspenders — the boot deletion already emptied the env; this guards
 	// any env key reintroduced after boot).
 	if (envKeysIgnored()) return authStore.authVars()[id];
-	return process.env[id] ?? authStore.authVars()[id];
+	return process.env[id] || authStore.authVars()[id];
 }
 
 /** The key-presence truth for one model provider (provider-key interlude,
