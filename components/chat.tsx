@@ -62,6 +62,7 @@ import {
 	firstTeachingStepByNode,
 	cliContextWindowOf,
 	messageAnchorId,
+	messageIdFromHash,
 	sideEntryPoints,
 	sideSegmentId,
 	sourceTextJumpId,
@@ -115,6 +116,14 @@ import type { SessionInputViewReader, SessionViewTargets, NativeQuestionViewStat
 import type { DispatchJobStatus, Phase3, QuestionAnswerData, QuestionFormDraft, TurnUsage, SessionPricing } from "@/src/core";
 import { isSubagentSteer, newestLearnerTurnFrom } from "./transcript-rows";
 import { transcriptStepDividers, type TranscriptPartDisplay } from "./transcript-step-dividers";
+import {
+	INITIAL_VISIBLE_MESSAGES,
+	LOAD_EARLIER_STEP,
+	computeVisibleStart,
+	findViewMessageIndexForSourceId,
+	shouldAutoLoadEarlier,
+	visibleCountToIncludeIndex,
+} from "./transcript-window";
 import { PhaseChip, PhaseDivider } from "@/components/phase-divider";
 import {
 	CompactionCutDivider,
@@ -1231,19 +1240,131 @@ export function Chat({
 	const router = useRouter();
 	const transcriptElementRef = useRef<HTMLElement | null>(null);
 	transcriptElementRef.current = transcriptElement;
+
+	// Progressive tail-window rendering: long sessions can hold hundreds of
+	// view messages (hundreds of KaTeX blocks, SVGs, and sandboxed demo
+	// iframes). Mounting only the trailing window keeps session switches crisp;
+	// scrolling upward, Ctrl+F find, hash navigation, and citation jumps expand
+	// automatically without losing scroll position.
+	// Always initialize identically on SSR and client hydration (no
+	// window.location.hash branching during render). Any initial hash anchor
+	// expands post-hydration via the mount effect + SessionMessageNavigation.
+	const [visibleCount, setVisibleCount] = useState<number>(INITIAL_VISIBLE_MESSAGES);
+	useEffect(() => {
+		if (!window.location.hash) return;
+		const hashId = messageIdFromHash(window.location.hash);
+		if (!hashId) return;
+		const list = messagesRef.current;
+		const idx = findViewMessageIndexForSourceId(list, hashId);
+		if (idx >= 0) {
+			setVisibleCount((current) => visibleCountToIncludeIndex(list.length, idx, current));
+		}
+	}, []);
+	const visibleCountRef = useRef(visibleCount);
+	visibleCountRef.current = visibleCount;
+	const messagesRef = useRef(messages);
+	messagesRef.current = messages;
+	const windowStart = computeVisibleStart(messages.length, visibleCount);
+	const visibleMessages = useMemo(
+		() => (windowStart === 0 ? messages : messages.slice(windowStart)),
+		[messages, windowStart],
+	);
+	const prevMessageCountRef = useRef(messages.length);
+	useEffect(() => {
+		const prev = prevMessageCountRef.current;
+		const delta = messages.length - prev;
+		prevMessageCountRef.current = messages.length;
+		if (prev > 0 && delta > 0) {
+			setVisibleCount((count) => count + delta);
+		}
+	}, [messages.length]);
+
+	const pendingAnchorRef = useRef<{ scrollHeight: number; scrollTop: number } | null>(null);
+	const expandVisibleCount = useCallback((computeNext: (current: number) => number, anchorScroll: boolean) => {
+		setVisibleCount((current) => {
+			const next = computeNext(current);
+			if (next <= current) return current;
+			if (anchorScroll && transcriptElementRef.current) {
+				scrollContextRef.current?.stopScroll();
+				pendingAnchorRef.current = {
+					scrollHeight: transcriptElementRef.current.scrollHeight,
+					scrollTop: transcriptElementRef.current.scrollTop,
+				};
+			}
+			return next;
+		});
+	}, []);
+
+	useLayoutEffect(() => {
+		const anchor = pendingAnchorRef.current;
+		const el = transcriptElementRef.current;
+		if (!anchor || !el) return;
+		pendingAnchorRef.current = null;
+		const delta = el.scrollHeight - anchor.scrollHeight;
+		if (delta > 0) {
+			el.scrollTop = anchor.scrollTop + delta;
+		}
+	}, [windowStart]);
+
+	const prevScrollTopRef = useRef<number>(0);
+	useEffect(() => {
+		const el = transcriptElement;
+		if (!el) return;
+		prevScrollTopRef.current = el.scrollTop;
+		const onScroll = () => {
+			const nextTop = el.scrollTop;
+			const prevTop = prevScrollTopRef.current;
+			prevScrollTopRef.current = nextTop;
+			if (
+				shouldAutoLoadEarlier({
+					hiddenCount: windowStart,
+					scrollTop: nextTop,
+					prevScrollTop: prevTop,
+					scrollHeight: el.scrollHeight,
+					clientHeight: el.clientHeight,
+				})
+			) {
+				expandVisibleCount((count) => Math.min(messagesRef.current.length, count + LOAD_EARLIER_STEP), true);
+			}
+		};
+		el.addEventListener("scroll", onScroll, { passive: true });
+		return () => el.removeEventListener("scroll", onScroll);
+	}, [transcriptElement, windowStart, expandVisibleCount]);
+
+	const ensureMessageVisible = useCallback((messageId: string): boolean => {
+		const list = messagesRef.current;
+		const idx = findViewMessageIndexForSourceId(list, messageId);
+		if (idx < 0) return false;
+		const currentStart = computeVisibleStart(list.length, visibleCountRef.current);
+		if (idx >= currentStart) return false;
+		expandVisibleCount((current) => visibleCountToIncludeIndex(list.length, idx, current), false);
+		return true;
+	}, [expandVisibleCount]);
+
+	const showAllHistory = useCallback(() => {
+		expandVisibleCount((current) => Math.max(current, messagesRef.current.length), false);
+	}, [expandVisibleCount]);
+
 	const citationActions = useMemo<CitationActions>(() => ({
 		editComment: (citation, source) => setCitationEdit({ citation, link: source.link, start: source.start, host: source.host, input: source.host.closest<HTMLElement>("[data-file-path-input]") ?? undefined }),
 		openSource: (citation) => {
-			const context = scrollContextRef.current;
-			revealCitationSource({
-				transcript: transcriptElementRef.current,
-				scroll: context ? { scrollRef: context.scrollRef, stopScroll: context.stopScroll } : null,
-				citation,
-				currentChatId: chatId,
-				navigate: (href) => router.push(href),
-			});
+			const reveal = () => {
+				const context = scrollContextRef.current;
+				revealCitationSource({
+					transcript: transcriptElementRef.current,
+					scroll: context ? { scrollRef: context.scrollRef, stopScroll: context.stopScroll } : null,
+					citation,
+					currentChatId: chatId,
+					navigate: (href) => router.push(href),
+				});
+			};
+			if (citation.chatId === chatId && citation.messageId && ensureMessageVisible(citation.messageId)) {
+				window.requestAnimationFrame(reveal);
+				return;
+			}
+			reveal();
 		},
-	}), [chatId, router]);
+	}), [chatId, router, ensureMessageVisible]);
 	useEffect(() => {
 		if (dictation.active) {
 			dictationWasActiveRef.current = true;
@@ -2089,10 +2210,10 @@ export function Chat({
 					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 				</TopBar>
 
-				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
+				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} onOpen={showAllHistory} />
 				<div ref={sessionFindScopeRef} data-page-main-body="" className="relative flex min-h-0 flex-1">
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
-					<SessionMessageNavigation />
+					<SessionMessageNavigation onEnsureMessageVisible={ensureMessageVisible} />
 					<TranscriptElementReporter onElement={setTranscriptElement} />
 					<ConversationContent className="min-h-full gap-0 p-0" style={dockExitFloor ? { minHeight: `max(100%, ${dockExitFloor}px)` } : undefined}>
 						<div ref={transcriptColumnRef} data-session-find-root="" className={`${COLUMN} flex ${dockExitFloor ? "flex-none" : "flex-1"} flex-col gap-4 pt-4`}>
@@ -2103,7 +2224,32 @@ export function Chat({
 								/>
 							)}
 
-							{messages.map((m, mi) =>
+							{windowStart > 0 && (
+								<div
+									data-testid="load-earlier-messages"
+									data-session-find-exclude=""
+									className="flex items-center justify-center gap-3 py-1 font-ui text-xs text-muted-foreground"
+								>
+									<button
+										type="button"
+										onClick={() => expandVisibleCount((count) => Math.min(messages.length, count + LOAD_EARLIER_STEP), true)}
+										className="cursor-pointer rounded-full border border-border/80 bg-card px-3 py-1 text-foreground transition-colors hover:border-border hover:bg-accent"
+									>
+										{`Load earlier messages (${windowStart} hidden)`}
+									</button>
+									<button
+										type="button"
+										onClick={() => expandVisibleCount((count) => Math.max(count, messages.length), true)}
+										className="cursor-pointer underline-offset-4 hover:text-foreground hover:underline"
+									>
+										Show all
+									</button>
+								</div>
+							)}
+
+							{visibleMessages.map((m, offset) => {
+								const mi = windowStart + offset;
+								return (
 								m.role === "user" && isSubagentSteer(m) ? (
 									// Sub-agent delivery (wake-pipeline steer): NO message bubble — the
 									// artifact card sits in the transcript column directly, full width
@@ -2229,7 +2375,9 @@ export function Chat({
 									</Message>
 									)}
 								</Fragment>
-							))}
+								)
+								);
+							})}
 
 							{/* THE placeholder, ACTION-gated (owner, optimistic round
 							    3, 2026-10-02): spinner + shimmered Thinking… from the
