@@ -238,7 +238,9 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				const id = `chat_scroll_${scenario}`;
 				replyDone = Promise.withResolvers();
 				const history = [user("u1", "Earlier synthetic question."), reply("a1", answer ? 12 : 2), user("u2", "Another synthetic question."), reply("a2", answer ? 14 : 3)];
-				const messages = [...(short ? [] : history), user("u3", "Synthetic start of the last turn."), reply("a3", short ? 1 : answer ? 4 : 36), ...(answer ? [quiz] : [])];
+				// With the tall draft this still overflows the viewport even when
+				// the transcript has no extra padding; after submit it fits again.
+				const messages = [...(short ? [] : history), user("u3", "Synthetic start of the last turn."), reply("a3", short ? 2 : answer ? 4 : 36), ...(answer ? [quiz] : [])];
 				await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Synthetic Scroll Smoke", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), messages }));
 				const page = await browser.newPage();
 				const navigations = [];
@@ -330,6 +332,31 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				}
 			});
 		}
+		await t.test("parallel traces, later steps, and the learner band use the same gap", async () => {
+			const id = "chat_transcript_rhythm";
+			const step = (id, names) => [assistant(id, names.map(name => ({ type: "toolCall", id: `c_call_${name}`, name, arguments: {} })), "toolUse"),
+				...names.map(name => ({ id: `result_${name}`, role: "toolResult", toolName: name, toolCallId: `c_call_${name}`,
+					content: [{ type: "text", text: "Fixture output" }], details: null, isError: false, timestamp: 3 }))];
+			const messages = [user("before", "Learner prompt."), ...step("parallel", ["ls", "find"]), ...step("later", ["read"]),
+				assistant("blank", [{ type: "text", text: " " }]), ...step("after_blank", ["grep"]), reply("lesson", 1)];
+			await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Synthetic Transcript Rhythm", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), messages }));
+			const page = await browser.newPage();
+			try {
+				await page.setViewport({ width: 1180, height: 880 });
+				await page.setRequestInterception(true);
+				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+				assert.equal((await page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }))?.status(), 200);
+				await page.evaluate(() => document.fonts.ready.then(() => undefined));
+				const geometry = await page.$eval(columnSelector, column => {
+					const rule = '[data-testid="transcript-prose-rule"]';
+					const selectors = ['[data-learner-passage]', ...["ls", "find", "read", "grep"].map(name => `[data-tool="${name}"]`), rule, '[data-source-message-id="lesson"]'];
+					const rows = selectors.map(selector => column.querySelector(selector).getBoundingClientRect());
+					return { rules: column.querySelectorAll(rule).length, gaps: rows.slice(1).map((row, i) => row.top - rows[i].bottom) };
+				});
+				assert.equal(geometry.rules, 1);
+				assert.ok(geometry.gaps[0] > 0 && geometry.gaps.every(gap => Math.abs(gap - geometry.gaps[0]) <= 0.5), JSON.stringify(geometry));
+			} finally { await page.close(); }
+		});
 	} finally {
 		try { await browser?.close(); }
 		finally {

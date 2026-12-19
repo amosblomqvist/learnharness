@@ -44,7 +44,7 @@ export function LiveToolCard({ part }: ArtifactPartProps) {
 		<details
 			data-testid="live-tool-card"
 			data-tool={tool}
-			className="group my-1 w-full max-w-2xl select-none"
+			className="group w-full max-w-2xl select-none"
 		>
 			<summary className="flex cursor-pointer list-none items-center gap-2 text-xs text-muted-foreground [&::-webkit-details-marker]:hidden">
 				<BrailleSpinner label={`${toolActivityLabel(tool)} — live`} />

@@ -14,8 +14,9 @@ import { SidebarProvider } from "../components/sidebar.tsx";
 import { DEFAULT_THEME } from "../src/core/themes.ts";
 import { ANTIGRAVITY_TOOL_REQUEST_UNANSWERED } from "../src/core/contracts/antigravity.ts";
 import { messageAnchorId } from "../src/core/session-navigation.ts";
-import type { LhMessage } from "../src/core/native-messages.ts";
-import { buildAbortSteer, buildJobFailureSteer, buildSubagentSteer, type JobRecord } from "../src/core/contracts/jobs.ts";
+import { newAnswerResult, type LhMessage } from "../src/core/native-messages.ts";
+import { newCompactionMarker } from "../src/core/compaction.ts";
+import { buildAbortSteer, buildJobFailureSteer, buildProbeHandoffSteer, buildSubagentSteer, type JobRecord } from "../src/core/contracts/jobs.ts";
 
 // `next dev` server-renders every chat page with React's development build,
 // which seals each useRef object (Object.seal). A property assigned to a ref
@@ -57,7 +58,7 @@ const toolStep = (toolName: string): LhMessage[] => [
 	assistant(toolName, [{ type: "toolCall", id: `call-${toolName}`, name: toolName, arguments: {} }], "toolUse"),
 	{ id: `result-${toolName}`, role: "toolResult", toolName, toolCallId: `call-${toolName}`, content: [{ type: "text", text: "Fixture result" }], details: null, isError: false, timestamp: 3 },
 ];
-const stepsInOrder = (html: string) => [...html.matchAll(/data-slot="separator"|data-tool="([^"]+)"|fixture prose (?:before|after)/g)].map(match => match[1] ?? match[0]);
+const stepsInOrder = (html: string) => [...html.matchAll(/data-testid="(transcript-prose-rule|user-message|phase-divider-plan|phase-divider-teach|compaction-cut-divider|compaction-divider|answered-card|research-complete-badge)"|data-tool="([^"]+)"|fixture prose (?:before|after)|AGENT’S THINKING/g)].map(match => match[1] ?? match[2] ?? match[0]);
 
 const researchJob: JobRecord = {
 	id: "job-research", kind: "research", chatId: "chat_dev_render", toolCallId: "call-research", status: "running",
@@ -184,8 +185,8 @@ describe("chat server render (React development build)", () => {
 		const html = renderChat([
 			prose("intro", "fixture prose before"), ...tools.flatMap(toolStep), prose("lesson", "fixture prose after"),
 		]);
-		assert.deepEqual(stepsInOrder(html), ["fixture prose before", 'data-slot="separator"', ...tools, 'data-slot="separator"', "fixture prose after"]);
-		for (const tool of tools) assert.ok(html.includes(`<span id="${messageAnchorId(tool)}"></span>`), `step anchor for ${tool}`);
+		assert.deepEqual(stepsInOrder(html), ["fixture prose before", "transcript-prose-rule", ...tools, "transcript-prose-rule", "fixture prose after"]);
+		for (const tool of tools) assert.ok(html.includes(`id="${messageAnchorId(tool)}"`), `step anchor for ${tool}`);
 	});
 
 	it("skips a settled blank text block between plain tool calls", () => {
@@ -199,15 +200,49 @@ describe("chat server render (React development build)", () => {
 		const html = renderChat([
 			prose("intro", "fixture prose before"), ...toolStep("plan_init"), ...toolStep("read"),
 		]);
-		assert.deepEqual(stepsInOrder(html), ["fixture prose before", 'data-slot="separator"', "read"]);
+		assert.deepEqual(stepsInOrder(html), ["fixture prose before", "transcript-prose-rule", "read"]);
 	});
 
-	it("keeps actual reasoning separate while the invisible plan call stays in the plain run", () => {
+	it("separates prose inside one step, not thinking from tools or parallel tools from one another", () => {
 		const html = renderChat([
-			...toolStep("query_sessions"), ...toolStep("plan_init"), ...toolStep("grep_sessions"),
-			assistant("think", [{ type: "thinking", thinking: "A real reasoning block" }, { type: "toolCall", id: "call-read", name: "read", arguments: {} }], "toolUse"),
+			assistant("think", [
+				{ type: "thinking", thinking: "A real reasoning block" }, { type: "thinking", thinking: "Another thought" },
+				{ type: "text", text: "fixture prose before" },
+				{ type: "toolCall", id: "call-read", name: "read", arguments: { path: "visible.txt" } },
+				{ type: "toolCall", id: "call-ls", name: "ls", arguments: {} },
+			], "toolUse"), ...toolStep("grep"),
+			assistant("think-again", [{ type: "thinking", thinking: "More thinking after the tools" }]),
 		]);
-		assert.deepEqual(stepsInOrder(html), ["query_sessions", "grep_sessions", 'data-slot="separator"', "read"]);
-		assert.match(html, /AGENT’S THINKING/);
+		assert.deepEqual(stepsInOrder(html), ["AGENT’S THINKING", "transcript-prose-rule", "fixture prose before", "transcript-prose-rule", "read", "ls", "grep", "AGENT’S THINKING"]);
+		assert.match(html, /visible\.txt/);
+	});
+
+	it("does not add rules at learner bands, labeled cuts, or between question cards", () => {
+		const user = { id: "learner", role: "user", timestamp: 1, content: "Keep going." } as const;
+		const cut = newCompactionMarker("Not visible", { firstKeptMessageId: user.id, tokensBefore: 2000, at: "fixture" });
+		const question = (id: string) => [assistant(id, [{ type: "toolCall", id, name: "ask_user_question", arguments: { question: "Why?" } }], "toolUse"),
+			newAnswerResult(id, "ask_user_question", { kind: "ask", questionText: "Why?", text: "An answer", answers: [], dontKnow: false, answeredAt: "fixture" })];
+		const html = renderChat([prose("intro", "fixture prose before"), user, prose("lesson", "fixture prose after"), ...question("q1"), ...question("q2")]);
+		assert.deepEqual(stepsInOrder(html), ["fixture prose before", "user-message", "fixture prose after", "transcript-prose-rule", "answered-card", "answered-card"]);
+		assert.deepEqual(stepsInOrder(renderChat([prose("intro", "fixture prose before"), user, cut])), ["fixture prose before", "compaction-cut-divider", "user-message", "compaction-divider"]);
+	});
+
+	it("keeps a READ between thinking disclosures even across provider steps", () => {
+		const thought = (id: string) => assistant(id, [{ type: "thinking", thinking: `Thought ${id}` }]);
+		const html = renderChat([thought("a"), thought("b"), ...toolStep("read"), thought("c"), thought("d")]);
+		assert.deepEqual(stepsInOrder(html), ["AGENT’S THINKING", "read", "AGENT’S THINKING"]);
+	});
+
+	it("keeps the teaching cut after the plan presentation inside an assistant group", () => {
+		const quiz = assistant("teach", [{ type: "toolCall", id: "quiz", name: "quiz", arguments: { nodeId: "lesson", question: "Why?" } }], "toolUse");
+		const answer = newAnswerResult("quiz", "quiz", { kind: "quiz", questionText: "Why?", answers: [], dontKnow: true, answeredAt: "fixture" });
+		const html = renderChat([prose("assessment", "fixture prose before"), ...toolStep("probe_done"),
+			buildProbeHandoffSteer("chat_dev_render"), prose("plan", "fixture prose after"), quiz, answer]);
+		assert.deepEqual(stepsInOrder(html), ["fixture prose before", "transcript-prose-rule", "phase-divider-plan", "fixture prose after", "phase-divider-teach", "answered-card"]);
+	});
+
+	it("keeps a sub-agent return in flow between the surrounding prose passages", () => {
+		const html = renderChat([prose("intro", "fixture prose before"), buildSubagentSteer(researchJob, researchFinished), prose("lesson", "fixture prose after")]);
+		assert.deepEqual(stepsInOrder(html), ["fixture prose before", "transcript-prose-rule", "research-complete-badge", "transcript-prose-rule", "fixture prose after"]);
 	});
 });

@@ -319,7 +319,7 @@ describe("probe conclusion Markdown", () => {
 			const card = document.querySelector('[data-testid="probe-done-card"]')!;
 			assert.equal(card.tagName.toLowerCase(), "details");
 			assert.ok(!card.hasAttribute("open"));
-			for (const css of ["my-3", "overflow-hidden", "rounded-xl", "border", "bg-card/60"]) assert.ok(card.classList.contains(css));
+			for (const css of ["overflow-hidden", "rounded-xl", "border", "bg-card/60"]) assert.ok(card.classList.contains(css));
 			assert.ok(!card.classList.contains("bg-background/60"), "keep the original card color, not the page background");
 			const summary = card.querySelector("summary")!;
 			assert.match(summary.textContent, /Probe assessment/);
