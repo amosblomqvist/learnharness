@@ -7,8 +7,10 @@
  * not in the suite.
  */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import * as path from "node:path";
 import { describe, it } from "node:test";
-import { browserServiceSpawnEnv, parseBrowserServiceLine } from "../src/agent/subagents/headless.ts";
+import { browserServiceSpawnArgs, browserServiceSpawnEnv, parseBrowserServiceLine } from "../src/agent/subagents/headless.ts";
 
 describe("browser-service helper (pure halves)", () => {
 	it("parses the handshake line into a port", () => {
@@ -38,5 +40,22 @@ describe("browser-service helper (pure halves)", () => {
 		browserServiceSpawnEnv(original);
 		assert.equal(original.ELECTRON_RUN_AS_NODE, "1");
 		assert.equal(original.KEEP, "yes");
+	});
+
+	it("spawn args always include the isolated --user-data-dir profile for packaged and dev modes", () => {
+		const profileDir = path.join("/tmp", "lh-browser-service-abc123");
+		assert.deepEqual(browserServiceSpawnArgs(profileDir, true), ["--browser-service", `--user-data-dir=${profileDir}`]);
+		const devArgs = browserServiceSpawnArgs(profileDir, false);
+		assert.equal(devArgs.length, 3);
+		assert.equal(devArgs[1], "--browser-service");
+		assert.equal(devArgs[2], `--user-data-dir=${profileDir}`);
+		assert.ok(path.isAbsolute(devArgs[0]!), "dev mode prefixes the repo root path");
+	});
+
+	it("smoke-demo-runtime uses production browserServiceSpawnArgs and browserServiceSpawnEnv instead of manual --user-data-dir", () => {
+		const smokeSource = readFileSync(new URL("../scripts/smoke-demo-runtime.mjs", import.meta.url), "utf8");
+		assert.doesNotMatch(smokeSource, /--user-data-dir=\$\{path\.join\(home, "browser-profile"\)\}/);
+		assert.match(smokeSource, /\bbrowserServiceSpawnArgs\b/);
+		assert.match(smokeSource, /\bbrowserServiceSpawnEnv\b/);
 	});
 });
