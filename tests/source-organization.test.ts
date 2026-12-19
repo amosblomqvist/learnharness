@@ -95,3 +95,21 @@ it("action validation rejects invalid shapes, but trims nonempty names like sess
 it("corrupt/newer organization refuses instead of silently resetting or allowing cycles", () => {
 	for (const raw of [{ version: 2, folders: [], placements: {} }, { version: 1, folders: [{ id: "a", name: "A", parentId: "a", createdAt: "x" }], placements: {} }, { version: 1, folders: [], placements: { s: { folderId: "gone" } } }]) assert.throws(() => parseSourceOrganization(raw), /invalid or newer/);
 });
+
+it("validates shared saved ancestors in any order and returns the original record", () => {
+	const folder = (id: string, parentId: string | null) => ({ id, parentId, name: id, createdAt: "now" });
+	const state = {
+		version: 1,
+		folders: [folder("leaf-a", "branch"), folder("leaf-b", "branch"), folder("branch", "__proto__"), folder("__proto__", null)],
+		placements: { source: { folderId: "leaf-b", name: "Study notes" } },
+	};
+	assert.equal(parseSourceOrganization(state), state);
+	const invalid = [
+		[folder("leaf-a", "branch"), folder("branch", "missing")],
+		[folder("leaf-a", "branch"), folder("branch", "loop"), folder("loop", "branch")],
+		[folder("leaf-a", null), folder("leaf-a", "leaf-a")],
+	];
+	for (const folders of invalid) {
+		assert.throws(() => parseSourceOrganization({ ...state, folders, placements: {} }), /invalid or newer/);
+	}
+});
