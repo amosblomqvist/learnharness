@@ -6,32 +6,56 @@ import { clampDragged, fitFloatingHeightAt as fitSideThreadFrame, fitFloatingFra
 const viewport = { width: 1400, height: 900 };
 
 describe("placeSideThread", () => {
-	it("sits right above a composer anchor at its exact width", () => {
-		const p = placeSideThread({ kind: "composer", rect: { left: 492, right: 1196, top: 790, bottom: 845 }, viewport, contentHeight: 300 });
-		assert.deepEqual(p.style, { left: 492, width: 704, bottom: 900 - 790 + 8 });
-		assert.equal(p.maxHeight, Math.min(0.6 * 900, 790 - 8 - 8));
+	it("aligns to the right below the session header", () => {
+		const p = placeSideThread(viewport, { top: 68, right: 1400 });
+		assert.deepEqual(p.style, { left: 1400 - SIDE_THREAD_WIDTH - 8, top: 76, width: SIDE_THREAD_WIDTH });
+		assert.equal(p.maxHeight, 540);
 	});
 
-	it("keeps a dock-anchored popover inside a short viewport even when it must overlap the dock", () => {
+	it("fits below a wrapped header in a narrow window", () => {
+		const p = placeSideThread({ width: 300, height: 340 }, { top: 144, right: 300 });
+		assert.deepEqual(p.style, { left: 8, top: 152, width: 284 });
+		assert.equal(p.maxHeight, 180);
+	});
+
+	it("keeps a tall dock usable without overflowing a short viewport", () => {
 		const viewport = { width: 650, height: 220 };
-		const p = placeSideThread({ kind: "dock", rect: { left: 30, right: 620, top: 28, bottom: 185 }, viewport, contentHeight: 300 });
+		const p = placeSideThread(viewport, { right: 650, top: 0 }, { left: 30, right: 620, top: 28 });
 		assert.equal(p.maxHeight, 0.6 * viewport.height);
-		assert.equal(viewport.height - p.style.bottom! - p.maxHeight, 8);
+		assert.equal(p.style.top, 8);
+		assert.ok(p.style.top + p.maxHeight <= viewport.height - 8);
 	});
 
-	it("opens below a passage, and flips above when the content no longer fits below", () => {
-		const rect = { left: 900, right: 1300, top: 520, bottom: 545 };
-		const small = placeSideThread({ kind: "rect", rect, viewport, contentHeight: 200 });
-		assert.equal(small.style.top, 545 + 4);
-		assert.equal(small.style.width, SIDE_THREAD_WIDTH);
-		const grown = placeSideThread({ kind: "rect", rect, viewport, contentHeight: 500 });
-		assert.equal(grown.style.top, undefined);
-		assert.equal(grown.style.bottom, 900 - 520 + 4);
+	it("keeps the input usable beside a right panel in a narrow split", () => {
+		const p = placeSideThread({ width: 640, height: 750 }, { top: 60, right: 416 });
+		assert.deepEqual(p.style, { left: 8, top: 68, width: 400 });
 	});
 
-	it("keeps a narrow window's popover inside it", () => {
-		const p = placeSideThread({ kind: "rect", rect: { left: 10, right: 50, top: 100, bottom: 120 }, viewport: { width: 300, height: 900 }, contentHeight: 100 });
-		assert.equal(p.style.width, 300 - 16);
+	it("keeps the opening under the session controls as the dock changes at desktop zoom", () => {
+		for (const zoom of [1, 1.25, 1.75, 2]) {
+			const viewport = { width: 660 / zoom, height: 700 / zoom, trafficLights: { width: 92 / zoom, height: 60 / zoom } };
+			const body = { right: viewport.width - 80 / zoom, top: 72 / zoom };
+			const composer = { left: 16, right: body.right - 12, top: viewport.height - 46 };
+			const quiz = { ...composer, top: viewport.height - 200 };
+			const a = placeSideThread(viewport, body, composer);
+			const b = placeSideThread(viewport, body, quiz);
+			assert.deepEqual(a.style, b.style, "changing dock must not dislodge the float");
+			assert.ok(b.style.top >= Math.max(body.top + 8, viewport.trafficLights.height));
+			assert.equal(b.style.left + b.style.width, body.right - 8);
+			assert.ok(b.maxHeight <= a.maxHeight);
+			assert.ok(b.style.top + b.maxHeight <= viewport.height - 8);
+		}
+	});
+
+	it("leaves space for an overlapping composer without clipping a helper beside it", () => {
+		const body = { top: 60, right: 960 };
+		const dock = { left: 112, right: 848, top: 310 };
+		const short = { width: 960, height: 480 };
+		const p = placeSideThread(short, body, dock);
+		assert.equal(p.style.top + p.maxHeight, dock.top - 8);
+		assert.equal(placeSideThread(short, body, { ...dock, right: 500 }).maxHeight, 288);
+		assert.equal(placeSideThread(short, body, { top: 80, left: 800, right: 800 }).maxHeight, 288, "a zero-width dock reserves no space");
+		assert.equal(placeSideThread(short, body, { ...dock, top: 80 }).maxHeight, SIDE_THREAD_MIN_HEIGHT);
 	});
 });
 
@@ -50,9 +74,9 @@ describe("native traffic-light corner", () => {
 		assert.deepEqual(clampDragged({ x: 8, y: 50 }, { width: 416, height: 300 }, desktop), { x: 8, y: 60 });
 		assert.deepEqual(clampDragged({ x: 200, y: 8 }, { width: 416, height: 300 }, desktop), { x: 200, y: 8 });
 	});
-	it("also protects anchored openings, not just dragged windows", () => {
-		const placed = placeSideThread({ kind: "rect", rect: { left: 8, right: 40, top: 12, bottom: 28 }, viewport: desktop, contentHeight: 300 });
-		assert.ok(placed.style.left >= 92 || (placed.style.top ?? 0) >= 60);
+	it("clears native controls when the opening spans the window", () => {
+		const placed = placeSideThread({ ...desktop, width: 390 });
+		assert.equal(placed.style.top, 60);
 	});
 	it("fits resized/full-width frames below the corner across native zoom factors", () => {
 		for (const zoom of [0.8, 1, 1.5, 2]) {
