@@ -1039,10 +1039,14 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
    both reservations through the motion (including the collapsing reveal)
    to avoid jumping the X into native controls at the start. Ordinary session
    covers start below the titlebar; a settled companion owns the right edge. */
-[data-page-frame]:has(> [data-right-panel]:is([hidden], [data-right-panel-motion])):has(.lh-wco-reveal) [data-page-surface-corner-close] {
-	right: calc(0.5rem + var(--lh-wco-right, 0px) + var(--lh-panel-reveal-offset, 0px));
+[data-page-surface-corner-pin] {
+	--lh-surface-corner-right: 2.5rem;
+	right: var(--lh-surface-corner-right);
 }
-[data-page-frame]:has(.lh-wco-reveal:is(:not([hidden]), [data-right-panel-motion])) [data-page-surface-corner-close] {
+[data-page-frame]:has(> [data-right-panel]:is([hidden], [data-right-panel-motion])):has(.lh-wco-reveal) :is([data-page-surface-corner-close], [data-page-surface-corner-pin]) {
+	right: calc(var(--lh-surface-corner-right, 0.5rem) + var(--lh-wco-right, 0px) + var(--lh-panel-reveal-offset, 0px));
+}
+[data-page-frame]:has(.lh-wco-reveal:is(:not([hidden]), [data-right-panel-motion])) :is([data-page-surface-corner-close], [data-page-surface-corner-pin]) {
 	--lh-panel-reveal-offset: 3rem;
 }
 

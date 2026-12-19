@@ -25,6 +25,8 @@
 - [PluginManifest](#pluginmanifest)
 - [PluginNotification](#pluginnotification)
 - [PluginPageActionContext](#pluginpageactioncontext)
+- [PluginPageWindowRegistration](#pluginpagewindowregistration)
+- [PluginRegisteredPageWindow](#pluginregisteredpagewindow)
 - [PluginRegisteredSidePanel](#pluginregisteredsidepanel)
 - [PluginSelection](#pluginselection)
 - [PluginSelectionAction](#pluginselectionaction)
@@ -684,6 +686,7 @@ export interface PluginFrontendContext {
     cleanup(dispose: PluginCleanup): void;
     registerView(view: PluginView): () => void;
     registerSidePanel(panel: PluginRegisteredSidePanel): PluginSidePanelRegistration;
+    registerPageWindow(window: PluginRegisteredPageWindow): PluginPageWindowRegistration;
     registerAction(action: PluginAction): () => void;
     placeAction(placement: PluginActionPlacement): () => void;
     registerTopBarItem(item: PluginTopBarItem): () => void;
@@ -722,7 +725,7 @@ export interface PluginFrontendContext {
 }
 ```
 
-**Related types:** [PluginAction](plugins.md#pluginaction), [PluginActionPlacement](plugins.md#pluginactionplacement), [PluginCleanup](plugins.md#plugincleanup), [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer), [PluginManifest](plugins.md#pluginmanifest), [PluginNotification](plugins.md#pluginnotification), [PluginProblemRenderer](plugin-problems.md#pluginproblemrenderer), [PluginQuestionRenderer](plugin-questions.md#pluginquestionrenderer), [PluginRegisteredSidePanel](plugins.md#pluginregisteredsidepanel), [PluginSelectionAction](plugins.md#pluginselectionaction), [PluginSettingsRegistration](plugins.md#pluginsettingsregistration), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSidePanelRegistration](plugins.md#pluginsidepanelregistration), [PluginSubmissionInterceptor](plugin-submissions.md#pluginsubmissioninterceptor), [PluginToolRenderer](plugins.md#plugintoolrenderer), [PluginTopBarItem](plugins.md#plugintopbaritem), [PluginUi](plugin-ui.md#pluginui), [PluginView](plugins.md#pluginview), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [ServerEvent](events.md#serverevent).
+**Related types:** [PluginAction](plugins.md#pluginaction), [PluginActionPlacement](plugins.md#pluginactionplacement), [PluginCleanup](plugins.md#plugincleanup), [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer), [PluginManifest](plugins.md#pluginmanifest), [PluginNotification](plugins.md#pluginnotification), [PluginPageWindowRegistration](plugins.md#pluginpagewindowregistration), [PluginProblemRenderer](plugin-problems.md#pluginproblemrenderer), [PluginQuestionRenderer](plugin-questions.md#pluginquestionrenderer), [PluginRegisteredPageWindow](plugins.md#pluginregisteredpagewindow), [PluginRegisteredSidePanel](plugins.md#pluginregisteredsidepanel), [PluginSelectionAction](plugins.md#pluginselectionaction), [PluginSettingsRegistration](plugins.md#pluginsettingsregistration), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSidePanelRegistration](plugins.md#pluginsidepanelregistration), [PluginSubmissionInterceptor](plugin-submissions.md#pluginsubmissioninterceptor), [PluginToolRenderer](plugins.md#plugintoolrenderer), [PluginTopBarItem](plugins.md#plugintopbaritem), [PluginUi](plugin-ui.md#pluginui), [PluginView](plugins.md#pluginview), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [ServerEvent](events.md#serverevent).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -731,6 +734,7 @@ export interface PluginFrontendContext {
 - [cleanup](#pluginfrontendcontext-cleanup)
 - [registerView](#pluginfrontendcontext-registerview)
 - [registerSidePanel](#pluginfrontendcontext-registersidepanel)
+- [registerPageWindow](#pluginfrontendcontext-registerpagewindow)
 - [registerAction](#pluginfrontendcontext-registeraction)
 - [placeAction](#pluginfrontendcontext-placeaction)
 - [registerTopBarItem](#pluginfrontendcontext-registertopbaritem)
@@ -817,6 +821,22 @@ registerSidePanel(panel: PluginRegisteredSidePanel): PluginSidePanelRegistration
 | `panel` | `PluginRegisteredSidePanel` |
 
 **Returns:** `PluginSidePanelRegistration`.
+
+### PluginFrontendContext registerPageWindow
+
+Register an activation-owned page window. Registration alone never
+opens anything. Layout, not content, is remembered; a cover only returns
+if pinned. Ad hoc surfaces and floating windows remain live-only.
+
+```ts
+registerPageWindow(window: PluginRegisteredPageWindow): PluginPageWindowRegistration;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `window` | `PluginRegisteredPageWindow` |
+
+**Returns:** `PluginPageWindowRegistration`.
 
 ### PluginFrontendContext registerAction
 
@@ -1897,6 +1917,137 @@ viewId: string;
 ```ts
 pathname: string;
 ```
+
+## PluginPageWindowRegistration
+
+Public SDK type, exported as `PluginPageWindowRegistration`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginPageWindowRegistration {
+    open(target?: import("./plugin-ui.ts").PluginSurfaceTarget): {
+        dispose(): void;
+    };
+    dispose(): void;
+}
+```
+
+**Related types:** [PluginSurfaceTarget](plugin-ui.md#pluginsurfacetarget).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [open](#pluginpagewindowregistration-open)
+- [open.dispose](#pluginpagewindowregistration-opendispose)
+- [dispose](#pluginpagewindowregistration-dispose)
+
+### PluginPageWindowRegistration open
+
+Open once per registration and live page. An explicit open selects the
+tab of a pinned opening, including a restored pin, and requests that the
+right panel show, subject to narrow-width suppression. Omit the target
+to capture the current page synchronously. An expired explicit target
+throws. The handle closes and forgets this opening only.
+
+```ts
+open(target?: import("./plugin-ui.ts").PluginSurfaceTarget): {
+    dispose(): void;
+};
+```
+
+| Parameter | Type |
+| --- | --- |
+| `target?` | `import("./plugin-ui.ts").PluginSurfaceTarget` |
+
+**Returns:** `{         dispose(): void;     }`.
+
+### PluginPageWindowRegistration open.dispose
+
+```ts
+dispose(): void;
+```
+
+**Returns:** `void`.
+
+### PluginPageWindowRegistration dispose
+
+Unregister, abort live mounts and forget this window on all pages.
+
+```ts
+dispose(): void;
+```
+
+**Returns:** `void`.
+
+## PluginRegisteredPageWindow
+
+Public SDK type, exported as `PluginRegisteredPageWindow`. Import with `import type`; the SDK has no runtime exports.
+
+Register a page-owned window factory, not a separate desktop window.
+
+```ts
+export interface PluginRegisteredPageWindow {
+    id: string;
+    title: string;
+    presentation?: "floating" | "surface";
+    dockable?: boolean;
+    mount(container: HTMLElement, context: PluginSidePanelContext): void | PluginCleanup | Promise<void | PluginCleanup>;
+}
+```
+
+**Related types:** [PluginCleanup](plugins.md#plugincleanup), [PluginSidePanelContext](plugins.md#pluginsidepanelcontext).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [id](#pluginregisteredpagewindow-id)
+- [title](#pluginregisteredpagewindow-title)
+- [presentation](#pluginregisteredpagewindow-presentation)
+- [dockable](#pluginregisteredpagewindow-dockable)
+- [mount](#pluginregisteredpagewindow-mount)
+
+### PluginRegisteredPageWindow id
+
+Stable, plugin-local ID. Never encode drafts or content.
+
+```ts
+id: string;
+```
+
+### PluginRegisteredPageWindow title
+
+```ts
+title: string;
+```
+
+### PluginRegisteredPageWindow presentation
+
+Presentation before Pin and after Unpin. Defaults to floating.
+
+```ts
+presentation?: "floating" | "surface";
+```
+
+### PluginRegisteredPageWindow dockable
+
+Offer host Pin in pages with an exact right panel. Off by default.
+
+```ts
+dockable?: boolean;
+```
+
+### PluginRegisteredPageWindow mount
+
+Fresh content and signal on each page entry. Pin and Unpin keep this
+same live mount. Return cleanup and scope child UI to context.signal.
+
+```ts
+mount(container: HTMLElement, context: PluginSidePanelContext): void | PluginCleanup | Promise<void | PluginCleanup>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `container` | `HTMLElement` |
+| `context` | `PluginSidePanelContext` |
+
+**Returns:** `void \| PluginCleanup \| Promise<void \| PluginCleanup>`.
 
 ## PluginRegisteredSidePanel
 

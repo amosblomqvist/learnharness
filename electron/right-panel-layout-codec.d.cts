@@ -1,8 +1,9 @@
 export type PanelViewKey = readonly ["home"] | readonly ["draft", "teaching" | "practice"] | readonly ["session", string] | readonly ["plugin-view", string, string];
-export type PanelIdentity = readonly ["plugin", string, string] | readonly ["native-side-question"];
+export type PanelIdentity = readonly ["plugin", string, string] | readonly ["plugin-window", string, string] | readonly ["native-side-question"] | readonly ["native-plan"];
 export interface PanelIntent {
 	readonly id: PanelIdentity;
 	readonly nativeThread?: { readonly threadId: string; readonly segmentId: string };
+	readonly frame?: { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
 }
 export interface PanelLayout {
 	readonly entries: readonly PanelIntent[];
@@ -11,6 +12,7 @@ export interface PanelLayout {
 	readonly recent: readonly PanelIdentity[];
 	readonly visible: boolean;
 	readonly width?: number;
+	readonly floating?: readonly PanelIntent[];
 }
 export interface SavedView {
 	key: PanelViewKey;
@@ -25,7 +27,7 @@ export const PREFIX: string, SUFFIX: string;
 export function panelIdentityKey(id: PanelIdentity): string;
 export function isWidth(value: unknown): value is number;
 export function parseViewKey(value: unknown): PanelViewKey | undefined;
-export function parseLayout(value: unknown, key: PanelViewKey, limit: number): PanelLayout | undefined;
+export function parseLayout(value: unknown, key: PanelViewKey, limit: number, version?: 1 | 2): PanelLayout | undefined;
 export function emptyLayout(layout: PanelLayout): boolean;
 export function savedView(key: PanelViewKey, layout: PanelLayout): SavedView;
 export function totalBytes(views: Views): number;

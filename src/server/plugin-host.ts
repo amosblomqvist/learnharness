@@ -235,6 +235,8 @@ const mimeTypes: Record<string, string> = {
 /** Injectable, trusted-local-code host. Importing this module does no IO. */
 export function createPluginHost(deps: PluginHostDependencies) {
 	// Installed packages/state are runtime inputs, not build-time dependencies.
+	// Keep the runtime dist joins annotated too: a dynamic root plus a literal
+	// "dist" otherwise picks up test fixture builds in the standalone trace.
 	const directory = path.resolve(/* turbopackIgnore: true */ deps.directory);
 	const stateFile = path.resolve(/* turbopackIgnore: true */ directory, "..", "plugins-state.json");
 	const updates = createCommunityUpdateStore(directory);
@@ -516,7 +518,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 	function retainedCatalogRoot(id: string, state: State): boolean {
 		if (!state.catalog[id]) return false;
 		const root = path.join(directory, id);
-		try { pluginRoot(root); return !exists(path.join(root, "dist")); }
+		try { pluginRoot(root); return !exists(path.join(/* turbopackIgnore: true */ root, "dist")); }
 		catch { return false; }
 	}
 	function requireCatalogRestart(pkg: Package, message: string) {
@@ -1002,7 +1004,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		if (!pkg?.info.manifest || pkg.info.enabled || pkg.activation || pkg.restart || pkg.blocked) return null;
 		if (previous?.repository !== listing.repository || previous.revision !== pkg.info.revision || state.enabled[listing.id] === true || compareCommunityVersions(release.version, pkg.info.manifest.version) <= 0 || pkg.retiring) return null;
 		try { pluginRoot(root); } catch { return null; }
-		return catalogTreeDigest(path.join(root, "dist")) === previous.tree ? "Update" : null;
+		return catalogTreeDigest(path.join(/* turbopackIgnore: true */ root, "dist")) === previous.tree ? "Update" : null;
 	}
 	function catalogUninstallable(id: string, repository: string, state = readState(stateFile)): boolean {
 		if (!communityEnabled || !state.communityEnabled || coreIds.has(id) || !PLUGIN_ID_PATTERN.test(id) || Object.hasOwn(deps.installationErrors ?? {}, id) || Object.hasOwn(bootstrapErrors, id) || catalogRecoveries.has(id)) return false;
@@ -1011,7 +1013,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		const root = path.join(directory, id);
 		try { pluginRoot(directory); pluginRoot(root); }
 		catch { return false; }
-		return catalogTreeDigest(path.join(root, "dist")) === previous.tree;
+		return catalogTreeDigest(path.join(/* turbopackIgnore: true */ root, "dist")) === previous.tree;
 	}
 
 	function canUninstall(pkg: Package, state: State): boolean {
@@ -1253,7 +1255,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 				// Capture the retained directory itself, not just its pathname, at
 				// queued admission. No-live publication rechecks it after attesting.
 				const retained = update ? undefined : fs.lstatSync(root, { bigint: true, throwIfNoEntry: false });
-				if (retained && (!retained.isDirectory() || state.catalog[id]?.repository !== listing.repository || exists(path.join(root, "dist")))) throw new PluginHostError(409, "Plugin availability changed. Refresh Browse.");
+				if (retained && (!retained.isDirectory() || state.catalog[id]?.repository !== listing.repository || exists(path.join(/* turbopackIgnore: true */ root, "dist")))) throw new PluginHostError(409, "Plugin availability changed. Refresh Browse.");
 				if (update && state.enabled[id] !== false) { state.enabled[id] = false; writeState(stateFile, state); }
 				let candidate: Package | undefined;
 				const attest = (stagedRoot: string, tree: string) => {
@@ -1273,7 +1275,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 						// Revision and contents are path-independent; only retarget the
 						// in-memory package after the staged bytes become live.
 						candidate!.rootDirectory = root;
-						candidate!.directory = path.join(root, "dist");
+						candidate!.directory = path.join(/* turbopackIgnore: true */ root, "dist");
 					}
 				} catch (error) {
 					const pkg = packages.get(listing.id);
