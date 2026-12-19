@@ -59,6 +59,11 @@ describe("first paint follows the theme", () => {
 		assert.match(out, /--lh-warning:#123456/);
 	});
 
+	it("the saved reading size is present on <html> before hydration", () => {
+		writeSettingsRecord({ version: 1, appearance: { proseFontSize: 24 } });
+		assert.match(html(), /--lh-prose-size:24px/);
+	});
+
 	it("no record = the Default dark theme", () => {
 		fs.rmSync(path.join(TMP_DATA, "settings.json"), { force: true });
 		const out = html();
