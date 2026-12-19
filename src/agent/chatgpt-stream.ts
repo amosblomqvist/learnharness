@@ -86,6 +86,7 @@ export function chatGPTStream(background: () => boolean, lifecycle?: ChatGPTDisp
 	return (logicalModel, context, options) => {
 		const output = new AssistantMessageEventStream();
 		const purpose = background();
+		const attempt = lifecycle?.attempt;
 		const { controller, release } = chatGPTAbortController(purpose);
 		const signal = options?.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
 		void (async () => {
@@ -147,7 +148,12 @@ export function chatGPTStream(background: () => boolean, lifecycle?: ChatGPTDisp
 				}
 			} catch (err) {
 				if (terminal) return;
-				if (!committed) lifecycle?.noDispatch(await chatGPTDenial(scope, controller, options?.signal?.aborted === true, purpose));
+				if (!committed && lifecycle) {
+					const denial = await chatGPTDenial(scope, controller, options?.signal?.aborted === true, purpose);
+					// Cancellation releases an optional follow-up immediately. Its
+					// late lease rejection must not deny a newer learner request.
+					if (lifecycle.attempt === attempt) lifecycle.noDispatch(denial);
+				}
 				partial = { ...partial, stopReason: signal.aborted ? "aborted" : "error", errorMessage: chatGPTStreamError(err instanceof Error ? err.message : "") };
 				output.push({ type: "error", reason: partial.stopReason as "error" | "aborted", error: partial });
 			} finally { release(); output.end(); }
