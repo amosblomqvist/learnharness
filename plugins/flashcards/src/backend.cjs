@@ -334,6 +334,31 @@ function activate(ctx) {
     });
     return view();
   });
+  // Bulk move: one atomic mutation for many decks. `folder: null` ungroups. Folders stay derived from `deck.folder`.
+  register('move-decks', input => {
+    if (!input || typeof input !== 'object') fail('Move input must be an object.');
+    const { deckIds, folder } = input;
+    if (Object.hasOwn(input, 'requestId') && input.requestId !== undefined && typeof input.requestId !== 'string') fail('Request ID must be text.');
+    if (!Array.isArray(deckIds) || !deckIds.length) fail('Choose at least one deck.');
+    if (deckIds.some(id => typeof id !== 'string' || !id)) fail('Deck IDs must be non-empty text.');
+    let cleanFolder;
+    if (folder !== null && folder !== undefined) {
+      cleanFolder = normalizeFolder(folder);
+      if (!cleanFolder) fail('Folder name must not be blank.');
+    }
+    const ids = [...new Set(deckIds)];
+    const plan = s => {
+      const decks = ids.map(id => deck(s, id));
+      const target = cleanFolder ? resolveCanonicalFolder(s.decks, cleanFolder) : undefined;
+      return { decks, target, changed: decks.some(d => d.folder !== target) };
+    };
+    if (!plan(store.get()).changed) return view();
+    change(s => {
+      const { decks, target } = plan(s);
+      for (const d of decks) { if (target) d.folder = target; else delete d.folder; }
+    });
+    return view();
+  });
   function deleteContent(input) {
     const requestId = requiredText(input.requestId, 'Request ID');
     const ids = key => {

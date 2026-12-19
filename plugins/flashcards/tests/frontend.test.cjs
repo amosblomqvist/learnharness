@@ -241,7 +241,7 @@ test('deck panel groups search, Create deck, selection and tree separately from 
     assert.equal(toolbar.querySelector('input[type=search]'), null);
     const deckToolbar = panel.querySelector('.fc-deck-toolbar'); assert.ok(deckToolbar);
     assert.equal(deckToolbar.querySelector('input[type=search]'), h.app.querySelector('input[type=search]'));
-    assert.deepEqual([...deckToolbar.querySelectorAll('button')].map(button => button.textContent), ['Create deck', 'Import cards…']);
+    assert.deepEqual([...deckToolbar.querySelectorAll('button')].map(button => button.textContent), ['Create deck', 'New folder', 'Import cards…']);
     assert.ok(panel.contains(h.app.querySelector('.fc-selection-actions')));
     assert.ok(panel.contains(tree(h).container));
     assert.equal(panel.contains(toolbar), false);
@@ -413,15 +413,16 @@ test('context actions stay visible with stable handles, switch between all/selec
   try {
     const actions = h.app.querySelector('.fc-selection-actions');
     const controls = h.handles.filter(handle => handle.kind === 'button' && actions.contains(handle.container));
-    assert.equal(controls.length, 3, 'exactly two context actions and Clear');
-    const [review, practice, clear] = controls;
+    assert.equal(controls.length, 4, 'two context actions, Move to folder and Clear');
+    const [review, practice, move, clear] = controls;
     const labels = () => [...actions.querySelectorAll('button')].map(button => button.getAttribute('aria-label') || button.textContent);
     const assertStable = () => {
       assert.equal(actions.hidden, false); assert.ok(actions.isConnected);
       assert.deepEqual(h.handles.filter(handle => handle.kind === 'button' && handle.props.label !== 'Delete selected' && actions.contains(handle.container)), controls);
       assert.ok(controls.every(handle => !handle.disposed));
     };
-    assertStable(); assert.deepEqual(labels(), ['Review all', 'Practice all', 'Clear']);
+    assertStable(); assert.deepEqual(labels(), ['Review all', 'Practice all', 'Move to folder…', 'Clear']);
+    assert.equal(move.props.disabled, true);
     assert.equal(review.props.disabled, false); assert.equal(practice.props.disabled, false); assert.equal(clear.props.disabled, true);
     const count = [...actions.querySelectorAll('span')].find(node => node.textContent === '0 selected'); assert.ok(count);
     assert.equal(count.parentElement, clear.container.parentElement, 'count and Clear share a right-hand group');
@@ -431,17 +432,20 @@ test('context actions stay visible with stable handles, switch between all/selec
     assert.equal(scopeActions.compareDocumentPosition(count.parentElement) & 4, 4);
     assert.notEqual(count.parentElement, actions); assert.equal(count.parentElement.contains(review.container), false);
     select(h, 'deck:d1');
-    assertStable(); assert.deepEqual(labels(), ['Review selected', 'Practice selected', 'Delete selected', 'Clear']);
+    assertStable(); assert.deepEqual(labels(), ['Review selected', 'Practice selected', 'Move to folder…', 'Delete selected', 'Clear']);
+    assert.equal(move.props.disabled, false);
     assert.equal(count.textContent, '1 selected'); assert.equal(clear.props.disabled, false);
     assert.equal(review.props.disabled, false); assert.equal(practice.props.disabled, false);
     assert.equal([...actions.querySelectorAll('button')].some(node => /^(Review|Practice) all$/.test(node.textContent)), false);
     h.state.revision++; h.notify(); await flush(); assertStable();
     change(h.app.querySelector('input[type=search]'), 'does not match anything'); assertStable();
     assert.equal(count.textContent, '1 selected', 'search does not discard hidden selections');
-    click(h, 'Clear'); await flush(); assertStable(); assert.deepEqual(labels(), ['Review all', 'Practice all', 'Clear']);
+    click(h, 'Clear'); await flush(); assertStable(); assert.deepEqual(labels(), ['Review all', 'Practice all', 'Move to folder…', 'Clear']);
+    assert.equal(move.props.disabled, true);
     assert.equal(count.textContent, '0 selected'); assert.equal(clear.props.disabled, true);
     change(h.app.querySelector('input[type=search]'), '');
-    select(h, 'deck:d2'); assertStable(); assert.deepEqual(labels(), ['Review selected', 'Practice selected', 'Delete selected', 'Clear']);
+    select(h, 'deck:d2'); assertStable(); assert.deepEqual(labels(), ['Review selected', 'Practice selected', 'Move to folder…', 'Delete selected', 'Clear']);
+    assert.equal(move.props.disabled, false);
     assert.equal(count.textContent, '1 selected'); assert.equal(review.props.disabled, true); assert.equal(practice.props.disabled, true);
     assert.equal(clear.props.disabled, false);
     const calls = h.calls.length; actions.querySelectorAll('button')[0].click(); actions.querySelectorAll('button')[1].click(); await flush();
@@ -805,8 +809,8 @@ test('Delete selected is an icon-only trash control right of Review/Practice, vi
     assert.equal(h.app.querySelector('[aria-label="Delete selected"]'), null);
     select(h, 'deck:d1');
     const actions = h.app.querySelector('.fc-scope-actions'), controls = [...actions.querySelectorAll('button')];
-    assert.deepEqual(controls.map(b => b.getAttribute('aria-label') || b.textContent), ['Review selected', 'Practice selected', 'Delete selected']);
-    assert.ok(controls[2].querySelector('svg')); assert.equal(controls[2].textContent, '');
+    assert.deepEqual(controls.map(b => b.getAttribute('aria-label') || b.textContent), ['Review selected', 'Practice selected', 'Move to folder…', 'Delete selected']);
+    assert.ok(controls[3].querySelector('svg')); assert.equal(controls[3].textContent, '');
     click(h, 'Delete selected');
     const confirmation = document.querySelector('[role=dialog]');
     assert.equal(confirmation.getAttribute('aria-label'), 'Delete flashcards?');

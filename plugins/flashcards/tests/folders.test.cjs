@@ -324,3 +324,77 @@ test('start-generation supports optional folder for new file decks, checks reque
   assert.equal(h.state().batch.status, 'running');
 });
 
+async function moveHarness(t) {
+  const h = harness(t);
+  await h.call('create-deck', { name: 'A', folder: 'Bio' });
+  await h.call('create-deck', { name: 'B' });
+  await h.call('create-deck', { name: 'C' });
+  await h.call('create-deck', { name: 'D', folder: 'Chem' });
+  h.ids = Object.fromEntries(h.state().decks.map(d => [d.name, d.id]));
+  return h;
+}
+
+test('move-decks moves many decks into a folder in one revision bump and persists to disk', async t => {
+  const h = await moveHarness(t);
+  const before = h.state().revision;
+  const state = await h.call('move-decks', { deckIds: [h.ids.B, h.ids.C], folder: 'Physics' });
+  assert.equal(state.revision, before + 1);
+  assert.deepEqual(h.state().decks.map(d => d.folder), ['Bio', 'Physics', 'Physics', 'Chem']);
+  assert.deepEqual(h.disk().decks.map(d => d.folder), ['Bio', 'Physics', 'Physics', 'Chem']);
+  assert.equal(h.disk().version, 1);
+});
+
+test('move-decks ungroups with folder null and removes the folder key', async t => {
+  const h = await moveHarness(t);
+  await h.call('move-decks', { deckIds: [h.ids.A, h.ids.D], folder: null });
+  assert.equal(h.state().decks.every(d => !Object.hasOwn(d, 'folder')), true);
+  assert.equal(h.disk().decks.some(d => Object.hasOwn(d, 'folder')), false);
+});
+
+test('move-decks reuses the canonical spelling of an existing folder (bio -> Bio) and NFC-normalizes', async t => {
+  const h = await moveHarness(t);
+  await h.call('move-decks', { deckIds: [h.ids.B], folder: '  bio  ' });
+  assert.equal(h.state().decks.find(d => d.id === h.ids.B).folder, 'Bio');
+  await h.call('move-decks', { deckIds: [h.ids.C], folder: 'Cafe\u0301' });
+  assert.equal(h.state().decks.find(d => d.id === h.ids.C).folder, 'Caf\u00E9');
+});
+
+test('move-decks rejects unknown ids, empty lists, blank folders and bad types without mutating', async t => {
+  const h = await moveHarness(t);
+  const snapshot = JSON.stringify(h.disk());
+  const rev = h.state().revision;
+  await assert.rejects(() => h.call('move-decks', { deckIds: [h.ids.B, 'missing'], folder: 'Physics' }), /Deck not found\./);
+  await assert.rejects(() => h.call('move-decks', { deckIds: [], folder: 'Physics' }), /at least one deck/);
+  await assert.rejects(() => h.call('move-decks', { folder: 'Physics' }), /at least one deck/);
+  await assert.rejects(() => h.call('move-decks', { deckIds: [h.ids.B], folder: '   ' }), /must not be blank/);
+  await assert.rejects(() => h.call('move-decks', { deckIds: [h.ids.B], folder: 'A\nB' }), /control characters/);
+  await assert.rejects(() => h.call('move-decks', { deckIds: [42], folder: 'X' }), /non-empty text/);
+  await assert.rejects(() => h.call('move-decks', { deckIds: [h.ids.B], folder: 'X', requestId: 7 }), /Request ID must be text/);
+  assert.equal(h.state().revision, rev);
+  assert.equal(JSON.stringify(h.disk()), snapshot);
+});
+
+test('move-decks is idempotent: repeating the same move or moving decks already there is a no-op with no revision bump', async t => {
+  const h = await moveHarness(t);
+  await h.call('move-decks', { deckIds: [h.ids.B, h.ids.C], folder: 'Physics' });
+  const rev = h.state().revision;
+  await h.call('move-decks', { deckIds: [h.ids.B, h.ids.C], folder: 'physics' });
+  await h.call('move-decks', { deckIds: [h.ids.B, h.ids.B], folder: 'Physics', requestId: 'r1' });
+  await h.call('move-decks', { deckIds: [h.ids.A], folder: 'BIO' });
+  assert.equal(h.state().revision, rev);
+  assert.equal(h.state().decks.find(d => d.id === h.ids.A).folder, 'Bio');
+  const ungroupRev = h.state().revision;
+  await h.call('move-decks', { deckIds: [h.ids.B, h.ids.C], folder: null });
+  await h.call('move-decks', { deckIds: [h.ids.B, h.ids.C], folder: null });
+  assert.equal(h.state().revision, ungroupRev + 1);
+});
+
+test('move-decks works during an active generation batch like save-deck', async t => {
+  const h = await moveHarness(t);
+  const plan = await h.call('preflight-file', { name: 'Notes.md', markdown: '# Topic\n\nFact one.' });
+  await h.call('start-generation', { preflightId: plan.id, requestId: 'req-move-1' });
+  await flush();
+  assert.equal(h.state().batch.status, 'running');
+  await h.call('move-decks', { deckIds: [h.ids.B, h.state().batch.deckId], folder: 'Physics' });
+  assert.equal(h.state().decks.find(d => d.id === h.state().batch.deckId).folder, 'Physics');
+});

@@ -26,11 +26,16 @@ const settingsIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
 
 const plusIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
 
-export function mountLibraryTree({ ctx, container, signal, button, onReview, onPreview, onEdit, onDelete, onCreateCard, onCreateCue, onCreateDeckInFolder, onDeckSettings, onRenameFolder, onUngroupFolder, onMemberships, onReorder, onRename, onSelection, onError }) {
+export const DECK_DRAG_TYPE = 'application/x-flashcards-deck';
+
+export function mountLibraryTree({ ctx, container, signal, button, onReview, onPreview, onEdit, onDelete, onCreateCard, onCreateCue, onCreateDeckInFolder, onDeckSettings, onMoveDeck, onMoveDecks, onNewFolderFromDecks, onRenameFolder, onUngroupFolder, onMemberships, onReorder, onRename, onSelection, onError }) {
   const viewport = el('div', 'fc-tree-viewport');
   const inner = el('div', 'fc-tree-inner');
   const empty = el('p', 'fc-muted');
-  viewport.append(inner); container.append(viewport, empty);
+  // Drop target that ungroups dragged decks; only visible while a foldered deck is being dragged.
+  const ungroupZone = el('div', 'fc-tree-ungroup-zone', 'Drop here to remove from folder');
+  ungroupZone.hidden = true;
+  viewport.append(inner); container.append(ungroupZone, viewport, empty);
   const selected = new Set(), expanded = new Set(), factories = new Map(), records = new Map(), mounted = new Map(), drafts = new Map();
   let state = null, query = '', queryLower = '', disposed = false;
   const live = () => !disposed && !signal.aborted;
@@ -46,7 +51,52 @@ export function mountLibraryTree({ ctx, container, signal, button, onReview, onP
       if (!propTokens(p).length && selected.has(`proposition:${p.id}`)) emptyPropositionIds.push(p.id);
     }
     const emptyDeckIds = (state?.decks ?? []).filter(d => selected.has(`deck:${d.id}`)).map(d => d.id);
-    return { cueIds, propositionIds, emptyPropositionIds, emptyDeckIds, count: selected.size };
+    return { cueIds, propositionIds, emptyPropositionIds, emptyDeckIds, deckIds: selectedDeckIds(), count: selected.size };
+  }
+  // A deck counts as selected when every leaf token under it is selected (same rule as its checkbox).
+  function deckTokens(deck, byId) {
+    const all = deck.propositionIds.map(id => byId.get(id)).filter(Boolean);
+    return all.length ? [...new Set(all.flatMap(leaves))] : [`deck:${deck.id}`];
+  }
+  function selectedDeckIds() {
+    const byId = new Map((state?.propositions ?? []).filter(p => !p.archived).map(p => [p.id, p]));
+    return (state?.decks ?? []).filter(d => deckTokens(d, byId).every(token => selected.has(token))).map(d => d.id);
+  }
+  // Drag-and-drop state: ids being dragged (the whole selection when the dragged deck is part of it).
+  let dragging = null;
+  const hasFolder = id => { const d = state?.decks.find(x => x.id === id); return !!folderKey(d?.folder); };
+  function setDragging(ids) {
+    dragging = ids;
+    ungroupZone.hidden = !ids || !ids.some(hasFolder);
+    if (!ids) for (const node of container.querySelectorAll('.fc-drop-active, .fc-dragging')) node.classList.remove('fc-drop-active', 'fc-dragging');
+  }
+  function draggedIds(event) {
+    if (dragging) return dragging;
+    try {
+      const raw = event.dataTransfer?.getData(DECK_DRAG_TYPE);
+      const ids = raw ? JSON.parse(raw) : [];
+      return Array.isArray(ids) ? ids.filter(id => state?.decks.some(d => d.id === id)) : [];
+    } catch { return []; }
+  }
+  const accepts = event => !!dragging || [...(event.dataTransfer?.types ?? [])].includes(DECK_DRAG_TYPE);
+  function dropTarget(node, accept, apply, mountSignal) {
+    node.addEventListener('dragover', event => {
+      if (!accepts(event) || !accept()) return;
+      event.preventDefault(); event.stopPropagation();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+      node.classList.add('fc-drop-active');
+    }, { signal: mountSignal });
+    node.addEventListener('dragleave', event => {
+      if (event.relatedTarget && node.contains(event.relatedTarget)) return;
+      node.classList.remove('fc-drop-active');
+    }, { signal: mountSignal });
+    node.addEventListener('drop', event => {
+      node.classList.remove('fc-drop-active');
+      if (!accepts(event) || !accept()) return;
+      event.preventDefault(); event.stopPropagation();
+      const ids = draggedIds(event); setDragging(null);
+      if (ids.length && live()) void run(() => apply(ids))();
+    }, { signal: mountSignal });
   }
   const run = action => async () => { try { await action(); } catch (error) { if (live()) onError(error instanceof Error ? error.message : String(error)); } };
   function rowSelection(tokens, label) {
@@ -93,6 +143,7 @@ export function mountLibraryTree({ ctx, container, signal, button, onReview, onP
     }
     const items = kind === 'deck' ? [
       { key: 'settings', label: 'Deck settings', onSelect: run(() => onDeckSettings(record.deck)) },
+      { key: 'move-to-folder', label: 'Move to folder…', onSelect: run(() => onMoveDeck(record.deck)) },
     ]
       : kind === 'proposition' ? [{ key: 'memberships', label: 'Decks…', onSelect: run(() => onMemberships(record.p)) }]
       : [{ key: 'edit', label: 'Edit', onSelect: run(() => onEdit(record.p, record.cue)) }, { key: 'delete', label: 'Delete', disabled: ['running', 'cancelling'].includes(state.batch?.status), onSelect: run(() => onDelete(record.p, record.cue)) }];
@@ -115,6 +166,26 @@ export function mountLibraryTree({ ctx, container, signal, button, onReview, onP
       root.dataset.fcOccurrence = key;
       root.append(icon(record.kind === 'archive' ? 'deck' : record.kind));
       const labelSlot = el('span', 'fc-tree-name'); root.append(labelSlot);
+      if (record.kind === 'folder') {
+        // Dropping on a folder moves the dragged decks (or whole selection) into it.
+        dropTarget(root, () => !!dragging, ids => ids.every(id => state.decks.find(d => d.id === id && folderKey(d.folder) === record.folderKey)) ? undefined : onMoveDecks(ids, record.folderName), mountSignal);
+      } else if (record.kind === 'deck' && !record.archive) {
+        const deckId = record.deck.id;
+        // Drop on a foldered deck = its folder's children area; on a loose deck = start a new group with both.
+        dropTarget(root, () => !!dragging && !dragging.includes(deckId), ids => {
+          const target = state.decks.find(d => d.id === deckId);
+          if (!target) return undefined;
+          return folderKey(target.folder) ? onMoveDecks(ids, target.folder) : onNewFolderFromDecks([...ids, deckId]);
+        }, mountSignal);
+        root.setAttribute('draggable', 'true');
+        root.addEventListener('dragstart', event => {
+          const ids = selectedDeckIds().includes(deckId) ? selectedDeckIds() : [deckId];
+          event.dataTransfer?.setData(DECK_DRAG_TYPE, JSON.stringify(ids));
+          if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+          setDragging(ids); root.classList.add('fc-dragging');
+        }, { signal: mountSignal });
+        root.addEventListener('dragend', () => setDragging(null), { signal: mountSignal });
+      }
       const label = el(record.kind === 'deck' || record.kind === 'cue' ? 'button' : 'span', record.kind === 'folder' ? 'fc-tree-label fc-tree-folder-label' : 'fc-tree-label');
       if (label.tagName === 'BUTTON') label.type = 'button';
       labelSlot.append(label);
@@ -170,6 +241,7 @@ export function mountLibraryTree({ ctx, container, signal, button, onReview, onP
             ? `${record.decks.length} ${record.decks.length === 1 ? 'deck' : 'decks'}`
             : '';
         if (draft) {
+          root.setAttribute('draggable', String(!draft.editing));
           label.hidden = draft.editing;
           if (draft.editing) { if (input.parentElement !== labelSlot) labelSlot.prepend(input); if (input.value !== draft.value) input.value = draft.value; }
           else input.remove();
@@ -273,7 +345,15 @@ export function mountLibraryTree({ ctx, container, signal, button, onReview, onP
     empty.hidden = !!rows.length;
     onSelection(selection());
   }
-  const dispose = () => { if (disposed) return; disposed = true; tree.dispose(); viewport.remove(); empty.remove(); selected.clear(); records.clear(); factories.clear(); mounted.clear(); drafts.clear(); };
+  dropTarget(ungroupZone, () => !!dragging, ids => onMoveDecks(ids, null), signal);
+  // Dropping on empty tree space (not on a row) also ungroups.
+  for (const type of ['dragover', 'drop']) viewport.addEventListener(type, event => {
+    if (event.target !== viewport && event.target !== inner) return;
+    if (!accepts(event) || !dragging?.some(hasFolder)) return;
+    event.preventDefault();
+    if (type === 'drop') { const ids = draggedIds(event); setDragging(null); if (ids.length && live()) void run(() => onMoveDecks(ids, null))(); }
+  }, { signal });
+  const dispose = () => { if (disposed) return; disposed = true; ungroupZone.remove(); tree.dispose(); viewport.remove(); empty.remove(); selected.clear(); records.clear(); factories.clear(); mounted.clear(); drafts.clear(); };
   signal.addEventListener('abort', dispose, { once: true });
   return {
     update(next, search = '') {

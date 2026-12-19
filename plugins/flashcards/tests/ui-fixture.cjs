@@ -198,6 +198,13 @@ function fixture(document) {
         if (!matching.length) throw new Error('Folder not found.');
         for (const d of matching) delete d.folder;
       }
+      if (operation === 'move-decks') {
+        if (!Array.isArray(input.deckIds) || !input.deckIds.length) throw new Error('Choose at least one deck.');
+        const moving = input.deckIds.map(id => state.decks.find(d => d.id === id) ?? (() => { throw new Error('Deck not found.'); })());
+        const target = input.folder === null ? undefined : resolveCanonicalFolder(state.decks, input.folder);
+        for (const d of moving) { if (target) d.folder = target; else delete d.folder; }
+        state.revision++;
+      }
       if (operation === 'save-cue') { Object.assign(state.propositions[0].cues[0], { question: input.question, answer: input.answer }); state.propositions[0].version++; }
       if (operation === 'delete-content') {
         const signature = JSON.stringify(input), prior = deletionReceipts.get(input.requestId);

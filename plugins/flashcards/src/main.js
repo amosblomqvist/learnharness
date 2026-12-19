@@ -497,6 +497,65 @@ export function activate(ctx) {
     });
   }
 
+  function moveToFolder(deckIds, signal) {
+    const state = snapshot;
+    if (!state || !deckIds.length) return;
+    const folders = existingFolderNames().map(name => ({ name, count: state.decks.filter(d => folderKey(d.folder) === folderKey(name)).length }));
+    dialog('Move to folder', signal, ({ root, actions, signal: ds, run, close }) => {
+      root.append(el('p', 'fc-muted', `${deckIds.length} ${deckIds.length === 1 ? 'deck' : 'decks'} will be moved.`));
+      const group = el('div', 'fc-move-options'), groupName = `fc-move-${uuid()}`;
+      group.setAttribute('role', 'radiogroup'); group.setAttribute('aria-label', 'Destination folder'); root.append(group);
+      const choices = [];
+      const option = (kind, folder, text) => {
+        const label = el('label', 'fc-check'), input = el('input'); input.type = 'radio'; input.name = groupName;
+        label.append(input, document.createTextNode(text)); group.append(label);
+        const choice = { kind, folder, input, label }; choices.push(choice); return choice;
+      };
+      for (const f of folders) option('folder', f.name, `${f.name} (${f.count} ${f.count === 1 ? 'deck' : 'decks'})`);
+      const created = option('new', '', 'New folder…');
+      const newName = el('input', 'fc-input fc-move-new-name'); newName.type = 'text'; newName.maxLength = MAX_FOLDER_LENGTH;
+      newName.placeholder = 'New folder name'; newName.setAttribute('aria-label', 'New folder name');
+      created.label.append(newName);
+      newName.addEventListener('input', () => { created.input.checked = true; }, { signal: ds });
+      option('none', '', 'No folder (ungroup)');
+      button(actions, 'Move', run(async () => {
+        const choice = choices.find(c => c.input.checked);
+        if (!choice) throw new Error('Choose a destination folder.');
+        let folder = null;
+        if (choice.kind === 'folder') folder = choice.folder;
+        else if (choice.kind === 'new') { folder = normalizeFolder(newName.value); if (!folder) throw new Error('Enter a folder name.'); }
+        if (await mutate('move-decks', { deckIds, folder }, ds)) close();
+      }), ds, { variant: 'default' });
+    });
+  }
+  function newFolder(signal, initialDeckIds = []) {
+    const state = snapshot;
+    if (!state) return;
+    dialog('New folder', signal, ({ root, actions, signal: ds, run, close }) => {
+      const name = field(root, 'Folder name', ''); name.maxLength = MAX_FOLDER_LENGTH; name.placeholder = 'e.g. Biology';
+      const searchField = field(root, 'Search decks', '', 'search'); searchField.placeholder = 'Filter decks';
+      const list = el('div', 'fc-folder-deck-list'); root.append(list);
+      const initial = new Set(initialDeckIds);
+      const rows = state.decks.map(deck => {
+        const label = el('label', 'fc-check'), input = el('input'); input.type = 'checkbox'; input.checked = initial.has(deck.id);
+        label.append(input, document.createTextNode(deck.folder ? `${deck.name} (${deck.folder})` : deck.name)); list.append(label);
+        return { deck, input, label };
+      });
+      if (!rows.length) list.append(el('p', 'fc-muted', 'No decks yet. Create a deck first.'));
+      searchField.addEventListener('input', () => {
+        const q = searchField.value.toLocaleLowerCase().trim();
+        for (const r of rows) r.label.hidden = !!q && !r.deck.name.toLocaleLowerCase().includes(q);
+      }, { signal: ds });
+      button(actions, 'Create folder', run(async () => {
+        const folder = normalizeFolder(name.value);
+        if (!folder) throw new Error('Enter a folder name.');
+        const deckIds = rows.filter(r => r.input.checked).map(r => r.deck.id);
+        if (!deckIds.length) throw new Error('Choose at least one deck.');
+        if (await mutate('move-decks', { deckIds, folder }, ds)) close();
+      }), ds, { variant: 'default' });
+    });
+  }
+
   async function readFileHeaderBytes(file) {
     if (typeof file?.slice === 'function') {
       const slice = file.slice(0, 8192);
@@ -714,6 +773,7 @@ export function activate(ctx) {
     const currentScope = () => selection.count ? { cueIds: [...selection.cueIds], propositionIds: [...selection.propositionIds] } : {};
     const reviewAction = button(scopeActions, 'Review all', () => review.open(currentScope()), signal);
     const practiceAction = button(scopeActions, 'Practice all', () => practice(currentScope()), signal, { disabled: true });
+    const moveAction = button(scopeActions, 'Move to folder…', () => moveToFolder([...(selection.deckIds ?? [])], signal), signal, { disabled: true, title: 'Select at least one deck to move it into a folder.' });
     const deleteSlot = el('span', 'fc-delete-selected');
     const deleteAction = button(deleteSlot, 'Delete selected', () => deleteContents({ cueIds: [...selection.cueIds], propositionIds: [...selection.emptyPropositionIds], deckIds: [...selection.emptyDeckIds] }, signal), signal, { icon: trashIcon, iconOnly: true, size: 'icon-sm', variant: 'ghost', title: 'Delete selected' });
     const clearSelection = button(selectionSummary, 'Clear', () => tree.clearSelection(), signal, { variant: 'ghost', disabled: true });
@@ -725,6 +785,7 @@ export function activate(ctx) {
     importFileInput.accept = '.md,.markdown,.txt,.json,application/json,text/markdown,text/plain';
     importFileInput.setAttribute('aria-label', 'Choose Markdown or JSON files to import');
     button(deckToolbar, 'Create deck', () => editDeck(null, signal), signal);
+    button(deckToolbar, 'New folder', () => newFolder(signal), signal);
     button(deckToolbar, 'Import cards…', () => importFileInput.click(), signal);
     deckToolbar.append(importFileInput);
     const updateSelection = () => {
@@ -732,6 +793,8 @@ export function activate(ctx) {
       selectionCount.textContent = `${selection.count} selected`;
       reviewAction.update({ label: selected ? 'Review selected' : 'Review all', disabled: selected && !selection.cueIds.length });
       practiceAction.update({ label: selected ? 'Practice selected' : 'Practice all', disabled: selected ? !selection.cueIds.length : !hasPracticeCards });
+      const hasDecks = !!selection.deckIds?.length;
+      moveAction.update({ disabled: !hasDecks, title: hasDecks ? 'Move selected decks to a folder' : 'Select at least one deck to move it into a folder.' });
       const blocked = !!activeBatch(snapshot?.batch);
       deleteAction.update({ disabled: !selected || blocked, title: blocked ? deletionBlocked : 'Delete selected' });
       if (selected) scopeActions.append(deleteSlot); else deleteSlot.remove();
@@ -748,7 +811,9 @@ export function activate(ctx) {
       onCreateCard: deck => createCard(deck, null, signal, created => revealCreatedCard(created, deck.id)),
       onCreateCue: (p, deck) => createCard(deck, p, signal, created => revealCreatedCard(created, deck.id)),
       onCreateDeckInFolder: folderName => editDeck(null, signal, folderName),
-      onDeckSettings: deck => editDeck(deck, signal),
+      onDeckSettings: deck => editDeck(deck, signal), onMoveDeck: deck => moveToFolder([deck.id], signal),
+      onMoveDecks: (deckIds, folder) => mutate('move-decks', { deckIds, folder }, signal),
+      onNewFolderFromDecks: deckIds => newFolder(signal, deckIds),
       onRenameFolder: folderName => renameFolder(folderName, signal),
       onUngroupFolder: folderName => ungroupFolder(folderName, signal),
       onMemberships: p => memberships(p, snapshot, signal),

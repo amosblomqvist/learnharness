@@ -42,6 +42,13 @@
 .fc-root button.fc-tree-label:hover { text-decoration: underline; text-underline-offset: 3px; }
 .fc-root .fc-tree-metadata { color: var(--muted-foreground, #888); flex: none; font-size: 11px; }
 .fc-root .fc-tree-metadata:empty { display: none; }
+.fc-root .fc-tree-row-content[draggable="true"] { cursor: grab; }
+.fc-root .fc-tree-row-content.fc-dragging { opacity: .6; }
+.fc-root .fc-drop-active { background: color-mix(in srgb, var(--accent, #888) 50%, transparent); outline: 1px dashed var(--ring, #888); outline-offset: -1px; border-radius: 6px; }
+.fc-root .fc-tree-ungroup-zone { margin: 0 12px 8px; padding: 8px 12px; border: 1px dashed var(--border, #8886); border-radius: 6px; color: var(--muted-foreground, #888); font-size: 12px; text-align: center; }
+.fc-root .fc-tree-ungroup-zone[hidden] { display: none; }
+.fc-root .fc-move-options, .fc-root .fc-folder-deck-list { display: flex; flex-direction: column; max-height: 16rem; overflow-y: auto; }
+.fc-root .fc-move-options .fc-move-new-name { margin-left: 6px; width: 14rem; }
 .fc-root .fc-tree-more { margin-left: auto; display: inline-flex; flex: none; color: var(--muted-foreground, #888); }
 .fc-root .fc-tree-rename { width: 100%; min-width: 5rem; height: 24px; border: 0; border-bottom: 1px solid var(--ring, #888); border-radius: 0; background: transparent; color: inherit; font: inherit; outline: none; padding: 0; }
 .fc-root .fc-tree-rename-error { color: var(--destructive, #dc5555); white-space: normal; overflow-wrap: anywhere; font-size: 11px; }
