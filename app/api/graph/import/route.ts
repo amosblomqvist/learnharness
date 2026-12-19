@@ -20,7 +20,7 @@
  * healthy. The dock's chips + graph refetch track progress live through
  * /api/graph/status, as with session runs.
  */
-import { convertPdf, extraction, joinPages, NotesImportError, sourceDirectory } from "@/src/server";
+import { convertPdf, extraction, joinPages, NotesImportError, sourceDirectory, SourceOrganizationInputError } from "@/src/server";
 import { IMPORT_EXTENSIONS, MAX_IMPORT_BODY_BYTES, MAX_IMPORT_BYTES, UNSUPPORTED_TYPE_MESSAGE, validNotesPath } from "@/lib/notes-import-limits.ts";
 import { FormBodyLimitError, readBoundedFormData } from "@/lib/bounded-form-data.ts";
 import {
@@ -109,6 +109,29 @@ export async function POST(request: Request) {
 	if (files.some((file, i) => !validNotesPath(paths[i]!, file.name))) {
 		return Response.json({ results: [], error: "Import contains an unsafe or mismatched relative path" }, { status: 400 });
 	}
+	const suppliedFolderIds = form.getAll("folderId");
+	let targetFolderId: string | undefined;
+	if (suppliedFolderIds.length > 1) {
+		return Response.json({ results: [], error: "Invalid folderId" }, { status: 400 });
+	}
+	if (suppliedFolderIds.length === 1) {
+		const rawFolderId = suppliedFolderIds[0];
+		if (typeof rawFolderId !== "string" || !rawFolderId.trim()) {
+			return Response.json({ results: [], error: "Invalid folderId" }, { status: 400 });
+		}
+		try {
+			sourceDirectory.validateImportFolder(rawFolderId);
+		} catch (err) {
+			if (err instanceof SourceOrganizationInputError) {
+				return Response.json({ results: [], error: err.message }, { status: 400 });
+			}
+			return Response.json(
+				{ results: [], error: err instanceof Error ? err.message : "Could not read source organization." },
+				{ status: 500 },
+			);
+		}
+		targetFolderId = rawFolderId;
+	}
 	const results: ImportResult[] = [];
 	const queue = files.map((file, requestIndex) => ({ file, requestIndex, filePath: paths[requestIndex]! }));
 	const workers = Array.from({ length: Math.min(3, files.length) }, async () => {
@@ -122,7 +145,7 @@ export async function POST(request: Request) {
 					results.push({ filePath, requestIndex, outcome: "failed", ok: false, error: notes.error });
 					continue;
 				}
-				const stats = await extraction.importNotes({ filePath, text: notes.text }, () => sourceDirectory.registerImport(filePath));
+				const stats = await extraction.importNotes({ filePath, text: notes.text }, () => sourceDirectory.registerImport(filePath, targetFolderId));
 				results.push({ filePath, requestIndex, outcome: "completed", ok: true, stats, ...(notes.notice ? { notice: notes.notice } : {}) });
 			} catch (err) {
 				if (err instanceof ModelsNotConfiguredError) {

@@ -105,6 +105,13 @@ export interface AuditorCandidateBatch {
 	candidates: CandidateBatch["candidates"];
 }
 
+/** Optional read-time scope restricting which existing nodes and birth sessions
+ *  are visible to the auditor during identity linking. */
+export interface AuditorReviewScope {
+	allowedNodeIds?: ReadonlySet<string>;
+	allowedSessionIds?: ReadonlySet<string>;
+}
+
 interface CandidateLookup {
 	id: string;
 	hints?: readonly string[];
@@ -115,7 +122,11 @@ interface CandidateLookup {
  * audit's immutable queries. A new search cannot accidentally inherit an old
  * offset. Tokens are opaque, per-audit and stable when a request is repeated;
  * none of this suppresses previously returned records. */
-export function prepareAuditorReview(ctx: GraphToolContext, propositions: readonly CandidateProposition[] = []): {
+export function prepareAuditorReview(
+	ctx: GraphToolContext,
+	propositions: readonly CandidateProposition[] = [],
+	scope?: AuditorReviewScope,
+): {
 	initialCandidates: AuditorCandidateBatch;
 	tools: Record<string, AgentTool<any>>;
 } {
@@ -140,7 +151,11 @@ export function prepareAuditorReview(ctx: GraphToolContext, propositions: readon
 			if (!query || query.id !== request.id) throw new Error("Unknown cursor for this finding and audit. Start a fresh lookup without cursor.");
 			return query;
 		});
-		search ??= createPropositionCandidateSearch(getGraph(deps.graphStore).nodes);
+		search ??= createPropositionCandidateSearch(
+			scope?.allowedNodeIds
+				? getGraph(deps.graphStore).nodes.filter((n) => scope.allowedNodeIds!.has(n.id))
+				: getGraph(deps.graphStore).nodes,
+		);
 		const batch = propositionCandidateBatch(search, propositions, queries);
 		return {
 			matches: batch.matches.map((match, index) => {
@@ -180,7 +195,10 @@ export function prepareAuditorReview(ctx: GraphToolContext, propositions: readon
 				"Each line: name, kind, proposition count, id. Use the id with list_propositions to see what a session covered.",
 			parameters: Type.Object({}),
 			execute: serverExecute("list_sessions", Type.Object({}), async (): Promise<string> => {
-				const sessions = graphSessionIndex(deps);
+				const allSessions = graphSessionIndex(deps);
+				const sessions = scope?.allowedSessionIds
+					? allSessions.filter((s) => scope.allowedSessionIds!.has(s.id))
+					: allSessions;
 				if (sessions.length === 0) return "The knowledge graph is empty — no session has contributed propositions yet.";
 				const lines = sessions.map((s, i) => `${i + 1}. ${s.name} (${s.kind}, ${s.propositions} proposition${s.propositions === 1 ? "" : "s"}) — id: ${s.id}`);
 				return `${sessions.length} session(s):\n${lines.join("\n")}`;
@@ -194,7 +212,13 @@ export function prepareAuditorReview(ctx: GraphToolContext, propositions: readon
 				"(deciding whether a new proposition is really one of these).",
 			parameters: listPropositionsInput,
 			execute: serverExecute("list_propositions", listPropositionsInput, async ({ session }): Promise<string> => {
-				const propositions = graphSessionPropositions(deps, session);
+				if (scope?.allowedSessionIds && !scope.allowedSessionIds.has(session)) {
+					return `No propositions born in session "${session}". Call list_sessions for the current ids.`;
+				}
+				const rawPropositions = graphSessionPropositions(deps, session);
+				const propositions = scope?.allowedNodeIds
+					? rawPropositions.filter((p) => scope.allowedNodeIds!.has(p.nodeId))
+					: rawPropositions;
 				if (propositions.length === 0) return `No propositions born in session "${session}". Call list_sessions for the current ids.`;
 				const nodes = new Map(getGraph(deps.graphStore).nodes.map((n) => [n.id, n]));
 				const lines = propositions.map((p) => {
