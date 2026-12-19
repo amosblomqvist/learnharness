@@ -10,6 +10,7 @@ import { ChatSessionComposer } from "../components/composer.tsx";
 import { ReadingThinkingField } from "../components/reading-thinking.tsx";
 import { readPathInput } from "../components/path-input-dom.ts";
 import { appendToPrimaryInput, joinDictation } from "../components/dictation.tsx";
+import { useSavedDraft } from "../components/saved-draft.ts";
 
 const { window, document } = parseHTML("<html><body><div id='root'></div></body></html>");
 let active: Element = document.body;
@@ -65,6 +66,37 @@ function editorIn(host: HTMLElement): HTMLElement {
 	assert.ok(editor);
 	return editor;
 }
+
+it("restores late desktop drafts only for mounted fields without newer edits", async t => {
+	const reads: ((value: string) => void)[] = [];
+	const restored: string[] = [];
+	Object.assign(window, {
+		lh: { drafts: {
+			read: () => new Promise<string>(resolve => { reads.push(resolve); }),
+			write: () => {},
+		} },
+	});
+	t.after(() => { Reflect.deleteProperty(window, "lh"); });
+
+	let saveDraft!: (value: string) => void;
+	function DraftField({ draftKey }: { draftKey: string }) {
+		saveDraft = useSavedDraft(draftKey, value => { restored.push(value); });
+		return null;
+	}
+
+	await mount(<DraftField draftKey="chat:edited:composer" />);
+	assert.equal(reads.length, 1);
+	saveDraft("new edit");
+	await act(async () => { reads.shift()!("old draft"); });
+	assert.deepEqual(restored, []);
+
+	await mount(<React.StrictMode><DraftField draftKey="chat:reopened:composer" /></React.StrictMode>);
+	assert.equal(reads.length, 2);
+	await act(async () => { reads.shift()!("saved draft"); });
+	assert.deepEqual(restored, []);
+	await act(async () => { reads.shift()!("saved draft"); });
+	assert.deepEqual(restored, ["saved draft"]);
+});
 
 describe("session text fields keep keystrokes local", () => {
 	it("updates composer and send affordance without rerendering the chat owner per change", async () => {

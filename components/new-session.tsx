@@ -18,6 +18,7 @@ import { ChainTableOverlay } from "@/components/chain-table.tsx";
 import { ComposerActions, NodePickerControl } from "@/components/composer-actions";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { SessionStarter } from "@/components/start-session";
+import { useSavedDraft } from "@/components/saved-draft";
 import type { CaptureClipboardSubmission } from "./plugin-submission-adapters";
 import type { ChatSettings, GraphSnapshot } from "@/src/core";
 
@@ -259,10 +260,15 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 	 * landed via setState and may not have re-rendered yet. The send reads
 	 * the mirror; every write keeps it current. */
 	const textRef = useRef("");
-	const applyText = (v: string) => {
+	const restoreText = useCallback((v: string) => {
 		textRef.current = v;
 		setText(v);
-	};
+	}, []);
+	const saveText = useSavedDraft("new:composer", restoreText);
+	const applyText = useCallback((v: string) => {
+		restoreText(v);
+		saveText(v);
+	}, [restoreText, saveText]);
 	const [busy, setBusy] = useState(false);
 	const startingRef = useRef<AbortController | null>(null);
 	useLayoutEffect(() => () => startingRef.current?.abort(), []);
@@ -305,7 +311,8 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 
 	const send = useCallback((captureImages?: CaptureClipboardSubmission) => {
 		if (startingRef.current) return;
-		const draft = textRef.current.trim();
+		const submitted = textRef.current;
+		const draft = submitted.trim();
 		const files = captureImages?.().files ?? [];
 		if (!draft && !files.length) return;
 		if (!configured) {
@@ -335,7 +342,13 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 			starterRef.current, JSON.stringify(catalog?.slots.strong), files, start.signal)
 			.then((target) => {
 				start.signal.throwIfAborted();
-				if (target) router.push(target);
+				if (target) {
+					if (textRef.current === submitted) {
+						restoreText("");
+						saveText("", submitted);
+					}
+					router.push(target);
+				}
 				else { startingRef.current = null; setBusy(false); }
 			})
 			.catch(() => {
@@ -343,7 +356,7 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 				setBusy(false);
 				if (!start.signal.aborted) setStartError(true);
 			});
-	}, [router, configured, zeroKeys, catalog, mode]);
+	}, [router, configured, zeroKeys, catalog, mode, restoreText, saveText]);
 
 	return (
 		<>
