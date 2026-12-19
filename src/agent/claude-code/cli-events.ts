@@ -1,6 +1,6 @@
 import type { Usage } from "@earendil-works/pi-ai";
 
-export type CliUsage = Partial<Pick<Usage, "input" | "output" | "cacheRead" | "cacheWrite">>;
+export type CliUsage = Partial<Pick<Usage, "input" | "output" | "cacheRead" | "cacheWrite" | "cacheWrite1h">>;
 
 export type CliStopDetails = {
 	category?: string;
@@ -34,6 +34,9 @@ type RawUsage = {
 	output_tokens?: number | null;
 	cache_read_input_tokens?: number | null;
 	cache_creation_input_tokens?: number | null;
+	cache_creation?: {
+		ephemeral_1h_input_tokens?: number | null;
+	} | null;
 };
 
 type RawContentBlock = { type: string; id?: string; name?: string; text?: string; thinking?: string };
@@ -85,6 +88,9 @@ function toUsage(raw: RawUsage): CliUsage {
 	if (typeof raw.output_tokens === "number") usage.output = raw.output_tokens;
 	if (typeof raw.cache_read_input_tokens === "number") usage.cacheRead = raw.cache_read_input_tokens;
 	if (typeof raw.cache_creation_input_tokens === "number") usage.cacheWrite = raw.cache_creation_input_tokens;
+	if (typeof raw.cache_creation?.ephemeral_1h_input_tokens === "number") {
+		usage.cacheWrite1h = raw.cache_creation.ephemeral_1h_input_tokens;
+	}
 
 	return usage;
 }
