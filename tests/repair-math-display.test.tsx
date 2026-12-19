@@ -302,4 +302,47 @@ describe("practice display surfaces", () => {
 		assert.equal(parsed.correctAnswer, before.correctAnswer);
 		assert.equal(parsed.explanation, before.explanation);
 	});
+
+	it("recovers over-escaped inline dollar delimiters at display while saved source stays escaped", () => {
+		const raw = String.raw`梯度 \$\nabla L\$ 指向损失上升最快的方向`;
+		const literal = String.raw`会员价 \$5 和 \$10`;
+		const input = {
+			type: "check" as const,
+			question: raw,
+			options: [
+				{ value: "a", label: raw },
+				{ value: "b", label: literal },
+			],
+			explanation: raw,
+			correctAnswer: "a",
+		};
+		const before = structuredClone(input);
+		const html = renderToStaticMarkup(
+			<QuestionDock
+				toolName="quiz"
+				toolCallId="quiz_escaped_dollars"
+				input={input}
+				expanded
+				onExpand={() => {}}
+				onSubmit={() => {}}
+			/>,
+		);
+		const quizMath = math(html);
+		assert.ok(quizMath.annotations.includes(String.raw`\nabla L`), "escaped pair reopens as math");
+		assert.ok(quizMath.glyphs.includes("∇"));
+		assert.equal(quizMath.errors, 0);
+		assert.deepEqual(input, before, "display never rewrites question, options or explanation source");
+		const parsed = parseQuizInput(input)!;
+		assert.equal(parsed.question, raw);
+		assert.deepEqual(parsed.options, before.options);
+		assert.equal(parsed.explanation, raw);
+		assert.equal(parsed.correctAnswer, "a");
+
+		const literalHtml = renderToStaticMarkup(<ToolContentResponse>{literal}</ToolContentResponse>);
+		assert.deepEqual(math(literalHtml).annotations, []);
+		assert.ok(parseHTML(literalHtml).document.firstElementChild?.textContent?.includes("$5 和 $10"));
+		const codeHtml = renderToStaticMarkup(<ToolContentResponse>{"`" + raw + "`"}</ToolContentResponse>);
+		assert.deepEqual(math(codeHtml).annotations, []);
+		assert.ok(parseHTML(codeHtml).document.querySelector("code")?.textContent?.includes(raw));
+	});
 });
