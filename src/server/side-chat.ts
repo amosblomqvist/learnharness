@@ -3,24 +3,28 @@
  * Every main request captures new raw activity across all threads. Delivery
  * is append-only; a live helper never delays the teacher. */
 import { createHash, randomUUID } from "node:crypto";
+import type { ImageContent } from "@earendil-works/pi-ai";
 import { emit } from "../core/events.ts";
-import type { ChatRecord, SideChatMessage, SideChatThread } from "../core/contracts.ts";
+import type { ChatRecord, ImageSnapshot, SideChatMessage, SideChatThread } from "../core/contracts.ts";
 import type { ChatStore } from "../core/ports.ts";
+import { embedLearnerImage } from "../core/learner-image-svg.ts";
 import { failedOutputCallIds, newMessageId, userFacingTextOf } from "../core/native-messages.ts";
 import {
-	newSideQuestion, newSideThread, sideSegmentId, sideChatLessonDocument,
-	sideChatModelTurns, sideThreadAwaitsAnswer, type SideAskInput,
+	newSideQuestion, newSideThread, sideSegmentId, sideSegmentImageRefs, sideChatLessonDocument,
+	sideChatModelTurns, sideThreadAwaitsAnswer, type SideAskInput, type SideSegmentImageRef,
 } from "../core/side-chat.ts";
 import { collectCitations } from "../core/citations.ts";
 import { COMPACTION_RESERVE_TOKENS } from "../core/compaction.ts";
 import { resolveSideQuestionSpec } from "../core/settings-resolution.ts";
 import { modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope } from "../core/settings.ts";
+import { detectSupportedImageMimeType, processImage, type ModelImageResizeOptions } from "../agent/image-processing/index.ts";
 import { piEngineForSpec, type PiEngine } from "../agent/models.ts";
 import { isSubscriptionProvider } from "../agent/subscription-connections.ts";
 import { ANTIGRAVITY_PROVIDER } from "../core/contracts/antigravity.ts";
 import { usageWasAdmitted } from "../agent/subscription-request-cycle.ts";
-import { composeSideChatInstructions, nativeSideLessonHandoff, sideNativeMessages, streamSideAnswer } from "../agent/side-chat.ts";
+import { composeSideChatInstructions, nativeSideLessonHandoff, sideNativeMessages, streamSideAnswer, type SideAnswerResult } from "../agent/side-chat.ts";
 import { closeLiveAcpSession, commitLiveAcpSession, verifyAcpResumePrefix, type RunAcpBinary } from "../agent/antigravity/acp-agent.ts";
+import { realHeadless } from "../agent/subagents/headless.ts";
 import { effectiveSettings, stores } from "./stores.ts";
 import { projectNativePoseMessages } from "./antigravity-pose.ts";
 import { providerKeyPresent } from "./keys.ts";
@@ -42,6 +46,12 @@ export interface SideChatDeps {
 	cachedEngineFor?: (record: ChatRecord) => CachedSideEngine;
 	instructions: () => string;
 	beforeAsk?: (chatId: string) => Promise<void>;
+	resolveSegmentImages?: (
+		refs: readonly SideSegmentImageRef[],
+		snapshots: ReadonlyMap<string, ImageSnapshot>,
+		resizeOptions?: ModelImageResizeOptions,
+		signal?: AbortSignal,
+	) => Promise<ImageContent[]>;
 	/** Host-only offline transport fixture. */
 	runAcp?: RunAcpBinary;
 }
@@ -71,6 +81,57 @@ export interface SideChatService {
 }
 const runKey = (chatId: string, threadId: string) => `${chatId}\u0000${threadId}`;
 const encoder = new TextEncoder();
+const INLINE_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+
+async function defaultResolveSegmentImages(
+	refs: readonly SideSegmentImageRef[],
+	snapshots: ReadonlyMap<string, ImageSnapshot>,
+	resizeOptions?: ModelImageResizeOptions,
+	signal?: AbortSignal,
+): Promise<ImageContent[]> {
+	const images: ImageContent[] = [];
+	for (const ref of refs) {
+		if (signal?.aborted) return [];
+		try {
+			if (ref.kind === "snapshot") {
+				const snap = snapshots.get(ref.snapshotId);
+				if (!snap || typeof snap.data !== "string" || !snap.data) continue;
+				const bytes = Buffer.from(snap.data, "base64");
+				const detected = detectSupportedImageMimeType(bytes);
+				if (!detected) continue;
+				const processed = await processImage(bytes, detected, { resizeOptions });
+				if (signal?.aborted) return [];
+				if (processed.ok && INLINE_IMAGE_MIMES.has(processed.mimeType)) {
+					images.push({ type: "image", data: processed.data, mimeType: processed.mimeType });
+				}
+			} else {
+				const hasImage = Boolean(ref.snapshotId);
+				let svg = ref.svg;
+				if (ref.snapshotId) {
+					const snap = snapshots.get(ref.snapshotId);
+					if (!snap || typeof snap.data !== "string" || !snap.data) continue;
+					const bytes = Buffer.from(snap.data, "base64");
+					const detected = detectSupportedImageMimeType(bytes);
+					if (detected !== "image/png" && detected !== "image/jpeg") continue;
+					svg = embedLearnerImage(ref.svg, { ...snap, mimeType: detected });
+				} else if (embedLearnerImage(ref.svg, { mimeType: "image/png", data: "", width: 1, height: 1 }) !== ref.svg) {
+					continue;
+				}
+				const png = await realHeadless.renderSvg(svg, hasImage ? { nativeOnly: true } : undefined);
+				if (signal?.aborted) return [];
+				const processed = await processImage(png, "image/png", { resizeOptions });
+				if (signal?.aborted) return [];
+				if (processed.ok && INLINE_IMAGE_MIMES.has(processed.mimeType)) {
+					images.push({ type: "image", data: processed.data, mimeType: processed.mimeType });
+				}
+			}
+		} catch {
+			// Fail-silent per image: skip corrupt snapshots or unrenderable SVGs.
+		}
+	}
+	return images;
+}
+
 const NATIVE_SIDE_SETTLEMENT_ERROR = "This Antigravity side answer is saved, but its native continuation is not synchronized.";
 const nativeSideOwner = (chatId: string, thread: SideChatThread) => JSON.stringify(["side-thread", chatId, thread.id, thread.createdAt, thread.anchor]);
 // Bind the exact saved tail (and its prefix), not a reusable answer id or
@@ -256,9 +317,20 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 		const reference = native ? deps.chatStore.getSideAntigravityResume(chatId, thread.id) : undefined;
 		const inputStart = thread.messages.findLastIndex(message => message.role === "user");
 		if (native && inputStart < 0) return Response.json({ error: "No side question to answer" }, { status: 409 });
-		// A native resume owns its lesson context. Only a fresh session
-		// builds the safe lesson projection from this canonical snapshot.
-		const turns = native ? [] : sideChatModelTurns(modelThread, sideChatLessonDocument(projectNativePoseMessages(record)));
+		const projected = projectNativePoseMessages(record);
+		const segmentId = sideSegmentId(projected, target.anchor.messageId) ?? target.anchor.messageId;
+		const imageRefs = sideSegmentImageRefs(projected, segmentId);
+		const capturedSnapshots = new Map<string, ImageSnapshot>();
+		if (record.imageSnapshots) {
+			for (const ref of imageRefs) {
+				const sid = ref.snapshotId;
+				if (sid && Object.hasOwn(record.imageSnapshots, sid)) {
+					const snap = record.imageSnapshots[sid];
+					if (snap) capturedSnapshots.set(sid, { ...snap });
+				}
+			}
+		}
+		const turns = native ? [] : sideChatModelTurns(modelThread, sideChatLessonDocument(projected));
 		const working = input.working?.trim();
 		const workingContext = working ? `Learner's current working (not submitted):\n${working}` : undefined;
 		if (!native && workingContext) turns[turns.length - 1]!.text += `\n\n${workingContext}`;
@@ -289,23 +361,44 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 			let settledThread: SideChatThread | undefined;
 			let nativePublished = false;
 			try {
-				const result = await streamSideAnswer({ engine, instructions, turns, signal: run.controller.signal, chatId, runId: run.answerId, runAcp: deps.runAcp,
-					...(native ? { nativeThread: {
-						messages: thread.messages, answerId: run.answerId,
-						options: { chatId: nativeKey, resumeOwner: nativeOwner, resume: reference,
-							invalidateResume: () => deps.chatStore.saveSideAntigravityResume(chatId, thread, reference),
-							historyHandoff: { inputStart },
-							sidePromptContext: { freshLesson: () => nativeSideLessonHandoff(projectNativePoseMessages(record), thread, inputStart === 0), after: workingContext },
-						},
-						prepare: async () => {
-							const current = deps.chatStore.getChat(chatId);
-							if (!current) throw new Error("The session is gone.");
-							const selected = await deps.engineFor(current);
-							if (selected instanceof Response || selected.model.provider !== engine.model.provider || selected.model.id !== engine.model.id || selected.level !== engine.level) throw new Error("Native side model selection changed before dispatch");
-						},
-					} } : {}),
-					onText: (text) => { run.text = text; run.updatedAt = new Date().toISOString(); broadcast({ type: "text", text }); },
-				});
+				const resolveImages = async (): Promise<ImageContent[]> => {
+					if (!engine.model.input.includes("image") || !imageRefs.length || run.controller.signal.aborted) return [];
+					try {
+						return await (deps.resolveSegmentImages ?? defaultResolveSegmentImages)(
+							imageRefs, capturedSnapshots, engine.model.inputLimits?.images?.resize, run.controller.signal,
+						);
+					} catch {
+						return [];
+					}
+				};
+				if (!native) {
+					const images = await resolveImages();
+					if (images.length && turns[0]?.role === "user") turns[0].images = images;
+				}
+				const result: SideAnswerResult = run.controller.signal.aborted
+					? { text: "", outcome: "aborted" }
+					: await streamSideAnswer({
+						engine, instructions, turns, signal: run.controller.signal, chatId, runId: run.answerId, runAcp: deps.runAcp,
+						...(native ? { nativeThread: {
+							messages: thread.messages, answerId: run.answerId,
+							options: { chatId: nativeKey, resumeOwner: nativeOwner, resume: reference,
+								invalidateResume: () => deps.chatStore.saveSideAntigravityResume(chatId, thread, reference),
+								historyHandoff: { inputStart },
+								sidePromptContext: {
+									freshLesson: () => nativeSideLessonHandoff(projected, thread, inputStart === 0),
+									freshImages: resolveImages,
+									after: workingContext,
+								},
+							},
+							prepare: async () => {
+								const current = deps.chatStore.getChat(chatId);
+								if (!current) throw new Error("The session is gone.");
+								const selected = await deps.engineFor(current);
+								if (selected instanceof Response || selected.model.provider !== engine.model.provider || selected.model.id !== engine.model.id || selected.level !== engine.level) throw new Error("Native side model selection changed before dispatch");
+							},
+						} } : {}),
+						onText: (text) => { run.text = text; run.updatedAt = new Date().toISOString(); broadcast({ type: "text", text }); },
+					});
 				const at = result.nativeAnswerAt ?? new Date().toISOString();
 				const answer: SideChatMessage = {
 					id: run.answerId, role: "assistant", text: result.text, at, model: run.model, requestId: input.requestId,

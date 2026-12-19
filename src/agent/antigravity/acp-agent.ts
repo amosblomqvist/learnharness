@@ -438,7 +438,13 @@ export interface AcpFrontendOptions {
 	};
 	/** Side-thread host only: quote the lesson/anchor on first dispatch and
 	 * current working context on each dispatch, without inventing saved turns. */
-	sidePromptContext?: { before?: string; after?: string; freshLesson?: () => Pick<AcpHistoryHandoffOptions, "lessonContext" | "lessonTurns"> };
+	sidePromptContext?: {
+		before?: string;
+		after?: string;
+		freshLesson?: () => Pick<AcpHistoryHandoffOptions, "lessonContext" | "lessonTurns">;
+		/** Current segment figures are transient context, never part of the durable resume prefix. */
+		freshImages?: () => Promise<ImageContent[]>;
+	};
 }
 
 type Listener = (event: AgentEvent, signal: AbortSignal) => void | Promise<void>;
@@ -739,7 +745,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					}
 				}
 			}
-			const freshBlocks = () => {
+			const freshBlocks = async () => {
 				if (!handoff) {
 					if (resumeRef) { invalidate(); throw new Error("Antigravity saved session does not match this chat or its current context"); }
 					if (opts.pendingExternalInput) throw new Error("Antigravity cannot answer an external input without a synchronized native session");
@@ -760,9 +766,10 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				}
 				const cargo = handoffBlocks(history, currentInput, { compactionTail: currentTail, lessonContext: opts.sidePromptContext?.before, ...opts.sidePromptContext?.freshLesson?.(), preparedInput });
 				if (!cargo) throw new Error("The required Antigravity handoff context does not fit or its pending input is no longer available");
+				if (opts.sidePromptContext?.freshImages) cargo.push(...await opts.sidePromptContext.freshImages());
 				return prompt(currentInput, cargo);
 			};
-			let blocks = resumeBlocks ?? freshBlocks();
+			let blocks = resumeBlocks ?? await freshBlocks();
 			let mutationStarted = false;
 			const openSession = async (target?: AntigravityResumeReference): Promise<LiveAcpChatSession> => {
 				if (chatId && (await retiringSessions.get(chatId) === false || liveChatSessions.has(chatId))) throw new Error("The previous Antigravity process did not stop; its session cannot be safely resumed");
@@ -857,7 +864,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				// Only a confirmed-retired, pre-prompt resume attempt can fall
 				// back. New process, fresh bearer, at most one prompt dispatch.
 				if (!handoff || !(error instanceof NativeResumeUnavailable) || signal.aborted) throw error;
-				blocks = freshBlocks();
+				blocks = await freshBlocks();
 				live = await openSession();
 			}
 			if (chatId) liveChatSessions.set(chatId, live);
