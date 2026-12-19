@@ -3,6 +3,7 @@ import { createReviewController } from './review.js';
 import { mountDashboard } from './dashboard.js';
 import { buildPracticeCards } from './practice-queue.js';
 import { uuid } from './uuid.js';
+import { folderKey, normalizeFolder, MAX_FOLDER_LENGTH } from './folders.cjs';
 import { flashcardsIcon } from './icon.js';
 
 const el = (tag, className, text) => {
@@ -90,6 +91,34 @@ export function activate(ctx) {
     if (type !== 'textarea') input.type = type;
     input.value = String(value ?? ''); wrapper.append(el('span', 'fc-label', label), input); parent.append(wrapper); return input;
   }
+  function existingFolderNames() {
+    const names = [], seen = new Set();
+    for (const deck of snapshot?.decks ?? []) {
+      const k = folderKey(deck.folder);
+      if (k && !seen.has(k)) { seen.add(k); names.push(deck.folder); }
+    }
+    return names;
+  }
+  function folderField(parent, value = '', labelText = 'Folder (optional)') {
+    const wrapper = el('label', 'fc-field');
+    const input = el('input', 'fc-input fc-folder-input');
+    const listId = `fc-folders-${uuid()}`;
+    const datalist = el('datalist');
+    datalist.id = listId;
+    input.type = 'text';
+    input.maxLength = MAX_FOLDER_LENGTH;
+    input.placeholder = 'e.g. Biology';
+    input.setAttribute('list', listId);
+    input.value = String(value ?? '');
+    for (const name of existingFolderNames()) {
+      const opt = el('option');
+      opt.value = name;
+      datalist.append(opt);
+    }
+    wrapper.append(el('span', 'fc-label', labelText), input, datalist);
+    parent.append(wrapper);
+    return input;
+  }
   function dialog(title, parentSignal, build, closeLabel = 'Cancel') {
     let handle;
     handle = ctx.ui.openDialog({ title, content: (container, hostSignal) => {
@@ -115,13 +144,15 @@ export function activate(ctx) {
       });
     } catch (error) { if (!signal.aborted) showError(message(error)); }
   }
-  function confirmFileGeneration(preflight, notices, signal, onStarted) {
+  function confirmFileGeneration(preflight, notices, signal, onStarted, { allowFolder = true } = {}) {
     const requestId = uuid();
     dialog('Generate flashcards', signal, ({ root, actions, signal: ds, run, close }) => {
       root.append(el('p', 'fc-muted fc-file-name', generationSummary(preflight.name, preflight.estimatedTokens)));
       for (const notice of notices) root.append(el('p', 'fc-muted', notice));
+      const folderInput = allowFolder ? folderField(root, '', 'Folder (optional)') : null;
       button(actions, 'Start', run(async () => {
-        const state = await ctx.call('start-generation', { preflightId: preflight.id, requestId });
+        const folder = folderInput ? normalizeFolder(folderInput.value) : undefined;
+        const state = await ctx.call('start-generation', { preflightId: preflight.id, requestId, ...(folder ? { folder } : {}) });
         if (ds.aborted) return;
         publish(state); close(); onStarted(state);
       }), ds, { variant: 'default' });
@@ -210,19 +241,42 @@ export function activate(ctx) {
       }), ds, { variant: 'default' });
     });
   }
-  function editDeck(deck, signal) {
+  function editDeck(deck, signal, initialFolder = '') {
     dialog(deck ? 'Deck settings' : 'Create deck', signal, ({ root, actions, signal: ds, run, close }) => {
-      const name = field(root, 'Deck name', deck?.name || ''), limit = deck ? field(root, 'New propositions per day', deck.newLimit, 'number') : null;
+      const name = field(root, 'Deck name', deck?.name || '');
+      const folder = folderField(root, deck ? (deck.folder || '') : initialFolder);
+      const limit = deck ? field(root, 'New propositions per day', deck.newLimit, 'number') : null;
       if (limit) { limit.min = '0'; limit.step = '1'; }
       button(actions, deck ? 'Save' : 'Create', run(async () => {
         if (!name.value.trim()) throw new Error('Enter a deck name.');
-        const input = deck ? { id: deck.id, name: name.value, newLimit: Number(limit.value) } : { name: name.value };
+        const normalizedFolder = normalizeFolder(folder.value);
+        const input = deck
+          ? { id: deck.id, name: name.value, newLimit: Number(limit.value), folder: normalizedFolder ?? null }
+          : { name: name.value, ...(normalizedFolder ? { folder: normalizedFolder } : {}) };
         if (await mutate(deck ? 'save-deck' : 'create-deck', input, ds)) close();
       }), ds, { variant: 'default' });
       if (deck) {
         const deletion = button(actions, 'Delete deck…', () => { close(); deleteContents({ deckIds: [deck.id] }, signal); }, ds, { variant: 'destructive' });
         observe(current => { if (!current) return; const blocked = !!activeBatch(current.batch); deletion.update({ disabled: blocked, title: blocked ? deletionBlocked : undefined }); }, ds);
       }
+    });
+  }
+  function renameFolder(folderName, signal) {
+    dialog('Rename folder', signal, ({ root, actions, signal: ds, run, close }) => {
+      const name = folderField(root, folderName, 'Folder name');
+      button(actions, 'Save', run(async () => {
+        const next = normalizeFolder(name.value);
+        if (!next) throw new Error('Folder name must not be blank.');
+        if (await mutate('rename-folder', { from: folderName, to: next }, ds)) close();
+      }), ds, { variant: 'default' });
+    });
+  }
+  function ungroupFolder(folderName, signal) {
+    dialog('Ungroup folder?', signal, ({ root, actions, signal: ds, run, close }) => {
+      root.append(el('p', 'fc-muted', `Decks in '${folderName}' will move to the top level. No decks or cards will be deleted.`));
+      button(actions, 'Ungroup', run(async () => {
+        if (await mutate('ungroup-folder', { folder: folderName }, ds)) close();
+      }), ds, { variant: 'default' });
     });
   }
 
@@ -254,7 +308,7 @@ export function activate(ctx) {
     const deckPanel = el('section', 'fc-deck-panel'), deckToolbar = el('div', 'fc-deck-toolbar');
     deckPanel.setAttribute('aria-label', 'Decks');
     const searchLabel = el('label', 'fc-search'), search = el('input', 'fc-input');
-    search.type = 'search'; search.placeholder = 'Search decks, propositions, and cues'; search.setAttribute('aria-label', 'Search flashcards'); searchLabel.append(search);
+    search.type = 'search'; search.placeholder = 'Search folders, decks, propositions, and cues'; search.setAttribute('aria-label', 'Search flashcards'); searchLabel.append(search);
     const batchArea = el('div'), selectionActions = el('div', 'fc-actions fc-selection-actions'), selectionCount = el('span', 'fc-muted'), treeSlot = el('div', 'fc-tree');
     const scopeActions = el('div', 'fc-actions fc-scope-actions'), selectionSummary = el('div', 'fc-selection-summary');
     selectionSummary.append(selectionCount); selectionActions.append(scopeActions, selectionSummary);
@@ -287,7 +341,11 @@ export function activate(ctx) {
       onEdit: (p, cue) => editCue(p, cue, signal), onDelete: (p, cue) => deleteCue(p, cue, signal),
       onCreateCard: deck => createCard(deck, null, signal, created => revealCreatedCard(created, deck.id)),
       onCreateCue: (p, deck) => createCard(deck, p, signal, created => revealCreatedCard(created, deck.id)),
-      onDeckSettings: deck => editDeck(deck, signal), onMemberships: p => memberships(p, snapshot, signal),
+      onCreateDeckInFolder: folderName => editDeck(null, signal, folderName),
+      onDeckSettings: deck => editDeck(deck, signal),
+      onRenameFolder: folderName => renameFolder(folderName, signal),
+      onUngroupFolder: folderName => ungroupFolder(folderName, signal),
+      onMemberships: p => memberships(p, snapshot, signal),
       onReorder: input => mutate('reorder', input, signal), onRename: (id, name) => mutate('save-deck', { id, name }, signal),
       onSelection: value => { selection = value; updateSelection(); }, onError: showError,
     });
@@ -316,14 +374,14 @@ export function activate(ctx) {
           const opened = await ctx.call('open-file-deck', { sourceId: preflight.existingSourceId });
           if (signal.aborted) return;
           publish(opened.state); revealDeck(opened.deckId);
-        } else confirmFileGeneration(preflight, converted.notices, signal, state => revealDeck(state.batch?.deckId));
+        } else confirmFileGeneration(preflight, converted.notices, signal, state => revealDeck(state.batch?.deckId), { allowFolder: true });
       } catch (cause) { if (!signal.aborted) showError(message(cause)); }
       finally { if (!signal.aborted) { filePreparing = false; fileStatus.textContent = ''; updateGenerationButtons(); } }
     }, { signal });
     const retryFileGeneration = async batchId => {
       try {
         const preflight = await ctx.call('preflight-file-retry', { batchId });
-        if (!signal.aborted) confirmFileGeneration(preflight, [], signal, state => revealDeck(state.batch?.deckId));
+        if (!signal.aborted) confirmFileGeneration(preflight, [], signal, state => revealDeck(state.batch?.deckId), { allowFolder: false });
       } catch (cause) { if (!signal.aborted) showError(message(cause)); }
     };
     let batchScope = lifetime(signal);

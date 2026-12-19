@@ -1,4 +1,5 @@
 const { parseHTML } = require('linkedom');
+const { normalizeFolder, folderKey, resolveCanonicalFolder } = require('../src/folders.cjs');
 
 // Public controlled UI contract only; no native widget implementation imports.
 function fixture(document) {
@@ -113,7 +114,49 @@ function fixture(document) {
       if (operation === 'reveal-review') return { answer: 'SECRET ANSWER', intervals: { 1: 60000, 2: 300000, 3: 600000, 4: 86400000 } };
       if (operation === 'rate-review') return { ok: true };
       if (operation === 'save-settings') { state.settings = { ...state.settings, ...input }; if (state.settings.thinkingOverride === null) delete state.settings.thinkingOverride; }
-      if (operation === 'save-deck') Object.assign(state.decks.find(d => d.id === input.id), input);
+      if (operation === 'create-deck') {
+        const cleanFolder = resolveCanonicalFolder(state.decks, input.folder);
+        state.decks.push({
+          id: `d${state.decks.length + 1}`,
+          name: String(input.name || '').trim(),
+          ...(cleanFolder ? { folder: cleanFolder } : {}),
+          newLimit: 20,
+          newToday: 0,
+          due: 0,
+          propositionIds: [],
+        });
+      }
+      if (operation === 'save-deck') {
+        const target = state.decks.find(d => d.id === input.id);
+        if (Object.hasOwn(input, 'name')) target.name = String(input.name).trim();
+        if (Object.hasOwn(input, 'newLimit')) target.newLimit = input.newLimit;
+        if (Object.hasOwn(input, 'folder')) {
+          const cleanFolder = resolveCanonicalFolder(state.decks, input.folder, d => d.id === target.id);
+          if (cleanFolder) target.folder = cleanFolder;
+          else delete target.folder;
+        }
+      }
+      if (operation === 'rename-folder') {
+        const fromNorm = normalizeFolder(input.from);
+        const toNorm = normalizeFolder(input.to);
+        if (!fromNorm || !toNorm) throw new Error('Folder name must not be blank.');
+        const fromKey = folderKey(fromNorm);
+        const toKey = folderKey(toNorm);
+        const matching = state.decks.filter(d => folderKey(d.folder) === fromKey);
+        if (!matching.length) throw new Error('Folder not found.');
+        const targetName = fromKey === toKey
+          ? toNorm
+          : resolveCanonicalFolder(state.decks, toNorm, d => folderKey(d.folder) === fromKey);
+        for (const d of matching) d.folder = targetName;
+      }
+      if (operation === 'ungroup-folder') {
+        const norm = normalizeFolder(input.folder);
+        if (!norm) throw new Error('Folder name must not be blank.');
+        const key = folderKey(norm);
+        const matching = state.decks.filter(d => folderKey(d.folder) === key);
+        if (!matching.length) throw new Error('Folder not found.');
+        for (const d of matching) delete d.folder;
+      }
       if (operation === 'save-cue') { Object.assign(state.propositions[0].cues[0], { question: input.question, answer: input.answer }); state.propositions[0].version++; }
       if (operation === 'delete-content') {
         const signature = JSON.stringify(input), prior = deletionReceipts.get(input.requestId);
@@ -140,14 +183,50 @@ function fixture(document) {
       }
       if (operation === 'set-memberships') state.propositions[0].memberships = input.deckIds;
       if (operation === 'reorder') {
-        const list = input.kind === 'deck' ? state.decks : input.kind === 'proposition' ? state.decks.find(d => d.id === input.deckId).propositionIds : state.propositions.find(p => p.id === input.propositionId).cues;
-        const index = list.findIndex(item => (typeof item === 'string' ? item : item.id) === input.id);
-        const other = index + input.direction; [list[index], list[other]] = [list[other], list[index]];
+        if (input.kind === 'folder') {
+          const targetKey = folderKey(input.id);
+          const order = [];
+          for (const d of state.decks) {
+            const k = folderKey(d.folder);
+            if (k && !order.includes(k)) order.push(k);
+          }
+          const index = order.indexOf(targetKey);
+          const other = index + input.direction;
+          if (index >= 0 && other >= 0 && other < order.length) {
+            [order[index], order[other]] = [order[other], order[index]];
+            const byFolder = new Map(order.map(k => [k, []]));
+            const unfoldered = [];
+            for (const d of state.decks) {
+              const k = folderKey(d.folder);
+              if (k) byFolder.get(k).push(d);
+              else unfoldered.push(d);
+            }
+            state.decks = [...order.flatMap(k => byFolder.get(k)), ...unfoldered];
+          }
+        } else if (input.kind === 'deck') {
+          const target = state.decks.find(d => d.id === input.id);
+          const targetKey = folderKey(target?.folder);
+          const positions = state.decks.flatMap((d, i) => folderKey(d.folder) === targetKey ? [i] : []);
+          const index = positions.findIndex(i => state.decks[i].id === input.id);
+          const other = index + input.direction;
+          if (index >= 0 && other >= 0 && other < positions.length) {
+            const a = positions[index], b = positions[other];
+            [state.decks[a], state.decks[b]] = [state.decks[b], state.decks[a]];
+          }
+        } else {
+          const list = input.kind === 'proposition' ? state.decks.find(d => d.id === input.deckId).propositionIds : state.propositions.find(p => p.id === input.propositionId).cues;
+          const index = list.findIndex(item => (typeof item === 'string' ? item : item.id) === input.id);
+          const other = index + input.direction; [list[index], list[other]] = [list[other], list[index]];
+        }
       }
       if (operation === 'start-generation') {
-        state.batch = { id: 'b1', status: 'running', chunks: [{ id: 'chunk1', status: 'running', targetIds: ['p1'] }], added: 0, completed: 0, total: 1, failedTargetIds: [] };
+        const requestedFolder = Object.hasOwn(input, 'folder') ? normalizeFolder(input.folder) : undefined;
+        state.batch = { id: 'b1', status: 'running', ...(requestedFolder ? { requestedFolder } : {}), chunks: [{ id: 'chunk1', status: 'running', targetIds: ['p1'] }], added: 0, completed: 0, total: 1, failedTargetIds: [] };
         if (filePreflight?.id === input.preflightId) {
-          if (!state.decks.some(deck => deck.id === 'file-deck')) state.decks.push({ id: 'file-deck', sourceId: 'file-source', name: filePreflight.name, propositionIds: [], newLimit: 20, newToday: 0, due: 0 });
+          if (!state.decks.some(deck => deck.id === 'file-deck')) {
+            const deckFolder = requestedFolder ? resolveCanonicalFolder(state.decks, requestedFolder) : undefined;
+            state.decks.push({ id: 'file-deck', sourceId: 'file-source', name: filePreflight.name, ...(deckFolder ? { folder: deckFolder } : {}), propositionIds: [], newLimit: 20, newToday: 0, due: 0 });
+          }
           Object.assign(state.batch, { kind: 'file', sourceId: 'file-source', deckId: 'file-deck', name: filePreflight.name, failedChunkIds: [] });
         }
       }

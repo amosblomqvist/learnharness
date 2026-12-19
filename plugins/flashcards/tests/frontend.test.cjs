@@ -23,7 +23,7 @@ function rowNode(h, key) { const node = [...h.app.querySelectorAll('[data-fixtur
 function openAll(h) { for (const item of allRows(tree(h).props.rows)) if (item.disclosure && !item.disclosure.expanded) item.disclosure.onChange(true); }
 function select(h, key, checked = true) { row(h, key).selection.onChange(checked); }
 function menu(h, key) {
-  const kind = key.includes(':cue:') ? 'Cue' : key.includes(':p:') ? 'Proposition' : 'Deck';
+  const kind = key.startsWith('folder:') ? 'Folder' : key.includes(':cue:') ? 'Cue' : key.includes(':p:') ? 'Proposition' : 'Deck';
   click(h, `${kind} actions`, rowNode(h, key)); return document.querySelector('[role=menu]');
 }
 function closeSurface(h) { const surface = h.handles.findLast(handle => handle.kind === 'surface' && !handle.disposed); assert.ok(surface); click(h, 'Close', surface.container); }
@@ -1337,6 +1337,201 @@ test('activation reports missing public host capabilities clearly', async () => 
     const ui = Object.fromEntries(methods.filter(method => method !== missing).map(method => [method, () => {}]));
     assert.throws(() => activate({ ui }), error => error instanceof Error && !(error instanceof TypeError) && error.message.includes(missing) && error.message.includes('update LearnHarness'));
   }
+});
+
+test('folders group decks defensively with aggregated cells, leaf-only selection, inline Review/plus, and gear actions without Practice folder', async () => {
+  const h = await setup(h => {
+    h.state.decks = [
+      { id: 'd1', name: 'Cells', folder: 'Biology', newLimit: 20, newToday: 3, due: 2, propositionIds: ['p1'] },
+      { id: 'd2', name: 'Genetics', folder: 'biology', newLimit: 10, newToday: 1, due: 4, propositionIds: ['p1', 'p2'] },
+      { id: 'd3', name: 'EmptyBio', folder: 'BIOLOGY', newLimit: 5, newToday: 0, due: 0, propositionIds: [] },
+      { id: 'd4', name: 'Loose', newLimit: 20, newToday: 0, due: 0, propositionIds: [] },
+    ];
+    h.state.propositions = [
+      { id: 'p1', name: 'ATP', statement: 'Energy molecule', memberships: ['d1', 'd2'], cues: [{ id: 'c1', question: 'What is ATP?', answer: 'Energy.' }], schedule: {}, archived: false, version: 1 },
+      { id: 'p2', name: 'DNA', statement: 'Genetic code', memberships: ['d2'], cues: [{ id: 'c2', question: 'What is DNA?', answer: 'Polymer.' }], schedule: {}, archived: false, version: 1 },
+    ];
+  });
+  try {
+    // Defensive grouping merges Biology / biology / BIOLOGY into one folder row with first deck's casing and zero duplicate keys.
+    assert.deepEqual(tree(h).props.rows.map(r => r.key), ['folder:biology', 'deck:d4']);
+    const folderRow = row(h, 'folder:biology');
+    assert.deepEqual(folderRow.cells, { propositions: '2', due: '6', new: '4 / 35' });
+
+    const folderDom = rowNode(h, 'folder:biology');
+    assert.equal(folderDom.querySelector('.fc-tree-folder-label').textContent, 'Biology');
+    assert.equal(folderDom.querySelector('.fc-tree-metadata').textContent, '3 decks');
+    assert.ok(folderDom.querySelector('svg.fc-tree-icon'));
+
+    // Folder inline controls: Review + icon-only Create deck in folder + Folder actions gear.
+    const moreButtons = [...folderDom.querySelectorAll('.fc-tree-more button')];
+    assert.deepEqual(moreButtons.map(b => b.getAttribute('aria-label')), ['Create deck in folder', 'Folder actions']);
+    click(h, 'Review', folderDom); await flush();
+    assert.deepEqual(operationCalls(h, 'next-review').at(-1)[1], { deckIds: ['d1', 'd2', 'd3'] });
+    closeSurface(h);
+
+    // Folder gear menu items (no Practice folder!).
+    const folderMenu = menu(h, 'folder:biology');
+    assert.deepEqual(
+      [...folderMenu.querySelectorAll('[role=menuitem]')].map(b => b.textContent),
+      ['Rename folder…', 'Ungroup folder', 'Move up', 'Move down']
+    );
+    assert.equal(folderMenu.textContent.includes('Practice'), false);
+    assert.equal(buttonNamed(folderMenu, 'Move up').disabled, true);
+    assert.equal(buttonNamed(folderMenu, 'Move down').disabled, true);
+    folderMenu.remove();
+
+    // Leaf-only selection: selecting folder selects child leaf tokens (c1, c2, empty deck d3) and never adds folder:* to selection.
+    select(h, 'folder:biology', true);
+    assert.equal(row(h, 'folder:biology').selection.checked, true);
+    assert.equal(row(h, 'folder:biology').selection.indeterminate, false);
+    assert.equal(h.app.querySelector('.fc-selection-summary .fc-muted').textContent, '3 selected');
+
+    // Unselecting one child cue makes folder indeterminate.
+    openAll(h);
+    select(h, 'deck:d2:p:p2:cue:c2', false);
+    assert.equal(row(h, 'folder:biology').selection.checked, false);
+    assert.equal(row(h, 'folder:biology').selection.indeterminate, true);
+
+    // Deck Move up / Move down are scoped to the deck's folder.
+    const d1Menu = menu(h, 'deck:d1');
+    assert.equal(buttonNamed(d1Menu, 'Move up').disabled, true);
+    assert.equal(buttonNamed(d1Menu, 'Move down').disabled, false);
+    d1Menu.remove();
+    const d3Menu = menu(h, 'deck:d3');
+    assert.equal(buttonNamed(d3Menu, 'Move up').disabled, false);
+    assert.equal(buttonNamed(d3Menu, 'Move down').disabled, true);
+    d3Menu.remove();
+    const d4Menu = menu(h, 'deck:d4');
+    assert.equal(buttonNamed(d4Menu, 'Move up').disabled, true);
+    assert.equal(buttonNamed(d4Menu, 'Move down').disabled, true);
+    d4Menu.remove();
+  } finally { h.dispose(); }
+});
+
+test('folder search, revealDeck auto-expansion, folder reorder, Create deck in folder, Deck settings, Rename and Ungroup dialogs work end to end', async () => {
+  const h = await setup(h => {
+    h.state.decks = [
+      { id: 'd1', name: 'Cells', folder: 'Caf\u00E9 Bio', newLimit: 20, newToday: 0, due: 1, propositionIds: ['p1'] },
+      { id: 'd2', name: 'Genetics', folder: 'Caf\u00E9 Bio', newLimit: 20, newToday: 0, due: 0, propositionIds: [] },
+      { id: 'd3', name: 'Organic', folder: 'Chemistry', newLimit: 20, newToday: 0, due: 0, propositionIds: [] },
+    ];
+  });
+  try {
+    const chemMenu = menu(h, 'folder:chemistry');
+    assert.equal(buttonNamed(chemMenu, 'Move up').disabled, false);
+    assert.equal(buttonNamed(chemMenu, 'Move down').disabled, true);
+    // Reorder Chemistry up.
+    click(h, 'Move up', chemMenu); await flush();
+    assert.deepEqual(operationCalls(h, 'reorder').at(-1)[1], { kind: 'folder', id: 'Chemistry', direction: -1 });
+    assert.deepEqual(tree(h).props.rows.map(r => r.key), ['folder:chemistry', 'folder:caf\u00e9 bio']);
+
+    // Search matching folder name (via NFD) shows all child decks of that folder and hides non-matching folders.
+    const search = h.app.querySelector('input[type=search]');
+    change(search, 'cafe\u0301');
+    assert.deepEqual(tree(h).props.rows.map(r => r.key), ['folder:caf\u00e9 bio']);
+    assert.deepEqual(row(h, 'folder:caf\u00e9 bio').children.map(r => r.key), ['deck:d1', 'deck:d2']);
+    // Folder reorder disabled during search.
+    const searchMenu = menu(h, 'folder:caf\u00e9 bio');
+    assert.equal(buttonNamed(searchMenu, 'Move up').disabled, true);
+    assert.equal(buttonNamed(searchMenu, 'Move down').disabled, true);
+    searchMenu.remove();
+
+    // Search matching a single child deck shows only that child inside its folder.
+    change(search, 'Genetics');
+    assert.deepEqual(tree(h).props.rows.map(r => r.key), ['folder:caf\u00e9 bio']);
+    assert.deepEqual(row(h, 'folder:caf\u00e9 bio').children.map(r => r.key), ['deck:d2']);
+
+    // Search with no match hides folders.
+    change(search, 'nonexistent');
+    assert.deepEqual(tree(h).props.rows, []);
+    change(search, '');
+
+    // Folder plus button opens Create deck prefilled with the folder name and datalist options.
+    click(h, 'Create deck in folder', rowNode(h, 'folder:chemistry'));
+    const createDlg = document.querySelector('[role=dialog]');
+    assert.equal(createDlg.getAttribute('aria-label'), 'Create deck');
+    const [nameInput, folderInput] = createDlg.querySelectorAll('.fc-field .fc-input');
+    assert.equal(folderInput.value, 'Chemistry');
+    const listId = folderInput.getAttribute('list');
+    assert.ok(listId);
+    assert.deepEqual([...createDlg.querySelectorAll(`datalist#${listId} option`)].map(o => o.value), ['Chemistry', 'Caf\u00E9 Bio']);
+    change(nameInput, 'Inorganic');
+    click(h, 'Create', createDlg); await flush();
+    assert.deepEqual(operationCalls(h, 'create-deck').at(-1)[1], { name: 'Inorganic', folder: 'Chemistry' });
+
+    // Rename folder dialog.
+    click(h, 'Rename folder…', menu(h, 'folder:chemistry'));
+    const renameDlg = document.querySelector('[role=dialog]');
+    assert.equal(renameDlg.getAttribute('aria-label'), 'Rename folder');
+    change(renameDlg.querySelector('.fc-folder-input'), 'Organic Chemistry');
+    click(h, 'Save', renameDlg); await flush();
+    assert.deepEqual(operationCalls(h, 'rename-folder').at(-1)[1], { from: 'Chemistry', to: 'Organic Chemistry' });
+    assert.ok(row(h, 'folder:organic chemistry'));
+
+    // Ungroup folder dialog shows exact confirmation wording and moves decks to top level.
+    click(h, 'Ungroup folder', menu(h, 'folder:organic chemistry'));
+    const ungroupDlg = document.querySelector('[role=dialog]');
+    assert.equal(ungroupDlg.getAttribute('aria-label'), 'Ungroup folder?');
+    assert.ok(ungroupDlg.textContent.includes("Decks in 'Organic Chemistry' will move to the top level. No decks or cards will be deleted."));
+    click(h, 'Ungroup', ungroupDlg); await flush();
+    assert.deepEqual(operationCalls(h, 'ungroup-folder').at(-1)[1], { folder: 'Organic Chemistry' });
+    assert.deepEqual(tree(h).props.rows.map(r => r.key), ['folder:caf\u00e9 bio', 'deck:d3', 'deck:d4']);
+
+    // revealDeck auto-expands parent folder when opening an existing file deck inside a collapsed folder.
+    h.state.decks.find(d => d.id === 'd1').sourceId = 'file-src-1';
+    h.overrides['preflight-file'] = async () => ({ existingSourceId: 'file-src-1', name: 'Cells' });
+    assert.equal(row(h, 'folder:caf\u00e9 bio').disclosure.expanded, false);
+    chooseFiles(h, [uploadedFile('Cells.pdf')]); await flush();
+    assert.equal(row(h, 'folder:caf\u00e9 bio').disclosure.expanded, true);
+    assert.equal(row(h, 'deck:d1').disclosure.expanded, true);
+    assert.ok(rowNode(h, 'deck:d1'));
+
+    // Deck settings can assign and clear a deck's folder.
+    click(h, 'Deck settings', menu(h, 'deck:d3'));
+    const settingsDlg = document.querySelector('[role=dialog]');
+    assert.equal(settingsDlg.getAttribute('aria-label'), 'Deck settings');
+    change(settingsDlg.querySelector('.fc-folder-input'), 'Caf\u00E9 Bio');
+    click(h, 'Save', settingsDlg); await flush();
+    assert.deepEqual(operationCalls(h, 'save-deck').at(-1)[1], { id: 'd3', name: 'Organic', newLimit: 20, folder: 'Caf\u00E9 Bio' });
+    assert.equal(row(h, 'folder:caf\u00e9 bio').children.map(r => r.key).includes('deck:d3'), true);
+
+    click(h, 'Deck settings', menu(h, 'deck:d3'));
+    const clearDlg = document.querySelector('[role=dialog]');
+    change(clearDlg.querySelector('.fc-folder-input'), '');
+    click(h, 'Save', clearDlg); await flush();
+    assert.deepEqual(operationCalls(h, 'save-deck').at(-1)[1], { id: 'd3', name: 'Organic', newLimit: 20, folder: null });
+    assert.equal(tree(h).props.rows.map(r => r.key).includes('deck:d3'), true);
+  } finally { h.dispose(); }
+});
+
+test('file generation confirmation sends optional folder on new uploads only, omits folder on retry, and handles 80-char accented folder names', async () => {
+  const longAccented = `${'Caf\u00E9-'.repeat(16)}`; // 80 chars
+  assert.equal(longAccented.length, 80);
+  const h = await setup();
+  try {
+    // New file upload shows folder input and sends folder when populated.
+    chooseFiles(h, [uploadedFile('Bio.pdf')]); await flush();
+    const dlg = document.querySelector('[role=dialog]');
+    const folderInput = dlg.querySelector('.fc-folder-input');
+    assert.ok(folderInput, 'new file upload renders optional folder field');
+    assert.equal(folderInput.maxLength, 80);
+    change(folderInput, longAccented);
+    click(h, 'Start', dlg); await flush();
+    const startCall = operationCalls(h, 'start-generation').at(-1)[1];
+    assert.equal(startCall.folder, longAccented);
+    assert.equal(rowNode(h, `folder:${longAccented.toLowerCase()}`).querySelector('.fc-tree-folder-label').textContent, longAccented);
+
+    // File retry confirmation omits folder input completely.
+    fileBatch(h, { status: 'partial', failedChunkIds: ['file-chunk'], chunks: [{ id: 'file-chunk', status: 'failed' }] });
+    await flush();
+    click(h, 'Retry failed…'); await flush();
+    const retryDlg = document.querySelector('[role=dialog]');
+    assert.equal(retryDlg.querySelector('.fc-folder-input'), null, 'retry confirmation must not show folder field');
+    click(h, 'Start', retryDlg); await flush();
+    const retryStart = operationCalls(h, 'start-generation').at(-1)[1];
+    assert.equal(Object.hasOwn(retryStart, 'folder'), false);
+  } finally { h.dispose(); }
 });
 
 if (process.env.FLASHCARDS_BROWSER_FIXTURE) {
