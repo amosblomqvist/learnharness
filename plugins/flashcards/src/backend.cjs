@@ -97,9 +97,11 @@ function pack(graph, ids, state) {
 
 function activate(ctx) {
   if (!ctx.workers?.register || !ctx.learning?.graph) fail('This app build does not provide the plugin capabilities required by Flashcards.');
-  const store = openStore(ctx.dataDirectory);
   const preflights = new Map(), tickets = new Map(), observers = new Map(), applicationErrors = new Map();
   let disposed = false, sourceCleanupError = null;
+  const store = openStore(ctx.dataDirectory, {
+    onReload: () => { preflights.clear(); tickets.clear(); applicationErrors.clear(); sourceCleanupError = null; },
+  });
   const alive = () => { if (disposed || ctx.signal.aborted) fail('Flashcards is disabled.'); };
   const notify = (topic = 'changed') => { if (!disposed && !ctx.signal.aborted) ctx.events.emit(topic); };
   function change(update, topic) { alive(); const result = store.change(update); notify(topic); return result; }
@@ -211,11 +213,11 @@ function activate(ctx) {
       const t = tasks.find(t => t.requestId === c.requestId);
       if (!t) {
         if (c.taskId && !b.cancelRequested) { applicationErrors.set(c.id, 'The worker record could not be read. No result has been assumed.'); continue; }
-        change(s => { const batch = s.batches.find(x => x.id === b.id), chunk = batch.chunks.find(x => x.id === c.id); chunk.status = batch.cancelRequested ? 'cancelled' : 'interrupted'; finishBatch(s, batch); }, 'batch-changed'); continue;
+        change(s => { const batch = s.batches.find(x => x.id === b.id), chunk = batch?.chunks.find(x => x.id === c.id); if (!batch || !chunk) return; chunk.status = batch.cancelRequested ? 'cancelled' : 'interrupted'; finishBatch(s, batch); }, 'batch-changed'); continue;
       }
       if (['succeeded', 'failed', 'cancelled', 'interrupted'].includes(t.status)) applyOutcome(b.id, c.id, t);
       else {
-        if (!c.taskId) change(s => { const chunk = s.batches.find(x => x.id === b.id).chunks.find(x => x.id === c.id); chunk.taskId = t.id; chunk.status = t.status; }, 'batch-changed');
+        if (!c.taskId) change(s => { const chunk = s.batches.find(x => x.id === b.id)?.chunks.find(x => x.id === c.id); if (!chunk) return; chunk.taskId = t.id; chunk.status = t.status; }, 'batch-changed');
         watch(b.id, c.id, t.id);
       }
     }
@@ -397,20 +399,33 @@ function activate(ctx) {
     deck(store.get(), source.deckId);
     return { state: view(), deckId: source.deckId };
   });
-  register('preflight-file-retry', async ({ batchId }) => {
-    const state = store.get(), batch = state.batches.find(b => b.id === batchId);
-    if (!batch || batch.kind !== 'file') fail('File generation batch not found.');
-    if (activeBatch(state)) fail('A generation batch is already active.');
+  function failedFileRanges(state, batch) {
     let ranges = batch.chunks.filter(c => ['failed', 'cancelled', 'interrupted'].includes(c.status)).map(({ start, end }) => ({ start, end }));
     // Old batch IDs cannot replay portions already accepted by a later retry.
     for (const b of state.batches.filter(b => b.sourceId === batch.sourceId)) for (const c of b.chunks.filter(c => c.status === 'applied')) {
       ranges = ranges.flatMap(r => c.end <= r.start || c.start >= r.end ? [r] : [r.start < c.start ? { start: r.start, end: c.start } : null, c.end < r.end ? { start: c.end, end: r.end } : null].filter(Boolean));
     }
-    if (!ranges.length) fail('No failed file chunks remain to retry.');
+    return ranges;
+  }
+  register('preflight-file-retry', async ({ batchId }) => {
+    const state = store.get(), batch = state.batches.find(b => b.id === batchId);
+    if (!batch || batch.kind !== 'file') fail('File generation batch not found.');
+    if (activeBatch(state)) fail('A generation batch is already active.');
+    if (!failedFileRanges(state, batch).length) fail('No failed file chunks remain to retry.');
     const source = fileSource(state, batch.sourceId), file = fileGeneration.validateFileInput({ name: source.name, markdown: store.readSource(source.id) });
     if (file.fingerprint !== source.fingerprint) fail('The saved file source changed. Retry was not started.');
     const resolved = await resolveModel(state.settings);
-    return rememberFilePlan(file, resolved, state, source, ranges, batch.id);
+    const current = store.get();
+    if (fingerprint(current.settings) !== fingerprint(state.settings)) fail('The library or model changed. Run preflight again.');
+    const currentBatch = current.batches.find(b => b.id === batchId);
+    if (!currentBatch || currentBatch.kind !== 'file') fail('File generation batch not found.');
+    if (activeBatch(current)) fail('A generation batch is already active.');
+    const ranges = failedFileRanges(current, currentBatch);
+    if (!ranges.length) fail('No failed file chunks remain to retry.');
+    const currentSource = fileSource(current, currentBatch.sourceId);
+    const currentFile = fileGeneration.validateFileInput({ name: currentSource.name, markdown: store.readSource(currentSource.id) });
+    if (currentFile.fingerprint !== currentSource.fingerprint) fail('The saved file source changed. Retry was not started.');
+    return rememberFilePlan(currentFile, resolved, current, currentSource, ranges, currentBatch.id);
   });
   register('start-generation', async ({ preflightId, requestId }) => {
     requiredText(requestId, 'Request ID');
@@ -420,6 +435,7 @@ function activate(ctx) {
     const resolved = await resolveModel(store.get().settings);
     const accepted = store.get().batches.find(b => b.requestId === requestId);
     if (accepted) { if (accepted.preflightId !== preflightId) fail('This request ID was already used for different work.'); return view(); }
+    if (!preflights.has(preflightId)) fail('The generation plan expired. Run preflight again.');
     if (plan.revision !== store.get().revision || plan.settingsHash !== fingerprint(store.get().settings) || fingerprint(plan.model) !== fingerprint(resolved.spec)) fail('The library or model changed. Run preflight again.');
     if (plan.kind === 'file') {
       const checked = fileGeneration.validateFileInput(plan.file);
@@ -450,21 +466,26 @@ function activate(ctx) {
     preflights.delete(preflightId);
     // Dispatch is backend-owned; navigation cannot stop accepted work.
     queueMicrotask(() => {
-      const chunks = store.get().batches.find(b => b.id === batchId).chunks;
-      chunks.forEach((chunk, index) => {
+      if (disposed || ctx.signal.aborted) return;
+      let batch;
+      try { batch = store.get().batches.find(b => b.id === batchId); }
+      catch { return; }
+      if (!batch) return;
+      batch.chunks.forEach((chunk, index) => {
         if (disposed || ctx.signal.aborted) return;
         try {
-          if (store.get().batches.find(b => b.id === batchId).cancelRequested) return;
+          const currentBatch = store.get().batches.find(b => b.id === batchId);
+          if (!currentBatch || currentBatch.cancelRequested) return;
           const p = plan.plans[index];
           // Leave output sizing and context fit to native Pi/provider handling.
           const task = ctx.workers.start(plan.kind === 'file' ? 'generate-file-facts-v1' : 'generate-cues-v1', { requestId: chunk.requestId, input: plan.kind === 'file' ? { ...p.input, sourceId: plan.sourceId } : p.input, prompt: p.prompt, model: plan.model, purpose: 'user', options: { timeoutMs: 120000, maxRetries: 0 } });
-          change(s => { const c = s.batches.find(b => b.id === batchId).chunks.find(c => c.id === chunk.id); c.taskId = task.id; c.status = 'queued'; }, 'batch-changed');
+          change(s => { const b = s.batches.find(x => x.id === batchId); const c = b?.chunks.find(x => x.id === chunk.id); if (!c) return; c.taskId = task.id; c.status = 'queued'; }, 'batch-changed');
           watch(batchId, chunk.id, task.id);
         } catch (error) {
           // If acceptance happened, the durable request ID is enough to recover it.
           const accepted = ctx.workers.list().find(t => t.requestId === chunk.requestId);
           if (accepted) { watch(batchId, chunk.id, accepted.id); applicationErrors.set(chunk.id, error.message); }
-          else { try { change(s => { const b = s.batches.find(b => b.id === batchId), c = b.chunks.find(c => c.id === chunk.id); c.status = 'failed'; c.error = error.message; finishBatch(s, b); }, 'batch-changed'); } catch (failure) { applicationErrors.set(chunk.id, failure.message); } }
+          else { try { change(s => { const b = s.batches.find(x => x.id === batchId), c = b?.chunks.find(x => x.id === chunk.id); if (!c) return; c.status = 'failed'; c.error = error.message; finishBatch(s, b); }, 'batch-changed'); } catch (failure) { applicationErrors.set(chunk.id, failure.message); } }
         }
       });
     });
@@ -472,7 +493,7 @@ function activate(ctx) {
   });
   register('cancel-generation', ({ batchId }) => {
     const b = store.get().batches.find(b => b.id === batchId) ?? fail('Batch not found.');
-    change(s => { const current = s.batches.find(x => x.id === b.id); current.cancelRequested = true; current.status = 'cancelling'; for (const c of current.chunks) if (c.status === 'pending') c.status = 'cancelled'; finishBatch(s, current); }, 'batch-changed');
+    change(s => { const current = s.batches.find(x => x.id === b.id); if (!current) return; current.cancelRequested = true; current.status = 'cancelling'; for (const c of current.chunks) if (c.status === 'pending') c.status = 'cancelled'; finishBatch(s, current); }, 'batch-changed');
     for (const c of b.chunks) { const t = ctx.workers.list().find(t => t.requestId === c.requestId); if (t && !['succeeded', 'failed', 'cancelled', 'interrupted'].includes(t.status)) ctx.workers.cancel(t.id); }
     reconcile(); return view();
   });
@@ -496,8 +517,9 @@ function activate(ctx) {
     return active.filter(c => scope.cueIds.includes(c.id));
   }
   function validTicket(id, mustReveal = false, now = Date.now()) {
+    const s = store.get();
     const t = tickets.get(id) ?? fail('This review expired. Load the next card.');
-    const s = store.get(), p = prop(s, t.propositionId);
+    const p = prop(s, t.propositionId);
     if (p.version !== t.version || reviewConfiguration(s.settings) !== t.settingsHash || scheduler.studyDay(now, s.settings.dayStart) !== t.day) fail('This review changed elsewhere. Load the next card.');
     if (!isLocal(p) && !graphNow().propositions.some(n => n.id === p.id)) fail('The proposition is no longer in the graph.');
     const { ids } = scopeIds(s, t.scope);

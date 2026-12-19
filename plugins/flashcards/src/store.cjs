@@ -49,37 +49,67 @@ function migrate(state) {
   return changed;
 }
 const defaults = () => ({ retention: 0.9, learningSteps: [1, 10], relearningSteps: [10], dayStart: 4, fuzz: false, chunkBudget: 4000, modelOverride: null });
-function openStore(directory) {
-  fs.mkdirSync(directory, { recursive: true });
-  const file = path.join(directory, 'flashcards.json');
-  let state;
-  try { state = JSON.parse(fs.readFileSync(file, 'utf8')); }
-  catch (error) {
-    if (error.code !== 'ENOENT') throw new Error(`Could not read Flashcards data: ${error.message}`);
-    state = { version: 1, revision: 0, settings: defaults(), decks: [], propositions: {}, reviews: [], batches: [] };
+const emptyState = () => ({ version: 1, revision: 0, settings: defaults(), decks: [], propositions: {}, reviews: [], batches: [] });
+function parseAndMigrate(file, raw) {
+  let parsed;
+  try { parsed = JSON.parse(raw); }
+  catch (error) { throw new Error(`Could not read Flashcards data: ${error.message}`); }
+  if (!parsed || typeof parsed !== 'object' || parsed.version !== 1 || !Number.isSafeInteger(parsed.revision) || !Array.isArray(parsed.decks) || !Array.isArray(parsed.reviews) || !Array.isArray(parsed.batches) || !parsed.propositions || !parsed.settings) {
+    throw new Error('Unsupported or invalid Flashcards data. No data was changed.');
   }
-  if (state.version !== 1 || !Number.isSafeInteger(state.revision) || !Array.isArray(state.decks) || !Array.isArray(state.reviews) || !Array.isArray(state.batches) || !state.propositions || !state.settings) throw new Error('Unsupported or invalid Flashcards data. No data was changed.');
-  const migrated = structuredClone(state);
+  const migrated = structuredClone(parsed);
   if (migrate(migrated)) {
     migrated.revision++;
-    atomicWrite(file, JSON.stringify(migrated));
-    state = migrated;
+    const serialized = JSON.stringify(migrated);
+    atomicWrite(file, serialized);
+    return { state: migrated, raw: serialized };
   }
+  return { state: parsed, raw };
+}
+function openStore(directory, options = {}) {
+  fs.mkdirSync(directory, { recursive: true });
+  const file = path.join(directory, 'flashcards.json');
+  const onReload = typeof options.onReload === 'function' ? options.onReload : null;
+  let state = emptyState(), lastRaw = null;
+  function syncFromDisk(initial = false) {
+    let raw;
+    try { raw = fs.readFileSync(file, 'utf8'); }
+    catch (error) {
+      if (error.code !== 'ENOENT') throw new Error(`Could not read Flashcards data: ${error.message}`);
+      if (lastRaw === null) return false;
+      state = emptyState();
+      lastRaw = null;
+      if (!initial) onReload?.();
+      return true;
+    }
+    if (!initial && raw === lastRaw) return false;
+    const loaded = parseAndMigrate(file, raw);
+    state = loaded.state;
+    lastRaw = loaded.raw;
+    if (!initial) onReload?.();
+    return true;
+  }
+  syncFromDisk(true);
   const sourceFile = id => {
     if (typeof id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new Error('Invalid file source ID.');
     return path.join(directory, 'sources', `${id}.md`);
   };
   return {
-    get: () => state,
+    get: () => { syncFromDisk(); return state; },
+    reload: () => syncFromDisk(),
     writeSource(id, markdown) { const file = sourceFile(id); fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 }); atomicWrite(file, markdown); },
     readSource(id) { return fs.readFileSync(sourceFile(id), 'utf8'); },
     removeSource(id) { try { fs.unlinkSync(sourceFile(id)); } catch (error) { if (error.code !== 'ENOENT') throw error; } },
     change(update) {
+      syncFromDisk();
       const next = structuredClone(state);
       const result = update(next);
       next.revision++;
-      atomicWrite(file, JSON.stringify(next));
+      const serialized = JSON.stringify(next);
+      fs.mkdirSync(directory, { recursive: true });
+      atomicWrite(file, serialized);
       state = next;
+      lastRaw = serialized;
       return result;
     },
   };

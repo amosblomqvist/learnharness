@@ -105,3 +105,39 @@ test("malformed/newer settings are refused without overwriting; failed atomic sa
     dispose();
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 });
+
+test("external disk changes, lower revisions, deletions, and corruption refresh settings and instructions safely", () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "lh-rich-disk-"));
+  try {
+    const file = path.join(directory, "settings.json");
+    const host = fixture(directory); const dispose = host.activate();
+    host.call("set-family", { family: "chemicalStructures", enabled: true });
+    host.call("set-family", { family: "musicalNotation", enabled: true });
+    assert.equal(host.instructions.size, 2);
+
+    // External replacement with a lower revision updates get-settings and re-registers instructions.
+    const synced = { ...DEFAULT_SETTINGS, revision: 1, technicalDiagrams: true };
+    fs.writeFileSync(file, JSON.stringify(synced) + "\n");
+    assert.deepEqual(host.call("get-settings"), synced);
+    assert.deepEqual([...host.instructions].map(item => item.text), [INSTRUCTIONS.technicalDiagrams]);
+
+    // Subsequent set-family merges on top of externally updated settings without clobbering.
+    const sameRev = { ...DEFAULT_SETTINGS, revision: 1, musicalNotation: true };
+    fs.writeFileSync(file, JSON.stringify(sameRev) + "\n");
+    const merged = parseSettings(host.call("set-family", { family: "technicalDiagrams", enabled: true }));
+    assert.deepEqual(merged, { ...DEFAULT_SETTINGS, revision: 2, musicalNotation: true, technicalDiagrams: true });
+    assert.deepEqual([...host.instructions].map(item => item.text).sort(), [INSTRUCTIONS.musicalNotation, INSTRUCTIONS.technicalDiagrams].sort());
+
+    // External deletion resets to defaults and clears instructions.
+    fs.unlinkSync(file);
+    assert.deepEqual(host.call("get-settings"), DEFAULT_SETTINGS);
+    assert.equal(host.instructions.size, 0);
+
+    // External malformed JSON fails closed without overwriting disk.
+    fs.writeFileSync(file, "{broken");
+    assert.throws(() => host.call("get-settings"));
+    assert.throws(() => host.call("set-family", { family: "chemicalStructures", enabled: true }));
+    assert.equal(fs.readFileSync(file, "utf8"), "{broken");
+    dispose();
+  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+});

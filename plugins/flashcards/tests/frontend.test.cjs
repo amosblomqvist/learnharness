@@ -1339,6 +1339,73 @@ test('activation reports missing public host capabilities clearly', async () => 
   }
 });
 
+test('resync adopts lower or equal synced revisions while in-flight reads overtaken by a newer mutation still stay dropped', async () => {
+  const h = await setup();
+  try {
+    h.state.revision = 5; h.notify(); await flush();
+    // Clean resync with a lower revision (e.g. synced from another device) updates the view.
+    h.state.revision = 2;
+    h.state.decks = [{ id: 'synced', name: 'Synced deck', propositionIds: [], newLimit: 20, newToday: 0, due: 0 }];
+    h.state.propositions = [];
+    h.resync(); await flush();
+    assert.ok(h.app.textContent.includes('Synced deck'));
+    assert.equal(h.app.textContent.includes('Notes'), false);
+
+    // An in-flight get-state overtaken by a direct mutation cannot roll back the mutation.
+    h.mountSettings(); await flush();
+    const pendingRead = deferred();
+    h.overrides['get-state'] = () => pendingRead.promise;
+    h.resync();
+    const rows = h.handles.find(handle => handle.kind === 'rows');
+    await rows.props.rows.find(row => row.key === 'retention').onChange(95);
+    assert.equal(rows.props.rows.find(row => row.key === 'retention').value, 95);
+    pendingRead.resolve({ ...structuredClone(h.state), revision: 1, settings: { ...h.state.settings, retention: .8 } });
+    await flush();
+    assert.equal(rows.props.rows.find(row => row.key === 'retention').value, 95);
+
+    // Resync while unmounted clears stale cached snapshot so remounting adopts lower synced revision.
+    delete h.overrides['get-state'];
+    h.unmount(); h.unmountSettings();
+    h.state.revision = 1;
+    h.state.decks = [{ id: 'after-unmount', name: 'After unmount deck', propositionIds: [], newLimit: 20, newToday: 0, due: 0 }];
+    h.resync();
+    h.mount(); await flush();
+    assert.ok(h.app.textContent.includes('After unmount deck'));
+    assert.equal(h.app.textContent.includes('Synced deck'), false);
+
+    // A second resync arriving while an earlier resync is in flight still runs authoritatively.
+    const firstResync = deferred();
+    let reads = 0;
+    h.overrides['get-state'] = () => {
+      reads++;
+      if (reads === 1) return firstResync.promise;
+      return Promise.resolve({ ...structuredClone(h.state), revision: 0, decks: [{ id: 'second-resync', name: 'Second resync deck', propositionIds: [], newLimit: 20, newToday: 0, due: 0 }] });
+    };
+    h.resync();
+    h.resync();
+    firstResync.resolve({ ...structuredClone(h.state), revision: 3, decks: [{ id: 'first-resync', name: 'First resync deck', propositionIds: [], newLimit: 20, newToday: 0, due: 0 }] });
+    await flush();
+    assert.ok(h.app.textContent.includes('Second resync deck'));
+
+    // A failing resync reports once without spinning get-state in an infinite loop, and a later resync recovers.
+    let failedReads = 0;
+    h.overrides['get-state'] = () => {
+      failedReads++;
+      return Promise.reject(new Error('corrupt flashcards.json'));
+    };
+    h.resync();
+    await flush();
+    assert.equal(failedReads, 1);
+    assert.ok(h.app.textContent.includes('corrupt flashcards.json'));
+    delete h.overrides['get-state'];
+    h.state.revision = 0;
+    h.state.decks = [{ id: 'recovered', name: 'Recovered deck', propositionIds: [], newLimit: 20, newToday: 0, due: 0 }];
+    h.resync();
+    await flush();
+    assert.ok(h.app.textContent.includes('Recovered deck'));
+  } finally { h.dispose(); }
+});
+
 if (process.env.FLASHCARDS_BROWSER_FIXTURE) {
   const html = '<!doctype html><html><head><meta charset="utf-8"><style>' + fs.readFileSync(path.join(__dirname, '../src/styles.css'), 'utf8') + '</style></head><body><script type="module">' + source + '\nwindow.h = (' + fixture.toString() + ')(document); activate(window.h.ctx); window.h.mount();</script></body></html>';
   fs.writeFileSync(process.env.FLASHCARDS_BROWSER_FIXTURE, html);
