@@ -28,11 +28,14 @@
  * adapter's. Reads are strict against the contracts.ts shapes (the 2026-09-02
  * graph redesign): corrupt lines are skipped, never guessed at — the ledgers
  * are the source of truth and everything else is derived (core/graph.ts,
- * which takes this port as a parameter). Same idioms as src/store/chats.ts:
- * sync fs, no framework.
+ * which takes this port as a parameter). A missing ledger (ENOENT) is empty;
+ * any other read error throws, so a rewrite cannot persist that failure as
+ * an empty file. sources.json that exists but cannot be read or parsed
+ * throws the same way (a missing file is still {}). Same idioms as
+ * src/store/chats.ts: sync fs, no framework.
  */
 
-import * as fs from "node:fs";
+import fs from "node:fs"; // default import: fault-injection tests patch this object; a namespace import would not see it
 import * as path from "node:path";
 import { LEDGER_FILES, POSITIONS_FILE, SOURCES_FILE } from "../../config.ts";
 import { assertGraphFormat, ensureGraphFormat } from "./graph-format.ts";
@@ -61,8 +64,13 @@ function readRawLines(file: string): unknown[] {
 	let raw: string;
 	try {
 		raw = fs.readFileSync(file, "utf-8");
-	} catch {
-		return []; // no ledger yet — nothing has ever been emitted
+	} catch (error) {
+		// ENOENT is an empty ledger (nothing has been emitted). Any other
+		// read error must throw: delete-nodes rewrites whatever these
+		// arrays are, and [] would replace the ledger with an empty file
+		// (EBUSY, EPERM, EMFILE, EIO, ...).
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+		throw error;
 	}
 	const out: unknown[] = [];
 	for (const line of raw.split("\n")) {
@@ -266,27 +274,54 @@ function writePositionMap(positions: Record<string, Position>): void {
 const isPosition = (v: unknown): v is Position =>
 	isRecord(v) && typeof v.x === "number" && Number.isFinite(v.x) && typeof v.y === "number" && Number.isFinite(v.y);
 
+/** ENOENT is a missing sources.json only when the path really is absent.
+ *  A dangling symlink exists but reads as ENOENT; that must throw, not
+ *  look like {}. Same walk as auth.json (auth.ts authFileIsAbsent). */
+function sourcesFileIsAbsent(): boolean {
+	let candidate = SOURCES_FILE;
+	for (;;) {
+		try {
+			fs.lstatSync(/* turbopackIgnore: true */ candidate);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") return false;
+			const parent = path.dirname(candidate);
+			if (parent === candidate) return false;
+			candidate = parent;
+			continue;
+		}
+		if (candidate === SOURCES_FILE) return false;
+		try {
+			if (!fs.statSync(/* turbopackIgnore: true */ candidate).isDirectory()) return false;
+			fs.accessSync(/* turbopackIgnore: true */ candidate, fs.constants.R_OK | fs.constants.X_OK);
+			return true;
+		} catch {
+			return false;
+		}
+	}
+}
+
 /** sources.json — { id: NotesSource }. Read-modify-write, NOT append-only:
- *  the usage log lives inside the record (like a chat's JSON file). */
+ *  the usage log lives inside the record (like a chat's JSON file).
+ *  A missing file is {}. A file that exists but cannot be read or parsed
+ *  throws, so upsert/delete/usage never replace it with a one-source map. */
 function readSourceMap(): Record<string, NotesSource> {
 	assertGraphFormat(); // honest refusal on a newer-stamped data dir
 	let raw: string;
 	try {
 		raw = fs.readFileSync(SOURCES_FILE, "utf-8");
-	} catch {
-		return {};
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT" && sourcesFileIsAbsent()) return {};
+		throw error;
 	}
-	try {
-		const parsed: unknown = JSON.parse(raw);
-		if (!isRecord(parsed)) return {};
-		const out: Record<string, NotesSource> = {};
-		for (const [id, value] of Object.entries(parsed)) {
-			if (isNotesSource(value)) out[id] = value;
-		}
-		return out;
-	} catch {
-		return {};
+	const parsed: unknown = JSON.parse(raw);
+	// An array is not a source map. Treating a non-object as {} would let
+	// the next upsert replace the file with one source.
+	if (!isRecord(parsed) || Array.isArray(parsed)) throw new Error("sources.json must be a JSON object");
+	const out: Record<string, NotesSource> = {};
+	for (const [id, value] of Object.entries(parsed)) {
+		if (isNotesSource(value)) out[id] = value;
 	}
+	return out;
 }
 
 function writeSourceMap(map: Record<string, NotesSource>): void {

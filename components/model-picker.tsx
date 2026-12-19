@@ -24,6 +24,29 @@ export function catalogLimits(catalog: Pick<ModelCatalogResponse, "models">): Ma
 	return new Map(catalog.models.flatMap((m) => m.contextWindow === null ? [] : [[`${m.provider}:${m.id}`, m.contextWindow] as const]));
 }
 
+/** Draft strong-slot writes replace the whole models section. Only an OK
+ *  settings envelope may be composed. A body with no settings field, a
+ *  non-OK response, or a still-running read has not shown the cheap and
+ *  vision slots. `settings: null` (first boot) and a settings object with
+ *  no models section are empty: there are no siblings to keep. */
+function modelsFromSettingsResponse(body: unknown): ModelsSettings {
+	if (typeof body !== "object" || body === null || Array.isArray(body) || !Object.hasOwn(body, "settings")) {
+		throw new Error("settings read missing settings");
+	}
+	const settings = (body as { settings: unknown }).settings;
+	if (settings === null) return {};
+	if (typeof settings !== "object" || Array.isArray(settings)) throw new Error("settings read malformed");
+	const models = (settings as { models?: unknown }).models;
+	if (models === undefined || models === null) return {};
+	if (typeof models !== "object" || Array.isArray(models)) throw new Error("settings read malformed");
+	return models as ModelsSettings;
+}
+
+type ModelsRead =
+	| { status: "pending" }
+	| { status: "error" }
+	| { status: "ready"; models: ModelsSettings };
+
 /**
  * THE CONVERSATION MODEL CONTROL — dual-bound (owner, per-session models,
  * 2026-09-28). WITH a chatId (the in-session stats bar): the pills bind
@@ -37,18 +60,24 @@ export function catalogLimits(catalog: Pick<ModelCatalogResponse, "models">): Ma
  * bind the STRONG SLOT (reads the raw models section, GET /api/settings;
  * writes PUT /api/settings/models via composeSlotModel — the same seam
  * the settings Agent section and the SetupDialog write): picking there IS
- * changing the new-session default. Unpicked reads "—" (the
- * no-factory-fallback language: the UI never presents a default model).
+ * changing the new-session default. The write waits until this control's
+ * settings read has succeeded, so a pick cannot replace cheap and vision
+ * with a strong-only section. Unpicked reads "—" (the no-factory-fallback
+ * language: the UI never presents a default model).
  */
 export function ModelControl({ chatId, onModelChange }: { chatId?: string; onModelChange?: (model: string | undefined) => void }) {
 	const { catalog, refresh } = useModelCatalog();
-	const [models, setModels] = useState<ModelsSettings | undefined>();
+	const [modelsRead, setModelsRead] = useState<ModelsRead>({ status: "pending" });
+	// Pending and failed reads stay unset. Draft compose and the legacy
+	// session fallback both require a models object this control loaded.
+	const models = modelsRead.status === "ready" ? modelsRead.models : undefined;
 	// A successful read with no settings is a legacy session; undefined
 	// means no session record is known yet, not permission to inherit Strong.
 	const [session, setSession] = useState<{ settings?: ChatSettings }>();
 	const [open, setOpen] = useState<"model" | "thinking" | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const containerRef = useRef<HTMLDivElement>(null);
+	const settingsGeneration = useRef(0);
 	const interactions = useInteractionLayers();
 
 	// The record read — BOTH mount and the cross-surface signal land
@@ -59,6 +88,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	// unstamped session — exactly what the engine resolves); draft mode
 	// reads the models section alone.
 	const readRecord = useCallback(() => {
+		const generation = ++settingsGeneration.current;
 		if (chatId) {
 			fetch(`/api/chats/${chatId}`)
 				.then((r) => { if (!r.ok) throw new Error(`session read failed: ${r.status}`); return r.json() as Promise<{ settings?: ChatSettings }>; })
@@ -68,12 +98,21 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 				});
 		}
 		fetch("/api/settings")
-			.then((r) => r.json() as Promise<{ settings: { models?: ModelsSettings } | null }>)
-			.then((body) => setModels(body.settings?.models ?? undefined))
+			.then(async (response) => {
+				if (!response.ok) throw new Error(`settings read failed: ${response.status}`);
+				return modelsFromSettingsResponse(await response.json());
+			})
+			.then((loaded) => {
+				if (generation !== settingsGeneration.current) return;
+				setModelsRead({ status: "ready", models: loaded });
+			})
 			.catch(() => {
-				/* the record fetch failing leaves the control read-only
-				   ("—" triggers, closed menus) — same posture as a
-				   catalog failure */
+				if (generation !== settingsGeneration.current) return;
+				// Not an empty section. Drop whatever we had loaded so a
+				// draft pick cannot compose strong alone over siblings we
+				// no longer know, and leave that menu closed.
+				setModelsRead({ status: "error" });
+				if (!chatId) setOpen(null);
 			});
 	}, [chatId]);
 
@@ -162,7 +201,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 				const stored = (
 					(await res.json().catch(() => null)) as { settings?: UserSettings } | null
 				)?.settings?.models;
-				setModels(stored ?? next);
+				setModelsRead({ status: "ready", models: stored ?? next });
 				setOpen(null);
 				notifySettingsSaved("models");
 			} catch {
@@ -204,17 +243,20 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	// One apply seam over both write paths: a pick names provider + id +
 	// level; chat mode writes the session's own record (any pick pins it),
 	// draft mode composes the strong slot (siblings preserved,
-	// replace-whole-section discipline).
+	// replace-whole-section discipline). Draft compose waits for a
+	// successful read: composeSlotModel(undefined) keeps only strong, and
+	// the PUT replaces the whole section.
 	const apply = useCallback(
 		(provider: string, id: string, level: ThinkingLevel | undefined) => {
 			if (chatId) {
 				void saveChat({ model: { provider, id }, thinkingLevel: level });
-			} else {
-				// composeSlotModel's empty-string convention: no level = unset.
-				void save(composeSlotModel(models, "strong", provider, id, level ?? ""));
+				return;
 			}
+			if (modelsRead.status !== "ready") return;
+			// composeSlotModel's empty-string convention: no level = unset.
+			void save(composeSlotModel(modelsRead.models, "strong", provider, id, level ?? ""));
 		},
-		[chatId, models, save, saveChat],
+		[chatId, modelsRead, save, saveChat],
 	);
 
 	// Shortcut seams (keyboard wave A): ⌘K opens the model menu (the
@@ -224,17 +266,23 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	useEffect(() => {
 		const onOpenPicker = () => {
 			if (!isInputShortcutScopeEligible(containerRef.current, interactions)) return;
+			// A failed settings read stays closed. Opening before the read
+			// finishes does not write; the pick itself is what would.
+			if (!chatId && modelsRead.status === "error") return;
 			setOpen("model");
 			setError(null);
 			refresh(); // mid-session key changes widen the menu (cache fix)
 		};
 		window.addEventListener("lh:kbd-open-model-picker", onOpenPicker);
 		return () => window.removeEventListener("lh:kbd-open-model-picker", onOpenPicker);
-	}, [refresh, interactions]);
+	}, [refresh, interactions, chatId, modelsRead.status]);
 
 	useEffect(() => {
 		const onCycleThinking = () => {
 			if (!isInputShortcutScopeEligible(containerRef.current, interactions)) return;
+			// Cycling is a write. Draft mode must not compose the strong
+			// slot until this control has loaded the models section.
+			if (!chatId && modelsRead.status !== "ready") return;
 			if (levels.length === 0) return;
 			const idx = effectiveLevel === undefined ? -1 : levels.indexOf(effectiveLevel);
 			const next = levels[(idx + 1) % levels.length];
@@ -243,7 +291,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 		};
 		window.addEventListener("lh:kbd-cycle-thinking", onCycleThinking);
 		return () => window.removeEventListener("lh:kbd-cycle-thinking", onCycleThinking);
-	}, [levels, effectiveLevel, effectiveProvider, effectiveId, apply, interactions]);
+	}, [levels, effectiveLevel, effectiveProvider, effectiveId, apply, interactions, chatId, modelsRead.status]);
 
 	// Selecting a model (click and Enter share one path): keep the
 	// thinking level only when the new model supports it — otherwise
@@ -265,6 +313,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	// path above): the cached list shows instantly, the fresh federation
 	// swaps in when it lands.
 	const openMenu = (kind: "model" | "thinking") => {
+		if (!chatId && modelsRead.status === "error") return;
 		setOpen((o) => (o === kind ? null : kind));
 		setError(null);
 		if (kind === "model") refresh();
