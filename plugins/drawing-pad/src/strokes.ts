@@ -2,13 +2,43 @@
  * See THIRD-PARTY.md. Coordinates and pressure remain in unrestricted world space. */
 export interface Point { x: number; y: number; pressure: number }
 /** A "clear" entry has no points: it hides everything before it, and Undo removes it. */
-export interface Stroke { tool: "pen" | "eraser" | "clear"; points: Point[] }
-export type Tool = "pen" | "eraser" | "hand";
+export interface Stroke { tool: "pen" | "arrow" | "eraser" | "clear"; points: Point[] }
+export type Tool = "pen" | "arrow" | "eraser" | "hand";
+export function isInkStroke(stroke: Stroke): boolean { return stroke.tool === "pen" || stroke.tool === "arrow"; }
 /** True when the history's newest entry is a Clear. */
 export function endsInClear(history: readonly Stroke[]): boolean { return history.at(-1)?.tool === "clear"; }
 
 export function strokeWidth(a: Point, b: Point): number {
   return 1.5 + 3 * (a.pressure + b.pressure) / 2;
+}
+/** Two arrowhead wing tips at +/-pi/6 from the tip `b`, or undefined for degenerate/non-finite segments. */
+export function arrowHeadPoints(a: Point, b: Point): [Point, Point] | undefined {
+  if (!Number.isFinite(a.x) || !Number.isFinite(a.y) || !Number.isFinite(a.pressure) ||
+    !Number.isFinite(b.x) || !Number.isFinite(b.y) || !Number.isFinite(b.pressure)) return undefined;
+  const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy);
+  if (!Number.isFinite(len) || len < 1e-3) return undefined;
+  const headLen = Math.min(Math.max(10, strokeWidth(a, b) * 4), len * 0.45);
+  const angle = Math.atan2(dy, dx), spread = Math.PI / 6;
+  return [
+    { x: b.x - headLen * Math.cos(angle - spread), y: b.y - headLen * Math.sin(angle - spread), pressure: b.pressure },
+    { x: b.x - headLen * Math.cos(angle + spread), y: b.y - headLen * Math.sin(angle + spread), pressure: b.pressure },
+  ];
+}
+/** Single geometry source for painting, bounds, and eraser hit-testing. */
+export function strokeSegments(stroke: Stroke): [Point, Point][] {
+  if (!stroke.points.length) return [];
+  if (stroke.tool === "arrow") {
+    const a = stroke.points[0]!;
+    if (stroke.points.length === 1) return [[a, a]];
+    const b = stroke.points.at(-1)!;
+    const segments: [Point, Point][] = [[a, b]];
+    const wings = arrowHeadPoints(a, b);
+    if (wings) segments.push([b, wings[0]], [b, wings[1]]);
+    return segments;
+  }
+  const segments: [Point, Point][] = [];
+  for (let i = 0; i < stroke.points.length; i++) segments.push([stroke.points[Math.max(0, i - 1)]!, stroke.points[i]!]);
+  return segments;
 }
 function pointSegmentDistanceSquared(point: Point, a: Point, b: Point): number {
   const dx = b.x - a.x, dy = b.y - a.y;
@@ -34,8 +64,7 @@ export interface StrokeBounds { left: number; top: number; right: number; bottom
 const bounds = new WeakMap<Stroke, StrokeBounds>();
 function measure(stroke: Stroke): StrokeBounds {
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
-  for (let i = 0; i < stroke.points.length; i++) {
-    const a = stroke.points[Math.max(0, i - 1)]!, b = stroke.points[i]!;
+  for (const [a, b] of strokeSegments(stroke)) {
     const radius = strokeWidth(a, b) / 2;
     left = Math.min(left, a.x - radius, b.x - radius); top = Math.min(top, a.y - radius, b.y - radius);
     right = Math.max(right, a.x + radius, b.x + radius); bottom = Math.max(bottom, a.y + radius, b.y + radius);
@@ -66,8 +95,7 @@ function eraserBounds(eraser: Stroke): StrokeBounds {
 const CONTACT = 12 + 1e-6;
 function touchesStroke(stroke: Stroke, eraser: Stroke, pen: StrokeBounds, erase: StrokeBounds): boolean {
   if (pen.left - CONTACT > erase.right || pen.right + CONTACT < erase.left || pen.top - CONTACT > erase.bottom || pen.bottom + CONTACT < erase.top) return false;
-  for (let i = 0; i < stroke.points.length; i++) {
-    const a = stroke.points[Math.max(0, i - 1)]!, b = stroke.points[i]!;
+  for (const [a, b] of strokeSegments(stroke)) {
     const radius = 12 + strokeWidth(a, b) / 2;
     for (let j = 0; j < eraser.points.length; j++) {
       const c = eraser.points[Math.max(0, j - 1)]!, d = eraser.points[j]!;
@@ -98,13 +126,13 @@ export function visibleStrokes(history: readonly Stroke[]): readonly Stroke[] {
   if (!visible) {
     if (extendsLast(history)) {
       const stroke = history.at(-1)!;
-      visible = stroke.tool === "clear" ? [] : stroke.tool === "pen" ? stroke.points.length ? [...last!.visible, stroke] : last!.visible : erase(last!.visible, stroke);
+      visible = stroke.tool === "clear" ? [] : isInkStroke(stroke) ? stroke.points.length ? [...last!.visible, stroke] : last!.visible : erase(last!.visible, stroke);
     } else {
       // Both arrays `erase` can return here are owned by this loop.
       let replay: Stroke[] = [];
       for (const stroke of history) {
         if (stroke.tool === "clear") replay = [];
-        else if (stroke.tool === "pen" && stroke.points.length) replay.push(stroke);
+        else if (isInkStroke(stroke) && stroke.points.length) replay.push(stroke);
         else if (stroke.tool === "eraser") replay = erase(replay, stroke) as Stroke[];
       }
       visible = replay;
@@ -149,7 +177,7 @@ export function paintSegment(context: CanvasRenderingContext2D, a: Point, b: Poi
   }
 }
 export function paintStroke(context: CanvasRenderingContext2D, stroke: Stroke, color: string): void {
-  stroke.points.forEach((point, i) => paintSegment(context, stroke.points[Math.max(0, i - 1)]!, point, color));
+  for (const [a, b] of strokeSegments(stroke)) paintSegment(context, a, b, color);
 }
 /** Full repaint of already-resolved visible strokes. Leaves the world
  * transform set, so later segments can be painted on top incrementally. */

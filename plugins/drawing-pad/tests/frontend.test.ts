@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { activate } from "../src/main.ts";
+import { occurrenceKey } from "../src/poses.ts";
 import type { SessionSheet, Sheets } from "../src/state.ts";
 import type { Stroke } from "../src/strokes.ts";
 import { appPalette } from "../src/theme.ts";
@@ -114,10 +115,10 @@ const project = fileURLToPath(new URL("../", import.meta.url));
 const refreshBundle = await build({ stdin: { contents: `export {activate} from ${JSON.stringify(path.join(project, "src/main.ts"))};`,
   resolveDir: project, loader: "ts" }, bundle: true, write: false, platform: "node", format: "esm",
   plugins: [{ name: "controlled-mount-and-export", setup(builder) {
-    builder.onLoad({ filter: /\/src\/capture\.ts$/ }, () => ({ loader: "js", contents: `
+    builder.onLoad({ filter: /[\\/]src[\\/]capture\.ts$/ }, () => ({ loader: "js", contents: `
       export const exportSheet=async()=>({type:'image',mimeType:'image/png',data:'controlled-png'});
       export const captureBackground=async()=>{throw new Error('not used');};` }));
-    builder.onLoad({ filter: /\/src\/sheet\.ts$/ }, () => ({ loader: "js", contents: `
+    builder.onLoad({ filter: /[\\/]src[\\/]sheet\.ts$/ }, () => ({ loader: "js", contents: `
       export const mountSheet=(_container,_ctx,sheets,state)=>{Object.assign(globalThis.__drawingRefreshProbe,{sheets,state});
         return {flush(){},dispose(){},canUseEditingShortcuts(){return false},canUndo(){return false},undo(){},togglePenEraser(){},selectHand(){}};};` }));
   } }] });
@@ -153,6 +154,7 @@ async function refreshFixture(kind: "teaching" | "practice") {
   create();
   const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
   return { sheets, state, actions, off, create,
+    hasPendingInput: (target: Record<string, unknown> = { sessionId: "s", type: "text" }) => interceptor.hasPendingInput?.(target as never) ?? false,
     pairs() { assert.equal(refreshes.actions, refreshes.submissions, "refreshActions and refreshSubmissions stay paired"); return refreshes.actions; },
     reset() { refreshes.actions = 0; refreshes.submissions = 0; },
     draw(x: number): Stroke { const stroke: Stroke = { tool: "pen", points: [{ x, y: 10, pressure: .5 }, { x: x + 5, y: 12, pressure: .5 }] };
@@ -196,5 +198,40 @@ it("practice: a silently backfilled pose reaches the host with the next stroke",
     f.reset(); f.draw(20); assert.equal(f.pairs(), 0);
     f.setPoses(["pose1", "pose2"]); await f.event("turn-settled"); assert.equal(f.state.seenPoses.size, 2); assert.equal(f.pairs(), 0, "backfill alone publishes nothing");
     f.draw(40); assert.equal(f.pairs(), 1, "the next stroke carries the new pose to the host");
+  } finally { f.off(); }
+});
+it("practice: toggleBlank and mixed Clear/Undo keep host refresh and hasPendingInput aligned", async () => {
+  const f = await refreshFixture("practice");
+  try {
+    const occurrence = { messageId: "m1", contentIndex: 0, toolCallId: "p1", toolName: "problem" };
+    const poseKey = occurrenceKey(occurrence);
+    const thinkingTarget = { sessionId: "s", type: "thinking", problem: { occurrence } };
+    f.sheets.observePoses(f.state, [poseKey], true);
+    f.setPoses([poseKey]);
+    f.sheets.create(f.state, { background: "data:image/png;base64,ref", backgroundColor: "#141414", width: 400, height: 200, pixelRatio: 1, palette: appPalette().key });
+    const freehand: Stroke = { tool: "pen", points: [{ x: 0, y: 10, pressure: .5 }, { x: 20, y: 12, pressure: .5 }] };
+    const arr: Stroke = { tool: "arrow", points: [{ x: 0, y: 40, pressure: .5 }, { x: 60, y: 40, pressure: .5 }] };
+    f.sheets.update(f.state, [freehand, arr]);
+    assert.equal(f.hasPendingInput(thinkingTarget), true);
+    await f.send();
+    assert.equal(f.hasPendingInput(thinkingTarget), false);
+    f.reset();
+    f.sheets.toggleBlank(f.state);
+    assert.equal(f.pairs(), 1, "toggling Blank flips pending and refreshes host");
+    assert.equal(f.hasPendingInput(thinkingTarget), true);
+    assert.equal(f.actions.get("draw")!.name, "Draw (unsent)");
+    f.reset();
+    f.sheets.toggleBlank(f.state);
+    assert.equal(f.pairs(), 1, "toggling Blank back restores sent state");
+    assert.equal(f.hasPendingInput(thinkingTarget), false);
+    f.sheets.clear(f.state);
+    assert.equal(f.hasPendingInput(thinkingTarget), false);
+    f.sheets.undo(f.state);
+    assert.equal(f.hasPendingInput(thinkingTarget), false, "undoing Clear back to sent state stays non-pending");
+    f.sheets.update(f.state, [...f.state.draft!.strokes, { tool: "pen", points: [{ x: 10, y: 80, pressure: .5 }, { x: 90, y: 80, pressure: .5 }] }]);
+    f.sheets.clear(f.state);
+    assert.equal(f.hasPendingInput(thinkingTarget), false);
+    f.sheets.undo(f.state);
+    assert.equal(f.hasPendingInput(thinkingTarget), true, "undoing Clear with unsent mixed ink restores hasPendingInput");
   } finally { f.off(); }
 });

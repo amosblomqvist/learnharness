@@ -4,10 +4,19 @@
 }
 .drawing-pad-tools {
   position: absolute; top: 0; left: 0; z-index: 1;
-  display: flex; width: max-content; max-width: calc(100% - 52px); gap: 6px; align-items: center;
-  min-height: 48px; padding: 8px 12px; overflow-x: auto; pointer-events: none;
+  display: flex; flex-wrap: wrap; align-content: flex-start; width: max-content; max-width: calc(100% - 52px); gap: 6px; align-items: center;
+  min-height: 48px; padding: 8px 12px; pointer-events: none;
 }
 .drawing-pad-tools > span { flex: 0 0 auto; pointer-events: auto; }
+.drawing-pad-tools > span[hidden] { display: none; }
+.drawing-pad-tools button { transition: none; }
+.drawing-pad-tools button:not(:disabled):active { transform: scale(0.97); }
+@media (hover: hover) {
+  .drawing-pad-tools button:not(:disabled):hover { filter: brightness(1.06); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .drawing-pad-tools button:not(:disabled):active { transform: none; }
+}
 /* Keep the opacity of each edit button that was enabled before the gesture. */
 .drawing-pad-tools[data-undo-gesture-lock] > [data-tool="Undo"] button:disabled,
 .drawing-pad-tools[data-clear-gesture-lock] > [data-tool="Clear"] button:disabled { opacity: 1; }
