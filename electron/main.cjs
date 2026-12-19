@@ -172,6 +172,16 @@ process.on("uncaughtException", (err) => {
 	}
 });
 
+// A stdout whose reader has gone reports EPIPE as an 'error' EVENT, not a
+// throw, so log()'s try/catch never sees it. Unhandled, it reached the
+// handler above, whose log() wrote to stdout again: an endless loop that
+// filled the disk with main.log (#1512). After stdout's first error, log()
+// writes to main.log only.
+let stdoutBroken = false;
+process.stdout?.on("error", () => {
+	stdoutBroken = true;
+});
+
 /** A free TCP port (listen(0) → the kernel assigns one). The close→spawn
  *  race is theoretical; localhost ports are rarely contended, and a failed
  *  spawn surfaces in the health check with the child's stderr in the log. */
@@ -199,10 +209,12 @@ function log(line) {
 	// app launched with a consumer-owned pipe (a launcher that exits, a
 	// piped run) must not die on its next log line when the pipe breaks.
 	// The file below stays the durable channel.
-	try {
-		console.log(`[lh ${stamp}] ${line}`);
-	} catch {
-		/* stdout gone — userData/logs/main.log still carries it */
+	if (!stdoutBroken) {
+		try {
+			console.log(`[lh ${stamp}] ${line}`);
+		} catch {
+			/* stdout gone — userData/logs/main.log still carries it */
+		}
 	}
 	// Belt and braces: also append to userData/logs so a misbehaving child
 	// can be diagnosed after the window is gone. Best effort only.
