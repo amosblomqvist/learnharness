@@ -92,14 +92,16 @@ function historyViewportAnchor(column: Element | null, scroller: HTMLElement | n
 	return first;
 }
 
-function temporaryLayoutStyle(element: HTMLElement, name: string, value: string): () => void {
-	const previous = element.style.getPropertyValue(name);
-	const priority = typeof element.style.getPropertyPriority === "function" ? element.style.getPropertyPriority(name) : "";
-	element.style.setProperty(name, value);
+/** These layout-only changes don't alter searchable text. Dedicated markers
+ * keep them separate from real style changes observed by Session Find. */
+function markPrependLayout(element: Element, mode: "anchor" | "measure"): () => void {
+	const name = "data-history-prepend";
+	const previous = element.getAttribute(name);
+	element.setAttribute(name, mode);
 	return () => {
-		if (element.style.getPropertyValue(name) !== value) return;
-		if (previous) element.style.setProperty(name, previous, priority);
-		else element.style.removeProperty(name);
+		if (element.getAttribute(name) !== mode) return;
+		if (previous === null) element.removeAttribute(name);
+		else element.setAttribute(name, previous);
 	};
 }
 
@@ -110,7 +112,7 @@ function pinHistoryPrefix(column: Element | null, retainedFirst: Element | null)
 	if (column && retainedFirst?.parentElement === column) {
 		for (let row = column.firstElementChild; row && row !== retainedFirst; row = row.nextElementSibling) {
 			if (row instanceof HTMLElement && row.hasAttribute("data-older-transcript-row")) {
-				release.push(temporaryLayoutStyle(row, "content-visibility", "visible"));
+				release.push(markPrependLayout(row, "measure"));
 			}
 		}
 	}
@@ -222,7 +224,7 @@ export function useHistoryViewport({
 		releaseLayout();
 		// Native anchoring and our explicit offset must not both apply
 		// the same prepend delta.
-		if (anchor && scroller) layoutLease.current = temporaryLayoutStyle(scroller, "overflow-anchor", "none");
+		if (anchor && scroller) layoutLease.current = markPrependLayout(scroller, "anchor");
 		pending.current = {
 			from,
 			anchor,

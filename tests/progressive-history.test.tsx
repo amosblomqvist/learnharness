@@ -9,6 +9,7 @@ import { parseHTML } from "linkedom";
 import type { Root } from "react-dom/client";
 import type { StickToBottomContext } from "use-stick-to-bottom";
 import { FILL_BATCH_PARTS, INITIAL_RECENT_PARTS, historyWindow, initialRenderFrom, nextRenderFrom, useHistoryViewport, useProgressiveHistory } from "../components/progressive-history.ts";
+import { createSessionFindIndex } from "../components/session-find-dom.ts";
 import { useCitationSourceReveal } from "../components/citation-source.ts";
 import { historyTargetIndex } from "../components/session-navigation.tsx";
 import { firstSourceTextParts, messageAnchorId, type LhViewMessage, type TutorCitation } from "../src/core/index.ts";
@@ -141,6 +142,56 @@ describe("progressive history", () => {
 		await scroll(0);
 		assert.equal(state.renderFrom, 0);
 		assert.equal(releases, 2);
+	});
+
+
+	it("keeps retained Find ranges while measuring a prepend, but invalidates real visibility changes", async () => {
+		let commit!: () => void;
+		function FindProbe() {
+			state = useProgressiveHistory(sampleHistory());
+			const button = useRef<HTMLButtonElement>(null);
+			const context = useRef<StickToBottomContext>(scrollContext);
+			viewport = useHistoryViewport({ scrollElement: host, scrollContext: context, loadButton: button,
+				renderFrom: state.renderFrom, prepend: () => { commit = state.loadOlder; } });
+			return <div data-session-find-root="" data-session-find-transcript="">
+				<button ref={button} data-session-find-exclude="">Load earlier</button>
+				{sampleHistory().slice(state.renderFrom).map(m => <div key={m.id} data-session-find-group="" data-older-transcript-row=""><p>{m.id}</p></div>)}
+			</div>;
+		}
+		root = (await import("react-dom/client")).createRoot(host);
+		await act(async () => { root!.render(<FindProbe />); });
+		const styles = document.defaultView as unknown as Window;
+		const previousStyle = styles.getComputedStyle;
+		styles.getComputedStyle = () => ({ display: "block", whiteSpace: "normal" } as CSSStyleDeclaration);
+		const index = createSessionFindIndex(host);
+		const find = () => {
+			const scan = index.scan("m4");
+			for (let step = scan.next(); ; step = scan.next()) if (step.done) return step.value?.[0];
+		};
+		const recent = find();
+		assert.ok(recent);
+		const observer = new window.MutationObserver(records => index.invalidate(records));
+		const attributes = { attributes: true, attributeOldValue: true, attributeFilter: ["style", "class", "hidden"] };
+		observer.observe(host, attributes);
+		observer.observe(host.firstElementChild!, { ...attributes, subtree: true, childList: true });
+		try {
+			await act(async () => { viewport.loadOlder(); });
+			assert.ok(find() === recent, "suspending native scroll anchoring must not evict retained text");
+			await act(async () => { commit(); });
+			assert.equal(state.renderFrom, 2);
+			assert.ok(find() === recent, "measuring new assistant groups must not evict other groups");
+
+			host.hidden = true;
+			await Promise.resolve();
+			assert.equal(find(), undefined, "a genuinely hidden ancestor still removes the match");
+			host.hidden = false;
+			await Promise.resolve();
+			assert.ok(find() !== recent, "restoring the ancestor correctly rebuilt the index");
+		} finally {
+			observer.disconnect();
+			styles.getComputedStyle = previousStyle;
+			host.hidden = false;
+		}
 	});
 
 	it("retains the first real row when a prepend inserts spacing inside its assistant group", async () => {
