@@ -16,6 +16,13 @@ import * as path from "node:path";
 import { after, describe, it } from "node:test";
 import { Value } from "typebox/value";
 import {
+	createFauxCore,
+	fauxAssistantMessage,
+	fauxText,
+	fauxToolCall,
+} from "@earendil-works/pi-ai";
+import { createProberAgent, createTeacherAgent } from "../src/agent/teacher-agent.ts";
+import {
 	askUserQuestionTool,
 	createProberTools,
 	createTeacherTools,
@@ -26,7 +33,16 @@ import {
 	teachQuizToolFor,
 	type TeacherToolContext,
 } from "../src/agent/tools.ts";
+import {
+	asAgentMessages,
+	needsContinuation,
+	newUserMessage,
+	pendingQuestionOf,
+	questionCallsOf,
+} from "../src/core/native-messages.ts";
 import { TOGGLEABLE_TOOLS } from "../src/core/pending.ts";
+import { runPiTurn } from "../src/server/pi/ui-stream.ts";
+import { persistTurn } from "../src/server/turn-service.ts";
 import { jobStore } from "../src/store/jobs.ts";
 import { probeQuizInputSchema, quizInputObject, quizInputProblems } from "../src/core/question-core.ts";
 import { chatStore } from "../src/store/chats.ts";
@@ -486,5 +502,164 @@ describe("tool descriptions carry mechanics only, no question-craft", () => {
 		);
 		assert.ok(shared.includes("asymmetry"), "the option craft moved here, not deleted");
 		assert.ok(shared.includes("TRANSCRIBED SPEECH"), "the dictation-leniency note lives here");
+	});
+});
+
+// ─── question stopper: mixed valid + invalid question batches ────────────────
+
+describe("question stopper on mixed valid and invalid question batches", () => {
+	const invalidQuiz = {
+		...validQuiz,
+		correctAnswer: "99",
+	};
+
+	it("teacher mixed batch [valid quiz, invalid quiz] stops in 1 model call and preserves the valid quiz as pending", async () => {
+		const chatId = newChat("Mixed batch: teacher valid + invalid quiz");
+		const user = newUserMessage("Quiz me on arithmetic.");
+		chatStore.saveMessages(chatId, [user]);
+		const faux = createFauxCore({});
+		faux.setResponses([
+			fauxAssistantMessage(
+				[
+					fauxToolCall("quiz", validQuiz, { id: "q-valid" }),
+					fauxToolCall("quiz", invalidQuiz, { id: "q-invalid" }),
+				],
+				{ stopReason: "toolUse" },
+			),
+			fauxAssistantMessage([fauxText("Must not run a second turn while a valid quiz is pending.")]),
+		]);
+
+		const agent = createTeacherAgent(undefined, {
+			engine: { model: faux.getModel(), streamFn: faux.streamSimple },
+			messages: asAgentMessages([user]),
+		});
+		const handle = runPiTurn({
+			agent,
+			updateFlushMs: 0,
+			onFinish: (messages, aborted) => {
+				persistTurn(chatStore, chatId, 1, messages, aborted);
+			},
+		});
+		const wire = await new Response(handle.subscribe()).text();
+		assert.ok(wire.endsWith("data: [DONE]\n\n"));
+
+		assert.equal(faux.state.callCount, 1, "a cleanly-posed quiz must stop the turn despite a failed sibling");
+		const saved = chatStore.getChat(chatId)!.messages;
+		assert.equal(saved.filter((m) => m.role === "assistant").length, 1);
+		assert.equal(
+			saved.some((m) => m.role === "toolResult" && m.toolCallId === "q-valid"),
+			false,
+			"persistTurn strips the clean placeholder for the valid quiz",
+		);
+		const invalidResult = saved.find((m) => m.role === "toolResult" && m.toolCallId === "q-invalid");
+		assert.ok(invalidResult && invalidResult.role === "toolResult" && invalidResult.isError, "error result for invalid quiz persists");
+		const calls = questionCallsOf(saved);
+		assert.equal(calls.length, 1);
+		assert.equal(calls[0]?.toolCallId, "q-valid");
+		assert.equal(calls[0]?.status, "answerable");
+		assert.equal(pendingQuestionOf(saved)?.toolCallId, "q-valid");
+		assert.equal(needsContinuation(saved), false);
+	});
+
+	it("prober mixed batch [invalid probe, valid probe] stops in 1 model call and preserves the valid probe as pending", async () => {
+		const chatId = newChat("Mixed batch: prober invalid + valid probe");
+		const user = newUserMessage("Probe my arithmetic.");
+		chatStore.saveMessages(chatId, [user]);
+		const validProbe = {
+			question: validQuiz.question,
+			options: validQuiz.options,
+			correctAnswer: validQuiz.correctAnswer,
+			explanation: validQuiz.explanation,
+		};
+		const invalidProbe = { ...validProbe, correctAnswer: "99" };
+		const faux = createFauxCore({});
+		faux.setResponses([
+			fauxAssistantMessage(
+				[
+					fauxToolCall("probe", invalidProbe, { id: "p-invalid" }),
+					fauxToolCall("probe", validProbe, { id: "p-valid" }),
+				],
+				{ stopReason: "toolUse" },
+			),
+			fauxAssistantMessage([fauxText("Must not run a second turn while a valid probe is pending.")]),
+		]);
+
+		const agent = createProberAgent(
+			{ chatId, chatStore, deliver: () => {}, jobStore, spawn: () => {} },
+			{
+				engine: { model: faux.getModel(), streamFn: faux.streamSimple },
+				messages: asAgentMessages([user]),
+			},
+		);
+		const handle = runPiTurn({
+			agent,
+			updateFlushMs: 0,
+			onFinish: (messages, aborted) => {
+				persistTurn(chatStore, chatId, 1, messages, aborted);
+			},
+		});
+		const wire = await new Response(handle.subscribe()).text();
+		assert.ok(wire.endsWith("data: [DONE]\n\n"));
+
+		assert.equal(faux.state.callCount, 1, "a cleanly-posed probe must stop the turn even after an earlier failed sibling");
+		const saved = chatStore.getChat(chatId)!.messages;
+		assert.equal(saved.filter((m) => m.role === "assistant").length, 1);
+		assert.equal(
+			saved.some((m) => m.role === "toolResult" && m.toolCallId === "p-valid"),
+			false,
+			"persistTurn strips the clean placeholder for the valid probe",
+		);
+		const invalidResult = saved.find((m) => m.role === "toolResult" && m.toolCallId === "p-invalid");
+		assert.ok(invalidResult && invalidResult.role === "toolResult" && invalidResult.isError, "error result for invalid probe persists");
+		const calls = questionCallsOf(saved);
+		assert.equal(calls.length, 1);
+		assert.equal(calls[0]?.toolCallId, "p-valid");
+		assert.equal(calls[0]?.status, "answerable");
+		assert.equal(pendingQuestionOf(saved)?.toolCallId, "p-valid");
+		assert.equal(needsContinuation(saved), false);
+	});
+
+	it("all-errored batch [invalid quiz 1, invalid quiz 2] does not stop the turn so the model retries", async () => {
+		const chatId = newChat("All-errored batch: two invalid quizzes retry");
+		const user = newUserMessage("Quiz me on arithmetic.");
+		chatStore.saveMessages(chatId, [user]);
+		const faux = createFauxCore({});
+		faux.setResponses([
+			fauxAssistantMessage(
+				[
+					fauxToolCall("quiz", invalidQuiz, { id: "q-bad-1" }),
+					fauxToolCall("quiz", invalidQuiz, { id: "q-bad-2" }),
+				],
+				{ stopReason: "toolUse" },
+			),
+			(context) => {
+				const bad1 = context.messages.find((m) => m.role === "toolResult" && m.toolCallId === "q-bad-1");
+				const bad2 = context.messages.find((m) => m.role === "toolResult" && m.toolCallId === "q-bad-2");
+				assert.ok(bad1 && bad1.role === "toolResult" && bad1.isError);
+				assert.ok(bad2 && bad2.role === "toolResult" && bad2.isError);
+				return fauxAssistantMessage([fauxToolCall("quiz", validQuiz, { id: "q-retry-ok" })], { stopReason: "toolUse" });
+			},
+			fauxAssistantMessage([fauxText("Must not run a third turn after retry quiz succeeds.")]),
+		]);
+
+		const agent = createTeacherAgent(undefined, {
+			engine: { model: faux.getModel(), streamFn: faux.streamSimple },
+			messages: asAgentMessages([user]),
+		});
+		const handle = runPiTurn({
+			agent,
+			updateFlushMs: 0,
+			onFinish: (messages, aborted) => {
+				persistTurn(chatStore, chatId, 1, messages, aborted);
+			},
+		});
+		const wire = await new Response(handle.subscribe()).text();
+		assert.ok(wire.endsWith("data: [DONE]\n\n"));
+
+		assert.equal(faux.state.callCount, 2, "all-errored quiz batch must continue for retry, then stop after clean retry");
+		const saved = chatStore.getChat(chatId)!.messages;
+		assert.equal(saved.filter((m) => m.role === "toolResult" && m.isError).length, 2);
+		assert.equal(saved.some((m) => m.role === "toolResult" && m.toolCallId === "q-retry-ok"), false);
+		assert.equal(pendingQuestionOf(saved)?.toolCallId, "q-retry-ok");
 	});
 });
