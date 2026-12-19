@@ -6,6 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
 import { AntigravityInstallationStatus, antigravityStatusLabel } from "../components/settings/antigravity-status.tsx";
+import { AntigravityUsage } from "../components/settings/antigravity-usage.tsx";
 import { ANTIGRAVITY_MINIMUM_VERSION } from "../src/core/contracts/antigravity.ts";
 
 const dom = parseHTML("<html><body></body></html>");
@@ -86,4 +87,155 @@ test("failed opt-in stays off and never probes", async () => {
 
 test("installation status does not claim model access merely from the minimum version", () => {
 	assert.equal(antigravityStatusLabel({ state: "meets-minimum", version: "1.5.28", minimumVersion: ANTIGRAVITY_MINIMUM_VERSION, catalogError: "Discovery failed" }), "Version 1.5.28 · meets minimum");
+});
+
+const usageButton = () => document.querySelector<HTMLButtonElement>('[data-testid="antigravity-usage"] button');
+const usageText = () => document.querySelector('[data-testid="antigravity-usage"]')?.textContent ?? "";
+
+test("settings only refreshes usage on its own click and displays measured, missing and info-only groups", async () => {
+	const calls: string[] = [];
+	let completeUsage!: (response: Response) => void;
+	const response = new Promise<Response>(resolve => { completeUsage = resolve; });
+	globalThis.fetch = (async (url, init) => {
+		calls.push(String(url));
+		if (url === "/api/settings") return Response.json({ settings: { antigravity: { enabled: true } } });
+		if (url === "/api/antigravity/usage") {
+			assert.equal(init?.method, "POST");
+			assert.equal(init?.cache, "no-store");
+			assert.equal(new Headers(init?.headers).get("x-learnharness-antigravity"), "1");
+			return response;
+		}
+		assert(String(url).startsWith("/api/antigravity"));
+		return Response.json({ state: "meets-minimum", version: "1.5.30", minimumVersion: ANTIGRAVITY_MINIMUM_VERSION, modelCount: 2 });
+	}) as typeof fetch;
+	await mount();
+	assert.deepEqual(calls, ["/api/settings", "/api/antigravity?refresh=cached"]);
+	assert.equal(usageButton()?.disabled, false);
+	await act(async () => button()!.click());
+	assert(!calls.includes("/api/antigravity/usage"), "ordinary installation checks are not usage checks");
+	await act(async () => { usageButton()!.click(); usageButton()!.click(); });
+	assert.match(usageText(), /Checking…/);
+	assert.equal(usageButton()?.disabled, true);
+	assert.equal(calls.filter(call => call === "/api/antigravity/usage").length, 1);
+	await act(async () => completeUsage(Response.json({ state: "available", checkedAt: "2026-12-13T10:17:00.000Z", groups: [
+		{ name: "Reported models", buckets: [{ name: "Empty", window: "hour", remainingFraction: 0 }, { name: "Tiny", remainingFraction: 0.00001 }, { name: "Nearly full", remainingFraction: 0.99999 }, { name: "Unknown" }, { name: "Count", remainingAmount: 1234 }] },
+		{ name: "Organization workspace", buckets: [] },
+	] })));
+	assert.equal(usageButton()?.disabled, false);
+	assert.match(usageText(), /Last checked:.*Reported models.*Organization workspace.*Quota details unavailable/);
+	const buckets = document.querySelectorAll('[data-testid="antigravity-usage"] ul > li > ul > li');
+	assert.deepEqual(Array.from(buckets, bucket => bucket.textContent), [
+		"Empty (hour): 0% remaining",
+		"Tiny: <0.1% remaining",
+		"Nearly full: >99.9% remaining",
+		"Unknown: Unavailable",
+		"Count: 1,234 remaining",
+	]);
+	assert.match(document.querySelector('[data-testid="antigravity-usage"] time')?.outerHTML ?? "", /datetime="2026-12-13T10:17:00\.000Z"/i);
+	assert(!/Gemini|Claude|GPT/.test(usageText()), "model groups are never invented");
+});
+
+test("check and reset times age locally and keep their ISO time without asking for quota again", async t => {
+	const checkedAt = "2026-12-13T10:17:00.000Z";
+	const resetAt = "2026-12-13T12:17:00.000Z";
+	const imminentReset = "2026-12-13T10:17:31.000Z";
+	const weeklyReset = "2026-12-16T10:17:00.000Z";
+	const base = Date.parse(checkedAt);
+	t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: base });
+	const calls: string[] = [];
+	globalThis.fetch = (async (url, init) => {
+		calls.push(String(url));
+		assert.equal(init?.method, "POST");
+		return Response.json({ state: "available", checkedAt, groups: [
+			{ name: "Reported pool", buckets: [
+				{ name: "Current limit", remainingFraction: 0.5, resetAt },
+				{ name: "Week", remainingFraction: 0, resetAt: weeklyReset },
+				{ name: "Soon", remainingFraction: 0, resetAt: imminentReset },
+				{ name: "No reset", remainingFraction: 0.2 },
+			] },
+		] });
+	}) as typeof fetch;
+	host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+	await act(async () => root!.render(<AntigravityUsage ready />));
+	assert.equal(calls.length, 0);
+	await act(async () => usageButton()!.click());
+	const [time, reset, weekly, soon] = host.querySelectorAll("time");
+	assert.equal(host.querySelectorAll("time").length, 4, "missing reset gets no time or fallback date");
+	assert.ok(time && reset && weekly && soon);
+	const stamp = (element: Element) => element.getAttribute(element.getAttributeNames().find(name => name.toLowerCase() === "datetime") ?? "datetime");
+	assert.equal(stamp(time), checkedAt);
+	assert.equal(time.getAttribute("title"), null);
+	assert.equal(time.textContent, "now");
+	assert.equal(reset.getAttribute("title"), null);
+	assert.equal(stamp(reset), resetAt);
+	assert.equal(stamp(weekly), weeklyReset);
+	assert.equal(reset.textContent, "in 2 hours");
+	assert.equal(weekly.textContent, "in 3 days");
+	const advanceTo = (ms: number) => act(async () => t.mock.timers.tick(base + ms - Date.now()));
+	assert.equal(soon.textContent, "in 1 minute");
+	await advanceTo(30_999);
+	assert.equal(soon.textContent, "in 1 minute");
+	await advanceTo(31_000);
+	assert.equal(soon.textContent, "now");
+	assert.match(soon.parentElement!.textContent ?? "", /Resets /);
+
+	for (const [ms, age, next, week, label] of [
+		[91_000, "1 minute ago", "in 1 hour", "in 2 days", /Resets /],
+		[7_200_000, "2 hours ago", "now", "in 2 days", /Resets /],
+		[259_200_000, "3 days ago", "2 days ago", "now", /Scheduled reset:/],
+	] as const) {
+		await advanceTo(ms);
+		assert.equal(time.textContent, age);
+		assert.equal(stamp(time), checkedAt);
+		assert.equal(stamp(reset), resetAt);
+		assert.equal(reset.textContent, next);
+		assert.equal(weekly.textContent, week);
+		assert.match(reset.parentElement!.textContent ?? "", label);
+	}
+	assert.ok(soon.parentElement?.textContent?.includes("0% remaining"));
+	assert.deepEqual(calls, ["/api/antigravity/usage"]);
+});
+
+test("usage busy, unavailable and timeout are manual; disabling drops a late reply", async () => {
+	let enabled = true, calls = 0;
+	let pendingSignal: AbortSignal | undefined;
+	let release!: (response: Response) => void;
+	const pending = new Promise<Response>(done => { release = done; });
+	globalThis.fetch = (async (url, init) => {
+		if (url === "/api/settings/antigravity") {
+			enabled = JSON.parse(String(init?.body)).enabled;
+			return Response.json({ settings: { antigravity: { enabled } } });
+		}
+		if (url === "/api/settings") return Response.json({ settings: { antigravity: { enabled } } });
+		if (url === "/api/antigravity/usage") {
+			calls++;
+			if (calls === 1) return Response.json({ state: "busy" }, { status: 409 });
+			if (calls === 2) return Response.json({ state: "unavailable", checkedAt: "2026-12-13T10:17:00.000Z" });
+			if (calls === 3) return Response.json({ state: "timeout", checkedAt: "2026-12-13T10:17:25.000Z" });
+			pendingSignal = init?.signal ?? undefined;
+			return pending;
+		}
+		return Response.json({ state: "meets-minimum", version: "1.5.30", minimumVersion: ANTIGRAVITY_MINIMUM_VERSION });
+	}) as typeof fetch;
+	await mount();
+	await act(async () => usageButton()!.click());
+	assert.match(usageText(), /busy.*Try again/);
+	assert.equal(calls, 1);
+	await act(async () => usageButton()!.click());
+	assert.match(usageText(), /Usage unavailable.*Last checked/);
+	assert.equal(calls, 2);
+	await act(async () => usageButton()!.click());
+	assert.match(usageText(), /Usage check timed out.*Refresh usage again.*Last checked/);
+	assert.doesNotMatch(usageText(), /Usage unavailable/);
+	assert.equal(calls, 3);
+	await act(async () => usageButton()!.click());
+	assert.match(usageText(), /Checking/);
+	await act(async () => toggle().click());
+	assert(!usageButton());
+	assert.equal(pendingSignal?.aborted, true);
+	await act(async () => release(Response.json({ state: "available", checkedAt: "2026-12-13T10:17:00.000Z", groups: [{ name: "Stale quota", buckets: [] }] })));
+	await act(async () => toggle().click());
+	assert(usageButton());
+	assert(!/Stale quota|Last checked/.test(usageText()));
+	assert.equal(calls, 4);
 });

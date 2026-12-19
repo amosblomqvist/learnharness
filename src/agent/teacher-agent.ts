@@ -431,6 +431,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 		// Main tutoring/practice turns must actually reply or call a LearnHarness
 		// tool. Background and worker adapters have independent completion rules.
 		requireVisibleReply: nativeAcp && !!opts.chatId,
+		interruptUsageCheck: opts.callPurpose?.background === false,
 		onPromptDispatched: opts.onNativePromptDispatched,
 		...(questionLedger ? {
 			annotatedQuestionToolNames: questionLedger.tools.map(tool => tool.name),
