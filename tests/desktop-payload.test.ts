@@ -41,6 +41,7 @@ function withPayload(test: (fixture: {
 		seedAuthoringReferenceFixture(root);
 		write(path.join("scripts", "build-server.mjs"), source);
 		write("scripts/build-plugin-authoring.mjs", fs.readFileSync(new URL("../scripts/build-plugin-authoring.mjs", import.meta.url), "utf8"));
+		write("scripts/lib/path-guard.mjs", fs.readFileSync(new URL("../scripts/lib/path-guard.mjs", import.meta.url), "utf8"));
 		write("scripts/install-plugin-local.mjs", fs.readFileSync(new URL("../scripts/install-plugin-local.mjs", import.meta.url), "utf8"));
 		write("package.json", JSON.stringify({ version: "0.4.1" }));
 		write("LICENSE", "AGPL-3.0-only fixture");

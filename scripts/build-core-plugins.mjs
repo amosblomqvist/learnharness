@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { isMainModule } from "./lib/path-guard.mjs";
 import { parsePluginManifest, PLUGIN_ID_PATTERN } from "../src/core/plugins.ts";
 
 const exists = filename => { try { fs.lstatSync(filename); return true; } catch (error) { if (error.code === "ENOENT") return false; throw error; } };
@@ -84,7 +84,7 @@ export function buildCorePlugins(root, { run = runNpm } = {}) {
 		console.log(`[core-plugins] built ${ids.join(", ")} into ${out}`);
 	} finally { if (exists(staged)) fs.rmSync(staged, { recursive: true, force: true }); }
 }
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMainModule(import.meta.url)) {
 	try { buildCorePlugins(path.resolve(import.meta.dirname, "..")); }
 	catch (error) { console.error("[core-plugins]", error); process.exitCode = 1; }
 }
