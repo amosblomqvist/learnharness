@@ -106,12 +106,12 @@ export async function refreshAntigravityCatalog({ force = false }: { force?: boo
 	target.controller = controller;
 	target.inflight = (async (): Promise<AntigravityStatus> => {
 		if (operation.wait) {
-			try { await awaitAntigravityUsage(operation.wait, controller.signal); }
-			catch { return { ...(target.status ?? { ...base, state: "version-unchecked" }), catalogError: "Antigravity is still finishing a usage check. Try again when it is idle." }; }
+			const idle = await awaitAntigravityUsage(operation.wait, controller.signal).then(() => true, () => false);
 			if (!stillCurrent()) {
 				if (stateGlobal[STATE_KEY] === target) clearCache();
 				return { ...base, state: "version-unchecked" };
 			}
+			if (!idle) return { ...(target.status ?? { ...base, state: "version-unchecked" }), catalogError: "Antigravity is still finishing a usage check. Try again when it is idle." };
 		}
 		initAuthEnv();
 		let status = await inspectAntigravityInstallation(() => binary);
