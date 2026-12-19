@@ -20,7 +20,7 @@ import { AcpClient, type AcpContentBlock, type AcpPromptResult, type AcpUsage } 
 import { getAntigravityBinary } from "./binary.ts";
 import { selectAcpHistoryHandoff, type AcpHistoryHandoffOptions } from "./handoff.ts";
 import { antigravityRuntimeAllowed } from "./catalog.ts";
-import { AntigravityError } from "./constants.ts";
+import { ANTIGRAVITY_APP_DATA_DIR, AntigravityError } from "./constants.ts";
 import { assertAntigravityRuntime } from "./installation.ts";
 import { ACP_MCP_SERVER_NAME, createDirectMcpServer, type DirectMcpServer } from "./mcp-server.ts";
 import { selectAntigravityModel } from "./model-selection.ts";
@@ -32,7 +32,7 @@ export type RunAcpBinaryOptions = { cwd: string; env: NodeJS.ProcessEnv };
 export type RunAcpBinary = (args: string[], options: RunAcpBinaryOptions) => ChildProcessWithoutNullStreams | null;
 
 const CANCEL_GRACE_MS = 5_000;
-export const ACP_ARGS = ["acp", "--stdio", "--include-default-customizations=false", "--sandbox", "--process-per-session"];
+export const ACP_ARGS = ["acp", "--stdio", "--include-default-customizations=false", "--sandbox", "--process-per-session", "--app-data-dir", ANTIGRAVITY_APP_DATA_DIR];
 
 export function acpStopReason(reason: string | undefined): Exclude<StopReason, "pending" | "toolUse"> {
 	switch (reason) {
