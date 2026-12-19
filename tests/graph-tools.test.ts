@@ -267,6 +267,40 @@ describe("auditor graph tools", () => {
 		assert.ok(!out.includes("2026-09-20"), "no dates in the auditor's view");
 	});
 
+	it("uses one fresh node read per lookup without consulting the chains ledger", async () => {
+		const lines = [
+			node("n2", "Second", [pt("c1")]),
+			node("n1", "First", []),
+			node("n1", "Later phrasing", [pt("c1")]),
+			node("n1", "Other session", [pt("c2")]),
+		];
+		const stores = fakeStores(lines);
+		let reads = 0;
+		stores.graphStore.readNodes = () => { reads++; return lines; };
+		stores.graphStore.readChains = () => assert.fail("proposition tools do not need chains");
+		const prober = createProberTools({ ...baseCtx, ...stores });
+		const { tools, initialCandidates } = prepareAuditorReview(stores, [
+			{ id: "p", name: "Later phrasing", statement: "Later phrasing", aliases: [] },
+		]);
+		assert.equal(reads, 1);
+		assert.deepEqual(initialCandidates.candidates[0]!.sessions, ["c1", "c2"]);
+		assert.equal(initialCandidates.candidates[0]!.statement, "statement of First");
+		assert.match((await tools.list_sessions!.execute!("tc", {})).details as string, /c1 \(file, 2 propositions\)/);
+		assert.equal(reads, 2);
+		assert.equal((await prober.list_propositions!.execute!("tc", { session: "c1" })).details,
+			"2 proposition(s) covered in this session:\n- First\n- Second");
+		assert.equal(reads, 3);
+		assert.equal((await tools.list_propositions!.execute!("tc", { session: "c1" })).details,
+			"2 proposition(s) born in this session:\n- n1 :: First\n  statement: statement of First\n- n2 :: Second\n  statement: statement of Second");
+		assert.equal(reads, 4);
+
+		// Deleting c1 leaves the shared node with its next surviving birth point.
+		lines.splice(0, 3);
+		assert.equal((await tools.list_propositions!.execute!("tc", { session: "c2" })).details,
+			"1 proposition(s) born in this session:\n- n1 :: Other session\n  statement: statement of Other session");
+		assert.equal(reads, 5);
+	});
+
 	it("list_propositions: FULL statement text (identity work), no dates", async () => {
 		const { chatStore: cs, graphStore: gs } = fakeStores(nodes);
 		const { tools } = prepareAuditorReview({ chatStore: cs, graphStore: gs });

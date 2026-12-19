@@ -2,7 +2,7 @@ import { Type } from "typebox";
 import { randomUUID } from "node:crypto";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { serverExecute } from "../tool-execute.ts";
-import { getGraph, graphSessionIndex, graphSessionPropositions } from "../../core/graph.ts";
+import { getPropositionGraph, graphSessionIndex, graphSessionNodes, graphSessionPropositions } from "../../core/graph.ts";
 import type { ChatStore, GraphStore } from "../../core/ports.ts";
 import { createPropositionCandidateSearch, propositionCandidateBatch, type CandidateBatch, type CandidateProposition, type CandidateRequest } from "../../core/proposition-candidates.ts";
 
@@ -115,7 +115,11 @@ interface CandidateLookup {
  * audit's immutable queries. A new search cannot accidentally inherit an old
  * offset. Tokens are opaque, per-audit and stable when a request is repeated;
  * none of this suppresses previously returned records. */
-export function prepareAuditorReview(ctx: GraphToolContext, propositions: readonly CandidateProposition[] = []): {
+export function prepareAuditorReview(
+	ctx: GraphToolContext,
+	propositions: readonly CandidateProposition[] = [],
+	graph = getPropositionGraph(ctx.graphStore),
+): {
 	initialCandidates: AuditorCandidateBatch;
 	tools: Record<string, AgentTool<any>>;
 } {
@@ -129,7 +133,8 @@ export function prepareAuditorReview(ctx: GraphToolContext, propositions: readon
 			cursor: Type.Optional(Type.String({ minLength: 1, description: "Continue a previous query with its nextCursor. Do not supply hints with a cursor; its query is already fixed. Omit cursor to start a new search at its first page." })),
 		}, { additionalProperties: false }), { minItems: 1, description: "Look up only findings needing a specific additional search. Include each id once." }),
 	}, { additionalProperties: false });
-	let search: ReturnType<typeof createPropositionCandidateSearch> | undefined;
+	// Candidate searches share this audit's snapshot. The list tools read afresh.
+	const search = createPropositionCandidateSearch(graph.nodes);
 	const continuations = new Map<string, CandidateRequest>();
 	const tokens = new Map<string, string>();
 	function lookup(requests: readonly CandidateLookup[]): AuditorCandidateBatch {
@@ -140,7 +145,6 @@ export function prepareAuditorReview(ctx: GraphToolContext, propositions: readon
 			if (!query || query.id !== request.id) throw new Error("Unknown cursor for this finding and audit. Start a fresh lookup without cursor.");
 			return query;
 		});
-		search ??= createPropositionCandidateSearch(getGraph(deps.graphStore).nodes);
 		const batch = propositionCandidateBatch(search, propositions, queries);
 		return {
 			matches: batch.matches.map((match, index) => {
@@ -194,13 +198,9 @@ export function prepareAuditorReview(ctx: GraphToolContext, propositions: readon
 				"(deciding whether a new proposition is really one of these).",
 			parameters: listPropositionsInput,
 			execute: serverExecute("list_propositions", listPropositionsInput, async ({ session }): Promise<string> => {
-				const propositions = graphSessionPropositions(deps, session);
+				const propositions = graphSessionNodes(deps, session);
 				if (propositions.length === 0) return `No propositions born in session "${session}". Call list_sessions for the current ids.`;
-				const nodes = new Map(getGraph(deps.graphStore).nodes.map((n) => [n.id, n]));
-				const lines = propositions.map((p) => {
-					const node = nodes.get(p.nodeId);
-					return `- ${p.nodeId} :: ${p.name}\n  statement: ${node?.statement ?? "(unknown)"}`;
-				});
+				const lines = propositions.map((p) => `- ${p.id} :: ${p.name}\n  statement: ${p.statement}`);
 				return `${propositions.length} proposition(s) born in this session:\n${lines.join("\n")}`;
 			}),
 		},
