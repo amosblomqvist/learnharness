@@ -113,7 +113,7 @@ export async function customProviderMutation(request: Request): Promise<Response
 		if (raw.key !== undefined && typeof raw.key !== "string") return failure("API key must be a string.");
 		const supplied = typeof raw.key === "string" ? raw.key.trim() : undefined;
 		if (authMode === "apiKey" && supplied === "") return failure("Choose Keyless to clear authentication.");
-		const envOwned = before.auth.source === "env";
+		const envOwned = before.auth.source === "env" && Boolean(before.key);
 		if (envOwned && supplied) return failure("Environment owns the effective key. Change the environment or explicitly reuse that key.");
 		// A shadowed file key is not the key that will run. Require consent for
 		// the actual environment key when authorizing a different endpoint.
