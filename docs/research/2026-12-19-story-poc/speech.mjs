@@ -4,7 +4,16 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 // "mia@x.io" and "lower(email)" need help to be read aloud.
-const aloud = (w) => w.replace(/@/g, " at ").replace(/(\w)\.(?=\w)/g, "$1 dot ");
+// The aligner can't place digits, so numbers are spelled out. The caption still shows the digits.
+const small = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" "), tens = "twenty thirty forty fifty sixty seventy eighty ninety".split(" ");
+const spell = (n) => {
+	if (n < 20) return small[n];
+	if (n < 100) return tens[Math.floor(n / 10) - 2] + (n % 10 ? " " + small[n % 10] : "");
+	for (const [size, name] of [[1e12, "trillion"], [1e9, "billion"], [1e6, "million"], [1e3, "thousand"], [100, "hundred"]])
+		if (n >= size) return `${spell(Math.floor(n / size))} ${name}${n % size ? " " + spell(n % size) : ""}`;
+};
+const number = (_, whole, part, percent) => (whole.length > 15 ? [...whole].map((d) => small[d]).join(" ") : spell(Number(whole.replaceAll(",", "")))) + (part ? " point " + [...part].map((d) => small[d]).join(" ") : "") + (percent ? " percent" : "");
+const aloud = (w) => w.replace(/(?<![\w.])(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?(%)?(?![\w.]*\w)/g, number).replace(/\$([a-z][a-z ]*)/, "$1 dollars").replace(/@/g, " at ").replace(/(\w)\.(?=\w)/g, "$1 dot ");
 
 export function parse(say, spoken = {}) {
 	return say.trim().split(/\s+/).map((raw) => {

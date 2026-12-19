@@ -8,6 +8,7 @@ Voice, pictures that move on the spoken word, and captions that follow it. `cach
 | `sql`: SQL and NoSQL, and when to use each | For engineers: one real order followed through tables, queries, a transaction, a document and partitions | 2:19 |
 | `index`: what a database index is | Minimal. No drawing code: a model wrote the scenes as data and ready-made parts draw them | 1:16 |
 | `engine`: how the planned story engine works | Same parts. Written by a coding agent from our own measurements | 1:32 |
+| `rattle`: what Anthropic's Rattle language proves, and what it can't | Same parts. Researched and written by a coding agent with the question-first brief | 2:28 |
 
 ```sh
 node build.mjs sql          # sql-story.html
@@ -63,6 +64,8 @@ Facts are not checked.
 | `check.mjs` | Layout check for any number of data stories. |
 
 The SQL, its results and its error text in `sql` come from a run in PostgreSQL 19 (PGlite). The on-screen error is shortened. The MongoDB and Cassandra behaviour was checked in their documentation, not run.
+
+`rattle` follows Anthropic's README, guide and threat model (commit 3237c149) and the write-up of the three parser bugs. Its arithmetic was run in Rust 1.100. Rattle itself was not built or run. `a / 2 + b / 2` is the `average` in `compiler/proving/proof-terms/tests/examples/claims`; the contract and the sort example are ours.
 
 `index` is the model's text, unedited. Run in PostgreSQL 19 (PGlite) with a million rows, the lookup read 9,346 pages without the index and 4 with it; the story says 10,000 and 4. `lower(email)` did force a full scan. For the query matching half the rows, the story says a full scan is usually cheaper: PostgreSQL rated the two almost equal and still used the city index.
 
