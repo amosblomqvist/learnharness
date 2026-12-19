@@ -418,6 +418,11 @@ describe("practice prompt composition (own directory + the formatting appendix)"
 		assert.ok(prompt.indexOf("# The practice session") < prompt.indexOf("## Formatting"), "formatting rides as the appendix");
 	});
 
+	it("the shared formatting guide forbids repeating the same facts in both prose and a summary table", () => {
+		const teacher = composeInstructions("teacher");
+		assert.match(teacher, /State each set of facts in one format — never repeat the same points in both a prose list and a summary table \(or callout\)\./);
+	});
+
 	it("base precedes doctrine (00- sorts before 10-)", () => {
 		const prompt = composeInstructions("practice");
 		assert.ok(prompt.indexOf("The agent") < prompt.indexOf("# The practice session"));
