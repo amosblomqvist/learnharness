@@ -448,6 +448,39 @@ describe("the merger (mergeFindings)", () => {
 		);
 	});
 
+	it("skips a chain whose premise resolves to its own conclusion instead of rewriting it", () => {
+		mergeFindings(
+			"src_tautologyseed",
+			{
+				propositions: [{ id: "p1", name: "Seed", statement: "Tautology fixture seed proposition.", aliases: [] }],
+				chains: [],
+			},
+			{ links: [] },
+			graphDeps,
+			{ foldedAt: "2026-09-30T00:00:00.000Z" },
+		);
+		const seedId = getGraph(graphStore).nodes.find((n) => n.statement === "Tautology fixture seed proposition.")!.id;
+		const chat = fixtureChat("Tautology fixture", [user("u1", "taut")].flat());
+		const stats = mergeFindings(
+			chat.id,
+			{
+				propositions: [
+					{ id: "p1", name: "Seed restated", statement: "Seed restated for tautology.", aliases: [] },
+					{ id: "p2", name: "Beta", statement: "Beta tautology fixture statement.", aliases: [] },
+				],
+				chains: [{ premises: ["p1", "p2"], conclusion: "p1" }],
+			},
+			{ links: [{ id: "p1", linkTo: seedId }] },
+			graphDeps,
+			sessionSource(chat.id),
+		);
+		assert.deepEqual(stats, { nodes: 1, chains: 0 }, "A ∧ B ⇒ A is skipped, not rewritten to B ⇒ A");
+		assert.equal(
+			getGraph(graphStore).chains.some((c) => c.conclusion === seedId && c.provenance.some((pt) => pt.chatId === chat.id)),
+			false,
+		);
+	});
+
 	it("resolves imported-notes ids to their file paths in the snapshot (static provenance)", () => {
 		// The notes front door in miniature: a source record + a merge under
 		// its src id — the snapshot must label it with the file path (a
