@@ -241,7 +241,7 @@ test('deck panel groups search, Create deck, selection and tree separately from 
     assert.equal(toolbar.querySelector('input[type=search]'), null);
     const deckToolbar = panel.querySelector('.fc-deck-toolbar'); assert.ok(deckToolbar);
     assert.equal(deckToolbar.querySelector('input[type=search]'), h.app.querySelector('input[type=search]'));
-    assert.deepEqual([...deckToolbar.querySelectorAll('button')].map(button => button.textContent), ['Create deck']);
+    assert.deepEqual([...deckToolbar.querySelectorAll('button')].map(button => button.textContent), ['Create deck', 'Import cards…']);
     assert.ok(panel.contains(h.app.querySelector('.fc-selection-actions')));
     assert.ok(panel.contains(tree(h).container));
     assert.equal(panel.contains(toolbar), false);
@@ -1834,6 +1834,216 @@ test('unmounting library while Create card dialog had Save & Add another does no
     change(name, 'Before unmount'); change(question, 'Q?'); change(answer, 'A');
     click(h, 'Save & Add another', dlg); await flush();
     assert.doesNotThrow(() => h.unmount());
+  } finally { h.dispose(); }
+});
+
+test('direct import keeps AI file chooser first in DOM, defaults 6-heading 60-card MD to balanced 2x30, live-previews switches, and reveals first imported deck', async () => {
+  const h = await setup();
+  const selectOption = (selectEl, value) => {
+    for (const opt of selectEl.querySelectorAll('option')) {
+      opt.removeAttribute('selected');
+      opt.selected = false;
+    }
+    const matched = [...selectEl.querySelectorAll('option')].find(opt => opt.value === value);
+    if (matched) {
+      matched.setAttribute('selected', '');
+      matched.selected = true;
+    }
+    selectEl.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
+  };
+  const chooseImport = files => {
+    const input = h.app.querySelector('.fc-import-file-input');
+    assert.ok(input, 'deck toolbar owns .fc-import-file-input');
+    Object.defineProperty(input, 'files', { configurable: true, value: files });
+    input.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
+  };
+  try {
+    // Guardrail #2: first input[type=file] remains .fc-toolbar single-file AI chooser.
+    const firstInput = h.app.querySelector('input[type=file]');
+    const importInput = h.app.querySelector('.fc-import-file-input');
+    assert.notEqual(firstInput, importInput);
+    assert.equal(h.app.querySelector('.fc-deck-toolbar').contains(importInput), true);
+    assert.equal(importInput.multiple, true);
+    assert.match(importInput.accept, /\.md/);
+    assert.match(importInput.accept, /\.json/);
+
+    // 6 ## headings, 60 cards total -> MUST default to balanced 2x30, NEVER 6 heading decks!
+    const lines = ['# Biophysics', ''];
+    let idx = 1;
+    for (let s = 1; s <= 6; s++) {
+      lines.push(`## Section ${s}`);
+      for (let c = 1; c <= 10; c++) {
+        lines.push(`### Card ${idx}`, `**Question:** Q${idx}?`, `**Answer:** A${idx}.`, '---');
+        idx++;
+      }
+    }
+    chooseImport([new File([lines.join('\n')], 'biophysics.md', { type: 'text/markdown' })]);
+    await flush();
+
+    // Zero LLM / document conversion calls.
+    assert.equal(h.conversions.length, 0);
+    assert.equal(operationCalls(h, 'preflight-file').length, 0);
+
+    const dlg = document.querySelector('[role=dialog]');
+    assert.ok(dlg);
+    assert.equal(dlg.getAttribute('aria-label'), 'Import flashcards');
+    const previewTexts = () => [...dlg.querySelectorAll('.fc-import-preview-item')].map(n => n.textContent);
+    assert.deepEqual(previewTexts(), ['Biophysics (1/2) · 30 cards', 'Biophysics (2/2) · 30 cards']);
+
+    // Switching to manual ## headings live-updates preview to 6 heading decks.
+    const splitSelect = dlg.querySelector('.fc-import-split-select');
+    selectOption(splitSelect, 'headings');
+    assert.equal(previewTexts().length, 6);
+    assert.equal(previewTexts()[0], 'Section 1 · 10 cards');
+
+    // Switching to balanced max 20 live-updates preview to 3x20.
+    selectOption(splitSelect, 'size:20');
+    assert.deepEqual(previewTexts(), [
+      'Biophysics (1/3) · 20 cards',
+      'Biophysics (2/3) · 20 cards',
+      'Biophysics (3/3) · 20 cards',
+    ]);
+
+    change(dlg.querySelector('.fc-folder-input'), 'Science');
+    click(h, 'Import', dlg);
+    await flush();
+
+    assert.equal(document.querySelector('[role=dialog]'), null, 'dialog closes after import');
+    const importCalls = operationCalls(h, 'import-cards');
+    assert.equal(importCalls.length, 1);
+    assert.equal(importCalls[0][1].folder, 'Science');
+    assert.equal(importCalls[0][1].decks.length, 3);
+    assert.equal(row(h, 'folder:science').disclosure.expanded, true, 'revealDeck expands imported folder');
+  } finally { h.dispose(); }
+});
+
+test('direct import defaults 3-heading 25-card MD to single deck and JSON decks[] to json-decks, and preserves/rotates requestId', async () => {
+  const h = await setup();
+  const chooseImport = files => {
+    const input = h.app.querySelector('.fc-import-file-input');
+    Object.defineProperty(input, 'files', { configurable: true, value: files });
+    input.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
+  };
+  try {
+    // 3 ## headings, 25 cards -> default is single deck (no (1/1) suffix).
+    const md25 = [
+      '# Anatomy',
+      '## Upper Limb',
+      ...Array.from({ length: 10 }, (_, i) => `### U${i}\n**Question:** UQ${i}\n**Answer:** UA${i}`),
+      '## Lower Limb',
+      ...Array.from({ length: 10 }, (_, i) => `### L${i}\n**Question:** LQ${i}\n**Answer:** LA${i}`),
+      '## Thorax',
+      ...Array.from({ length: 5 }, (_, i) => `### T${i}\n**Question:** TQ${i}\n**Answer:** TA${i}`),
+    ].join('\n');
+    chooseImport([new File([md25], 'anatomy.md', { type: 'text/markdown' })]);
+    await flush();
+    let dlg = document.querySelector('[role=dialog]');
+    assert.deepEqual([...dlg.querySelectorAll('.fc-import-preview-item')].map(n => n.textContent), ['Anatomy · 25 cards']);
+    click(h, 'Cancel', dlg);
+
+    // JSON decks[] -> default is json-decks (2 decks).
+    const jsonMulti = JSON.stringify({
+      decks: [
+        { name: 'Deck Alpha', cards: [{ question: 'AQ1', answer: 'AA1' }] },
+        { name: 'Deck Beta', cards: [{ question: 'BQ1', answer: 'BA1' }, { question: 'BQ2', answer: 'BA2' }] },
+      ],
+    });
+    chooseImport([new File([jsonMulti], 'pack.json', { type: 'application/json' })]);
+    await flush();
+    dlg = document.querySelector('[role=dialog]');
+    assert.deepEqual([...dlg.querySelectorAll('.fc-import-preview-item')].map(n => n.textContent), [
+      'Deck Alpha · 1 card',
+      'Deck Beta · 2 cards',
+    ]);
+
+    // Fail first import call once -> retry preserves requestId; changing option rotates requestId.
+    let failOnce = true;
+    const seenRequestIds = [];
+    h.overrides['import-cards'] = input => {
+      seenRequestIds.push(input.requestId);
+      if (failOnce) { failOnce = false; throw new Error('Transient network glitch'); }
+      return { state: structuredClone(h.state), deckIds: ['d1'], addedCount: 3, skippedDuplicateCount: 0 };
+    };
+    click(h, 'Import', dlg); await flush();
+    assert.match(dlg.textContent, /Transient network glitch/);
+    click(h, 'Import', dlg); await flush();
+    assert.equal(seenRequestIds.length, 2);
+    assert.equal(seenRequestIds[0], seenRequestIds[1], 'unchanged retry preserves requestId');
+
+    // Reopen and verify changing an option rotates requestId.
+    failOnce = true;
+    chooseImport([new File([md25], 'anatomy.md', { type: 'text/markdown' })]);
+    await flush();
+    dlg = document.querySelector('[role=dialog]');
+    click(h, 'Import', dlg); await flush();
+    change(dlg.querySelector('.fc-import-deck-name-input'), 'Anatomy Renamed');
+    click(h, 'Import', dlg); await flush();
+    assert.notEqual(seenRequestIds[2], seenRequestIds[3], 'editing an option rotates requestId');
+  } finally { h.dispose(); }
+});
+
+test('direct import pre-filters PDFs before file.text(), rejects >500 cards, handles 0 cards and 2-field bold labels', async () => {
+  const h = await setup();
+  const chooseImport = files => {
+    const input = h.app.querySelector('.fc-import-file-input');
+    Object.defineProperty(input, 'files', { configurable: true, value: files });
+    input.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
+  };
+  try {
+    // Renamed %PDF- file must be rejected BEFORE file.text() is invoked (Guardrail #3).
+    let textCalled = false;
+    const fakePdfBytes = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37]);
+    const disguisedPdf = {
+      name: 'disguised.md',
+      size: fakePdfBytes.length,
+      type: 'text/markdown',
+      slice: () => ({ arrayBuffer: async () => fakePdfBytes.buffer }),
+      text: async () => { textCalled = true; return '%PDF-1.7'; },
+    };
+    chooseImport([disguisedPdf]);
+    await flush();
+    assert.equal(textCalled, false, 'file.text() must not run on %PDF- header');
+    assert.match(h.app.querySelector('.fc-error').textContent, /Use 'Generate from file…' for PDFs\./);
+    assert.equal(document.querySelector('[role=dialog]'), null);
+
+    // 0 structured Q/A cards -> clear message, no dialog.
+    chooseImport([new File(['# Just prose\n\nNothing structured here.'], 'prose.md', { type: 'text/markdown' })]);
+    await flush();
+    assert.match(h.app.querySelector('.fc-error').textContent, /No structured Q\/A cards found — use 'Generate from file…' for AI card generation\./);
+    assert.equal(document.querySelector('[role=dialog]'), null);
+
+    // >500 cards -> opens preview with disabled Import button and limit error.
+    const hugeCards = JSON.stringify(Array.from({ length: 501 }, (_, i) => ({ question: `Q${i}`, answer: `A${i}` })));
+    chooseImport([new File([hugeCards], 'huge.json', { type: 'application/json' })]);
+    await flush();
+    let dlg = document.querySelector('[role=dialog]');
+    assert.ok(dlg);
+    assert.match(dlg.querySelector('.fc-import-limit-error').textContent, /Maximum is 500 cards/i);
+    assert.equal(buttonNamed(dlg, 'Import').disabled, true);
+    click(h, 'Cancel', dlg);
+
+    // 2-field non-English bold labels with sub-labels + fenced code block inside answer.
+    const lQ = 'Frage';
+    const lA = 'Antwort';
+    const localizedMd = [
+      '# Localized',
+      '### Membrane',
+      `**${lQ}:** What is the lipid bilayer?`,
+      `**${lA}:** Amphipathic phospholipid sheet.`,
+      '**Detail:** Hydrophobic tails face inward.',
+      '```txt',
+      '### Not another card',
+      '```',
+    ].join('\n');
+    chooseImport([new File([localizedMd], 'de.md', { type: 'text/markdown' })]);
+    await flush();
+    dlg = document.querySelector('[role=dialog]');
+    assert.deepEqual([...dlg.querySelectorAll('.fc-import-preview-item')].map(n => n.textContent), ['Localized · 1 card']);
+    click(h, 'Import', dlg);
+    await flush();
+    const sent = operationCalls(h, 'import-cards').at(-1)[1];
+    assert.match(sent.decks[0].cards[0].answer, /\*\*Detail:\*\* Hydrophobic tails face inward\./);
+    assert.match(sent.decks[0].cards[0].answer, /### Not another card/);
   } finally { h.dispose(); }
 });
 

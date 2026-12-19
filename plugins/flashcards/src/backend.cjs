@@ -6,6 +6,7 @@ const scheduler = require('./scheduler.cjs');
 const { statistics } = require('./statistics.cjs');
 const fileGeneration = require('./file-generation.cjs');
 const { normalizeFolder, folderKey, resolveCanonicalFolder } = require('./folders.cjs');
+const directImport = require('./direct-import.cjs');
 
 const { graphInstructions: instructions, graphPromptFor: promptFor } = require('./generation-prompts.cjs');
 const resultSchema = {
@@ -784,6 +785,165 @@ function activate(ctx) {
     reconcile(); return view();
   });
   register('resume-results', () => { reconcile(); return view(); });
+
+  register('import-cards', input => {
+    const requestId = requiredText(input.requestId, 'Request ID').trim();
+    if (Buffer.byteLength(JSON.stringify(input), 'utf8') > directImport.MAX_IMPORT_PAYLOAD_BYTES) {
+      fail('Import payload exceeds the 4 MiB UTF-8 limit.');
+    }
+    const cleanFolder = Object.hasOwn(input, 'folder') ? normalizeFolder(input.folder) : undefined;
+    if (!Array.isArray(input.decks) || !input.decks.length) fail('Provide at least one deck to import.');
+    if (input.decks.length > directImport.MAX_IMPORT_DECKS) {
+      fail(`Import supports at most ${directImport.MAX_IMPORT_DECKS} decks at once.`);
+    }
+
+    let totalCards = 0;
+    const normalizedDecks = input.decks.map(rawDeck => {
+      if (!rawDeck || typeof rawDeck !== 'object' || Array.isArray(rawDeck)) fail('Each deck must be an object.');
+      const rawName = requiredText(rawDeck.name, 'Deck name');
+      if (!directImport.isWellFormedUnicode(rawName)) fail('Deck name must contain valid Unicode.');
+      if (/\p{Cc}/u.test(rawName)) fail('Deck name must not contain control characters.');
+      const deckName = rawName.normalize('NFC').trim();
+      const deckFolder = Object.hasOwn(rawDeck, 'folder') && rawDeck.folder !== undefined && rawDeck.folder !== null && String(rawDeck.folder).trim() !== ''
+        ? normalizeFolder(rawDeck.folder)
+        : undefined;
+      if (!Array.isArray(rawDeck.cards) || !rawDeck.cards.length) fail(`Deck "${deckName}" must include at least one card.`);
+      totalCards += rawDeck.cards.length;
+      if (totalCards > directImport.MAX_IMPORT_CARDS) {
+        fail(`Import supports at most ${directImport.MAX_IMPORT_CARDS} cards at once.`);
+      }
+      const cards = rawDeck.cards.map(rawCard => {
+        if (!rawCard || typeof rawCard !== 'object' || Array.isArray(rawCard)) fail('Each card must be an object.');
+        const rawQ = requiredText(rawCard.question, 'Question');
+        const rawA = requiredText(rawCard.answer, 'Answer');
+        if (!directImport.isWellFormedUnicode(rawQ) || !directImport.isWellFormedUnicode(rawA)) {
+          fail('Card text must contain valid Unicode.');
+        }
+        if (rawCard.name !== undefined && rawCard.name !== null) {
+          if (typeof rawCard.name !== 'string' || !directImport.isWellFormedUnicode(rawCard.name)) {
+            fail('Card name must contain valid Unicode.');
+          }
+        }
+        if (rawCard.statement !== undefined && rawCard.statement !== null) {
+          if (typeof rawCard.statement !== 'string' || !directImport.isWellFormedUnicode(rawCard.statement)) {
+            fail('Card statement must contain valid Unicode.');
+          }
+        }
+        const question = rawQ.replace(/\r\n?/g, '\n').trim();
+        const answer = rawA.replace(/\r\n?/g, '\n').trim();
+        directImport.validateCardContent(question, answer);
+        const name = typeof rawCard.name === 'string' && rawCard.name.trim()
+          ? rawCard.name.trim()
+          : directImport.deriveCardName(question, answer);
+        const statement = typeof rawCard.statement === 'string'
+          ? rawCard.statement.replace(/\r\n?/g, '\n').trim()
+          : '';
+        return { name, statement, question, answer };
+      });
+      return { name: deckName, ...(deckFolder ? { folder: deckFolder } : {}), cards };
+    });
+
+    if (totalCards < 1) fail('Provide at least one card to import.');
+
+    const hash = fingerprint({
+      kind: 'import-cards',
+      ...(cleanFolder ? { folder: cleanFolder } : {}),
+      decks: normalizedDecks,
+    });
+    const prior = store.get().creationReceipts?.find(r => r.requestId === requestId);
+    if (prior) {
+      if (prior.hash !== hash) fail('This request ID was already used for different work.');
+      return {
+        state: view(),
+        deckIds: [...prior.deckIds],
+        addedCount: prior.addedCount,
+        skippedDuplicateCount: prior.skippedDuplicateCount,
+      };
+    }
+
+    const deckLookupKey = (name, folder) => `${name.trim().normalize('NFC').toLowerCase()}\u0000${folderKey(folder)}`;
+
+    const imported = change(s => {
+      const deckIds = [];
+      const seenDeckIds = new Set();
+      const deckPairs = new Map();
+      let addedCount = 0;
+      let skippedDuplicateCount = 0;
+
+      for (const spec of normalizedDecks) {
+        const requestedFolder = spec.folder ?? cleanFolder;
+        const canonicalFolder = requestedFolder ? resolveCanonicalFolder(s.decks, requestedFolder) : undefined;
+        const key = deckLookupKey(spec.name, canonicalFolder);
+        let targetDeck = s.decks.find(d => deckLookupKey(d.name, d.folder) === key) ?? null;
+        if (!targetDeck) {
+          targetDeck = {
+            id: randomUUID(),
+            name: spec.name,
+            ...(canonicalFolder ? { folder: canonicalFolder } : {}),
+            newLimit: 20,
+            propositionIds: [],
+          };
+          s.decks.push(targetDeck);
+        }
+        if (!seenDeckIds.has(targetDeck.id)) {
+          seenDeckIds.add(targetDeck.id);
+          deckIds.push(targetDeck.id);
+        }
+
+        let pairs = deckPairs.get(targetDeck.id);
+        if (!pairs) {
+          pairs = new Set();
+          for (const pid of targetDeck.propositionIds) {
+            const p = s.propositions[pid];
+            if (!p) continue;
+            for (const c of p.cues) {
+              if (c.deleted) continue;
+              pairs.add(`${directImport.normalizeCardKey(c.question)}\u0000${directImport.normalizeCardKey(c.answer)}`);
+            }
+          }
+          deckPairs.set(targetDeck.id, pairs);
+        }
+
+        for (const card of spec.cards) {
+          const pairKey = `${directImport.normalizeCardKey(card.question)}\u0000${directImport.normalizeCardKey(card.answer)}`;
+          if (pairs.has(pairKey)) {
+            skippedDuplicateCount++;
+            continue;
+          }
+          pairs.add(pairKey);
+          const cue = { id: randomUUID(), question: card.question, answer: card.answer, latestRating: null };
+          const p = {
+            id: `manual:${randomUUID()}`,
+            origin: 'manual',
+            name: card.name,
+            statement: card.statement,
+            cues: [cue],
+            schedule: scheduler.createSchedule(),
+            firstReviewedAt: null,
+            learningCueId: null,
+            version: 0,
+          };
+          s.propositions[p.id] = p;
+          targetDeck.propositionIds.push(p.id);
+          addedCount++;
+        }
+      }
+
+      s.creationReceipts ??= [];
+      s.creationReceipts.push({
+        requestId,
+        hash,
+        kind: 'import-cards',
+        deckIds,
+        addedCount,
+        skippedDuplicateCount,
+      });
+
+      return { deckIds, addedCount, skippedDuplicateCount };
+    });
+
+    return { state: view(), ...imported };
+  });
 
   function scopeIds(s, scope) {
     if (scope.deckIds !== undefined && (!Array.isArray(scope.deckIds) || scope.deckIds.some(id => !s.decks.some(d => d.id === id)))) fail('Selected deck no longer exists.');

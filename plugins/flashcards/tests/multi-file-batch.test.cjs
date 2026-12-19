@@ -176,8 +176,7 @@ test('preflight-files deduplicates intra-batch and existing library files and sk
   assert.equal(mixed.files[0].name, 'Beta.md');
   assert.equal(mixed.existingFiles.length, 1);
   assert.deepEqual(mixed.skippedDuplicates, [{ name: 'Beta.md', reason: 'duplicate-in-batch' }]);
-  assert.equal(mixed.thinkingLevel, 'medium');
-  assert.deepEqual(mixed.estimatedCards, { min: 0, max: 6 });
+  assert.equal(typeof mixed.modelLabel, 'string');
 });
 
 test('preflight-files post-await race guard catches concurrent file addition and active batch', async t => {

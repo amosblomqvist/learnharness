@@ -4,6 +4,18 @@ import { mountDashboard } from './dashboard.js';
 import { buildPracticeCards } from './practice-queue.js';
 import { uuid } from './uuid.js';
 import { folderKey, normalizeFolder, MAX_FOLDER_LENGTH } from './folders.cjs';
+import {
+  MAX_IMPORT_PAYLOAD_BYTES,
+  SPLIT_SIZE_OPTIONS,
+  DEFAULT_SPLIT_SIZE,
+  NO_CARDS_ERROR_MESSAGE,
+  detectBinaryHeader,
+  validateImportFilesMeta,
+  parseImportFile,
+  defaultSplitMode,
+  planImportDecks,
+  utf8ByteLength,
+} from './direct-import.cjs';
 import { flashcardsIcon } from './icon.js';
 
 const el = (tag, className, text) => {
@@ -12,6 +24,25 @@ const el = (tag, className, text) => {
   if (text !== undefined) node.textContent = text;
   return node;
 };
+function setSelectValue(select, value) {
+  for (const opt of select.querySelectorAll('option')) {
+    if (opt.value === value) {
+      opt.setAttribute('selected', '');
+      opt.selected = true;
+    } else {
+      opt.removeAttribute('selected');
+      opt.selected = false;
+    }
+  }
+  const matched = [...select.querySelectorAll('option')].find(opt => opt.value === value);
+  if (matched) { matched.setAttribute('selected', ''); matched.selected = true; }
+  try { select.value = value; } catch { /* linkedom exposes readonly HTMLSelectElement.value */ }
+}
+function getSelectValue(select) {
+  const selected = [...select.querySelectorAll('option')].find(opt => opt.selected);
+  if (selected) return selected.value;
+  return typeof select.value === 'string' ? select.value : '';
+}
 const message = error => error instanceof Error ? error.message : String(error);
 const generationSummary = (source, tokens) => `${source} (approximately ${tokens.toLocaleString()} input tokens)`;
 const trashIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/></svg>';
@@ -466,6 +497,185 @@ export function activate(ctx) {
     });
   }
 
+  async function readFileHeaderBytes(file) {
+    if (typeof file?.slice === 'function') {
+      const slice = file.slice(0, 8192);
+      if (typeof slice?.arrayBuffer === 'function') {
+        return new Uint8Array(await slice.arrayBuffer());
+      }
+    }
+    if (typeof file?.arrayBuffer === 'function') {
+      const buf = await file.arrayBuffer();
+      return new Uint8Array(buf.slice(0, 8192));
+    }
+    return null;
+  }
+
+  function openImportPreview(parsedFiles, parentSignal, onImported) {
+    const initialMode = defaultSplitMode(parsedFiles);
+    const hasHeadingSections = parsedFiles.some(f => f.hasHeadingSections);
+    const hasExplicitDecks = parsedFiles.some(f => f.hasExplicitDecks);
+    const initialFolder = parsedFiles.find(f => f.folder)?.folder || '';
+    const initialDeckName = parsedFiles.find(f => f.deckName)?.deckName || 'Imported deck';
+
+    dialog('Import flashcards', parentSignal, ({ root, actions, signal: ds, run, close }) => {
+      root.classList.add('fc-import-dialog');
+      let requestId = uuid();
+      let submitting = false;
+      let currentPlan = null;
+
+      const summary = el('p', 'fc-muted fc-import-summary');
+      root.append(summary);
+
+      const folderInput = folderField(root, initialFolder, 'Folder (optional)');
+
+      const splitField = el('label', 'fc-field fc-import-split-field');
+      splitField.append(el('span', 'fc-label', 'Deck split'));
+      const splitSelect = el('select', 'fc-input fc-import-split-select');
+      const addOption = (value, label) => {
+        const opt = el('option', '', label);
+        opt.value = value;
+        splitSelect.append(opt);
+      };
+      addOption('single', 'Single deck');
+      for (const size of SPLIT_SIZE_OPTIONS) {
+        addOption(`size:${size}`, `Max ${size} cards per deck (balanced)`);
+      }
+      if (hasHeadingSections) {
+        addOption('headings', 'By ## headings (manual)');
+      }
+      if (hasExplicitDecks) {
+        addOption('json-decks', 'JSON decks (as defined)');
+      }
+      setSelectValue(splitSelect, initialMode === 'size' ? `size:${DEFAULT_SPLIT_SIZE}` : initialMode);
+      splitField.append(splitSelect);
+      root.append(splitField);
+
+      const deckNameWrapper = el('label', 'fc-field fc-import-deck-name-field');
+      const deckNameInput = el('input', 'fc-input fc-import-deck-name-input');
+      deckNameInput.type = 'text';
+      deckNameInput.value = initialDeckName;
+      deckNameWrapper.append(el('span', 'fc-label', 'Deck name'), deckNameInput);
+      root.append(deckNameWrapper);
+
+      const previewList = el('ul', 'fc-import-preview-list');
+      root.append(previewList);
+
+      const limitError = el('p', 'fc-error fc-import-limit-error');
+      limitError.setAttribute('role', 'alert');
+      root.append(limitError);
+
+      const buildPayload = (plan, cleanFolder) => ({
+        requestId,
+        ...(cleanFolder ? { folder: cleanFolder } : {}),
+        decks: plan.decks.map(d => ({
+          name: d.name,
+          ...(d.folder && !cleanFolder ? { folder: d.folder } : {}),
+          cards: d.cards.map(c => ({
+            name: c.name,
+            statement: c.statement,
+            question: c.question,
+            answer: c.answer,
+          })),
+        })),
+      });
+
+      const importButton = button(actions, 'Import', run(async () => {
+        if (submitting || !currentPlan || !currentPlan.decks.length || currentPlan.exceedsLimits) return;
+        const cleanFolder = normalizeFolder(folderInput.value);
+        if (!deckNameWrapper.hidden && !deckNameInput.value.trim()) {
+          throw new Error('Deck name must not be blank.');
+        }
+        const payload = buildPayload(currentPlan, cleanFolder);
+        if (utf8ByteLength(JSON.stringify(payload)) > MAX_IMPORT_PAYLOAD_BYTES) {
+          throw new Error('Import payload exceeds the 4 MiB UTF-8 limit.');
+        }
+        submitting = true;
+        importButton.update({ disabled: true });
+        try {
+          const result = await ctx.call('import-cards', payload);
+          if (ds.aborted) return;
+          publish(result.state);
+          close();
+          onImported?.(result);
+        } finally {
+          submitting = false;
+          if (!ds.aborted) renderPreview();
+        }
+      }), ds, { variant: 'default' });
+
+      function renderPreview() {
+        const rawSplit = getSelectValue(splitSelect);
+        let splitMode = initialMode;
+        let maxCardsPerDeck = DEFAULT_SPLIT_SIZE;
+        if (rawSplit.startsWith('size:')) {
+          splitMode = 'size';
+          maxCardsPerDeck = Number(rawSplit.slice(5)) || DEFAULT_SPLIT_SIZE;
+        } else if (rawSplit) {
+          splitMode = rawSplit;
+        }
+
+        const usesBaseName = splitMode === 'single' || splitMode === 'size';
+        deckNameWrapper.hidden = !usesBaseName;
+
+        currentPlan = planImportDecks(parsedFiles, {
+          splitMode,
+          maxCardsPerDeck,
+          deckName: deckNameInput.value,
+        });
+
+        const fileLabel = parsedFiles.length === 1 ? '1 file' : `${parsedFiles.length} files`;
+        const cardLabel = currentPlan.totalCards === 1 ? '1 card' : `${currentPlan.totalCards} cards`;
+        const deckLabel = currentPlan.deckCount === 1 ? '1 deck' : `${currentPlan.deckCount} decks`;
+        const skippedNote = currentPlan.skippedInvalidCount
+          ? ` (${currentPlan.skippedInvalidCount} incomplete skipped)`
+          : '';
+        summary.textContent = `${cardLabel} from ${fileLabel} → ${deckLabel}${skippedNote}`;
+
+        previewList.replaceChildren(...currentPlan.decks.map(d => {
+          const item = el('li', 'fc-import-preview-item');
+          const count = d.cards.length === 1 ? '1 card' : `${d.cards.length} cards`;
+          item.append(
+            el('span', 'fc-import-preview-name', d.name),
+            el('span', 'fc-import-preview-count', ` · ${count}`),
+          );
+          return item;
+        }));
+
+        let validationError = currentPlan.limitError;
+        let cleanFolder;
+        if (!validationError) {
+          try {
+            cleanFolder = normalizeFolder(folderInput.value);
+          } catch (cause) {
+            validationError = message(cause);
+          }
+        }
+        if (!validationError && usesBaseName && !deckNameInput.value.trim()) {
+          validationError = 'Deck name must not be blank.';
+        }
+        if (!validationError && currentPlan.decks.length > 0) {
+          const bytes = utf8ByteLength(JSON.stringify(buildPayload(currentPlan, cleanFolder)));
+          if (bytes > MAX_IMPORT_PAYLOAD_BYTES) {
+            validationError = 'Import payload exceeds the 4 MiB UTF-8 limit.';
+          }
+        }
+
+        limitError.textContent = validationError || '';
+        importButton.update({ disabled: submitting || !currentPlan.decks.length || !!validationError });
+      }
+
+      const onOptionChange = () => {
+        requestId = uuid();
+        renderPreview();
+      };
+      splitSelect.addEventListener('change', onOptionChange, { signal: ds });
+      deckNameInput.addEventListener('input', onOptionChange, { signal: ds });
+      folderInput.addEventListener('input', onOptionChange, { signal: ds });
+      renderPreview();
+    });
+  }
+
   function mountLibrary(container, hostSignal) {
     const view = lifetime(hostSignal, ctx.signal), signal = view.signal;
     const root = el('div', 'fc-root fc-library'), toolbar = el('div', 'fc-toolbar'), error = el('p', 'fc-error');
@@ -507,6 +717,16 @@ export function activate(ctx) {
     const deleteSlot = el('span', 'fc-delete-selected');
     const deleteAction = button(deleteSlot, 'Delete selected', () => deleteContents({ cueIds: [...selection.cueIds], propositionIds: [...selection.emptyPropositionIds], deckIds: [...selection.emptyDeckIds] }, signal), signal, { icon: trashIcon, iconOnly: true, size: 'icon-sm', variant: 'ghost', title: 'Delete selected' });
     const clearSelection = button(selectionSummary, 'Clear', () => tree.clearSelection(), signal, { variant: 'ghost', disabled: true });
+    deckToolbar.append(searchLabel);
+    const importFileInput = el('input', 'fc-import-file-input');
+    importFileInput.type = 'file';
+    importFileInput.multiple = true;
+    importFileInput.hidden = true;
+    importFileInput.accept = '.md,.markdown,.txt,.json,application/json,text/markdown,text/plain';
+    importFileInput.setAttribute('aria-label', 'Choose Markdown or JSON files to import');
+    button(deckToolbar, 'Create deck', () => editDeck(null, signal), signal);
+    button(deckToolbar, 'Import cards…', () => importFileInput.click(), signal);
+    deckToolbar.append(importFileInput);
     const updateSelection = () => {
       const selected = selection.count > 0;
       selectionCount.textContent = `${selection.count} selected`;
@@ -518,8 +738,6 @@ export function activate(ctx) {
       clearSelection.update({ disabled: !selected });
     };
     updateSelection();
-    deckToolbar.append(searchLabel);
-    button(deckToolbar, 'Create deck', () => editDeck(null, signal), signal);
     deckPanel.append(deckToolbar, selectionActions, treeSlot);
     const dashboardSlot = el('div', 'fc-dashboard-slot');
     root.append(toolbar, fileStatusRow, error, batchArea, deckPanel, dashboardSlot); container.append(root);
@@ -564,6 +782,36 @@ export function activate(ctx) {
         }
       }
     }
+    importFileInput.addEventListener('change', async () => {
+      const files = [...(importFileInput.files || [])];
+      importFileInput.value = '';
+      if (signal.aborted || !files.length) return;
+      error.textContent = '';
+      const metaError = validateImportFilesMeta(files);
+      if (metaError) { showError(metaError); return; }
+      try {
+        const parsedFiles = [];
+        for (const file of files) {
+          const headerBytes = await readFileHeaderBytes(file);
+          if (signal.aborted) return;
+          const binaryError = detectBinaryHeader(headerBytes, file.name, file.type);
+          if (binaryError) { showError(binaryError); return; }
+          const text = await file.text();
+          if (signal.aborted) return;
+          parsedFiles.push(parseImportFile(file.name, text));
+        }
+        const totalCards = parsedFiles.reduce((sum, f) => sum + f.cards.length, 0);
+        if (totalCards === 0) {
+          showError(NO_CARDS_ERROR_MESSAGE);
+          return;
+        }
+        openImportPreview(parsedFiles, signal, result => {
+          if (result?.deckIds?.length) revealDeck(result.deckIds[0]);
+        });
+      } catch (cause) {
+        if (!signal.aborted) showError(message(cause));
+      }
+    }, { signal });
     fileInput.addEventListener('change', async () => {
       const files = [...(fileInput.files || [])]; fileInput.value = '';
       if (signal.aborted || !canConvertFiles || filePreparing || activeBatch(snapshot?.batch) || !files.length) return;

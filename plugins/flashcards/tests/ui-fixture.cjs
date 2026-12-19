@@ -260,6 +260,71 @@ function fixture(document) {
           const other = index + input.direction; [list[index], list[other]] = [list[other], list[index]];
         }
       }
+      if (operation === 'import-cards') {
+        const signature = JSON.stringify(input);
+        const prior = manualReceipts.get(input.requestId);
+        if (prior) {
+          if (prior.signature !== signature) throw new Error('This request ID was already used for different work.');
+          return { state: clone(state), ...prior.result };
+        }
+        const cleanFolder = Object.hasOwn(input, 'folder') ? normalizeFolder(input.folder) : undefined;
+        const deckKey = (name, folder) => `${String(name || '').trim().normalize('NFC').toLowerCase()}\u0000${folderKey(folder)}`;
+        const normKey = text => String(text ?? '').trim().replace(/\s+/g, ' ');
+        const deckIds = [], seenDeckIds = new Set();
+        let addedCount = 0, skippedDuplicateCount = 0;
+        for (const spec of input.decks ?? []) {
+          const requestedFolder = spec.folder ? normalizeFolder(spec.folder) : cleanFolder;
+          const canonicalFolder = requestedFolder ? resolveCanonicalFolder(state.decks, requestedFolder) : undefined;
+          const key = deckKey(spec.name, canonicalFolder);
+          let targetDeck = state.decks.find(d => deckKey(d.name, d.folder) === key) ?? null;
+          if (!targetDeck) {
+            targetDeck = {
+              id: `d${state.decks.length + 1}`,
+              name: String(spec.name).trim(),
+              ...(canonicalFolder ? { folder: canonicalFolder } : {}),
+              newLimit: 20,
+              newToday: 0,
+              due: 0,
+              propositionIds: [],
+            };
+            state.decks.push(targetDeck);
+          }
+          if (!seenDeckIds.has(targetDeck.id)) { seenDeckIds.add(targetDeck.id); deckIds.push(targetDeck.id); }
+          const pairs = new Set();
+          for (const pid of targetDeck.propositionIds) {
+            const p = state.propositions.find(x => x.id === pid);
+            if (!p) continue;
+            for (const c of p.cues) pairs.add(`${normKey(c.question)}\u0000${normKey(c.answer)}`);
+          }
+          for (const card of spec.cards ?? []) {
+            const pairKey = `${normKey(card.question)}\u0000${normKey(card.answer)}`;
+            if (pairs.has(pairKey)) { skippedDuplicateCount++; continue; }
+            pairs.add(pairKey);
+            const pid = `manual:import-${state.propositions.length + 1}`;
+            const cid = `cue:import-${state.propositions.length + 1}`;
+            state.propositions.push({
+              id: pid,
+              origin: 'manual',
+              name: card.name || 'Imported card',
+              statement: card.statement || '',
+              memberships: [targetDeck.id],
+              cues: [{ id: cid, question: card.question, answer: card.answer, latestRating: null }],
+              schedule: { state: 0 },
+              firstReviewedAt: null,
+              learningCueId: null,
+              archived: false,
+              version: 0,
+            });
+            targetDeck.propositionIds.push(pid);
+            state.statistics.states.new++;
+            addedCount++;
+          }
+        }
+        state.revision++;
+        const result = { deckIds, addedCount, skippedDuplicateCount };
+        manualReceipts.set(input.requestId, { signature, result });
+        return { state: clone(state), ...result };
+      }
       if (operation === 'start-generation') {
         const requestedFolder = Object.hasOwn(input, 'folder') ? normalizeFolder(input.folder) : undefined;
         state.batch = { id: 'b1', status: 'running', ...(requestedFolder ? { requestedFolder } : {}), chunks: [{ id: 'chunk1', status: 'running', targetIds: ['p1'] }], added: 0, completed: 0, total: 1, failedTargetIds: [] };
