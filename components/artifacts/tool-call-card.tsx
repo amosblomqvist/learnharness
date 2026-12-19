@@ -105,43 +105,26 @@ function ToolCallTrace({ part: p, tool, arg }: { part: ToolCallPart; tool: strin
 				{arg && <span className="truncate">{arg}</span>}
 				<TranscriptChevron />
 			</TranscriptSummary>
-			<div className="mt-2 space-y-2 rounded-xl border bg-card p-3 text-xs">
-				{p.input != null && (
-					<div>
-						<div className="mb-1 font-medium uppercase tracking-wide text-muted-foreground">
-							Input
-						</div>
-						<pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed">
-							{JSON.stringify(p.input, null, 2)}
-						</pre>
-					</div>
-				)}
+			<div className="mt-2 space-y-2 text-xs">
+				{p.input != null && <ToolPayload kind="Input">{JSON.stringify(p.input, null, 2)}</ToolPayload>}
 				{typeof p.errorText === "string" ? (
 					<div>
-						<div className="mb-1 font-medium uppercase tracking-wide text-muted-foreground">
-							Error
-						</div>
-						<pre className="whitespace-pre-wrap break-all font-mono text-[11px] text-error">
-							{p.errorText}
-						</pre>
+						<div className="mb-1 font-medium uppercase tracking-wide text-error">Error</div>
+						<ToolPayload kind="Error">{p.errorText}</ToolPayload>
 					</div>
-				) : out != null ? (
-					<div>
-						<div className="mb-1 font-medium uppercase tracking-wide text-muted-foreground">
-							Output
-						</div>
-						<pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed">
-							{out}
-						</pre>
-					</div>
-				) : (
-					p.state !== "output-available" && (
-						<div className="text-muted-foreground italic">running…</div>
-					)
+				) : out != null ? <ToolPayload kind="Output">{out}</ToolPayload> : (
+					p.state !== "output-available" && <div className="text-(--lh-transcript-quiet) italic">running…</div>
 				)}
 				{images.length > 0 && <SubmittedImages images={images}
 					labels={images.map((_, index) => images.length === 1 ? filename : `${filename} (${index + 1})`)} />}
 			</div>
 		</details>
 	);
+}
+
+function ToolPayload({ kind, children }: { kind: "Input" | "Output" | "Error"; children: string }) {
+	return <pre role="region" aria-label={`Tool ${kind.toLowerCase()}`}
+		className={`lh-tool-payload w-fit max-w-full select-text overflow-auto whitespace-pre-wrap wrap-anywhere font-mono text-[11px] leading-relaxed ${kind === "Input" ? "max-h-32" : "max-h-64"} ${kind === "Error" ? "text-error" : "text-(--lh-transcript-quiet)"}`}>
+		{children}
+	</pre>;
 }

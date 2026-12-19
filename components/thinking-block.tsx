@@ -63,6 +63,7 @@ export function ThinkingBlock({
 	testId,
 	dataCommit,
 	inCard = false,
+	className,
 }: {
 	label?: string;
 	text: string;
@@ -72,6 +73,7 @@ export function ThinkingBlock({
 	dataCommit?: boolean;
 	/** On the card's own background: no band (the accent read too light). */
 	inCard?: boolean;
+	className?: string;
 }) {
 	const [open, setOpen] = useDisclosure("userThinking");
 	return (
@@ -88,7 +90,7 @@ export function ThinkingBlock({
 		<LearnerRail
 			data-testid={testId}
 			data-commit={dataCommit === undefined ? undefined : dataCommit ? "true" : "false"}
-			className={cn("lh-card-enter", inCard ? "my-2" : "bg-card")}
+			className={cn("lh-card-enter", inCard ? "my-2" : "bg-card", className)}
 		>
 			<button
 				type="button"

@@ -9,7 +9,7 @@ import { Separator } from "./ui/separator";
 const lineClass = "flex w-full items-center gap-2 font-ui text-xs";
 
 /** Buttons and native summaries share the look, not each other's behavior. */
-export const transcriptDisclosureTriggerClass = `${lineClass} cursor-pointer text-left text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground`;
+export const transcriptDisclosureTriggerClass = `${lineClass} cursor-pointer text-left text-(--lh-transcript-heading) transition-colors hover:text-foreground focus-visible:text-foreground`;
 
 export function TranscriptSummary({ className, onClick, ...props }: ComponentProps<"summary">) {
 	return <summary
@@ -34,7 +34,7 @@ export function TranscriptNote({ align = "left", children, className, testId }: 
 	className?: string;
 	testId?: string;
 }) {
-	return <div data-testid={testId} className={cn(lineClass, align === "center" ? "justify-center py-1 text-muted-foreground/70" : "text-muted-foreground", className)}>{children}</div>;
+	return <div data-testid={testId} className={cn(lineClass, align === "center" ? "justify-center py-1 text-(--lh-transcript-quiet)" : "text-muted-foreground", className)}>{children}</div>;
 }
 
 /** Plain and named rules consume the same entire seam, including whitespace. */
