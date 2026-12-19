@@ -1,3 +1,4 @@
+import { isFormulaSheetId } from "@/src/core";
 import { formulaSheetStore } from "@/src/server";
 
 export async function GET(req: Request) {
@@ -6,6 +7,32 @@ export async function GET(req: Request) {
 		return Response.json({ sheets: formulaSheetStore.listSheets() });
 	}
 	return Response.json({ sheets: formulaSheetStore.listSummaries() });
+}
+
+export async function DELETE(req: Request) {
+	const body = (await req.json().catch(() => null)) as { ids?: unknown } | null;
+	if (!body || !Array.isArray(body.ids)) {
+		return Response.json({ error: "ids array is required" }, { status: 400 });
+	}
+	const ids = [...new Set(body.ids.filter((id): id is string => isFormulaSheetId(id)))];
+	if (ids.length === 0) {
+		return Response.json({ error: "No valid formula sheet ids provided" }, { status: 400 });
+	}
+	const deletedIds = formulaSheetStore.deleteSheets(ids);
+	return Response.json({ ok: true, deletedIds, deletedCount: deletedIds.length });
+}
+
+export async function PATCH(req: Request) {
+	const body = (await req.json().catch(() => null)) as { ids?: unknown; course?: unknown } | null;
+	if (!body || !Array.isArray(body.ids) || typeof body.course !== "string") {
+		return Response.json({ error: "ids array and course string are required" }, { status: 400 });
+	}
+	const ids = [...new Set(body.ids.filter((id): id is string => isFormulaSheetId(id)))];
+	if (ids.length === 0) {
+		return Response.json({ error: "No valid formula sheet ids provided" }, { status: 400 });
+	}
+	const updated = formulaSheetStore.updateSheetsCourse(ids, body.course);
+	return Response.json({ ok: true, updatedCount: updated.length });
 }
 
 export async function POST(req: Request) {

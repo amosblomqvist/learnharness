@@ -229,4 +229,24 @@ describe("formulaSheetStore disk persistence", async () => {
 		formulaSheetStore.deleteSheet(merged.id);
 		formulaSheetStore.deleteSheet(s3.id);
 	});
+
+	it("batch-updates course and batch-deletes sheets cleanly", () => {
+		const a = formulaSheetStore.createSheet({ title: "ED 2021", markdown: "A" });
+		const b = formulaSheetStore.createSheet({ title: "ED 2022", markdown: "B" });
+		const c = formulaSheetStore.createSheet({ title: "ED 2023", markdown: "C" });
+
+		const recategorized = formulaSheetStore.updateSheetsCourse([a.id, b.id, "invalid/../id"], "Electronic Devices");
+		assert.equal(recategorized.length, 2);
+		assert.equal(formulaSheetStore.getSheet(a.id)?.course, "Electronic Devices");
+		assert.equal(formulaSheetStore.getSheet(b.id)?.course, "Electronic Devices");
+		assert.equal(formulaSheetStore.getSheet(c.id)?.course, undefined);
+
+		const deleted = formulaSheetStore.deleteSheets([a.id, b.id, a.id, "nonexistent-sheet"]);
+		assert.deepEqual(deleted, [a.id, b.id]);
+		assert.equal(formulaSheetStore.getSheet(a.id), null);
+		assert.equal(formulaSheetStore.getSheet(b.id), null);
+		assert.ok(formulaSheetStore.getSheet(c.id));
+
+		formulaSheetStore.deleteSheet(c.id);
+	});
 });

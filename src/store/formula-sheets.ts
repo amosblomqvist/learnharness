@@ -264,6 +264,24 @@ export const formulaSheetStore = {
 		return true;
 	},
 
+	deleteSheets(ids: readonly string[]): string[] {
+		const deleted: string[] = [];
+		for (const id of new Set(ids)) {
+			if (this.deleteSheet(id)) deleted.push(id);
+		}
+		return deleted;
+	},
+
+	updateSheetsCourse(ids: readonly string[], course: string): FormulaSheet[] {
+		const updated: FormulaSheet[] = [];
+		for (const id of new Set(ids)) {
+			if (!isFormulaSheetId(id)) continue;
+			const next = this.updateSheet(id, { course });
+			if (next) updated.push(next);
+		}
+		return updated;
+	},
+
 	addPageImage(sheetId: string, input: AddFormulaPageInput): { sheet: FormulaSheet; page: FormulaSheetPage } | null {
 		const existing = readSheet(sheetId);
 		if (!existing) return null;
