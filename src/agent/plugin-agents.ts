@@ -10,6 +10,7 @@ import type {
 	PluginAgentSnapshot, PluginCallPurpose, PluginModelSpec,
 } from "../core/plugin-agents.ts";
 import type { PiEngine } from "./models.ts";
+import { appendLanguageDirective } from "../core/language.ts";
 import { usageWasAdmitted } from "./subscription-request-cycle.ts";
 
 import { QUESTION_TOOLS } from "../core/pending.ts";
@@ -24,6 +25,7 @@ export interface PluginAgentServiceDeps {
 	onUsage?: (model: PluginModelSpec, usage: Usage) => void;
 	signal?: AbortSignal;
 	onChange?: () => void;
+	getLanguage?: () => string | undefined;
 }
 
 const clone = <T>(value: T): T => structuredClone(value);
@@ -297,7 +299,7 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 				const agent = createAppAgent({
 					sessionId: s.record.id,
 					initialState: {
-						systemPrompt: d.instructions, model: engine.model,
+						systemPrompt: appendLanguageDirective(d.instructions, deps.getLanguage?.(), "plugin"), model: engine.model,
 						thinkingLevel: engine.level ?? d.model.thinkingLevel,
 						// Native fingerprints and handoff indices address the durable
 						// history; omit unsafe old batches from handoff context only.
