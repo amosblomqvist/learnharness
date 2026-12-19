@@ -1,14 +1,15 @@
 "use client";
 
-import { useControllableState } from "@radix-ui/react-use-controllable-state";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
+import { kindOpen, useDisclosure } from "@/components/disclosure-store";
+import { useAppearance } from "@/components/settings/appearance";
 import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
 import { cn } from "@/lib/utils";
-import { ChevronDownIcon } from "lucide-react";
+import { TranscriptChevron, transcriptDisclosureTriggerClass } from "@/components/transcript-entry";
 import { BrailleSpinner } from "@/components/braille-spinner";
 import type { ComponentProps, ReactNode } from "react";
 import {
@@ -44,10 +45,9 @@ export const useReasoning = () => {
   return context;
 };
 
-export type ReasoningProps = ComponentProps<typeof Collapsible> & {
+export type ReasoningProps = Omit<ComponentProps<typeof Collapsible>, "defaultOpen"> & {
   isStreaming?: boolean;
   open?: boolean;
-  defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
 };
 
@@ -58,43 +58,49 @@ export const Reasoning = memo(
     className,
     isStreaming = false,
     open,
-    defaultOpen,
     onOpenChange,
     children,
     ...props
   }: ReasoningProps) => {
-    // COLLAPSED BY DEFAULT, ALWAYS (owner, streaming round 2026-10-01):
-    // the old default opened on streaming and an auto-open effect
-    // re-fought a manual collapse — the block "wasn't collapsible until
-    // it finished". Collapsed is the default; opening is always the
-    // learner's click; the auto-close after the stream still tidies a
-    // row the learner had opened.
-    const resolvedDefaultOpen = defaultOpen ?? false;
-
-    const [isOpen, setIsOpen] = useControllableState<boolean>({
-      defaultProp: resolvedDefaultOpen,
-      onChange: onOpenChange,
-      prop: open,
-    });
+    // The row starts at the Agent thinking setting (factory: collapsed)
+    // and never auto-opens on streaming (owner, streaming round
+    // 2026-10-01): an auto-open effect re-fought a manual collapse, so
+    // the block "wasn't collapsible until it finished".
+    const [ownOpen, setOwnOpen] = useDisclosure("agentThinking");
+    const expandByDefault = useAppearance().appearance.expandByDefault.agentThinking;
+    const isOpen = open ?? ownOpen;
+    const setIsOpen = useCallback(
+      (next: boolean) => {
+        setOwnOpen(next);
+        onOpenChange?.(next);
+      },
+      [setOwnOpen, onOpenChange]
+    );
     const hasEverStreamedRef = useRef(isStreaming);
     const [hasAutoClosed, setHasAutoClosed] = useState(false);
 
-    // Auto-close when streaming ends (once only, and only if it ever streamed)
+    // Auto-close when streaming ends (once only, and only if it ever
+    // streamed) tidies a row the learner opened by itself. When every row
+    // of the kind is open, by the setting or a shortcut, closing this one
+    // would leave the chat in mixed states, so it stays open.
     useEffect(() => {
+      if (isStreaming) hasEverStreamedRef.current = true;
       if (
+        !kindOpen("agentThinking", expandByDefault) &&
         hasEverStreamedRef.current &&
         !isStreaming &&
         isOpen &&
         !hasAutoClosed
       ) {
         const timer = setTimeout(() => {
+          if (kindOpen("agentThinking", expandByDefault)) return;
           setIsOpen(false);
           setHasAutoClosed(true);
         }, AUTO_CLOSE_DELAY);
 
         return () => clearTimeout(timer);
       }
-    }, [isStreaming, isOpen, setIsOpen, hasAutoClosed]);
+    }, [expandByDefault, isStreaming, isOpen, setIsOpen, hasAutoClosed]);
 
     const handleOpenChange = useCallback(
       (newOpen: boolean) => {
@@ -111,7 +117,7 @@ export const Reasoning = memo(
     return (
       <ReasoningContext.Provider value={contextValue}>
         <Collapsible
-          className={cn("not-prose mb-4", className)}
+          className={cn("not-prose", className)}
           onOpenChange={handleOpenChange}
           open={isOpen}
           {...props}
@@ -148,7 +154,7 @@ export const ReasoningTrigger = memo(
     getThinkingMessage = defaultGetThinkingMessage,
     ...props
   }: ReasoningTriggerProps) => {
-    const { isStreaming, isOpen } = useReasoning();
+    const { isStreaming } = useReasoning();
 
     return (
       <CollapsibleTrigger
@@ -156,7 +162,7 @@ export const ReasoningTrigger = memo(
           /* The heading register (owner round 4, 2026-10-05): the small
              mono caps of the card eyebrows — matching YOUR THINKING, whose
              rail offsets it by exactly the one-character difference. */
-          "flex w-full items-center gap-2 text-muted-foreground text-xs font-medium uppercase tracking-wide transition-colors hover:text-foreground",
+          transcriptDisclosureTriggerClass, "font-medium uppercase tracking-wide",
           className
         )}
         {...props}
@@ -177,12 +183,7 @@ export const ReasoningTrigger = memo(
                 states must be visually seamless, one size everywhere. */}
             {isStreaming && <BrailleSpinner label="Thinking" />}
             {getThinkingMessage(isStreaming)}
-            <ChevronDownIcon
-              className={cn(
-                "size-4 transition-transform",
-                isOpen ? "rotate-180" : "rotate-0"
-              )}
-            />
+            <TranscriptChevron />
           </>
         )}
       </CollapsibleTrigger>
@@ -190,28 +191,38 @@ export const ReasoningTrigger = memo(
   }
 );
 
-export type ReasoningContentProps = ComponentProps<
-  typeof CollapsibleContent
-> & {
-  children: string;
+type ReasoningSegment = { key: string | number; text: string; streaming: boolean };
+
+export type ReasoningContentProps = Omit<ComponentProps<typeof CollapsibleContent>, "children"> & {
+  children: string | readonly ReasoningSegment[];
 };
 
 // Shares message.tsx's Streamdown config (math delimiters, dark mermaid,
 // remark-breaks) — reasoning renders the same contract as message text.
 
+/** Repairs unfinished Markdown only while the thinking streams (see MessageResponse). */
+function ReasoningMarkdown({ children, streaming }: { children: string; streaming?: boolean }) {
+  const context = useReasoning();
+  const isStreaming = streaming ?? context.isStreaming;
+  return (
+    <Streamdown components={mdComponents} plugins={streamdownPlugins} rehypePlugins={streamdownRehypePlugins} remend={streamdownRemend} mode={isStreaming ? "streaming" : "static"} parseIncompleteMarkdown={isStreaming}>
+      {transformMathDelimiters(children)}
+    </Streamdown>
+  );
+}
+
 export const ReasoningContent = memo(
   ({ className, children, ...props }: ReasoningContentProps) => (
     <CollapsibleContent
       className={cn(
-        "mt-4 text-sm",
-        "data-[state=closed]:fade-out-0 data-[state=closed]:slide-out-to-top-2 data-[state=open]:slide-in-from-top-2 text-muted-foreground outline-none data-[state=closed]:animate-out data-[state=open]:animate-in",
+        "mt-4 text-sm [&>*+*]:mt-3",
+        "data-[state=closed]:fade-out-0 data-[state=closed]:slide-out-to-top-2 data-[state=open]:slide-in-from-top-2 text-(--lh-transcript-quiet) outline-none data-[state=closed]:animate-out data-[state=open]:animate-in",
         className
       )}
       {...props}
     >
-      <Streamdown components={mdComponents} plugins={streamdownPlugins} rehypePlugins={streamdownRehypePlugins} remend={streamdownRemend}>
-        {transformMathDelimiters(children)}
-      </Streamdown>
+      {typeof children === "string" ? <ReasoningMarkdown>{children}</ReasoningMarkdown> :
+        children.map(segment => <ReasoningMarkdown key={segment.key} streaming={segment.streaming}>{segment.text}</ReasoningMarkdown>)}
     </CollapsibleContent>
   )
 );

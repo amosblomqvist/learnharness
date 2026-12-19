@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { PluginTaskRecordStore } from "../core/ports.ts";
 import type { PluginTaskRecord } from "../core/plugin-workers.ts";
+import { COMMUNITY_STAGE_PREFIX } from "../core/plugins.ts";
 import { validatePluginInferenceOptions } from "../core/plugin-validation.ts";
 import { safePluginDataDirectory, type CorePluginDataLocation } from "./plugin-data-paths.ts";
 
@@ -16,7 +17,8 @@ function validate(value: unknown, expected: string): PluginTaskRecord {
 	const r = value;
 	if (r.version !== 1 || r.id !== expected || !safeId(r.id) || !safeId(r.definitionId) || typeof r.requestId !== "string" || !r.requestId.length) return invalid();
 	if (!timestamp(r.createdAt) || !timestamp(r.updatedAt) || typeof r.prompt !== "string" || !Object.hasOwn(r, "input")) return invalid();
-	if (!Number.isSafeInteger(r.maxTurns) || (r.maxTurns as number) < 1 || !Number.isSafeInteger(r.turns) || (r.turns as number) < 0) return invalid();
+	if (r.maxTurns !== undefined && (!Number.isSafeInteger(r.maxTurns) || (r.maxTurns as number) < 1)) return invalid();
+	if (!Number.isSafeInteger(r.turns) || (r.turns as number) < 0) return invalid();
 	if (r.purpose !== "user" && r.purpose !== "background") return invalid();
 	if (!object(r.model) || typeof r.model.provider !== "string" || !r.model.provider.trim() || typeof r.model.id !== "string" || !r.model.id.trim()) return invalid();
 	if (r.model.thinkingLevel !== undefined && !["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(r.model.thinkingLevel as string)) return invalid();
@@ -161,7 +163,7 @@ export function recoverPluginTaskRecords(rootPluginsDirectory: string, core?: Co
 		entries = fs.readdirSync(/* turbopackIgnore: true */ root, { withFileTypes: true });
 	} catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
 	const errors: Record<string, string> = Object.create(null);
-	const ids = new Set([...entries.filter(entry => (entry.isDirectory() || entry.isSymbolicLink()) && !core?.ids.includes(entry.name)).map(entry => entry.name), ...core?.ids ?? []]);
+	const ids = new Set([...entries.filter(entry => !entry.name.startsWith(COMMUNITY_STAGE_PREFIX) && (entry.isDirectory() || entry.isSymbolicLink()) && !core?.ids.includes(entry.name)).map(entry => entry.name), ...core?.ids ?? []]);
 	for (const id of ids) {
 		try {
 			const directory = safeTaskDirectory(root, id, core); if (!directory) continue;

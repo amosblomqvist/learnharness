@@ -1,7 +1,9 @@
 "use client";
 
 import { useCallback, useId, useLayoutEffect, useRef, type ReactNode } from "react";
-import { InteractionLayerOwner, useInteractionLayer, type CloseOutcome } from "./interaction-layers";
+import { InteractionLayerOwner, type CloseOutcome } from "./interaction-layers";
+import { PageWidgetPin, useWidgetDocked, type DockablePageWidget } from "./dockable-page-widget";
+import { PageSurfaceFrame, usePageSurfaceLayer } from "./page-surface-frame";
 import type { SurfaceBoundary } from "./plugin-surface-targets";
 import type { PluginSurfaceProps } from "@/src/core";
 
@@ -12,7 +14,7 @@ interface SurfaceRuntime {
 }
 const EDITABLE_FIELDS = "input:not([type]), input[type='text'], input[type='search'], input[type='email'], input[type='url'], input[type='tel'], input[type='password'], input[type='number'], textarea, [contenteditable='true'], [contenteditable=''], [contenteditable='plaintext-only']";
 
-function enterRegion(boundary: SurfaceBoundary, root: HTMLElement, remembered = false) {
+export function enterRegion(boundary: SurfaceBoundary, root: HTMLElement, remembered = false, pluginFocus = root.hasAttribute("data-plugin-session-surface")) {
 	const { controller } = boundary;
 	if (boundary.signal.aborted || !controller.isElementEligible(root)) return;
 	const active = root.ownerDocument.activeElement;
@@ -20,7 +22,7 @@ function enterRegion(boundary: SurfaceBoundary, root: HTMLElement, remembered = 
 	const previous = remembered ? boundary.remembered.get(root) : undefined;
 	if (previous && controller.isElementEligible(previous)) { previous.focus({ preventScroll: true }); return; }
 	// Opt-in content entry only. Owning-page/native return policy is unchanged.
-	if (root.hasAttribute("data-plugin-session-surface")) {
+	if (pluginFocus) {
 		const marked = [...root.querySelectorAll<HTMLElement>("[data-plugin-initial-focus]")].find(element => controller.isElementEligible(element));
 		if (marked) {
 			marked.focus({ preventScroll: true });
@@ -44,11 +46,12 @@ function enterRegion(boundary: SurfaceBoundary, root: HTMLElement, remembered = 
 }
 
 /** A view, not a modal: no trap, global hiding, viewport portal or scroll lock. */
-export function PluginSurface({ pluginId, title, background = "dimmed", onClose, runtime, boundary, opener, children }: {
+export function PluginSurface({ pluginId, title, background = "dimmed", requestClose, runtime, boundary, opener, dock, children }: {
 	pluginId?: string;
 	title: string;
 	background?: PluginSurfaceProps["background"];
-	onClose?: () => void | Promise<void>;
+	requestClose(): CloseOutcome;
+	dock?: DockablePageWidget;
 	runtime: SurfaceRuntime;
 	boundary: SurfaceBoundary;
 	opener: HTMLElement | null;
@@ -58,15 +61,8 @@ export function PluginSurface({ pluginId, title, background = "dimmed", onClose,
 	const popup = useRef<HTMLDivElement>(null);
 	const layerId = useId();
 	const controller = boundary.controller;
-	const closing = useRef(false);
+	const docked = useWidgetDocked(dock);
 	const entered = useRef(false);
-	const close = (): CloseOutcome => {
-		if (closing.current || runtime.signal.aborted) return "closed";
-		closing.current = true;
-		try { void Promise.resolve(onClose?.()).catch(runtime.report); } catch (error) { runtime.report(error); }
-		runtime.dispose();
-		return "closed";
-	};
 	const focusInitial = useCallback(() => {
 		if (controller.getTopLayer()?.id === layerId && root.current) enterRegion(boundary, root.current);
 	}, [boundary, controller, layerId]);
@@ -74,6 +70,8 @@ export function PluginSurface({ pluginId, title, background = "dimmed", onClose,
 	// covered disposal and a departing page have no return authority.
 	useLayoutEffect(() => () => {
 		if (boundary.signal.aborted || controller.getTopLayer()?.id !== layerId) return;
+		// Closing a main-only cover must not pull focus out of its independent companion.
+		if (boundary.rightPanel?.region.contains(boundary.body.ownerDocument.activeElement)) return;
 		const generation = controller.getGeneration() + 1;
 		const revision = controller.getFocusRevision();
 		queueMicrotask(() => {
@@ -84,12 +82,12 @@ export function PluginSurface({ pluginId, title, background = "dimmed", onClose,
 			enterRegion(boundary, surviving, true);
 		});
 	}, [boundary, controller, layerId, opener]);
-	const layer = useInteractionLayer({
-		id: layerId, kind: "view", enabled: !runtime.signal.aborted && !boundary.signal.aborted,
+	const layer = usePageSurfaceLayer({
+		id: layerId, enabled: !docked && !runtime.signal.aborted && !boundary.signal.aborted,
 		// Stack siblings share only the page owner, never another surface's
 		// lifecycle (a menu/dialog may explicitly own a surface descendant).
 		ownerId: controller.ownerOf(boundary.body)?.id ?? null,
-		rootRef: root, portalRef: popup, onClose: close, focusInitial,
+		rootRef: root, portalRef: popup, onClose: requestClose, focusInitial,
 	});
 	useLayoutEffect(() => {
 		if (runtime.signal.aborted) return;
@@ -100,26 +98,22 @@ export function PluginSurface({ pluginId, title, background = "dimmed", onClose,
 		entered.current = true;
 		focusInitial();
 	}, [boundary, runtime, layer.isTop, focusInitial]);
-	return <InteractionLayerOwner.Provider value={layer.id}>
-		<div ref={root} data-plugin-session-surface="" data-plugin-shortcut-owner={pluginId} data-interaction-layer={layer.id}
+	useLayoutEffect(() => { dock?.restoreFocus(focusInitial); }, [dock, docked, focusInitial]);
+	return <InteractionLayerOwner.Provider value={docked ? null : layer.id}>
+		<div ref={root} data-plugin-session-surface="" data-plugin-shortcut-owner={pluginId} data-interaction-layer={docked ? undefined : layer.id}
 			role="region" aria-label={title} style={{ display: "contents" }}>
-			<div data-plugin-session-surface-frame="" tabIndex={-1} aria-label={title}
-				className={`pointer-events-auto absolute inset-0 flex min-h-0 flex-col overflow-hidden outline-none ${background === "opaque" ? "bg-background" : "bg-background/80 backdrop-blur-sm"}`}
-				style={{ zIndex: 100 + layer.order }}>
-			<div className="min-h-0 w-full flex-1 overflow-y-auto">{children}</div>
-			<button type="button" onClick={close} aria-label="Close" title="Close"
-				className="absolute right-2 top-2 z-10 size-7 rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
-				<svg viewBox="0 0 16 16" className="mx-auto size-3.5" fill="none" stroke="currentColor" strokeWidth="1.5">
-					<path d="M4 4l8 8M12 4l-8 8" />
-				</svg>
-			</button>
-			</div>
+			<PageSurfaceFrame data-plugin-session-surface-frame="" tabIndex={-1} aria-label={title}
+				background={background} className="overflow-hidden outline-none" zIndex={layer.zIndex} docked={docked}
+				cornerClose={{ onClose: requestClose, title: "Close" }}
+				cornerPin={!docked && dock ? <PageWidgetPin dock={dock} title={title} corner /> : undefined}>
+				<div className="min-h-0 w-full flex-1 overflow-y-auto">{children}</div>
+			</PageSurfaceFrame>
 			{/* Same INTEGER rank, after the frame: even passive z-50 tooltips
 			    paint above this frame, while the host remains below newer views.
 			    No transform: fixed-position popup geometry remains viewport-based. */}
-			<div ref={popup} data-interaction-popup-host={layer.id}
+			<div ref={popup} hidden={docked} data-interaction-popup-host={layer.id}
 				className="pointer-events-none [&>*]:pointer-events-auto"
-				style={{ position: "absolute", inset: 0, zIndex: 100 + layer.order }} />
+				style={{ position: "absolute", inset: 0, zIndex: layer.zIndex }} />
 		</div>
 	</InteractionLayerOwner.Provider>;
 }

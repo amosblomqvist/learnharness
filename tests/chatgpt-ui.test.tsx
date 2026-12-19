@@ -64,18 +64,28 @@ test("plan plus unknown graph rows keep the existing unknown suffix without fabr
 });
 
 test("root-lifetime safe bridge publishes with Connections unmounted; commands/panel pushes do not duplicate global signals", async () => {
- let pushes: (() => void)[] = [], subscriptions = 0, unsubscriptions = 0, fetches = 0;
+ let pushes: ((notifyCatalogReaders?: boolean) => void)[] = [], subscriptions = 0, unsubscriptions = 0, fetches = 0;
  const safe: ChatGPTStatus = { available: true, pending: false, allowBackgroundUse: false, activeId: "a", accounts: [{ id: "a", email: "dummy@example.invalid", registration: "oaiapp_dummy", connected: true, planEnabled: true }], error: null };
- window.lh = { expandWindow() {}, chatgpt: { status: async () => safe, login: async () => safe, cancel: async () => safe, select: async () => safe, disconnect: async () => safe, logout: async () => safe, consent: async () => safe, onChange: (cb) => { subscriptions++; pushes.push(cb); return () => { unsubscriptions++; pushes = pushes.filter((c) => c !== cb); }; } } };
+ window.lh = { expandWindow() {}, chatgpt: { status: async () => structuredClone(safe), login: async () => safe, cancel: async () => safe, select: async () => safe, disconnect: async () => safe, logout: async () => safe, consent: async () => safe, onChange: (cb) => { subscriptions++; pushes.push(cb); return () => { unsubscriptions++; pushes = pushes.filter((c) => c !== cb); }; } } };
  globalThis.fetch = async (input) => { assert.equal(input, "/api/models"); fetches++; return Response.json(body(`model-${fetches}`)); };
  await mount(<SidebarProvider><Reader id="root" /></SidebarProvider>);
  assert.equal(subscriptions, 1);
  const before = fetches;
+ await act(async () => { for (const callback of pushes) callback(false); });
+ assert.equal(fetches, before, "the current catalog read owns the result");
  await act(async () => { for (const callback of pushes) callback(); });
  assert.equal(fetches, before + 1);
  await act(async () => root!.render(<InteractionLayersProvider><SidebarProvider><Reader id="root" /><ChatGPTUIProvider><ChatGPTConnection /></ChatGPTUIProvider></SidebarProvider></InteractionLayersProvider>));
  assert.equal(subscriptions, 2);
  const mounted = fetches;
+ safe.catalogError = "The ChatGPT account model catalog is unavailable.";
+ await act(async () => { for (const callback of pushes) callback(false); });
+ assert.equal(fetches, mounted, "status-only pushes must not replace the catalog request");
+ assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /model catalog is unavailable/);
+ safe.catalogError = null;
+ await act(async () => { for (const callback of pushes) callback(false); });
+ assert.equal(fetches, mounted);
+ assert.equal(document.querySelector('[role="alert"]'), null, "Connections still receives status recovery");
  await act(async () => { for (const callback of pushes) callback(); });
  assert.equal(fetches, mounted + 1, "one global publisher even when panel also reads pushed status");
  await act(async () => root!.render(<InteractionLayersProvider><SidebarProvider><Reader id="root" /></SidebarProvider></InteractionLayersProvider>));

@@ -18,10 +18,11 @@ import { InteractionLayersProvider } from "../components/interaction-layers.tsx"
 const renderToStaticMarkup = (node: React.ReactNode) => renderMarkup(<InteractionLayersProvider>{node}</InteractionLayersProvider>);
 import { parseHTML } from "linkedom";
 import { MessageResponse, ToolContentResponse } from "../components/ai-elements/message.tsx";
-import { ThinkingBlock, setAllUserThinkingOpen } from "@/components/thinking-block";
+import { ThinkingBlock } from "@/components/thinking-block";
 import { MermaidOverlay, SessionMermaidContext, chartSize } from "../components/session-overlay.tsx";
+import { renderMermaid, resolvedChartFont } from "../components/mermaid-render.ts";
 import { PlanPopup } from "../components/plan-block.tsx";
-import { MarkdownCode, codeSource } from "../components/md-blocks.tsx";
+import { MarkdownCode, codeSource, mdComponents, tableNodeToMarkdown } from "../components/md-blocks.tsx";
 
 function render(md: string): string {
 	return renderToStaticMarkup(<MessageResponse mode="static">{md}</MessageResponse>);
@@ -30,20 +31,26 @@ function render(md: string): string {
 describe("md-blocks — code", () => {
 	it("inline code passes through with the house inline styling", () => {
 		const html = render("a `term` b");
-		assert.ok(html.includes('data-streamdown="inline-code"'), "inline code keeps the inline-code path");
-		assert.match(html, /a <code class="rounded px-1\.5 py-0\.5 font-mono text-sm text-\(--lh-ink-code\)"[^>]*>term<\/code> b/, "inline semantics, spacing and typography stay intact, in the theme's code ink");
+		assert.match(html, /a <code\b[^>]*\bdata-streamdown="inline-code"[^>]*>term<\/code> b/, "inline code keeps its semantic element and inline-code path");
 		assert.ok(!html.includes("bg-muted"), "inline code no longer uses the question-card surface");
+		const css = readFileSync("app/globals.css", "utf8");
+		assert.match(css, /@layer components\s*\{\s*code\[data-streamdown="inline-code"\]\s*\{\s*@apply rounded px-1\.5 py-0\.5 font-mono text-sm;\s*color:\s*var\(--lh-ink-code\);\s*\}/,
+			"rounded geometry, spacing, mono typography and theme ink are overridable defaults");
+		const { document } = parseHTML(renderToStaticMarkup(<MarkdownCode className="rounded-none px-0 py-0 text-base">term</MarkdownCode>));
+		assert.equal(document.querySelector('code[data-streamdown="inline-code"]')?.getAttribute("class"), "rounded-none px-0 py-0 text-base", "caller utilities reach the inline code element");
 	});
 
 	it("inline and fenced code share only the existing block background and border", () => {
 		const css = readFileSync("app/globals.css", "utf8");
-		const surface = css.match(/\[data-streamdown="inline-code"\],\s*\[data-streamdown="code-block"\]\s*\{([^}]+)\}/)?.[1];
-		assert.ok(surface, "both code paths share one surface rule");
+		const surface = css.match(/(?:^|\n)\[data-streamdown="inline-code"\],\s*\[data-streamdown="code-block"\],\s*\[data-lh-md-code\],\s*\.lh-tool-payload\s*\{([^}]+)\}/)?.[1];
+		assert.ok(surface, "native inline and fenced code, editable code and tool payloads share one surface rule");
 		assert.deepEqual(surface.trim().split(/;\s*/).filter(Boolean), [
+			"--lh-md-code-radius: 0.75rem",
 			"border: 1px solid var(--border)",
-			"background: color-mix(in oklab, var(--background) 86%, black)",
-		], "share the existing block surface, not block layout, padding or radius");
-		assert.match(css, /\[data-streamdown="code-block"\]\s*\{\s*border-radius: 0\.75rem;\s*padding: 0\.375rem;\s*\}/, "block geometry stays block-only and unchanged");
+			"background: var(--lh-code-well)",
+		], "share the border and background and define the radius token without applying block geometry");
+		assert.match(css, /(?:^|\n)\[data-streamdown="code-block"\],\s*\.lh-tool-payload\s*\{\s*border-radius: var\(--lh-md-code-radius\);\s*\}/, "block surfaces keep the shared radius");
+		assert.match(css, /(?:^|\n)\[data-streamdown="code-block"\]\s*\{\s*padding: 0\.375rem;\s*\}/, "fenced code keeps its existing padding");
 	});
 
 	it("code fences delegate to streamdown's CodeBlock with a hover copy corner", () => {
@@ -64,20 +71,332 @@ describe("md-blocks — code", () => {
 });
 
 describe("md-blocks — mermaid", () => {
-	it("renders as the bare app-owned block (skeleton in static render), never a code block, source never leaks", () => {
-		const html = render("```mermaid\ngraph TD\nA --> B\n```");
+	it("renders synchronously as an app-owned SVG block, never a code block or visible chart source", () => {
+		const markdown = "```mermaid\ngraph TD\nA --> B\n```";
+		const html = render(markdown);
 		assert.ok(html.includes('data-testid="md-mermaid"'), "the app-owned mermaid block mounts");
+		assert.ok(html.includes("pele-flowchart"), "renders SVG synchronously via Pele");
 		assert.ok(
 			!html.includes('data-streamdown="code-block"'),
 			"mermaid fences must not render as code blocks",
 		);
-		assert.ok(!html.includes("graph TD"), "chart source is not leaked as text");
+		const { document } = parseHTML(`<html><body>${html}</body></html>`);
+		assert.doesNotMatch(document.body.textContent ?? "", /graph TD/, "chart source is not rendered as text");
+		assert.equal(document.querySelector('[data-testid="md-mermaid"]')?.getAttribute("data-selection-markdown"), markdown);
 		// No chat page mounted → no overlay context → no expand button.
 		assert.ok(!html.includes('data-testid="md-mermaid-expand"'), "expand hidden without a session context");
+	});
+
+	it("typesets $$...$$ TeX labels, enforces trust:false/maxSize/idPrefix, caps holder in em, and cleans up DOM probe", () => {
+		const mathBox = (chart: string, font?: string, idPrefix?: string) => {
+			const result = renderMermaid(chart, font, idPrefix);
+			assert.equal(result.error, null);
+			const match = /<foreignObject class="pele-math"[^>]*\bwidth="([\d.]+)"[^>]*\bheight="([\d.]+)"/.exec(result.svg ?? "");
+			assert.ok(match, "expected pele-math foreignObject with width & height");
+			return { w: Number(match[1]), h: Number(match[2]), svg: result.svg! };
+		};
+
+		const ok = renderMermaid('flowchart LR\nA["$$\\frac{1}{2}$$"] --> B["$$\\vec{v}$$"]');
+		assert.equal(ok.error, null);
+		assert.ok(ok.svg?.includes('class="pele-math"'));
+		assert.match(ok.svg ?? "", /<mfrac[\s>]/);
+
+		// Inline block emits an `em` max-width cap in SSR so Reading sizes > 16px scale cleanly.
+		const blockHtml = render("```mermaid\ngraph TD\nA --> B\n```");
+		assert.match(blockHtml, /max-width:[\d.]+em/, "holder uses em max-width cap");
+
+		// Real Temml trust: false gates reject \includegraphics and \style (both pass under trust: true).
+		const blockedImg = renderMermaid('flowchart LR\nA["$$\\includegraphics{https://example.invalid/x.png}$$"]');
+		assert.equal(blockedImg.error, null);
+		assert.ok(!blockedImg.svg?.includes('class="pele-math"'));
+		assert.ok(!blockedImg.svg?.includes("<img"));
+		const blockedStyle = renderMermaid('flowchart LR\nA["$$\\style{color:red}{x}$$"]');
+		assert.equal(blockedStyle.error, null);
+		assert.ok(!blockedStyle.svg?.includes('class="pele-math"'));
+
+		// maxSize caps giant \rule dimensions so a single expression cannot shrink the whole diagram.
+		const cappedRule = mathBox('flowchart LR\nA["$$\\rule{9999em}{9999em}$$"]');
+		assert.ok(cappedRule.svg.includes("25em"), "Temml maxSize clamps huge \\rule width");
+
+		// Distinct idPrefix prevents accTitle ID collisions across charts.
+		const titled1 = renderMermaid("flowchart LR\naccTitle: One\nA --> B", undefined, "c1");
+		const titled2 = renderMermaid("flowchart LR\naccTitle: Two\nA --> B", undefined, "c2");
+		assert.ok(titled1.svg?.includes("c1-title") && titled2.svg?.includes("c2-title"));
+
+		const simpleH = mathBox('flowchart LR\nA["$$x$$"]').h;
+		const fracH = mathBox('flowchart LR\nA["$$\\frac{a}{b}$$"]').h;
+		const matrixH = mathBox('flowchart LR\nA["$$\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}$$"]').h;
+		assert.ok(fracH > simpleH, `fraction (${fracH}) should be taller than variable (${simpleH})`);
+		assert.ok(matrixH > fracH, `matrix (${matrixH}) should be taller than fraction (${fracH})`);
+
+		// Exercise the real post-mount DOM probe path (getComputedStyle + getBoundingClientRect)
+		// plus probe cleanup and throw-safe fallback to estimateMathSize.
+		const prevDoc = globalThis.document;
+		const prevGetCS = globalThis.getComputedStyle;
+		const { document: domDoc } = parseHTML('<!doctype html><html><body><div class="lh-prose" id="holder"></div></body></html>');
+		const holder = domDoc.getElementById("holder")!;
+		let shouldThrow = false;
+		const elemProto = Object.getPrototypeOf(Object.getPrototypeOf(holder)) as { getBoundingClientRect?: () => DOMRect };
+		const prevRect = elemProto.getBoundingClientRect;
+		elemProto.getBoundingClientRect = () => {
+			if (shouldThrow) throw new Error("layout unavailable");
+			return { width: 73.2, height: 29.4, top: 0, left: 0, bottom: 29.4, right: 73.2, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+		};
+		try {
+			globalThis.document = domDoc as unknown as Document;
+			globalThis.getComputedStyle = ((el: Element) => ({ fontFamily: el === holder ? "Georgia, serif" : "monospace" })) as typeof getComputedStyle;
+			const font = resolvedChartFont(holder);
+			assert.equal(font, "Georgia, serif", "resolvedChartFont reads the passed holder, not another element");
+			const measured = mathBox('flowchart LR\nA["$$x^2$$"]', font);
+			assert.equal(measured.w, 76, "measured width (ceil 73.2 + 2px pad) reaches foreignObject");
+			assert.equal(measured.h, 32, "measured height (ceil 29.4 + 2px pad) reaches foreignObject");
+			assert.equal(domDoc.body.querySelector(".pele-math"), null, "DOM probe is removed after render");
+
+			shouldThrow = true;
+			const fallback = mathBox('flowchart LR\nA["$$x^2$$"]', font);
+			assert.ok(fallback.w > 0 && fallback.h > 0, "probe error falls back to estimateMathSize instead of failing chart");
+			assert.equal(domDoc.body.querySelector(".pele-math"), null, "DOM probe is removed even when measurement throws");
+		} finally {
+			elemProto.getBoundingClientRect = prevRect;
+			globalThis.document = prevDoc;
+			globalThis.getComputedStyle = prevGetCS;
+		}
 	});
 });
 
 describe("md-blocks — tables", () => {
+	type TableNode = Parameters<typeof tableNodeToMarkdown>[0];
+	const text = (value: string): TableNode["children"][number] => ({ type: "text", value });
+	const element = (tagName: string, children: TableNode["children"], properties: TableNode["properties"] = {}): TableNode => ({
+		type: "element", tagName, properties, children,
+	});
+	const cellTable = (children: TableNode["children"]) => element("table", [
+		element("thead", [element("tr", [element("th", [text("Value")])])]),
+		element("tbody", [element("tr", [element("td", children)])]),
+	]);
+	/** The hast node the table override receives when `md` goes through the
+	 *  real message pipeline — how a pasted copy is read back. */
+	const parseTable = (md: string): TableNode => {
+		const original = mdComponents.table as (props: React.ComponentProps<"table"> & { node?: TableNode }) => React.ReactNode;
+		let captured: TableNode | undefined;
+		mdComponents.table = ((props: React.ComponentProps<"table"> & { node?: TableNode }) => {
+			captured = props.node;
+			return original(props);
+		}) as typeof mdComponents.table;
+		try {
+			render(md);
+		} finally {
+			mdComponents.table = original as typeof mdComponents.table;
+		}
+		assert.ok(captured, "the table override receives the hast node");
+		return captured;
+	};
+	const firstCell = (table: TableNode): TableNode => {
+		const cells: TableNode[] = [];
+		const walk = (node: TableNode) => node.children.forEach(child => {
+			if (child.type !== "element") return;
+			if (child.tagName === "td") cells.push(child);
+			else walk(child);
+		});
+		walk(table);
+		assert.ok(cells[0], "the table has a body cell");
+		return cells[0];
+	};
+	const textOf = (node: TableNode): string => node.children.map(child => child.type === "text" ? child.value : child.type === "element" ? textOf(child) : "").join("");
+	const find = (node: TableNode, tagName: string): TableNode[] => node.children.flatMap(child =>
+		child.type !== "element" ? [] : child.tagName === tagName ? [child, ...find(child, tagName)] : find(child, tagName));
+
+	it("copies the issue example as markdown that renders with its inline formatting intact", () => {
+		const node = element("table", [
+			element("thead", [element("tr", [
+				element("th", [text("Expression")]),
+				element("th", [text("New objects")]),
+				element("th", [text("Shared with the original")]),
+			])]),
+			element("tbody", [element("tr", [
+				element("td", [
+					element("code", [text("a.copy()")]), text(", "),
+					element("code", [text("a[:]")]), text(", "),
+					element("code", [text("list(a)")]),
+				]),
+				element("td", [text("the "), element("strong", [text("outer list")])]),
+				element("td", [element("em", [text("every")]), text(" element")]),
+			])]),
+		]);
+		const copied = tableNodeToMarkdown(node);
+		assert.equal(copied, [
+			"| Expression | New objects | Shared with the original |",
+			"| --- | --- | --- |",
+			"| `a.copy()`, `a[:]`, `list(a)` | the **outer list** | *every* element |",
+		].join("\n"));
+		const { document } = parseHTML(render(copied));
+		assert.deepEqual(Array.from(document.querySelectorAll("td code"), code => code.textContent), ["a.copy()", "a[:]", "list(a)"]);
+		assert.equal(document.querySelector("td strong")?.textContent, "outer list");
+		assert.equal(document.querySelector("td em")?.textContent, "every");
+	});
+
+	it("copies a table rendered by the real message pipeline back to its markdown source", () => {
+		const source = [
+			"| Expression | New objects | Shared with the original |",
+			"| :--- | :---: | ---: |",
+			"| `a.copy()`, `a[:]`, `list(a)` | the **outer list** | *every* ~~old~~ element |",
+			"| $x^2$ | [Guide](https://example.invalid/guide) | a\\|b |",
+		].join("\n");
+		assert.equal(tableNodeToMarkdown(parseTable(source)), source);
+	});
+
+	it("round-trips HTML-only KaTeX source in headers and formatted cells (#1131)", () => {
+		const source = [
+			"| $x^2$ | Meaning |",
+			"| --- | --- |",
+			String.raw`| **$\frac{1}{2}$** and $x\|y$ | $$\text{\$5}$$, a\|b |`,
+		].join("\n");
+		const copied = tableNodeToMarkdown(parseTable(source));
+		assert.equal(copied, source);
+		const { document } = parseHTML(render(copied));
+		assert.equal(document.querySelectorAll("tbody td").length, 2);
+		assert.deepEqual([...document.querySelectorAll("table .katex[data-tex]")].map(formula => formula.getAttribute("data-tex")), [
+			"x^2", String.raw`\frac{1}{2}`, String.raw`x\|y`, String.raw`\text{\$5}`,
+		]);
+		assert.equal(document.querySelector("td strong .katex")?.getAttribute("data-tex"), String.raw`\frac{1}{2}`);
+	});
+
+	it("keeps link destinations, nested formatting, deletion and breaks while escaping cell pipes", () => {
+		const node = cellTable([
+			element("a", [element("strong", [text("Guide")])], { href: "https://example.invalid/guide" }),
+			text(" "), element("a", [text("no href")]),
+			text(" "), element("del", [text("old")]),
+			element("br", []), element("span", [text("a|b\nnext")]),
+		]);
+		assert.equal(tableNodeToMarkdown(node), [
+			"| Value |",
+			"| --- |",
+			"| [**Guide**](https://example.invalid/guide) no href ~~old~~<br>a\\|b next |",
+		].join("\n"));
+	});
+
+	it("uses safe code fences and padding, including pipes and newlines in code", () => {
+		const cases: [source: string, expected: string][] = [
+			["a|b", "`a\\|b`"],
+			["`x`", "`` `x` ``"],
+			["a``b", "```a``b```"],
+			[" x ", "`  x  `"],
+			["  ", "`  `"],
+			["a\nb", "`a b`"],
+		];
+		for (const [source, expected] of cases) {
+			const copied = tableNodeToMarkdown(cellTable([element("code", [text(source)])]));
+			assert.equal(copied, `| Value |\n| --- |\n| ${expected} |`);
+			// Read back, the span holds the original code (a newline in a
+			// cell can only come back as the space it was copied as).
+			const [code, ...rest] = find(firstCell(parseTable(copied)), "code");
+			assert.ok(code && rest.length === 0, `one code span for ${JSON.stringify(source)}`);
+			assert.equal(textOf(code), source.replace(/\n/g, " "));
+		}
+	});
+
+	it("escapes literal cell text so markdown punctuation and HTML-looking text paste back as text", () => {
+		const source = "| A |\n| --- |\n| **a \\*b\\* c** and \\<span> x\\_y \\$5 snake_case \\&amp; Q&A \\[x](y) [y] \\~~z~~ a\\\\b |";
+		const original = parseTable(source);
+		const copied = tableNodeToMarkdown(original);
+		assert.ok(!copied.includes("\\]"), "no `\\[…\\]`, which would read back as display math");
+		const reread = parseTable(copied);
+		const [before, after] = [firstCell(original), firstCell(reread)];
+		assert.equal(textOf(after), textOf(before), "the pasted copy reads back as the same text");
+		assert.equal(textOf(before), "a *b* c and <span> x_y $5 snake_case &amp; Q&A [x](y) [y] ~~z~~ a\\b");
+		assert.deepEqual(find(after, "strong").map(textOf), ["a *b* c"], "only the real bold is bold");
+		for (const tag of ["em", "a", "del", "span", "code"]) assert.equal(find(after, tag).length, 0, `no ${tag} made out of literal text`);
+		assert.equal(tableNodeToMarkdown(reread), copied, "copying the pasted copy is stable");
+	});
+
+	it("writes link destinations that survive parentheses, spaces and titles when read back", () => {
+		const source = '| A |\n| --- |\n| [Guide](<https://example.invalid/a)b>) [Two](<https://example.invalid/a b>) [T](https://example.invalid/x "Ti\\"tle") |';
+		const copied = tableNodeToMarkdown(parseTable(source));
+		assert.ok(copied.includes("[Guide](<https://example.invalid/a)b>)"), copied);
+		const links = find(firstCell(parseTable(copied)), "a");
+		assert.deepEqual(links.map(link => [link.properties.href, textOf(link)]), [
+			["https://example.invalid/a)b", "Guide"],
+			["https://example.invalid/a%20b", "Two"],
+			["https://example.invalid/x", "T"],
+		]);
+		assert.equal(links[2]?.properties.title, 'Ti"tle');
+	});
+
+	it("round-trips closing brackets in labels and literal entities in link destinations and titles", () => {
+		const source = '| A |\n| --- |\n| [Array \\] index](https://example.invalid/a?x=&amp;amp; "A &amp;amp; B") |';
+		const copied = tableNodeToMarkdown(parseTable(source));
+		const links = find(firstCell(parseTable(copied)), "a");
+		assert.deepEqual(links.map(link => [textOf(link), link.properties.href, link.properties.title]), [
+			["Array ] index", "https://example.invalid/a?x=&amp;", "A &amp; B"],
+		]);
+	});
+
+	it("copies footnote references, images and inline HTML, and drops empty marks instead of leaving stray delimiters", () => {
+		const footnote = tableNodeToMarkdown(parseTable("| A |\n| --- |\n| note[^n1] <kbd>K</kbd> |\n\n[^n1]: The note."));
+		assert.equal(footnote, "| A |\n| --- |\n| note[^n1] K |", "a footnote reference keeps its label; HTML without a Markdown form keeps its text");
+		assert.equal(tableNodeToMarkdown(cellTable([
+			element("a", [text("1")], { href: "#user-content-fn-%", dataFootnoteRef: true }),
+		])), "| Value |\n| --- |\n| 1 |", "a malformed reference retains its label without aborting copy");
+		assert.equal(
+			tableNodeToMarkdown(cellTable([element("img", [], { src: "https://example.invalid/a b.png", alt: "a *chart* ]", title: "T" })])),
+			"| Value |\n| --- |\n| ![a \\*chart\\* &#93;](<https://example.invalid/a b.png> \"T\") |",
+		);
+		assert.equal(tableNodeToMarkdown(cellTable([element("img", [], { alt: "no source" })])), "| Value |\n| --- |\n| no source |");
+		assert.equal(
+			tableNodeToMarkdown(cellTable([text("a"), element("strong", []), element("em", []), element("del", []), text("b")])),
+			"| Value |\n| --- |\n| ab |",
+		);
+	});
+
+	it("copies KaTeX annotations once, including display wrappers and TeX pipes", () => {
+		const katex = element("span", [
+			element("span", [element("math", [element("semantics", [
+				element("mi", [text("visual mathml")]),
+				element("annotation", [text("x|y")], { encoding: "application/x-tex" }),
+			])])], { className: ["katex-mathml"] }),
+			element("span", [text("visual duplicate")], { className: ["katex-html"] }),
+		], { className: ["katex"] });
+		const node = cellTable([katex, text(" "), element("span", [katex], { className: ["katex-display"] })]);
+		assert.equal(tableNodeToMarkdown(node), "| Value |\n| --- |\n| $x\\|y$ $x\\|y$ |");
+	});
+
+	it("keeps visual text once for formulas without usable source", () => {
+		const visual = element("span", [text("2")], { className: ["katex-html"] });
+		const mathml = element("span", [text("2")], { className: ["katex-mathml"] });
+		const node = cellTable([
+			element("span", [mathml, visual], { className: ["katex"] }), text(" "),
+			element("span", [visual], { className: ["katex"], dataTex: "" }),
+		]);
+		assert.equal(tableNodeToMarkdown(node), "| Value |\n| --- |\n| 2 2 |");
+	});
+
+	it("preserves alignment from header properties and header or body styles", () => {
+		const node = element("table", [
+			element("thead", [element("tr", [
+				element("th", [text("L")], { align: "left" }),
+				element("th", [text("C")], { style: "color: red; text-align: center;" }),
+				element("th", [text("R")]),
+				element("th", [text("N")]),
+			])]),
+			element("tbody", [element("tr", [
+				element("td", [text("1")]),
+				element("td", [text("2")]),
+				element("td", [text("3")], { style: "text-align: right" }),
+				element("td", [text("4")]),
+			])]),
+		]);
+		assert.equal(tableNodeToMarkdown(node), [
+			"| L | C | R | N |",
+			"| :--- | :---: | ---: | --- |",
+			"| 1 | 2 | 3 | 4 |",
+		].join("\n"));
+	});
+
+	it("handles empty tables and rows without section wrappers", () => {
+		assert.equal(tableNodeToMarkdown(element("table", [])), "");
+		assert.equal(tableNodeToMarkdown(element("table", [element("tr", [element("th", [text("A")])])])), "| A |\n| --- |");
+	});
+
 	it("sizes tables to fit the column or their minimum content, rather than always taking max-content width", () => {
 		const css = readFileSync("app/globals.css", "utf8");
 		const rule = css.match(/\[data-streamdown="table"\]\s*\{([^}]+)\}/)?.[1]?.replace(/\/\*[\s\S]*?\*\//g, "");
@@ -102,7 +421,7 @@ describe("md-blocks — tables", () => {
 			assert.equal(table.querySelectorAll("td").length, 4);
 			assert.equal(table.querySelector("code")?.textContent, "foo_bar");
 			assert.equal(table.querySelector("strong")?.textContent, "Bold");
-			assert.equal(table.querySelector("annotation")?.textContent, "x^2");
+			assert.equal(table.querySelector(".katex[data-tex]")?.getAttribute("data-tex"), "x^2");
 			assert.ok(table.textContent.includes("Guide"), "link text survives the normal link-safety renderer");
 			assert.equal(wrapper.querySelectorAll('button[aria-label="Copy table"]').length, 1);
 		}
@@ -166,7 +485,8 @@ describe("session-scoped overlays (chrome-melt wave, 2026-09-19)", () => {
 		assert.ok(html.includes("backdrop-blur"), "blur surface");
 		assert.ok(!html.includes("fixed inset-0"), "never fixed — the drag bar stays uncovered");
 		assert.ok(html.includes('data-testid="mermaid-overlay-close"'), "the close X is present");
-		assert.match(html, /role="region"/, "nonmodal content-area semantics");
+		assert.match(html, /role="region" aria-label="Diagram focus"/, "named, nonmodal content-area semantics");
+		assert.doesNotMatch(html, />from this lesson</, "the cover no longer renders a title row");
 		assert.ok(!html.includes("aria-modal"), "does not claim viewport-modal isolation");
 	});
 
@@ -184,16 +504,24 @@ describe("session-scoped overlays (chrome-melt wave, 2026-09-19)", () => {
 	});
 
 	it("the diagram wrapper is hidden until the first fit applies (no top-left flash — owner report, 2026-09-19)", () => {
-		// Covered in render-plan-block.test.tsx, which has a real tree
-		// fixture (an empty-messages popup renders no diagram to gate) — and
-		// the same gate is asserted on the mermaid overlay's wrapper here:
-		// settled=false at static render → opacity 0.
-		const html = renderToStaticMarkup(<MermaidOverlay chart="graph TD\nA --> B" onClose={() => {}} />);
-		// The chart itself hasn't rendered at static render (async effect) —
-		// the opacity gate is pinned on the plan popup's diagram wrapper in
-		// render-plan-block.test.tsx, which has a real tree fixture (the two
-		// overlays share the settled-gating pattern).
+		const html = renderToStaticMarkup(<MermaidOverlay chart={"graph TD\nA --> B"} onClose={() => {}} />);
 		assert.ok(html.includes('data-testid="mermaid-overlay-close"'), "overlay shell renders");
+		assert.ok(html.includes("pele-flowchart"), "overlay renders Pele SVG synchronously");
+		assert.ok(html.includes("opacity:0"), "diagram wrapper stays hidden until fit applies");
+	});
+
+	it("keeps the expanded diagram error and pending states usable without media controls", () => {
+		const invalid = renderToStaticMarkup(<MermaidOverlay chart="not a Mermaid diagram" onClose={() => {}} />);
+		assert.match(invalid, /Diagram failed to render/);
+		assert.match(invalid, />Retry</);
+		assert.match(invalid, /Show diagram source/);
+		const pending = renderToStaticMarkup(<MermaidOverlay onClose={() => {}} />);
+		assert.match(pending, /Rendering diagram…/);
+		for (const state of [invalid, pending]) {
+			assert.match(state, /aria-label="Diagram focus"/);
+			assert.match(state, /data-testid="mermaid-overlay-close"/);
+			assert.doesNotMatch(state, /aria-label="Zoom in"/);
+		}
 	});
 
 	it("chartSize reads the viewBox from a rendered svg (fallback for degenerate ones)", () => {
@@ -286,19 +614,21 @@ describe("parseAlertMarker (pure)", () => {
 });
 
 describe("md-blocks — the restored plain blockquote (owner round, 2026-10-07)", () => {
-	it("a plain quote carries Streamdown's own styling (the override displaced it)", () => {
-		const html = renderToStaticMarkup(
-			<MessageResponse mode="static">{"Before.\n\n> An ordinary quote.\n\nAfter."}</MessageResponse>,
-		);
-		assert.ok(html.includes("border-l-4"), "the left border is back");
-		assert.ok(html.includes("text-muted-foreground italic"), "muted italic — the quote register");
+	it("a plain quote keeps its left border, muted italic and inset through the shared CSS", () => {
+		const html = render("Before.\n\n> An ordinary quote.\n\nAfter.");
+		const { document } = parseHTML(html);
+		assert.equal(document.querySelector('blockquote[data-streamdown="blockquote"]')?.textContent?.trim(), "An ordinary quote.");
 		assert.ok(!html.includes("md-callout"), "a plain quote is not a callout box");
+		const css = readFileSync("app/globals.css", "utf8");
+		assert.match(css, /(?:^|\n)blockquote\[data-streamdown="blockquote"\],\s*\.lh-prose\.cm-content \[data-lh-md-quote\]\s*\{\s*@apply border-l-4 text-muted-foreground italic;\s*border-left-color:\s*var\(--border\);\s*--lh-md-quote-inset:\s*calc\(var\(--spacing\) \* 4\);\s*\}/,
+			"native and editable quotes share their 4px border, muted italic and inset token");
+		assert.match(css, /(?:^|\n)blockquote\[data-streamdown="blockquote"\]\s*\{\s*padding-left:\s*var\(--lh-md-quote-inset\);\s*\}/, "the plain quote applies the inset");
 	});
 });
 
-describe("ThinkingBlock — the document band + ⌘T sync (owner rounds, 2026-10-07)", () => {
+describe("ThinkingBlock — the document band (owner rounds, 2026-10-07)", () => {
 	it("the row is the document band — round four geometry (owner, 2026-10-07)", () => {
-		const html = renderToStaticMarkup(<ThinkingBlock text="banded" defaultOpen />);
+		const html = renderToStaticMarkup(<ThinkingBlock text="banded" />);
 		assert.ok(html.includes("bg-card"), "the card-color band");
 		assert.ok(html.includes("border-l-[calc(3ch-14px)]"), "narrow rail — 14px gap inside the 3ch inset");
 		assert.ok(html.includes("py-1") && html.includes("pl-[14px]"), "4px band padding");
@@ -312,17 +642,5 @@ describe("ThinkingBlock — the document band + ⌘T sync (owner rounds, 2026-10
 		const html = renderToStaticMarkup(<ThinkingBlock text="in card" inCard />);
 		assert.ok(!html.includes("bg-accent") && !html.includes("bg-card"), "transparent on the card");
 		assert.ok(html.includes("border-l-[calc(3ch-14px)]"), "rail only, same geometry");
-	});
-
-	it("⌘T sets every row — explicit sets stomp individual state, late mounts honor the last set", () => {
-		setAllUserThinkingOpen(false);
-		const collapsed = renderToStaticMarkup(<ThinkingBlock text="synced" defaultOpen />);
-		assert.match(collapsed, /aria-expanded="false"/);
-		assert.ok(!collapsed.includes(">synced<"), "the open default was stomped");
-		setAllUserThinkingOpen(true);
-		const reopened = renderToStaticMarkup(<ThinkingBlock text="synced" />);
-		assert.match(reopened, /aria-expanded="true"/);
-		// restore the null default for other tests in this file
-		setAllUserThinkingOpen(true);
 	});
 });

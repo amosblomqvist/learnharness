@@ -32,6 +32,7 @@ import { createCanvas } from "@napi-rs/canvas";
 import { Value } from "typebox/value";
 import { createFauxCore, fauxAssistantMessage, fauxToolCall, type FauxResponseStep, type ToolCall } from "@earendil-works/pi-ai";
 import { renderToStaticMarkup } from "react-dom/server";
+import { parseHTML } from "linkedom";
 import { PATHS } from "../config.ts";
 import {
 	buildDemoSrcDoc,
@@ -269,14 +270,15 @@ describe("dispatch card rendering (the tool-call ack box)", () => {
 		assert.ok(!html.includes("Dispatched (job j1.)") || true, "ack text is not the display");
 	});
 
-	it("renders the dispatched pulse when the poll has not seen the job yet", () => {
+	it("shows a static unknown status with no job or saved return", () => {
 		const html = renderToStaticMarkup(
 			<JobsContext.Provider value={[]}>
 				<JobCard part={ackPart as never} />
 			</JobsContext.Provider>,
 		);
 		assert.match(html, /Research agent/);
-		assert.match(html, /Dispatched…/);
+		assert.match(html, /Status unavailable/);
+		assert.doesNotMatch(html, /braille-spinner/);
 	});
 
 	it("settles to a quiet finished one-liner when the worker is done", () => {
@@ -428,7 +430,7 @@ describe("steer card rendering (the delivered artifact)", () => {
 		assert.match(html, /Research/);
 		assert.match(html, /complete/);
 		assert.match(html, /2 sources/);
-		assert.match(html, /view brief/, "the expansion affordance is offered");
+		assert.match(html, /lh-transcript-chevron/, "the chevron is the expansion affordance");
 		// the one-liner is a native <details> — collapsed by default, so the
 		// brief + sources ride in the DOM but never clutter the transcript
 		// until the learner opens them (the wave-1 "view full research" ask)
@@ -604,6 +606,20 @@ const BROKEN_HTML = "<!doctype html><html><body>BROKEN<script>foo();</script></b
 const GOOD_HTML = "<!doctype html><html><body><canvas id=\"c\"></canvas><script>requestAnimationFrame(function step(){});</script></body></html>";
 
 describe("demo builder (fake model + fake headless)", () => {
+	it("continues past twenty-four turns and retains final verification", async () => {
+		const headless = fakeHeadless();
+		const engine = scriptedModel([
+			...Array.from({ length: 25 }, (_, index) => ({ toolCalls: [{ toolCallId: `write_${index}`, toolName: "write_demo", input: { html: GOOD_HTML } }] })),
+			{ text: "Final notes after all edits." },
+		]);
+		let calls = 0;
+		const result = await runDemoBuilder({ title: "T", brief: "b" }, { engine, headless, onUsage: () => calls++ });
+		assert.equal(calls, 26);
+		assert.equal(result.html, GOOD_HTML);
+		assert.equal(result.notes, "Final notes after all edits.");
+		assert.equal(headless.demoRuns.length, 1, "the completion gate still verifies the artifact");
+	});
+
 	it("iterates write → run → fix → run → clean → delivers with notes", async () => {
 		const headless = fakeHeadless({ brokenWhenIncludes: "BROKEN" });
 		const activities: string[] = [];
@@ -674,6 +690,21 @@ describe("demo builder (fake model + fake headless)", () => {
 const SVG_1 = '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100"><line x1="10" y1="50" x2="290" y2="50"/></svg>';
 
 describe("visual maker (fake model + fake headless)", () => {
+	it("continues past eight turns and still makes the model inspect its final SVG", async () => {
+		const headless = fakeHeadless();
+		const engine = scriptedModel([
+			...Array.from({ length: 9 }, (_, index) => ({ toolCalls: [{ toolCallId: `write_${index}`, toolName: "write_svg", input: { svg: SVG_1 } }] })),
+			{ text: "Not inspected yet." },
+			{ text: "Inspected the final SVG." },
+		]);
+		let calls = 0;
+		const result = await runVisualMaker({ brief: "b" }, { engine, headless, onUsage: () => calls++ });
+		assert.equal(calls, 11);
+		assert.equal(result.svg, SVG_1);
+		assert.equal(result.notes, "Inspected the final SVG.");
+		assert.equal(headless.svgRenders.length, 1);
+	});
+
 	it("native rendering repairs do not rewrite the figure delivered by the model loop", async () => {
 		const svg = '<svg width="80" height="40"><rect width="80" height="40" fill="red"/><text x="2" y="20">A&nbsp;B</text></svg>';
 		const model = scriptedModel([
@@ -1092,18 +1123,22 @@ describe("tool + renderer registry wiring", () => {
 			input: { path: "notes/calculus.md", offset: 1, limit: 20 },
 			output: "Calculus notes\nThe derivative measures force.",
 		};
-		const html = renderToStaticMarkup(<ToolCallCard part={part as never} />);
-		// collapsed headline: tool name + path as given
-		assert.match(html, /read/);
-		assert.match(html, /notes\/calculus\.md/);
-		// expandable payload: input JSON + output text
-		assert.match(html, /Input/);
-		assert.match(html, /Output/);
-		assert.match(html, /The derivative measures force\./);
-		assert.ok(html.includes("<details"), "collapsed by default via a details element");
+		const { document } = parseHTML(renderToStaticMarkup(<ToolCallCard part={part as never} />));
+		const details = document.querySelector("details");
+		assert.ok(details);
+		assert.equal(details.hasAttribute("open"), false, "collapsed by default");
+		const heading = details.querySelector("summary")?.textContent ?? "";
+		assert.match(heading, /^read/);
+		assert.match(heading, /notes\/calculus\.md/);
+		const regions = details.querySelectorAll('[role="region"]');
+		assert.deepEqual(Array.from(regions, node => [node.getAttribute("aria-label"), node.textContent]), [
+			["Tool input", JSON.stringify(part.input, null, 2)],
+			["Tool output", part.output],
+		]);
+		assert.doesNotMatch(details.textContent ?? "", /\b(?:Input|Output)\b/, "ordinary payloads don't show redundant visual labels");
 	});
 
-	it("the tool-call card: image-bearing read results note the attachment; errors render red", () => {
+	it("the tool-call card: image-like output metadata remains text-only; errors render red", () => {
 		const imgPart = {
 			type: "tool-read",
 			state: "output-available",
@@ -1114,7 +1149,7 @@ describe("tool + renderer registry wiring", () => {
 		const html = renderToStaticMarkup(<ToolCallCard part={imgPart as never} />);
 		assert.match(html, /Read image file \[image\/png\]\./);
 		assert.match(html, /1 image attached to the model/);
-		assert.ok(!html.includes("AAAA"), "the image payload itself never renders");
+		assert.ok(!html.includes("AAAA"), "opaque tool details must not render as a preview");
 
 		const errPart = {
 			type: "tool-read",

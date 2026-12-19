@@ -25,6 +25,7 @@ import {
 	useCallback,
 	useContext,
 	useEffect,
+	useInsertionEffect,
 	useLayoutEffect,
 	useMemo,
 	useRef,
@@ -32,8 +33,10 @@ import {
 } from "react";
 import {
 	BUILTIN_THEMES,
+	DISCLOSURE_KINDS,
 	effectiveColors,
 	FACTORY_SETTINGS,
+	resolveExpandByDefault,
 	resolveTheme,
 	themeVars,
 	type AppearanceSettings,
@@ -41,6 +44,7 @@ import {
 	type Theme,
 	type ThemeColors,
 } from "@/src/core";
+import { applyExpandByDefault } from "@/components/disclosure-store";
 
 /** The resolved, fully-concrete appearance view (delta + factory merged). */
 export function resolveAppearance(delta: AppearanceSettings | undefined) {
@@ -53,11 +57,15 @@ export function resolveAppearance(delta: AppearanceSettings | undefined) {
 		proseFontSize: delta?.proseFontSize ?? f.proseFontSize,
 		codeLigatures: delta?.codeLigatures ?? f.codeLigatures,
 		sessionNameSerif: delta?.sessionNameSerif ?? f.sessionNameSerif,
+		compactSessionList: delta?.compactSessionList ?? f.compactSessionList,
+		transcriptMaxWidth: delta?.transcriptMaxWidth ?? f.transcriptMaxWidth,
+		adaptiveQuestions: delta?.adaptiveQuestions ?? f.adaptiveQuestions,
 		mdRendering: {
 			headingWeight: delta?.mdRendering?.headingWeight ?? f.mdRendering.headingWeight,
 			boldColor: delta?.mdRendering?.boldColor ?? f.mdRendering.boldColor,
 			italicColor: delta?.mdRendering?.italicColor ?? f.mdRendering.italicColor,
 		},
+		expandByDefault: resolveExpandByDefault(delta?.expandByDefault),
 	};
 }
 
@@ -92,6 +100,9 @@ export function appearanceVars(
 	// to the prose family — covers chat.tsx + new-session.tsx titles with
 	// zero component edits (they use the .font-title utility).
 	if (!a.sessionNameSerif) vars["--font-title"] = "var(--font-prose)";
+	// The session transcript's maximum width (rem). Absent = Full: the
+	// stylesheet's `none` returns, exactly today's full-width column.
+	if (a.transcriptMaxWidth !== null) vars["--lh-transcript-max"] = `${a.transcriptMaxWidth}rem`;
 	// Markdown heading weight (the emphasis inks ride the theme colors).
 	vars["--lh-heading-weight"] = String(a.mdRendering.headingWeight);
 	return vars;
@@ -170,7 +181,7 @@ export function AppearanceProvider({
 	const colors = useMemo(() => effectiveColors(activeTheme, appearance), [activeTheme, appearance]);
 
 	// The mode lives on <html> as a class, for every `.dark`/`.light` rule
-	// and variant. A LAYOUT effect (like the vars below): descendants'
+	// and variant. A LAYOUT effect (the vars below apply earlier): descendants'
 	// passive effects run after it, so anything reading computed tokens
 	// (the graph canvas) sees the new mode, and the swap lands before paint.
 	useLayoutEffect(() => {
@@ -191,8 +202,12 @@ export function AppearanceProvider({
 	// the previously-set inline value or the stale one wins forever. Every
 	// name this effect has ever set is tracked; names absent from the new
 	// set are removed so the stylesheet value returns.
+	// An INSERTION effect: it runs before every layout effect of the
+	// commit, descendants' included, so a descendant measuring text in a
+	// layout effect (the adaptive question layout) already sees the new
+	// font and sizes rather than the previous ones.
 	const appliedNamesRef = useRef<Set<string>>(new Set());
-	useLayoutEffect(() => {
+	useInsertionEffect(() => {
 		if (appliedRef.current === key) return;
 		appliedRef.current = key;
 		const root = document.documentElement;
@@ -205,6 +220,17 @@ export function AppearanceProvider({
 			appliedNamesRef.current.add(name);
 		}
 	}, [key, vars]);
+
+	// A changed Start expanded switch becomes the state of every block of
+	// its kind, replacing any keyboard toggle of that kind.
+	const expandByDefault = appearance.expandByDefault;
+	const appliedExpandRef = useRef(expandByDefault);
+	useEffect(() => {
+		for (const kind of DISCLOSURE_KINDS) {
+			if (expandByDefault[kind] !== appliedExpandRef.current[kind]) applyExpandByDefault(kind, expandByDefault[kind]);
+		}
+		appliedExpandRef.current = expandByDefault;
+	}, [expandByDefault]);
 
 	// The desktop shell's native chrome (window background, Windows/Linux
 	// control overlay) follows the theme — absent in a browser.
