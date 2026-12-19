@@ -148,7 +148,9 @@ async function pdfInfoText(pdfPath: string): Promise<string> {
 async function pdfExtractText(pdfPath: string, pages: string): Promise<string> {
 	const text = await pdfExtract(pdfPath, pages);
 	if (text.length > EXTRACT_CAP) {
-		return `${text.slice(0, EXTRACT_CAP)}\n\n[Output truncated at ${EXTRACT_CAP} chars — narrow the page spec and extract in smaller batches.]`;
+		// A page header with no body under the cap is not a delivered page.
+		const cut = text.slice(0, EXTRACT_CAP).replace(/\n?--- Page \d+ ---\r?\n?$/, "");
+		return `${cut}\n\n[Output truncated at ${EXTRACT_CAP} chars — narrow the page spec and extract in smaller batches.]`;
 	}
 	return text;
 }
@@ -241,7 +243,10 @@ export async function runPdfReaderAgent(
 				const spec = String(args.pages ?? "all");
 				opts.onActivity?.(`pdf_extract: ${spec}`);
 				const text = await pdfExtractText(pdfPath, spec);
-				for (const page of specNumbers(spec, Infinity)) {
+				// Count only pages whose section made it into the delivered text,
+				// so "all", out-of-range specs and capped output stay honest.
+				for (const match of text.matchAll(/^--- Page (\d+) ---$/gm)) {
+					const page = Number(match[1]);
 					consulted.add(page);
 					read.add(page);
 				}
@@ -497,13 +502,12 @@ export async function runPdfReaderAgent(
 
 // ─── small helpers ───────────────────────────────────────────────────────────
 
-/** Parse a page spec into concrete page numbers, capped. */
+/** Parse a page spec into concrete page numbers for one render batch, capped. */
 function specNumbers(spec: string, cap: number): number[] {
-	// total = Infinity: bounds come from the document at execution time; the
-	// cap alone protects the batch.
-	const parts = spec.trim().toLowerCase() === "all" ? [`${cap}`] : spec.split(",");
+	// "all" selects from page 1; the caller's cap (the render batch) bounds it.
+	if (spec.trim().toLowerCase() === "all") return Array.from({ length: cap }, (_, i) => i + 1);
 	const out = new Set<number>();
-	for (const part of parts) {
+	for (const part of spec.split(",")) {
 		const p = part.trim();
 		if (!p) continue;
 		if (p.includes("-")) {
