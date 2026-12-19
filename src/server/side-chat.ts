@@ -42,6 +42,7 @@ export interface SideChatDeps {
 	cachedEngineFor?: (record: ChatRecord) => CachedSideEngine;
 	instructions: () => string;
 	beforeAsk?: (chatId: string) => Promise<void>;
+	streamAnswer?: typeof streamSideAnswer;
 	/** Host-only offline transport fixture. */
 	runAcp?: RunAcpBinary;
 }
@@ -289,7 +290,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 			let settledThread: SideChatThread | undefined;
 			let nativePublished = false;
 			try {
-				const result = await streamSideAnswer({ engine, instructions, turns, signal: run.controller.signal, chatId, runId: run.answerId, runAcp: deps.runAcp,
+				const result = await (deps.streamAnswer ?? streamSideAnswer)({ engine, instructions, turns, signal: run.controller.signal, chatId, runId: run.answerId, runAcp: deps.runAcp,
 					...(native ? { nativeThread: {
 						messages: thread.messages, answerId: run.answerId,
 						options: { chatId: nativeKey, resumeOwner: nativeOwner, resume: reference,
@@ -307,10 +308,16 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 					onText: (text) => { run.text = text; run.updatedAt = new Date().toISOString(); broadcast({ type: "text", text }); },
 				});
 				const at = result.nativeAnswerAt ?? new Date().toISOString();
+				const emptyDone = result.outcome === "done" && !result.text.trim();
+				const error = result.outcome === "error"
+					? (result.errorMessage ?? "The model call failed.")
+					: emptyDone
+						? "The model returned an empty response."
+						: undefined;
 				const answer: SideChatMessage = {
-					id: run.answerId, role: "assistant", text: result.text, at, model: run.model, requestId: input.requestId,
+					id: run.answerId, role: "assistant", text: emptyDone ? "" : result.text, at, model: run.model, requestId: input.requestId,
 					...(result.outcome === "aborted" ? { stopped: true } : {}),
-					...(result.outcome === "error" ? { error: result.errorMessage ?? "The model call failed." } : {}),
+					...(error !== undefined ? { error } : {}),
 				};
 				deps.chatStore.updateSideChats(chatId, (current) => current.map((entry) => {
 					if (entry.id !== thread.id || native && (entry.createdAt !== thread.createdAt || JSON.stringify(entry.anchor) !== JSON.stringify(thread.anchor) || JSON.stringify(entry.messages) !== JSON.stringify(thread.messages))) return entry;
@@ -326,7 +333,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 						}] }, writeOptions);
 					} catch { /* deleted session has no usage destination */ }
 				}
-				if (native && settledThread && result.outcome === "done") {
+				if (native && settledThread && result.outcome === "done" && !emptyDone) {
 					const current = deps.chatStore.getChat(chatId);
 					const unchanged = current && selectionStillCurrent(current, engine) && current.createdAt === record.createdAt && JSON.stringify(current.settings) === JSON.stringify(record.settings) && JSON.stringify(current.messages.slice(0, record.messages.length)) === JSON.stringify(record.messages) && !current.messages.slice(record.messages.length).some(message => message.role === "custom" && message.customType === "compaction");
 					try {
