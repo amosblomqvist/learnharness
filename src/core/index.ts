@@ -36,6 +36,15 @@ export * from "./events.ts";
 // client bundle (verified 2026-09-13: chunks contained it while this
 // line existed). Same logic as layout-settle.ts below.
 export * from "./layout.ts";
+// The 3D layout engine (layout-3d.ts) stays OUT of the barrel's static
+// graph — the same bundle logic as clusters.ts above: d3-force-3d loads
+// only when the user opens the 3D view (approved 3D plan, 2026-12-07).
+// Its types re-export (erased at build); its code arrives through this
+// loader's dynamic import(), in its own chunk.
+export type { DepthAnchor3D, IncrementalLayout3DOptions, LayoutNode3D, SimOptions3D, Simulation3D } from "./layout-3d.ts";
+export const loadLayout3D = () => import("./layout-3d.ts");
+/** The 3D layout engine's runtime surface, as loadLayout3D resolves it. */
+export type Layout3DModule = Awaited<ReturnType<typeof loadLayout3D>>;
 export * from "./plan-tree.ts";
 export * from "./phases.ts";
 export * from "./pending.ts";

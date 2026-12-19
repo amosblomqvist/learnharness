@@ -224,7 +224,9 @@ export const LINK_DISTANCE = 40;
  *  sits tight against its premises/conclusion instead of spread like a
  *  real proposition citizen (owner ruling, rendering arc 2026-09-30). */
 const IMP_ID_PREFIX = "arg_";
-const impLinkId = (v: string | number | { id: string }): string =>
+type LinkEnd = string | number | { id: string };
+type LinkEnds = { source: LinkEnd; target: LinkEnd };
+const impLinkId = (v: LinkEnd): string =>
 	typeof v === "object" ? v.id : String(v);
 export const CHARGE_STRENGTH = -240; // 2026-09-17: −120 → −240 (user: repulsion default too weak); the default is shared with render-settings (gm-centered in CHARGE_RANGE).
 /** Per-tick anchor re-blend: fraction of an anchored node's displacement
@@ -233,14 +235,14 @@ export const CHARGE_STRENGTH = -240; // 2026-09-17: −120 → −240 (user: rep
  *  the exact FA2-era constant. Position-space (alpha-independent), so it
  *  cannot be overpowered by d3's long-range link springs the way a force-
  *  space anchor can (forceLink is a Hooke spring: strength*(d-L)*alpha). */
-const ANCHOR_RETENTION = 0.85;
+export const ANCHOR_RETENTION = 0.85;
 /** Gravity strengths. d3 manyBody repulsion falls off as 1/d, so two
  *  20-node blobs at distance d push with ~n1*n2*|charge|/d; cluster
  *  spacing settles where that equals g*d*n/2 — g=0.03 lands clusters
  *  ~400 world units apart (the FA2-era density), and the anchor re-blend
  *  (position-space, alpha-independent) keeps gravity's transient sag
  *  from ever moving an anchored node at rest. */
-const BOOTSTRAP_GRAVITY = 0.2;
+export const BOOTSTRAP_GRAVITY = 0.2;
 /** Exported: the live sim reuses this so its rest state matches the
  *  server settle's equilibrium (one engine, one rest). */
 export const INCREMENTAL_GRAVITY = 0.12;
@@ -248,6 +250,92 @@ export const INCREMENTAL_GRAVITY = 0.12;
  *  compact enough to read as blobs, weak enough that cluster shape is
  *  still the edge network's). */
 export const CLUSTER_PULL_STRENGTH = 0.15;
+
+/**
+ * The depth structure both engines (2D here, 3D in layout-3d.ts) anchor
+ * against: per-node inference rank plus the ORPHAN mask (index-aligned
+ * with `nodes`; 1 = exempt from the depth force).
+ *
+ * Proposition ranks first; then the IMP MIDPOINT ANCHOR (owner,
+ * 2026-09-30): an implication node's depth = (highest premise row +
+ * conclusion row) / 2 — the junction sits strictly above every premise
+ * and strictly below the conclusion (a conclusion is always ≥ highest
+ * premise + 1), uniform in every mode. Imp ids WITHOUT a supplied link
+ * keep the legacy exemption. Self-loops and dangling endpoints are not a
+ * structure (same guards as inferenceDepths).
+ */
+export function depthStructure(
+	nodes: ReadonlyArray<{ id: string }>,
+	depthEdges: ReadonlyArray<LayoutEdge>,
+	impLinks?: ReadonlyArray<ImpLink>,
+): { depths: Map<string, number>; orphan: Uint8Array } {
+	const connected = new Set<string>();
+	const valid = new Set(nodes.map((n) => n.id));
+	for (const e of depthEdges) {
+		if (e.from === e.to || !valid.has(e.from) || !valid.has(e.to)) continue;
+		connected.add(e.from);
+		connected.add(e.to);
+	}
+	const depths = inferenceDepths(
+		nodes.filter((n) => !n.id.startsWith(IMP_ID_PREFIX)),
+		depthEdges,
+	);
+	const anchored = new Set<string>();
+	if (impLinks) {
+		for (const link of impLinks) {
+			const conclusionDepth = depths.get(link.conclusion);
+			if (conclusionDepth === undefined || link.premises.length === 0) continue;
+			let highest = -Infinity;
+			let complete = true;
+			for (const premise of link.premises) {
+				const d = depths.get(premise);
+				if (d === undefined) {
+					complete = false;
+					break;
+				}
+				if (d > highest) highest = d;
+			}
+			if (!complete) continue;
+			depths.set(link.id, (highest + conclusionDepth) / 2);
+			anchored.add(link.id);
+		}
+	}
+	const orphan = new Uint8Array(nodes.length);
+	nodes.forEach((n, i) => {
+		// IMP nodes with a midpoint anchor are STRUCTURED (they sit on
+		// their half-row); unlinked arg_ ids keep the orphan exemption.
+		if (!connected.has(n.id) && !(n.id.startsWith(IMP_ID_PREFIX) && anchored.has(n.id))) orphan[i] = 1;
+	});
+	return { depths, orphan };
+}
+
+/** Per-link rest length + stiffness, shared by both engines: links
+ *  touching an implication node get HALF the base distance (owner,
+ *  rendering arc 2026-09-30); stiffness is linkStrength × d3's default
+ *  1/min(degree). Ids resolve from the string form (pre-init) or the
+ *  node ref (after). */
+export function linkShape(
+	edges: ReadonlyArray<LayoutEdge>,
+	linkDistance: number,
+	linkStrength: number,
+): {
+	distance: (l: LinkEnds) => number;
+	strength: (l: LinkEnds) => number;
+} {
+	const degree = new Map<string, number>();
+	for (const e of edges) {
+		degree.set(e.from, (degree.get(e.from) ?? 0) + 1);
+		degree.set(e.to, (degree.get(e.to) ?? 0) + 1);
+	}
+	return {
+		distance: (l) =>
+			impLinkId(l.source).startsWith(IMP_ID_PREFIX) || impLinkId(l.target).startsWith(IMP_ID_PREFIX)
+				? linkDistance / 2
+				: linkDistance,
+		strength: (l) =>
+			(linkStrength * 1) / Math.min(degree.get(impLinkId(l.source)) ?? 1, degree.get(impLinkId(l.target)) ?? 1),
+	};
+}
 
 /**
  * The one force set. Returns a STOPPED simulation — callers drive it
@@ -262,13 +350,7 @@ export function createGraphSimulation(
 ): Simulation<LayoutNode, SimLink> {
 	// Link stiffness: d3's default is 1/min(deg) (degree-scaled springs).
 	// linkStrength multiplies it, so 1 = unchanged default behavior.
-	const degree = new Map<string, number>();
-	for (const e of edges) {
-		degree.set(e.from, (degree.get(e.from) ?? 0) + 1);
-		degree.set(e.to, (degree.get(e.to) ?? 0) + 1);
-	}
-	const linkStrength = options.linkStrength ?? 1;
-	const linkDistance = options.linkDistance ?? LINK_DISTANCE;
+	const shape = linkShape(edges, options.linkDistance ?? LINK_DISTANCE, options.linkStrength ?? 1);
 
 	const sim = forceSimulation<LayoutNode, SimLink>(nodes)
 		.force(
@@ -278,20 +360,10 @@ export function createGraphSimulation(
 			)
 				.id((d) => d.id)
 				// Per-link rest length (rendering arc, owner 2026-09-30): a
-				// link touching an implication node (arg_-prefixed id — the
-				// string form pre-init, the node ref after) gets HALF the
-				// base distance, default or user-tuned alike.
-				.distance(
-					(l) =>
-						impLinkId(l.source).startsWith(IMP_ID_PREFIX) || impLinkId(l.target).startsWith(IMP_ID_PREFIX)
-							? linkDistance / 2
-							: linkDistance,
-				)
-				.strength(
-					(l) =>
-						(linkStrength * 1) /
-						Math.min(degree.get((l.source as LayoutNode).id) ?? 1, degree.get((l.target as LayoutNode).id) ?? 1),
-				),
+				// link touching an implication node gets HALF the base
+				// distance, default or user-tuned alike (see linkShape).
+				.distance((l) => shape.distance(l as LinkEnds))
+				.strength((l) => shape.strength(l as LinkEnds)),
 		)
 		.force("charge", forceManyBody<LayoutNode>().strength(options.chargeStrength ?? CHARGE_STRENGTH))
 		.alphaDecay(options.alphaDecay ?? 0.0228)
@@ -316,56 +388,12 @@ export function createGraphSimulation(
 	const mode = options.depthAnchor?.mode ?? "off";
 	// The depth machinery reads the LOGICAL edge list when supplied —
 	// structure is inference over propositions, not the drawn geometry.
-	const depthEdges = options.logicalEdges ?? edges;
 	let orphan: Uint8Array | null = null;
 	let depthsComputed: Map<string, number> | null = null;
 	if (mode !== "off") {
-		const connected = new Set<string>();
-		const valid = new Set(nodes.map((n) => n.id));
-		for (const e of depthEdges) {
-			// Self-loops and dangling endpoints are not a structure (same
-			// guards as inferenceDepths).
-			if (e.from === e.to || !valid.has(e.from) || !valid.has(e.to)) continue;
-			connected.add(e.from);
-			connected.add(e.to);
-		}
-		// Proposition ranks first; then the IMP MIDPOINT ANCHOR (owner,
-		// 2026-09-30): an implication node's depth = (highest premise row
-		// + conclusion row) / 2 — the junction sits strictly above every
-		// premise and strictly below the conclusion (a conclusion is
-		// always ≥ highest premise + 1), uniform in both modes: a row in
-		// vertical, a ring in radial. Imp ids WITHOUT a supplied link
-		// keep the legacy exemption.
-		depthsComputed = inferenceDepths(
-			nodes.filter((n) => !n.id.startsWith(IMP_ID_PREFIX)),
-			depthEdges,
-		);
-		const anchored = new Set<string>();
-		if (options.impLinks) {
-			for (const link of options.impLinks) {
-				const conclusionDepth = depthsComputed.get(link.conclusion);
-				if (conclusionDepth === undefined || link.premises.length === 0) continue;
-				let highest = -Infinity;
-				let complete = true;
-				for (const premise of link.premises) {
-					const d = depthsComputed.get(premise);
-					if (d === undefined) {
-						complete = false;
-						break;
-					}
-					if (d > highest) highest = d;
-				}
-				if (!complete) continue;
-				depthsComputed.set(link.id, (highest + conclusionDepth) / 2);
-				anchored.add(link.id);
-			}
-		}
-		orphan = new Uint8Array(nodes.length);
-		nodes.forEach((n, i) => {
-			// IMP nodes with a midpoint anchor are STRUCTURED (they sit on
-			// their half-row); unlinked arg_ ids keep the orphan exemption.
-			if (!connected.has(n.id) && !(n.id.startsWith(IMP_ID_PREFIX) && anchored.has(n.id))) orphan![i] = 1;
-		});
+		const structure = depthStructure(nodes, options.logicalEdges ?? edges, options.impLinks);
+		depthsComputed = structure.depths;
+		orphan = structure.orphan;
 	}
 	const g = options.gravity;
 	if (g && mode === "off") {

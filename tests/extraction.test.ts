@@ -90,6 +90,7 @@ function memoryLedgers() {
 	const coverage: CoverageEntry[] = [];
 	const sources = new Map<string, NotesSource>();
 	const positions = new Map<string, { x: number; y: number }>();
+	const positions3D = new Map<string, { x: number; y: number; z: number }>();
 		return {
 		appendNode: (n: GraphNode) => void nodes.push(n),
 		readNodes: () => nodes.map((n) => ({ ...n })),
@@ -121,6 +122,12 @@ function memoryLedgers() {
 		writePositions: (next) => {
 			positions.clear();
 			for (const [id, p] of Object.entries(next)) positions.set(id, { x: p.x, y: p.y });
+		},
+		// The 3D view's separate ledger — pruned with the 2D one on deletion.
+		readPositions3D: () => Object.fromEntries([...positions3D].map(([id, p]) => [id, { ...p }])),
+		writePositions3D: (next) => {
+			positions3D.clear();
+			for (const [id, p] of Object.entries(next)) positions3D.set(id, { x: p.x, y: p.y, z: p.z });
 		},
 		// The destructive seam (wave 6 session deletion) — mirrors the real
 		// store: replace the provided ledgers' full contents.

@@ -72,9 +72,12 @@ import { PluginGraphActions } from "@/components/plugin-chrome";
 import { SettingsSlider as SettingSlider, ThinSelect } from "@/components/settings/controls";
 import Link from "next/link";
 import { FileTextIcon, ListTreeIcon, Loader2Icon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
-import { graphFolderIds, graphFolderVisibleIds, incrementalLayout, propositionSessionHref, type GraphCostSummary, type GraphNode, type GraphSnapshot } from "@/src/core";
+import { graphFolderIds, graphFolderVisibleIds, incrementalLayout, loadLayout3D, propositionSessionHref, type GraphCostSummary, type GraphNode, type GraphSnapshot, type Position3D } from "@/src/core";
 import { planCostLabel } from "@/components/usage-format";
 import { CLUSTER_LIGHTNESS, GraphCanvasRenderer, type GraphRenderSettings } from "./graph-canvas.ts";
+// Type-only: the 3D renderer (three.js) and its layout engine load through
+// a dynamic import() when the user switches to 3D — never in the 2D bundle.
+import type { Camera3D, GraphCanvas3DRenderer } from "./graph-canvas-3d.ts";
 import { useAppearance } from "@/components/settings/appearance";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
 import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
@@ -126,6 +129,14 @@ const NODE_COLOR_TOKEN = "--primary";
 /** Per-device graph camera persistence (zoom+pan view state). v1 in the
  *  key: the stored shape is the renderer's d3 transform {k, x, y}. */
 const CAMERA_STORAGE_KEY = "lh.graph.camera.v1";
+/** The 3D view's camera ({position, target}, three.js world space) —
+ *  per-device view state like the 2D camera, under its own key. */
+const CAMERA_3D_STORAGE_KEY = "lh.graph.camera3d.v1";
+/** The 2D/3D choice (approved 3D plan): per-device view state. */
+const VIEW_MODE_STORAGE_KEY = "lh.graph.view-mode.v1";
+
+/** Which renderer draws the graph. */
+export type GraphViewMode = "2d" | "3d";
 
 // ---- Render settings (the settings-panel controls) ------------------------
 //
@@ -806,6 +817,8 @@ export function GraphChromeRow({
 	settings,
 	changeSettings,
 	onOpenChains,
+	viewMode,
+	onViewMode,
 }: {
 	isEmpty: boolean;
 	query: string;
@@ -821,18 +834,23 @@ export function GraphChromeRow({
 	/** Opens the chain table overlay (the chains-overlay plan,
 	 *  2026-09-29). */
 	onOpenChains: () => void;
+	/** The 2D/3D toggle (approved 3D plan): a segmented control beside
+	 *  the search box. */
+	viewMode: GraphViewMode;
+	onViewMode: (mode: GraphViewMode) => void;
 }) {
 	return (
 		<>
 			{!isEmpty && (
-				<div className="graph-chrome-fade-in w-56 min-w-0 shrink rounded-xl border bg-card/85 px-1 py-[3px] shadow-lg backdrop-blur">
+				<div className="graph-chrome-fade-in w-64 min-w-0 shrink rounded-xl border bg-card/85 px-1 py-[3px] shadow-lg backdrop-blur">
+					<div className="flex items-center gap-1">
 					<Hint
 						// ⌘F focuses node search (surface-scoped registry action).
 						label="Search nodes"
 						action="find"
 						side="bottom"
 					>
-					<div className="relative">
+					<div className="relative min-w-0 flex-1">
 						<SearchIcon className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
 						<input
 							ref={searchInputRef}
@@ -845,6 +863,8 @@ export function GraphChromeRow({
 						/>
 					</div>
 					</Hint>
+					<GraphViewModeToggle mode={viewMode} onMode={onViewMode} />
+					</div>
 					{noMatch && (
 						<div className="px-1.5 pt-1 text-[11px] text-muted-foreground">No matching nodes.</div>
 					)}
@@ -879,6 +899,30 @@ export function GraphChromeRow({
 				</div>
 			)}
 		</>
+	);
+}
+
+/** The 2D | 3D segmented control (approved 3D plan): always visible in
+ *  the search panel, one click to switch. Exported for render pins. */
+export function GraphViewModeToggle({ mode, onMode }: { mode: GraphViewMode; onMode: (mode: GraphViewMode) => void }) {
+	return (
+		<div role="radiogroup" aria-label="Graph view" data-testid="graph-view-mode" className="flex h-7 shrink-0 items-center rounded-lg border bg-background p-0.5">
+			{(["2d", "3d"] as const).map((m) => (
+				<button
+					key={m}
+					type="button"
+					role="radio"
+					aria-checked={mode === m}
+					data-testid={`graph-view-mode-${m}`}
+					onClick={() => onMode(m)}
+					className={`h-full rounded-md px-1.5 text-[11px] font-medium transition-colors ${
+						mode === m ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground"
+					}`}
+				>
+					{m.toUpperCase()}
+				</button>
+			))}
+		</div>
 	);
 }
 
@@ -1055,7 +1099,40 @@ export function GraphView({
 	// frozen layout out of the layout effect.
 	const rendererRef = useRef<GraphCanvasRenderer | null>(null);
 	const physicsRendererRef = useRef<GraphCanvasRenderer | null>(null);
+	const physicsRenderer3dRef = useRef<GraphCanvas3DRenderer | null>(null);
 	const posRef = useRef<Map<string, { x: number; y: number }> | null>(null);
+
+	// THE 2D/3D TOGGLE (approved 3D plan, 2026-12-07). The mode is
+	// per-device view state (localStorage), read after mount (SSR has no
+	// storage) — before the snapshot lands, so no renderer is built twice.
+	const [viewMode, setViewModeState] = useState<GraphViewMode>("2d");
+	useEffect(() => {
+		try {
+			if (localStorage.getItem(VIEW_MODE_STORAGE_KEY) === "3d") setViewModeState("3d");
+		} catch {
+			// Storage blocked: 2D.
+		}
+	}, []);
+	const setViewMode = (mode: GraphViewMode) => {
+		setViewModeState(mode);
+		// Anchored UI belongs to the outgoing renderer's camera.
+		setSelected(null);
+		setCtxNode(null);
+		try {
+			localStorage.setItem(VIEW_MODE_STORAGE_KEY, mode);
+		} catch {
+			// best-effort
+		}
+	};
+	// The 3D renderer: constructed asynchronously (dynamic import), so the
+	// feed effects key on a version bump to replay onto a fresh instance.
+	const canvas3dRef = useRef<HTMLCanvasElement | null>(null);
+	const labelCanvasRef = useRef<HTMLCanvasElement | null>(null);
+	const renderer3dRef = useRef<GraphCanvas3DRenderer | null>(null);
+	const [renderer3dVersion, setRenderer3dVersion] = useState(0);
+	// The 3D ledger, client copy: fetched once per mount, then kept in step
+	// with this view's own writes (settle results + drag commits).
+	const ledger3dRef = useRef<Map<string, Position3D> | null>(null);
 
 	// FOLDER FILTER (approved plan): view only. The shared organization's
 	// placements map sources to folders; a proposition shows when ANY of its
@@ -1250,6 +1327,7 @@ export function GraphView({
 			const snap = snapshotRef.current;
 			if (snap != null) renameSessionsPatch(snap, id, title);
 			rendererRef.current?.setClusterLabels(new Map([[id, title]]));
+			renderer3dRef.current?.setClusterLabels(new Map([[id, title]]));
 			setLabelTick((t) => t + 1);
 		};
 		const onSourceRenamed = (event: Event) => {
@@ -1257,6 +1335,7 @@ export function GraphView({
 			if (typeof id !== "string" || typeof title !== "string") return;
 			// Label-only channel: never rebuild geometry or rewrite fileSources.
 			rendererRef.current?.setClusterLabels(new Map([[id, title]]));
+			renderer3dRef.current?.setClusterLabels(new Map([[id, title]]));
 		};
 		window.addEventListener("lh:chat-renamed", onRenamed);
 		window.addEventListener("lh:source-renamed", onSourceRenamed);
@@ -1327,7 +1406,7 @@ export function GraphView({
 	const isEmpty = snapshot === null || snapshot.nodes.length === 0;
 	const loading = snapshot === null && !loadFailed;
 	useEffect(() => {
-		if (isEmpty) return;
+		if (isEmpty || viewMode !== "2d") return;
 		const canvas = canvasRef.current;
 		if (!canvas) return;
 		// Persisted camera (2026-09-15): the graph reopens exactly where the
@@ -1430,7 +1509,167 @@ export function GraphView({
 			}
 			renderer.destroy();
 		};
-	}, [isEmpty]);
+	}, [isEmpty, viewMode]);
+
+	// The 3D renderer's construction (approved 3D plan): three.js loads on
+	// demand; the instance speaks the 2D callback contract, with 3D
+	// payloads for the camera and the commit. No WebGL → back to 2D.
+	useEffect(() => {
+		if (isEmpty || viewMode !== "3d") return;
+		const canvas = canvas3dRef.current;
+		const labelCanvas = labelCanvasRef.current;
+		if (!canvas || !labelCanvas) return;
+		let cancelled = false;
+		let renderer: GraphCanvas3DRenderer | null = null;
+		let cameraTimer: ReturnType<typeof setTimeout> | null = null;
+		let lastCamera: Camera3D | null = null;
+		const writeCamera = (c: Camera3D) => {
+			try {
+				localStorage.setItem(CAMERA_3D_STORAGE_KEY, JSON.stringify(c));
+			} catch {
+				// best-effort
+			}
+		};
+		Promise.all([import("./graph-canvas-3d.ts"), loadLayout3D()])
+			.then(([mod, layout]) => {
+				if (cancelled) return;
+				let initialCamera: Camera3D | null = null;
+				try {
+					const stored = localStorage.getItem(CAMERA_3D_STORAGE_KEY);
+					const parsed: unknown = stored ? JSON.parse(stored) : null;
+					if (mod.isCamera3D(parsed)) initialCamera = parsed;
+				} catch {
+					// Corrupt entry → absent; the renderer fits.
+				}
+				renderer = new mod.GraphCanvas3DRenderer(
+					canvas,
+					labelCanvas,
+					layout,
+					{
+						onSelect: (nodeId, pos) => {
+							const snap = snapshotRef.current;
+							const node = snap?.nodes.find((n) => n.id === nodeId);
+							if (!snap || !node) return;
+							setSelected({ node, sourceIds: snap.nodeSessions[node.id] ?? [], anchor: pos });
+						},
+						onStageClick: () => setSelected(null),
+						onContext: (nodeId, pos) => {
+							if (nodeId === null) {
+								setCtxNode(null);
+								return;
+							}
+							const node = snapshotRef.current?.nodes.find((n) => n.id === nodeId);
+							if (!node) return;
+							setCtxNode({ id: node.id, name: node.name, x: pos.x, y: pos.y });
+						},
+						onCameraMove: (c) => {
+							setSelected(null);
+							setCtxNode(null);
+							lastCamera = c;
+							if (cameraTimer) clearTimeout(cameraTimer);
+							cameraTimer = setTimeout(() => {
+								cameraTimer = null;
+								writeCamera(c);
+							}, 250);
+						},
+						// Drag settled: the client copy follows at once (a later
+						// snapshot refetch must not rewind the drag), then the
+						// SEPARATE 3D ledger is written.
+						onCommit: (positions) => {
+							const ledger = ledger3dRef.current ?? new Map<string, Position3D>();
+							for (const [id, p] of Object.entries(positions)) ledger.set(id, p);
+							ledger3dRef.current = ledger;
+							void fetch("/api/graph/positions-3d", {
+								method: "PUT",
+								headers: { "Content-Type": "application/json" },
+								body: JSON.stringify(positions),
+							}).catch((err) => console.error("[graph] 3D positions commit failed", err));
+						},
+					},
+					initialCamera,
+				);
+				renderer3dRef.current = renderer;
+				setRenderer3dVersion((v) => v + 1);
+			})
+			.catch((err: unknown) => {
+				if (cancelled) return;
+				// WebGL unavailable (or the chunk failed): stay usable in 2D.
+				// The stored choice is kept — the next launch tries again.
+				console.error("[graph] 3D view unavailable; showing 2D", err);
+				setViewModeState("2d");
+			});
+		return () => {
+			cancelled = true;
+			if (cameraTimer && lastCamera) {
+				clearTimeout(cameraTimer);
+				writeCamera(lastCamera);
+			}
+			renderer3dRef.current = null;
+			renderer?.destroy();
+		};
+	}, [isEmpty, viewMode]);
+
+	// The 3D data feed: positions come from the 3D ledger (fetched once per
+	// mount). Nodes it lacks trigger ONE client settle (core/layout-3d.ts —
+	// first open seeds from the 2D layout), whose result is written back
+	// to the 3D ledger; the 2D ledger is never touched.
+	useEffect(() => {
+		const renderer = renderer3dRef.current;
+		const positions2D = posRef.current;
+		if (viewMode !== "3d" || !renderer || !snapshot || snapshot.nodes.length === 0 || !positions2D) return;
+		let cancelled = false;
+		void (async () => {
+			if (!ledger3dRef.current) {
+				const loaded = new Map<string, Position3D>();
+				try {
+					const res = await fetch("/api/graph/positions-3d");
+					const body = res.ok ? ((await res.json()) as { positions?: Record<string, Position3D> }) : null;
+					for (const [id, p] of Object.entries(body?.positions ?? {})) loaded.set(id, p);
+				} catch {
+					// Unreachable: settle from the 2D layout instead.
+				}
+				ledger3dRef.current ??= loaded;
+			}
+			const layout = await loadLayout3D();
+			if (cancelled || renderer3dRef.current !== renderer) return;
+			let ledger = ledger3dRef.current;
+			if (snapshot.nodes.some((n) => !ledger.has(n.id))) {
+				const settled = layout.incrementalLayout3D(snapshot.nodes, snapshot.edges, ledger, positions2D, {
+					clusters: snapshot.clusters,
+					logicalEdges: snapshot.logicalEdges,
+					impLinks: snapshot.impLinks,
+				});
+				ledger = new Map([...ledger, ...settled]);
+				ledger3dRef.current = ledger;
+				void fetch("/api/graph/positions-3d", {
+					method: "PUT",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify(Object.fromEntries(settled)),
+				}).catch((err) => console.error("[graph] 3D positions write failed", err));
+			}
+			renderer.setData({
+				nodes: snapshot.nodes.map((n) => {
+					const p = ledger.get(n.id) ?? { x: 0, y: 0, z: 0 };
+					return { id: n.id, x: p.x, y: p.y, z: p.z, label: n.name };
+				}),
+				edges: snapshot.edges.map((e) => ({ from: e.from, to: e.to })),
+				logicalEdges: snapshot.logicalEdges.map((e) => ({ from: e.from, to: e.to })),
+				impLinks: snapshot.impLinks,
+				clusters: snapshot.clusters.map((c) => ({ id: c.id, label: c.label, members: c.members })),
+				colors: {
+					node: tokenHex(NODE_COLOR_TOKEN),
+					edge: tokenHex("--muted-foreground"),
+					label: tokenHex("--muted-foreground"),
+					hoverText: tokenHex("--foreground"),
+					clusterLightness: CLUSTER_LIGHTNESS[resolvedMode],
+				},
+				fontFamily: getComputedStyle(document.body).fontFamily,
+			});
+		})();
+		return () => {
+			cancelled = true;
+		};
+	}, [snapshot, viewMode, renderer3dVersion, resolvedMode, colors]);
 
 	// Feed #1 — data: positions + edges + clusters + resolved colors. Runs
 	// after the layout effect (same commit, declaration order) and after
@@ -1463,22 +1702,24 @@ export function GraphView({
 			// Match the app typography (Geist via the body's stack).
 			fontFamily: getComputedStyle(document.body).fontFamily,
 		});
-	}, [snapshot, isEmpty, resolvedMode, colors]);
+	}, [snapshot, isEmpty, resolvedMode, colors, viewMode]);
 
 	// Feed #2 — settings: just marks the frame dirty. No rebuild, no
 	// re-layout, no camera touch (the whole point of the new renderer).
 	const deferredSettings = useDeferredValue(settings);
 	useEffect(() => {
 		rendererRef.current?.setSettings(deferredSettings);
-	}, [deferredSettings, isEmpty]);
+		renderer3dRef.current?.setSettings(deferredSettings);
+	}, [deferredSettings, isEmpty, viewMode, renderer3dVersion]);
 
 	// Feed #3 — visibility: hidden nodes drop out of rendering, picking,
 	// hover, AND labels; edges drop when either endpoint is hidden.
 	useEffect(() => {
 		rendererRef.current?.setVisible(filtering ? visibleIds : null);
+		renderer3dRef.current?.setVisible(filtering ? visibleIds : null);
 		// The open detail card cannot outlive its node's visibility.
 		setSelected((sel) => (sel && visibleIds.has(sel.node.id) ? sel : null));
-	}, [visibleIds, filtering, isEmpty]);
+	}, [visibleIds, filtering, isEmpty, viewMode, renderer3dVersion]);
 
 	// Feed #4 — region tuning. `isEmpty` in the deps (same as Feed #2):
 	// the settings fetch resolves BEFORE the snapshot creates the renderer,
@@ -1486,7 +1727,8 @@ export function GraphView({
 	// the renderer would silently keep the default tuning forever.
 	useEffect(() => {
 		rendererRef.current?.setRegionTuning(regionTuning);
-	}, [regionTuning, isEmpty]);
+		renderer3dRef.current?.setRegionTuning(regionTuning);
+	}, [regionTuning, isEmpty, viewMode, renderer3dVersion]);
 
 	// Feed #5 — physics tuning: rebuilds the live sim in place (drag pins
 	// survive; a mid-settle change re-anneals, the honest response). Same
@@ -1496,11 +1738,18 @@ export function GraphView({
 	// user changes re-anneal; saved tuning arriving on load does not.
 	useEffect(() => {
 		const renderer = rendererRef.current;
-		if (!renderer) return;
-		const reheat = physicsRendererRef.current === renderer && userTouched.current;
-		renderer.setPhysicsTuning(physicsTuning, reheat);
-		physicsRendererRef.current = renderer;
-	}, [physicsTuning, isEmpty]);
+		if (renderer) {
+			const reheat = physicsRendererRef.current === renderer && userTouched.current;
+			renderer.setPhysicsTuning(physicsTuning, reheat);
+			physicsRendererRef.current = renderer;
+		}
+		const renderer3d = renderer3dRef.current;
+		if (renderer3d) {
+			const reheat = physicsRenderer3dRef.current === renderer3d && userTouched.current;
+			renderer3d.setPhysicsTuning(physicsTuning, reheat);
+			physicsRenderer3dRef.current = renderer3d;
+		}
+	}, [physicsTuning, isEmpty, viewMode, renderer3dVersion]);
 
 	// Position the detail card: below the clicked node, flipped above near
 	// the bottom edge, clamped horizontally. Measure before paint, then keep
@@ -1533,7 +1782,17 @@ export function GraphView({
 				<div ref={containerRef} className="relative h-full w-full">
 					{/* THE single canvas: every layer (hulls, edges, nodes, both
 					    label systems, hover) draws into it, once per frame. */}
-					<canvas ref={canvasRef} className="block h-full w-full touch-none" />
+					{viewMode === "3d" ? (
+						<>
+							{/* 3D: the WebGL canvas (clouds, edges, spheres) + the label
+							    overlay above it (text never takes the pointer). Keyed:
+							    a canvas that held a 2d context can never become WebGL. */}
+							<canvas key="graph-3d" ref={canvas3dRef} className="block h-full w-full touch-none" />
+							<canvas key="graph-3d-labels" ref={labelCanvasRef} className="pointer-events-none absolute inset-0 block h-full w-full" />
+						</>
+					) : (
+						<canvas key="graph-2d" ref={canvasRef} className="block h-full w-full touch-none" />
+					)}
 					{/* The context menu's anchor: a zero-size point at the
 					    right-click position (canvas-relative == container-relative,
 					    the canvas fills this div). */}
@@ -1641,6 +1900,8 @@ export function GraphView({
 					settings={settings}
 					changeSettings={changeSettings}
 					onOpenChains={() => setChainsOpen(true)}
+					viewMode={viewMode}
+					onViewMode={setViewMode}
 				/>
 			</div>
 

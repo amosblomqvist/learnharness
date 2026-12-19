@@ -331,6 +331,15 @@ export interface Position {
 	y: number;
 }
 
+/** A node's resting position in the 3D view's world space (three.js
+ *  Y-up) — the SEPARATE 3D ledger (config.POSITIONS_3D_FILE), written
+ *  only by the 3D view (client settle + drag commits). */
+export interface Position3D {
+	x: number;
+	y: number;
+	z: number;
+}
+
 /** The auto-title's character cap (owner, 2026-10-06): long enough to
  *  stay informative in the sidebar and the top bar, short enough that a
  *  first message never reads as a paragraph. Tunable — one number, one

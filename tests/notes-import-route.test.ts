@@ -71,7 +71,7 @@ it("real route plus in-memory ledgers and faux stages reprocess identical import
 		readSources: () => [...sources.values()],
 		deleteSources: (ids) => [...ids].reduce((count, id) => count + Number(sources.delete(id)), 0),
 		appendSourceUsage: (id, usage) => { sources.get(id)!.extractions!.push(usage); },
-		readPositions: () => ({}), writePositions: () => {}, rewriteLedgers: () => {},
+		readPositions: () => ({}), writePositions: () => {}, readPositions3D: () => ({}), writePositions3D: () => {}, rewriteLedgers: () => {},
 	};
 	let calls = 0;
 	const pipeline = createExtractionPipeline({ chatStore: stores.chatStore, graphStore,

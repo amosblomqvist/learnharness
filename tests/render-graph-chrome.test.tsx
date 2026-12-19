@@ -17,7 +17,7 @@ import { describe, it } from "node:test";
 import { createElement } from "react";
 import { parseHTML } from "linkedom";
 import { renderWithInteractionLayers as renderToStaticMarkup } from "./interaction-layer-render.tsx";
-import { GraphChromeRow, GraphEmptyState, GraphView, NodeCardText, observeNodeCardPosition } from "../components/graph-view.tsx";
+import { GraphChromeRow, GraphEmptyState, GraphView, GraphViewModeToggle, NodeCardText, observeNodeCardPosition } from "../components/graph-view.tsx";
 import type { GraphRenderSettings } from "../components/graph-canvas.ts";
 import { ServerEventsProvider } from "../components/server-events.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
@@ -36,6 +36,8 @@ const PROPS = {
 	settings: {} as GraphRenderSettings,
 	changeSettings: () => {},
 	onOpenChains: () => {},
+	viewMode: "2d" as const,
+	onViewMode: () => {},
 };
 
 describe("GraphChromeRow — the empty-graph ruling (owner, 2026-09-25)", () => {
@@ -49,6 +51,7 @@ describe("GraphChromeRow — the empty-graph ruling (owner, 2026-09-25)", () => 
 		// the settings gear is the lucide-settings svg (tooltip wave: its old
 		// native title is gone — the styled tooltip carries the label now)
 		assert.ok(!html.includes("lucide-settings"), "settings is a lie on an empty graph");
+		assert.ok(!html.includes('data-testid="graph-view-mode"'), "the 2D/3D toggle has no graph to switch");
 		assert.ok(html.includes('data-testid="open-chain-table"'), "source inventory includes chats/files without graph nodes");
 		assert.equal(html.split("graph-chrome-fade-in").length - 1, 1, "only the inventory button has the appearance animation");
 	});
@@ -144,6 +147,7 @@ describe("GraphChromeRow — the empty-graph ruling (owner, 2026-09-25)", () => 
 		assert.ok(html.includes("Search nodes…"));
 		assert.ok(html.includes("lucide-settings"), "the settings gear renders");
 		assert.ok(html.includes('data-testid="open-chain-table"'), "the chains entry renders");
+		assert.ok(html.includes('data-testid="graph-view-mode"'), "the 2D/3D toggle sits in the search panel");
 		// the appear-once fade rides exactly the three gated controls, never Import Notes
 		assert.equal(html.split("graph-chrome-fade-in").length - 1, 3, "three fade carriers: search + chains + settings");
 	});
@@ -157,6 +161,22 @@ describe("GraphChromeRow — the empty-graph ruling (owner, 2026-09-25)", () => 
 			createElement(GraphChromeRow, { ...PROPS, isEmpty: false, query: "zzz", noMatch: false }),
 		);
 		assert.ok(!quiet.includes("No matching nodes."));
+	});
+});
+
+/** The 2D/3D toggle (approved 3D plan): a two-option radio group; the
+ *  current mode is the checked option. */
+describe("GraphViewModeToggle", () => {
+	it("marks the current mode checked and reports clicks with the chosen mode", () => {
+		for (const mode of ["2d", "3d"] as const) {
+			const { document } = parseHTML(renderToStaticMarkup(createElement(GraphViewModeToggle, { mode, onMode: () => {} })));
+			const two = document.querySelector('[data-testid="graph-view-mode-2d"]')!;
+			const three = document.querySelector('[data-testid="graph-view-mode-3d"]')!;
+			assert.equal(two.textContent, "2D");
+			assert.equal(three.textContent, "3D");
+			assert.equal(two.getAttribute("aria-checked"), String(mode === "2d"));
+			assert.equal(three.getAttribute("aria-checked"), String(mode === "3d"));
+		}
 	});
 });
 

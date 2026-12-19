@@ -34,7 +34,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { LEDGER_FILES, POSITIONS_FILE, SOURCES_FILE } from "../../config.ts";
+import { LEDGER_FILES, POSITIONS_3D_FILE, POSITIONS_FILE, SOURCES_FILE } from "../../config.ts";
 import { assertGraphFormat, ensureGraphFormat } from "./graph-format.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
 import type {
@@ -43,6 +43,7 @@ import type {
 	ExtractionRunUsage,
 	NotesSource,
 	Position,
+	Position3D,
 	ProvenancePoint,
 	CoverageEntry,
 	SessionCheckpoint,
@@ -203,6 +204,14 @@ export const graphStore: GraphStore = {
 	writePositions(positions: Record<string, Position>): void {
 		writePositionMap(positions);
 	},
+	// ── the 3D view's layout ledger (config.POSITIONS_3D_FILE) ──
+	readPositions3D(): Record<string, Position3D> {
+		return readPosition3DMap();
+	},
+	writePositions3D(positions: Record<string, Position3D>): void {
+		fs.mkdirSync(path.dirname(POSITIONS_3D_FILE), { recursive: true });
+		writeFileAtomicSync(POSITIONS_3D_FILE, JSON.stringify({ positions, updatedAt: new Date().toISOString() }, null, "\t"));
+	},
 
 	/** THE DESTRUCTIVE SEAM (wave 6 session deletion): atomic full-content
 	 *  replacement per provided ledger (atomic-write.ts: crashes mid-write
@@ -261,6 +270,30 @@ function readPositionMap(): Record<string, Position> {
 function writePositionMap(positions: Record<string, Position>): void {
 	fs.mkdirSync(path.dirname(POSITIONS_FILE), { recursive: true });
 	writeFileAtomicSync(POSITIONS_FILE, JSON.stringify({ positions, updatedAt: new Date().toISOString() }, null, "\t"));
+}
+
+/** positions-3d.json — the same { positions, updatedAt } envelope as
+ *  positions.json; malformed entries drop, a missing/corrupt file reads
+ *  as an empty ledger (the 3D view then seeds from the 2D one). */
+function readPosition3DMap(): Record<string, Position3D> {
+	let raw: string;
+	try {
+		raw = fs.readFileSync(POSITIONS_3D_FILE, "utf-8");
+	} catch {
+		return {};
+	}
+	try {
+		const parsed: unknown = JSON.parse(raw);
+		if (!isRecord(parsed) || !isRecord(parsed.positions)) return {};
+		const out: Record<string, Position3D> = {};
+		for (const [id, value] of Object.entries(parsed.positions)) {
+			if (isPosition(value) && isRecord(value) && typeof value.z === "number" && Number.isFinite(value.z))
+				out[id] = { x: value.x, y: value.y, z: value.z };
+		}
+		return out;
+	} catch {
+		return {};
+	}
 }
 
 const isPosition = (v: unknown): v is Position =>
