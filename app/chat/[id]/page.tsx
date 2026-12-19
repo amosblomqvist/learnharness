@@ -1,7 +1,8 @@
 import { notFound } from "next/navigation";
 import { Chat } from "@/components/chat";
+import { ComposerModelDisplay } from "@/components/model-picker";
 import { ANTIGRAVITY_PROVIDER, CLAUDE_CODE_PROVIDER, cliContextWindowOf, coverageBasisOf, measuredContextTokens, resolveSettings, sessionCacheHitRate, sideChatHistoryIds, slotsConfigured } from "@/src/core";
-import { antigravityDiscoveryNeeded, catalogEntryForSelection, catalogProviders, compactionInFlight, getChat, getChatOpening, isTurnRunning, readSettingsRecord, sessionCost, sessionCoverage, turnFailure } from "@/src/server";
+import { antigravityDiscoveryNeeded, catalogEntryForSelection, catalogProviders, compactionInFlight, firstComposerModel, getChat, getChatOpening, isTurnRunning, readDispatchJobStatuses, readSettingsRecord, sessionCost, sessionCoverage, turnFailure } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
@@ -36,6 +37,7 @@ export default async function ChatPage({
 		contextTokens: measuredContextTokens(chat.messages), cliContextWindow: cliContextWindowOf(chat.messages),
 	};
 	return (
+		<ComposerModelDisplay seed={firstComposerModel(record?.models, chat.settings)}>
 		<Chat
 			key={chat.id}
 			chatId={chat.id}
@@ -48,6 +50,7 @@ export default async function ChatPage({
 			initialSideHistoryIds={opening?.presentation.sideHistoryIds ?? sideChatHistoryIds("sideChats" in chat ? chat.sideChats : undefined)}
 			initialCoverage={coverage}
 			initialGraph={{ enabled: graph.enabled, chunkTokens: graph.extractionChunkTokens }}
+			initialJobs={readDispatchJobStatuses(chat.id)}
 			initialError={turnFailure(chat.id)}
 			initialConfigured={initialConfigured}
 			initialZeroKeys={initialZeroKeys}
@@ -64,5 +67,6 @@ export default async function ChatPage({
 			initiallyInFlight={initiallyInFlight}
 			initiallyCompacting={initiallyCompacting}
 		/>
+		</ComposerModelDisplay>
 	);
 }

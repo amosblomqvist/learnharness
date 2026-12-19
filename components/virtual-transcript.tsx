@@ -30,12 +30,13 @@ export interface VirtualTranscriptHandle {
 	scrollToBottom(): Promise<void>;
 }
 
-export function VirtualTranscript({ rows, handleRef, children, openingLayout, historyLoading }: {
+export function VirtualTranscript({ rows, handleRef, children, openingLayout, historyLoading, preferredSourceRows }: {
 	rows: readonly TranscriptRow[];
 	handleRef: RefObject<VirtualTranscriptHandle | null>;
 	children: (row: TranscriptRow) => ReactNode;
 	openingLayout?: readonly TranscriptRowSize[];
 	historyLoading?: boolean;
+	preferredSourceRows?: ReadonlyMap<string, string>;
 }) {
 	const context = useStickToBottomContext();
 	const contextRef = useRef(context);
@@ -292,8 +293,11 @@ export function VirtualTranscript({ rows, handleRef, children, openingLayout, hi
 		return null;
 	}, [slots.length, virtualizer]);
 	useImperativeHandle(handleRef, () => ({ positionInitialViewport, revealRow, scrollToBottom,
-		revealMessage: id => revealRow(slots.findIndex(row => "sourceIds" in row && row.sourceIds.includes(id))),
-	}), [positionInitialViewport, revealRow, slots, scrollToBottom]);
+		revealMessage: id => {
+			const preferred = preferredSourceRows?.get(id);
+			return revealRow(slots.findIndex(row => preferred ? row.key === preferred : "sourceIds" in row && row.sourceIds.includes(id)));
+		},
+	}), [positionInitialViewport, preferredSourceRows, revealRow, slots, scrollToBottom]);
 
 	// An explicitly revealed row is retained only until the next user scroll.
 	// Focused controls and text selections must not disappear mid-interaction.

@@ -32,6 +32,7 @@ import { createCanvas } from "@napi-rs/canvas";
 import { Value } from "typebox/value";
 import { createFauxCore, fauxAssistantMessage, fauxToolCall, type FauxResponseStep, type ToolCall } from "@earendil-works/pi-ai";
 import { renderToStaticMarkup } from "react-dom/server";
+import { parseHTML } from "linkedom";
 import { PATHS } from "../config.ts";
 import {
 	buildDemoSrcDoc,
@@ -269,14 +270,15 @@ describe("dispatch card rendering (the tool-call ack box)", () => {
 		assert.ok(!html.includes("Dispatched (job j1.)") || true, "ack text is not the display");
 	});
 
-	it("renders the dispatched pulse when the poll has not seen the job yet", () => {
+	it("shows a static unknown status with no job or saved return", () => {
 		const html = renderToStaticMarkup(
 			<JobsContext.Provider value={[]}>
 				<JobCard part={ackPart as never} />
 			</JobsContext.Provider>,
 		);
 		assert.match(html, /Research agent/);
-		assert.match(html, /Dispatched…/);
+		assert.match(html, /Status unavailable/);
+		assert.doesNotMatch(html, /braille-spinner/);
 	});
 
 	it("settles to a quiet finished one-liner when the worker is done", () => {
@@ -428,7 +430,7 @@ describe("steer card rendering (the delivered artifact)", () => {
 		assert.match(html, /Research/);
 		assert.match(html, /complete/);
 		assert.match(html, /2 sources/);
-		assert.match(html, /view brief/, "the expansion affordance is offered");
+		assert.match(html, /lh-transcript-chevron/, "the chevron is the expansion affordance");
 		// the one-liner is a native <details> — collapsed by default, so the
 		// brief + sources ride in the DOM but never clutter the transcript
 		// until the learner opens them (the wave-1 "view full research" ask)
@@ -1121,18 +1123,22 @@ describe("tool + renderer registry wiring", () => {
 			input: { path: "notes/calculus.md", offset: 1, limit: 20 },
 			output: "Calculus notes\nThe derivative measures force.",
 		};
-		const html = renderToStaticMarkup(<ToolCallCard part={part as never} />);
-		// collapsed headline: tool name + path as given
-		assert.match(html, /read/);
-		assert.match(html, /notes\/calculus\.md/);
-		// expandable payload: input JSON + output text
-		assert.match(html, /Input/);
-		assert.match(html, /Output/);
-		assert.match(html, /The derivative measures force\./);
-		assert.ok(html.includes("<details"), "collapsed by default via a details element");
+		const { document } = parseHTML(renderToStaticMarkup(<ToolCallCard part={part as never} />));
+		const details = document.querySelector("details");
+		assert.ok(details);
+		assert.equal(details.hasAttribute("open"), false, "collapsed by default");
+		const heading = details.querySelector("summary")?.textContent ?? "";
+		assert.match(heading, /^read/);
+		assert.match(heading, /notes\/calculus\.md/);
+		const regions = details.querySelectorAll('[role="region"]');
+		assert.deepEqual(Array.from(regions, node => [node.getAttribute("aria-label"), node.textContent]), [
+			["Tool input", JSON.stringify(part.input, null, 2)],
+			["Tool output", part.output],
+		]);
+		assert.doesNotMatch(details.textContent ?? "", /\b(?:Input|Output)\b/, "ordinary payloads don't show redundant visual labels");
 	});
 
-	it("the tool-call card: image-bearing read results note the attachment; errors render red", () => {
+	it("the tool-call card: image-like output metadata remains text-only; errors render red", () => {
 		const imgPart = {
 			type: "tool-read",
 			state: "output-available",
@@ -1143,7 +1149,7 @@ describe("tool + renderer registry wiring", () => {
 		const html = renderToStaticMarkup(<ToolCallCard part={imgPart as never} />);
 		assert.match(html, /Read image file \[image\/png\]\./);
 		assert.match(html, /1 image attached to the model/);
-		assert.ok(!html.includes("AAAA"), "the image payload itself never renders");
+		assert.ok(!html.includes("AAAA"), "opaque tool details must not render as a preview");
 
 		const errPart = {
 			type: "tool-read",

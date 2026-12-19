@@ -5,8 +5,9 @@ import { ConfidenceReadout } from "@/components/confidence-rail";
 import { AnsweredOptionRow, ANSWERED_OPTION_LIST } from "@/components/question-option-presentation";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { SubmittedImages } from "./submitted-images";
-import { ThinkingBlock } from "@/components/thinking-block";
-import { useDisclosure } from "@/components/disclosure-store";
+import { LearnerAnswer, ThinkingBlock } from "@/components/thinking-block";
+import { DismissedNativeQuestionCard } from "@/components/dismissed-question-card";
+import { QUESTION_NEUTRAL_STATUS_COLOR, QUESTION_TRANSCRIPT_CARD, QuestionTranscriptPrompt, QuestionWhy } from "@/components/question-transcript-presentation";
 import { PathText } from "@/components/file-path-chip";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import type { QuestionAnswerData } from "@/src/core";
@@ -30,6 +31,17 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
 	return null;
 }
 
+type AnsweredCardProps = {
+	stateKey?: string;
+	answer: QuestionAnswerData; input?: unknown;
+	toolCallId?: string;
+	toolName?: string;
+};
+
+export function AnsweredCard(props: AnsweredCardProps) {
+	return props.answer.dismissed ? <DismissedNativeQuestionCard {...props} /> : <AnsweredQuestion {...props} />;
+}
+
 /**
  * Static rendering of an answered question (tool part in `output-available`).
  *
@@ -40,10 +52,9 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
  * client — the card reveals his answer, the committed correct answer, and
  * the explanation, with NO verdict chips (owner ruling 2026-09-27).
  */
-export function AnsweredCard({ answer: savedAnswer, input, stateKey, toolCallId }: { answer: QuestionAnswerData; input?: unknown; stateKey?: string; toolCallId?: string }) {
+function AnsweredQuestion({ answer: savedAnswer, input, stateKey, toolCallId }: AnsweredCardProps) {
 	const answer = answerForPresentation(savedAnswer, input);
 	const optionLetters = answeredOptionLetters(savedAnswer, input);
-	const [whyOpen, setWhyOpen] = useDisclosure("why", stateKey ?? savedAnswer.questionText);
 
 	// ADAPT QUESTION LAYOUT on the record (owner, session-appearance-layout):
 	// an answered question gets two columns exactly when its question card
@@ -58,7 +69,7 @@ export function AnsweredCard({ answer: savedAnswer, input, stateKey, toolCallId 
 	const questionTextRef = useRef<HTMLDivElement>(null);
 	const detailsRef = useRef<HTMLDivElement>(null);
 	const optionsRef = useRef<HTMLDivElement>(null);
-	const adaptable = appearance.adaptiveQuestions && !!toolCallId && !answer.dismissed
+	const adaptable = appearance.adaptiveQuestions && !!toolCallId
 		&& (answer.kind === "quiz" || answer.kind === "ask") && (answer.options?.length ?? 0) > 0;
 	const [near, setNear] = useState(false);
 	const [cardInner, setCardInner] = useState(0);
@@ -123,14 +134,6 @@ export function AnsweredCard({ answer: savedAnswer, input, stateKey, toolCallId 
 		? { gridTemplateColumns: `minmax(0, 1fr) calc(${columns.answer}px - ${ANSWER_COLUMN_INSET_CSS})`, columnGap: COLUMN_GAP_CSS }
 		: undefined;
 
-	if (answer.dismissed) {
-		return (
-			<div className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">
-				<span className="font-medium">{answer.questionText}</span> — skipped
-			</div>
-		);
-	}
-
 	const isQuiz = answer.kind === "quiz";
 	const isExplain = answer.kind === "explain";
 	const selectedIdx = new Set(answer.answers.map((a) => a.index));
@@ -144,24 +147,14 @@ export function AnsweredCard({ answer: savedAnswer, input, stateKey, toolCallId 
 	const askInput = answer.kind === "ask" ? parseAskInput(input) : undefined;
 	const parsedDetails = askInput?.details ?? (answer.kind === "quiz" ? parseQuizInput(input)?.details : undefined);
 	const descByIndex = new Map((askInput?.options ?? []).map((o, i) => [i + 1, o.description]));
+	const freeForm = !isQuiz && !askInput?.options?.length && !answer.options?.length && !answer.other;
 
 	return (
-		<>
-		{/* The reading channel LIFTED (owner round, 2026-10-05): thoughts
-		    captured while reading are chronologically PRIOR to the question —
-		    rendered as its own user-side block ABOVE the card, the unified
-		    ThinkingBlock, instead of an inset inside the answer. Same muted
-		    rail as before; the label is now plain "Your thinking". */}
-		{(answer.readingThinking || answer.images?.readingThinking?.length) && (
-			<ThinkingBlock testId="reading-thinking-block" label="YOUR THINKING" text={answer.readingThinking ?? ""} images={answer.images?.readingThinking} />
-		)}
-		{/* [&>*:last-child]:mb-0 (owner round, 2026-10-07): on ask cards the
-		    thinking row is the last child — its my-3 stacked with the card's
-		    p-4 into a 28px void below (12px above); the card's own padding is
-		    the bottom rhythm when a row ends the card. */}
+		// The card's own padding is the bottom rhythm when the in-card
+		// answer thinking row is its last child (owner, 2026-10-07).
 		<div
 			ref={cardRef}
-			className="rounded-xl border bg-card p-4 text-card-foreground [&>*:last-child]:mb-0"
+			className={`${QUESTION_TRANSCRIPT_CARD} p-4 [&>*:last-child]:mb-0`}
 			data-testid="answered-card"
 			data-question-layout={columns ? "columns" : "stacked"}
 		>
@@ -178,23 +171,14 @@ export function AnsweredCard({ answer: savedAnswer, input, stateKey, toolCallId 
 				{label}
 				{isQuiz &&
 					(answer.dontKnow ? (
-						<StatusBadge text="didn't know" />
+						<StatusBadge text="Didn't know" color={QUESTION_NEUTRAL_STATUS_COLOR} />
 					) : answer.correct ? (
 						<StatusBadge text="correct" color="var(--lh-success)" />
 					) : (
 						<StatusBadge text="incorrect" color="var(--lh-error)" />
 					))}
 			</div>
-			<div ref={questionTextRef} className="mb-3 font-medium">
-				<ToolContentResponse>{answer.questionText}</ToolContentResponse>
-			</div>
-			{parsedDetails && (
-				// The details line, same paint as the pending dock (owner,
-				// 2026-10-12): full markdown, LaTeX included.
-				<div ref={detailsRef} className="mb-3 text-sm text-muted-foreground">
-					<ToolContentResponse>{parsedDetails}</ToolContentResponse>
-				</div>
-			)}
+			<QuestionTranscriptPrompt question={answer.questionText} details={parsedDetails} questionRef={questionTextRef} detailsRef={detailsRef} />
 			</div>
 			<div className={columns ? "flex min-w-0 flex-col justify-center" : "contents"}>
 
@@ -232,8 +216,10 @@ export function AnsweredCard({ answer: savedAnswer, input, stateKey, toolCallId 
 				</div>
 			)}
 
-			{answer.text && <div className="lh-prose mt-2 whitespace-pre-wrap">“<PathText text={answer.text} />”</div>}
-			<SubmittedImages images={answer.images?.answer} />
+			{freeForm ? <LearnerAnswer text={answer.text} images={answer.images?.answer} /> : <>
+				{answer.text && <div className="lh-prose mt-2 whitespace-pre-wrap">“<PathText text={answer.text} />”</div>}
+				<SubmittedImages images={answer.images?.answer} />
+			</>}
 
 			{/* The confidence record (owner round 6): the slider's rail, disc
 			    removed — the missing handle itself says "this is a record, not a
@@ -265,34 +251,7 @@ export function AnsweredCard({ answer: savedAnswer, input, stateKey, toolCallId 
 				/>
 			)}
 
-			{/* px-3→removed: card p-4 + box px-3 double-inset sat the "Why" label deeper
-			    than the option box edges (owner, round 3). Sides flush with everything
-			    else; py-2 stays for vertical air. */}
-			{isQuiz && answer.explanation && (
-				/* The TUCKED explanation — ALL questions (owner, 2026-10-07): the
-				   verdict shows, the explanation sits behind the Why toggle —
-				   viewable, never center stage, unless Appearance → Start
-				   expanded opens it. Identical to the prediction pattern it
-				   generalizes (owner, 2026-10-03). */
-				<div className="mt-2" data-testid="tucked-explanation">
-					<button
-						type="button"
-						onClick={() => setWhyOpen((v) => !v)}
-						aria-expanded={whyOpen}
-						className="text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-					>
-						{whyOpen ? "Hide why" : "Why"}
-					</button>
-					{whyOpen && (
-						<div className="mt-1.5 rounded-lg bg-muted py-2 text-sm text-foreground/50">
-							<span className="font-medium text-muted-foreground">Why: </span>
-							{/* Keep the first paragraph beside the label, not every paragraph:
-							   later paragraphs must retain their recovered document structure. */}
-							<ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{answer.explanation}</ToolContentResponse>
-						</div>
-					)}
-				</div>
-			)}
+			{isQuiz && answer.explanation && <QuestionWhy explanation={answer.explanation} stateKey={stateKey} />}
 
 			{/* The explain reveal (owner ruling 2026-09-27): the committed answer
 			    — one field, reasoning included — shown on submit; no verdict,
@@ -304,6 +263,5 @@ export function AnsweredCard({ answer: savedAnswer, input, stateKey, toolCallId 
 				</div>
 			)}
 		</div>
-		</>
 	);
 }
