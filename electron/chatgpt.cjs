@@ -30,6 +30,7 @@ const publicError = (err) => ({
 	background: "ChatGPT background use is off in this app. Enable Allow background use for all ChatGPT accounts in Providers, or explicitly select an API-key model for that workload.",
 	catalog: "The ChatGPT account model catalog is unavailable. Retry the connection; no API-key fallback was used.",
 	expired: "The ChatGPT session expired. Reconnect in Providers.",
+	refused: "OpenAI refused the sign-in from this network. If your browser uses a proxy or VPN, LearnHarness needs the same proxy.",
 	network: "ChatGPT could not be reached. Check your connection and try again.",
 	pending: "A ChatGPT sign-in is already pending.",
 	unavailable: "ChatGPT sign-in is unavailable in browser-only mode.",
@@ -220,7 +221,7 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 			if (!response.ok) {
 				const body = await response.json().catch(() => ({}));
 				const oauthCode = typeof body.error === "string" ? body.error : body.error?.code;
-				throw Object.assign(fail(oauthCode === "invalid_grant" || response.status === 401 || response.status === 403 ? "expired" : "network"), { oauthCode, retryable: response.status >= 500 });
+				throw Object.assign(fail(oauthCode === "invalid_grant" || response.status === 401 || response.status === 403 ? "expired" : "network"), { oauthCode, status: response.status, retryable: response.status >= 500 });
 			}
 			return await response.json();
 		} catch (err) {
@@ -318,7 +319,8 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 					try { body = await grant({ grant_type: "authorization_code", client_id: clientId, code: params.get("code"), code_verifier: verifier, redirect_uri: redirectUri }, AbortSignal.any([abort.signal, AbortSignal.timeout(15000)])); }
 					catch (err) {
 						if (err.oauthCode === "invalid_grant" && !selected?.subject) retryRegistration = { clientId };
-						throw err;
+						// No session exists yet. A 403 here is the network or region refusing the exchange.
+						throw err.status === 403 ? fail("refused") : err;
 					}
 					if (typeof body.id_token !== "string") throw fail("identity");
 					const verified = await identity(body.id_token, clientId, nonce, selected?.subject);
