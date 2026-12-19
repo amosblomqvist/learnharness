@@ -19,6 +19,10 @@ export const BRIDGE_SERVER_NAME = "learnharness";
 const MCP_TOOL_PREFIX = `mcp__${BRIDGE_SERVER_NAME}__`;
 const LOOPBACK_HOST = "127.0.0.1";
 const TOKEN_BYTES = 32;
+// The bridge ignores the request path. Endpoint-security MCP filters can
+// rewrite loopback `/mcp`/`/sse` responses (#944), so advertise a neutral
+// path; if a filter starts matching it too, pick another and update this.
+const BRIDGE_PATH = "/bridge";
 
 export type PendingToolCall = { id: string; name: string; arguments: JsonObject };
 
@@ -197,7 +201,7 @@ function closeHttpServer(server: http.Server): Promise<void> {
 }
 
 function toMcpConfig(port: number, authorization: string): string {
-	const server = { type: "http", url: `http://${LOOPBACK_HOST}:${port}/mcp`, headers: { Authorization: authorization } };
+	const server = { type: "http", url: `http://${LOOPBACK_HOST}:${port}${BRIDGE_PATH}`, headers: { Authorization: authorization } };
 
 	return JSON.stringify({ mcpServers: { [BRIDGE_SERVER_NAME]: server } });
 }
