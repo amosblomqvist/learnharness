@@ -1,10 +1,10 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { mathFromMarkdown } from "mdast-util-math";
-import { math } from "micromark-extension-math";
+import { mathSyntax } from "@/src/core";
 
 function parseMarkdown(text: string) {
 	return fromMarkdown(text, {
-		extensions: [math({ singleDollarTextMath: true })],
+		extensions: [mathSyntax()],
 		mdastExtensions: [mathFromMarkdown()],
 	});
 }
