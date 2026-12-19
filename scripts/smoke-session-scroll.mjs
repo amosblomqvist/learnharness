@@ -178,6 +178,53 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 		await request(base, "/api/settings/graph", "PUT", { enabled: false, rendering: false });
 		browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
 			env: childEnv, userDataDir: path.join(home, "browser"), headless: true, args: ["--disable-background-networking", "--disable-sync", "--no-first-run", "--disable-default-apps"] });
+		await t.test("plan marginalia stays inside the log on resize and still opens the plan", async child => {
+			const id = "chat_scroll_plan";
+			const tree = { nodes: [{ id: "a", title: "Short paths" }, { id: "b", title: "Vector spaces" }], edges: [{ from: "a", to: "b" }], version: 1 };
+			const messages = [user("u1", "Compare a graph and a vector space."),
+				assistant("plan", [{ type: "toolCall", id: "p1", name: "plan_init", arguments: { tree } }], "toolUse"),
+				{ id: "plan-result", role: "toolResult", toolCallId: "p1", toolName: "plan_init", content: [{ type: "text", text: "ok" }], details: { ok: true, tree }, isError: false, timestamp: 2 },
+				reply("a1", 1), quiz];
+			await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Synthetic Scroll Smoke", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), messages }));
+			const page = await browser.newPage();
+			const wide = 1600;
+			const width = value => page.setViewport({ width: value, height: 900 });
+			const plan = '[data-testid="plan-marginalia"]';
+			const waitForOpacity = opacity => page.waitForFunction((selector, value) => {
+				const button = document.querySelector(selector);
+				return button && Number(getComputedStyle(button).opacity) === value;
+			}, { timeout: 5000 }, plan, opacity);
+			try {
+				await width(wide);
+				await page.setRequestInterception(true);
+				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+				const response = await page.goto(`${base}/chat/${id}`, { timeout: 45_000, waitUntil: "domcontentloaded" });
+				assert.equal(response?.status(), 200, serverOutput);
+				await page.waitForSelector('aside[aria-hidden="false"] [aria-label="Close sidebar"]', { visible: true });
+				await page.waitForSelector('[data-testid="question-dock"] button[role="radio"]', { visible: true });
+				await page.evaluate(() => document.fonts.ready.then(() => undefined));
+				await waitForOpacity(1);
+				const marginalia = await page.waitForSelector(`${plan}:has(svg[aria-label="Plan diagram"])`, { visible: true });
+				const narrow = [];
+				for (const viewport of [900, 640]) {
+					await width(viewport);
+					await waitForOpacity(0);
+					await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+					const dimensions = await page.$eval('[role="log"]', log => ({ scroll: log.scrollWidth, client: log.clientWidth }));
+					narrow.push({ viewport, ...dimensions });
+					assert.ok(await marginalia.evaluate(button => button.isConnected), "the pending question's marginalia must stay mounted");
+				}
+				await width(wide);
+				await waitForOpacity(1);
+				assert.ok(await marginalia.evaluate(button => button.isConnected), "the same marginalia must fade back in");
+				await marginalia.click();
+				await page.waitForSelector('[data-testid="plan-popup"] svg[aria-label="Plan diagram"]', { visible: true, timeout: 5000 });
+				child.diagnostic(`Log widths with the sidebar open: ${JSON.stringify(narrow)}`);
+				assert.deepEqual(narrow.filter(({ scroll, client }) => scroll !== client), [], "narrow log must not overflow horizontally");
+			} finally {
+				await page.close();
+			}
+		});
 		for (const [scenario, description] of [
 			["send", "sending after a tall reply keeps the transcript from jumping up"],
 			["resize", "erased-thinking submit stays put and releases spare space on a height-only resize"],
