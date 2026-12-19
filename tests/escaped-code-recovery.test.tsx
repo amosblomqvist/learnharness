@@ -49,7 +49,7 @@ test("local fence decoding leaves native math/rows and physical prose outside it
 });
 
 test("multiple local fences recover independently without decoding invalid neighbors", () => {
-	const invalid = '```python\\nprint("\\n")\\n```';
+	const invalid = '```python\\nprint("\\w")\\n```';
 	const source = extraLayer(fence) + "\n\n" + invalid + "\n\n" + extraLayer("~~~text\nsecond\n~~~");
 	assert.equal(repairMathForDisplay(source), fence + "\n\n" + invalid + "\n\n~~~text\nsecond\n~~~");
 });
@@ -68,13 +68,49 @@ test("native code and deliberate inline/outer literal examples remain byte-for-b
 
 test("invalid, mixed and unsupported encoding profiles stay unrepaired", () => {
 	for (const source of [
-		'```python\\nprint("\\n")\\n```', // unescaped JSON quotes
-		"```python\\nvalue = 42\n```", // physical and encoded layout
+		'```python\\nprint("\\w")\\n```', // bare quotes cannot bypass an invalid JSON escape
+		'```java\\n\tSystem.out.println("x");\\n```', // raw control character
+		'```java\\nSystem.out.println("x");\n```', // physical and encoded layout
+		'```java\\nSystem.out.println("x");\\n~~~', // mismatched fences
+		'```java\\nSystem.out.println("x");', // incomplete
 		String.raw`~~~python\npattern = \w+\n~~~`, // invalid JSON escape
+		"```python\\nvalue = 42\n```", // physical and encoded layout
 		"```python\\nvalue = 42\\n~~~", // mismatched fences
 		"```python\\nvalue = 42", // incomplete
 		extraLayer(extraLayer(fence)), // two extra layers are not one
+		extraLayer(extraLayer('```java\\nSystem.out.println("x");\\n```')), // nor with bare quotes
 	]) assert.equal(repairMathForDisplay(source), source, source);
+});
+
+test("bare double quotes in an encoded fence recover the reported Java block", () => {
+	const encoded = '```java\\nSystem.out.println((a == b) + " " + (a == c));\\n```';
+	const native = '```java\nSystem.out.println((a == b) + " " + (a == c));\n```';
+	assert.equal(repairMathForDisplay(encoded), native);
+	assert.equal(repairMathForDisplay(native), native);
+	assert.equal(readContentSpans(encoded).map(span => span.raw).join(""), encoded);
+});
+
+test("mixed escaped and bare quotes, tilde fences and encoded CRLF decode as one layer", () => {
+	const mixed = '```java\\nSystem.out.println((a == b) + \\" \\" + " " + (c == d));\\n```';
+	assert.equal(repairMathForDisplay(mixed),
+		'```java\nSystem.out.println((a == b) + " " + " " + (c == d));\n```');
+	const tilde = '~~~json\\n{"a": "b"}\\n~~~';
+	assert.equal(repairMathForDisplay(tilde), '~~~json\n{"a": "b"}\n~~~');
+	const crlf = '```java\\r\\nSystem.out.println("x");\\r\\n```';
+	assert.equal(repairMathForDisplay(crlf), '```java\r\nSystem.out.println("x");\r\n```');
+});
+
+test("even backslash runs leave their quote bare while odd runs stay escaped", () => {
+	assert.equal(repairMathForDisplay('```text\\nprint(\\"a")\\n```'), '```text\nprint("a")\n```');
+	assert.equal(repairMathForDisplay('```text\\nprint(\\\\"a")\\n```'), '```text\nprint(\\"a")\n```');
+	assert.equal(repairMathForDisplay('```text\\nprint(\\\\\\"a")\\n```'), '```text\nprint(\\"a")\n```');
+});
+
+test("bare-quoted program strings keep the existing structural-ambiguity policy", () => {
+	// Same accepted ambiguity as the single-quoted case below: layout escapes
+	// decode structurally, not through a language-specific parser.
+	const bare = '```python\\nprint("\\n")\\n```';
+	assert.equal(repairMathForDisplay(bare), '```python\nprint("\n")\n```');
 });
 
 test("mixed fences after encoded prose cannot fall through the general layout decoder", () => {
@@ -167,6 +203,20 @@ test("only tool presentation recovers code, and teaser output agrees with native
 	assert.equal(preview.querySelector('[data-preview-cut="true"]') !== null, true);
 });
 
+test("partial escaping recovers in tool presentation and previews agree with native Markdown", () => {
+	const partial = '```java\\nSystem.out.println((a == b) + " " + (a == c));\\n```';
+	const native = '```java\nSystem.out.println((a == b) + " " + (a == c));\n```';
+	const question = "Read the program.\n\n" + partial;
+	const expected = "Read the program.\n\n" + native;
+	const recovered = documentOf(<ToolContentResponse mode="static">{question}</ToolContentResponse>);
+	assert.equal(recovered.querySelectorAll('[data-testid="md-code"]').length, 1);
+	assert.equal(recovered.querySelectorAll(".katex").length, 0);
+	const preview = documentOf(<QuestionPreview>{question}</QuestionPreview>);
+	const nativePreview = documentOf(<QuestionPreview>{expected}</QuestionPreview>);
+	assert.equal(preview.body.textContent, nativePreview.body.textContent);
+	assert.equal(preview.querySelectorAll('[data-testid="md-code"], button, pre').length, 0);
+});
+
 test("pending → exact copy → submit → saved/answered copy never changes source or identities", async () => {
 	const { window, document } = parseHTML("<html><body></body></html>");
 	const previous = Object.getOwnPropertyDescriptors(globalThis);
@@ -206,6 +256,65 @@ test("pending → exact copy → submit → saved/answered copy never changes so
 		await act(async () => root.render(<AnsweredCard answer={saved} input={input} />));
 		await act(async () => copy().click());
 		assert.deepEqual(copies, [body + "\n", body + "\n"]);
+		assert.deepEqual(saved, savedBefore);
+		assert.deepEqual(input, before);
+	} finally {
+		await act(async () => root.unmount()); host.remove();
+		for (const key of ["window", "document", "Element", "HTMLElement", "navigator", "IS_REACT_ACT_ENVIRONMENT"]) {
+			if (previous[key]) Object.defineProperty(globalThis, key, previous[key]!);
+			else Reflect.deleteProperty(globalThis, key);
+		}
+	}
+});
+
+test("partial-escaped quiz flow renders decoded Java and preserves source and identities through copy, submit and AnsweredCard", async () => {
+	const { window, document } = parseHTML("<html><body></body></html>");
+	const previous = Object.getOwnPropertyDescriptors(globalThis);
+	const copies: string[] = [];
+	Object.assign(globalThis, { window, document, Element: window.Element, HTMLElement: window.HTMLElement,
+		IS_REACT_ACT_ENVIRONMENT: true });
+	Object.defineProperty(globalThis, "navigator", { configurable: true, value: { clipboard: { writeText: async (text: string) => { copies.push(text); } } } });
+	const partial = '```java\\nSystem.out.println((a == b) + " " + (a == c));\\n```';
+	const program = 'System.out.println((a == b) + " " + (a == c));\n';
+	const question = "Read the program.\\n\\n" + partial;
+	const input = { question, options: [{ label: "Yes", value: "yes" }, { label: "No", value: "no" }], correctAnswer: "yes", explanation: question };
+	const before = structuredClone(input);
+	assert.equal(parseQuizInput(input)!.question, question);
+	assert.equal(parseAskInput({ question })!.question, question);
+	assert.equal(parseExplainInput({ question, correctAnswer: "yes" })!.question, question);
+	let answer: QuestionAnswerData | undefined;
+	const host = document.createElement("div"); document.body.append(host);
+	const root = createRoot(host);
+	try {
+		await act(async () => root.render(<QuestionDock toolName="probe" toolCallId="partial_escaped_code" input={input} expanded
+			dictationClaim={false} onExpand={() => {}} onSubmit={result => { answer = result; }} />));
+		const code = host.querySelector('[data-testid="md-code"]');
+		assert.ok(code, "decoded Java code block renders");
+		assert.equal(code.querySelector("pre")?.textContent, program.trimEnd(), "code block shows the decoded Java program");
+		assert.equal(host.querySelectorAll(".katex").length, 0);
+		const copy = () => host.querySelector<HTMLButtonElement>('[aria-label="Copy code"]')!;
+		assert.ok(copy());
+		await act(async () => copy().click());
+		assert.deepEqual(copies, [program], "copied program is the decoded Java source");
+		const yes = [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(button => button.textContent?.includes("Yes"))!;
+		await act(async () => yes.click());
+		const submit = [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.includes("Submit answer"))!;
+		assert.equal(submit.disabled, false);
+		await act(async () => submit.closest("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })));
+		assert.ok(answer);
+		assert.equal(answer.questionText, question);
+		assert.equal(answer.explanation, question);
+		assert.equal(answer.answers[0]!.value, "yes");
+		assert.equal(answer.correct, true);
+		const saved = JSON.parse(JSON.stringify(newAnswerResult("partial_escaped_code", "probe", answer))).details;
+		const savedBefore = structuredClone(saved);
+		await act(async () => root.render(<AnsweredCard answer={saved} input={input} />));
+		const answeredCode = host.querySelector('[data-testid="md-code"]');
+		assert.ok(answeredCode, "decoded Java code block renders in the answered card");
+		assert.equal(answeredCode.querySelector("pre")?.textContent, program.trimEnd(), "answered card shows the decoded Java program");
+		assert.equal(host.querySelectorAll(".katex").length, 0);
+		await act(async () => copy().click());
+		assert.deepEqual(copies, [program, program]);
 		assert.deepEqual(saved, savedBefore);
 		assert.deepEqual(input, before);
 	} finally {
