@@ -1,4 +1,4 @@
-// node build.mjs <cache|sql> [--video|--sheet]   Narration -> voice -> word times -> one HTML file, and the MP4 from the same drawing.
+// node build.mjs <cache|sql|index> [--video|--sheet]   Narration -> voice -> word times -> one HTML file, and the MP4 from the same drawing.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -6,18 +6,29 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 const name = process.argv[2];
-if (!/^\w+$/.test(name ?? "")) throw Error("Which story? node build.mjs <cache|sql> [--video|--sheet]");
-const { title, about, voice, spoken, scenes } = await import(`./${name}.story.js`);
-const dir = import.meta.dirname, tmp = join(dir, ".build", name), out = join(dir, name + "-story");
+if (!/^\w+$/.test(name ?? "")) throw Error("Which story? node build.mjs <cache|sql|index> [--video|--sheet]");
+const dir = import.meta.dirname, data = join(dir, name + ".story.json");
+// A story is either data for the ready-made parts, or narration with its own drawing code.
+const story = existsSync(data) && JSON.parse(readFileSync(data, "utf8"));
+const { title, about, voice, spoken, scenes } = story ? fromData(story) : await import(`./${name}.story.js`);
+const tmp = join(dir, ".build", name), out = join(dir, name + "-story");
 mkdirSync(tmp, { recursive: true });
 const ff = (...a) => execFileSync("ffmpeg", ["-loglevel", "error", "-y", ...a], { maxBuffer: 1 << 30 });
+
+function fromData({ title, about, scenes }) {
+	return { title, about, voice: "michael", spoken: { SQL: "sequel", NoSQL: "no sequel" },
+		// Marks are unique in a scene, so each gets its scene's number.
+		scenes: scenes.map((s, i) => ({ say: s.say.replace(/\{(\w+)\}/g, `{s${i}$1}`) })) };
+}
+// "mia@x.io" and "lower(email)" need help to be read aloud.
+const aloud = (w) => w.replace(/@/g, " at ").replace(/(\w)\.(?=\w)/g, "$1 dot ");
 
 // 1. Words, marks and what the voice should actually say.
 const parsed = scenes.map(({ say, hold = 0 }) => {
 	const words = say.split(/\s+/).map((raw) => {
 		const [, mark, text] = raw.match(/^(?:\{(\w+)\})?(.+)$/);
 		const bare = text.replace(/[^\w']/g, "");
-		return { mark, text, speak: spoken[bare] ? text.replace(bare, spoken[bare]) : text };
+		return { mark, text, speak: spoken[bare] ? text.replace(bare, spoken[bare]) : aloud(text) };
 	});
 	return { words, hold, text: words.map((w) => w.speak).join(" ") };
 });
@@ -81,12 +92,13 @@ ff(...jobs.flatMap((j) => ["-i", j.out]), "-filter_complex",
 	parsed.map((s, i) => `[${i}]aresample=48000,adelay=${Math.round(s.at * 1000)}:all=1[a${i}]`).join(";") + ";" +
 	parsed.map((_, i) => `[a${i}]`).join("") + `amix=${parsed.length}:normalize=0:duration=longest,loudnorm=I=-16:TP=-1.5,apad=whole_dur=${timeline.duration}`,
 	"-ar", "48000", "-ac", "1", "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", track);
-const art = await import(`./${name}.art.js`);
+const read = (file) => readFileSync(join(dir, file), "utf8");
+const art = story ? { css: read("parts.css"), svg: "" } : await import(`./${name}.art.js`);
 const repo = join(dir, "../../..");
 const font = (family) => readFileSync(join(repo, `node_modules/@fontsource-variable/${family}/files/${family}-latin-wght-normal.woff2`), "base64");
-const code = `const timeline=${JSON.stringify(timeline)};\n` + readFileSync(join(dir, name + ".art.js"), "utf8").replace(/^export /gm, "") + readFileSync(join(dir, "player.js"), "utf8");
+const code = `const timeline=${JSON.stringify(timeline)};\n` + (story ? `const story=${JSON.stringify(story.scenes).replaceAll("</", "<\\/")};\n` + read("parts.js") : read(name + ".art.js").replace(/^export /gm, "")) + read("player.js");
 const parts = { TITLE: title, ABOUT: about, FONT: font("geist"), MONO: font("geist-mono"), CSS: art.css ?? "", SVG: art.svg, AUDIO: readFileSync(track, "base64"), CODE: code };
-const page = readFileSync(join(dir, "player.html"), "utf8").replace(/\/\*(TITLE|ABOUT|FONT|MONO|CSS|SVG|AUDIO|CODE)\*\//g, (_, k) => parts[k]);
+const page = read("player.html").replace(/\/\*(TITLE|ABOUT|FONT|MONO|CSS|SVG|AUDIO|CODE)\*\//g, (_, k) => parts[k]);
 writeFileSync(out + ".html", page);
 console.log(name + "-story.html", (page.length / 1e6).toFixed(1) + " MB");
 

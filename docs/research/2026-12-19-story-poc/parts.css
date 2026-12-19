@@ -1,0 +1,7 @@
+/* LearnHarness's own greys, over the first player's colours. */
+html,main,#check{background:#141414}body{color:#e6e6e6}
+#stage text{white-space:pre;stroke:none}.m{font-family:Geist Mono,monospace}
+#box2{font-weight:500;font-size:calc(62*var(--u))}#caption span{color:#8d8d8d}#caption .said,#caption .now{color:#e6e6e6}
+#parts button{background:linear-gradient(#333,#333) content-box;padding:calc(30*var(--u)) 0}#parts i{background:#8d8d8d}
+#controls button,#controls #play{background:none;color:#8d8d8d}#controls #play{color:#e6e6e6}
+@media(hover:hover){#controls button:hover{color:#e6e6e6}}:focus-visible{outline-color:#e6e6e6}
