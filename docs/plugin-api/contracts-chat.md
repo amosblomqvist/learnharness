@@ -304,8 +304,11 @@ export interface ChatSettings {
         id: string;
     };
     thinkingLevel?: ThinkingLevel;
+    formulaMode?: FormulaReferenceMode;
 }
 ```
+
+**Related types:** [FormulaReferenceMode](settings.md#formulareferencemode).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -313,6 +316,7 @@ export interface ChatSettings {
 - [model.provider](#chatsettings-modelprovider)
 - [model.id](#chatsettings-modelid)
 - [thinkingLevel](#chatsettings-thinkinglevel)
+- [formulaMode](#chatsettings-formulamode)
 
 ### ChatSettings model
 
@@ -344,6 +348,15 @@ pi thinking level — must be in the chosen model's supported list
 
 ```ts
 thinkingLevel?: ThinkingLevel;
+```
+
+### ChatSettings formulaMode
+
+Optional per-session override for the global formula-reference mode
+(absent = inherit global setting).
+
+```ts
+formulaMode?: FormulaReferenceMode;
 ```
 
 ## ChatSummary
