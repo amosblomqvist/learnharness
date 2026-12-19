@@ -332,16 +332,18 @@ export interface UserSteerEntry {
  * are deliberately irrelevant: this steer belongs to the captured live run.
  * Settling keeps the existing send fallback; replacements must never retarget. */
 export async function prepareAndSteerChat(chatId: string, input: UserSteerInput): Promise<"accepted" | "settled" | "stale"> {
+	const { text, id } = input;
+	const session = stores.chatStore.getChat(chatId);
+	if (session && steerDelivered(session.messages, id)) return "accepted";
 	const agent = state().liveAgents.get(chatId);
 	if (!agent) return "settled";
 	const model = agent.state.model;
-	const session = stores.chatStore.getChat(chatId);
 	if (!model || !session) return "stale";
 	const policy = submissionImagePolicyKey({ model });
-	const { text, id } = input;
 	const images = await prepareSubmissionImages(input.images, { model });
 	const currentSession = stores.chatStore.getChat(chatId);
 	if (!currentSession || currentSession.createdAt !== session.createdAt || currentSession.kind !== session.kind) return "stale";
+	if (steerDelivered(currentSession.messages, id)) return "accepted";
 	const current = state().liveAgents.get(chatId);
 	if (!current) return "settled";
 	if (current !== agent || current.state.model !== model || submissionImagePolicyKey({ model }) !== policy) return "stale";
@@ -355,8 +357,9 @@ export async function prepareAndSteerChat(chatId: string, input: UserSteerInput)
 export function steerLiveChat(chatId: string, message: LhMessage): boolean {
 	const agent = state().liveAgents.get(chatId);
 	if (!agent) return false;
-	const entry: UserSteerEntry = { message };
 	const q = state().userSteers.get(chatId) ?? [];
+	if (q.some((entry) => entry.message.id === message.id)) return true;
+	const entry: UserSteerEntry = { message };
 	q.push(entry);
 	state().userSteers.set(chatId, q);
 	agent.steer(message);
