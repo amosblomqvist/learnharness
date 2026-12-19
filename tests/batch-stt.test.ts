@@ -131,6 +131,42 @@ for (const engine of ["openai", "groq", "custom"] as const) {
 	});
 }
 
+test("custom dictation strips one leading Qwen3-ASR wrapper with or without a language hint", async () => {
+	const prefix = "language Russian<asr_text>";
+	for (const [language, customModel, text] of [
+		["multi", "qwen3-asr", " Привет!\n"],
+		["ru", "local-alias", `${prefix}Привет`],
+		["ru", "qwen3-asr", ""],
+	] as const) {
+		const config = { ...custom, language, customModel };
+		writeSettings({ version: 1, dictation: config });
+		const res = await batchTranscriptionPost(recording(config), "custom", deps(async () => Response.json({ text: prefix + text })));
+		assert.equal(res.status, 200);
+		assert.deepEqual(await res.json(), { text });
+	}
+});
+
+test("custom dictation preserves literal text and blank or multiline language labels", async () => {
+	writeSettings({ version: 1, dictation: custom });
+	for (const text of [
+		"language learning", "Say language English<asr_text>hello", "Language English<asr_text>hello",
+		"language <asr_text>hello", "language   <asr_text>hello", "language notes\nexample<asr_text>hello",
+	]) {
+		const res = await batchTranscriptionPost(recording(custom), "custom", deps(async () => Response.json({ text })));
+		assert.deepEqual(await res.json(), { text });
+	}
+});
+
+test("OpenAI and Groq transcripts are not stripped of Qwen3-ASR markers", async () => {
+	const text = "language English<asr_text>hello";
+	for (const engine of ["openai", "groq"] as const) {
+		const config = { ...defaults, engine };
+		writeSettings({ version: 1, dictation: config });
+		const res = await batchTranscriptionPost(recording(config), engine, deps(async () => Response.json({ text })));
+		assert.deepEqual(await res.json(), { text });
+	}
+});
+
 test("keyless custom and multilingual omit authorization and language; other cloud keys cannot substitute", async () => {
 	const config = { ...custom, language: "multi" } as const;
 	writeSettings({ version: 1, dictation: config });

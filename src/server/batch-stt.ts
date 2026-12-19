@@ -185,6 +185,10 @@ export async function batchTranscriptionPost(request: Request, engine: string, d
 		}
 		const result = JSON.parse(new TextDecoder().decode(await readBytes(upstream, RESPONSE_LIMIT, signal))) as { text?: unknown } | null;
 		if (!result || typeof result.text !== "string") return failure(`${label} returned an invalid transcription.`, 502);
+		if (engine === "custom") {
+			const qwenPrefix = /^language ([^<\r\n\u2028\u2029]+)<asr_text>/.exec(result.text);
+			if (qwenPrefix?.[1]?.trim()) return response({ text: result.text.slice(qwenPrefix[0].length) });
+		}
 		return response({ text: result.text });
 	} catch {
 		if (request.signal.aborted) return failure("Dictation cancelled.", 499);
