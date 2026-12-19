@@ -68,6 +68,51 @@ test("chats: a NEWER-stamped record is refused honestly (the downgrade scenario)
 	assert.equal(onDisk.version, 99, "the future record survives untouched");
 });
 
+for (const [label, version] of [["string", "3"], ["fractional", 2.5], ["zero", 0], ["negative", -1], ["null", null]] as const) {
+	test(`chats: a ${label} version is refused and never stamped down`, (t) => {
+		const id = `chat_badver_${label}`;
+		const file = path.join(TMP_DATA, "chats", `${id}.json`);
+		const bytes = Buffer.from(JSON.stringify({
+			id, title: "bad stamp", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), messages: [], version,
+		}));
+		fs.writeFileSync(file, bytes);
+		const logged = t.mock.method(console, "error", () => {});
+
+		assert.equal(chatStore.getChat(id), null, "getChat refuses the invalid version");
+		assert.equal(logged.mock.calls.length, 1, "refusal logs once");
+		assert.match(String(logged.mock.calls[0]?.arguments[0]), new RegExp(`\\[chat chat_badver_${label}\\].*schema version`, "i"));
+		assert.throws(() => chatStore.renameChat(id, "Renamed"), { message: `Chat not found: ${id}` });
+		assert.ok(!chatStore.listChats().some((s) => s.id === id), "listChats skips it too");
+		assert.deepEqual(fs.readFileSync(file), bytes, "the refused record survives untouched");
+	});
+}
+
+test("chats: malformed core fields are refused with one log and untouched bytes", async (t) => {
+	for (const [label, invalid] of [
+		["null messages", { messages: null }],
+		["string messages", { messages: "oops" }],
+		["non-object message", { messages: ["x"] }],
+		["numeric title", { title: 17 }],
+		["numeric createdAt", { createdAt: 17 }],
+	] as const) {
+		await t.test(label, (st) => {
+			const id = `chat_badcore_${label.replace(/\W/g, "_")}`;
+			const file = path.join(TMP_DATA, "chats", `${id}.json`);
+			const bytes = Buffer.from(JSON.stringify(Object.assign({
+				id, title: "core", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), messages: [],
+			}, invalid)));
+			fs.writeFileSync(file, bytes);
+			const logged = st.mock.method(console, "error", () => {});
+
+			assert.equal(chatStore.getChat(id), null);
+			assert.equal(logged.mock.calls.length, 1, "malformed record logs once");
+			assert.match(String(logged.mock.calls[0]?.arguments[0]), new RegExp(`\\[chat ${id}\\].*malformed record`));
+			assert.ok(!chatStore.listChats().some((s) => s.id === id));
+			assert.deepEqual(fs.readFileSync(file), bytes);
+		});
+	}
+});
+
 // ── the graph family: the lazy format.json sidecar ──────────────────────────
 
 test("graph: reads never write — no sidecar appears from reading alone", () => {
