@@ -28,9 +28,17 @@ function hidden(element: Element, style: CSSStyleDeclaration | null): boolean {
 			|| style.visibility === "collapse" || style.opacity === "0" || style.contentVisibility === "hidden");
 }
 
+/** A closed details element renders only its first direct summary. Computed
+ * styles of the other light-DOM children do not report the hidden UA slot. */
+function collapsedSummary(element: Element): Element | null | undefined {
+	return element.localName === "details" && !element.hasAttribute("open") ? element.querySelector(":scope > summary") : undefined;
+}
+
 function displayedRoot(root: Element): boolean {
 	for (let element: Element | null = root; element; element = element.parentElement) {
 		if (hidden(element, styleOf(element))) return false;
+		const summary = collapsedSummary(element);
+		if (element !== root && summary !== undefined && !summary?.contains(root)) return false;
 	}
 	return true;
 }
@@ -75,7 +83,10 @@ function displayRuns(root: Element): DisplayRun[] {
 		// tags keep literal whitespace.
 		const whiteSpace = style?.whiteSpace ?? (element.matches("pre, listing, plaintext") ? "pre" : "normal");
 		if (block) flush();
-		for (const child of element.childNodes) {
+		const summary = collapsedSummary(element);
+		if (summary !== undefined) {
+			if (summary) visit(summary);
+		} else for (const child of element.childNodes) {
 			if (child.nodeType === 3) append(child as Text, whiteSpace);
 			else if (child.nodeType === 1) visit(child as Element);
 		}

@@ -668,15 +668,17 @@ export function Chat({
 
 	const { expandByDefault } = useAppearance().appearance;
 	useEffect(() => {
-		const unsubscribes = DISCLOSURE_KINDS.map((kind) => {
-			const event = kbdEventForChat(DISCLOSURES[kind].action);
+		const unsubscribes = DISCLOSURE_KINDS.flatMap((kind) => {
+			const action = DISCLOSURES[kind].action;
+			if (action === null) return [];
+			const event = kbdEventForChat(action);
 			const onToggle = (request: Event) => {
 				if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller)) return;
 				request.preventDefault();
 				toggleAllDisclosures(kind, expandByDefault[kind]);
 			};
 			window.addEventListener(event, onToggle);
-			return () => window.removeEventListener(event, onToggle);
+			return [() => window.removeEventListener(event, onToggle)];
 		});
 		return () => {
 			for (const unsubscribe of unsubscribes) unsubscribe();

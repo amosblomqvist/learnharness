@@ -95,6 +95,22 @@ describe("sessionFindRanges — the displayed-text DOM seam", () => {
 		assert.ok((ranges[0]!.startContainer as Text).data.includes("visible"));
 	});
 
+	it("follows only the rendered summary through closed details, including separately marked roots", () => {
+		mount(`<section data-session-find-root><details id="outer"><summary>Top title</summary>private raw
+			<details id="inner"><summary>Nested title</summary><p>Hidden nested</p></details>
+			<summary>Secondary summary</summary></details></section>
+			<details id="wrap"><summary><b data-session-find-root>Marked title</b></summary><b data-session-find-root>Marked body</b></details>`);
+		const scope = document.body as unknown as HTMLElement;
+		const hits = () => ["Top title", "private raw", "Nested title", "Hidden nested", "Secondary summary", "Marked title", "Marked body"]
+			.map(query => sessionFindRanges(scope, query).length);
+		assert.deepEqual(hits(), [1, 0, 0, 0, 0, 1, 0]);
+		document.querySelector("#outer")!.setAttribute("open", "");
+		document.querySelector("#wrap")!.setAttribute("open", "");
+		assert.deepEqual(hits(), [1, 1, 1, 0, 1, 1, 1]);
+		document.querySelector("#inner")!.setAttribute("open", "");
+		assert.deepEqual(hits(), [1, 1, 1, 1, 1, 1, 1]);
+	});
+
 	it("collapsed whitespace matches: a phrase with spaces/tabs/newlines between words", () => {
 		mount(`<div data-session-find-root=""><p>the\n\tchain    rule</p></div>`);
 		const ranges = sessionFindRanges(document.body as unknown as HTMLElement, "the chain rule");

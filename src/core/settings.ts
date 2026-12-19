@@ -421,13 +421,14 @@ export interface MdRenderingSettings {
 }
 
 /** The collapsible blocks whose starting state Appearance → Start expanded
- *  sets (`expandByDefault` is the factory value) and whose chat shortcut
+ *  sets (`expandByDefault` is the factory value). A non-null chat shortcut
  *  flips every block of the kind for the page load. */
 export const DISCLOSURES = {
 	userThinking: { expandByDefault: true, action: "toggle-user-thinking", label: "Your thinking" },
 	why: { expandByDefault: false, action: "toggle-why", label: "Why explanations" },
 	agentThinking: { expandByDefault: false, action: "toggle-agent-thinking", label: "Agent thinking" },
-} as const satisfies Record<string, { expandByDefault: boolean; action: KeyAction; label: string }>;
+	answer: { expandByDefault: false, action: null, label: "The Answer" },
+} as const satisfies Record<string, { expandByDefault: boolean; action: KeyAction | null; label: string }>;
 
 export type DisclosureKind = keyof typeof DISCLOSURES;
 export const DISCLOSURE_KINDS = Object.keys(DISCLOSURES) as DisclosureKind[];

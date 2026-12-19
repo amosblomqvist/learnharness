@@ -132,7 +132,7 @@ export function SessionFind({ scopeRef, scrollContextRef }: {
 		};
 		const observer = new MutationObserver(schedule);
 		observer.observe(scope, { subtree: true, childList: true, characterData: true, attributes: true,
-			attributeFilter: ["hidden", "style", "class", "data-state", "aria-expanded"] });
+			attributeFilter: ["hidden", "open", "style", "class", "data-state", "aria-expanded"] });
 		window.addEventListener("resize", schedule);
 		return () => {
 			observer.disconnect();
