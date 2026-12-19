@@ -78,6 +78,24 @@ test("layout metadata tracks quotation, list depth, ordered markers and explicit
   for (const { from, text: line } of lines) assert.equal(text.slice(from, from + line.length), line);
 });
 
+test("keeps block spans from swallowing a following line", () => {
+  const cases = [
+    ["> ```js\n> x\n- a", [[0, 12], [12, 15]]],
+    ["> $$\n> x\n- a", [[0, 9], [9, 12]]],
+    ["> ~~~js\n> x\n- a", [[0, 12], [12, 15]]],
+  ] as const;
+  for (const [text, expected] of cases) {
+    const spans = projectMarkdown(text).spans;
+    assert.deepEqual(spans.map(span => [span.from, span.to]), expected);
+    assert.deepEqual(spans.map(span => span.kind), ["blockquote", "list"]);
+    for (const [i, span] of spans.entries()) {
+      assert.equal(text.slice(span.from, span.to), span.source);
+      if (i) assert.ok(spans[i - 1]!.to <= span.from);
+    }
+  }
+  assert.deepEqual(renderSpans("~~~js\nx\n- a"), []);
+});
+
 test("projects exact complete fence bodies and gives only code and revealed diagrams code layout", () => {
   const text = ["🚀 Heading", "  ```TS meta\n  const planet = '🌘';\n\tplanet;\n  ```",
     "~~~mermaid\nflowchart LR\nA-->B\n~~~", "$$\ny^2 = z\n$$", "\\[\na+b\n\\]", "> ```js\n> x\n> ```", "```js\nincomplete"].join("\n\n");
