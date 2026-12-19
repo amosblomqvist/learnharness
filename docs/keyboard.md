@@ -88,7 +88,9 @@ handling; this is not a guarantee for every OS/IME or layout-specific key.
   server, including for background turns; it also detaches any local stream.
 
 To keep dictated text, stop dictation with **Mod+D** / Stop rather than the
-fallback Esc cancellation.
+fallback Esc cancellation. If the recorder cannot confirm it received the end
+of the audio, it keeps any transcript it recovered in the draft and pauses the
+pending action so you can review the text before continuing.
 
 Tab and Shift+Tab do not move focus in the right panel. A focused host input can
 still use its own Shift+Tab thinking shortcut. Inactive tabs cannot receive focus.
@@ -123,11 +125,17 @@ precedence; focused fields and the right panel retain their own bindings.
   in the practice pause.
 - Plain **Enter outside a typing surface** also submits the active question or
   practice response when valid, or advances from the practice pause. A
-  pointer-clicked transcript button does not steal this submit. Keyboard-focused
-  buttons and buttons in open menus/dialogs retain native Enter activation.
+  pointer-clicked transcript control does not steal this submit. Keyboard-focused
+  buttons and transcript summaries, and buttons in open menus/dialogs, retain
+  native Enter activation. Space also toggles a focused transcript disclosure.
+- From an open, focused tool summary, **→** moves into the first payload box
+  and then to the second if present. **←** returns toward the summary. **↑/↓**
+  scroll within the focused box. Enter in a payload box does not submit or
+  reveal a pending question.
 - When a pending check is closed, **Enter** opens it rather than submitting a
-  hidden answer. In **Thinking while reading**, Enter / Mod+Enter opens that
-  waiting check; otherwise Enter makes a newline and Mod+Enter leaves the field.
+  hidden answer, unless the focused control owns Enter. In **Thinking while
+  reading**, Enter / Mod+Enter opens that waiting check; otherwise Enter makes
+  a newline and Mod+Enter leaves the field.
 - The single-line **Other…** answer submits on Enter, including Shift+Enter.
 - Search/menu fields and the nonmodal right panel own their Enter (including
   Mod+Enter); these keys never submit or advance the main session from a companion.

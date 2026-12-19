@@ -91,14 +91,14 @@ export function SessionFind({ scopeRef, scrollContextRef, rows = EMPTY_ROWS, vir
 		const request = ++navigation.current;
 		const scope = scopeRef.current;
 		if (!match || !scope) return;
-		if ("range" in match) { scrollSessionTarget(match.range, scope, scrollContextRef.current); return; }
+		if ("range" in match) { scrollSessionTarget(match.range, scope, scrollContextRef.current, { revealMathX: true }); return; }
 		const row = await virtualTranscriptRef?.current?.revealRow(match.rowIndex);
 		if (!row || request !== navigation.current) return;
 		const ranges = sessionFindRanges(row, queryRef.current);
 		const range = ranges[match.occurrence];
 		if (range) {
 			publishHighlights(ranges, match.occurrence);
-			scrollSessionTarget(range, scope, scrollContextRef.current);
+			scrollSessionTarget(range, scope, scrollContextRef.current, { revealMathX: true });
 		} else {
 			// Plugin-rendered text may arrive after its row. The observer below
 			// paints the highlight when it arrives; the row is already revealed.

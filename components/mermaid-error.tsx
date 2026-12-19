@@ -1,6 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
+import { TranscriptChevron, TranscriptSummary } from "@/components/transcript-entry";
 import { cn } from "@/lib/utils";
 import type { MermaidErrorComponentProps } from "streamdown";
 
@@ -35,9 +36,9 @@ export const MermaidError = ({
 				{chart}
 			</pre>
 		) : <details className="mt-3">
-			<summary className="cursor-pointer text-xs text-muted-foreground">
-				Show diagram source
-			</summary>
+			<TranscriptSummary>
+				Show diagram source <TranscriptChevron />
+			</TranscriptSummary>
 			<pre className="mt-2 overflow-x-auto rounded-lg bg-muted p-3 font-mono text-xs text-foreground">
 				{chart}
 			</pre>

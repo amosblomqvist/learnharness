@@ -1,3 +1,4 @@
+import { renderTranscriptFlow, splitTranscriptGroups, type TranscriptGroup } from "../components/transcript-flow";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { transcriptRows, estimateTranscriptRow } from "../components/transcript-rows.ts";
@@ -195,4 +196,23 @@ test("streaming reuses unchanged search runs without retaining old versions of t
 		assert.notEqual(next[1]!.runs, first[1]!.runs);
 		assert.equal(cache.size, 2);
 	}
+});
+
+test("virtual groups preserve flow seams and cross-step reasoning entry order", () => {
+	const rows = transcriptRows([{ id: "assistant", role: "assistant", parts: [
+		{ type: "step-start", sourceMessageId: "native-one" }, { type: "text", text: "Prose" },
+		{ type: "step-start", sourceMessageId: "native-two" }, { type: "reasoning", text: "One" },
+		{ type: "step-start", sourceMessageId: "native-three" }, { type: "reasoning", text: "Two" },
+	] }]);
+	const anchor = React.createElement("span", { id: "native-three" });
+	const groups: TranscriptGroup[] = [{ key: "assistant", entries: [
+		{ kind: "prose", key: "a", partIndex: 1, node: "Prose" },
+		{ kind: "anchor", key: "b", partIndex: 4, node: anchor },
+		{ kind: "work", key: "c", partIndex: 3, node: "Grouped thinking" },
+	] }];
+	const split = splitTranscriptGroups(groups, rows);
+	assert.deepEqual(split.map(group => group.entries.map(entry => entry.key)), [["a"], [], ["b", "c"]]);
+	const html = (input: readonly TranscriptGroup[]) => renderToStaticMarkup(React.createElement(React.Fragment, null, renderTranscriptFlow(input)));
+	assert.equal(html(split), html(groups), "measurement rows cannot introduce or drop a transcript seam");
+	assert.match(html(split), /Prose.*native-three.*lh-transcript-divider.*Grouped thinking/);
 });
