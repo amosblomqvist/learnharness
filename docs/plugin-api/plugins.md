@@ -40,6 +40,11 @@
 - [PluginTools](#plugintools)
 - [PluginTopBarItem](#plugintopbaritem)
 - [PluginTopBarMountContext](#plugintopbarmountcontext)
+- [PluginTranscriptEntry](#plugintranscriptentry)
+- [PluginTranscriptEntryAction](#plugintranscriptentryaction)
+- [PluginTranscriptEntryActionContext](#plugintranscriptentryactioncontext)
+- [PluginTranscriptEntryActionRegistration](#plugintranscriptentryactionregistration)
+- [PluginTranscriptEntryButton](#plugintranscriptentrybutton)
 - [PluginView](#pluginview)
 
 ## PluginAction
@@ -692,6 +697,7 @@ export interface PluginFrontendContext {
     registerTopBarItem(item: PluginTopBarItem): () => void;
     refreshActions(): void;
     registerSelectionAction(action: PluginSelectionAction): () => void;
+    registerTranscriptEntryAction(action: PluginTranscriptEntryAction): PluginTranscriptEntryActionRegistration;
     registerSubmissionInterceptor(definition: PluginSubmissionInterceptor): () => void;
     refreshSubmissions(): void;
     registerSettings(mount: PluginView["mount"]): () => void;
@@ -725,7 +731,7 @@ export interface PluginFrontendContext {
 }
 ```
 
-**Related types:** [PluginAction](plugins.md#pluginaction), [PluginActionPlacement](plugins.md#pluginactionplacement), [PluginCleanup](plugins.md#plugincleanup), [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer), [PluginManifest](plugins.md#pluginmanifest), [PluginNotification](plugins.md#pluginnotification), [PluginPageWindowRegistration](plugins.md#pluginpagewindowregistration), [PluginProblemRenderer](plugin-problems.md#pluginproblemrenderer), [PluginQuestionRenderer](plugin-questions.md#pluginquestionrenderer), [PluginRegisteredPageWindow](plugins.md#pluginregisteredpagewindow), [PluginRegisteredSidePanel](plugins.md#pluginregisteredsidepanel), [PluginSelectionAction](plugins.md#pluginselectionaction), [PluginSettingsRegistration](plugins.md#pluginsettingsregistration), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSidePanelRegistration](plugins.md#pluginsidepanelregistration), [PluginSubmissionInterceptor](plugin-submissions.md#pluginsubmissioninterceptor), [PluginToolRenderer](plugins.md#plugintoolrenderer), [PluginTopBarItem](plugins.md#plugintopbaritem), [PluginUi](plugin-ui.md#pluginui), [PluginView](plugins.md#pluginview), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [ServerEvent](events.md#serverevent).
+**Related types:** [PluginAction](plugins.md#pluginaction), [PluginActionPlacement](plugins.md#pluginactionplacement), [PluginCleanup](plugins.md#plugincleanup), [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer), [PluginManifest](plugins.md#pluginmanifest), [PluginNotification](plugins.md#pluginnotification), [PluginPageWindowRegistration](plugins.md#pluginpagewindowregistration), [PluginProblemRenderer](plugin-problems.md#pluginproblemrenderer), [PluginQuestionRenderer](plugin-questions.md#pluginquestionrenderer), [PluginRegisteredPageWindow](plugins.md#pluginregisteredpagewindow), [PluginRegisteredSidePanel](plugins.md#pluginregisteredsidepanel), [PluginSelectionAction](plugins.md#pluginselectionaction), [PluginSettingsRegistration](plugins.md#pluginsettingsregistration), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSidePanelRegistration](plugins.md#pluginsidepanelregistration), [PluginSubmissionInterceptor](plugin-submissions.md#pluginsubmissioninterceptor), [PluginToolRenderer](plugins.md#plugintoolrenderer), [PluginTopBarItem](plugins.md#plugintopbaritem), [PluginTranscriptEntryAction](plugins.md#plugintranscriptentryaction), [PluginTranscriptEntryActionRegistration](plugins.md#plugintranscriptentryactionregistration), [PluginUi](plugin-ui.md#pluginui), [PluginView](plugins.md#pluginview), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [ServerEvent](events.md#serverevent).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -740,6 +746,7 @@ export interface PluginFrontendContext {
 - [registerTopBarItem](#pluginfrontendcontext-registertopbaritem)
 - [refreshActions](#pluginfrontendcontext-refreshactions)
 - [registerSelectionAction](#pluginfrontendcontext-registerselectionaction)
+- [registerTranscriptEntryAction](#pluginfrontendcontext-registertranscriptentryaction)
 - [registerSubmissionInterceptor](#pluginfrontendcontext-registersubmissioninterceptor)
 - [refreshSubmissions](#pluginfrontendcontext-refreshsubmissions)
 - [registerSettings](#pluginfrontendcontext-registersettings) — 3 signatures/variants
@@ -910,6 +917,21 @@ registerSelectionAction(action: PluginSelectionAction): () => void;
 | `action` | `PluginSelectionAction` |
 
 **Returns:** `() => void`.
+
+### PluginFrontendContext registerTranscriptEntryAction
+
+Contribute fixed-width, host-rendered buttons to main session transcript
+entries chosen by this plugin. Invalid or duplicate definitions throw.
+
+```ts
+registerTranscriptEntryAction(action: PluginTranscriptEntryAction): PluginTranscriptEntryActionRegistration;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `action` | `PluginTranscriptEntryAction` |
+
+**Returns:** `PluginTranscriptEntryActionRegistration`.
 
 ### PluginFrontendContext registerSubmissionInterceptor
 
@@ -2808,6 +2830,256 @@ readContext(): Extract<PluginActionContext, {
 ```
 
 **Returns:** `Extract<PluginActionContext, {         placement: "top-bar";     }> \| undefined`.
+
+## PluginTranscriptEntry
+
+Public SDK type, exported as `PluginTranscriptEntry`. Import with `import type`; the SDK has no runtime exports.
+
+A learner-facing entry in the main session transcript, not a native message or DOM row.
+
+```ts
+export interface PluginTranscriptEntry {
+    readonly id: string;
+    readonly sessionId: string;
+    readonly kind: "message" | "thinking" | "question" | "problem" | "plan" | "artifact" | "tool" | "notice" | "other";
+    readonly author?: "tutor" | "learner";
+    readonly streaming: boolean;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [id](#plugintranscriptentry-id)
+- [sessionId](#plugintranscriptentry-sessionid)
+- [kind](#plugintranscriptentry-kind)
+- [author](#plugintranscriptentry-author)
+- [streaming](#plugintranscriptentry-streaming)
+
+### PluginTranscriptEntry id
+
+Opaque entry identity scoped to the session. A provisional entry can be
+replaced on reconciliation; an ID alone never identifies a live view.
+
+```ts
+readonly id: string;
+```
+
+### PluginTranscriptEntry sessionId
+
+```ts
+readonly sessionId: string;
+```
+
+### PluginTranscriptEntry kind
+
+```ts
+readonly kind: "message" | "thinking" | "question" | "problem" | "plan" | "artifact" | "tool" | "notice" | "other";
+```
+
+### PluginTranscriptEntry author
+
+```ts
+readonly author?: "tutor" | "learner";
+```
+
+### PluginTranscriptEntry streaming
+
+```ts
+readonly streaming: boolean;
+```
+
+## PluginTranscriptEntryAction
+
+Public SDK type, exported as `PluginTranscriptEntryAction`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginTranscriptEntryAction {
+    id: string;
+    button(entry: PluginTranscriptEntry): PluginTranscriptEntryButton | null;
+    run(context: PluginTranscriptEntryActionContext): void | Promise<void>;
+}
+```
+
+**Related types:** [PluginTranscriptEntry](plugins.md#plugintranscriptentry), [PluginTranscriptEntryActionContext](plugins.md#plugintranscriptentryactioncontext), [PluginTranscriptEntryButton](plugins.md#plugintranscriptentrybutton).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [id](#plugintranscriptentryaction-id)
+- [button](#plugintranscriptentryaction-button)
+- [run](#plugintranscriptentryaction-run)
+
+### PluginTranscriptEntryAction id
+
+Route-safe ID, unique among this plugin's transcript entry actions.
+
+```ts
+id: string;
+```
+
+### PluginTranscriptEntryAction button
+
+Pure synchronous presentation for this entry, or null for no button.
+It receives only entry metadata. The host checks it again before each run.
+
+```ts
+button(entry: PluginTranscriptEntry): PluginTranscriptEntryButton | null;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `entry` | `PluginTranscriptEntry` |
+
+**Returns:** `PluginTranscriptEntryButton \| null`.
+
+### PluginTranscriptEntryAction run
+
+Runs only for an available entry button in its original page. One run per
+entry and page at a time; the host reports thrown and rejected errors.
+
+```ts
+run(context: PluginTranscriptEntryActionContext): void | Promise<void>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `context` | `PluginTranscriptEntryActionContext` |
+
+**Returns:** `void \| Promise<void>`.
+
+## PluginTranscriptEntryActionContext
+
+Public SDK type, exported as `PluginTranscriptEntryActionContext`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginTranscriptEntryActionContext {
+    readonly entry: PluginTranscriptEntry;
+    readonly text?: string;
+    readonly surfaceTarget: import("./plugin-ui.ts").PluginSurfaceTarget;
+    readonly signal: AbortSignal;
+}
+```
+
+**Related types:** [PluginSurfaceTarget](plugin-ui.md#pluginsurfacetarget), [PluginTranscriptEntry](plugins.md#plugintranscriptentry).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [entry](#plugintranscriptentryactioncontext-entry)
+- [text](#plugintranscriptentryactioncontext-text)
+- [surfaceTarget](#plugintranscriptentryactioncontext-surfacetarget)
+- [signal](#plugintranscriptentryactioncontext-signal)
+
+### PluginTranscriptEntryActionContext entry
+
+Fresh detached entry metadata at admission, unchanged across awaits.
+
+```ts
+readonly entry: PluginTranscriptEntry;
+```
+
+### PluginTranscriptEntryActionContext text
+
+Displayed text when available for this entry. No raw payload or hidden content.
+
+```ts
+readonly text?: string;
+```
+
+### PluginTranscriptEntryActionContext surfaceTarget
+
+Exact session page for page-owned surfaces and companion entries.
+
+```ts
+readonly surfaceTarget: import("./plugin-ui.ts").PluginSurfaceTarget;
+```
+
+### PluginTranscriptEntryActionContext signal
+
+Expires on entry removal, page departure, disposal or plugin deactivation;
+not on overflow dismissal or run settlement.
+
+```ts
+readonly signal: AbortSignal;
+```
+
+## PluginTranscriptEntryActionRegistration
+
+Public SDK type, exported as `PluginTranscriptEntryActionRegistration`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginTranscriptEntryActionRegistration {
+    refresh(entryId?: string): void;
+    dispose(): void;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [refresh](#plugintranscriptentryactionregistration-refresh)
+- [dispose](#plugintranscriptentryactionregistration-dispose)
+
+### PluginTranscriptEntryActionRegistration refresh
+
+Re-evaluate this action's buttons, optionally for only the given entry ID.
+
+```ts
+refresh(entryId?: string): void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `entryId?` | `string` |
+
+**Returns:** `void`.
+
+### PluginTranscriptEntryActionRegistration dispose
+
+Idempotently remove this registration and expire its invocation signals.
+
+```ts
+dispose(): void;
+```
+
+**Returns:** `void`.
+
+## PluginTranscriptEntryButton
+
+Public SDK type, exported as `PluginTranscriptEntryButton`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginTranscriptEntryButton {
+    readonly label: string;
+    readonly icon?: string;
+    readonly disabled?: boolean;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [label](#plugintranscriptentrybutton-label)
+- [icon](#plugintranscriptentrybutton-icon)
+- [disabled](#plugintranscriptentrybutton-disabled)
+
+### PluginTranscriptEntryButton label
+
+Accessible name, tooltip and overflow label. Must not be blank.
+
+```ts
+readonly label: string;
+```
+
+### PluginTranscriptEntryButton icon
+
+Host icon name, not SVG. If absent or unavailable the host uses a fallback.
+
+```ts
+readonly icon?: string;
+```
+
+### PluginTranscriptEntryButton disabled
+
+```ts
+readonly disabled?: boolean;
+```
 
 ## PluginView
 
