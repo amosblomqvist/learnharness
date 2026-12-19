@@ -29,7 +29,7 @@ import {
 	ConversationEmptyState,
 	ConversationScrollButton,
 } from "@/components/ai-elements/conversation";
-import { Message, MessageContent, MessageResponse } from "@/components/ai-elements/message";
+import { Message as UiMessage, MessageContent as UiMessageContent, MessageResponse, type MessageProps, type MessageContentProps } from "@/components/ai-elements/message";
 import { PathText } from "@/components/file-path-chip";
 import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/ai-elements/reasoning";
 import { Shimmer } from "@/components/ai-elements/shimmer";
@@ -91,13 +91,14 @@ import { pendingPluginQuestionOf, pluginQuestionCallsOf } from "@/src/core";
 import { pluginQuestionOccurrenceKey, type PluginQuestionSnapshot } from "@/src/core";
 import type { PluginQuestionDraft } from "./session-core";
 import { SessionFind } from "@/components/session-find";
-import { SessionMessageNavigation } from "@/components/session-navigation";
+import { historyWindow, useHistoryViewport, useProgressiveHistory } from "@/components/progressive-history";
+import { historyTargetIndex, SessionMessageNavigation } from "@/components/session-navigation";
 import { SelectionToolbar } from "@/components/selection-toolbar";
 import { selectionActionsFor } from "@/components/selection-action-registry";
 import { createCiteAction, type CitationEditTarget } from "@/components/citation-actions";
 import { CitationActionsContext, type CitationActions } from "@/components/citation-chip";
 import { CitationCommentPopover } from "@/components/citation-comment-popover";
-import { revealCitationSource } from "@/components/citation-source";
+import { useCitationSourceReveal } from "@/components/citation-source";
 import { createSideQuestionActions, SideThreadBody, SideThreadPanel, SideThreadPopover } from "@/components/side-thread";
 import { useSideThread, type SideThreadOpenArgs } from "@/components/use-side-thread";
 import { useNativeFloatingSideThread } from "./native-floating-side-thread";
@@ -143,6 +144,10 @@ import {
 } from "@/src/core";
 import { ReadingThinkingField } from "@/components/reading-thinking";
 import { toggleAllDisclosures } from "@/components/disclosure-store";
+
+// Keep Find markers on the existing transcript containers.
+const Message = (props: MessageProps) => <UiMessage {...props} data-session-find-group="" />;
+const MessageContent = (props: MessageContentProps) => <UiMessageContent {...props} data-session-find-group="" />;
 
 /**
  * Width tokens (wave-5 reskin, owner decision): the teaching PROSE spans the
@@ -316,6 +321,8 @@ export function Chat({
 	// turn stream is the VERBATIM AgentEvent passthrough the server emits.
 	const { canonicalMessages, reconciliation, reconcile, pluginQuestionAvailability, pluginQuestionDraft, pluginProblemAvailability, pluginProblemDraft, dismissPluginQuestion, readRecord, readStats, messages, activeMarkdownPartId, nativeMessages, hasConfirmedConversation, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, questionDraft, questionImageDraft, saveQuestionDraft, status, evaluating, error, stop, clearError, resumeStream, setReattachSettled } =
 		useChatSession({ chatId, initialMessages, initialError, initiallyInFlight, selectedModel });
+	const { renderFrom, loadOlder: prependHistory, revealMessage } = useProgressiveHistory(messages);
+	const { rows: visibleRows, startIndex, totalCount } = historyWindow(messages, renderFrom);
 
 	const controller = useOptionalInteractionLayers();
 	const sessionFindScopeRef = useRef<HTMLDivElement | null>(null);
@@ -1086,6 +1093,18 @@ export function Chat({
 	// composer, then its comment popover. The transcript's scroll element
 	// arrives late (StickToBottom attaches it), so it is reported up.
 	const [transcriptElement, setTranscriptElement] = useState<HTMLElement | null>(null);
+	const loadOlderButton = useRef<HTMLButtonElement | null>(null);
+	const { loadOlder, loadOlderFromButton, ignoreScrollEventAt, cancelPendingAnchor, restoreLoadFocus } = useHistoryViewport({
+		scrollElement: transcriptElement, scrollContext: scrollContextRef,
+		loadButton: loadOlderButton, renderFrom, prepend: prependHistory,
+	});
+	const revealSourceMessage = useCallback((sourceId: string): boolean => {
+		const index = historyTargetIndex(messages, sourceTextParts, sourceId);
+		if (index < 0 || index >= renderFrom) return false;
+		cancelPendingAnchor();
+		revealMessage(index);
+		return true;
+	}, [messages, sourceTextParts, renderFrom, cancelPendingAnchor, revealMessage]);
 	const [citationEdit, setCitationEdit] = useState<CitationEditTarget | null>(null);
 	const lastCiteInputRef = useRef<HTMLElement | null>(null);
 	const citeInput = useCallback(() => {
@@ -1218,19 +1237,20 @@ export function Chat({
 	const router = useRouter();
 	const transcriptElementRef = useRef<HTMLElement | null>(null);
 	transcriptElementRef.current = transcriptElement;
+	const navigateToCitation = useCallback((href: string) => router.push(href), [router]);
+	const openCitationSource = useCitationSourceReveal({
+		transcriptRef: transcriptElementRef,
+		scrollRef: scrollContextRef,
+		currentChatId: chatId,
+		navigate: navigateToCitation,
+		renderFrom,
+		onMissingTarget: revealSourceMessage,
+		onJumpScroll: ignoreScrollEventAt,
+	});
 	const citationActions = useMemo<CitationActions>(() => ({
 		editComment: (citation, source) => setCitationEdit({ citation, link: source.link, start: source.start, host: source.host, input: source.host.closest<HTMLElement>("[data-file-path-input]") ?? undefined }),
-		openSource: (citation) => {
-			const context = scrollContextRef.current;
-			revealCitationSource({
-				transcript: transcriptElementRef.current,
-				scroll: context ? { scrollRef: context.scrollRef, stopScroll: context.stopScroll } : null,
-				citation,
-				currentChatId: chatId,
-				navigate: (href) => router.push(href),
-			});
-		},
-	}), [chatId, router]);
+		openSource: openCitationSource,
+	}), [openCitationSource]);
 	useEffect(() => {
 		if (dictation.active) {
 			dictationWasActiveRef.current = true;
@@ -2039,7 +2059,7 @@ export function Chat({
 	};
 
 	const transcriptTail: TranscriptEntry[] = [];
-	if (messages.length === 0 && !busy) transcriptTail.push({ key: "empty", kind: "block", node: <ConversationEmptyState
+	if (totalCount === 0 && !busy) transcriptTail.push({ key: "empty", kind: "block", node: <ConversationEmptyState
 		title="New session" description="The teacher will open by probing what you already know." /> });
 	// The submitted cue bridges the provider-connect gap until the first
 	// applied event supplies the streaming Thinking row. Compaction is the
@@ -2217,14 +2237,20 @@ export function Chat({
 					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 				</TopBar>
 
-				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
+				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} history={{ renderFrom, loadMore: loadOlder, loadButton: loadOlderButton, restoreLoadFocus }} />
 				<div ref={sessionFindScopeRef} data-page-main-body="" className="lh-chat-session-layout relative flex min-h-0 flex-1">
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
-					<SessionMessageNavigation />
+					<SessionMessageNavigation onMissingTarget={revealSourceMessage} onJumpScroll={ignoreScrollEventAt} />
 					<TranscriptElementReporter onElement={setTranscriptElement} />
 					<ConversationContent className="min-h-full gap-0 p-0" style={dockExitFloor ? { minHeight: `max(100%, ${dockExitFloor}px)` } : undefined}>
-						<div ref={transcriptColumnRef} data-session-find-root="" className={`${COLUMN} lh-transcript-flow flex ${dockExitFloor ? "flex-none" : "flex-1"} flex-col pt-4`}>
-							{renderTranscriptFlow([...messages.map(renderTranscriptMessage), { key: "session-tail:", entries: transcriptTail }])}
+						<div ref={transcriptColumnRef} data-session-find-root="" data-session-find-transcript="" className={`${COLUMN} lh-transcript-flow flex ${dockExitFloor ? "flex-none" : "flex-1"} flex-col pt-4`}>
+							{renderFrom > 0 && (
+								<button ref={loadOlderButton} type="button" onClick={loadOlderFromButton} data-session-find-exclude=""
+									className="self-center rounded-sm px-2 py-1 font-ui text-xs text-muted-foreground hover:text-foreground focus-visible:outline-primary">
+									Load earlier messages
+								</button>
+							)}
+							{renderTranscriptFlow([...visibleRows.map((message, offset) => renderTranscriptMessage(message, startIndex + offset)), { key: "session-tail:", entries: transcriptTail }])}
 						</div>
 
 						{/* The dock's reserved tail (DockOverlay reports its height):

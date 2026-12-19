@@ -40,6 +40,7 @@ const SLACK = 0.5; // px: sub-pixel rounding between measure and render
 const FIXTURE_CHAT = "chat_mv27rrra_feff23b6";
 const HARD_CHAT = "chat_smoke671_hardtitles";
 const PENDING_CHAT = "chat_smoke671_pending";
+const FULL_PLANS = 2; // Both snapshots in the golden chat must be measured.
 const HARD_TITLES = [
 	"傅里叶变换的直观理解与实际应用",
 	"フーリエ変換、直感的な理解。応用編",
@@ -100,6 +101,14 @@ function seedData() {
 	// The hard-titles chat: the fixture teaching chat with every plan title
 	// swapped (same ids, same edges — the real 14-node shape).
 	const chat = JSON.parse(fs.readFileSync(path.join(data, "chats", `${FIXTURE_CHAT}.json`), "utf8"));
+	// Keep both diagrams in the server HTML for cold-load hydration checks.
+	// The regular chats also exercise revealing them from outside the window.
+	const saveColdChat = () => {
+		const last = chat.messages.findLastIndex((m) => m.customType === "plan-block" && m.details?.block?.kind === "full");
+		const cold = { ...chat, id: `${chat.id}_cold`, messages: chat.messages.slice(0, last + 1) };
+		fs.writeFileSync(path.join(data, "chats", `${cold.id}.json`), JSON.stringify(cold));
+	};
+	saveColdChat();
 	const ids = [];
 	for (const m of chat.messages) {
 		const nodes = m.role === "toolResult" && m.toolName === "plan_init" ? m.details?.tree?.nodes : m.customType === "plan-block" ? m.details?.block?.nodes : null;
@@ -119,6 +128,7 @@ function seedData() {
 	chat.id = HARD_CHAT;
 	chat.title = "Plan label smoke (#671)";
 	fs.writeFileSync(path.join(data, "chats", `${HARD_CHAT}.json`), JSON.stringify(chat));
+	saveColdChat();
 	// Same chat ending on one unanswered ask_user_question: the dock band then
 	// shows the plan marginalia beside the pending question.
 	const ask = chat.messages.find((m) => m.role === "assistant" && m.content?.some((p) => p.type === "toolCall" && p.name === "ask_user_question"));
@@ -397,13 +407,35 @@ async function shoot(page, selector, file) {
 	await (await page.$(selector)).screenshot({ path: path.join(out, file) });
 }
 
+/** The live plan stays accessible while its historical snapshots are unmounted. */
+async function revealPlans(page) {
+	await page.waitForSelector("[data-testid=plan-chip]", { visible: true });
+	const count = () => page.$$eval("[data-testid=plan-block-full]", (blocks) => blocks.length);
+	assert.equal(await count(), 0, "the plan snapshots start outside the recent window");
+	const earlier = "[data-session-find-transcript] > button[data-session-find-exclude]";
+	await page.waitForSelector(earlier, { visible: true });
+	await page.waitForFunction((sel) => {
+		const button = document.querySelector(sel);
+		return button && Object.keys(button).some((key) => key.startsWith("__reactFiber"));
+	}, {}, earlier);
+	while (await count() < FULL_PLANS) {
+		const first = await page.$(`${earlier} + *`);
+		assert.ok(first, "history must be loadable until both diagrams are mounted");
+		await page.$eval(earlier, (button) => button.click());
+		await page.waitForFunction((sel, row) => document.querySelector(sel)?.nextElementSibling !== row, {}, earlier, first);
+		await first.dispose();
+	}
+}
+
 /** Load a chat and wait until its plans are final: React has hydrated the
  *  diagrams (the server HTML is the chart's rough first paint, by design),
  *  the reading font matches `font` when given (Settings applies it after its
  *  own fetch), and box widths hold still for three polls in a row. */
 async function openChat(page, origin, id, font) {
 	await page.goto(`${origin}/chat/${id}`, { waitUntil: "load", timeout: 120_000 });
+	if (!id.endsWith("_cold")) await revealPlans(page);
 	await page.waitForSelector('[data-testid=plan-block-full] svg[aria-label="Plan diagram"]', { timeout: 60_000 });
+	assert.equal(await page.$$eval('[data-testid=plan-block-full] svg[aria-label="Plan diagram"]', (svgs) => svgs.length), FULL_PLANS);
 	await page.waitForFunction(
 		(fontPattern) => {
 			const svg = document.querySelector("[data-testid=plan-block-full] svg[aria-label='Plan diagram']");
@@ -494,6 +526,8 @@ async function main() {
 		for (const chat of [FIXTURE_CHAT, HARD_CHAT]) {
 			await openChat(page, origin, chat, "JetBrains Mono");
 			check(`cold load in JetBrains Mono · ${chat === HARD_CHAT ? "hard titles" : "fixture plan"}`, await measureLabels(page, "[data-testid=plan-block-full]"));
+			await openChat(page, origin, `${chat}_cold`, "JetBrains Mono");
+			check(`server-rendered plans in JetBrains Mono · ${chat === HARD_CHAT ? "hard titles" : "fixture plan"}`, await measureLabels(page, "[data-testid=plan-block-full]"));
 		}
 		// Production React minifies its hydration errors (#418 text, #423
 		// recoverable, #425 text content…), so match the codes too.
