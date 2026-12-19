@@ -161,11 +161,13 @@ function activate(ctx) {
   }
   function applyOutcome(batchId, chunkId, task) {
     if (disposed || ctx.signal.aborted) return;
-    let retryQueued = false;
+    let retryQueued = false, stale = false;
     try {
       change(s => {
         const b = s.batches.find(b => b.id === batchId), c = b?.chunks.find(c => c.id === chunkId);
         if (!c || c.status === 'applied' || ['failed', 'cancelled', 'interrupted'].includes(c.status)) return;
+        // A late outcome of an older attempt (e.g. one already auto-retried) must not touch the current attempt.
+        if (task.requestId !== c.requestId || (c.taskId && task.id !== c.taskId)) { stale = true; return; }
         if (b.cancelRequested) { c.status = 'cancelled'; finishBatch(s, b); return; }
         if (task.status === 'failed' && task.error?.code === 'timeout' && (c.attempts ?? 0) < MAX_TIMEOUT_RETRIES && jobs.has(batchId)) {
           // Timeout-only automatic retry: fresh worker request, back of the queue.
@@ -202,11 +204,12 @@ function activate(ctx) {
         }
         c.status = 'applied'; c.added = added; finishBatch(s, b);
       }, 'batch-changed');
+      if (stale) return;
       applicationErrors.delete(chunkId);
       if (retryQueued) jobs.get(batchId)?.requeue(chunkId);
     } catch (error) { applicationErrors.set(chunkId, `Result could not be saved: ${error.message}`); notify('batch-changed'); }
   }
-  function watch(batchId, chunkId, taskId) {
+  function watch(batchId, chunkId, taskId, requestId) {
     if (observers.has(taskId)) return;
     let last = '';
     const unsubscribe = ctx.workers.subscribe(taskId, task => {
@@ -217,34 +220,45 @@ function activate(ctx) {
     ctx.workers.wait(taskId, ctx.signal).then(() => {
       if (disposed || ctx.signal.aborted) return;
       applyOutcome(batchId, chunkId, ctx.workers.get(taskId));
-      observers.get(taskId)?.(); observers.delete(taskId);
-      jobs.get(batchId)?.done(chunkId);
-    }).catch(error => { if (!disposed && !ctx.signal.aborted) { applicationErrors.set(chunkId, error.message); notify('batch-changed'); } });
+    }).catch(error => { if (!disposed && !ctx.signal.aborted) { applicationErrors.set(chunkId, error.message); notify('batch-changed'); } })
+      .finally(() => {
+        if (disposed || ctx.signal.aborted) return;
+        // Always release the observer and this attempt's slot, even when wait()/get() failed.
+        try { observers.get(taskId)?.(); } catch { /* best-effort unsubscribe */ }
+        observers.delete(taskId);
+        jobs.get(batchId)?.done(chunkId, requestId);
+      });
   }
   // Backend-owned dispatcher: bounded concurrency, queued chunks stay `pending` until a slot frees.
+  // `active` maps chunkId -> requestId of the attempt that owns the slot.
   function dispatchChunks(batchId, plan) {
     const batchOf = () => store.get().batches.find(b => b.id === batchId);
     const queue = batchOf().chunks.map((chunk, index) => ({ chunkId: chunk.id, index }));
-    const active = new Set();
+    const active = new Map();
+    const watchAttempt = (chunkId, taskId, requestId) => {
+      active.set(chunkId, requestId);
+      try { watch(batchId, chunkId, taskId, requestId); } catch (error) { active.delete(chunkId); applicationErrors.set(chunkId, error.message); }
+    };
     const launch = ({ chunkId, index }, chunk) => {
+      let task;
       try {
         const p = plan.plans[index];
         // Leave output sizing and context fit to native Pi/provider handling.
         const limits = { options: { timeoutMs: 120000, maxRetries: 0 } };
         const filePlan = isFileBatch(plan);
         const chunkSourceId = p.sourceId ?? plan.sourceId;
-        const task = ctx.workers.start(filePlan ? 'generate-file-facts-v1' : 'generate-cues-v1', { requestId: chunk.requestId, input: filePlan ? { ...p.input, sourceId: chunkSourceId } : p.input, prompt: p.prompt, model: plan.model, purpose: 'user', ...limits });
-        active.add(chunkId);
-        change(s => { const c = s.batches.find(b => b.id === batchId).chunks.find(c => c.id === chunkId); c.taskId = task.id; c.status = 'queued'; }, 'batch-changed');
-        watch(batchId, chunkId, task.id);
-        return true;
+        task = ctx.workers.start(filePlan ? 'generate-file-facts-v1' : 'generate-cues-v1', { requestId: chunk.requestId, input: filePlan ? { ...p.input, sourceId: chunkSourceId } : p.input, prompt: p.prompt, model: plan.model, purpose: 'user', ...limits });
       } catch (error) {
         // If acceptance happened, the durable request ID is enough to recover it.
-        const accepted = ctx.workers.list().find(t => t.requestId === chunk.requestId);
-        if (accepted) { active.add(chunkId); watch(batchId, chunkId, accepted.id); applicationErrors.set(chunkId, error.message); return true; }
+        let accepted;
+        try { accepted = ctx.workers.list().find(t => t.requestId === chunk.requestId); } catch { accepted = undefined; }
+        if (accepted) { applicationErrors.set(chunkId, error.message); watchAttempt(chunkId, accepted.id, chunk.requestId); return; }
         try { change(s => { const b = s.batches.find(b => b.id === batchId), c = b.chunks.find(c => c.id === chunkId); c.status = 'failed'; c.error = error.message; finishBatch(s, b); }, 'batch-changed'); } catch (failure) { applicationErrors.set(chunkId, failure.message); }
-        return false;
+        return;
       }
+      // The worker is accepted: it owns a slot until its outcome is handled, even if saving the task id fails.
+      try { change(s => { const c = s.batches.find(b => b.id === batchId).chunks.find(c => c.id === chunkId); c.taskId = task.id; c.status = 'queued'; }, 'batch-changed'); } catch (error) { applicationErrors.set(chunkId, error.message); }
+      watchAttempt(chunkId, task.id, chunk.requestId);
     };
     const pump = () => {
       while (active.size < MAX_CONCURRENT_CHUNK_WORKERS && queue.length) {
@@ -253,13 +267,13 @@ function activate(ctx) {
         if (batch.cancelRequested) { queue.length = 0; break; }
         const item = queue.shift(), chunk = batch.chunks.find(c => c.id === item.chunkId);
         if (!chunk || chunk.status !== 'pending') continue;
-        launch(item, chunk);
+        try { launch(item, chunk); } catch (error) { active.delete(item.chunkId); applicationErrors.set(item.chunkId, error.message); }
       }
       if (!active.size && !queue.length) jobs.delete(batchId);
     };
     jobs.set(batchId, {
       requeue(chunkId) { const index = batchOf().chunks.findIndex(c => c.id === chunkId); queue.push({ chunkId, index }); },
-      done(chunkId) { if (active.delete(chunkId)) pump(); },
+      done(chunkId, requestId) { if (active.get(chunkId) === requestId) { active.delete(chunkId); pump(); } },
     });
     pump();
   }
@@ -274,10 +288,10 @@ function activate(ctx) {
         if (c.taskId && !b.cancelRequested) { applicationErrors.set(c.id, 'The worker record could not be read. No result has been assumed.'); continue; }
         change(s => { const batch = s.batches.find(x => x.id === b.id), chunk = batch.chunks.find(x => x.id === c.id); chunk.status = batch.cancelRequested ? 'cancelled' : 'interrupted'; finishBatch(s, batch); }, 'batch-changed'); continue;
       }
-      if (['succeeded', 'failed', 'cancelled', 'interrupted'].includes(t.status)) applyOutcome(b.id, c.id, t);
+      if (['succeeded', 'failed', 'cancelled', 'interrupted'].includes(t.status)) { applyOutcome(b.id, c.id, t); jobs.get(b.id)?.done(c.id, t.requestId); }
       else {
         if (!c.taskId) change(s => { const chunk = s.batches.find(x => x.id === b.id).chunks.find(x => x.id === c.id); chunk.taskId = t.id; chunk.status = t.status; }, 'batch-changed');
-        watch(b.id, c.id, t.id);
+        watch(b.id, c.id, t.id, t.requestId);
       }
     }
   }
@@ -1091,7 +1105,7 @@ function activate(ctx) {
     });
     tickets.delete(ticketId); return { ok: true };
   });
-  const cleanup = () => { disposed = true; for (const stop of observers.values()) stop(); observers.clear(); preflights.clear(); tickets.clear(); };
+  const cleanup = () => { disposed = true; jobs.clear(); for (const stop of observers.values()) stop(); observers.clear(); preflights.clear(); tickets.clear(); };
   ctx.cleanup(cleanup);
 }
 module.exports = { activate, pack, validateResult, estimate, instructions, resultSchema, validateSettings, MAX_BATCH_FILES, MAX_BATCH_MARKDOWN_BYTES };

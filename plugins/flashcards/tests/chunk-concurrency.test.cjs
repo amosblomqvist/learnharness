@@ -15,6 +15,10 @@ const terminal = task => ['succeeded', 'failed', 'cancelled', 'interrupted'].inc
 function workerService() {
   const tasks = new Map(), subscriptions = new Map(), waiters = new Map(), definitions = new Map();
   const stats = { starts: 0, maxInFlight: 0, order: [] };
+  // Fault injection: waitReject = number of upcoming wait() calls that reject; getFail = task id set; holdNext = park the next wait() until release();
+  // listFail = list() throws; startThrow = { left, accept } makes start() throw (optionally after accepting); onStart = hook.
+  const faults = { waitReject: 0, getFail: new Set(), holdNext: 0, listFail: false, startThrow: null, onStart: null };
+  const held = new Map();
   const emit = task => {
     for (const listener of subscriptions.get(task.id) ?? []) listener(structuredClone(task));
     if (terminal(task)) for (const done of [...(waiters.get(task.id) ?? [])]) done();
@@ -24,20 +28,26 @@ function workerService() {
     start(workerId, options) {
       const prior = [...tasks.values()].find(t => t.requestId === options.requestId);
       if (prior) return structuredClone(prior);
+      const throwing = faults.startThrow?.left > 0 && (faults.startThrow.left--, true);
+      if (throwing && !faults.startThrow.accept) throw new Error('start rejected');
+      faults.onStart?.();
       stats.starts++;
       const task = { id: randomUUID(), workerId, requestId: options.requestId, input: structuredClone(options.input), options: structuredClone(options.options), status: 'running', turns: 0, activity: 'waiting' };
       tasks.set(task.id, task);
       stats.order.push(task.requestId);
       stats.maxInFlight = Math.max(stats.maxInFlight, [...tasks.values()].filter(t => !terminal(t)).length);
+      if (throwing) throw new Error('start failed after acceptance');
       return structuredClone(task);
     },
-    list: () => structuredClone([...tasks.values()]),
-    get(id) { return structuredClone(tasks.get(id)); },
+    list() { if (faults.listFail) throw new Error('list failed'); return structuredClone([...tasks.values()]); },
+    get(id) { if (faults.getFail.has(id)) throw new Error('get failed'); return structuredClone(tasks.get(id)); },
     subscribe(id, listener) {
       const listeners = subscriptions.get(id) ?? new Set(); subscriptions.set(id, listeners); listeners.add(listener);
       return () => listeners.delete(listener);
     },
     wait(id, signal) {
+      if (faults.waitReject > 0) { faults.waitReject--; return Promise.reject(new Error('wait failed')); }
+      if (faults.holdNext > 0) { faults.holdNext--; return new Promise(resolve => held.set(id, resolve)); }
       if (terminal(tasks.get(id))) return Promise.resolve();
       return new Promise((resolve, reject) => {
         const pending = waiters.get(id) ?? new Set(); waiters.set(id, pending);
@@ -51,7 +61,7 @@ function workerService() {
     cancel(id) { tasks.get(id).cancelRequested = true; },
   };
   return {
-    service, tasks, stats,
+    service, tasks, stats, faults, release: id => held.get(id)?.(),
     running: () => [...tasks.values()].filter(t => !terminal(t)),
     complete(id, value, status = 'succeeded', code = 'run_error') {
       const task = tasks.get(id);
@@ -78,7 +88,7 @@ function harness(t) {
     activate({ dataDirectory: directory, signal: controller.signal, workers: workers.service,
       learning: { graph: () => ({ propositions: [], chains: [], sessions: {}, fileSources: {} }) },
       inference: { catalog: async () => structuredClone(h.catalog) },
-      events: { emit() {} }, handle: (name, handler) => handlers.set(name, handler),
+      events: { emit() { if (h.failNextEmit) { h.failNextEmit = false; throw new Error('emit failed'); } } }, handle: (name, handler) => handlers.set(name, handler),
       cleanup: fn => cleanups.push(fn) });
   };
   h.call = async (name, input = {}) => { assert.ok(handlers.has(name), name); return handlers.get(name)(input); };
@@ -246,4 +256,130 @@ test('multi-file batches share the same limit and complete every file', async t 
   assert.equal(batch.completed, 14);
   assert.ok(h.workers.stats.maxInFlight <= LIMIT);
   assert.equal(h.state().decks.length, 2);
+});
+
+const slotsHeld = h => h.workers.running().length;
+
+test('a rejecting wait() releases the slot, so queued chunks still drain', async t => {
+  const h = harness(t);
+  h.workers.faults.waitReject = 1;
+  await startFile(h, 6);
+  await flush();
+  assert.equal(h.workers.stats.starts, 5, 'the failed observer freed its slot and the queue advanced');
+  assert.ok(h.workers.stats.maxInFlight <= LIMIT + 1);
+  const stuck = h.workers.running()[0];
+  for (let wave = 0; wave < 10; wave++) {
+    const others = h.workers.running().filter(x => x.id !== stuck.id);
+    if (!others.length) break;
+    for (const task of others) h.workers.complete(task.id, ok());
+    await flush();
+  }
+  assert.equal(h.workers.stats.starts, 6);
+  await h.call('resume-results'); // re-observes the still-running worker
+  h.workers.complete(stuck.id, ok());
+  await flush();
+  assert.equal(h.state().batch.status, 'completed');
+});
+
+test('resume-results after a transient get() failure drains every chunk', async t => {
+  const h = harness(t);
+  await startFile(h, 6);
+  const victim = h.workers.running()[0];
+  h.workers.faults.getFail.add(victim.id);
+  await settle(h);
+  assert.equal(h.workers.stats.starts, 6, 'the queue advanced despite the failing get()');
+  assert.equal(h.state().batch.status, 'running');
+  h.workers.faults.getFail.clear();
+  await h.call('resume-results');
+  await flush();
+  const batch = h.state().batch;
+  assert.equal(batch.status, 'completed');
+  assert.deepEqual(counts(batch), { applied: 6 });
+});
+
+test('resume-results frees slots and pumps remaining pending chunks', async t => {
+  const h = harness(t);
+  await startFile(h, 6);
+  // Terminal tasks whose watchers have not fired yet: reconcile must apply them and release their slots.
+  for (const task of h.workers.running()) h.workers.complete(task.id, ok());
+  await h.call('resume-results');
+  assert.equal(h.workers.stats.starts, 6);
+  await settle(h);
+  assert.equal(h.state().batch.status, 'completed');
+});
+
+test('a throw while recording the task id does not stall or leak the slot', async t => {
+  const h = harness(t);
+  h.workers.faults.onStart = () => { h.workers.faults.onStart = null; h.failNextEmit = true; };
+  await startFile(h, 6);
+  await settle(h);
+  assert.equal(h.workers.stats.starts, 6);
+  assert.equal(h.state().batch.status, 'completed');
+  assert.ok(h.workers.stats.maxInFlight <= LIMIT);
+});
+
+test('start() rejecting (with list() also throwing) fails only that chunk and the queue keeps going', async t => {
+  const h = harness(t);
+  h.workers.faults.startThrow = { left: 1, accept: false };
+  h.workers.faults.listFail = true;
+  await startFile(h, 6);
+  await settle(h);
+  h.workers.faults.listFail = false;
+  const batch = h.state().batch;
+  assert.equal(h.workers.stats.starts, 5);
+  assert.deepEqual(counts(batch), { applied: 5, failed: 1 });
+  assert.equal(batch.status, 'partial');
+});
+
+test('start() throwing after the worker was accepted still watches that worker', async t => {
+  const h = harness(t);
+  h.workers.faults.startThrow = { left: 1, accept: true };
+  await startFile(h, 6);
+  await settle(h);
+  assert.equal(h.workers.stats.starts, 6);
+  assert.equal(h.state().batch.chunks.filter(c => c.status === 'applied').length, 6);
+});
+
+test('stale attempt 2A: resume-results applies a timeout, then the old watcher firing must not fail the retry', async t => {
+  const h = harness(t);
+  await startFile(h, 4);
+  const [first] = h.workers.running();
+  h.workers.complete(first.id, null, 'failed', 'timeout');
+  await h.call('resume-results'); // applies the timeout and queues the retry before the old watcher runs
+  await flush();
+  const chunk = h.state().batch.chunks[0];
+  assert.notEqual(chunk.status, 'failed', 'old watcher must not mark the retried chunk failed');
+  assert.equal(chunk.attempts, 1);
+  assert.equal(h.workers.stats.starts, 5, 'exactly one retry worker started');
+  await settle(h);
+  assert.equal(h.state().batch.status, 'completed');
+  assert.ok(h.workers.stats.maxInFlight <= LIMIT);
+});
+
+test('stale attempt 2B: a late success of a timed-out attempt cannot overwrite the retry or free its slot', async t => {
+  const h = harness(t);
+  h.workers.faults.holdNext = 1; // the first attempt's watcher stays parked until released
+  await startFile(h, 5);
+  const [first, second] = h.workers.running();
+  h.workers.complete(first.id, null, 'failed', 'timeout');
+  h.workers.complete(second.id, null, 'failed', 'timeout');
+  await h.call('resume-results'); // both timeouts applied: retries queued, slots reused
+  await flush();
+  const chunk0 = h.state().batch.chunks[0];
+  assert.equal(chunk0.attempts, 1);
+  assert.equal(h.workers.running().length, LIMIT);
+  assert.equal(h.workers.stats.starts, 6, 'chunk 4 and the retry of chunk 0 are running; the retry of chunk 1 waits');
+  // Late, conflicting success of the old attempt arrives through its parked watcher.
+  const old = h.workers.tasks.get(first.id);
+  old.status = 'succeeded'; old.result = ok(); delete old.error;
+  h.workers.release(first.id);
+  await flush();
+  assert.notEqual(h.state().batch.chunks[0].status, 'applied', 'late old result is ignored');
+  assert.equal(h.workers.running().length, LIMIT, 'the old attempt did not free a slot for a fifth worker');
+  assert.equal(h.workers.stats.starts, 6);
+  assert.ok(h.workers.stats.maxInFlight <= LIMIT);
+  await settle(h);
+  const batch = h.state().batch;
+  assert.equal(batch.status, 'completed');
+  assert.equal(batch.chunks[0].added, 1);
 });
