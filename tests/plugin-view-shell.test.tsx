@@ -14,10 +14,10 @@ describe("plugin view host shell", () => {
 		assert.ok(html.includes("lh-wco-gutter"));
 		assert.ok(html.includes("lh-drag"));
 		assert.ok(html.includes('aria-label="Open sidebar"'));
-		assert.ok(html.includes("font-title text-3xl tracking-tight"));
+		assert.ok(html.includes("max-w-[28rem] shrink truncate font-title text-2xl tracking-tight"));
 		assert.ok(html.includes('aria-label="Plugin settings"'));
 		assert.ok(html.includes("Loading plugin…"));
-		assert.ok(!html.includes("text-2xl"));
+		assert.ok(!html.includes("text-3xl"));
 	});
 
 	it("bounds scrolling below the top bar and keeps surface overlays outside that viewport", () => {

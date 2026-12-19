@@ -185,6 +185,28 @@ describe("explicit plugin chrome", () => {
 		} finally { await f.close(); }
 	});
 
+	it("a capped title width does not push inline plugin actions into overflow", async () => {
+		const f = await mountPluginChrome({ activate(ctx) {
+			ctx.registerAction({ id: "run", name: "Fixture action", run() {} });
+			ctx.placeAction({ id: "top", actionId: "run", location: "top-bar", sessions: ["teaching"] });
+		} }, <TopBar><h1 data-plugin-chrome-title>Long title</h1><div className="min-w-4 flex-1" aria-hidden="true" /><PluginTopBarActions context={session} /></TopBar>, {
+			prepareDom() {
+				const base = globalThis.getComputedStyle;
+				const wrapped = (element: Element) => {
+					const style = base(element);
+					return element.hasAttribute("data-plugin-chrome-title") ? { ...style, maxWidth: "120px" } : style;
+				};
+				Object.assign(globalThis, { getComputedStyle: wrapped });
+				return () => { Object.assign(globalThis, { getComputedStyle: base }); };
+			},
+		});
+		try {
+			await f.resize(400);
+			assert.ok(f.document.querySelector('[data-plugin-action="fixture/top"]'), "a long title claims only its capped width");
+			assert.equal(f.document.querySelector('[aria-label="More plugin actions"]'), null);
+		} finally { await f.close(); }
+	});
+
 	it("real provider renders only placements, counts core doors, shares busy state and overflows adaptively", async () => {
 		let context!: PluginFrontendContext, release!: () => void;
 		const runs: PluginActionContext[] = [];
