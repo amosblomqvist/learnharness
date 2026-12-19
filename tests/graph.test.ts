@@ -401,6 +401,37 @@ describe("the merger (mergeFindings)", () => {
 		assert.deepEqual(stats, { nodes: 1, chains: 0 }, "the duplicate id is skipped — first resolution stands");
 	});
 
+	it("rejects a proposition id that collides with an existing graph node id (no silent re-bind)", () => {
+		const collision = fixtureChat("Id-collision fixture", [user("u1", "collide")].flat());
+		mergeFindings(
+			collision.id,
+			{ propositions: [{ id: "seed", name: "Seed", statement: "Seed statement", aliases: [] }], chains: [] },
+			{ links: [] },
+			graphDeps,
+			sessionSource(collision.id),
+		);
+		const existingId = scopedGraph([collision.id]).nodes[0]!.id;
+		assert.throws(
+			() =>
+				mergeFindings(
+					collision.id,
+					{
+						propositions: [
+							{ id: existingId, name: "Hijack", statement: "Hijack statement", aliases: [] },
+							{ id: "p2", name: "Consequence", statement: "Consequence statement", aliases: [] },
+						],
+						chains: [{ premises: [existingId], conclusion: "p2" }],
+					},
+					{ links: [] },
+					graphDeps,
+					sessionSource(collision.id),
+				),
+			/collides with an existing graph node id/,
+		);
+		assert.equal(scopedGraph([collision.id]).nodes.length, 1, "the rejected merge appended no node");
+		assert.equal(scopedGraph([collision.id]).chains.length, 0, "the rejected merge appended no chain");
+	});
+
 	it("applies a linkTo verdict: phrasings join aliases, provenance unions, no duplicate node", () => {
 		const alphaId = scopedGraph([chat1.id]).nodes.find((n) => n.statement === "Alpha intuition")!.id;
 		const chat2 = fixtureChat("Graph fixture 2", [

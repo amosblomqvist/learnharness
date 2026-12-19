@@ -349,6 +349,21 @@ function validateSessionAnchors(value: SessionFindingsSubmit, batchIds: Readonly
 	return null;
 }
 
+/** Local proposition ids share the submission's namespace with existing
+ *  graph node ids at the merge: the merger resolves a local id through its
+ *  submission mapping BEFORE checking existing nodes, so a local id that
+ *  shadows an existing node id would silently re-bind chains meant for that
+ *  node to a newly created one. Refused at the submit seam so the extractor
+ *  retries with fresh local ids ("p1", …). */
+function validateLocalIds(value: FindingsSubmit, existingIds: ReadonlySet<string>): string | null {
+	for (const p of value.propositions) {
+		if (existingIds.has(p.id)) {
+			return `propositions: local id "${p.id}" is already an existing graph node id — use a fresh local id (e.g. "p1") for a new proposition; existing node ids may only be referenced in chains.`;
+		}
+	}
+	return null;
+}
+
 /** (chains-primary, owner 2026-09-30) the wire IS the pipeline shape
  *  now: propositions + chains, no translation — the stores keep the
  *  chains and the derived edge view is recomputed on read. The fill
@@ -514,7 +529,10 @@ function runExtractor(
 		toolDescription: "Submit the session findings.",
 		parameters: sessionFindingsSchema,
 		fill: fillFindings,
-		validate: (value) => validateSessionAnchors(value, batchIds) ?? validateFindingsChains(value, existingIds),
+		validate: (value) =>
+			validateSessionAnchors(value, batchIds) ??
+			validateLocalIds(value, existingIds) ??
+			validateFindingsChains(value, existingIds),
 		systemPrompt: EXTRACTOR_INSTRUCTIONS,
 		prompt,
 		engine,
@@ -545,7 +563,7 @@ function runNotesExtractor(
 		toolDescription: "Submit the notes findings.",
 		parameters: findingsSchema,
 		fill: fillNotesFindings,
-		validate: (value) => validateFindingsChains(value, existingIds),
+		validate: (value) => validateLocalIds(value, existingIds) ?? validateFindingsChains(value, existingIds),
 		systemPrompt: NOTES_EXTRACTOR_INSTRUCTIONS,
 		prompt,
 		engine,

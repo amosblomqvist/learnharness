@@ -2925,6 +2925,178 @@ describe("prepareStages, stageProvider readiness order, and sanitized errors (#9
 	});
 });
 
+describe("proposition ids colliding with existing graph node ids", () => {
+	function lastToolErrorText(context: { messages: ReadonlyArray<{ role: string; isError?: boolean; content?: unknown }> }): string {
+		const results = context.messages.filter((m) => m.role === "toolResult");
+		const last = results.at(-1);
+		assert.ok(last, "expected a toolResult message from the previous attempt");
+		assert.equal(last.isError, true, "expected the previous submit attempt to be rejected with isError: true");
+		const parts = Array.isArray(last.content) ? last.content : [];
+		return parts
+			.filter(
+				(p): p is { type: string; text: string } =>
+					typeof p === "object" &&
+					p !== null &&
+					(p as { type?: unknown }).type === "text" &&
+					typeof (p as { text?: unknown }).text === "string",
+			)
+			.map((p) => p.text)
+			.join("\n");
+	}
+
+	/** Seed one existing node via the real merger and return its generated id. */
+	function seedExistingNode(ledgers: ReturnType<typeof memoryLedgers>): string {
+		mergeFindings(
+			"seed_chat",
+			{
+				propositions: [
+					{ id: "p_seed", name: "Derivative", statement: "Derivatives measure rates of change.", aliases: [] },
+				],
+				chains: [],
+			},
+			{ links: [] },
+			{ chatStore, graphStore: ledgers },
+			{ foldedAt: "2026-08-01T00:00:00.000Z" },
+		);
+		const id = ledgers.readNodes()[0]!.id;
+		assert.match(id, /^n_/);
+		return id;
+	}
+
+	function collisionPayloads(existingId: string, messageIds: boolean) {
+		const props = (premiseId: string) => [
+			{
+				id: premiseId,
+				name: "Brand new idea",
+				statement: "A brand new idea distinct from the derivative.",
+				aliases: [],
+				...(messageIds ? { messageId: "a2" } : {}),
+			},
+			{
+				id: "p2",
+				name: "Chain rule",
+				statement: "The chain rule composes rates of change.",
+				aliases: [],
+				...(messageIds ? { messageId: "a1" } : {}),
+			},
+		];
+		return {
+			collide: {
+				propositions: props(existingId),
+				chains: [{ premises: [existingId], conclusion: "p2" }],
+			},
+			clean: {
+				propositions: props("p1"),
+				chains: [{ premises: ["p1"], conclusion: "p2" }],
+			},
+		};
+	}
+
+	it("session door rejects a local proposition id that shadows an existing node, merges nothing on the bad submit, and succeeds after retry with fresh ids", async () => {
+		const { chatId } = fixtureChat();
+		const ledgers = memoryLedgers();
+		const existingId = seedExistingNode(ledgers);
+		const { collide, clean } = collisionPayloads(existingId, true);
+
+		let extractorCalls = 0;
+		const extractor = fauxEngine([
+			() => {
+				extractorCalls++;
+				return fauxAssistantMessage(
+					[fauxToolCall("submit_findings", collide as unknown as ToolCall["arguments"], { id: "collide" })],
+					{ stopReason: "toolUse" },
+				);
+			},
+			(context) => {
+				extractorCalls++;
+				const errText = lastToolErrorText(context);
+				assert.match(errText, new RegExp(existingId), "rejection must name the colliding id");
+				assert.match(errText, /local id/i, "rejection must explain the local-id collision");
+				assert.match(errText, /fresh local id/i, "rejection must tell the extractor to retry with a fresh id");
+				assert.equal(getGraph(ledgers).nodes.length, 1, "the rejected submission merged no node");
+				assert.equal(ledgers.readChains().length, 0, "the rejected submission merged no chain");
+				return fauxAssistantMessage(
+					[fauxToolCall("submit_findings", clean as unknown as ToolCall["arguments"], { id: "clean" })],
+					{ stopReason: "toolUse" },
+				);
+			},
+		]);
+
+		const pipeline = createExtractionPipeline({
+			chatStore,
+			graphStore: ledgers,
+			extractor,
+			auditor: submitModel("submit_review", { links: [] }),
+		});
+		const stats = await pipeline.runExtraction(chatId);
+		assert.equal(extractorCalls, 2, "the colliding submit is rejected once and retried");
+		assert.deepEqual(stats, { nodes: 2, chains: 1 });
+
+		const graph = getGraph(ledgers);
+		assert.equal(graph.nodes.length, 3, "existing node + two fresh propositions");
+		const existing = graph.nodes.find((n) => n.id === existingId)!;
+		assert.equal(existing.name, "Derivative", "the existing node kept its identity");
+		assert.equal(existing.statement, "Derivatives measure rates of change.");
+		assert.ok(!existing.provenance.some((pt) => pt.chatId === chatId), "the existing node was untouched by the run");
+		const created = graph.nodes.find((n) => n.name === "Brand new idea")!;
+		assert.notEqual(created.id, existingId, "the new proposition got a fresh graph node id");
+		const conclusion = graph.nodes.find((n) => n.name === "Chain rule")!;
+		const storedChains = ledgers.readChains();
+		assert.equal(storedChains.length, 1);
+		assert.deepEqual(storedChains[0]!.premises, [created.id], "the chain binds to the new node, not the existing node");
+		assert.equal(storedChains[0]!.conclusion, conclusion.id);
+	});
+
+	it("notes door rejects the same collision and succeeds after retry with fresh ids", async () => {
+		const ledgers = memoryLedgers();
+		const existingId = seedExistingNode(ledgers);
+		const { collide, clean } = collisionPayloads(existingId, false);
+
+		let extractorCalls = 0;
+		const extractor = fauxEngine([
+			() => {
+				extractorCalls++;
+				return fauxAssistantMessage(
+					[fauxToolCall("submit_findings", collide as unknown as ToolCall["arguments"], { id: "notes-collide" })],
+					{ stopReason: "toolUse" },
+				);
+			},
+			(context) => {
+				extractorCalls++;
+				const errText = lastToolErrorText(context);
+				assert.match(errText, new RegExp(existingId), "rejection must name the colliding id");
+				assert.match(errText, /fresh local id/i);
+				assert.equal(getGraph(ledgers).nodes.length, 1, "the rejected submission merged no node");
+				assert.equal(ledgers.readChains().length, 0, "the rejected submission merged no chain");
+				return fauxAssistantMessage(
+					[fauxToolCall("submit_findings", clean as unknown as ToolCall["arguments"], { id: "notes-clean" })],
+					{ stopReason: "toolUse" },
+				);
+			},
+		]);
+
+		const pipeline = createExtractionPipeline({
+			chatStore,
+			graphStore: ledgers,
+			extractor,
+			auditor: submitModel("submit_review", { links: [] }),
+		});
+		const stats = await pipeline.importNotes({ filePath: "id-collision-notes.txt", text: "Derivative and chain rule notes." });
+		assert.equal(extractorCalls, 2, "the colliding submit is rejected once and retried");
+		assert.deepEqual(stats, { nodes: 2, chains: 1 });
+
+		const graph = getGraph(ledgers);
+		assert.equal(graph.nodes.length, 3, "existing node + two fresh propositions");
+		const existing = graph.nodes.find((n) => n.id === existingId)!;
+		assert.equal(existing.name, "Derivative", "the existing node kept its identity");
+		const created = graph.nodes.find((n) => n.name === "Brand new idea")!;
+		assert.notEqual(created.id, existingId);
+		const storedChains = ledgers.readChains();
+		assert.equal(storedChains.length, 1);
+		assert.deepEqual(storedChains[0]!.premises, [created.id], "the chain binds to the new node, not the existing node");
+	});
+});
+
 describe("formatExtractionError, lastError lifecycle, and 200-entry LRU (#934)", () => {
 	it("classifies errors without returning raw error messages, secrets, or stack traces", () => {
 		const secretErr = new Error("Upstream exploded: Authorization: Bearer eyJhbGciOi.secret key=sk-proj-abc123456789\n  at foo (bar.ts:1:1)");
