@@ -322,8 +322,13 @@ describe("the compaction marker", () => {
 	});
 
 	it("a marker with malformed details is not an active compaction (defensive)", () => {
-		const broken = { ...newCompactionMarker("s", { firstKeptMessageId: "m1", tokensBefore: 1, at: "t" }), details: {} };
-		assert.equal(activeCompactionOf([broken as never]), null);
+		const base = newCompactionMarker("s", { firstKeptMessageId: "m1", tokensBefore: 1, at: "t" });
+		const user = newUserMessage("hello");
+		for (const details of [{}, null, undefined, "primitive", 42, true]) {
+			const broken = { ...base, details };
+			assert.equal(activeCompactionOf([user, broken as never]), null, `activeCompactionOf ignores details=${String(details)}`);
+			assert.doesNotThrow(() => toLlmMessages([user, broken as never]), `toLlmMessages tolerates details=${String(details)}`);
+		}
 	});
 
 	it("keptIndexFor: found by id; missing → -1 (the honest-fallback signal)", () => {
