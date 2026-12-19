@@ -2055,3 +2055,47 @@ if (process.env.FLASHCARDS_BROWSER_FIXTURE) {
   const html = '<!doctype html><html><head><meta charset="utf-8"><style>' + fs.readFileSync(path.join(__dirname, '../src/styles.css'), 'utf8') + '</style></head><body><script type="module">' + source + '\nwindow.h = (' + fixture.toString() + ')(document); activate(window.h.ctx); window.h.mount();</script></body></html>';
   fs.writeFileSync(process.env.FLASHCARDS_BROWSER_FIXTURE, html);
 }
+
+test('direct import: multiple files default to One deck per file, preview lists per-file decks, folder applies to all', async () => {
+  const h = await setup();
+  const chooseImport = files => {
+    const input = h.app.querySelector('.fc-import-file-input');
+    Object.defineProperty(input, 'files', { configurable: true, value: files });
+    input.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
+  };
+  const md = (title, count, prefix) => [
+    `# ${title}`, '## Part',
+    ...Array.from({ length: count }, (_, i) => `### C${i}\n**Question:** ${prefix}Q${i}?\n**Answer:** ${prefix}A${i}.\n---`),
+  ].join('\n');
+  try {
+    chooseImport([
+      new File([md('Block 01', 45, 'x')], 'Block_01.md', { type: 'text/markdown' }),
+      new File([md('Block 02', 3, 'y')], 'Block_02.md', { type: 'text/markdown' }),
+    ]);
+    await flush();
+    let dlg = document.querySelector('[role=dialog]');
+    const select = dlg.querySelector('.fc-import-split-select');
+    assert.equal(select.value, 'files');
+    assert.ok([...select.options].some(o => o.value === 'files' && o.textContent === 'One deck per file'));
+    assert.notEqual(select.value, 'headings');
+    assert.deepEqual([...dlg.querySelectorAll('.fc-import-preview-item')].map(n => n.textContent), [
+      'Block 01 · 45 cards', 'Block 02 · 3 cards',
+    ]);
+    assert.equal(dlg.querySelector('.fc-import-deck-name-field').hidden, true);
+
+    change(dlg.querySelector('.fc-folder-input'), 'Biophysics');
+    click(h, 'Import', dlg);
+    await flush();
+    const calls = operationCalls(h, 'import-cards');
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0][1].folder, 'Biophysics');
+    assert.deepEqual(calls[0][1].decks.map(d => [d.name, d.cards.length]), [['Block 01', 45], ['Block 02', 3]]);
+
+    // A single file keeps its previous default (single deck here, not files).
+    chooseImport([new File([md('Solo', 5, 's')], 'solo.md', { type: 'text/markdown' })]);
+    await flush();
+    dlg = document.querySelector('[role=dialog]');
+    assert.equal(dlg.querySelector('.fc-import-split-select').value, 'single');
+    assert.ok(![...dlg.querySelector('.fc-import-split-select').options].some(o => o.value === 'files'));
+  } finally { h.dispose(); }
+});
