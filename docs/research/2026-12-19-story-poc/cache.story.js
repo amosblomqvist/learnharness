@@ -1,4 +1,6 @@
 // The narration. {name} marks the next word, so a picture can move when that word is spoken.
+export const title = "Why caches go stale";
+export const about = "A 92 second narrated animated story that explains what a cache is, why its data goes stale and what TTL means, using a milk stall and a warehouse on a hill. Press play, jump between eight parts, change speed, then answer one question. Looks like a vertical short video with word-by-word captions.";
 export const voice = "michael";
 export const spoken = { TTL: "T T L" };
 export const scenes = [

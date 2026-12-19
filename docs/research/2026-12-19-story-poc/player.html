@@ -1,8 +1,9 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Why caches go stale</title>
-<meta name="claude:search" content="A 92 second narrated animated story that explains what a cache is, why its data goes stale and what TTL means, using a milk stall and a warehouse on a hill. Press play, jump between eight parts, change speed, then answer one question. Looks like a vertical short video with word-by-word captions.">
+<title>/*TITLE*/</title>
+<meta name="claude:search" content="/*ABOUT*/">
 <style>
 @font-face{font-family:Geist;src:url(data:font/woff2;base64,/*FONT*/) format("woff2");font-weight:100 900}
+@font-face{font-family:Geist Mono;src:url(data:font/woff2;base64,/*MONO*/) format("woff2");font-weight:100 900}
 *{box-sizing:border-box;margin:0}
 [hidden]{display:none!important}
 html{height:100%;background:#0d1626}
@@ -31,9 +32,9 @@ button:active{transform:scale(.96)}
 #why{font-size:max(15px,calc(42*var(--u)));line-height:1.4;min-height:calc(250*var(--u));color:#d5deea}
 #check #again{align-self:start;background:#ffd45e;color:#14233a}
 .film #controls,.film #parts{display:none}.film #box2{top:calc(1530*var(--u))}
-</style>
+/*CSS*/</style>
 <body><main>
-<div id="stage"><svg viewBox="0 0 1080 1480" stroke="#14233a" stroke-width="7" stroke-linejoin="round" stroke-linecap="round" role="img" aria-label="Animated story about a milk stall">/*SVG*/</svg></div>
+<div id="stage"><svg viewBox="0 0 1080 1480" stroke="#14233a" stroke-width="7" stroke-linejoin="round" stroke-linecap="round" role="img" aria-label="/*TITLE*/">/*SVG*/</svg></div>
 <div id="parts"></div><div id="box2"><p id="caption"></p></div>
 <div id="controls"><button id="speed" aria-label="Speed">1×</button><button id="prev" aria-label="Previous part"><svg viewBox="0 0 24 24"><path d="M5 4h3v16H5zM20 4v16L9 12z"/></svg></button><button id="play" aria-label="Play"><svg class="i-play" viewBox="0 0 24 24"><path d="M7 3.5v17L21 12z"/></svg><svg class="i-pause" viewBox="0 0 24 24"><path d="M5 4h5v16H5zM14 4h5v16h-5z"/></svg></button><button id="next" aria-label="Next part"><svg viewBox="0 0 24 24"><path d="M16 4h3v16h-3zM4 4v16l11-8z"/></svg></button></div>
 <section id="check" hidden><p id="ask"></p><div id="options"></div><p id="why" aria-live="polite"></p><button id="again">Watch again</button></section>
