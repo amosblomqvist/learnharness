@@ -563,18 +563,32 @@ try {
     await click('[data-testid="selection-toolbar"] button[aria-label="Add to Notes"]');
     await saved(file, before + "\n\n" + passage); await settlePaint();
     assert.ok(await stillUp(), "appending and saving must not pull the reader to the end");
+
+    // Explicit recovery replaces the editor without hiding or reopening the panel.
+    const last = "Newest line from the other window.";
+    const external = before + "\n\n" + last;
+    fs.writeFileSync(file, external);
+    await replaceNote("Conflicting local draft");
+    await notice("This note changed outside this editor.");
+    const writesBeforeReload = writes;
+    await pressButton("Load saved note");
+    await pressButton("Replace draft with saved note");
+    await noError(); await atLatest(last);
+    assert.equal(await page.$eval(edit, node => document.activeElement === node), false);
+    assert.equal(writes, writesBeforeReload, "loading a saved revision does not write it");
+    assert.equal(fs.readFileSync(file, "utf8"), external);
     await click(close);
 
-    async function atLatest() {
-      await page.waitForFunction(selector => {
+    async function atLatest(last = "Newest saved note.") {
+      await page.waitForFunction((selector, last) => {
         const node = document.querySelector(selector);
         const box = node?.closest(".cm-scroller");
         const line = node?.querySelector(".cm-line:last-child");
-        if (!box || line?.textContent !== "Newest saved note.") return false;
+        if (!box || line?.textContent !== last) return false;
         const bounds = box.getBoundingClientRect(), tail = line.getBoundingClientRect();
         return box.scrollHeight > box.clientHeight + 500 && box.scrollHeight - box.clientHeight - box.scrollTop <= 2 &&
           tail.top >= bounds.top && tail.bottom <= bounds.bottom + 1;
-      }, {}, edit);
+      }, {}, edit, last);
     }
   }
   async function replaceNote(text) {

@@ -94,6 +94,7 @@ function mountNotes(container: HTMLElement, ui: PluginUi, note: NoteDocument, si
       if (editor) editor.update(state.text);
       else {
         editor = mountEditor(surface, ui, state.text, signal, text => note.edit(text));
+        wasVisible = false; // A replacement editor has its own scroll position.
         syncVisibility();
       }
       focusWhenReady();
