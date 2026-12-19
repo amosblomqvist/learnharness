@@ -1,4 +1,5 @@
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 
 /** Learner-source policy seam, based on lickbot's #157. The server supplies
@@ -32,12 +33,32 @@ export function fileAccessPolicy(): FileAccessPolicy {
 	return policy;
 }
 
+const LOCAL_ADMIN_HOSTS = ["localhost", "127.0.0.1", "::1", "[::1]"];
+const ADMIN_SHARE = /^\\\\([^\\]+)\\([A-Za-z])\$(?:\\([\s\S]*))?$/;
+
+/** Pure path normalizer for Windows local admin-share aliases (exported for
+ *  tests on any host). Maps `\\<local-host>\<X>$\<rest>` and its `\\?\UNC\`
+ *  spelling to `<X>:\<rest>`. Remote hosts and non-admin shares stay as-is:
+ *  `\\server\C$` names another machine's drive. */
+export function mapLocalAdminSharePath(
+	absolute: string,
+	localHosts: readonly string[] = [...LOCAL_ADMIN_HOSTS, os.hostname()],
+): string {
+	const normalized = /^\\\\\?\\unc\\/i.test(absolute) ? `\\\\${absolute.slice(8)}` : absolute;
+	const match = ADMIN_SHARE.exec(normalized);
+	if (!match) return absolute;
+	const host = match[1]!.toLowerCase().replace(/\.$/, "");
+	if (!localHosts.some((name) => name.toLowerCase().replace(/\.$/, "") === host)) return absolute;
+	return path.win32.resolve(`${match[2]!.toUpperCase()}:\\${match[3] ?? ""}`);
+}
+
 /** Comparison only: preserve the accepted #421 Windows namespace/ADS
  * semantics. The returned spelling is never used for opening a file. */
 export function comparisonPath(absolute: string): string {
 	let normalized = path.resolve(absolute);
 	if (process.platform === "win32") {
-		if (normalized.startsWith("\\\\?\\UNC\\")) normalized = `\\\\${normalized.slice(8)}`;
+		normalized = mapLocalAdminSharePath(normalized);
+		if (/^\\\\\?\\unc\\/i.test(normalized)) normalized = `\\\\${normalized.slice(8)}`;
 		else if (normalized.startsWith("\\\\?\\")) normalized = normalized.slice(4);
 		const base = path.basename(normalized);
 		const stream = base.indexOf(":");
