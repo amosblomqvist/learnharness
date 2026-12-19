@@ -11,9 +11,9 @@ export { projectNativePoseMessages } from "./antigravity-pose.ts";
 export * from "./graph.ts";
 export * from "./source-organization.ts";
 export * from "./source-deletion.ts";
-export { NotesImportError } from "../agent/subagents/extraction.ts";
+export { NotesImportError, chunkNotes } from "../agent/subagents/extraction.ts";
 export { convertPdf } from "../agent/subagents/pdf-ops.ts";
-export { joinPages } from "../agent/subagents/pdf-markdown.ts";
+export { joinPages, cleanRepeatingHeadersFooters } from "../agent/subagents/pdf-markdown.ts";
 export * from "./commit-positions.ts";
 export * from "./jobs.ts";
 export { prepareSubmissionImages, prepareSubmissionImageChannels } from "./submission-images.ts";
@@ -72,3 +72,5 @@ export { antigravityInstallationResponse } from "./antigravity.ts";
 // No import side effects; the boot sync lives in stores.ts.
 export * from "./custom-provider.ts";
 export { customProviderGet, customProviderMutation } from "./custom-provider-http.ts";
+export * from "./markitdown.ts";
+export * from "./baidu-ocr.ts";
