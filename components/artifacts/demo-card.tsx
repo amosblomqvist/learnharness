@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { DownloadIcon } from "lucide-react";
+import { ArrowUpRightIcon, DownloadIcon } from "lucide-react";
 import { Toggle } from "@/components/settings/controls";
 import { InvertDiscIcon } from "@/components/artifacts/invert-disc";
 import { ChatActionsContext } from "@/components/chat";
@@ -12,7 +12,6 @@ import { createDockablePageWidget, PageWidgetPin, useWidgetDocked, type Dockable
 import { isInteractionElementVisible } from "@/components/interaction-layers";
 import { findSurfaceBoundary } from "@/components/plugin-surface-targets";
 import type { PanelIntent } from "@/components/right-panel-layout";
-import { TranscriptChevron } from "@/components/transcript-entry";
 import { Button } from "@/components/ui/button";
 import type { ArtifactPartProps, DemoResult, PluginSurfaceTarget } from "@/src/core";
 
@@ -227,11 +226,12 @@ function DemoPresentation({ title, html, messageId, initialInverted, pageTarget,
 	return <>
 		<div hidden={!!current && !docked}>
 			<Button type="button" variant="ghost" data-testid="demo-preview"
-				className="group h-auto min-h-10 w-full min-w-0 cursor-pointer justify-between gap-3 rounded-lg border bg-card/60 px-3 py-2.5 text-left hover:bg-accent/70"
+				className="group h-auto min-h-10 w-full min-w-0 cursor-pointer rounded-lg border bg-card/60 px-3 py-2.5 text-left hover:bg-accent/70"
 				disabled={sourcePending || !panelSlot?.isConnected} aria-label={`Open ${title} in right panel`}
 				onClick={event => mountDemo(event.currentTarget)}>
-				<DemoHeading title={title} />
-				<TranscriptChevron className="text-muted-foreground group-hover:text-foreground group-focus-visible:text-foreground" />
+				<DemoHeading title={title}>
+					<ArrowUpRightIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground group-hover:text-foreground group-focus-visible:text-foreground" />
+				</DemoHeading>
 			</Button>
 			{docked && !fits && <p role="status" className="mt-1 text-xs text-muted-foreground">Widen the window to show this demo.</p>}
 		</div>
@@ -240,10 +240,13 @@ function DemoPresentation({ title, html, messageId, initialInverted, pageTarget,
 	</>;
 }
 
-function DemoHeading({ title }: { title: string }) {
-	return <span className="flex min-w-0 items-baseline gap-x-2">
+function DemoHeading({ title, children }: { title: string; children: ReactNode }) {
+	return <span className="flex w-full min-w-0 items-center justify-between gap-3">
 		<span className="shrink-0 text-xs font-medium uppercase tracking-wide text-muted-foreground">Interactive demo</span>
-		<span className="min-w-0 truncate text-xs font-medium tracking-wide text-foreground" title={title}>{title}</span>
+		<span className="flex min-w-0 items-center gap-2">
+			<span className="min-w-0 truncate text-right text-xs font-medium tracking-wide text-foreground" title={title}>{title}</span>
+			{children}
+		</span>
 	</span>;
 }
 
@@ -293,10 +296,9 @@ function DemoFrame({ title, html, dock, docked, inverted, onInvert, sourcePendin
 		<div ref={frameRef} tabIndex={-1} data-testid="demo-card" className={docked
 			? "flex min-h-0 min-w-0 flex-1 flex-col outline-none"
 			: "rounded-xl border bg-card p-4 text-card-foreground outline-none"}>
-			{!docked && <div className="flex items-center justify-between gap-2">
-				<DemoHeading title={title} />
+			{!docked && <DemoHeading title={title}>
 				<PageWidgetPin dock={dock} title={title} />
-			</div>}
+			</DemoHeading>}
 			{state.error && (
 				<DemoErrorChip
 					title={title}
