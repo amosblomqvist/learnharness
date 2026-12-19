@@ -57,6 +57,11 @@ export interface PluginTaskRecordStore {
 export interface ChatWriteOptions {
 	/** Native ACP input and settlement must commit by rename, even without a resume reference. */
 	nativeSettlement?: boolean;
+	/** A transcript edit is not new conversation activity: persist the
+	 *  messages (and all resume-reference invalidation that implies) but
+	 *  leave updatedAt untouched so sidebar order never churns. Ordinary
+	 *  writes keep bumping it. */
+	preserveUpdatedAt?: boolean;
 }
 
 export interface ChatStore {
