@@ -121,6 +121,7 @@ import { renderTranscriptFlow, type TranscriptEntry, type TranscriptEntryKind, t
 import { TranscriptNote } from "./transcript-entry";
 import { TRANSCRIPT_QUIET_ACTION_INK, TranscriptEntryActions, transcriptActionAnchor } from "./transcript-entry-actions";
 import { transcriptEntryIdentity } from "./transcript-entry-identity";
+import { useDemoTranscriptRows, useRestoredDemoPanels } from "./demo-transcript";
 import type { TranscriptEntryDescriptor, TranscriptPluginActionScope } from "./transcript-plugin-entry-actions";
 import { readingThinkingEntry } from "./thinking-block";
 import { PhaseChip, PhaseDivider } from "@/components/phase-divider";
@@ -317,7 +318,7 @@ export function Chat({
 	// (core/view.ts projectView); sends are ONE explicit input event each
 	// ({chatId, input} — the stash indirection died with the SDK), and the
 	// turn stream is the VERBATIM AgentEvent passthrough the server emits.
-	const { canonicalMessages, reconciliation, reconcile, pluginQuestionAvailability, pluginQuestionDraft, pluginProblemAvailability, pluginProblemDraft, dismissPluginQuestion, readRecord, readStats, messages, activeMarkdownPartId, nativeMessages, hasConfirmedConversation, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, questionDraft, questionImageDraft, saveQuestionDraft, status, evaluating, error, stop, clearError, resumeStream, setReattachSettled } =
+	const { canonicalMessages, reconciliation, reconcile, pluginQuestionAvailability, pluginQuestionDraft, pluginProblemAvailability, pluginProblemDraft, dismissPluginQuestion, readRecord, readStats, messages, replayDemoIds, activeMarkdownPartId, nativeMessages, hasConfirmedConversation, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, questionDraft, questionImageDraft, saveQuestionDraft, status, evaluating, error, stop, clearError, resumeStream, setReattachSettled } =
 		useChatSession({ chatId, initialMessages, initialError, initiallyInFlight, selectedModel });
 
 	const controller = useOptionalInteractionLayers();
@@ -328,6 +329,7 @@ export function Chat({
 	const panelContextReader = useRef<(() => Extract<PluginPageActionContext, { surface: "session" }> | undefined) | undefined>(undefined);
 	const surfaceTarget = usePageSurfaceBoundary({ active: pathname === `/chat/${encodeURIComponent(chatId)}`, viewKey: chatId, bodyRef: sessionFindScopeRef, frameRef: pageFrameRef, panelRef: rightPanelRef,
 		panelView: ["session", chatId], readSessionPanel: () => panelContextReader.current?.() });
+	const { rows: transcriptRows, reportDemoOpen } = useDemoTranscriptRows(messages, replayDemoIds, surfaceTarget);
 	const { manager: pluginManager, snapshot: pluginSnapshot } = usePlugins();
 	const [, submissionChanged] = useState(0);
 	const [preparationError, setPreparationError] = useState<string>();
@@ -386,6 +388,8 @@ export function Chat({
 	// the composer, shows the pre-first-chunk shimmer, and drives the 1500ms
 	// record poll that adopts at settle if the stream can't attach.
 	const [turnInFlight, setTurnInFlight] = useState(initiallyInFlight ?? false);
+	const restoredDemos = useRestoredDemoPanels(canonicalMessages, nativeMessages,
+		!turnInFlight && status === "ready" && reconciliation === "ready", surfaceTarget);
 
 	// Session title: click-to-rename (owner, 2026-09-17). Clicking the header
 	// title opens edit mode with everything selected — typing replaces, arrows
@@ -2007,7 +2011,8 @@ export function Chat({
 		return entries;
 	};
 
-	const renderTranscriptMessage = (m: LhViewMessage, mi: number): TranscriptGroup => {
+	const renderTranscriptMessage = (m: LhViewMessage, index?: number): TranscriptGroup => {
+		const mi = index ?? -1;
 		const key = transcriptIds.group(m, mi);
 		const older = mi < newestTurnFrom ? "" : undefined;
 		if (m.role !== "user") {
@@ -2024,11 +2029,13 @@ export function Chat({
 			};
 		}
 		const single = (kind: TranscriptEntryKind, node: ReactNode, actionKind: PluginTranscriptEntry["kind"], author?: PluginTranscriptEntry["author"]): TranscriptGroup => ({
-			key, entries: [{ key, kind, node, rail: true, descriptor: describeEntry(m, actionKind, "row", false, author) }],
+			key, entries: [{ key, kind, node, rail: true, descriptor: index === undefined ? undefined : describeEntry(m, actionKind, "row", false, author) }],
 		});
 		if (isSubagentSteer(m)) {
 			const result = m.parts.find(part => part.type === "data-subagent-artifact")?.data as { kind?: string } | undefined;
-			return single(result?.kind === "demo" || result?.kind === "visual" ? "block" : "work", <SubagentSteerCard message={m} pageTarget={surfaceTarget} />, result ? "artifact" : "notice");
+			return single(result?.kind === "demo" || result?.kind === "visual" ? "block" : "work",
+				<SubagentSteerCard message={m} pageTarget={surfaceTarget} demoSourcePending={index === undefined}
+					restoreDemo={restoredDemos.has(m.id)} onDemoOpen={reportDemoOpen} />, result ? "artifact" : "notice");
 		}
 		if (m.parts.some(part => part.type === "data-probe-handoff")) return single("cut", <PhaseDivider phase="plan" />, "notice");
 		// User-role system markers are not learner prose or empty bubbles.
@@ -2259,7 +2266,7 @@ export function Chat({
 					<TranscriptElementReporter onElement={setTranscriptElement} />
 					<ConversationContent className="min-h-full gap-0 p-0" style={dockExitFloor ? { minHeight: `max(100%, ${dockExitFloor}px)` } : undefined}>
 						<div ref={transcriptColumnRef} data-session-find-root="" className={`${COLUMN} lh-transcript-flow flex ${dockExitFloor ? "flex-none" : "flex-1"} flex-col pt-4`}>
-							{renderTranscriptFlow([...messages.map(renderTranscriptMessage), { key: "session-tail:", entries: transcriptTail }], transcriptPluginActions)}
+							{renderTranscriptFlow([...transcriptRows.map(({ message, index }) => renderTranscriptMessage(message, index)), { key: "session-tail:", entries: transcriptTail }], transcriptPluginActions)}
 						</div>
 
 						{/* The dock's reserved tail (DockOverlay reports its height):

@@ -171,14 +171,16 @@ export function createDockablePageWidget({ boundary, target, original, signal, o
 		subscribeCapacity: panel.subscribe,
 		available: () => live() && panel.canPresentPin(boundary.signal),
 		pin: () => transition(true),
-		/** Open a live-only widget straight into the panel, or select its tab
-		 * if already mounted. There is no inline instance to move on first Open. */
+		/** Open straight into the panel, or select the tab if already mounted.
+		 * There is no inline instance to move on first Open. */
 		openPanel() {
 			if (!live() || controller.getActiveModal()) return false;
 			if (!entry) {
 				const fresh = mountInPanel();
 				if (!fresh) return false;
-				panel.add(fresh);
+				const intent = memory?.pinned();
+				if (intent) panel.attachRemembered(fresh, intent, true);
+				else panel.add(fresh);
 				emit();
 			}
 			panel.revealEntry(id);

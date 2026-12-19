@@ -249,6 +249,8 @@ function activeMarkdownPartId(message: LhMessage | undefined, view: readonly LhV
 export interface SessionState {
 	pluginProblemAvailability?: PluginProblemAvailability;
 	messages: LhViewMessage[];
+	/** Inline widget owners may bridge this connection's replay gap. Never transcript data. */
+	replayDemoIds: readonly string[];
 	/** Client-only presentation: the active Markdown part, distinct from turn/tool liveness. */
 	activeMarkdownPartId: string | undefined;
 	nativeMessages: LhMessage[];
@@ -367,10 +369,7 @@ export class SessionModel {
 	readyRef = true;
 
 	private history?: { base: LhMessage[]; tail: LhMessage[]; messages: LhMessage[] };
-	// Rendering only: a connection replay clears the provisional tail before
-	// the same demo marker can arrive again. Keep its card/iframe owner alive
-	// during that gap, never reinsert provisional artifacts into native history.
-	private replayDemoPreviews = new Map<string, LhMessage>();
+	private replayDemos?: { owner: AbortController; ids: readonly string[] };
 
 	constructor(opts: SessionModelOptions) {
 		this.chatId = opts.chatId;
@@ -419,12 +418,13 @@ export class SessionModel {
 			!this.incompleteUsageIds.has(latest.id) && (!live || latest.id === this.liveFailureId)
 				? { message: latest.errorMessage ?? "An error occurred." }
 				: null;
-		const view = projectView(this.replayDemoPreviews.size ? [...messages, ...this.replayDemoPreviews.values()] : messages, live);
+		const view = projectView(messages, live);
 		bindStoredReadContents(view, this.base);
 		const activeMessage = live && this.streamingMessageId !== null
 			? this.tail.findLast(m => m.id === this.streamingMessageId) : undefined;
 		return {
 			messages: view,
+			replayDemoIds: this.replayDemos?.owner === this.consumeAbort ? this.replayDemos.ids : [],
 			activeMarkdownPartId: activeMarkdownPartId(activeMessage, view),
 			nativeMessages: messages,
 			canonicalMessages: this.base,
@@ -686,7 +686,6 @@ export class SessionModel {
 					// adding it to the tail would duplicate it until the next sync.
 					if (this.base.some((m) => m.id === mid)) return false;
 					this.mutate(() => {
-						this.replayDemoPreviews.delete(mid);
 						const idx = this.tail.findIndex((m) => m.id === mid);
 						const update = copyImmutableData(message);
 						if (idx !== -1 && agent.type === "message_end") continueTranscriptSource(this.tail[idx]!, update);
@@ -813,8 +812,13 @@ export class SessionModel {
 				if (sawDone) {
 					// Do not expose live annotations as canonical editor authority.
 					await this.reconcile();
-					if (this.consumeAbort === controller && this.statusValue !== "error") this.setStatus("ready");
-					if (this.consumeAbort === controller && this.reconciliationValue === "ready") this.onReattachSettled?.();
+					if (this.consumeAbort === controller) {
+						const retiredReplay = this.replayDemos !== undefined;
+						this.replayDemos = undefined;
+						if (this.statusValue !== "error") this.setStatus("ready");
+						else if (retiredReplay) this.onChange?.();
+						if (this.reconciliationValue === "ready") this.onReattachSettled?.();
+					}
 				}
 			}
 		}
@@ -837,8 +841,11 @@ export class SessionModel {
 	}
 
 	private resetTailForReplay(): void {
-		for (const message of this.tail) if (isPlayableDemoSteer(message)) this.replayDemoPreviews.set(message.id, message);
-		if (this.replayDemoPreviews.size) for (const { id } of this.base) this.replayDemoPreviews.delete(id);
+		const owner = this.consumeAbort;
+		const candidates = this.tail.filter(isPlayableDemoSteer);
+		const saved = candidates.length ? new Set(this.base.map(message => message.id)) : undefined;
+		const ids = candidates.filter(message => !saved?.has(message.id)).map(message => message.id);
+		this.replayDemos = owner && ids.length ? { owner, ids } : undefined;
 		this.incompleteUsageIds.clear();
 		this.tail = [];
 		this.streamingMessageId = null;
@@ -866,6 +873,7 @@ export class SessionModel {
 		const controller = new AbortController();
 		this.consumeAbort = controller;
 		this.latestRequest = controller;
+		this.replayDemos = undefined;
 		// REPLAY ONTO A CLEAN SLATE (owner, optimistic round 3, 2026-10-02):
 		// the reattach stream replays the turn from its FIRST event — an
 		// aborted earlier attempt (React StrictMode's simulated remount)
@@ -902,6 +910,7 @@ export class SessionModel {
 			// A failed record read can leave the optimistic answer in the tail.
 			// Restore its Submit affordance; the next attempt reconciles first.
 			this.mutate(() => {
+				this.replayDemos = undefined;
 				this.tail = this.tail.filter(m => !this.unconfirmedAnswers.has(m.id));
 				this.unconfirmedAnswers.clear();
 			});
@@ -1220,6 +1229,7 @@ export class SessionModel {
 		this.invalidateCanonicalReads();
 		this.consumeAbort?.abort();
 		this.consumeAbort = null;
+		this.replayDemos = undefined;
 		this.streamingIds = new Set();
 		this.streamingMessageId = null;
 		this.executions = new Map();
@@ -1277,7 +1287,7 @@ export class SessionModel {
 			for (const key of this.pluginQuestionDrafts.keys()) if (!pluginKeys.has(key)) this.pluginQuestionDrafts.delete(key);
 			if (preparingReplay) this.resetTailForReplay();
 			else {
-				this.replayDemoPreviews.clear();
+				this.replayDemos = undefined;
 				this.incompleteUsageIds.clear();
 				this.tail = [];
 				this.streamingMessageId = null; // the tail (and its slot) is gone
@@ -1308,7 +1318,6 @@ export class SessionModel {
 			this.base = record;
 			if (updateAvailability) { this.pluginQuestionAvailability = availability; this.pluginProblemAvailability = problemAvailability; }
 			this.tail = this.tail.filter((m) => !(typeof m.id === "string" && recordIds.has(m.id)) && !absorbed(m, record));
-			for (const id of this.replayDemoPreviews.keys()) if (recordIds.has(id)) this.replayDemoPreviews.delete(id);
 			// Append-only refreshes can precede a live question's durable pose.
 			this.forgetResolvedDrafts(record, pendingQuestionOf(this.nativeHistory())?.key);
 		});

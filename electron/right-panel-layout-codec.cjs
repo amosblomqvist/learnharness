@@ -29,6 +29,7 @@ function parseIdentity(value, version) {
 	const [kind, plugin, id] = value;
 	if ((kind === "plugin" || (version === 2 && kind === "plugin-window")) && value.length === 3 && isPluginId(plugin) && isRegistrationId(id)) return Object.freeze([kind, plugin, id]);
 	if ((kind === "native-side-question" || (version === 2 && kind === "native-plan")) && value.length === 1) return Object.freeze([kind]);
+	if (version === 2 && kind === "native-demo" && value.length === 2 && isNativeId(plugin)) return Object.freeze([kind, plugin]);
 }
 
 function parseFrame(value) {
@@ -44,7 +45,7 @@ function parseIntent(value, key, version, floating = false) {
 	if (!id) return;
 	const kind = id[0];
 	if (floating && kind !== "plugin-window" && kind !== "native-side-question") return;
-	if ((kind === "native-side-question" || kind === "native-plan") && key[0] !== "session") return;
+	if ((kind === "native-side-question" || kind === "native-plan" || kind === "native-demo") && key[0] !== "session") return;
 	const frame = value.frame === undefined ? undefined : parseFrame(value.frame);
 	if (value.frame !== undefined && (!frame || (kind !== "plugin-window" && !(floating && kind === "native-side-question")))) return;
 	if (kind !== "native-side-question") return value.nativeThread === undefined ? Object.freeze({ id, ...(frame && { frame }) }) : undefined;
@@ -99,8 +100,8 @@ function savedView(key, layout) {
 	return { key, layout, raw, size: bytes(raw) };
 }
 function emptyLayout(layout) { return !layout.entries.length && !layout.floating?.length && layout.width === undefined; }
-function hasPageWindows(layout) {
-	return !!layout.floating?.length || layout.entries.some(({ id }) => id[0] === "plugin-window" || id[0] === "native-plan");
+function needsV2(layout) {
+	return !!layout.floating?.length || layout.entries.some(({ id }) => id[0] === "plugin-window" || id[0] === "native-plan" || id[0] === "native-demo");
 }
 function totalBytes(views) {
 	let size = PREFIX.length + SUFFIX.length + Math.max(0, views.size - 1);
@@ -109,7 +110,7 @@ function totalBytes(views) {
 }
 function writeViews(views) {
 	const saved = [...views.values()];
-	return (saved.some(view => hasPageWindows(view.layout)) ? PAGE_WINDOWS_PREFIX : PREFIX) + saved.map(view => view.raw).join(",") + SUFFIX;
+	return (saved.some(view => needsV2(view.layout)) ? PAGE_WINDOWS_PREFIX : PREFIX) + saved.map(view => view.raw).join(",") + SUFFIX;
 }
 
 /** A malformed or unknown-version preference is rejected in its entirety. */

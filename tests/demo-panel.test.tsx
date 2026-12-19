@@ -8,6 +8,8 @@ import { findCurrentSurfaceBoundary } from "../components/plugin-surface-targets
 import { SurfaceRegion, usePageSurfaceBoundary } from "../components/plugin-surfaces";
 import { RightPanelRegion, RightPanelRevealButton } from "../components/right-panel";
 import { SessionModel } from "../components/session-core";
+import { useDemoTranscriptRows, useRestoredDemoPanels } from "../components/demo-transcript";
+import { rightPanelLayouts } from "../components/right-panel-layout";
 import { transcriptEntryIdentity } from "../components/transcript-entry-identity";
 import { renderTranscriptFlow } from "../components/transcript-flow";
 import { buildSubagentSteer, setSteerUiInverted } from "../src/core/contracts";
@@ -24,12 +26,16 @@ function Session({ id = "first", count = 2, model, withPanel = true }: { id?: st
 	const body = useRef<HTMLDivElement>(null), frame = useRef<HTMLDivElement>(null), region = useRef<HTMLElement>(null);
 	const target = usePageSurfaceBoundary({ active: true, viewKey: id, panelView: ["session", id], bodyRef: body, frameRef: frame, panelRef: region });
 	const state = model?.getState();
-	const keys = transcriptEntryIdentity(state?.canonicalMessages ?? record);
+	const canonical = state?.canonicalMessages ?? record.slice(0, count);
+	const keys = transcriptEntryIdentity(canonical);
+	const { rows, reportDemoOpen } = useDemoTranscriptRows(state?.messages ?? messages.slice(0, count), state?.replayDemoIds ?? [], target);
+	const restored = useRestoredDemoPanels(canonical, state?.nativeMessages ?? canonical, !state || state.status === "ready" && state.reconciliation === "ready", target);
 	return <div ref={frame} data-page-frame=""><div><RightPanelRevealButton target={target} />
 		<div ref={body} data-page-main-body="" data-testid="transcript">
-			{renderTranscriptFlow((state?.messages ?? messages).slice(0, count).map((message, index) => {
-				const key = keys.group(message, index);
-				return { key, entries: [{ key, kind: "block", rail: true, node: <SubagentSteerCard message={message} pageTarget={target} /> }] };
+			{renderTranscriptFlow(rows.map(({ message, index }) => {
+				const key = keys.group(message, index ?? -1);
+				return { key, entries: [{ key, kind: "block", rail: true, node: <SubagentSteerCard message={message} pageTarget={target}
+					demoSourcePending={index === undefined} restoreDemo={restored.has(message.id)} onDemoOpen={reportDemoOpen} /> }] };
 			}))}
 			<SurfaceRegion target={target} />
 		</div>
@@ -59,8 +65,10 @@ it("opens demos lazily in separate tabs and moves the same iframe to and from th
 		assert.match(oscillator.getAttribute("srcdoc")!, /demo-resize.*\n[\s\S]*demo-error/);
 		assert.equal(oscillator.getAttribute("scrolling"), "auto");
 		assert.ok(!oscillator.style.filter, "inversion off by default");
-		assert.ok(document.querySelector('[data-right-panel] [data-testid="demo-download"]'));
-		assert.ok(document.querySelector('[data-right-panel] [data-testid="toggle-invert-demo-brightness"]'));
+		const footer = oscillator.nextElementSibling;
+		assert.ok(footer && footer.matches('[data-testid="demo-actions"]'));
+		assert.ok(footer.querySelector('[data-testid="demo-download"]'));
+		assert.ok(footer.querySelector('[data-testid="toggle-invert-demo-brightness"]'));
 		assert.ok(visible(button(open("Oscillator"))));
 		await render(<Session />);
 		assert.deepEqual(frames(), [oscillator], "delivery doesn't open or change tabs");
@@ -90,13 +98,64 @@ it("opens demos lazily in separate tabs and moves the same iframe to and from th
 		await click(button(close("Oscillator")));
 		assert.ok(!oscillator.isConnected);
 		assert.deepEqual(frames(), [interference]);
-		assert.equal(panel.getLayout().entries.length, 0, "demo openings are not saved layout intents");
+		assert.deepEqual(panel.getLayout().entries, [{ id: ["native-demo", second.id] }], "Close forgets only its own tab");
 		await click(button(open("Oscillator")));
 		assert.equal(frames().length, 2);
 		assert.notEqual(frames()[1], oscillator, "Close ends the live instance");
 		await render(<Session id="other" />);
 		assert.equal(document.querySelectorAll("iframe").length, 0, "no demo crosses the exact session boundary");
 		assert.equal(findCurrentSurfaceBoundary(document)?.rightPanel?.getSnapshot().entries.length, 0);
+	} finally { await fixture.close(); }
+});
+
+it("restores the same ordered tabs and selection on return, but not a live iframe or hidden panel visibility", async () => {
+	const fixture = await mountPluginChrome({ activate() {} }, <Session />);
+	try {
+		const { document, click, render } = fixture;
+		const button = (selector: string) => document.querySelector<HTMLElement>(selector)!;
+		await click(button(open("Oscillator")));
+		const firstInstance = document.querySelector(panelIframe)!;
+		await click(button(open("Interference")));
+		await click(button(open("Oscillator")));
+		await click(button('[aria-label="Hide right panel"]'));
+		await render(<Session id="other" />);
+		assert.equal(document.querySelector(panelIframe), null);
+		assert.equal(firstInstance.isConnected, false);
+		await render(<Session />);
+		const panel = findCurrentSurfaceBoundary(document)?.rightPanel;
+		assert.ok(panel);
+		assert.equal(panel.getSnapshot().visible, false, "the restored panel remains hidden");
+		const entries = panel.getSnapshot().entries;
+		assert.deepEqual(entries.map(entry => entry.title), ["Oscillator", "Interference"]);
+		assert.equal(panel.getSnapshot().active, entries[0]!.id);
+		assert.ok(document.querySelector(panelIframe) !== firstInstance);
+		await click(button('[aria-label="Show right panel"]'));
+		assert.equal(panel.getSnapshot().visible, true);
+
+		await render(<Session id="other" />);
+		await render(<Session count={1} />);
+		assert.equal(document.querySelectorAll(panelIframe).length, 1);
+		assert.deepEqual(rightPanelLayouts(document).get(["session", "first"]).entries, [{ id: ["native-demo", first.id] }], "definitively deleted demo intent is removed");
+		await click(button('[aria-label="Show Oscillator inline"]'));
+		assert.ok(document.querySelector(inlineIframe));
+		await render(<Session id="other" />);
+		await render(<Session count={1} />);
+		assert.equal(document.querySelector('iframe'), null, "a demo left inline is not started on return");
+		assert.ok(visible(button(open("Oscillator"))));
+	} finally { await fixture.close(); }
+});
+
+it("does not restore a saved tab from a provisional demo", async () => {
+	const model = new SessionModel({ chatId: "first", initialMessages: [] });
+	const fixture = await mountPluginChrome({ activate() {} }, <Session id="other" />);
+	try {
+		const { document, render } = fixture;
+		const intent = { id: ["native-demo", first.id] } as const;
+		rightPanelLayouts(document).update(["session", "first"], old => ({ ...old, entries: [intent], recent: [intent.id], active: intent.id, visible: true }));
+		model.applyWireEvent({ type: "message_start", message: first });
+		await render(<Session model={model} />);
+		assert.ok(document.querySelector(open("Oscillator")), "the actual provisional card can still be opened manually");
+		assert.equal(document.querySelector(panelIframe), null);
 	} finally { await fixture.close(); }
 });
 
@@ -160,25 +219,62 @@ for (const prefetch of ["skipped", "missing steer", "HTTP failure"] as const) {
 			const connection = model.resumeStream(prefetch !== "skipped");
 			await attaching.promise;
 			assert.equal(model.getState().nativeMessages.length, 0, "the replay starts with clean native state");
+			assert.equal(model.getState().messages.length, 0, "the render anchor is not a projected transcript message");
 			await refresh();
-			assert.equal(document.querySelector(panelIframe), iframe, "no new stream event has arrived yet");
+			assert.ok(document.querySelector(panelIframe) === iframe, "no new stream event has arrived yet");
+			assert.equal(document.querySelector<HTMLButtonElement>(open("Oscillator"))?.disabled, true, "no opening without a live source");
 			observeReplay = true;
 			const encoder = new TextEncoder();
 			stream.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
 			await replayed.promise;
 			await refresh();
-			assert.equal(document.querySelector(panelIframe), iframe);
+			assert.ok(document.querySelector(panelIframe) === iframe);
 			assert.equal(document.querySelectorAll(open("Oscillator")).length, 1, "replay takes over the same card");
+			assert.equal(document.querySelector<HTMLButtonElement>(open("Oscillator"))?.disabled, false);
 			settled = true;
 			stream.enqueue(encoder.encode("data: [DONE]\n\n"));
 			stream.close();
 			await connection;
 			assert.equal(model.getState().canonicalMessages[0]?.id, first.id);
 			await refresh();
-			assert.equal(document.querySelector(panelIframe), iframe, "adopting the same steer preserves the tab's live iframe");
+			assert.ok(document.querySelector(panelIframe) === iframe, "adopting the same steer preserves the tab's live iframe");
 			model.setMessages([]);
 			await refresh();
 			assert.equal(document.querySelector(panelIframe), null, "a definitive removal retires the rendered demo");
 		} finally { model.stop(); await fixture.close(); }
+	});
+}
+
+for (const end of ["stream failure", "stop", "unconfirmed terminal", "close tab"] as const) {
+	it(`an unmatched replay demo retires on ${end}`, { timeout: 5000 }, async () => {
+		const waiting = Promise.withResolvers<Response>();
+		const model = new SessionModel({ chatId: "first", initialMessages: [], fetch: async url => String(url).endsWith("/stream")
+			? waiting.promise : new Response("Offline", { status: 503 }) });
+		model.applyWireEvent({ type: "message_start", message: first });
+		const tree = () => <Session model={model} />;
+		const fixture = await mountPluginChrome({ activate() {} }, tree());
+		try {
+			const { document, click, render } = fixture;
+			await click(document.querySelector<HTMLButtonElement>(open("Oscillator"))!);
+			const iframe = document.querySelector(panelIframe);
+			assert.ok(iframe);
+			const connection = model.resumeStream(false);
+			await render(tree());
+			assert.ok(document.querySelector(panelIframe) === iframe);
+			if (end === "close tab") await click(document.querySelector<HTMLButtonElement>(close("Oscillator"))!);
+			else {
+				if (end === "stop") model.stop();
+				waiting.resolve(end === "unconfirmed terminal" ? new Response("data: [DONE]\n\n") : new Response("Offline", { status: 503 }));
+				await connection;
+				assert.equal(model.getState().replayDemoIds.length, 0);
+			}
+			await render(tree());
+			assert.equal(document.querySelector(open("Oscillator")), null, "the learner can't reopen a source-less widget");
+			assert.equal(iframe.isConnected, false);
+		} finally {
+			model.stop();
+			waiting.resolve(new Response("Offline", { status: 503 }));
+			await fixture.close();
+		}
 	});
 }

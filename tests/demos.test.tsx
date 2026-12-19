@@ -360,8 +360,8 @@ describe("steer card rendering (the delivered artifact)", () => {
 			{ title: "Damped oscillator", html: DEMO_HTML, tested: true, notes: "Verification notes for teacher" },
 		);
 		const html = renderToStaticMarkup(<SubagentSteerCard message={projectNative([steer])[0]!} />);
-		assert.match(html, /data-testid="demo-preview"/);
-		assert.match(html, /aria-label="Open Damped oscillator in right panel"/);
+		assert.match(html, /<button[^>]*data-testid="demo-preview"[^>]*aria-label="Open Damped oscillator in right panel"/);
+		assert.match(html, /Interactive demo<\/span><span[^>]*>Damped oscillator<\/span>/);
 		assert.doesNotMatch(html, /<iframe|demo-resize|Verification notes for teacher|do NOT wait/);
 	});
 
