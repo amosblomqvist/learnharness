@@ -15,8 +15,20 @@ const el = (tag, className, text) => {
 const message = error => error instanceof Error ? error.message : String(error);
 const generationSummary = (source, tokens) => `${source} (approximately ${tokens.toLocaleString()} input tokens)`;
 const trashIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/></svg>';
+const MAX_BATCH_FILES = 20;
+const BUSY_CONVERSION_PATTERN = /Document conversion is busy/i;
+const BUSY_RETRY_DELAYS_MS = [250, 750];
+const isFileBatch = batch => batch?.kind === 'file' || batch?.kind === 'files';
 const deletionBlocked = 'Wait for generation to finish or cancel it before deleting content.';
 const activeBatch = batch => batch && ['running', 'pending', 'queued', 'cancelling'].includes(batch.status);
+function waitAbortable(ms, signal) {
+  if (signal.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'));
+  return new Promise((resolve, reject) => {
+    const onAbort = () => { clearTimeout(timer); reject(new DOMException('Aborted', 'AbortError')); };
+    const timer = setTimeout(() => { signal.removeEventListener('abort', onAbort); resolve(); }, ms);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
 function lifetime(...parents) {
   const controller = new AbortController();
   const abort = () => controller.abort();
@@ -127,7 +139,7 @@ export function activate(ctx) {
       root.append(el('h2', 'fc-dialog-heading', title)); container.append(root);
       const actions = el('div', 'fc-actions');
       const run = action => async () => { try { await action(); } catch (cause) { if (!scope.signal.aborted) error.textContent = message(cause); } };
-      build({ root, actions, signal: scope.signal, run, close: () => handle?.dispose() });
+      build({ root, actions, signal: scope.signal, run, close: () => handle?.dispose(), clearError: () => { error.textContent = ''; } });
       root.append(error, actions); button(actions, closeLabel, () => handle?.dispose(), scope.signal, { variant: 'ghost' });
       return () => { scope.abort(); root.remove(); };
     } }, { signal: parentSignal });
@@ -158,6 +170,131 @@ export function activate(ctx) {
       }), ds, { variant: 'default' });
     });
   }
+  function confirmMultiFileGeneration(preflight, { files = [], failedConversions = [], signal, onStarted, allowFolder = true, removable = false }) {
+    dialog('Generate flashcards', signal, ({ root, actions, signal: ds, run, close }) => {
+      let current = preflight;
+      let requestId = uuid();
+      let reloading = false;
+      let seq = 0;
+      let workingFiles = [...files];
+      const fileNoticesByName = new Map();
+      for (const item of workingFiles) {
+        if (item.notices?.length && !fileNoticesByName.has(item.name)) {
+          fileNoticesByName.set(item.name, item.notices);
+        }
+      }
+
+      const summaryFor = pf => {
+        const count = pf.files?.length ?? 0;
+        return generationSummary(`${count} ${count === 1 ? 'file' : 'files'}`, pf.estimatedTokens ?? 0);
+      };
+      const summary = el('p', 'fc-muted', summaryFor(current));
+      root.append(summary);
+
+      const fileList = el('div', 'fc-batch-file-list');
+      let listScope = lifetime(ds);
+      root.append(fileList);
+
+      const folderInput = allowFolder ? folderField(root, '', 'Folder (optional)') : null;
+      const rePreflightError = el('p', 'fc-error');
+      root.append(rePreflightError);
+
+      const startButton = button(actions, 'Start', run(async () => {
+        if (reloading || !current.id) return;
+        const folder = folderInput ? normalizeFolder(folderInput.value) : undefined;
+        const state = await ctx.call('start-generation', { preflightId: current.id, requestId, ...(folder ? { folder } : {}) });
+        if (ds.aborted) return;
+        publish(state); close(); onStarted?.(state);
+      }), ds, { variant: 'default' });
+
+      function renderFileList() {
+        listScope.abort();
+        listScope = lifetime(ds);
+        fileList.replaceChildren();
+        const ls = listScope.signal;
+        const readyFiles = current.files ?? [];
+        for (const file of readyFiles) {
+          const row = el('div', 'fc-batch-file-row');
+          const info = el('div', 'fc-batch-file-info');
+          info.append(
+            el('span', 'fc-file-name', file.name),
+            el('span', 'fc-muted', `${file.chunkCount} ${file.chunkCount === 1 ? 'chunk' : 'chunks'} · ~${Number(file.estimatedTokens || 0).toLocaleString()} tokens`),
+          );
+          const fileNotices = fileNoticesByName.get(file.name) ?? [];
+          for (const notice of fileNotices) {
+            info.append(el('p', 'fc-muted fc-batch-file-notice', notice));
+          }
+          row.append(info);
+          if (removable) {
+            button(row, 'Remove', () => {
+              void removeFile(file);
+            }, ls, { variant: 'ghost', disabled: reloading || readyFiles.length <= 1, title: `Remove ${file.name}` });
+          }
+          fileList.append(row);
+        }
+        for (const item of current.existingFiles ?? []) {
+          const row = el('div', 'fc-batch-file-row fc-batch-file-skipped');
+          const info = el('div', 'fc-batch-file-info');
+          info.append(el('span', 'fc-file-name', item.name), el('span', 'fc-muted', 'Already in library (skipped)'));
+          row.append(info);
+          fileList.append(row);
+        }
+        for (const item of current.skippedDuplicates ?? []) {
+          const row = el('div', 'fc-batch-file-row fc-batch-file-skipped');
+          const info = el('div', 'fc-batch-file-info');
+          info.append(el('span', 'fc-file-name', item.name), el('span', 'fc-muted', 'Duplicate in selection (skipped)'));
+          row.append(info);
+          fileList.append(row);
+        }
+        for (const item of failedConversions) {
+          const row = el('div', 'fc-batch-file-row fc-batch-file-failed');
+          const info = el('div', 'fc-batch-file-info');
+          info.append(el('span', 'fc-file-name', item.name), el('span', 'fc-error', item.error));
+          row.append(info);
+          fileList.append(row);
+        }
+      }
+
+      function updateUI() {
+        summary.textContent = summaryFor(current);
+        renderFileList();
+        startButton.update({ disabled: reloading || !current.id });
+      }
+
+      async function removeFile(removedFile) {
+        const ticket = ++seq;
+        const isCurrent = () => !ds.aborted && ticket === seq;
+        reloading = true;
+        rePreflightError.textContent = '';
+        updateUI();
+        try {
+          const match = workingFiles.find(f => f.name === removedFile.name);
+          const nextFiles = match
+            ? workingFiles.filter(f => !(f.name === match.name && f.markdown === match.markdown))
+            : workingFiles.filter(f => f.name !== removedFile.name);
+          const next = await ctx.call('preflight-files', {
+            files: nextFiles.map(({ name, markdown }) => ({ name, markdown })),
+          });
+          if (!isCurrent()) return;
+          workingFiles = nextFiles;
+          current = next;
+          requestId = uuid();
+          if (current.kind === 'files' && !current.id) {
+            rePreflightError.textContent = 'All remaining files are already in your library.';
+          }
+        } catch (cause) {
+          if (isCurrent()) rePreflightError.textContent = message(cause);
+        } finally {
+          if (isCurrent()) {
+            reloading = false;
+            updateUI();
+          }
+        }
+      }
+
+      updateUI();
+    });
+  }
   function cueFields(root, cue = {}) {
     return {
       question: field(root, 'Question (Markdown)', cue.question, 'textarea'),
@@ -165,18 +302,67 @@ export function activate(ctx) {
     };
   }
   function createCard(deck, proposition, signal, onCreated) {
-    const requestId = uuid();
-    dialog(proposition ? 'Add cue' : 'Create card', signal, ({ root, actions, signal: ds, run, close }) => {
+    let requestId = uuid();
+    dialog(proposition ? 'Add cue' : 'Create card', signal, ({ root, actions, signal: ds, run, close, clearError }) => {
       const name = proposition ? null : field(root, 'Name', '');
       const { question, answer } = cueFields(root);
-      button(actions, 'Save', run(async () => {
-        const created = await ctx.call(proposition ? 'create-cue' : 'create-card', {
-          ...(proposition ? { propositionId: proposition.id } : { deckId: deck.id, name: name.value }),
-          question: question.value, answer: answer.value, requestId,
-        });
-        if (ds.aborted) return;
-        publish(created.state); close(); onCreated(created);
-      }), ds, { variant: 'default' });
+      const status = el('p', 'fc-muted fc-create-status');
+      status.setAttribute('role', 'status');
+      root.append(status);
+
+      let savedCount = 0;
+      let lastCreated = null;
+      let revealed = false;
+      let inFlight = false;
+      let saveButton, addAnotherButton;
+
+      const setBusy = busy => {
+        inFlight = busy;
+        saveButton?.update({ disabled: busy });
+        addAnotherButton?.update({ disabled: busy });
+      };
+
+      const submit = keepOpen => run(async () => {
+        if (inFlight || ds.aborted) return;
+        clearError();
+        setBusy(true);
+        try {
+          const created = await ctx.call(proposition ? 'create-cue' : 'create-card', {
+            ...(proposition ? { propositionId: proposition.id } : { deckId: deck.id, name: name.value }),
+            question: question.value, answer: answer.value, requestId,
+          });
+          if (ds.aborted) return;
+          publish(created.state);
+          lastCreated = created;
+          savedCount++;
+          requestId = uuid();
+          clearError();
+          if (keepOpen) {
+            if (name) name.value = '';
+            question.value = '';
+            answer.value = '';
+            status.textContent = `Saved (${savedCount})`;
+            (name ?? question).focus?.();
+          } else {
+            revealed = true;
+            close();
+            onCreated(created);
+          }
+        } finally {
+          if (!ds.aborted) setBusy(false);
+          else inFlight = false;
+        }
+      });
+
+      saveButton = button(actions, 'Save', submit(false), ds, { variant: 'default' });
+      addAnotherButton = button(actions, 'Save & Add another', submit(true), ds, { variant: 'outline' });
+
+      ds.addEventListener('abort', () => {
+        if (!signal.aborted && !revealed && lastCreated) {
+          revealed = true;
+          onCreated(lastCreated);
+        }
+      }, { once: true });
     });
   }
   function editCue(proposition, cue, signal) {
@@ -288,9 +474,11 @@ export function activate(ctx) {
     const guarded = action => async () => { try { await action(); } catch (cause) { showError(message(cause)); } };
     const review = createReviewController({ ctx, signal, button, markdown, onRated: () => { void refresh(); } });
     const practice = scope => review.openPractice(buildPracticeCards(snapshot, scope));
-    const pickerSlot = el('div', 'fc-picker'), fileInput = el('input'), fileStatus = el('p', 'fc-muted fc-file-status');
+    const pickerSlot = el('div', 'fc-picker'), fileInput = el('input');
+    const fileStatusRow = el('div', 'fc-file-status-row'), fileStatus = el('p', 'fc-muted fc-file-status'), fileCancelSlot = el('span', 'fc-file-cancel');
+    fileStatusRow.append(fileStatus, fileCancelSlot);
     const canConvertFiles = typeof ctx.documents?.toMarkdown === 'function';
-    fileInput.type = 'file'; fileInput.multiple = false; fileInput.hidden = true; fileInput.setAttribute('aria-label', 'Choose a file for flashcards');
+    fileInput.type = 'file'; fileInput.multiple = true; fileInput.setAttribute('multiple', ''); fileInput.hidden = true; fileInput.setAttribute('aria-label', 'Choose one or more files for flashcards');
     fileStatus.setAttribute('role', 'status');
     let generationIds = [], generationButton, fileButton, filePreparing = false, cleanupMessage = null;
     function updateGenerationButtons() {
@@ -334,7 +522,7 @@ export function activate(ctx) {
     button(deckToolbar, 'Create deck', () => editDeck(null, signal), signal);
     deckPanel.append(deckToolbar, selectionActions, treeSlot);
     const dashboardSlot = el('div', 'fc-dashboard-slot');
-    root.append(toolbar, fileStatus, error, batchArea, deckPanel, dashboardSlot); container.append(root);
+    root.append(toolbar, fileStatusRow, error, batchArea, deckPanel, dashboardSlot); container.append(root);
     const dashboard = mountDashboard({ container: dashboardSlot, signal });
     tree = mountLibraryTree({ ctx, container: treeSlot, signal, button,
       onReview: scope => review.open(scope), onPreview: (p, cue, archive) => previewCue(p, cue, archive, signal),
@@ -359,45 +547,143 @@ export function activate(ctx) {
       if (!p) return;
       revealDeck(p.memberships.includes(preferredDeckId) ? preferredDeckId : p.memberships[0], p.id);
     };
+    async function convertWithBusyRetry(file, convertSignal) {
+      let attempt = 0;
+      while (true) {
+        if (convertSignal.aborted) throw new DOMException('Aborted', 'AbortError');
+        try {
+          return await ctx.documents.toMarkdown(file, { signal: convertSignal });
+        } catch (cause) {
+          if (convertSignal.aborted) throw cause;
+          if (BUSY_CONVERSION_PATTERN.test(message(cause)) && attempt < BUSY_RETRY_DELAYS_MS.length) {
+            await waitAbortable(BUSY_RETRY_DELAYS_MS[attempt], convertSignal);
+            attempt++;
+            continue;
+          }
+          throw cause;
+        }
+      }
+    }
     fileInput.addEventListener('change', async () => {
       const files = [...(fileInput.files || [])]; fileInput.value = '';
       if (signal.aborted || !canConvertFiles || filePreparing || activeBatch(snapshot?.batch) || !files.length) return;
-      if (files.length !== 1) { showError('Choose one file at a time.'); return; }
-      filePreparing = true; error.textContent = ''; fileStatus.textContent = 'Converting file…'; updateGenerationButtons();
-      try {
-        const converted = await ctx.documents.toMarkdown(files[0], { signal });
-        if (signal.aborted) return;
-        fileStatus.textContent = 'Preparing generation…';
-        const preflight = await ctx.call('preflight-file', { name: converted.name, markdown: converted.markdown });
-        if (signal.aborted) return;
-        if (preflight.existingSourceId) {
-          const opened = await ctx.call('open-file-deck', { sourceId: preflight.existingSourceId });
+      if (files.length > MAX_BATCH_FILES) { showError(`Choose at most ${MAX_BATCH_FILES} files at a time.`); return; }
+      if (files.length === 1) {
+        filePreparing = true; error.textContent = ''; fileStatus.textContent = 'Converting file…'; updateGenerationButtons();
+        try {
+          const converted = await ctx.documents.toMarkdown(files[0], { signal });
           if (signal.aborted) return;
-          publish(opened.state); revealDeck(opened.deckId);
-        } else confirmFileGeneration(preflight, converted.notices, signal, state => revealDeck(state.batch?.deckId), { allowFolder: true });
-      } catch (cause) { if (!signal.aborted) showError(message(cause)); }
-      finally { if (!signal.aborted) { filePreparing = false; fileStatus.textContent = ''; updateGenerationButtons(); } }
+          fileStatus.textContent = 'Preparing generation…';
+          const preflight = await ctx.call('preflight-file', { name: converted.name, markdown: converted.markdown });
+          if (signal.aborted) return;
+          if (preflight.existingSourceId) {
+            const opened = await ctx.call('open-file-deck', { sourceId: preflight.existingSourceId });
+            if (signal.aborted) return;
+            publish(opened.state); revealDeck(opened.deckId);
+          } else confirmFileGeneration(preflight, converted.notices, signal, state => revealDeck(state.batch?.deckId), { allowFolder: true });
+        } catch (cause) { if (!signal.aborted) showError(message(cause)); }
+        finally { if (!signal.aborted) { filePreparing = false; fileStatus.textContent = ''; updateGenerationButtons(); } }
+        return;
+      }
+      filePreparing = true; error.textContent = ''; updateGenerationButtons();
+      let keepStatus = '';
+      const convertScope = lifetime(signal);
+      button(fileCancelSlot, 'Cancel', () => { convertScope.abort(); }, convertScope.signal, { variant: 'ghost' });
+      try {
+        const convertedFiles = [];
+        const failedConversions = [];
+        for (let i = 0; i < files.length; i++) {
+          if (convertScope.signal.aborted) return;
+          const file = files[i];
+          fileStatus.textContent = `Converting file ${i + 1} of ${files.length} (${file.name})…`;
+          try {
+            const converted = await convertWithBusyRetry(file, convertScope.signal);
+            if (convertScope.signal.aborted) return;
+            convertedFiles.push({
+              name: converted.name,
+              markdown: converted.markdown,
+              notices: Array.isArray(converted.notices) ? converted.notices : [],
+            });
+          } catch (cause) {
+            if (convertScope.signal.aborted) return;
+            failedConversions.push({ name: file.name, error: message(cause) });
+          }
+        }
+        if (convertScope.signal.aborted || signal.aborted) return;
+        if (!convertedFiles.length) {
+          showError(`Could not convert any of the selected files. ${failedConversions[0]?.name}: ${failedConversions[0]?.error}`);
+          return;
+        }
+        fileStatus.textContent = `Preparing generation for ${convertedFiles.length} ${convertedFiles.length === 1 ? 'file' : 'files'}…`;
+        const preflight = await ctx.call('preflight-files', {
+          files: convertedFiles.map(({ name, markdown }) => ({ name, markdown })),
+        });
+        if (convertScope.signal.aborted || signal.aborted) return;
+        if (preflight.id === null) {
+          const firstExisting = preflight.existingFiles?.[0];
+          if (firstExisting?.existingSourceId) {
+            const opened = await ctx.call('open-file-deck', { sourceId: firstExisting.existingSourceId });
+            if (convertScope.signal.aborted || signal.aborted) return;
+            publish(opened.state); revealDeck(opened.deckId);
+          }
+          keepStatus = 'All selected files are already in your library.';
+        } else {
+          confirmMultiFileGeneration(preflight, {
+            files: convertedFiles,
+            failedConversions,
+            signal,
+            allowFolder: true,
+            removable: true,
+            onStarted: state => revealDeck(state.batch?.deckId ?? state.batch?.files?.[0]?.deckId),
+          });
+        }
+      } catch (cause) { if (!convertScope.signal.aborted && !signal.aborted) showError(message(cause)); }
+      finally {
+        convertScope.abort();
+        fileCancelSlot.replaceChildren();
+        if (!signal.aborted) { filePreparing = false; fileStatus.textContent = keepStatus; updateGenerationButtons(); }
+      }
     }, { signal });
     const retryFileGeneration = async batchId => {
       try {
         const preflight = await ctx.call('preflight-file-retry', { batchId });
-        if (!signal.aborted) confirmFileGeneration(preflight, [], signal, state => revealDeck(state.batch?.deckId), { allowFolder: false });
+        if (signal.aborted) return;
+        if (preflight.kind === 'files') {
+          confirmMultiFileGeneration(preflight, {
+            signal,
+            allowFolder: false,
+            removable: false,
+            onStarted: state => revealDeck(state.batch?.deckId ?? state.batch?.files?.[0]?.deckId),
+          });
+        } else {
+          confirmFileGeneration(preflight, [], signal, state => revealDeck(state.batch?.deckId), { allowFolder: false });
+        }
       } catch (cause) { if (!signal.aborted) showError(message(cause)); }
     };
     let batchScope = lifetime(signal);
     function renderBatch(batch) {
       batchScope.abort(); batchScope = lifetime(signal); batchArea.replaceChildren();
-      const emptyFileResult = batch?.kind === 'file' && batch.status === 'completed' && batch.added === 0;
+      const fileBatch = isFileBatch(batch);
+      const emptyFileResult = fileBatch && batch.status === 'completed' && batch.added === 0;
       if (!batch || (batch.status === 'completed' && !batch.error && !batch.chunks.some(chunk => chunk.error) && !emptyFileResult)) return;
       const bs = batchScope.signal, panel = el('section', 'fc-batch'); batchArea.append(panel);
-      if (batch.kind === 'file') panel.append(el('p', 'fc-muted fc-file-name', batch.name));
+      if (batch.kind === 'file') {
+        panel.append(el('p', 'fc-muted fc-file-name', batch.name));
+      } else if (batch.kind === 'files') {
+        const names = (batch.files ?? []).map(f => f.name).filter(Boolean);
+        const header = names.length ? `${names.length} ${names.length === 1 ? 'file' : 'files'} (${names.join(', ')})` : 'Multiple files';
+        panel.append(el('p', 'fc-muted fc-file-name', header));
+      }
       panel.append(el('p', '', `Generation: ${batch.status} · ${batch.completed}/${batch.total} chunks · ${batch.added} cues added`));
-      if (emptyFileResult) panel.append(el('p', '', 'No flashcards were generated from this file.'));
-      for (const chunk of batch.chunks.filter(chunk => chunk.error)) panel.append(el('p', 'fc-error', `Chunk ${chunk.id}: ${chunk.error}`));
+      if (emptyFileResult) panel.append(el('p', '', batch.kind === 'files' ? 'No flashcards were generated from these files.' : 'No flashcards were generated from this file.'));
+      for (const chunk of batch.chunks.filter(chunk => chunk.error)) {
+        const prefix = batch.kind === 'files' ? `${chunk.fileName || chunk.id}` : `Chunk ${chunk.id}`;
+        panel.append(el('p', 'fc-error', `${prefix}: ${chunk.error}`));
+      }
       if (batch.error) panel.append(el('p', 'fc-error', batch.error));
       const controls = el('div', 'fc-actions'); panel.append(controls);
       if (activeBatch(batch)) button(controls, 'Cancel generation', guarded(() => mutate('cancel-generation', { batchId: batch.id }, signal)), bs);
-      if (!activeBatch(batch) && (batch.kind === 'file' ? batch.failedChunkIds?.length : batch.failedTargetIds?.length)) button(controls, 'Retry failed…', () => batch.kind === 'file' ? retryFileGeneration(batch.id) : confirmGeneration(batch.failedTargetIds, signal, showError), bs);
+      if (!activeBatch(batch) && (fileBatch ? batch.failedChunkIds?.length : batch.failedTargetIds?.length)) button(controls, 'Retry failed…', () => fileBatch ? retryFileGeneration(batch.id) : confirmGeneration(batch.failedTargetIds, signal, showError), bs);
       if (batch.error) button(controls, 'Retry saving', guarded(() => mutate('resume-results', {}, signal)), bs);
     }
     search.addEventListener('input', () => { if (snapshot) tree.update(snapshot, search.value); }, { signal });

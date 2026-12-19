@@ -248,17 +248,19 @@ test('deck panel groups search, Create deck, selection and tree separately from 
   } finally { h.dispose(); }
 });
 
-test('file chooser is independent of graph selection, single-file unrestricted and cancellation never starts conversion', async () => {
+test('file chooser is independent of graph selection, multi-file unrestricted and cancellation never starts conversion', async () => {
   const h = await setup();
   try {
     const button = buttonNamed(h.app, fileButtonLabel); assert.ok(button); assert.equal(button.disabled, false);
     assert.equal(buttonNamed(h.app, 'Generate').disabled, true);
     const input = fileInput(h); assert.ok(input.hidden || input.closest('[hidden]'));
-    assert.equal(input.hasAttribute('multiple'), false); assert.equal(input.getAttribute('accept') || '', '');
+    assert.equal(input.hasAttribute('multiple'), true); assert.equal(input.getAttribute('accept') || '', '');
+    assert.equal(input.getAttribute('aria-label'), 'Choose one or more files for flashcards');
     let openings = 0; input.addEventListener('click', () => openings++);
     click(h, fileButtonLabel); assert.equal(openings, 1);
     input.dispatchEvent(new document.defaultView.Event('cancel')); chooseFiles(h, []); await flush();
     assert.equal(h.conversions.length, 0); assert.equal(operationCalls(h, 'preflight-file').length, 0);
+    assert.equal(operationCalls(h, 'preflight-files').length, 0);
     assert.equal(operationCalls(h, 'start-generation').length, 0); assert.equal(button.disabled, false);
     click(h, fileButtonLabel); assert.equal(openings, 2, 'cancelled chooser can be reopened immediately');
   } finally { h.dispose(); }
@@ -293,12 +295,15 @@ test('file loading disables both generation routes through refreshes, then recov
   } finally { h.dispose(); }
 });
 
-test('file conversion rejects multiple files before host conversion and remains reusable', async () => {
+test('file conversion rejects more than 20 files before host conversion and remains reusable', async () => {
   const h = await setup();
   try {
-    chooseFiles(h, [uploadedFile('One.pdf'), uploadedFile('Two.pdf')]); await flush();
-    assert.equal(h.conversions.length, 0); assert.equal(operationCalls(h, 'preflight-file').length, 0);
-    assert.match(h.app.querySelector('[role=alert]').textContent, /one|single|1.*file/i);
+    const tooMany = Array.from({ length: 21 }, (_, i) => uploadedFile(`File-${i + 1}.pdf`));
+    chooseFiles(h, tooMany); await flush();
+    assert.equal(h.conversions.length, 0);
+    assert.equal(operationCalls(h, 'preflight-file').length, 0);
+    assert.equal(operationCalls(h, 'preflight-files').length, 0);
+    assert.equal(h.app.querySelector('[role=alert]').textContent, 'Choose at most 20 files at a time.');
     assert.equal(buttonNamed(h.app, fileButtonLabel).disabled, false);
     chooseFiles(h, [uploadedFile()]); await flush(); assert.equal(h.conversions.length, 1);
   } finally { h.dispose(); }
@@ -1531,6 +1536,304 @@ test('file generation confirmation sends optional folder on new uploads only, om
     click(h, 'Start', retryDlg); await flush();
     const retryStart = operationCalls(h, 'start-generation').at(-1)[1];
     assert.equal(Object.hasOwn(retryStart, 'folder'), false);
+  } finally { h.dispose(); }
+});
+
+test('multi-file conversion runs strictly serially (maxInFlight=1), renders plain-text notices and optional folder, and reveals first created deck', async () => {
+  let inFlight = 0, maxInFlight = 0;
+  const gates = [deferred(), deferred()];
+  let callIndex = 0;
+  const h = await setup(h => {
+    h.overrides.toMarkdown = async file => {
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      const idx = callIndex++;
+      await gates[idx].promise;
+      inFlight--;
+      return {
+        name: file.name,
+        markdown: `# ${file.name}\n\nFact from ${file.name}.`,
+        notices: idx === 0 ? ['<img src=x onerror=alert(1)>'] : [],
+      };
+    };
+  });
+  try {
+    chooseFiles(h, [uploadedFile('Alpha.pdf'), uploadedFile('Beta.pdf')]); await flush();
+    assert.equal(h.conversions.length, 1, 'second conversion waits until first finishes');
+    assert.match(h.app.querySelector('.fc-file-status').textContent, /Converting file 1 of 2 \(Alpha\.pdf\)/);
+    gates[0].resolve(); await flush();
+    assert.equal(h.conversions.length, 2);
+    assert.match(h.app.querySelector('.fc-file-status').textContent, /Converting file 2 of 2 \(Beta\.pdf\)/);
+    gates[1].resolve(); await flush();
+    assert.equal(maxInFlight, 1, 'conversions never overlap');
+    assert.equal(operationCalls(h, 'preflight-file').length, 0);
+    assert.equal(operationCalls(h, 'preflight-files').length, 1);
+    const dlg = document.querySelector('[role=dialog]');
+    assert.ok(dlg);
+    const list = dlg.querySelector('.fc-batch-file-list');
+    assert.ok(list, 'renders scrollable file list');
+    assert.equal(dlg.querySelector('img'), null, 'notices stay plain text');
+    assert.ok(list.textContent.includes('<img src=x onerror=alert(1)>'));
+    assert.ok(list.textContent.includes('Alpha.pdf'));
+    assert.ok(list.textContent.includes('Beta.pdf'));
+    change(dlg.querySelector('.fc-folder-input'), 'Anatomy');
+    click(h, 'Start', dlg); await flush();
+    const startInput = operationCalls(h, 'start-generation').at(-1)[1];
+    assert.equal(startInput.folder, 'Anatomy');
+    assert.equal(row(h, 'folder:anatomy').disclosure.expanded, true);
+    assert.ok(rowNode(h, 'deck:file-deck-1'));
+    assert.ok(rowNode(h, 'deck:file-deck-2'));
+  } finally { h.dispose(); }
+});
+
+test('multi-file conversion retries busy 409 errors and succeeds without losing the file', async () => {
+  let attempts = 0;
+  const h = await setup(h => {
+    h.overrides.toMarkdown = async file => {
+      if (file.name === 'Busy.pdf' && attempts === 0) {
+        attempts++;
+        throw new Error('Document conversion is busy. Try again.');
+      }
+      return { name: file.name, markdown: `# ${file.name}\n\nContent.`, notices: [] };
+    };
+  });
+  try {
+    chooseFiles(h, [uploadedFile('First.pdf'), uploadedFile('Busy.pdf')]);
+    await new Promise(resolve => setTimeout(resolve, 350));
+    await flush();
+    assert.equal(attempts, 1);
+    assert.equal(operationCalls(h, 'preflight-files').length, 1);
+    assert.deepEqual(operationCalls(h, 'preflight-files')[0][1].files.map(f => f.name), ['First.pdf', 'Busy.pdf']);
+    assert.ok(document.querySelector('[role=dialog]'));
+  } finally { h.dispose(); }
+});
+
+test('inline Cancel aborts multi-file conversion cleanly with zero errors and zero preflight-files calls', async () => {
+  const gate = deferred();
+  const h = await setup(h => {
+    h.overrides.toMarkdown = (file, { signal }) => new Promise((resolve, reject) => {
+      signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+      gate.promise.then(resolve, reject);
+    });
+  });
+  try {
+    chooseFiles(h, [uploadedFile('One.pdf'), uploadedFile('Two.pdf')]); await flush();
+    const cancelBtn = buttonNamed(h.app.querySelector('.fc-file-status-row'), 'Cancel');
+    assert.ok(cancelBtn, 'inline Cancel button appears during multi-file conversion');
+    cancelBtn.click(); await flush();
+    assert.equal(h.conversions[0].signal.aborted, true);
+    assert.equal(h.app.querySelector('[role=alert]').textContent, '');
+    assert.equal(operationCalls(h, 'preflight-files').length, 0);
+    assert.equal(document.querySelector('[role=dialog]'), null);
+    assert.equal(buttonNamed(h.app, fileButtonLabel).disabled, false);
+  } finally { h.dispose(); }
+});
+
+test('multi-file partial conversion failure continues remaining files and all-existing batch opens first deck with status', async () => {
+  const h = await setup(h => {
+    h.overrides.toMarkdown = async file => {
+      if (file.name === 'Broken.bin') throw new Error('Unsupported format');
+      return { name: file.name, markdown: `# ${file.name}\n\nBody.`, notices: [] };
+    };
+  });
+  try {
+    chooseFiles(h, [uploadedFile('Good.pdf'), uploadedFile('Broken.bin')]); await flush();
+    assert.equal(operationCalls(h, 'preflight-files').length, 1);
+    const dlg = document.querySelector('[role=dialog]');
+    assert.ok(dlg);
+    assert.ok(dlg.querySelector('.fc-batch-file-list').textContent.includes('Broken.bin'));
+    assert.ok(dlg.querySelector('.fc-batch-file-list').textContent.includes('Unsupported format'));
+    click(h, 'Cancel', dlg); await flush();
+
+    // All files already in library -> opens first existing deck and sets status without confirmation dialog.
+    Object.assign(h.state.decks[1], { sourceId: 'src-existing-1', name: 'Existing1.pdf', propositionIds: ['p1'] });
+    h.state.propositions[0].memberships.push('d2');
+    h.overrides['preflight-files'] = async () => ({
+      id: null,
+      kind: 'files',
+      files: [],
+      existingFiles: [{ name: 'Existing1.pdf', existingSourceId: 'src-existing-1', deckId: 'd2' }],
+      skippedDuplicates: [],
+      chunkCount: 0,
+      estimatedTokens: 0,
+    });
+    chooseFiles(h, [uploadedFile('Existing1.pdf'), uploadedFile('Existing2.pdf')]); await flush();
+    assert.equal(document.querySelector('[role=dialog]'), null);
+    assert.deepEqual(operationCalls(h, 'open-file-deck').at(-1)[1], { sourceId: 'src-existing-1' });
+    assert.equal(h.app.querySelector('.fc-file-status').textContent, 'All selected files are already in your library.');
+  } finally { h.dispose(); }
+});
+
+test('removing a file in bulk confirmation triggers guarded re-preflight and disables Remove on last remaining file', async () => {
+  const re1 = deferred(), re2 = deferred();
+  let pfCalls = 0;
+  const h = await setup(h => {
+    const baseCall = h.ctx.call;
+    h.overrides['preflight-files'] = async input => {
+      pfCalls++;
+      if (pfCalls === 1) {
+        return {
+          id: 'pf-init', kind: 'files',
+          files: input.files.map(f => ({ name: f.name, chunkCount: 1, estimatedTokens: 100 })),
+          existingFiles: [], skippedDuplicates: [], chunkCount: input.files.length, estimatedTokens: input.files.length * 100,
+          modelLabel: 'Test file model',
+        };
+      }
+      if (pfCalls === 2) return re1.promise;
+      if (pfCalls === 3) return re2.promise;
+      return baseCall('preflight-files', input);
+    };
+  });
+  try {
+    chooseFiles(h, [uploadedFile('A.pdf'), uploadedFile('B.pdf'), uploadedFile('C.pdf')]); await flush();
+    const dlg = document.querySelector('[role=dialog]');
+    const removeButtons = [...dlg.querySelectorAll('.fc-batch-file-row button')];
+    assert.equal(removeButtons.length, 3);
+    removeButtons[0].click(); await flush();
+    assert.equal(buttonNamed(dlg, 'Start').disabled, true, 'Start disabled while re-preflight is pending');
+
+    re1.resolve({
+      id: 'pf-two', kind: 'files',
+      files: [{ name: 'B.pdf', chunkCount: 1, estimatedTokens: 100 }, { name: 'C.pdf', chunkCount: 1, estimatedTokens: 100 }],
+      existingFiles: [], skippedDuplicates: [], chunkCount: 2, estimatedTokens: 200,
+      modelLabel: 'Test file model',
+    });
+    await flush();
+    const twoButtons = [...dlg.querySelectorAll('.fc-batch-file-row button')];
+    assert.equal(twoButtons.length, 2);
+    assert.equal(twoButtons[0].disabled, false);
+
+    twoButtons[1].click(); await flush();
+    re2.resolve({
+      id: 'pf-one', kind: 'files',
+      files: [{ name: 'B.pdf', chunkCount: 1, estimatedTokens: 90 }],
+      existingFiles: [], skippedDuplicates: [], chunkCount: 1, estimatedTokens: 90,
+      modelLabel: 'Test file model',
+    });
+    await flush();
+
+    const remainingRemove = [...dlg.querySelectorAll('.fc-batch-file-row button')];
+    assert.equal(remainingRemove.length, 1);
+    assert.equal(remainingRemove[0].disabled, true, 'Remove disabled when only 1 ready file remains');
+    assert.match(dlg.querySelector('.fc-muted').textContent, /1 file \(approximately 90 input tokens\)/);
+  } finally { h.dispose(); }
+});
+
+test('renderBatch shows multi-file header, per-file chunk errors, and retries without folder input', async () => {
+  const h = await setup();
+  try {
+    h.state.batch = {
+      id: 'multi-batch',
+      kind: 'files',
+      files: [{ sourceId: 's1', deckId: 'd1', name: 'Lec1.pdf' }, { sourceId: 's2', deckId: 'd2', name: 'Lec2.pdf' }],
+      status: 'partial',
+      chunks: [
+        { id: 'c1', sourceId: 's1', deckId: 'd1', fileName: 'Lec1.pdf', status: 'applied', added: 2 },
+        { id: 'c2', sourceId: 's2', deckId: 'd2', fileName: 'Lec2.pdf', status: 'failed', error: 'Worker timeout' },
+      ],
+      added: 2, completed: 2, total: 2, failedChunkIds: ['c2'],
+    };
+    h.state.revision++; h.notify(); await flush();
+    const panel = h.app.querySelector('.fc-batch');
+    assert.ok(panel);
+    assert.equal(panel.querySelector('.fc-file-name').textContent, '2 files (Lec1.pdf, Lec2.pdf)');
+    assert.equal(panel.querySelector('.fc-error').textContent, 'Lec2.pdf: Worker timeout');
+    click(h, 'Retry failed…', panel); await flush();
+    assert.deepEqual(operationCalls(h, 'preflight-file-retry').at(-1)[1], { batchId: 'multi-batch' });
+    const retryDlg = document.querySelector('[role=dialog]');
+    assert.equal(retryDlg.querySelector('.fc-folder-input'), null);
+  } finally { h.dispose(); }
+});
+
+test('manual Save & Add another rotates requestId only after success, preserves idempotency on retry, locks both buttons in flight, and reveals once on close', async () => {
+  const h = await setup();
+  try {
+    // 1. Create card mode: Save & Add another + failed retry idempotency + inFlight lock + close reveals last card once.
+    let failNext = false;
+    const inflightGate = deferred();
+    let holdNext = false;
+    const baseCall = h.ctx.call;
+    h.ctx.call = async (op, input) => {
+      if (op === 'create-card' && holdNext) { holdNext = false; await inflightGate.promise; }
+      const res = await baseCall(op, input);
+      if (op === 'create-card' && failNext) { failNext = false; throw new Error('Lost response'); }
+      return res;
+    };
+
+    click(h, 'Create card', rowNode(h, 'deck:d2'));
+    const dlg = document.querySelector('[role=dialog]');
+    assert.deepEqual([...dlg.querySelectorAll('.fc-label')].map(n => n.textContent), ['Name', 'Question (Markdown)', 'Answer (Markdown)']);
+    const [name, question, answer] = dlg.querySelectorAll('.fc-field .fc-input');
+    const status = dlg.querySelector('.fc-create-status');
+    assert.ok(status && status.getAttribute('role') === 'status');
+
+    // First save succeeds via Save & Add another
+    change(name, 'Card One'); change(question, 'Q1?'); change(answer, 'A1');
+    click(h, 'Save & Add another', dlg); await flush();
+    assert.equal(document.querySelector('[role=dialog]'), dlg, 'dialog remains open');
+    assert.equal(status.textContent, 'Saved (1)');
+    assert.equal(name.value, ''); assert.equal(question.value, ''); assert.equal(answer.value, '');
+    const firstReqId = operationCalls(h, 'create-card')[0][1].requestId;
+
+    // Second save fails -> requestId MUST NOT rotate, draft retained, error shown
+    failNext = true;
+    change(name, 'Card Two'); change(question, 'Q2?'); change(answer, 'A2');
+    click(h, 'Save & Add another', dlg); await flush();
+    assert.ok(dlg.querySelector('[role=alert]').textContent.includes('Lost response'));
+    assert.equal(name.value, 'Card Two');
+    const failedReqId = operationCalls(h, 'create-card')[1][1].requestId;
+    assert.notEqual(failedReqId, firstReqId, 'requestId rotated after first success');
+
+    // Retry second save -> same requestId, error cleared, count increments to Saved (2)
+    click(h, 'Save & Add another', dlg); await flush();
+    assert.equal(operationCalls(h, 'create-card')[2][1].requestId, failedReqId, 'retry reuses exact same requestId');
+    assert.equal(dlg.querySelector('[role=alert]').textContent, '');
+    assert.equal(status.textContent, 'Saved (2)');
+
+    // Third save held in flight -> BOTH Save and Save & Add another disabled
+    holdNext = true;
+    change(name, 'Card Three'); change(question, 'Q3?'); change(answer, 'A3');
+    click(h, 'Save & Add another', dlg); await flush();
+    assert.equal(buttonNamed(dlg, 'Save').disabled, true);
+    assert.equal(buttonNamed(dlg, 'Save & Add another').disabled, true);
+    inflightGate.resolve(); await flush();
+    assert.equal(status.textContent, 'Saved (3)');
+    assert.equal(buttonNamed(dlg, 'Save').disabled, false);
+    assert.equal(buttonNamed(dlg, 'Save & Add another').disabled, false);
+
+    // Close dialog via Cancel -> reveals last created card in deck d2
+    const search = h.app.querySelector('input[type=search]');
+    change(search, 'hide');
+    click(h, 'Cancel', dlg); await flush();
+    assert.equal(search.value, '', 'closing after Save & Add another reveals last created card');
+    assert.equal(row(h, 'deck:d2').disclosure.expanded, true);
+
+    // 2. Add cue mode also supports Save & Add another without breaking label assertions or double-revealing on Save.
+    openAll(h);
+    click(h, 'Add cue', rowNode(h, 'deck:d1:p:p1'));
+    const cueDlg = document.querySelector('[role=dialog]');
+    assert.deepEqual([...cueDlg.querySelectorAll('.fc-label')].map(n => n.textContent), ['Question (Markdown)', 'Answer (Markdown)']);
+    const [cq, ca] = cueDlg.querySelectorAll('textarea.fc-input');
+    change(cq, 'Extra cue 1'); change(ca, 'Extra answer 1');
+    click(h, 'Save & Add another', cueDlg); await flush();
+    assert.equal(cueDlg.querySelector('.fc-create-status').textContent, 'Saved (1)');
+    change(cq, 'Extra cue 2'); change(ca, 'Extra answer 2');
+    click(h, 'Save', cueDlg); await flush();
+    assert.equal(document.querySelector('[role=dialog]'), null);
+    assert.equal(operationCalls(h, 'create-cue').length, 2);
+    assert.notEqual(operationCalls(h, 'create-cue')[0][1].requestId, operationCalls(h, 'create-cue')[1][1].requestId);
+  } finally { h.dispose(); }
+});
+
+test('unmounting library while Create card dialog had Save & Add another does not reveal after unmount', async () => {
+  const h = await setup();
+  try {
+    click(h, 'Create card', rowNode(h, 'deck:d2'));
+    const dlg = document.querySelector('[role=dialog]');
+    const [name, question, answer] = dlg.querySelectorAll('.fc-field .fc-input');
+    change(name, 'Before unmount'); change(question, 'Q?'); change(answer, 'A');
+    click(h, 'Save & Add another', dlg); await flush();
+    assert.doesNotThrow(() => h.unmount());
   } finally { h.dispose(); }
 });
 

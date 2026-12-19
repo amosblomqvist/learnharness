@@ -2,8 +2,12 @@
 .fc-library { padding: 16px; max-width: 1100px; margin: 0 auto; }
 .fc-root .fc-toolbar, .fc-root .fc-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .fc-root .fc-toolbar { margin-bottom: 12px; }
-.fc-root .fc-file-status { margin: 0 0 12px; }
-.fc-root .fc-file-status:empty { display: none; }
+.fc-root .fc-file-status-row { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; }
+.fc-root .fc-file-status-row:has(.fc-file-status:empty):has(.fc-file-cancel:empty) { display: none; }
+.fc-root .fc-file-status { margin: 0; }
+.fc-root .fc-file-status:empty, .fc-root .fc-file-cancel:empty, .fc-root .fc-create-status:empty { display: none; }
+.fc-root .fc-file-cancel { display: inline-flex; }
+.fc-root .fc-create-status { margin: 0 0 8px; }
 .fc-root .fc-file-name { overflow-wrap: anywhere; }
 .fc-root [hidden] { display: none !important; }
 .fc-root .fc-button, .fc-root .fc-picker { display: inline-flex; }
@@ -100,4 +104,10 @@
 .fc-root .fc-model-settings { display: grid; gap: 16px; margin-top: 18px; }
 .fc-root .fc-model-overrides { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 10px; }
 .fc-root .fc-model-row, .fc-root .fc-thinking-row { display: inline-flex; }
+.fc-root .fc-batch-file-list { display: grid; gap: 6px; max-height: 36vh; overflow-y: auto; margin: 0 0 12px; padding: 8px 10px; border: 1px solid var(--border, #8885); border-radius: 8px; }
+.fc-root .fc-batch-file-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--border, #8883); }
+.fc-root .fc-batch-file-row:last-child { border-bottom: 0; padding-bottom: 0; }
+.fc-root .fc-batch-file-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 12px; }
+.fc-root .fc-batch-file-notice { margin: 2px 0 0; }
+.fc-root .fc-batch-file-skipped { opacity: 0.78; }
 @media (max-width: 600px) { .fc-library { padding: 10px; } .fc-root.fc-review-surface { padding: 40px 12px 24px; } .fc-root .fc-review-card { padding: 20px; } }

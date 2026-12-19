@@ -15,6 +15,9 @@ const resultSchema = {
     } } },
   },
 };
+const MAX_BATCH_FILES = 20;
+const MAX_BATCH_MARKDOWN_BYTES = 10 * 1024 * 1024;
+const isFileBatch = b => b?.kind === 'file' || b?.kind === 'files';
 const estimate = (input) => Math.ceil(Buffer.byteLength(instructions + JSON.stringify(resultSchema) + promptFor(input), 'utf8') / 3) + 256;
 const fingerprint = (input) => createHash('sha256').update(JSON.stringify(input)).digest('hex');
 const activeBatch = (s) => s.batches.findLast(b => ['running', 'cancelling'].includes(b.status));
@@ -142,7 +145,7 @@ function activate(ctx) {
       return c;
     }), added: b.chunks.reduce((n, c) => n + (c.added || 0), 0), completed: b.chunks.filter(c => ['applied', 'failed', 'cancelled', 'interrupted'].includes(c.status)).length, total: b.chunks.length,
       failedTargetIds: b.chunks.filter(c => ['failed', 'cancelled', 'interrupted'].includes(c.status)).flatMap(c => c.targetIds ?? []),
-      ...(b.kind === 'file' ? { failedChunkIds: b.chunks.filter(c => ['failed', 'cancelled', 'interrupted'].includes(c.status)).map(c => c.id) } : {}),
+      ...(isFileBatch(b) ? { failedChunkIds: b.chunks.filter(c => ['failed', 'cancelled', 'interrupted'].includes(c.status)).map(c => c.id) } : {}),
       error: b.chunks.map(c => applicationErrors.get(c.id)).find(Boolean),
     } : null;
     return { revision: s.revision, settings: s.settings, decks, propositions, batch, statistics: statistics(s, live, now), ...(sourceCleanupError ? { cleanupError: sourceCleanupError } : {}) };
@@ -160,8 +163,9 @@ function activate(ctx) {
         if (b.cancelRequested) { c.status = 'cancelled'; finishBatch(s, b); return; }
         if (task.status !== 'succeeded') { c.status = task.status === 'cancelled' ? 'cancelled' : task.status === 'interrupted' ? 'interrupted' : 'failed'; c.error = `Worker did not return a result (${task.error?.code || task.status}). Check Background agents for details.`; finishBatch(s, b); return; }
         let added = 0;
-        if (b.kind === 'file') {
-          const source = fileSource(s, b.sourceId), destination = deck(s, source.deckId);
+        if (isFileBatch(b)) {
+          const sid = b.kind === 'files' ? c.sourceId : b.sourceId;
+          const source = fileSource(s, sid), destination = deck(s, source.deckId);
           for (const row of task.result.facts) {
             let p = Object.values(s.propositions).find(p => p.origin === 'file' && p.sourceId === source.id && p.statement.trim() === row.statement.trim());
             if (!p) {
@@ -480,6 +484,93 @@ function activate(ctx) {
     if (activeBatch(latest)) fail('A generation batch is already active.');
     return rememberFilePlan(file, resolved, latest);
   });
+  function rememberMultiFilePlan(items, resolved, state, { existingFiles = [], skippedDuplicates = [], retryOf } = {}) {
+    const entries = [], allPlans = [];
+    for (const item of items) {
+      const file = item.file;
+      const sourceId = item.source?.id ?? randomUUID();
+      const deckId = item.source?.deckId ?? randomUUID();
+      const filePlans = fileGeneration.prepareFileChunks({
+        name: file.name,
+        markdown: file.markdown,
+        chunkBudget: state.settings.chunkBudget,
+        ...(item.ranges ? { ranges: item.ranges } : {}),
+      });
+      for (const p of filePlans) {
+        allPlans.push({ ...p, sourceId, deckId, fileName: file.name });
+      }
+      const fileTokens = filePlans.reduce((n, p) => n + p.tokens, 0);
+      entries.push({ file, sourceId, deckId, chunkCount: filePlans.length, estimatedTokens: fileTokens });
+    }
+    const id = randomUUID();
+    const chunkCount = allPlans.length;
+    const estimatedTokens = allPlans.reduce((n, p) => n + p.tokens, 0);
+    preflights.set(id, { kind: 'files', entries, retryOf, revision: state.revision, settingsHash: fingerprint(state.settings), model: resolved.spec, plans: allPlans, createdAt: Date.now() });
+    for (const [key, value] of preflights) if (Date.now() - value.createdAt > 600000) preflights.delete(key);
+    return {
+      id,
+      kind: 'files',
+      files: entries.map(e => ({ name: e.file.name, chunkCount: e.chunkCount, estimatedTokens: e.estimatedTokens })),
+      existingFiles,
+      skippedDuplicates,
+      chunkCount,
+      estimatedTokens,
+      modelLabel: resolved.entry.name,
+    };
+  }
+  function partitionBatchFiles(validated, state) {
+    const existingByFingerprint = new Map(Object.values(state.fileSources ?? {}).map(source => [source.fingerprint, source]));
+    const seen = new Set();
+    const ready = [], existingFiles = [], skippedDuplicates = [];
+    for (const file of validated) {
+      if (seen.has(file.fingerprint)) {
+        skippedDuplicates.push({ name: file.name, reason: 'duplicate-in-batch' });
+        continue;
+      }
+      seen.add(file.fingerprint);
+      const previous = existingByFingerprint.get(file.fingerprint);
+      if (previous) {
+        existingFiles.push({
+          name: file.name,
+          existingSourceId: previous.id,
+          ...(state.decks.some(d => d.id === previous.deckId) ? { deckId: previous.deckId } : {}),
+        });
+        continue;
+      }
+      ready.push(file);
+    }
+    return { ready, existingFiles, skippedDuplicates };
+  }
+  register('preflight-files', async input => {
+    if (!Array.isArray(input.files) || !input.files.length) fail('Select at least one file.');
+    if (input.files.length > MAX_BATCH_FILES) fail(`Choose at most ${MAX_BATCH_FILES} files at a time.`);
+    let totalBytes = 0;
+    const validated = input.files.map(raw => {
+      const file = fileGeneration.validateFileInput(raw);
+      totalBytes += Buffer.byteLength(file.markdown, 'utf8');
+      return file;
+    });
+    if (totalBytes > MAX_BATCH_MARKDOWN_BYTES) fail('Combined source Markdown exceeds the 10 MiB UTF-8 limit.');
+    const state = store.get();
+    if (activeBatch(state)) fail('A generation batch is already active.');
+    const initial = partitionBatchFiles(validated, state);
+    if (!initial.ready.length) {
+      return { id: null, kind: 'files', files: [], existingFiles: initial.existingFiles, skippedDuplicates: initial.skippedDuplicates, chunkCount: 0, estimatedTokens: 0 };
+    }
+    const resolved = await resolveModel(state.settings);
+    const latest = store.get();
+    if (activeBatch(latest)) fail('A generation batch is already active.');
+    const current = partitionBatchFiles(validated, latest);
+    if (!current.ready.length) {
+      return { id: null, kind: 'files', files: [], existingFiles: current.existingFiles, skippedDuplicates: current.skippedDuplicates, chunkCount: 0, estimatedTokens: 0 };
+    }
+    return rememberMultiFilePlan(
+      current.ready.map(file => ({ file })),
+      resolved,
+      latest,
+      { existingFiles: current.existingFiles, skippedDuplicates: current.skippedDuplicates },
+    );
+  });
   register('open-file-deck', ({ sourceId }) => {
     const source = fileSource(store.get(), sourceId);
     deck(store.get(), source.deckId);
@@ -487,18 +578,50 @@ function activate(ctx) {
   });
   register('preflight-file-retry', async ({ batchId }) => {
     const state = store.get(), batch = state.batches.find(b => b.id === batchId);
-    if (!batch || batch.kind !== 'file') fail('File generation batch not found.');
+    if (!batch || !isFileBatch(batch)) fail('File generation batch not found.');
     if (activeBatch(state)) fail('A generation batch is already active.');
-    let ranges = batch.chunks.filter(c => ['failed', 'cancelled', 'interrupted'].includes(c.status)).map(({ start, end }) => ({ start, end }));
-    // Old batch IDs cannot replay portions already accepted by a later retry.
-    for (const b of state.batches.filter(b => b.sourceId === batch.sourceId)) for (const c of b.chunks.filter(c => c.status === 'applied')) {
-      ranges = ranges.flatMap(r => c.end <= r.start || c.start >= r.end ? [r] : [r.start < c.start ? { start: r.start, end: c.start } : null, c.end < r.end ? { start: c.end, end: r.end } : null].filter(Boolean));
+    const failedBySource = new Map();
+    for (const c of batch.chunks) {
+      if (!['failed', 'cancelled', 'interrupted'].includes(c.status)) continue;
+      const sid = batch.kind === 'files' ? c.sourceId : batch.sourceId;
+      if (!sid) continue;
+      let list = failedBySource.get(sid);
+      if (!list) { list = []; failedBySource.set(sid, list); }
+      list.push({ start: c.start, end: c.end });
     }
-    if (!ranges.length) fail('No failed file chunks remain to retry.');
-    const source = fileSource(state, batch.sourceId), file = fileGeneration.validateFileInput({ name: source.name, markdown: store.readSource(source.id) });
-    if (file.fingerprint !== source.fingerprint) fail('The saved file source changed. Retry was not started.');
+    const surviving = [];
+    let hadRemainingRanges = false;
+    for (const [sid, rawRanges] of failedBySource) {
+      let ranges = rawRanges;
+      // Old batch IDs cannot replay portions already accepted by a later retry.
+      for (const b of state.batches) {
+        if (!isFileBatch(b)) continue;
+        for (const c of b.chunks) {
+          if (c.status !== 'applied') continue;
+          const cSid = b.kind === 'files' ? c.sourceId : b.sourceId;
+          if (cSid !== sid) continue;
+          ranges = ranges.flatMap(r => c.end <= r.start || c.start >= r.end ? [r] : [r.start < c.start ? { start: r.start, end: c.start } : null, c.end < r.end ? { start: c.end, end: r.end } : null].filter(Boolean));
+        }
+      }
+      if (!ranges.length) continue;
+      hadRemainingRanges = true;
+      if (!Object.hasOwn(state.fileSources ?? {}, sid)) continue;
+      const source = state.fileSources[sid];
+      if (!state.decks.some(d => d.id === source.deckId)) continue;
+      const file = fileGeneration.validateFileInput({ name: source.name, markdown: store.readSource(source.id) });
+      if (file.fingerprint !== source.fingerprint) fail('The saved file source changed. Retry was not started.');
+      surviving.push({ source, file, ranges });
+    }
+    if (!hadRemainingRanges) fail('No failed file chunks remain to retry.');
+    if (!surviving.length) fail('File source not found.');
     const resolved = await resolveModel(state.settings);
-    return rememberFilePlan(file, resolved, state, source, ranges, batch.id);
+    const latest = store.get();
+    if (activeBatch(latest)) fail('A generation batch is already active.');
+    if (batch.kind === 'file') {
+      const only = surviving[0];
+      return rememberFilePlan(only.file, resolved, latest, only.source, only.ranges, batch.id);
+    }
+    return rememberMultiFilePlan(surviving, resolved, latest, { retryOf: batch.id });
   });
   register('start-generation', async input => {
     const { preflightId, requestId } = input;
@@ -528,21 +651,42 @@ function activate(ctx) {
       const checked = fileGeneration.validateFileInput(plan.file);
       if (checked.fingerprint !== plan.file.fingerprint) fail('The file changed. Run preflight again.');
       if (plan.retryOf) fileSource(store.get(), plan.sourceId);
+    } else if (plan.kind === 'files') {
+      const currentState = store.get();
+      for (const entry of plan.entries) {
+        const checked = fileGeneration.validateFileInput(entry.file);
+        if (checked.fingerprint !== entry.file.fingerprint) fail('The file changed. Run preflight again.');
+        if (plan.retryOf) fileSource(currentState, entry.sourceId);
+      }
     } else {
       const live = new Set(graphNow().propositions.map(n => n.id));
       if (plan.plans.some(p => p.input.targets.some(id => !live.has(id)))) fail('Selected knowledge changed. Run preflight again.');
     }
     const batchId = randomUUID();
-    const newSource = plan.kind === 'file' && !Object.hasOwn(store.get().fileSources ?? {}, plan.sourceId);
-    if (newSource) store.writeSource(plan.sourceId, plan.file.markdown);
+    const existingSources = store.get().fileSources ?? {};
+    const writtenIds = [];
     try {
+      if (plan.kind === 'file') {
+        if (!Object.hasOwn(existingSources, plan.sourceId)) {
+          store.writeSource(plan.sourceId, plan.file.markdown);
+          writtenIds.push(plan.sourceId);
+        }
+      } else if (plan.kind === 'files') {
+        for (const entry of plan.entries) {
+          if (!Object.hasOwn(existingSources, entry.sourceId)) {
+            store.writeSource(entry.sourceId, entry.file.markdown);
+            writtenIds.push(entry.sourceId);
+          }
+        }
+      }
       change(s => {
         if (activeBatch(s)) fail('A generation batch is already active.');
         if (plan.kind === 'file') {
           s.fileSources ??= {};
+          const isNew = !Object.hasOwn(s.fileSources, plan.sourceId);
           s.fileSources[plan.sourceId] ??= { id: plan.sourceId, name: plan.file.name, fingerprint: plan.file.fingerprint, deckId: plan.deckId, deckName: plan.file.name, newLimit: 20 };
           const source = fileSource(s, plan.sourceId);
-          if (newSource) {
+          if (isNew) {
             const deckFolder = requestedFolder ? resolveCanonicalFolder(s.decks, requestedFolder) : undefined;
             s.decks.push({
               id: source.deckId,
@@ -552,13 +696,62 @@ function activate(ctx) {
               propositionIds: [],
             });
           } else deck(s, source.deckId);
+        } else if (plan.kind === 'files') {
+          s.fileSources ??= {};
+          const batchFolder = requestedFolder ? resolveCanonicalFolder(s.decks, requestedFolder) : undefined;
+          for (const entry of plan.entries) {
+            const isNew = !Object.hasOwn(s.fileSources, entry.sourceId);
+            if (isNew) {
+              if (Object.values(s.fileSources).some(existing => existing.fingerprint === entry.file.fingerprint)) {
+                fail('A selected file is already in the library. Run preflight again.');
+              }
+              s.fileSources[entry.sourceId] = {
+                id: entry.sourceId,
+                name: entry.file.name,
+                fingerprint: entry.file.fingerprint,
+                deckId: entry.deckId,
+                deckName: entry.file.name,
+                newLimit: 20,
+              };
+              s.decks.push({
+                id: entry.deckId,
+                name: entry.file.name,
+                ...(batchFolder ? { folder: batchFolder } : {}),
+                newLimit: 20,
+                propositionIds: [],
+              });
+            } else {
+              const source = fileSource(s, entry.sourceId);
+              deck(s, source.deckId);
+            }
+          }
         }
         s.batches.push({ id: batchId, kind: plan.kind ?? 'graph', requestId, preflightId, status: 'running', cancelRequested: false, createdAt: Date.now(),
           ...(requestedFolder ? { requestedFolder } : {}),
           ...(plan.kind === 'file' ? { sourceId: plan.sourceId, deckId: plan.deckId, name: plan.file.name } : {}),
-          chunks: plan.plans.map(p => ({ id: randomUUID(), requestId: randomUUID(), ...(plan.kind === 'file' ? { start: p.start, end: p.end } : { targetIds: p.input.targets }), status: 'pending', taskId: null, added: 0 })) });
+          ...(plan.kind === 'files' ? { files: plan.entries.map(e => ({ sourceId: e.sourceId, deckId: e.deckId, name: e.file.name })) } : {}),
+          chunks: plan.plans.map(p => ({
+            id: randomUUID(),
+            requestId: randomUUID(),
+            ...(plan.kind === 'file'
+              ? { start: p.start, end: p.end }
+              : plan.kind === 'files'
+                ? { sourceId: p.sourceId, deckId: p.deckId, fileName: p.fileName, start: p.start, end: p.end }
+                : { targetIds: p.input.targets }),
+            status: 'pending',
+            taskId: null,
+            added: 0,
+          })) });
       }, 'batch-changed');
-    } catch (error) { if (newSource && !Object.hasOwn(store.get().fileSources ?? {}, plan.sourceId)) store.removeSource(plan.sourceId); throw error; }
+    } catch (error) {
+      const persistedSources = store.get().fileSources ?? {};
+      for (const id of writtenIds) {
+        if (!Object.hasOwn(persistedSources, id)) {
+          try { store.removeSource(id); } catch { /* best-effort rollback */ }
+        }
+      }
+      throw error;
+    }
     preflights.delete(preflightId);
     // Dispatch is backend-owned; navigation cannot stop accepted work.
     queueMicrotask(() => {
@@ -569,7 +762,9 @@ function activate(ctx) {
           if (store.get().batches.find(b => b.id === batchId).cancelRequested) return;
           const p = plan.plans[index];
           // Leave output sizing and context fit to native Pi/provider handling.
-          const task = ctx.workers.start(plan.kind === 'file' ? 'generate-file-facts-v1' : 'generate-cues-v1', { requestId: chunk.requestId, input: plan.kind === 'file' ? { ...p.input, sourceId: plan.sourceId } : p.input, prompt: p.prompt, model: plan.model, purpose: 'user', options: { timeoutMs: 120000, maxRetries: 0 } });
+          const filePlan = isFileBatch(plan);
+          const chunkSourceId = p.sourceId ?? plan.sourceId;
+          const task = ctx.workers.start(filePlan ? 'generate-file-facts-v1' : 'generate-cues-v1', { requestId: chunk.requestId, input: filePlan ? { ...p.input, sourceId: chunkSourceId } : p.input, prompt: p.prompt, model: plan.model, purpose: 'user', options: { timeoutMs: 120000, maxRetries: 0 } });
           change(s => { const c = s.batches.find(b => b.id === batchId).chunks.find(c => c.id === chunk.id); c.taskId = task.id; c.status = 'queued'; }, 'batch-changed');
           watch(batchId, chunk.id, task.id);
         } catch (error) {
@@ -679,4 +874,4 @@ function activate(ctx) {
   const cleanup = () => { disposed = true; for (const stop of observers.values()) stop(); observers.clear(); preflights.clear(); tickets.clear(); };
   ctx.cleanup(cleanup);
 }
-module.exports = { activate, pack, validateResult, estimate, instructions, resultSchema, validateSettings };
+module.exports = { activate, pack, validateResult, estimate, instructions, resultSchema, validateSettings, MAX_BATCH_FILES, MAX_BATCH_MARKDOWN_BYTES };

@@ -25,7 +25,7 @@ function fixture(document) {
     propositions: [{ id: 'p1', name: 'Fact one', statement: 'A useful statement', memberships: ['d1'], cues: [{ id: 'c1', question: 'Question **one**?', answer: 'SECRET ANSWER' }], schedule: {}, archived: false, version: 1 }], batch: null,
   };
   const overrides = {};
-  let filePreflight;
+  let filePreflight, filesPreflight, filesPreflightSeq = 0;
   const manualReceipts = new Map(), deletionReceipts = new Map();
   const catalog = { slots: { cheap: { model: { provider: 'test', id: 'cheap' }, thinkingLevel: 'low' } } };
   const clone = value => JSON.parse(JSON.stringify(value));
@@ -78,7 +78,48 @@ function fixture(document) {
       if (operation === 'get-state' || operation === 'resume-results') return clone(state);
       if (operation === 'get-catalog') return clone(catalog);
       if (operation === 'preflight') return { id: 'pf', propositionCount: input.propositionIds.length, chunkCount: 1, estimatedTokens: 123, modelLabel: 'Test model' };
+      if (operation === 'preflight-files') {
+        const seen = new Set();
+        const ready = [], existingFiles = [], skippedDuplicates = [];
+        for (const f of input.files || []) {
+          const key = `${f.name}\u0000${f.markdown}`;
+          if (seen.has(key)) { skippedDuplicates.push({ name: f.name, reason: 'duplicate-in-batch' }); continue; }
+          seen.add(key);
+          const existingDeck = state.decks.find(d => d.sourceId && d.name === f.name);
+          if (existingDeck) { existingFiles.push({ name: f.name, existingSourceId: existingDeck.sourceId, deckId: existingDeck.id }); continue; }
+          ready.push(f);
+        }
+        if (!ready.length) {
+          filesPreflight = null;
+          return { id: null, kind: 'files', files: [], existingFiles, skippedDuplicates, chunkCount: 0, estimatedTokens: 0 };
+        }
+        filesPreflight = {
+          id: `pf-files-${++filesPreflightSeq}`,
+          kind: 'files',
+          files: ready.map(f => ({ name: f.name, chunkCount: 1, estimatedTokens: 150 })),
+          existingFiles,
+          skippedDuplicates,
+          chunkCount: ready.length,
+          estimatedTokens: ready.length * 150,
+          modelLabel: 'Test file model',
+        };
+        return clone(filesPreflight);
+      }
       if (operation === 'preflight-file' || operation === 'preflight-file-retry') {
+        if (operation === 'preflight-file-retry' && state.batch?.kind === 'files') {
+          const batchFiles = (state.batch.files || []).map(f => ({ name: f.name, chunkCount: 1, estimatedTokens: 150 }));
+          filesPreflight = {
+            id: `pf-files-retry-${++filesPreflightSeq}`,
+            kind: 'files',
+            files: batchFiles,
+            existingFiles: [],
+            skippedDuplicates: [],
+            chunkCount: batchFiles.length || 1,
+            estimatedTokens: (batchFiles.length || 1) * 150,
+            modelLabel: 'Test file model',
+          };
+          return clone(filesPreflight);
+        }
         filePreflight = { id: operation === 'preflight-file' ? 'pf-file' : 'pf-file-retry', kind: 'file', name: input.name || state.batch.name, chunkCount: 1, estimatedTokens: 321, modelLabel: 'Test file model' };
         return clone(filePreflight);
       }
@@ -228,6 +269,20 @@ function fixture(document) {
             state.decks.push({ id: 'file-deck', sourceId: 'file-source', name: filePreflight.name, ...(deckFolder ? { folder: deckFolder } : {}), propositionIds: [], newLimit: 20, newToday: 0, due: 0 });
           }
           Object.assign(state.batch, { kind: 'file', sourceId: 'file-source', deckId: 'file-deck', name: filePreflight.name, failedChunkIds: [] });
+        } else if (filesPreflight?.id === input.preflightId) {
+          const deckFolder = requestedFolder ? resolveCanonicalFolder(state.decks, requestedFolder) : undefined;
+          const batchFiles = [];
+          const chunks = [];
+          filesPreflight.files.forEach((f, idx) => {
+            const deckId = `file-deck-${idx + 1}`;
+            const sourceId = `file-source-${idx + 1}`;
+            if (!state.decks.some(deck => deck.id === deckId)) {
+              state.decks.push({ id: deckId, sourceId, name: f.name, ...(deckFolder ? { folder: deckFolder } : {}), propositionIds: [], newLimit: 20, newToday: 0, due: 0 });
+            }
+            batchFiles.push({ sourceId, deckId, name: f.name });
+            chunks.push({ id: `chunk-${idx + 1}`, sourceId, deckId, fileName: f.name, status: 'running', added: 0 });
+          });
+          Object.assign(state.batch, { kind: 'files', files: batchFiles, chunks, total: chunks.length, failedChunkIds: [] });
         }
       }
       state.revision++; return clone(state);
