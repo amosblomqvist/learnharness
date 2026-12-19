@@ -13,7 +13,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { createProberTools } from "../src/agent/tools.ts";
 import { prepareAuditorReview, type AuditorCandidateBatch } from "../src/agent/tools/graph.ts";
-import type { ChatStore, GraphStore, JobStore } from "../src/core/ports.ts";
+import type { ChatStore, GraphStore, JobStore, SourceOrganizationStore } from "../src/core/ports.ts";
+import type { SourceOrganization } from "../src/core/source-organization.ts";
 import type { ChatSummary } from "../src/core/contracts/chat.ts";
 import type { GraphChain, GraphNode } from "../src/core/contracts/graph.ts";
 
@@ -143,6 +144,58 @@ describe("list_sessions", () => {
 		const tools = createProberTools({ ...baseCtx, chatStore, graphStore });
 		const out = (await tools.list_sessions!.execute!("tc", {})).details as string;
 		assert.equal(out, "The knowledge graph is empty — no session has contributed propositions yet.");
+	});
+
+	it("includes folder path and folder_id when sourceOrganizationStore is supplied, omitting unfiled sessions", async () => {
+		const { chatStore, graphStore } = fakeStores(
+			[
+				node("n1", "Doppler shift", [pt("c1")]),
+				node("n2", "Sound intensity", [pt("c2")]),
+				node("n3", "Free topic", [pt("c3")]),
+			],
+			{
+				chats: [
+					{ id: "c1", title: "Waves lecture", createdAt: "2026-09-20T10:00:00.000Z", updatedAt: "2026-09-22T10:00:00.000Z" },
+					{ id: "c2", title: "Biophysics overview", createdAt: "2026-09-19T10:00:00.000Z", updatedAt: "2026-09-21T10:00:00.000Z" },
+					{ id: "c3", title: "Loose notes", createdAt: "2026-09-18T10:00:00.000Z", updatedAt: "2026-09-20T10:00:00.000Z" },
+				],
+			},
+		);
+		const org: SourceOrganization = {
+			version: 1,
+			folders: [
+				{ id: "f_bio", name: "Biophysics", parentId: null, createdAt: "2026-09-01T00:00:00.000Z" },
+				{ id: "f_aco", name: "Acoustics", parentId: "f_bio", createdAt: "2026-09-02T00:00:00.000Z" },
+			],
+			placements: {
+				c1: { folderId: "f_aco" },
+				c2: { folderId: "f_bio" },
+			},
+		};
+		const sourceOrganizationStore: SourceOrganizationStore = { read: () => org, write: () => {} };
+		const tools = createProberTools({ ...baseCtx, chatStore, graphStore, sourceOrganizationStore });
+		const out = (await tools.list_sessions!.execute!("tc", {})).details as string;
+		assert.match(out, /Waves lecture \(chat, 1 proposition, born 2026-09-20T10:00:00.000Z, last active 2026-09-22T10:00:00.000Z\) — id: c1 — folder: Biophysics\/Acoustics \(folder_id: f_aco\)/);
+		assert.match(out, /Biophysics overview \(chat, 1 proposition, born 2026-09-19T10:00:00.000Z, last active 2026-09-21T10:00:00.000Z\) — id: c2 — folder: Biophysics \(folder_id: f_bio\)/);
+		const looseLine = out.split("\n").find((line) => line.includes("id: c3")) ?? "";
+		assert.ok(looseLine.includes("Loose notes"));
+		assert.ok(!looseLine.includes("folder:"), "unfiled session omits folder suffix");
+	});
+
+	it("warns and falls back to empty organization when sourceOrganizationStore throws", async (t) => {
+		const warned = t.mock.method(console, "warn", () => {});
+		const { chatStore, graphStore } = fakeStores([node("n1", "Water cycle", [pt("c1")])], {
+			chats: [{ id: "c1", title: "First lesson", createdAt: "2026-09-20T10:00:00.000Z", updatedAt: "2026-09-21T10:00:00.000Z" }],
+		});
+		const brokenOrgStore: SourceOrganizationStore = {
+			read: () => { throw new Error("corrupt source-organization.json"); },
+			write: () => {},
+		};
+		const tools = createProberTools({ ...baseCtx, chatStore, graphStore, sourceOrganizationStore: brokenOrgStore });
+		const out = (await tools.list_sessions!.execute!("tc", {})).details as string;
+		assert.equal(warned.mock.callCount(), 1);
+		assert.match(out, /First lesson \(chat, 1 proposition, born 2026-09-20T10:00:00.000Z, last active 2026-09-21T10:00:00.000Z\) — id: c1/);
+		assert.ok(!out.includes("folder:"));
 	});
 });
 

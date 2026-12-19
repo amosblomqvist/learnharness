@@ -68,12 +68,14 @@ import { MIN_CLUSTER_SIZE } from "./clusters.ts";
 import { formatChainLine } from "./chains.ts";
 import { attachImpToCommunities, birthSessionOf, birthSessionPartition } from "./session-clusters.ts";
 import { sourceFileLabel } from "./source-label.ts";
-import type { ChatStore, GraphStore } from "./ports.ts";
+import { readSourceOrganizationSafe, sourceFolderOf } from "./source-organization.ts";
+import type { ChatStore, GraphStore, SourceOrganizationStore } from "./ports.ts";
 
 /** The storage ports every graph operation needs, passed explicitly. */
 export interface GraphDeps {
 	chatStore: ChatStore;
 	graphStore: GraphStore;
+	sourceOrganizationStore?: SourceOrganizationStore;
 }
 
 /** "n_" + 12 hex chars (contracts.ts GraphNode.id — store-assigned). */
@@ -662,6 +664,10 @@ export interface GraphSessionEntry {
 	 *  clustering's count — shared/re-encountered nodes count for their
 	 *  birth session only). */
 	propositions: number;
+	/** Direct folder ID when sourceOrganizationStore is supplied; null when unfiled or unreadable. */
+	folderId?: string | null;
+	/** Slash-separated folder path ("A/B") when sourceOrganizationStore is supplied; null when unfiled or unreadable. */
+	folderPath?: string | null;
 }
 
 /** The prober's session list: every birth session, most-recently-active
@@ -672,11 +678,14 @@ export function graphSessionIndex(deps: GraphDeps): GraphSessionEntry[] {
 	for (const cluster of birthSessionPartition(born.nodes)) {
 		counts.set(cluster.id, cluster.members.length);
 	}
+	const org = deps.sourceOrganizationStore ? readSourceOrganizationSafe(deps.sourceOrganizationStore) : undefined;
 	const chats = new Map(deps.chatStore.listChats().map((chat) => [chat.id, chat]));
 	const sources = new Map(deps.graphStore.readSources().map((s) => [s.id, s]));
 	const entries: GraphSessionEntry[] = [];
 	for (const [id, propositions] of counts) {
-		const chat = chats.get(id);		if (chat) {
+		const folder = org ? sourceFolderOf(org, id) : undefined;
+		const chat = chats.get(id);
+		if (chat) {
 			entries.push({
 				id,
 				name: chat.title,
@@ -684,6 +693,7 @@ export function graphSessionIndex(deps: GraphDeps): GraphSessionEntry[] {
 				createdAt: chat.createdAt,
 				updatedAt: chat.updatedAt,
 				propositions,
+				...(folder ? folder : {}),
 			});
 			continue;
 		}
@@ -695,6 +705,7 @@ export function graphSessionIndex(deps: GraphDeps): GraphSessionEntry[] {
 			createdAt: source?.importedAt ?? null,
 			updatedAt: source?.importedAt ?? null,
 			propositions,
+			...(folder ? folder : {}),
 		});
 	}
 	return entries.sort(
