@@ -2951,6 +2951,17 @@ export function DockOverlay({
 	// effect below. Short windows scroll the reading/question/answer body;
 	// the stats/model toolbar remains outside that overflow viewport.
 	const [sbInset, setSbInset] = useState(0);
+	const reportScrollbarInset = useCallback((inset: number) => {
+		setSbInset(inset);
+		const scroller = scrollRef.current;
+		const column = scroller?.querySelector<HTMLElement>(".lh-transcript-column");
+		if (!scroller || !column) return;
+		// If a cap leaves space outside the column, center in its padding
+		// alone. Otherwise include the native allowance in the right margin.
+		const margin = column.offsetWidth >= scroller.clientWidth ? inset : 0;
+		column.style.setProperty("--lh-transcript-native-margin", `${margin}px`);
+		column.toggleAttribute("data-native-margin", margin > 0);
+	}, [scrollRef]);
 	const stateKey = dockStateKey(mode, ownsDock, expanded);
 	const heightMorphRef = useRef<ReturnType<typeof createDockMorph> | null>(null);
 	if (!heightMorphRef.current) heightMorphRef.current = createDockMorph();
@@ -2965,7 +2976,7 @@ export function DockOverlay({
 		scrollRef, blockRef, viewportRef, bodyRef, shellRef, contentRef,
 		// The two-column row replaces the question scroll area as the
 		// height-variable region: reconnect the observers when it swaps.
-		expanded, enabled: ownsDock, mode: `${mode}:${questionLayout?.kind ?? "default"}`, onScrollbarInset: setSbInset, onHeight: offerSettled,
+		expanded, enabled: ownsDock, mode: `${mode}:${questionLayout?.kind ?? "default"}`, onScrollbarInset: reportScrollbarInset, onHeight: offerSettled,
 		onLayout: retargetOpening,
 	});
 

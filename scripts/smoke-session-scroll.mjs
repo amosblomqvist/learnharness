@@ -473,6 +473,9 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					const rows = ['[data-learner-passage]', ...["ls", "find", "read", "grep"].map(name => `[data-tool="${name}"]`), source("lesson"), source("output")].map(rect);
 					const prelude = rect(source("prelude"));
 					const rail = column.querySelector('[data-side-segment-id="prelude"]').closest('.lh-transcript-action-rail');
+					const railBox = rail.getBoundingClientRect();
+					const scroller = column.parentElement.parentElement;
+					const nativeGutter = (scroller.offsetWidth - scroller.clientWidth) / 2;
 					const side = (rail.querySelector('[data-transcript-action-trigger]') ?? rail.querySelector('[data-side-segment-id]')).getBoundingClientRect();
 					const ruleBox = rect(rule);
 					const line = rect(`${rule} [data-slot="separator"]`);
@@ -483,7 +486,9 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 						dividerHeights: [ruleBox.height, rect('[data-testid="phase-divider-plan"]').height, rect('[data-testid="compaction-cut-divider"]').height],
 						centerOffset: line.top + line.height / 2 - (ruleBox.top + ruleBox.height / 2),
 						ruleEdges: [ruleBox.top - prelude.bottom, rows[0].top - ruleBox.bottom],
-						side: { inset: side.left - prelude.right, bottomOffset: side.bottom - prelude.bottom, width: side.width, railHeight: rail.getBoundingClientRect().height, passageHeight: prelude.height },
+						side: { inset: side.left - prelude.right, bottomOffset: side.bottom - prelude.bottom, width: side.width,
+							railWidth: railBox.width, railHeight: railBox.height, passageHeight: prelude.height, nativeGutter,
+							horizontalOverflow: scroller.scrollWidth - scroller.clientWidth },
 					};
 				});
 				const verify = geometry => {
@@ -497,7 +502,9 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					geometry.dividerHeights.forEach(height => near(height, 3 * toTools));
 					geometry.ruleEdges.forEach(delta => near(delta, 0));
 					near(geometry.centerOffset, 0);
-					near(geometry.side.inset, 6, 0.5);
+					const { nativeGutter, railWidth, width: hitWidth, inset } = geometry.side;
+					near(inset + hitWidth / 2, Math.min((railWidth + nativeGutter) / 2, railWidth - hitWidth / 2), 0.5);
+					assert.equal(geometry.side.horizontalOverflow, 0, "the alignment does not create transcript-wide horizontal overflow");
 					near(geometry.side.bottomOffset, 0, 0.5);
 					near(geometry.side.width, 24, 0.5);
 					near(geometry.side.railHeight, geometry.side.passageHeight, 0.5);
@@ -524,7 +531,10 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await page.$eval(columnSelector, column => { column.parentElement.parentElement.scrollTop = 0; });
 				const sideButton = '[data-side-segment-id="prelude"]';
 				const beforeSibling = await measure();
-				assert.equal(beforeSibling.side.inset, 2, "the narrow gutter has a safe inset without widening the button");
+				const { inset, railWidth, width: hitWidth, nativeGutter } = beforeSibling.side;
+				assert.equal(hitWidth, 24);
+				assert.equal(inset, Math.min((railWidth + nativeGutter - hitWidth) / 2, railWidth - hitWidth), "the compact button moves toward center but never into the scrollbar");
+				assert.equal(beforeSibling.side.horizontalOverflow, 0);
 				const transition = await page.$eval(sideButton, node => getComputedStyle(node).transitionProperty);
 				assert.doesNotMatch(transition, /\b(all|visibility)\b/, "a hidden original does not transition visibility");
 				const trigger = actionTrigger(sideButton);

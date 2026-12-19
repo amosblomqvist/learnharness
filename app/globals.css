@@ -246,8 +246,8 @@ body {
 		padding-inline: var(--lh-compact-action-width);
 	}
 
-	/* Leave 2px either side of the 24px hit box in this 28px rail.
-	   The keyboard ring stays visible without painting into the scrollbar. */
+	/* The compact rail can sit flush with the clip edge when centered.
+	   Keep its focus ring inside the hit box. */
 	.lh-transcript-action-rail button:focus-visible {
 		--tw-ring-inset: inset;
 	}
@@ -1163,6 +1163,7 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 }
 
 .lh-transcript-action-rail {
+	--lh-transcript-action-size: calc(var(--spacing) * 6);
 	position: absolute;
 	inset-inline-start: 100%;
 	inset-block: 0;
@@ -1172,16 +1173,22 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 
 .lh-transcript-action-rail[data-at-anchor] {
 	inset-block-end: auto;
-	block-size: calc(var(--spacing) * 6);
+	block-size: var(--lh-transcript-action-size);
 }
 
+/* The scrollbar allowance is part of the full-width column's margin.
+   Aim at its midpoint, but keep the entire hit box inside the scrollport. */
 .lh-transcript-action-buttons,
 .lh-transcript-action-rail > [data-transcript-action-trigger] {
 	position: absolute;
 	inset-block-end: 0;
-	left: 50%;
+	left: min(calc(50% + var(--lh-transcript-native-margin, 0px) / 2), calc(100% - var(--lh-transcript-action-size) / 2));
 	translate: -50% 0;
 	pointer-events: auto;
+}
+
+.lh-transcript-column[data-native-margin] .lh-transcript-action-rail button:focus-visible {
+	--tw-ring-inset: inset;
 }
 
 .lh-transcript-action-buttons {
