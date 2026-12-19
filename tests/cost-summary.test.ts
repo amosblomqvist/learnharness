@@ -99,6 +99,103 @@ describe("graphCostSummary (the cost pill's fold)", () => {
 		assert.equal(s.stages.extraction.runs, 4);
 	});
 
+	test("empty extractor steps keep stage totals undefined; partial-usage auditor keeps absent fields undefined", () => {
+		const partial: CallUsage = {
+			inputTokens: 1000,
+			outputTokens: undefined,
+			cacheReadTokens: undefined,
+			cacheWriteTokens: undefined,
+			reasoningTokens: undefined,
+		};
+		const s = graphCostSummary({
+			chats: [{
+				title: "empty-extractor",
+				extractions: [{
+					startedAt: 100,
+					at: new Date(100).toISOString(),
+					durationMs: 1000,
+					stages: {
+						extractor: { model: PRICED, steps: [] },
+						auditor: { model: PRICED, steps: [partial] },
+					},
+				}],
+			}],
+			sources: [],
+		});
+		assert.deepEqual(s.stages.extraction.tokens, {
+			inputTokens: undefined,
+			outputTokens: undefined,
+			cacheReadTokens: undefined,
+			cacheWriteTokens: undefined,
+			cacheWrite1hTokens: undefined,
+			reasoningTokens: undefined,
+		});
+		assert.equal(s.stages.audit.tokens.inputTokens, 1000);
+		assert.equal(s.stages.audit.tokens.outputTokens, undefined);
+		assert.equal(s.stages.audit.tokens.cacheReadTokens, undefined);
+		assert.equal(s.stages.audit.tokens.cacheWriteTokens, undefined);
+		assert.equal(s.stages.audit.tokens.reasoningTokens, undefined);
+		assert.equal(s.runs[0]!.tokens.inputTokens, 1000);
+		assert.equal(s.runs[0]!.tokens.outputTokens, undefined);
+	});
+
+	test("known fields sum across runs while explicit zeros stay 0 and absent fields stay undefined", () => {
+		const mk = (startedAt: number, auditorStep: CallUsage): ExtractionRunUsage => ({
+			startedAt,
+			at: new Date(startedAt).toISOString(),
+			durationMs: 1000,
+			stages: {
+				extractor: { model: PRICED, steps: [] },
+				auditor: { model: PRICED, steps: [auditorStep] },
+			},
+		});
+		const s = graphCostSummary({
+			chats: [{
+				title: "mixed",
+				extractions: [
+					mk(100, {
+						inputTokens: undefined,
+						outputTokens: 0,
+						cacheReadTokens: 0,
+						cacheWriteTokens: undefined,
+						reasoningTokens: 0,
+					}),
+					mk(200, {
+						inputTokens: 1000,
+						outputTokens: undefined,
+						cacheReadTokens: 0,
+						cacheWriteTokens: undefined,
+						reasoningTokens: 5,
+					}),
+				],
+			}],
+			sources: [],
+		});
+		assert.equal(s.stages.audit.tokens.inputTokens, 1000);
+		assert.equal(s.stages.audit.tokens.outputTokens, 0);
+		assert.equal(s.stages.audit.tokens.cacheReadTokens, 0);
+		assert.equal(s.stages.audit.tokens.cacheWriteTokens, undefined);
+		assert.equal(s.stages.audit.tokens.reasoningTokens, 5);
+	});
+
+	test("stage-less legacy run leaves stage tokens undefined instead of zero", () => {
+		const legacy = {
+			startedAt: 100,
+			at: new Date(100).toISOString(),
+			durationMs: 1000,
+		} as ExtractionRunUsage;
+		const s = graphCostSummary({ chats: [{ title: "legacy", extractions: [legacy] }], sources: [] });
+		for (const stage of [s.stages.extraction, s.stages.audit]) {
+			assert.equal(stage.runs, 1);
+			assert.equal(stage.tokens.inputTokens, undefined);
+			assert.equal(stage.tokens.outputTokens, undefined);
+			assert.equal(stage.tokens.cacheReadTokens, undefined);
+			assert.equal(stage.tokens.cacheWriteTokens, undefined);
+			assert.equal(stage.tokens.cacheWrite1hTokens, undefined);
+			assert.equal(stage.tokens.reasoningTokens, undefined);
+		}
+	});
+
 	test("failed runs carry no merged stats; empty input folds to zero", () => {
 		const s = graphCostSummary({
 			chats: [{ title: "failed", extractions: [extractionRun(100, PRICED, PRICED)] }],
