@@ -32,9 +32,9 @@ function paneState(page, sidebar, companion) {
 	return page.waitForFunction((sidebar, companion) => {
 		const left = document.querySelector("aside.sidebar-motion");
 		const right = document.querySelector("[data-right-panel]");
+		const leftWidth = left?.getBoundingClientRect().width;
 		return left && right && !right.hasAttribute("data-right-panel-motion") &&
-			(left.getBoundingClientRect().width > 280) === sidebar && (right.getBoundingClientRect().width > 60 && !right.hidden) === companion &&
-			(sidebar || left.getBoundingClientRect().width < 0.1);
+			(sidebar ? leftWidth >= 287.5 : leftWidth < 0.1) && (right.getBoundingClientRect().width > 60 && !right.hidden) === companion;
 	}, {}, sidebar, companion);
 }
 
@@ -123,6 +123,12 @@ async function menus(page, stats = true) {
 		assert.equal(hit, true, `${trigger} is reachable`);
 		await page.click(button);
 		await page.waitForSelector(item, { visible: true, timeout: 5000 });
+		if (trigger === "stats-model") {
+			// The server seed paints the pills before the client receives its
+			// record and catalog. Wait for their context-window join before
+			// closing the model menu and clicking the thinking trigger.
+			await page.waitForFunction(() => document.querySelector('[data-testid="stats-context"]')?.textContent.endsWith(" / 200k"), { timeout: 5000 });
+		}
 		await page.waitForFunction(item => {
 			const menu = document.querySelector(item);
 			const r = menu?.getBoundingClientRect();
@@ -299,6 +305,9 @@ export async function checkNarrowComposer({ browser, base, data, request, child,
 			for (const [surface, route] of [["home", "/"], ["new", "/chat/new"]]) {
 				await width(page, 1100);
 				await goto(page, route);
+				// SSR starts with the sidebar closed. Wait for the saved open
+				// state to finish animating so the dock can't move under a click.
+				await paneState(page, true, false);
 				const samples = surface === "home" ? [["wide", 640], ["stacked", 380], ["icon", 205], ["truncated", 120]]
 					: [["wide", 640], ["stacked", 270], ["icon", 205], ["truncated", 120]];
 				for (const [stage, frame] of samples) {
@@ -313,9 +322,11 @@ export async function checkNarrowComposer({ browser, base, data, request, child,
 					assert.equal(g.stage, stage, JSON.stringify(g));
 					usable(g, `${theme}/${surface}/${stage}`);
 					if (surface === "home") {
-						await page.click('[data-testid="home-mode-practice"]');
-						await page.waitForFunction(() => document.querySelector('[data-testid="composer"] [data-placeholder]')?.dataset.placeholder?.includes("practice"));
-						await page.click('[data-testid="home-mode-teach"]');
+						for (const [mode, prompt] of [["practice", "What do you want to practice?"], ["teach", "What do you want to learn?"]]) {
+							await page.click(`[data-testid="home-mode-${mode}"]`);
+							await page.waitForFunction(prompt => document.querySelector('[data-testid="composer"] [data-placeholder]')?.dataset.placeholder === prompt, { timeout: 5000 }, prompt)
+								.catch(cause => { throw new Error(`${theme}/home/${stage} (${frame}px): click did not switch to ${mode}`, { cause }); });
+						}
 					}
 					const prefix = `composer-${theme}-${surface}-${stage}`;
 					await screenshot(page, prefix);
