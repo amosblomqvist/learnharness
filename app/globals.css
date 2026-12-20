@@ -1093,12 +1093,22 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 	padding-right: calc(0.75rem + min(var(--lh-wco-right, 0px), max(0px, calc(var(--lh-header-right, 100vw) - 100vw + var(--lh-wco-right, 0px)))));
 }
 /* Panel intent/eligibility changes synchronously. Only explicit Hide/Show
-   enables the sidebar's 200ms width/margin/opacity transition; X, initial
+   enables the 200ms width/opacity transition; X, initial
    opens, resizing, view expiration and desktop suppression never animate.
    The inner pane stays at its real width, right-anchored and clipped only
    during motion, so text does not reflow and WCO chrome stays at the edge. */
 .lh-right-panel {
 	width: var(--lh-panel-width);
+}
+/* Paint the divider without giving the collapsing flex item a minimum
+   border-box width. A snapped border cannot cancel a CSS pixel of margin
+   at fractional zoom. */
+.lh-right-panel::before {
+	content: "";
+	position: absolute;
+	inset: 0 auto 0 0;
+	border-left: 1px solid var(--border);
+	pointer-events: none;
 }
 /* Tailwind's base [hidden] rule is important. Override it in the same
    layer for collapsed, retained DOM only; inert/aria-hidden still apply. */
@@ -1108,7 +1118,7 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 }
 .lh-right-panel[data-right-panel-motion] {
 	overflow: hidden;
-	transition-property: width, margin, opacity;
+	transition-property: width, opacity;
 	transition-duration: 200ms;
 	transition-timing-function: var(--default-transition-timing-function);
 }
@@ -1118,7 +1128,6 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 .lh-right-panel[hidden] {
 	overflow: hidden;
 	width: 0;
-	margin-left: -1px;
 	opacity: 0;
 	pointer-events: none;
 }
