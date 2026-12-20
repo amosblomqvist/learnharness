@@ -34,7 +34,7 @@ import { ContextWindowProbe } from "./context-window.ts";
 import { addLiveProcess, getLiveProcess, removeLiveProcess, type LiveProcess } from "./live-processes.ts";
 import { configurationForReuse, conversationForReuse } from "./reuse-context.ts";
 import { markRejectedSendToUser, type SendToUserRejection } from "./rejected-output.ts";
-import { BRIDGE_SERVER_NAME, createToolBridge, toolNameFromMcp, type PendingToolCall, type ToolBridge } from "./tool-bridge.ts";
+import { createToolBridge, MCP_TOOL_PREFIX, toolNameFromMcp, type PendingToolCall, type ToolBridge } from "./tool-bridge.ts";
 import { toClaudeInput, toStreamJsonLine } from "./transcript.ts";
 
 type RunClaudeOptions = { cwd: string; env: NodeJS.ProcessEnv; signal?: AbortSignal };
@@ -116,6 +116,8 @@ export function toClaudeArgs(input: ClaudeArgsInput): string[] {
 		JSON.stringify({ disableAllHooks: true, outputStyle: "default", env: { CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1" } }),
 		"--disable-slash-commands",
 		"--no-session-persistence",
+		"--permission-mode",
+		"default",
 		"--permission-prompts",
 		"none",
 		...(input.allowedTools.length > 0 ? ["--allowedTools", input.allowedTools.join(",")] : []),
@@ -164,6 +166,11 @@ function isParsableToolInput(json: string): boolean {
 	}
 }
 
+// Runtime metadata can come from caller-supplied declarations or options.
+function diagnosticIdentifier(value: string | undefined): string {
+	return typeof value === "string" && value.length > 0 && value.length <= 128 && !/[^A-Za-z0-9_.:-]/.test(value) ? value : "unknown";
+}
+
 class ClaudeTurn {
 	private readonly output: AssistantMessage & Pick<LhMessage, "cliContextWindow">;
 	private readonly contentIndexes = new Map<number, number>();
@@ -192,6 +199,7 @@ class ClaudeTurn {
 		private readonly stream: AssistantMessageEventStream,
 		model: Model<Api>,
 		private readonly harnessToolNames: ReadonlySet<string>,
+		private readonly sessionId: string | undefined,
 	) {
 		this.output = createOutput(model);
 	}
@@ -389,12 +397,13 @@ class ClaudeTurn {
 			}
 
 			case "toolUse":
-				if (!block.name.startsWith(`mcp__${BRIDGE_SERVER_NAME}__`)) {
+				if (!block.name.startsWith(MCP_TOOL_PREFIX)) {
 					// Models sometimes call a harness tool by its bare name. With --tools "" the CLI has no such
 					// tool, answers it with an error result and the model retries under the MCP name.
 					if (this.harnessToolNames.has(block.name)) {
 						this.skippedBareCall = true;
 						if (block.name === SEND_TO_USER_TOOL) this.rejectedSendToUser = "bare-name";
+						console.warn(`claude CLI skipped bare harness tool call ${diagnosticIdentifier(block.name)} (session ${diagnosticIdentifier(this.sessionId)})`);
 						return;
 					}
 					this.fail("claude CLI emitted an unsupported native tool call", "error");
@@ -852,7 +861,7 @@ export function createClaudeCodeStreamFunction(runClaude: RunClaude): StreamFunc
 	const owner = Symbol("claude-code stream owner");
 	return (model, context, options) => {
 		const stream = createAssistantMessageEventStream();
-		const turn = new ClaudeTurn(stream, model, new Set(getCurrentTools(context.messages).map((tool) => tool.name)));
+		const turn = new ClaudeTurn(stream, model, new Set(getCurrentTools(context.messages).map((tool) => tool.name)), options?.sessionId);
 
 		const env = toClaudeEnv();
 		// An existing child must not retain stale authentication/routing after env changes.
