@@ -1,3 +1,4 @@
+import { normalizeTranscript } from "../core/asr-text.ts";
 import {
 	DICTATION_MAX_PCM_BYTES, DICTATION_SAMPLE_RATE, batchDictationLanguageHint, isDictationEngineId, isDictationLanguage, isGroqDictationModel,
 } from "../core/dictation.ts";
@@ -185,7 +186,10 @@ export async function batchTranscriptionPost(request: Request, engine: string, d
 		}
 		const result = JSON.parse(new TextDecoder().decode(await readBytes(upstream, RESPONSE_LIMIT, signal))) as { text?: unknown } | null;
 		if (!result || typeof result.text !== "string") return failure(`${label} returned an invalid transcription.`, 502);
-		return response({ text: result.text });
+		// Only the custom server can host an arbitrary model family (for
+		// example Qwen3-ASR). The hosted OpenAI and Groq models are known not to
+		// emit metadata wrappers, so their transcript stays verbatim.
+		return response({ text: engine === "custom" ? normalizeTranscript(result.text) : result.text });
 	} catch {
 		if (request.signal.aborted) return failure("Dictation cancelled.", 499);
 		if (signal.aborted) return failure("Transcription timed out.", 504);
