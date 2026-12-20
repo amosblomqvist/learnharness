@@ -87,7 +87,7 @@ test("Providers is the first/default page; General closes the native group befor
  assert.equal(parseHTML(html).document.querySelector('[data-testid="settings-nav-keys"]')?.textContent, "Providers");
 });
 
-test("Providers has five ordered sections including External CLI; unknown variables stay masked/read-only at the end of Model API keys", async () => {
+test("Providers has six ordered sections including External CLI; unknown variables stay masked/read-only at the end of Model API keys", async () => {
  globalThis.fetch = async (url) => {
   if (url === "/api/claude-code") return Response.json({ state: "not-found", version: null, minimumVersion: "2.1.259" });
   if (url === "/api/settings") return Response.json({ settings: { version: 1, dictation: { engine: "deepgram" } }, dictationEngine: "deepgram" });
@@ -98,7 +98,7 @@ test("Providers has five ordered sections including External CLI; unknown variab
  };
  fixture(); await mount(<KeysSection />);
  const headings = [...document.querySelectorAll('[data-testid^="group-"] > p')].map((el) => el.textContent);
- assert.deepEqual(headings, ["Model API keys", "Subscriptions", "External CLI", "Dictation", "Search"]);
+ assert.deepEqual(headings, ["Model API keys", "Subscriptions", "External CLI", "Dictation", "Search", "Documentation"]);
  const claude = byTest("claude-code-installation"), agy = byTest("antigravity-installation");
  assert(claude.closest('[data-testid="group-external-cli"]'));
  assert.equal(agy.parentElement, claude.parentElement);
@@ -112,6 +112,8 @@ test("Providers has five ordered sections including External CLI; unknown variab
  assert(byTest("key-ollama_api_key").closest('[data-testid="group-search"]'));
  const searchRow = byTest("key-deepseek_search_api_key");
  assert(searchRow.closest('[data-testid="group-search"]'));
+ assert(byTest("key-context7_api_key").closest('[data-testid="group-documentation"]'));
+ assert.equal(byTest("group-search").querySelector('[data-testid="key-context7_api_key"]'), null);
  assert(!searchRow.textContent?.includes("billed"));
  await click(byTest("key-deepseek_search_api_key-row"));
  assert.match(byTest("key-deepseek_search_api_key").textContent!, /sent to DeepSeek and billed to your DeepSeek account/);

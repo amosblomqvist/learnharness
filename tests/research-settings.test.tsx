@@ -68,6 +68,7 @@ it("keyless settings keep Research interactive and open the search-engine menu w
 		assert.ok(menu, "keyless engine preference opens the menu");
 		const tavily = document.querySelector<HTMLButtonElement>('[data-testid="engine-option-tavily"]');
 		assert.ok(tavily?.textContent?.includes("keyless"), "Tavily shows its keyless availability");
+		assert.equal(document.querySelector('[data-testid="engine-option-context7"]'), null, "Context7 is not a search engine option");
 		assert.ok(document.querySelector('[data-testid="search-engine-row"]')?.textContent?.includes(reason));
 	} finally {
 		act(() => { root.unmount(); });

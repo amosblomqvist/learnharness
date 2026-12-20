@@ -15,7 +15,7 @@
  *    a paste box on a key the UI cannot make live would mislead.
  *  - OpenRouter is NOT special: one provider among 33, a row only when
  *    stored, otherwise it lives in the Add dropdown like everyone else.
- *  - Providers groups API keys, subscriptions, dictation and search.
+ *  - Providers groups API keys, subscriptions, dictation, search, and documentation.
  *    Unknown variables stay masked/read-only at the end of Model API keys.
  *
  * API: GET /api/keys (masked statuses + the providers array), PUT
@@ -665,10 +665,31 @@ export function KeysSection({
 				</>}
 			</SettingsGroup>
 			<SettingsGroup label="Search" testid="group-search">
-				{toolRows.filter(status => status.id !== "DEEPGRAM_API_KEY").map((status) => (
+				{toolRows.filter(status => status.id !== "DEEPGRAM_API_KEY" && status.id !== "CONTEXT7_API_KEY").map((status) => (
 					<KeyTableRow
 						key={status.id}
 						hint={status.id === "DEEPSEEK_SEARCH_API_KEY" ? status.info?.description : undefined}
+						label={status.info?.label ?? status.id}
+						docsUrl={status.info?.docsUrl}
+						status={status}
+						expanded={openRow === status.id}
+						onToggle={() => setOpenRow(openRow === status.id ? null : status.id)}
+						onSave={async (v) => {
+							const err = await saveKey(status.id, v);
+							if (!err) setOpenRow(null);
+							return err;
+						}}
+						onCancel={() => setOpenRow(null)}
+						onDelete={() => deleteKey(status.id)}
+						testid={`key-${status.id.toLowerCase()}`}
+					/>
+				))}
+			</SettingsGroup>
+
+			<SettingsGroup label="Documentation" testid="group-documentation">
+				{toolRows.filter(status => status.id === "CONTEXT7_API_KEY").map((status) => (
+					<KeyTableRow
+						key={status.id}
 						label={status.info?.label ?? status.id}
 						docsUrl={status.info?.docsUrl}
 						status={status}

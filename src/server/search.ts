@@ -378,9 +378,9 @@ function engineKeys(): Partial<Record<SearchEngineId, string>> {
 }
 
 /** Resolve the search state PURELY from the given pins (testable): the
- *  explicit engine (if pinned) wins — keyed, or keyless for Tavily; absent
- *  pin → first keyed engine in preference order, or keyless Tavily when no
- *  keyed engine exists. Never throws. */
+ *  explicit engine (if pinned) wins — keyed, or keyless for Tavily; without a
+ *  pin → first keyed engine in preference order, or keyless Tavily when none
+ *  exists. Never throws. */
 export function resolveSearchEngineFor(
 	pinned: SearchEngineId | undefined,
 	/** Per-engine live keys (absent engine = absent property is fine). */
@@ -392,8 +392,8 @@ export function resolveSearchEngineFor(
 			if (pinned === "tavily") {
 				return {
 					available: true,
-					engine: "tavily",
-					reason: "search engine: tavily (chosen, keyless)",
+					engine: pinned,
+					reason: `search engine: ${pinned} (chosen, keyless)`,
 					key: null,
 				};
 			}
