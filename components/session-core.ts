@@ -1272,8 +1272,11 @@ export class SessionModel {
 	private replaceMessages(record: LhMessage[], turnError?: string, availability?: PluginQuestionAvailability, problemAvailability?: PluginProblemAvailability, preparingReplay = false): void {
 		if (this.imagePostOwner) return;
 		record = copyImmutableData(record);
-		keepAssistantTranscriptMounts(this.base, record, preparingReplay ? []
-			: this.tail.filter(message => message.role === "assistant" && !this.incompleteUsageIds.has(message.id)));
+		const liveAssistants = preparingReplay ? [] : this.tail.filter(message => message.role === "assistant");
+		// Use the whole assistant suffix or none; an incomplete occurrence
+		// cannot be removed to make a remainder look like a verified match.
+		const complete = liveAssistants.every(message => !this.incompleteUsageIds.has(message.id));
+		keepAssistantTranscriptMounts(this.base, record, complete ? liveAssistants : []);
 		this.mutate(() => {
 			this.base = record;
 			this.pluginQuestionAvailability = availability;

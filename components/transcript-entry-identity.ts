@@ -10,10 +10,22 @@ function assistantMount(message: LhMessage, saved: boolean) {
 	if (message.role === "assistant") return saved ? adoptedAssistantMounts.get(message) : provisionalTranscriptSource(message);
 }
 
+// Use the exact persisted JSON shape as evidence. Equivalent shapes with
+// different field order can remount; an uncertain match must not reuse a key.
+function sameJson(left: unknown, right: unknown): boolean {
+	if (left === right) return true;
+	try {
+		const encoded = JSON.stringify(left);
+		return encoded !== undefined && encoded === JSON.stringify(right);
+	} catch {
+		return false;
+	}
+}
+
 /** Carry a live assistant's React ownership onto its saved copy only when
- * the record is a proven append and the whole completed assistant suffix
- * matches in order. Never guess a match for a dropped/replaced step, or for
- * a rewrite of history. Later snapshots keep the mount by unique saved ID. */
+ * the record is a proven append and the unique, completed assistant suffix
+ * matches in order. Later snapshots keep a mount only for the unchanged
+ * source message under its unique saved ID. */
 export function keepAssistantTranscriptMounts(previous: readonly LhMessage[], record: readonly LhMessage[], completed: readonly LhMessage[] = []) {
 	if (!completed.length && !previous.some(message => adoptedAssistantMounts.has(message))) return;
 	const unique = (messages: readonly LhMessage[]) => {
@@ -23,19 +35,25 @@ export function keepAssistantTranscriptMounts(previous: readonly LhMessage[], re
 	};
 	const before = unique(previous), after = unique(record);
 	for (const [id, source] of before) {
-		const mount = source && adoptedAssistantMounts.get(source);
 		const saved = after.get(id);
-		if (mount !== undefined && saved?.role === "assistant") adoptedAssistantMounts.set(saved, mount);
+		if (!source || saved?.role !== "assistant") continue;
+		const mount = adoptedAssistantMounts.get(source);
+		if (mount !== undefined && sameJson(source, saved)) adoptedAssistantMounts.set(saved, mount);
 	}
-	if (!completed.length || !previous.every((message, index) =>
-		before.get(message.id) === message && after.get(message.id) === record[index] && record[index]?.id === message.id)) return;
+	if (!completed.length) return;
+	const completedById = unique(completed);
+	if (completed.some(message => completedById.get(message.id) !== message)) return;
+	if (!previous.every((message, index) => {
+		const saved = record[index];
+		return saved && before.get(message.id) === message && after.get(message.id) === saved && sameJson(message, saved);
+	})) return;
 	const saved = record.slice(previous.length).filter(message => message.role === "assistant");
 	if (saved.length !== completed.length || !saved.every((message, i) => {
 		const live = completed[i]!;
 		return !before.has(message.id) && after.get(message.id) === message && live.role === "assistant"
 			&& live.timestamp === message.timestamp && live.provider === message.provider && live.model === message.model
 			&& live.api === message.api && live.stopReason === message.stopReason
-			&& JSON.stringify(live.content) === JSON.stringify(message.content);
+			&& sameJson(live.content, message.content);
 	})) return;
 	for (const [i, message] of saved.entries()) adoptedAssistantMounts.set(message, provisionalTranscriptSource(completed[i]!));
 }
@@ -75,7 +93,8 @@ export function transcriptEntryIdentity(canonical: readonly LhMessage[]) {
 				return JSON.stringify(["demo", source.message.id]);
 			}
 			const inRecord = !!source && canonical[source.messageIndex] === source.message;
-			const mount = source && assistantMount(source.message, inRecord);
+			// A synthetic cut can point at an assistant without owning its mount.
+			const mount = view.role === "assistant" && source ? assistantMount(source.message, inRecord) : undefined;
 			if (mount !== undefined) return JSON.stringify(["assistant-group", mount]);
 			const saved = inRecord && unique.get(source.message.id) === true;
 			return JSON.stringify(["group", view.id, saved ? null : source?.messageIndex ?? index]);
