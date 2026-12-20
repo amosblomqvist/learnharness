@@ -86,6 +86,10 @@ it("discards source-expanded patterns from private ranges and Markdown without c
 	const original = JSON.stringify(assets);
 	const engine = await codeRuntime.prepare("shellscript", false);
 	assert.ok(engine);
+	// This test checks cache lifetime, not the tokenization deadline. The
+	// dedicated deadline test exercises the clock advancing during a scan.
+	t.mock.method(performance, "now", () => 0);
+	t.mock.method(Date, "now", () => 0);
 	const found: [Map<unknown, unknown>, string][] = [];
 	const set = Map.prototype.set;
 	t.mock.method(Map.prototype, "set", function (this: Map<unknown, unknown>, key: unknown, value: unknown) {
@@ -96,7 +100,8 @@ it("discards source-expanded patterns from private ranges and Markdown without c
 	const sample = (name: string) => `cat <<${name}\nordinary text\n${name}\n`;
 	for (let i = 0; i < 6; i++) {
 		const marker = `LH_PRIVATE_TEST_${i}`;
-		assert.equal((await highlight(sample(marker), "bash")).status, "highlighted");
+		const result = await highlight(sample(marker), "bash");
+		assert.equal(result.status, "highlighted", result.status === "plain" ? `${marker}: ${result.reason}` : undefined);
 		assert.ok(found.some(([, key]) => key.includes(marker)), "TextMate compiles the source-derived pattern");
 		assert.ok(found.every(([map, key]) => !map.has(key)), "each completed call releases its source-derived patterns");
 	}

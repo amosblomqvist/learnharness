@@ -24,6 +24,7 @@ import { AntigravityError } from "./constants.ts";
 import { assertAntigravityRuntime } from "./installation.ts";
 import { ACP_MCP_SERVER_NAME, createDirectMcpServer, type DirectMcpServer } from "./mcp-server.ts";
 import { selectAntigravityModel } from "./model-selection.ts";
+import { ANTIGRAVITY_MAX_PROMPT_BYTES } from "./prompt-budget.ts";
 import { createAcpScratchDirectory } from "./scratch-directory.ts";
 import { ensureNonEmptyAcpPrompt, hasAcpPromptContent, toAcpPromptBlocks } from "./transcript.ts";
 import { agyDiagnostic, agyDiagnosticEnabled, createAgyActionDiagnostics } from "./diagnostics.ts";
@@ -77,6 +78,15 @@ export function acpUsage(usage: AcpUsage): AssistantMessage["usage"] {
 export function buildAcpPromptBlocks(messages: readonly AgentMessage[]): AcpContentBlock[] {
 	return toAcpPromptBlocks(toLlmMessages(messages));
 }
+
+// Budget the text projection, not the RPC JSON or separate image payloads.
+// Conservatively allow two separator bytes at every block boundary.
+function promptTextBytes(blocks: readonly AcpContentBlock[]): number {
+	return blocks.reduce((sum, block) => sum + (block.type === "text" ? Buffer.byteLength(block.text) : 0), 2 * Math.max(0, blocks.length - 1));
+}
+
+const REPLAY_TOO_LARGE = "This lesson's pending input is too large for Antigravity to resume. Switch this lesson to another provider to continue.";
+class LessonReplayRefusal extends Error {}
 
 /** Only explicitly identified LearnHarness MCP tools may receive permission. */
 export function isLearnHarnessPermissionRequest(params: Record<string, unknown>, activeTools: readonly { name: string }[]): boolean {
@@ -432,6 +442,10 @@ export interface AcpFrontendOptions {
 	 * historical indices its ordinary model projection already excludes. */
 	historyHandoff?: {
 		inputStart: number;
+		/** Main tutoring host only: budget text when the prompt replays history. */
+		tutoringReplay?: true;
+		/** Report this scoped local refusal before the host settles ownership. */
+		onReplayRefused?: (refusal: LessonReplayRefusal) => void;
 		omitHistoryIndices?: ReadonlySet<number>;
 		/** Main host's already validated sibling calls and real saved results. */
 		requiredBatch?: { calls: readonly PluginQuestionOccurrence[]; resultMessageIds: readonly string[] };
@@ -680,7 +694,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				return [...history, ...(legacySideBefore ? [{ type: "text" as const, text: legacySideBefore }] : []), ...cargo, ...(after ? [{ type: "text" as const, text: after }] : [])];
 			};
 			const archive = (start: number) => canonical.slice(start, handoff?.inputStart).filter((_message, index) => !handoff?.omitHistoryIndices?.has(start + index));
-			const handoffBlocks = (history: readonly AgentMessage[], input: readonly AgentMessage[], options: AcpHistoryHandoffOptions = {}): AcpContentBlock[] | undefined => {
+			const replayPrompt = (history: readonly AgentMessage[], input: readonly AgentMessage[], options: AcpHistoryHandoffOptions = {}): AcpContentBlock[] | undefined => {
 				const results = input.filter(message => message.role === "toolResult");
 				const pastCalls = new Set(history.flatMap(message => message.role === "assistant" ? message.content.flatMap(block => block.type === "toolCall" ? [block.id] : []) : []));
 				const batch = handoff?.requiredBatch;
@@ -695,8 +709,17 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					requiredResults.add(message);
 				}
 				if (foundResults.size !== resultIds.size) return;
-				return selectAcpHistoryHandoff(history, {
+				// A graph seed is part of the opening prompt, not a prior turn.
+				const bounded = handoff?.tutoringReplay && history.some(message => message.role !== "custom" || message.customType !== "graph-context");
+				// Reserve all current input (including previously accepted parked
+				// steers), then budget the historical block in the same rendered
+				// text units, allowing a separator between history and current input.
+				const currentBlocks = bounded ? prompt(input) : undefined;
+				const available = currentBlocks ? ANTIGRAVITY_MAX_PROMPT_BYTES - promptTextBytes(currentBlocks) : undefined;
+				if (available !== undefined && available < 0) throw new LessonReplayRefusal(REPLAY_TOO_LARGE);
+				const cargo = selectAcpHistoryHandoff(history, {
 					...options,
+					...(available !== undefined ? { maxBytes: Math.max(0, available - (currentBlocks?.length ? 2 : 0)), byteMeasure: "rendered-text" } : {}),
 					requiredResults,
 					requiredToolCallIds: new Set(results.filter(message => pastCalls.has(message.toolCallId)).map(message => message.toolCallId)),
 					requiredToolCallOccurrences: [...(batch?.calls ?? []), ...results.flatMap(message => {
@@ -704,6 +727,15 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 						return occurrence && pastCalls.has(occurrence.toolCallId) ? [occurrence] : [];
 					})],
 				});
+				if (!cargo) {
+					// A bounded switch-back must not fall through to a fresh prompt
+					// that could omit a result required by the verified native prefix.
+					if (bounded) throw new LessonReplayRefusal("The required Antigravity handoff context does not fit or its pending input is no longer available. Switch this lesson to another provider to continue.");
+					return;
+				}
+				const blocks = prompt(input, cargo);
+				if (bounded && promptTextBytes(blocks) > ANTIGRAVITY_MAX_PROMPT_BYTES) throw new LessonReplayRefusal(REPLAY_TOO_LARGE);
+				return blocks;
 			};
 			let resumeBlocks: AcpContentBlock[] | undefined;
 			if (resumeOwner && validAntigravityResume(resumeRef, canonical.length) && (!handoff || handoff.inputStart >= resumeRef.messageCount)) {
@@ -733,8 +765,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 							&& !currentInput.some(message => message.role === "assistant")
 							&& synchronizedDelta(prefix, boundary, pending, externalNames)) {
 							const requiredResults = new Set(boundary.filter(message => message.role === "toolResult"));
-							const history = handoffBlocks(archive(prefix.length), currentInput, { applyCompaction: false, requiredResults });
-							if (history) resumeBlocks = prompt(currentInput, history);
+							resumeBlocks = replayPrompt(archive(prefix.length), currentInput, { applyCompaction: false, requiredResults });
 						}
 					}
 				}
@@ -758,9 +789,9 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					const contentIndex = owner.content.findIndex(block => block.type === "toolCall" && block.id === answer.toolCallId && block.name === answer.toolName);
 					preparedInput = { message: owner, contentIndex, arguments: opts.preparedExternalInput };
 				}
-				const cargo = handoffBlocks(history, currentInput, { compactionTail: currentTail, lessonContext: opts.sidePromptContext?.before, ...opts.sidePromptContext?.freshLesson?.(), preparedInput });
-				if (!cargo) throw new Error("The required Antigravity handoff context does not fit or its pending input is no longer available");
-				return prompt(currentInput, cargo);
+				const blocks = replayPrompt(history, currentInput, { compactionTail: currentTail, lessonContext: opts.sidePromptContext?.before, ...opts.sidePromptContext?.freshLesson?.(), preparedInput });
+				if (!blocks) throw new Error("The required Antigravity handoff context does not fit or its pending input is no longer available");
+				return blocks;
 			};
 			let blocks = resumeBlocks ?? freshBlocks();
 			let mutationStarted = false;
@@ -1107,6 +1138,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			retired ??= await live?.cleanup();
 			if (retired === false || (chatId && appStopped)) uncertain = true;
 			const failure = retired === false ? new Error(RETIREMENT_FAILED) : updateError ?? error;
+			if (!dispatched && !signal.aborted && failure instanceof LessonReplayRefusal) opts.historyHandoff?.onReplayRefused?.(failure);
 			if (!appStopped || signal.aborted || uncertain) await finishTurn(await flushAssistant(signal.aborted ? "aborted" : "error", failure instanceof Error ? failure.message : String(failure)));
 		} finally {
 			release();

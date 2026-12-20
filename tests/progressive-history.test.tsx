@@ -21,15 +21,19 @@ type Row = { id: string; parts: unknown[] };
 const row = (id: string, parts = 1): Row => ({ id, parts: Array.from({ length: parts }) });
 const sampleHistory = () => Array.from({ length: 12 }, (_, i) => row("m" + i, 5));
 
-it("distinguishes displayed rows, absolute start and the full transcript count", () => {
+it("keeps canonical indices independent of a replay anchor and a restored demo outside the window", () => {
 	const messages = sampleHistory();
-	const visible = historyWindow(messages, 9);
+	const rows = messages.map((message, index) => ({ message, index }));
+	const retained = { message: row("replayed"), replayAnchor: true as const, index: 4 };
+	const pending = { message: row("pending") };
+	const projected = [...rows.slice(0, 3), pending, retained, ...rows.slice(5)];
+	const visible = historyWindow(projected, 9, messages.length, new Set(["m2"]));
 	assert.equal(visible.totalCount, 12);
 	assert.equal(visible.startIndex, 9);
-	assert.deepEqual(visible.rows.map((message, index) => [message.id, visible.startIndex + index]),
-		[["m9", 9], ["m10", 10], ["m11", 11]]);
-	assert.deepEqual(historyWindow(messages, 0), { rows: messages, startIndex: 0, totalCount: 12 });
-	assert.deepEqual(historyWindow([], 0), { rows: [], startIndex: 0, totalCount: 0 });
+	assert.deepEqual(visible.rows.map(r => [r.message.id, "index" in r ? r.index : undefined]),
+		[["m2", 2], ["pending", undefined], ["replayed", 4], ["m9", 9], ["m10", 10], ["m11", 11]]);
+	assert.deepEqual(historyWindow(rows, 0, 12, new Set()), { rows, startIndex: 0, totalCount: 12 });
+	assert.deepEqual(historyWindow([], 0, 0, new Set()), { rows: [], startIndex: 0, totalCount: 0 });
 });
 
 it("reveals unmounted Plan anchors for later prose and steps without text", () => {

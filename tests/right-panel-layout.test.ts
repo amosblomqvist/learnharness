@@ -178,6 +178,25 @@ test("mixed layout uses v2; panel-only layouts keep the exact historical wire by
 	assert.equal(back.read(), historical);
 });
 
+test("native demo layout is v2, session-only and stores only an exact steer ID", () => {
+	const demo: PanelIntent = { id: ["native-demo", "steer_demo:1"] };
+	const encoded = (key: PanelViewKey, value: PanelLayout, version = 2) => JSON.stringify({ version, views: [view(key, value)] });
+	const back = preference(), store = createPanelLayoutStore(back);
+	store.update(SESSION, open(demo));
+	assert.deepEqual(JSON.parse(back.read()!), JSON.parse(encoded(SESSION, layout([demo]))));
+	assert.equal(writeViews(readViews(back.read())!), back.read());
+	assert.deepEqual(createPanelLayoutStore(back).get(SESSION), layout([demo]));
+	for (const raw of [
+		encoded(SESSION, layout([demo]), 1),
+		encoded(HOME, layout([demo])),
+		encoded(SESSION, layout([{ id: ["native-demo", ""] }])),
+		encoded(SESSION, layout([{ id: ["native-demo", "invalid/id"] }])),
+		encoded(SESSION, layout([{ id: ["native-demo", "a".repeat(257)] }])),
+		encoded(SESSION, layout([{ ...demo, nativeThread: native.nativeThread }])),
+		encoded(SESSION, { ...empty, floating: [demo] }),
+	]) assert.equal(readViews(raw), undefined, raw.slice(0, 100));
+});
+
 test("v2 rejects conflicting placement, non-layout fields and combined intent overflow", () => {
 	const dock: PanelIntent = { id: ["plugin-window", "owner-a", "outline"] };
 	const floater: PanelIntent = { id: ["plugin-window", "owner-a", "pop"], frame: { x: 0, y: 8, width: 100, height: 100 } };

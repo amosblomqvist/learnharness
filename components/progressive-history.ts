@@ -34,9 +34,13 @@ export function nextRenderFrom(messages: readonly Weighted[], from: number): num
 	return walkBack(messages, Math.min(from, messages.length), FILL_BATCH_PARTS);
 }
 
-/** Expose the real mounted suffix and its coordinates in the full transcript. */
-export function historyWindow<T>(messages: readonly T[], startIndex: number) {
-	return { rows: messages.slice(startIndex), startIndex, totalCount: messages.length };
+/** Use canonical message indexes, not positions in the demo replay projection.
+ * Keep live replay anchors and the owners of restored demo tabs mounted. */
+export function historyWindow<T extends { message: { id: string }; index?: number; replayAnchor?: true }>(
+	projected: readonly T[], startIndex: number, totalCount: number, restored: ReadonlySet<string>,
+) {
+	const rows = startIndex === 0 ? projected : projected.filter(row => row.index === undefined || row.index >= startIndex || row.replayAnchor || restored.has(row.message.id));
+	return { rows, startIndex, totalCount };
 }
 
 export function useProgressiveHistory(messages: readonly Weighted[]) {
