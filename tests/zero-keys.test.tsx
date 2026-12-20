@@ -120,6 +120,7 @@ const catalog = (strongProvider: string | null, ...keyedProviders: string[]): Mo
 		extractor: null,
 		auditor: null,
 		sideQuestion: null,
+		storyWriter: null,
 	},
 	slots: {
 		strong: strongProvider ? { model: { provider: strongProvider, id: `${strongProvider}/model` }, thinkingLevel: "low" } : null,

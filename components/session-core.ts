@@ -1200,6 +1200,7 @@ export class SessionModel {
 		onAccepted?: () => void,
 		onDeliverySettled?: () => void,
 		board?: import("@/src/core").ExerciseSnapshot,
+		story?: import("@/src/core").StoryPosition,
 	): Promise<boolean> {
 		let deliverySettled = false;
 		const settleDelivery = () => {
@@ -1225,7 +1226,7 @@ export class SessionModel {
 			const res = await this.fetch(`/api/chats/${this.chatId}/steer`, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ input: { type: "steer", id, text: t, board, ...(images?.length ? { images } : {}) } }),
+				body: JSON.stringify({ input: { type: "steer", id, text: t, board, story, ...(images?.length ? { images } : {}) } }),
 			});
 			if (res.ok) {
 				this.invalidateCanonicalReads();
@@ -1237,7 +1238,7 @@ export class SessionModel {
 			if (res.status === 409) {
 				dropSteer();
 				return await this.send(
-					{ type: "text", text: t, board, ...(images?.length ? { images: images.map((image) => ({ ...image })) } : {}) },
+					{ type: "text", text: t, board, story, ...(images?.length ? { images: images.map((image) => ({ ...image })) } : {}) },
 					onAccepted,
 					undefined,
 					settleDelivery,

@@ -1,0 +1,165 @@
+/* The story's one accent: the POC's yellow with its dark ink, the same in both themes. */
+:root {
+	--lh-story-accent: #ffd45e;
+	--lh-story-on-accent: #14233a;
+}
+.story-panel {
+	container-type: inline-size;
+	outline: none;
+	min-height: 0;
+}
+.story-marks {
+	display: flex;
+	gap: 4px;
+	padding: 0 12px;
+}
+.story-marks button {
+	flex: 1;
+	height: 14px;
+	padding: 5px 0;
+	background: linear-gradient(var(--border), var(--border)) content-box;
+	cursor: pointer;
+}
+.story-marks button[aria-current="true"] {
+	background: linear-gradient(var(--muted-foreground), var(--muted-foreground)) content-box;
+}
+.story-marks i {
+	display: block;
+	height: 100%;
+	background: var(--foreground);
+	transform: scaleX(0);
+	transform-origin: 0 0;
+}
+.story-marks :focus-visible,
+.story-controls :focus-visible {
+	outline: 2px solid var(--foreground);
+	outline-offset: 2px;
+}
+.story-stage {
+	position: relative;
+	flex: 1 1 0;
+	min-height: 0;
+	cursor: pointer;
+	color: var(--foreground);
+}
+.story-stage svg {
+	position: absolute;
+	inset: 4px 12px 0;
+	width: calc(100% - 24px);
+	height: calc(100% - 4px);
+	stroke: var(--background);
+	font-family: var(--font-geist);
+	font-weight: 750;
+}
+.story-stage text {
+	white-space: pre;
+	stroke: none;
+}
+.story-stage .m {
+	font-family: var(--font-mono);
+}
+.story-note {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	padding: 0 24px;
+	text-align: center;
+	font-size: 14px;
+	color: var(--muted-foreground);
+	pointer-events: none;
+}
+.story-note span {
+	font-size: 12.5px;
+}
+.story-catching {
+	color: var(--muted-foreground);
+}
+.story-caption {
+	position: relative;
+	display: grid;
+	align-items: center;
+	justify-items: center;
+	min-height: calc(2 * 1.3 * clamp(16px, 2.6cqi, 22px) + 24px);
+	padding: 12px 24px 14px;
+	text-align: center;
+	text-wrap: balance;
+	font-size: clamp(16px, 2.6cqi, 22px);
+	line-height: 1.3;
+	font-weight: 500;
+	letter-spacing: -0.01em;
+}
+.story-caption span {
+	color: var(--muted-foreground);
+}
+.story-caption span:is([data-state="now"], [data-state="said"]) {
+	color: var(--foreground);
+}
+.story-caption i {
+	position: absolute;
+	inset: auto 30% 0;
+	height: 3px;
+	border-radius: 3px;
+	background: var(--lh-story-accent);
+	transform: scaleX(0);
+}
+.story-refused {
+	padding: 0 24px 4px;
+	text-align: center;
+	font-size: 12.5px;
+	color: var(--muted-foreground);
+}
+.story-controls {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 14px;
+	padding: 4px 12px 16px;
+}
+.story-controls button {
+	display: grid;
+	place-items: center;
+	width: 40px;
+	height: 40px;
+	border-radius: 50%;
+	color: var(--muted-foreground);
+	font-size: 13px;
+	font-weight: 600;
+	cursor: pointer;
+	transition: transform 0.12s ease-out;
+}
+.story-controls button:active {
+	transform: scale(0.96);
+}
+.story-controls button:disabled {
+	opacity: 0.4;
+	cursor: default;
+}
+@media (hover: hover) {
+	.story-controls button:enabled:hover {
+		color: var(--foreground);
+	}
+}
+.story-controls .story-play {
+	background: var(--lh-story-accent);
+	color: var(--lh-story-on-accent);
+}
+.story-controls .story-play[data-waiting="true"] {
+	animation: story-wait 1s ease-in-out infinite alternate;
+}
+@keyframes story-wait {
+	to {
+		opacity: 0.35;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.story-controls button {
+		transition: none;
+	}
+	.story-controls .story-play[data-waiting="true"] {
+		animation: none;
+	}
+}

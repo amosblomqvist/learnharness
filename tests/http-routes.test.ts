@@ -22,7 +22,7 @@ test("route table mounts every app/api route file exactly once", () => {
 		.map(patternOf)
 		.sort();
 	const table = routes.map((r) => r.pattern).sort();
-	assert.equal(files.length, 49);
+	assert.equal(files.length, 54);
 	assert.deepEqual(table, files, "a route.ts exists without a table entry (or the reverse)");
 	assert.equal(new Set(table).size, table.length);
 });

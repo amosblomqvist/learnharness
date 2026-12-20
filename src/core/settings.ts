@@ -56,6 +56,8 @@ export const BACKGROUND_MODEL_ROLES = [
 	// (agent.models.sideQuestion). The role itself runs in the foreground,
 	// despite the list's name.
 	"sideQuestion",
+	// Story writer: runs on the chat's conversation model unless overridden.
+	"storyWriter",
 ] as const;
 
 export type BackgroundModelRole = (typeof BACKGROUND_MODEL_ROLES)[number];
@@ -327,6 +329,7 @@ export const ROLE_SLOT: Readonly<Record<ModelRole, ModelSlotName>> = {
 	visualMaker: "vision",
 	pdfReader: "vision",
 	sideQuestion: "strong", // the conversation chain, like prober/teacher (resolveSideQuestionSpec)
+	storyWriter: "strong", // the conversation chain at low thinking (resolveStoryWriterSpec)
 };
 
 /** General settings — app-level behavior. Version DISPLAY and plans login

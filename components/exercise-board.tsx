@@ -21,6 +21,18 @@ export function BoardButton({ board }: { board: ExerciseWorkspace }) {
 }
 
 export function BoardOffer({ board }: { board: ExerciseWorkspace }) {
+	const story = board.state.story;
+	if (story?.offer)
+		return (
+			<div className="board-row border-b">
+				<strong>{story.title}</strong>
+				<span>{story.why}</span>
+				<button onClick={() => board.act({ type: "story", action: { type: "skip" } })}>Skip</button>
+				<button className="primary" onClick={() => board.act({ type: "story", action: { type: "play", story } })}>
+					Play
+				</button>
+			</div>
+		);
 	const offerHTML = board.state.studio?.pending;
 	if (offerHTML?.action === "suggest" && (!board.state.custom || !board.state.open))
 		return (
@@ -319,6 +331,50 @@ function Editor({ board, snapshot }: { board: ExerciseWorkspace; snapshot: Board
 	);
 }
 
+const resize = (e: PointerEvent<HTMLDivElement>) => {
+	const panel = e.currentTarget.parentElement!;
+	return Math.max(340, Math.min(panel.parentElement!.clientWidth - 300, panel.getBoundingClientRect().right - e.clientX));
+};
+
+/** The drag handle on the left edge of a right-hand panel. */
+export function BoardDivider({
+	label,
+	act,
+	setWidth,
+}: {
+	label: string;
+	act: ExerciseWorkspace["act"];
+	setWidth: (width: number | undefined) => void;
+}) {
+	return (
+		<div
+			className="board-divider"
+			role="separator"
+			aria-orientation="vertical"
+			aria-label={label}
+			tabIndex={0}
+			onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+			onPointerMove={(e) => {
+				if (e.currentTarget.hasPointerCapture(e.pointerId)) setWidth(resize(e));
+			}}
+			onPointerUp={(e) => {
+				act({ type: "resize", width: resize(e) });
+				setWidth(undefined);
+			}}
+			onPointerCancel={() => setWidth(undefined)}
+			onKeyDown={(e) => {
+				if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+					e.preventDefault();
+					act({
+						type: "resize",
+						width: Math.max(340, e.currentTarget.parentElement!.clientWidth + (e.key === "ArrowLeft" ? 32 : -32)),
+					});
+				}
+			}}
+		/>
+	);
+}
+
 export function ExercisePanel({ board, ask, disabled }: { board: ExerciseWorkspace; disabled: boolean; ask: (message: string) => void }) {
 	const { act, state, full, setFull } = board;
 	const { current, proposal, attempts } = state;
@@ -332,10 +388,6 @@ export function ExercisePanel({ board, ask, disabled }: { board: ExerciseWorkspa
 	const [width, setWidth] = useState<number>();
 	const preview = proposal?.action === "edit" ? proposal.graph : undefined;
 	const choose = !active || picker;
-	const resize = (e: PointerEvent<HTMLDivElement>) => {
-		const panel = e.currentTarget.parentElement!;
-		return Math.max(340, Math.min(panel.parentElement!.clientWidth - 300, panel.getBoundingClientRect().right - e.clientX));
-	};
 	const closeFull = () => setFull(false);
 	const review = (prompt: string) => {
 		closeFull();
@@ -347,33 +399,7 @@ export function ExercisePanel({ board, ask, disabled }: { board: ExerciseWorkspa
 			aria-label="Exercise board"
 			style={{ width: full ? "100%" : (width ?? state.width), maxWidth: full ? "100%" : "max(320px, 72%)" }}
 		>
-			{!full && (
-				<div
-					className="board-divider"
-					role="separator"
-					aria-orientation="vertical"
-					aria-label="Resize exercise board"
-					tabIndex={0}
-					onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
-					onPointerMove={(e) => {
-						if (e.currentTarget.hasPointerCapture(e.pointerId)) setWidth(resize(e));
-					}}
-					onPointerUp={(e) => {
-						act({ type: "resize", width: resize(e) });
-						setWidth(undefined);
-					}}
-					onPointerCancel={() => setWidth(undefined)}
-					onKeyDown={(e) => {
-						if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-							e.preventDefault();
-							act({
-								type: "resize",
-								width: Math.max(340, e.currentTarget.parentElement!.clientWidth + (e.key === "ArrowLeft" ? 32 : -32)),
-							});
-						}
-					}}
-				/>
-			)}
+			{!full && <BoardDivider label="Resize exercise board" act={act} setWidth={setWidth} />}
 			<div className="board-row border-b">
 				<button
 					aria-label="Choose exercise"

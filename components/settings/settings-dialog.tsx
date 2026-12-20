@@ -67,6 +67,7 @@ import { Hint } from "@/components/ui/hint";
 import { AppearanceSection, GraphSection, StartExpandedSwitches } from "./appearance-section.tsx";
 import { KeyboardSection } from "./keyboard-section.tsx";
 import { PluginsSection } from "./plugins-section.tsx";
+import { StoryVoiceSettings } from "@/components/story-voice";
 import { PluginSettingsPage } from "./plugin-settings-page.tsx";
 import { usePlugins } from "@/components/plugins";
 import { ChatGPTUIProvider } from "./chatgpt-connection.tsx";
@@ -543,6 +544,7 @@ export function SettingsDialogBody({
 										autoUpdate={record.general?.autoUpdate ?? true}
 										onAutoUpdateChange={(on) => void write("general", { ...record.general, autoUpdate: on })}
 									/>
+									<StoryVoiceSettings agent={record.agent} onAgentChange={(next) => void write("agent", next)} />
 								</SettingsSection>
 							)}
 							{active === "keys" && (

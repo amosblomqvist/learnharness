@@ -3,6 +3,8 @@
 import { createContext, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { BoardButton, BoardOffer, ExercisePanel } from "./exercise-board";
 import { useExerciseWorkspace } from "./exercise-workspace";
+import { StoryPanel } from "./story-panel";
+import type { StoryHead } from "./story-state";
 import { usePathname } from "@/components/navigation";
 import { useChatSession } from "@/components/session";
 import { usePlugins } from "./plugins";
@@ -182,6 +184,8 @@ export const ChatActionsContext = createContext<{
 	/** Opens the model setup dialog (BYOK, 2026-09-22): refused job cards
 	 *  deep-link into the same SetupDialog the send interception uses. */
 	openSetup: () => void;
+	/** Plays a story in the right panel (the story card's Play button). */
+	playStory?: (story: StoryHead) => void;
 } | null>(null);
 
 /** The BYOK refusal envelope from the transport's error text: the
@@ -1111,12 +1115,14 @@ export function Chat({
 				};
 				attempt.deliver();
 				const snapshot = board.forChat(boardHelp);
-				if (busyRef.current) return steer(prepared.content.text, prepared.content.images, accepted, attempt.refused, snapshot);
+				const story = board.forStory();
+				if (busyRef.current) return steer(prepared.content.text, prepared.content.images, accepted, attempt.refused, snapshot, story);
 				return send(
 					{
 						type: "text",
 						text: prepared.content.text,
 						board: snapshot,
+						story,
 						...(prepared.content.images.length ? { images: prepared.content.images.map((image) => ({ ...image })) } : {}),
 					},
 					accepted,
@@ -2014,6 +2020,7 @@ export function Chat({
 					void prepareText(t);
 				},
 				openSetup: () => setSetupOpen(true),
+				playStory: (story) => board.act({ type: "story", action: { type: "play", story } }),
 			}}
 		>
 			<SessionMermaidContext.Provider
@@ -2699,7 +2706,8 @@ export function Chat({
 									<AbortTurnDialog mode={abortAsk} onClose={closeAbortAsk} onConfirm={confirmAbort} busy={busy} />
 								</div>
 							</div>
-							{board.state.open && (
+							{board.state.open && board.state.storying && <StoryPanel board={board} />}
+							{board.state.open && !board.state.storying && (
 								<ExercisePanel
 									board={board}
 									disabled={!!pending || pluginOwnsDock || !!activeProblem || compacting}

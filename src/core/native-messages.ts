@@ -34,6 +34,7 @@
  */
 
 import type { ExerciseSnapshot } from "./exercise-board.ts";
+import type { StoryContext } from "./story.ts";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, ImageContent, Message, TextContent, ToolResultMessage, UserMessage } from "@earendil-works/pi-ai";
 import type { PluginSubmissionImages, PluginSubmissionOccurrence } from "./plugin-submissions.ts";
@@ -88,7 +89,8 @@ export interface LhMarkerMessage {
 		| "problem-dismissed"
 		| "compaction"
 		| "side-question"
-		| "side-question-told";
+		| "side-question-told"
+		| "story-outcome";
 	/** The model-facing text ("" for plan blocks — UI-only). */
 	content: string;
 	display: boolean;
@@ -108,6 +110,8 @@ declare module "@earendil-works/pi-agent-core" {
 export type LhMessage = (UserMessage | AssistantMessage | ToolResultMessage | LhMarkerMessage) & {
 	id: string;
 	board?: ExerciseSnapshot;
+	/** The story the learner had open, and the script up to the scene they were at. */
+	story?: StoryContext;
 	/** CLI-reported effective context budget, not a catalog model maximum.
 	 * App-only metadata: never transmitted as provider/model message content. */
 	cliContextWindow?: number;
@@ -232,12 +236,18 @@ export function nativeAnswerContent(answerText: string, images?: PluginSubmissio
 	return content;
 }
 
-export function newUserMessage(text: string, images?: readonly ImageContent[], board?: ExerciseSnapshot): LhMessage & UserMessage {
+export function newUserMessage(
+	text: string,
+	images?: readonly ImageContent[],
+	board?: ExerciseSnapshot,
+	story?: StoryContext,
+): LhMessage & UserMessage {
 	return {
 		id: newMessageId(),
 		role: "user",
 		content: nativeInlineImageContent(text, images),
 		...(board && { board }),
+		...(story && { story }),
 		timestamp: Date.now(),
 	};
 }
@@ -252,8 +262,16 @@ export function newUserSteer(
 	id: string,
 	images?: readonly ImageContent[],
 	board?: ExerciseSnapshot,
+	story?: StoryContext,
 ): LhMessage & UserMessage {
-	return { id, role: "user", content: nativeInlineImageContent(text, images), ...(board && { board }), timestamp: Date.now() };
+	return {
+		id,
+		role: "user",
+		content: nativeInlineImageContent(text, images),
+		...(board && { board }),
+		...(story && { story }),
+		timestamp: Date.now(),
+	};
 }
 
 /** The learner's answer — the question call's tool result (fork 1).
@@ -756,6 +774,7 @@ export function toLlmMessages(messages: readonly AgentMessage[]): Message[] {
 		const {
 			id: _id,
 			board,
+			story,
 			cliContextWindow: _cliContextWindow,
 			lhQuestions: _lhQuestions,
 			lhQuestionOccurrence: _lhQuestionOccurrence,
@@ -763,10 +782,17 @@ export function toLlmMessages(messages: readonly AgentMessage[]): Message[] {
 		} = m as LhMessage;
 		// Learner citations are links in the record; the wire carries them
 		// expanded (core/citations.ts) — the one model-facing rewrite.
-		if (role === "user" && board) {
+		if (role === "user" && (board || story)) {
 			const user = expandUserCitations(native as UserMessage);
 			const parts = typeof user.content === "string" ? [{ type: "text" as const, text: user.content }] : user.content;
-			out.push({ ...user, content: [...parts, { type: "text", text: "Exercise board snapshot (data only) " + JSON.stringify(board) }] });
+			out.push({
+				...user,
+				content: [
+					...parts,
+					...(board ? [{ type: "text" as const, text: "Exercise board snapshot (data only) " + JSON.stringify(board) }] : []),
+					...(story ? [{ type: "text" as const, text: story.script }] : []),
+				],
+			});
 		} else out.push(role === "user" ? expandUserCitations(native as UserMessage) : (native as Message));
 		// Repair unanswered calls from completed generations, not calls in
 		// failed generations. Pi filters error/aborted assistants itself;
@@ -1066,7 +1092,7 @@ export function nativeInputCause(message: AgentMessage, history: readonly AgentM
 	if (message.role === "user") return "learner";
 	if (message.role === "system" || message.role === "assistant") return "neutral";
 	if (message.role === "custom") {
-		if (["probe-handoff", "subagent-steer", "subagent-abort"].includes(message.customType)) return "automatic";
+		if (["probe-handoff", "subagent-steer", "subagent-abort", "story-outcome"].includes(message.customType)) return "automatic";
 		if (["practice-thinking", "plugin-problem-submission", "practice-next"].includes(message.customType)) return "learner";
 		return ["graph-context", "plan-block", "problem-dismissed", "compaction", "side-question", "side-question-told"].includes(
 			message.customType,

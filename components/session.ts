@@ -115,7 +115,8 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 			onAccepted?: () => void,
 			onDeliverySettled?: () => void,
 			board?: import("@/src/core").ExerciseSnapshot,
-		) => model.steer(text, images, onAccepted, onDeliverySettled, board),
+			story?: import("@/src/core").StoryPosition,
+		) => model.steer(text, images, onAccepted, onDeliverySettled, board, story),
 		[model],
 	);
 	const submitAnswer = useCallback(

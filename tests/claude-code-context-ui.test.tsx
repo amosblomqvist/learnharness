@@ -41,7 +41,15 @@ test("compact CLI context is numeric only; effective-window explanation appears 
 		providers: [],
 		slots: { strong: null, cheap: null, vision: null },
 		defaults: null,
-		rolePins: { researcher: null, demoBuilder: null, visualMaker: null, extractor: null, auditor: null, sideQuestion: null },
+		rolePins: {
+			researcher: null,
+			demoBuilder: null,
+			visualMaker: null,
+			extractor: null,
+			auditor: null,
+			sideQuestion: null,
+			storyWriter: null,
+		},
 	};
 	globalThis.fetch = (async (url) => {
 		if (url === "/api/models") return Response.json(catalog);

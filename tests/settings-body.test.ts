@@ -68,7 +68,7 @@ describe("parseAgentSettingsBody", () => {
 		if (!bad.ok)
 			assert.match(
 				bad.error,
-				/unknown role "teacher" \(supported: researcher, demoBuilder, visualMaker, extractor, auditor, sideQuestion\)/,
+				/unknown role "teacher" \(supported: researcher, demoBuilder, visualMaker, extractor, auditor, sideQuestion, storyWriter\)/,
 			);
 		const malformed = parseAgentSettingsBody({ models: { researcher: { model: { provider: 1, id: "x" } } } });
 		assert.equal(malformed.ok, false);

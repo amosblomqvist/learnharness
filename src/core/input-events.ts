@@ -31,6 +31,7 @@
 import { isExperienceSnapshot } from "./experience.ts";
 import { isSimulationSnapshot } from "./simulation.ts";
 import { isBoardSnapshot, type ExerciseSnapshot } from "./exercise-board.ts";
+import type { StoryContext, StoryPosition } from "./story.ts";
 import type { QuestionAnswerData } from "./question-core.ts";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import {
@@ -83,7 +84,7 @@ export type DismissPluginQuestionInput = { type: "dismiss-plugin-question"; ques
 export type ChatInput =
 	| PluginQuestionAnswerInput
 	| PluginProblemSubmissionInput
-	| { type: "text"; text: string; images?: ImageContent[]; board?: ExerciseSnapshot }
+	| { type: "text"; text: string; images?: ImageContent[]; board?: ExerciseSnapshot; story?: StoryPosition | StoryContext }
 	| { type: "answer"; toolCallId: string; answer: QuestionAnswerData; occurrence?: PluginSubmissionOccurrence }
 	| { type: "continue" }
 	/** The failed-turn retry (issue #110): the banner's Retry button. */
@@ -172,7 +173,23 @@ function boardContext(value: unknown) {
  *  (a send with no live turn is a plain text send, which already exists).
  *  The id is client-minted (steer_<localid>): the queued indicator keys on
  *  it, and the drain's message events upsert the real card by the same id. */
-export type UserSteerInput = { type: "steer"; id: string; text: string; images?: ImageContent[]; board?: ExerciseSnapshot };
+export type UserSteerInput = {
+	type: "steer";
+	id: string;
+	text: string;
+	images?: ImageContent[];
+	board?: ExerciseSnapshot;
+	story?: StoryPosition | StoryContext;
+};
+
+/** The story the learner has open, from the client: only the position is taken, never any script. */
+function storyContext(value: unknown) {
+	if (value === undefined) return {};
+	const v = value as Record<string, unknown> | null;
+	if (typeof v !== "object" || v === null || typeof v.id !== "string" || !Number.isInteger(v.scene))
+		throw new ChatInputError("Invalid story position");
+	return { story: { id: v.id, scene: v.scene as number } };
+}
 
 /** Parse and validate a steer event off a request body. */
 export function parseUserSteerInput(input: unknown): UserSteerInput {
@@ -186,7 +203,7 @@ export function parseUserSteerInput(input: unknown): UserSteerInput {
 	if (typeof i.text !== "string" || (!i.text.trim() && !images)) {
 		throw new ChatInputError("steer input requires non-empty text or images");
 	}
-	return { type: "steer", id: i.id, text: i.text, ...boardContext(i.board), ...(images ? { images } : {}) };
+	return { type: "steer", id: i.id, text: i.text, ...boardContext(i.board), ...storyContext(i.story), ...(images ? { images } : {}) };
 }
 
 /** The native appends a dismissal makes (pure — same orphan discipline
@@ -316,7 +333,7 @@ export function parseChatInput(input: unknown): ChatInput {
 			if (typeof i.text !== "string" || (!i.text.trim() && !images)) {
 				throw new ChatInputError("text input requires non-empty text or images");
 			}
-			return { type: "text", text: i.text, ...boardContext(i.board), ...(images ? { images } : {}) };
+			return { type: "text", text: i.text, ...boardContext(i.board), ...storyContext(i.story), ...(images ? { images } : {}) };
 		}
 		case "answer": {
 			if (typeof i.toolCallId !== "string" || i.toolCallId.length === 0) {
@@ -395,7 +412,15 @@ export function inputAppends(record: { messages: LhMessage[]; kind?: string }, i
 		case "plugin-question-answer":
 			throw new ChatInputError("Plugin question answers require canonical server validation");
 		case "text":
-			return [...dismissalConclusion(record), newUserMessage(input.text, input.images, input.board)];
+			return [
+				...dismissalConclusion(record),
+				newUserMessage(
+					input.text,
+					input.images,
+					input.board,
+					(input.story as StoryContext | undefined)?.script ? (input.story as StoryContext) : undefined,
+				),
+			];
 		case "answer": {
 			const pending = danglingQuestionOf(record.messages);
 			if (!pending || pending.toolCallId !== input.toolCallId) {
