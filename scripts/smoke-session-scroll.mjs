@@ -779,6 +779,53 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await expectFocus(copy);
 			} finally { await page.close(); }
 		});
+		await t.test("a compacted chat keeps separate React keys for its cut and demo", async child => {
+			const id = "chat_compacted_demo";
+			const at = new Date().toISOString();
+			const demo = { id: "steer_cut_demo", role: "custom", customType: "subagent-steer", display: true, timestamp: 2,
+				content: "The demo is ready.", details: { jobId: "cut_demo", kind: "demo", toolCallId: "demo", result: {
+					title: "Compacted demo", html: "<!doctype html><p>Demo fixture</p>", tested: true,
+				} } };
+			const cut = { id: "summary", role: "custom", customType: "compaction", display: true, timestamp: 4, content: "Summary.",
+				details: { firstKeptMessageId: demo.id, tokensBefore: 150_001, at } };
+			const messages = [user("before", "Try an example."), demo, reply("settled", 1), cut];
+			await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Compacted demo", createdAt: at, updatedAt: at, messages }));
+			const page = await browser.newPage();
+			const warnings = [];
+			page.on("console", message => {
+				if (/same key|duplicate key/i.test(message.text())) warnings.push(message.text());
+			});
+			try {
+				await page.setViewport({ width: 1360, height: 900 });
+				await page.setRequestInterception(true);
+				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+				const [response] = await Promise.all([
+					page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }),
+					page.waitForResponse(`${base}/api/chats/${id}?view=stats`),
+				]);
+				assert.equal(response?.status(), 200);
+				const fonts = await page.evaluate(async () => {
+					const root = getComputedStyle(document.documentElement);
+					return Promise.all(["--font-jetbrains", "--font-sans3"].map(async property => {
+						const [family] = root.getPropertyValue(property).trim().split(",");
+						return family && (await document.fonts.load(`16px ${family}`)).some(face => face.status === "loaded") ? family : null;
+					}));
+				});
+				assert.ok(fonts.every(Boolean), `expected both real app fonts: ${JSON.stringify(fonts)}`);
+				child.diagnostic(`Loaded app fonts: ${fonts.join(", ")}`);
+				const opener = '[data-testid="demo-preview"][aria-label="Open Compacted demo in right panel"]:not([disabled])';
+				const divider = '[data-testid="compaction-cut-divider"]';
+				await page.waitForSelector(opener, { visible: true });
+				await page.waitForSelector(divider, { visible: true });
+				assert.ok(await page.evaluate((divider, opener) => document.querySelector(divider).compareDocumentPosition(document.querySelector(opener)) & Node.DOCUMENT_POSITION_FOLLOWING, divider, opener));
+				await page.click(opener);
+				await page.waitForSelector('[data-right-panel] [data-testid="demo-iframe"][title="Compacted demo"]', { visible: true });
+				assert.equal((await page.$$(divider)).length, 1);
+				assert.deepEqual(warnings, [], "neither hydration nor opening the demo emits a duplicate key warning");
+			} finally {
+				await page.close();
+			}
+		});
 		await t.test("Thinking after a failed Research brief uses the full card gap", async child => {
 			const at = new Date().toISOString();
 			const fixtures = [["Research failed: Sign-in required.", "research-brief-card", 1],

@@ -89,7 +89,8 @@ export function transcriptEntryIdentity(canonical: readonly LhMessage[]) {
 			// The server assigns a demo's marker ID before it reaches either the
 			// stream or the record. Keep the React owner of its iframe across that
 			// handoff without promoting provisional plugin actions to saved IDs.
-			if (source && unique.get(source.message.id) !== false && isPlayableDemoSteer(source.message)) {
+			// A synthetic cut can point at the steer, but has its own view ID.
+			if (source && view.id === source.message.id && unique.get(source.message.id) !== false && isPlayableDemoSteer(source.message)) {
 				return JSON.stringify(["demo", source.message.id]);
 			}
 			const inRecord = !!source && canonical[source.messageIndex] === source.message;
