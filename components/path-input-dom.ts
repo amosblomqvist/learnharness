@@ -167,35 +167,121 @@ export function readNativePathInputChips(root: HTMLElement, value: string, previ
 	return chips.every((chip, index) => chip === previous[index]) ? previous : chips;
 }
 
+type LayoutPart = { kind: "text"; text: string } | { kind: "chip"; token: ChipToken };
+/** Hosts this module created. A browser-made copy (e.g. a dragged chip clone)
+ *  carries the attribute too, but must never be adopted as a portal host. */
+const chipHosts = new WeakSet<Element>();
+
+/** The projected node sequence: text and chips, with empty boundary text
+ *  nodes so a caret can sit immediately before/after an atomic chip. */
+function pathInputLayout(value: string): LayoutPart[] {
+	const layout = parseComposerTokens(value).map<LayoutPart>((part) => part.kind === "text" ? { kind: "text", text: part.text } : { kind: "chip", token: part });
+	if (layout[0]?.kind !== "text") layout.unshift({ kind: "text", text: "" });
+	if (layout[layout.length - 1]?.kind !== "text") layout.push({ kind: "text", text: "" });
+	return layout;
+}
+
+function caretPlaceholder(document: Document): HTMLBRElement {
+	// pre-wrap alone collapses the final empty line. This BR supplies its
+	// height/caret without adding a second newline to the stored source.
+	const caret = document.createElement("br");
+	caret.setAttribute(PATH_CARET_ATTRIBUTE, "");
+	caret.setAttribute("aria-hidden", "true");
+	return caret;
+}
+
+/** Replace only the changed range of a text run (one node, or adjacent nodes
+ *  left by native editing): Chromium keeps spelling marks outside it. */
+function patchTextRun(nodes: Text[], next: string) {
+	const previous = nodes.map((node) => node.data).join("");
+	if (previous === next) return;
+	const limit = Math.min(previous.length, next.length);
+	let start = 0;
+	while (start < limit && previous.charCodeAt(start) === next.charCodeAt(start)) start++;
+	let end = 0;
+	while (end < limit - start && previous.charCodeAt(previous.length - 1 - end) === next.charCodeAt(next.length - 1 - end)) end++;
+	const removeEnd = previous.length - end;
+	const insert = next.slice(start, next.length - end);
+	let offset = 0;
+	let inserted = false;
+	for (const node of nodes) {
+		const nodeStart = offset;
+		const nodeEnd = offset + node.length;
+		offset = nodeEnd;
+		const from = Math.max(start, nodeStart);
+		const count = Math.max(0, Math.min(removeEnd, nodeEnd) - from);
+		if (!inserted && start <= nodeEnd) {
+			if (count > 0 || insert) node.replaceData(start - nodeStart, count, insert);
+			inserted = true;
+		} else if (count > 0) {
+			node.deleteData(from - nodeStart, count);
+		}
+	}
+	// Drop emptied extras (they carry no marks) so split runs cannot accumulate.
+	const keep = nodes.find((node) => node.length > 0) ?? nodes[0];
+	for (const node of nodes) if (node !== keep && node.length === 0) node.remove();
+}
+
+/** Update the existing nodes in place when they already have the layout's
+ *  shape (same chips in the same order). New text nodes would lose the
+ *  browser's spelling marks for the whole field. Null: rebuild instead. */
+function patchPathInput(root: HTMLElement, layout: LayoutPart[], value: string): ChipHost[] | null {
+	const nodes = Array.from(root.childNodes);
+	const last = nodes[nodes.length - 1];
+	const caret = last?.nodeType === 1 && (last as Element).hasAttribute(PATH_CARET_ATTRIBUTE) ? last : null;
+	if (caret) nodes.pop();
+	// Group adjacent text nodes: native typing can split a run (Chromium types
+	// beside an empty boundary node rather than into it).
+	const groups: (Text[] | Element)[] = [];
+	for (const node of nodes) {
+		const previous = groups[groups.length - 1];
+		if (node.nodeType === 3) {
+			if (Array.isArray(previous)) previous.push(node as Text);
+			else groups.push([node as Text]);
+		} else if (node.nodeType === 1) {
+			groups.push(node as Element);
+		} else {
+			return null;
+		}
+	}
+	if (groups.length !== layout.length) return null;
+	const chips: ChipHost[] = [];
+	for (const [index, part] of layout.entries()) {
+		const group = groups[index]!;
+		if (part.kind === "text" ? !Array.isArray(group)
+			: Array.isArray(group) || !chipHosts.has(group) || group.getAttribute(PATH_SOURCE_ATTRIBUTE) !== part.token.text) return null;
+		if (part.kind === "chip") chips.push({ host: group as HTMLElement, token: part.token });
+	}
+	layout.forEach((part, index) => { if (part.kind === "text") patchTextRun(groups[index] as Text[], part.text); });
+	if (caret && !value.endsWith("\n")) caret.remove();
+	else if (!caret && value.endsWith("\n")) root.append(caretPlaceholder(root.ownerDocument));
+	return chips;
+}
+
 /** Returns portal hosts. React owns only their visual contents, never the editable tree. */
 export function renderPathInput(root: HTMLElement, value: string): ChipHost[] {
 	const document = root.ownerDocument;
-	const fragment = document.createDocumentFragment();
-	const chips: ChipHost[] = [];
-	for (const part of parseComposerTokens(value)) {
-		if (part.kind === "text") {
-			fragment.append(document.createTextNode(part.text));
-		} else {
-			const host = document.createElement("span");
-			host.contentEditable = "false";
-			host.setAttribute("contenteditable", "false");
-			host.setAttribute(PATH_SOURCE_ATTRIBUTE, part.text);
-			fragment.append(host);
-			chips.push({ host, token: part });
+	const layout = pathInputLayout(value);
+	let chips = patchPathInput(root, layout, value);
+	if (!chips) {
+		const fragment = document.createDocumentFragment();
+		chips = [];
+		for (const part of layout) {
+			if (part.kind === "text") {
+				fragment.append(document.createTextNode(part.text));
+			} else {
+				const host = document.createElement("span");
+				host.contentEditable = "false";
+				host.setAttribute("contenteditable", "false");
+				host.setAttribute(PATH_SOURCE_ATTRIBUTE, part.token.text);
+				chipHosts.add(host);
+				fragment.append(host);
+				chips.push({ host, token: part.token });
+			}
 		}
+		if (value.endsWith("\n")) fragment.append(caretPlaceholder(document));
+		root.replaceChildren(fragment);
 	}
-	// Empty boundary text nodes allow a caret immediately before/after an atomic chip.
-	if (!fragment.firstChild || fragment.firstChild.nodeType !== 3) fragment.prepend(document.createTextNode(""));
-	if (fragment.lastChild?.nodeType !== 3) fragment.append(document.createTextNode(""));
-	if (value.endsWith("\n")) {
-		// pre-wrap alone collapses the final empty line. This BR supplies its
-		// height/caret without adding a second newline to the stored source.
-		const caret = document.createElement("br");
-		caret.setAttribute(PATH_CARET_ATTRIBUTE, "");
-		caret.setAttribute("aria-hidden", "true");
-		fragment.append(caret);
-	}
-	root.replaceChildren(fragment);
 	root.dataset.empty = value.length === 0 ? "true" : "false";
 	return chips;
 }

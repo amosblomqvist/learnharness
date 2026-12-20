@@ -1,0 +1,5 @@
+# This no-build fixture intentionally checks in its two runtime files.
+!/dist/
+/dist/*
+!/dist/manifest.json
+!/dist/main.js
