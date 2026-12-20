@@ -9,7 +9,7 @@ import type { LhMessage, PluginFrontendModule, PluginTranscriptEntryActionRegist
 import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
 
 async function withStreamingTranscript(messages: LhMessage[], check: (document: Document, emit: (event: object) => Promise<void>) => Promise<void>,
-	frontend: PluginFrontendModule = { activate() {} }) {
+	frontend: PluginFrontendModule = { activate() {} }, state: { compacting?: boolean; inFlight?: boolean } = {}) {
 	let writer!: ReadableStreamDefaultController<Uint8Array>;
 	const stream = new ReadableStream<Uint8Array>({ start(controller) { writer = controller; } });
 	const emit = async (event: object) => {
@@ -19,7 +19,8 @@ async function withStreamingTranscript(messages: LhMessage[], check: (document: 
 	Object.assign(globalThis, { ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
 	let fixture: Awaited<ReturnType<typeof mountPluginChrome>> | undefined;
 	try {
-		fixture = await mountPluginChrome(frontend, <Chat chatId="one" title="Markdown fixture" initialMessages={messages} initiallyInFlight />, {
+		fixture = await mountPluginChrome(frontend, <Chat chatId="one" title="Markdown fixture" initialMessages={messages}
+			initiallyInFlight={state.inFlight ?? true} initiallyCompacting={state.compacting} />, {
 			pathname: "/chat/one",
 			prepareDom(dom) {
 				const prototype = dom.window.HTMLElement.prototype;
@@ -38,7 +39,7 @@ async function withStreamingTranscript(messages: LhMessage[], check: (document: 
 				if (url === "/api/settings") return Response.json({});
 				if (url === "/api/chats/one") return Response.json({ id: "one", messages });
 				if (url === "/api/chats/one/side-chats") return Response.json({ threads: [] });
-				if (url === "/api/jobs?chatId=one") return Response.json({ jobs: [], turnInFlight: true });
+				if (url === "/api/jobs?chatId=one") return Response.json({ jobs: [], turnInFlight: state.inFlight ?? true });
 				if (url === "/api/chats/one/stream") return new Response(stream);
 				assert.fail(`Unexpected fixture request: ${url}`);
 			},
@@ -196,7 +197,7 @@ for (const previous of ["plain tool", "prose"] as const) {
 			const read = toolStep("read");
 			const placeholder = '[data-slot="collapsible-trigger"]';
 			await emit({ type: "message_start", message: { ...read, content: [] } });
-			assert.match(document.querySelector(placeholder)?.textContent ?? "", /Thinking/);
+			assert.equal(document.querySelector(placeholder)?.textContent, "Thinking...");
 			assert.equal(countDividers(document), 0, "while the Thinking row is empty");
 			await emit({ type: "message_update", message: read });
 			assert.equal(document.querySelector(placeholder), null);
@@ -210,11 +211,50 @@ for (const previous of ["plain tool", "prose"] as const) {
 	});
 }
 
+test("Thinking keeps a full change-of-kind gap after the learner through the stream handoff", async () => {
+	const learner: LhMessage = { id: "learner", role: "user", content: "Why?", timestamp: 1 };
+	const cue = '[data-session-find-root] [data-testid="braille-spinner"][aria-label="Thinking"]';
+	const empty = { ...fauxAssistantMessage([]), id: "thinking" };
+	const thought = { ...empty, content: [fauxThinking("First thought")] };
+	const assertGap = (row: Element | null, phase: string) => {
+		assert.ok(row, `${phase}: Thinking row is visible`);
+		assert.ok(row.previousElementSibling?.classList.contains("lh-transcript-space-change"), `${phase}: Thinking has a full reading-line gap`);
+	};
+	await withStreamingTranscript([learner], async (document, emit) => {
+		const assertCue = (phase: string) => {
+			const spinners = [...document.querySelectorAll(cue)];
+			assert.equal(spinners.length, 1, `${phase}: exactly one Thinking indicator`);
+			const spinner = spinners[0]!;
+			assertGap(spinner.closest(".lh-transcript-action-entry") ?? spinner.parentElement, phase);
+			assert.equal(countDividers(document), 0);
+		};
+		assertCue("optimistic");
+		await emit({ type: "message_start", message: empty });
+		assertCue("empty live reasoning");
+		await emit({ type: "message_update", message: thought });
+		assertCue("first reasoning tokens");
+	});
+	await withStreamingTranscript([learner, thought], async document => {
+		const settled = document.querySelector('[data-session-find-root] [data-slot="collapsible-trigger"]');
+		assert.equal(settled?.textContent, "AGENT’S THINKING");
+		assertGap(settled?.closest(".lh-transcript-action-entry") ?? null, "settled reasoning");
+	});
+});
+
+test("Compacting context uses the spacing of Thinking without committing a rule", async () => {
+	await withStreamingTranscript(earlierProse, async document => {
+		const line = document.querySelector('[data-session-find-root] [data-testid="braille-spinner"][aria-label="Compacting context"]')?.parentElement;
+		assert.equal(line?.textContent, "COMPACTING CONTEXT…");
+		assert.ok(line?.previousElementSibling?.classList.contains("lh-transcript-space-change"));
+		assert.equal(countDividers(document), 0);
+	}, undefined, { compacting: true, inFlight: false });
+});
+
 test("nonempty thinking after a tool is not a prose boundary", async () => {
 	await withStreamingTranscript(settledTool, async (document, emit) => {
 		const empty = { ...fauxAssistantMessage([]), id: "thinking" };
 		await emit({ type: "message_start", message: empty });
-		assert.match(document.querySelector('[data-slot="collapsible-trigger"]')?.textContent ?? "", /Thinking/);
+		assert.equal(document.querySelector('[data-slot="collapsible-trigger"]')?.textContent, "Thinking...");
 		assert.equal(countDividers(document), 0, "while the Thinking row is empty");
 		const thought = { ...empty, content: [fauxThinking("First thought")] };
 		await emit({ type: "message_update", message: thought });
@@ -229,7 +269,7 @@ test("Thinking and a blank text frame do not flash a rule between adjacent prose
 		const empty = { ...fauxAssistantMessage([]), id: "next-prose" };
 		const placeholder = '[data-slot="collapsible-trigger"]';
 		await emit({ type: "message_start", message: empty });
-		assert.match(document.querySelector(placeholder)?.textContent ?? "", /Thinking/);
+		assert.equal(document.querySelector(placeholder)?.textContent, "Thinking...");
 		assert.equal(countDividers(document), 0, "while the Thinking row is empty");
 		await emit({ type: "message_update", message: { ...empty, content: [fauxText("")] } });
 		assert.equal(document.querySelector(placeholder), null);
@@ -273,7 +313,7 @@ test("adjacent reasoning continues in the same open row before the stream settle
 		assert.match(content().textContent ?? "", /First \*\*literal/);
 		await emit({ type: "message_end", message: secondPart });
 		assert.equal(content().querySelector("strong"), null);
-		assert.match(trigger.textContent ?? "", /Thinking\.\.\./, "the group holds its working cue between live steps");
+		assert.equal(trigger.textContent, "Thinking...", "the group holds its working cue between live steps");
 
 		const next = { ...fauxAssistantMessage([]), id: "continued-thought" };
 		await emit({ type: "message_start", message: next });
@@ -288,10 +328,14 @@ test("an open Thinking row stays mounted when the first token commits a prose ru
 	await withStreamingTranscript(earlierProse, async (document, emit) => {
 		const triggerSelector = '[data-session-find-root] [data-slot="collapsible-trigger"]';
 		const empty = { ...fauxAssistantMessage([]), id: "thinking" };
+		const pending = document.querySelector('[data-session-find-root] [aria-label="Thinking"]')?.parentElement;
+		assert.ok(pending?.previousElementSibling?.classList.contains("lh-transcript-space-change"), "optimistic Thinking gets the change-of-kind gap after prose");
+		assert.equal(countDividers(document), 0, "optimistic Thinking cannot commit a prose rule");
 		await emit({ type: "message_start", message: empty });
-		assert.equal(countDividers(document), 0);
+		assert.equal(countDividers(document), 0, "empty live Thinking cannot commit a prose rule");
 		const trigger = document.querySelector<HTMLElement>(triggerSelector)!;
 		assert.ok(trigger);
+		assert.ok(trigger.closest(".lh-transcript-action-entry")?.previousElementSibling?.classList.contains("lh-transcript-space-change"), "empty Thinking still gets the change-of-kind gap after prose");
 		await act(async () => trigger.click());
 		assert.equal(trigger.getAttribute("aria-expanded"), "true");
 

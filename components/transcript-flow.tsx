@@ -15,6 +15,8 @@ export interface TranscriptEntry {
 	key: string | number;
 	kind: TranscriptEntryKind;
 	node: ReactNode;
+	/** Use this kind's spacing, but do not commit a prose rule yet. */
+	provisional?: boolean;
 	/** Reserve a stable wrapper even before an action is available. */
 	rail?: boolean;
 	descriptor?: TranscriptEntryDescriptor;
@@ -39,7 +41,9 @@ export function renderTranscriptFlow(groups: readonly TranscriptGroup[], pluginA
 	// Look through temporary traces to find what can commit a seam. A live
 	// plan trace ahead of a lasting sibling belongs *below* that prose rule;
 	// dropping the trace on its ACK must not pull the rule out of position.
-	const committed = groups.flatMap(({ entries }) => entries.map(({ kind }) => kind).filter(kind => isVisibleKind(kind) && kind !== "transient"));
+	const commitsRule = (kind: TranscriptEntryKind, provisional?: boolean) =>
+		!provisional && isVisibleKind(kind) && kind !== "transient";
+	const committed = groups.flatMap(({ entries }) => entries.filter(({ kind, provisional }) => commitsRule(kind, provisional)).map(({ kind }) => kind));
 	let nextCommitted = 0;
 	let previous: VisibleKind | undefined;
 	let precedingDockAction: DockOnlyTranscriptAction | undefined;
@@ -47,7 +51,7 @@ export function renderTranscriptFlow(groups: readonly TranscriptGroup[], pluginA
 	return groups.map(({ key: groupKey, entries, actionRail, wrap }) => {
 		let visible = false;
 		const nodes: ReactNode[] = [];
-		for (const { key, kind, node, rail, descriptor, actions, dockOnlyAction } of entries) {
+		for (const { key, kind, node, provisional, rail, descriptor, actions, dockOnlyAction } of entries) {
 			let space: ReactNode;
 			const dockNeighbor = isVisibleKind(kind) ? precedingDockAction : undefined;
 			if (kind === "attached" || isVisibleKind(kind)) precedingDockAction = dockOnlyAction;
@@ -64,7 +68,7 @@ export function renderTranscriptFlow(groups: readonly TranscriptGroup[], pluginA
 					}
 				}
 				previous = kind;
-				if (kind !== "transient") nextCommitted++;
+				if (commitsRule(kind, provisional)) nextCommitted++;
 				if (kind === "prose") proseSeamKey = `rule:${JSON.stringify([groupKey, key])}`;
 			}
 			// Keep the row mounted as its rule or actions change.
