@@ -16,9 +16,14 @@ import { getChat, prepareAndSteerChat } from "@/src/server";
 export async function POST(request: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
 	const { id } = await ctx.params;
 	if (!getChat(id)) return Response.json({ error: "unknown chat" }, { status: 404 });
+	let body: { input?: unknown } | null;
+	try {
+		body = await request.json();
+	} catch {
+		return Response.json({ error: "Invalid JSON body" }, { status: 400 });
+	}
 	let input;
 	try {
-		const body = (await request.json()) as { input?: unknown };
 		input = parseUserSteerInput(body?.input);
 	} catch (err) {
 		if (err instanceof ChatInputError) return Response.json({ error: err.message }, { status: 400 });

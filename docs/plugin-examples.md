@@ -10,11 +10,12 @@ building or exercising it: plugins are trusted local code, not sandboxed extensi
 | Start here | Role | What to learn |
 | --- | --- | --- |
 | [Hello plugin](../examples/plugins/hello-plugin/README.md) | Minimal starter; no build | Frontend activation, a view, explicit action placements, a host button/dialog and per-mount cleanup |
-| [UI Showcase](../plugins/ui-showcase/README.md) | Runnable Community developer gallery | All 15 public UI methods, controlled values, family-local Reset and overlay ownership |
+| [UI Showcase](../plugins/ui-showcase/README.md) | Runnable Community developer gallery | All 27 public UI methods, controlled values, family-local Reset and overlay ownership |
 | [Flashcards](../plugins/flashcards/README.md) | Core source reference | A complete feature: knowledge/document input, durable worker outcomes, plugin-owned storage, tree, review surfaces and settings |
 | [Coding questions](../plugins/coding-questions/README.md) | Core source reference | Teaching questions and repeated practice submissions, controlled editors, processing observations and saved-result rendering |
 | [Drawing Pad](../plugins/drawing-pad/README.md) | Core source reference | Session-context actions, shortcuts, surfaces, learner-submission image attachment and acknowledgment-aware draft consumption |
 | [Rich code blocks](../plugins/rich-code-blocks/README.md) | Core source reference | Conditional fence renderers, additive instructions, settings synchronization, local assets and bounded rendering |
+| [Session Notes](../plugins/session-notes/README.md) | Core source reference | Session side panel, selection actions, editable Markdown and host syntax colours |
 
 Hello is the smallest place to begin. The official source projects are the primary
 substantial examples; read a route below for the extension point you need rather than
@@ -24,8 +25,8 @@ of replacing these primary examples.
 
 ## Core references are not Community packages
 
-The four IDs **`flashcards`**, **`coding-questions`**, **`drawing-pad`** and
-**`rich-code-blocks`** are reserved for app-shipped Core plugins, even when a Core
+The IDs **`flashcards`**, **`coding-questions`**, **`drawing-pad`**,
+**`rich-code-blocks`** and **`session-notes`** are reserved for app-shipped Core plugins, even when a Core
 package is disabled, broken or missing. Their sources are included for study and
 adaptation, not installation as Community duplicates. Enable the app-supplied features
 in **Settings → Core plugins**. App updates supply Core code; writable records live
@@ -60,6 +61,7 @@ The downloaded authoring kit preserves the repository layout:
     coding-questions/
     drawing-pad/
     rich-code-blocks/
+    session-notes/
     ui-showcase/
 ```
 
@@ -73,8 +75,8 @@ install the whole kit as a plugin.
 
 ### TypeScript projects
 
-For Coding questions, Drawing Pad, Rich code blocks and UI Showcase, copy the extracted
-kit's `types/` **contents** into that project's `.sdk/` **before npm dependency setup**.
+For Coding questions, Drawing Pad, Rich code blocks, Session Notes and UI Showcase, copy
+the extracted kit's `types/` **contents** into that project's `.sdk/` **before npm dependency setup**.
 From the project's `plugins/<id>/` directory in the extracted kit:
 
 ```sh
@@ -108,7 +110,7 @@ and copies required assets/notices. Build cleanup refuses symlinked `dist/` and
 misplaced `dist/data/` and preserves sibling `data/`. It does not start/build the host,
 install/enable a plugin, call a model or update Core code. For a newly identified
 Community fork or UI Showcase, follow the [Community installation guide](plugin-authoring.md#package-and-installation);
-do not install the four reserved-ID references.
+do not install the reserved-ID references.
 
 ## Reading routes
 
@@ -227,21 +229,34 @@ transparent appearance and the distinction between static drawing and simulation
 Rendering makes no model request. TeX Worker bounds and SVG sanitization are local
 feature safeguards, not a sandbox for arbitrary plugin JavaScript.
 
-### UI Showcase: all 15 UI methods
+### Session Notes: an editable Markdown session panel
+
+Read the [README](../plugins/session-notes/README.md) for what stays editable and what
+is mounted as host Markdown. [`src/main.ts`](../plugins/session-notes/src/main.ts)
+connects the side panel, top-bar action and selection action.
+[`src/editor.ts`](../plugins/session-notes/src/editor.ts) keeps text and selection in
+CodeMirror, mounts rich Markdown widgets and applies host syntax ranges to source.
+[`src/documents.ts`](../plugins/session-notes/src/documents.ts) owns the draft and
+save lifecycle.
+
+### UI Showcase: all 27 UI methods
 
 The [README gallery map](../plugins/ui-showcase/README.md#gallery-map) groups all methods
-into 12 families. Start in [`src/gallery.ts`](../plugins/ui-showcase/src/gallery.ts):
+into 14 families. Start in [`src/gallery.ts`](../plugins/ui-showcase/src/gallery.ts):
 
 | Area | Methods |
 | --- | --- |
 | Pickers | `mountModelPicker`, `mountThinkingPicker`, `mountKnowledgePicker` |
 | Writing | `mountComposer`, `mountDictation`, `mountStandardComposer` |
 | Controls/content | `mountButton`, `mountBadge`, `mountSettingsRows`, `mountMarkdown`, `mountTree`, `mountWorkerResult` |
+| Standalone controls | `mountToggle`, `mountSelect`, `mountSlider`, `mountSegmentedControl`, `mountCheckbox`, `mountInput`, `mountTextarea`, `mountDisclosure` |
+| Options/confidence | `mountOptionList`, `mountAnsweredOptions`, `mountConfidencePicker`, `mountConfidenceReadout` |
 | Overlays | `openMenu`, `openDialog`, `openSurface` |
 
 Then read [`src/main.ts`](../plugins/ui-showcase/src/main.ts) for capability checks and
 placements, [`src/tree.ts`](../plugins/ui-showcase/src/tree.ts) for occurrence-local
-state and drafts, [`src/surfaces.ts`](../plugins/ui-showcase/src/surfaces.ts) for
+state and drafts, [`src/controls.ts`](../plugins/ui-showcase/src/controls.ts) for
+standalone controls, option selection, explicit feedback and confidence, [`src/surfaces.ts`](../plugins/ui-showcase/src/surfaces.ts) for
 page-body/native-target and nested ownership, and
 [`src/dom.ts`](../plugins/ui-showcase/src/dom.ts) for scoped cleanup. Compare
 [`tests/fixture.ts`](../plugins/ui-showcase/tests/fixture.ts) with

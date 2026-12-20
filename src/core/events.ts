@@ -36,8 +36,9 @@ export interface ServerEvents {
 	/** A side conversation changed. Notify-then-fetch: open views refetch
 	 *  GET /api/chats/:id/side-chats. Closing never deletes it. */
 	"side-chats-changed": { chatId: string };
-	/** Plugin availability/lifecycle changed; refetch installed packages. */
-	"plugins-changed": Record<string, never>;
+	/** Plugin availability/lifecycle changed; refetch installed packages.
+	 * Explicit false fences community execution before any refetch. */
+	"plugins-changed": { communityEnabled?: boolean };
 	/** Live-only, plugin-scoped notifications. Reconnect requires snapshot resync. */
 	"plugin-message": { pluginId: string; topic: string; data?: unknown };
 }

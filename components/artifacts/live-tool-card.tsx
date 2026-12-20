@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronRight } from "lucide-react";
+import { TranscriptChevron, TranscriptSummary } from "@/components/transcript-entry";
 import { BrailleSpinner } from "@/components/braille-spinner";
 import { Shimmer } from "@/components/ai-elements/shimmer";
 import { toolActivityLabel } from "@/src/core";
@@ -44,16 +44,16 @@ export function LiveToolCard({ part }: ArtifactPartProps) {
 		<details
 			data-testid="live-tool-card"
 			data-tool={tool}
-			className="group my-1 w-full max-w-2xl select-none"
+			className="group w-full max-w-2xl select-none"
 		>
-			<summary className="flex cursor-pointer list-none items-center gap-2 text-xs text-muted-foreground [&::-webkit-details-marker]:hidden">
+			<TranscriptSummary>
 				<BrailleSpinner label={`${toolActivityLabel(tool)} — live`} />
 				<Shimmer duration={1} className="text-xs">
 					{toolActivityLabel(tool)}
 				</Shimmer>
 				{arg && <span className="truncate">{arg}</span>}
-				<ChevronRight className="size-3 shrink-0 opacity-50 transition-transform group-open:rotate-90" />
-			</summary>
+				<TranscriptChevron />
+			</TranscriptSummary>
 			<div className="mt-2 rounded-xl border bg-card p-3 text-xs">
 				<div className="mb-1 font-medium uppercase tracking-wide text-muted-foreground">Input (streaming)</div>
 				<pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed">
