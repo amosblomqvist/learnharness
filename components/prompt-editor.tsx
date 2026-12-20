@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * INLINE PROMPT EDITOR (issue #1636, "edit a sent prompt and retry from that
+ * INLINE PROMPT EDITOR (issue #1637, "edit a sent prompt and retry from that
  * point"): the learner row's pencil swaps the passage for this editor. The
  * edit is destructive — the server truncates everything after the prompt and
  * re-runs the turn — so a prompt with a tail asks first. The tail count comes
@@ -109,7 +109,12 @@ export function PromptEditor({
 			else onCancel();
 			return;
 		}
-		if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+		if (event.key === "Enter") {
+			const native = event.nativeEvent as { isComposing?: boolean; keyCode?: number };
+			// An IME commits its composition with Enter; that Enter is not a save.
+			if (native?.isComposing || native?.keyCode === 229) return;
+			// Shift+Enter keeps the textarea's newline default.
+			if (event.shiftKey) return;
 			event.preventDefault();
 			event.stopPropagation();
 			requestSave();
@@ -156,7 +161,7 @@ export function PromptEditor({
 				</div>
 			) : (
 				<div className="flex items-center justify-between gap-2">
-					<span className="text-[11px] text-muted-foreground">Ctrl+Enter saves · Esc cancels</span>
+					<span className="text-[11px] text-muted-foreground">Enter saves · Shift+Enter for a new line · Esc cancels</span>
 					<div className="flex justify-end gap-2">
 						<Button type="button" variant="ghost" size="xs" data-testid="prompt-edit-cancel"
 							disabled={saving} onClick={onCancel}>

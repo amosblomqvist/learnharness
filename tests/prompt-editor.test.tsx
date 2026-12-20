@@ -1,11 +1,12 @@
 /**
- * PROMPT EDITOR tests (components/prompt-editor.tsx, issue #1636): the inline
+ * PROMPT EDITOR tests (components/prompt-editor.tsx, issue #1637): the inline
  * editor for a sent learner prompt. Covers the pencil gate (the pure
  * affordance fold), the draft prefill, cancel/unchanged/empty disabling, the
  * destructive confirmation (only when the fingerprint reports a tail, with
  * its exact copy), direct save without a tail, the keyboard claims
- * (Ctrl/Cmd+Enter, Esc), the 200k limit, and rejection keeping the editor
- * open with the server's message so it can retry.
+ * (Enter saves, Shift+Enter adds a line, Ctrl/Cmd+Enter, Esc, IME
+ * composition), the 200k limit, and rejection keeping the editor open with
+ * the server's message so it can retry.
  */
 import assert from "node:assert/strict";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
@@ -114,7 +115,13 @@ function type(value: string): void {
 	});
 }
 
-function keydown(target: HTMLElement, key: string, modifiers: { ctrlKey?: boolean; metaKey?: boolean } = {}): Event {
+function keydown(target: HTMLElement, key: string, modifiers: {
+	ctrlKey?: boolean;
+	metaKey?: boolean;
+	shiftKey?: boolean;
+	isComposing?: boolean;
+	keyCode?: number;
+} = {}): Event {
 	const event = new dom.window.Event("keydown", { bubbles: true, cancelable: true });
 	Object.assign(event, { key, ...modifiers });
 	act(() => { target.dispatchEvent(event); });
@@ -252,6 +259,44 @@ describe("PromptEditor", () => {
 		click(saveButton());
 		assert.equal(element("prompt-edit-confirm-text").textContent,
 			"Replace this prompt and discard 1 later message(s)? This cannot be undone.");
+	});
+
+	it("Enter saves the draft and Shift+Enter does not", async () => {
+		const saves: string[] = [];
+		await render(createElement(PromptEditor, {
+			initialText: "first draft",
+			fingerprint: fingerprint(0),
+			onCancel: () => {},
+			onSave: async (text: string) => { saves.push(text); },
+		}));
+		type("via enter");
+		const enter = keydown(element("prompt-edit-input"), "Enter");
+		await settle();
+		assert.equal(enter.defaultPrevented, true, "Enter is claimed for the save");
+		assert.deepEqual(saves, ["via enter"]);
+		type("via shift+enter");
+		const shift = keydown(element("prompt-edit-input"), "Enter", { shiftKey: true });
+		await settle();
+		assert.equal(shift.defaultPrevented, false, "Shift+Enter keeps the textarea's newline");
+		assert.deepEqual(saves, ["via enter"], "Shift+Enter never saves");
+	});
+
+	it("ignores Enter while an IME composition is active", async () => {
+		const saves: string[] = [];
+		await render(createElement(PromptEditor, {
+			initialText: "first draft",
+			fingerprint: fingerprint(0),
+			onCancel: () => {},
+			onSave: async (text: string) => { saves.push(text); },
+		}));
+		type("nihao");
+		const composing = keydown(element("prompt-edit-input"), "Enter", { isComposing: true });
+		await settle();
+		assert.equal(composing.defaultPrevented, false, "the composing Enter belongs to the IME");
+		const legacy = keydown(element("prompt-edit-input"), "Enter", { keyCode: 229 });
+		await settle();
+		assert.equal(legacy.defaultPrevented, false, "keyCode 229 is the legacy IME signal");
+		assert.deepEqual(saves, []);
 	});
 
 	it("Ctrl+Enter and Cmd+Enter save the draft", async () => {
