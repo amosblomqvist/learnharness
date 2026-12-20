@@ -111,6 +111,14 @@ describe("blocks start at their Start expanded setting", () => {
 			assert.equal(html.includes("The agent weighs it."), open);
 		}
 	});
+
+	it("agent thinking: an open trigger sticks above its text; a collapsed one stays in flow", () => {
+		for (const open of [false, true]) {
+			const html = ssr({ agentThinking: open }, <Reasoning><ReasoningTrigger /><ReasoningContent>The agent weighs it.</ReasoningContent></Reasoning>);
+			const trigger = parseHTML(html).document.querySelector('[data-slot="collapsible-trigger"]')!;
+			for (const css of ["sticky", "top-0", "z-20", "bg-background"]) assert.equal(trigger.classList.contains(css), open, `${css}, open=${open}`);
+		}
+	});
 });
 
 describe("keyboard toggles and setting changes", () => {

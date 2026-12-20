@@ -135,7 +135,7 @@ export const ReasoningTrigger = memo(
     children,
     ...props
   }: ReasoningTriggerProps) => {
-    const { isStreaming } = useReasoning();
+    const { isStreaming, isOpen } = useReasoning();
 
     return (
       <CollapsibleTrigger
@@ -144,6 +144,9 @@ export const ReasoningTrigger = memo(
              mono caps of the card eyebrows — matching YOUR THINKING, whose
              rail offsets it by exactly the one-character difference. */
           transcriptDisclosureTriggerClass, "font-medium uppercase tracking-wide",
+          /* An open block keeps its toggle at the scroller's top until the
+             block ends (#120). z-20 clears the thinking's z-10 copy corners. */
+          isOpen && "sticky top-0 z-20 bg-background",
           className
         )}
         {...props}

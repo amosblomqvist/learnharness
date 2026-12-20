@@ -304,6 +304,10 @@ test("adjacent reasoning continues in the same open row before the stream settle
 		assert.equal(trigger.getAttribute("aria-expanded"), "true");
 		const content = () => document.getElementById(trigger.getAttribute("aria-controls") ?? "")!;
 		assert.equal(content().querySelector("strong")?.textContent, "literal");
+		// The open trigger sticks to the scroller: no row between them may be a scroll container.
+		for (let node = trigger.parentElement; node && !node.hasAttribute("data-session-find-root"); node = node.parentElement) {
+			assert.doesNotMatch(node.className, /\boverflow(-[xy])?-(hidden|auto|scroll)\b/, node.outerHTML.slice(0, 120));
+		}
 
 		const secondPart = { ...first, content: [...first.content, fauxThinking("Second **incomplete")] };
 		await emit({ type: "message_update", message: secondPart });
