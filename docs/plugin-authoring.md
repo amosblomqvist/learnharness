@@ -90,6 +90,7 @@ a plugin.
 | Custom practice problem and editor | `registerProblemType` + `registerProblemRenderer`; [problem contract](plugin-problem-contract.md) |
 | Transform learner input or attach images | `registerSubmissionInterceptor`; [session extensions](plugin-session-extension-contract.md) |
 | Cover the current page body | `ctx.ui.openSurface`; [surface contract](plugin-session-extension-contract.md#8-public-surface-contract) |
+| Remember a floating window or a cover pinned in this page | `ctx.registerPageWindow`, then `window.open()`; [page-window guide](#registered-page-windows) |
 | Add an ordinary companion that reopens when the learner returns to this view | `ctx.registerSidePanel`, then `panel.open()`; [right-panel guide](#right-panel) |
 | Show a one-off companion that should disappear when the learner leaves the page | `ctx.ui.openSidePanel`; [right-panel contract](plugin-session-extension-contract.md#9-public-right-panel-contract) |
 | Render code fences or tool results | `registerCodeBlock`, `registerToolRenderer` below |
@@ -544,6 +545,63 @@ The toolbar does not supply a live anchor for a result popup; ordinary plugin me
 still belong to their own eligible anchors. Returned unregister is idempotent and the
 activation automatically removes its registrations.
 
+### Transcript entry actions
+
+Use `ctx.registerTranscriptEntryAction()` to add an icon button to a row in the main
+teaching or practice transcript. It does not need an ordinary action, placement, or
+shortcut. `button(entry)` is a pure synchronous predicate. It receives only the
+session-scoped opaque ID, kind, optional author, and streaming state. Return `null`
+for no button, or `{ label, icon?, disabled? }`. The nonblank label is also the
+accessible name, tooltip and overflow label. `icon` is a host icon name (such as
+`"copy"`), not SVG. Without a supplied icon the host uses the manifest icon or Puzzle.
+
+```ts
+const inspect = ctx.registerTranscriptEntryAction({
+  id: "inspect-passage",
+  button(entry) {
+    return entry.kind === "message" && entry.author === "tutor" && !entry.streaming
+      ? { label: "Inspect tutor passage", icon: "search" }
+      : null;
+  },
+  async run({ text, surfaceTarget, signal }) {
+    if (!text) return;
+    const result = await ctx.call<string>("inspect", { text });
+    if (signal.aborted) return;
+    ctx.ui.openSidePanel(surfaceTarget, {
+      title: "Passage inspection",
+      content(container) { container.textContent = result; },
+    }, { signal });
+  },
+});
+```
+
+Substantive rows include tutor and learner messages, thinking headers, question and
+problem cards, plans, artifacts, tool traces and notices. Blank, structural and dock-only
+placeholders, side conversations and other projections do not receive buttons. The
+host keeps native row controls first and orders plugin actions consistently by plugin
+and action ID. When the measured stack does not fit, the row uses one vertical
+ellipsis **Transcript actions** menu. If a dock-only native control would overlap
+the next row's plugin control, the host puts both in that row's menu without
+changing which entry a plugin action receives. The host chooses the placement and
+provides no DOM or popup anchor to the plugin.
+
+On an eligible activation the host checks the same registration, page, entry and
+button predicate again. `run` receives fresh, detached entry metadata. It may also
+receive display text from that tutor or learner message, read only on activation.
+Text is optional and may omit rich fragments the host cannot safely represent as
+plain display text. It never falls back to original Markdown, tool input/output,
+citation source, collapsed thinking or another row. Use `text` as display text,
+not as a source selector. Entry IDs are not message IDs; provisional or ambiguous
+legacy entries can receive a new ID when their projection is replaced.
+
+A pending run disables only that action on the matching entry and page. The signal
+expires when the entry is removed, the page is left, the registration is disposed,
+or the plugin is deactivated. It does not expire on overflow dismissal or run
+settlement. Use it and the exact `surfaceTarget` after an `await`, not whichever
+session is then active. `inspect.refresh(entryId)` rechecks this action on one entry;
+`inspect.refresh()` rechecks its mounted entries. `inspect.dispose()` removes only
+this registration. The host reports predicate and invocation failures.
+
 ### Action shortcuts
 
 Opt an existing action into Keyboard Settings and the shortcut cheat sheet:
@@ -659,7 +717,8 @@ The plugin owns values and persistence; feed accepted values back through `updat
 | `openMenu` | `items: [{key,label,onSelect,disabled?}]`; optional `label`, `preferredSide`, `onClose` |
 | `openPopover` | Accessible `title`, `content`; optional `preferredSide`, `align`, `onClose` |
 | `openDialog` | Accessible `title`, `content`, optional `onClose` |
-| `openSurface` | Accessible `title`, `content`; optional `background`, `onClose`; optional explicit native-view target |
+| `openSurface` | Accessible `title`, `content`; optional `background`, `onClose`; optional explicit live-view target and `dockable` opening option |
+| `openFloatingWindow` | Accessible `title` and visible caption, `content`, optional `onClose`; optional explicit live-view target and `dockable` opening option |
 | `openSidePanel` | Ad hoc entry: accessible `title` (tab label), `content`, optional `onClose`; optional explicit live-view target |
 
 Mount methods take a container before props; `openMenu` and `openPopover` take an anchor. See the types
@@ -948,6 +1007,61 @@ then fields/headings/frame. No async autofocus retry or focus-on-update is promi
 Shared modal/menu/Escape/focus ownership follows the [interaction contract](dialog-overlay-contract.md);
 Tab/Shift+Tab do not become browser focus navigation. See the [surface contract](plugin-session-extension-contract.md#8-public-surface-contract)
 for lifetime, stacking, close and return-focus rules.
+
+**Floating windows and pinning.** Use `ctx.ui.openFloatingWindow({title, content}, {signal})`
+for a page-owned nonmodal window with a host caption, drag/resize handles and close
+control. It takes the same current-page or exact-target overloads as `openSurface`.
+Opening either with `{signal, dockable: true}` opts in to the host's Pin control;
+it is not a prop you can change with `update`. The host moves the existing content
+to the owning page's right panel and uses the widget's nonblank `title` for its
+tab. Unpin returns to the original presentation. Neither direction calls `onClose` or remounts your content;
+temporary anchored popups may dismiss. On browsers without `Element.moveBefore()`
+(such as Safari, iOS browsers using WebKit, and older browsers), moving the same
+DOM nodes can still reload embedded frames, pause media, or lose editor focus or
+selection. The host restores focus or selection where safe and possible. The X
+on the tab is a real close. Don't add a second copy of the widget or its chrome.
+An ad hoc opening remains temporary even when pinned.
+
+#### Registered page windows
+
+Register a factory during activation if the host should remember layout per page:
+
+```ts
+const outline = ctx.registerPageWindow({
+  id: "outline",
+  title: "Outline",
+  dockable: true,
+  mount(container, context) {
+    const heading = container.ownerDocument.createElement("h2");
+    heading.textContent = context.surface === "session" ? "Session outline" : "Outline";
+    container.append(heading);
+    // Use context.signal for per-mount requests and child widgets.
+    return () => heading.remove();
+  },
+});
+// In a learner-invoked action, on the current page or its exact target:
+const opening = outline.open();
+// opening.dispose() closes and forgets this page's opening.
+// outline.dispose() unregisters the factory and forgets every page's opening.
+```
+
+Registration itself opens nothing. `open()` captures the current page synchronously;
+`open(surfaceTarget)` requires the exact live target. Reopening on the same live page
+reuses the instance. Explicitly opening a pinned instance, including a restored pin,
+selects its tab and requests that the right panel show. The usual narrow-width
+suppression still applies. `presentation` defaults to `"floating"`; `"surface"` starts
+as a full-page cover with a Pin control only if `dockable: true` and a matching right panel
+is available. A cover that was left pinned returns pinned and Unpin brings back the
+cover. An unpinned cover does not reopen. A floating window returns at the saved
+position and size, fitted to the current viewport. Restored layout does not take focus.
+
+Only placement and layout survive navigation or app restart. Each return mounts
+fresh content and a fresh `context.signal`. To keep plugin data or drafts, use your own
+plugin storage. Existing `ctx.ui.openSurface` and `ctx.ui.openFloatingWindow` calls do
+not gain persistence, even with `dockable: true`. `registerSidePanel` is still the
+simpler choice for content that should always be a side tab. Plugins supporting older
+LearnHarness releases must feature-detect the new method or set their minimum version.
+See the [page-window contract](plugin-session-extension-contract.md#registered-page-windows).
 
 #### Right panel
 

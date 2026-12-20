@@ -11,6 +11,7 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import puppeteer from "puppeteer-core";
 import { stopOwnedSmokeServer } from "./lib/owned-smoke-lifetime.mjs";
+import { checkNarrowComposer } from "./lib/narrow-composer-smoke.mjs";
 
 const loopback = "127.0.0.1";
 const model = "scroll-fixture";
@@ -28,7 +29,7 @@ const quiz = assistant("quiz", [{ type: "toolCall", id: "q1", name: "quiz", argu
 	question: "Which part of the example makes sense?", options: [{ label: "Yes", value: "yes" }, { label: "No", value: "no" }], correctAnswer: "yes", explanation: "Yes is correct.",
 } }], "toolUse");
 
-function loopbackProvider(waitForFinish) {
+function loopbackProvider(waitForStart, waitForFinish) {
 	return createServer(async (req, res) => {
 		if (req.method === "GET" && req.url === "/v1/models") {
 			res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ object: "list", data: [{ id: model }] }));
@@ -41,10 +42,11 @@ function loopbackProvider(waitForFinish) {
 			const chunks = [];
 			for await (const chunk of req) chunks.push(chunk);
 			assert.equal(JSON.parse(Buffer.concat(chunks).toString()).model, model);
+			const finish = waitForFinish();
+			await waitForStart();
 			res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
 			const event = (delta, finish_reason = null) => `data: ${JSON.stringify({ id: "chatcmpl-scroll", object: "chat.completion.chunk", created: 1, model,
 				choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
-			const finish = waitForFinish();
 			res.write(event({ role: "assistant" }));
 			await delay(900); // Leave time to distinguish the submit from streamed growth.
 			res.write(event({ content: firstToken }));
@@ -79,6 +81,34 @@ async function request(base, endpoint, method = "GET", body, headers = {}) {
 	const result = await response.json();
 	assert.ok(response.ok, `${method} ${endpoint}: ${response.status} ${JSON.stringify(result)}`);
 	return [response, result];
+}
+
+async function wheelTranscriptPadding(page, deltaY, label) {
+	const margin = await page.$eval(columnSelector, node => {
+		const column = node.getBoundingClientRect();
+		const viewport = node.parentElement.parentElement.getBoundingClientRect();
+		const x = Math.round(column.left + 18);
+		const top = Math.ceil(Math.max(0, column.top, viewport.top));
+		const bottom = Math.min(innerHeight, column.bottom, viewport.bottom);
+		// The dock can overlap the scroll viewport. Aim at the actual
+		// transcript padding, clear of the dock and nested scrollers.
+		const coveredBy = new Set();
+		for (let y = top + 8; y < bottom - 8; y += 8) {
+			const hit = document.elementFromPoint(x, y);
+			if (hit === node) return { x, y };
+			coveredBy.add(hit?.outerHTML.split(">")[0] ?? "outside viewport");
+		}
+		return { x, top, bottom, coveredBy: [...coveredBy] };
+	});
+	assert.ok("y" in margin, `${label} has no exposed transcript padding for the wheel: ${JSON.stringify(margin)}`);
+	await page.mouse.move(margin.x, margin.y);
+	const covering = await page.$eval(columnSelector, (node, { x, y }) => {
+		const hit = document.elementFromPoint(x, y);
+		return hit === node ? null : hit?.outerHTML.split(">")[0] ?? "outside viewport";
+	}, margin);
+	assert.equal(covering, null, `${label} wheel targets the transcript padding`);
+	await page.mouse.wheel({ deltaY });
+	return margin;
 }
 
 async function startTrace(page) {
@@ -150,8 +180,8 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 	await writeFile(auth, "{}");
 	const childEnv = { PATH: process.env.PATH, HOME: home, TMPDIR: path.join(home, "tmp"), npm_config_cache: path.join(home, "npm"),
 		LH_DATA_DIR: data, LH_AUTH_FILE: auth, LH_IGNORE_ENV_KEYS: "1", NEXT_TELEMETRY_DISABLED: "1" };
-	let replyDone;
-	const provider = loopbackProvider(() => replyDone.promise);
+	let replyStart, replyDone;
+	const provider = loopbackProvider(() => replyStart?.promise, () => replyDone.promise);
 	let browser, server, serverOutput = "";
 	try {
 		const reservation = createServer();
@@ -178,6 +208,58 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 		await request(base, "/api/settings/graph", "PUT", { enabled: false, rendering: false });
 		browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
 			env: childEnv, userDataDir: path.join(home, "browser"), headless: true, args: ["--disable-background-networking", "--disable-sync", "--no-first-run", "--disable-default-apps"] });
+		await t.test("narrow composer controls", async child => {
+			try { await checkNarrowComposer({ browser, base, data, request, child, customModel: model, quiz }); }
+			finally { await request(base, "/api/settings/appearance", "PUT", {}); }
+		});
+		if (process.env.LH_SCROLL_SMOKE_CASE === "narrow-composer") return;
+		await t.test("plan marginalia stays inside the log on resize and still opens the plan", async child => {
+			const id = "chat_scroll_plan";
+			const tree = { nodes: [{ id: "a", title: "Short paths" }, { id: "b", title: "Vector spaces" }], edges: [{ from: "a", to: "b" }], version: 1 };
+			const messages = [user("u1", "Compare a graph and a vector space."),
+				assistant("plan", [{ type: "toolCall", id: "p1", name: "plan_init", arguments: { tree } }], "toolUse"),
+				{ id: "plan-result", role: "toolResult", toolCallId: "p1", toolName: "plan_init", content: [{ type: "text", text: "ok" }], details: { ok: true, tree }, isError: false, timestamp: 2 },
+				reply("a1", 1), quiz];
+			await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Synthetic Scroll Smoke", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), messages }));
+			const page = await browser.newPage();
+			const wide = 1600;
+			const width = value => page.setViewport({ width: value, height: 900 });
+			const plan = '[data-testid="plan-marginalia"]';
+			const waitForOpacity = opacity => page.waitForFunction((selector, value) => {
+				const button = document.querySelector(selector);
+				return button && Number(getComputedStyle(button).opacity) === value;
+			}, { timeout: 5000 }, plan, opacity);
+			try {
+				await width(wide);
+				await page.setRequestInterception(true);
+				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+				const response = await page.goto(`${base}/chat/${id}`, { timeout: 45_000, waitUntil: "domcontentloaded" });
+				assert.equal(response?.status(), 200, serverOutput);
+				await page.waitForSelector('aside[aria-hidden="false"] [aria-label="Close sidebar"]', { visible: true });
+				await page.waitForSelector('[data-testid="question-dock"] button[role="radio"]', { visible: true });
+				await page.evaluate(() => document.fonts.ready.then(() => undefined));
+				await waitForOpacity(1);
+				const marginalia = await page.waitForSelector(`${plan}:has(svg[aria-label="Plan diagram"])`, { visible: true });
+				const narrow = [];
+				for (const viewport of [900, 640]) {
+					await width(viewport);
+					await waitForOpacity(0);
+					await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+					const dimensions = await page.$eval('[role="log"]', log => ({ scroll: log.scrollWidth, client: log.clientWidth }));
+					narrow.push({ viewport, ...dimensions });
+					assert.ok(await marginalia.evaluate(button => button.isConnected), "the pending question's marginalia must stay mounted");
+				}
+				await width(wide);
+				await waitForOpacity(1);
+				assert.ok(await marginalia.evaluate(button => button.isConnected), "the same marginalia must fade back in");
+				await marginalia.click();
+				await page.waitForSelector('[data-testid="plan-popup"] svg[aria-label="Plan diagram"]', { visible: true, timeout: 5000 });
+				child.diagnostic(`Log widths with the sidebar open: ${JSON.stringify(narrow)}`);
+				assert.deepEqual(narrow.filter(({ scroll, client }) => scroll !== client), [], "narrow log must not overflow horizontally");
+			} finally {
+				await page.close();
+			}
+		});
 		for (const [scenario, description] of [
 			["send", "sending after a tall reply keeps the transcript from jumping up"],
 			["resize", "erased-thinking submit stays put and releases spare space on a height-only resize"],
@@ -189,9 +271,12 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 			const short = scenario === "short" || scenario === "stop";
 			await t.test(description, async child => {
 				const id = `chat_scroll_${scenario}`;
+				replyStart = scenario === "send" ? Promise.withResolvers() : undefined;
 				replyDone = Promise.withResolvers();
 				const history = [user("u1", "Earlier synthetic question."), reply("a1", answer ? 12 : 2), user("u2", "Another synthetic question."), reply("a2", answer ? 14 : 3)];
-				const messages = [...(short ? [] : history), user("u3", "Synthetic start of the last turn."), reply("a3", short ? 1 : answer ? 4 : 36), ...(answer ? [quiz] : [])];
+				// With the tall draft this still overflows the viewport even when
+				// the transcript has no extra padding; after submit it fits again.
+				const messages = [...(short ? [] : history), user("u3", "Synthetic start of the last turn."), reply("a3", short ? 2 : answer ? 4 : 36), ...(answer ? [quiz] : [])];
 				await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Synthetic Scroll Smoke", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), messages }));
 				const page = await browser.newPage();
 				const navigations = [];
@@ -243,6 +328,20 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					const before = await startTrace(page);
 					assert.ok(before.top > (short ? 0 : 200) && before.total - before.viewport - before.top <= 2, JSON.stringify(before));
 					await page.keyboard.press("Enter");
+					if (replyStart) {
+						const thinking = `${columnSelector} [data-testid="braille-spinner"][aria-label="Thinking"]`;
+						await page.waitForSelector(thinking, { visible: true });
+						const geometry = await page.$eval(thinking, (spinner, selector) => {
+							const column = spinner.closest(selector);
+							const learner = [...column.querySelectorAll('[data-testid="user-message"]')].at(-1);
+							const style = getComputedStyle(column);
+							return { gap: spinner.parentElement.getBoundingClientRect().top - learner.getBoundingClientRect().bottom,
+								line: parseFloat(style.getPropertyValue("--lh-prose-size")) * parseFloat(style.getPropertyValue("--lh-prose-leading")) };
+						}, columnSelector);
+						assert.ok(Math.abs(geometry.gap - geometry.line) < 1, `optimistic Thinking gap must be one reading line: ${JSON.stringify(geometry)}`);
+						child.diagnostic(`Optimistic Thinking: ${geometry.gap}px gap, ${geometry.line}px reading line`);
+						replyStart.resolve();
+					}
 					await page.waitForFunction((selector, token) => document.querySelector(selector).textContent.includes(token), {}, columnSelector, firstToken);
 					const trace = await page.evaluate(() => window.stopScrollSmokeTrace());
 					const lowest = trace.reduce((a, b) => a.top <= b.top ? a : b);
@@ -278,11 +377,1103 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					if (error.name !== "AssertionError") child.diagnostic(`${navigations.slice(-3).join(" → ")}\n${browserErrors.slice(-3).join("\n")}\n${serverOutput.slice(-6000)}`);
 					throw error;
 				} finally {
+					replyStart?.resolve();
 					replyDone.resolve();
 					await page.close();
 				}
 			});
 		}
+		await t.test("reading size scales transcript gaps without moving side actions off their entries", async child => {
+			const id = "chat_transcript_rhythm";
+			const step = (id, names) => [assistant(id, names.map(name => ({ type: "toolCall", id: `c_call_${name}`, name, arguments: {} })), "toolUse"),
+				...names.map(name => ({ id: `result_${name}`, role: "toolResult", toolName: name, toolCallId: `c_call_${name}`,
+					content: [{ type: "text", text: "Fixture output" }], details: null, isError: false, timestamp: 3 }))];
+			const handoff = { id: "phase", role: "custom", customType: "probe-handoff", display: true, content: "Fixture handoff", timestamp: 3, details: { chatId: id } };
+			const compaction = { id: "cut", role: "custom", customType: "compaction", display: true, content: "Fixture summary", timestamp: 6,
+				details: { firstKeptMessageId: "kept", tokensBefore: 2000, at: "fixture" } };
+			const sendProse = assistant("output", [{ type: "toolCall", id: "send", name: "send_to_user", arguments: { message: "Another paragraph of the same lesson." } }], "toolUse");
+			const messages = [assistant("prelude", [{ type: "text", text: "A short tutor passage." }]), user("before", "Learner prompt."), ...step("parallel", ["ls", "find"]), ...step("later", ["read"]),
+				assistant("blank", [{ type: "text", text: " " }]), ...step("after_blank", ["grep"]), reply("lesson", 1), sendProse, handoff,
+				reply("plan", 1), user("kept", "Continue."), compaction, reply("tail", 1)];
+			const save = (id, messages) => writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Synthetic Transcript Rhythm", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), messages }));
+			await save(id, messages);
+			const questionOnlyId = `${id}_question_only`;
+			await save(questionOnlyId, [user("before", "Try a quiz."), quiz]);
+			const firstQuestion = assistant("answered", [{ type: "toolCall", id: "answered-call", name: "ask_user_question", arguments: { question: "Describe your first step." } }], "toolUse");
+			const answered = { id: "answered-result", role: "toolResult", toolName: "ask_user_question", toolCallId: "answered-call", isError: false, timestamp: 3,
+				content: [{ type: "text", text: "I drew the route." }], details: { kind: "ask", questionText: "Describe your first step.", text: "I drew the route.", answers: [], dontKnow: false, answeredAt: "fixture" } };
+			const precedingLesson = [user("before", "Try a quiz."), assistant("lesson", [{ type: "text", text: "Try the next route." }]), firstQuestion, answered];
+			const neighboringIds = [false, true].map(thinking => `${id}_neighbor_${thinking}`);
+			await save(neighboringIds[0], [...precedingLesson, quiz]);
+			await save(neighboringIds[1], [...precedingLesson, { ...quiz, content: [{ type: "thinking", thinking: "Help the learner make the connection." }, ...quiz.content] }]);
+			const minReadingId = `${id}_minimum_reading`;
+			await save(minReadingId, [user("before", "Try a quiz."), firstQuestion, answered,
+				assistant("short", [{ type: "text", text: "Try the next route." }]), quiz]);
+			const tallId = `${id}_tall`;
+			await save(tallId, [user("before", "Try a quiz."), reply("tall", 4), quiz]);
+			const page = await browser.newPage();
+			const speaker = '[data-testid="fixture-side-speaker"]';
+			const menu = '[data-testid="transcript-action-menu"]';
+			const actionTrigger = side => `.lh-transcript-action-rail:has(${side}) [data-transcript-action-trigger]`;
+			// Simulate Local TTS's observed DOM insertion without loading a plugin.
+			const insertAction = (selector, label = "Read explanation aloud", testId = "fixture-side-speaker") => page.$eval(selector, (node, { label, testId }) => {
+				const button = document.createElement("button");
+				button.type = "button";
+				button.dataset.testid = testId;
+				button.style.cssText = "width:24px;height:24px;flex-shrink:0";
+				button.setAttribute("aria-label", label);
+				button.textContent = "♫";
+				button.onclick = () => { button.dataset.clicked = ""; };
+				node.before(button);
+			}, { label, testId });
+			// Use transcript coordinates: closing the question popover can
+			// restore a slightly different scroll offset on a narrow window.
+			const rect = selector => page.$eval(selector, (node, column) => {
+				const rect = node.getBoundingClientRect();
+				return new DOMRect(rect.x, rect.y - document.querySelector(column).getBoundingClientRect().top, rect.width, rect.height).toJSON();
+			}, columnSelector);
+			const watchRailFrames = selector => page.$eval(selector, button => {
+				const rail = button.closest('.lh-transcript-action-rail');
+				const frames = [];
+				window.railFrames = frames;
+				const record = () => {
+					const trigger = rail.querySelector('[data-transcript-action-trigger]');
+					const ours = Array.from(rail.querySelectorAll('button')).filter(node => getComputedStyle(node).visibility === 'visible');
+					const overfull = ours.length > 1 && button.parentElement.offsetHeight > rail.offsetHeight;
+					const bad = trigger ? ours.length !== 1 || ours[0] !== trigger : !ours.includes(button) || overfull;
+					frames.push({ mode: trigger ? 'menu' : 'direct', bad, visible: ours.map(node => node.getAttribute('aria-label')) });
+					// Check past layout/ResizeObserver, not at the start of rAF
+					// before the browser has delivered that frame's resize.
+					if (window.railFrames === frames) requestAnimationFrame(() => setTimeout(record, 0));
+				};
+				record();
+			});
+			const verifyRailFrames = async (before, after) => {
+				const frames = await page.evaluate(async () => {
+					for (let i = 0; i < 5; i++) await new Promise(resolve => requestAnimationFrame(resolve));
+					const frames = window.railFrames;
+					window.railFrames = undefined;
+					return frames;
+				});
+				assert.equal(frames[0].mode, before);
+				assert.equal(frames.at(-1).mode, after);
+				assert.deepEqual(frames.filter(frame => frame.bad), [], "every sampled frame shows only the active control mode");
+			};
+			const expectFocus = selector => page.waitForFunction(selector => document.querySelector(selector) === document.activeElement, { timeout: 5000 }, selector);
+			const openFixture = async id => {
+				const [response] = await Promise.all([
+					page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }),
+					page.waitForResponse(response => response.url().endsWith(`/api/chats/${id}/side-chats`)),
+				]);
+				assert.equal(response?.status(), 200);
+				await page.evaluate(() => document.fonts.ready.then(() => undefined));
+				await page.waitForFunction(() => {
+					const sidebar = document.querySelector('aside.sidebar-motion');
+					const width = sidebar.getBoundingClientRect().width;
+					return sidebar.getAttribute('aria-hidden') === 'true' ? width < 0.1 : width >= 288;
+				});
+			};
+			const assertSpeakerRan = async () => {
+				assert.ok(await page.$(`${speaker}[data-clicked]`), "the inserted action still receives clicks");
+				assert.equal(await page.$('[data-testid="side-thread-popover"]'), null);
+			};
+			const pickMenuItem = async (side, label) => {
+				await page.click(actionTrigger(side));
+				await page.waitForSelector(menu, { visible: true });
+				const option = await page.waitForSelector(`::-p-aria([name="${label}"][role="menuitem"])`, { timeout: 5000 });
+				await option.click();
+				await page.waitForSelector(menu, { hidden: true });
+			};
+			try {
+				await page.setViewport({ width: 1180, height: 880 });
+				await page.setRequestInterception(true);
+				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+				await openFixture(id);
+				const measure = () => page.$eval(columnSelector, column => {
+					const rect = selector => column.querySelector(selector).getBoundingClientRect();
+					const source = id => `[data-source-message-id="${id}"]`;
+					const rule = '[data-testid="transcript-prose-rule"]';
+					const rows = ['[data-learner-passage]', ...["ls", "find", "read", "grep"].map(name => `[data-tool="${name}"]`), source("lesson"), source("output")].map(rect);
+					const prelude = rect(source("prelude"));
+					const rail = column.querySelector('[data-side-segment-id="prelude"]').closest('.lh-transcript-action-rail');
+					const railBox = rail.getBoundingClientRect();
+					const scroller = column.parentElement.parentElement;
+					const nativeGutter = (scroller.offsetWidth - scroller.clientWidth) / 2;
+					const side = (rail.querySelector('[data-transcript-action-trigger]') ?? rail.querySelector('[data-side-segment-id]')).getBoundingClientRect();
+					const ruleBox = rect(rule);
+					const line = rect(`${rule} [data-slot="separator"]`);
+					return {
+						rules: column.querySelectorAll(rule).length,
+						lineHeight: parseFloat(getComputedStyle(column.querySelector(`${source("lesson")} .lh-prose`)).lineHeight),
+						gaps: rows.slice(1).map((row, i) => row.top - rows[i].bottom),
+						dividerHeights: [ruleBox.height, rect('[data-testid="phase-divider-plan"]').height, rect('[data-testid="compaction-cut-divider"]').height],
+						centerOffset: line.top + line.height / 2 - (ruleBox.top + ruleBox.height / 2),
+						ruleEdges: [ruleBox.top - prelude.bottom, rows[0].top - ruleBox.bottom],
+						side: { inset: side.left - prelude.right, bottomOffset: side.bottom - prelude.bottom, width: side.width,
+							railWidth: railBox.width, railHeight: railBox.height, passageHeight: prelude.height, nativeGutter,
+							horizontalOverflow: scroller.scrollWidth - scroller.clientWidth },
+					};
+				});
+				const verify = geometry => {
+					const near = (a, b, tolerance = 0.05) => assert.ok(Math.abs(a - b) <= tolerance, `${a} vs ${b}: ${JSON.stringify(geometry)}`);
+					assert.equal(geometry.rules, 1, "only the prose-to-learner transition uses a plain rule");
+					const [toTools, ...withinTools] = geometry.gaps.slice(0, 4);
+					near(toTools, geometry.lineHeight);
+					withinTools.forEach(gap => near(gap, 0.5 * toTools));
+					near(geometry.gaps[4], toTools); // tools → prose has only air
+					near(geometry.gaps[5], 0.5 * toTools); // adjoining prose reads as one passage
+					geometry.dividerHeights.forEach(height => near(height, 3 * toTools));
+					geometry.ruleEdges.forEach(delta => near(delta, 0));
+					near(geometry.centerOffset, 0);
+					const { nativeGutter, railWidth, width: hitWidth, inset } = geometry.side;
+					near(inset + hitWidth / 2, Math.min((railWidth + nativeGutter) / 2, railWidth - hitWidth / 2), 0.5);
+					assert.equal(geometry.side.horizontalOverflow, 0, "the alignment does not create transcript-wide horizontal overflow");
+					near(geometry.side.bottomOffset, 0, 0.5);
+					near(geometry.side.width, 24, 0.5);
+					near(geometry.side.railHeight, geometry.side.passageHeight, 0.5);
+				};
+				const initial = await measure();
+				verify(initial);
+				assert.equal(initial.lineHeight, 24);
+				assert.deepEqual(initial.gaps, [24, 12, 12, 12, 24, 12]);
+				assert.deepEqual(initial.dividerHeights, [72, 72, 72]);
+				for (const proseFontSize of [12, 16, 19, 21, 24]) {
+					await request(base, "/api/settings/appearance", "PUT", { proseFontSize });
+					await openFixture(id);
+					const measured = await measure();
+					assert.equal(measured.lineHeight, proseFontSize * 1.5);
+					verify(measured);
+					child.diagnostic(`Reading ${proseFontSize}px: ${measured.gaps[0]}px gap / ${measured.dividerHeights[0]}px divider / ${measured.gaps[1]}px compact`);
+				}
+				await request(base, "/api/settings/appearance", "PUT", {});
+				await openFixture(id);
+				verify(await measure());
+				await page.addStyleTag({ content: ':root { --lh-prose-size: 20px !important; }' });
+				verify(await measure());
+				await page.setViewport({ width: 640, height: 880 });
+				await page.$eval(columnSelector, column => { column.parentElement.parentElement.scrollTop = 0; });
+				const sideButton = '[data-side-segment-id="prelude"]';
+				const beforeSibling = await measure();
+				const { inset, railWidth, width: hitWidth, nativeGutter } = beforeSibling.side;
+				assert.equal(hitWidth, 24);
+				assert.equal(inset, Math.min((railWidth + nativeGutter - hitWidth) / 2, railWidth - hitWidth), "the compact button moves toward center but never into the scrollbar");
+				assert.equal(beforeSibling.side.horizontalOverflow, 0);
+				const transition = await page.$eval(sideButton, node => getComputedStyle(node).transitionProperty);
+				assert.doesNotMatch(transition, /\b(all|visibility)\b/, "a hidden original does not transition visibility");
+				const trigger = actionTrigger(sideButton);
+				await page.focus(sideButton);
+				await watchRailFrames(sideButton);
+				await insertAction(sideButton);
+				await expectFocus(trigger);
+				await verifyRailFrames('direct', 'menu');
+				assert.deepEqual(await measure(), beforeSibling, "adding another action leaves transcript and the visible trigger in place");
+				await page.keyboard.press("Enter");
+				await page.waitForSelector(menu, { visible: true });
+				await page.waitForFunction(selector => document.querySelector(selector)?.contains(document.activeElement), {}, menu);
+				await page.keyboard.press("Escape");
+				await page.waitForSelector(menu, { hidden: true });
+				await expectFocus(trigger);
+				await watchRailFrames(sideButton);
+				await page.$eval(speaker, node => node.remove());
+				await expectFocus(sideButton);
+				await verifyRailFrames('menu', 'direct');
+				assert.deepEqual(await measure(), beforeSibling);
+				await insertAction(sideButton);
+				await expectFocus(trigger);
+				await page.keyboard.press("Space");
+				await page.waitForSelector(menu, { visible: true });
+				await page.waitForFunction(selector => document.querySelector(selector)?.contains(document.activeElement), {}, menu);
+				await page.keyboard.press("ArrowDown");
+				await page.keyboard.press("Enter");
+				await assertSpeakerRan();
+				await page.waitForSelector(menu, { hidden: true });
+				const copy = '[data-testid="fixture-side-copy"]';
+				const focusFirstMenuItem = async () => {
+					await page.keyboard.press("Space");
+					await page.waitForFunction(selector => document.querySelector(selector)?.contains(document.activeElement), {}, menu);
+					await page.keyboard.press("ArrowDown");
+					await expectFocus(`${menu} [role="menuitem"]`);
+				};
+				await insertAction(sideButton, "Copy explanation", "fixture-side-copy");
+				await expectFocus(trigger);
+				await focusFirstMenuItem();
+				await page.$eval(speaker, node => node.remove());
+				await expectFocus(trigger); // The rail still overflows.
+				await page.waitForSelector(menu, { hidden: true });
+				await focusFirstMenuItem();
+				await page.$eval(copy, node => node.remove());
+				await expectFocus(sideButton);
+				await page.waitForSelector(menu, { hidden: true });
+				await insertAction(sideButton);
+				await expectFocus(trigger);
+				const preludeEntry = '[data-source-message-id="prelude"]';
+				await watchRailFrames(sideButton);
+				await page.$eval(preludeEntry, node => { node.style.minHeight = '100px'; });
+				await expectFocus(speaker);
+				await verifyRailFrames('menu', 'direct');
+				await watchRailFrames(sideButton);
+				await page.$eval(preludeEntry, node => { node.style.minHeight = ''; });
+				await expectFocus(trigger);
+				await verifyRailFrames('direct', 'menu');
+				await pickMenuItem(sideButton, "Ask a side question");
+				await page.waitForSelector('[data-testid="side-thread-popover"]');
+				await page.keyboard.press("Escape");
+				await page.waitForSelector('[data-testid="side-thread-popover"]', { hidden: true });
+
+				// A teacher segment can consist of nothing but the pending dock
+				// question. Its side action still needs a reachable gutter target.
+				await page.setViewport({ width: 580, height: 880 });
+				await openFixture(questionOnlyId);
+				const questionSide = '[data-side-segment-id="quiz"]';
+				await page.waitForSelector(questionSide, { visible: true });
+				assert.equal(await page.$eval(questionSide, node => node.closest('[data-transcript-anchor]').getBoundingClientRect().height), 0);
+				await page.click(questionSide);
+				await page.waitForSelector('[data-testid="side-thread-popover"]');
+
+				// A dock question after an answered question can start a new
+				// segment with a short Thinking row or no transcript row at all.
+				await page.setViewport({ width: 640, height: 880 });
+				for (const neighborId of neighboringIds) {
+					await openFixture(neighborId);
+					const lessonSide = '[data-side-segment-id="lesson"]';
+					await page.waitForSelector(questionSide, { visible: true });
+					const hit = await page.$eval(questionSide, node => {
+						const box = node.getBoundingClientRect();
+						const hits = document.elementsFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+						return { hit: node.contains(hits[0]), box: box.toJSON(), hits: hits.slice(0, 5).map(el => el.outerHTML.split(">")[0]) };
+					});
+					assert.ok(hit.hit, `${neighborId}: ${JSON.stringify(hit)}`);
+					await page.click(questionSide);
+					await page.waitForSelector('[data-testid="side-thread-popover"]', { timeout: 5000 });
+					await page.keyboard.press("Escape");
+					await page.waitForSelector('[data-testid="side-thread-popover"]', { hidden: true });
+					const hostBoxes = await Promise.all([rect(lessonSide), rect(questionSide)]);
+					assert.ok(hostBoxes[0].bottom <= hostBoxes[1].top + 0.5, `${neighborId}: the segment buttons do not overlap`);
+					assert.ok(await page.$eval(lessonSide, node => !!node.closest('.lh-transcript-action-entry').querySelector('[data-source-message-id="lesson"]')), "in a mixed segment the explanation owns the rail");
+					await insertAction(lessonSide);
+					const lessonTrigger = actionTrigger(lessonSide);
+					await page.waitForSelector(lessonTrigger, { visible: true });
+					assert.deepEqual(await Promise.all([rect(lessonTrigger), rect(questionSide)]), hostBoxes);
+					await pickMenuItem(lessonSide, "Read explanation aloud");
+					await assertSpeakerRan();
+					await page.click(questionSide);
+					await page.waitForSelector('[data-testid="side-thread-popover"]');
+				}
+
+				await request(base, "/api/settings/appearance", "PUT", { proseFontSize: 12 });
+				await openFixture(minReadingId);
+				const previousSide = '[data-side-segment-id="answered"]', shortSide = '[data-side-segment-id="short"]';
+				await page.waitForSelector(shortSide, { visible: true });
+				assert.ok(await page.$eval(previousSide, node => !!node.closest('.lh-transcript-action-entry').querySelector('[data-testid="answered-card"]')), "without prose the answered card owns the rail");
+				const prior = await rect(previousSide);
+				const short = await rect(shortSide);
+				const shortRow = await rect('[data-source-message-id="short"]');
+				assert.equal(shortRow.height, 18);
+				assert.ok(Math.abs(short.bottom - shortRow.bottom) <= 0.5, "a short entry's lone action aligns to its bottom");
+				await insertAction(shortSide);
+				await page.waitForSelector(actionTrigger(shortSide), { visible: true });
+				assert.deepEqual(await rect(actionTrigger(shortSide)), short);
+				assert.deepEqual(await rect(previousSide), prior);
+				assert.ok(prior.bottom <= short.top + 0.5, "the short successor does not take any of the previous control's area");
+				await page.click(previousSide);
+				await page.waitForSelector('[data-testid="side-thread-popover"]');
+				await page.keyboard.press("Escape");
+				await page.waitForSelector('[data-testid="side-thread-popover"]', { hidden: true });
+				await pickMenuItem(shortSide, "Read explanation aloud");
+				await assertSpeakerRan();
+
+				await request(base, "/api/settings/appearance", "PUT", {});
+				await openFixture(tallId);
+				const tallSide = '[data-side-segment-id="tall"]';
+				await page.waitForSelector(tallSide, { visible: true });
+				const tallRow = '[data-source-message-id="tall"]';
+				const beforeTall = await rect(tallRow);
+				await insertAction(tallSide);
+				await insertAction(tallSide, "Copy explanation", "fixture-side-copy");
+				const [top, middle, bottom] = await Promise.all([rect(speaker), rect(copy), rect(tallSide)]);
+				assert.equal(top.x, middle.x);
+				assert.equal(middle.x, bottom.x);
+				assert.equal(middle.top - top.bottom, 2, "the first pair has a 2px vertical gap");
+				assert.equal(bottom.top - middle.bottom, 2, "the second pair has a 2px vertical gap");
+				assert.ok(Math.abs(bottom.bottom - beforeTall.bottom) <= 0.5, "the full stack ends at the bottom of its entry");
+				assert.deepEqual(await rect(tallRow), beforeTall);
+				assert.equal(await page.$(actionTrigger(tallSide)), null);
+				// The pending dock overlaps this viewport. Exercise real scroll
+				// from the start of the passage and expose the stack before clicking.
+				const waitForTallScroll = atTop => page.waitForFunction((selector, atTop) => {
+					const scroll = document.querySelector(selector).parentElement.parentElement;
+					const max = scroll.scrollHeight - scroll.clientHeight;
+					return max > 0 && (atTop ? scroll.scrollTop === 0 : max - scroll.scrollTop <= 2);
+				}, { timeout: 5000 }, columnSelector, atTop);
+				const speakerHit = () => page.$eval(speaker, (node, column) => {
+					const { left, top, width, height } = node.getBoundingClientRect();
+					const x = left + width / 2, y = top + height / 2;
+					const hit = document.elementFromPoint(x, y);
+					const scroll = document.querySelector(column).parentElement.parentElement;
+					return { x, y, scrollTop: scroll.scrollTop, maxScroll: scroll.scrollHeight - scroll.clientHeight,
+						blockedBy: node.contains(hit) ? null : hit?.outerHTML.split(">")[0] ?? "outside viewport",
+						inDock: !!hit?.closest("[data-dock-viewport]") };
+				}, columnSelector);
+				await waitForTallScroll(false);
+				await wheelTranscriptPadding(page, -50000, "tall rail fixture");
+				await waitForTallScroll(true);
+				child.diagnostic(`tall rail at transcript top: ${JSON.stringify(await speakerHit())}`);
+				await wheelTranscriptPadding(page, 50000, "tall rail fixture");
+				await waitForTallScroll(false);
+				const exposed = await speakerHit();
+				assert.equal(exposed.blockedBy, null, `the speaker is reachable after scrolling: ${JSON.stringify(exposed)}`);
+				await page.mouse.click(exposed.x, exposed.y);
+				await assertSpeakerRan();
+				await page.$eval(speaker, node => node.remove());
+				await expectFocus(copy);
+			} finally { await page.close(); }
+		});
+		await t.test("Thinking after a failed Research brief uses the full card gap", async child => {
+			const at = new Date().toISOString();
+			const fixtures = [["Research failed: Sign-in required.", "research-brief-card", 1],
+				["A brief from the research agent.", "research-complete-badge", 0.5]];
+			for (const [brief, card] of fixtures) {
+				const id = `chat_${card.replaceAll("-", "_")}`;
+				const marker = { id: "steer_research", role: "custom", customType: "subagent-steer", display: true,
+					content: brief, timestamp: 2, details: { jobId: "research", kind: "research", toolCallId: "research", result: { brief, sources: [] } } };
+				const reply = assistant("thought", [{ type: "thinking", thinking: "Consider the result." }, { type: "text", text: "Here is the best available explanation." }]);
+				const messages = [user("before", "Try to find a reference."), marker, reply];
+				await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Research spacing", createdAt: at, updatedAt: at, messages }));
+			}
+			const page = await browser.newPage();
+			try {
+				await page.setRequestInterception(true);
+				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+				for (const [proseFontSize, width] of [[16, 1360], [24, 640]]) {
+					await request(base, "/api/settings/appearance", "PUT", { proseFontSize });
+					await page.setViewport({ width, height: 900 });
+					for (const [, card, lines] of fixtures) {
+						const id = `chat_${card.replaceAll("-", "_")}`;
+						assert.equal((await page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }))?.status(), 200);
+						await page.waitForSelector(`${columnSelector} [data-slot="collapsible-trigger"]`, { timeout: 5000 });
+						// The SSR trigger can appear before AppearanceProvider applies the reading size.
+						await page.waitForFunction(font => getComputedStyle(document.documentElement).getPropertyValue("--lh-prose-size").trim() === font, { timeout: 5000 }, `${proseFontSize}px`);
+						const gap = await page.$eval(columnSelector, async (column, card) => {
+							await document.fonts.ready;
+							const artifact = column.querySelector(`[data-testid="${card}"]`);
+							const thinking = column.querySelector('[data-slot="collapsible-trigger"]').closest(".lh-transcript-action-entry");
+							return thinking.getBoundingClientRect().top - artifact.getBoundingClientRect().bottom;
+						}, card);
+						const expected = lines * proseFontSize * 1.5;
+						assert.ok(Math.abs(gap - expected) < 0.1, `${card} at ${width}px: ${gap}px vs ${expected}px`);
+						child.diagnostic(`${card} at ${width}px and ${proseFontSize}px reading size: ${gap}px`);
+					}
+				}
+			} finally {
+				await page.close();
+				await request(base, "/api/settings/appearance", "PUT", {});
+			}
+		});
+		await t.test("the prose rule stays at its seam when a live-only parallel trace disappears", async () => {
+			const id = "chat_parallel_live_rhythm";
+			const intro = assistant("intro", [{ type: "text", text: "A saved explanation." }]);
+			await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Synthetic Parallel Tools", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), messages: [intro] }));
+			const page = await browser.newPage();
+			try {
+				await page.setRequestInterception(true);
+				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+				await page.evaluateOnNewDocument(id => {
+					const nativeFetch = window.fetch.bind(window);
+					window.fetch = (input, ...args) => String(input).endsWith(`/api/chats/${id}/stream`)
+						? Promise.resolve(new Response(new ReadableStream({ start(controller) { window.fixtureToolStream = controller; } })))
+						: nativeFetch(input, ...args);
+					window.EventSource = class extends EventTarget {
+						constructor() { super(); window.fixtureSessionEvents = this; }
+						close() {}
+					};
+				}, id);
+				await request(base, "/api/settings/appearance", "PUT", { proseFontSize: 20 });
+				assert.equal((await page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }))?.status(), 200);
+				await page.evaluate(() => document.fonts.ready.then(() => undefined));
+				await page.waitForFunction(() => window.fixtureSessionEvents);
+				await page.evaluate(chatId => window.fixtureSessionEvents.dispatchEvent(new MessageEvent("turn-started", { data: JSON.stringify({ chatId }) })), id);
+				await page.waitForFunction(() => window.fixtureToolStream);
+				const emit = frame => page.evaluate(frame => window.fixtureToolStream.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(frame)}\n\n`)), frame);
+				const pair = assistant("parallel", [{ type: "toolCall", id: "plan", name: "plan_init", arguments: {} },
+					{ type: "toolCall", id: "read", name: "read", arguments: { path: "fixture.txt" } }], "toolUse");
+				await emit({ type: "message_start", message: pair });
+				await page.waitForSelector('[data-testid="live-tool-card"][data-tool="read"]');
+				const measure = () => page.$eval(columnSelector, column => {
+					const prose = column.querySelector('[data-source-message-id="intro"]').getBoundingClientRect();
+					const rule = column.querySelector('[data-testid="transcript-prose-rule"]');
+					return { top: rule.getBoundingClientRect().top - prose.bottom, height: rule.getBoundingClientRect().height, count: column.querySelectorAll('[data-testid="transcript-prose-rule"]').length };
+				});
+				const before = await measure();
+				assert.equal(before.count, 1);
+				assert.equal(before.height, 90, "the live seam uses three reading lines");
+				assert.ok(Math.abs(before.top) <= 0.5, "the rule follows prose, not the live plan trace");
+				assert.ok(await page.$('[data-tool="plan_init"]'));
+				await emit({ type: "message_end", message: pair });
+				await emit({ type: "tool_execution_end", toolName: "plan_init", toolCallId: "plan", result: { content: [{ type: "text", text: "ACK" }], details: { ok: true } }, isError: false });
+				await page.waitForSelector('[data-tool="plan_init"]', { hidden: true });
+				assert.ok(await page.$('[data-tool="read"]'));
+				assert.deepEqual(await measure(), before, "settling the live-only sibling must not move or duplicate the divider");
+			} finally {
+				await page.close();
+				await request(base, "/api/settings/appearance", "PUT", {});
+			}
+		});
+		await t.test("transcript disclosures share their hover and rotation without changing keyboard activation", async () => {
+			const id = "chat_transcript_disclosures";
+			const call = (name, args) => assistant(`${name}_step`, [{ type: "toolCall", id: `${name}_call`, name, arguments: args }], "toolUse");
+			const result = (name, details) => ({ id: `${name}_result`, role: "toolResult", toolName: name, toolCallId: `${name}_call`,
+				content: [{ type: "text", text: "Fixture output" }], details, isError: false, timestamp: 3 });
+			const messages = [user("before", "Learner prompt."), assistant("thought", [{ type: "thinking", thinking: "A saved thought." }]),
+				call("read", { path: "inline-argument.txt" }), result("read", null),
+				call("grep", { pattern: "fixture" }), { ...result("grep", null), isError: true },
+				call("probe_done", { assessment: { strands: [{ strand: "Fixture", assessment: "Understood." }], summary: "A saved assessment." } }), result("probe_done", { ok: true }),
+				call("ask_user_question", { question: "Why?" }), result("ask_user_question", { kind: "ask", questionText: "Why?", text: "A response", answers: [], dontKnow: false, thinking: "Learner thought.", answeredAt: "fixture" }),
+				call("probe", { ...quiz.content[0].arguments, question: "Which option is **supported**?", details: "Compare $x^2$." }),
+				result("probe", { kind: "quiz", questionText: "Which option is **supported**?", dismissed: true, answers: [], dontKnow: false, answeredAt: "fixture" }),
+				{ id: "steer_fixture", role: "custom", customType: "subagent-steer", display: true, content: "Research complete.", timestamp: 4,
+					details: { jobId: "fixture", kind: "research", toolCallId: "research_call", result: { brief: "A saved brief.", sources: [] } } },
+				{ id: "compaction_fixture", role: "custom", customType: "compaction", display: true, content: "Synthetic summary", timestamp: 5,
+					details: { firstKeptMessageId: "before", tokensBefore: 2000, at: "fixture" } }];
+			const pendingId = `${id}_pending`;
+			const save = (id, messages) => writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Synthetic Transcript Disclosures", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), messages }));
+			await save(id, messages);
+			const pluginFallback = { id: "steer_plugin", role: "custom", customType: "subagent-steer", display: true, content: "Synthetic worker finished", timestamp: 6,
+				details: { jobId: "fixture-plugin-job", kind: "plugin", toolCallId: "fixture-plugin-call", result: { pluginId: "fixture-only", toolName: "fixture_worker",
+					input: {}, text: "The sample was checked.", outcome: { id: "fixture-task", status: "succeeded", result: {} } } } };
+			const invalidDiagram = assistant("diagram", [{ type: "text", text: "```mermaid\nnot a valid diagram declaration\n```" }]);
+			await save(pendingId, [...messages, pluginFallback, invalidDiagram, call("quiz", { ...quiz.content[0].arguments, nodeId: "fixture-node", type: "check" })]);
+			const page = await browser.newPage();
+			let submits = 0;
+			try {
+				await page.setViewport({ width: 1180, height: 880 });
+				await page.setRequestInterception(true);
+				page.on("request", req => {
+					if (req.url() === `${base}/api/chat` && req.method() === "POST") {
+						submits++;
+						return req.abort();
+					}
+					return req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort();
+				});
+				assert.equal((await page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }))?.status(), 200);
+				await page.evaluate(() => document.fonts.ready.then(() => undefined));
+				const selectors = ['[data-slot="collapsible-trigger"]', '[data-tool="read"] > summary', '[data-testid="your-thinking-trigger"]', '[data-testid="research-complete-badge"] > summary', '[data-testid="probe-done-card"] > summary', '[data-testid="dismissed-question-card"] > summary']
+					.map(selector => `${columnSelector} ${selector}`);
+				assert.match(await page.$eval(selectors[1], node => node.textContent), /inline-argument\.txt/);
+				assert.doesNotMatch(await page.$eval(selectors[3], node => node.textContent), /view brief|hide brief/);
+				const typography = await page.evaluate(selectors => selectors.map(selector => {
+					const node = document.querySelector(selector);
+					const { fontFamily, fontSize, color } = getComputedStyle(node);
+					const width = node.querySelector(".lh-transcript-chevron").getBoundingClientRect().width;
+					return { fontFamily, fontSize, color, width };
+				}), selectors);
+				assert.ok(typography.every(style => style.fontFamily === typography[0].fontFamily && style.fontSize === typography[0].fontSize && style.color === typography[0].color && style.width === 14), JSON.stringify(typography));
+				const isOpen = selector => page.$eval(selector, node => node.tagName === "SUMMARY" ? node.parentElement.open : node.getAttribute("aria-expanded") === "true");
+				const keyboardFocus = async selector => {
+					await page.mouse.move(2, 2);
+					await page.keyboard.press("ArrowRight");
+					// Avoid folding the active dock by scrolling to an old card.
+					await page.$eval(selector, node => node.focus({ preventScroll: true }));
+					await page.keyboard.press("ArrowRight");
+					const focus = await page.$eval(selector, node => ({
+						active: document.activeElement === node, visible: node.matches(":focus-visible"),
+						detailsOpen: node.closest("details")?.open,
+						activeElement: document.activeElement?.outerHTML.slice(0, 180),
+					}));
+					assert.ok(focus.active && focus.visible, `${selector} must have keyboard focus: ${JSON.stringify(focus)}`);
+				};
+				const toggle = async (selector, key) => {
+					const wasOpen = await isOpen(selector);
+					await page.keyboard.press(key);
+					assert.equal(await isOpen(selector), !wasOpen, `${key} should toggle ${selector}`);
+					await page.waitForFunction((selector, wasOpen) => {
+						const node = document.querySelector(selector);
+						const chevron = node.querySelector(".lh-transcript-chevron");
+						return document.activeElement === node && getComputedStyle(chevron).rotate === (wasOpen ? "none" : "90deg");
+					}, { timeout: 3000 }, selector, wasOpen);
+				};
+				for (const selector of selectors) {
+					await page.hover(selector);
+					await page.waitForFunction((selector, baseColor) => getComputedStyle(document.querySelector(selector)).color !== baseColor, {}, selector, typography[0].color);
+					await keyboardFocus(selector);
+					await toggle(selector, "Enter");
+					await toggle(selector, "Space");
+				}
+				const dismissed = '[data-testid="dismissed-question-card"]';
+				const dismissedTrigger = `${dismissed} > summary`;
+				const prompt = `${dismissed} strong`;
+				const why = `${dismissed} [data-testid="tucked-explanation"] button`;
+				assert.equal(await isOpen(dismissedTrigger), false, "dismissal starts collapsed");
+				assert.equal(await page.$eval(prompt, node => node.checkVisibility({ contentVisibilityAuto: true })), false);
+				const dismissedChevron = `${dismissedTrigger} .lh-transcript-chevron`;
+				await page.$eval(dismissedTrigger, node => node.blur());
+				await page.mouse.move(2, 2);
+				const collapsed = await page.$eval(dismissedTrigger, node => {
+					const chevron = node.querySelector(".lh-transcript-chevron");
+					return { color: getComputedStyle(chevron).color, inset: node.getBoundingClientRect().right - chevron.getBoundingClientRect().right,
+						padding: parseFloat(getComputedStyle(node).paddingRight), badge: node.querySelector('[data-slot="status-badge"]').textContent };
+				});
+				assert.equal(collapsed.badge, "Dismissed");
+				assert.equal(collapsed.inset, collapsed.padding, "collapsed chevron sits at the right edge");
+				await page.hover(dismissedTrigger);
+				await page.waitForFunction((selector, color) => getComputedStyle(document.querySelector(selector)).color !== color, { timeout: 5000 }, dismissedChevron, collapsed.color);
+				await keyboardFocus(dismissedTrigger);
+				await toggle(dismissedTrigger, "Enter");
+				await page.waitForSelector(prompt, { visible: true });
+				assert.equal(await page.$eval(prompt, node => node.textContent), "supported");
+				assert.equal(await page.$$eval(`${dismissed} [data-answered-option-label]`, list => list.length), 2);
+				assert.equal(await page.$(`${dismissed} [data-mark], ${dismissed} input`), null);
+				await keyboardFocus(why);
+				await toggle(why, "Space");
+				assert.match(await page.$eval(dismissed, node => node.textContent), /Yes is correct\./);
+				await keyboardFocus(dismissedTrigger);
+				await toggle(dismissedTrigger, "Enter");
+				assert.equal(await isOpen(why), true, "closing a card does not reset its nested Why disclosure");
+				const learnerAnswer = '[data-testid="your-answer"]';
+				assert.equal(await page.$eval(learnerAnswer, node => node.querySelector('.whitespace-pre-wrap').textContent), "A response");
+				assert.equal(await page.$(`${learnerAnswer} button`), null);
+
+				await keyboardFocus(selectors[3]);
+				await toggle(selectors[3], "Enter");
+				assert.equal(await page.$eval('[data-testid="research-complete-badge"]', node => node.open && node.textContent.includes("A saved brief.")), true);
+				const notes = await page.evaluate(() => ["tool-retry", "compaction-divider"].map(id => {
+					const { color, justifyContent } = getComputedStyle(document.querySelector(`[data-testid="${id}"]`));
+					return { color, justifyContent };
+				}));
+				assert.deepEqual(notes[0], notes[1]);
+				assert.equal(notes[0].justifyContent, "center");
+				assert.notEqual(notes[0].color, typography[0].color, "notices are quieter than disclosure triggers");
+
+				assert.equal((await page.goto(`${base}/chat/${pendingId}`, { waitUntil: "domcontentloaded" }))?.status(), 200);
+				const check = '[data-testid="teach-check-reveal"]';
+				await page.waitForSelector(check);
+				const read = selectors[1];
+				await keyboardFocus(read);
+				await toggle(read, "Enter");
+				assert.ok(await page.$(check), "keyboard-focused READ should not reveal a waiting check");
+				const assertImeUnclaimed = async (selector, key) => {
+					for (const [isComposing, keyCode] of [[true, 0], [false, 229]]) {
+						const result = await page.$eval(selector, (node, { key, isComposing, keyCode }) => {
+							const event = new KeyboardEvent("keydown", { key, isComposing, bubbles: true, cancelable: true });
+							Object.defineProperty(event, "keyCode", { value: keyCode });
+							node.dispatchEvent(event);
+							return { focusPreserved: node === document.activeElement, prevented: event.defaultPrevented };
+						}, { key, isComposing, keyCode });
+						assert.deepEqual(result, { focusPreserved: true, prevented: false }, `${key} should not claim a composing key (${isComposing}, ${keyCode})`);
+					}
+				};
+				const readInput = '[data-tool="read"] [aria-label="Tool input"]';
+				await assertImeUnclaimed(read, "ArrowRight");
+				await page.keyboard.press("ArrowRight");
+				assert.equal(await page.$eval(readInput, node => node === document.activeElement && node.matches(":focus-visible")), true);
+				await assertImeUnclaimed(readInput, "ArrowLeft");
+				assert.ok(await page.$(check), "entering the payload should leave the waiting check alone");
+				await page.keyboard.press("Enter");
+				assert.ok(await page.$(check), "a focused payload must not reveal a waiting check");
+				await page.keyboard.press("ArrowLeft");
+				await page.click(read);
+				assert.equal(await page.$eval(read, node => node.matches(":focus-visible")), false);
+				assert.equal(await isOpen(read), false);
+				await page.keyboard.press("Enter");
+				await page.waitForSelector(check, { hidden: true });
+				assert.equal(await isOpen(read), false, "Enter after a pointer click should reveal the check, not re-toggle READ");
+
+				const worker = '[data-testid="plugin-worker-result"] > summary';
+				await keyboardFocus(worker);
+				await toggle(worker, "Enter");
+				assert.equal(await isOpen(worker), true);
+				const choices = '[data-testid="question-dock"] button[role="radio"]';
+				await page.click(choices);
+				await page.waitForSelector(`${choices}[aria-checked="true"]`);
+				for (const selector of ['[data-testid="plugin-worker-fallback"] summary', '[data-streamdown="mermaid-error"] summary', dismissedTrigger]) {
+					await page.waitForSelector(selector, { visible: true });
+					await keyboardFocus(selector);
+					await toggle(selector, "Enter");
+					await toggle(selector, "Space");
+					assert.ok(await page.$(`${choices}[aria-checked="true"]`), "the valid answer remains in the dock");
+				}
+				assert.equal(submits, 0, "focused disclosures must not submit the valid answer");
+			} finally { await page.close(); }
+		});
+		await t.test("Recall and Explain Answer use the Why setting, style, and shortcut", async () => {
+			const id = "chat_answer_disclosure";
+			const at = new Date().toISOString();
+			const result = (toolName, toolCallId, details) => ({
+				id: `${toolCallId}-result`, role: "toolResult", toolName, toolCallId, isError: false, timestamp: 3,
+				content: [{ type: "text", text: "My answer." }], details: { answers: [], dontKnow: false, answeredAt: at, ...details },
+			});
+			const messages = [user("before", "Try a few examples."), quiz,
+				result("quiz", "q1", { kind: "quiz", questionText: quiz.content[0].arguments.question, explanation: "A quiz explanation." }),
+				...["recall", "explain"].flatMap(tool => {
+					const question = `What do you remember about ${tool}?`;
+					const committed = `The committed **${tool} reference**.`;
+					return [assistant(`${tool}-step`, [{ type: "toolCall", id: tool, name: tool, arguments: { question, correctAnswer: committed } }], "toolUse"),
+						result(tool, tool, { kind: "explain", tool, questionText: question, committed, text: "My answer." })];
+				}), reply("settled", 1)];
+			await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Answer disclosures", createdAt: at, updatedAt: at, messages }));
+			const page = await browser.newPage();
+			const fields = ':is([data-testid="tucked-explanation"], [data-testid="tucked-answer"])';
+			const waitForOpen = open => page.waitForFunction((selector, wanted) => {
+				const buttons = [...document.querySelectorAll(`${selector} > button`)];
+				return buttons.length === 3 && buttons.every((button, i) => button.getAttribute("aria-expanded") === String(wanted[i]));
+			}, { timeout: 5000 }, fields, open);
+			const toggle = async () => {
+				const mod = process.platform === "darwin" ? "Meta" : "Control";
+				await page.keyboard.down(mod);
+				try { await page.keyboard.press("y"); }
+				finally { await page.keyboard.up(mod); }
+			};
+			try {
+				await page.setViewport({ width: 1180, height: 900 });
+				await page.setRequestInterception(true);
+				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+				await request(base, "/api/settings/appearance", "PUT", { expandByDefault: { why: false } });
+				const [response] = await Promise.all([
+					page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }),
+					// The mount effect requests stats; the server already renders the buttons.
+					page.waitForResponse(`${base}/api/chats/${id}?view=stats`),
+				]);
+				assert.equal(response?.status(), 200);
+				await waitForOpen([false, false, false]);
+				await page.$eval('[data-testid="tucked-answer"] > button', button => button.click());
+				await waitForOpen([false, true, false]);
+				await toggle();
+				await waitForOpen([true, true, true]);
+				const appearance = await page.$$eval(fields, rows => rows.map(row => {
+					const button = row.querySelector("button");
+					const panel = button.nextElementSibling;
+					const triggerStyle = getComputedStyle(button), panelStyle = getComputedStyle(panel);
+					return { label: button.textContent, strong: panel.querySelector("strong")?.textContent,
+						style: [triggerStyle.fontFamily, triggerStyle.fontSize, triggerStyle.color, panelStyle.color,
+							panelStyle.backgroundColor, panelStyle.borderRadius, panelStyle.paddingBlockStart, panelStyle.marginBlockStart] };
+				}));
+				assert.deepEqual(appearance.map(row => row.label), ["Hide why", "Hide answer", "Hide answer"]);
+				assert.deepEqual(appearance.slice(1).map(row => row.strong), ["recall reference", "explain reference"]);
+				assert.ok(appearance.every(row => JSON.stringify(row.style) === JSON.stringify(appearance[0].style)), "Answer and Why share the rendered style");
+				await toggle();
+				await waitForOpen([false, false, false]);
+				await request(base, "/api/settings/appearance", "PUT", { expandByDefault: { why: true } });
+				assert.equal((await page.reload({ waitUntil: "domcontentloaded" }))?.status(), 200);
+				await waitForOpen([true, true, true]);
+			} finally {
+				await page.close();
+				await request(base, "/api/settings/appearance", "PUT", {});
+			}
+		});
+		await t.test("saved reading thoughts are learner entries before native and plugin question cards", async () => {
+			const id = "chat_saved_reading_thoughts";
+			const at = new Date().toISOString();
+			const occurrence = { messageId: "plugin-check", contentIndex: 0, toolCallId: "plugin-call", toolName: "fixture_question" };
+			const input = { question: "Why does order matter here?", payload: {}, type: "check", nodeId: "node" };
+			const identity = { pluginId: "fixture", typeId: "check", questionId: "plugin-question", contractVersion: 1 };
+			const posed = { ...identity, protocolVersion: 1, label: "Fixture check", variant: "teach", occurrence, input,
+				questionSchema: { type: "object" }, answerSchema: { type: "string" }, showThinking: true, requiresAnswerRefinement: false };
+			const messages = [user("before", "Try two examples."), reply("native-lesson", 1), quiz, {
+				id: "native-result", role: "toolResult", toolName: "quiz", toolCallId: "q1", isError: false, timestamp: 3, content: [{ type: "text", text: "Yes" }],
+				details: { kind: "quiz", questionText: quiz.content[0].arguments.question, text: "Yes", answers: [], dontKnow: false,
+					readingThinking: "Native reading thought", thinking: "Native answer thought", answeredAt: at },
+			}, reply("plugin-lesson", 1), {
+				...assistant(occurrence.messageId, [{ type: "toolCall", id: occurrence.toolCallId, name: occurrence.toolName, arguments: input }], "toolUse"),
+				lhQuestions: { 0: posed },
+			}, {
+				id: "plugin-result", role: "toolResult", toolName: occurrence.toolName, toolCallId: occurrence.toolCallId, isError: false, timestamp: 4,
+				content: [{ type: "text", text: "A plugin answer" }], lhQuestionOccurrence: occurrence,
+				details: { ...identity, kind: "plugin-question", answer: "A plugin answer", readingThinking: "Plugin reading thought", thinking: "Plugin answer thought", answeredAt: at },
+			}];
+			await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Saved reading thoughts", createdAt: at, updatedAt: at, messages }));
+			const page = await browser.newPage();
+			try {
+				await page.setRequestInterception(true);
+				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+				for (const [proseFontSize, theme, width] of [[12, "default", 640], [16, "default", 1360], [20, "ivory", 640]]) {
+					await request(base, "/api/settings/appearance", "PUT", { proseFontSize, theme, expandByDefault: { userThinking: true } });
+					await page.setViewport({ width, height: 1100 });
+					assert.equal((await page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }))?.status(), 200);
+					await page.waitForFunction(font => getComputedStyle(document.documentElement).getPropertyValue("--lh-prose-size").trim() === font, { timeout: 5000 }, `${proseFontSize}px`);
+					const rows = await page.evaluate(async () => {
+						await document.fonts.ready;
+						return Promise.all(Array.from(document.querySelectorAll('[data-testid="reading-thinking-block"]'), async reading => {
+							const entry = reading.closest(".lh-transcript-action-entry");
+							const divider = entry?.previousElementSibling;
+							const spacer = entry?.nextElementSibling;
+							const card = spacer?.nextElementSibling?.querySelector('[data-testid="answered-card"], [data-testid="plugin-question-answered"]');
+							if (!divider || !card) return null;
+							await Promise.allSettled([reading, card].flatMap(node => node.getAnimations().map(anim => anim.finished)));
+							return { card: card.dataset.testid, reading: reading.textContent, inCard: card.querySelector('[data-testid="your-thinking"]')?.textContent,
+								seam: spacer.className, divider: divider.getAttribute("data-testid"), dividerHeight: divider.getBoundingClientRect().height,
+								gap: card.getBoundingClientRect().top - reading.getBoundingClientRect().bottom };
+						}));
+					});
+					assert.equal(rows.length, 2);
+					for (const [i, [card, kind]] of [["answered-card", "Native"], ["plugin-question-answered", "Plugin"]].entries()) {
+						const row = rows[i];
+						assert.ok(row, `${kind} reading and card have separate transcript entries`);
+						assert.equal(row.card, card);
+						assert.equal(row.seam, "lh-transcript-space lh-transcript-space-change");
+						assert.equal(row.divider, "transcript-prose-rule", "the prose rule precedes the reading entry, not its check card");
+						assert.match(row.reading, new RegExp(`${kind} reading thought`));
+						assert.match(row.inCard, new RegExp(`${kind} answer thought`));
+						const expected = proseFontSize * 1.5;
+						assert.ok(Math.abs(row.gap - expected) <= 0.1, `${kind}: ${row.gap} vs ${expected}`);
+						assert.ok(Math.abs(row.dividerHeight - 3 * expected) <= 0.1, `${kind}: ${row.dividerHeight} vs ${3 * expected}`);
+					}
+				}
+			} finally { await page.close(); }
+		});
+		await t.test("narrow transcript wraps long words and scrolls wide math, code, and tables locally", async () => {
+			const id = "chat_narrow_wrapping";
+			const word = "sampletoken".repeat(32);
+			const tableWords = ["thermodynamics", "electrochemistry", "crystallographic", "bioluminescence"];
+			const table = `| First | Second | Third | Fourth |\n|---|---|---|---|\n| ${tableWords.join(" | ")} |`;
+			const label = String.raw`\text{${"a long synthetic diagram label ".repeat(4).trim()}}`;
+			const brace = String.raw`\overbrace{${label}}^{t}`;
+			const findFormula = String.raw`a = \overbrace{\text{findstart ${"sample diagram label ".repeat(6)} findending}}^{n} + b`;
+			const text = [`A sample token:\n\n${word}`, `A small formula ($x+y$), stays with the text.`, `A bare formula $x = ${label} + y$ follows.`,
+				`A formula with punctuation ($w = ${brace} + z$), follows.`, `> [!NOTE]\n> A callout with $r = ${brace} + s$ as an example.`, `$$\nw = ${brace} + z\n$$`,
+				`Find either end of this formula (**$${findFormula}$**), using Session Find.`,
+				`\`\`\`js\n  const sample = "${word}";\n\`\`\``, table, prose(12)].join("\n\n");
+			const at = new Date().toISOString();
+			const option = `The example $u = ${label} + v$ is long.`;
+			const messages = [user("before", word), assistant("lesson", [{ type: "text", text }]), quiz, {
+				id: "answered", role: "toolResult", toolName: "quiz", toolCallId: "q1", isError: false, timestamp: 3, content: [{ type: "text", text: "Yes" }],
+				details: { kind: "quiz", questionText: quiz.content[0].arguments.question, options: [{ index: 1, label: option }], answers: [1], dontKnow: false, correct: true, answeredAt: at },
+			}];
+			await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Synthetic narrow content", createdAt: at, updatedAt: at, messages }));
+			const page = await browser.newPage();
+			try {
+				await page.setRequestInterception(true);
+				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+				await request(base, "/api/settings/appearance", "PUT", {});
+				await page.setViewport({ width: 640, height: 1100 });
+				assert.equal((await page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }))?.status(), 200);
+				await page.waitForFunction(() => document.querySelector('aside.sidebar-motion[aria-hidden="false"]')?.getBoundingClientRect().width >= 288, { timeout: 5000 });
+				const sizes = await page.$eval(columnSelector, async (column, word) => {
+					await document.fonts.ready;
+					const scroller = column.parentElement.parentElement;
+					const learner = column.querySelector('[data-learner-passage] .lh-prose');
+					const tutor = [...column.querySelectorAll('[data-source-message-id="lesson"] p')].find(p => p.textContent === word);
+					const fits = text => {
+						const bounds = text.getBoundingClientRect();
+						const content = document.createRange();
+						content.selectNodeContents(text);
+						const lines = [...content.getClientRects()];
+						return lines.length > 1 && lines.every(rect => rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1);
+					};
+					const local = target => {
+						for (let p = target; p && p !== column; p = p.parentElement) {
+							if (p.scrollWidth <= p.clientWidth || !/^(auto|scroll)$/.test(getComputedStyle(p).overflowX)) continue;
+							p.scrollLeft = p.scrollWidth;
+							const moved = p.scrollLeft > 0;
+							p.scrollLeft = 0;
+							return moved;
+						}
+						return false;
+					};
+					const p = start => [...column.querySelectorAll('p')].find(node => node.textContent.startsWith(start));
+					const table = column.querySelector('[data-streamdown="table"]');
+					const tableWordLines = [...table.querySelectorAll('td')].map(cell => {
+						const range = document.createRange();
+						range.selectNodeContents(cell);
+						return range.getClientRects().length;
+					});
+					return { learnerWraps: fits(learner), tutorWraps: fits(tutor), codeScrolls: local(column.querySelector('[data-streamdown="code-block"] code')),
+						tableScrolls: local(table), tableWordLines, shortMathScrolls: local(p('A small formula').querySelector('.katex')),
+						bareMathScrolls: local(p('A bare formula').querySelector('.katex')), wrappedMathScrolls: local(p('A formula with punctuation').querySelector('.katex')),
+						displayMathScrolls: local(column.querySelector('.katex-display .katex')), calloutMathScrolls: local(column.querySelector('[data-testid="md-callout"] .katex')),
+						optionMathScrolls: local(column.querySelector('[data-answered-option-label] .katex')),
+						excess: [document.documentElement, scroller.closest('[role="log"]'), scroller].map(el => el.scrollWidth - el.clientWidth) };
+				}, word);
+				assert.deepEqual(sizes, { learnerWraps: true, tutorWraps: true, codeScrolls: true, tableScrolls: true, tableWordLines: [1, 1, 1, 1], shortMathScrolls: false, bareMathScrolls: true,
+					wrappedMathScrolls: true, displayMathScrolls: true, calloutMathScrolls: true, optionMathScrolls: true, excess: [0, 0, 0] });
+
+				await page.evaluate(() => window.dispatchEvent(new Event('lh:kbd-find')));
+				const find = page.locator('[aria-label="Find in session"]');
+				const ensureVisible = async word => {
+					await find.fill(word);
+					await page.waitForFunction(query => [...(CSS.highlights.get('lh-session-find-active') ?? [])][0]?.toString() === query, { timeout: 5000 }, word);
+					const result = await page.$eval(columnSelector, column => {
+						const range = [...CSS.highlights.get('lh-session-find-active')][0];
+						const local = range.startContainer.parentElement.closest('.lh-nobreak');
+						const box = local.getBoundingClientRect();
+						const rect = range.getBoundingClientRect();
+						return { localX: local.scrollLeft, transcriptX: column.parentElement.parentElement.scrollLeft,
+							visible: rect.left >= box.left - 1 && rect.right <= box.right + 1 };
+					});
+					assert.equal(result.transcriptX, 0, "Find never moves the transcript sideways");
+					assert.ok(result.visible, `the active ${word} highlight is inside the formula's scrollport`);
+					return result.localX;
+				};
+				const far = await ensureVisible('findending');
+				assert.ok(far > 0);
+				assert.ok(await ensureVisible('findstart') < far, "a hit on the other end scrolls the formula back");
+
+				// Citation also passes a Range to session navigation, but doesn't
+				// opt into changing the learner's reading position within math.
+				await page.evaluate(() => {
+					const range = [...CSS.highlights.get('lh-session-find-active')][0];
+					document.querySelector('[aria-label="Close Find"]').click();
+					window.getSelection().removeAllRanges();
+					window.getSelection().addRange(range);
+				});
+				await page.locator('[data-testid="selection-toolbar"] button[aria-label="Cite selection in your input"]').setTimeout(5000).click();
+				const comment = '[data-testid="citation-comment-popover"] [aria-label="Comment on selected text"]';
+				await page.waitForSelector(comment, { visible: true });
+				await page.focus(comment);
+				await page.keyboard.press('Enter');
+				const citation = '[data-testid="citation-chip"] button[aria-label^="View cited tutor text:"]';
+				await page.waitForSelector(citation, { visible: true });
+				const position = (prepare = false) => page.$eval(columnSelector, (column, prepare) => {
+					const scroller = column.parentElement.parentElement;
+					const math = [...column.querySelectorAll('.lh-nobreak')].find(node => node.textContent.includes('findstart'));
+					if (prepare) { math.scrollLeft = math.scrollWidth; scroller.scrollTop = scroller.scrollHeight; }
+					return { formulaX: math.scrollLeft, transcriptX: scroller.scrollLeft, transcriptY: scroller.scrollTop };
+				}, prepare);
+				const citationBefore = await position(true);
+				assert.ok(citationBefore.formulaX > far);
+				await page.click(citation);
+				await page.waitForFunction(() => CSS.highlights.get('lh-citation')?.size > 0, { timeout: 5000 });
+				const citationAfter = await position();
+				assert.equal(citationAfter.formulaX, citationBefore.formulaX, 'Go to source preserves the formula scroll position');
+				assert.equal(citationAfter.transcriptX, 0);
+				assert.ok(citationAfter.transcriptY < citationBefore.transcriptY, `Go to source still jumps vertically (${citationBefore.transcriptY} → ${citationAfter.transcriptY})`);
+			} finally { await page.close(); }
+		});
+		await t.test("transcript surfaces keep their own space, scroll, and readable quiet ink", async child => {
+			const id = "chat_transcript_surfaces";
+			const smallInput = { path: "diagram.md" };
+			const longInput = { pattern: Array.from({ length: 16 }, (_, i) => `paragraph-${i}`), path: "notes/" + "long-token".repeat(16) };
+			const longOutput = Array.from({ length: 55 }, (_, i) => `notes/diagram-${i}.md: A labeled edge joins two nodes.`).join("\n");
+			const run = (toolName, args, details, error) => [assistant(`${toolName}_step`, [{ type: "toolCall", id: `${toolName}_call`, name: toolName, arguments: args }], "toolUse"), {
+				id: `${toolName}_result`, role: "toolResult", toolName, toolCallId: `${toolName}_call`,
+				content: [{ type: "text", text: error ?? "Synthetic result" }], details, isError: !!error, timestamp: 3,
+			}];
+			const answer = { id: "quiz_answer", role: "toolResult", toolName: "quiz", toolCallId: "q1", content: [{ type: "text", text: "Yes" }], isError: false, timestamp: 3,
+				details: { kind: "quiz", questionText: quiz.content[0].arguments.question, text: "Yes", answers: [], dontKnow: false, correct: true,
+					readingThinking: "A path is a sequence of nodes, not just a set.", answeredAt: "fixture" } };
+			const messages = [user("before", "How does a path differ from a set?"),
+				assistant("thought", [{ type: "thinking", thinking: "Start from the learner’s distinction between membership and order." }]),
+				...run("read", smallInput, { text: "A route lists nodes in order." }),
+				...run("grep", longInput, { text: longOutput }), ...run("ls", { path: "notes/" }, null, "The example folder was unavailable."),
+				...run("find", { pattern: "paths" }, null, "Operation aborted"),
+				assistant("lesson", [{ type: "text", text: "Order matters in a route: A → B → C is not C → B → A.\n\n```text\nA → B → C\n```" }]), quiz, answer,
+				assistant("feedback", [{ type: "text", text: "Exactly: changing the order changes the route.\n\n" +
+					Array.from({ length: 10 }, (_, i) => `Route ${i + 1} starts at node A and ends at node C.`).join("\n\n") }])];
+			await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "A path through a graph", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), messages }));
+			const page = await browser.newPage();
+			const lesson = '[data-source-message-id="lesson"]';
+			const thinking = '[data-slot="collapsible-content"] p';
+			const note = '[data-testid="tool-retry"]';
+			const read = '[data-tool="read"]';
+			const grep = '[data-tool="grep"]';
+			const error = '[data-tool="find"]';
+			const region = (tool, kind) => `${tool} [role="region"][aria-label="Tool ${kind}"]`;
+			const near = (a, b, label) => assert.ok(Math.abs(a - b) <= 0.5, `${label}: ${a} vs ${b}`);
+			const thumb = selector => `${selector} + [data-testid="overlay-scroll-thumb"]`;
+			const thumbOpacity = async (selector, opacity) => {
+				try {
+					await page.waitForFunction((selector, opacity) => {
+						const node = document.querySelector(selector);
+						return node && Number(getComputedStyle(node).opacity) === opacity;
+					}, { timeout: 5000 }, thumb(selector), opacity);
+				} catch (error) {
+					const state = await page.$eval(selector, node => ({
+						x: node.getBoundingClientRect().x, y: node.getBoundingClientRect().y,
+						hover: [...document.querySelectorAll(":hover")].map(el => el.tagName + ":" + (el.getAttribute("data-tool") ?? el.className)),
+						thumb: node.nextElementSibling?.outerHTML, opacity: node.nextElementSibling && getComputedStyle(node.nextElementSibling).opacity,
+					}));
+					throw new Error(`${selector} did not reach thumb opacity ${opacity}: ${JSON.stringify(state)}`, { cause: error });
+				}
+			};
+			const scrollPosition = selector => page.$eval(selector, node => node.scrollTop);
+			const waitForScroll = (selector, start) => page.waitForFunction((selector, start) => document.querySelector(selector).scrollTop > start, { timeout: 5000 }, selector, start);
+			try {
+				await page.setRequestInterception(true);
+				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+				// Use a cap different from the dock's own 46rem limit so this
+				// catches both a hard-coded transcript cap and a dock tied to it.
+				for (const [theme, width, cap] of [["default", 1360, null], ["default", 640, null], ["ivory", 1360, 46], ["ivory", 640, 46], ["ivory", 1480, 58]]) {
+					await request(base, "/api/settings/appearance", "PUT", { theme, ...(cap ? { transcriptMaxWidth: cap } : {}), expandByDefault: { agentThinking: true, userThinking: true } });
+					await page.setViewport({ width, height: 1200 });
+					assert.equal((await page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }))?.status(), 200);
+					await page.evaluate(() => document.fonts.ready.then(() => undefined));
+					await page.waitForSelector(thinking, { visible: true });
+					// This fixture uses the browser's default open sidebar. Its
+					// server-rendered closed shell is not the settled layout.
+					await page.waitForFunction(() => {
+						const sidebar = document.querySelector('aside.sidebar-motion[aria-hidden="false"]');
+						return sidebar?.getBoundingClientRect().width >= 288;
+					}, { timeout: 5000 });
+					// The previous test exercises real pointer and keyboard activation.
+					// Open these disclosures directly for layout and payload checks.
+					await page.evaluate(async selectors => {
+						for (const selector of selectors) document.querySelector(selector).open = true;
+						const reading = document.querySelector('[data-testid="reading-thinking-block"]');
+						const card = document.querySelector('[data-testid="answered-card"]');
+						await Promise.allSettled([reading, card].flatMap(node => node.getAnimations().map(animation => animation.finished)));
+					}, [read, grep, error]);
+					assert.equal(await page.$eval(region(read, "input"), node => node.textContent), JSON.stringify(smallInput, null, 2));
+					assert.equal(await page.$eval(region(read, "output"), node => node.textContent), "A route lists nodes in order.");
+					assert.equal(await page.$eval(region(grep, "input"), node => node.textContent), JSON.stringify(longInput, null, 2));
+					assert.equal(await page.$eval(region(grep, "output"), node => node.textContent), longOutput);
+					assert.match(await page.$eval(error, node => node.innerText), /\nError\nOperation aborted/i);
+					const sizes = await page.evaluate(({ read, small, input, output }) => {
+						const panel = selector => {
+							const node = document.querySelector(selector);
+							return { width: node.parentElement.getBoundingClientRect().width, height: node.parentElement.getBoundingClientRect().height,
+								viewport: node.clientHeight, scroll: node.scrollHeight, horizontalScroll: node.scrollWidth - node.clientWidth,
+								gutter: node.offsetWidth - node.clientWidth };
+						};
+						const naturalWidth = selector => {
+							const node = document.querySelector(selector).parentElement;
+							const clone = node.cloneNode(true);
+							Object.assign(clone.style, { position: "absolute", visibility: "hidden", width: "max-content" });
+							node.after(clone);
+							const width = clone.getBoundingClientRect().width;
+							clone.remove();
+							return width;
+						};
+						return { row: document.querySelector(read).getBoundingClientRect().width, small: small.map(panel), natural: small.map(naturalWidth),
+							input: panel(input), output: panel(output) };
+					}, { read, small: [region(read, "input"), region(read, "output")], input: region(grep, "input"), output: region(grep, "output") });
+					near(sizes.small[0].width, sizes.small[1].width, "short payload boxes match");
+					assert.ok(sizes.natural[0] < sizes.natural[1] && sizes.natural[1] < sizes.row, JSON.stringify(sizes));
+					near(sizes.small[1].width, sizes.natural[1], "short wells fit the wider payload, not the whole row");
+					near(sizes.input.width, sizes.output.width, "long payload boxes match");
+					near(sizes.input.width, sizes.row, "long payload boxes stop at the row's cap");
+					for (const [size, cap] of [[sizes.input, 128], [sizes.output, 256]]) {
+						assert.ok(size.height <= cap && size.scroll > size.viewport && size.horizontalScroll === 0 && size.gutter === 0, JSON.stringify(size));
+					}
+					const input = region(grep, "input"), output = region(grep, "output");
+					if (width !== 1480) {
+						const transcriptTop = () => page.$eval(columnSelector, column => column.parentElement.parentElement.scrollTop);
+						// Opening the traces grows the transcript while it is pinned at the bottom.
+						// Read back from the top as a user would, without fighting that pin.
+						await page.waitForFunction(selector => {
+							const scroll = document.querySelector(selector).parentElement.parentElement;
+							return scroll.scrollTop > 100 && scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop <= 2;
+						}, { timeout: 5000 }, columnSelector);
+						const margin = await wheelTranscriptPadding(page, -50000, `${theme}/${width}`);
+						try {
+							await page.waitForFunction(selector => document.querySelector(selector).parentElement.parentElement.scrollTop === 0 && !!document.querySelector('[aria-label="Scroll to bottom"]'), { timeout: 5000 }, columnSelector);
+						} catch (error) {
+							const state = await page.evaluate(({ selector, x, y }) => {
+								const scroll = document.querySelector(selector).parentElement.parentElement;
+								return { top: scroll.scrollTop, total: scroll.scrollHeight, height: scroll.clientHeight, hit: document.elementFromPoint(x, y)?.outerHTML.split(">")[0] };
+							}, { selector: columnSelector, ...margin });
+							throw new Error(`${theme}/${width} did not wheel to top: ${JSON.stringify(state)}`, { cause: error });
+						}
+						await thumbOpacity(input, 0);
+						await thumbOpacity(output, 0);
+						for (const [panel, other] of [[input, output], [output, input]]) {
+							const hit = await page.$eval(panel, node => {
+								const { left, top, width, height } = node.getBoundingClientRect();
+								const x = left + width / 2, y = top + height / 2;
+								return { x, y, blockedBy: node.contains(document.elementFromPoint(x, y)) ? null : document.elementFromPoint(x, y)?.outerHTML.slice(0, 200) ?? "outside viewport" };
+							});
+							assert.equal(hit.blockedBy, null, `${theme}/${width} ${panel} hit: ${JSON.stringify(hit)}`);
+							await page.mouse.move(hit.x, hit.y);
+							await thumbOpacity(panel, 1);
+							const [top, start, otherStart] = await Promise.all([transcriptTop(), scrollPosition(panel), scrollPosition(other)]);
+							await page.mouse.wheel({ deltaY: 72 });
+							await waitForScroll(panel, start);
+							assert.equal(await scrollPosition(other), otherStart, "wheel scroll stays in its own well");
+							assert.equal(await transcriptTop(), top, "wheel scroll stays out of the transcript");
+						}
+						await page.mouse.move(2, 2);
+						await thumbOpacity(input, 0);
+						await thumbOpacity(output, 0);
+						await page.keyboard.press("Tab"); // Set keyboard modality before focusing the summary.
+						const summary = `${grep} > summary`;
+						await page.$eval(summary, node => node.focus({ preventScroll: true }));
+						for (const [panel, other] of [[input, output], [output, input]]) {
+							await page.keyboard.press("ArrowRight");
+							assert.equal(await page.$eval(panel, node => node === document.activeElement && node.matches(":focus-visible")), true);
+							await thumbOpacity(panel, 1);
+							const [top, start, otherStart] = await Promise.all([transcriptTop(), scrollPosition(panel), scrollPosition(other)]);
+							await page.keyboard.press("ArrowDown");
+							await waitForScroll(panel, start);
+							assert.equal(await scrollPosition(other), otherStart, "keyboard scroll stays in its own well");
+							assert.equal(await transcriptTop(), top, "keyboard scroll stays out of the transcript");
+						}
+						await page.keyboard.press("ArrowLeft");
+						assert.equal(await page.$eval(input, node => node === document.activeElement), true);
+						await page.keyboard.press("ArrowLeft");
+						assert.equal(await page.$eval(summary, node => node === document.activeElement), true);
+						await page.$eval(summary, node => node.blur());
+					}
+					const geometry = await page.evaluate(({ columnSelector, lesson }) => {
+						const column = document.querySelector(columnSelector);
+						const scroller = column.parentElement.parentElement;
+						const box = scroller.getBoundingClientRect(), prose = document.querySelector(lesson).getBoundingClientRect();
+						const reading = document.querySelector('[data-testid="reading-thinking-block"]').getBoundingClientRect();
+						const card = document.querySelector('[data-testid="answered-card"]').getBoundingClientRect();
+						const viewport = document.querySelector('[data-dock-viewport]');
+						const dock = viewport.parentElement.getBoundingClientRect();
+						const dockBlock = viewport.parentElement.parentElement.getBoundingClientRect();
+						const shell = viewport.querySelector('[data-attachment-composer]').getBoundingClientRect();
+						const rootSize = parseFloat(getComputedStyle(document.documentElement).fontSize);
+						return { left: prose.left - box.left, right: box.right - prose.right, prose: prose.width, rootSize, paneWidth: box.width,
+							column: column.getBoundingClientRect().width, available: column.parentElement.getBoundingClientRect().width,
+							dock: dock.width, dockAvailable: dockBlock.width, dockLeft: shell.left - dock.left, dockRight: dock.right - shell.right,
+							shellLeft: shell.left - box.left, shellRight: box.right - shell.right,
+							gap: card.top - reading.bottom, gutters: scroller.offsetWidth - scroller.clientWidth, gutterRule: getComputedStyle(scroller).scrollbarGutter };
+					}, { columnSelector, lesson });
+					near(geometry.gap, 24, "at default settings saved reading thoughts use a one-line gap before their quiz card");
+					near(geometry.left, geometry.right, "visible prose is centered including the native gutter");
+					const narrow = geometry.paneWidth <= 46 * geometry.rootSize;
+					const rail = narrow ? 28 : 36;
+					const capBox = cap ? (cap - 2) * geometry.rootSize + 2 * rail : Infinity;
+					near(geometry.column, Math.min(geometry.available, capBox), cap ? "capped box includes its padding up to available width" : "unset cap leaves the box full width");
+					near(geometry.prose, geometry.column - 2 * rail, "usable prose width excludes the two side pads");
+					if (geometry.available <= capBox) near(geometry.left, rail + geometry.gutters / 2, "full-width prose includes symmetric native and action space");
+					near(geometry.dock, Math.min(geometry.dockAvailable, 46 * geometry.rootSize), "composer dock has its own 46rem limit even when the transcript width changes");
+					near(geometry.dockLeft, narrow ? rail : 16, "composer shell uses the current layout's inset");
+					near(geometry.dockRight, geometry.dockLeft, "the dock shell has symmetrical padding");
+					near(geometry.shellLeft, geometry.shellRight, "composer is centered in the chat pane, including native gutters");
+					if (narrow) {
+						near(geometry.shellLeft, geometry.left, "composer and transcript left edges match");
+						near(geometry.shellRight, geometry.right, "composer and transcript right edges match");
+					}
+					assert.equal(geometry.gutterRule, "stable both-edges");
+
+					const ink = await page.evaluate(({ thinking, note, input, read }) => {
+						const sample = document.createElement("canvas");
+						sample.width = sample.height = 1;
+						const ctx = sample.getContext("2d", { willReadFrequently: true });
+						const luminance = color => {
+							ctx.clearRect(0, 0, 1, 1);
+							ctx.fillStyle = color;
+							ctx.fillRect(0, 0, 1, 1);
+							const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data).map(c => {
+								const v = c / 255;
+								return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+							});
+							return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+						};
+						const contrast = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+						const style = selector => getComputedStyle(document.querySelector(selector));
+						const pageBg = luminance(getComputedStyle(document.documentElement).getPropertyValue("--background"));
+						const payloadBg = getComputedStyle(document.querySelector(input).parentElement).backgroundColor;
+						const quiet = style(thinking).color;
+						return { quiet, notes: style(note).color, payload: style(input).color, onPage: contrast(luminance(quiet), pageBg),
+							onWell: contrast(luminance(quiet), luminance(payloadBg)), heading: contrast(luminance(style(`${read} > summary`).color), pageBg),
+							wellMatchesCode: payloadBg === style('[data-streamdown="code-block"]').backgroundColor };
+					}, { thinking, note, input, read });
+					assert.equal(ink.quiet, ink.notes);
+					assert.equal(ink.quiet, ink.payload);
+					assert.ok(ink.onPage >= 4.5 && ink.onWell >= 4.5 && ink.heading > ink.onPage && ink.wellMatchesCode, JSON.stringify(ink));
+					child.diagnostic(`${theme} ${width}px (${cap ? `${cap}rem` : "Full"}): quiet ink ${ink.onPage.toFixed(2)}:1 on page, ${ink.onWell.toFixed(2)}:1 on code well; disclosure ${ink.heading.toFixed(2)}:1; ${geometry.column}px box/${geometry.prose}px prose/${geometry.dock}px dock; native gutters ${geometry.gutters}px total; matched wells ${sizes.small[0].width.toFixed(1)}px / ${sizes.input.width.toFixed(1)}px`);
+					if (process.env.LH_TRANSCRIPT_SURFACE_SHOTS) {
+						await page.$eval(columnSelector, column => { column.parentElement.parentElement.scrollTop = 0; });
+						await page.$eval(input, node => { node.scrollTop = 0; });
+						await page.$eval(output, node => { node.scrollTop = 0; });
+						const shot = `${theme}-${width}${cap ? `-${cap}rem` : ""}`;
+						await page.screenshot({ path: path.join(process.env.LH_TRANSCRIPT_SURFACE_SHOTS, `${shot}.png`) });
+						await page.$eval('[data-testid="answered-card"]', node => node.scrollIntoView({ block: "center", behavior: "instant" }));
+						await page.screenshot({ path: path.join(process.env.LH_TRANSCRIPT_SURFACE_SHOTS, `${shot}-answered.png`) });
+					}
+				}
+			} finally { await page.close(); }
+		});
 	} finally {
 		try { await browser?.close(); }
 		finally {

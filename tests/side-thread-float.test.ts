@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { clampDragged, fitSideThreadFrame, fitResizableSideThreadFrame, placeSideThread, resizeSideThread, SIDE_THREAD_MIN_HEIGHT, SIDE_THREAD_WIDTH, type SideThreadResizeEdge } from "../components/side-thread-float.ts";
+import { placeSideThread } from "../components/side-thread-float.ts";
+import { clampDragged, fitFloatingHeightAt as fitSideThreadFrame, fitFloatingFrame as fitResizableSideThreadFrame, resizeFloatingFrame as resizeSideThread, FLOATING_WINDOW_MIN_HEIGHT as SIDE_THREAD_MIN_HEIGHT, FLOATING_WINDOW_WIDTH as SIDE_THREAD_WIDTH, type FloatingResizeEdge as SideThreadResizeEdge } from "../components/floating-window-geometry.ts";
 
 const viewport = { width: 1400, height: 900 };
 
@@ -65,6 +66,13 @@ describe("native traffic-light corner", () => {
 			}
 		}
 	});
+});
+
+it("a host window can clear right-hand desktop controls without reserving the entire top edge", () => {
+	const vp = { width: 900, height: 600, windowControls: { width: 140, height: 36 } };
+	assert.deepEqual(clampDragged({ x: 470, y: 8 }, { width: 416, height: 300 }, vp), { x: 470, y: 36 });
+	assert.deepEqual(clampDragged({ x: 350, y: 8 }, { width: 416, height: 300 }, vp), { x: 344, y: 8 });
+	assert.deepEqual(fitResizableSideThreadFrame({ x: 0, y: 0, width: 1950, height: 1950 }, vp), { x: 8, y: 36, width: 884, height: 556 });
 });
 
 describe("eight-edge/corner resizing", () => {

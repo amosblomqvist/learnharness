@@ -354,11 +354,14 @@ export function mountEditor(container: HTMLElement, ui: EditorUi, text: string, 
     }),
   ] }) });
   const tab = registerTab?.(view.contentDOM, event => runScopeHandlers(view, event, "editor"), { signal });
-  // Scroll the Notes scroller itself, including its bottom padding. Let
-  // CodeMirror measure wrapped lines and widgets without moving the caret.
+  // CodeMirror can redraw its virtualized content between the read and
+  // write phases. Let the browser clamp to the current scroll extent,
+  // including padding, without moving the caret or an ancestor scroller.
   const end = {
-    read: (view: EditorView) => view.dom.isConnected && !view.dom.closest("[hidden]") ? view.scrollDOM.scrollHeight : null,
-    write: (height: number | null, view: EditorView) => { if (height !== null) view.scrollDOM.scrollTop = height; },
+    read: (view: EditorView) => view.dom.isConnected && !view.dom.closest("[hidden]"),
+    write: (visible: boolean, view: EditorView) => {
+      if (visible) view.scrollDOM.scrollTop = Number.MAX_SAFE_INTEGER;
+    },
   };
   const scrollToEnd = () => view.requestMeasure(end);
   return {

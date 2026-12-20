@@ -106,7 +106,7 @@ test("IPC checks trusted window, frame, exact origin, key allowlist and shared p
 		assert.throws(() => read(event, name), /Unknown UI preference/);
 		assert.throws(() => write(event, name, raw), /Unknown UI preference/);
 	}
-	for (const value of [null, JSON.parse(raw), "x".repeat(512 * 1024 + 1), '{"version":2,"views":[]}', raw.replace('"visible":true', '"visible":true,"draft":"private text"'), raw.replace('"active":["native-side-question"]', '"active":null')]) {
+	for (const value of [null, JSON.parse(raw), "x".repeat(512 * 1024 + 1), '{"version":3,"views":[]}', raw.replace('"visible":true', '"visible":true,"draft":"private text"'), raw.replace('"active":["native-side-question"]', '"active":null')]) {
 		assert.throws(() => write(event, key, value), /Invalid UI preference value/);
 	}
 	assert.equal(fs.existsSync(file), false);
@@ -114,9 +114,31 @@ test("IPC checks trusted window, frame, exact origin, key allowlist and shared p
 	assert.equal(read(event, key), raw);
 });
 
+test("shared IPC validates and restores v2 geometry and native demo tabs alongside legacy identities", t => {
+	const { profile, file } = scratch(t);
+	const { read, write, event } = start(profile, "http://127.0.0.1:41421");
+	const panel = { id: ["plugin", "fixture", "shared"] as const };
+	const frame = { x: 8, y: 32, width: 432, height: 330 };
+	const floating = { id: ["plugin-window", "fixture", "shared"] as const, frame };
+	const demo = { id: ["native-demo", "steer_fixture"] as const };
+	const mixed = { entries: [panel, demo], active: demo.id, recent: [panel.id, demo.id], visible: true, floating: [floating] };
+	const body = JSON.stringify({ version: 2, views: [{ key: view, layout: mixed }] });
+	write(event, key, body);
+	assert.equal(read(event, key), body);
+	const before = fs.readFileSync(file, "utf8");
+	for (const invalid of [body.replace('"width":432', '"width":-1'), body.replace('"version":2', '"version":1'), body.replaceAll('"steer_fixture"', '"steer/fixture"'),
+		JSON.stringify({ version: 2, views: [{ key: view, layout: { ...mixed, entries: [floating], active: floating.id, recent: [floating.id] } }] })]) {
+		assert.throws(() => write(event, key, invalid), /Invalid UI preference value/);
+		assert.equal(fs.readFileSync(file, "utf8"), before, "rejected writes cannot alter the on-disk value");
+	}
+	const second = start(profile, "http://127.0.0.1:41422");
+	assert.deepEqual(rightPanelLayouts(second.document).get(view), mixed);
+	assert.deepEqual(second.writes, []);
+});
+
 test("future, malformed and oversized profiles stay untouched while renderer changes work in memory", async t => {
 	for (const fixture of ['{"version":2,"values":{}}', '{"unfinished"', " ".repeat(1024 * 1024 + 1),
-		JSON.stringify({ version: 1, values: { [key]: { version: 2, views: [] } } }),
+		JSON.stringify({ version: 1, values: { [key]: { version: 3, views: [] } } }),
 		JSON.stringify({ version: 1, values: { "lh:unknown": {} } })]) {
 		const { profile, file } = scratch(t);
 		fs.writeFileSync(file, fixture);

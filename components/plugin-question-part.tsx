@@ -5,17 +5,26 @@ import { readPluginQuestionAnswer, readPluginQuestionCancellation } from "@/src/
 import { usePlugins } from "./plugins";
 import { SubmittedImages } from "./submitted-images";
 import { PluginQuestionAnswered } from "./plugin-question-slots";
+import { DismissedQuestionCard } from "./dismissed-question-card";
 
 export function pluginQuestionTranscript(part: LhViewPart, shownInDock: boolean) {
 	const annotation = part.pluginQuestion;
 	if (!annotation) return { kind: "hidden" as const };
+	const details = part.result?.details ?? part.output;
 	if (annotation.status === "posed") {
 		const snapshot = annotation.snapshot;
-		const details = part.result?.details ?? part.output;
 		const answer = readPluginQuestionAnswer(details, snapshot);
 		if (answer) return { kind: "answered" as const, answer, snapshot };
-		if (readPluginQuestionCancellation(details, snapshot)) return { kind: "dismissed" as const };
+		const cancellation = readPluginQuestionCancellation(details, snapshot);
+		if (cancellation) return cancellation.reason === "dismissed"
+			? { kind: "dismissed" as const, label: snapshot.label, question: snapshot.input.question }
+			: { kind: "status" as const, unavailable: true };
 		if (shownInDock && part.state !== "output-error") return { kind: "hidden" as const };
+	} else if (annotation.status === "unreadable" && part.state === "output-available") {
+		// The view binds plugin cancellations to their exact occurrence. An
+		// explicit dismissal still belongs in history; don't recover its text
+		// from untrusted tool arguments when the saved prompt is unreadable.
+		if (readPluginQuestionCancellation(details)?.reason === "dismissed") return { kind: "dismissed" as const, label: "Question", question: undefined };
 	}
 	return { kind: "status" as const, unavailable: annotation.status === "unreadable" || part.state === "output-error" };
 }
@@ -35,6 +44,6 @@ export function PluginQuestionPart({ part, chatId, shownInDock = false }: { part
 			<SubmittedImages images={answer.images?.answer} />
 		</>;
 	}
-	if (presentation.kind === "dismissed") return <p className="py-1 text-xs text-muted-foreground">Question dismissed</p>;
+	if (presentation.kind === "dismissed") return <DismissedQuestionCard label={presentation.label} question={presentation.question} />;
 	return <p role="status" className="py-1 text-xs text-muted-foreground">{presentation.unavailable ? "Question unavailable" : "Preparing question…"}</p>;
 }
