@@ -100,6 +100,16 @@ async function check({ wrapped, hidden }) {
     await atEnd("revealing a resized, retained pane", "Appended later.");
     await scrollUp(); await settle();
     assert.ok((await position()).top < 200, "settled reveal is not continuous bottom lock");
+    await page.evaluate(async () => {
+      const host = document.querySelector("#notes");
+      host.hidden = true;
+      await Promise.resolve(); // Let the visibility observer see the hide.
+      host.hidden = false;
+      await Promise.resolve(); // The reveal has queued its measure, but not written the scroll position.
+      document.querySelector(".cm-scroller").dispatchEvent(new WheelEvent("wheel", { deltaY: -30, bubbles: true }));
+    });
+    await settle();
+    assert.ok((await position()).top < 200, "input in Notes cancels a deferred automatic scroll");
     await page.evaluate(() => fixture.open());
     await page.waitForFunction(() => document.activeElement?.classList.contains("cm-content"));
     await atEnd("explicit Open Notes", "Appended later.", false);
