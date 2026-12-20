@@ -172,6 +172,18 @@ async function waitForNaturalHeight(page, fitsViewport = false) {
 	}
 }
 
+async function assertAppFonts(page, child) {
+	const fonts = await page.evaluate(async () => {
+		const root = getComputedStyle(document.documentElement);
+		return Promise.all(["--font-jetbrains", "--font-sans3"].map(async property => {
+			const [family] = root.getPropertyValue(property).trim().split(",");
+			return family && (await document.fonts.load(`16px ${family}`)).some(face => face.status === "loaded") ? family : null;
+		}));
+	});
+	assert.ok(fonts.every(Boolean), `expected both real app fonts: ${JSON.stringify(fonts)}`);
+	child.diagnostic(`Loaded app fonts: ${fonts.join(", ")}`);
+}
+
 test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t => {
 	assert.notEqual(process.platform, "win32", "This smoke uses owned POSIX process groups");
 	const ports = smokePortRange();
@@ -388,7 +400,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				}
 			});
 		}
-		await t.test("an open Thinking row keeps focus through a saved reply and stays open", async () => {
+		await t.test("an open Thinking row keeps focus through a saved reply and stays open", async child => {
 			const id = "chat_thinking_settle";
 			const at = new Date().toISOString();
 			const messages = [user("before", "Try an example."), reply("prior", 1)];
@@ -401,27 +413,32 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 			try {
 				await page.setRequestInterception(true);
 				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+				const load = { timeout: 45_000 }; // This can be the first chat route to compile.
 				const [response] = await Promise.all([
-					page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }),
-					page.waitForResponse(`${base}/api/chats/${id}?view=stats`),
+					page.goto(`${base}/chat/${id}`, { ...load, waitUntil: "domcontentloaded" }),
+					page.waitForResponse(`${base}/api/chats/${id}?view=stats`, load),
 				]);
 				assert.equal(response?.status(), 200);
+				await assertAppFonts(page, child);
 				await page.focus(inputSelector("composer"));
 				await page.keyboard.type("Explain the example.");
 				await page.keyboard.press("Enter");
 				await page.waitForSelector(`${trigger} [aria-label="Thinking"]`, { visible: true });
+				await page.waitForSelector(composerButton("Stop"), { visible: true });
 				await page.focus(trigger);
 				await page.keyboard.press("Space");
 				const original = await page.waitForSelector(`${trigger}[aria-expanded="true"]`);
 				assert.ok(original);
 				await page.waitForFunction((selector, text) => document.querySelector(selector)?.textContent.includes(text), {}, columnSelector, thoughtToken);
-				const record = page.waitForResponse(`${base}/api/chats/${id}`);
 				replyDone.resolve();
-				const { messages: saved } = await (await record).json();
-				const savedStep = saved.find(step => step.role === "assistant" && step.content.some(part => part.thinking === thoughtToken));
+				// The turn-start window also reads this endpoint before persistence.
+				// Sample it ourselves only after the browser has settled the stream.
+				await page.waitForSelector(composerButton("Send"), { visible: true });
+				const [, record] = await request(base, `/api/chats/${id}`);
+				assert.equal(record.turnInFlight, false);
+				const savedStep = record.messages.find(step => step.role === "assistant" && step.content.some(part => part.thinking === thoughtToken));
 				assert.ok(savedStep?.id, "the server persisted the streamed thought");
 				await page.waitForFunction(id => document.getElementById(`message-${id}`), {}, savedStep.id);
-				await page.waitForSelector(composerButton("Send"));
 				await delay(1200); // Past the former one-second auto-close.
 				assert.deepEqual(await page.evaluate((node, selector) => ({
 					same: node === document.querySelector(selector), open: node.getAttribute("aria-expanded"), focused: node === document.activeElement,
@@ -804,15 +821,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					page.waitForResponse(`${base}/api/chats/${id}?view=stats`),
 				]);
 				assert.equal(response?.status(), 200);
-				const fonts = await page.evaluate(async () => {
-					const root = getComputedStyle(document.documentElement);
-					return Promise.all(["--font-jetbrains", "--font-sans3"].map(async property => {
-						const [family] = root.getPropertyValue(property).trim().split(",");
-						return family && (await document.fonts.load(`16px ${family}`)).some(face => face.status === "loaded") ? family : null;
-					}));
-				});
-				assert.ok(fonts.every(Boolean), `expected both real app fonts: ${JSON.stringify(fonts)}`);
-				child.diagnostic(`Loaded app fonts: ${fonts.join(", ")}`);
+				await assertAppFonts(page, child);
 				const opener = '[data-testid="demo-preview"][aria-label="Open Compacted demo in right panel"]:not([disabled])';
 				const divider = '[data-testid="compaction-cut-divider"]';
 				await page.waitForSelector(opener, { visible: true });
@@ -1217,7 +1226,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				}
 			} finally { await page.close(); }
 		});
-		await t.test("narrow transcript wraps long words and scrolls wide math, code, and tables locally", async () => {
+		await t.test("narrow transcript wraps long words and scrolls wide math, code, and tables locally", async child => {
 			const id = "chat_narrow_wrapping";
 			const word = "sampletoken".repeat(32);
 			const tableWords = ["thermodynamics", "electrochemistry", "crystallographic", "bioluminescence"];
@@ -1287,7 +1296,19 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				const find = page.locator('[aria-label="Find in session"]');
 				const ensureVisible = async word => {
 					await find.fill(word);
-					await page.waitForFunction(query => [...(CSS.highlights.get('lh-session-find-active') ?? [])][0]?.toString() === query, { timeout: 5000 }, word);
+					try {
+						await page.waitForFunction(query => [...(CSS.highlights.get('lh-session-find-active') ?? [])][0]?.toString() === query, { timeout: 5000 }, word);
+					} catch (error) {
+						const state = await page.evaluate(query => {
+							const input = document.querySelector('[aria-label="Find in session"]');
+							return { value: input?.value, focused: input === document.activeElement,
+								count: document.querySelector('[data-testid="session-find-count"]')?.textContent,
+								active: [...(CSS.highlights.get('lh-session-find-active') ?? [])][0]?.toString(),
+								inLesson: [...document.querySelectorAll('[data-source-message-id="lesson"]')].some(node => node.textContent.includes(query)) };
+						}, word).catch(() => null);
+						child.diagnostic(`Find ${word} at timeout: ${JSON.stringify(state)}`);
+						throw error;
+					}
 					const result = await page.$eval(columnSelector, column => {
 						const range = [...CSS.highlights.get('lh-session-find-active')][0];
 						const local = range.startContainer.parentElement.closest('.lh-nobreak');

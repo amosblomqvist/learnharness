@@ -2,6 +2,7 @@ import React, { act } from "react";
 (globalThis as Record<string, unknown>).React = React;
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setImmediate } from "node:timers/promises";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MessageResponse } from "../components/ai-elements/message.tsx";
 import { Chat } from "../components/chat.tsx";
@@ -10,9 +11,10 @@ import { transcriptEntryIdentity } from "../components/transcript-entry-identity
 import { readTranscriptEntryText } from "../components/transcript-entry-text.ts";
 import { compactionCutIndex, KEEP_RECENT_TOKENS, newCompactionMarker } from "../src/core/compaction.ts";
 import { buildSubagentSteer } from "../src/core/contracts/jobs.ts";
+import { dismissAppends, inputAppends } from "../src/core/input-events.ts";
+import { newThinkingMessage, type LhMessage } from "../src/core/native-messages.ts";
 import { projectView } from "../src/core/view.ts";
 import type { ToolCall } from "@earendil-works/pi-ai";
-import type { LhMessage } from "../src/core/native-messages.ts";
 import type { PluginTranscriptEntry, PluginTranscriptEntryActionContext, PluginTranscriptEntryActionRegistration } from "../src/core/plugins.ts";
 import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
 import { parseHTML } from "linkedom";
@@ -133,6 +135,244 @@ function emitCompleted(model: SessionModel, message: Assistant) {
 	model.applyWireEvent({ type: "message_start", message });
 	model.applyWireEvent({ type: "message_end", message });
 }
+
+function controlledWire() {
+	let wire!: ReadableStreamDefaultController<Uint8Array>;
+	const body = new ReadableStream<Uint8Array>({ start(controller) { wire = controller; } });
+	return {
+		response: new Response(body),
+		emit(...events: (object | "[DONE]")[]) {
+			wire.enqueue(new TextEncoder().encode(events.map(event => `data: ${event === "[DONE]" ? event : JSON.stringify(event)}\n\n`).join("")));
+		},
+		close() { wire.close(); },
+	};
+}
+
+for (const terminal of ["[DONE]", "turn-settled", "retry attach after EOF", "Stop and idle sync", "error and idle sync"] as const) {
+	test(`an append-only read defers saved reasoning until ${terminal}`, async () => {
+		const live = thoughtStep("wire");
+		const saved = { ...live, id: "saved" };
+		const steer = buildSubagentSteer({ id: "demo", kind: "demo", toolCallId: "call" }, { title: "Ready at turn start", html: "<p>Ready</p>", tested: true });
+		const lead = [mountLearner, steer];
+		const persisted = [...lead, saved];
+		let record: LhMessage[] = [mountLearner];
+		const wire = controlledWire();
+		let attachments = 0;
+		const model = new SessionModel({ chatId: "one", initialMessages: record, fetch: async url => {
+			if (url === "/api/chats/one/stream") return ++attachments === 1 ? wire.response : new Response('data: {"type":"turn-settled"}\n\n');
+			assert.equal(url, "/api/chats/one");
+			return Response.json({ messages: record });
+		} });
+		const consumed = model.resumeStream(false, terminal !== "error and idle sync");
+		wire.emit({ type: "message_start", message: live }, { type: "message_end", message: live });
+		await setImmediate();
+		assert.equal(model.status, "streaming");
+		record = lead;
+		await model.readRecord({ adoption: "append" });
+		assert.deepEqual(model.getState().canonicalMessages, lead, "a turn-start demo is adopted while streaming");
+		const pending = projectedMounts(model);
+		assert.equal(pending.flatMap(group => group.thoughts).length, 1);
+		record = persisted;
+		const early = await model.readRecord({ adoption: "append" });
+		assert.deepEqual(projectedMounts(model), pending, "the live group and its single thought keep their keys during the read");
+		assert.deepEqual(model.getState().canonicalMessages, lead, "the saved step is still deferred");
+		assert.equal(early, undefined, "a clipped snapshot cannot be returned as adopted truth");
+
+		if (terminal === "[DONE]" || terminal === "turn-settled") {
+			wire.emit(terminal === "[DONE]" ? terminal : { type: terminal });
+			await consumed;
+			assert.deepEqual(projectedMounts(model), pending, "the normal terminal handoff keeps the mount");
+		} else if (terminal === "retry attach after EOF") {
+			wire.close();
+			await consumed;
+		} else if (terminal === "Stop and idle sync") {
+			model.stop();
+			wire.close();
+			await consumed;
+			assert.ok(await model.readRecord(), "the idle full sync can adopt the deferred suffix after Stop");
+		} else {
+			wire.emit({ type: "error", errorText: "The stream failed." });
+			wire.close();
+			await consumed;
+			assert.equal(model.status, "error");
+			assert.ok(await model.readRecord(), "the idle full sync can adopt the deferred suffix after a failed stream");
+		}
+		assert.deepEqual(model.getState().nativeMessages, persisted);
+		assert.equal(projectedMounts(model).flatMap(group => group.thoughts).length, 1);
+	});
+}
+
+test("a turn-start read adopts write-ahead input and leading steers, not the saved turn suffix", async () => {
+	const post = Promise.withResolvers<Response>();
+	const written: LhMessage = { ...mountLearner, id: "write-ahead" };
+	const steer = buildSubagentSteer({ id: "lead", kind: "demo", toolCallId: "previous" }, { title: "Earlier job", html: "<p>Ready</p>", tested: true });
+	const step = { ...assistant("saved", [call("quiz")]), stopReason: "toolUse" } as const;
+	const dependent: LhMessage = { role: "toolResult", id: "saved-tool", toolName: "quiz", toolCallId: "duplicate", content: [], details: null, isError: false, timestamp: 3 };
+	const record = [written, steer, step, dependent];
+	const model = new SessionModel({ chatId: "one", initialMessages: [], fetch: async url => {
+		if (url === "/api/chat") return post.promise;
+		if (url === "/api/chats/one/stream") return new Response('data: {"type":"turn-settled"}\n\n');
+		assert.equal(url, "/api/chats/one");
+		return Response.json({ messages: record });
+	} });
+	const sending = model.send({ type: "text", text: written.content as string });
+	try {
+		assert.equal(model.status, "submitted");
+		assert.equal(model.getState().nativeMessages.length, 1, "the learner's input is optimistic");
+		assert.equal(await model.readRecord({ adoption: "append" }), undefined);
+		assert.deepEqual(model.getState().nativeMessages, [written, steer], "the learner input is absorbed, and only the leading steer is adopted");
+	} finally {
+		post.resolve(Response.json({ ok: true }));
+		await sending;
+	}
+	assert.deepEqual(model.getState().nativeMessages, record, "reattaching after persistence still adopts the whole turn");
+});
+
+function compactablePracticeDismissal() {
+	const pose = { ...assistant("practice-pose", [{ ...call("problem", { statement: "State the lemma." }), id: "previous-problem" }]), stopReason: "toolUse" } as const;
+	const posed: LhMessage = { role: "toolResult", id: "posed", toolName: "problem", toolCallId: "previous-problem", content: [], details: null, isError: false, timestamp: 3 };
+	const history = [mountLearner, pose, posed, newThinkingMessage("previous-problem", "I tried the direct argument.")];
+	const initial = [...history, ...dismissAppends({ messages: history }, { type: "dismiss-problem", problemCallId: "previous-problem" })];
+	const cut = newCompactionMarker("Earlier practice", { firstKeptMessageId: pose.id, tokensBefore: 100_000, at: new Date().toISOString() });
+	return { initial, cut };
+}
+
+for (const pair of ["host dismissal", "host dismissal after compaction", "model conclude", "mismatched ack"] as const) {
+	const adoptDismissal = pair === "host dismissal" || pair === "host dismissal after compaction";
+	test(`an early read treats ${pair} as ${adoptDismissal ? "write-ahead input" : "terminal output"}`, async () => {
+		const { initial, cut } = compactablePracticeDismissal();
+		const beforeInput = pair === "host dismissal after compaction" ? [...initial, cut] : initial;
+		const input = { type: "text", text: "Move on, please." } as const;
+		const lead = inputAppends({ kind: "practice", messages: beforeInput }, input);
+		assert.deepEqual(lead.map(m => m.role), ["assistant", "toolResult", "user"]);
+		const [conclude, ack, learner] = lead;
+		assert.ok(conclude?.role === "assistant" && ack?.role === "toolResult" && learner?.role === "user");
+		if (pair === "model conclude") lead[0] = { ...conclude, api: "openai-completions", provider: "fixture", model: "fixture" };
+		if (pair === "mismatched ack") lead[1] = { ...ack, toolCallId: "another-call" };
+		const step = { ...assistant("saved", [call("quiz")]), stopReason: "toolUse" } as const;
+		const result: LhMessage = { ...ack, id: "saved-tool", toolName: "quiz", toolCallId: "duplicate", details: null };
+		const record = [...beforeInput, ...lead, step, result];
+		const post = Promise.withResolvers<Response>();
+		const model = new SessionModel({ chatId: "one", initialMessages: initial, fetch: async url => {
+			if (url === "/api/chat") return post.promise;
+			if (url === "/api/chats/one/stream") return new Response('data: {"type":"turn-settled"}\n\n');
+			assert.equal(url, "/api/chats/one");
+			return Response.json({ messages: record });
+		} });
+		const sending = model.send(input);
+		try {
+			assert.equal(model.status, "submitted");
+			const provisional = model.getState().nativeMessages.at(-1);
+			assert.notEqual(provisional?.id, learner.id);
+			assert.equal(await model.readRecord({ adoption: "append" }), undefined);
+			assert.deepEqual(model.getState().canonicalMessages, adoptDismissal ? [...beforeInput, ...lead] : initial);
+			assert.equal(model.getState().nativeMessages.at(-1)?.id, adoptDismissal ? learner.id : provisional?.id);
+		} finally {
+			post.resolve(Response.json({ ok: true }));
+			await sending;
+		}
+		assert.deepEqual(model.getState().nativeMessages, record, "terminal reconciliation adopts the entire saved snapshot");
+	});
+}
+
+for (const variant of ["host dismissal", "new dismissal marker", "host dismissal after compaction", "missing retained boundary", "superseded compaction", "learner input after compaction", "steer before pair", "model conclude", "mismatched ack", "failed ack", "duplicate pair", "pair after learner input", "pair after a generated step"] as const) {
+	test(`terminal-first reconciliation with ${variant} preserves only a proven Thinking mount`, async () => {
+		const { initial, cut } = compactablePracticeDismissal();
+		const beforeInput = variant === "host dismissal after compaction" ? [...initial, cut] : initial;
+		const lead = inputAppends({ kind: "practice", messages: beforeInput }, { type: "text", text: "Move on, please." });
+		const [conclude, ack, learner] = lead;
+		assert.ok(conclude?.role === "assistant" && ack?.role === "toolResult" && learner?.role === "user");
+		const live = thoughtStep("wire");
+		const saved = { ...live, id: "saved" };
+		let suffix: LhMessage[] = [...lead, saved];
+		if (variant === "missing retained boundary") suffix.unshift(newCompactionMarker("Unresolved cut", { firstKeptMessageId: "absent", tokensBefore: 100_000, at: new Date().toISOString() }));
+		if (variant === "superseded compaction") {
+			suffix.unshift(cut);
+			suffix.push(newCompactionMarker("Later cut", { firstKeptMessageId: learner.id, tokensBefore: 100_000, at: new Date().toISOString() }));
+		}
+		if (variant === "learner input after compaction") suffix = [cut, learner, conclude, ack, saved];
+		if (variant === "steer before pair") suffix.unshift(buildSubagentSteer({ id: "lead", kind: "demo", toolCallId: "previous" }, { title: "Earlier job", html: "<p>Ready</p>", tested: true }));
+		if (variant === "model conclude") suffix[0] = { ...conclude, api: "openai-completions", provider: "fixture", model: "fixture" };
+		if (variant === "mismatched ack") suffix[1] = { ...ack, toolCallId: "another-call" };
+		if (variant === "failed ack") suffix[1] = { ...ack, isError: true };
+		if (variant === "duplicate pair") suffix = [conclude, ack, { ...conclude, id: "duplicate-conclude" }, { ...ack, id: "duplicate-ack" }, learner, saved];
+		if (variant === "pair after learner input") suffix = [learner, conclude, ack, saved];
+		if (variant === "pair after a generated step") suffix = [saved, conclude, ack, learner];
+		const record = [...beforeInput, ...suffix];
+		const base = variant === "new dismissal marker" ? initial.slice(0, -1) : initial;
+		const model = new SessionModel({ chatId: "one", initialMessages: base, fetch: async url => {
+			assert.equal(url, "/api/chats/one");
+			return Response.json({ messages: record });
+		} });
+		const wire = controlledWire();
+		const consumed = model.consumeStream(wire.response);
+		wire.emit({ type: "message_start", message: live }, { type: "message_end", message: live });
+		await setImmediate();
+		assert.deepEqual(model.getState().canonicalMessages, base, "nothing has adopted the pair before terminal reconciliation");
+		const thinkingMount = () => projectedMounts(model).find(group => group.thoughts.length > 0);
+		const pending = thinkingMount();
+		assert.ok(pending);
+		wire.emit("[DONE]");
+		await consumed;
+		assert.deepEqual(model.getState().canonicalMessages, record);
+		const settled = thinkingMount();
+		assert.ok(settled);
+		if (variant === "host dismissal" || variant === "new dismissal marker" || variant === "host dismissal after compaction") assert.deepEqual(settled, pending);
+		else {
+			assert.notEqual(settled.group, pending.group);
+			assert.notDeepEqual(settled.thoughts, pending.thoughts);
+		}
+	});
+}
+
+test("a mid-turn refresh cannot erase evidence that the prefix was rewritten", async () => {
+	const live = thoughtStep("wire");
+	const rewritten = { ...mountLearner, content: "Different question, same ID." };
+	let record: LhMessage[] = [rewritten];
+	const model = new SessionModel({ chatId: "one", initialMessages: [mountLearner], fetch: async () => Response.json({ messages: record }) });
+	const wire = controlledWire();
+	const consumed = model.consumeStream(wire.response);
+	wire.emit({ type: "message_start", message: live }, { type: "message_end", message: live });
+	await setImmediate();
+	const pending = projectedMounts(model).at(-1);
+	await model.readRecord({ adoption: "append" });
+	assert.deepEqual(model.getState().canonicalMessages, [mountLearner]);
+	record = [rewritten, { ...live, id: "saved" }];
+	wire.emit("[DONE]");
+	await consumed;
+	assert.deepEqual(model.getState().nativeMessages, record);
+	assert.notDeepEqual(projectedMounts(model).at(-1), pending, "the same-ID rewrite cannot turn into a proven append");
+});
+
+test("a clipped append cannot supersede an already issued terminal read", async () => {
+	const live = thoughtStep("wire");
+	const saved = { ...live, id: "saved" };
+	const terminalRead = Promise.withResolvers<Response>();
+	const terminalStarted = Promise.withResolvers<void>();
+	let reads = 0;
+	const model = new SessionModel({ chatId: "one", initialMessages: [mountLearner], fetch: async () => {
+		if (++reads === 1) { terminalStarted.resolve(); return terminalRead.promise; }
+		return Response.json({ messages: [mountLearner, saved] });
+	} });
+	const wire = controlledWire();
+	const consumed = model.consumeStream(wire.response);
+	wire.emit({ type: "message_start", message: live }, { type: "message_end", message: live });
+	await setImmediate();
+	const pending = projectedMounts(model);
+	wire.emit("[DONE]");
+	await terminalStarted.promise;
+	try {
+		assert.equal(await model.readRecord({ adoption: "append" }), undefined);
+		assert.equal(model.getState().reconciliation, "syncing", "only full reconciliation establishes authority");
+		assert.deepEqual(projectedMounts(model), pending);
+	} finally {
+		terminalRead.resolve(Response.json({ messages: [mountLearner, saved] }));
+		await consumed;
+	}
+	assert.equal(model.getState().reconciliation, "ready");
+	assert.deepEqual(model.getState().nativeMessages, [mountLearner, saved]);
+	assert.deepEqual(projectedMounts(model), pending);
+});
 
 function adoptedThought() {
 	const model = new SessionModel({ chatId: "one", initialMessages: [mountLearner] });
