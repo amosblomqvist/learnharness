@@ -63,16 +63,16 @@ export function storyTool(host: StoryHost): AgentTool<typeof storyInput> {
 	};
 }
 
-/** When a story helps and how to fill the fields. Without the voice only the request case is left. */
-export function storyInstructions(ready: boolean): string {
+/** When a story helps and how to fill the fields. Only the teacher offers one unasked, and only with the voice downloaded. */
+export function storyInstructions(ready: boolean, offers: boolean): string {
 	const asked =
-		"When the learner asks for a story or an explanation as a story, call story with action open. If the result says the voice has to be downloaded, say so in one sentence and go on teaching.";
+		"When the learner asks for a story or an explanation as a story, call story with action open, also before you know their level. Never write the story into the chat instead. If the result says the voice has to be downloaded, say so in one sentence and go on teaching.";
 	if (!ready) return `# Stories\n\n${asked}`;
 	return `# Stories
 
 A story is a narrated, drawn explanation of one topic, with a voice, in the right panel. It helps when the learner is new to a topic that is a process, a mechanism or a chain of reasons, and seeing it unfold would teach faster than reading. It does not help for a quick fact, a drill, or something the learner knows.
 
-${asked} When it is your own idea, use action suggest, at most once for a topic, and respect a skip.
+${asked} ${offers ? "When it is your own idea, use action suggest, at most once for a topic, and respect a skip." : "Do not offer one yourself at this stage."}
 
 Fields: title is short. topic is the one question the story answers. why is one line to the learner on why it helps now. learner says what this learner already knows and where they struggle, so the writer starts at the right place. facts holds only what you researched or what is newer than your training, with sources. Do not write the script yourself.
 

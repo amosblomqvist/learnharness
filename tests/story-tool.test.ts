@@ -9,7 +9,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-story-tool-"));
 process.env.LH_DATA_DIR = path.join(dir, "data");
 process.env.LH_AUTH_FILE = path.join(dir, "auth.json");
 fs.writeFileSync(process.env.LH_AUTH_FILE, "{}");
-const { createTeacherAgent, createProberAgent } = await import("../src/agent/teacher-agent.ts");
+const { createTeacherAgent, createProberAgent, createPracticeAgent } = await import("../src/agent/teacher-agent.ts");
 const { storyTool, storyInstructions } = await import("../src/agent/tools/story.ts");
 const { parseChatInput, parseUserSteerInput } = await import("../src/core/input-events.ts");
 const { toLlmMessages, newUserMessage } = await import("../src/core/native-messages.ts");
@@ -22,13 +22,16 @@ const engine = { model: faux.getModel(), streamFn: faux.streamSimple, level: "of
 const input = { title: "T", topic: "q", why: "w", learner: "l", action: "open" } as const;
 const names = (agent: { state: { tools: { name: string }[] } }) => agent.state.tools.map((t) => t.name);
 
-test("the story tool exists for the teacher only, and only where the build has the voice program", () => {
+test("the story tool exists from the first message, and only where the build has the voice program", () => {
 	const host = { ready: () => true, start: () => "story_x" };
 	const opts = { exerciseBoard: true, chatId: "chat_x", engine };
 	assert.ok(names(createTeacherAgent(undefined, { ...opts, stories: host })).includes("story"));
 	assert.ok(!names(createTeacherAgent(undefined, opts)).includes("story"));
 	assert.ok(!names(createTeacherAgent(undefined, { ...opts, exerciseBoard: false, stories: host })).includes("story"));
-	assert.ok(!names(createProberAgent({} as any, { ...opts, stories: host, tools: undefined } as any)).includes("story"));
+	const prober = createProberAgent({} as any, { ...opts, stories: host });
+	assert.ok(names(prober).includes("story"));
+	assert.match(prober.state.systemPrompt, /# Stories[\s\S]*Do not offer one yourself/);
+	assert.ok(!names(createPracticeAgent({ chatStore: { getChat: () => null } } as any, { ...opts, stories: host })).includes("story"));
 	assert.match(createTeacherAgent(undefined, { ...opts, stories: host }).state.systemPrompt, /# Stories[\s\S]*suggest/);
 	assert.doesNotMatch(createTeacherAgent(undefined, opts).state.systemPrompt, /# Stories/);
 });
@@ -48,8 +51,8 @@ test("a call starts the story and ends the turn; without the voice files it says
 	const suggest = await cold.execute("c", { ...input, action: "suggest" } as any);
 	assert.ok(!suggest.terminate);
 	assert.match((suggest.content[0] as any).text, /without mentioning stories/);
-	assert.doesNotMatch(storyInstructions(false), /suggest/);
-	assert.match(storyInstructions(true), /continue with one question/);
+	assert.doesNotMatch(storyInstructions(false, true), /suggest/);
+	assert.match(storyInstructions(true, true), /continue with one question/);
 });
 
 test("a story position rides a learner's message; the client's own script is never taken", () => {

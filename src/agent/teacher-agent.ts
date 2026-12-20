@@ -132,7 +132,7 @@ export type StepUsageCollector = (usage: Usage) => void;
 export interface AgentBuildOptions {
 	/** The interactive main chat can display and respond to exercise boards. */
 	exerciseBoard?: boolean;
-	/** Stories: present where the build has the voice program. Teacher only. */
+	/** Stories: present where the build has the voice program. Not in practice sessions. */
 	stories?: StoryHost;
 	/** Model + stream function — tests inject a scripted faux engine. */
 	engine?: PiEngine;
@@ -357,10 +357,10 @@ function baseAgentOptions(
 	// Bind native read and preserve the kind/model-aware Claude output gate
 	// before resolving additive plugins. Explicit registries remain caller-owned.
 	const boards = opts.exerciseBoard && opts.chatId && opts.tools === undefined;
-	const stories = boards && kind === "teacher" && opts.stories;
+	const stories = boards && kind !== "practice" && opts.stories;
 	const builtinTools = [
 		...(boards ? [exerciseBoardTool, simulationTool, ...experienceTools()] : []),
-		...(boards && stories ? [storyTool(opts.stories!)] : []),
+		...(stories ? [storyTool(stories)] : []),
 		...tools.map((tool) =>
 			tool.name === "read" && tool.execute === readTool.execute
 				? { ...tool, execute: createReadTool(engine.model).execute as AgentTool<any>["execute"] }
@@ -387,7 +387,7 @@ function baseAgentOptions(
 	const systemPrompt = [
 		builtinPrompt,
 		...(boards ? [boardInstructions] : []),
-		...(stories ? [storyInstructions(opts.stories!.ready())] : []),
+		...(stories ? [storyInstructions(stories.ready(), kind === "teacher")] : []),
 		...(contributions?.instructions ?? []),
 	].join("\n\n---\n\n");
 	// Debug recorder (owner, 2026-10-04): raw provider events when
