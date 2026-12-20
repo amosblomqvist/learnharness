@@ -67,7 +67,7 @@ test("the real transcript repairs only the arriving Markdown part, and finishes 
 		const thinking = { ...partial, content: [...partial.content, { type: "thinking" as const, thinking: "One more thought" }] };
 		await frame("message_update", thinking);
 		assert.equal(readSourceText(source()).text, "a **bold", "the preceding prose is already complete");
-		assert.match(document.body.textContent ?? "", /Thinking\.\.\./);
+		assert.match(document.body.textContent ?? "", /THINKING…/);
 
 		const output = { ...thinking, stopReason: "toolUse" as const, content: [...thinking.content, fauxToolCall("send_to_user", { message: "next **emphasis" }, { id: "send" })] };
 		await frame("message_update", output);
@@ -196,7 +196,7 @@ for (const previous of ["plain tool", "prose"] as const) {
 			const read = toolStep("read");
 			const placeholder = '[data-slot="collapsible-trigger"]';
 			await emit({ type: "message_start", message: { ...read, content: [] } });
-			assert.match(document.querySelector(placeholder)?.textContent ?? "", /Thinking/);
+			assert.equal(document.querySelector(placeholder)?.textContent, "THINKING…");
 			assert.equal(countDividers(document), 0, "while the Thinking row is empty");
 			await emit({ type: "message_update", message: read });
 			assert.equal(document.querySelector(placeholder), null);
@@ -210,11 +210,41 @@ for (const previous of ["plain tool", "prose"] as const) {
 	});
 }
 
+test("Thinking keeps a full change-of-kind gap after the learner through the stream handoff", async () => {
+	const learner: LhMessage = { id: "learner", role: "user", content: "Why?", timestamp: 1 };
+	const cue = '[data-session-find-root] [data-testid="braille-spinner"][aria-label="Thinking"]';
+	const empty = { ...fauxAssistantMessage([]), id: "thinking" };
+	const thought = { ...empty, content: [fauxThinking("First thought")] };
+	const assertGap = (row: Element | null, phase: string) => {
+		assert.ok(row, `${phase}: Thinking row is visible`);
+		assert.ok(row.previousElementSibling?.classList.contains("lh-transcript-space-change"), `${phase}: Thinking has a full reading-line gap`);
+	};
+	await withStreamingTranscript([learner], async (document, emit) => {
+		const assertCue = (phase: string) => {
+			const spinners = [...document.querySelectorAll(cue)];
+			assert.equal(spinners.length, 1, `${phase}: exactly one Thinking indicator`);
+			const spinner = spinners[0]!;
+			assertGap(spinner.closest(".lh-transcript-action-entry") ?? spinner.parentElement, phase);
+			assert.equal(countDividers(document), 0);
+		};
+		assertCue("optimistic");
+		await emit({ type: "message_start", message: empty });
+		assertCue("empty live reasoning");
+		await emit({ type: "message_update", message: thought });
+		assertCue("first reasoning tokens");
+	});
+	await withStreamingTranscript([learner, thought], async document => {
+		const settled = document.querySelector('[data-session-find-root] [data-slot="collapsible-trigger"]');
+		assert.equal(settled?.textContent, "AGENT’S THINKING");
+		assertGap(settled?.closest(".lh-transcript-action-entry") ?? null, "settled reasoning");
+	});
+});
+
 test("nonempty thinking after a tool is not a prose boundary", async () => {
 	await withStreamingTranscript(settledTool, async (document, emit) => {
 		const empty = { ...fauxAssistantMessage([]), id: "thinking" };
 		await emit({ type: "message_start", message: empty });
-		assert.match(document.querySelector('[data-slot="collapsible-trigger"]')?.textContent ?? "", /Thinking/);
+		assert.equal(document.querySelector('[data-slot="collapsible-trigger"]')?.textContent, "THINKING…");
 		assert.equal(countDividers(document), 0, "while the Thinking row is empty");
 		const thought = { ...empty, content: [fauxThinking("First thought")] };
 		await emit({ type: "message_update", message: thought });
@@ -229,7 +259,7 @@ test("Thinking and a blank text frame do not flash a rule between adjacent prose
 		const empty = { ...fauxAssistantMessage([]), id: "next-prose" };
 		const placeholder = '[data-slot="collapsible-trigger"]';
 		await emit({ type: "message_start", message: empty });
-		assert.match(document.querySelector(placeholder)?.textContent ?? "", /Thinking/);
+		assert.equal(document.querySelector(placeholder)?.textContent, "THINKING…");
 		assert.equal(countDividers(document), 0, "while the Thinking row is empty");
 		await emit({ type: "message_update", message: { ...empty, content: [fauxText("")] } });
 		assert.equal(document.querySelector(placeholder), null);
@@ -273,7 +303,7 @@ test("adjacent reasoning continues in the same open row before the stream settle
 		assert.match(content().textContent ?? "", /First \*\*literal/);
 		await emit({ type: "message_end", message: secondPart });
 		assert.equal(content().querySelector("strong"), null);
-		assert.match(trigger.textContent ?? "", /Thinking\.\.\./, "the group holds its working cue between live steps");
+		assert.equal(trigger.textContent, "THINKING…", "the group holds its working cue between live steps");
 
 		const next = { ...fauxAssistantMessage([]), id: "continued-thought" };
 		await emit({ type: "message_start", message: next });
@@ -288,10 +318,14 @@ test("an open Thinking row stays mounted when the first token commits a prose ru
 	await withStreamingTranscript(earlierProse, async (document, emit) => {
 		const triggerSelector = '[data-session-find-root] [data-slot="collapsible-trigger"]';
 		const empty = { ...fauxAssistantMessage([]), id: "thinking" };
+		const pending = document.querySelector('[data-session-find-root] [aria-label="Thinking"]')?.parentElement;
+		assert.ok(pending?.previousElementSibling?.classList.contains("lh-transcript-space-change"), "optimistic Thinking gets the change-of-kind gap after prose");
+		assert.equal(countDividers(document), 0, "optimistic Thinking cannot commit a prose rule");
 		await emit({ type: "message_start", message: empty });
-		assert.equal(countDividers(document), 0);
+		assert.equal(countDividers(document), 0, "empty live Thinking cannot commit a prose rule");
 		const trigger = document.querySelector<HTMLElement>(triggerSelector)!;
 		assert.ok(trigger);
+		assert.ok(trigger.closest(".lh-transcript-action-entry")?.previousElementSibling?.classList.contains("lh-transcript-space-change"), "empty Thinking still gets the change-of-kind gap after prose");
 		await act(async () => trigger.click());
 		assert.equal(trigger.getAttribute("aria-expanded"), "true");
 
