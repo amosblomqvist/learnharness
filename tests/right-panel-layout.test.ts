@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createPanelLayoutStore, rightPanelLayouts, panelIdentityKey, type PanelIdentity, type PanelIntent, type PanelLayout, type PanelViewKey } from "../components/right-panel-layout.ts";
+import { readViews, writeViews } from "../electron/right-panel-layout-codec.cjs";
 
 const KEY = "lh:right-panel-layout", LEGACY_WIDTH = "lh:right-panel-width";
 const HOME = ["home"] as const, TEACHING = ["draft", "teaching"] as const, PRACTICE = ["draft", "practice"] as const;
@@ -112,7 +113,7 @@ test("only well-formed, bounded, layout-only preferences load; invalid or future
 	const bad = (value: unknown) => JSON.stringify({ version: 1, views: [{ key: HOME, layout: value }] });
 	const raw = rawViews(view(HOME, valid));
 	const invalid: [string, string][] = [
-		["garbage", "{"], ["wrong version", raw.replace('"version":1', '"version":2')],
+		["garbage", "{"], ["wrong version", raw.replace('"version":1', '"version":3')],
 		["unknown envelope data", raw.replace('"views":', '"content":"draft text","views":')],
 		["duplicate view keys", rawViews(view(HOME, valid), view(HOME, layout([c])))],
 		["unknown view", raw.replace('["home"]', '["inbox"]')],
@@ -157,6 +158,70 @@ test("only well-formed, bounded, layout-only preferences load; invalid or future
 		assert.equal(backing.read(), stored, label);
 		assert.equal(backing.writes.length, 0, label);
 	}
+});
+
+test("mixed layout uses v2; panel-only layouts keep the exact historical wire bytes", () => {
+	const historical = '{"version":1,"views":[{"key":["session","chat_one"],"layout":{"entries":[{"id":["plugin","owner-a","outline"]},{"id":["native-side-question"],"nativeThread":{"threadId":"side_msg.1","segmentId":"msg.1"}}],"active":["plugin","owner-a","outline"],"recent":[["native-side-question"],["plugin","owner-a","outline"]],"visible":false,"width":410}}]}';
+	assert.equal(writeViews(readViews(historical)!), historical);
+	const both: PanelIntent = { id: ["plugin-window", "owner-a", "outline"], frame: { x: 8, y: 25.5, width: 410, height: 280 } };
+	const plan: PanelIntent = { id: ["native-plan"] };
+	const mixed = { ...layout([a, both, plan], [plan.id, a.id, both.id], false, 410), floating: [{ ...native, frame: both.frame }] };
+	const back = preference(historical), store = createPanelLayoutStore(back);
+	store.update(SESSION, () => mixed);
+	const raw = back.read()!;
+	assert.equal(JSON.parse(raw).version, 2);
+	assert.equal(writeViews(readViews(raw)!), raw);
+	assert.deepEqual(createPanelLayoutStore(back).get(SESSION), mixed);
+	store.prunePageWindows(() => false);
+	assert.deepEqual(store.get(SESSION).entries, [a, plan], "same local ID in panel and window namespaces is independent");
+	store.update(SESSION, () => layout([a, native], [native.id, a.id], false, 410));
+	assert.equal(back.read(), historical);
+});
+
+test("native demo layout is v2, session-only and stores only an exact steer ID", () => {
+	const demo: PanelIntent = { id: ["native-demo", "steer_demo:1"] };
+	const encoded = (key: PanelViewKey, value: PanelLayout, version = 2) => JSON.stringify({ version, views: [view(key, value)] });
+	const back = preference(), store = createPanelLayoutStore(back);
+	store.update(SESSION, open(demo));
+	assert.deepEqual(JSON.parse(back.read()!), JSON.parse(encoded(SESSION, layout([demo]))));
+	assert.equal(writeViews(readViews(back.read())!), back.read());
+	assert.deepEqual(createPanelLayoutStore(back).get(SESSION), layout([demo]));
+	for (const raw of [
+		encoded(SESSION, layout([demo]), 1),
+		encoded(HOME, layout([demo])),
+		encoded(SESSION, layout([{ id: ["native-demo", ""] }])),
+		encoded(SESSION, layout([{ id: ["native-demo", "invalid/id"] }])),
+		encoded(SESSION, layout([{ id: ["native-demo", "a".repeat(257)] }])),
+		encoded(SESSION, layout([{ ...demo, nativeThread: native.nativeThread }])),
+		encoded(SESSION, { ...empty, floating: [demo] }),
+	]) assert.equal(readViews(raw), undefined, raw.slice(0, 100));
+});
+
+test("v2 rejects conflicting placement, non-layout fields and combined intent overflow", () => {
+	const dock: PanelIntent = { id: ["plugin-window", "owner-a", "outline"] };
+	const floater: PanelIntent = { id: ["plugin-window", "owner-a", "pop"], frame: { x: 0, y: 8, width: 100, height: 100 } };
+	const encoded = (data: unknown, version = 2) => JSON.stringify({ version, views: [{ key: SESSION, layout: data }] });
+	const panels = Array.from({ length: 64 }, (_, n) => plugin("owner", `panel-${n}`));
+	for (const raw of [
+		encoded({ ...layout([dock]), floating: [dock] }),
+		encoded({ ...layout([native]), floating: [native] }),
+		encoded({ ...empty, floating: [floater, floater] }),
+		encoded({ ...empty, floating: [a] }),
+		encoded({ ...empty, floating: [{ id: ["native-plan"] }] }),
+		encoded({ ...empty, floating: [{ ...floater, frame: { ...floater.frame, width: 0 } }] }),
+		encoded({ ...empty, floating: [{ ...floater, frame: { ...floater.frame, x: -1_000_001 } }] }),
+		encoded({ ...empty, floating: [{ ...floater, frame: { ...floater.frame, content: "never saved" } }] }),
+		encoded({ ...empty, floating: [floater] }, 1),
+		encoded(layout([dock]), 1),
+		encoded({ ...layout(panels), floating: [floater] }),
+		encoded({ ...layout([dock]), floating: [floater] }).padEnd(512 * 1024 + 1),
+	]) assert.equal(readViews(raw), undefined, raw.slice(0, 100));
+	const backing = preference();
+	const store = createPanelLayoutStore(backing);
+	store.update(SESSION, () => ({ ...layout(panels), floating: [floater] }));
+	assert.equal(store.get(SESSION).entries.length, 63);
+	assert.deepEqual(store.get(SESSION).floating, [floater]);
+	assert(readViews(backing.read()));
 });
 
 test("denied storage is an in-memory preference, including read-only width fallback", async () => {
@@ -220,7 +285,7 @@ test("failed or future async startup preserves in-memory changes without writing
 		let finish!: () => void;
 		let writes = 0;
 		const store = createPanelLayoutStore({
-			read: () => new Promise<string>((resolve, fail) => { finish = () => reject ? fail(new Error("denied")) : resolve('{"version":2,"views":[]}'); }),
+			read: () => new Promise<string>((resolve, fail) => { finish = () => reject ? fail(new Error("denied")) : resolve('{"version":3,"views":[]}'); }),
 			write: () => { writes++; },
 		});
 		store.update(HOME, open(a));

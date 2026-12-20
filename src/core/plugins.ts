@@ -243,6 +243,29 @@ export interface PluginSidePanelRegistration {
 	/** Unregister, abort mounts and forget this panel's saved openings. */
 	dispose(): void;
 }
+/** Register a page-owned window factory, not a separate desktop window. */
+export interface PluginRegisteredPageWindow {
+	/** Stable, plugin-local ID. Never encode drafts or content. */
+	id: string;
+	title: string;
+	/** Presentation before Pin and after Unpin. Defaults to floating. */
+	presentation?: "floating" | "surface";
+	/** Offer host Pin in pages with an exact right panel. Off by default. */
+	dockable?: boolean;
+	/** Fresh content and signal on each page entry. Pin and Unpin keep this
+	 * same live mount. Return cleanup and scope child UI to context.signal. */
+	mount(container: HTMLElement, context: PluginSidePanelContext): void | PluginCleanup | Promise<void | PluginCleanup>;
+}
+export interface PluginPageWindowRegistration {
+	/** Open once per registration and live page. An explicit open selects the
+	 * tab of a pinned opening, including a restored pin, and requests that the
+	 * right panel show, subject to narrow-width suppression. Omit the target
+	 * to capture the current page synchronously. An expired explicit target
+	 * throws. The handle closes and forgets this opening only. */
+	open(target?: import("./plugin-ui.ts").PluginSurfaceTarget): { dispose(): void };
+	/** Unregister, abort live mounts and forget this window on all pages. */
+	dispose(): void;
+}
 export type PluginActionContext =
 	| ({ placement: "top-bar" } & Exclude<PluginPageActionContext, { surface: "app" }>)
 	| ({ placement: "keyboard" } & PluginPageActionContext)
@@ -303,6 +326,50 @@ export interface PluginSelectionAction {
 	 * dismisses the toolbar immediately and stays single-flight until settled.
 	 * Thrown or rejected errors are reported by the host. */
 	run(selection: PluginSelection): void | Promise<void>;
+}
+/** A learner-facing entry in the main session transcript, not a native message or DOM row. */
+export interface PluginTranscriptEntry {
+	/** Opaque entry identity scoped to the session. A provisional entry can be
+	 * replaced on reconciliation; an ID alone never identifies a live view. */
+	readonly id: string;
+	readonly sessionId: string;
+	readonly kind: "message" | "thinking" | "question" | "problem" | "plan" | "artifact" | "tool" | "notice" | "other";
+	readonly author?: "tutor" | "learner";
+	readonly streaming: boolean;
+}
+export interface PluginTranscriptEntryButton {
+	/** Accessible name, tooltip and overflow label. Must not be blank. */
+	readonly label: string;
+	/** Host icon name, not SVG. If absent or unavailable the host uses a fallback. */
+	readonly icon?: string;
+	readonly disabled?: boolean;
+}
+export interface PluginTranscriptEntryActionContext {
+	/** Fresh detached entry metadata at admission, unchanged across awaits. */
+	readonly entry: PluginTranscriptEntry;
+	/** Displayed text when available for this entry. No raw payload or hidden content. */
+	readonly text?: string;
+	/** Exact session page for page-owned surfaces and companion entries. */
+	readonly surfaceTarget: import("./plugin-ui.ts").PluginSurfaceTarget;
+	/** Expires on entry removal, page departure, disposal or plugin deactivation;
+	 * not on overflow dismissal or run settlement. */
+	readonly signal: AbortSignal;
+}
+export interface PluginTranscriptEntryAction {
+	/** Route-safe ID, unique among this plugin's transcript entry actions. */
+	id: string;
+	/** Pure synchronous presentation for this entry, or null for no button.
+	 * It receives only entry metadata. The host checks it again before each run. */
+	button(entry: PluginTranscriptEntry): PluginTranscriptEntryButton | null;
+	/** Runs only for an available entry button in its original page. One run per
+	 * entry and page at a time; the host reports thrown and rejected errors. */
+	run(context: PluginTranscriptEntryActionContext): void | Promise<void>;
+}
+export interface PluginTranscriptEntryActionRegistration {
+	/** Re-evaluate this action's buttons, optionally for only the given entry ID. */
+	refresh(entryId?: string): void;
+	/** Idempotently remove this registration and expire its invocation signals. */
+	dispose(): void;
 }
 export interface PluginTopBarMountContext {
 	/** Expires on departure, unregistration, disable, or placement unmount. */
@@ -388,6 +455,10 @@ export interface PluginFrontendContext {
 	 * Invalid/duplicate IDs throw. Explicit open remembers layout, not content;
 	 * ordinary ad hoc ui.openSidePanel calls remain ephemeral. */
 	registerSidePanel(panel: PluginRegisteredSidePanel): PluginSidePanelRegistration;
+	/** Register an activation-owned page window. Registration alone never
+	 * opens anything. Layout, not content, is remembered; a cover only returns
+	 * if pinned. Ad hoc surfaces and floating windows remain live-only. */
+	registerPageWindow(window: PluginRegisteredPageWindow): PluginPageWindowRegistration;
 	/** Register an invokable action and optional shortcut, but no button placement.
 	 * Invalid/duplicate registrations throw. Returns unregister; shortcut scope and
 	 * default are captured here, not changed by refreshActions. */
@@ -405,6 +476,9 @@ export interface PluginFrontendContext {
 	 * and practice transcripts. Registration is explicit placement here.
 	 * Invalid/duplicate definitions throw; returns unregister. */
 	registerSelectionAction(action: PluginSelectionAction): () => void;
+	/** Contribute fixed-width, host-rendered buttons to main session transcript
+	 * entries chosen by this plugin. Invalid or duplicate definitions throw. */
+	registerTranscriptEntryAction(action: PluginTranscriptEntryAction): PluginTranscriptEntryActionRegistration;
 	/** Register learner-input preparation under this plugin's identity. Invalid or
 	 * duplicate definitions throw; returned unregister aborts its captured scope.
 	 * Acceptance, retry and draft-retention rules remain host-owned. */
