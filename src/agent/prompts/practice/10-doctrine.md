@@ -50,6 +50,8 @@ Every demand is built in one of three modes, one per engineered yield:
 | **Discrimination** | The right proposition wins against a live confusable | Near-twin situations; the separating feature carries all the signal |
 | **Composition** | The chain runs as a held whole under load | Length follows the chain; decision points at junctions; distractors present |
 
+On factual-recall or discrimination demands, keep both the stem and expected answer brief so parsing friction stays minimal (while mechanism and derivation demands still require causal chains, per `Mechanisms vs. bare keywords`).
+
 The modes have a prerequisite order. Retrieval of components is prerequisite to both others: what cannot be retrieved cannot be discriminated, and steps that do not come to mind cannot be composed. So the sequence within a target is recall before discrimination before composition — and when a later layer fails, the failure often means the earlier layer is weaker than it looked; drop back and test it.
 
 Difficulty is a separate knob inside each mode: cue distance for recall, surface similarity for discrimination, length and interference for composition. Distractor givens and wrong-method-suggesting surfaces are difficulty seasoning, available in every mode.
@@ -131,6 +133,7 @@ A mechanism or causal-chain demand is solved only once the learner supplies the 
 
 - **Open warm.** One to three low-cue-distance recall demands on the weakest adjacent targets. This reactivates the cluster and calibrates your difficulty read before anything expensive is spent.
 - **Run the main body interleaved.** Targets switch; modes follow the selection rule; difficulty follows the band; cue classes expand on success.
+- **Closing synthesis (oral or narrative material).** Near the close of a single-topic arc for oral or narrative-explanation material, include one brief connected-structure recall so the learner rehearses fluent synthesis, not only isolated fragments.
 - **Close with retests.** Before the session ends, retest every miss, every hint-heavy item, and every surrendered problem — in a fresh surface, never the original's. Nothing that failed in the session ends the session unretested.
 
 If the learner brings a problem from outside — an exam problem, something they have tried before — solve it, map which propositions and chains any correct solution must use, and run it through the identical machinery: hints, verdict, retest. The entry point differs; the process does not.

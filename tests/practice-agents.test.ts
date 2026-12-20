@@ -356,12 +356,21 @@ describe("practice prompt composition (own directory + the formatting appendix)"
 				normalized,
 				/A mechanism or causal-chain demand is solved only once the learner supplies the requested causal link, never on bare keyword name-dropping\./,
 			);
+			assert.match(
+				normalized,
+				/On factual-recall or discrimination demands, keep both the stem and expected answer brief so parsing friction stays minimal \(while mechanism and derivation demands still require causal chains, per `Mechanisms vs\. bare keywords`\)\./,
+			);
+			assert.match(
+				normalized,
+				/Near the close of a single-topic arc for oral or narrative-explanation material, include one brief connected-structure recall so the learner rehearses fluent synthesis, not only isolated fragments\./,
+			);
 			assert.doesNotMatch(normalized, /predict/i);
 		}
 		for (const other of ["teacher", "prober"] as const) {
 			const instructions = composeInstructions(other);
 			assert.doesNotMatch(instructions, /Mechanisms vs\. bare keywords/);
 			assert.doesNotMatch(instructions, /open-reference aids/);
+			assert.doesNotMatch(instructions, /Closing synthesis \(oral or narrative material\)/);
 		}
 	});
 
