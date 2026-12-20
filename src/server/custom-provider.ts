@@ -83,6 +83,10 @@ function toPiModel(
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 		contextWindow: pin?.context ?? model.context ?? CUSTOM_MODEL_DEFAULT_CONTEXT_WINDOW,
 		maxTokens: pin?.maxTokens ?? model.maxTokens ?? CUSTOM_MODEL_DEFAULT_MAX_TOKENS,
+		// Send the conversation's sessionId as session_id/x-session-affinity
+		// headers. Some endpoints (CommandCode, from 2026-12-23) reject requests
+		// without one; servers that do not know the headers ignore them (#1641).
+		compat: { sendSessionAffinityHeaders: true },
 		type: "chat",
 	};
 }
