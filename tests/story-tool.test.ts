@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { createFauxCore } from "@earendil-works/pi-ai";
+import { createFauxCore, fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-story-tool-"));
 process.env.LH_DATA_DIR = path.join(dir, "data");
@@ -12,7 +12,7 @@ fs.writeFileSync(process.env.LH_AUTH_FILE, "{}");
 const { createTeacherAgent, createProberAgent, createPracticeAgent } = await import("../src/agent/teacher-agent.ts");
 const { storyTool, storyInstructions } = await import("../src/agent/tools/story.ts");
 const { parseChatInput, parseUserSteerInput } = await import("../src/core/input-events.ts");
-const { toLlmMessages, newUserMessage } = await import("../src/core/native-messages.ts");
+const { toLlmMessages, newUserMessage, needsContinuation } = await import("../src/core/native-messages.ts");
 const { stores } = await import("../src/server/stores.ts");
 const { deliverJobResult, setTurnRunner, setStorySteers } = await import("../src/server/jobs.ts");
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -99,4 +99,22 @@ test("a story's note wakes the tutor through the wake pipeline, once", async () 
 	assert.equal(stores.chatStore.getChat(chat.id)!.messages.at(-1)!.id, steer.id);
 	await deliverJobResult(steer);
 	assert.equal(wakes, 1); // the saved note is not sent again
+});
+
+test("a story that started is the last thing the tutor does in its turn", async () => {
+	const call = fauxAssistantMessage([fauxToolCall("story", input, { id: "s1" })], { stopReason: "toolUse" });
+	for (const create of [(o: any) => createTeacherAgent(undefined, o), (o: any) => createProberAgent({} as any, o)]) {
+		const faux = createFauxCore({});
+		faux.setResponses([call, fauxAssistantMessage([fauxText("One more reply.")])]);
+		const agent = create({
+			exerciseBoard: true,
+			chatId: "chat_x",
+			engine: { model: faux.getModel(), streamFn: faux.streamSimple },
+			stories: { ready: () => true, start: () => "story_x" },
+		});
+		await agent.prompt("Explain it as a story.");
+		assert.equal(faux.state.callCount, 1);
+		// And the client does not ask the tutor to go on.
+		assert.equal(needsContinuation(agent.state.messages as any), false);
+	}
 });

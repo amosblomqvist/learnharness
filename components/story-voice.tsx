@@ -36,7 +36,7 @@ export function useStoryVoice() {
 	return { status, failed, act: (action: StoryVoiceAction["action"]) => void read(action) };
 }
 
-function Controls({ voice }: { voice: ReturnType<typeof useStoryVoice> }) {
+function Controls({ voice, card }: { voice: ReturnType<typeof useStoryVoice>; card?: boolean }) {
 	const { status, act } = voice;
 	if (!status) return null;
 	switch (status.status) {
@@ -59,8 +59,9 @@ function Controls({ voice }: { voice: ReturnType<typeof useStoryVoice> }) {
 				</Button>
 			);
 		case "ready":
-			return (
-				<Button type="button" size="xs" variant="ghost" className="cursor-pointer" onClick={() => act("remove")}>
+			// Keyed, so the focus of the Cancel button it replaces does not land on it. The chat's card has none.
+			return card ? null : (
+				<Button key="remove" type="button" size="xs" variant="ghost" className="cursor-pointer" onClick={() => act("remove")}>
 					Remove
 				</Button>
 			);
@@ -201,12 +202,12 @@ export function StoryNeedsVoiceCard() {
 	return (
 		<div className="flex flex-wrap items-center gap-3 rounded-lg border bg-card px-4 py-3 text-sm" data-testid="story-needs-voice">
 			<div className="min-w-0 flex-1">
-				<strong className="font-medium">Stories need a voice</strong>
+				<strong className="font-medium">{voice.status?.status === "ready" ? "Story voice" : "Stories need a voice"}</strong>
 				<p className="text-xs text-muted-foreground">
 					<Detail voice={voice} card />
 				</p>
 			</div>
-			<Controls voice={voice} />
+			<Controls voice={voice} card />
 		</div>
 	);
 }

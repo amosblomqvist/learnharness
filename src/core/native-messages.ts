@@ -34,7 +34,7 @@
  */
 
 import type { ExerciseSnapshot } from "./exercise-board.ts";
-import type { StoryContext } from "./story.ts";
+import type { StoryContext, StoryToolDetails } from "./story.ts";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, ImageContent, Message, TextContent, ToolResultMessage, UserMessage } from "@earendil-works/pi-ai";
 import type { PluginSubmissionImages, PluginSubmissionOccurrence } from "./plugin-submissions.ts";
@@ -1063,6 +1063,11 @@ function isDismissedResult(m: LhMessage): boolean {
 	return details?.dismissed === true || readPluginQuestionCancellation((m as ToolResultMessage).details) !== null;
 }
 
+/** A started story ended that turn on purpose: the learner watches, and its outcome wakes the tutor. */
+function isStartedStory(m: ToolResultMessage): boolean {
+	return m.toolName === "story" && typeof (m.details as Partial<StoryToolDetails> | null)?.storyId === "string";
+}
+
 /** The dismissal pause (owner design 2026-10-03, "A2"): the record ends
  *  in user dismissal — the session waits for the USER. While paused,
  *  nothing auto-wakes: the continuation fold demands nothing (below) and
@@ -1228,7 +1233,7 @@ export function needsContinuation(record: readonly LhMessage[]): boolean {
 						!!pluginProblemForCall(messages, { messageId: owner.id, contentIndex, toolCallId: call.id, toolName: call.name }),
 				)),
 	);
-	if (posedProblem) return false;
+	if (posedProblem || results.some(isStartedStory)) return false;
 	const answered = new Set(results.map((m) => m.toolCallId));
 	const calls = (content as Array<{ type?: string; id?: string; name?: string }>).filter(
 		(b) => b.type === "toolCall" && typeof b.id === "string",
