@@ -40,10 +40,10 @@ export function TranscriptNote({ align = "left", children, className, testId }: 
 }
 
 /** The same animated label fits a transcript notice or a thinking disclosure. */
-export function TranscriptWorkingLabel({ label }: { label: string }) {
+export function TranscriptWorkingLabel({ label, text = `${label.toUpperCase()}…` }: { label: string; text?: string }) {
 	return <>
 		<BrailleSpinner label={label} />
-		<Shimmer as="span" duration={1}>{`${label.toUpperCase()}…`}</Shimmer>
+		<Shimmer as="span" duration={1}>{text}</Shimmer>
 	</>;
 }
 

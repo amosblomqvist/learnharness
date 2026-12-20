@@ -157,7 +157,7 @@ export const ReasoningTrigger = memo(
           <>
             {/* A finished row has just text and a chevron, pairing with
                 the learner's "Your thinking" heading. */}
-            {isStreaming ? <TranscriptWorkingLabel label="Thinking" /> : <span>AGENT’S THINKING</span>}
+            {isStreaming ? <TranscriptWorkingLabel label="Thinking" text="Thinking..." /> : <span>AGENT’S THINKING</span>}
             <TranscriptChevron />
           </>
         )}

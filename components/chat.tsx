@@ -2076,9 +2076,9 @@ export function Chat({
 	const transcriptTail: TranscriptEntry[] = [];
 	if (messages.length === 0 && !busy) transcriptTail.push({ key: "empty", kind: "block", node: <ConversationEmptyState
 		title="New session" description="The teacher will open by probing what you already know." /> });
-	// Keep the spacing of reasoning from submit through the first token;
-	// the cue may disappear without leaving a row, so it cannot commit a rule.
-	if (compacting) transcriptTail.push({ key: "compacting", kind: "transient", node: <TranscriptWorkingNote label="Compacting context" /> });
+	// These cues use the spacing of reasoning but may disappear without
+	// leaving a row, so neither can commit a rule.
+	if (compacting) transcriptTail.push({ key: "compacting", kind: "work", provisional: true, node: <TranscriptWorkingNote label="Compacting context" /> });
 	if (status === "submitted" || turnInFlight) transcriptTail.push({ key: "working", kind: "work", provisional: true, node: <PendingTurnIndicator evaluating={evaluating} /> });
 	if (openingError) transcriptTail.push({ key: "opening-error", kind: "block", node: <p role="alert" className="text-sm text-destructive">{openingError}</p> });
 	if (error) transcriptTail.push({ key: "error", kind: "block", node: (
