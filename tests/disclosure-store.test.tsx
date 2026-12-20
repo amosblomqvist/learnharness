@@ -204,6 +204,27 @@ describe("keyboard toggles and setting changes", () => {
 			await view.unmount();
 		}
 	});
+
+	it("collapsing a stuck agent-thinking toggle jumps back to the block's top first", async () => {
+		for (const stuck of [false, true]) {
+			const calls: string[] = [];
+			const view = await mount({ agentThinking: true },
+				<Reasoning><ReasoningTrigger data-testid="r" stopScroll={() => calls.push("stopScroll")} /><ReasoningContent>long thought</ReasoningContent></Reasoning>);
+			const trigger = view.host.querySelector<HTMLButtonElement>('[data-testid="r"]')!;
+			const block = trigger.parentElement!;
+			const top = (y: number) => () => ({ top: y }) as DOMRect;
+			block.getBoundingClientRect = top(stuck ? -800 : 40);
+			trigger.getBoundingClientRect = top(40);
+			block.scrollIntoView = (options) => calls.push(`scrollIntoView ${JSON.stringify(options)}, open=${trigger.getAttribute("aria-expanded")}`);
+			try {
+				await act(async () => trigger.click());
+				assert.equal(trigger.getAttribute("aria-expanded"), "false");
+				assert.deepEqual(calls, stuck ? ["stopScroll", 'scrollIntoView {"block":"start"}, open=true'] : [], `stuck=${stuck}`);
+			} finally {
+				await view.unmount();
+			}
+		}
+	});
 });
 
 describe("agent thinking after its stream ends", () => {
