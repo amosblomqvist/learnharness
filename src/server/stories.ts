@@ -174,7 +174,7 @@ export function createStoryService(deps: StoryDeps) {
 			if (lost > 0 && !signal.aborted) {
 				const again = tmp("wav");
 				try {
-					const second = await voice.speak(spokenTokens(spoken.words), again, signal);
+					const second = await voice.speak(spokenTokens(spoken.words), again, signal, true);
 					if (droppedWords(second.words) < lost) {
 						fs.rmSync(file, { force: true });
 						[heard, file] = [second, again];
@@ -468,8 +468,13 @@ export function createStoryService(deps: StoryDeps) {
 
 	function delivered(steer: LhMarkerMessage): void {
 		const id = (steer.details as { storyId?: string } | undefined)?.storyId;
-		const meta = id && store.read(id);
-		if (meta && meta.delivery?.status === "pending") store.update(meta.id, { delivery: { ...meta.delivery, status: "delivered" } });
+		const l = id ? live.get(id) : undefined;
+		const meta = l?.meta ?? (id && store.read(id));
+		if (!meta || meta.delivery?.status !== "pending") return;
+		const patch = { delivery: { ...meta.delivery, status: "delivered" as const } };
+		// A story that is still winding down writes its own copy again, so that copy has to know too.
+		if (l) persist(l, patch);
+		else store.update(meta.id, patch);
 	}
 
 	return {

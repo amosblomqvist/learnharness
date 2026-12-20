@@ -26,8 +26,9 @@ export interface SpokenScene {
 	words: WordTime[] | null;
 }
 export interface Voice {
-	/** Speaks the words into `file` (WAV). Rejects when aborted before the helper took it. */
-	speak(words: string[], file: string, signal?: AbortSignal): Promise<SpokenScene>;
+	/** Speaks the words into `file` (WAV). Rejects when aborted before the helper took it.
+	 *  `first` goes ahead of everything that waits: a scene spoken again is the one the learner needs next. */
+	speak(words: string[], file: string, signal?: AbortSignal, first?: boolean): Promise<SpokenScene>;
 	close(): void;
 }
 
@@ -119,21 +120,21 @@ export function createVoice(options: VoiceOptions): Voice {
 		current = job;
 		proc.stdin.write(JSON.stringify(job.line) + "\n");
 	};
-	const ask = async (line: object, signal?: AbortSignal): Promise<Record<string, any>> => {
+	const ask = async (line: object, signal?: AbortSignal, first?: boolean): Promise<Record<string, any>> => {
 		if (signal?.aborted) throw new Error("stopped");
 		if (!proc) start();
 		await ready;
 		return new Promise((done, fail) => {
-			waiting.push({ line, done, fail, signal });
+			waiting[first ? "unshift" : "push"]({ line, done, fail, signal });
 			next();
 		});
 	};
 
 	process.once("exit", () => proc?.kill());
 	return {
-		async speak(words, file, signal) {
+		async speak(words, file, signal, first) {
 			const id = String(++count);
-			const reply = await ask({ id, words, file }, signal);
+			const reply = await ask({ id, words, file }, signal, first);
 			if (reply.error) throw new Error(String(reply.error));
 			return { seconds: Number(reply.seconds), words: Array.isArray(reply.words) ? (reply.words as WordTime[]) : null };
 		},

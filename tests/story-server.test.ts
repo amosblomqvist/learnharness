@@ -290,8 +290,11 @@ test("closing a story while it is made stops it and wakes the tutor once, with t
 	assert.deepEqual(service.outcome(id, { outcome: "closed", scene: 0 }), { status: 200, recorded: true });
 	assert.equal(aborted, true);
 	assert.deepEqual(service.outcome(id, { outcome: "finished", scene: 1 }), { status: 200, recorded: false });
+	// Told while the writer winds down: what is saved last still says so.
+	service.delivered(delivered[0]);
 	gate();
 	await service.settled(id);
+	assert.deepEqual(service.pendingSteers(chat.id), []);
 	const s = service.get(id)!;
 	assert.equal(s.status, "stopped");
 	assert.equal(s.outcome, "closed");
