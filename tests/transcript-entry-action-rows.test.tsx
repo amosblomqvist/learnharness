@@ -8,6 +8,8 @@ import { Chat } from "../components/chat.tsx";
 import { SessionModel } from "../components/session-core.ts";
 import { transcriptEntryIdentity } from "../components/transcript-entry-identity.ts";
 import { readTranscriptEntryText } from "../components/transcript-entry-text.ts";
+import { compactionCutIndex, KEEP_RECENT_TOKENS, newCompactionMarker } from "../src/core/compaction.ts";
+import { buildSubagentSteer } from "../src/core/contracts/jobs.ts";
 import { projectView } from "../src/core/view.ts";
 import type { ToolCall } from "@earendil-works/pi-ai";
 import type { LhMessage } from "../src/core/native-messages.ts";
@@ -70,6 +72,152 @@ test("live token updates retain their occurrence, but adoption and same-ID repla
 	assert.notEqual(saved[0], live[0]);
 	model.setMessages([assistant("wire-id", [text("One more token, settled")])]);
 	assert.deepEqual(track(), saved);
+});
+
+test("a matching saved assistant keeps its React keys, but not its live action target", () => {
+	const learner: LhMessage = { id: "learner", role: "user", timestamp: 1, content: "Why?" };
+	const model = new SessionModel({ chatId: "one", initialMessages: [learner] });
+	const live = assistant("wire-id", [{ type: "thinking", thinking: "A thought." }]);
+	const keys = () => {
+		const state = model.getState();
+		const identity = transcriptEntryIdentity(state.canonicalMessages);
+		const message = state.messages.find(view => view.role === "assistant")!;
+		const thought = message.parts.find(part => part.type === "reasoning")!;
+		return { group: identity.group(message, 1), part: identity.part(thought), action: identity.entry(thought, "reasoning") };
+	};
+	model.applyWireEvent({ type: "message_start", message: live });
+	model.applyWireEvent({ type: "message_end", message: live });
+	const pending = keys();
+	const saved = { ...live, id: "server-id" };
+	model.setMessages(structuredClone([learner, saved]));
+	const settled = keys();
+	assert.equal(settled.group, pending.group);
+	assert.equal(settled.part, pending.part);
+	assert.notEqual(settled.action, pending.action);
+	model.adoptRecord(structuredClone([learner, saved]));
+	assert.deepEqual(keys(), settled, "an append-only refresh cannot remount the settled row");
+	model.setMessages(structuredClone([learner, saved]));
+	assert.deepEqual(keys(), settled, "another canonical snapshot cannot remount the settled row");
+});
+
+test("a different persisted assistant step does not inherit the live React keys", () => {
+	const model = new SessionModel({ chatId: "one", initialMessages: [] });
+	const live = assistant("wire-id", [{ type: "thinking", thinking: "An abandoned thought." }]);
+	const keys = () => {
+		const state = model.getState();
+		const identity = transcriptEntryIdentity(state.canonicalMessages);
+		const message = state.messages[0]!;
+		return [identity.group(message, 0), identity.part(message.parts.find(part => part.type === "reasoning")!)];
+	};
+	model.applyWireEvent({ type: "message_start", message: live });
+	model.applyWireEvent({ type: "message_end", message: live });
+	const pending = keys();
+	model.setMessages([assistant("server-id", [{ type: "thinking", thinking: "A different thought." }])]);
+	const saved = keys();
+	assert.notEqual(saved[0], pending[0]);
+	assert.notEqual(saved[1], pending[1]);
+});
+
+function projectedMounts(model: SessionModel) {
+	const { canonicalMessages, messages } = model.getState();
+	const identity = transcriptEntryIdentity(canonicalMessages);
+	return messages.map((view, index) => ({
+		role: view.role, group: identity.group(view, index),
+		thoughts: view.parts.filter(part => part.type === "reasoning").map(part => identity.part(part)),
+	}));
+}
+
+const mountLearner: LhMessage = { id: "learner", role: "user", timestamp: 1, content: "Why?" };
+const thoughtStep = (id: string, thinking = "A live thought.") => assistant(id, [{ type: "thinking", thinking }]);
+function emitCompleted(model: SessionModel, message: Assistant) {
+	model.applyWireEvent({ type: "message_start", message });
+	model.applyWireEvent({ type: "message_end", message });
+}
+
+function adoptedThought() {
+	const model = new SessionModel({ chatId: "one", initialMessages: [mountLearner] });
+	const live = thoughtStep("wire");
+	emitCompleted(model, live);
+	const pending = projectedMounts(model).at(-1)!;
+	const saved = { ...live, id: "saved" };
+	model.setMessages([mountLearner, saved]);
+	assert.deepEqual(projectedMounts(model).at(-1), pending, "the fixture adopted the live mount");
+	return { model, saved, pending };
+}
+
+test("a compaction cut at an adopted assistant gets its own React group key", () => {
+	const { model, saved, pending } = adoptedThought();
+	const cut = newCompactionMarker("Summary", { firstKeptMessageId: saved.id, tokensBefore: 100_000, at: "fixture" });
+	model.adoptRecord([mountLearner, saved, cut]);
+	const projected = projectedMounts(model);
+	assert.deepEqual(projected.map(view => view.role), ["user", "user", "assistant", "user"]);
+	assert.equal(new Set(projected.map(view => view.group)).size, projected.length, "the cut must not claim the assistant's group key");
+	assert.deepEqual(projected[2], pending, "the assistant retains its original mount");
+});
+
+test("a playable demo at the real compaction cut keeps its own live-to-saved group key", () => {
+	const demo = buildSubagentSteer({ kind: "demo", id: "demo", toolCallId: "make-demo" }, {
+		title: "Example demo", html: "<!doctype html><p>Example</p>", tested: true,
+	});
+	// The tail is just under the production keep budget; the model-visible
+	// demo return crosses it and is a valid cut candidate in its own right.
+	const reply = assistant("reply", [text("word".repeat(KEEP_RECENT_TOKENS - 1))]);
+	const history = [mountLearner, demo, reply];
+	const cutIndex = compactionCutIndex(history);
+	assert.equal(history[cutIndex]?.id, demo.id);
+	const cut = newCompactionMarker("Summary", { firstKeptMessageId: history[cutIndex]!.id, tokensBefore: 150_001, at: "fixture" });
+	const model = new SessionModel({ chatId: "one", initialMessages: [mountLearner] });
+	model.applyWireEvent({ type: "message_start", message: demo });
+	const live = projectedMounts(model).at(-1)!;
+	assert.equal(live.group, JSON.stringify(["demo", demo.id]));
+	model.setMessages([...history, cut]);
+	const projected = projectedMounts(model);
+	assert.deepEqual(projected.map(view => view.role), ["user", "user", "user", "assistant", "user"]);
+	assert.equal(new Set(projected.map(view => view.group)).size, projected.length, "the cut must not claim the demo's React key");
+	assert.deepEqual(projected[2], live, "a real demo keeps its mount across stream and record");
+});
+
+test("a same-ID rewritten prefix cannot adopt a new live mount", () => {
+	const model = new SessionModel({ chatId: "one", initialMessages: [mountLearner] });
+	const live = thoughtStep("wire");
+	emitCompleted(model, live);
+	const pending = projectedMounts(model).at(-1)!;
+	model.setMessages([{ ...mountLearner, content: "A different question." }, { ...live, id: "saved" }]);
+	const saved = projectedMounts(model).at(-1)!;
+	assert.notEqual(saved.group, pending.group);
+	assert.notDeepEqual(saved.thoughts, pending.thoughts);
+});
+
+for (const refresh of ["adoptRecord", "setMessages"] as const) test(`${refresh}: a rewritten saved assistant cannot inherit its old mount`, () => {
+	const { model, saved, pending } = adoptedThought();
+	model[refresh]([mountLearner, thoughtStep(saved.id, "A replacement thought.")]);
+	const replacement = projectedMounts(model).at(-1)!;
+	assert.notEqual(replacement.group, pending.group);
+	assert.notDeepEqual(replacement.thoughts, pending.thoughts);
+});
+
+test("duplicate wire IDs cannot prove which completed assistant occurrences were saved", () => {
+	const model = new SessionModel({ chatId: "one", initialMessages: [mountLearner] });
+	emitCompleted(model, thoughtStep("repeat"));
+	emitCompleted(model, thoughtStep("repeat"));
+	const pending = projectedMounts(model).at(-1)!;
+	assert.equal(pending.thoughts.length, 2);
+	model.setMessages([mountLearner, thoughtStep("first"), thoughtStep("second")]);
+	const saved = projectedMounts(model).at(-1)!;
+	assert.notEqual(saved.group, pending.group);
+	assert.notDeepEqual(saved.thoughts, pending.thoughts);
+});
+
+test("an unfinished live assistant makes the whole suffix unverified", () => {
+	const model = new SessionModel({ chatId: "one", initialMessages: [mountLearner] });
+	const first = thoughtStep("first", "A completed thought.");
+	emitCompleted(model, first);
+	model.applyWireEvent({ type: "message_start", message: thoughtStep("unfinished") });
+	const pending = projectedMounts(model).at(-1)!;
+	model.setMessages([mountLearner, { ...first, id: "saved" }]);
+	const saved = projectedMounts(model).at(-1)!;
+	assert.notEqual(saved.group, pending.group);
+	assert.notEqual(saved.thoughts[0], pending.thoughts[0]);
 });
 
 test("text capture reads visible host text only, not attributes, hidden disclosures or embedded renderers", () => {

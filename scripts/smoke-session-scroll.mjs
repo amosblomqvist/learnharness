@@ -16,6 +16,7 @@ import { checkNarrowComposer } from "./lib/narrow-composer-smoke.mjs";
 const loopback = "127.0.0.1";
 const model = "scroll-fixture";
 const firstToken = "Scripted continuation from the scroll fixture.";
+const thoughtToken = "Consider how the example fits.";
 const columnSelector = "[data-session-find-root]";
 const spacerSelector = '[data-testid="dock-spacer"]';
 const composerButton = label => `[data-testid="composer"] button[aria-label="${label}"]`;
@@ -29,7 +30,7 @@ const quiz = assistant("quiz", [{ type: "toolCall", id: "q1", name: "quiz", argu
 	question: "Which part of the example makes sense?", options: [{ label: "Yes", value: "yes" }, { label: "No", value: "no" }], correctAnswer: "yes", explanation: "Yes is correct.",
 } }], "toolUse");
 
-function loopbackProvider(waitForStart, waitForFinish) {
+function loopbackProvider(waitForStart, waitForFinish, withReasoning) {
 	return createServer(async (req, res) => {
 		if (req.method === "GET" && req.url === "/v1/models") {
 			res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ object: "list", data: [{ id: model }] }));
@@ -48,7 +49,10 @@ function loopbackProvider(waitForStart, waitForFinish) {
 			const event = (delta, finish_reason = null) => `data: ${JSON.stringify({ id: "chatcmpl-scroll", object: "chat.completion.chunk", created: 1, model,
 				choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
 			res.write(event({ role: "assistant" }));
-			await delay(900); // Leave time to distinguish the submit from streamed growth.
+			if (withReasoning()) {
+				res.write(event({ reasoning_content: thoughtToken }));
+				await finish; // Open the live row before any prose or settlement.
+			} else await delay(900); // Leave time to distinguish the submit from streamed growth.
 			res.write(event({ content: firstToken }));
 			await finish; // Keep stream settlement separate from submit and first paint.
 			res.end(event({}, "stop") + "data: [DONE]\n\n");
@@ -181,7 +185,8 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 	const childEnv = { PATH: process.env.PATH, HOME: home, TMPDIR: path.join(home, "tmp"), npm_config_cache: path.join(home, "npm"),
 		LH_DATA_DIR: data, LH_AUTH_FILE: auth, LH_IGNORE_ENV_KEYS: "1", NEXT_TELEMETRY_DISABLED: "1" };
 	let replyStart, replyDone;
-	const provider = loopbackProvider(() => replyStart?.promise, () => replyDone.promise);
+	let withReasoning = false;
+	const provider = loopbackProvider(() => replyStart?.promise, () => replyDone.promise, () => withReasoning);
 	let browser, server, serverOutput = "";
 	try {
 		const reservation = createServer();
@@ -383,6 +388,52 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				}
 			});
 		}
+		await t.test("an open Thinking row keeps focus through a saved reply and stays open", async () => {
+			const id = "chat_thinking_settle";
+			const at = new Date().toISOString();
+			const messages = [user("before", "Try an example."), reply("prior", 1)];
+			await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Thinking settlement", createdAt: at, updatedAt: at, messages }));
+			const page = await browser.newPage();
+			replyStart = undefined;
+			replyDone = Promise.withResolvers();
+			withReasoning = true;
+			const trigger = `${columnSelector} [data-slot="collapsible-trigger"]`;
+			try {
+				await page.setRequestInterception(true);
+				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+				const [response] = await Promise.all([
+					page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }),
+					page.waitForResponse(`${base}/api/chats/${id}?view=stats`),
+				]);
+				assert.equal(response?.status(), 200);
+				await page.focus(inputSelector("composer"));
+				await page.keyboard.type("Explain the example.");
+				await page.keyboard.press("Enter");
+				await page.waitForSelector(`${trigger} [aria-label="Thinking"]`, { visible: true });
+				await page.focus(trigger);
+				await page.keyboard.press("Space");
+				const original = await page.waitForSelector(`${trigger}[aria-expanded="true"]`);
+				assert.ok(original);
+				await page.waitForFunction((selector, text) => document.querySelector(selector)?.textContent.includes(text), {}, columnSelector, thoughtToken);
+				const record = page.waitForResponse(`${base}/api/chats/${id}`);
+				replyDone.resolve();
+				const { messages: saved } = await (await record).json();
+				const savedStep = saved.find(step => step.role === "assistant" && step.content.some(part => part.thinking === thoughtToken));
+				assert.ok(savedStep?.id, "the server persisted the streamed thought");
+				await page.waitForFunction(id => document.getElementById(`message-${id}`), {}, savedStep.id);
+				await page.waitForSelector(composerButton("Send"));
+				await delay(1200); // Past the former one-second auto-close.
+				assert.deepEqual(await page.evaluate((node, selector) => ({
+					same: node === document.querySelector(selector), open: node.getAttribute("aria-expanded"), focused: node === document.activeElement,
+				}), original, trigger), { same: true, open: "true", focused: true });
+				await page.keyboard.press("Space");
+				await page.waitForSelector(`${trigger}[aria-expanded="false"]`);
+			} finally {
+				replyDone.resolve();
+				withReasoning = false;
+				await page.close();
+			}
+		});
 		await t.test("reading size scales transcript gaps without moving side actions off their entries", async child => {
 			const id = "chat_transcript_rhythm";
 			const step = (id, names) => [assistant(id, names.map(name => ({ type: "toolCall", id: `c_call_${name}`, name, arguments: {} })), "toolUse"),
@@ -727,6 +778,53 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await page.$eval(speaker, node => node.remove());
 				await expectFocus(copy);
 			} finally { await page.close(); }
+		});
+		await t.test("a compacted chat keeps separate React keys for its cut and demo", async child => {
+			const id = "chat_compacted_demo";
+			const at = new Date().toISOString();
+			const demo = { id: "steer_cut_demo", role: "custom", customType: "subagent-steer", display: true, timestamp: 2,
+				content: "The demo is ready.", details: { jobId: "cut_demo", kind: "demo", toolCallId: "demo", result: {
+					title: "Compacted demo", html: "<!doctype html><p>Demo fixture</p>", tested: true,
+				} } };
+			const cut = { id: "summary", role: "custom", customType: "compaction", display: true, timestamp: 4, content: "Summary.",
+				details: { firstKeptMessageId: demo.id, tokensBefore: 150_001, at } };
+			const messages = [user("before", "Try an example."), demo, reply("settled", 1), cut];
+			await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Compacted demo", createdAt: at, updatedAt: at, messages }));
+			const page = await browser.newPage();
+			const warnings = [];
+			page.on("console", message => {
+				if (/same key|duplicate key/i.test(message.text())) warnings.push(message.text());
+			});
+			try {
+				await page.setViewport({ width: 1360, height: 900 });
+				await page.setRequestInterception(true);
+				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+				const [response] = await Promise.all([
+					page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }),
+					page.waitForResponse(`${base}/api/chats/${id}?view=stats`),
+				]);
+				assert.equal(response?.status(), 200);
+				const fonts = await page.evaluate(async () => {
+					const root = getComputedStyle(document.documentElement);
+					return Promise.all(["--font-jetbrains", "--font-sans3"].map(async property => {
+						const [family] = root.getPropertyValue(property).trim().split(",");
+						return family && (await document.fonts.load(`16px ${family}`)).some(face => face.status === "loaded") ? family : null;
+					}));
+				});
+				assert.ok(fonts.every(Boolean), `expected both real app fonts: ${JSON.stringify(fonts)}`);
+				child.diagnostic(`Loaded app fonts: ${fonts.join(", ")}`);
+				const opener = '[data-testid="demo-preview"][aria-label="Open Compacted demo in right panel"]:not([disabled])';
+				const divider = '[data-testid="compaction-cut-divider"]';
+				await page.waitForSelector(opener, { visible: true });
+				await page.waitForSelector(divider, { visible: true });
+				assert.ok(await page.evaluate((divider, opener) => document.querySelector(divider).compareDocumentPosition(document.querySelector(opener)) & Node.DOCUMENT_POSITION_FOLLOWING, divider, opener));
+				await page.click(opener);
+				await page.waitForSelector('[data-right-panel] [data-testid="demo-iframe"][title="Compacted demo"]', { visible: true });
+				assert.equal((await page.$$(divider)).length, 1);
+				assert.deepEqual(warnings, [], "neither hydration nor opening the demo emits a duplicate key warning");
+			} finally {
+				await page.close();
+			}
 		});
 		await t.test("Thinking after a failed Research brief uses the full card gap", async child => {
 			const at = new Date().toISOString();
