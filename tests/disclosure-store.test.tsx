@@ -28,6 +28,11 @@ const quizAnswer = (explanation: string) => ({
 	correct: true, explanation, dontKnow: false, answeredAt: "2026-11-16T00:00:00.000Z",
 }) as QuestionAnswerData;
 
+const freeRecallAnswer = (tool: "recall" | "explain") => ({
+	kind: "explain", tool, questionText: "What makes an orbit stable?", text: "My explanation.",
+	answers: [], committed: "The **reference** answer.", dontKnow: false, answeredAt: "2026-11-16T00:00:00.000Z",
+}) satisfies QuestionAnswerData;
+
 function ssr(expandByDefault: ExpandByDefault, node: React.ReactNode) {
 	return renderToStaticMarkup(
 		<AppearanceProvider initialAppearance={expandByDefault && { expandByDefault }} initialTheme={DEFAULT_THEME}>{node}</AppearanceProvider>,
@@ -85,6 +90,20 @@ describe("blocks start at their Start expanded setting", () => {
 		}
 	});
 
+	it("recall and explain: Answer follows the Why explanations setting", () => {
+		for (const tool of ["recall", "explain"] as const) {
+			for (const [setting, open] of [[undefined, false], [{ why: false }, false], [{ why: true }, true]] as const) {
+				const html = ssr(setting, <AnsweredCard answer={freeRecallAnswer(tool)} />);
+				const trigger = parseHTML(html).document.querySelector('[data-testid="tucked-answer"] > button');
+				assert.equal(trigger?.textContent, open ? "Hide answer" : "Answer");
+				assert.equal(trigger?.getAttribute("aria-expanded"), String(open));
+				assert.equal(/<strong[^>]*>reference<\/strong>/.test(html), open, "the committed answer renders Markdown only when open");
+				assert.ok(html.includes("My explanation."), "the learner's answer stays visible");
+				assert.doesNotMatch(html, /The answer:|Why:/);
+			}
+		}
+	});
+
 	it("agent thinking: factory collapsed, open when the setting says so", () => {
 		for (const [setting, open] of [[undefined, false], [{ agentThinking: false }, false], [{ agentThinking: true }, true]] as const) {
 			const html = ssr(setting, <Reasoning><ReasoningTrigger /><ReasoningContent>The agent weighs it.</ReasoningContent></Reasoning>);
@@ -128,24 +147,34 @@ describe("keyboard toggles and setting changes", () => {
 		}
 	});
 
-	it("Toggle all Why opens every card; each card's own Why button still works", async () => {
-		const cards = (count: number) => Array.from({ length: count }, (_, i) => <AnsweredCard key={i} answer={quizAnswer(`Reason ${i}.`)} />);
-		const view = await mount({ why: false }, cards(2));
-		const shown = () => [...view.host.querySelectorAll('[data-testid="tucked-explanation"]')].map((card) => card.textContent?.includes("Why: ") ?? false);
-		const click = (i: number) => act(async () => view.host.querySelectorAll<HTMLButtonElement>('[data-testid="tucked-explanation"] > button')[i]!.click());
+	it("Toggle all Why sets Why and Answer together; a click still changes just one", async () => {
+		const cards = (late = false) => <>
+			<AnsweredCard answer={quizAnswer("A quiz explanation.")} />
+			<AnsweredCard answer={freeRecallAnswer("recall")} />
+			<AnsweredCard answer={freeRecallAnswer("explain")} />
+			{late && <AnsweredCard answer={freeRecallAnswer("recall")} />}
+		</>;
+		const view = await mount({ why: false }, cards());
+		const triggers = () => [...view.host.querySelectorAll<HTMLButtonElement>(':is([data-testid="tucked-explanation"], [data-testid="tucked-answer"]) > button')];
+		const shown = () => triggers().map(button => button.getAttribute("aria-expanded") === "true");
+		const click = (i: number) => act(async () => triggers()[i]!.click());
 		try {
-			assert.deepEqual(shown(), [false, false]);
+			assert.deepEqual(shown(), [false, false, false]);
 			await click(1);
-			assert.deepEqual(shown(), [false, true]);
+			assert.deepEqual(shown(), [false, true, false]);
 			await keyboardToggle("why");
-			assert.deepEqual(shown(), [true, true]);
+			assert.deepEqual(shown(), [true, true, true]);
 			await click(0);
-			assert.deepEqual(shown(), [false, true]);
+			assert.deepEqual(shown(), [false, true, true]);
 			await keyboardToggle("why");
-			assert.deepEqual(shown(), [false, false]);
+			assert.deepEqual(shown(), [false, false, false]);
 			await keyboardToggle("why");
-			await view.render(cards(3));
-			assert.deepEqual(shown(), [true, true, true], "a late card honors the keyboard set");
+			await view.render(cards(true));
+			assert.deepEqual(shown(), [true, true, true, true], "a late Answer honors the keyboard set");
+			await keyboardToggle("why");
+			assert.deepEqual(shown(), [false, false, false, false]);
+			await setExpandByDefault({ why: true });
+			assert.deepEqual(shown(), [true, true, true, true], "the Why explanations setting overrides the keyboard set for both");
 		} finally {
 			await view.unmount();
 		}

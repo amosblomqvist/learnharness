@@ -5,8 +5,8 @@
  * the bottom region may widen beyond the default composer width:
  *
  * - STACKED (every native question): the card is the larger of the default
- *   width and its widest content that cannot wrap (code lines, display math,
- *   long words), capped at the transcript width.
+ *   width and its widest content that cannot or should not wrap (code,
+ *   math, long words), capped at the transcript width.
  * - TWO COLUMNS (questions with options only): question on the left,
  *   options + confidence on the right, "Your thinking" full width below.
  *   Trigger: at the default stacked width the question part is at least as
@@ -196,21 +196,20 @@ export function rootRem(doc: Document | undefined = typeof document === "undefin
 }
 
 /** The question card's geometry at a root font size (px): the dock
- *  container's width (46rem), its horizontal chrome (px-4 padding + the
+ *  container's width (46rem), its horizontal chrome (dock padding + the
  *  shell's 1px borders), the card's default inner width (the container less
  *  that) and the column floor (owner: half the default card, 23rem). */
-export function questionCardGeometry(rem = 16) {
-	const chrome = 2 * rem + 2;
+export function questionCardGeometry(rem = 16, dockPadding = 2 * rem) {
+	const chrome = dockPadding + 2;
 	return { container: 46 * rem, chrome, base: 46 * rem - chrome, floor: 23 * rem };
 }
 
-/** The widest the dock container may grow (px): the Transcript width
- *  setting (rem; null = Full) or, at Full, the bottom block less 1rem — the
- *  transcript's px-6 and the dock's px-4 differ by 0.5rem per side, so the
- *  card's shell then lines up with the transcript's text. */
+/** Cap adaptive widening by the selected transcript width and by the
+ *  bottom block less 1rem. These limits never shrink the base dock: when
+ *  the block is narrow, the base already fills it. */
 export function dockContainerMax(blockWidth: number, rem: number, transcriptMaxWidth: number | null): number {
 	const cap = transcriptMaxWidth === null ? Infinity : transcriptMaxWidth * rem;
-	return Math.min(cap, blockWidth - rem);
+	return Math.max(Math.min(46 * rem, blockWidth), Math.min(cap, blockWidth - rem));
 }
 
 /** Everything a solved layout's measurements depend on besides content and
@@ -368,18 +367,23 @@ export function createQuestionProbe(parts: QuestionParts, host: HTMLElement = pa
 		}
 		return over;
 	};
-	/** The narrowest width (≥ start) at which nothing overflows. Overflow
-	 *  that does not shrink when widened is not width-dependent; ignore it.
-	 *  Any overflow counts — even under a pixel it shows a scrollbar — and
-	 *  the result carries 1px of slack: scrollWidth/clientWidth are rounded
-	 *  integers, the content's real width is fractional (more so at 2x). */
+	/** The narrowest width (≥ start) at which nothing overflows. Keep inline
+	 *  code and math unwrapped just for this scan so the card still prefers
+	 *  to widen before wrapping. Heights must use the live wrapping policy.
+	 *  Ignore overflow that does not shrink when widened. Allow 1px of slack
+	 *  because scrollWidth/clientWidth round fractional widths. */
 	const unbreakable = (box: HTMLElement, start: number) => {
-		const o1 = overflowAt(box, start);
-		if (o1 <= 0) return start;
-		const w2 = Math.ceil(start + o1) + 1;
-		const o2 = overflowAt(box, w2);
-		if (o2 <= 0) return w2;
-		return o2 < o1 ? Math.ceil(w2 + o2) + 1 : start;
+		box.dataset.questionMeasureUnwrapped = "";
+		try {
+			const o1 = overflowAt(box, start);
+			if (o1 <= 0) return start;
+			const w2 = Math.ceil(start + o1) + 1;
+			const o2 = overflowAt(box, w2);
+			if (o2 <= 0) return w2;
+			return o2 < o1 ? Math.ceil(w2 + o2) + 1 : start;
+		} finally {
+			delete box.dataset.questionMeasureUnwrapped;
+		}
 	};
 	/** Natural width of diagrams and images, plus the column's own
 	 *  horizontal padding/border. Read from the LIVE part (clones of images
