@@ -77,6 +77,7 @@ import { resolveConversationSpec } from "../core/settings-resolution.ts";
 import { connectionBackgroundAllowed, isSubscriptionProvider, onSubscriptionChange } from "../agent/subscription-connections.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 import { parkedDismissalGeneration } from "./dismissal-park.ts";
+import { turnRequiresForeground } from "./turn-runs.ts";
 import type { Agent } from "@earendil-works/pi-agent-core";
 
 /** Fires one server-side teacher turn: (chatId, input) → HTTP-ish status.
@@ -271,7 +272,7 @@ function queueSteer(chatId: string, steer: SteerMessage, first = false): QueuedS
  *  run's FIRST LLM call (the native equivalent of the old continuation
  *  coalescing). */
 export function automaticFollowUpAllowed(chatId: string, agent?: Agent): boolean {
-	if (agent && state().automaticDeferred.has(agent)) return false;
+	if (agent ? state().automaticDeferred.has(agent) : turnRequiresForeground(chatId)) return false;
 	const provider = agent?.state?.model?.provider ?? resolveConversationSpec(stores.chatStore.getChat(chatId)?.settings, effectiveSettings().models.strong)?.provider;
 	return connectionBackgroundAllowed(provider);
 }

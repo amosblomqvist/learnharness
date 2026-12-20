@@ -1,11 +1,12 @@
 "use client";
 
 import { createContext, useContext, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
-import { PanelRightCloseIcon, PanelRightOpenIcon, PinOff } from "lucide-react";
+import { PanelRightCloseIcon, PanelRightOpenIcon } from "lucide-react";
 import type { PluginSurfaceTarget } from "@/src/core";
 import { Button } from "@/components/ui/button";
 import { TopBar } from "./top-bar";
 import { RightPanelTabs } from "./right-panel-tabs";
+import { FloatingPinButton } from "./floating-window";
 import { useInteractionLayers } from "./interaction-layers";
 import { findCurrentSurfaceBoundary, findSurfaceBoundary } from "./plugin-surface-targets";
 import { rootRem } from "./question-layout";
@@ -149,7 +150,8 @@ export function RightPanelRegion({ regionRef: region, native, nativeThread, nati
 			{state && snapshot.entries.length > 0 && <div data-right-panel-header="" className="shrink-0"><TopBar sidebarToggle={false}>
 				<RightPanelHideButton onHide={state.hide} />
 				<RightPanelTabs state={state} entries={snapshot.entries} active={snapshot.active} />
-				{active?.id === NATIVE_SIDE_PANEL && <Button type="button" size="icon-xs" variant="ghost" className="shrink-0" data-right-panel-native-pin="" aria-label="Float side conversation" title="Unpin to float" onClick={onNativeFloat}><PinOff aria-hidden="true" /></Button>}
+				{active?.id === NATIVE_SIDE_PANEL && <FloatingPinButton unpin className="shrink-0" data-right-panel-native-pin="" label="Float side conversation" title="Unpin to float" onClick={() => onNativeFloat?.()} />}
+				{active?.unpin && <FloatingPinButton unpin preserveFocus className="shrink-0" data-right-panel-unpin="" label={active.unpinLabel ?? `Unpin ${active.title}`} title={active.unpinLabel ?? "Unpin"} onClick={active.unpin} />}
 			</TopBar></div>}
 			{hasNative && <div ref={nativeRoot} tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 flex-col outline-none" data-right-panel-entry=""><NativePanelChrome.Provider value>{native}</NativePanelChrome.Provider></div>}
 			<div data-right-panel-mounts="" style={{ display: "contents" }} />
