@@ -9,8 +9,9 @@
  *    store or env — env wins, keyed via server/keys.ts keyValue).
  *  - Setting a key is ALL the user does — auto-detection: explicit
  *    agent.search.engine pins the preference (when several keys are
- *    present the order is Tavily → Brave → Exa → Firecrawl → Ollama → DeepSeek Search);
- *    without a pin, the first keyed engine wins.
+ *    present the order is Tavily → Brave → Exa → Firecrawl → Ollama →
+ *    DeepSeek Search → Z.AI Search); without a pin, the first keyed
+ *    engine wins.
  *  - An explicit choice does NOT silently fall back to another engine:
  *    engine pinned but its key missing = honestly unavailable (reason
  *    says so) — no guessing what the user meant.
@@ -211,16 +212,16 @@ export function ollamaProvider(apiKey: string, fetchFn: FetchLike = fetch): Sear
 	};
 }
 
-const DEEPSEEK_RESPONSE_BYTES = 1024 * 1024;
-const DEEPSEEK_MAX_RESULTS = 50;
-const DEEPSEEK_MAX_URL_CHARS = 2048;
-const DEEPSEEK_MAX_TITLE_CHARS = 500;
+const BOUNDED_RESPONSE_BYTES = 1024 * 1024;
+const BOUNDED_MAX_RESULTS = 50;
+const BOUNDED_MAX_URL_CHARS = 2048;
+const BOUNDED_MAX_TITLE_CHARS = 500;
 
-class DeepSeekResponseLimitError extends Error {}
+class SearchResponseLimitError extends Error {}
 
 /** Bound the decoded stream before parsing; Content-Length may be absent or
  * refer to compressed bytes. Cancellation also releases a pending read. */
-async function readDeepSeekJson(response: Response, signal: AbortSignal): Promise<unknown> {
+async function readBoundedJson(response: Response, signal: AbortSignal): Promise<unknown> {
 	const reader = response.body?.getReader();
 	if (!reader) throw new SyntaxError("Missing search response body");
 	const cancel = () => { void reader.cancel().catch(() => undefined); };
@@ -235,7 +236,7 @@ async function readDeepSeekJson(response: Response, signal: AbortSignal): Promis
 			signal.throwIfAborted();
 			if (done) break;
 			bytes += value.byteLength;
-			if (bytes > DEEPSEEK_RESPONSE_BYTES) throw new DeepSeekResponseLimitError();
+			if (bytes > BOUNDED_RESPONSE_BYTES) throw new SearchResponseLimitError();
 			text += decoder.decode(value, { stream: true });
 		}
 		return JSON.parse(text + decoder.decode());
@@ -246,10 +247,81 @@ async function readDeepSeekJson(response: Response, signal: AbortSignal): Promis
 	}
 }
 
-function deepseekAbortError(signal: AbortSignal): Error {
+function searchAbortError(label: string, signal: AbortSignal): Error {
 	const timedOut = signal.reason instanceof DOMException && signal.reason.name === "TimeoutError";
 	// The tool guard uses AbortError for both Stop and its outer deadline.
-	return new Error(timedOut ? "DeepSeek search API timed out" : "DeepSeek search API request cancelled or timed out");
+	return new Error(timedOut ? `${label} search API timed out` : `${label} search API request cancelled or timed out`);
+}
+
+/** One bounded JSON POST with Bearer auth: no retries or redirects, the
+ *  tool's signal plus a transport deadline, and errors that never echo the
+ *  response body. */
+async function postBoundedSearch(
+	label: string,
+	url: string,
+	apiKey: string,
+	body: unknown,
+	fetchFn: FetchLike,
+	timeoutMs: number,
+	toolSignal?: AbortSignal,
+): Promise<unknown> {
+	const deadline = AbortSignal.timeout(timeoutMs);
+	const signal = toolSignal ? AbortSignal.any([toolSignal, deadline]) : deadline;
+	let resp: Response;
+	try {
+		resp = await fetchFn(url, {
+			method: "POST",
+			redirect: "error",
+			headers: {
+				"content-type": "application/json",
+				authorization: `Bearer ${apiKey}`,
+			},
+			body: JSON.stringify(body),
+			signal,
+		});
+	} catch {
+		if (signal.aborted) throw searchAbortError(label, signal);
+		throw new Error(`${label} search API request failed`);
+	}
+
+	if (!resp.ok || signal.aborted) {
+		void resp.body?.cancel().catch(() => undefined);
+		if (signal.aborted) throw searchAbortError(label, signal);
+		throw new Error(`${label} search API ${resp.status}`);
+	}
+
+	try {
+		return await readBoundedJson(resp, signal);
+	} catch (err) {
+		if (signal.aborted) throw searchAbortError(label, signal);
+		if (err instanceof SearchResponseLimitError) throw new Error(`${label} search API response is too large`);
+		if (err instanceof SyntaxError) throw new Error(`${label} search API returned an invalid response`);
+		throw new Error(`${label} search API request failed`);
+	}
+}
+
+/** Valid hits in provider order, at most `limit`. A nonempty list with no
+ *  valid row is an invalid response, not an empty search. */
+function boundedHits(
+	label: string,
+	rows: unknown[],
+	limit: number,
+	fields: (row: Record<string, unknown>) => { title: unknown; url: unknown; snippet: unknown },
+): SearchHit[] {
+	if (rows.length === 0) return [];
+	const hits: SearchHit[] = [];
+	for (const result of rows.slice(0, BOUNDED_MAX_RESULTS)) {
+		if (!result || typeof result !== "object") continue;
+		const { title, url, snippet } = fields(result as Record<string, unknown>);
+		// Drop an overlong URL rather than presenting a different link to the model.
+		if (typeof url !== "string" || url.length > BOUNDED_MAX_URL_CHARS) continue;
+		const [hit] = searchHit(title, url, snippet);
+		if (!hit) continue;
+		hits.push({ ...hit, title: hit.title.slice(0, BOUNDED_MAX_TITLE_CHARS) });
+		if (hits.length === limit) break;
+	}
+	if (hits.length === 0) throw new Error(`${label} search API returned an invalid response`);
+	return hits;
 }
 
 /** Standalone search uses its own credential; no retries or redirects. */
@@ -261,68 +333,73 @@ export function deepseekSearchProvider(
 	return {
 		id: "deepseek-search",
 		async search(query: string, count: number, toolSignal?: AbortSignal): Promise<SearchHit[]> {
-			if (toolSignal?.aborted) throw deepseekAbortError(toolSignal);
+			if (toolSignal?.aborted) throw searchAbortError("DeepSeek", toolSignal);
 			if (typeof query !== "string" || query.length > 20_000 || !query.trim() || [...query].length > 10_000) {
 				throw new Error("DeepSeek search query must be 1 to 10000 characters and cannot be blank");
 			}
 			if (!Number.isFinite(count)) throw new Error("DeepSeek search result count must be finite");
-			const limit = Math.min(DEEPSEEK_MAX_RESULTS, Math.max(1, Math.floor(count)));
+			const limit = Math.min(BOUNDED_MAX_RESULTS, Math.max(1, Math.floor(count)));
 
-			const deadline = AbortSignal.timeout(timeoutMs);
-			const signal = toolSignal ? AbortSignal.any([toolSignal, deadline]) : deadline;
-			let resp: Response;
-			try {
-				resp = await fetchFn("https://api.deepseek.com/v1/tools/search", {
-					method: "POST",
-					redirect: "error",
-					headers: {
-						"content-type": "application/json",
-						authorization: `Bearer ${apiKey}`,
-					},
-					body: JSON.stringify({ query, count: limit, need_content: false }),
-					signal,
-				});
-			} catch {
-				if (signal.aborted) throw deepseekAbortError(signal);
-				throw new Error("DeepSeek search API request failed");
-			}
-
-			if (!resp.ok || signal.aborted) {
-				void resp.body?.cancel().catch(() => undefined);
-				if (signal.aborted) throw deepseekAbortError(signal);
-				throw new Error(`DeepSeek search API ${resp.status}`);
-			}
-
-			let data: unknown;
-			try {
-				data = await readDeepSeekJson(resp, signal);
-			} catch (err) {
-				if (signal.aborted) throw deepseekAbortError(signal);
-				if (err instanceof DeepSeekResponseLimitError) throw new Error("DeepSeek search API response is too large");
-				if (err instanceof SyntaxError) throw new Error("DeepSeek search API returned an invalid response");
-				throw new Error("DeepSeek search API request failed");
-			}
+			const data = await postBoundedSearch(
+				"DeepSeek",
+				"https://api.deepseek.com/v1/tools/search",
+				apiKey,
+				{ query, count: limit, need_content: false },
+				fetchFn,
+				timeoutMs,
+				toolSignal,
+			);
 			if (!data || typeof data !== "object" || !Array.isArray((data as { results?: unknown }).results)) {
 				throw new Error("DeepSeek search API returned an invalid response");
 			}
-
-			const rawResults = (data as { results: unknown[] }).results;
-			if (rawResults.length === 0) return [];
-			const hits: SearchHit[] = [];
-			for (const result of rawResults.slice(0, DEEPSEEK_MAX_RESULTS)) {
-				if (!result || typeof result !== "object") continue;
-				const row = result as { title?: unknown; url?: unknown; snippet?: unknown; summary?: unknown };
-				// Drop an overlong URL rather than presenting a different link to the model.
-				if (typeof row.url !== "string" || row.url.length > DEEPSEEK_MAX_URL_CHARS) continue;
+			return boundedHits("DeepSeek", (data as { results: unknown[] }).results, limit, (row) => {
 				const primary = typeof row.snippet === "string" && row.snippet.trim() ? row.snippet : undefined;
 				const fallback = typeof row.summary === "string" && row.summary.trim() ? row.summary : undefined;
-				const [hit] = searchHit(row.title, row.url, primary ?? fallback ?? "");
-				if (!hit) continue;
-				hits.push({ ...hit, title: hit.title.slice(0, DEEPSEEK_MAX_TITLE_CHARS) });
-				if (hits.length === limit) break;
+				return { title: row.title, url: row.url, snippet: primary ?? fallback ?? "" };
+			});
+		},
+	};
+}
+
+/** Z.AI Web Search API: POST https://api.z.ai/api/paas/v4/web_search with
+ *  Bearer auth; search-prime is the only documented engine, count 1–50.
+ *  VERIFIED against docs.z.ai's API reference, 2026-12-19: response
+ *  {search_result: [{title, content, link, media, icon, refer,
+ *  publish_date}]}; the spec marks search_result optional, so an object
+ *  without it is an empty search. Uses its own credential, never the GLM
+ *  model key. */
+export function zaiSearchProvider(
+	apiKey: string,
+	fetchFn: FetchLike = fetch,
+	timeoutMs = 30_000,
+): SearchProvider {
+	return {
+		id: "zai-search",
+		async search(query: string, count: number, toolSignal?: AbortSignal): Promise<SearchHit[]> {
+			if (toolSignal?.aborted) throw searchAbortError("Z.AI", toolSignal);
+			if (typeof query !== "string" || !query.trim()) throw new Error("Z.AI search query cannot be blank");
+			if (!Number.isFinite(count)) throw new Error("Z.AI search result count must be finite");
+			const limit = Math.min(BOUNDED_MAX_RESULTS, Math.max(1, Math.floor(count)));
+
+			const data = await postBoundedSearch(
+				"Z.AI",
+				"https://api.z.ai/api/paas/v4/web_search",
+				apiKey,
+				{ search_engine: "search-prime", search_query: query, count: limit },
+				fetchFn,
+				timeoutMs,
+				toolSignal,
+			);
+			if (!data || typeof data !== "object" || Array.isArray(data)) {
+				throw new Error("Z.AI search API returned an invalid response");
 			}
-			if (hits.length === 0) throw new Error("DeepSeek search API returned an invalid response");
-			return hits;
+			if (!("search_result" in data)) return [];
+			if (!Array.isArray((data as { search_result?: unknown }).search_result)) {
+				throw new Error("Z.AI search API returned an invalid response");
+			}
+			return boundedHits("Z.AI", (data as { search_result: unknown[] }).search_result, limit, (row) => (
+				{ title: row.title, url: row.link, snippet: row.content }
+			));
 		},
 	};
 }
@@ -386,7 +463,7 @@ export function resolveSearchEngineFor(
 	return {
 		available: false,
 		engine: null,
-		reason: "no search engine configured — set a search API key for Tavily, Brave, Exa, Firecrawl, Ollama, or DeepSeek Search",
+		reason: "no search engine configured — set a search API key for Tavily, Brave, Exa, Firecrawl, Ollama, DeepSeek Search, or Z.AI Search",
 		key: null,
 	};
 }
@@ -426,6 +503,8 @@ export function searchProvider(): SearchProvider | null {
 			return ollamaProvider(resolved.key);
 		case "deepseek-search":
 			return deepseekSearchProvider(resolved.key);
+		case "zai-search":
+			return zaiSearchProvider(resolved.key);
 		default:
 			return null;
 	}

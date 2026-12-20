@@ -11,7 +11,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { resolveSearchEngineFor, tavilyProvider, braveProvider, exaProvider, firecrawlProvider, deepseekSearchProvider, ollamaProvider } from "../src/server/search.ts";
+import { resolveSearchEngineFor, tavilyProvider, braveProvider, exaProvider, firecrawlProvider, deepseekSearchProvider, ollamaProvider, zaiSearchProvider } from "../src/server/search.ts";
 import { SEARCH_ENGINES, isSearchEngineId, type SearchEngineId } from "../src/core/search.ts";
 
 describe("resolveSearchEngineFor (the auto-detect decision)", () => {
@@ -285,11 +285,12 @@ describe("ollamaProvider (hosted search only)", () => {
 	});
 });
 
-describe("six-engine catalog and resolution", () => {
+describe("seven-engine catalog and resolution", () => {
 	it("pins the approved Automatic order independently of table-driven tests", () => {
-		assert.deepEqual(SEARCH_ENGINES.map(({ id }) => id), ["tavily", "brave", "exa", "firecrawl", "ollama", "deepseek-search"]);
+		assert.deepEqual(SEARCH_ENGINES.map(({ id }) => id), ["tavily", "brave", "exa", "firecrawl", "ollama", "deepseek-search", "zai-search"]);
 		assert.equal(isSearchEngineId("chatgpt"), false);
 		assert.equal(isSearchEngineId("deepseek"), false);
+		assert.equal(isSearchEngineId("zai"), false);
 		for (const value of [null, {}, 1, "", "toString"]) assert.equal(isSearchEngineId(value), false);
 	});
 
@@ -321,6 +322,7 @@ const NEW_ADAPTERS = [
 	{ label: "Firecrawl", create: firecrawlProvider, body: { success: true, data: { web: [] } }, field: "limit", max: 100 },
 	{ label: "Ollama", create: ollamaProvider, body: { results: [] }, field: "max_results", max: 10 },
 	{ label: "DeepSeek", create: deepseekSearchProvider, body: { results: [] }, field: "count", max: 50 },
+	{ label: "Z.AI", create: zaiSearchProvider, body: { search_result: [] }, field: "count", max: 50 },
 ] as const;
 
 for (const { label, create, body, field, max } of NEW_ADAPTERS) {
@@ -335,7 +337,12 @@ for (const { label, create, body, field, max } of NEW_ADAPTERS) {
 			assert.deepEqual(counts, [1, 5, 10, max, 1, 2]);
 		});
 		it("rejects malformed envelopes and invalid JSON without echoing bodies", async () => {
-			for (const invalid of [null, {}, [], { results: null }, { success: false, error: "fake-secret-123456" }]) {
+			// Z.AI's spec marks search_result optional: an object without it is
+			// an empty search (tested below), so only its other bad shapes apply.
+			const envelopes = label === "Z.AI"
+				? [null, [], { search_result: null }, { search_result: {} }, { search_result: "fake-secret-123456" }]
+				: [null, {}, [], { results: null }, { success: false, error: "fake-secret-123456" }];
+			for (const invalid of envelopes) {
 				const provider = create("fake-secret-123456", async () => new Response(JSON.stringify(invalid)));
 				await assert.rejects(provider.search("q", 5), { message: `${label} search API returned an invalid response` });
 			}
@@ -470,6 +477,118 @@ describe("DeepSeek standalone search", () => {
 				}));
 			});
 			await assert.rejects(provider.search("q", 1), { message: `DeepSeek search API ${message}` });
+			assert.equal(calls, 1);
+		});
+	}
+});
+
+describe("Z.AI web search", () => {
+	it("sends only search fields and bounds valid hits in provider order", async () => {
+		const query = '中文 "search" site:example.org lang:en';
+		const url = "https://example.org/";
+		const provider = zaiSearchProvider("fake-search-key", stubFetch({ id: "fake-id", created: 1, search_result: [
+			null, {}, { link: "file:///private" }, { link: "bad" }, { url, title: "url is not the link field" },
+			{ title: "Title", link: url, content: " one\n two ", media: "ignored", icon: "ignored", refer: "ref_1", publish_date: "2026-12-19" },
+			{ link: url, title: "T".repeat(600), content: "文".repeat(600) },
+			{ link: url + "page".repeat(600), title: "overlong URL" },
+			{ link: url, content: 4 }, { link: url, title: "extra" },
+		] }, (endpoint, init) => {
+			assert.equal(endpoint, "https://api.z.ai/api/paas/v4/web_search");
+			assert.equal(init.method, "POST");
+			assert.equal(init.redirect, "error");
+			assert.ok(init.signal instanceof AbortSignal);
+			assert.deepEqual(init.headers, { authorization: "Bearer fake-search-key", "content-type": "application/json" });
+			assert.deepEqual(JSON.parse(String(init.body)), { search_engine: "search-prime", search_query: query, count: 3 });
+		}));
+		assert.deepEqual(await provider.search(query, 3), [
+			{ title: "Title", url, snippet: "one two" },
+			{ title: "T".repeat(500), url, snippet: "文".repeat(500) },
+			{ title: url, url, snippet: "" },
+		]);
+	});
+
+	it("rejects blank queries before sending and rejects entirely invalid result lists", async () => {
+		let calls = 0;
+		const provider = zaiSearchProvider("fake", stubFetch({ search_result: [null, { link: "javascript:void(0)" }] }, () => calls++));
+		for (const q of ["", " \n"]) await assert.rejects(provider.search(q, 1), { message: "Z.AI search query cannot be blank" });
+		assert.equal(calls, 0);
+		await assert.rejects(provider.search("q", 1), { message: "Z.AI search API returned an invalid response" });
+		assert.equal(calls, 1);
+	});
+
+	it("treats a response object without the optional search_result field as no results", async () => {
+		for (const body of [{}, { id: "fake-id", created: 1 }]) {
+			assert.deepEqual(await zaiSearchProvider("fake", stubFetch(body, () => {})).search("q", 5), []);
+		}
+	});
+
+	it("rejects non-finite result counts before sending the request", async () => {
+		let calls = 0;
+		const provider = zaiSearchProvider("fake", stubFetch({ search_result: [] }, () => calls++));
+		for (const count of [NaN, Infinity, -Infinity]) {
+			await assert.rejects(provider.search("q", count), { message: "Z.AI search result count must be finite" });
+		}
+		assert.equal(calls, 0);
+	});
+
+	it("stops a response that exceeds the byte limit without a Content-Length", async () => {
+		let cancelled = false;
+		const chunk = new Uint8Array(512 * 1024 + 1).fill(32);
+		const provider = zaiSearchProvider("fake", async () => new Response(new ReadableStream({
+			start(controller) {
+				controller.enqueue(chunk);
+				controller.enqueue(chunk);
+			},
+			cancel() { cancelled = true; },
+		})));
+		await assert.rejects(provider.search("q", 1), { message: "Z.AI search API response is too large" });
+		assert.equal(cancelled, true);
+	});
+
+	it("releases a stalled response body when the transport deadline expires", { timeout: 1_000 }, async () => {
+		let cancelled = false;
+		const provider = zaiSearchProvider("fake", async () => new Response(new ReadableStream({
+			cancel() { cancelled = true; },
+		})), 20);
+		// AbortSignal.timeout uses an unref'd timer; the mock has no real socket.
+		const keepAlive = setTimeout(() => {}, 1_000);
+		try {
+			await assert.rejects(provider.search("q", 1), { message: "Z.AI search API timed out" });
+			assert.equal(cancelled, true);
+		} finally {
+			clearTimeout(keepAlive);
+		}
+	});
+
+	it("releases a non-success response without reading its body", async () => {
+		let pulled = false;
+		let cancelled = false;
+		const provider = zaiSearchProvider("fake", async () => new Response(new ReadableStream({
+			pull() { pulled = true; },
+			cancel() { cancelled = true; },
+		}, { highWaterMark: 0 }), { status: 504 }));
+		await assert.rejects(provider.search("q", 1), { message: "Z.AI search API 504" });
+		assert.equal(pulled, false);
+		assert.equal(cancelled, true);
+	});
+
+	for (const [stage, message] of [
+		["network", "request failed"], ["body interruption", "request failed"],
+		["invalid JSON", "returned an invalid response"], ["400", "400"], ["504", "504"],
+	] as const) {
+		it(`redacts ${stage} without retrying`, async () => {
+			let calls = 0;
+			const secret = "fake-secret";
+			const provider = zaiSearchProvider(secret, async () => {
+				calls++;
+				if (stage === "network") throw new TypeError(secret);
+				if (stage === "invalid JSON") return new Response(secret);
+				if (stage === "400" || stage === "504") return new Response(secret, { status: Number(stage) });
+				return new Response(new ReadableStream({
+					start(controller) { controller.error(new TypeError(secret)); },
+				}));
+			});
+			await assert.rejects(provider.search("q", 1), { message: `Z.AI search API ${message}` });
 			assert.equal(calls, 1);
 		});
 	}

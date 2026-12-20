@@ -17,9 +17,11 @@ If a model search has no matches, use **Refresh** under the no-match message to 
 
 In the desktop setup dialog, a connected ChatGPT account can still have an unavailable model catalog. If setup reports that error, use **Retry** to reload the catalog once the connection recovers.
 
-For optional web search, add a key in **Settings → Providers → Search**. Under **Settings → Agent → Search engine**, Automatic uses the first configured service in this order: Tavily → Brave → Exa → Firecrawl → hosted Ollama → DeepSeek Search. Select a specific engine to use only that service. Research can still fetch known URLs without a search key.
+For optional web search, add a key in **Settings → Providers → Search**. Under **Settings → Agent → Search engine**, Automatic uses the first configured service in this order: Tavily → Brave → Exa → Firecrawl → hosted Ollama → DeepSeek Search → Z.AI Search. Select a specific engine to use only that service. Research can still fetch known URLs without a search key.
 
-To use DeepSeek Search, enter a [DeepSeek API key](https://platform.deepseek.com/api_keys) in its Search row, even if you already configured a DeepSeek model. Queries go to DeepSeek, which [charges your account for each successful search with results](https://api-docs.deepseek.com/guides/search/#billing). The app's model usage totals do not include these search fees. Dictation has its own engine selection below.
+To use DeepSeek Search, enter a [DeepSeek API key](https://platform.deepseek.com/api_keys) in its Search row, even if you already configured a DeepSeek model. Queries go to DeepSeek, which [charges your account for each successful search with results](https://api-docs.deepseek.com/guides/search/#billing). The app's model usage totals do not include these search fees.
+
+Z.AI Search works the same way: enter a [Z.AI API key](https://z.ai/manage-apikey/apikey-list) in its Search row, even if you already configured a Z.AI model. Queries go to Z.AI, which [charges per search](https://docs.z.ai/guides/overview/pricing). These fees are not in the app's usage totals either. Dictation has its own engine selection below.
 
 ## Start a session
 

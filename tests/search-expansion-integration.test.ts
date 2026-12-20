@@ -10,6 +10,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-search-expansion-"));
 process.env.LH_DATA_DIR = path.join(dir, "data");
 process.env.LH_AUTH_FILE = path.join(dir, "auth.json");
 delete process.env.DEEPSEEK_API_KEY;
+delete process.env.ZAI_API_KEY;
 for (const { envVar } of SEARCH_ENGINES) delete process.env[envVar];
 const { saveKey, deleteKey, keyStatuses } = await import("../src/server/keys.ts");
 const { writeSettings, readSettings } = await import("../src/store/settings.ts");
@@ -19,12 +20,14 @@ const realFetch = globalThis.fetch;
 beforeEach(() => {
 	globalThis.fetch = async () => { throw new Error("unexpected external request"); };
 	deleteKey("DEEPSEEK_API_KEY");
+	deleteKey("ZAI_API_KEY");
 	for (const { envVar } of SEARCH_ENGINES) deleteKey(envVar);
 	writeSettings({ version: 1 });
 });
 after(() => {
 	globalThis.fetch = realFetch;
 	delete process.env.DEEPSEEK_API_KEY;
+	delete process.env.ZAI_API_KEY;
 	for (const { envVar } of SEARCH_ENGINES) delete process.env[envVar];
 	fs.rmSync(dir, { recursive: true, force: true });
 });
@@ -34,6 +37,7 @@ const engines = [
 	{ id: "firecrawl", envVar: "FIRECRAWL_API_KEY", url: "https://api.firecrawl.dev/v2/search", header: "authorization", prefix: "Bearer ", payload: { success: true, data: { web: [] } } },
 	{ id: "ollama", envVar: "OLLAMA_API_KEY", url: "https://ollama.com/api/web_search", header: "authorization", prefix: "Bearer ", payload: { results: [] } },
 	{ id: "deepseek-search", envVar: "DEEPSEEK_SEARCH_API_KEY", url: "https://api.deepseek.com/v1/tools/search", header: "authorization", prefix: "Bearer ", payload: { results: [] } },
+	{ id: "zai-search", envVar: "ZAI_SEARCH_API_KEY", url: "https://api.z.ai/api/paas/v4/web_search", header: "authorization", prefix: "Bearer ", payload: { search_result: [] } },
 ] as const;
 
 for (const { id, envVar, url, header, prefix, payload } of engines) {
@@ -81,7 +85,7 @@ for (const { id, envVar, url, header, prefix, payload } of engines) {
 	});
 }
 
-it("all six saved keys follow the approved Automatic order as keys are removed", () => {
+it("all seven saved keys follow the approved Automatic order as keys are removed", () => {
 	for (const { id, envVar } of SEARCH_ENGINES) {
 		const fake = id === "tavily" ? "tvly-fake-key-1234567890" : id === "firecrawl" ? "fc-fake-key-1234567890" : `${id}-fake-key-1234567890`;
 		assert.equal(saveKey(envVar, fake).ok, true);
@@ -156,6 +160,32 @@ it("the dedicated environment key opts into search without a saved key", async (
 		delete process.env.DEEPSEEK_SEARCH_API_KEY;
 		delete process.env.DEEPSEEK_API_KEY;
 	}
+});
+
+it("Z.AI model credentials never activate search or reach the search service", async () => {
+	const { createWebTools } = await import("../src/agent/tools/web.ts");
+	const { keyValue } = await import("../src/server/keys.ts");
+	const model = "ZAI_API_KEY";
+	const search = "ZAI_SEARCH_API_KEY";
+	assert.ok(saveKey(model, "fake-model-credential").ok);
+	assert.equal(searchStatus().available, false);
+	assert.equal(searchProvider(), null);
+	assert.ok(saveKey(search, "fake-search-credential").ok);
+	assert.equal(searchStatus().engine, "zai-search");
+	const hit = { title: "Example", url: "https://example.org/", snippet: "Result" };
+	let calls = 0;
+	globalThis.fetch = async (url, init) => {
+		calls++;
+		assert.equal(String(url), "https://api.z.ai/api/paas/v4/web_search");
+		assert.equal(new Headers(init?.headers).get("authorization"), "Bearer fake-search-credential");
+		return Response.json({ search_result: [{ title: hit.title, link: hit.url, content: hit.snippet }] });
+	};
+	const out = await createWebTools(searchProvider).web_search!.execute!("call", { query: "example" });
+	assert.deepEqual(out.details, [hit]);
+	assert.equal(calls, 1);
+	deleteKey(search);
+	assert.equal(keyValue(model), "fake-model-credential");
+	assert.equal(searchProvider(), null);
 });
 
 for (const guard of ["Stop", "tool deadline"] as const) {
