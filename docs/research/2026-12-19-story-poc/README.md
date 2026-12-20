@@ -12,6 +12,7 @@ Voice, pictures that move on the spoken word, and captions that follow it. `cach
 | `blood`: what Anomaly's Blood language makes a function admit | Same as `rattle` | 2:16 |
 | `crash`: the same subject as `blood`, told as one experiment on one picture | Drawn by hand (`crash.art.js`), no ready-made parts | 2:49 |
 | `blood2`: why engineers are excited about Blood | Written by the live engine from facts it was given; one sentence changed by a coding agent | 2:12 |
+| `blood3`: what Blood is, and why engineers are excited | Written by the live engine from a fuller set of facts, unedited. No length limit: eight chapters with context first | 7:32 |
 | `deadlock`: how two transfers block each other | Written by the live engine alone, unedited: one stage, one guess, an answered ending | 1:38 |
 
 ```sh
@@ -46,13 +47,16 @@ Measured on brick in a phone-sized Chromium, from the tap on the button, for sto
 
 These runs used Sonnet and an older brief. With the current brief and Opus, five stories of 95 to 113 seconds started after 16 to 27 s, were all ready after 39 to 59 s, and never had to wait.
 
-**Scripts.** `contract.md` is the whole brief. It went through three versions:
+With the fourth brief, "What is Kubernetes for?" started after 25 s, was all ready after 123 s and is 310 s long; `blood3` took 46 s, 182 s and 450 s. No waiting in either. Telling the model to use the plan line as its place to think halved the start of broad topics.
+
+**Scripts.** `contract.md` is the whole brief. It went through four versions:
 
 1. What a thing is for and when not to use it. It gave small encyclopedia entries.
 2. Question, obvious guess, where it breaks, the idea, a new question. Better, but every story took the same path and changed the picture in each scene.
-3. Now: one stage, a shape picked per topic (follow, experiment, grow, mystery, duel, break), at most one real guess with 3 to 6 seconds of silence, and an ending that settles the opening case. It borrows from the teaching guide in the `video-editing` skill, but not its single fixed path.
+3. One stage, a shape picked per topic (follow, experiment, grow, mystery, duel, break), at most one real guess with 3 to 6 seconds of silence, and an ending that settles the opening case. It borrows from the teaching guide in the `video-editing` skill, but not its single fixed path. At most 10 scenes, and no history: too little context for anything new.
+4. Now: no limit on length. The plan lists every question a curious engineer would ask, and each is answered in a chapter with its own stage. Context comes before mechanism. A deadlock took 14 scenes, Kubernetes 21 and Blood 30.
 
-**One stage.** Scene 1 brings all the parts and lists in `hidden` what isn't there yet. Later scenes have only moves, so whatever changed stays changed. `send` moves a label along an arrow, and a change on the same mark waits until it arrives. `wait` adds the silence, with a line that runs out under the question. A scene with its own `parts` starts a new stage; stories from the older briefs do that in every scene and still draw the same.
+**One stage per chapter.** Its first scene brings all the parts and lists in `hidden` what isn't there yet. Later scenes have only moves, so whatever changed stays changed. `send` moves a label along an arrow, and a change on the same mark waits until it arrives. `wait` adds the silence, with a line that runs out under the question. A scene with its own `parts` starts a new chapter; stories from the older briefs do that in every scene and still draw the same.
 
 Facts are not checked. For something newer than the model, send the facts under the question, up to 6,000 characters: `blood2` was made that way, and started after 44 s instead of 16 to 27 s.
 
@@ -79,7 +83,7 @@ The SQL, its results and its error text in `sql` come from a run in PostgreSQL 1
 
 `blood` follows blood-lang.org, the README of `anomalyco/blood` and the Blood source in `anomalyco/thorn`, `casket` and `bpack`, read on 2026-12-20. The compiler was not public, so nothing about the language itself was tested. `send` and `store` and the fingerprints are ours. The 280 and 201 ms are medians of 13 runs of `fn ` over 57,855 files on a Ryzen 5 4650GE, ripgrep 15.2.0 against bgrep 0.1.7, with identical output.
 
-`blood2` uses the same facts as `blood` and `crash`, with the site read again on 2026-12-20: the compiler was still not out. The functions and the edit in it are invented.
+`blood2` and `blood3` use the same facts as `blood` and `crash`, with the site read again on 2026-12-20: the compiler was still not out. The functions and the edit in it are invented.
 
 `crash` is a test of another script shape: one stage that never changes, a run you watch, one long silence to guess in, and no closing question. What each crash leaves behind comes from `node crash.sim.mjs`, a worst-case model where unflushed writes are lost. It is not Blood running. Why people are excited comes from posts on X read on 2026-12-20, above all [this one](https://x.com/harsh_ps2003/status/2133261003047526641) by a reader of the team's code; the 32 ms is the team's own number.
 

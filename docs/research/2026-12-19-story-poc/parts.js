@@ -348,6 +348,12 @@ function addScene(scene, i) {
 			for (const l of links.filter((l) => l.ends.includes(to))) moves.push([t - 0.05, id(l.name), { o: 0 }, 0.25, "line"]), stage.later.push({ names: l.ends, run: (t) => moves.push([t, id(l.name), { o: 1 }, 0.35, "out"]) });
 			continue;
 		}
+		// One row, line or item shown out of a hidden part comes alone: the others wait until they are named.
+		const kin = lasts && act === "show" && to.match(/^(.+)\.([rli])\d+$/);
+		if (kin && hidden.has(kin[1])) for (let k = 0; base[id(`${kin[1]}.${kin[2]}${k}`)]; k++) if (!hidden.has(`${kin[1]}.${kin[2]}${k}`)) {
+			hidden.add(`${kin[1]}.${kin[2]}${k}`);
+			base[id(`${kin[1]}.${kin[2]}${k}`)].o = 0;
+		}
 		// On a stage that lasts, naming something hidden brings it on.
 		for (const x of lasts ? [to, to.split(".")[0], to.replace(/c\d+$/, ""), ...(act === "send" ? [value] : [])] : act === "show" ? [to] : []) show(x, t);
 		if (act === "change" && bars[to] && typeof value === "number") {
