@@ -819,6 +819,281 @@ test("a revoked in-flight MCP result is not returned to AGY or attached to the t
 	assert.deepEqual(transcript(wrapped.state.messages), []);
 });
 
+test("native steering forwards system reminders per prompt without persisting them in canonical history", { timeout: 5000 }, async () => {
+	let original: number | undefined;
+	let completeSteer: (() => void) | undefined;
+	const fixture = fakeAgy((message, respond, update) => {
+		if (message.method !== "session/prompt") return;
+		if (original === undefined) { original = message.id; update(text("initial")); }
+		else {
+			respond({ stopReason: "cancelled" }, original);
+			update(text("followed reminder"));
+			completeSteer = () => respond({ stopReason: "end_turn" });
+		}
+	});
+	const preparedMessages: (readonly AgentMessage[])[] = [];
+	const dispatches: (readonly AgentMessage[])[] = [];
+	const chatId = "runtime-system-steer";
+	const base = new Agent({
+		initialState: { model, systemPrompt: "Tutor", messages: [], thinkingLevel: "off" },
+		streamFn: rejectAntigravityStream,
+		steeringMode: "all",
+		prepareRequest: request => {
+			preparedMessages.push([...request.context.messages]);
+			if (preparedMessages.length === 2) {
+				return { context: { ...request.context, messages: [...request.context.messages] } };
+			}
+			return undefined;
+		},
+	});
+	const wrapped = createAcpFrontendAgent(base, {
+		chatId,
+		runAcp: fixture.run,
+		onPromptDispatched: messages => dispatches.push(messages),
+	});
+	const systemCountBefore = wrapped.state.messages.filter(message => message.role === "system").length;
+	let initialSeen!: () => void;
+	const first = new Promise<void>(resolve => { initialSeen = resolve; });
+	wrapped.subscribe(event => {
+		if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta" && event.assistantMessageEvent.delta === "initial") initialSeen();
+	});
+	try {
+		const running = wrapped.prompt("initial input");
+		await first;
+		const second = once(fixture.events, "session/prompt");
+		wrapped.steer({ role: "system", timestamp: Date.now(), content: "host reminder" });
+		wrapped.steer({ role: "system", timestamp: Date.now(), content: [{ type: "text", text: "block reminder" }] });
+		await second;
+		assert.deepEqual(prompts(fixture)[1]?.params?.prompt, [
+			{ type: "text", text: "host reminder" },
+			{ type: "text", text: "block reminder" },
+		]);
+		assert.equal(preparedMessages.length, 2);
+		assert.doesNotMatch(JSON.stringify(preparedMessages[0]), /host reminder|block reminder/);
+		assert.match(JSON.stringify(preparedMessages[1]), /host reminder/);
+		assert.match(JSON.stringify(preparedMessages[1]), /block reminder/);
+		assert.ok(completeSteer);
+		completeSteer();
+		await running;
+		await wrapped.waitForIdle();
+		assert.equal(wrapped.state.messages.filter(message => message.role === "system").length, systemCountBefore);
+		assert.doesNotMatch(JSON.stringify(wrapped.state.messages), /host reminder|block reminder/);
+		assert.equal(dispatches.length, 2);
+		assert.doesNotMatch(JSON.stringify(dispatches[1]), /host reminder|block reminder/);
+		const saved = transcript(wrapped.state.messages);
+		assert.deepEqual(saved.map(message => message.role), ["user", "assistant", "assistant"]);
+		const reference = commitLiveAcpSession(chatId, saved);
+		assert.ok(reference);
+		assert.equal(reference.messageCount, saved.length);
+		const last = saved.at(-1);
+		assert.ok(last?.role === "assistant");
+		assert.deepEqual(last.content, [{ type: "text", text: "followed reminder" }]);
+	} finally {
+		await closeLiveAcpSession(chatId);
+	}
+});
+
+for (const mode of ["continue-hook", "finishTurn-steer"] as const) test(`prose-only stop continuation delivers a system reminder on the live ACP session (${mode})`, { timeout: 5000 }, async () => {
+	let turn = 0;
+	const fixture = fakeAgy((message, respond, update) => {
+		if (message.method !== "session/prompt") return;
+		turn++;
+		if (turn === 1) {
+			update(text("Prose explanation without a check."));
+			respond({ stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 5 } });
+		} else {
+			update(text("Follow-up check after reminder."));
+			respond({ stopReason: "end_turn", usage: { inputTokens: 12, outputTokens: 6 } });
+		}
+	});
+	const chatId = `runtime-prose-continuation-${mode}`;
+	const reminder = "Continue now and pose the step check.";
+	let continued = false;
+	let wrapped!: ReturnType<typeof createAcpFrontendAgent>;
+	const base = new Agent({
+		initialState: { model, systemPrompt: "Tutor", messages: [], thinkingLevel: "off" },
+		streamFn: rejectAntigravityStream,
+		steeringMode: "all",
+		finishTurn: () => {
+			if (continued) return undefined;
+			continued = true;
+			if (mode === "finishTurn-steer") {
+				wrapped.steer({ role: "system", timestamp: Date.now(), content: reminder });
+				return undefined;
+			}
+			return { action: "continue" };
+		},
+		...(mode === "continue-hook" ? {
+			prepareNextTurnWithContext: () => ({ messages: [{ role: "system", timestamp: Date.now(), content: reminder }] }),
+		} : {}),
+	});
+	wrapped = createAcpFrontendAgent(base, {
+		chatId,
+		runAcp: fixture.run,
+		requireVisibleReply: true,
+	});
+	const systemCountBefore = wrapped.state.messages.filter(message => message.role === "system").length;
+	try {
+		await wrapped.prompt("learner prediction answer");
+		await wrapped.waitForIdle();
+		assert.equal(fixture.observed.filter(req => req.method === "session/new").length, 1);
+		assert.equal(prompts(fixture).length, 2);
+		assert.deepEqual(prompts(fixture)[1]?.params?.prompt, [{ type: "text", text: reminder }]);
+		assert.equal(wrapped.state.messages.filter(message => message.role === "system").length, systemCountBefore);
+		assert.doesNotMatch(JSON.stringify(wrapped.state.messages), /pose the step check/);
+		const saved = transcript(wrapped.state.messages);
+		assert.deepEqual(saved.map(message => message.role), ["user", "assistant", "assistant"]);
+		const reference = commitLiveAcpSession(chatId, saved);
+		assert.ok(reference);
+		assert.equal(reference.messageCount, saved.length);
+		const last = saved.at(-1);
+		assert.ok(last?.role === "assistant");
+		assert.deepEqual(last.content, [{ type: "text", text: "Follow-up check after reminder." }]);
+	} finally {
+		await closeLiveAcpSession(chatId);
+	}
+});
+
+test("mid-session system reminders still deliver under steerAuthority after foregroundWritten while revoked job cargo is stripped", { timeout: 5000 }, async () => {
+	const first = Promise.withResolvers<void>();
+	const steerHeld = Promise.withResolvers<void>();
+	const releaseSteer = Promise.withResolvers<void>();
+	const lifetime = new AbortController();
+	let firstId: number | undefined;
+	const fixture = fakeAgy((message, respond, update) => {
+		if (message.method !== "session/prompt") return;
+		if (firstId === undefined) {
+			firstId = message.id;
+			update(text("initial foreground"));
+			first.resolve();
+			return;
+		}
+		respond({ stopReason: "cancelled" }, firstId);
+		update(text("after reminder"));
+		respond({ stopReason: "end_turn" });
+	});
+	let preparations = 0;
+	const dispatches: Array<{ source: readonly AgentMessage[]; guarded: boolean }> = [];
+	const wrapped = createAcpFrontendAgent(new Agent({
+		initialState: { model, systemPrompt: "Tutor", messages: [], thinkingLevel: "off" },
+		streamFn: rejectAntigravityStream,
+		steeringMode: "all",
+		prepareRequest: async () => {
+			if (++preparations === 2) { steerHeld.resolve(); await releaseSteer.promise; }
+		},
+	}), {
+		runAcp: fixture.run,
+		steerAuthority: {
+			signal: lifetime.signal,
+			assertCurrent: () => lifetime.signal.throwIfAborted(),
+			isAutomatic: message => message.role === "custom",
+		},
+		onPromptDispatched: (source, guarded) => dispatches.push({ source, guarded }),
+	});
+	const running = wrapped.prompt("Learner question");
+	await first.promise;
+	wrapped.steer(buildJobFailureSteer({ id: "revoked-cargo-with-reminder", kind: "research", toolCallId: "fixture-tool" }, "PRIVATE REVOKED CARGO"));
+	wrapped.steer({ role: "system", timestamp: Date.now(), content: "host continuation reminder" });
+	await steerHeld.promise;
+	lifetime.abort();
+	releaseSteer.resolve();
+	await running;
+	assert.equal(prompts(fixture).length, 2);
+	assert.deepEqual(prompts(fixture)[1]?.params?.prompt, [{ type: "text", text: "host continuation reminder" }]);
+	assert.deepEqual(dispatches.map(({ guarded }) => guarded), [false, false]);
+	assert.doesNotMatch(JSON.stringify(dispatches[1]?.source), /PRIVATE REVOKED CARGO|host continuation reminder/);
+	assert.doesNotMatch(JSON.stringify(wrapped.state.messages), /PRIVATE REVOKED CARGO|host continuation reminder/);
+	assert.match(JSON.stringify(wrapped.state.messages), /after reminder/);
+	assert.equal(fixture.observed.some(request => request.method === "session/cancel"), false);
+});
+
+test("prose-only continuation delivers a system reminder under steerAuthority after foregroundWritten even if steerAuthority revokes", { timeout: 5000 }, async () => {
+	let turn = 0;
+	const lifetime = new AbortController();
+	const fixture = fakeAgy((message, respond, update) => {
+		if (message.method !== "session/prompt") return;
+		turn++;
+		if (turn === 1) {
+			update(text("Prose reply without a check."));
+			respond({ stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 5 } });
+		} else {
+			update(text("Checked follow-up reply."));
+			respond({ stopReason: "end_turn", usage: { inputTokens: 12, outputTokens: 6 } });
+		}
+	});
+	const reminder = "Continue now and pose the step check.";
+	let continued = false;
+	const wrapped = createAcpFrontendAgent(new Agent({
+		initialState: { model, systemPrompt: "Tutor", messages: [], thinkingLevel: "off" },
+		streamFn: rejectAntigravityStream,
+		steeringMode: "all",
+		finishTurn: () => {
+			if (continued) return undefined;
+			continued = true;
+			lifetime.abort();
+			return { action: "continue" };
+		},
+		prepareNextTurnWithContext: () => ({
+			messages: [
+				buildJobFailureSteer({ id: "revoked-auto-next", kind: "research", toolCallId: "fixture-tool" }, "PRIVATE REVOKED NEXT"),
+				{ role: "system", timestamp: Date.now(), content: reminder },
+			],
+		}),
+	}), {
+		runAcp: fixture.run,
+		requireVisibleReply: true,
+		steerAuthority: {
+			signal: lifetime.signal,
+			assertCurrent: () => lifetime.signal.throwIfAborted(),
+			isAutomatic: message => message.role === "custom",
+		},
+	});
+	await wrapped.prompt("Learner foreground prompt");
+	assert.equal(prompts(fixture).length, 2);
+	assert.deepEqual(prompts(fixture)[1]?.params?.prompt, [{ type: "text", text: reminder }]);
+	assert.doesNotMatch(JSON.stringify(wrapped.state.messages), /PRIVATE REVOKED NEXT|pose the step check/);
+	assert.match(JSON.stringify(wrapped.state.messages), /Checked follow-up reply/);
+});
+
+test("system reminder during a guarded automatic turn stays guarded and never promotes to foreground", { timeout: 5000 }, async () => {
+	const automaticOnWire = Promise.withResolvers<void>();
+	const preparingReminder = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const lifetime = new AbortController();
+	let preparations = 0;
+	let firstId: number | undefined;
+	const fixture = fakeAgy((message, respond, update) => {
+		if (message.method === "session/cancel") {
+			respond({ stopReason: "cancelled" }, firstId);
+		}
+		if (message.method !== "session/prompt") return;
+		firstId = message.id;
+		update(text("Guarded automatic output"));
+		automaticOnWire.resolve();
+	});
+	const authority = { assertCurrent: () => lifetime.signal.throwIfAborted(), signal: lifetime.signal };
+	const cargo = buildJobFailureSteer({ id: "guarded-auto-reminder", kind: "research", toolCallId: "fixture-tool" }, "Automatic cargo");
+	const wrapped = createAcpFrontendAgent(new Agent({
+		initialState: { model, systemPrompt: "Tutor", messages: [cargo] },
+		streamFn: rejectAntigravityStream,
+		prepareRequest: async () => { if (++preparations === 2) { preparingReminder.resolve(); await release.promise; } },
+	}), {
+		runAcp: fixture.run,
+		authority,
+		steerAuthority: { ...authority, isAutomatic: message => message.role === "custom" },
+	});
+	const running = wrapped.continue();
+	await automaticOnWire.promise;
+	wrapped.steer({ role: "system", timestamp: Date.now(), content: "host reminder" });
+	await preparingReminder.promise;
+	lifetime.abort();
+	release.resolve();
+	await running;
+	assert.equal(prompts(fixture).length, 1);
+	assert(fixture.observed.some(request => request.method === "session/cancel"));
+	assert.doesNotMatch(JSON.stringify(wrapped.state.messages), /Guarded automatic output|host reminder/);
+});
+
 test("native session resume requires a durable, exact synchronized projection and sends only the append", { timeout: 5000 }, async () => {
 	const fixture = fakeAgy((message, respond, update) => {
 		if (message.method === "session/resume") respond(offer);

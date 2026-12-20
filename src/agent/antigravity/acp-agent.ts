@@ -541,6 +541,16 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 		const checkSteer = () => assertAcpWorkCurrent(steerAuthority);
 		const maySteer = () => { try { checkSteer(); return true; } catch { return false; } };
 		const isLearnerSteer = (message: AgentMessage) => message.role === "user" && hasAcpPromptContent(buildAcpPromptBlocks([message]));
+		const systemPromptBlocks = (messages: readonly AgentMessage[]): AcpContentBlock[] =>
+			messages.flatMap(message => {
+				if (message.role !== "system") return [];
+				return typeof message.content === "string"
+					? [{ type: "text" as const, text: message.content }]
+					: message.content;
+			});
+		const isSystemReminder = (message: AgentMessage) => message.role === "system" && hasAcpPromptContent(systemPromptBlocks([message]));
+		const isAutomaticCargo = (message: AgentMessage) => !!steerAuthority && message.role !== "system" && steerAuthority.isAutomatic(message);
+		const isForegroundSteer = (message: AgentMessage) => isLearnerSteer(message) || isSystemReminder(message);
 		const revoke = () => {
 			// The transport may already have handed a learner's bytes to AGY.
 			// Wait for that receipt before deciding whether there is a join.
@@ -588,7 +598,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 		let latestWrite: AcpPromptWrite | undefined;
 		let promptAdmitted = false;
 		let foregroundWritten = false;
-		const steerReady = () => !failedLearnerWrite && steering.length > 0 && (!foregroundWritten || steering.some(isLearnerSteer));
+		const steerReady = () => !failedLearnerWrite && steering.length > 0 && (!foregroundWritten || steering.some(isForegroundSteer));
 		let retired: boolean | undefined;
 		let claimedWorkspace: string | undefined;
 		let workspaceMayHaveWriter = false;
@@ -691,12 +701,15 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 		};
 		const onAbort = () => { release(); cancel(); void live?.mcp?.endTurn(); };
 		signal.addEventListener("abort", onAbort, { once: true });
-		const applyPreparation = async () => {
+		const applyPreparation = async (instructions: readonly AgentMessage[] = []) => {
 			assertCurrent();
-			const prepared = await base.prepareRequest?.({ context: context(), model, thinkingLevel: level }, signal);
+			const nextContext = context();
+			nextContext.messages.push(...instructions);
+			const prepared = await base.prepareRequest?.({ context: nextContext, model, thinkingLevel: level }, signal);
 			assertCurrent();
 			if (prepared?.context) {
-				state.messages = prepared.context.messages;
+				const transient = new Set(instructions);
+				state.messages = transient.size ? prepared.context.messages.filter(message => !transient.has(message)) : prepared.context.messages;
 				if (prepared.context.tools) state.tools = prepared.context.tools;
 			}
 			if (prepared?.model) model = prepared.model;
@@ -828,6 +841,16 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				return { blocks: build(source), source };
 			};
 		};
+		const queueNextMessages = async (assistant: AssistantMessage, toolResults: ToolResultMessage[]) => {
+			const prospective = context();
+			if (foregroundWritten) prospective.messages.push(...steering);
+			let next = await base.prepareNextTurnWithContext?.({ message: assistant, toolResults, context: prospective, newMessages: state.messages.slice(initialCount) }, signal);
+			assertCurrent();
+			if (!next) next = await base.prepareNextTurn?.(signal);
+			assertCurrent();
+			if (next?.context || next?.model || next?.thinkingLevel) throw new Error("Antigravity cannot replace a live native session context");
+			if (next?.messages) steering.push(...next.messages);
+		};
 		const scheduleSteer = () => {
 			if (!latest || !steerReady() || steeringTask || inTool || appStopped || terminal || signal.aborted) return;
 			steeringTask = serialize(async () => {
@@ -836,13 +859,16 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				// existing registry keeps undelivered work for an idle wake; this
 				// live copy can still ride a learner steer before settlement.
 				let messages = foregroundWritten && base.steeringMode !== "all"
-					? steering.splice(steering.findIndex(isLearnerSteer), 1)
+					? steering.splice(steering.findIndex(isForegroundSteer), 1)
 					: drain(steering, base.steeringMode);
 				// Pending host cargo cannot turn into a new request merely because
 				// an earlier learner prompt started with valid admission.
-				if (steerAuthority && !maySteer()) messages = messages.filter(message => !steerAuthority.isAutomatic(message));
+				if (steerAuthority && !maySteer()) messages = messages.filter(message => !isAutomaticCargo(message));
 				if (!messages.length) return;
-				let automaticOnly = !!steerAuthority && !messages.some(isLearnerSteer);
+				const instructions = messages.filter(message => message.role === "system");
+				const reminderBlocks = systemPromptBlocks(instructions);
+				const hasReminder = hasAcpPromptContent(reminderBlocks);
+				let automaticOnly = !!steerAuthority && !messages.some(isLearnerSteer) && !hasReminder;
 				if (current) {
 					const decision = await finishTurn(await flushAssistant("stop"));
 					if (decision?.action === "end") { appStopped = true; cancel(); return; }
@@ -853,23 +879,30 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					// A mixed batch carrying learner words is one foreground write;
 					// only current cargo rides along, and never publishes on enqueue.
 					for (const message of messages) {
-						if (steerAuthority?.isAutomatic(message)) state.messages.push(message);
+						if (message.role === "system") continue;
+						if (isAutomaticCargo(message)) state.messages.push(message);
 						else await append(message);
 					}
-					await applyPreparation();
+					await applyPreparation(instructions);
 					if (live && (model.id !== live.modelId || level !== live.thinkingLevel)) throw new Error("Antigravity cannot change a model during a running prompt");
 					const delta = state.messages.slice(before.length);
-					const cargo = steerAuthority ? delta.filter(message => steerAuthority.isAutomatic(message)) : [];
-					automaticOnly = !!steerAuthority && !delta.some(isLearnerSteer);
+					const cargo = steerAuthority ? delta.filter(isAutomaticCargo) : [];
+					const hasLearner = delta.some(isLearnerSteer);
+					automaticOnly = !!steerAuthority && !hasLearner && !hasReminder;
 					if (foregroundWritten && automaticOnly) { state.messages = before; return; }
-					const blocks = buildAcpPromptBlocks(delta);
+					// ACP has no mid-session system role. Carry transient host reminders
+					// only on this prompt, outside canonical history and resume hashes.
+					const buildDeltaBlocks = (source: readonly AgentMessage[]) => [...buildAcpPromptBlocks(source), ...reminderBlocks];
+					const blocks = buildDeltaBlocks(delta);
 					if (!hasAcpPromptContent(blocks)) return;
 					await acquire();
 					if (automaticOnly) checkSteer();
 					if (!signal.aborted && !appStopped) {
-						const writeAuthority = steerAuthority ? (automaticOnly ? steerAuthority : undefined) : authority;
-						const prompt = withOptionalCargo(automaticOnly ? [] : cargo, delta, blocks);
-						sendPrompt(prompt, writeAuthority, automaticOnly ? before : undefined, automaticOnly ? undefined : before);
+						const writeAuthority = steerAuthority
+							? (automaticOnly ? steerAuthority : hasLearner ? undefined : authority)
+							: authority;
+						const prompt = withOptionalCargo(automaticOnly ? [] : cargo, delta, blocks, buildDeltaBlocks);
+						sendPrompt(prompt, writeAuthority, automaticOnly ? before : undefined, hasLearner ? before : undefined);
 					}
 				} catch (error) {
 					if (!authority && automaticOnly && !maySteer()) {
@@ -884,7 +917,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 		try {
 			await emit({ type: "agent_start" });
 			const queued = drain(steering, base.steeringMode);
-			const firstCargo = new Set(steerAuthority && !opts.authority ? queued.filter(message => steerAuthority.isAutomatic(message)) : []);
+			const firstCargo = new Set(steerAuthority && !opts.authority ? queued.filter(isAutomaticCargo) : []);
 			// Prequeued cargo rides the first learner write, never its own prompt.
 			// Stage it for context validation without publishing it as accepted input.
 			for (const message of [...input, ...queued]) {
@@ -1270,16 +1303,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					}
 					if (proof) throw new Error(UNSYNCHRONIZED_END); // A real pose must stop, not continue the native prompt.
 					if (!signal.aborted && !uncertain) {
-						if (assistant && (!foregroundWritten || steerReady())) {
-							const prospective = context();
-							if (foregroundWritten) prospective.messages.push(...steering);
-							let next = await base.prepareNextTurnWithContext?.({ message: assistant, toolResults: [message], context: prospective, newMessages: state.messages.slice(initialCount) }, signal);
-							assertCurrent();
-							if (!next) next = await base.prepareNextTurn?.(signal);
-							assertCurrent();
-							if (next?.context || next?.model || next?.thinkingLevel) throw new Error("Antigravity cannot replace a live native session context");
-							if (next?.messages) steering.push(...next.messages);
-						}
+						if (assistant && (!foregroundWritten || steerReady())) await queueNextMessages(assistant, [message]);
 						// Validate the prospective post-tool context and run worker
 						// preparation before AGY can consume the host result. New
 						// context messages still require an explicit steer prompt;
@@ -1348,12 +1372,21 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				if (request !== latest) continue;
 				await updateTail;
 				if (updateError) throw updateError;
-				if (!failedLearnerWrite && !appStopped && !signal.aborted && (steerReady() || followUps.length) && acpStopReason(result?.stopReason) === "stop") {
-					const decision = current ? await finishTurn(await flushAssistant("stop", undefined, result?.usage)) : undefined;
+				// The host may request a continuation after a prose-only
+				// answer (via finishTurn returning "continue" or queueing
+				// steering). Decide while ACP can still accept a prompt on
+				// this session.
+				const canRecover = !failedLearnerWrite && opts.requireVisibleReply && Boolean(base.finishTurn) && !inTool && !uncertain && !outstanding.size &&
+					Boolean(current?.content.some(block => block.type === "text" && block.text.trim()));
+				if (!failedLearnerWrite && !appStopped && !signal.aborted && (canRecover || steerReady() || followUps.length) && acpStopReason(result?.stopReason) === "stop") {
+					const assistant = current ? await flushAssistant("stop", undefined, result?.usage) : undefined;
+					const decision = assistant ? await finishTurn(assistant) : undefined;
 					if (decision?.action === "end") { appStopped = true; break; }
+					if (assistant && decision?.action === "continue") await queueNextMessages(assistant, []);
 					if (!steerReady()) steering.push(...drain(followUps, base.followUpMode));
 					scheduleSteer();
 					await steeringTask;
+					if (updateError) throw updateError;
 					if (request !== latest) continue;
 				}
 				break;
