@@ -77,6 +77,8 @@ Keep the required answer focused. If a brief clarification is genuinely useful, 
 
 Keep answers crisp and self-gradable in a few seconds: prefer a short phrase or 1–2 concise sentences (roughly 20 words or fewer, unless a direct contrast or formula requires slightly more). Do not parrot the question stem or paste multi-clause paragraphs.
 
+- When an answer contains a numbered outline, sequence, or 3+ distinct sub-items or contrasts, format it as a multi-line list (\`1. ...\` or \`- ...\`, with any short lead-in on its own line above) instead of a single inline paragraph.
+
 Do not require the learner to reproduce arbitrary wording. Preserve meaningful qualifications, but accept that the same knowledge can be expressed in different words.
 
 For example, “Why use a database transaction?” admits answers about all-or-nothing writes, isolation from concurrent work, or durable commits. If the intended fact concerns all-or-nothing writes, “Which transaction property ensures that either all of its writes commit or none do?” identifies the retrieval target more fairly; the answer is atomicity.
