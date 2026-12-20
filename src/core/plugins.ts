@@ -327,6 +327,50 @@ export interface PluginSelectionAction {
 	 * Thrown or rejected errors are reported by the host. */
 	run(selection: PluginSelection): void | Promise<void>;
 }
+/** A learner-facing entry in the main session transcript, not a native message or DOM row. */
+export interface PluginTranscriptEntry {
+	/** Opaque entry identity scoped to the session. A provisional entry can be
+	 * replaced on reconciliation; an ID alone never identifies a live view. */
+	readonly id: string;
+	readonly sessionId: string;
+	readonly kind: "message" | "thinking" | "question" | "problem" | "plan" | "artifact" | "tool" | "notice" | "other";
+	readonly author?: "tutor" | "learner";
+	readonly streaming: boolean;
+}
+export interface PluginTranscriptEntryButton {
+	/** Accessible name, tooltip and overflow label. Must not be blank. */
+	readonly label: string;
+	/** Host icon name, not SVG. If absent or unavailable the host uses a fallback. */
+	readonly icon?: string;
+	readonly disabled?: boolean;
+}
+export interface PluginTranscriptEntryActionContext {
+	/** Fresh detached entry metadata at admission, unchanged across awaits. */
+	readonly entry: PluginTranscriptEntry;
+	/** Displayed text when available for this entry. No raw payload or hidden content. */
+	readonly text?: string;
+	/** Exact session page for page-owned surfaces and companion entries. */
+	readonly surfaceTarget: import("./plugin-ui.ts").PluginSurfaceTarget;
+	/** Expires on entry removal, page departure, disposal or plugin deactivation;
+	 * not on overflow dismissal or run settlement. */
+	readonly signal: AbortSignal;
+}
+export interface PluginTranscriptEntryAction {
+	/** Route-safe ID, unique among this plugin's transcript entry actions. */
+	id: string;
+	/** Pure synchronous presentation for this entry, or null for no button.
+	 * It receives only entry metadata. The host checks it again before each run. */
+	button(entry: PluginTranscriptEntry): PluginTranscriptEntryButton | null;
+	/** Runs only for an available entry button in its original page. One run per
+	 * entry and page at a time; the host reports thrown and rejected errors. */
+	run(context: PluginTranscriptEntryActionContext): void | Promise<void>;
+}
+export interface PluginTranscriptEntryActionRegistration {
+	/** Re-evaluate this action's buttons, optionally for only the given entry ID. */
+	refresh(entryId?: string): void;
+	/** Idempotently remove this registration and expire its invocation signals. */
+	dispose(): void;
+}
 export interface PluginTopBarMountContext {
 	/** Expires on departure, unregistration, disable, or placement unmount. */
 	readonly signal: AbortSignal;
@@ -432,6 +476,9 @@ export interface PluginFrontendContext {
 	 * and practice transcripts. Registration is explicit placement here.
 	 * Invalid/duplicate definitions throw; returns unregister. */
 	registerSelectionAction(action: PluginSelectionAction): () => void;
+	/** Contribute fixed-width, host-rendered buttons to main session transcript
+	 * entries chosen by this plugin. Invalid or duplicate definitions throw. */
+	registerTranscriptEntryAction(action: PluginTranscriptEntryAction): PluginTranscriptEntryActionRegistration;
 	/** Register learner-input preparation under this plugin's identity. Invalid or
 	 * duplicate definitions throw; returned unregister aborts its captured scope.
 	 * Acceptance, retry and draft-retention rules remain host-owned. */

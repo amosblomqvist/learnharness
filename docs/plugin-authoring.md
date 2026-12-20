@@ -545,6 +545,63 @@ The toolbar does not supply a live anchor for a result popup; ordinary plugin me
 still belong to their own eligible anchors. Returned unregister is idempotent and the
 activation automatically removes its registrations.
 
+### Transcript entry actions
+
+Use `ctx.registerTranscriptEntryAction()` to add an icon button to a row in the main
+teaching or practice transcript. It does not need an ordinary action, placement, or
+shortcut. `button(entry)` is a pure synchronous predicate. It receives only the
+session-scoped opaque ID, kind, optional author, and streaming state. Return `null`
+for no button, or `{ label, icon?, disabled? }`. The nonblank label is also the
+accessible name, tooltip and overflow label. `icon` is a host icon name (such as
+`"copy"`), not SVG. Without a supplied icon the host uses the manifest icon or Puzzle.
+
+```ts
+const inspect = ctx.registerTranscriptEntryAction({
+  id: "inspect-passage",
+  button(entry) {
+    return entry.kind === "message" && entry.author === "tutor" && !entry.streaming
+      ? { label: "Inspect tutor passage", icon: "search" }
+      : null;
+  },
+  async run({ text, surfaceTarget, signal }) {
+    if (!text) return;
+    const result = await ctx.call<string>("inspect", { text });
+    if (signal.aborted) return;
+    ctx.ui.openSidePanel(surfaceTarget, {
+      title: "Passage inspection",
+      content(container) { container.textContent = result; },
+    }, { signal });
+  },
+});
+```
+
+Substantive rows include tutor and learner messages, thinking headers, question and
+problem cards, plans, artifacts, tool traces and notices. Blank, structural and dock-only
+placeholders, side conversations and other projections do not receive buttons. The
+host keeps native row controls first and orders plugin actions consistently by plugin
+and action ID. When the measured stack does not fit, the row uses one vertical
+ellipsis **Transcript actions** menu. If a dock-only native control would overlap
+the next row's plugin control, the host puts both in that row's menu without
+changing which entry a plugin action receives. The host chooses the placement and
+provides no DOM or popup anchor to the plugin.
+
+On an eligible activation the host checks the same registration, page, entry and
+button predicate again. `run` receives fresh, detached entry metadata. It may also
+receive display text from that tutor or learner message, read only on activation.
+Text is optional and may omit rich fragments the host cannot safely represent as
+plain display text. It never falls back to original Markdown, tool input/output,
+citation source, collapsed thinking or another row. Use `text` as display text,
+not as a source selector. Entry IDs are not message IDs; provisional or ambiguous
+legacy entries can receive a new ID when their projection is replaced.
+
+A pending run disables only that action on the matching entry and page. The signal
+expires when the entry is removed, the page is left, the registration is disposed,
+or the plugin is deactivated. It does not expire on overflow dismissal or run
+settlement. Use it and the exact `surfaceTarget` after an `await`, not whichever
+session is then active. `inspect.refresh(entryId)` rechecks this action on one entry;
+`inspect.refresh()` rechecks its mounted entries. `inspect.dispose()` removes only
+this registration. The host reports predicate and invocation failures.
+
 ### Action shortcuts
 
 Opt an existing action into Keyboard Settings and the shortcut cheat sheet:
