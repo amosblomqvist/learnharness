@@ -319,7 +319,7 @@ describe("probe conclusion Markdown", () => {
 			const card = document.querySelector('[data-testid="probe-done-card"]')!;
 			assert.equal(card.tagName.toLowerCase(), "details");
 			assert.ok(!card.hasAttribute("open"));
-			for (const css of ["my-3", "overflow-hidden", "rounded-xl", "border", "bg-card/60"]) assert.ok(card.classList.contains(css));
+			for (const css of ["overflow-hidden", "rounded-xl", "border", "bg-card/60"]) assert.ok(card.classList.contains(css));
 			assert.ok(!card.classList.contains("bg-background/60"), "keep the original card color, not the page background");
 			const summary = card.querySelector("summary")!;
 			assert.match(summary.textContent, /Probe assessment/);
@@ -327,7 +327,7 @@ describe("probe conclusion Markdown", () => {
 			assert.ok(!summary.textContent.includes("·") && !summary.textContent.includes("BODY"));
 			assert.ok(summary.classList.contains("hover:bg-accent/40"));
 			assert.ok(summary.querySelector(".lucide-clipboard-check")?.classList.contains("text-primary"));
-			assert.ok(summary.querySelector(".lucide-chevron-right")?.classList.contains("group-open:rotate-90"));
+			assert.ok(summary.querySelector(".lucide-chevron-right")?.classList.contains("lh-transcript-chevron"));
 			assert.equal(summary.querySelectorAll("button, a, input").length, 0);
 			assert.ok(card.textContent.includes("ASSESSMENT_BODY") && card.textContent.includes("SUMMARY_BODY"));
 		}
