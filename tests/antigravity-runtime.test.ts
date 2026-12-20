@@ -10,15 +10,17 @@ import { createInterface } from "node:readline";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import test, { after } from "node:test";
 import { Agent, type AgentMessage } from "@earendil-works/pi-agent-core";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { askUserQuestionTool } from "../src/agent/tools.ts";
 import { readTool } from "../src/agent/tools/read.ts";
 import { questionResult } from "../src/agent/tool-execute.ts";
-import { newAnswerResult, toLlmMessages } from "../src/core/native-messages.ts";
+import { newAnswerResult, newGraphContextMessage, toLlmMessages } from "../src/core/native-messages.ts";
 import { newCompactionMarker } from "../src/core/compaction.ts";
 import { createAcpFrontendAgent, closeLiveAcpSession, commitLiveAcpSession, hasEphemeralAcpResume, verifyAcpResumePrefix, type AcpFrontendOptions, type RunAcpBinary } from "../src/agent/antigravity/acp-agent.ts";
 import { modelFromAntigravityOffer } from "../src/agent/antigravity/catalog.ts";
 import { AcpClient } from "../src/agent/antigravity/acp-client.ts";
+import { ANTIGRAVITY_MAX_PROMPT_BYTES } from "../src/agent/antigravity/prompt-budget.ts";
 import { rejectAntigravityStream } from "../src/agent/antigravity/provider.ts";
 import { PATHS } from "../config.ts";
 
@@ -1200,9 +1202,9 @@ test("expired durable native session falls back only before dispatch, sends curr
 		const saved = transcript(first.state.messages);
 		const reference = commitLiveAcpSession(chatId, saved);
 		assert.ok(reference);
-		const current = "current learner input".repeat(16_384);
+		const current = "current learner input".repeat(8_192);
 		let invalidations = 0;
-		const second = agent({ chatId, runAcp: fixture.run, resume: reference, historyHandoff: { inputStart: saved.length }, invalidateResume() { invalidations++; } }, [...saved, user(current)]);
+		const second = agent({ chatId, runAcp: fixture.run, resume: reference, historyHandoff: { inputStart: saved.length, tutoringReplay: true }, invalidateResume() { invalidations++; } }, [...saved, user(current)]);
 		await second.continue();
 		assert.equal(invalidations, 1);
 		assert.deepEqual(fixture.observed.map(request => request.method), [
@@ -1218,11 +1220,95 @@ test("expired durable native session falls back only before dispatch, sends curr
 		assert.equal(persisted.length, saved.length + 2, "the handoff is not a new saved message");
 		const next = commitLiveAcpSession(chatId, persisted);
 		assert.equal(next?.messageCount, persisted.length);
-		const third = agent({ chatId, runAcp: fixture.run, resume: next, historyHandoff: { inputStart: persisted.length }, invalidateResume() {} }, [...persisted, user("next input only")]);
+		const ordinaryFollowUp = "next input only".repeat(16_384);
+		const third = agent({ chatId, runAcp: fixture.run, resume: next, historyHandoff: { inputStart: persisted.length, tutoringReplay: true }, invalidateResume() {} }, [...persisted, user(ordinaryFollowUp)]);
 		await third.continue();
-		assert.deepEqual(prompts(fixture).at(-1)?.params?.prompt, [{ type: "text", text: "next input only" }]);
+		assert.deepEqual(prompts(fixture).at(-1)?.params?.prompt, [{ type: "text", text: ordinaryFollowUp }], "an exact warm resume does not apply the historical replay limit");
 		assert.equal(fixture.observed.filter(request => request.method === "session/new").length, 2);
 		assert.equal(fixture.observed.filter(request => request.method === "session/resume").length, 2);
+	} finally { await closeLiveAcpSession(chatId); }
+});
+
+test("an ordinary graph-seeded lesson opening keeps its map context and complete input", { timeout: 5000 }, async () => {
+	const chatId = "runtime-graph-seeded-opening";
+	const fixture = fakeAgy((message, respond, update) => {
+		if (message.method === "session/prompt") { update(text("answer")); respond({ stopReason: "end_turn" }); }
+	});
+	const seed = newGraphContextMessage([{ id: "map-1", name: "Tangent line", statement: "Slope is a local rate of change" }], []);
+	const firstInput = "x".repeat(ANTIGRAVITY_MAX_PROMPT_BYTES + 1);
+	const wrapped = agent({ chatId, runAcp: fixture.run, invalidateResume() {}, historyHandoff: { inputStart: 1, tutoringReplay: true } }, [seed, user(firstInput)]);
+	try {
+		await wrapped.continue();
+		assert.equal(prompts(fixture).length, 1);
+		const blocks = prompts(fixture)[0]?.params?.prompt as { text: string }[];
+		assert.match(blocks[0]!.text, /Slope is a local rate of change/);
+		assert.deepEqual(blocks.slice(1), [{ type: "text", text: firstInput }]);
+	} finally { await closeLiveAcpSession(chatId); }
+});
+
+test("lesson replay counts UTF-8 bytes and block separators without counting the current image payload", { timeout: 5000 }, async () => {
+	const fixture = fakeAgy((message, respond, update) => {
+		if (message.method === "session/prompt") { update(text("answer")); respond({ stopReason: "end_turn" }); }
+	});
+	const history = [user("old user input"), fauxAssistantMessage("old tutor answer")];
+	const beforeImage = "答".repeat(Math.floor((ANTIGRAVITY_MAX_PROMPT_BYTES - 4) / 3));
+	const afterImage = "x".repeat(ANTIGRAVITY_MAX_PROMPT_BYTES - 4 - Buffer.byteLength(beforeImage));
+	for (const over of [false, true]) {
+		const chatId = `runtime-replay-utf8-${over}`;
+		const content = [{ type: "text", text: beforeImage }, { type: "image", mimeType: "image/png", data: "dGVzdA==" }, { type: "text", text: afterImage + (over ? "x" : "") }] as const;
+		const wrapped = agent({ chatId, runAcp: fixture.run, invalidateResume() {}, historyHandoff: { inputStart: history.length, tutoringReplay: true } }, [...history, { role: "user", timestamp: 0, content: [...content] }]);
+		try {
+			const before = prompts(fixture).length;
+			await wrapped.continue();
+			assert.deepEqual(prompts(fixture).slice(before).map(request => request.params?.prompt), over ? [] : [content]);
+			if (over) {
+				const failure = wrapped.state.messages.at(-1);
+				assert.ok(failure?.role === "assistant" && failure.stopReason === "error");
+				assert.match(failure.errorMessage ?? "", /pending input is too large/);
+			}
+		} finally { await closeLiveAcpSession(chatId); }
+	}
+});
+
+test("lesson replay sends a required question and answer when only the RPC encoding exceeds its budget", { timeout: 5000 }, async () => {
+	const chatId = "runtime-replay-escaped-question";
+	const fixture = fakeAgy((message, respond, update) => {
+		if (message.method === "session/prompt") { update(text("answer")); respond({ stopReason: "end_turn" }); }
+	});
+	const toolId = "escaped-question-call";
+	const question = "Required question: " + "\\".repeat(40_000);
+	const learnerText = "Learner answer: " + "a".repeat(60_000);
+	const history = [user("Ask a question"), fauxAssistantMessage([
+		fauxToolCall("ask_user_question", { question }, { id: toolId }),
+	], { stopReason: "toolUse" })];
+	const answer = newAnswerResult(toolId, "ask_user_question", { kind: "ask", questionText: question, dontKnow: false, answers: [], text: learnerText, answeredAt: new Date().toISOString() });
+	const wrapped = agent({ chatId, runAcp: fixture.run, invalidateResume() {}, historyHandoff: { inputStart: history.length, tutoringReplay: true } }, [...history, answer]);
+	try {
+		await wrapped.continue();
+		assert.equal(prompts(fixture).length, 1);
+		const blocks = prompts(fixture)[0]?.params?.prompt as { text: string }[];
+		assert(blocks[0]?.text.includes(JSON.stringify(question)), "the exact required call is replayed");
+		assert(blocks.at(-1)?.text.includes(learnerText), "the complete current answer is sent");
+		assert(Buffer.byteLength(JSON.stringify(blocks)) > ANTIGRAVITY_MAX_PROMPT_BYTES);
+		assert(Buffer.byteLength(blocks.map(block => block.text).join("\n\n")) <= ANTIGRAVITY_MAX_PROMPT_BYTES);
+	} finally { await closeLiveAcpSession(chatId); }
+});
+
+test("lesson replay refuses when the current answer fits but its required tool call does not", { timeout: 5000 }, async () => {
+	const chatId = "runtime-replay-required-tool-budget";
+	const fixture = fakeAgy(() => {});
+	const toolId = "required-tool-call";
+	const history = [user("ask a question"), fauxAssistantMessage([
+		fauxToolCall("ask_user_question", { question: "期".repeat(65_000) }, { id: toolId }),
+	], { stopReason: "toolUse" })];
+	const answer = newAnswerResult(toolId, "ask_user_question", { kind: "ask", questionText: "Question fixture", dontKnow: false, answers: [], text: "short answer", answeredAt: new Date().toISOString() });
+	const wrapped = agent({ chatId, runAcp: fixture.run, invalidateResume() {}, historyHandoff: { inputStart: history.length, tutoringReplay: true } }, [...history, answer]);
+	try {
+		await wrapped.continue();
+		assert.equal(fixture.processes(), 0);
+		const failure = wrapped.state.messages.at(-1);
+		assert.ok(failure?.role === "assistant" && failure.stopReason === "error");
+		assert.match(failure.errorMessage ?? "", /required Antigravity handoff context does not fit/);
 	} finally { await closeLiveAcpSession(chatId); }
 });
 
@@ -1240,15 +1326,17 @@ test("switch-back keeps the verified native prefix off the wire and caps only in
 		const template = saved.at(-1);
 		assert.ok(reference && template?.role === "assistant");
 		const foreignReply = (text: string): AgentMessage => ({ ...template, provider: "other-fixture", content: [{ type: "text", text }] });
-		const history = [...saved, user("oversize old question"), foreignReply("old reply".repeat(32_768)), user("newer intervening question"), foreignReply("newer intervening reply")];
-		const next = agent({ chatId, runAcp: fixture.run, resume: reference, invalidateResume() {}, historyHandoff: { inputStart: history.length } }, [...history, user("current input")]);
+		const history = [...saved, user("oversize old question"), foreignReply("old reply".repeat(18_000)), user("newer intervening question"), foreignReply("newer intervening reply")];
+		const current = "答".repeat(16_000) + " current input";
+		const next = agent({ chatId, runAcp: fixture.run, resume: reference, invalidateResume() {}, historyHandoff: { inputStart: history.length, tutoringReplay: true } }, [...history, user(current)]);
 		await next.continue();
 		assert.equal(fixture.observed.findLast(request => request.method === "session/resume")?.params?.sessionId, reference.sessionId);
 		assert.equal(fixture.observed.filter(request => request.method === "session/new").length, 1);
 		const cargo = prompts(fixture).at(-1)?.params?.prompt as { text: string }[];
 		assert.match(cargo[0]!.text, /newer intervening question.*\n.*newer intervening reply/);
 		assert.doesNotMatch(cargo[0]!.text, /already in the native prefix|oversize old question|old reply/);
-		assert.deepEqual(cargo.slice(1), [{ type: "text", text: "current input" }]);
+		assert.deepEqual(cargo.slice(1), [{ type: "text", text: current }]);
+		assert(Buffer.byteLength(cargo.map(block => block.text).join("\n\n")) <= ANTIGRAVITY_MAX_PROMPT_BYTES);
 		assert.ok(commitLiveAcpSession(chatId, next.state.messages));
 	} finally { await closeLiveAcpSession(chatId); }
 });

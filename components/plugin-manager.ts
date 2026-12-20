@@ -2,14 +2,15 @@ import type {
 	PluginAction, PluginCleanup, PluginFrontendContext, PluginFrontendModule, PluginInfo,
 	PluginNotification, PluginView, ServerEvent, PluginCodeBlockRenderer, PluginToolRenderer,
 	PluginActionContext, PluginActionPlacement, PluginSettingsRegistration, PluginPageActionContext, PluginActionShortcut, CommunityOffer,
-	PluginSelection, PluginSelectionAction,
+	PluginSelection, PluginSelectionAction, PluginTranscriptEntry, PluginTranscriptEntryAction, PluginTranscriptEntryActionRegistration, PluginTranscriptEntryButton,
 	PluginRegisteredSidePanel, PluginSidePanelContext, PluginSidePanelRegistration, PluginSurfaceTarget, PluginTopBarItem, PluginTopBarMountContext,
 	PluginRegisteredPageWindow, PluginPageWindowRegistration,
 } from "@/src/core";
 
-import { preparePluginShortcut, copyPluginSubmissionTarget, preparePluginSubmissionInterceptor, type PluginSubmissionInterceptor, type PluginSubmissionTarget } from "../src/core/index.ts";
+import { normalizePluginIcon, preparePluginShortcut, copyPluginSubmissionTarget, preparePluginSubmissionInterceptor, type PluginSubmissionInterceptor, type PluginSubmissionTarget } from "../src/core/index.ts";
 import { orderSubmissionInterceptors, type SubmissionInterceptorRegistration } from "./plugin-submission-runner.ts";
 import { bindPluginContentScope } from "./plugin-content-scope";
+import { findCurrentSurfaceBoundary, findSurfaceBoundary, type SurfaceBoundary } from "./plugin-surface-targets";
 
 export type PluginMount = (container: HTMLElement, signal: AbortSignal) => ReturnType<PluginView["mount"]>;
 export interface PluginRendererRegistration<T> {
@@ -31,6 +32,30 @@ export interface SelectionActionRegistration {
 }
 export interface SelectionActionAvailability {
 	readonly disabledLabel: string | null;
+	readonly busy: boolean;
+}
+/** Private handle for one committed entry occurrence in an exact session page.
+ * Keep its signal stable across row refreshes and rail modes; abort it on removal. */
+export interface TranscriptEntryActionTarget {
+	readonly id: string;
+	readonly sessionId: string;
+	readonly surfaceTarget: PluginSurfaceTarget;
+	readonly signal: AbortSignal;
+	readEntry(): PluginTranscriptEntry | undefined;
+}
+export interface TranscriptEntryActionRegistration {
+	readonly key: string;
+	readonly pluginId: string;
+	/** Targeted invalidation, independent of the window's plugin snapshot. */
+	subscribe(entryId: string, listener: () => void): () => void;
+}
+interface TranscriptEntryActionState {
+	readonly action: Readonly<PluginTranscriptEntryAction>;
+	readonly signal: AbortSignal;
+	readonly busy: WeakSet<AbortSignal>;
+	notify(entryId?: string): void;
+}
+export interface TranscriptEntryActionAvailability extends PluginTranscriptEntryButton {
 	readonly busy: boolean;
 }
 /** Exact activation/registration generation, never serialized in layout memory. */
@@ -67,6 +92,7 @@ export interface FrontendPlugin {
 	topBarItems?: readonly RegisteredTopBarItem[];
 	actionBusy: string[];
 	selectionActions: readonly SelectionActionRegistration[];
+	transcriptEntryActions?: readonly TranscriptEntryActionRegistration[];
 	settings?: PluginSettingsRegistration;
 	busy: boolean;
 }
@@ -107,6 +133,7 @@ interface Lifecycle {
 	actionBusy: Set<string>;
 	selectionActions: Map<string, SelectionActionRegistration>;
 	selectionBusy: Set<SelectionActionRegistration>;
+	transcriptEntryActions: Map<string, TranscriptEntryActionRegistration>;
 	codeBlocks: Map<string, CodeBlockRegistration>;
 	toolRenderers: Map<string, ToolRendererRegistration>;
 	questionRenderers: Map<string, QuestionRendererRegistration>;
@@ -147,6 +174,14 @@ function message(error: unknown, fallback = "Unknown plugin error"): string {
 		const detail = error instanceof Error ? error.message : String(error);
 		return typeof detail === "string" ? detail : fallback;
 	} catch { return fallback; }
+}
+
+function copyTranscriptEntry({ id, sessionId, kind, author, streaming }: PluginTranscriptEntry): PluginTranscriptEntry {
+	return Object.freeze({ id, sessionId, kind, ...(author === undefined ? {} : { author }), streaming });
+}
+
+function sameTranscriptEntry(entry: PluginTranscriptEntry, other: PluginTranscriptEntry | undefined): boolean {
+	return !!other && entry.id === other.id && entry.sessionId === other.sessionId && entry.kind === other.kind && entry.author === other.author && entry.streaming === other.streaming;
 }
 
 function bindBadgeFormatter<T extends (...args: never[]) => unknown>(renderer: object, read: () => T | undefined, name: string): { format?: T; failure?: { error: unknown } } {
@@ -201,6 +236,9 @@ export class PluginFrontendManager {
 	private submissionPredicateErrors = new WeakMap<object, string>();
 	private selectionPredicateErrors = new WeakSet<SelectionActionRegistration>();
 	private selectionSerial = 0;
+	private transcriptEntryStates = new WeakMap<TranscriptEntryActionRegistration, TranscriptEntryActionState>();
+	private transcriptEntryPredicateErrors = new WeakSet<TranscriptEntryActionRegistration>();
+	private transcriptEntrySerial = 0;
 	private requestGeneration = 0;
 	private communityOffEpoch = 0;
 	private mutations = 0;
@@ -229,6 +267,7 @@ export class PluginFrontendManager {
 				actions: [...(life?.actions.values() ?? [])], shortcuts: [...(life?.shortcuts ?? [])].map(([actionId, shortcut]) => ({ actionId, shortcut })), placements: [...(life?.placements.values() ?? [])],
 				topBarItems: [...(life?.topBarItems.values() ?? [])],
 				actionBusy: [...(life?.actionBusy ?? [])], selectionActions: Object.freeze([...(life?.selectionActions.values() ?? [])]),
+				transcriptEntryActions: life?.transcriptEntryActions.size ? Object.freeze([...life.transcriptEntryActions.values()]) : undefined,
 				settings: life?.settings, busy: this.pending.has(info.id),
 			};
 		}) };
@@ -295,7 +334,7 @@ export class PluginFrontendManager {
 		if (life.teardown) return life.teardown;
 		life.controller.abort();
 		life.views.clear(); life.sidePanels.clear(); life.pageWindows.clear(); life.actions.clear(); life.placements.clear(); life.topBarItems.clear(); life.actionBusy.clear(); life.settings = undefined;
-		life.selectionActions.clear(); life.selectionBusy.clear();
+		life.selectionActions.clear(); life.selectionBusy.clear(); life.transcriptEntryActions.clear();
 		life.codeBlocks.clear(); life.toolRenderers.clear(); life.questionRenderers.clear(); life.problemRenderers.clear(); life.submissionInterceptors.clear();
 		life.notifications.clear(); life.events.clear(); life.resyncs.clear();
 		const cleanups = [...life.cleanups].reverse();
@@ -370,7 +409,8 @@ export class PluginFrontendManager {
 				id: info.id, revision: info.revision, controller: new AbortController(), cleanups: new Set(),
 				activation: Promise.resolve(), tasks: new Set(),
 				views: new Map(), sidePanels: new Map(), pageWindows: new Map(), actions: new Map(), shortcuts: new Map(), placements: new Map(), topBarItems: new Map(), actionBusy: new Set(),
-				selectionActions: new Map(), selectionBusy: new Set(), codeBlocks: new Map(), toolRenderers: new Map(), questionRenderers: new Map(), problemRenderers: new Map(), submissionInterceptors: new Map(),
+				selectionActions: new Map(), selectionBusy: new Set(), transcriptEntryActions: new Map(),
+				codeBlocks: new Map(), toolRenderers: new Map(), questionRenderers: new Map(), problemRenderers: new Map(), submissionInterceptors: new Map(),
 				notifications: new Set(), events: new Set(), resyncs: new Set(), phase: "loading",
 			};
 			this.cleanupErrors.delete(info.id);
@@ -622,6 +662,7 @@ export class PluginFrontendManager {
 			},
 			refreshActions: () => { if (this.current(life)) this.publish(); },
 			registerSelectionAction: action => this.registerSelectionAction(life, action),
+			registerTranscriptEntryAction: action => this.registerTranscriptEntryAction(life, action),
 			refreshSubmissions: () => { if (this.current(life)) this.publish(); },
 			registerSubmissionInterceptor: (definition: PluginSubmissionInterceptor) => {
 				if (!this.current(life)) return () => {};
@@ -989,6 +1030,143 @@ export class PluginFrontendManager {
 			else void Promise.resolve(result).then(finish, error => { failed(error); finish(); });
 		} catch (error) { failed(error); finish(); }
 		return true;
+	}
+	private registerTranscriptEntryAction(life: Lifecycle, definition: PluginTranscriptEntryAction): PluginTranscriptEntryActionRegistration {
+		if (!this.current(life)) return { refresh() {}, dispose() {} };
+		const { id, button, run } = definition ?? {};
+		if (typeof id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id)) throw new Error("Plugin transcript entry action id must be a route-safe string");
+		if (typeof button !== "function" || typeof run !== "function") throw new Error("Plugin transcript entry action needs button and run callbacks");
+		const action = Object.freeze({ id, button: button.bind(definition), run: run.bind(definition) });
+		if (!this.current(life)) return { refresh() {}, dispose() {} };
+		if (life.transcriptEntryActions.has(id)) throw new Error(`Duplicate plugin transcript entry action: ${id}`);
+		const controller = new AbortController();
+		const signal = AbortSignal.any([controller.signal, life.controller.signal]);
+		const listeners = new Map<string, Set<() => void>>();
+		signal.addEventListener("abort", () => listeners.clear(), { once: true });
+		const state: TranscriptEntryActionState = {
+			action, signal, busy: new WeakSet(),
+			notify(entryId) {
+				if (signal.aborted) return;
+				const selected = entryId === undefined ? [...listeners.values()].flatMap(set => [...set]) : [...(listeners.get(entryId) ?? [])];
+				for (const listener of selected) { if (!signal.aborted) listener(); }
+			},
+		};
+		const registration: TranscriptEntryActionRegistration = Object.freeze({
+			key: `plugin/${life.id}/${id}/${++this.transcriptEntrySerial}`, pluginId: life.id,
+			subscribe(entryId: string, listener: () => void) {
+				if (signal.aborted) return () => {};
+				const group = listeners.get(entryId) ?? new Set();
+				listeners.set(entryId, group);
+				group.add(listener);
+				return () => {
+					if (listeners.get(entryId) !== group) return;
+					group.delete(listener);
+					if (!group.size) listeners.delete(entryId);
+				};
+			},
+		});
+		this.transcriptEntryStates.set(registration, state);
+		life.transcriptEntryActions.set(id, registration);
+		this.publish();
+		return Object.freeze({
+			refresh: (entryId?: string) => { if (this.current(life) && life.transcriptEntryActions.get(id) === registration) state.notify(entryId); },
+			dispose: () => {
+				if (!this.current(life) || life.transcriptEntryActions.get(id) !== registration) return;
+				life.transcriptEntryActions.delete(id);
+				controller.abort();
+				this.publish();
+			},
+		});
+	}
+	private transcriptEntryOwner(registration: TranscriptEntryActionRegistration, state: TranscriptEntryActionState): Lifecycle | undefined {
+		const life = this.lives.get(registration.pluginId);
+		return life?.phase === "active" && this.current(life) && !state.signal.aborted && life.transcriptEntryActions.get(state.action.id) === registration ? life : undefined;
+	}
+	private transcriptEntryBoundary(target: TranscriptEntryActionTarget): SurfaceBoundary | undefined {
+		if (target.signal.aborted || this.host.pathname() !== `/chat/${encodeURIComponent(target.sessionId)}`) return;
+		const boundary = findSurfaceBoundary(target.surfaceTarget);
+		return boundary && findCurrentSurfaceBoundary(boundary.body.ownerDocument) === boundary ? boundary : undefined;
+	}
+	private transcriptEntryButton(registration: TranscriptEntryActionRegistration, state: TranscriptEntryActionState, entry: PluginTranscriptEntry): PluginTranscriptEntryButton | null {
+		try {
+			const result: unknown = state.action.button(entry);
+			if (result === null) return null;
+			if (!result || typeof result !== "object" || Array.isArray(result)) throw new Error("button must return a labeled button or null");
+			if ("then" in result && typeof result.then === "function") {
+				void Promise.resolve(result).catch(() => {});
+				throw new Error("button must return synchronously");
+			}
+			const { label, icon, disabled } = result as Partial<PluginTranscriptEntryButton>;
+			if (typeof label !== "string" || !label.trim()) throw new Error("button label must not be blank");
+			if (disabled !== undefined && typeof disabled !== "boolean") throw new Error("button disabled must be a boolean");
+			return { label, icon: normalizePluginIcon(icon), disabled };
+		} catch (error) {
+			// Predicates can run during render; don't publish recursively or let an
+			// old generation's callback failure overwrite its replacement.
+			if (!this.transcriptEntryPredicateErrors.has(registration)) {
+				this.transcriptEntryPredicateErrors.add(registration);
+				queueMicrotask(() => {
+					const life = this.transcriptEntryOwner(registration, state);
+					if (!life) return;
+					const failure = `Transcript entry action ${state.action.id}: ${message(error)}`;
+					// Reading a plugin error's message can itself replace its owner.
+					if (this.transcriptEntryOwner(registration, state) === life) this.report(life, failure);
+				});
+			}
+			return null;
+		}
+	}
+	transcriptEntryActionAvailability(registration: TranscriptEntryActionRegistration, target: TranscriptEntryActionTarget, entry: PluginTranscriptEntry): TranscriptEntryActionAvailability | null {
+		const state = this.transcriptEntryStates.get(registration);
+		if (!state || !this.transcriptEntryOwner(registration, state) || !this.transcriptEntryBoundary(target) ||
+			entry.id !== target.id || entry.sessionId !== target.sessionId) return null;
+		const button = this.transcriptEntryButton(registration, state, copyTranscriptEntry(entry));
+		return button && this.transcriptEntryOwner(registration, state) && this.transcriptEntryBoundary(target)
+			? { ...button, busy: state.busy.has(target.signal) } : null;
+	}
+	/** The private row supplies its committed reader and physical control's
+	 * eligibility (which can be an overflow menu item). Nothing retargets. */
+	tryRunTranscriptEntryAction(registration: TranscriptEntryActionRegistration, target: TranscriptEntryActionTarget, origin: {
+		isEligible(boundary: SurfaceBoundary): boolean;
+		readText?(): string | undefined;
+	}): boolean {
+		const state = this.transcriptEntryStates.get(registration);
+		if (!state || state.busy.has(target.signal)) return false;
+		const life = this.transcriptEntryOwner(registration, state);
+		const boundary = this.transcriptEntryBoundary(target);
+		if (!life || !boundary) return false;
+		const current = () => this.transcriptEntryOwner(registration, state) === life && this.transcriptEntryBoundary(target) === boundary;
+		const report = (error: unknown) => {
+			if (!current()) return;
+			const failure = message(error);
+			if (current()) this.report(life, failure);
+		};
+		let accepted = false, inFlight = false;
+		const finish = () => {
+			if (state.busy.delete(target.signal) && accepted && current()) state.notify(target.id);
+		};
+		// Claim before processing the predicate to prevent synchronous re-entry.
+		state.busy.add(target.signal);
+		try {
+			if (!origin.isEligible(boundary)) return false;
+			const latest = target.readEntry();
+			if (!latest || latest.id !== target.id || latest.sessionId !== target.sessionId) return false;
+			const entry = copyTranscriptEntry(latest);
+			const button = this.transcriptEntryButton(registration, state, entry);
+			if (!button || button.disabled || !current() || !origin.isEligible(boundary)) return false;
+			const text = origin.readText?.();
+			if (!current() || !sameTranscriptEntry(entry, target.readEntry()) || !origin.isEligible(boundary)) return false;
+			const signal = AbortSignal.any([state.signal, boundary.signal, target.signal]);
+			accepted = true;
+			const result = state.action.run(Object.freeze({ entry, ...(typeof text === "string" ? { text } : {}), surfaceTarget: boundary.target, signal }));
+			if (result !== undefined) {
+				inFlight = true;
+				void Promise.resolve(result).then(finish, error => { report(error); finish(); });
+				if (current()) state.notify(target.id);
+			}
+		} catch (error) { report(error); }
+		finally { if (!inFlight) finish(); }
+		return accepted;
 	}
 	captureSubmissionInterceptors(): readonly SubmissionInterceptorRegistration[] {
 		return Object.freeze([...this.lives.values()].filter(life => this.current(life)).flatMap(life => [...life.submissionInterceptors.values()]).sort(orderSubmissionInterceptors));
