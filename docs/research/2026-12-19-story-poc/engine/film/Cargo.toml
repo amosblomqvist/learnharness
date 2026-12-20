@@ -1,0 +1,11 @@
+[package]
+name = "story-film"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+fframes = { version = "=1.5.0", default-features = false, features = ["vulkan", "h264", "libav-agree-gpl"] }
+fframes_skia_renderer = { version = "=1.5.0", features = ["vulkan", "vulkan-video"] }
+
+[workspace]

@@ -1,0 +1,567 @@
+{
+ "title": "What Rattle proves, and what it can't",
+ "about": "A narrated explanation of Rattle, the language Anthropic released in December 2026: why a proof can cover what tests can't, and why the contract is what you still have to read.",
+ "scenes": [
+  {
+   "title": "Who checks it?",
+   "say": "Tonight, an AI writes ten thousand {all}lines of code for you. You manage to read {read}two hundred. How do you know the rest is right?",
+   "parts": [
+    {
+     "id": "c",
+     "kind": "count",
+     "value": 200,
+     "label": "lines you read",
+     "of": 10000,
+     "ofLabel": "lines written"
+    }
+   ],
+   "moves": [
+    [
+     "read",
+     "focus",
+     "c"
+    ]
+   ]
+  },
+  {
+   "title": "One tiny function",
+   "say": "Start small. This function averages two numbers, each from zero to 255. It adds them, then halves the {sum}sum. You test a few {pairs}pairs, and every test {pass}passes.",
+   "parts": [
+    {
+     "id": "f",
+     "kind": "code",
+     "lines": [
+      "fn average(a: u8, b: u8) -> u8 {",
+      "    (a + b) / 2",
+      "}"
+     ]
+    },
+    {
+     "id": "t",
+     "kind": "table",
+     "name": "tests",
+     "columns": [
+      "a",
+      "b",
+      "result"
+     ],
+     "rows": [
+      [
+       "10",
+       "20",
+       "15"
+      ],
+      [
+       "4",
+       "8",
+       "6"
+      ],
+      [
+       "50",
+       "70",
+       "60"
+      ]
+     ]
+    }
+   ],
+   "moves": [
+    [
+     "sum",
+     "focus",
+     "f.l1"
+    ],
+    [
+     "pairs",
+     "show",
+     "t"
+    ],
+    [
+     "pass",
+     "focus",
+     "t.r0c2"
+    ],
+    [
+     "pass",
+     "focus",
+     "t.r1c2"
+    ],
+    [
+     "pass",
+     "focus",
+     "t.r2c2"
+    ]
+   ]
+  },
+  {
+   "title": "The pair you skipped",
+   "say": "But try 200 and 100. The sum is {sum}300, but these numbers stop at 255. In an optimized Rust build, it {wrap}wraps around to forty-four. So your {bad}average comes out as twenty-two.",
+   "parts": [
+    {
+     "id": "w",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "in",
+       "text": "200 + 100",
+       "icon": "code"
+      },
+      {
+       "id": "sum",
+       "text": "300",
+       "icon": "box"
+      },
+      {
+       "id": "wrap",
+       "text": "44",
+       "icon": "warning"
+      },
+      {
+       "id": "out",
+       "text": "22",
+       "icon": "stop"
+      }
+     ],
+     "links": [
+      [
+       "in",
+       "sum"
+      ],
+      [
+       "sum",
+       "wrap"
+      ],
+      [
+       "wrap",
+       "out"
+      ]
+     ]
+    }
+   ],
+   "moves": [
+    [
+     "sum",
+     "focus",
+     "w.sum"
+    ],
+    [
+     "wrap",
+     "fail",
+     "w.wrap"
+    ],
+    [
+     "bad",
+     "fail",
+     "w.out"
+    ]
+   ]
+  },
+  {
+   "title": "Tests can't finish",
+   "say": "You tested {few}three pairs. There are over sixty-five thousand. And with ordinary 64-bit numbers, no computer could ever try them all. So what could cover every pair without {run}running any?",
+   "parts": [
+    {
+     "id": "c",
+     "kind": "count",
+     "value": 3,
+     "label": "pairs tested",
+     "of": 65536,
+     "ofLabel": "pairs"
+    }
+   ],
+   "moves": [
+    [
+     "few",
+     "focus",
+     "c"
+    ],
+    [
+     "run",
+     "focus",
+     "c"
+    ]
+   ]
+  },
+  {
+   "title": "Every plus is a question",
+   "say": "This is the idea behind Rattle, the language Anthropic released on December seventeenth. It looks like Rust. But every {plus}plus sign asks a question. Can this ever {fit}overflow? Until you prove it can't, the {stop}verified build fails.",
+   "parts": [
+    {
+     "id": "f",
+     "kind": "code",
+     "lines": [
+      "(a + b) / 2"
+     ]
+    },
+    {
+     "id": "q",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "ask",
+       "text": "always fits?",
+       "icon": "search"
+      },
+      {
+       "id": "stop",
+       "text": "build fails",
+       "icon": "stop"
+      }
+     ],
+     "links": [
+      [
+       "ask",
+       "stop"
+      ]
+     ]
+    }
+   ],
+   "moves": [
+    [
+     "plus",
+     "focus",
+     "f.l0"
+    ],
+    [
+     "fit",
+     "focus",
+     "q.ask"
+    ],
+    [
+     "stop",
+     "fail",
+     "q.stop"
+    ]
+   ]
+  },
+  {
+   "title": "A proof, not a test",
+   "say": "So {half}halve both numbers first. The largest halves are 127 and 127. Together they make {max}254, and the limit is {lim}255. So it always fits. You just checked every pair, and ran nothing. That is a {proof}proof.",
+   "parts": [
+    {
+     "id": "f",
+     "kind": "code",
+     "lines": [
+      "a / 2 + b / 2"
+     ]
+    },
+    {
+     "id": "b",
+     "kind": "bars",
+     "items": [
+      {
+       "label": "largest sum",
+       "value": 254
+      },
+      {
+       "label": "limit",
+       "value": 255
+      }
+     ]
+    }
+   ],
+   "moves": [
+    [
+     "half",
+     "focus",
+     "f.l0"
+    ],
+    [
+     "max",
+     "focus",
+     "b.i0"
+    ],
+    [
+     "lim",
+     "focus",
+     "b.i1"
+    ],
+    [
+     "proof",
+     "focus",
+     "b"
+    ]
+   ]
+  },
+  {
+   "title": "Proven, and wrong",
+   "say": "This version is in Rattle's own example code, and its proof holds. But average {in}seven and nine. The halves are three and four, so you get {got}seven. The right answer is {want}eight. What did nobody tell Rattle?",
+   "parts": [
+    {
+     "id": "h",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "a",
+       "text": "7 → 3",
+       "icon": "code"
+      },
+      {
+       "id": "b",
+       "text": "9 → 4",
+       "icon": "code"
+      },
+      {
+       "id": "sum",
+       "text": "3 + 4 = 7",
+       "icon": "warning"
+      }
+     ],
+     "links": [
+      [
+       "a",
+       "sum"
+      ],
+      [
+       "b",
+       "sum"
+      ]
+     ]
+    },
+    {
+     "id": "c",
+     "kind": "count",
+     "value": 8,
+     "label": "expected"
+    }
+   ],
+   "moves": [
+    [
+     "in",
+     "focus",
+     "h.a"
+    ],
+    [
+     "in",
+     "focus",
+     "h.b"
+    ],
+    [
+     "got",
+     "fail",
+     "h.sum"
+    ],
+    [
+     "want",
+     "show",
+     "c"
+    ],
+    [
+     "want",
+     "focus",
+     "c"
+    ]
+   ]
+  },
+  {
+   "title": "Say what right means",
+   "say": "Nobody said what the result should be. The proof only promised that the sum fits. So you add a {contract}contract: the result equals a plus b, over two. Now the wrong version can't {pass}pass. And when an AI writes the code and the {proof}proof, this is the {line}line you read.",
+   "parts": [
+    {
+     "id": "f",
+     "kind": "code",
+     "lines": [
+      "fn average(a: u8, b: u8) -> u8",
+      "ensures { result ≡ (a + b) / 2 }"
+     ]
+    },
+    {
+     "id": "p",
+     "kind": "pair",
+     "left": {
+      "title": "AI writes",
+      "icon": "chip",
+      "points": [
+       "the code",
+       "the proof"
+      ]
+     },
+     "right": {
+      "title": "You read",
+      "icon": "user",
+      "points": [
+       "the contract"
+      ]
+     }
+    }
+   ],
+   "moves": [
+    [
+     "contract",
+     "focus",
+     "f.l1"
+    ],
+    [
+     "pass",
+     "focus",
+     "f.l1"
+    ],
+    [
+     "proof",
+     "focus",
+     "p.left"
+    ],
+    [
+     "line",
+     "focus",
+     "p.right"
+    ]
+   ]
+  },
+  {
+   "title": "The weak spot moves",
+   "say": "So the risk moves into that line. Within two days of the release, a developer found three bugs in Rattle's own proven parser. It did exactly what its {spec}specification said. But the specification {meant}wasn't quite what its authors meant.",
+   "parts": [
+    {
+     "id": "g",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "mean",
+       "text": "their intent",
+       "icon": "user"
+      },
+      {
+       "id": "spec",
+       "text": "specification",
+       "icon": "page"
+      },
+      {
+       "id": "code",
+       "text": "parser",
+       "icon": "code"
+      }
+     ],
+     "links": [
+      [
+       "mean",
+       "spec"
+      ],
+      [
+       "spec",
+       "code"
+      ]
+     ]
+    }
+   ],
+   "moves": [
+    [
+     "spec",
+     "focus",
+     "g.code"
+    ],
+    [
+     "spec",
+     "focus",
+     "g.spec"
+    ],
+    [
+     "meant",
+     "fail",
+     "g.mean"
+    ]
+   ]
+  },
+  {
+   "title": "How far it goes today",
+   "say": "And it's an early preview. Anthropic says it has known holes, and isn't for production. The {front}first step, from your source to its internal form, is trusted, not proven. Only the step down to the {bytes}machine code is. And ten times faster builds than Rust is a goal, not a result.",
+   "parts": [
+    {
+     "id": "s",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "src",
+       "text": "your source",
+       "icon": "code"
+      },
+      {
+       "id": "mir",
+       "text": "internal form",
+       "icon": "gear"
+      },
+      {
+       "id": "bin",
+       "text": "machine code",
+       "icon": "chip"
+      }
+     ],
+     "links": [
+      [
+       "src",
+       "mir"
+      ],
+      [
+       "mir",
+       "bin"
+      ]
+     ]
+    }
+   ],
+   "moves": [
+    [
+     "front",
+     "fail",
+     "s.mir"
+    ],
+    [
+     "bytes",
+     "focus",
+     "s.bin"
+    ]
+   ]
+  },
+  {
+   "title": "Your turn",
+   "say": "So try this. You ask an AI for a function that {sort}sorts a list. Your contract says the result must be in {order}order. The AI returns an {empty}empty list, every time. Does the proof pass? And what would you add?",
+   "parts": [
+    {
+     "id": "f",
+     "kind": "code",
+     "lines": [
+      "fn sort(list) -> List",
+      "ensures { result is in order }"
+     ]
+    },
+    {
+     "id": "r",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "in",
+       "text": "[3, 1, 2]",
+       "icon": "queue"
+      },
+      {
+       "id": "out",
+       "text": "[ ]",
+       "icon": "box"
+      }
+     ],
+     "links": [
+      [
+       "in",
+       "out"
+      ]
+     ]
+    }
+   ],
+   "moves": [
+    [
+     "sort",
+     "focus",
+     "f.l0"
+    ],
+    [
+     "order",
+     "focus",
+     "f.l1"
+    ],
+    [
+     "empty",
+     "focus",
+     "r.out"
+    ]
+   ]
+  }
+ ]
+}

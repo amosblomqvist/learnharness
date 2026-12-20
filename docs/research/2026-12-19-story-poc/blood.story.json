@@ -1,0 +1,532 @@
+{
+ "title": "What Blood makes a function admit",
+ "about": "A narrated explanation of Blood, the language from the team behind OpenCode: functions list what they touch, why that helps when an AI writes the code, and what can't be checked yet.",
+ "scenes": [
+  {
+   "title": "What does it touch?",
+   "say": "Your AI rewrites a function that {note}saves a note. The tests pass. How do you know it doesn't also {net}send that note over the network?",
+   "parts": [
+    {
+     "id": "f",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "fn",
+       "text": "save_note",
+       "icon": "code"
+      },
+      {
+       "id": "disk",
+       "text": "disk",
+       "icon": "database"
+      },
+      {
+       "id": "net",
+       "text": "network",
+       "icon": "cloud"
+      }
+     ],
+     "links": [
+      [
+       "fn",
+       "disk"
+      ],
+      [
+       "fn",
+       "net"
+      ]
+     ]
+    }
+   ],
+   "moves": [
+    [
+     "note",
+     "focus",
+     "f.disk"
+    ],
+    [
+     "net",
+     "fail",
+     "f.net"
+    ]
+   ]
+  },
+  {
+   "title": "So you read it",
+   "say": "You could read the function. But it calls a {one}second one, which calls a {two}third. The network call can {deep}hide at the bottom, in code you never opened.",
+   "parts": [
+    {
+     "id": "t",
+     "kind": "tree",
+     "levels": [
+      {
+       "id": "a",
+       "items": [
+        "save_note"
+       ],
+       "on": 0
+      },
+      {
+       "id": "b",
+       "items": [
+        "",
+        "store",
+        ""
+       ],
+       "on": 1
+      },
+      {
+       "id": "c",
+       "items": [
+        "",
+        "",
+        "send",
+        ""
+       ],
+       "on": 2
+      }
+     ]
+    }
+   ],
+   "moves": [
+    [
+     "one",
+     "focus",
+     "t.b"
+    ],
+    [
+     "two",
+     "focus",
+     "t.c"
+    ],
+    [
+     "deep",
+     "fail",
+     "t.c"
+    ]
+   ]
+  },
+  {
+   "title": "Nothing shows outside",
+   "say": "And from the outside, nothing shows. In most languages, a function that {a}only saves and one that {b}also sends look exactly the same. So what if every function had to {say}say what it touches?",
+   "parts": [
+    {
+     "id": "f",
+     "kind": "code",
+     "lines": [
+      "// only saves",
+      "fn save_note(text: str)",
+      "",
+      "// also sends",
+      "fn save_note(text: str)"
+     ]
+    }
+   ],
+   "moves": [
+    [
+     "a",
+     "focus",
+     "f.l1"
+    ],
+    [
+     "b",
+     "fail",
+     "f.l4"
+    ],
+    [
+     "say",
+     "focus",
+     "f.l1"
+    ],
+    [
+     "say",
+     "focus",
+     "f.l4"
+    ]
+   ]
+  },
+  {
+   "title": "Blood makes it say so",
+   "say": "That is the idea in Blood, a new language by Kit Langton, from the team behind OpenCode. A function lists what it {needs}needs. Here, files and a clock. If its code {try}tries the network, it {stop}doesn't compile.",
+   "parts": [
+    {
+     "id": "f",
+     "kind": "code",
+     "lines": [
+      "fn save_note(text: str)",
+      "  needs { Fs, Clock }"
+     ]
+    },
+    {
+     "id": "q",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "net",
+       "text": "use network",
+       "icon": "cloud"
+      },
+      {
+       "id": "stop",
+       "text": "won't compile",
+       "icon": "stop"
+      }
+     ],
+     "links": [
+      [
+       "net",
+       "stop"
+      ]
+     ]
+    }
+   ],
+   "moves": [
+    [
+     "needs",
+     "focus",
+     "f.l1"
+    ],
+    [
+     "try",
+     "focus",
+     "q.net"
+    ],
+    [
+     "stop",
+     "fail",
+     "q.stop"
+    ]
+   ]
+  },
+  {
+   "title": "It can't stay hidden",
+   "say": "But what about that third function, at the bottom? It needs the {low}network, so it says so. Then its {mid}caller must say so too, or supply a network itself. And so on, all the way {top}up. So somewhere above, a line always names it.",
+   "parts": [
+    {
+     "id": "u",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "top",
+       "text": "save_note: Net"
+      },
+      {
+       "id": "store",
+       "text": "store: Net"
+      },
+      {
+       "id": "send",
+       "text": "send: Net"
+      }
+     ],
+     "links": [
+      [
+       "top",
+       "store"
+      ],
+      [
+       "store",
+       "send"
+      ]
+     ]
+    }
+   ],
+   "moves": [
+    [
+     "low",
+     "focus",
+     "u.send"
+    ],
+    [
+     "mid",
+     "focus",
+     "u.store"
+    ],
+    [
+     "top",
+     "focus",
+     "u.top"
+    ]
+   ]
+  },
+  {
+   "title": "Who supplies it?",
+   "say": "And whoever supplies it gets to choose. In the real program, files means the {disk}real disk. In a test, it can be a {fake}pretend disk, in memory. The function {same}can't tell the difference.",
+   "parts": [
+    {
+     "id": "s",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "disk",
+       "text": "real disk",
+       "icon": "database"
+      },
+      {
+       "id": "mem",
+       "text": "pretend disk",
+       "icon": "memory"
+      },
+      {
+       "id": "fn",
+       "text": "save_note",
+       "icon": "code"
+      }
+     ],
+     "links": [
+      [
+       "disk",
+       "fn"
+      ],
+      [
+       "mem",
+       "fn"
+      ]
+     ]
+    }
+   ],
+   "moves": [
+    [
+     "disk",
+     "focus",
+     "s.disk"
+    ],
+    [
+     "fake",
+     "focus",
+     "s.mem"
+    ],
+    [
+     "same",
+     "focus",
+     "s.fn"
+    ]
+   ]
+  },
+  {
+   "title": "Break it on purpose",
+   "say": "So now you can be nasty. Blood's site shows a save that takes {all}five disk steps. Make the {one}first one fail. Then the {two}second. Then each one, to the {last}last. After every crash, check the notes. And no real disk gets hurt.",
+   "parts": [
+    {
+     "id": "s",
+     "kind": "steps",
+     "items": [
+      "open the file",
+      "write the log",
+      "flush it",
+      "write the page",
+      "rename"
+     ]
+    }
+   ],
+   "moves": [
+    [
+     "all",
+     "focus",
+     "s"
+    ],
+    [
+     "one",
+     "fail",
+     "s.i0"
+    ],
+    [
+     "two",
+     "fail",
+     "s.i1"
+    ],
+    [
+     "last",
+     "fail",
+     "s.i4"
+    ]
+   ]
+  },
+  {
+   "title": "Only what changed",
+   "say": "An AI edits all day, so checking must be fast too. Blood gives every function a {hash}fingerprint. Change one, and only that one, and what depends on it, gets checked {again}again. Its makers say that takes {ms}32 milliseconds.",
+   "parts": [
+    {
+     "id": "t",
+     "kind": "table",
+     "name": "your program",
+     "columns": [
+      "function",
+      "fingerprint",
+      "check"
+     ],
+     "rows": [
+      [
+       "parse",
+       "a41f",
+       "kept"
+      ],
+      [
+       "save_note",
+       "9c02",
+       "again"
+      ],
+      [
+       "query",
+       "77be",
+       "kept"
+      ]
+     ]
+    },
+    {
+     "id": "c",
+     "kind": "count",
+     "value": 32,
+     "label": "ms, they say"
+    }
+   ],
+   "moves": [
+    [
+     "hash",
+     "focus",
+     "t.r1c1"
+    ],
+    [
+     "again",
+     "focus",
+     "t.r1c2"
+    ],
+    [
+     "ms",
+     "show",
+     "c"
+    ],
+    [
+     "ms",
+     "focus",
+     "c"
+    ]
+   ]
+  },
+  {
+   "title": "We tried one tool",
+   "say": "Is it really fast? One tool written in Blood searches files. We ran it on almost fifty-eight thousand files. The popular one, written in {rg}Rust, took 280 milliseconds. Blood's took {bg}201. But that tests one tool, not the language.",
+   "parts": [
+    {
+     "id": "b",
+     "kind": "bars",
+     "items": [
+      {
+       "label": "ripgrep (Rust)",
+       "value": 280,
+       "unit": "ms"
+      },
+      {
+       "label": "bgrep (Blood)",
+       "value": 201,
+       "unit": "ms"
+      }
+     ]
+    }
+   ],
+   "moves": [
+    [
+     "rg",
+     "focus",
+     "b.i0"
+    ],
+    [
+     "bg",
+     "focus",
+     "b.i1"
+    ]
+   ]
+  },
+  {
+   "title": "What you can't test yet",
+   "say": "Because the language isn't out. You can download the {tools}tools, and read some code. But the {comp}compiler was promised for next week, and on December 20th, the site still says next week. So for now, the rest is a promise.",
+   "parts": [
+    {
+     "id": "p",
+     "kind": "pair",
+     "left": {
+      "title": "Out now",
+      "icon": "ok",
+      "points": [
+       "five tools",
+       "some source code"
+      ]
+     },
+     "right": {
+      "title": "Not yet",
+      "icon": "clock",
+      "points": [
+       "the compiler",
+       "the docs"
+      ]
+     }
+    }
+   ],
+   "moves": [
+    [
+     "tools",
+     "focus",
+     "p.left"
+    ],
+    [
+     "comp",
+     "fail",
+     "p.right"
+    ]
+   ]
+  },
+  {
+   "title": "Your turn",
+   "say": "So try this. A new version of your function {fs}needs only files. No network, no clock. Could it still delete {del}every note you have? And what would you want that line to {say}say instead?",
+   "parts": [
+    {
+     "id": "f",
+     "kind": "code",
+     "lines": [
+      "fn save_note(text: str)",
+      "  needs { Fs }"
+     ]
+    },
+    {
+     "id": "r",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "fn",
+       "text": "save_note",
+       "icon": "code"
+      },
+      {
+       "id": "all",
+       "text": "all notes",
+       "icon": "folder"
+      }
+     ],
+     "links": [
+      [
+       "fn",
+       "all"
+      ]
+     ]
+    }
+   ],
+   "moves": [
+    [
+     "fs",
+     "focus",
+     "f.l1"
+    ],
+    [
+     "del",
+     "focus",
+     "r.all"
+    ],
+    [
+     "say",
+     "focus",
+     "f.l1"
+    ]
+   ]
+  }
+ ]
+}

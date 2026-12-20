@@ -1,0 +1,43 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>/*TITLE*/</title>
+<meta name="claude:search" content="/*ABOUT*/">
+<style>
+@font-face{font-family:Geist;src:url(data:font/woff2;base64,/*FONT*/) format("woff2");font-weight:100 900}
+@font-face{font-family:Geist Mono;src:url(data:font/woff2;base64,/*MONO*/) format("woff2");font-weight:100 900}
+*{box-sizing:border-box;margin:0}
+[hidden]{display:none!important}
+html{height:100%;background:#0d1626}
+body{height:100dvh;display:grid;place-items:center;font:500 16px/1.4 Geist,system-ui,sans-serif;color:#fff}
+/* Everything is sized from the 9:16 frame, so the panel, a phone and the film look the same. */
+main{--u:calc(min(100vw,100dvh*9/16)/1080);position:relative;width:calc(1080*var(--u));height:calc(1920*var(--u));background:#16253a;overflow:hidden}
+#stage{position:absolute;inset:0 0 auto;width:100%;height:calc(1480*var(--u));cursor:pointer}
+#stage svg{width:100%;height:100%;display:block;font-family:Geist,sans-serif;font-weight:750}
+#box2{position:absolute;inset:calc(1500*var(--u)) calc(70*var(--u)) auto;height:calc(260*var(--u));display:grid;align-items:center;justify-content:center;text-align:center;text-wrap:balance;font-size:calc(66*var(--u));line-height:1.22;font-weight:650;letter-spacing:-.015em}
+#caption span{color:#8497b2}#caption .said{color:#fff}#caption .now{color:#ffd45e}
+#think{position:absolute;inset:auto 30% 0;height:calc(8*var(--u));border-radius:9px;background:currentColor;transform:scaleX(0)}
+#parts{position:absolute;inset:0 0 auto;padding:0 calc(28*var(--u));display:flex;gap:calc(10*var(--u))}
+#parts button{flex:1;height:calc(64*var(--u));padding:calc(28*var(--u)) 0;background:none;border:0;cursor:pointer}
+#parts button{background:linear-gradient(#14233a59,#14233a59) content-box;border-radius:0}
+#parts i{display:block;height:100%;background:#fff;transform-origin:0 0;transform:scaleX(0)}
+#controls{position:absolute;inset:auto 0 calc(26*var(--u));display:flex;justify-content:center;align-items:center;gap:calc(34*var(--u))}
+#controls button{width:max(40px,calc(104*var(--u)));height:max(40px,calc(104*var(--u)));display:grid;place-items:center;border:0;border-radius:50%;background:#253852;color:#fff;font:650 max(13px,calc(34*var(--u))) Geist,sans-serif;cursor:pointer;transition:transform .12s ease-out}
+#controls #play{background:#ffd45e;color:#14233a}
+button:active{transform:scale(.96)}
+#controls svg{width:46%;fill:currentColor}.playing .i-play,body:not(.playing) .i-pause{display:none}
+:focus-visible{outline:3px solid #ffd45e;outline-offset:2px}
+#check{position:absolute;inset:0;background:#16253a;padding:calc(90*var(--u)) calc(80*var(--u));display:flex;flex-direction:column;justify-content:center;gap:calc(36*var(--u));overflow:auto}
+#ask{font-size:max(17px,calc(54*var(--u)));line-height:1.3;font-weight:650;text-wrap:pretty}
+#options{display:grid;gap:calc(22*var(--u))}
+#check button{min-height:44px;padding:calc(30*var(--u)) calc(38*var(--u));text-align:left;font:600 max(15px,calc(44*var(--u)))/1.3 Geist,sans-serif;color:#fff;background:#253852;border:2px solid transparent;border-radius:calc(28*var(--u));cursor:pointer}
+#check .right{border-color:#5fd0a0}#check .wrong{border-color:#ff8a72}
+#why{font-size:max(15px,calc(42*var(--u)));line-height:1.4;min-height:calc(250*var(--u));color:#d5deea}
+#check #again{align-self:start;background:#ffd45e;color:#14233a}
+.film #controls,.film #parts{display:none}.film #box2{top:calc(1530*var(--u))}
+/*CSS*/</style>
+<body><main>
+<div id="stage"><svg viewBox="0 0 1080 1480" stroke="#14233a" stroke-width="7" stroke-linejoin="round" stroke-linecap="round" role="img" aria-label="/*TITLE*/">/*SVG*/</svg></div>
+<div id="parts"></div><div id="box2"><p id="caption"></p><i id="think"></i></div>
+<div id="controls"><button id="speed" aria-label="Speed">1×</button><button id="prev" aria-label="Previous part"><svg viewBox="0 0 24 24"><path d="M5 4h3v16H5zM20 4v16L9 12z"/></svg></button><button id="play" aria-label="Play"><svg class="i-play" viewBox="0 0 24 24"><path d="M7 3.5v17L21 12z"/></svg><svg class="i-pause" viewBox="0 0 24 24"><path d="M5 4h5v16H5zM14 4h5v16h-5z"/></svg></button><button id="next" aria-label="Next part"><svg viewBox="0 0 24 24"><path d="M16 4h3v16h-3zM4 4v16l11-8z"/></svg></button></div>
+<section id="check" hidden><p id="ask"></p><div id="options"></div><p id="why" aria-live="polite"></p><button id="again">Watch again</button></section>
+<audio id="voice" preload="auto" src="data:audio/mp4;base64,/*AUDIO*/"></audio>
+</main><script type="module">/*CODE*/</script></body></html>

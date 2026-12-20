@@ -1,0 +1,1798 @@
+{
+ "title": "How the story engine works under the hood",
+ "about": "The processes, messages and timings behind the live story engine, and how its speed compares with AI video generators and other video-from-code tools.",
+ "scenes": [
+  {
+   "title": "You pressed send",
+   "say": "You typed a question, and this scene reached your {page}page as data, not as video. Behind it is one {node}Node process, without a framework, on your own Linux computer. Let's follow the question through it.",
+   "parts": [
+    {
+     "id": "f",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "page",
+       "text": "Your page",
+       "icon": "phone"
+      },
+      {
+       "id": "proxy",
+       "text": "tailscale",
+       "icon": "shield"
+      },
+      {
+       "id": "node",
+       "text": "Node :8796",
+       "icon": "server"
+      }
+     ],
+     "links": [
+      [
+       "page",
+       "proxy"
+      ],
+      [
+       "proxy",
+       "node"
+      ]
+     ]
+    },
+    {
+     "id": "e",
+     "kind": "table",
+     "name": "One scene event",
+     "columns": [
+      "Field",
+      "Holds"
+     ],
+     "widest": [
+      10,
+      10
+     ],
+     "rows": [
+      [
+       "scene",
+       "JSON"
+      ],
+      [
+       "words",
+       "times"
+      ],
+      [
+       "length",
+       "seconds"
+      ],
+      [
+       "sound",
+       "address"
+      ]
+     ]
+    }
+   ],
+   "hidden": [
+    "f.proxy",
+    "e"
+   ],
+   "moves": [
+    [
+     "page",
+     "focus",
+     "f.page"
+    ],
+    [
+     "node",
+     "focus",
+     "f.node"
+    ]
+   ]
+  },
+  {
+   "title": "A private door",
+   "say": "Node listens on 127.0.0.1, port 8796, so nothing outside the computer can reach it directly. In front sits {proxy}tailscale serve, which gives it a private HTTPS address. That is how your phone gets in.",
+   "moves": [
+    [
+     "proxy",
+     "show",
+     "f.proxy"
+    ],
+    [
+     "proxy",
+     "focus",
+     "f.proxy"
+    ]
+   ]
+  },
+  {
+   "title": "Two requests",
+   "say": "Your question goes in as {post}POST /story. The answer is only an {id}id, and it comes back right away. With that id, the page opens a {get}second request, GET /events.",
+   "moves": [
+    [
+     "post",
+     "send",
+     "f.page",
+     "f.proxy",
+     "POST /story"
+    ],
+    [
+     "post",
+     "send",
+     "f.proxy",
+     "f.node",
+     "POST /story"
+    ],
+    [
+     "id",
+     "send",
+     "f.node",
+     "f.proxy",
+     "id"
+    ],
+    [
+     "id",
+     "send",
+     "f.proxy",
+     "f.page",
+     "id"
+    ],
+    [
+     "get",
+     "send",
+     "f.page",
+     "f.proxy",
+     "GET /events"
+    ],
+    [
+     "get",
+     "send",
+     "f.proxy",
+     "f.node",
+     "GET /events"
+    ]
+   ]
+  },
+  {
+   "title": "A response left open",
+   "say": "That second response never closes while the story is being made. It's a Server-Sent Events stream: plain HTTP, with the server writing one more event whenever it has one. Here, every {scene}scene is one event.",
+   "moves": [
+    [
+     "scene",
+     "send",
+     "f.node",
+     "f.proxy",
+     "scene 1"
+    ],
+    [
+     "scene",
+     "send",
+     "f.proxy",
+     "f.page",
+     "scene 1"
+    ]
+   ]
+  },
+  {
+   "title": "Inside one event",
+   "say": "An event is small. It holds the scene's {json}JSON, the {words}time of every word, the {length}length, and the {sound}address of a sound file. There are no pixels in it, and most of the speed will come from that.",
+   "moves": [
+    [
+     "json",
+     "show",
+     "e.r0"
+    ],
+    [
+     "words",
+     "show",
+     "e.r1"
+    ],
+    [
+     "length",
+     "show",
+     "e.r2"
+    ],
+    [
+     "sound",
+     "show",
+     "e.r3"
+    ]
+   ]
+  },
+  {
+   "title": "Four helpers",
+   "say": "To fill those fields, {node}Node keeps four helpers loaded. The first is the {claude}Claude command line program, which writes the story. It reads and writes streaming JSON.",
+   "parts": [
+    {
+     "id": "f",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "node",
+       "text": "Node",
+       "icon": "server"
+      },
+      {
+       "id": "claude",
+       "text": "Claude",
+       "icon": "chip"
+      },
+      {
+       "id": "voice",
+       "text": "Voice",
+       "icon": "message"
+      },
+      {
+       "id": "align",
+       "text": "Aligner",
+       "icon": "clock"
+      },
+      {
+       "id": "listen",
+       "text": "Whisper",
+       "icon": "search"
+      }
+     ],
+     "links": [
+      [
+       "node",
+       "claude"
+      ],
+      [
+       "node",
+       "voice"
+      ],
+      [
+       "node",
+       "align"
+      ],
+      [
+       "node",
+       "listen"
+      ]
+     ]
+    },
+    {
+     "id": "t",
+     "kind": "table",
+     "name": "Helpers",
+     "columns": [
+      "Helper",
+      "Runs as",
+      "Gets"
+     ],
+     "widest": [
+      7,
+      7,
+      10
+     ],
+     "rows": [
+      [
+       "Claude",
+       "CLI",
+       "JSON"
+      ],
+      [
+       "Voice",
+       "C++",
+       "HTTP"
+      ],
+      [
+       "Aligner",
+       "thread",
+       "sound+text"
+      ],
+      [
+       "Whisper",
+       "Python",
+       "JSON lines"
+      ]
+     ]
+    }
+   ],
+   "hidden": [
+    "f.claude",
+    "f.voice",
+    "f.align",
+    "f.listen",
+    "t"
+   ],
+   "moves": [
+    [
+     "node",
+     "focus",
+     "f.node"
+    ],
+    [
+     "claude",
+     "show",
+     "f.claude"
+    ],
+    [
+     "claude",
+     "show",
+     "t.r0"
+    ]
+   ]
+  },
+  {
+   "title": "Voice, times, ears",
+   "say": "Pocket TTS, the {voice}voice, is a C++ program behind a local HTTP port. The {align}aligner finds when each word is spoken. It blocks while it works, so it gets a worker thread. {listen}Whisper, a speech recogniser in Python, listens for mistakes.",
+   "moves": [
+    [
+     "voice",
+     "show",
+     "f.voice"
+    ],
+    [
+     "voice",
+     "show",
+     "t.r1"
+    ],
+    [
+     "align",
+     "show",
+     "f.align"
+    ],
+    [
+     "align",
+     "show",
+     "t.r2"
+    ],
+    [
+     "listen",
+     "show",
+     "f.listen"
+    ],
+    [
+     "listen",
+     "show",
+     "t.r3"
+    ]
+   ]
+  },
+  {
+   "title": "Always warm",
+   "say": "All four are loaded before you ask anything. For Claude, one {claude}Opus and one Sonnet process are always waiting, already started, because starting one takes a second. Your question goes into a process that is {ready}ready.",
+   "moves": [
+    [
+     "claude",
+     "change",
+     "f.claude",
+     "Opus + Sonnet"
+    ],
+    [
+     "ready",
+     "send",
+     "f.node",
+     "f.claude",
+     "question"
+    ]
+   ]
+  },
+  {
+   "title": "Opus gets the brief",
+   "say": "Now the writing. The process is started as claude -p, with no tools, and a 10,000 character brief as its system prompt. {ask}Node passes in your question, and {opus}Opus answers at low effort, one token after another.",
+   "parts": [
+    {
+     "id": "f",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "opus",
+       "text": "Opus",
+       "icon": "chip"
+      },
+      {
+       "id": "node",
+       "text": "Node",
+       "icon": "server"
+      },
+      {
+       "id": "voice",
+       "text": "Voice",
+       "icon": "message"
+      }
+     ],
+     "links": [
+      [
+       "opus",
+       "node"
+      ],
+      [
+       "node",
+       "voice"
+      ]
+     ]
+    },
+    {
+     "id": "c",
+     "kind": "code",
+     "lines": [
+      "{\"title\":\"Flush\",",
+      "\"say\":\"Now {m}flush it\",",
+      "\"moves\":[[\"m\",\"focus\",\"s.i2\"]]}",
+      "\\n"
+     ]
+    }
+   ],
+   "hidden": [
+    "c"
+   ],
+   "moves": [
+    [
+     "ask",
+     "send",
+     "f.node",
+     "f.opus",
+     "question"
+    ],
+    [
+     "opus",
+     "focus",
+     "f.opus"
+    ]
+   ]
+  },
+  {
+   "title": "One line, one scene",
+   "say": "The output is JSON Lines: first one plan line, then one line per scene. Here is a small scene. It starts with a {title}title. Next comes {say}say, the narration. The m in braces marks the word after it, flush.",
+   "moves": [
+    [
+     "title",
+     "show",
+     "c.l0"
+    ],
+    [
+     "say",
+     "show",
+     "c.l1"
+    ]
+   ]
+  },
+  {
+   "title": "Don't wait for the end",
+   "say": "At this point the line isn't valid JSON yet, so a parser would refuse it. The server uses a regular {regex}expression instead, pulls out the finished narration, and {voice}sends it to the voice. Opus is still writing.",
+   "moves": [
+    [
+     "regex",
+     "focus",
+     "c.l1"
+    ],
+    [
+     "voice",
+     "send",
+     "f.node",
+     "f.voice",
+     "narration"
+    ]
+   ]
+  },
+  {
+   "title": "The drawing part",
+   "say": "While the voice works, the {moves}moves arrive. This one says: when the word flush is spoken, highlight item 2 of part s. Then a {newline}newline comes through the stream. That is the whole signal that the scene is complete.",
+   "moves": [
+    [
+     "moves",
+     "show",
+     "c.l2"
+    ],
+    [
+     "newline",
+     "show",
+     "c.l3"
+    ],
+    [
+     "newline",
+     "focus",
+     "c.l3"
+    ]
+   ]
+  },
+  {
+   "title": "A model makes slips",
+   "say": "A complete line can still be wrong, because a model wrote it. Every scene goes through a {check}check, an ordinary function. Take a scene that points at {item}item 7 of a part that has only three.",
+   "parts": [
+    {
+     "id": "f",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "opus",
+       "text": "Opus",
+       "icon": "chip"
+      },
+      {
+       "id": "check",
+       "text": "Check",
+       "icon": "shield"
+      },
+      {
+       "id": "sonnet",
+       "text": "Sonnet",
+       "icon": "chip"
+      }
+     ],
+     "links": [
+      [
+       "opus",
+       "check"
+      ],
+      [
+       "check",
+       "sonnet"
+      ]
+     ]
+    },
+    {
+     "id": "t",
+     "kind": "table",
+     "name": "Scene under check",
+     "columns": [
+      "Check",
+      "Value",
+      "Result"
+     ],
+     "widest": [
+      7,
+      8,
+      9
+     ],
+     "rows": [
+      [
+       "mark",
+       "m",
+       ""
+      ],
+      [
+       "target",
+       "s.i7",
+       ""
+      ],
+      [
+       "arrow",
+       "a to b",
+       ""
+      ],
+      [
+       "number",
+       "42",
+       ""
+      ]
+     ]
+    }
+   ],
+   "hidden": [
+    "f.sonnet"
+   ],
+   "moves": [
+    [
+     "check",
+     "send",
+     "f.opus",
+     "f.check",
+     "scene"
+    ],
+    [
+     "item",
+     "focus",
+     "t.r1"
+    ]
+   ]
+  },
+  {
+   "title": "Four questions",
+   "say": "Does every {mark}mark exist? Yes. Is every {target}target on the stage? No, there is no item 7. Does each {arrow}arrow exist, and are the {number}numbers in range? Both are fine.",
+   "moves": [
+    [
+     "mark",
+     "change",
+     "t.r0c2",
+     "ok"
+    ],
+    [
+     "target",
+     "change",
+     "t.r1c2",
+     "missing"
+    ],
+    [
+     "target",
+     "fail",
+     "t.r1"
+    ],
+    [
+     "arrow",
+     "change",
+     "t.r2c2",
+     "ok"
+    ],
+    [
+     "number",
+     "change",
+     "t.r3c2",
+     "ok"
+    ]
+   ]
+  },
+  {
+   "title": "Drop the move",
+   "say": "One impossible move isn't worth a rewrite, so it is {drop}left out and the scene goes on without that highlight. Checks must run {order}in order, though. A scene without its own parts is checked against the stage the previous scene left behind.",
+   "moves": [
+    [
+     "drop",
+     "change",
+     "t.r1c2",
+     "left out"
+    ],
+    [
+     "order",
+     "focus",
+     "f.check"
+    ]
+   ]
+  },
+  {
+   "title": "When a scene breaks",
+   "say": "If the scene itself is broken, the waiting {sonnet}Sonnet gets three things: the line, the {errors}list of errors, and the stage. It rewrites only that {back}scene. If the repair fails too, the scene is skipped and the story continues.",
+   "moves": [
+    [
+     "sonnet",
+     "show",
+     "f.sonnet"
+    ],
+    [
+     "errors",
+     "send",
+     "f.check",
+     "f.sonnet",
+     "line + errors"
+    ],
+    [
+     "back",
+     "send",
+     "f.sonnet",
+     "f.check",
+     "new line"
+    ]
+   ]
+  },
+  {
+   "title": "Text becomes sound",
+   "say": "Meanwhile the narration has become sound. The {voice}voice runs on four processor threads and spoke 12 seconds in about 2.3. It speaks one scene at a time. The {sound}sound then goes on to the aligner.",
+   "parts": [
+    {
+     "id": "f",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "voice",
+       "text": "Voice",
+       "icon": "message"
+      },
+      {
+       "id": "align",
+       "text": "Aligner",
+       "icon": "clock"
+      },
+      {
+       "id": "listen",
+       "text": "Whisper",
+       "icon": "search"
+      }
+     ],
+     "links": [
+      [
+       "voice",
+       "align"
+      ],
+      [
+       "voice",
+       "listen"
+      ]
+     ]
+    },
+    {
+     "id": "t",
+     "kind": "table",
+     "name": "Example values",
+     "columns": [
+      "Word",
+      "Start",
+      "End",
+      "Heard"
+     ],
+     "widest": [
+      5,
+      6,
+      6,
+      7
+     ],
+     "rows": [
+      [
+       "Now",
+       "",
+       "",
+       ""
+      ],
+      [
+       "flush",
+       "",
+       "",
+       ""
+      ],
+      [
+       "it",
+       "",
+       "",
+       ""
+      ]
+     ]
+    }
+   ],
+   "hidden": [
+    "f.listen"
+   ],
+   "moves": [
+    [
+     "voice",
+     "focus",
+     "f.voice"
+    ],
+    [
+     "sound",
+     "send",
+     "f.voice",
+     "f.align",
+     "16 kHz sound"
+    ]
+   ]
+  },
+  {
+   "title": "When is each word?",
+   "say": "A forced aligner already knows the text. It only has to find where each word sits in the sound. Out come a {start}start and an {end}end for every word. These values are just examples. The highlight now knows its moment: the start of {flush}flush.",
+   "moves": [
+    [
+     "start",
+     "change",
+     "t.r0c1",
+     "0.10 s"
+    ],
+    [
+     "start",
+     "change",
+     "t.r1c1",
+     "0.40 s"
+    ],
+    [
+     "start",
+     "change",
+     "t.r2c1",
+     "0.80 s"
+    ],
+    [
+     "end",
+     "change",
+     "t.r0c2",
+     "0.35 s"
+    ],
+    [
+     "end",
+     "change",
+     "t.r1c2",
+     "0.75 s"
+    ],
+    [
+     "end",
+     "change",
+     "t.r2c2",
+     "0.95 s"
+    ],
+    [
+     "flush",
+     "focus",
+     "t.r1c1"
+    ]
+   ]
+  },
+  {
+   "title": "Did it say that?",
+   "say": "Voices sometimes swallow a word, and the aligner won't tell you. So {listen}Whisper writes down what it {heard}hears, without seeing the script. A diff against the script shows that {flush}flush is missing.",
+   "moves": [
+    [
+     "listen",
+     "show",
+     "f.listen"
+    ],
+    [
+     "listen",
+     "send",
+     "f.voice",
+     "f.listen",
+     "sound"
+    ],
+    [
+     "heard",
+     "change",
+     "t.r0c3",
+     "Now"
+    ],
+    [
+     "heard",
+     "change",
+     "t.r2c3",
+     "it"
+    ],
+    [
+     "flush",
+     "change",
+     "t.r1c3",
+     "missing"
+    ],
+    [
+     "flush",
+     "fail",
+     "t.r1c3"
+    ]
+   ]
+  },
+  {
+   "title": "Only spare time",
+   "say": "With time left, the scene is {again}spoken again. This check may only use time before the viewer reaches the scene, and never more than {limit}8 seconds. A possible missing word is better than a video that stops.",
+   "moves": [
+    [
+     "again",
+     "send",
+     "f.voice",
+     "f.listen",
+     "new sound"
+    ],
+    [
+     "again",
+     "change",
+     "t.r1c3",
+     "flush"
+    ],
+    [
+     "limit",
+     "focus",
+     "f.listen"
+    ]
+   ]
+  },
+  {
+   "title": "The measured clock",
+   "say": "How long does all this take? Here is one real story: 30 scenes, 450 seconds. The {plan}plan took 40.5 seconds, by far the longest wait. Scene 1's {say}narration was complete at 41.2, and its {line}whole line at 42.4.",
+   "parts": [
+    {
+     "id": "t",
+     "kind": "table",
+     "name": "Story of 450 s",
+     "columns": [
+      "Moment",
+      "At"
+     ],
+     "widest": [
+      12,
+      7
+     ],
+     "rows": [
+      [
+       "plan",
+       "40.5 s"
+      ],
+      [
+       "narration",
+       "41.2 s"
+      ],
+      [
+       "whole line",
+       "42.4 s"
+      ],
+      [
+       "voice done",
+       "43.5 s"
+      ],
+      [
+       "scene 1 out",
+       "46.5 s"
+      ]
+     ]
+    },
+    {
+     "id": "b",
+     "kind": "bars",
+     "items": [
+      {
+       "label": "Make a scene",
+       "value": 5,
+       "unit": "s"
+      },
+      {
+       "label": "Play a scene",
+       "value": 15,
+       "unit": "s"
+      }
+     ]
+    }
+   ],
+   "hidden": [
+    "t",
+    "b"
+   ],
+   "moves": [
+    [
+     "plan",
+     "show",
+     "t.r0"
+    ],
+    [
+     "say",
+     "show",
+     "t.r1"
+    ],
+    [
+     "line",
+     "show",
+     "t.r2"
+    ]
+   ]
+  },
+  {
+   "title": "Scene 1 goes out",
+   "say": "The voice finished at {voice}43.5, only about a second after the line did, because it had started early. After word times and checks, scene 1 was {sent}sent at 46.5 seconds. That is when you can start watching.",
+   "moves": [
+    [
+     "voice",
+     "show",
+     "t.r3"
+    ],
+    [
+     "sent",
+     "show",
+     "t.r4"
+    ],
+    [
+     "sent",
+     "focus",
+     "t.r4"
+    ]
+   ]
+  },
+  {
+   "title": "How far ahead?",
+   "say": "From here on, a scene takes under {make}5 seconds to make and about {play}15 to play. All 30 scenes were sent at 182 seconds. Say you pressed play the moment scene 1 arrived. How much finished video was still ahead of you at 182?",
+   "wait": 6,
+   "moves": [
+    [
+     "make",
+     "show",
+     "b.i0"
+    ],
+    [
+     "play",
+     "show",
+     "b.i1"
+    ]
+   ]
+  },
+  {
+   "title": "Five minutes ahead",
+   "say": "You started at 46.5, so by 182 you had {watched}watched about 136 seconds. The story has 450. About {ahead}314 seconds were finished and waiting. Making outruns playing, and that's why it can play while it is being made.",
+   "moves": [
+    [
+     "watched",
+     "change",
+     "b.i0",
+     136
+    ],
+    [
+     "ahead",
+     "change",
+     "b.i1",
+     314
+    ]
+   ]
+  },
+  {
+   "title": "Strictly in order",
+   "say": "That lead has to reach the page in the right order. Work overlaps between scenes, so scene {seven}7 may be ready before scene 6. The server holds it. When {six}6 is ready it goes first, and 7 {after}follows.",
+   "parts": [
+    {
+     "id": "f",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "node",
+       "text": "Node",
+       "icon": "server"
+      },
+      {
+       "id": "page",
+       "text": "Your page",
+       "icon": "phone"
+      }
+     ],
+     "links": [
+      [
+       "node",
+       "page"
+      ]
+     ]
+    },
+    {
+     "id": "t",
+     "kind": "table",
+     "name": "Events kept by Node",
+     "columns": [
+      "Event",
+      "Server",
+      "Page"
+     ],
+     "widest": [
+      6,
+      8,
+      8
+     ],
+     "rows": [
+      [
+       "6",
+       "making",
+       ""
+      ],
+      [
+       "7",
+       "making",
+       ""
+      ],
+      [
+       "8",
+       "making",
+       ""
+      ],
+      [
+       "9",
+       "making",
+       ""
+      ]
+     ]
+    }
+   ],
+   "hidden": [],
+   "moves": [
+    [
+     "seven",
+     "change",
+     "t.r1c1",
+     "held"
+    ],
+    [
+     "six",
+     "send",
+     "f.node",
+     "f.page",
+     "scene 6"
+    ],
+    [
+     "six",
+     "change",
+     "t.r0c1",
+     "sent"
+    ],
+    [
+     "six",
+     "change",
+     "t.r0c2",
+     "has it"
+    ],
+    [
+     "after",
+     "send",
+     "f.node",
+     "f.page",
+     "scene 7"
+    ],
+    [
+     "after",
+     "change",
+     "t.r1c1",
+     "sent"
+    ],
+    [
+     "after",
+     "change",
+     "t.r1c2",
+     "has it"
+    ]
+   ]
+  },
+  {
+   "title": "Into a tunnel",
+   "say": "Now your train enters a tunnel and the {drop}connection is lost. The server carries on and finishes scenes {made}8 and 9. Scenes you already have keep their drawings, because your browser makes those itself.",
+   "moves": [
+    [
+     "drop",
+     "fail",
+     "f.page"
+    ],
+    [
+     "made",
+     "change",
+     "t.r2c1",
+     "kept"
+    ],
+    [
+     "made",
+     "change",
+     "t.r3c1",
+     "kept"
+    ]
+   ]
+  },
+  {
+   "title": "Where was I?",
+   "say": "Back in daylight, the browser reconnects by itself and sends a header, {last}Last-Event-ID, with the last event it got: 7. The server has kept every event, so it simply continues with {rest}8 and 9.",
+   "moves": [
+    [
+     "last",
+     "send",
+     "f.page",
+     "f.node",
+     "last: 7"
+    ],
+    [
+     "rest",
+     "send",
+     "f.node",
+     "f.page",
+     "scene 8"
+    ],
+    [
+     "rest",
+     "change",
+     "t.r2c2",
+     "has it"
+    ],
+    [
+     "rest",
+     "send",
+     "f.node",
+     "f.page",
+     "scene 9"
+    ],
+    [
+     "rest",
+     "change",
+     "t.r3c2",
+     "has it"
+    ]
+   ]
+  },
+  {
+   "title": "Moves become entries",
+   "say": "The page now has data and sound, and still no picture. It turns every move into an {entry}entry: a time, an element, a target value and a duration, plus a curve for the motion. The values here are examples again.",
+   "parts": [
+    {
+     "id": "f",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "sound",
+       "text": "Sound",
+       "icon": "clock"
+      },
+      {
+       "id": "render",
+       "text": "render(t)",
+       "icon": "gear"
+      },
+      {
+       "id": "svg",
+       "text": "SVG",
+       "icon": "page"
+      }
+     ],
+     "links": [
+      [
+       "sound",
+       "render"
+      ],
+      [
+       "render",
+       "svg"
+      ]
+     ]
+    },
+    {
+     "id": "t",
+     "kind": "table",
+     "name": "Entries (example)",
+     "columns": [
+      "Time",
+      "Element",
+      "Target",
+      "Lasts"
+     ],
+     "widest": [
+      6,
+      7,
+      7,
+      6
+     ],
+     "rows": [
+      [
+       "0.40 s",
+       "s.i2",
+       "accent",
+       "0.3 s"
+      ],
+      [
+       "2.10 s",
+       "c",
+       "4",
+       "0.5 s"
+      ],
+      [
+       "3.60 s",
+       "t.r1",
+       "visible",
+       "0.3 s"
+      ]
+     ]
+    }
+   ],
+   "hidden": [
+    "f.sound",
+    "f.render",
+    "f.svg"
+   ],
+   "moves": [
+    [
+     "entry",
+     "focus",
+     "t"
+    ]
+   ]
+  },
+  {
+   "title": "One function draws",
+   "say": "A single function, {render}render of t, reads those entries and sets the {svg}whole picture for that moment. Its t is the {sound}currentTime of the sound that is playing. Nothing is animated by CSS or timers.",
+   "moves": [
+    [
+     "render",
+     "show",
+     "f.render"
+    ],
+    [
+     "svg",
+     "show",
+     "f.svg"
+    ],
+    [
+     "sound",
+     "show",
+     "f.sound"
+    ],
+    [
+     "sound",
+     "send",
+     "f.sound",
+     "f.render",
+     "t = 0.40"
+    ],
+    [
+     "sound",
+     "send",
+     "f.render",
+     "f.svg",
+     "picture"
+    ]
+   ]
+  },
+  {
+   "title": "Jump anywhere",
+   "say": "That gives you a lot for free. Pause, and t stops. Jump to {jump}2.10, and render sets that picture without replaying what came before. Changing speed works the same way. One {draw}drawing took 1 to 2.5 milliseconds on your computer.",
+   "moves": [
+    [
+     "jump",
+     "send",
+     "f.sound",
+     "f.render",
+     "t = 2.10"
+    ],
+    [
+     "jump",
+     "focus",
+     "t.r1"
+    ],
+    [
+     "draw",
+     "send",
+     "f.render",
+     "f.svg",
+     "1-2.5 ms"
+    ]
+   ]
+  },
+  {
+   "title": "Against AI video",
+   "say": "Compare that with a model that generates the video itself. OpenRouter, a service in front of many AI models, runs one prompt on 31 video models and publishes the times. On 20 December 2026, the {median}median was 133 seconds for one short clip. The {slow}slowest took 586.",
+   "parts": [
+    {
+     "id": "b",
+     "kind": "bars",
+     "items": [
+      {
+       "label": "Fastest",
+       "value": 23,
+       "unit": "s"
+      },
+      {
+       "label": "Veo 3.1",
+       "value": 74,
+       "unit": "s"
+      },
+      {
+       "label": "Median",
+       "value": 133,
+       "unit": "s"
+      },
+      {
+       "label": "Slowest",
+       "value": 586,
+       "unit": "s"
+      },
+      {
+       "label": "Our scene 1",
+       "value": 46,
+       "unit": "s"
+      }
+     ]
+    },
+    {
+     "id": "t",
+     "kind": "table",
+     "name": "Same measure",
+     "columns": [
+      "",
+      "Veo 3.1",
+      "Engine"
+     ],
+     "widest": [
+      10,
+      7,
+      9
+     ],
+     "rows": [
+      [
+       "Video",
+       "8 s",
+       "450 s"
+      ],
+      [
+       "Work",
+       "74 s",
+       "182 s"
+      ],
+      [
+       "Per second",
+       "9 s",
+       "0.4 s"
+      ],
+      [
+       "For 450 s",
+       "70 min",
+       "182 s"
+      ],
+      [
+       "Makes",
+       "400M px",
+       "530 bytes"
+      ]
+     ]
+    }
+   ],
+   "hidden": [
+    "b",
+    "t"
+   ],
+   "moves": [
+    [
+     "median",
+     "show",
+     "b.i2"
+    ],
+    [
+     "slow",
+     "show",
+     "b.i3"
+    ]
+   ]
+  },
+  {
+   "title": "23 times less",
+   "say": "Google's {veo}Veo 3.1 took 74 seconds for an {clip}8 second clip. That's about {per}9 seconds of work per second of video. Our engine needed {ours}182 seconds for 450, so 0.4 per second. It's about 23 times less.",
+   "moves": [
+    [
+     "veo",
+     "show",
+     "b.i1"
+    ],
+    [
+     "clip",
+     "show",
+     "t.r0"
+    ],
+    [
+     "ours",
+     "show",
+     "t.r1"
+    ],
+    [
+     "per",
+     "show",
+     "t.r2"
+    ]
+   ]
+  },
+  {
+   "title": "The same 450 seconds",
+   "say": "Filling 450 seconds takes 57 of those clips. One after another, that is about {long}70 minutes, and at 3.20 dollars each, about 180 dollars. Side by side it's much sooner, but then the clips have to match each other.",
+   "moves": [
+    [
+     "long",
+     "show",
+     "t.r3"
+    ],
+    [
+     "long",
+     "focus",
+     "t.r3"
+    ]
+   ]
+  },
+  {
+   "title": "Why the gap",
+   "say": "Look at what each model has to produce. Eight seconds of full HD at 24 frames is about {pixels}400 million pixels, worked out by a large network on data centre graphics cards. Ours writes about {bytes}530 bytes of text per scene. Your browser draws the pixels.",
+   "moves": [
+    [
+     "pixels",
+     "show",
+     "t.r4"
+    ],
+    [
+     "pixels",
+     "focus",
+     "t.r4c1"
+    ],
+    [
+     "bytes",
+     "focus",
+     "t.r4c2"
+    ]
+   ]
+  },
+  {
+   "title": "To be fair",
+   "say": "The {fast}fastest video model returns its clip in 23 seconds. Our {first}first scene took 46, because the whole story is planned first. And a video model can make realistic footage, which we can't do at all. It's a different job.",
+   "moves": [
+    [
+     "fast",
+     "show",
+     "b.i0"
+    ],
+    [
+     "first",
+     "show",
+     "b.i4"
+    ],
+    [
+     "first",
+     "focus",
+     "b.i4"
+    ]
+   ]
+  },
+  {
+   "title": "Against video from code",
+   "say": "A closer relative is Remotion or Manim, two tools that make video from {program}code. Their pictures are exact, like ours. There, a model must write a new program for each video, and a program can fail in any way a program can.",
+   "parts": [
+    {
+     "id": "f",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "src",
+       "text": "New program",
+       "icon": "code"
+      },
+      {
+       "id": "chrome",
+       "text": "8 Chromiums",
+       "icon": "web"
+      },
+      {
+       "id": "ff",
+       "text": "ffmpeg",
+       "icon": "gear"
+      },
+      {
+       "id": "mp4",
+       "text": "MP4",
+       "icon": "box"
+      }
+     ],
+     "links": [
+      [
+       "src",
+       "chrome"
+      ],
+      [
+       "chrome",
+       "ff"
+      ],
+      [
+       "ff",
+       "mp4"
+      ]
+     ]
+    },
+    {
+     "id": "n",
+     "kind": "count",
+     "value": 0,
+     "label": "screenshots"
+    }
+   ],
+   "hidden": [
+    "f.chrome",
+    "f.ff",
+    "f.mp4",
+    "n"
+   ],
+   "moves": [
+    [
+     "program",
+     "focus",
+     "f.src"
+    ]
+   ]
+  },
+  {
+   "title": "Data, not a program",
+   "say": "Here the model only fills in {data}data for eight ready-made parts. The drawing code already exists and stays the same. That's also why the check works: it can read the whole scene before anything runs.",
+   "moves": [
+    [
+     "data",
+     "change",
+     "f.src",
+     "Scene data"
+    ],
+    [
+     "data",
+     "focus",
+     "f.src"
+    ]
+   ]
+  },
+  {
+   "title": "The price of a file",
+   "say": "An MP4 costs extra. Eight headless {chrome}Chromium browsers each take every eighth frame. They call the same render, with frame divided by 30, and save a {shot}screenshot. For 450 seconds that made 13,547 JPEG files, which {ff}ffmpeg then encodes.",
+   "moves": [
+    [
+     "chrome",
+     "show",
+     "f.chrome"
+    ],
+    [
+     "chrome",
+     "send",
+     "f.src",
+     "f.chrome",
+     "frame / 30"
+    ],
+    [
+     "shot",
+     "show",
+     "n"
+    ],
+    [
+     "shot",
+     "change",
+     "n",
+     13547
+    ],
+    [
+     "ff",
+     "show",
+     "f.ff"
+    ],
+    [
+     "ff",
+     "show",
+     "f.mp4"
+    ],
+    [
+     "ff",
+     "send",
+     "f.chrome",
+     "f.ff",
+     "JPEGs"
+    ],
+    [
+     "ff",
+     "send",
+     "f.ff",
+     "f.mp4",
+     "video"
+    ]
+   ]
+  },
+  {
+   "title": "The biggest saving",
+   "say": "That export took several minutes, and any tool that takes screenshots frame by frame pays the same. Playing the live page {zero}needs none of them. Compared with other code tools, skipping this {skip}step is the biggest saving.",
+   "moves": [
+    [
+     "zero",
+     "change",
+     "n",
+     0
+    ],
+    [
+     "skip",
+     "hide",
+     "f.chrome"
+    ],
+    [
+     "skip",
+     "hide",
+     "f.ff"
+    ],
+    [
+     "skip",
+     "hide",
+     "f.mp4"
+    ]
+   ]
+  },
+  {
+   "title": "Back to your question",
+   "say": "So your typed question became {text}text from Opus, then {sound}sound with word times, then {events}events in order, and finally a picture your {page}browser draws. Every stage starts as soon as the one before has enough for it.",
+   "parts": [
+    {
+     "id": "f",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "opus",
+       "text": "Opus",
+       "icon": "chip"
+      },
+      {
+       "id": "audio",
+       "text": "Voice + times",
+       "icon": "message"
+      },
+      {
+       "id": "node",
+       "text": "Node",
+       "icon": "server"
+      },
+      {
+       "id": "page",
+       "text": "Your page",
+       "icon": "phone"
+      }
+     ],
+     "links": [
+      [
+       "opus",
+       "audio"
+      ],
+      [
+       "audio",
+       "node"
+      ],
+      [
+       "node",
+       "page"
+      ]
+     ]
+    },
+    {
+     "id": "t",
+     "kind": "table",
+     "name": "Known gaps",
+     "columns": [
+      "Where",
+      "Problem"
+     ],
+     "widest": [
+      8,
+      10
+     ],
+     "rows": [
+      [
+       "Facts",
+       "unchecked"
+      ],
+      [
+       "Aligner",
+       "other app"
+      ]
+     ]
+    }
+   ],
+   "hidden": [
+    "t"
+   ],
+   "moves": [
+    [
+     "text",
+     "send",
+     "f.opus",
+     "f.audio",
+     "narration"
+    ],
+    [
+     "sound",
+     "send",
+     "f.audio",
+     "f.node",
+     "sound"
+    ],
+    [
+     "events",
+     "send",
+     "f.node",
+     "f.page",
+     "scene"
+    ],
+    [
+     "page",
+     "focus",
+     "f.page"
+    ]
+   ]
+  },
+  {
+   "title": "Two open gaps",
+   "say": "Two gaps remain. The check proves that a target exists, but nothing checks whether a {facts}fact is true. And the word times depend on {files}files that belong to another app on this one computer. If that app goes, the timing goes with it.",
+   "moves": [
+    [
+     "facts",
+     "show",
+     "t.r0"
+    ],
+    [
+     "facts",
+     "fail",
+     "t.r0"
+    ],
+    [
+     "files",
+     "show",
+     "t.r1"
+    ],
+    [
+     "files",
+     "fail",
+     "t.r1"
+    ]
+   ]
+  },
+  {
+   "title": "What to do next",
+   "say": "Before you share a story, read its {facts}claims against a source yourself. And copy the {files}aligner's files into this project before you update or remove that other app.",
+   "moves": [
+    [
+     "facts",
+     "focus",
+     "t.r0"
+    ],
+    [
+     "files",
+     "focus",
+     "t.r1"
+    ]
+   ]
+  }
+ ]
+}

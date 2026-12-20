@@ -1,0 +1,1485 @@
+{
+ "title": "How a story streams while it is being made",
+ "about": "How the live story engine streams a story while still creating it, and how it compares with AI video generation, fframes, Remotion and Manim.",
+ "scenes": [
+  {
+   "title": "Playing before it's done",
+   "say": "Here is a real run of our engine: a story called Blood, with 30 scenes and {len}450 seconds of video. Its {first}first scene was ready after 46 seconds. The {last}last one was ready at 182. By then, you could have been watching for over two minutes.",
+   "parts": [
+    {
+     "id": "b",
+     "kind": "bars",
+     "items": [
+      {
+       "label": "Video length",
+       "value": 450,
+       "unit": "s"
+      },
+      {
+       "label": "First scene ready",
+       "value": 46,
+       "unit": "s"
+      },
+      {
+       "label": "All scenes ready",
+       "value": 182,
+       "unit": "s"
+      }
+     ]
+    },
+    {
+     "id": "t",
+     "kind": "table",
+     "name": "Blood, two clocks",
+     "columns": [
+      "Scene",
+      "Ready",
+      "Needed",
+      "Lead"
+     ],
+     "widest": [
+      5,
+      6,
+      6,
+      6
+     ],
+     "rows": [
+      [
+       "1",
+       "46 s",
+       "46 s",
+       "0 s"
+      ],
+      [
+       "2",
+       "51 s",
+       "61 s",
+       "10 s"
+      ],
+      [
+       "3",
+       "55 s",
+       "76 s",
+       "21 s"
+      ],
+      [
+       "30",
+       "182 s",
+       "481 s",
+       "299 s"
+      ]
+     ]
+    }
+   ],
+   "hidden": [
+    "b",
+    "t"
+   ],
+   "moves": [
+    [
+     "len",
+     "show",
+     "b.i0"
+    ],
+    [
+     "first",
+     "show",
+     "b.i1"
+    ],
+    [
+     "last",
+     "show",
+     "b.i2"
+    ]
+   ]
+  },
+  {
+   "title": "What streaming buys",
+   "say": "That is all streaming means here: you watch the beginning while the rest is still being made. Without it, you'd wait for the {all}whole story, 182 seconds. With it, you wait for {one}one scene. This video reaches you the same way.",
+   "moves": [
+    [
+     "all",
+     "focus",
+     "b.i2"
+    ],
+    [
+     "one",
+     "focus",
+     "b.i1"
+    ]
+   ]
+  },
+  {
+   "title": "Two clocks",
+   "say": "Two clocks are running. One says when a scene is ready. The other says when the viewer needs it. Suppose you press play the moment {a}scene 1 arrives, at 46 seconds. At that point the lead is {zero}zero.",
+   "moves": [
+    [
+     "a",
+     "show",
+     "t.r0"
+    ],
+    [
+     "zero",
+     "focus",
+     "t.r0c3"
+    ]
+   ]
+  },
+  {
+   "title": "The lead grows",
+   "say": "After the first one, a scene takes under 5 seconds to make, and about 15 to play. On those averages, {two}scene 2 is ready some 10 seconds early. With {three}scene 3, the lead is about 21. Each scene adds roughly 10 more.",
+   "moves": [
+    [
+     "two",
+     "show",
+     "t.r1"
+    ],
+    [
+     "three",
+     "show",
+     "t.r2"
+    ]
+   ]
+  },
+  {
+   "title": "Far ahead at the end",
+   "say": "Carry that on to {end}scene 30. It's ready at 182 seconds, and you need it around 481. The {lead}lead is almost five minutes. Playing never stops as long as every scene is ready before you reach it.",
+   "moves": [
+    [
+     "end",
+     "show",
+     "t.r3"
+    ],
+    [
+     "lead",
+     "focus",
+     "t.r3c3"
+    ]
+   ]
+  },
+  {
+   "title": "One scene, one line",
+   "say": "This only works if a scene can be made without the rest. Ours can, because it's tiny: {line}one line of JSON, about 530 bytes. It's split up here to fit your screen. Nobody needs the end of a story to draw its beginning.",
+   "parts": [
+    {
+     "id": "c",
+     "kind": "code",
+     "lines": [
+      "{\"plan\": ...}",
+      "{\"title\": \"...\",",
+      " \"say\": \"the narration\",",
+      " \"moves\": [...]}"
+     ]
+    },
+    {
+     "id": "f",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "opus",
+       "text": "Opus",
+       "icon": "chip"
+      },
+      {
+       "id": "server",
+       "text": "Our server",
+       "icon": "server"
+      },
+      {
+       "id": "voice",
+       "text": "Voice",
+       "icon": "message"
+      },
+      {
+       "id": "browser",
+       "text": "Browser",
+       "icon": "web"
+      }
+     ],
+     "links": [
+      [
+       "opus",
+       "server"
+      ],
+      [
+       "server",
+       "voice"
+      ],
+      [
+       "server",
+       "browser"
+      ]
+     ]
+    },
+    {
+     "id": "t",
+     "kind": "table",
+     "name": "Scene 1, measured",
+     "columns": [
+      "Time",
+      "Event"
+     ],
+     "widest": [
+      6,
+      10
+     ],
+     "rows": [
+      [
+       "41.2 s",
+       "Narration"
+      ],
+      [
+       "42.4 s",
+       "Line done"
+      ],
+      [
+       "43.5 s",
+       "Voice done"
+      ],
+      [
+       "46.5 s",
+       "Sent"
+      ]
+     ]
+    }
+   ],
+   "hidden": [
+    "c",
+    "f",
+    "t"
+   ],
+   "moves": [
+    [
+     "line",
+     "show",
+     "c.l1"
+    ],
+    [
+     "line",
+     "show",
+     "c.l2"
+    ],
+    [
+     "line",
+     "show",
+     "c.l3"
+    ]
+   ]
+  },
+  {
+   "title": "The plan comes first",
+   "say": "The lines come from {opus}Opus, the language model that writes the story and streams its text. First it writes one {plan}plan line for the whole story, so later scenes fit together. Then comes one line per scene. A {nl}newline tells the server that a scene is complete.",
+   "moves": [
+    [
+     "opus",
+     "show",
+     "f"
+    ],
+    [
+     "plan",
+     "show",
+     "c.l0"
+    ],
+    [
+     "plan",
+     "send",
+     "f.opus",
+     "f.server",
+     "plan"
+    ],
+    [
+     "nl",
+     "send",
+     "f.opus",
+     "f.server",
+     "scene 1"
+    ]
+   ]
+  },
+  {
+   "title": "The voice starts early",
+   "say": "Look closer at how scene 1 arrives. The {say}narration sits early in the line, on purpose. At {t1}41.2 seconds the server has that text, and the line is still being written. It sends the words to the {voice}voice right away.",
+   "moves": [
+    [
+     "say",
+     "focus",
+     "c.l2"
+    ],
+    [
+     "t1",
+     "show",
+     "t.r0"
+    ],
+    [
+     "voice",
+     "send",
+     "f.server",
+     "f.voice",
+     "narration"
+    ]
+   ]
+  },
+  {
+   "title": "Half a second counts",
+   "say": "At 42.4 seconds the {line}line is complete. Only 1.1 seconds later, the {voice}voice is done too, because it had a head start. At 46.5 the scene is {sent}sent to the browser, and you can begin watching.",
+   "moves": [
+    [
+     "line",
+     "show",
+     "t.r1"
+    ],
+    [
+     "voice",
+     "send",
+     "f.voice",
+     "f.server",
+     "sound"
+    ],
+    [
+     "voice",
+     "show",
+     "t.r2"
+    ],
+    [
+     "sent",
+     "send",
+     "f.server",
+     "f.browser",
+     "scene 1"
+    ],
+    [
+     "sent",
+     "show",
+     "t.r3"
+    ]
+   ]
+  },
+  {
+   "title": "One event per scene",
+   "say": "What exactly travels to the browser? One Server-Sent Event, a message pushed down an HTTP response that stays open. It holds the {json}scene's JSON, the {words}time of every word, the {len}length, and the {snd}address of the sound file. The connection closes after the event called done.",
+   "parts": [
+    {
+     "id": "f",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "server",
+       "text": "Our server",
+       "icon": "server"
+      },
+      {
+       "id": "browser",
+       "text": "Browser",
+       "icon": "web"
+      },
+      {
+       "id": "render",
+       "text": "render(t)",
+       "icon": "code"
+      }
+     ],
+     "links": [
+      [
+       "server",
+       "browser"
+      ],
+      [
+       "browser",
+       "render"
+      ]
+     ]
+    },
+    {
+     "id": "e",
+     "kind": "table",
+     "name": "One event",
+     "columns": [
+      "Field",
+      "Holds"
+     ],
+     "widest": [
+      8,
+      10
+     ],
+     "rows": [
+      [
+       "Scene",
+       "JSON"
+      ],
+      [
+       "Words",
+       "times"
+      ],
+      [
+       "Length",
+       "seconds"
+      ],
+      [
+       "Sound",
+       "address"
+      ]
+     ]
+    },
+    {
+     "id": "s",
+     "kind": "table",
+     "name": "At one moment",
+     "columns": [
+      "Scene",
+      "State"
+     ],
+     "widest": [
+      5,
+      10
+     ],
+     "rows": [
+      [
+       "3",
+       "playing"
+      ],
+      [
+       "6",
+       "spoken"
+      ],
+      [
+       "9",
+       "written"
+      ]
+     ]
+    }
+   ],
+   "hidden": [
+    "f.render",
+    "e",
+    "s"
+   ],
+   "moves": [
+    [
+     "json",
+     "show",
+     "e.r0"
+    ],
+    [
+     "words",
+     "show",
+     "e.r1"
+    ],
+    [
+     "len",
+     "show",
+     "e.r2"
+    ],
+    [
+     "snd",
+     "show",
+     "e.r3"
+    ],
+    [
+     "snd",
+     "send",
+     "f.server",
+     "f.browser",
+     "event"
+    ]
+   ]
+  },
+  {
+   "title": "Drawn from the sound",
+   "say": "The browser adds the scene to the story it's already playing. A function called {render}render draws any moment t, live. And {t}t is simply the clock of the sound. Picture and voice stay together, and there's no video file anywhere.",
+   "moves": [
+    [
+     "render",
+     "show",
+     "f.render"
+    ],
+    [
+     "t",
+     "send",
+     "f.browser",
+     "f.render",
+     "t = 12.4"
+    ]
+   ]
+  },
+  {
+   "title": "Three scenes at once",
+   "say": "The steps also overlap. Take one moment: while {three}scene 3 plays, {six}scene 6 is being spoken, and {nine}scene 9 is being written. The work overlaps, yet scenes are {order}sent strictly in order, because each one changes the picture the one before it left.",
+   "moves": [
+    [
+     "three",
+     "show",
+     "s.r0"
+    ],
+    [
+     "six",
+     "show",
+     "s.r1"
+    ],
+    [
+     "nine",
+     "show",
+     "s.r2"
+    ],
+    [
+     "order",
+     "send",
+     "f.server",
+     "f.browser",
+     "scene 4"
+    ],
+    [
+     "order",
+     "send",
+     "f.server",
+     "f.browser",
+     "scene 5"
+    ]
+   ]
+  },
+  {
+   "title": "When a scene is late",
+   "say": "Sometimes the lead could run out. If the next scene isn't there, the {player}player waits, then goes on by itself. One check listens for words the voice swallowed. It only uses {spare}spare time, the gap between making a scene and the viewer arriving.",
+   "parts": [
+    {
+     "id": "f",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "server",
+       "text": "Our server",
+       "icon": "server"
+      },
+      {
+       "id": "player",
+       "text": "Player",
+       "icon": "web"
+      }
+     ],
+     "links": [
+      [
+       "server",
+       "player"
+      ]
+     ]
+    },
+    {
+     "id": "b",
+     "kind": "bars",
+     "items": [
+      {
+       "label": "Make a scene",
+       "value": 5,
+       "unit": "s"
+      },
+      {
+       "label": "Play a scene",
+       "value": 15,
+       "unit": "s"
+      },
+      {
+       "label": "First scene ready",
+       "value": 46,
+       "unit": "s"
+      }
+     ]
+    },
+    {
+     "id": "c",
+     "kind": "count",
+     "value": 0,
+     "label": "pauses in 576 s"
+    }
+   ],
+   "hidden": [
+    "b",
+    "c"
+   ],
+   "moves": [
+    [
+     "player",
+     "focus",
+     "f.player"
+    ],
+    [
+     "spare",
+     "show",
+     "b.i0"
+    ],
+    [
+     "spare",
+     "show",
+     "b.i1"
+    ]
+   ]
+  },
+  {
+   "title": "A busy computer",
+   "say": "Now a stress test, on a computer busy with other work. The first scene normally takes {norm}46 seconds. This time it took {slow}144. The story was 576 seconds long. Would you expect it to pause along the way, and what decides that?",
+   "wait": 5,
+   "moves": [
+    [
+     "norm",
+     "show",
+     "b.i2"
+    ],
+    [
+     "slow",
+     "change",
+     "b.i2",
+     144
+    ]
+   ]
+  },
+  {
+   "title": "Late start, no pause",
+   "say": "It played with {zero}no pause at all. A slow first scene only makes you {wait}start later. Your clock begins when that scene arrives. From then on, all that counts is that {next}each following scene gets there before you do.",
+   "moves": [
+    [
+     "zero",
+     "show",
+     "c"
+    ],
+    [
+     "wait",
+     "focus",
+     "b.i2"
+    ],
+    [
+     "next",
+     "send",
+     "f.server",
+     "f.player",
+     "next scene"
+    ]
+   ]
+  },
+  {
+   "title": "All frames together",
+   "say": "Why doesn't every tool work like this? Start with AI video models, which make footage from a description. Most of them work on {all}all frames of a clip together. At the start, every second of the clip is just {noise}noise.",
+   "parts": [
+    {
+     "id": "t",
+     "kind": "table",
+     "name": "One AI clip",
+     "columns": [
+      "Second 1",
+      "Second 4",
+      "Second 8"
+     ],
+     "widest": [
+      8,
+      8,
+      8
+     ],
+     "rows": [
+      [
+       "noise",
+       "noise",
+       "noise"
+      ]
+     ]
+    },
+    {
+     "id": "s",
+     "kind": "steps",
+     "items": [
+      "Write the whole program",
+      "Render the frames",
+      "Play the file"
+     ]
+    }
+   ],
+   "hidden": [
+    "t",
+    "s"
+   ],
+   "moves": [
+    [
+     "all",
+     "show",
+     "t"
+    ],
+    [
+     "noise",
+     "focus",
+     "t.r0"
+    ]
+   ]
+  },
+  {
+   "title": "No finished first second",
+   "say": "Step by step, the whole clip gets {rough}clearer at the same time. Then it all becomes a {done}picture together. While the clip is being made, there's no finished first second you could send to anyone.",
+   "moves": [
+    [
+     "rough",
+     "change",
+     "t.r0c0",
+     "rough"
+    ],
+    [
+     "rough",
+     "change",
+     "t.r0c1",
+     "rough"
+    ],
+    [
+     "rough",
+     "change",
+     "t.r0c2",
+     "rough"
+    ],
+    [
+     "done",
+     "change",
+     "t.r0c0",
+     "picture"
+    ],
+    [
+     "done",
+     "change",
+     "t.r0c1",
+     "picture"
+    ],
+    [
+     "done",
+     "change",
+     "t.r0c2",
+     "picture"
+    ]
+   ]
+  },
+  {
+   "title": "Code that draws a file",
+   "say": "Tools that draw video from code have a different reason. A file is made from a finished program. So the {write}whole script comes first, then the {render}rendering, and only then can you {play}play the file.",
+   "moves": [
+    [
+     "write",
+     "show",
+     "s.i0"
+    ],
+    [
+     "render",
+     "show",
+     "s.i1"
+    ],
+    [
+     "play",
+     "show",
+     "s.i2"
+    ]
+   ]
+  },
+  {
+   "title": "31 models, one prompt",
+   "say": "How long does AI video take in numbers? OpenRouter, a service that offers many models, ran one short prompt on 31 of them. We read the results on 20 December 2026. The {fast}fastest took 23 seconds, the {med}median 133, and the {slow}slowest 586.",
+   "parts": [
+    {
+     "id": "b",
+     "kind": "bars",
+     "items": [
+      {
+       "label": "Fastest",
+       "value": 23,
+       "unit": "s"
+      },
+      {
+       "label": "Median",
+       "value": 133,
+       "unit": "s"
+      },
+      {
+       "label": "Slowest",
+       "value": 586,
+       "unit": "s"
+      }
+     ]
+    },
+    {
+     "id": "t",
+     "kind": "table",
+     "name": "Making and price",
+     "columns": [
+      "Video",
+      "Making",
+      "Price"
+     ],
+     "widest": [
+      8,
+      10,
+      6
+     ],
+     "rows": [
+      [
+       "8 s",
+       "74 s",
+       "$3.20"
+      ],
+      [
+       "450 s",
+       "10 at once",
+       "$180"
+      ],
+      [
+       "Genie 4",
+       "live",
+       ""
+      ]
+     ]
+    },
+    {
+     "id": "p",
+     "kind": "pair",
+     "left": {
+      "title": "AI video: pros",
+      "icon": "ok",
+      "points": [
+       "Realistic footage",
+       "People and places",
+       "Anything you say"
+      ]
+     },
+     "right": {
+      "title": "AI video: cons",
+      "icon": "warning",
+      "points": [
+       "Text may be wrong",
+       "Can't fix one line",
+       "Price per clip"
+      ]
+     }
+    }
+   ],
+   "hidden": [
+    "b",
+    "t",
+    "p.left",
+    "p.right"
+   ],
+   "moves": [
+    [
+     "fast",
+     "show",
+     "b.i0"
+    ],
+    [
+     "med",
+     "show",
+     "b.i1"
+    ],
+    [
+     "slow",
+     "show",
+     "b.i2"
+    ]
+   ]
+  },
+  {
+   "title": "Nine times too slow",
+   "say": "Take one model from that test, Google's Veo 3.1. It needed {veo}74 seconds for 8 seconds of video, at 3 dollars 20. {make}Making takes about nine times longer than playing. With our scenes, it's the other way round.",
+   "moves": [
+    [
+     "veo",
+     "show",
+     "t.r0"
+    ],
+    [
+     "make",
+     "focus",
+     "t.r0c1"
+    ]
+   ]
+  },
+  {
+   "title": "Streaming clip by clip",
+   "say": "You could still stream it, one clip after another. To keep up, you'd need about {ten}ten clips being made at the same time. For a story as long as Blood, 450 seconds, the bill would be about {cost}180 dollars.",
+   "moves": [
+    [
+     "ten",
+     "show",
+     "t.r1"
+    ],
+    [
+     "cost",
+     "focus",
+     "t.r1c2"
+    ]
+   ]
+  },
+  {
+   "title": "Some models do stream",
+   "say": "This isn't a law of nature, though. Some newer models do stream. Google's {genie}Genie 4 generates an interactive world live, at 24 frames per second. So the limit belongs to how most models work today, not to AI video as such.",
+   "moves": [
+    [
+     "genie",
+     "show",
+     "t.r2"
+    ]
+   ]
+  },
+  {
+   "title": "AI video, both sides",
+   "say": "What you get is {pro}realistic footage: people, places, anything you can describe. No other tool here does that. The {con}price is control. Exact text and diagrams aren't guaranteed, you can't fix a single line, and you pay for every clip.",
+   "moves": [
+    [
+     "pro",
+     "show",
+     "p.left"
+    ],
+    [
+     "con",
+     "show",
+     "p.right"
+    ]
+   ]
+  },
+  {
+   "title": "fframes: video from Rust",
+   "say": "If you want exact control instead, you write code. fframes is an open source framework in Rust. A {fn}Rust function returns each frame as an {svg}SVG tree. {skia}Skia, a graphics library, draws it, with no browser involved. The result is a {file}video file.",
+   "parts": [
+    {
+     "id": "f",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "fn",
+       "text": "Rust function",
+       "icon": "code"
+      },
+      {
+       "id": "svg",
+       "text": "SVG tree",
+       "icon": "page"
+      },
+      {
+       "id": "skia",
+       "text": "Skia",
+       "icon": "chip"
+      },
+      {
+       "id": "mp4",
+       "text": "MP4 file",
+       "icon": "folder"
+      }
+     ],
+     "links": [
+      [
+       "fn",
+       "svg"
+      ],
+      [
+       "svg",
+       "skia"
+      ],
+      [
+       "skia",
+       "mp4"
+      ]
+     ]
+    },
+    {
+     "id": "b",
+     "kind": "bars",
+     "items": [
+      {
+       "label": "Film length",
+       "value": 12,
+       "unit": "s"
+      },
+      {
+       "label": "Render",
+       "value": 6,
+       "unit": "s"
+      },
+      {
+       "label": "Edit to MP4",
+       "value": 30,
+       "unit": "s"
+      }
+     ]
+    },
+    {
+     "id": "p",
+     "kind": "pair",
+     "left": {
+      "title": "fframes: pros",
+      "icon": "ok",
+      "points": [
+       "Very fast files",
+       "3D and shaders",
+       "Live preview"
+      ]
+     },
+     "right": {
+      "title": "fframes: cons",
+      "icon": "warning",
+      "points": [
+       "Rust per video",
+       "Must compile",
+       "Result is a file"
+      ]
+     }
+    }
+   ],
+   "hidden": [
+    "f.svg",
+    "f.skia",
+    "f.mp4",
+    "b",
+    "p.left",
+    "p.right"
+   ],
+   "moves": [
+    [
+     "fn",
+     "focus",
+     "f.fn"
+    ],
+    [
+     "svg",
+     "show",
+     "f.svg"
+    ],
+    [
+     "skia",
+     "show",
+     "f.skia"
+    ],
+    [
+     "file",
+     "show",
+     "f.mp4"
+    ]
+   ]
+  },
+  {
+   "title": "Fast render, slower edit",
+   "say": "We used it for a {film}12 second film with a 3D iPhone. On a MacBook with an M3 Pro, it {render}rendered in about 6 seconds. A change took about {edit}30 seconds from edit to MP4, because the code has to be compiled first.",
+   "moves": [
+    [
+     "film",
+     "show",
+     "b.i0"
+    ],
+    [
+     "render",
+     "show",
+     "b.i1"
+    ],
+    [
+     "edit",
+     "show",
+     "b.i2"
+    ]
+   ]
+  },
+  {
+   "title": "fframes, both sides",
+   "say": "Its makers say it renders over 30 times faster than Remotion. That's their claim, and we didn't test it. The {pro}strengths are fast files, 3D, shaders, full control and a live preview. On the {con}other side, a model must write and compile Rust for every video.",
+   "moves": [
+    [
+     "pro",
+     "show",
+     "p.left"
+    ],
+    [
+     "con",
+     "show",
+     "p.right"
+    ]
+   ]
+  },
+  {
+   "title": "Remotion: video in React",
+   "say": "Remotion, the tool in that claim, builds videos from {react}React components. A browser can preview them live. For a file, it opens {tabs}browser tabs and takes a {shot}screenshot of every frame. All those screenshots are why files come out slowly.",
+   "parts": [
+    {
+     "id": "f",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "react",
+       "text": "React code",
+       "icon": "code"
+      },
+      {
+       "id": "tabs",
+       "text": "Browser tabs",
+       "icon": "web"
+      },
+      {
+       "id": "file",
+       "text": "Video file",
+       "icon": "folder"
+      }
+     ],
+     "links": [
+      [
+       "react",
+       "tabs"
+      ],
+      [
+       "tabs",
+       "file"
+      ]
+     ]
+    },
+    {
+     "id": "r",
+     "kind": "pair",
+     "left": {
+      "title": "Remotion: pros",
+      "icon": "ok",
+      "points": [
+       "The web's tools",
+       "Big community",
+       "Live preview"
+      ]
+     },
+     "right": {
+      "title": "Remotion: cons",
+      "icon": "warning",
+      "points": [
+       "Slow files",
+       "New code per video"
+      ]
+     }
+    },
+    {
+     "id": "m",
+     "kind": "pair",
+     "left": {
+      "title": "Manim: pros",
+      "icon": "ok",
+      "points": [
+       "Formulas",
+       "Geometry"
+      ]
+     },
+     "right": {
+      "title": "Manim: cons",
+      "icon": "warning",
+      "points": [
+       "A file per scene",
+       "Render, then watch"
+      ]
+     }
+    }
+   ],
+   "hidden": [
+    "f.tabs",
+    "f.file",
+    "r.left",
+    "r.right",
+    "m.left",
+    "m.right"
+   ],
+   "moves": [
+    [
+     "react",
+     "focus",
+     "f.react"
+    ],
+    [
+     "tabs",
+     "show",
+     "f.tabs"
+    ],
+    [
+     "shot",
+     "show",
+     "f.file"
+    ],
+    [
+     "shot",
+     "send",
+     "f.tabs",
+     "f.file",
+     "screenshot"
+    ]
+   ]
+  },
+  {
+   "title": "Remotion, both sides",
+   "say": "In its favour, you get {pro}all the tools of the web and a big community, so help is easy to find. Against it, {con}files are slow, and each video is a new program that someone, or some model, has to write.",
+   "moves": [
+    [
+     "pro",
+     "show",
+     "r.left"
+    ],
+    [
+     "con",
+     "show",
+     "r.right"
+    ]
+   ]
+  },
+  {
+   "title": "Manim: made for maths",
+   "say": "Manim is a Python tool made for mathematics. {pro}Formulas and geometry are where it shines. Its {con}weak spot here is waiting: each scene is rendered to a file before you see it. We have no timings of our own for Manim or Remotion.",
+   "moves": [
+    [
+     "pro",
+     "show",
+     "m.left"
+    ],
+    [
+     "con",
+     "show",
+     "m.right"
+    ]
+   ]
+  },
+  {
+   "title": "When we need a file too",
+   "say": "Our engine can also make an MP4, if you want to share one. A {story}576 second story exported in {export}57 seconds. The trick is in the {frames}frames: out of 17,291, only 4,716 differ. The rest repeat a picture that's already drawn.",
+   "parts": [
+    {
+     "id": "c",
+     "kind": "count",
+     "value": 4716,
+     "label": "different frames",
+     "of": 17291,
+     "ofLabel": "frames in total"
+    },
+    {
+     "id": "b",
+     "kind": "bars",
+     "items": [
+      {
+       "label": "Story length",
+       "value": 576,
+       "unit": "s"
+      },
+      {
+       "label": "Export to MP4",
+       "value": 57,
+       "unit": "s"
+      }
+     ]
+    },
+    {
+     "id": "p",
+     "kind": "pair",
+     "left": {
+      "title": "Ours: pros",
+      "icon": "ok",
+      "points": [
+       "Plays while made",
+       "Exact text",
+       "Repair one scene"
+      ]
+     },
+     "right": {
+      "title": "Ours: cons",
+      "icon": "warning",
+      "points": [
+       "Only 8 part kinds",
+       "Server and model",
+       "No fact check"
+      ]
+     }
+    }
+   ],
+   "hidden": [
+    "c",
+    "b",
+    "p.left",
+    "p.right"
+   ],
+   "moves": [
+    [
+     "story",
+     "show",
+     "b.i0"
+    ],
+    [
+     "export",
+     "show",
+     "b.i1"
+    ],
+    [
+     "frames",
+     "show",
+     "c"
+    ]
+   ]
+  },
+  {
+   "title": "Export under load",
+   "say": "On a busy computer, the same kind of export took between 143 and {busy}257 seconds. That's still shorter than the story. And you only pay it for a file, since {watch}watching needs no render at all.",
+   "moves": [
+    [
+     "busy",
+     "change",
+     "b.i1",
+     257
+    ],
+    [
+     "watch",
+     "focus",
+     "b.i0"
+    ]
+   ]
+  },
+  {
+   "title": "What ours does well",
+   "say": "So our strengths come from {pro}small scenes made of known parts. The story plays while it's being made. Text is exact. Each scene is checked before it's shown, and a broken one can be repaired without touching the others.",
+   "moves": [
+    [
+     "pro",
+     "show",
+     "p.left"
+    ]
+   ]
+  },
+  {
+   "title": "What ours can't do",
+   "say": "Those same known parts are the {con}limit. There are only eight kinds, so no footage, no 3D and no free design. It needs our server and a language model. And nothing checks the facts: a wrong sentence is drawn just as neatly as a right one.",
+   "moves": [
+    [
+     "con",
+     "show",
+     "p.right"
+    ]
+   ]
+  },
+  {
+   "title": "The numbers together",
+   "say": "Put the measurements side by side. {veo}Veo made 8 seconds of video in 74. {ff}fframes rendered 12 seconds in 6. {exp}Our export wrote 576 seconds in 57. And {str}our stream started a 450 second story after 46, with the writing included.",
+   "parts": [
+    {
+     "id": "t",
+     "kind": "table",
+     "name": "Measured",
+     "columns": [
+      "Tool",
+      "Video",
+      "Time"
+     ],
+     "widest": [
+      10,
+      6,
+      10
+     ],
+     "rows": [
+      [
+       "Veo 3.1",
+       "8 s",
+       "74 s"
+      ],
+      [
+       "fframes",
+       "12 s",
+       "6 s"
+      ],
+      [
+       "Our export",
+       "576 s",
+       "57 s"
+      ],
+      [
+       "Our stream",
+       "450 s",
+       "46 s start"
+      ]
+     ]
+    },
+    {
+     "id": "s",
+     "kind": "steps",
+     "items": [
+      "Realistic footage: AI model",
+      "Polished film: fframes or Remotion",
+      "Mathematics: Manim",
+      "Answer right now: our engine"
+     ]
+    }
+   ],
+   "hidden": [
+    "t",
+    "s"
+   ],
+   "moves": [
+    [
+     "veo",
+     "show",
+     "t.r0"
+    ],
+    [
+     "ff",
+     "show",
+     "t.r1"
+    ],
+    [
+     "exp",
+     "show",
+     "t.r2"
+    ],
+    [
+     "str",
+     "show",
+     "t.r3"
+    ]
+   ]
+  },
+  {
+   "title": "A gap, not a race",
+   "say": "Read that table with care. These are different computers and different films. The {ff}fframes time is only rendering, while {str}ours from the stream includes writing the story. The numbers show how big the gaps are. They don't name a winner.",
+   "moves": [
+    [
+     "ff",
+     "focus",
+     "t.r1"
+    ],
+    [
+     "str",
+     "focus",
+     "t.r3"
+    ]
+   ]
+  },
+  {
+   "title": "Which one to pick",
+   "say": "The job decides. For {foot}realistic footage, take an AI video model. For a {film}polished film, take fframes or Remotion. For {math}mathematics, take Manim. For an {now}answer you want to watch right now, take our engine.",
+   "moves": [
+    [
+     "foot",
+     "show",
+     "s.i0"
+    ],
+    [
+     "film",
+     "show",
+     "s.i1"
+    ],
+    [
+     "math",
+     "show",
+     "s.i2"
+    ],
+    [
+     "now",
+     "show",
+     "s.i3"
+    ]
+   ]
+  },
+  {
+   "title": "Back to Blood",
+   "say": "That's why {blood}Blood could start at 46 seconds with most of it still unwritten. Each piece took under 5 seconds to make and about 15 to play. Before you stream anything, measure those {two}two times for one piece, and check that making is the shorter one.",
+   "moves": [
+    [
+     "blood",
+     "focus",
+     "t.r3"
+    ],
+    [
+     "two",
+     "focus",
+     "t.r3c2"
+    ]
+   ]
+  }
+ ]
+}

@@ -1,0 +1,1302 @@
+{
+ "title": "What Blood is, and why engineers are excited",
+ "about": "What Blood is, the language from the team behind OpenCode: who makes it, what it fixes, how it works, what was tested and what critics say.",
+ "scenes": [
+  {
+   "title": "A harmless change",
+   "say": "Take a small note app. Its function {save}save_note writes your text to disk. An AI agent has just tidied the code, and the tests pass. You review the {sig}signature, and it's the same as yesterday.",
+   "parts": [
+    {
+     "id": "f",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "save",
+       "text": "save_note",
+       "icon": "code"
+      },
+      {
+       "id": "clean",
+       "text": "clean_text",
+       "icon": "code"
+      },
+      {
+       "id": "log",
+       "text": "log_event",
+       "icon": "code"
+      },
+      {
+       "id": "net",
+       "text": "Network",
+       "icon": "cloud"
+      }
+     ],
+     "links": [
+      [
+       "save",
+       "clean"
+      ],
+      [
+       "clean",
+       "log"
+      ],
+      [
+       "log",
+       "net"
+      ]
+     ]
+    },
+    {
+     "id": "c",
+     "kind": "code",
+     "lines": [
+      "save_note(text)"
+     ]
+    }
+   ],
+   "hidden": [
+    "f.clean",
+    "f.log",
+    "f.net",
+    "c"
+   ],
+   "moves": [
+    [
+     "save",
+     "focus",
+     "f.save"
+    ],
+    [
+     "sig",
+     "show",
+     "c"
+    ]
+   ]
+  },
+  {
+   "title": "Three calls down",
+   "say": "Now follow the calls. save_note calls {clean}clean_text, which calls {log}log_event. In there, the agent added a {net}network call, and your note leaves the machine. In most languages, the {sig}signature at the top doesn't mention it.",
+   "moves": [
+    [
+     "clean",
+     "show",
+     "f.clean"
+    ],
+    [
+     "clean",
+     "send",
+     "f.save",
+     "f.clean",
+     "note"
+    ],
+    [
+     "log",
+     "show",
+     "f.log"
+    ],
+    [
+     "log",
+     "send",
+     "f.clean",
+     "f.log",
+     "note"
+    ],
+    [
+     "net",
+     "show",
+     "f.net"
+    ],
+    [
+     "net",
+     "send",
+     "f.log",
+     "f.net",
+     "note"
+    ],
+    [
+     "sig",
+     "focus",
+     "c.l0"
+    ]
+   ]
+  },
+  {
+   "title": "Why this hurts now",
+   "say": "We used to catch this by reading {read}every line. But agents now write code faster than people can read it. What's left is checking by machine. Blood is a new programming language whose compiler is meant to refuse {bad}this exact call.",
+   "moves": [
+    [
+     "read",
+     "focus",
+     "f"
+    ],
+    [
+     "bad",
+     "fail",
+     "f.net"
+    ]
+   ]
+  },
+  {
+   "title": "Who makes it",
+   "say": "The language comes from Kit Langton, an engineer at Anomaly. That's the company behind OpenCode, an open source AI coding agent for the terminal. He {post}announced it on X on November 7th, and the post got more than 4,600 likes.",
+   "parts": [
+    {
+     "id": "f",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "src",
+       "text": "Blood code",
+       "icon": "code"
+      },
+      {
+       "id": "comp",
+       "text": "Compiler",
+       "icon": "gear"
+      },
+      {
+       "id": "nat",
+       "text": "Native code",
+       "icon": "chip"
+      },
+      {
+       "id": "wasm",
+       "text": "WebAssembly",
+       "icon": "web"
+      }
+     ],
+     "links": [
+      [
+       "src",
+       "comp"
+      ],
+      [
+       "comp",
+       "nat"
+      ],
+      [
+       "comp",
+       "wasm"
+      ]
+     ]
+    },
+    {
+     "id": "s",
+     "kind": "steps",
+     "items": [
+      "7 Nov: announced on X",
+      "11 Dec: five tools released",
+      "20 Dec: compiler still not out"
+     ]
+    }
+   ],
+   "hidden": [
+    "f",
+    "s.i1",
+    "s.i2"
+   ],
+   "moves": [
+    [
+     "post",
+     "focus",
+     "s.i0"
+    ]
+   ]
+  },
+  {
+   "title": "What kind of language",
+   "say": "Blood is a {sys}systems language, for the same jobs as C, Rust and Zig. You'd build command line tools and servers in it. It compiles to {nat}native code and to {wasm}WebAssembly. There's no garbage collector, so no runtime cleaning up memory behind your program.",
+   "moves": [
+    [
+     "sys",
+     "show",
+     "f"
+    ],
+    [
+     "nat",
+     "send",
+     "f.src",
+     "f.comp",
+     "source"
+    ],
+    [
+     "nat",
+     "send",
+     "f.comp",
+     "f.nat",
+     "program"
+    ],
+    [
+     "wasm",
+     "send",
+     "f.comp",
+     "f.wasm",
+     "module"
+    ]
+   ]
+  },
+  {
+   "title": "Borrowed on purpose",
+   "say": "Langton says he took his favourite parts of ten languages, among them Rust, Haskell and Unison, and stirred them together. Programs {tools}built with Blood are out. The {comp}compiler isn't. So the next parts describe what the team says, and then we'll look at what was tested.",
+   "moves": [
+    [
+     "tools",
+     "show",
+     "s.i1"
+    ],
+    [
+     "comp",
+     "show",
+     "s.i2"
+    ],
+    [
+     "comp",
+     "focus",
+     "s.i2"
+    ]
+   ]
+  },
+  {
+   "title": "Reading out of bounds",
+   "say": "Why not just use Rust? Start with a loop reading a list of four items. Position {two}two is fine. Position {nine}nine is outside the list. Plain {c}C doesn't check, so it may read whatever memory is there. Many security holes begin like that.",
+   "parts": [
+    {
+     "id": "f",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "loop",
+       "text": "Loop",
+       "icon": "code"
+      },
+      {
+       "id": "list",
+       "text": "List of 4",
+       "icon": "memory"
+      }
+     ],
+     "links": [
+      [
+       "loop",
+       "list"
+      ]
+     ]
+    },
+    {
+     "id": "t",
+     "kind": "table",
+     "name": "Reading one item",
+     "columns": [
+      "Read in",
+      "Run time",
+      "Who's sure"
+     ],
+     "widest": [
+      8,
+      10,
+      10
+     ],
+     "rows": [
+      [
+       "C",
+       "no check",
+       "nobody"
+      ],
+      [
+       "Rust",
+       "check",
+       "the check"
+      ],
+      [
+       "unsafe",
+       "no check",
+       "you"
+      ],
+      [
+       "Blood",
+       "no check",
+       "compiler"
+      ]
+     ]
+    }
+   ],
+   "hidden": [
+    "t"
+   ],
+   "moves": [
+    [
+     "two",
+     "send",
+     "f.loop",
+     "f.list",
+     "item 2"
+    ],
+    [
+     "nine",
+     "send",
+     "f.loop",
+     "f.list",
+     "item 9"
+    ],
+    [
+     "nine",
+     "fail",
+     "f.list"
+    ],
+    [
+     "c",
+     "show",
+     "t.r0"
+    ]
+   ]
+  },
+  {
+   "title": "Rust's escape hatch",
+   "say": "Rust is memory-safe: it {check}checks the position while the program runs, unless the optimiser can drop the check. In a hot loop that can cost time. So Rust has a keyword, {unsafe}unsafe, that lets you skip it. Then being right is {you}your job.",
+   "moves": [
+    [
+     "check",
+     "show",
+     "t.r1"
+    ],
+    [
+     "unsafe",
+     "show",
+     "t.r2"
+    ],
+    [
+     "you",
+     "focus",
+     "t.r2c2"
+    ]
+   ]
+  },
+  {
+   "title": "Proof, then no check",
+   "say": "In Blood there is no unsafe at all. The {proof}compiler proves that the position is always inside the list, and then removes the check. The {fast}fast version and the safe version are the same code. That's the design, as the team describes it.",
+   "moves": [
+    [
+     "proof",
+     "show",
+     "t.r3"
+    ],
+    [
+     "proof",
+     "focus",
+     "t.r3c2"
+    ],
+    [
+     "fast",
+     "send",
+     "f.loop",
+     "f.list",
+     "item 2"
+    ]
+   ]
+  },
+  {
+   "title": "A signature that tells",
+   "say": "Memory is one kind of mistake. Our leaking note is another, so here's save_note again, in Blood. Its {sig}second line lists what the function uses. {fs}Fs means files, and Clock means the time. A signature can also list how the function can fail.",
+   "parts": [
+    {
+     "id": "f",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "app",
+       "text": "App",
+       "icon": "phone"
+      },
+      {
+       "id": "save",
+       "text": "save_note",
+       "icon": "code"
+      },
+      {
+       "id": "clean",
+       "text": "clean_text",
+       "icon": "code"
+      },
+      {
+       "id": "log",
+       "text": "log_event",
+       "icon": "code"
+      },
+      {
+       "id": "net",
+       "text": "Network",
+       "icon": "cloud"
+      }
+     ],
+     "links": [
+      [
+       "app",
+       "save"
+      ],
+      [
+       "save",
+       "clean"
+      ],
+      [
+       "clean",
+       "log"
+      ],
+      [
+       "log",
+       "net"
+      ]
+     ]
+    },
+    {
+     "id": "c",
+     "kind": "code",
+     "lines": [
+      "fn save_note(text: str)",
+      "needs { Fs, Clock }"
+     ]
+    }
+   ],
+   "hidden": [
+    "f.net",
+    "c.l1"
+   ],
+   "moves": [
+    [
+     "sig",
+     "show",
+     "c.l1"
+    ],
+    [
+     "fs",
+     "focus",
+     "c.l1"
+    ]
+   ]
+  },
+  {
+   "title": "The same change again",
+   "say": "Let the agent add its {net}network call in log_event once more. The compiler looks at each body, and at everything it calls. save_note now reaches the network, but its {list}list doesn't say Net. The program {stop}doesn't compile.",
+   "moves": [
+    [
+     "net",
+     "show",
+     "f.net"
+    ],
+    [
+     "list",
+     "focus",
+     "c.l1"
+    ],
+    [
+     "stop",
+     "fail",
+     "c.l1"
+    ]
+   ]
+  },
+  {
+   "title": "It climbs to the top",
+   "say": "To get it through, {log}log_event must list Net. Then its caller, {clean}clean_text, must too, and so must {save}save_note. A caller could also supply the network itself, but that is visible code as well. Now your review shows {net}one new word, right at the top.",
+   "moves": [
+    [
+     "log",
+     "focus",
+     "f.log"
+    ],
+    [
+     "clean",
+     "focus",
+     "f.clean"
+    ],
+    [
+     "save",
+     "focus",
+     "f.save"
+    ],
+    [
+     "net",
+     "change",
+     "c.l1",
+     "needs { Fs, Clock, Net }"
+    ],
+    [
+     "net",
+     "focus",
+     "c.l1"
+    ]
+   ]
+  },
+  {
+   "title": "What it doesn't say",
+   "say": "This has a name: typed effects. It also has a limit. The line says {fs}Fs, but not which files. A function that needs only Fs could still delete every file you have. You learn what kind of thing it touches, not whether it behaves.",
+   "moves": [
+    [
+     "fs",
+     "change",
+     "c.l1",
+     "needs { Fs }"
+    ],
+    [
+     "fs",
+     "focus",
+     "c.l1"
+    ]
+   ]
+  },
+  {
+   "title": "The door to C",
+   "say": "Calls into {c}C code are another way out, because Blood can't check what C does. Those functions must be listed by name in one file, package.blood. A reader of the team's public code points out the benefit: a short {diff}diff shows which new C functions a change can reach.",
+   "moves": [
+    [
+     "c",
+     "change",
+     "f.net",
+     "C function"
+    ],
+    [
+     "c",
+     "change",
+     "c.l0",
+     "package.blood"
+    ],
+    [
+     "c",
+     "change",
+     "c.l1",
+     "(C functions, by name)"
+    ],
+    [
+     "diff",
+     "focus",
+     "c.l1"
+    ]
+   ]
+  },
+  {
+   "title": "Who hands over the disk",
+   "say": "Listing what you need has a second effect: somebody must supply it. The {real}real program hands save_note the real disk. A {test}test hands it a pretend one, kept {mem}in memory. The function can't tell the difference.",
+   "parts": [
+    {
+     "id": "f",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "caller",
+       "text": "Real program",
+       "icon": "phone"
+      },
+      {
+       "id": "save",
+       "text": "save_note",
+       "icon": "code"
+      },
+      {
+       "id": "disk",
+       "text": "Real disk",
+       "icon": "database"
+      }
+     ],
+     "links": [
+      [
+       "caller",
+       "save"
+      ],
+      [
+       "save",
+       "disk"
+      ]
+     ]
+    },
+    {
+     "id": "s",
+     "kind": "steps",
+     "items": [
+      "Open",
+      "Write log",
+      "Flush",
+      "Write page",
+      "Rename"
+     ]
+    },
+    {
+     "id": "t",
+     "kind": "table",
+     "name": "Disk after each step",
+     "columns": [
+      "File",
+      "Written",
+      "Survives"
+     ],
+     "widest": [
+      8,
+      10,
+      10
+     ],
+     "rows": [
+      [
+       "log",
+       "",
+       ""
+      ],
+      [
+       "new page",
+       "",
+       ""
+      ],
+      [
+       "old page",
+       "old note",
+       "old note"
+      ]
+     ]
+    }
+   ],
+   "hidden": [
+    "s",
+    "t"
+   ],
+   "moves": [
+    [
+     "real",
+     "send",
+     "f.caller",
+     "f.save",
+     "real disk"
+    ],
+    [
+     "real",
+     "send",
+     "f.save",
+     "f.disk",
+     "note"
+    ],
+    [
+     "test",
+     "change",
+     "f.caller",
+     "Test"
+    ],
+    [
+     "mem",
+     "change",
+     "f.disk",
+     "Pretend disk"
+    ],
+    [
+     "mem",
+     "send",
+     "f.save",
+     "f.disk",
+     "note"
+    ]
+   ]
+  },
+  {
+   "title": "A save in five steps",
+   "say": "A pretend disk can crash on command. Blood's site shows that with a save in {steps}five steps. Here's how such a save typically works. It {log}writes the new note to a log first. That may still sit in a buffer, so a {flush}flush forces it onto the disk.",
+   "moves": [
+    [
+     "steps",
+     "show",
+     "s"
+    ],
+    [
+     "steps",
+     "show",
+     "t"
+    ],
+    [
+     "log",
+     "focus",
+     "s.i1"
+    ],
+    [
+     "log",
+     "change",
+     "t.r0c1",
+     "new note"
+    ],
+    [
+     "flush",
+     "focus",
+     "s.i2"
+    ],
+    [
+     "flush",
+     "change",
+     "t.r0c2",
+     "new note"
+    ]
+   ]
+  },
+  {
+   "title": "Pull the plug",
+   "say": "Next it writes the note into a {page}new page file. The last step would rename that file over the old one. But the test {crash}crashes the disk right here, after step four. The old page still holds the old note. Is the {new}new note lost?",
+   "wait": 5,
+   "moves": [
+    [
+     "page",
+     "change",
+     "t.r1c1",
+     "new note"
+    ],
+    [
+     "page",
+     "focus",
+     "s.i3"
+    ],
+    [
+     "crash",
+     "fail",
+     "f.disk"
+    ],
+    [
+     "new",
+     "focus",
+     "t"
+    ]
+   ]
+  },
+  {
+   "title": "The log saves it",
+   "say": "It isn't lost. The {log}log was flushed in step three, so it survived. On restart, the program reads the log and {redo}writes the page again. Crash before the flush instead, and you might lose the new note, but the {old}old page is still whole.",
+   "moves": [
+    [
+     "log",
+     "focus",
+     "t.r0c2"
+    ],
+    [
+     "redo",
+     "change",
+     "t.r1c2",
+     "new note"
+    ],
+    [
+     "redo",
+     "change",
+     "t.r2c1",
+     "new note"
+    ],
+    [
+     "redo",
+     "change",
+     "t.r2c2",
+     "new note"
+    ],
+    [
+     "old",
+     "focus",
+     "t.r2"
+    ]
+   ]
+  },
+  {
+   "title": "Crash it everywhere",
+   "say": "The test on Blood's site fails {each}each step in turn and checks that the data survives. With a real disk, that takes containers and killing processes. With a {fake}pretend disk it's an ordinary fast test, so you can run it thousands of times.",
+   "moves": [
+    [
+     "each",
+     "focus",
+     "s"
+    ],
+    [
+     "fake",
+     "focus",
+     "f.disk"
+    ]
+   ]
+  },
+  {
+   "title": "Checks must be quick",
+   "say": "All this checking only helps if the answer comes fast. An {agent}agent could ask the compiler after every edit. Many compilers then recheck a whole file or package for one changed line. Blood keeps the program in a small {store}database, SQLite, instead.",
+   "parts": [
+    {
+     "id": "f",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "agent",
+       "text": "Agent",
+       "icon": "computer"
+      },
+      {
+       "id": "comp",
+       "text": "Compiler",
+       "icon": "gear"
+      },
+      {
+       "id": "store",
+       "text": "SQLite",
+       "icon": "database"
+      }
+     ],
+     "links": [
+      [
+       "agent",
+       "comp"
+      ],
+      [
+       "comp",
+       "store"
+      ]
+     ]
+    },
+    {
+     "id": "t",
+     "kind": "table",
+     "name": "Stored functions",
+     "columns": [
+      "Function",
+      "Hash",
+      "Status"
+     ],
+     "widest": [
+      10,
+      6,
+      9
+     ],
+     "rows": [
+      [
+       "log_event",
+       "a41f",
+       "checked"
+      ],
+      [
+       "clean_text",
+       "7c02",
+       "checked"
+      ],
+      [
+       "save_note",
+       "e9b3",
+       "checked"
+      ],
+      [
+       "load_note",
+       "15d8",
+       "checked"
+      ],
+      [
+       "list_notes",
+       "b660",
+       "checked"
+      ]
+     ]
+    },
+    {
+     "id": "c",
+     "kind": "count",
+     "value": 32,
+     "label": "ms, says the team"
+    }
+   ],
+   "hidden": [
+    "t",
+    "c"
+   ],
+   "moves": [
+    [
+     "agent",
+     "send",
+     "f.agent",
+     "f.comp",
+     "edit"
+    ],
+    [
+     "store",
+     "send",
+     "f.comp",
+     "f.store",
+     "functions"
+    ]
+   ]
+  },
+  {
+   "title": "One function, one hash",
+   "say": "Each {rows}function is stored on its own, under a hash of its content. That idea comes from the language Unison. Now edit {edit}log_event. Its content is different, so its {hash}hash is too, and the compiler knows exactly what changed.",
+   "moves": [
+    [
+     "rows",
+     "show",
+     "t"
+    ],
+    [
+     "edit",
+     "send",
+     "f.agent",
+     "f.comp",
+     "edit"
+    ],
+    [
+     "edit",
+     "focus",
+     "t.r0"
+    ],
+    [
+     "hash",
+     "change",
+     "t.r0c1",
+     "d27e"
+    ],
+    [
+     "hash",
+     "change",
+     "t.r0c2",
+     "recheck"
+    ]
+   ]
+  },
+  {
+   "title": "Only what depends on it",
+   "say": "Then it checks what depends on that function: {up}clean_text, and save_note above it. The {rest}other two can't be affected, so they're left alone. Tests work the same way: only affected ones rerun. The team says a one-file edit is rechecked in {ms}32 milliseconds.",
+   "moves": [
+    [
+     "up",
+     "change",
+     "t.r1c2",
+     "recheck"
+    ],
+    [
+     "up",
+     "change",
+     "t.r2c2",
+     "recheck"
+    ],
+    [
+     "rest",
+     "focus",
+     "t.r3"
+    ],
+    [
+     "rest",
+     "focus",
+     "t.r4"
+    ],
+    [
+     "ms",
+     "show",
+     "c"
+    ],
+    [
+     "ms",
+     "change",
+     "t.r0c2",
+     "checked"
+    ],
+    [
+     "ms",
+     "change",
+     "t.r1c2",
+     "checked"
+    ],
+    [
+     "ms",
+     "change",
+     "t.r2c2",
+     "checked"
+    ]
+   ]
+  },
+  {
+   "title": "Why people are excited",
+   "say": "Put those together: a compiler that {no}refuses more mistakes, and answers quickly enough to {loop}ask after every edit. One reader of the team's code called it \"a solid programming language for agents\". Another engineer said \"something like Blood is the future\".",
+   "moves": [
+    [
+     "no",
+     "focus",
+     "f.comp"
+    ],
+    [
+     "loop",
+     "send",
+     "f.agent",
+     "f.comp",
+     "edit"
+    ],
+    [
+     "loop",
+     "send",
+     "f.comp",
+     "f.agent",
+     "error"
+    ],
+    [
+     "loop",
+     "send",
+     "f.agent",
+     "f.comp",
+     "fix"
+    ],
+    [
+     "loop",
+     "send",
+     "f.comp",
+     "f.agent",
+     "ok"
+    ]
+   ]
+  },
+  {
+   "title": "Made for people",
+   "say": "Langton himself doesn't call it a language for {agent}agents. He says he wants the best experience for people, and only needs agents to be effective. The {store}same store is also meant to make merges and parallel working copies cheap. He wants most of Anomaly's software rewritten in Blood within six months.",
+   "moves": [
+    [
+     "agent",
+     "focus",
+     "f.agent"
+    ],
+    [
+     "store",
+     "focus",
+     "f.store"
+    ]
+   ]
+  },
+  {
+   "title": "What we could time",
+   "say": "How much of this can be tested from outside? One of the released tools is bgrep, a text search like ripgrep, the popular one written in Rust. We ran both over 57,855 files. {rg}ripgrep took 280 milliseconds, {bg}bgrep took 201, and the output was the same.",
+   "parts": [
+    {
+     "id": "b",
+     "kind": "bars",
+     "items": [
+      {
+       "label": "ripgrep",
+       "value": 280,
+       "unit": "ms"
+      },
+      {
+       "label": "bgrep",
+       "value": 201,
+       "unit": "ms"
+      }
+     ]
+    },
+    {
+     "id": "t",
+     "kind": "table",
+     "name": "Tested from outside?",
+     "columns": [
+      "Claim",
+      "Outside"
+     ],
+     "widest": [
+      10,
+      10
+     ],
+     "rows": [
+      [
+       "fast tools",
+       "yes"
+      ],
+      [
+       "no leaks",
+       "not yet"
+      ],
+      [
+       "safety",
+       "not yet"
+      ],
+      [
+       "32 ms",
+       "not yet"
+      ]
+     ]
+    }
+   ],
+   "hidden": [
+    "b.i0",
+    "b.i1",
+    "t"
+   ],
+   "moves": [
+    [
+     "rg",
+     "show",
+     "b.i0"
+    ],
+    [
+     "bg",
+     "show",
+     "b.i1"
+    ]
+   ]
+  },
+  {
+   "title": "What that proves",
+   "say": "A tech news site searched the Linux source. bgrep was faster on most searches, and about 7 percent slower on one. So {fast}fast programs can be written in Blood. But a finished program can't show you that {safe}the compiler catches mistakes, or that it answers in {ms}32 milliseconds.",
+   "moves": [
+    [
+     "fast",
+     "show",
+     "t.r0"
+    ],
+    [
+     "safe",
+     "show",
+     "t.r1"
+    ],
+    [
+     "safe",
+     "show",
+     "t.r2"
+    ],
+    [
+     "ms",
+     "show",
+     "t.r3"
+    ]
+   ]
+  },
+  {
+   "title": "What critics say",
+   "say": "The site has promised the compiler \"next week\" since about December 11th. One engineer dislikes seeing {bench}benchmarks for a language that isn't available. The creator of Effect, a TypeScript library with similar ideas, objects to the many rewrites, when the language {matter}matters less and less.",
+   "moves": [
+    [
+     "bench",
+     "focus",
+     "b"
+    ],
+    [
+     "matter",
+     "focus",
+     "t"
+    ]
+   ]
+  },
+  {
+   "title": "Can you use it?",
+   "say": "Not yet. You can run the {tools}five tools, but you can't compile a line of Blood. Once you can, expect few libraries, as with any new language. AI models have also seen almost no Blood code. When the compiler arrives, test {claims}these claims first.",
+   "moves": [
+    [
+     "tools",
+     "focus",
+     "t.r0"
+    ],
+    [
+     "claims",
+     "focus",
+     "t.r1"
+    ],
+    [
+     "claims",
+     "focus",
+     "t.r2"
+    ],
+    [
+     "claims",
+     "focus",
+     "t.r3"
+    ]
+   ]
+  },
+  {
+   "title": "Borrow the idea now",
+   "say": "You don't need to wait for the useful part. Here's our save function in {ts}TypeScript. It reaches for the disk by itself, and its signature hides that. Make the disk {arg}an argument instead. Now the signature shows what the function was given.",
+   "parts": [
+    {
+     "id": "f",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "caller",
+       "text": "App",
+       "icon": "phone"
+      },
+      {
+       "id": "save",
+       "text": "saveNote",
+       "icon": "code"
+      },
+      {
+       "id": "disk",
+       "text": "Real disk",
+       "icon": "database"
+      }
+     ],
+     "links": [
+      [
+       "caller",
+       "save"
+      ],
+      [
+       "save",
+       "disk"
+      ]
+     ]
+    },
+    {
+     "id": "c",
+     "kind": "code",
+     "lines": [
+      "function saveNote(text: string)"
+     ]
+    }
+   ],
+   "hidden": [],
+   "moves": [
+    [
+     "ts",
+     "focus",
+     "c.l0"
+    ],
+    [
+     "arg",
+     "change",
+     "c.l0",
+     "function saveNote(text: string, d: Disk)"
+    ],
+    [
+     "arg",
+     "send",
+     "f.caller",
+     "f.save",
+     "disk"
+    ]
+   ]
+  },
+  {
+   "title": "Back to the note",
+   "say": "A {test}test can now hand it a pretend disk that {fail}fails. TypeScript won't stop an agent from sneaking in a network call, so that part still needs review. Next time you review a change, look for disk, clock or network used inside a function, and have it {pass}passed in.",
+   "moves": [
+    [
+     "test",
+     "change",
+     "f.caller",
+     "Test"
+    ],
+    [
+     "test",
+     "change",
+     "f.disk",
+     "Pretend disk"
+    ],
+    [
+     "test",
+     "send",
+     "f.caller",
+     "f.save",
+     "fake disk"
+    ],
+    [
+     "fail",
+     "send",
+     "f.save",
+     "f.disk",
+     "note"
+    ],
+    [
+     "fail",
+     "fail",
+     "f.disk"
+    ],
+    [
+     "pass",
+     "focus",
+     "c.l0"
+    ]
+   ]
+  }
+ ]
+}

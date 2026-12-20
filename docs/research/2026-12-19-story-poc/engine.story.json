@@ -1,0 +1,30 @@
+{
+ "title": "How the story engine works",
+ "about": "A narrated explanation of the planned story engine: how a question becomes a story that plays within seconds.",
+ "scenes": [
+  {"title": "From question to story", "say": "You {ask}ask the tutor something, like what a deadlock is. Seconds later, a narrated story starts {play}playing. Between those two moments, one agent {write}writes, and ordinary {code}code does everything else.",
+   "parts": [{"id": "path", "kind": "flow", "nodes": [{"id": "ask", "text": "You ask"}, {"id": "write", "text": "Agent writes"}, {"id": "check", "text": "Check"}, {"id": "voice", "text": "Voice"}, {"id": "time", "text": "Word times"}, {"id": "play", "text": "Story plays"}], "links": [["ask", "write"], ["write", "check"], ["check", "voice"], ["voice", "time"], ["time", "play"]]}],
+   "moves": [["ask", "focus", "path.ask"], ["play", "focus", "path.play"], ["write", "focus", "path.write"], ["code", "focus", "path.check"], ["code", "focus", "path.voice"], ["code", "focus", "path.time"]]},
+  {"title": "The agent writes data", "say": "The agent never draws. It writes each scene as a few lines of data. The {say}words to speak, the {parts}parts to show, and the {moves}moves that tie a picture to a word.",
+   "parts": [{"id": "scene", "kind": "code", "lines": ["{", "  \"say\": \"Both wait for a {lock}lock.\",", "  \"parts\": [{ \"kind\": \"flow\", ... }],", "  \"moves\": [[\"lock\", \"focus\", \"b\"]]", "}"]}, {"id": "kinds", "kind": "steps", "items": ["Table, code, flow", "Steps, bars, comparison"]}],
+   "moves": [["say", "focus", "scene.l1"], ["parts", "focus", "scene.l2"], ["parts", "show", "kinds"], ["moves", "focus", "scene.l3"]]},
+  {"title": "Every scene is checked", "say": "Code checks each scene as it {arrives}arrives. Does every move point at something real? Does the text {fit}fit? If one scene is {broken}broken, the agent {again}rewrites only that one, not the whole story.",
+   "parts": [{"id": "rules", "kind": "steps", "items": ["Is the data complete?", "Does every move have a target?", "Does the text fit?"]}, {"id": "list", "kind": "table", "name": "scenes", "columns": ["scene", "status"], "rows": [["1", "ok"], ["2", "ok"], ["3", "checking"]]}],
+   "moves": [["arrives", "focus", "rules.i0"], ["arrives", "focus", "rules.i1"], ["fit", "focus", "rules.i2"], ["broken", "change", "list.r2c1", "broken"], ["broken", "fail", "list.r2c1"], ["again", "change", "list.r2c1", "rewritten"]]},
+  {"title": "A voice on your machine", "say": "Next, a voice engine on your own computer {speak}speaks the scene. It is about {five}five times faster than real time. Then a second model {hear}listens back, because the voice sometimes {lost}swallows a short sentence.",
+   "parts": [{"id": "speed", "kind": "bars", "items": [{"label": "Length of the narration", "value": 74, "unit": "s"}, {"label": "Time to speak it", "value": 14, "unit": "s"}]}, {"id": "ear", "kind": "table", "name": "listening back", "columns": ["", "words"], "rows": [["script", "Customers. Orders."], ["heard", "Customers."]]}],
+   "moves": [["speak", "focus", "speed.i0"], ["five", "focus", "speed.i1"], ["hear", "show", "ear"], ["lost", "fail", "ear.r1"]]},
+  {"title": "Words move the picture", "say": "Then every word gets a start {time}time. A picture waits for its own word. So when the voice reaches the word {lock}lock, the lock lights up. Sound and picture stay together, without anyone editing.",
+   "parts": [{"id": "demo", "kind": "flow", "nodes": [{"id": "a", "text": "Task A"}, {"id": "lock", "text": "Lock"}], "links": [["a", "lock"]]}, {"id": "times", "kind": "table", "name": "word times", "columns": ["word", "starts at"], "rows": [["both", "2.1 s"], ["wait", "2.4 s"], ["for a", "2.7 s"], ["lock", "3.0 s"]]}],
+   "moves": [["time", "focus", "times"], ["lock", "focus", "demo.lock"], ["lock", "focus", "times.r3"]]},
+  {"title": "You don't wait for the end", "say": "Playback starts when the {first}first scene is ready. The rest is made while you watch. In our tests, the whole story was {whole}ready in about thirty seconds, long before the viewer {end}finished, and it never had to pause.",
+   "parts": [{"id": "clock", "kind": "bars", "items": [{"label": "First scene ready", "value": 8, "unit": "s"}, {"label": "Whole story ready", "value": 30, "unit": "s"}, {"label": "You finish watching", "value": 68, "unit": "s"}]}],
+   "moves": [["first", "focus", "clock.i0"], ["whole", "focus", "clock.i1"], ["end", "focus", "clock.i2"]]},
+  {"title": "One story after another", "say": "Making a story is faster than watching it. So while you {watch}watch, the next one can already be in the works. Your {answer}answer tells the tutor what to explain {next}next, and the loop starts again.",
+   "parts": [{"id": "loop", "kind": "flow", "nodes": [{"id": "watch", "text": "You watch"}, {"id": "answer", "text": "You answer"}, {"id": "pick", "text": "Tutor decides"}, {"id": "next", "text": "Next story"}], "links": [["watch", "answer"], ["answer", "pick"], ["pick", "next"], ["next", "watch"]]}],
+   "moves": [["watch", "focus", "loop.watch"], ["answer", "focus", "loop.answer"], ["next", "focus", "loop.pick"], ["next", "focus", "loop.next"]]},
+  {"title": "What exists, what is left", "say": "The parts, the voice and the checks {now}work today, as separate pieces. The instant start and the rewriting are {todo}still to build. And nothing checks the {facts}facts yet. That is the hardest part left.",
+   "parts": [{"id": "state", "kind": "pair", "left": {"title": "Works today", "points": ["Six ready-made parts", "Fast local voice", "Layout checks"]}, "right": {"title": "Still to build", "points": ["Instant start", "Scene rewriting", "Our own word timing"]}}, {"id": "open", "kind": "steps", "items": ["Nothing checks the facts yet"]}],
+   "moves": [["now", "focus", "state.left"], ["todo", "focus", "state.right"], ["facts", "show", "open"], ["facts", "fail", "open.i0"]]}
+ ]
+}

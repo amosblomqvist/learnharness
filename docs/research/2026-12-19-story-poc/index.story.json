@@ -1,0 +1,357 @@
+{
+ "title": "What a database index is",
+ "about": "A narrated explanation of database indexes: how a lookup walks the tree, what every write pays, and when an index does not help.",
+ "scenes": [
+  {
+   "title": "Finding one user",
+   "say": "Our users table holds one million rows. We want the user whose email is {mail}mia@x.io. Without an index, the database {scan}reads every row and checks each email. That is called a full scan.",
+   "parts": [
+    {
+     "id": "users",
+     "kind": "table",
+     "name": "users (1,000,000 rows)",
+     "columns": [
+      "id",
+      "email",
+      "city"
+     ],
+     "rows": [
+      [
+       "1",
+       "zed@x.io",
+       "Oslo"
+      ],
+      [
+       "2",
+       "ann@x.io",
+       "Lima"
+      ],
+      [
+       "3",
+       "mia@x.io",
+       "Rome"
+      ],
+      [
+       "4",
+       "bob@x.io",
+       "Oslo"
+      ]
+     ]
+    },
+    {
+     "id": "q",
+     "kind": "code",
+     "lines": [
+      "SELECT * FROM users",
+      "WHERE email = 'mia@x.io';"
+     ]
+    }
+   ],
+   "moves": [
+    [
+     "mail",
+     "focus",
+     "q.l1"
+    ],
+    [
+     "scan",
+     "fail",
+     "users"
+    ]
+   ]
+  },
+  {
+   "title": "A sorted copy",
+   "say": "An index is a separate structure, stored beside the table. It keeps the emails in {sorted}sorted order. Each entry also holds a {ptr}pointer to its row. Here, the entry for Mia {hit}points to row three.",
+   "parts": [
+    {
+     "id": "make",
+     "kind": "code",
+     "lines": [
+      "CREATE INDEX users_email_idx",
+      "ON users (email);"
+     ]
+    },
+    {
+     "id": "idx",
+     "kind": "table",
+     "name": "users_email_idx",
+     "columns": [
+      "email",
+      "points to"
+     ],
+     "rows": [
+      [
+       "ann@x.io",
+       "row 2"
+      ],
+      [
+       "bob@x.io",
+       "row 4"
+      ],
+      [
+       "mia@x.io",
+       "row 3"
+      ],
+      [
+       "zed@x.io",
+       "row 1"
+      ]
+     ]
+    }
+   ],
+   "moves": [
+    [
+     "sorted",
+     "show",
+     "idx"
+    ],
+    [
+     "ptr",
+     "focus",
+     "idx.r0c1"
+    ],
+    [
+     "hit",
+     "focus",
+     "idx.r2"
+    ]
+   ]
+  },
+  {
+   "title": "Walking the tree",
+   "say": "Most indexes are B-trees. The search starts at the {root}root page and picks the range containing Mia. It follows a {mid}middle page down to a {leaf}leaf, then fetches the {row}table row. That is about four page reads.",
+   "parts": [
+    {
+     "id": "tree",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "root",
+       "text": "root page"
+      },
+      {
+       "id": "mid",
+       "text": "range k to p"
+      },
+      {
+       "id": "leaf",
+       "text": "leaf: mia@x.io"
+      },
+      {
+       "id": "row",
+       "text": "table row 3"
+      }
+     ],
+     "links": [
+      [
+       "root",
+       "mid"
+      ],
+      [
+       "mid",
+       "leaf"
+      ],
+      [
+       "leaf",
+       "row"
+      ]
+     ]
+    },
+    {
+     "id": "cost",
+     "kind": "bars",
+     "items": [
+      {
+       "label": "full scan",
+       "value": 10000,
+       "unit": "pages"
+      },
+      {
+       "label": "index lookup",
+       "value": 4,
+       "unit": "pages"
+      }
+     ]
+    }
+   ],
+   "moves": [
+    [
+     "root",
+     "focus",
+     "tree.root"
+    ],
+    [
+     "mid",
+     "focus",
+     "tree.mid"
+    ],
+    [
+     "leaf",
+     "focus",
+     "tree.leaf"
+    ],
+    [
+     "row",
+     "focus",
+     "tree.row"
+    ],
+    [
+     "row",
+     "show",
+     "cost"
+    ]
+   ]
+  },
+  {
+   "title": "Every write pays",
+   "say": "Now insert a new user, Kim. The database writes the {row}table row, then adds an entry to {each}every index. With three indexes, one insert becomes {four}four structures to update. Indexes also take up disk and memory.",
+   "parts": [
+    {
+     "id": "ins",
+     "kind": "code",
+     "lines": [
+      "INSERT INTO users (email, city)",
+      "VALUES ('kim@x.io', 'Rome');"
+     ]
+    },
+    {
+     "id": "work",
+     "kind": "steps",
+     "items": [
+      "Write the table row",
+      "Add to primary key index on id",
+      "Add to index on email",
+      "Add to index on city"
+     ]
+    }
+   ],
+   "moves": [
+    [
+     "row",
+     "focus",
+     "work.i0"
+    ],
+    [
+     "each",
+     "show",
+     "work.i1"
+    ],
+    [
+     "each",
+     "show",
+     "work.i2"
+    ],
+    [
+     "each",
+     "show",
+     "work.i3"
+    ],
+    [
+     "four",
+     "fail",
+     "work"
+    ]
+   ]
+  },
+  {
+   "title": "When it sits unused",
+   "say": "An index can also cost you and give nothing back. If {half}half the users live in Oslo, scanning is usually cheaper than jumping around. Wrapping email in a {fn}function hides it from a plain index, so the database {slow}scans again.",
+   "parts": [
+    {
+     "id": "bad",
+     "kind": "code",
+     "lines": [
+      "-- matches 500,000 rows",
+      "SELECT * FROM users",
+      "WHERE city = 'Oslo';",
+      "",
+      "-- plain email index cannot seek",
+      "SELECT * FROM users",
+      "WHERE lower(email) = 'mia@x.io';"
+     ]
+    },
+    {
+     "id": "res",
+     "kind": "steps",
+     "items": [
+      "Likely plan: full scan"
+     ]
+    }
+   ],
+   "moves": [
+    [
+     "half",
+     "focus",
+     "bad.l2"
+    ],
+    [
+     "fn",
+     "focus",
+     "bad.l6"
+    ],
+    [
+     "slow",
+     "show",
+     "res"
+    ],
+    [
+     "slow",
+     "fail",
+     "res.i0"
+    ]
+   ]
+  },
+  {
+   "title": "Choosing well",
+   "say": "Add an index when {good}frequent queries pick a few rows from a big table. Skip it for {bad}tiny tables, or columns you rarely search. Then {check}check the query plan to confirm the database really uses it.",
+   "parts": [
+    {
+     "id": "pick",
+     "kind": "pair",
+     "left": {
+      "title": "Add an index",
+      "points": [
+       "Big table",
+       "Few rows matched",
+       "Frequent lookups"
+      ]
+     },
+     "right": {
+      "title": "Skip it",
+      "points": [
+       "Tiny table",
+       "Most rows matched",
+       "Rarely searched"
+      ]
+     }
+    },
+    {
+     "id": "plan",
+     "kind": "code",
+     "lines": [
+      "EXPLAIN SELECT * FROM users",
+      "WHERE email = 'mia@x.io';"
+     ]
+    }
+   ],
+   "moves": [
+    [
+     "good",
+     "focus",
+     "pick.left"
+    ],
+    [
+     "bad",
+     "fail",
+     "pick.right"
+    ],
+    [
+     "check",
+     "show",
+     "plan"
+    ]
+   ]
+  }
+ ]
+}
