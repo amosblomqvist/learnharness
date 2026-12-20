@@ -734,6 +734,8 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 						const id = `chat_${card.replaceAll("-", "_")}`;
 						assert.equal((await page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }))?.status(), 200);
 						await page.waitForSelector(`${columnSelector} [data-slot="collapsible-trigger"]`, { timeout: 5000 });
+						// The SSR trigger can appear before AppearanceProvider applies the reading size.
+						await page.waitForFunction(font => getComputedStyle(document.documentElement).getPropertyValue("--lh-prose-size").trim() === font, { timeout: 5000 }, `${proseFontSize}px`);
 						const gap = await page.$eval(columnSelector, async (column, card) => {
 							await document.fonts.ready;
 							const artifact = column.querySelector(`[data-testid="${card}"]`);
