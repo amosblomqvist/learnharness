@@ -28,6 +28,7 @@ console.log(JSON.stringify({ ready: true }));
 require("node:readline").createInterface({ input: process.stdin }).on("line", (l) => {
 	const m = JSON.parse(l);
 	if (m.words.includes("die")) process.exit(3);
+	if (m.words.includes("hang")) return;
 	if (m.words.includes("bad")) return console.log(JSON.stringify({ id: m.id, error: "no such word" }));
 	fs.writeFileSync(m.file, "WAV");
 	console.log(JSON.stringify({ id: m.id, seconds: m.words.length / 4, words: m.words.includes("plain") ? null : m.words.map((_, i) => ({ start: i, end: i + 1, confidence: 1 })) }));
@@ -73,6 +74,19 @@ test("the voice starts when first needed, speaks in order, reports errors, resta
 	assert.deepEqual(order, ["now", "again", "later"]);
 	voice.close();
 	await assert.rejects(voice.speak(["x"], out("i"), AbortSignal.abort()), /stopped/);
+});
+
+test("a silent helper is ended, and one that was replaced does not fail the new one's work", async () => {
+	const out = path.join(dir, "silent.wav");
+	const silent = createVoice({ dir: fakeProgram(), models: dir, silenceMs: 600 });
+	await assert.rejects(silent.speak(["hang"], out), /stopped/);
+	assert.equal((await silent.speak(["x"], out)).seconds, 0.25);
+	// Closed and needed again before the old process is gone.
+	for (let i = 0; i < 5; i++) {
+		silent.close();
+		assert.equal((await silent.speak(["x", "y"], out)).seconds, 0.5);
+	}
+	silent.close();
 });
 
 // ─── downloading the voice files ──────────────────────────────────────────────

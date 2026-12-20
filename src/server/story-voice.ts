@@ -37,6 +37,7 @@ export interface VoiceOptions {
 	/** Where the downloaded voice files are. */
 	models: string;
 	idleMs?: number;
+	silenceMs?: number;
 	/** Tests start a fake helper here. */
 	launch?: (dir: string, args: string[]) => ChildProcessWithoutNullStreams;
 }
@@ -59,10 +60,18 @@ export function createVoice(options: VoiceOptions): Voice {
 	let current: Job | undefined;
 	let waiting: Job[] = [];
 	let idle: ReturnType<typeof setTimeout> | undefined;
+	let deadline: ReturnType<typeof setTimeout> | undefined;
 	let count = 0;
 
+	/** A helper that stays silent this long is ended, which fails what it was asked; the next scene starts a new one. */
+	const expectReply = (p: ChildProcessWithoutNullStreams) => {
+		clearTimeout(deadline);
+		deadline = setTimeout(() => p.kill("SIGKILL"), options.silenceMs ?? 120_000);
+		deadline.unref();
+	};
 	const stop = () => {
 		clearTimeout(idle);
+		clearTimeout(deadline);
 		const p = proc;
 		proc = ready = undefined;
 		if (!p) return;
@@ -81,10 +90,14 @@ export function createVoice(options: VoiceOptions): Voice {
 	const start = () => {
 		const p = launch(options.dir, ["--models", options.models]);
 		proc = p;
+		expectReply(p);
 		ready = new Promise<void>((resolve, reject) => {
 			const fail = (why: string) => {
-				if (proc === p) proc = ready = undefined;
 				reject(new Error(why));
+				// One that was already replaced takes nothing with it.
+				if (proc !== p) return;
+				clearTimeout(deadline);
+				proc = ready = undefined;
 				lost(why);
 			};
 			p.once("error", (e) => fail(`The voice did not start: ${e.message}`));
@@ -96,6 +109,8 @@ export function createVoice(options: VoiceOptions): Voice {
 				} catch {
 					return;
 				}
+				if (proc !== p) return;
+				clearTimeout(deadline);
 				if (reply.ready) return resolve();
 				const job = current;
 				current = undefined;
@@ -117,6 +132,7 @@ export function createVoice(options: VoiceOptions): Voice {
 		}
 		clearTimeout(idle);
 		current = job;
+		expectReply(proc);
 		proc.stdin.write(JSON.stringify(job.line) + "\n");
 	};
 	const ask = async (line: object, signal?: AbortSignal, first?: boolean): Promise<Record<string, any>> => {

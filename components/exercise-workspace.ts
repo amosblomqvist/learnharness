@@ -304,9 +304,11 @@ export function useExerciseWorkspace(chatId: string, messages: readonly LhMessag
 		const { story } = state;
 		if (!story?.outcome || story.posted || telling.current === story.id) return;
 		telling.current = story.id;
-		void postStoryOutcome(story.id, story.outcome, story.scene).then(
-			(ok) => ok && dispatch({ event: { type: "story", action: { type: "posted", id: story.id } }, revision: crypto.randomUUID() }),
-		);
+		void postStoryOutcome(story.id, story.outcome, story.scene).then((ok) => {
+			if (ok) dispatch({ event: { type: "story", action: { type: "posted", id: story.id } }, revision: crypto.randomUUID() });
+			// Not saved: the next change in the panel tries again.
+			else telling.current = undefined;
+		});
 	}, [state]);
 	// The open story registers how to pause itself.
 	const storyControl = useRef<{ pause(): void } | undefined>(undefined);

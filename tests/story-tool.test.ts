@@ -84,7 +84,7 @@ test("a story's note wakes the tutor through the wake pipeline, once", async () 
 		timestamp: Date.now(),
 	};
 	const acknowledged: string[] = [];
-	setStorySteers({ pending: () => [], delivered: (s) => acknowledged.push(s.id) });
+	setStorySteers({ pending: () => [], owed: () => new Set(), delivered: (s) => acknowledged.push(s.id) });
 	let wakes = 0;
 	setTurnRunner(async (chatId, turn) => {
 		wakes++;

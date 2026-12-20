@@ -28,9 +28,15 @@ export function problems(scene: StoryScene, stage?: StoryScene): string[] {
 	const marks = marksOf(String(scene.say));
 	if (!parts?.length) bad.push(stage ? "parts can't be empty" : "the first scene needs at least one part");
 	if (scene.wait !== undefined && !(scene.wait >= 0)) bad.push("wait must be a number of seconds");
+	// Names become ids in the drawing's markup, so nothing but a plain word may pass.
+	const add = (name: unknown, target: string) => {
+		if (typeof name !== "string" || !/^\w+$/.test(name)) bad.push("an id must be one plain word");
+		else if (can.has(target)) bad.push(`the id ${name} is used twice`);
+		can.add(target);
+	};
 	for (const p of parts ?? []) {
-		can.add(p.id);
-		const piece = (k: string) => can.add(`${p.id}.${k}`);
+		add(p.id, p.id);
+		const piece = (k: string) => add(k, `${p.id}.${k}`);
 		try {
 			if (p.kind === "table")
 				p.rows.forEach((r: unknown[], i: number) => {

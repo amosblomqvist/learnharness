@@ -203,6 +203,8 @@ function delay(ms: number): Promise<void> {
 /** Steers of finished stories: the story service owns what is owed (pending notes survive a restart). */
 export interface StorySteers {
 	pending(chatId: string): SteerMessage[];
+	/** The chats that are owed a note. */
+	owed(): Set<string>;
 	delivered(steer: SteerMessage): void;
 }
 export function setStorySteers(source: StorySteers): void {
@@ -842,8 +844,9 @@ export function recoverStaleJobs(): void {
 	if (now - s.lastSweepAt < SWEEP_THROTTLE_MS) return;
 	s.lastSweepAt = now;
 	try {
+		const owed = s.stories?.owed();
 		for (const chat of stores.chatStore.listChats()) {
-			if (state().stories?.pending(chat.id).length && !isTurnRunning(chat.id)) {
+			if (owed?.has(chat.id) && !isTurnRunning(chat.id)) {
 				restorePendingDeliveries(chat.id);
 				void pump(chat.id);
 			}

@@ -48,7 +48,7 @@ function build(): Host {
 			}
 		},
 	});
-	setStorySteers({ pending: stories.pendingSteers, delivered: stories.delivered });
+	setStorySteers({ pending: stories.pendingSteers, owed: stories.owed, delivered: stories.delivered });
 	setStoryContext(stories.contextFor);
 	return { voice, files, stories };
 }

@@ -5,6 +5,7 @@ import { feedStep, emptyFeed, parseStoryEvent } from "../lib/story-feed.ts";
 import { createStage, type StageHost } from "../lib/story-stage.ts";
 import type { StoryAction } from "../components/story-state.ts";
 import type { PlayableScene } from "../src/core/story.ts";
+import { problems } from "../src/core/story-scene.ts";
 
 const head = { id: "s1", title: "Deadlocks", why: "Two transfers can wait for each other." };
 const run = (events: BoardEvent[], from: Workspace = emptyWorkspace) => events.reduce((s, e) => updateBoard(s, e, "r"), from);
@@ -174,4 +175,76 @@ test("drawing a later scene that only has moves works when stages and scenes don
 	const before = JSON.stringify([...written]);
 	stage.render(1, { ...palette } as never);
 	assert.equal(JSON.stringify([...written]), before);
+});
+
+test("nothing a writer puts in a scene comes out as markup", () => {
+	const evil = `"><img src=x onerror=alert(1)>`;
+	const parts = [
+		{
+			id: "f",
+			kind: "flow",
+			nodes: [
+				{ id: "a", text: "A", icon: "user" },
+				{ id: "b", text: "B", icon: "server" },
+			],
+			links: [["a", "b"]],
+		},
+		{ id: "t", kind: "table", name: "rows", columns: ["k", "v"], widest: [4, 4], rows: [["a", "1"]] },
+		{ id: "c", kind: "code", lines: ["let a"] },
+		{
+			id: "e",
+			kind: "tree",
+			levels: [
+				{ id: "top", items: ["x", "y"], on: 0 },
+				{ id: "low", items: ["z"], on: 0 },
+			],
+		},
+		{ id: "n", kind: "count", value: 2, label: "hits", of: 9, ofLabel: "all" },
+		{
+			id: "b",
+			kind: "bars",
+			items: [
+				{ label: "one", value: 3, unit: "ms" },
+				{ label: "two", value: 4, unit: "ms" },
+			],
+		},
+		{ id: "s", kind: "steps", items: ["first", "second"] },
+		{ id: "p", kind: "pair", left: { title: "L", icon: "user", points: ["x"] }, right: { title: "R", icon: "lock", points: ["y"] } },
+	];
+	const moves: Record<string, unknown[][]> = {
+		f: [["m", "send", "f.a", "f.b", "go"]],
+		t: [["m", "change", "t.r0c1", "2"]],
+		c: [["m", "change", "c.l0", "let b"]],
+	};
+	/** Every copy of `value` with one leaf replaced. */
+	function* spoiled(value: any): Generator<any> {
+		if (typeof value !== "object") return yield evil;
+		for (const key of Object.keys(value))
+			for (const leaf of spoiled(value[key]))
+				yield Array.isArray(value) ? value.map((v, i) => (String(i) === key ? leaf : v)) : { ...value, [key]: leaf };
+	}
+	let drawn = 0;
+	for (const part of parts) {
+		const plain = { title: "T", say: "Look {m}here.", parts: [part], moves: moves[part.id] ?? [] } as any;
+		assert.deepEqual(problems(plain), [], part.kind);
+		for (const bad of spoiled(plain)) {
+			if (problems(bad).length) continue;
+			const on = host();
+			try {
+				createStage(on, "x-").add({
+					scene: bad,
+					words: [
+						{ text: "Look", start: 0, end: 1 },
+						{ text: "here.", start: 1, end: 2, marks: ["m"] },
+					],
+					length: 3,
+				} as any);
+			} catch {
+				continue; // not drawn at all
+			}
+			drawn++;
+			assert.doesNotMatch(on.html.join(""), /<img/, JSON.stringify(bad));
+		}
+	}
+	assert.ok(drawn > 25, `${drawn} drawn`);
 });

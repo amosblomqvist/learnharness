@@ -466,6 +466,8 @@ export function createStoryService(deps: StoryDeps) {
 			.flatMap((m) => steerFor(m, store.scenes(m.id)) ?? []);
 	}
 
+	const owed = () => new Set(store.list().flatMap((m) => (m.delivery?.status === "pending" ? [m.chatId] : [])));
+
 	function delivered(steer: LhMarkerMessage): void {
 		const id = (steer.details as { storyId?: string } | undefined)?.storyId;
 		const l = id ? live.get(id) : undefined;
@@ -486,6 +488,7 @@ export function createStoryService(deps: StoryDeps) {
 		contextFor,
 		deleteForChat,
 		pendingSteers,
+		owed,
 		delivered,
 		settled: (id: string) => live.get(id)?.done,
 	};
