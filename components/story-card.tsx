@@ -8,7 +8,8 @@ import { StoryNeedsVoiceCard } from "./story-voice";
 function StoryCard({ id }: { id: string }) {
 	const play = useContext(ChatActionsContext)?.playStory;
 	const record = useStoryRecord(id);
-	const gone = record?.status === "failed" || record?.status === "stopped";
+	// A story that broke off still plays as far as it was made.
+	const gone = (record?.status === "failed" || record?.status === "stopped") && !record.scenes.length;
 	return (
 		<div className="flex items-center gap-2 text-xs text-muted-foreground" data-testid="story-card">
 			<Clapperboard className="size-3.5 shrink-0" />
