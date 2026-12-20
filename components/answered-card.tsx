@@ -247,7 +247,8 @@ function AnsweredQuestion({ answer: savedAnswer, input, toolCallId }: AnsweredCa
 			)}
 
 			{isQuiz && answer.explanation && <QuestionDisclosure label="Why" text={answer.explanation} />}
-			{isExplain && answer.committed && <QuestionDisclosure label="Answer" text={answer.committed} />}
+			{isExplain && typeof answer.committed === "string" && answer.committed.trim()
+				&& <QuestionDisclosure label="Answer" text={answer.committed} />}
 		</div>
 	);
 }

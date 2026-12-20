@@ -645,10 +645,12 @@ describe("AnsweredCard: the explain variant", () => {
 		assert.ok(!html.includes('data-mark="x"') && !html.includes('data-mark="check"'));
 	});
 
-	it("does not offer a disclosure when a legacy answer has no commitment", () => {
-		const qd = { ...explainQD(), committedAnswer: undefined };
-		const html = renderToStaticMarkup(<AnsweredCard answer={buildAnswer(qd, { text: "Something about relativity?" })} />);
-		assert.doesNotMatch(html, /tucked-answer/);
+	it("does not offer a disclosure for absent or blank legacy commitments", () => {
+		for (const committedAnswer of [undefined, " \n\t "]) {
+			const qd = { ...explainQD(), committedAnswer };
+			const html = renderToStaticMarkup(<AnsweredCard answer={buildAnswer(qd, { text: "Something about relativity?" })} />);
+			assert.doesNotMatch(html, /tucked-answer/);
+		}
 	});
 
 	it("renders his free text as the answer", () => {

@@ -950,7 +950,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					const committed = `The committed **${tool} reference**.`;
 					return [assistant(`${tool}-step`, [{ type: "toolCall", id: tool, name: tool, arguments: { question, correctAnswer: committed } }], "toolUse"),
 						result(tool, tool, { kind: "explain", tool, questionText: question, committed, text: "My answer." })];
-				})];
+				}), reply("settled", 1)];
 			await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Answer disclosures", createdAt: at, updatedAt: at, messages }));
 			const page = await browser.newPage();
 			const fields = ':is([data-testid="tucked-explanation"], [data-testid="tucked-answer"])';
@@ -969,9 +969,13 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await page.setRequestInterception(true);
 				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
 				await request(base, "/api/settings/appearance", "PUT", { expandByDefault: { why: false } });
-				assert.equal((await page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }))?.status(), 200);
+				const [response] = await Promise.all([
+					page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }),
+					// The mount effect requests stats; the server already renders the buttons.
+					page.waitForResponse(`${base}/api/chats/${id}?view=stats`),
+				]);
+				assert.equal(response?.status(), 200);
 				await waitForOpen([false, false, false]);
-				await page.waitForSelector(inputSelector("composer"), { visible: true });
 				await page.$eval('[data-testid="tucked-answer"] > button', button => button.click());
 				await waitForOpen([false, true, false]);
 				await toggle();
