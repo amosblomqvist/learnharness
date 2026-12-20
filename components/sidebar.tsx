@@ -9,7 +9,7 @@ import { clearOpeningPrompt } from "@/components/opening-prompt";
 import type { ChatDeleteMode, ThemeMode } from "@/src/core";
 import { DumbbellIcon, FolderPlusIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon } from "lucide-react";
 import { ActivitySection } from "@/components/activity-dock";
-import { CoverageMenuBlock } from "@/components/extraction-coverage";
+import { CoverageMenuBlock, fetchGraphRead } from "@/components/extraction-coverage";
 import { LhMark } from "@/components/lh-mark";
 import { BrailleSpinner } from "@/components/braille-spinner";
 import { KeyboardShortcuts } from "@/components/keyboard-shortcuts";
@@ -27,7 +27,7 @@ import { OverlayScrollArea } from "@/components/overlay-scroll";
 import { useServerEvent, useServerResync } from "@/components/server-events";
 import type { ChatListItem } from "@/src/core";
 import { kbdEventForAction } from "@/src/core";
-import { notifySettingsSaved } from "@/components/settings-signal";
+import { notifySettingsSaved, useSettingsSaved } from "@/components/settings-signal";
 import { PluginWidgets } from "@/components/plugins";
 import { PluginSidebarActions } from "@/components/plugin-chrome";
 import { HostContentRootContext, HostRouteLifetimeProvider } from "@/components/host-content-root";
@@ -429,6 +429,33 @@ export function RenameRow({ chat, onCommit, onCancel, depth = 0, compact = false
 export type SessionKindFilter = "teach" | "all" | "practice";
 const KIND_FILTER_KEY = "lh:session-kind-filter";
 
+/** The sidebar's logo: the link home, named for what home shows (#1076).
+ *  With graph rendering on, "/" IS the knowledge graph, so the hint and
+ *  the accessible name say so; with it off, "/" is the chains view and
+ *  the logo stays "Home". Exported for the render pin. */
+export function SidebarLogo({ graphRendering }: { graphRendering: boolean }) {
+	const label = graphRendering ? "Knowledge graph" : "Home";
+	return (
+		<Hint
+			// Kept (owner, subtlety round 2026-09-25) but to the RIGHT
+			// of the logo, carrying its real shortcut: ⌘G jumps to
+			// the graph view (keyboard-shortcuts routes it to "/",
+			// the same destination as this logo).
+			label={label}
+			action="jump-graph"
+			side="right"
+		>
+			<Link
+				href="/"
+				aria-label={label}
+				className="lh-no-drag flex size-9 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50"
+			>
+				<LhMark className="size-6" />
+			</Link>
+		</Hint>
+	);
+}
+
 function SessionsSidebar() {
 	const { appearance: { compactSessionList } } = useAppearance();
 	const interactions = useInteractionLayers();
@@ -447,6 +474,18 @@ function SessionsSidebar() {
 	const pathname = usePathname();
 	const router = useRouter();
 	const { open: openSettings } = useSettingsDialog();
+	// graph.rendering decides the logo's label. Factory default (on) until
+	// the read lands; re-read when the graph section is saved.
+	const [graphRendering, setGraphRendering] = useState(true);
+	const [graphReadNonce, setGraphReadNonce] = useState(0);
+	useSettingsSaved((section) => {
+		if (section === "graph") setGraphReadNonce((n) => n + 1);
+	});
+	useEffect(() => {
+		let alive = true;
+		void fetchGraphRead().then((g) => { if (alive && g) setGraphRendering(g.rendering); });
+		return () => { alive = false; };
+	}, [graphReadNonce]);
 
 	/* New session (owner, 2026-09-13): NO POST — the button opens the
 	   sessionless draft view; the session is created only when the first
@@ -853,23 +892,7 @@ function SessionsSidebar() {
 					    with the lights' own edge-inset as the gap. */}
 					{/* Hover mirrors the ghost toggle buttons (owner ask, 2026-09-17):
 					    same size-9 chip geometry, same hover:bg-accent treatment. */}
-					<Hint
-						// Kept (owner, subtlety round 2026-09-25) but to the RIGHT
-						// of the logo, carrying its real shortcut: ⌘G jumps to
-						// the graph view (keyboard-shortcuts routes it to "/",
-						// the same destination as this logo).
-						label="Home"
-						action="jump-graph"
-						side="right"
-					>
-						<Link
-							href="/"
-							aria-label="Home"
-							className="lh-no-drag flex size-9 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50"
-						>
-							<LhMark className="size-6" />
-						</Link>
-					</Hint>
+					<SidebarLogo graphRendering={graphRendering} />
 					<Hint label="Close sidebar" action="toggle-sidebar">
 						<Button
 							variant="ghost"
