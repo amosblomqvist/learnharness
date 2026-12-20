@@ -287,6 +287,31 @@ describe("buildOpenAiCompatibleProvider / syncCustomProvider", () => {
 		piModels().deleteProvider(CUSTOM_PROVIDER.id);
 		assert.equal(piModels().getProvider(CUSTOM_PROVIDER.id), undefined, "provider removed");
 	});
+
+	// #227: Qwen-style chat templates (Groq, llama.cpp, LM Studio) reject the
+	// `developer` role with "Unexpected message role." pi-ai sends it only to
+	// api.openai.com since 1.7.0 (#1027); this pins that for reasoning models.
+	it("sends a reasoning model's instructions as system, not developer", async () => {
+		const models = piModels();
+		const context = normalizeContext({ systemPrompt: "Extract notes.", messages: [{ role: "user", content: "Κεφάλαιο 3", timestamp: 1 }] });
+		const firstRole = async (model: NonNullable<ReturnType<typeof models.getModel>>) => {
+			let payload: { messages: { role: string }[] } | undefined;
+			const reply = await models.streamSimple(model, context, {
+				reasoning: "high", apiKey: "test", onPayload: (value) => { payload = value as typeof payload; throw new Error("CLOSED: payload captured"); },
+			}).result();
+			assert.match(reply.errorMessage ?? "", /CLOSED: payload captured/);
+			return payload!.messages[0]!.role;
+		};
+		models.setProvider(buildOpenAiCompatibleProvider({ baseUrl: "http://localhost:8080/v1", models: [{ id: "qwen3", reasoning: true }] }));
+		try {
+			const custom = models.getModel(CUSTOM_PROVIDER.id, "qwen3")!;
+			assert.equal(custom.reasoning, true);
+			assert.equal(await firstRole(custom), "system");
+		} finally { models.deleteProvider(CUSTOM_PROVIDER.id); }
+		const groq = models.getModel("groq", "qwen/qwen3.8-27b");
+		assert.ok(groq?.reasoning, "the Groq Qwen model from the report is a reasoning model");
+		assert.equal(await firstRole(groq), "system");
+	});
 });
 
 // ─── discovery (stubbed fetch) ───────────────────────────────────────────────
