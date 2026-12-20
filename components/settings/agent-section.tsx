@@ -25,10 +25,11 @@
  *
  * Search engine (search wave, 2026-09-20, updated 2026-12-20: Tavily
  * keyless fallback — keyed engines AUTO-activate; with no keys Automatic
- * uses keyless Tavily and an explicit Tavily pin works too): a row in the
- * Tools group, with the same shared-menu look and the live reason line
- * from /api/search. The row stays interactive whenever search is available
- * (keyed or keyless) and only grays out when search is genuinely unavailable.
+ * uses keyless Tavily; an explicit Tavily pin also works keyless): a row in
+ * the Tools group,
+ * with the same shared-menu look and the live reason line from /api/search.
+ * The row stays interactive whenever search is available (keyed or keyless)
+ * and only grays out when search is genuinely unavailable.
  *
  * Tool settings include the job tools (research, demo, visual, pdf) and
  * main-session memory. An absent key means enabled; toggles write booleans.

@@ -15,7 +15,7 @@ describe("the catalog", () => {
 	it("lists the curated app-service keys (provider keys live in the provider table)", () => {
 		assert.deepEqual(
 			AUTH_KEYS.map((k) => k.id),
-			["DEEPGRAM_API_KEY", "TAVILY_API_KEY", "BRAVE_API_KEY", "EXA_API_KEY", "FIRECRAWL_API_KEY", "OLLAMA_API_KEY", "DEEPSEEK_SEARCH_API_KEY"],
+			["DEEPGRAM_API_KEY", "TAVILY_API_KEY", "BRAVE_API_KEY", "EXA_API_KEY", "FIRECRAWL_API_KEY", "OLLAMA_API_KEY", "DEEPSEEK_SEARCH_API_KEY", "CONTEXT7_API_KEY"],
 		);
 		for (const k of AUTH_KEYS) {
 			assert.ok(k.label.length > 0, `${k.id} has a label`);
@@ -83,6 +83,14 @@ describe("validateKeyShape (the 400 gate — curated keys)", () => {
 		assert.ok(!validateKeyShape("OLLAMA_API_KEY", "short").ok);
 		assert.ok(!validateKeyShape("OLLAMA_API_KEY", "ollama fake key 123456").ok);
 		assert.ok(!isKnownAuthKey("OLLAMA_BASE_URL"));
+	});
+
+	it("Context7: ctx7sk prefix required, length floor past it", () => {
+		assert.ok(validateKeyShape("CONTEXT7_API_KEY", "ctx7sk-abc123def456ghi78").ok);
+		assert.ok(!validateKeyShape("CONTEXT7_API_KEY", "tvly-abc123def456ghi78").ok, "wrong family");
+		assert.ok(!validateKeyShape("CONTEXT7_API_KEY", "ctx7sk").ok, "prefix alone is a truncation");
+		assert.ok(!validateKeyShape("CONTEXT7_API_KEY", "ctx7sk-abc def456ghi78").ok, "whitespace fails");
+		assert.ok(!validateKeyShape("CONTEXT7_API_KEY", "  ").ok, "empty fails");
 	});
 
 	it("trims surrounding paste whitespace before checking", () => {

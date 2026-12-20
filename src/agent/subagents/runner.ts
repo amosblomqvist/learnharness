@@ -1,5 +1,6 @@
 import type { PiEngine } from "../models.ts";
 import type { SearchProvider } from "../../core/search.ts";
+import type { Context7Provider } from "../../core/context7.ts";
 import {
 	accumulateJobUsage,
 	buildSubagentSteer,
@@ -87,11 +88,16 @@ export interface JobRunnerDeps {
 	/** Optional native catalog refresh before resolving a saved model pin. */
 	prepareEngine?: (role: ModelRole) => Promise<void> | undefined;
 	/** The search seam (search port wave, 2026-09-20): resolves the LIVE
-	 *  provider fresh per job — server/search.ts composition injected by
-	 *  the wiring; null = honestly unavailable (the researcher's web_search
-	 *  reports it as recoverable text). Absent seam (tests) reads the same;
-	 *  research dispatch and web_fetch do not require search credentials. */
+	 *  provider fresh per call — the keyed automatic order or keyless Tavily;
+	 *  null = honestly unavailable (the researcher's web_search reports it as
+	 *  recoverable text). Absent seam (tests) reads the same; research
+	 *  dispatch and web_fetch do not require search credentials. */
 	searchProvider?: () => SearchProvider | null;
+	/** The standalone Context7 docs-search seam: dedicated researcher
+	 *  context7_docs tool, resolved fresh per call — server/context7.ts
+	 *  composition injected by the wiring (keyed when CONTEXT7_API_KEY is
+	 *  saved, keyless otherwise); null/absent = honest unavailable text. */
+	context7Provider?: () => Context7Provider | null;
 	/** Key-presence gate (provider-key interlude, 2026-09-25): given the
 	 *  resolved engine's provider + the kind's slot tier, return the
 	 *  refusal envelope when the provider's key is missing (null = run).
@@ -396,6 +402,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			const brief = await runResearcherAgent(prompt, {
 				engine: model,
 				search: deps.searchProvider,
+				context7: deps.context7Provider,
 				pdfDir,
 				abortSignal: loop.abortSignal,
 				chatId: loop.chatId,
@@ -588,6 +595,7 @@ function isPdfFailure(result: PdfResult): boolean {
 /** The activity line shown in the UI: `web_search: "query"` / `web_fetch: host`. */
 function activityLine(toolName: string, input: { query?: string; url?: string } | undefined): string {
 	if (toolName === "web_search") return `web_search: "${input?.query ?? ""}"`;
+	if (toolName === "context7_docs") return `context7_docs: "${input?.query ?? ""}"`;
 	if (toolName === "web_fetch") return `web_fetch: ${hostOf(input?.url)}`;
 	return toolName;
 }

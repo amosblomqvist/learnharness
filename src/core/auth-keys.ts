@@ -72,6 +72,12 @@ export const AUTH_KEYS: readonly AuthKeyInfo[] = [
 		description: "Search queries are sent to DeepSeek and billed to your DeepSeek account.",
 		docsUrl: "https://platform.deepseek.com/api_keys",
 	},
+	{
+		id: "CONTEXT7_API_KEY",
+		label: "Context7",
+		description: "Documentation-search engine for the researcher sub-agent — optional: documentation searches work keylessly; a key raises rate limits.",
+		docsUrl: "https://context7.com/dashboard",
+	},
 ] as const;
 
 const AUTH_KEY_IDS: ReadonlySet<string> = new Set(AUTH_KEYS.map((k) => k.id));
@@ -182,8 +188,9 @@ export type KeyShapeResult = { ok: true } | { ok: false; error: string };
  * a truncated or wrong-family key can never land in the store). Values are
  * TRIMMED first (paste hygiene); empty-after-trim always fails.
  *
- * CURATED keys carry family rules (Tavily's tvly-… and Firecrawl's fc-…
- * prefixes; Brave, Exa, Ollama, DeepSeek Search and Deepgram use length floors + paste hygiene only).
+ * CURATED keys carry family rules (Tavily's tvly-…, Firecrawl's fc-… and
+ * Context7's ctx7sk prefixes; Brave, Exa, Ollama, DeepSeek Search and Deepgram
+ * use length floors + paste hygiene only).
  * MODEL-PROVIDER keys use genericProviderKeyGuard below instead (families
  * vary by provider — only paste hygiene applies; owner spec: min length
  * ~12, no whitespace). OPENROUTER_API_KEY moved to the generic guard with
@@ -212,6 +219,10 @@ export function validateKeyShape(id: string, rawValue: string): KeyShapeResult {
 			return value.startsWith("fc-")
 				? nonEmpty(20)
 				: { ok: false, error: `${id} must start with "fc-" (Firecrawl's key format)` };
+		case "CONTEXT7_API_KEY":
+			return value.startsWith("ctx7sk")
+				? nonEmpty(20)
+				: { ok: false, error: `${id} must start with "ctx7sk" (Context7's key format)` };
 		case "DEEPGRAM_API_KEY":
 			// No public format — the length floor only catches truncated pastes.
 			return nonEmpty(20);

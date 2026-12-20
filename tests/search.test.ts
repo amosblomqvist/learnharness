@@ -116,6 +116,7 @@ describe("resolveSearchEngineFor (the auto-detect decision)", () => {
 		assert.equal(pinned.engine, "firecrawl");
 		assert.match(pinned.reason, /chosen/);
 	});
+
 });
 
 /** A one-shot stub fetch: asserts the request shape and returns the canned response. */
@@ -352,8 +353,8 @@ describe("six-engine catalog and resolution", () => {
 				assert.equal(result.key, null);
 				assert.match(result.reason, /keyless/);
 			} else {
-				assert.equal(result.engine, configured[0]?.id, `key mask ${mask}`);
 				assert.equal(result.available, true);
+				assert.equal(result.engine, configured[0]?.id, `key mask ${mask}`);
 				assert.equal(result.key, `fake-${configured[0]?.id}`);
 			}
 		}
@@ -367,7 +368,7 @@ describe("six-engine catalog and resolution", () => {
 			const missing = resolveSearchEngineFor(id, keys);
 			if (id === "tavily") {
 				assert.equal(missing.available, true);
-				assert.equal(missing.engine, "tavily");
+				assert.equal(missing.engine, id);
 				assert.equal(missing.key, null);
 				assert.match(missing.reason, /chosen/);
 				assert.match(missing.reason, /keyless/);

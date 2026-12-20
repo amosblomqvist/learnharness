@@ -385,10 +385,11 @@ export interface AgentSettings {
 	/** Search-engine preference (search wave, 2026-09-20; updated 2026-12-20:
 	 *  keyless Tavily). OPTIONAL by owner decision: setting a key
 	 *  auto-activates its engine — the user never chooses an engine to make
-	 *  search work. An explicit choice pins the preference (e.g. when BOTH
-	 *  keys are present); non-Tavily pins must still have their own key,
-	 *  else search is honestly unavailable. Absent + no keyed engine =
-	 *  Automatic uses keyless Tavily. */
+	 *  search work. Absent = Automatic uses the first keyed engine in
+	 *  preference order, or keyless Tavily when none is keyed. An explicit
+	 *  choice pins the preference; pinned Tavily works keylessly, while other
+	 *  pins must still have their own key, else search is honestly
+	 *  unavailable. */
 	search?: { engine?: SearchEngineId };
 	/** Prober graph tools (wave 7, owner ruling 2026-09-23): read-only
 	 *  knowledge-graph views for the prober agent — a session list +
