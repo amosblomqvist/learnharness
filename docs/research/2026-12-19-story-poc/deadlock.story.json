@@ -1,0 +1,404 @@
+{
+  "title": "How a deadlock happens",
+  "about": "Two transfers lock the same two accounts in opposite order, and neither can finish. Written by the live engine.",
+  "scenes": [
+    {
+      "title": "Ann pays Bob",
+      "say": "Ann is sending Bob 100. {go}Transfer A has just reached the database, where both {rows}accounts sit as rows.",
+      "parts": [
+        {
+          "id": "f",
+          "kind": "flow",
+          "nodes": [
+            {
+              "id": "ta",
+              "text": "Transfer A",
+              "icon": "money"
+            },
+            {
+              "id": "tb",
+              "text": "Transfer B",
+              "icon": "money"
+            },
+            {
+              "id": "db",
+              "text": "Database",
+              "icon": "database"
+            }
+          ],
+          "links": [
+            [
+              "ta",
+              "db"
+            ],
+            [
+              "tb",
+              "db"
+            ]
+          ]
+        },
+        {
+          "id": "t",
+          "kind": "table",
+          "name": "accounts",
+          "columns": [
+            "Account",
+            "Balance",
+            "Locked by",
+            "Waiting"
+          ],
+          "widest": [
+            7,
+            7,
+            9,
+            7
+          ],
+          "rows": [
+            [
+              "Ann",
+              "500",
+              "",
+              ""
+            ],
+            [
+              "Bob",
+              "300",
+              "",
+              ""
+            ]
+          ]
+        }
+      ],
+      "hidden": [
+        "f.tb",
+        "t"
+      ],
+      "moves": [
+        [
+          "go",
+          "send",
+          "f.ta",
+          "f.db",
+          "Ann to Bob"
+        ],
+        [
+          "rows",
+          "show",
+          "t"
+        ]
+      ]
+    },
+    {
+      "title": "A locks Ann",
+      "say": "First, A takes the money out. It {lock}locks Ann's row, so nobody else can change it halfway through. Then her balance {drop}drops to 400. A keeps that lock until the whole transfer is done.",
+      "moves": [
+        [
+          "lock",
+          "send",
+          "f.ta",
+          "f.db",
+          "lock Ann"
+        ],
+        [
+          "lock",
+          "change",
+          "t.r0c2",
+          "A"
+        ],
+        [
+          "drop",
+          "change",
+          "t.r0c1",
+          "400"
+        ]
+      ]
+    },
+    {
+      "title": "B comes the other way",
+      "say": "At the same moment, {b}Transfer B arrives. It moves 50 from Bob to Ann, so it starts with Bob. His row is free, so B {lock}locks it and {drop}takes the 50 out.",
+      "moves": [
+        [
+          "b",
+          "show",
+          "f.tb"
+        ],
+        [
+          "lock",
+          "send",
+          "f.tb",
+          "f.db",
+          "lock Bob"
+        ],
+        [
+          "lock",
+          "change",
+          "t.r1c2",
+          "B"
+        ],
+        [
+          "drop",
+          "change",
+          "t.r1c1",
+          "250"
+        ]
+      ]
+    },
+    {
+      "title": "A needs Bob",
+      "say": "Now A wants to pay Bob, so it {ask}asks for his row. That row is taken, so A {wait}waits. Next, B has to pay Ann. Which of the two transfers will finish first?",
+      "wait": 5,
+      "moves": [
+        [
+          "ask",
+          "send",
+          "f.ta",
+          "f.db",
+          "lock Bob"
+        ],
+        [
+          "wait",
+          "change",
+          "t.r1c3",
+          "A"
+        ]
+      ]
+    },
+    {
+      "title": "Nobody can move",
+      "say": "Neither one will. B {ask}asks for Ann's row and waits for A. But {a}A is waiting for B. Each lets go only after finishing, and {stuck}neither can finish. That circle is a deadlock, and more time won't help.",
+      "moves": [
+        [
+          "ask",
+          "send",
+          "f.tb",
+          "f.db",
+          "lock Ann"
+        ],
+        [
+          "ask",
+          "change",
+          "t.r0c3",
+          "B"
+        ],
+        [
+          "a",
+          "focus",
+          "t.r1"
+        ],
+        [
+          "stuck",
+          "fail",
+          "t.r0"
+        ],
+        [
+          "stuck",
+          "fail",
+          "t.r1"
+        ]
+      ]
+    },
+    {
+      "title": "One has to give up",
+      "say": "Most databases look for this circle and break it. Ours {kill}cancels B with an error. B's change is {undo}undone and its lock is released. Now A {take}gets Bob's row, pays in the 100, and {done}commits.",
+      "moves": [
+        [
+          "kill",
+          "send",
+          "f.db",
+          "f.tb",
+          "deadlock"
+        ],
+        [
+          "kill",
+          "fail",
+          "f.tb"
+        ],
+        [
+          "undo",
+          "change",
+          "t.r1c1",
+          "300"
+        ],
+        [
+          "undo",
+          "change",
+          "t.r1c2",
+          ""
+        ],
+        [
+          "undo",
+          "change",
+          "t.r0c3",
+          ""
+        ],
+        [
+          "take",
+          "change",
+          "t.r1c3",
+          ""
+        ],
+        [
+          "take",
+          "change",
+          "t.r1c2",
+          "A"
+        ],
+        [
+          "take",
+          "change",
+          "t.r1c1",
+          "400"
+        ],
+        [
+          "done",
+          "send",
+          "f.ta",
+          "f.db",
+          "commit"
+        ],
+        [
+          "done",
+          "change",
+          "t.r0c2",
+          ""
+        ],
+        [
+          "done",
+          "change",
+          "t.r1c2",
+          ""
+        ]
+      ]
+    },
+    {
+      "title": "Same case, one order",
+      "say": "Let's {reset}rewind and change one thing: both transfers lock Ann first, whichever way the money goes. A {a}gets Ann. B {b}asks for Ann too, and waits. This time B waits {free}without holding Bob.",
+      "moves": [
+        [
+          "reset",
+          "change",
+          "t.r0c1",
+          "500"
+        ],
+        [
+          "reset",
+          "change",
+          "t.r1c1",
+          "300"
+        ],
+        [
+          "a",
+          "send",
+          "f.ta",
+          "f.db",
+          "lock Ann"
+        ],
+        [
+          "a",
+          "change",
+          "t.r0c2",
+          "A"
+        ],
+        [
+          "b",
+          "send",
+          "f.tb",
+          "f.db",
+          "lock Ann"
+        ],
+        [
+          "b",
+          "change",
+          "t.r0c3",
+          "B"
+        ],
+        [
+          "free",
+          "focus",
+          "t.r1"
+        ]
+      ]
+    },
+    {
+      "title": "Both transfers finish",
+      "say": "Bob's row is free, so A {lock}locks it, {pay}moves the 100 and {done}commits. Then B takes its turn and {last}moves its 50. When you see a deadlock error, find the two code paths and make them take locks in the same order.",
+      "moves": [
+        [
+          "lock",
+          "send",
+          "f.ta",
+          "f.db",
+          "lock Bob"
+        ],
+        [
+          "lock",
+          "change",
+          "t.r1c2",
+          "A"
+        ],
+        [
+          "pay",
+          "change",
+          "t.r0c1",
+          "400"
+        ],
+        [
+          "pay",
+          "change",
+          "t.r1c1",
+          "400"
+        ],
+        [
+          "done",
+          "send",
+          "f.ta",
+          "f.db",
+          "commit"
+        ],
+        [
+          "done",
+          "change",
+          "t.r1c2",
+          ""
+        ],
+        [
+          "done",
+          "change",
+          "t.r0c3",
+          ""
+        ],
+        [
+          "done",
+          "change",
+          "t.r0c2",
+          "B"
+        ],
+        [
+          "last",
+          "send",
+          "f.tb",
+          "f.db",
+          "Bob to Ann"
+        ],
+        [
+          "last",
+          "change",
+          "t.r1c1",
+          "350"
+        ],
+        [
+          "last",
+          "change",
+          "t.r0c1",
+          "450"
+        ],
+        [
+          "last",
+          "change",
+          "t.r0c2",
+          ""
+        ]
+      ]
+    }
+  ]
+}

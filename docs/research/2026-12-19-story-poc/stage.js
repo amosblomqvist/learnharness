@@ -55,6 +55,9 @@ const addWords = (words) => {
 };
 let shownLine;
 function caption(t) {
+	// Time to guess: a line under the question runs out.
+	const guess = timeline.scenes.find((s) => s.think && s.think[0] <= t && t < s.think[1])?.think;
+	$("think").style.transform = `scaleX(${guess ? 1 - (t - guess[0]) / (guess[1] - guess[0]) : 0})`;
 	// A part's first line shows as soon as the part starts, so a jump never lands on the old caption. Audio rounds a jump down a hair, hence the 0.01.
 	const line = lines.findLast(([w], i) => (w.scene === lines[i - 1]?.[0].scene ? w.start - 0.15 : timeline.scenes[w.scene].start) <= t + 0.01);
 	if (line !== shownLine) {

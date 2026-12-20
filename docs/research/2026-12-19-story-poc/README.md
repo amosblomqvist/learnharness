@@ -11,6 +11,7 @@ Voice, pictures that move on the spoken word, and captions that follow it. `cach
 | `rattle`: what Anthropic's Rattle language proves, and what it can't | Same parts. Researched and written by a coding agent with the question-first brief | 2:28 |
 | `blood`: what Anomaly's Blood language makes a function admit | Same as `rattle` | 2:16 |
 | `crash`: the same subject as `blood`, told as one experiment on one picture | Drawn by hand (`crash.art.js`), no ready-made parts | 2:49 |
+| `deadlock`: how two transfers block each other | Written by the live engine alone, unedited: one stage, one guess, an answered ending | 1:38 |
 
 ```sh
 node build.mjs sql          # sql-story.html
@@ -31,7 +32,7 @@ It listens on this computer only. There is no login, and every story uses the si
 | File | Job |
 |---|---|
 | `engine/server.mjs` | Runs a story: scenes are checked, voiced and sent to the page one by one. Logs the times of each story. |
-| `engine/write.mjs` | The one model call (Opus, no tools): first a plan, then the scenes. Checks each scene; Sonnet rewrites a broken one, because it answers in seconds. `MODEL=sonnet` starts sooner with weaker scripts. |
+| `engine/write.mjs` | The one model call (Opus, low effort, no tools): first a plan, then the scenes. Checks each scene; Sonnet rewrites a broken one, because it answers in seconds. `MODEL=sonnet` starts sooner with weaker scripts. |
 | `engine/sound.mjs`, `listen.py` | Voice (PocketTTS.cpp), word times, and a listening check that speaks a scene again if words are missing. The check only uses time left before the scene is needed. |
 | `engine/live.js`, `ask.html`, `live.css` | The page. It survives a lost connection. |
 
@@ -42,9 +43,15 @@ Measured on brick in a phone-sized Chromium, from the tap on the button, for sto
 | Five topics in a row | 2.5 to 6.7 s | 20.5 to 23.9 s | none |
 | One with scene 2 broken on purpose (`BREAK=2`) | 3.1 s | 19.0 s | none |
 
-These runs used Sonnet and an older brief. With Opus and the new brief, three stories of 84 to 102 seconds started after 18 to 24 s and never had to wait; all scenes were ready after 44 to 53 s.
+These runs used Sonnet and an older brief. With the current brief and Opus, five stories of 95 to 113 seconds started after 16 to 27 s, were all ready after 39 to 59 s, and never had to wait.
 
-**Scripts.** The first brief asked what a thing is for and when not to use it, and got small encyclopedia entries. `contract.md` now asks for a plan first: the question, the obvious guess, where it breaks, and the one idea that repairs it. The last scene asks a new question and stops. Nobody has tested yet whether people learn more from it.
+**Scripts.** `contract.md` is the whole brief. It went through three versions:
+
+1. What a thing is for and when not to use it. It gave small encyclopedia entries.
+2. Question, obvious guess, where it breaks, the idea, a new question. Better, but every story took the same path and changed the picture in each scene.
+3. Now: one stage, a shape picked per topic (follow, experiment, grow, mystery, duel, break), at most one real guess with 3 to 6 seconds of silence, and an ending that settles the opening case. It borrows from the teaching guide in the `video-editing` skill, but not its single fixed path.
+
+**One stage.** Scene 1 brings all the parts and lists in `hidden` what isn't there yet. Later scenes have only moves, so whatever changed stays changed. `send` moves a label along an arrow, and a change on the same mark waits until it arrives. `wait` adds the silence, with a line that runs out under the question. A scene with its own `parts` starts a new stage; stories from the older briefs do that in every scene and still draw the same.
 
 Facts are not checked.
 

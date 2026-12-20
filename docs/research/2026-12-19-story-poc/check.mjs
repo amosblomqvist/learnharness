@@ -33,7 +33,7 @@ for (const file of process.argv.slice(2)) {
 	failed = undefined;
 	await tab.goto("file://" + page);
 	await tab.evaluate(() => document.fonts.ready);
-	if (failed) { console.log(basename(file), "DID NOT DRAW:", failed); problems++; continue; }
+	if (failed ??= await tab.evaluate(() => (window.render ? undefined : "no render"))) { console.log(basename(file), "DID NOT DRAW:", failed); problems++; continue; }
 	for (const [i, s] of scenes.entries()) {
 		scenesSeen++;
 		const found = new Set(), marks = Object.entries(timeline.marks).filter(([m]) => s.moves.some((x) => m === `s${i}${x[0]}`)).map(([, at]) => at);

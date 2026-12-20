@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { openSound } from "./sound.mjs";
-import { ask, dropBadMoves, problems, repair, stop } from "./write.mjs";
+import { ask, dropBadMoves, problems, repair, stop, tidy } from "./write.mjs";
 
 const dir = join(import.meta.dirname, ".."), home = join(dir, ".build"), port = Number(process.env.PORT ?? 8796);
 const read = (f) => readFileSync(join(dir, f), "utf8"), font = (f) => readFileSync(join(dir, `../../../node_modules/@fontsource-variable/${f}/files/${f}-latin-wght-normal.woff2`), "base64");
@@ -22,7 +22,8 @@ async function make(story) {
 		story.events.push({ type, data });
 		for (const r of story.watching) write(r, story, story.events.length - 1);
 	};
-	let line = "", early, count = 0, queue = Promise.resolve();
+	let line = "", early, count = 0, queue = Promise.resolve(), stage = Promise.resolve();
+	let owed; // a stage whose own scene could not be sent: the next scene brings it
 	const lengths = [], report = { topic: story.topic, scenes: [], repaired: 0 };
 	// The plan comes before the scenes. It isn't shown, only logged: it tells what the story was meant to do.
 	const planned = (raw) => {
@@ -33,17 +34,16 @@ async function make(story) {
 	const finish = (raw, voice, n) => {
 		const wrote = at();
 		let heard;
-		const ready = (async () => {
+		// A scene can only be checked against what the scenes before it left on screen.
+		const stageBefore = stage, checked = stage.then(async (on) => {
 			let scene, bad;
 			try {
-				scene = JSON.parse(raw);
-				// "{key} row" means "{key}row"
-				scene.say = scene.say.replace(/\{(\w+)\}\s+/g, "{$1}");
-				bad = problems(scene);
+				scene = tidy(JSON.parse(raw), on);
+				bad = problems(scene, on);
 				if (bad.length && bad.every((b) => b.startsWith("move "))) {
 					console.log(`scene ${n + 1}: ${bad.join("; ")}`);
-					dropBadMoves(scene);
-					bad = problems(scene);
+					dropBadMoves(scene, on);
+					bad = problems(scene, on);
 				}
 			} catch {
 				bad = ["it is not valid JSON"];
@@ -51,26 +51,33 @@ async function make(story) {
 			if (bad.length) {
 				console.log(`scene ${n + 1} is broken: ${bad.join("; ")}\n${raw}`);
 				report.repaired++;
-				scene = await repair(story.topic, raw, bad);
-				scene.say = scene.say.replace(/\{(\w+)\}\s+/g, "{$1}");
+				scene = await repair(story.topic, raw, bad, on);
 			}
+			return scene;
+		});
+		stage = checked.then(async (scene) => (scene.parts ? scene : stageBefore), () => stageBefore);
+		const ready = (async () => {
+			const scene = await checked;
 			// What was spoken early still counts if the words stayed the same.
 			const spoken = voice?.say === scene.say ? voice.started : sound.begin(scene.say);
-			spoken.sound.then((s) => ((heard = at()), (lengths[n] = s.length / 24000)), () => {});
+			spoken.sound.then((s) => ((heard = at()), (lengths[n] = s.length / 24000 + (scene.wait ?? 0))), () => {});
 			// Seconds left until the viewer gets here, if they watch at normal speed.
 			// The first scene is waited for anyway, so it gets the check too.
 			const left = () => (n ? (report.scenes[0]?.ready ?? at()) + lengths.slice(0, n).reduce((a, b) => a + b, 0) - at() : 6);
-			return { scene, ...(await sound.finish(spoken, `${story.id}-${n}`, left)) };
+			return { scene, ...(await sound.finish(spoken, `${story.id}-${n}`, left, scene.wait)) };
 		})();
 		ready.catch(() => {});
 		queue = queue.then(async () => {
 			try {
 				const { scene, words, length, file, lost } = await ready;
+				if (scene.parts) owed = undefined;
+				else if (owed) (({ parts: scene.parts, hidden: scene.hidden } = owed), (owed = undefined));
 				story.files.push(file);
-				report.scenes.push({ said: voice?.at, wrote, spoken: heard, ready: at(), seconds: +length.toFixed(1), lost });
+				report.scenes.push({ said: voice?.at, wrote, spoken: heard, ready: at(), seconds: +length.toFixed(1), wait: scene.wait, stage: Boolean(scene.parts), lost });
 				send("scene", { scene, words, length, audio: `audio/${story.id}/${story.files.length - 1}` });
 			} catch (e) {
 				console.log(`scene ${n + 1} left out: ${e.message}`);
+				owed = await checked.then((s) => (s.parts ? s : owed), () => owed);
 			}
 		});
 	};

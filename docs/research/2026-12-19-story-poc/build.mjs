@@ -18,12 +18,12 @@ const ff = (...a) => execFileSync("ffmpeg", ["-loglevel", "error", "-y", ...a], 
 function fromData({ title, about, scenes }) {
 	return { title, about, voice: "michael", spoken: { SQL: "sequel", NoSQL: "no sequel" },
 		// Marks are unique in a scene, so each gets its scene's number.
-		scenes: scenes.map((s, i) => ({ say: s.say.replace(/\{(\w+)\}/g, `{s${i}$1}`) })) };
+		scenes: scenes.map((s, i) => ({ hold: s.wait, think: s.wait, say: s.say.replace(/\{(\w+)\}/g, `{s${i}$1}`) })) };
 }
 // 1. Words, marks and what the voice should actually say.
-const parsed = scenes.map(({ say, hold = 0 }) => {
+const parsed = scenes.map(({ say, hold = 0, think }) => {
 	const words = parse(say, spoken);
-	return { words, hold, text: words.map((w) => w.speak).join(" ") };
+	return { words, hold, think, text: words.map((w) => w.speak).join(" ") };
 });
 
 // 2. Speak only the lines that changed.
@@ -62,6 +62,7 @@ for (const [i, s] of parsed.entries()) {
 	s.at = clock;
 	timeline.scenes.push({ start: i ? clock : 0, voice: clock });
 	clock += length + 0.35 + s.hold;
+	if (s.think) timeline.scenes.at(-1).think = [clock - s.think, clock];
 }
 aligner?.dispose();
 timeline.duration = +clock.toFixed(3);

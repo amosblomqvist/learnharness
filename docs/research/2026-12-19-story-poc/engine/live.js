@@ -22,7 +22,8 @@ function clear() {
 	run++;
 	source?.close();
 	sounds?.forEach(URL.revokeObjectURL);
-	for (const list of [timeline.scenes, timeline.words, story, moves, steps, lines, painted]) list.length = 0;
+	for (const list of [timeline.scenes, timeline.words, story, moves, steps, lines, painted, stages]) list.length = 0;
+	stage = undefined;
 	timeline.marks = {};
 	timeline.duration = 0;
 	for (const k of Object.keys(base)) if (k !== "cam") delete base[k];
@@ -39,7 +40,7 @@ function clear() {
 
 function add({ scene, words, length }, sound) {
 	const i = story.length, start = timeline.duration;
-	timeline.scenes.push({ start, voice: start });
+	timeline.scenes.push({ start, voice: start, think: scene.wait && [start + length - scene.wait, start + length] });
 	for (const w of words) {
 		if (w.mark) timeline.marks[`s${i}${w.mark}`] ??= start + w.start;
 		timeline.words.push({ text: w.text, scene: i, start: start + w.start, end: start + w.end });
@@ -47,7 +48,7 @@ function add({ scene, words, length }, sound) {
 	timeline.duration += length;
 	story.push(scene);
 	sounds.push(sound);
-	$("cam").insertAdjacentHTML("beforeend", drawScene(scene, i));
+	addScene(scene, i);
 	addMoves(moves.splice(0));
 	addWords(timeline.words.filter((w) => w.scene === i));
 	const b = document.createElement("button");

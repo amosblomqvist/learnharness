@@ -78,7 +78,7 @@ export async function openSound(home, port = 8797) {
 			return { ...p, sound: speak(p.text) };
 		},
 		// left() is how many seconds remain until the scene is needed. The listening check only uses time that is left.
-		async finish({ words, text, sound }, name, left) {
+		async finish({ words, text, sound }, name, left, wait = 0) {
 			let samples = await sound, lost = [];
 			const raw = join(files, name + ".pcm"), hear = async () => {
 				const limit = Math.min(8, left() - 1);
@@ -110,10 +110,10 @@ export async function openSound(home, port = 8797) {
 			}
 			const file = join(files, name + ".m4a");
 			await new Promise((ok, no) => {
-				const ff = execFile("ffmpeg", ["-loglevel", "error", "-y", "-f", "f32le", "-ar", String(rate), "-ac", "1", "-i", "-", "-af", `volume=1.6,alimiter=limit=0.9,apad=pad_dur=${tail}`, "-c:a", "aac", "-b:a", "80k", "-movflags", "+faststart", file], (e) => (e ? no(e) : ok()));
+				const ff = execFile("ffmpeg", ["-loglevel", "error", "-y", "-f", "f32le", "-ar", String(rate), "-ac", "1", "-i", "-", "-af", `volume=1.6,alimiter=limit=0.9,apad=pad_dur=${tail + wait}`, "-c:a", "aac", "-b:a", "80k", "-movflags", "+faststart", file], (e) => (e ? no(e) : ok()));
 				ff.stdin.end(Buffer.from(samples.buffer, samples.byteOffset, samples.byteLength));
 			});
-			return { file, words: timed, length: length + tail, lost };
+			return { file, words: timed, length: length + tail + wait, lost };
 		},
 		close: () => (engine.kill(), ear.kill(), worker.terminate()),
 	};
