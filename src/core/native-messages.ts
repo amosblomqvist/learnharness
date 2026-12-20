@@ -42,6 +42,7 @@ import { pluginProblemForCall, readPluginProblemSubmission, type PluginProblemSn
 import { CLAUDE_CODE_PROVIDER } from "./contracts/claude-code.ts";
 import { ANTIGRAVITY_PROVIDER, ANTIGRAVITY_POSE_UNSYNCHRONIZED, ANTIGRAVITY_POSE_METADATA_UNAVAILABLE, antigravityPoseErrorId } from "./contracts/antigravity.ts";
 import {
+	COMPACTED_HISTORY_HEADER,
 	CONCLUDE_ACK_TEXT,
 	HANDOFF_TEXT,
 	NEXT_PROBLEM_TEXT,
@@ -477,7 +478,10 @@ function isDismissalConcludeSource(message: AssistantMessage): boolean {
 
 /** Find the one host dismissal pair at the head of the new input, if proven.
  *  The dismissal marker may already be in the adopted prefix, or may have
- *  landed just before the pair. Neither a later nor a repeated pair qualifies. */
+ *  just landed. Preflight can append the active compaction before the pair;
+ *  no fresh input or output can precede it in the same write-ahead batch.
+ *  A steer left by an earlier wake is a separate attempt. If it is not
+ *  already adopted, fail closed and let full reconciliation show the pair. */
 export function writeAheadDismissalConcludeIndex(record: readonly LhMessage[], from: number): number {
 	let index = from;
 	while (index < record.length && record[index]!.role !== "assistant") index++;
@@ -493,7 +497,19 @@ export function writeAheadDismissalConcludeIndex(record: readonly LhMessage[], f
 		call.id !== dismissalConcludeCallId(details.problemCallId) || ack.toolCallId !== call.id) return -1;
 	const before = record.slice(0, index);
 	const marker = before.findLastIndex(message => message.role === "custom" && message.customType === "problem-dismissed");
-	if (index !== Math.max(from, marker + 1) || pendingProblemDismissalOf(before) !== details.problemCallId) return -1;
+	if (pendingProblemDismissalOf(before) !== details.problemCallId) return -1;
+	const head = Math.max(from, marker + 1);
+	if (index !== head) {
+		if (index !== head + 1) return -1;
+		const compaction = activeCompactionOf(record);
+		const summaryHeader = `${COMPACTED_HISTORY_HEADER}\n\n`;
+		if (!compaction || record[head] !== compaction || !compaction.id || compaction.display !== true ||
+			typeof compaction.content !== "string" || !compaction.content.startsWith(summaryHeader) ||
+			!compaction.content.slice(summaryHeader.length).trim() ||
+			record.some((message, offset) => offset !== head && message.id === compaction.id)) return -1;
+		const kept = keptIndexFor(before, compaction);
+		if (kept <= 0 || kept >= head) return -1; // preflight kept a real tail before writing the marker
+	}
 	if (record.some((message, offset) => offset !== index && offset !== index + 1 && (
 		message.id === conclude.id || message.id === ack.id || (offset >= from && message.role === "assistant" && isDismissalConcludeSource(message))
 	))) return -1;
