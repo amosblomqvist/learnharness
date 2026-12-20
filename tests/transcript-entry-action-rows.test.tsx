@@ -13,6 +13,7 @@ import { compactionCutIndex, KEEP_RECENT_TOKENS, newCompactionMarker } from "../
 import { buildSubagentSteer } from "../src/core/contracts/jobs.ts";
 import { dismissAppends, inputAppends } from "../src/core/input-events.ts";
 import { newThinkingMessage, type LhMessage } from "../src/core/native-messages.ts";
+import { parseSessionSeed, serializeSessionSeed } from "../components/session-seed.ts";
 import { projectView } from "../src/core/view.ts";
 import type { ToolCall } from "@earendil-works/pi-ai";
 import type { PluginTranscriptEntry, PluginTranscriptEntryActionContext, PluginTranscriptEntryActionRegistration } from "../src/core/plugins.ts";
@@ -147,6 +148,74 @@ function controlledWire() {
 		close() { wire.close(); },
 	};
 }
+
+test("the page seed can adopt an unchanged JSON prefix mid-turn and preserve the Thinking mount", async () => {
+	const grep = `lesson.txt:1:${"x".repeat(1015)}\ud83d`;
+	const metadata = { nested: JSON.parse('{"z":1,"__proto__":{"saved":"data"},"a":2}') };
+	const history: LhMessage[] = [mountLearner,
+		{ ...assistant("grep", [{ ...call("grep", { pattern: "x" }), id: "grep-call" }]), stopReason: "toolUse" },
+		{ id: "grep-result", role: "toolResult", toolName: "grep", toolCallId: "grep-call", content: [text(grep)], details: metadata, isError: false, timestamp: 3 }];
+	const live = thoughtStep("wire");
+	const saved = { ...live, id: "saved" };
+	const steer = buildSubagentSteer({ id: "demo", kind: "demo", toolCallId: "call" }, { title: "Ready at turn start", html: "<p>Ready</p>", tested: true });
+	const lead = [...history, steer];
+	const persisted = [...lead, saved];
+	let record = history;
+	const wire = controlledWire();
+	const requests: string[] = [];
+	const seedJson = serializeSessionSeed({ messages: history, jobs: [], modelDisplay: {} });
+	const model = new SessionModel({ chatId: "one", initialMessages: parseSessionSeed(seedJson).messages, fetch: async url => {
+		requests.push(String(url));
+		if (url === "/api/chats/one/stream") return wire.response;
+		assert.equal(url, "/api/chats/one");
+		return Response.json({ messages: record });
+	} });
+	const consumed = model.resumeStream(false);
+	let closed = false;
+	try {
+		wire.emit({ type: "message_start", message: live }, { type: "message_end", message: live });
+		await setImmediate();
+		assert.deepEqual(requests, ["/api/chats/one/stream"], "attach first, with no full GET to repair the page seed");
+		assert.equal(model.status, "streaming");
+		record = persisted;
+		assert.equal(await model.readRecord({ adoption: "append" }), undefined, "the early read defers saved reasoning");
+		assert.deepEqual(model.getState().canonicalMessages, lead, "the untouched prefix and steer are adopted immediately");
+		assert.deepEqual(model.getState().nativeMessages, [...lead, live], "the live thought stays last without duplicates");
+		const open = projectedMounts(model);
+		assert.equal(open.flatMap(group => group.thoughts).length, 1);
+		wire.emit("[DONE]");
+		wire.close();
+		closed = true;
+		await consumed;
+		assert.deepEqual(projectedMounts(model), open, "the Thinking group and part keep their mounts");
+		assert.deepEqual(model.getState().canonicalMessages, persisted);
+		assert.deepEqual(model.getState().nativeMessages, persisted);
+	} finally {
+		if (!closed) {
+			model.stop();
+			wire.close();
+			await consumed;
+		}
+	}
+});
+
+test("the page seed preserves ordinary saved JSON without normalising strings, images or key order", async () => {
+	const history: LhMessage[] = [
+		{ ...mountLearner, content: [text("$L1, $$, é, 測試, 😀"), { type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" }] },
+		{ ...assistant("answer", [text("A normal Unicode response — " + "🚲".repeat(600))]), errorMessage: undefined },
+		{ id: "result", role: "toolResult", toolName: "grep", toolCallId: "call", content: [text("$undefined")],
+			details: { z: "first", "10": "tenth", "2": "second", a: "last" }, isError: false, timestamp: 3 },
+	];
+	const seed = {
+		messages: history,
+		jobs: [{ id: "job-1", toolCallId: "call", kind: "research" as const, status: "running" as const, activity: "Reading the lesson", createdAt: "2026-01-01T00:00:00Z" }],
+		modelDisplay: { model: { provider: "custom", id: "$fixture" }, levels: ["off", "low"] as const },
+	};
+	const saved = await Response.json(seed).json();
+	const decoded = parseSessionSeed(serializeSessionSeed(seed));
+	assert.deepEqual(decoded, saved);
+	assert.equal(JSON.stringify(decoded), JSON.stringify(saved), "the seed keeps the same field order and optional fields as GET JSON");
+});
 
 for (const terminal of ["[DONE]", "turn-settled", "retry attach after EOF", "Stop and idle sync", "error and idle sync"] as const) {
 	test(`an append-only read defers saved reasoning until ${terminal}`, async () => {
