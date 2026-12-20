@@ -26,21 +26,24 @@ interface CornerClose {
  * Omit the corner control for a surface with a native toolbar close slot
  * (Chains); omit the rank when an outer picker owns the paint/interaction. */
 export function PageSurfaceFrame({ background = "dimmed", zIndex, cornerClose, closeOnBackdrop = false,
-	className, children, ...props }: Omit<ComponentProps<"div">, "style" | "onClick"> & {
+	className, children, cornerPin, docked = false, ...props }: Omit<ComponentProps<"div">, "style" | "onClick"> & {
 	background?: "dimmed" | "opaque";
 	zIndex?: number;
 	cornerClose?: CornerClose;
+	cornerPin?: ReactElement;
+	docked?: boolean;
 	closeOnBackdrop?: boolean;
 }) {
 	// A split/reveal transition changes the safe corner immediately; animate
 	// colors only, not the close button's native-window clearance.
-	const close = cornerClose && <HostCloseButton onClick={cornerClose.onClose} data-testid={cornerClose.testId}
+	const close = !docked && cornerClose && <HostCloseButton onClick={cornerClose.onClose} data-testid={cornerClose.testId}
 		data-page-surface-corner-close="" title={cornerClose.title} className="absolute right-2 top-2 z-10 transition-colors" />;
-	return <div {...props} data-page-surface-frame="" className={cn("pointer-events-auto absolute inset-0 z-40 flex min-h-0 flex-col",
-		background === "opaque" ? "bg-background" : "bg-background/80 backdrop-blur-sm", className)}
-		style={zIndex === undefined ? undefined : { zIndex }}
+	return <div {...props} data-page-surface-frame="" className={cn("pointer-events-auto flex min-h-0 flex-col",
+		docked ? "relative flex-1" : cn("absolute inset-0 z-40", background === "opaque" ? "bg-background" : "bg-background/80 backdrop-blur-sm"), className)}
+		style={docked || zIndex === undefined ? undefined : { zIndex }}
 		onClick={closeOnBackdrop && cornerClose ? event => { if (event.target === event.currentTarget) cornerClose.onClose(); } : undefined}>
 		{children}
+		{cornerPin}
 		{close && (cornerClose?.wrap ? cornerClose.wrap(close) : close)}
 	</div>;
 }

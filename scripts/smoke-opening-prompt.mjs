@@ -1,7 +1,7 @@
 /** Focused synthetic live-UI check. No model/provider calls: /api/chat is
  * intercepted, catalog is a fixture, app HOME/data/auth are throwaway, and
  * the browser uses a fresh profile. Creates only synthetic session records.
- * Run: node scripts/smoke-opening-prompt.mjs
+ * Run: node scripts/smoke-opening-prompt.mjs (optional LH_TEST_PORT override)
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -27,7 +27,7 @@ const fonts = Object.fromEntries(["JetBrains Mono", "Source Sans 3"].map(family 
 ]));
 fs.writeFileSync(path.join(home, "fonts.cjs"), `module.exports = ${JSON.stringify(fonts)};\n`);
 const listener = net.createServer();
-listener.listen(0, "127.0.0.1");
+listener.listen(Number(process.env.LH_TEST_PORT ?? 0), "127.0.0.1");
 await once(listener, "listening");
 const port = listener.address().port;
 await new Promise(resolve => listener.close(resolve));
@@ -371,7 +371,10 @@ try {
 		await fill(text); await submit();
 		await page.waitForFunction(() => /^\/chat\/chat_/.test(location.pathname));
 		await page.waitForFunction(() => Object.values(sessionStorage).some(v => v.includes('"attempted":true')));
-		if (failure !== "held-post") await assertDraft(text);
+		if (failure === "held-post") {
+			await page.waitForFunction(value => document.querySelector('[data-testid="user-message"]')?.textContent.includes(value), {}, text);
+			await assertDraft("");
+		} else await assertDraft(text);
 		const count = posts.length;
 		await page.reload({ waitUntil: "domcontentloaded" });
 		await assertDraft(text);
@@ -424,6 +427,68 @@ try {
 	assert.equal(posts.length, legacyCount + 1);
 	assert.equal(posts.at(-1).input.text, "legacy opening");
 	checks.push("legacy short ?prompt link still sends its complete opening message");
+
+	const ime = await page.createCDPSession();
+	const composer = '[data-testid="composer"] [contenteditable=true]';
+	const imeText = "日本語";
+	async function startComposition() {
+		await page.focus(composer);
+		await page.$eval(composer, el => getSelection().collapse(el, el.childNodes.length));
+		await ime.send("Input.imeSetComposition", { text: imeText, selectionStart: imeText.length, selectionEnd: imeText.length });
+	}
+	for (const status of [400, 503]) {
+		await open(`/chat/${markerId}`);
+		mode = "held-post";
+		const beforeImePosts = posts.length;
+		const outgoing = "Original outgoing draft.";
+		const newer = "Newer draft prefix ";
+		await fill(outgoing);
+		await submit();
+		await page.waitForFunction(value => [...document.querySelectorAll('[data-testid="user-message"]')].some(row => row.textContent.includes(value)), {}, outgoing);
+		await assertDraft("");
+		await fill(newer);
+		await startComposition();
+		await assertDraft(newer + imeText);
+		const heldTurn = held.findIndex(request => new URL(request.url()).pathname === "/api/chat");
+		assert.notEqual(heldTurn, -1, "the learner POST is held separately from any stream");
+		const body = status === 503 ? JSON.stringify({ code: "models_not_configured", missing: ["strong"] }) : "Fixture refusal during composition.";
+		const reconciled = status === 503 ? page.waitForResponse(`${origin}/api/chats/${markerId}`) : null;
+		await held.splice(heldTurn, 1)[0].respond({ status, body });
+		if (reconciled) {
+			await reconciled;
+			await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+			assert.equal(await page.$('[data-testid="setup-dialog"]'), null, "setup must not steal focus while Chrome is composing");
+		} else await page.waitForFunction(() => document.body.textContent.includes("Fixture refusal during composition."));
+		await assertDraft(newer + imeText);
+		await ime.send("Input.insertText", { text: imeText });
+		await assertDraft(`${outgoing}\n\n${newer}${imeText}`);
+		if (status === 503) await page.waitForSelector('[data-testid="setup-dialog"]');
+		assert.equal(posts.length, beforeImePosts + 1);
+		checks.push(`${status} refusal waits for Chrome's active composition before restoring text above the entire newer draft`);
+	}
+
+	await open(`/chat/${markerId}`);
+	await page.evaluate(() => {
+		const read = FileReader.prototype.readAsDataURL;
+		FileReader.prototype.readAsDataURL = function(file) {
+			window.releaseComposerFile = () => read.call(this, file);
+		};
+	});
+	const slow = "A draft with a slow attachment.";
+	await fill(slow);
+	await pasteImage();
+	await submit();
+	await page.waitForFunction(() => window.releaseComposerFile);
+	await startComposition();
+	await assertDraft(slow + imeText);
+	await page.evaluate(() => window.releaseComposerFile());
+	await page.waitForFunction(value => [...document.querySelectorAll('[data-testid="user-message"]')].some(row => row.textContent.includes(value)), {}, slow);
+	await page.waitForFunction(() => !document.querySelector('[data-testid="pending-images"] img'));
+	await ime.send("Input.insertText", { text: imeText });
+	await assertDraft(slow + imeText);
+	assert.equal(posts.at(-1).input.text, slow);
+	await ime.detach();
+	checks.push("a preview after slow preparation clears its attachment without resetting a newer composition");
 	assert.deepEqual(errors, []);
 	console.log(JSON.stringify({ checks, pageErrors: errors, isolation: "synthetic catalog/POST+streams; empty auth; no providers", origin }, null, 2));
 } catch (err) {

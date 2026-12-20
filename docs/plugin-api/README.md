@@ -99,7 +99,9 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginDictationHandle](plugin-ui.md#plugindictationhandle) | `plugin-ui` |
 | [PluginDictationProps](plugin-ui.md#plugindictationprops) | `plugin-ui` |
 | [PluginDisclosureProps](plugin-ui.md#plugindisclosureprops) | `plugin-ui` |
+| [PluginDockableWidgetOptions](plugin-ui.md#plugindockablewidgetoptions) | `plugin-ui` |
 | [PluginEditorSelection](plugin-questions.md#plugineditorselection) | `plugin-questions` |
+| [PluginFloatingWindowProps](plugin-ui.md#pluginfloatingwindowprops) | `plugin-ui` |
 | [PluginFocusableWidgetHandle](plugin-ui.md#pluginfocusablewidgethandle) | `plugin-ui` |
 | [PluginFrontendContext](plugins.md#pluginfrontendcontext) | `plugins` |
 | [PluginFrontendModule](plugins.md#pluginfrontendmodule) | `plugins` |
@@ -125,6 +127,7 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginNotification](plugins.md#pluginnotification) | `plugins` |
 | [PluginOptionListProps](plugin-ui.md#pluginoptionlistprops) | `plugin-ui` |
 | [PluginPageActionContext](plugins.md#pluginpageactioncontext) | `plugins` |
+| [PluginPageWindowRegistration](plugins.md#pluginpagewindowregistration) | `plugins` |
 | [PluginPendingInput](plugin-agents.md#pluginpendinginput) | `plugin-agents` |
 | [PluginPopoverProps](plugin-ui.md#pluginpopoverprops) | `plugin-ui` |
 | [PluginProblemEditorHandle](plugin-problems.md#pluginproblemeditorhandle) | `plugin-problems` |
@@ -163,6 +166,7 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginQuestionValidationResult](plugin-questions.md#pluginquestionvalidationresult) | `plugin-questions` |
 | [PluginQuestionVariant](plugin-questions.md#pluginquestionvariant) | `plugin-questions` |
 | [PluginRegisterEditorSelection](plugin-questions.md#pluginregistereditorselection) | `plugin-questions` |
+| [PluginRegisteredPageWindow](plugins.md#pluginregisteredpagewindow) | `plugins` |
 | [PluginRegisteredSidePanel](plugins.md#pluginregisteredsidepanel) | `plugins` |
 | [PluginSelection](plugins.md#pluginselection) | `plugins` |
 | [PluginSelectionAction](plugins.md#pluginselectionaction) | `plugins` |
@@ -205,6 +209,11 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginTools](plugins.md#plugintools) | `plugins` |
 | [PluginTopBarItem](plugins.md#plugintopbaritem) | `plugins` |
 | [PluginTopBarMountContext](plugins.md#plugintopbarmountcontext) | `plugins` |
+| [PluginTranscriptEntry](plugins.md#plugintranscriptentry) | `plugins` |
+| [PluginTranscriptEntryAction](plugins.md#plugintranscriptentryaction) | `plugins` |
+| [PluginTranscriptEntryActionContext](plugins.md#plugintranscriptentryactioncontext) | `plugins` |
+| [PluginTranscriptEntryActionRegistration](plugins.md#plugintranscriptentryactionregistration) | `plugins` |
+| [PluginTranscriptEntryButton](plugins.md#plugintranscriptentrybutton) | `plugins` |
 | [PluginTreeColumn](plugin-tree.md#plugintreecolumn) | `plugin-tree` |
 | [PluginTreeContent](plugin-tree.md#plugintreecontent) | `plugin-tree` |
 | [PluginTreeProps](plugin-tree.md#plugintreeprops) | `plugin-tree` |
@@ -290,4 +299,4 @@ These are reachable through public data, event, inheritance or helper-type relat
 
 Standard JavaScript/DOM types (`Promise`, `AbortSignal`, `File`, `HTMLElement`, and utility types) use their standard contracts. Pi model/messages/tools and TypeBox schemas use the exact peer versions declared by the bundled SDK's `package.json`. Supply those peers when typechecking; they are development types, not permission to import private LearnHarness runtime modules.
 
-Coverage: **173 public types**, **58 supporting declarations**, **1073 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.
+Coverage: **182 public types**, **58 supporting declarations**, **1106 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.

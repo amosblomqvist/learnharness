@@ -41,6 +41,7 @@ import { activeCompactionOf, type CompactionDetails } from "./compaction.ts";
 import { QUESTION_TOOLS } from "./pending.ts";
 import type { SubagentArtifactData, SubagentResultMeta } from "./contracts/jobs.ts";
 import type { PlanBlockData } from "./contracts/chat.ts";
+import { withTranscriptViewSource as sourced } from "./transcript-view-source.ts";
 
 /** One projected transcript part consumed by host renderers and phase/input
  * scanners. type selects the part vocabulary; common fields are optional
@@ -188,7 +189,7 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 		const role = (m as { role?: string }).role;
 
 		if (compaction && m.id === compaction.details.firstKeptMessageId) {
-			out.push({
+			out.push(sourced({
 				id: `cut_${compaction.id}`,
 				role: "user",
 				parts: [
@@ -198,7 +199,7 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 						data: { content: compaction.content, details: compaction.details },
 					},
 				],
-			});
+			}, m, mi));
 		}
 
 		if (role === "user") {
@@ -208,12 +209,14 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 				if (block.type === "image") return [{ ...block as ImageContent }];
 				return [];
 			});
-			out.push({ id: m.id, role: "user", parts });
+			out.push(sourced({ id: m.id, role: "user", parts }, m, mi));
 			continue;
 		}
 
 		if (role === "custom") {
-			projectMarker(m as LhMarkerMessage, out);
+			const before = out.length;
+			projectMarker(m as LhMarkerMessage, mi, out);
+			if (out.length > before) sourced(out[before]!, m, mi);
 			continue;
 		}
 
@@ -245,20 +248,20 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 			const streamingMessage = live?.streamingIds.has(m.id) === true;
 			for (const [contentIndex, block] of assistant.content.entries()) {
 				if (block.type === "text") {
-					rest.push({ type: "text", id: `${m.id}-t${textN++}`, text: block.text, state: "done" });
+					rest.push(sourced({ type: "text", id: `${m.id}-t${textN++}`, text: block.text, state: "done" }, m, mi, contentIndex));
 				} else if (block.type === "thinking") {
 					if (!streamingMessage && block.thinking.trim().length === 0) continue;
-					reasoning.push({ type: "reasoning", id: `${m.id}-r${reasoningN++}`, text: block.thinking, state: "done" });
+					reasoning.push(sourced({ type: "reasoning", id: `${m.id}-r${reasoningN++}`, text: block.thinking, state: "done" }, m, mi, contentIndex));
 				} else if (block.type === "toolCall") {
 					const annotation = readPluginQuestionMessageAnnotation(m, contentIndex);
 					if (annotation.status !== "absent") {
 						// Source position, not reasoning-partitioned/grouped view index.
-						rest.push({ type: `tool-${block.name}`, toolCallId: block.id,
+						rest.push(sourced({ type: `tool-${block.name}`, toolCallId: block.id,
 							sourceMessageId: m.id, sourceContentIndex: contentIndex, pluginQuestion: annotation,
-							state: nativePoseBlocked(m, messages.slice(mi + 1)) ? "output-error" : annotation.status === "posed" ? "input-available" : streamingMessage ? "input-streaming" : "output-error" });
+							state: nativePoseBlocked(m, messages.slice(mi + 1)) ? "output-error" : annotation.status === "posed" ? "input-available" : streamingMessage ? "input-streaming" : "output-error" }, m, mi, contentIndex));
 						continue;
 					}
-					const part = toolPartOf(block, live, streamingMessage);
+					const part = sourced(toolPartOf(block, live, streamingMessage), m, mi, contentIndex);
 					const pluginProblem = pluginProblemForCall(messages, { messageId: m.id, contentIndex, toolCallId: block.id, toolName: block.name });
 					if (pluginProblem) { part.pluginProblem = pluginProblem; part.input = pluginProblem.input; }
 					if ((QUESTION_TOOLS as readonly string[]).includes(block.name)) {
@@ -276,7 +279,7 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 						} else {
 							const text = sendToUserText(block);
 							if (text !== undefined) {
-								rest.push({ type: "text", id: `${m.id}-t${textN++}`, text, state: "done" });
+								rest.push(sourced({ type: "text", id: `${m.id}-t${textN++}`, text, state: "done" }, m, mi, contentIndex));
 							}
 						}
 						// No live tool card or acknowledgement: this channel is
@@ -310,11 +313,12 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 				}
 			}
 			const group = lastAssistant();
+			const step = sourced({ type: "step-start", sourceMessageId: m.id }, m, mi);
 			if (group) {
 				// Same group: the step separator renders between the steps.
-				group.parts.push({ type: "step-start", sourceMessageId: m.id }, ...parts);
+				group.parts.push(step, ...parts);
 			} else {
-				out.push({ id: m.id, role: "assistant", parts: [{ type: "step-start", sourceMessageId: m.id }, ...parts] });
+				out.push(sourced({ id: m.id, role: "assistant", parts: [step, ...parts] }, m, mi));
 			}
 			continue;
 		}
@@ -408,7 +412,7 @@ function applyResultTo(part: LhViewPart | undefined, result: ToolResultMessage):
 }
 
 /** A marker's projected message (handoff/steers) or splice (plan block). */
-function projectMarker(marker: LhMarkerMessage, out: LhViewMessage[]): void {
+function projectMarker(marker: LhMarkerMessage, messageIndex: number, out: LhViewMessage[]): void {
 	switch (marker.customType) {
 		case "graph-context": {
 			// The session's map context (owner, 2026-10-04): user-side —
@@ -526,7 +530,7 @@ function projectMarker(marker: LhMarkerMessage, out: LhViewMessage[]): void {
 			const idx = lastSuccessfulPlanInit(group.parts);
 			if (idx === -1) return;
 			const { block } = marker.details as { planCallId: string; block: PlanBlockData };
-			group.parts.splice(idx + 1, 0, { type: "data-plan-block", id: marker.id, data: block });
+			group.parts.splice(idx + 1, 0, sourced({ type: "data-plan-block", id: marker.id, data: block }, marker, messageIndex));
 			return;
 		}
 	}
