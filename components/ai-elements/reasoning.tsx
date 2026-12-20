@@ -1,8 +1,7 @@
 "use client";
 
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
-import { kindOpen, useDisclosure } from "@/components/disclosure-store";
-import { useAppearance } from "@/components/settings/appearance";
+import { useDisclosure } from "@/components/disclosure-store";
 import {
   Collapsible,
   CollapsibleContent,
@@ -16,10 +15,7 @@ import {
   memo,
   useCallback,
   useContext,
-  useEffect,
   useMemo,
-  useRef,
-  useState,
 } from "react";
 import { Streamdown } from "streamdown";
 
@@ -49,8 +45,6 @@ export type ReasoningProps = Omit<ComponentProps<typeof Collapsible>, "defaultOp
   onOpenChange?: (open: boolean) => void;
 };
 
-const AUTO_CLOSE_DELAY = 1000;
-
 export const Reasoning = memo(
   ({
     className,
@@ -60,12 +54,9 @@ export const Reasoning = memo(
     children,
     ...props
   }: ReasoningProps) => {
-    // The row starts at the Agent thinking setting (factory: collapsed)
-    // and never auto-opens on streaming (owner, streaming round
-    // 2026-10-01): an auto-open effect re-fought a manual collapse, so
-    // the block "wasn't collapsible until it finished".
+    // Start at the Agent thinking setting. Streaming never overrides a
+    // manual toggle, the setting, or the session-wide keyboard toggle.
     const [ownOpen, setOwnOpen] = useDisclosure("agentThinking");
-    const expandByDefault = useAppearance().appearance.expandByDefault.agentThinking;
     const isOpen = open ?? ownOpen;
     const setIsOpen = useCallback(
       (next: boolean) => {
@@ -74,32 +65,6 @@ export const Reasoning = memo(
       },
       [setOwnOpen, onOpenChange]
     );
-    const hasEverStreamedRef = useRef(isStreaming);
-    const [hasAutoClosed, setHasAutoClosed] = useState(false);
-
-    // Auto-close when streaming ends (once only, and only if it ever
-    // streamed) tidies a row the learner opened by itself. When every row
-    // of the kind is open, by the setting or a shortcut, closing this one
-    // would leave the chat in mixed states, so it stays open.
-    useEffect(() => {
-      if (isStreaming) hasEverStreamedRef.current = true;
-      if (
-        !kindOpen("agentThinking", expandByDefault) &&
-        hasEverStreamedRef.current &&
-        !isStreaming &&
-        isOpen &&
-        !hasAutoClosed
-      ) {
-        const timer = setTimeout(() => {
-          if (kindOpen("agentThinking", expandByDefault)) return;
-          setIsOpen(false);
-          setHasAutoClosed(true);
-        }, AUTO_CLOSE_DELAY);
-
-        return () => clearTimeout(timer);
-      }
-    }, [expandByDefault, isStreaming, isOpen, setIsOpen, hasAutoClosed]);
-
     const handleOpenChange = useCallback(
       (newOpen: boolean) => {
         setIsOpen(newOpen);

@@ -72,6 +72,50 @@ test("live token updates retain their occurrence, but adoption and same-ID repla
 	assert.deepEqual(track(), saved);
 });
 
+test("a matching saved assistant keeps its React keys, but not its live action target", () => {
+	const learner: LhMessage = { id: "learner", role: "user", timestamp: 1, content: "Why?" };
+	const model = new SessionModel({ chatId: "one", initialMessages: [learner] });
+	const live = assistant("wire-id", [{ type: "thinking", thinking: "A thought." }]);
+	const keys = () => {
+		const state = model.getState();
+		const identity = transcriptEntryIdentity(state.canonicalMessages);
+		const message = state.messages.find(view => view.role === "assistant")!;
+		const thought = message.parts.find(part => part.type === "reasoning")!;
+		return { group: identity.group(message, 1), part: identity.part(thought), action: identity.entry(thought, "reasoning") };
+	};
+	model.applyWireEvent({ type: "message_start", message: live });
+	model.applyWireEvent({ type: "message_end", message: live });
+	const pending = keys();
+	const saved = { ...live, id: "server-id" };
+	model.setMessages(structuredClone([learner, saved]));
+	const settled = keys();
+	assert.equal(settled.group, pending.group);
+	assert.equal(settled.part, pending.part);
+	assert.notEqual(settled.action, pending.action);
+	model.adoptRecord(structuredClone([learner, saved]));
+	assert.deepEqual(keys(), settled, "an append-only refresh cannot remount the settled row");
+	model.setMessages(structuredClone([learner, saved]));
+	assert.deepEqual(keys(), settled, "another canonical snapshot cannot remount the settled row");
+});
+
+test("a different persisted assistant step does not inherit the live React keys", () => {
+	const model = new SessionModel({ chatId: "one", initialMessages: [] });
+	const live = assistant("wire-id", [{ type: "thinking", thinking: "An abandoned thought." }]);
+	const keys = () => {
+		const state = model.getState();
+		const identity = transcriptEntryIdentity(state.canonicalMessages);
+		const message = state.messages[0]!;
+		return [identity.group(message, 0), identity.part(message.parts.find(part => part.type === "reasoning")!)];
+	};
+	model.applyWireEvent({ type: "message_start", message: live });
+	model.applyWireEvent({ type: "message_end", message: live });
+	const pending = keys();
+	model.setMessages([assistant("server-id", [{ type: "thinking", thinking: "A different thought." }])]);
+	const saved = keys();
+	assert.notEqual(saved[0], pending[0]);
+	assert.notEqual(saved[1], pending[1]);
+});
+
 test("text capture reads visible host text only, not attributes, hidden disclosures or embedded renderers", () => {
 	const { document } = parseHTML(`<html><body><div class="row"><div><div data-transcript-entry-text data-raw="PRIVATE_RAW">
 		<p><a href="PRIVATE_DESTINATION">An <em>ordinary</em> link</a><button title="PRIVATE_CITATION">PRIVATE_BUTTON</button></p>
