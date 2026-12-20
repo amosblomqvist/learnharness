@@ -326,7 +326,7 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 		});
 	}, [catalog]);
 
-	const stage = setupStage(catalog?.providers ?? null);
+	const stage = setupStage(catalog?.antigravityDiscoveryNeeded && !catalog.providers.some((provider) => provider.keyPresent) ? null : catalog?.providers ?? null);
 	const closeAfterConnection = stage === "pickers" && providerStageSeen.current && savedSlotsConfigured(catalog?.slots);
 	useEffect(() => {
 		if (stage === "keys") providerStageSeen.current = true;

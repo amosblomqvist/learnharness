@@ -99,6 +99,8 @@ const nextConfig: NextConfig = {
 			// must remain a real sibling directory of sherpa-onnx-node.
 			"src/server/local-stt/*.cjs",
 			"node_modules/sherpa-onnx-*/**/*",
+			// Disposable built-in SQLite child, outside the server module graph.
+			"src/server/session-query/*.cjs",
 			"node_modules/@earendil-works/pi-ai/dist/providers/data/**/*",
 			// Public native OAuth factories load these flows through variable imports.
 			// Electron main uses the same standalone SDK; the offline runtime gate
