@@ -1324,6 +1324,9 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 }
 
 .lh-transcript-action-entry {
+	/* A former flex item kept its block margins inside the flow seam. The
+	   stable wrapper does the same, with or without a mounted action rail. */
+	display: flow-root;
 	position: relative;
 	min-inline-size: 0;
 }
@@ -1361,6 +1364,7 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 	display: flex;
 	flex-direction: column;
 	align-items: center;
+	gap: calc(var(--spacing) * 0.5);
 }
 
 /* Do not inherit transition-all's animated visibility from a host button.
@@ -1371,7 +1375,8 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 
 /* The original actions stay in their parent (and remain measurable), but
    only the menu trigger can be hit or focused when the stack won't fit. */
-.lh-transcript-action-buttons[data-overflow] {
+.lh-transcript-action-buttons[data-overflow],
+.lh-transcript-action-buttons > [data-shared-dock-action] {
 	visibility: hidden;
 	pointer-events: none;
 }

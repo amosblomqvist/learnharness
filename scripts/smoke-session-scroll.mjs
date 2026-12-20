@@ -29,7 +29,7 @@ const quiz = assistant("quiz", [{ type: "toolCall", id: "q1", name: "quiz", argu
 	question: "Which part of the example makes sense?", options: [{ label: "Yes", value: "yes" }, { label: "No", value: "no" }], correctAnswer: "yes", explanation: "Yes is correct.",
 } }], "toolUse");
 
-function loopbackProvider(waitForFinish) {
+function loopbackProvider(waitForStart, waitForFinish) {
 	return createServer(async (req, res) => {
 		if (req.method === "GET" && req.url === "/v1/models") {
 			res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ object: "list", data: [{ id: model }] }));
@@ -42,10 +42,11 @@ function loopbackProvider(waitForFinish) {
 			const chunks = [];
 			for await (const chunk of req) chunks.push(chunk);
 			assert.equal(JSON.parse(Buffer.concat(chunks).toString()).model, model);
+			const finish = waitForFinish();
+			await waitForStart();
 			res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
 			const event = (delta, finish_reason = null) => `data: ${JSON.stringify({ id: "chatcmpl-scroll", object: "chat.completion.chunk", created: 1, model,
 				choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
-			const finish = waitForFinish();
 			res.write(event({ role: "assistant" }));
 			await delay(900); // Leave time to distinguish the submit from streamed growth.
 			res.write(event({ content: firstToken }));
@@ -179,8 +180,8 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 	await writeFile(auth, "{}");
 	const childEnv = { PATH: process.env.PATH, HOME: home, TMPDIR: path.join(home, "tmp"), npm_config_cache: path.join(home, "npm"),
 		LH_DATA_DIR: data, LH_AUTH_FILE: auth, LH_IGNORE_ENV_KEYS: "1", NEXT_TELEMETRY_DISABLED: "1" };
-	let replyDone;
-	const provider = loopbackProvider(() => replyDone.promise);
+	let replyStart, replyDone;
+	const provider = loopbackProvider(() => replyStart?.promise, () => replyDone.promise);
 	let browser, server, serverOutput = "";
 	try {
 		const reservation = createServer();
@@ -270,6 +271,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 			const short = scenario === "short" || scenario === "stop";
 			await t.test(description, async child => {
 				const id = `chat_scroll_${scenario}`;
+				replyStart = scenario === "send" ? Promise.withResolvers() : undefined;
 				replyDone = Promise.withResolvers();
 				const history = [user("u1", "Earlier synthetic question."), reply("a1", answer ? 12 : 2), user("u2", "Another synthetic question."), reply("a2", answer ? 14 : 3)];
 				// With the tall draft this still overflows the viewport even when
@@ -326,6 +328,20 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					const before = await startTrace(page);
 					assert.ok(before.top > (short ? 0 : 200) && before.total - before.viewport - before.top <= 2, JSON.stringify(before));
 					await page.keyboard.press("Enter");
+					if (replyStart) {
+						const thinking = `${columnSelector} [data-testid="braille-spinner"][aria-label="Thinking"]`;
+						await page.waitForSelector(thinking, { visible: true });
+						const geometry = await page.$eval(thinking, (spinner, selector) => {
+							const column = spinner.closest(selector);
+							const learner = [...column.querySelectorAll('[data-testid="user-message"]')].at(-1);
+							const style = getComputedStyle(column);
+							return { gap: spinner.parentElement.getBoundingClientRect().top - learner.getBoundingClientRect().bottom,
+								line: parseFloat(style.getPropertyValue("--lh-prose-size")) * parseFloat(style.getPropertyValue("--lh-prose-leading")) };
+						}, columnSelector);
+						assert.ok(Math.abs(geometry.gap - geometry.line) < 1, `optimistic Thinking gap must be one reading line: ${JSON.stringify(geometry)}`);
+						child.diagnostic(`Optimistic Thinking: ${geometry.gap}px gap, ${geometry.line}px reading line`);
+						replyStart.resolve();
+					}
 					await page.waitForFunction((selector, token) => document.querySelector(selector).textContent.includes(token), {}, columnSelector, firstToken);
 					const trace = await page.evaluate(() => window.stopScrollSmokeTrace());
 					const lowest = trace.reduce((a, b) => a.top <= b.top ? a : b);
@@ -361,6 +377,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					if (error.name !== "AssertionError") child.diagnostic(`${navigations.slice(-3).join(" → ")}\n${browserErrors.slice(-3).join("\n")}\n${serverOutput.slice(-6000)}`);
 					throw error;
 				} finally {
+					replyStart?.resolve();
 					replyDone.resolve();
 					await page.close();
 				}
@@ -676,8 +693,8 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				const [top, middle, bottom] = await Promise.all([rect(speaker), rect(copy), rect(tallSide)]);
 				assert.equal(top.x, middle.x);
 				assert.equal(middle.x, bottom.x);
-				assert.equal(top.bottom, middle.top);
-				assert.equal(middle.bottom, bottom.top);
+				assert.equal(middle.top - top.bottom, 2, "the first pair has a 2px vertical gap");
+				assert.equal(bottom.top - middle.bottom, 2, "the second pair has a 2px vertical gap");
 				assert.ok(Math.abs(bottom.bottom - beforeTall.bottom) <= 0.5, "the full stack ends at the bottom of its entry");
 				assert.deepEqual(await rect(tallRow), beforeTall);
 				assert.equal(await page.$(actionTrigger(tallSide)), null);
@@ -710,6 +727,47 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await page.$eval(speaker, node => node.remove());
 				await expectFocus(copy);
 			} finally { await page.close(); }
+		});
+		await t.test("Thinking after a failed Research brief uses the full card gap", async child => {
+			const at = new Date().toISOString();
+			const fixtures = [["Research failed: Sign-in required.", "research-brief-card", 1],
+				["A brief from the research agent.", "research-complete-badge", 0.5]];
+			for (const [brief, card] of fixtures) {
+				const id = `chat_${card.replaceAll("-", "_")}`;
+				const marker = { id: "steer_research", role: "custom", customType: "subagent-steer", display: true,
+					content: brief, timestamp: 2, details: { jobId: "research", kind: "research", toolCallId: "research", result: { brief, sources: [] } } };
+				const reply = assistant("thought", [{ type: "thinking", thinking: "Consider the result." }, { type: "text", text: "Here is the best available explanation." }]);
+				const messages = [user("before", "Try to find a reference."), marker, reply];
+				await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Research spacing", createdAt: at, updatedAt: at, messages }));
+			}
+			const page = await browser.newPage();
+			try {
+				await page.setRequestInterception(true);
+				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+				for (const [proseFontSize, width] of [[16, 1360], [24, 640]]) {
+					await request(base, "/api/settings/appearance", "PUT", { proseFontSize });
+					await page.setViewport({ width, height: 900 });
+					for (const [, card, lines] of fixtures) {
+						const id = `chat_${card.replaceAll("-", "_")}`;
+						assert.equal((await page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }))?.status(), 200);
+						await page.waitForSelector(`${columnSelector} [data-slot="collapsible-trigger"]`, { timeout: 5000 });
+						// The SSR trigger can appear before AppearanceProvider applies the reading size.
+						await page.waitForFunction(font => getComputedStyle(document.documentElement).getPropertyValue("--lh-prose-size").trim() === font, { timeout: 5000 }, `${proseFontSize}px`);
+						const gap = await page.$eval(columnSelector, async (column, card) => {
+							await document.fonts.ready;
+							const artifact = column.querySelector(`[data-testid="${card}"]`);
+							const thinking = column.querySelector('[data-slot="collapsible-trigger"]').closest(".lh-transcript-action-entry");
+							return thinking.getBoundingClientRect().top - artifact.getBoundingClientRect().bottom;
+						}, card);
+						const expected = lines * proseFontSize * 1.5;
+						assert.ok(Math.abs(gap - expected) < 0.1, `${card} at ${width}px: ${gap}px vs ${expected}px`);
+						child.diagnostic(`${card} at ${width}px and ${proseFontSize}px reading size: ${gap}px`);
+					}
+				}
+			} finally {
+				await page.close();
+				await request(base, "/api/settings/appearance", "PUT", {});
+			}
 		});
 		await t.test("the prose rule stays at its seam when a live-only parallel trace disappears", async () => {
 			const id = "chat_parallel_live_rhythm";
@@ -936,6 +994,71 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				assert.equal(submits, 0, "focused disclosures must not submit the valid answer");
 			} finally { await page.close(); }
 		});
+		await t.test("Recall and Explain Answer use the Why setting, style, and shortcut", async () => {
+			const id = "chat_answer_disclosure";
+			const at = new Date().toISOString();
+			const result = (toolName, toolCallId, details) => ({
+				id: `${toolCallId}-result`, role: "toolResult", toolName, toolCallId, isError: false, timestamp: 3,
+				content: [{ type: "text", text: "My answer." }], details: { answers: [], dontKnow: false, answeredAt: at, ...details },
+			});
+			const messages = [user("before", "Try a few examples."), quiz,
+				result("quiz", "q1", { kind: "quiz", questionText: quiz.content[0].arguments.question, explanation: "A quiz explanation." }),
+				...["recall", "explain"].flatMap(tool => {
+					const question = `What do you remember about ${tool}?`;
+					const committed = `The committed **${tool} reference**.`;
+					return [assistant(`${tool}-step`, [{ type: "toolCall", id: tool, name: tool, arguments: { question, correctAnswer: committed } }], "toolUse"),
+						result(tool, tool, { kind: "explain", tool, questionText: question, committed, text: "My answer." })];
+				}), reply("settled", 1)];
+			await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Answer disclosures", createdAt: at, updatedAt: at, messages }));
+			const page = await browser.newPage();
+			const fields = ':is([data-testid="tucked-explanation"], [data-testid="tucked-answer"])';
+			const waitForOpen = open => page.waitForFunction((selector, wanted) => {
+				const buttons = [...document.querySelectorAll(`${selector} > button`)];
+				return buttons.length === 3 && buttons.every((button, i) => button.getAttribute("aria-expanded") === String(wanted[i]));
+			}, { timeout: 5000 }, fields, open);
+			const toggle = async () => {
+				const mod = process.platform === "darwin" ? "Meta" : "Control";
+				await page.keyboard.down(mod);
+				try { await page.keyboard.press("y"); }
+				finally { await page.keyboard.up(mod); }
+			};
+			try {
+				await page.setViewport({ width: 1180, height: 900 });
+				await page.setRequestInterception(true);
+				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+				await request(base, "/api/settings/appearance", "PUT", { expandByDefault: { why: false } });
+				const [response] = await Promise.all([
+					page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }),
+					// The mount effect requests stats; the server already renders the buttons.
+					page.waitForResponse(`${base}/api/chats/${id}?view=stats`),
+				]);
+				assert.equal(response?.status(), 200);
+				await waitForOpen([false, false, false]);
+				await page.$eval('[data-testid="tucked-answer"] > button', button => button.click());
+				await waitForOpen([false, true, false]);
+				await toggle();
+				await waitForOpen([true, true, true]);
+				const appearance = await page.$$eval(fields, rows => rows.map(row => {
+					const button = row.querySelector("button");
+					const panel = button.nextElementSibling;
+					const triggerStyle = getComputedStyle(button), panelStyle = getComputedStyle(panel);
+					return { label: button.textContent, strong: panel.querySelector("strong")?.textContent,
+						style: [triggerStyle.fontFamily, triggerStyle.fontSize, triggerStyle.color, panelStyle.color,
+							panelStyle.backgroundColor, panelStyle.borderRadius, panelStyle.paddingBlockStart, panelStyle.marginBlockStart] };
+				}));
+				assert.deepEqual(appearance.map(row => row.label), ["Hide why", "Hide answer", "Hide answer"]);
+				assert.deepEqual(appearance.slice(1).map(row => row.strong), ["recall reference", "explain reference"]);
+				assert.ok(appearance.every(row => JSON.stringify(row.style) === JSON.stringify(appearance[0].style)), "Answer and Why share the rendered style");
+				await toggle();
+				await waitForOpen([false, false, false]);
+				await request(base, "/api/settings/appearance", "PUT", { expandByDefault: { why: true } });
+				assert.equal((await page.reload({ waitUntil: "domcontentloaded" }))?.status(), 200);
+				await waitForOpen([true, true, true]);
+			} finally {
+				await page.close();
+				await request(base, "/api/settings/appearance", "PUT", {});
+			}
+		});
 		await t.test("saved reading thoughts are learner entries before native and plugin question cards", async () => {
 			const id = "chat_saved_reading_thoughts";
 			const at = new Date().toISOString();
@@ -969,8 +1092,9 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					const rows = await page.evaluate(async () => {
 						await document.fonts.ready;
 						return Promise.all(Array.from(document.querySelectorAll('[data-testid="reading-thinking-block"]'), async reading => {
-							const divider = reading.previousElementSibling;
-							const spacer = reading.nextElementSibling;
+							const entry = reading.closest(".lh-transcript-action-entry");
+							const divider = entry?.previousElementSibling;
+							const spacer = entry?.nextElementSibling;
 							const card = spacer?.nextElementSibling?.querySelector('[data-testid="answered-card"], [data-testid="plugin-question-answered"]');
 							if (!divider || !card) return null;
 							await Promise.allSettled([reading, card].flatMap(node => node.getAnimations().map(anim => anim.finished)));
