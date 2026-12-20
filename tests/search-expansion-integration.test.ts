@@ -39,7 +39,9 @@ const engines = [
 for (const { id, envVar, url, header, prefix, payload } of engines) {
 	it(`${id}: saving, rotating, env override, pinning and deleting use the live shared composition`, async () => {
 		const fake = id === "firecrawl" ? "fc-fake-key-1234567890" : `${id}-fake-key-1234567890`;
-		assert.equal(searchStatus().available, false);
+		assert.equal(searchStatus().available, true);
+		assert.equal(searchStatus().engine, "tavily");
+		assert.match(searchStatus().reason, /keyless/);
 		assert.equal(saveKey(envVar, fake).ok, true);
 		assert.equal(keyStatuses().find((row) => row.id === envVar)?.present, true);
 		assert.equal(searchStatus().engine, id, "key alone activates Automatic search");
@@ -91,8 +93,10 @@ it("all six saved keys follow the approved Automatic order as keys are removed",
 		assert.equal(searchProvider()?.id, id);
 		deleteKey(envVar);
 	}
-	assert.equal(searchStatus().available, false);
-	assert.equal(searchProvider(), null);
+	assert.equal(searchStatus().available, true);
+	assert.equal(searchStatus().engine, "tavily");
+	assert.match(searchStatus().reason, /keyless/);
+	assert.equal(searchProvider()?.id, "tavily");
 });
 
 it("a configured later engine does not become a network-error fallback", async () => {
@@ -112,8 +116,10 @@ it("DeepSeek model credentials never activate search or reach the search service
 	const model = "DEEPSEEK_API_KEY";
 	const search = "DEEPSEEK_SEARCH_API_KEY";
 	assert.ok(saveKey(model, "fake-model-credential").ok);
-	assert.equal(searchStatus().available, false);
-	assert.equal(searchProvider(), null);
+	assert.equal(searchStatus().available, true);
+	assert.equal(searchStatus().engine, "tavily");
+	assert.match(searchStatus().reason, /keyless/);
+	assert.equal(searchProvider()?.id, "tavily");
 	assert.ok(saveKey(search, "fake-search-credential").ok);
 	writeSettings({ version: 1, agent: { search: { engine: "deepseek-search" } } });
 	assert.deepEqual(await (await GET()).json(), {
@@ -141,7 +147,9 @@ it("DeepSeek model credentials never activate search or reach the search service
 it("the dedicated environment key opts into search without a saved key", async () => {
 	process.env.DEEPSEEK_API_KEY = "fake-env-model-key";
 	try {
-		assert.equal(searchProvider(), null);
+		assert.equal(searchStatus().engine, "tavily");
+		assert.match(searchStatus().reason, /keyless/);
+		assert.equal(searchProvider()?.id, "tavily");
 		process.env.DEEPSEEK_SEARCH_API_KEY = "fake-env-search-key";
 		globalThis.fetch = async (url, init) => {
 			assert.equal(String(url), "https://api.deepseek.com/v1/tools/search");
@@ -151,7 +159,9 @@ it("the dedicated environment key opts into search without a saved key", async (
 		assert.equal(searchStatus().engine, "deepseek-search");
 		assert.deepEqual(await searchProvider()!.search("example", 1), []);
 		delete process.env.DEEPSEEK_SEARCH_API_KEY;
-		assert.equal(searchProvider(), null, "search did not copy either key into storage");
+		assert.equal(searchStatus().engine, "tavily", "search did not copy either key into storage");
+		assert.match(searchStatus().reason, /keyless/);
+		assert.equal(searchProvider()?.id, "tavily");
 	} finally {
 		delete process.env.DEEPSEEK_SEARCH_API_KEY;
 		delete process.env.DEEPSEEK_API_KEY;

@@ -1,10 +1,10 @@
 /**
- * The search engines (search port + model slots wave, 2026-09-20):
- * engine resolution (the owner's auto-detect decision — a key is enough,
- * no engine choice needed; explicit pin requires the key; no silent
- * fallback) + the search adapters against a STUB fetch (never the
- * network — the wire shapes are verified against the published docs, and
- * the tests pin those shapes).
+ * The search engines (search port + model slots wave, 2026-09-20; keyless
+ * Tavily fallback 2026-12-20): engine resolution (a key is enough; with no
+ * keyed engine Automatic uses keyless Tavily; explicit non-Tavily pins
+ * require their own key with no silent fallback) + the search adapters
+ * against a STUB fetch (never the network — the wire shapes are verified
+ * against the published docs, and the tests pin those shapes).
  *
  * PURE + injected fetch — this file owns no fs.
  */
@@ -15,11 +15,13 @@ import { resolveSearchEngineFor, tavilyProvider, braveProvider, exaProvider, fir
 import { SEARCH_ENGINES, isSearchEngineId, type SearchEngineId } from "../src/core/search.ts";
 
 describe("resolveSearchEngineFor (the auto-detect decision)", () => {
-	it("no keys: honestly unavailable, no default", () => {
+	it("no keys: Automatic uses keyless Tavily", () => {
 		const out = resolveSearchEngineFor(undefined, {});
-		assert.ok(!out.available);
-		assert.equal(out.engine, null);
-		assert.match(out.reason, /no search engine configured/i);
+		assert.equal(out.available, true);
+		assert.equal(out.engine, "tavily");
+		assert.equal(out.key, null);
+		assert.match(out.reason, /keyless/i);
+		assert.match(out.reason, /auto/);
 	});
 
 	it("a key alone is enough — no engine choice needed", () => {
@@ -71,11 +73,20 @@ describe("resolveSearchEngineFor (the auto-detect decision)", () => {
 		assert.match(out.reason, /chosen/);
 	});
 
-	it("the explicit pin does NOT silently fall back to the other engine", () => {
+	it("an explicit Tavily pin works keyless when its key is missing", () => {
 		const out = resolveSearchEngineFor("tavily", { brave: "brave-throwaway-key-00001" });
+		assert.equal(out.available, true);
+		assert.equal(out.engine, "tavily");
+		assert.equal(out.key, null);
+		assert.match(out.reason, /chosen/);
+		assert.match(out.reason, /keyless/);
+	});
+
+	it("the explicit pin does NOT silently fall back to another engine or keyless Tavily", () => {
+		const out = resolveSearchEngineFor("brave", { tavily: "tvly-throwaway-key-00001" });
 		assert.ok(!out.available);
 		assert.equal(out.engine, null);
-		assert.match(out.reason, /tavily/);
+		assert.match(out.reason, /brave/);
 		assert.match(out.reason, /API key is missing/);
 	});
 
@@ -140,11 +151,48 @@ describe("tavilyProvider (wire shape per docs.tavily.com, verified 2026-09-20)",
 		assert.deepEqual(hits, [{ title: "Example", url: "https://example.com/a", snippet: "line1 line2" }]);
 	});
 
-	it("maps the {detail:{error}} error body into the message", async () => {
+	it("without a key POSTs the same request with X-Tavily-Access-Mode: keyless", async () => {
+		const provider = tavilyProvider(null, stubFetch(
+			{ results: [{ title: "Keyless", url: "https://example.com/k", content: "ok" }] },
+			(url, init) => {
+				assert.equal(url, "https://api.tavily.com/search");
+				assert.equal(init.method, "POST");
+				const headers = init.headers as Record<string, string>;
+				assert.equal(headers.authorization, undefined);
+				assert.equal(headers["x-tavily-access-mode"], "keyless");
+				assert.equal(headers["content-type"], "application/json");
+				const body = JSON.parse(init.body as string);
+				assert.equal(body.query, "test query");
+				assert.equal(body.max_results, 5);
+				assert.equal(body.api_key, undefined);
+			},
+		));
+		assert.deepEqual(await provider.search("test query", 5), [
+			{ title: "Keyless", url: "https://example.com/k", snippet: "ok" },
+		]);
+	});
+
+	it("maps the keyed {detail:{error}} error body into the message", async () => {
 		const provider = tavilyProvider("tvly-throwaway-key-00001", async () =>
 			new Response(JSON.stringify({ detail: { error: "Unauthorized: missing or invalid API key." } }), { status: 401 }),
 		);
 		await assert.rejects(provider.search("q", 5), /Tavily search API 401: Unauthorized/);
+	});
+
+	it("surfaces keyless rate-limit {error:{message}} bodies without retrying", async () => {
+		let calls = 0;
+		const provider = tavilyProvider(undefined, async () => {
+			calls++;
+			return new Response(JSON.stringify({
+				error: {
+					code: "ip_rate_limit_exceeded",
+					message: "Too many keyless requests from this IP address. Retry after the time given in the Retry-After header.",
+					retry_after_seconds: 60,
+				},
+			}), { status: 429, headers: { "retry-after": "600" } });
+		});
+		await assert.rejects(provider.search("q", 5), /Tavily search API 429: Too many keyless requests/);
+		assert.equal(calls, 1);
 	});
 });
 
@@ -298,8 +346,16 @@ describe("six-engine catalog and resolution", () => {
 			const configured = SEARCH_ENGINES.filter((_, index) => mask & (1 << index));
 			const keys = Object.fromEntries(configured.map(({ id }) => [id, `fake-${id}`]));
 			const result = resolveSearchEngineFor(undefined, keys);
-			assert.equal(result.engine, configured[0]?.id ?? null, `key mask ${mask}`);
-			assert.equal(result.available, configured.length > 0);
+			if (configured.length === 0) {
+				assert.equal(result.engine, "tavily", "no keys falls back to keyless Tavily");
+				assert.equal(result.available, true);
+				assert.equal(result.key, null);
+				assert.match(result.reason, /keyless/);
+			} else {
+				assert.equal(result.engine, configured[0]?.id, `key mask ${mask}`);
+				assert.equal(result.available, true);
+				assert.equal(result.key, `fake-${configured[0]?.id}`);
+			}
 		}
 	});
 
@@ -309,9 +365,17 @@ describe("six-engine catalog and resolution", () => {
 			assert.equal(resolveSearchEngineFor(id, keys).engine, id);
 			delete keys[id];
 			const missing = resolveSearchEngineFor(id, keys);
-			assert.equal(missing.available, false);
-			assert.equal(missing.engine, null);
-			assert.ok(missing.reason.includes(envVar));
+			if (id === "tavily") {
+				assert.equal(missing.available, true);
+				assert.equal(missing.engine, "tavily");
+				assert.equal(missing.key, null);
+				assert.match(missing.reason, /chosen/);
+				assert.match(missing.reason, /keyless/);
+			} else {
+				assert.equal(missing.available, false);
+				assert.equal(missing.engine, null);
+				assert.ok(missing.reason.includes(envVar));
+			}
 		});
 	}
 });

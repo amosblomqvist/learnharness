@@ -22,9 +22,10 @@ import TurndownService from "turndown";
  * SEARCH REWIRING (search port wave, 2026-09-20): the Google CSE backend is
  * retired — web_search now runs on the injected search port (core/search.ts).
  * The live adapter (server/search.ts) arrives as a DEPENDENCY
- * (import law: this tool depends on the core port, never server code). NO
- * silent fallback (owner decision): provider absent → search is honestly
- * unavailable. Research dispatch and keyless web_fetch remain available.
+ * (import law: this tool depends on the core port, never server code).
+ * Provider absent → search is honestly unavailable (the server resolver
+ * supplies keyless Tavily when no engine is keyed; this tool does not pick
+ * providers). Research dispatch and keyless web_fetch remain available.
  *
  * Tool contract: NEVER throw into the agent loop — missing provider and
  * every failure path return a clear error STRING as the tool output, so the

@@ -23,13 +23,12 @@
  * trigger showing "Default" over a live override would lie about the
  * record.
  *
- * Search engine (search wave, 2026-09-20, owner: no default — an engine
- * is live iff its key is present; with a key the engine AUTO-activates,
- * the explicit choice is only a preference between live engines): a row
- * in the Tools group, with the same shared-menu look and
- * the live reason line from /api/search. No engine key at all → the row
- * grays whole-row (a choice without a key would only BLOCK another
- * engine's auto-activation).
+ * Search engine (search wave, 2026-09-20, updated 2026-12-20: Tavily
+ * keyless fallback — keyed engines AUTO-activate; with no keys Automatic
+ * uses keyless Tavily and an explicit Tavily pin works too): a row in the
+ * Tools group, with the same shared-menu look and the live reason line
+ * from /api/search. The row stays interactive whenever search is available
+ * (keyed or keyless) and only grays out when search is genuinely unavailable.
  *
  * Tool settings include the job tools (research, demo, visual, pdf) and
  * main-session memory. An absent key means enabled; toggles write booleans.
@@ -389,8 +388,8 @@ export function AgentSection({
 	const [folderInput, setFolderInput] = useState("");
 	const [folderError, setFolderError] = useState<string | null>(null);
 	const [search, setSearch] = useState<{ available: boolean; engine: string | null; reason: string } | null>(null);
-	/** Which search engines have a key (/api/keys) — the no-keys-anywhere
-	 *  state grays the row; per-engine marks ride the menu rows. */
+	/** Which search engines have a key (/api/keys) — per-engine marks ride
+	 *  the menu rows; the row's enabled state follows live availability. */
 	const [engineKeys, setEngineKeys] = useState<Partial<Record<SearchEngineId, boolean>>>({});
 	const [prompts, setPrompts] = useState<PromptView | null>(null);
 	const [promptListStatus, setPromptListStatus] = useState<"loading" | "ready" | "failed">("loading");
@@ -556,12 +555,12 @@ export function AgentSection({
 		return outcome;
 	}
 
-		/** The search-engine menu row — label + the quiet live-key mark. */
+	/** The search-engine menu row — label + the quiet live-key mark. */
 	const engineOption = (
 		id: SearchEngineId | "auto",
 		label: string,
 		active: boolean,
-		live: boolean | null,
+		live: boolean | "keyless" | null,
 		onPick: () => void,
 	) => (
 		<button
@@ -575,7 +574,9 @@ export function AgentSection({
 		>
 			<span>{label}</span>
 			<span className="text-muted-foreground">
-				{live === null ? (active && <span aria-hidden>✓</span>) : live ? <span aria-hidden>✓ key</span> : <span aria-hidden>· no key</span>}
+				{live === null ? (active && <span aria-hidden>✓</span>)
+					: live === "keyless" ? <span aria-hidden>· keyless</span>
+						: live ? <span aria-hidden>✓ key</span> : <span aria-hidden>· no key</span>}
 			</span>
 		</button>
 	);
@@ -879,13 +880,14 @@ export function AgentSection({
 				{(() => {
 					const engine = agent?.search?.engine ?? null;
 					const anyKey = SEARCH_ENGINES.some(({ id }) => engineKeys[id] === true);
+					const available = anyKey || search?.available === true;
 					const open = openMenu?.target === "search";
 					return (
 						<SettingsRow
 							label="Search engine"
 							hint={search?.reason ?? undefined}
 							testid="search-engine-row"
-							dimmed={!anyKey}
+							dimmed={!available}
 						>
 							<span ref={open ? menuAnchorRef : undefined} className="relative flex items-center gap-2">
 								<MenuTrigger
@@ -896,7 +898,7 @@ export function AgentSection({
 									open={open}
 									onClick={() => setOpenMenu(open ? null : { target: "search", kind: "engine" })}
 									widthClass="min-w-20"
-									disabled={!anyKey}
+									disabled={!available}
 								/>
 								{open && (
 									<MenuShell
@@ -911,10 +913,16 @@ export function AgentSection({
 											setOpenMenu(null);
 										})}
 										{SEARCH_ENGINES.map(({ id, label }) =>
-											engineOption(id, label, engine === id, engineKeys[id] ?? false, () => {
-												onSectionChange(composeSearchEngine(agent, id));
-												setOpenMenu(null);
-											}),
+											engineOption(
+												id,
+												label,
+												engine === id,
+												engineKeys[id] === true ? true : id === "tavily" ? "keyless" : false,
+												() => {
+													onSectionChange(composeSearchEngine(agent, id));
+													setOpenMenu(null);
+												},
+											),
 										)}
 									</MenuShell>
 								)}

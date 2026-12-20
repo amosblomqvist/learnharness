@@ -5,14 +5,17 @@
  * preferred engine (agent.search.engine — optional), keys live in the auth
  * store (the curated key catalog), and the server composes the live adapter.
  *
- * Owner decisions baked here:
- *  - NO default engine in the factory record: an engine is live iff its
- *    key is present. With a key, the engine auto-activates (the user never
- *    chooses an engine to make search work — setting the key is enough);
- *    agent.search.engine is only an explicit preference.
- *  - Nothing silently falls back: no engine live = search is honestly
- *    unavailable (the tool says so). Research remains available keylessly
- *    through web_fetch for known URLs.
+ * Owner decisions baked here (updated 2026-12-20: Tavily keyless fallback):
+ *  - Keyed engines auto-activate (the user never chooses an engine to make
+ *    search work — setting the key is enough); agent.search.engine is only
+ *    an explicit preference and wins when set.
+ *  - With no keyed engine (and no pin, or a Tavily pin), Tavily works
+ *    keylessly. Automatic keeps the keyed priority order whenever any keyed
+ *    engine is present.
+ *  - Explicit pins to other engines do not silently substitute Tavily;
+ *    missing their own key = search is honestly unavailable (the tool says
+ *    so). Research also remains available keylessly through web_fetch for
+ *    known URLs.
  *
  * Pure types, the engine table + protocol docs only (browser-safe, no node
  * imports): the adapters are server-side (src/server/search.ts) and arrive

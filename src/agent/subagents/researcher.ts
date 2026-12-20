@@ -70,9 +70,10 @@ What couldn't be answered. Suggested next steps.`;
 export interface ResearcherRunOptions {
 	engine?: PiEngine;
 	/** The search seam (search port wave, 2026-09-20): resolves the LIVE
-	 *  provider per call, null = honestly unavailable (the web_search tool
-	 *  reports that in its output — no crash, no silent fallback). Absent
-	 *  seam reads as unavailable; web_fetch remains usable without it. */
+	 *  provider per call (server resolution includes keyless Tavily when no
+	 *  engine is keyed), null = honestly unavailable (the web_search tool
+	 *  reports that in its output — no crash). Absent seam reads as
+	 *  unavailable; web_fetch remains usable without it. */
 	search?: () => SearchProvider | null;
 	/** The researcher's PDF dir (PDF wave, 2026-10-07): when present, the
 	 *  toolset gains web_fetch_pdf + pdf_info/pdf_extract/pdf_search scoped
