@@ -345,6 +345,18 @@ describe("the compaction service", () => {
 		assert.deepEqual(events, ["true", "record", "false"]);
 	});
 
+	it("ensureCompacted resolves when the record carries a compaction marker with malformed details", async () => {
+		for (const details of [null, undefined, "primitive"]) {
+			const chat = chatStore.createChat(`compact: malformed marker ${String(details)}`);
+			const malformed = { ...newCompactionMarker("broken", { firstKeptMessageId: "m1", tokensBefore: 1, at: "fixture" }), details };
+			chatStore.saveMessages(chat.id, [big("m1"), big("m2"), big("m3"), newUserMessage("recent"), malformed as never]);
+			await assert.doesNotReject(ensureCompacted(depsOf(chat.id, 40_000), chat.id));
+			const saved = chatStore.getChat(chat.id)!.messages;
+			assert.ok(activeCompactionOf(saved)?.details.firstKeptMessageId, "valid replacement marker appended");
+			assert.doesNotThrow(() => toLlmMessages(saved));
+		}
+	});
+
 	it("under-threshold record → a no-op (no marker, no summary call)", async () => {
 		const chatId = overThresholdChat("compact: under");
 		const before = summarizeCalls;
