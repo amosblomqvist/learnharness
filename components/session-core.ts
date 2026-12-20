@@ -48,7 +48,7 @@ import { pluginQuestionOccurrenceKey, samePluginQuestionOccurrence, type PluginQ
 import type { PluginProblemSnapshot, PluginProblemSubmissionState } from "../src/core/index.ts";
 import { ClipboardImageDraft } from "./clipboard-images";
 import { bindStoredReadContents } from "./stored-read-images";
-import { isPlayableDemoSteer, keepAssistantTranscriptMounts } from "./transcript-entry-identity";
+import { hasUnchangedTranscriptPrefix, isPlayableDemoSteer, keepAssistantTranscriptMounts } from "./transcript-entry-identity";
 
 type NativeQuestionDraft = QuestionDraft & { clipboard?: ClipboardImageDraft };
 
@@ -515,7 +515,7 @@ export class SessionModel {
 		if (mode !== "none" && this.imagePostOwner) return undefined;
 		if ((mode === "replace" || mode === "replay") && !options.allowInFlight && (this.statusValue === "submitted" || this.statusValue === "streaming")) return undefined;
 		if (mode === "append") {
-			if (!this.appendMessages(record.messages, record.pluginQuestionAvailability, true, record.pluginProblemAvailability)) return undefined;
+			if (this.appendMessages(record.messages, record.pluginQuestionAvailability, true, record.pluginProblemAvailability) !== "full") return undefined;
 			this.canonicalAcknowledged = Math.max(this.canonicalAcknowledged, ticket);
 		} else if (mode === "replace" || mode === "replay") {
 			this.canonicalAcknowledged = Math.max(this.canonicalAcknowledged, ticket);
@@ -1313,12 +1313,23 @@ export class SessionModel {
 		this.appendMessages(record);
 	}
 
-	private appendMessages(record: LhMessage[], availability?: PluginQuestionAvailability, updateAvailability = false, problemAvailability?: PluginProblemAvailability): boolean {
-		if (this.imagePostOwner) return false;
+	private appendMessages(record: LhMessage[], availability?: PluginQuestionAvailability, updateAvailability = false, problemAvailability?: PluginProblemAvailability): "full" | "prefix" | undefined {
+		if (this.imagePostOwner) return;
+		const unsettled = this.statusValue === "submitted" || this.statusValue === "streaming" || this.tail.some(m => m.role === "assistant");
+		if (unsettled) {
+			if (!hasUnchangedTranscriptPrefix(this.base, record)) return;
+			// Write-ahead input and leading steers can show now. A saved assistant
+			// and the rest of its turn only become visible through full reconcile,
+			// which swaps the live tail and performs the proven mount handoff.
+			const firstSavedAssistant = record.findIndex((m, index) => index >= this.base.length && m.role === "assistant");
+			if (firstSavedAssistant >= 0) {
+				record = record.slice(0, firstSavedAssistant);
+				updateAvailability = false; // the metadata describes the full record, not this prefix
+			}
+		}
 		record = copyImmutableData(record);
-		const recordIds = new Set(record.map((m) => (m as { id?: string }).id));
-		const baseAbsorbed = this.base.some((m) => !recordIds.has((m as { id?: string }).id));
-		if (baseAbsorbed) return false; // not a pure append — the idle full sync is the net
+		const recordIds = new Set(record.map(m => m.id));
+		if (this.base.some(m => !recordIds.has(m.id))) return; // the idle full sync handles rewrites
 		keepAssistantTranscriptMounts(this.base, record);
 		this.mutate(() => {
 			this.base = record;
@@ -1327,7 +1338,9 @@ export class SessionModel {
 			// Append-only refreshes can precede a live question's durable pose.
 			this.forgetResolvedDrafts(record, pendingQuestionOf(this.nativeHistory())?.key);
 		});
-		return true;
+		// Even an unclipped mid-turn GET can carry a pre-settle snapshot. It
+		// must not acknowledge or supersede an in-flight terminal full read.
+		return unsettled ? "prefix" : "full";
 	}
 
 	/** Automatic mount/sync continuation is never permission to retry a

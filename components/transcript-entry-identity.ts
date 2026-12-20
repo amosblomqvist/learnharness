@@ -22,6 +22,11 @@ function sameJson(left: unknown, right: unknown): boolean {
 	}
 }
 
+/** A mid-turn refresh cannot rewrite the prefix used as settlement evidence. */
+export function hasUnchangedTranscriptPrefix(previous: readonly LhMessage[], record: readonly LhMessage[]): boolean {
+	return previous.length <= record.length && previous.every((message, index) => sameJson(message, record[index]));
+}
+
 /** Carry a live assistant's React ownership onto its saved copy only when
  * the record is a proven append and the unique, completed assistant suffix
  * matches in order. Later snapshots keep a mount only for the unchanged
