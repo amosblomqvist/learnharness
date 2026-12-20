@@ -1,5 +1,6 @@
 // node engine/server.mjs   Ask a question, watch the story while the rest of it is still being made. Local only: put a private proxy in front for a phone.
-import { createReadStream, readFileSync, rmSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { createReadStream, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -102,6 +103,23 @@ async function make(story) {
 	story.over = true;
 }
 
+// An MP4 of a story, made by export.mjs. One at a time, so two don't fight over the graphics card.
+let filming = Promise.resolve(), filmer;
+const filmFile = (story) => join(home, "live", story.id + ".mp4");
+function film(story) {
+	const t0 = performance.now();
+	story.film = "making";
+	filming = filming.then(() => new Promise((done) => {
+		filmer = execFile(process.execPath, [join(import.meta.dirname, "export.mjs"), story.id, filmFile(story)], { env: { ...process.env, ENGINE: `http://127.0.0.1:${port}/` } }, (e, _, trouble) => {
+			console.log(e ? `video failed: ${trouble || e.message}` : `video of ${story.id} ready after ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+			story.film = e ? "failed" : "ready";
+			if (!stories.has(story.id)) rmSync(filmFile(story), { force: true });
+			done();
+		});
+	}));
+}
+const filmName = (story) => (story.topic.split("\n")[0].toLowerCase().match(/[a-z0-9]+/g) ?? ["story"]).join("-").slice(0, 60).replace(/-$/, "") + ".mp4";
+
 const write = (r, story, i) => r.write(`id: ${i}\nevent: ${story.events[i].type}\ndata: ${JSON.stringify(story.events[i].data)}\n\n`);
 const server = createServer(async (q, r) => {
 	const [, what, id, n] = q.url.split("?")[0].split("/"), story = stories.get(id);
@@ -119,7 +137,7 @@ const server = createServer(async (q, r) => {
 		if ([...stories.values()].filter((s) => !s.over).length >= 2) return say(429, '{"message":"Two stories are already being made. Try again in a moment."}');
 		const made = { id: randomUUID(), topic, events: [], files: [], watching: new Set(), over: false };
 		stories.set(made.id, made);
-		if (stories.size > 30) { const old = stories.values().next().value; old.files.forEach((f) => rmSync(f, { force: true })); stories.delete(old.id); }
+		if (stories.size > 30) { const old = stories.values().next().value; [...old.files, filmFile(old)].forEach((f) => rmSync(f, { force: true })); stories.delete(old.id); }
 		make(made);
 		return say(200, JSON.stringify({ id: made.id }));
 	}
@@ -131,8 +149,19 @@ const server = createServer(async (q, r) => {
 		const beat = setInterval(() => r.write(": still here\n\n"), 15000);
 		return q.on("close", () => (clearInterval(beat), story.watching.delete(r)));
 	}
+	if (what === "film" && story) {
+		if (q.method === "POST") {
+			if (q.headers["content-type"] !== "application/json") return say(415, "{}");
+			if (!story.over) return say(409, "{}");
+			if (!story.film || story.film === "failed") film(story);
+		} else if (n === "file") {
+			if (story.film !== "ready") return say(404, "{}");
+			return createReadStream(filmFile(story)).pipe(r.writeHead(200, { "content-type": "video/mp4", "content-length": statSync(filmFile(story)).size, "content-disposition": `attachment; filename="${filmName(story)}"` }));
+		}
+		return say(200, JSON.stringify({ state: story.film }));
+	}
 	if (q.method === "GET" && what === "audio" && story?.files[n]) return createReadStream(story.files[n]).pipe(r.writeHead(200, { "content-type": "audio/mp4", "cache-control": "max-age=3600" }));
 	say(404, "{}");
 });
 server.listen(port, "127.0.0.1", () => console.log(`Stories on http://127.0.0.1:${port}`));
-for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => (sound.close(), stop(), process.exit(0)));
+for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => (filmer?.kill(), sound.close(), stop(), process.exit(0)));

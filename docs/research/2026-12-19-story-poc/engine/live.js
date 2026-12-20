@@ -16,7 +16,7 @@ const stayAwake = async () => {
 	awake = await navigator.wakeLock?.request("screen").catch(() => {});
 };
 document.addEventListener("visibilitychange", stayAwake);
-let run = 0, source, sounds, now, t, playing, waiting, over, speed = 1, asked, started, readyIn;
+let run = 0, current, source, sounds, now, t, playing, waiting, over, speed = 1, asked, started, readyIn;
 
 function clear() {
 	run++;
@@ -35,6 +35,7 @@ function clear() {
 	now = t = 0;
 	playing = waiting = over = false;
 	started = readyIn = undefined;
+	$("save").hidden = true;
 	show();
 }
 
@@ -175,6 +176,7 @@ function follow(id) {
 	waiting = playing = true;
 	show();
 	const mine = run;
+	current = id;
 	stayAwake();
 	let order = Promise.resolve();
 	source = new EventSource(`events/${id}`);
@@ -192,6 +194,8 @@ function follow(id) {
 		order = order.then(() => {
 			if (mine !== run) return;
 			readyIn = (performance.now() - (asked ?? 0)) / 1000;
+			saving();
+			$("save").hidden = !story.length;
 			if (waiting && story.length) next();
 		});
 	});
@@ -204,6 +208,26 @@ function follow(id) {
 	// A story the server no longer has.
 	source.onerror = () => source.readyState === EventSource.CLOSED && mine === run && !story.length && (ask(), ($("note").textContent = "That story is gone. Ask for it again."));
 }
+
+// The computer makes the video, the phone only downloads it. A finished one stays there, so a second tap downloads it at once.
+const saving = (short = "Save", full = "Save video", busy = false) => (($("save").textContent = short), $("save").setAttribute("aria-label", full), ($("save").disabled = busy));
+$("save").onclick = async () => {
+	const mine = run, film = `film/${current}`, from = performance.now();
+	const state = (how) => fetch(film, how).then((r) => r.json()).then((r) => r.state, () => undefined); // no answer: ask again
+	saving("0 s", "Making video…", true);
+	let now = await state({ method: "POST", headers: { "content-type": "application/json" } });
+	for (let lost = 0; now !== "ready" && now !== "failed" && lost < 10; now = await state()) {
+		lost = now ? 0 : lost + 1;
+		await new Promise((r) => setTimeout(r, 1000));
+		if (mine !== run) return;
+		const s = `${Math.round((performance.now() - from) / 1000)} s`;
+		saving(s, `Making video… ${s}`, true);
+	}
+	if (mine !== run) return;
+	if (now !== "ready") return saving("Retry", "No video. Try again");
+	saving("Saved", "Download video again");
+	Object.assign(document.createElement("a"), { href: film + "/file", download: "" }).click();
+};
 
 const frame = () => {
 	if (playing && !waiting && story.length && sounds[now] === voice.src) (t = Math.min(timeline.scenes[now].start + voice.currentTime, timeline.scenes[now + 1]?.start ?? timeline.duration)), render();

@@ -7,7 +7,11 @@ html{-webkit-text-size-adjust:100%}body{touch-action:manipulation;-webkit-tap-hi
 #question button:disabled{opacity:.5}
 #note{min-height:3em;color:#8d8d8d;font-size:max(13px,calc(34*var(--u)))}
 #status{position:absolute;inset:calc(700*var(--u)) calc(100*var(--u)) auto;text-align:center;color:#8d8d8d;font-size:max(15px,calc(44*var(--u)))}
-#new{position:absolute;top:calc(84*var(--u));right:calc(60*var(--u));min-width:44px;min-height:44px;background:none;border:0;color:#8d8d8d;font:500 max(14px,calc(40*var(--u))) Geist,sans-serif}
+#new,#save{position:absolute;min-width:44px;min-height:44px;background:none;border:0;color:#8d8d8d;font:500 max(14px,calc(40*var(--u))) Geist,sans-serif}
+#new{top:calc(84*var(--u));right:calc(60*var(--u))}
+/* Beside the play controls, where a drawing never comes. There is room for the full words only after the story. */
+#save{bottom:calc(26*var(--u));right:calc(60*var(--u));height:max(44px,calc(104*var(--u)));z-index:3;font-variant-numeric:tabular-nums}
+.asking #save{right:0;left:0;margin:auto;font-size:0}.asking #save::after{content:attr(aria-label);font-size:max(14px,calc(40*var(--u)))}
 .asking #controls,.asking #parts{visibility:hidden}
 .waiting #play { animation: waiting 1s ease-in-out infinite alternate }
 @keyframes waiting { to { opacity: .3 } }
