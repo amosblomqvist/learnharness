@@ -23,7 +23,7 @@
  * effect immediately. Plaintext never returns from the store.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
 	AUTH_KEYS,
 	CUSTOM_MODEL_DEFAULT_CONTEXT_WINDOW,
@@ -35,6 +35,7 @@ import {
 	type CustomModel,
 	type CustomModelOverride,
 } from "@/src/core";
+import { Hint } from "@/components/ui/hint";
 import { SettingsGroup, ThinSelect } from "./controls.tsx";
 import { SubscriptionConnections } from "./subscription-connections.tsx";
 import { ClaudeCodeInstallationStatus } from "./claude-code-status.tsx";
@@ -163,6 +164,12 @@ export function keyStatusLine(status: AuthKeyStatus): string {
 	return `${tail} · ${chars}${status.source === "env" ? " · env" : ""}`;
 }
 
+/** Why an env-owned row is read-only and where to change it (#214) — the
+ *  row's hover hint and accessible description. Pure. */
+export function envKeyHint(envVar: string): string {
+	return `Set by the ${envVar} environment variable. Change or remove it there, then restart LearnHarness.`;
+}
+
 /** One table row: label left, tiny docs link + status right. Writable
  *  rows click-unfold an editor beneath (owner interaction); env-owned
  *  rows are dimmed and read-only (a paste box there would mislead). */
@@ -196,6 +203,7 @@ function KeyTableRow({
 	testid: string;
 }) {
 	const envOwned = status.source === "env";
+	const envHintId = useId();
 	const [value, setValue] = useState("");
 	const [error, setError] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
@@ -285,35 +293,41 @@ function KeyTableRow({
 		);
 	}
 
+	const row = (
+		<button
+			type="button"
+			aria-expanded={expanded}
+			aria-describedby={envOwned ? envHintId : undefined}
+			data-testid={`${testid}-row`}
+			onClick={() => !envOwned && onToggle()}
+			className={`flex w-full items-center justify-between gap-3 rounded-sm px-1 py-1.5 text-left ${
+				envOwned ? "cursor-default" : "cursor-pointer transition-colors hover:bg-accent/50"
+			}`}
+		>
+			<span className="font-ui text-xs text-foreground">{label}</span>
+			<span className="flex items-center gap-2">
+				{docsUrl && (
+					<a
+						href={docsUrl}
+						target="_blank"
+						rel="noreferrer"
+						onClick={(e) => e.stopPropagation()}
+						className="text-[10px] text-muted-foreground/60 underline-offset-2 hover:text-foreground hover:underline"
+					>
+						key ↗
+					</a>
+				)}
+				<span data-testid={`${testid}-status`} className="font-mono text-[11px] text-muted-foreground">
+					{keyStatusLine(status)}
+				</span>
+			</span>
+		</button>
+	);
+
 	return (
 		<div data-testid={testid} className={envOwned ? "opacity-40" : undefined}>
-			<button
-				type="button"
-				aria-expanded={expanded}
-				data-testid={`${testid}-row`}
-				onClick={() => !envOwned && onToggle()}
-				className={`flex w-full items-center justify-between gap-3 rounded-sm px-1 py-1.5 text-left ${
-					envOwned ? "cursor-default" : "cursor-pointer transition-colors hover:bg-accent/50"
-				}`}
-			>
-				<span className="font-ui text-xs text-foreground">{label}</span>
-				<span className="flex items-center gap-2">
-					{docsUrl && (
-						<a
-							href={docsUrl}
-							target="_blank"
-							rel="noreferrer"
-							onClick={(e) => e.stopPropagation()}
-							className="text-[10px] text-muted-foreground/60 underline-offset-2 hover:text-foreground hover:underline"
-						>
-							key ↗
-						</a>
-					)}
-					<span data-testid={`${testid}-status`} className="font-mono text-[11px] text-muted-foreground">
-						{keyStatusLine(status)}
-					</span>
-				</span>
-			</button>
+			{envOwned ? <Hint label={envKeyHint(status.id)}>{row}</Hint> : row}
+			{envOwned && <span id={envHintId} className="sr-only">{envKeyHint(status.id)}</span>}
 			{error && (
 				<p role="alert" data-testid={`${testid}-error`} className="pl-6 text-xs text-error">
 					{error}
