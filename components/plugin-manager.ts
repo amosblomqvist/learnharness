@@ -68,6 +68,7 @@ export interface RegisteredSidePanelSource {
 }
 export interface RegisteredPageWindowSource extends RegisteredSidePanelSource {
 	readonly presentation: "floating" | "surface";
+	readonly background: PluginRegisteredPageWindow["background"];
 	readonly dockable: boolean;
 	report(error: unknown): void;
 }
@@ -159,6 +160,7 @@ export interface PluginHost {
 	openRegisteredSidePanel?(source: RegisteredSidePanelSource, target?: PluginSurfaceTarget): ReturnType<PluginSidePanelRegistration["open"]>;
 	pruneSidePanelIntents?(keep: (pluginId: string, panelId: string) => boolean): void;
 	openRegisteredPageWindow?(source: RegisteredPageWindowSource, target?: PluginSurfaceTarget): ReturnType<PluginPageWindowRegistration["open"]>;
+	closeRegisteredPageWindow?(source: RegisteredPageWindowSource, target?: PluginSurfaceTarget): void;
 	prunePageWindowIntents?(keep: (pluginId: string, windowId: string) => boolean): void;
 	style?(url: string, onError: () => void): PluginCleanup;
 }
@@ -566,16 +568,17 @@ export class PluginFrontendManager {
 			},
 			registerPageWindow: (window: PluginRegisteredPageWindow) => {
 				const inert = { dispose() {} };
-				if (!this.current(life)) return { open: () => inert, dispose() {} };
+				if (!this.current(life)) return { open: () => inert, close() {}, dispose() {} };
 				if (!window || typeof window !== "object") throw new Error("Invalid plugin page window registration");
-				const { id, title, presentation = "floating", dockable = false, mount } = window;
+				const { id, title, presentation = "floating", background, dockable = false, mount } = window;
 				if (typeof id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id)) throw new Error("Plugin page window needs a stable route-safe id");
 				if (typeof title !== "string" || !title.trim() || typeof mount !== "function" ||
 					(presentation !== "floating" && presentation !== "surface") || typeof dockable !== "boolean") throw new Error("Invalid plugin page window registration");
+				if (background !== undefined && background !== "dimmed" && background !== "opaque") throw new Error("Invalid plugin page window background");
 				if (life.pageWindows.has(id)) throw new Error(`Duplicate plugin page window: ${id}`);
 				const controller = new AbortController();
 				const source: RegisteredPageWindowSource = Object.freeze({
-					pluginId: info.id, id, title, presentation, dockable, signal: AbortSignal.any([controller.signal, life.controller.signal]),
+					pluginId: info.id, id, title, presentation, background, dockable, signal: AbortSignal.any([controller.signal, life.controller.signal]),
 					report: error => this.report(life, error),
 					mount: (container, readContext, onError) => this.mount(info.id, (child, signal) => {
 						if (source.signal.aborted) return;
@@ -584,15 +587,21 @@ export class PluginFrontendManager {
 						return mount.call(window, child, context);
 					}, container, onError),
 				} satisfies RegisteredPageWindowSource);
+				const current = () => this.current(life) && !source.signal.aborted && life.pageWindows.get(id) === source;
 				life.pageWindows.set(id, source); this.publish();
 				return Object.freeze({
 					open: (target?: PluginSurfaceTarget) => {
-						if (!this.current(life) || source.signal.aborted || life.pageWindows.get(id) !== source) return inert;
+						if (!current()) return inert;
 						if (!this.host.openRegisteredPageWindow) throw new Error("No page window host is available");
 						return this.host.openRegisteredPageWindow(source, target);
 					},
+					close: (target?: PluginSurfaceTarget) => {
+						if (!current()) return;
+						if (!this.host.closeRegisteredPageWindow) throw new Error("No page window host is available");
+						this.host.closeRegisteredPageWindow(source, target);
+					},
 					dispose: () => {
-						if (!this.current(life) || life.pageWindows.get(id) !== source) return;
+						if (!current()) return;
 						life.pageWindows.delete(id);
 						// Abort listeners can register and open the same ID synchronously.
 						// Forget only the retired generation's layout, before they run.

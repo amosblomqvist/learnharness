@@ -305,12 +305,14 @@ interface PluginRegisteredPageWindow {
   id: string;
   title: string;
   presentation?: "floating" | "surface";
+  background?: "dimmed" | "opaque";
   dockable?: boolean;
   mount(container: HTMLElement, context: PluginSidePanelContext):
     void | PluginCleanup | Promise<void | PluginCleanup>;
 }
 interface PluginPageWindowRegistration {
   open(target?: PluginSurfaceTarget): { dispose(): void };
+  close(target?: PluginSurfaceTarget): void;
   dispose(): void;
 }
 // Frontend context:
@@ -319,9 +321,11 @@ registerPageWindow(window: PluginRegisteredPageWindow): PluginPageWindowRegistra
 
 Register a factory, not content or an opening. IDs follow the right-panel registration
 syntax; windows and ordinary panels have independent ID namespaces. Titles must be
-nonblank. `presentation` defaults to `floating`; `dockable` defaults to false. `open()`
-synchronously captures the active page and `open(target)` requires the exact live page;
-a repeated call reuses the opening for that registration and page. Explicitly opening a
+nonblank. `presentation` defaults to `floating`; `dockable` defaults to false.
+An optional `background` selects the `dimmed` (default) or `opaque` cover before Pin
+and after Unpin, using the same presets as `openSurface`. Floating and docked paint are
+unchanged. `open()` synchronously captures the active page and `open(target)` requires
+the exact live page; a repeated call reuses the opening for that registration and page. Explicitly opening a
 pinned instance, including a restored pin, selects its tab and requests that the right
 panel show, subject to narrow-width suppression. Registered windows use the same context
 shape as registered panels, with a fresh mount container and signal
@@ -334,9 +338,12 @@ returns directly into its remembered tab; selected tab, MRU, Hide/Show intent an
 width are shared with ordinary panel entries. Unpin goes back to the original presentation;
 a full-page cover lives only for that page visit unless pinned. Restoring is not a request
 to take focus or keyboard ownership. Factories, implementations, content and drafts do not
-persist. The X or the opening handle's `dispose()` closes and forgets this page's opening;
-registration `dispose()` aborts that registration's mounts and forgets it on all pages.
-An expired page handle does not close a fresh mount on return.
+persist. The X or the opening handle's `dispose()` closes and forgets this page's opening.
+Registration `close(target?)` does the same without selecting or revealing the tab, even
+if the window was restored passively. It uses the same exact target rules as `open` and
+is a no-op if the live page has no opening for this registration. Registration `dispose()`
+aborts that registration's mounts and forgets it on all pages. An expired page handle does
+not close a fresh mount on return, and an expired registration does not close a replacement.
 
 The host reads historical right-panel preferences and still writes the same v1 format for
 panel-only layout. When new window placement is saved, the profile/origin uses v2 in the
