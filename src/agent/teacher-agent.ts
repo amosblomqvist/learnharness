@@ -32,6 +32,7 @@ import { createQuerySessionsTool } from "./tools/query-sessions.ts";
 import { createGrepSessionsTool, GREP_SESSIONS_TOOL } from "./tools/grep-sessions.ts";
 import type { SessionMemory } from "../core/session-evidence.ts";
 import { makeNarrationGuard, narrationGuardApplies, SEND_TO_USER_DELIVERY_RULE } from "./narration-guard.ts";
+import { makeDsmlGuard, type DsmlGuard } from "./dsml-leak.ts";
 import { createReadTool, readTool } from "./tools/read.ts";
 import { quizInputObject, quizInputProblems } from "../core/question-core.ts";
 import { QUERY_SESSIONS_TOOL, QUESTION_TOOLS, TOGGLEABLE_TOOLS, type EnabledTools } from "../core/pending.ts";
@@ -250,10 +251,11 @@ function normalizeEmptyLengthResponse(message: AssistantMessage, model: Model<Ap
  * surface it as a retryable provider error instead of ending the turn
  * silently. Partial visible text and truncated tool calls pass through
  * untouched (pi-agent-core handles truncated tool calls via error results).
+ * Leaked DeepSeek tool-call markup is hidden first (issue #208, dsml-leak.ts).
  */
-function guardEmptyLengthStream(streamFn: StreamFunction): StreamFunction {
+function guardEmptyLengthStream(streamFn: StreamFunction, dsml: DsmlGuard): StreamFunction {
 	return (model, context, options) => {
-		const source = streamFn(model, context, options);
+		const source = streamFn(model, dsml.context(context), options);
 		const output = createAssistantMessageEventStream();
 		void (async () => {
 			let terminal = false;
@@ -261,11 +263,12 @@ function guardEmptyLengthStream(streamFn: StreamFunction): StreamFunction {
 				for await (const event of source) {
 					if (event.type === "done") {
 						terminal = true;
-						const normalized = normalizeEmptyLengthResponse(event.message, model);
+						const message = dsml.normalize(event.message);
+						const normalized = normalizeEmptyLengthResponse(message, model);
 						output.push(
-							normalized === event.message
-								? event
-								: { type: "error", reason: "error", error: normalized },
+							normalized !== message
+								? { type: "error", reason: "error", error: normalized }
+								: message === event.message ? event : { ...event, message },
 						);
 					} else {
 						if (event.type === "error") terminal = true;
@@ -274,7 +277,7 @@ function guardEmptyLengthStream(streamFn: StreamFunction): StreamFunction {
 				}
 				if (!terminal) {
 					const final = await source.result();
-					output.end(normalizeEmptyLengthResponse(final, model));
+					output.end(normalizeEmptyLengthResponse(dsml.normalize(final), model));
 					return;
 				}
 			} catch (err) {
@@ -321,6 +324,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const stopper = makeQuestionStopper(kind);
 	const narrationGuard = narrationGuardApplies(kind, engine.model, opts.tools !== undefined);
 	const narrationHooks = narrationGuard ? makeNarrationGuard() : undefined;
+	const dsml = makeDsmlGuard();
 	// Bind native read and preserve the kind/model-aware Claude output gate
 	// before resolving additive plugins. Explicit registries remain caller-owned.
 	const memory = opts.tools === undefined && opts.chatId && opts.toolToggles?.[QUERY_SESSIONS_TOOL] !== false
@@ -365,7 +369,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 			tools: contributions ? [...builtinTools, ...contributions.tools, ...(questionLedger?.tools ?? []), ...problemTools] : builtinTools,
 			messages: opts.messages ?? [],
 		},
-		streamFn: guardEmptyLengthStream(engine.streamFn),
+		streamFn: guardEmptyLengthStream(engine.streamFn, dsml),
 		...(providerEvents ? { onProviderStreamEvent: providerEvents } : {}),
 		// Both policies share the SDK hook: preserve delivered-prose tracking
 		// and exact plugin occurrence binding rather than overwriting either.
@@ -382,8 +386,9 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 		// tool results attach, before turn_end) and `{ action: "end" }` still
 		// exits BEFORE the steering poll — the parked-marker stranding our
 		// Wave C registerLiveAgent-before-runPiTurn design depends on.
-		// undefined preserves normal scheduling (the old boolean false).
-		finishTurn: (turn) => (turn.toolResults.some(result => questionLedger?.isAcknowledgment(result) || (kind === "practice" && isPluginProblemPoseAcknowledgment(result))) || stopper(turn) ? { action: "end" } : undefined),
+		// undefined preserves normal scheduling (the old boolean false);
+		// a hidden DSML tool call continues once for its reminder.
+		finishTurn: (turn) => (turn.toolResults.some(result => questionLedger?.isAcknowledgment(result) || (kind === "practice" && isPluginProblemPoseAcknowledgment(result))) || stopper(turn) ? { action: "end" } : dsml.finishTurn()),
 		// Wave C (2026-09-26, owner correction same day): markers handed to a
 		// live run drain from pi's STEERING queue — the lesson loop is one
 		// continuous teach→quiz→teach run, so delivery must inject at turn
