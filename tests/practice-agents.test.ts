@@ -388,11 +388,15 @@ describe("practice prompt composition (own directory + the formatting appendix)"
 			assert.match(instructions, /shown to the learner as `Why:` after they answer/);
 			assert.match(instructions, /give the plain everyday physical picture first/);
 			assert.match(instructions, /never prefix option labels with letters or numbers \(`A\.`, `1\.`\)/);
+			assert.match(instructions, /Keep stems concise without narrative fluff or complex combinatorial \("I and II only"\) option encoding/);
+			assert.match(instructions, /clean 2×2 symmetric option matrix diagnoses both axes cleanly/);
+			assert.match(instructions, /request written reasoning \(`Why\?`\) selectively on confusable distinctions/);
 			assert.doesNotMatch(instructions, /50 is a genuine coin flip/);
 			assert.match(instructions, /50 is the resting default — treat it as ambiguous/);
 			assert.match(instructions, /follow up with a quick fresh-case check when the step is load-bearing/);
 			assert.match(instructions, /address the model, not his calibration/);
 		}
+		assert.doesNotMatch(composeInstructions("practice"), /clean 2×2 symmetric option matrix/, "shared question-tools bullet must not leak into practice");
 	});
 
 	it("the prober brackets the learner's edge without a rigid question sequence or forced miss", () => {
