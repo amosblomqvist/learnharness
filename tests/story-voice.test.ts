@@ -69,9 +69,7 @@ test("the voice starts when first needed, speaks in order, reports errors, resta
 	assert.equal(fs.existsSync(out("h")), false);
 	const order: string[] = [];
 	const speak = (n: string, first?: boolean) => voice.speak([n], out(n), undefined, first).then(() => order.push(n));
-	const asked = [speak("now"), speak("later")];
-	await delay(0);
-	await Promise.all([...asked, speak("again", true)]);
+	await Promise.all([speak("now"), speak("later"), speak("again", true)]);
 	assert.deepEqual(order, ["now", "again", "later"]);
 	voice.close();
 	await assert.rejects(voice.speak(["x"], out("i"), AbortSignal.abort()), /stopped/);
