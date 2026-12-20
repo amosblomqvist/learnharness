@@ -326,14 +326,14 @@ const EMPTY_TWICE_ERROR = "The model returned an empty response twice. Retry to 
  *
  * Owed only when the run starts from a successful built-in question answer
  * in the prober or teacher. Practice, plugin questions and the Claude Code
- * engine (which drops system messages, so the reminder could not reach it)
- * keep the normal stop. At most one continuation per answer: a second empty
+ * and Antigravity engines (which drop system messages, so the reminder could
+ * not reach them) keep the normal stop. At most one continuation per answer: a second empty
  * reaction becomes a failed turn with Retry; a second prose-only reaction
  * stands as teaching.
  */
 function answerReactionRecovery(kind: AgentKind, messages: readonly AgentMessage[], provider: string) {
 	const last = messages.at(-1);
-	if (kind === "practice" || provider === CLAUDE_CODE_PROVIDER || last?.role !== "toolResult" || last.isError ||
+	if (kind === "practice" || provider === CLAUDE_CODE_PROVIDER || provider === ANTIGRAVITY_PROVIDER || last?.role !== "toolResult" || last.isError ||
 		!(QUESTION_TOOLS as readonly string[]).includes(last.toolName) || !needsContinuation(messages as LhMessage[])) return undefined;
 	const afterPrediction = kind === "teacher" && answeredQuestionType(messages) === "predict";
 	let delivered = false;
