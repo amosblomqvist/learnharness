@@ -6,6 +6,7 @@ import {
 	type AgentBuildOptions,
 	type TeachingAgent,
 } from "../agent/teacher-agent.ts";
+import { storyToolHost, stories } from "./story-host.ts";
 import { piEngineForSpec, type PiEngine } from "../agent/models.ts";
 import {
 	connectionBackgroundAllowed as subscriptionBackgroundAllowed,
@@ -239,6 +240,11 @@ export async function handleChatInput(
 	sideContext: Pick<SideChatService, "snapshot"> = sideChats,
 ): Promise<Response> {
 	await reconcilePluginQuestionCompatibility(stores.chatStore, chatId);
+	// The script behind the story position is read here, never taken from the client.
+	if (input.type === "text" && input.story) {
+		const story = stories.contextFor(chatId, input.story);
+		input = { ...input, story };
+	}
 	const initialRecord = stores.chatStore.getChat(chatId);
 	if (!initialRecord) {
 		return Response.json({ error: "Unknown chat" }, { status: 404 });
@@ -776,6 +782,7 @@ export async function handleChatInput(
 		let pendingSideBudgetError: Error | undefined;
 		const agentOpts: AgentBuildOptions = {
 			exerciseBoard: true,
+			stories: storyToolHost(chatId),
 			pluginContributions,
 			engine,
 			callPurpose,

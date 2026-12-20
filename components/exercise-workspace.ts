@@ -1,8 +1,10 @@
 import { emptyStudio, updateStudio, validStudio, type Studio, type StudioAction } from "./experience-state";
 import { isExperienceDelivery } from "@/src/core";
 import { emptyLab, updateLab, type Lab, type LabAction } from "./simulation-state";
+import { onScreen, updateStory, validStory, type StoryAction, type StoryShelf } from "./story-state";
+import { fetchStory, postStoryOutcome } from "./story-client";
 import { isSimulationInput, isSimulationSnapshot, type ExerciseSnapshot } from "@/src/core";
-import { useEffect, useLayoutEffect, useReducer, useState } from "react";
+import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import {
 	isBoardInput,
 	isBoardSnapshot,
@@ -13,6 +15,8 @@ import {
 	type BoardScenario,
 	type BoardSnapshot,
 	type LhMessage,
+	type StoryPosition,
+	type StoryToolDetails,
 } from "@/src/core";
 
 export interface Workspace {
@@ -21,6 +25,11 @@ export interface Workspace {
 	studio?: Studio;
 	custom?: boolean;
 	simulating?: boolean;
+	/** The panel shows the latest story. */
+	storying?: boolean;
+	story?: StoryShelf;
+	/** The story panel opens at 60% of the window until the learner sizes it. */
+	storyWidth?: number;
 	attempts: BoardSnapshot[];
 	history: BoardSnapshot[];
 	proposal?: BoardInput;
@@ -33,6 +42,7 @@ export interface Workspace {
 export type BoardEvent =
 	| { type: "lab"; action: LabAction; id?: string }
 	| { type: "surface"; simulation: boolean; custom?: boolean }
+	| { type: "story"; action: StoryAction; id?: string }
 	| { type: "studio"; action: StudioAction; id?: string }
 	| { type: "start"; scenario: BoardScenario; mode: BoardMode }
 	| { type: "change"; graph: BoardGraph; coalesce?: boolean }
@@ -53,7 +63,7 @@ export function updateBoard(state: Workspace, event: BoardEvent, revision: strin
 	const stale = { ...state, proposal: undefined, notice: "The board changed. Ask the tutor for a fresh edit." };
 	switch (event.type) {
 		case "surface":
-			return { ...state, simulating: event.simulation, custom: event.custom, notice: undefined };
+			return { ...state, simulating: event.simulation, custom: event.custom, storying: false, notice: undefined };
 		case "studio": {
 			if (event.id && state.seen === event.id) return state;
 			const studio = updateStudio(state.studio ?? emptyStudio, event.action, revision);
@@ -66,6 +76,7 @@ export function updateBoard(state: Workspace, event: BoardEvent, revision: strin
 				notice: undefined,
 				open: activate || state.open,
 				simulating: activate ? false : state.simulating,
+				storying: activate ? false : state.storying,
 				custom: (activate || state.custom) && !!(studio.current || studio.pending),
 			};
 		}
@@ -82,18 +93,40 @@ export function updateBoard(state: Workspace, event: BoardEvent, revision: strin
 				notice: undefined,
 				open: activate || state.open,
 				custom: activate ? false : state.custom,
+				storying: activate ? false : state.storying,
 				simulating: (activate || state.simulating) && !!(lab.current || lab.pending),
 			};
 		}
-		case "toggle":
-			return { ...state, open: !state.open };
+		case "story": {
+			if (event.id && state.seen === event.id) return state;
+			const story = updateStory(state.story, event.action);
+			const { action } = event;
+			const opens = (action.type === "receive" && action.record.action === "open" && !action.record.outcome) || action.type === "play";
+			return {
+				...state,
+				story,
+				seen: event.id ?? state.seen,
+				notice: undefined,
+				open: opens || state.open,
+				storying: opens || state.storying,
+				simulating: opens ? false : state.simulating,
+				custom: opens ? false : state.custom,
+			};
+		}
+		case "toggle": {
+			// Leaving a story that is not over counts as closing it.
+			const closing = state.open && state.storying;
+			const story = closing ? updateStory(state.story, { type: "end", outcome: "closed" }) : state.story;
+			return { ...state, open: !state.open, story, storying: closing ? false : state.storying };
+		}
 		case "resize":
-			return { ...state, width: event.width };
+			return state.storying ? { ...state, storyWidth: event.width } : { ...state, width: event.width };
 		case "start":
 			return {
 				...state,
 				open: true,
 				simulating: false,
+				storying: false,
 				custom: false,
 				history: [],
 				attempts: preserveTest(state),
@@ -166,6 +199,11 @@ export function updateBoard(state: Workspace, event: BoardEvent, revision: strin
 	}
 }
 
+/** A story that is over doesn't come back by itself. */
+export function settleStory(saved: Workspace): Workspace {
+	return saved.storying && (!saved.story || saved.story.outcome) ? { ...saved, open: false, storying: false } : saved;
+}
+
 function restore(key: string): Workspace {
 	try {
 		const raw = localStorage.getItem(key);
@@ -187,10 +225,12 @@ function restore(key: string): Workspace {
 					saved.proposal.revision === saved.current.revision &&
 					validGraph(saved.current.scenario, saved.proposal.graph))) &&
 			(saved.notice === undefined || typeof saved.notice === "string") &&
+			(saved.story === undefined || validStory(saved.story)) &&
+			(saved.storyWidth === undefined || Number.isFinite(saved.storyWidth)) &&
 			typeof saved.open === "boolean" &&
 			Number.isFinite(saved.width)
 		)
-			return saved;
+			return settleStory(saved);
 	} catch {
 		/* Surface unavailable storage in the panel. */
 	}
@@ -221,11 +261,22 @@ export function useExerciseWorkspace(chatId: string, messages: readonly LhMessag
 	const result = messages.findLast(
 		(m) =>
 			m.role === "toolResult" &&
-			(m.toolName === "exercise_board" || m.toolName === "simulation" || m.toolName === "experience") &&
+			(m.toolName === "exercise_board" || m.toolName === "simulation" || m.toolName === "experience" || m.toolName === "story") &&
 			!m.isError,
 	);
 	useEffect(() => {
 		if (result?.role !== "toolResult" || state.seen === result.toolCallId) return;
+		if (result.toolName === "story") {
+			const { storyId } = (result.details ?? {}) as Partial<StoryToolDetails>;
+			if (typeof storyId !== "string" || fetching.current === result.toolCallId) return;
+			fetching.current = result.toolCallId;
+			void fetchStory(storyId).then(
+				(record) =>
+					record &&
+					dispatch({ event: { type: "story", action: { type: "receive", record }, id: result.toolCallId }, revision: crypto.randomUUID() }),
+			);
+			return;
+		}
 		if (result.toolName === "experience") {
 			if (isExperienceDelivery(result.details))
 				dispatch({
@@ -245,6 +296,29 @@ export function useExerciseWorkspace(chatId: string, messages: readonly LhMessag
 		if (!isBoardInput(result.details)) return;
 		dispatch({ event: { type: "receive", input: result.details, id: result.toolCallId }, revision: crypto.randomUUID() });
 	}, [result, state.seen]);
+
+	// The tutor is told how the learner left a story, once.
+	const fetching = useRef<string | undefined>(undefined);
+	const telling = useRef<string | undefined>(undefined);
+	useEffect(() => {
+		const { story } = state;
+		if (!story?.outcome || story.posted || telling.current === story.id) return;
+		telling.current = story.id;
+		void postStoryOutcome(story.id, story.outcome, story.scene).then((ok) => {
+			if (ok) dispatch({ event: { type: "story", action: { type: "posted", id: story.id } }, revision: crypto.randomUUID() });
+			// Not saved: the next change in the panel tries again.
+			else telling.current = undefined;
+		});
+	}, [state]);
+	// The open story registers how to pause itself.
+	const storyControl = useRef<{ pause(): void } | undefined>(undefined);
+	/** A message sent while a story is open and not over pauses it, and tells the tutor where the learner is. */
+	function forStory(): StoryPosition | undefined {
+		const story = onScreen(state.story, state.open && !!state.storying);
+		if (!story) return;
+		storyControl.current?.pause();
+		return { id: story.id, scene: story.scene };
+	}
 
 	const selected = state.current?.scenario.graph.nodes.find((n) => n.id === selection)?.id;
 	function forChat(requestHelp: boolean): ExerciseSnapshot | undefined {
@@ -276,6 +350,6 @@ export function useExerciseWorkspace(chatId: string, messages: readonly LhMessag
 		}
 		return snapshot;
 	}
-	return { chatId, state, act, forChat, selected, select, full, setFull, failed };
+	return { chatId, state, act, forChat, forStory, storyControl, selected, select, full, setFull, failed };
 }
 export type ExerciseWorkspace = ReturnType<typeof useExerciseWorkspace>;

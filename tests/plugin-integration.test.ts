@@ -93,7 +93,15 @@ const catalog: ModelCatalogResponse = {
 	],
 	providers: [{ id: pin.provider, envVar: "", keyPresent: true }],
 	defaults: { model: pin, thinkingLevel: "off" },
-	rolePins: { researcher: null, demoBuilder: null, visualMaker: null, extractor: null, auditor: null, sideQuestion: null },
+	rolePins: {
+		researcher: null,
+		demoBuilder: null,
+		visualMaker: null,
+		extractor: null,
+		auditor: null,
+		sideQuestion: null,
+		storyWriter: null,
+	},
 	slots: { strong: { model: pin }, cheap: null, vision: null },
 };
 const usage = {

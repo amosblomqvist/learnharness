@@ -490,6 +490,8 @@ function projectMarker(marker: LhMarkerMessage, out: LhViewMessage[]): void {
 			});
 			return;
 		}
+		case "story-outcome":
+			return; // a quiet note for the tutor; the learner sees the tutor's reply
 		case "subagent-abort": {
 			const meta = marker.details as SubagentResultMeta & { aborted: true };
 			out.push({

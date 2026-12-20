@@ -117,6 +117,25 @@ Two Chromium-only renderer features have stand-ins:
 The SPA detects the native shell by its user agent (`LearnHarnessNative`), next
 to `Electron` (`components/sidebar.tsx`), so the desktop chrome CSS applies.
 
+## Story voice
+
+`Contents/Resources/server/voice/` holds the program that speaks stories: `lh-voice`
+(`native/voice/lh-voice.cpp`, one small C++ file), the speech engine and word-timing
+libraries from [pocket-reader](https://github.com/sargon17/pocket-reader) (pinned commit),
+and `licenses/` (about 41 MB). It holds no models. The app downloads those (five speech
+models, `michael.kv`, the word-timing model) into the data folder, and the server starts
+`lh-voice --models <that folder>`. Protocol: one JSON line in, one out (`MISSION.md`).
+
+`node scripts/build-story-voice.mjs` makes the folder in `.cache/story-voice`. The first run
+builds the engine and aligner from source (about 4 minutes); later runs are instant until
+the script, `lh-voice.cpp` or the pinned commit changes. `npm run native:mac` runs it, copies
+the folder into the app, signs each file, and checks that the signed program runs. On
+Linux the same script builds a CPU copy for development.
+
+The main window's web view may play sound without a click
+(`mediaTypesRequiringUserActionForPlayback = None`): the tutor starts stories. The
+sign-in window is unchanged.
+
 ## Differences from the Electron shell
 
 - **Updates are not wired.** `getUpdateState()` reports `disabled`, so

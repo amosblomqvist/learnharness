@@ -67,7 +67,15 @@ import {
 	type SteerMessage,
 } from "../core/contracts.ts";
 import type { TurnInput, UserSteerInput } from "../core/input-events.ts";
-import { hasUnresolvedQuestion, endsInDismissal, endsInQuestionRecovery, newUserSteer, type LhMessage } from "../core/native-messages.ts";
+import type { StoryContext } from "../core/story.ts";
+import {
+	hasUnresolvedQuestion,
+	endsInDismissal,
+	endsInQuestionRecovery,
+	endsInStartedStory,
+	newUserSteer,
+	type LhMessage,
+} from "../core/native-messages.ts";
 import { prepareSubmissionImages, submissionImagePolicyKey } from "./submission-images.ts";
 import { fireJobAbort, isJobLive } from "../agent/subagents/aborts.ts";
 import { stores, effectiveSettings } from "./stores.ts";
@@ -75,6 +83,13 @@ import { resolveConversationSpec } from "../core/settings-resolution.ts";
 import { connectionBackgroundAllowed, isSubscriptionProvider, onSubscriptionChange } from "../agent/subscription-connections.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 import type { Agent } from "@earendil-works/pi-agent-core";
+
+/** The script behind a story position a learner message carries (wired by the story service). */
+export type StoryContextFor = (chatId: string, position: { id: string; scene: number }) => StoryContext | undefined;
+export function setStoryContext(resolve: StoryContextFor): void {
+	state().storyContext = resolve;
+}
+export const storyContextFor: StoryContextFor = (chatId, position) => state().storyContext?.(chatId, position);
 
 /** Fires one server-side teacher turn: (chatId, input) → HTTP-ish status.
  *  Wave C: the input is the IDLE WAKE — every queued marker as the turn's
@@ -112,6 +127,8 @@ interface WakeState {
 	turnRunner?: TurnRunner;
 	respawn?: JobRespawn;
 	recoverPlugin?: PluginJobRecovery;
+	stories?: StorySteers;
+	storyContext?: StoryContextFor;
 	/** chatId → steers awaiting delivery, in arrival order. The single
 	 *  delivery registry (Wave C: the agent's own follow-up queue is a
 	 *  per-run VEHICLE, not the registry — settlement reconciles here). */
@@ -183,11 +200,23 @@ function delay(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** The job a steer belongs to, if it is a job steer (result/abort);
- *  probe-handoff steers have no job — null. */
+/** Steers of finished stories: the story service owns what is owed (pending notes survive a restart). */
+export interface StorySteers {
+	pending(chatId: string): SteerMessage[];
+	/** The chats that are owed a note. */
+	owed(): Set<string>;
+	delivered(steer: SteerMessage): void;
+}
+export function setStorySteers(source: StorySteers): void {
+	state().stories = source;
+}
+
+/** The job a steer belongs to, if it is a job steer (result/abort) — a story's note counts as one,
+ *  with the same retry-until-delivered rules; probe-handoff steers have no job — null. */
 function jobIdOf(steer: SteerMessage): string | null {
-	const details = steer.details as { jobId?: string } | undefined;
-	return typeof details?.jobId === "string" ? details.jobId : null;
+	const details = steer.details as { jobId?: string; storyId?: string } | undefined;
+	if (typeof details?.jobId === "string") return details.jobId;
+	return typeof details?.storyId === "string" ? details.storyId : null;
 }
 
 /** Call only after canonical conversation persistence. Streaming visibility
@@ -225,6 +254,7 @@ export function discardChatDeliveries(chatId: string): void {
 
 /** Finalize a delivered steer's job bookkeeping — job steers only. */
 function finalizeSteer(steer: SteerMessage): void {
+	if (steer.customType === "story-outcome") return state().stories?.delivered(steer);
 	const jobId = jobIdOf(steer);
 	if (jobId) finalizeJob(jobId);
 }
@@ -338,13 +368,14 @@ export async function prepareAndSteerChat(chatId: string, input: UserSteerInput)
 	const policy = submissionImagePolicyKey({ model });
 	const { text, id } = input;
 	const images = await prepareSubmissionImages(input.images, { model });
+	const story = input.story ? storyContextFor(chatId, input.story) : undefined;
 	const currentSession = stores.chatStore.getChat(chatId);
 	if (!currentSession || currentSession.createdAt !== session.createdAt || currentSession.kind !== session.kind) return "stale";
 	const current = state().liveAgents.get(chatId);
 	if (!current) return "settled";
 	if (current !== agent || current.state.model !== model || submissionImagePolicyKey({ model }) !== policy) return "stale";
 	// No await may separate the identity/policy check from this registry handoff.
-	return steerLiveChat(chatId, newUserSteer(text, id, images, input.board)) ? "accepted" : "settled";
+	return steerLiveChat(chatId, newUserSteer(text, id, images, input.board, story)) ? "accepted" : "settled";
 }
 
 /** Synchronous live handoff. The registry copy preserves the existing
@@ -489,6 +520,7 @@ export function abortJob(jobId: string): AbortOutcome {
 }
 
 function chatIdOf(steer: SteerMessage): string {
+	if (steer.customType === "story-outcome") return (steer.details as { chatId: string }).chatId;
 	// The probe handoff carries its chat directly in the marker details (the
 	// job record would say it too, but the details are the cheap path).
 	if (steer.customType === "probe-handoff") {
@@ -610,7 +642,9 @@ async function pump(chatId: string): Promise<void> {
 			// derived from the tail, so any user message un-holds by construction.
 			// An interrupted question-recovery request also waits for explicit
 			// input; a queued job must not restart its replacement turn.
-			if (endsInDismissal(fresh.messages) || endsInQuestionRecovery(fresh.messages) || !automaticFollowUpAllowed(chatId)) {
+			// A story the learner watches holds everything but its own outcome.
+			const watching = endsInStartedStory(fresh.messages) && !fire.some((entry) => entry.steer.customType === "story-outcome");
+			if (watching || endsInDismissal(fresh.messages) || endsInQuestionRecovery(fresh.messages) || !automaticFollowUpAllowed(chatId)) {
 				parked = true;
 				return;
 			}
@@ -734,6 +768,10 @@ function restorePendingDeliveries(chatId: string): void {
 	const record = stores.chatStore.getChat(chatId);
 	if (!record) return;
 	noteSteersDurable(chatId, record.messages);
+	for (const steer of state().stories?.pending(chatId) ?? []) {
+		if (steerDelivered(record.messages, steer.id)) finalizeSteer(steer);
+		else queueSteer(chatId, steer);
+	}
 	for (const stored of stores.jobStore.listJobs(chatId)) {
 		const live = isJobLive(stored.id);
 		// Plugin result preparation persists an honest generic fallback before
@@ -806,7 +844,12 @@ export function recoverStaleJobs(): void {
 	if (now - s.lastSweepAt < SWEEP_THROTTLE_MS) return;
 	s.lastSweepAt = now;
 	try {
+		const owed = s.stories?.owed();
 		for (const chat of stores.chatStore.listChats()) {
+			if (owed?.has(chat.id) && !isTurnRunning(chat.id)) {
+				restorePendingDeliveries(chat.id);
+				void pump(chat.id);
+			}
 			for (const job of stores.jobStore.listJobs(chat.id)) {
 				if (isJobLive(job.id)) continue; // never re-run beside live computation
 				if (!stores.chatStore.getChat(job.chatId)) continue;

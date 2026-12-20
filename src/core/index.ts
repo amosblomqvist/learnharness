@@ -130,3 +130,4 @@ export * from "./plugin-agents.ts";
 export * from "./exercise-board.ts";
 export * from "./simulation.ts";
 export * from "./experience.ts";
+export * from "./story.ts";

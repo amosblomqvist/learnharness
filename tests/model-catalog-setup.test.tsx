@@ -58,7 +58,15 @@ function catalog(connected = true): ModelCatalogResponse {
 	return {
 		models: connected ? [a, b] : [],
 		defaults: null,
-		rolePins: { researcher: null, demoBuilder: null, visualMaker: null, extractor: null, auditor: null, sideQuestion: null },
+		rolePins: {
+			researcher: null,
+			demoBuilder: null,
+			visualMaker: null,
+			extractor: null,
+			auditor: null,
+			sideQuestion: null,
+			storyWriter: null,
+		},
 		slots: {
 			strong: { model: { provider: a.provider, id: a.id }, thinkingLevel: "low" },
 			cheap: { model: { provider: a.provider, id: a.id }, thinkingLevel: "high" },

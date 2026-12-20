@@ -81,7 +81,15 @@ function nativeCatalogFor(model: { provider: string; id: string }): ModelCatalog
 		],
 		providers: [{ id: model.provider, envVar: "FIXTURE_KEY", keyPresent: true }],
 		defaults: { model },
-		rolePins: { researcher: null, demoBuilder: null, visualMaker: null, extractor: null, auditor: null, sideQuestion: null },
+		rolePins: {
+			researcher: null,
+			demoBuilder: null,
+			visualMaker: null,
+			extractor: null,
+			auditor: null,
+			sideQuestion: null,
+			storyWriter: null,
+		},
 		slots: { strong: null, cheap: null, vision: null },
 	};
 }

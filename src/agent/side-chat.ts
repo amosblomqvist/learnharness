@@ -92,6 +92,8 @@ export async function streamSideAnswer(opts: {
 	/** Existing opt-in diagnostic identity, NOT a reusable provider session. */
 	chatId?: string;
 	runId?: string;
+	/** Who is asking: the same tool-less call also serves the story writer. */
+	role?: "sideQuestion" | "storyWriter";
 }): Promise<SideAnswerResult> {
 	const now = Date.now();
 	const messages: Message[] = opts.turns.map((turn) =>
@@ -117,8 +119,8 @@ export async function streamSideAnswer(opts: {
 	);
 	let text = "";
 	let failure: unknown;
-	const capture = createBackgroundCapture({ role: "sideQuestion", runId: opts.runId ?? randomUUID(), sourceId: opts.chatId });
-	const providerEvents = opts.chatId ? providerEventObserver(opts.chatId, "sideQuestion") : undefined;
+	const capture = createBackgroundCapture({ role: opts.role ?? "sideQuestion", runId: opts.runId ?? randomUUID(), sourceId: opts.chatId });
+	const providerEvents = opts.chatId ? providerEventObserver(opts.chatId, opts.role ?? "sideQuestion") : undefined;
 	// OpenCode Go rejects requests without `x-opencode-session`; pi-ai derives
 	// it from this option. Claude Code treats it as a live process to resume,
 	// which a side question must never do.

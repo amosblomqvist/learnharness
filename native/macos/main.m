@@ -477,6 +477,8 @@ static BOOL LHIsLoopback(NSURL *url) {
   WKWebViewConfiguration *config = [[WKWebViewConfiguration alloc] init];
   config.applicationNameForUserAgent = @"LearnHarnessNative/1";
   config.preferences.elementFullscreenEnabled = YES;
+  // Stories play sound the learner did not start with a click (the tutor opens them).
+  config.mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeNone;
   WKUserContentController *ucc = config.userContentController;
   [ucc addUserScript:[[WKUserScript alloc] initWithSource:[self bridgeScript]
                                             injectionTime:WKUserScriptInjectionTimeAtDocumentStart

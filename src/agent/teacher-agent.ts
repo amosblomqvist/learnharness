@@ -26,6 +26,7 @@ import type { PluginToolContext } from "../core/plugins.ts";
 import { experienceTools } from "./tools/experience.ts";
 import { simulationTool } from "./tools/simulation.ts";
 import { exerciseBoardTool, boardInstructions } from "./tools/exercise-board.ts";
+import { storyInstructions, storyTool, type StoryHost } from "./tools/story.ts";
 import { toLlmMessages, nativeInputCause, PRACTICE_PROBLEM_TOOL } from "../core/native-messages.ts";
 import type { SubscriptionRequestCycle } from "./subscription-request-cycle.ts";
 import { usageWasAdmitted } from "./subscription-request-cycle.ts";
@@ -79,6 +80,7 @@ export const CONVERSATION_TOOL_NAMES = Object.freeze([
 	simulationTool.name,
 	"experience_preview",
 	"experience",
+	"story",
 ] as const);
 
 // P2 (2026-09-19): segment discovery + override resolution live in ONE
@@ -130,6 +132,8 @@ export type StepUsageCollector = (usage: Usage) => void;
 export interface AgentBuildOptions {
 	/** The interactive main chat can display and respond to exercise boards. */
 	exerciseBoard?: boolean;
+	/** Stories: present where the build has the voice program. Not in practice sessions. */
+	stories?: StoryHost;
 	/** Model + stream function — tests inject a scripted faux engine. */
 	engine?: PiEngine;
 	callPurpose?: { background: boolean };
@@ -214,14 +218,23 @@ function makeQuestionStopper(kind: AgentKind) {
 	}): boolean => {
 		const questionCalled = new Set<string>();
 		const probeDoneCalled = new Set<string>();
+		const storyCalled = new Set<string>();
 		for (const c of context.message.content) {
 			if (c.type !== "toolCall" || c.name === undefined || c.id === undefined) continue;
 			if ((QUESTION_TOOLS as readonly string[]).includes(c.name) || (kind === "practice" && c.name === PRACTICE_PROBLEM_TOOL)) {
 				questionCalled.add(c.id);
+			} else if (c.name === "story") {
+				storyCalled.add(c.id);
 			} else if (kind === "prober" && c.name === "probe_done") {
 				probeDoneCalled.add(c.id);
 			}
 		}
+		// A story that started ends the turn: the learner watches, and the tutor is woken after.
+		const storyStarted = [...storyCalled].some((id) => {
+			const result = context.toolResults.find((r) => r.toolCallId === id);
+			return result !== undefined && !result.isError && typeof (result.details as { storyId?: unknown } | null)?.storyId === "string";
+		});
+		if (storyStarted) return true;
 		if (questionCalled.size === 0 && probeDoneCalled.size === 0) return false;
 		const resultsById = new Map(context.toolResults.map((result) => [result.toolCallId, result]));
 		const allQuestionsClean =
@@ -344,8 +357,10 @@ function baseAgentOptions(
 	// Bind native read and preserve the kind/model-aware Claude output gate
 	// before resolving additive plugins. Explicit registries remain caller-owned.
 	const boards = opts.exerciseBoard && opts.chatId && opts.tools === undefined;
+	const stories = boards && kind !== "practice" && opts.stories;
 	const builtinTools = [
 		...(boards ? [exerciseBoardTool, simulationTool, ...experienceTools()] : []),
+		...(stories ? [storyTool(stories)] : []),
 		...tools.map((tool) =>
 			tool.name === "read" && tool.execute === readTool.execute
 				? { ...tool, execute: createReadTool(engine.model).execute as AgentTool<any>["execute"] }
@@ -369,7 +384,12 @@ function baseAgentOptions(
 			? pluginProblemTools(contributions?.problemTypes ?? [], opts.chatId, practice.gate, practice.graphNodes)
 			: [];
 	// Never replace the builtin prompt or tools, or mutate an already-running Agent.
-	const systemPrompt = [builtinPrompt, ...(boards ? [boardInstructions] : []), ...(contributions?.instructions ?? [])].join("\n\n---\n\n");
+	const systemPrompt = [
+		builtinPrompt,
+		...(boards ? [boardInstructions] : []),
+		...(stories ? [storyInstructions(stories.ready(), kind === "teacher")] : []),
+		...(contributions?.instructions ?? []),
+	].join("\n\n---\n\n");
 	// Debug recorder (owner, 2026-10-04): raw provider events when
 	// LH_PROVIDER_EVENTS=1 and the caller handed a chatId; undefined is
 	// the normal no-observer path (tests, env-off).

@@ -46,6 +46,7 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 - [question-core](question-core.md)
 - [settings](settings.md)
 - [simulation](simulation.md)
+- [story](story.md)
 - [view](view.md)
 
 ## Public types
@@ -259,6 +260,8 @@ These are reachable through public data, event, inheritance or helper-type relat
 - [ModelSlotName](settings.md#modelslotname) — `settings`
 - [SimulationSnapshot](simulation.md#simulationsnapshot) — `simulation`
 - [snapshot](simulation.md#snapshot) — `simulation`
+- [StoryContext](story.md#storycontext) — `story`
+- [StoryPosition](story.md#storyposition) — `story`
 - [LhViewMessage](view.md#lhviewmessage) — `view`
 - [LhViewPart](view.md#lhviewpart) — `view`
 
@@ -266,4 +269,4 @@ These are reachable through public data, event, inheritance or helper-type relat
 
 Standard JavaScript/DOM types (`Promise`, `AbortSignal`, `File`, `HTMLElement`, and utility types) use their standard contracts. Pi model/messages/tools and TypeBox schemas use the exact peer versions declared by the bundled SDK's `package.json`. Supply those peers when typechecking; they are development types, not permission to import private LearnHarness runtime modules.
 
-Coverage: **140 public types**, **64 supporting declarations**, **898 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.
+Coverage: **140 public types**, **66 supporting declarations**, **902 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.

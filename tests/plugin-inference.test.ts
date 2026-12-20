@@ -66,7 +66,15 @@ function listing(model: PluginModelSpec = spec): ModelCatalogResponse {
 		],
 		providers: [{ id: model.provider, envVar: "FIXTURE_KEY", keyPresent: true }],
 		defaults: { model },
-		rolePins: { researcher: { model }, demoBuilder: null, visualMaker: null, extractor: null, auditor: null, sideQuestion: null },
+		rolePins: {
+			researcher: { model },
+			demoBuilder: null,
+			visualMaker: null,
+			extractor: null,
+			auditor: null,
+			sideQuestion: null,
+			storyWriter: null,
+		},
 		slots: { strong: { model }, cheap: null, vision: null },
 	};
 }

@@ -34,6 +34,8 @@ export const PATHS = {
 	/** Debug artifacts (env-gated): data/debug/provider-events/<chatId>.jsonl
 	 * raw provider stream recordings (src/agent/provider-events.ts). */
 	debug: path.join(/* turbopackIgnore: true */ DATA_ROOT, "debug"),
+	/** Stories, one folder each, and the downloaded word-timing model. */
+	stories: path.join(/* turbopackIgnore: true */ DATA_ROOT, "stories"),
 } as const;
 
 // ─── Models ────────────────────────────────────────────────────────────────
@@ -58,7 +60,8 @@ export type ModelRole =
 	| "pdfReader"
 	| "extractor"
 	| "auditor"
-	| "sideQuestion";
+	| "sideQuestion"
+	| "storyWriter";
 
 /**
  * The LIVE graph store (src/store/graph.ts) — owned by the app's extraction

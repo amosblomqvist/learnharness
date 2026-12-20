@@ -5,6 +5,7 @@ import "@fontsource-variable/source-sans-3/wght.css";
 import "katex/dist/katex.min.css";
 import "./globals.css";
 import "../components/exercise-board.css";
+import "../components/story-panel.css";
 import "./provider-icons.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";

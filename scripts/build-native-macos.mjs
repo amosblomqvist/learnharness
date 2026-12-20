@@ -23,6 +23,8 @@
  *                                 web client, prompts, core plugins, the plugin
  *                                 authoring kit, the plugin loader sidecar and
  *                                 pdfjs's standard fonts. No code, no node_modules.
+ *   Contents/Resources/server/voice/  the story voice (scripts/build-story-voice.mjs):
+ *                                 lh-voice and its libraries (no models: the app downloads them)
  *
  * AOT (default): `bun compile`, Bun's experimental ahead-of-time compiler. It
  * exists only in canary builds, so the build pins one canary from npm (immutable
@@ -33,7 +35,7 @@
  * Needs: Xcode command line tools (clang, codesign), network access the first
  * time (Bun is cached in .cache/native-bun and checked by SHA-256).
  */
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -140,6 +142,18 @@ if (aot && !execFileSync(bun, ["build", "--help"], { encoding: "utf8" }).include
 	process.exit(1);
 }
 
+// 2b) The story voice folder (engine, models, lh-voice). The first build downloads and exports
+// engine and aligner from source, which takes a while; later builds find it up to date. No voice
+// program, no build: a half app would only fail when a learner asks for a story.
+step("making the story voice (scripts/build-story-voice.mjs)");
+const voiceDir = path.join(root, ".cache", "story-voice");
+try {
+	run(process.execPath, ["scripts/build-story-voice.mjs"]);
+} catch (error) {
+	console.error(`[native:mac] the story voice could not be built (${error.message}); fix it, or run: node scripts/build-story-voice.mjs`);
+	process.exit(1);
+}
+
 // 3) The bundle.
 step("assembling dist-native/LearnHarness.app");
 fs.rmSync(app, { recursive: true, force: true });
@@ -231,6 +245,13 @@ fs.cpSync(path.join(root, "node_modules", "pdfjs-dist", "standard_fonts"), path.
 	recursive: true,
 });
 
+step("copying the story voice");
+const voiceApp = path.join(serverDir, "voice");
+fs.cpSync(voiceDir, voiceApp, { recursive: true, verbatimSymlinks: true });
+// Each Mach-O file is signed by itself: the app's --deep pass below does not look in Resources.
+for (const f of fs.readdirSync(voiceApp).filter((n) => n === "lh-voice" || n.endsWith(".dylib")))
+	if (!fs.lstatSync(path.join(voiceApp, f)).isSymbolicLink()) run("codesign", ["--force", "--sign", "-", path.join(voiceApp, f)]);
+
 // The executable checks its own workers, N-API addons and pdfjs (native/bun/selftest.mjs).
 step("self-test of lh-server");
 const selftestData = fs.mkdtempSync(path.join(os.tmpdir(), "lh-selftest-"));
@@ -252,6 +273,26 @@ try {
 // 4) Ad-hoc signature (local builds; Developer ID signing is not wired yet).
 step("signing (ad hoc)");
 run("codesign", ["--force", "--deep", "--sign", "-", app]);
+
+// The signed app's voice program must load its libraries. Without models it exits with a usage or
+// "models missing" message; a missing library says so differently ("cannot load").
+step("checking the story voice in the signed app");
+{
+	const probe = spawnSync(path.join(voiceApp, "lh-voice"), ["--models", path.join(os.tmpdir(), "lh-no-models")], {
+		input: "",
+		encoding: "utf8",
+		timeout: 60_000,
+	});
+	if (
+		probe.status !== 1 ||
+		/cannot load|Library not loaded|killed|signal/i.test(probe.stderr + (probe.signal ?? "")) ||
+		!/models missing/.test(probe.stderr)
+	)
+		throw new Error(
+			`lh-voice does not run in the app (status ${probe.status}, ${probe.signal ?? "no signal"}): ${probe.stderr.slice(0, 300)}`,
+		);
+}
+run("codesign", ["--verify", "--deep", "--strict", app]);
 
 const electronNamed = execFileSync("find", [app, "-iname", "*electron*"], { encoding: "utf8" }).trim();
 if (electronNamed) throw new Error(`the bundle holds Electron-named files:\n${electronNamed}`);
