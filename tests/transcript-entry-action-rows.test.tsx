@@ -8,7 +8,8 @@ import { Chat } from "../components/chat.tsx";
 import { SessionModel } from "../components/session-core.ts";
 import { transcriptEntryIdentity } from "../components/transcript-entry-identity.ts";
 import { readTranscriptEntryText } from "../components/transcript-entry-text.ts";
-import { newCompactionMarker } from "../src/core/compaction.ts";
+import { compactionCutIndex, KEEP_RECENT_TOKENS, newCompactionMarker } from "../src/core/compaction.ts";
+import { buildSubagentSteer } from "../src/core/contracts/jobs.ts";
 import { projectView } from "../src/core/view.ts";
 import type { ToolCall } from "@earendil-works/pi-ai";
 import type { LhMessage } from "../src/core/native-messages.ts";
@@ -152,6 +153,28 @@ test("a compaction cut at an adopted assistant gets its own React group key", ()
 	assert.deepEqual(projected.map(view => view.role), ["user", "user", "assistant", "user"]);
 	assert.equal(new Set(projected.map(view => view.group)).size, projected.length, "the cut must not claim the assistant's group key");
 	assert.deepEqual(projected[2], pending, "the assistant retains its original mount");
+});
+
+test("a playable demo at the real compaction cut keeps its own live-to-saved group key", () => {
+	const demo = buildSubagentSteer({ kind: "demo", id: "demo", toolCallId: "make-demo" }, {
+		title: "Example demo", html: "<!doctype html><p>Example</p>", tested: true,
+	});
+	// The tail is just under the production keep budget; the model-visible
+	// demo return crosses it and is a valid cut candidate in its own right.
+	const reply = assistant("reply", [text("word".repeat(KEEP_RECENT_TOKENS - 1))]);
+	const history = [mountLearner, demo, reply];
+	const cutIndex = compactionCutIndex(history);
+	assert.equal(history[cutIndex]?.id, demo.id);
+	const cut = newCompactionMarker("Summary", { firstKeptMessageId: history[cutIndex]!.id, tokensBefore: 150_001, at: "fixture" });
+	const model = new SessionModel({ chatId: "one", initialMessages: [mountLearner] });
+	model.applyWireEvent({ type: "message_start", message: demo });
+	const live = projectedMounts(model).at(-1)!;
+	assert.equal(live.group, JSON.stringify(["demo", demo.id]));
+	model.setMessages([...history, cut]);
+	const projected = projectedMounts(model);
+	assert.deepEqual(projected.map(view => view.role), ["user", "user", "user", "assistant", "user"]);
+	assert.equal(new Set(projected.map(view => view.group)).size, projected.length, "the cut must not claim the demo's React key");
+	assert.deepEqual(projected[2], live, "a real demo keeps its mount across stream and record");
 });
 
 test("a same-ID rewritten prefix cannot adopt a new live mount", () => {
