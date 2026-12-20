@@ -137,6 +137,8 @@ test('card-writing and source instructions enforce anti-mirror, anti-fragmentati
     /Curate with an uncompromising high bar/i,
     /tired-learner test/i,
     /verifiable in three seconds/i,
+    /numbered outline, sequence, or 3\+ distinct sub-items/i,
+    /multi-line list \(`1\. \.\.\.` or `- \.\.\.`, with any short lead-in on its own line above\) instead of a single inline paragraph/i,
   ]) assert.match(prompts.cardWriting, rule);
 
   for (const rule of [
