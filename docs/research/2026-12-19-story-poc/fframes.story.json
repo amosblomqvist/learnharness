@@ -1,0 +1,1299 @@
+{
+ "title": "How a story streams while it is being made",
+ "about": "How the live story engine streams a story while still creating it, and how it compares with AI video generation, fframes, Remotion and Manim.",
+ "scenes": [
+  {
+   "title": "A film made by code",
+   "say": "Here is a film of 8 minutes 52 seconds, and {code}code drew all of it. That is useful: change the data, run it again, and you get a new {film}film. You can review it and version it like any other source.",
+   "parts": [
+    {
+     "id": "f",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "code",
+       "text": "Your code",
+       "icon": "code"
+      },
+      {
+       "id": "browser",
+       "text": "Browser",
+       "icon": "web"
+      },
+      {
+       "id": "enc",
+       "text": "Encoder",
+       "icon": "gear"
+      },
+      {
+       "id": "mp4",
+       "text": "MP4 file",
+       "icon": "page"
+      }
+     ],
+     "links": [
+      [
+       "code",
+       "browser"
+      ],
+      [
+       "browser",
+       "enc"
+      ],
+      [
+       "enc",
+       "mp4"
+      ]
+     ]
+    },
+    {
+     "id": "s",
+     "kind": "steps",
+     "items": [
+      "Calculate styles and layout",
+      "Draw the page",
+      "Take a screenshot",
+      "Send a JPEG to the encoder"
+     ]
+    }
+   ],
+   "hidden": [
+    "f.browser",
+    "f.enc",
+    "s"
+   ],
+   "moves": [
+    [
+     "code",
+     "focus",
+     "f.code"
+    ],
+    [
+     "film",
+     "focus",
+     "f.mp4"
+    ]
+   ]
+  },
+  {
+   "title": "The usual way",
+   "say": "Most tools get there through a {browser}browser. Your code describes a web page for one moment of the film. A browser without a window draws that page, and an {enc}encoder packs the pictures into a video.",
+   "moves": [
+    [
+     "browser",
+     "show",
+     "f.browser"
+    ],
+    [
+     "browser",
+     "send",
+     "f.code",
+     "f.browser",
+     "one frame"
+    ],
+    [
+     "enc",
+     "show",
+     "f.enc"
+    ],
+    [
+     "enc",
+     "send",
+     "f.browser",
+     "f.enc",
+     "picture"
+    ],
+    [
+     "enc",
+     "send",
+     "f.enc",
+     "f.mp4",
+     "video"
+    ]
+   ]
+  },
+  {
+   "title": "What one frame costs",
+   "say": "Look at the work behind each picture. The browser calculates {style}styles and layout. It {draw}draws the page. It takes a {shot}screenshot. Then a {jpeg}JPEG travels from one program to another, and the encoder has to unpack it.",
+   "moves": [
+    [
+     "style",
+     "show",
+     "s.i0"
+    ],
+    [
+     "draw",
+     "show",
+     "s.i1"
+    ],
+    [
+     "shot",
+     "show",
+     "s.i2"
+    ],
+    [
+     "jpeg",
+     "show",
+     "s.i3"
+    ],
+    [
+     "jpeg",
+     "send",
+     "f.browser",
+     "f.enc",
+     "JPEG"
+    ]
+   ]
+  },
+  {
+   "title": "Where it hurts",
+   "say": "That is comfortable, because you get all of the web. The price is paid again for {every}every frame. Our old export ran eight browsers side by side to keep up. Only {one}one of these steps makes the drawing. The rest is the cost of using a browser as a camera.",
+   "moves": [
+    [
+     "every",
+     "fail",
+     "f.browser"
+    ],
+    [
+     "one",
+     "focus",
+     "s.i1"
+    ]
+   ]
+  },
+  {
+   "title": "Meet fframes",
+   "say": "What if no browser were involved? That is fframes, an open source Rust library by Dmitriy Kovalenko, under the MIT licence. There is no timeline editor either. Your video is a {type}type that implements a trait called Video.",
+   "parts": [
+    {
+     "id": "c",
+     "kind": "code",
+     "lines": [
+      "impl Video for Hello {",
+      "  // size, frame rate, duration",
+      "  fn render_frame(&self, frame: Frame)",
+      "      -> Svgr {",
+      "    svgr!(<svg>",
+      "      <text opacity={o}>\"Hello\"</text>",
+      "    </svg>)",
+      "  } }"
+     ]
+    }
+   ],
+   "hidden": [
+    "c"
+   ],
+   "moves": [
+    [
+     "type",
+     "show",
+     "c.l0"
+    ]
+   ]
+  },
+  {
+   "title": "One function",
+   "say": "The trait asks for a few {facts}facts: the size, the frame rate and the duration. Beyond those, it has one function, {fn}render_frame. It receives a frame number and returns a {svg}drawing.",
+   "moves": [
+    [
+     "facts",
+     "show",
+     "c.l1"
+    ],
+    [
+     "fn",
+     "show",
+     "c.l2"
+    ],
+    [
+     "svg",
+     "show",
+     "c.l3"
+    ]
+   ]
+  },
+  {
+   "title": "The drawing is SVG",
+   "say": "That drawing is an SVG: text that describes shapes, words and colours. The {macro}macro svgr! lets you write it like HTML inside Rust, and the compiler checks it. Here the {o}opacity o is worked out from the frame number, so Hello can fade in.",
+   "moves": [
+    [
+     "macro",
+     "show",
+     "c.l4"
+    ],
+    [
+     "macro",
+     "show",
+     "c.l5"
+    ],
+    [
+     "macro",
+     "show",
+     "c.l6"
+    ],
+    [
+     "macro",
+     "show",
+     "c.l7"
+    ],
+    [
+     "o",
+     "focus",
+     "c.l5"
+    ]
+   ]
+  },
+  {
+   "title": "A tempting shortcut",
+   "say": "One rule holds this design together. To see it, try breaking it. You could write the fade like this: take the opacity of the {last}last frame and add a little. Worker A draws {ten}frame 10. At the same time, worker B starts at {nine}frame 900. What does B draw?",
+   "wait": 5,
+   "parts": [
+    {
+     "id": "c",
+     "kind": "code",
+     "lines": [
+      "opacity = last_opacity + a_little"
+     ]
+    },
+    {
+     "id": "t",
+     "kind": "table",
+     "name": "Two workers",
+     "columns": [
+      "Frame",
+      "Worker",
+      "Needs",
+      "Picture"
+     ],
+     "widest": [
+      5,
+      6,
+      10,
+      7
+     ],
+     "rows": [
+      [
+       "10",
+       "A",
+       "",
+       ""
+      ],
+      [
+       "900",
+       "B",
+       "",
+       ""
+      ]
+     ]
+    }
+   ],
+   "hidden": [
+    "c",
+    "t"
+   ],
+   "moves": [
+    [
+     "last",
+     "show",
+     "c"
+    ],
+    [
+     "ten",
+     "show",
+     "t.r0"
+    ],
+    [
+     "nine",
+     "show",
+     "t.r1"
+    ]
+   ]
+  },
+  {
+   "title": "Nothing to build on",
+   "say": "Worker B cannot know. It needs the {prev}last frame, and nobody has drawn that one yet. Its picture is {wrong}wrong. To get it right, B would have to wait for all the frames before it, and your extra cores would be idle.",
+   "moves": [
+    [
+     "prev",
+     "change",
+     "t.r1c2",
+     "last frame"
+    ],
+    [
+     "wrong",
+     "change",
+     "t.r1c3",
+     "wrong"
+    ],
+    [
+     "wrong",
+     "fail",
+     "t.r1c3"
+    ]
+   ]
+  },
+  {
+   "title": "Use only the number",
+   "say": "Now calculate the opacity from the {num}frame number alone. Frame 900 needs {only}only 900. It can be {right}drawn before frame 10, by any core, and it comes out the same each time.",
+   "moves": [
+    [
+     "num",
+     "change",
+     "c.l0",
+     "opacity = fade(frame)"
+    ],
+    [
+     "only",
+     "change",
+     "t.r1c2",
+     "only 900"
+    ],
+    [
+     "only",
+     "change",
+     "t.r0c2",
+     "only 10"
+    ],
+    [
+     "right",
+     "change",
+     "t.r1c3",
+     "right"
+    ],
+    [
+     "right",
+     "change",
+     "t.r0c3",
+     "right"
+    ]
+   ]
+  },
+  {
+   "title": "Pure frames",
+   "say": "This is called a {pure}pure function: the same input always gives the same output. In render_frame that means no memory of earlier frames, and no reading files, because a file could change between two calls. Load what you need before drawing starts.",
+   "moves": [
+    [
+     "pure",
+     "focus",
+     "c.l0"
+    ]
+   ]
+  },
+  {
+   "title": "First, the timeline",
+   "say": "Because any frame can be drawn alone, fframes is free to split the film. It first makes the {time}timeline, once: scenes one after another, and each sound at its exact place. Then it cuts that timeline into {seg}segments.",
+   "parts": [
+    {
+     "id": "f",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "time",
+       "text": "Timeline",
+       "icon": "clock"
+      },
+      {
+       "id": "work",
+       "text": "Workers",
+       "icon": "chip"
+      },
+      {
+       "id": "back",
+       "text": "Backend",
+       "icon": "gear"
+      },
+      {
+       "id": "ff",
+       "text": "FFmpeg",
+       "icon": "box"
+      },
+      {
+       "id": "mp4",
+       "text": "MP4 file",
+       "icon": "page"
+      }
+     ],
+     "links": [
+      [
+       "time",
+       "work"
+      ],
+      [
+       "work",
+       "back"
+      ],
+      [
+       "back",
+       "ff"
+      ],
+      [
+       "ff",
+       "mp4"
+      ]
+     ]
+    },
+    {
+     "id": "t",
+     "kind": "table",
+     "name": "Segments per worker",
+     "columns": [
+      "Worker",
+      "Drawing",
+      "Waiting"
+     ],
+     "widest": [
+      6,
+      8,
+      8
+     ],
+     "rows": [
+      [
+       "A",
+       "",
+       ""
+      ],
+      [
+       "B",
+       "",
+       ""
+      ]
+     ]
+    }
+   ],
+   "hidden": [
+    "f.work",
+    "f.back",
+    "f.ff",
+    "f.mp4",
+    "t"
+   ],
+   "moves": [
+    [
+     "time",
+     "focus",
+     "f.time"
+    ],
+    [
+     "seg",
+     "show",
+     "f.work"
+    ],
+    [
+     "seg",
+     "send",
+     "f.time",
+     "f.work",
+     "segments"
+    ]
+   ]
+  },
+  {
+   "title": "Share out the work",
+   "say": "Each worker thread takes a run of neighbouring segments. In this small example, worker {a}A gets segments 1, 2 and 3. Worker {b}B gets 4 and 5. Both start drawing their first one.",
+   "moves": [
+    [
+     "a",
+     "show",
+     "t.r0"
+    ],
+    [
+     "a",
+     "change",
+     "t.r0c1",
+     "1"
+    ],
+    [
+     "a",
+     "change",
+     "t.r0c2",
+     "2, 3"
+    ],
+    [
+     "b",
+     "show",
+     "t.r1"
+    ],
+    [
+     "b",
+     "change",
+     "t.r1c1",
+     "4"
+    ],
+    [
+     "b",
+     "change",
+     "t.r1c2",
+     "5"
+    ]
+   ]
+  },
+  {
+   "title": "Help a slow worker",
+   "say": "Segments are not equally hard. Suppose A is stuck on a heavy one, while B {done}finishes everything it had. B then takes {half}half of what A has not started: segment 3. No core sits idle while work is left. This is called work stealing.",
+   "moves": [
+    [
+     "done",
+     "change",
+     "t.r1c1",
+     ""
+    ],
+    [
+     "done",
+     "change",
+     "t.r1c2",
+     ""
+    ],
+    [
+     "half",
+     "change",
+     "t.r0c2",
+     "2"
+    ],
+    [
+     "half",
+     "change",
+     "t.r1c1",
+     "3"
+    ]
+   ]
+  },
+  {
+   "title": "From SVG to pixels",
+   "say": "Inside a segment, the worker calls render_frame for each frame and turns the SVG into a {tree}tree of shapes. A {back}backend turns that tree into pixels. One backend uses the processor, with a library called tiny-skia. The other uses the graphics card, with Skia, which Chrome also draws with.",
+   "moves": [
+    [
+     "tree",
+     "focus",
+     "f.work"
+    ],
+    [
+     "back",
+     "show",
+     "f.back"
+    ],
+    [
+     "back",
+     "send",
+     "f.work",
+     "f.back",
+     "shape tree"
+    ]
+   ]
+  },
+  {
+   "title": "Encode and join",
+   "say": "FFmpeg's libraries, a widely used video toolkit, {enc}encode each segment apart, for example as H.264. At the end the segments are {join}joined as they are, without encoding again, and the sound is added. That join is cheap, so splitting the film costs little.",
+   "moves": [
+    [
+     "enc",
+     "show",
+     "f.ff"
+    ],
+    [
+     "enc",
+     "send",
+     "f.back",
+     "f.ff",
+     "pixels"
+    ],
+    [
+     "join",
+     "show",
+     "f.mp4"
+    ],
+    [
+     "join",
+     "send",
+     "f.ff",
+     "f.mp4",
+     "segments"
+    ]
+   ]
+  },
+  {
+   "title": "Work that is gone",
+   "say": "Why is this fast? The first reason is what is missing: no page layout, no style calculation, no screenshot, no JPEG between programs. The {tree}shape tree goes straight to whatever {draw}draws it.",
+   "parts": [
+    {
+     "id": "f",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "tree",
+       "text": "Shape tree",
+       "icon": "code"
+      },
+      {
+       "id": "card",
+       "text": "Graphics card",
+       "icon": "chip"
+      },
+      {
+       "id": "mem",
+       "text": "Main memory",
+       "icon": "memory"
+      },
+      {
+       "id": "enc",
+       "text": "Encoder",
+       "icon": "gear"
+      }
+     ],
+     "links": [
+      [
+       "tree",
+       "card"
+      ],
+      [
+       "card",
+       "mem"
+      ],
+      [
+       "mem",
+       "enc"
+      ],
+      [
+       "card",
+       "enc"
+      ]
+     ]
+    },
+    {
+     "id": "t",
+     "kind": "table",
+     "name": "Parts of a frame",
+     "columns": [
+      "Part",
+      "Hash",
+      "Pixels"
+     ],
+     "widest": [
+      8,
+      8,
+      8
+     ],
+     "rows": [
+      [
+       "Title",
+       "",
+       ""
+      ],
+      [
+       "Counter",
+       "",
+       ""
+      ]
+     ]
+    }
+   ],
+   "hidden": [
+    "f.mem",
+    "f.enc",
+    "t"
+   ],
+   "moves": [
+    [
+     "tree",
+     "focus",
+     "f.tree"
+    ],
+    [
+     "draw",
+     "send",
+     "f.tree",
+     "f.card",
+     "shapes"
+    ]
+   ]
+  },
+  {
+   "title": "Remember what is still",
+   "say": "The second reason is memory of finished pixels. With compile-time trees, a part without variables, like this {title}title, has a fixed {hash}hash. The next frame finds the same hash and {reuse}uses the pixels again. A {count}counter that changes has to be drawn anew.",
+   "moves": [
+    [
+     "title",
+     "show",
+     "t.r0"
+    ],
+    [
+     "hash",
+     "change",
+     "t.r0c1",
+     "fixed"
+    ],
+    [
+     "reuse",
+     "change",
+     "t.r0c2",
+     "reused"
+    ],
+    [
+     "count",
+     "show",
+     "t.r1"
+    ],
+    [
+     "count",
+     "change",
+     "t.r1c1",
+     "changes"
+    ],
+    [
+     "count",
+     "change",
+     "t.r1c2",
+     "redrawn"
+    ]
+   ]
+  },
+  {
+   "title": "The long way round",
+   "say": "Third, think about where the pixels go. One picture of 1080 by 1920 is about 8 megabytes. If the card draws it and the encoder runs elsewhere, each picture is copied to {mem}main memory and then {enc}on to the encoder.",
+   "moves": [
+    [
+     "mem",
+     "show",
+     "f.mem"
+    ],
+    [
+     "mem",
+     "send",
+     "f.card",
+     "f.mem",
+     "about 8 MB"
+    ],
+    [
+     "enc",
+     "show",
+     "f.enc"
+    ],
+    [
+     "enc",
+     "send",
+     "f.mem",
+     "f.enc",
+     "about 8 MB"
+    ]
+   ]
+  },
+  {
+   "title": "Stay on the card",
+   "say": "With Vulkan, a programming interface for graphics cards, a supported card can draw the frame and encode it too. The pixels {skip}never travel back to main memory. They go {direct}directly to the encoder on the same card, and all that copying is gone.",
+   "moves": [
+    [
+     "skip",
+     "hide",
+     "f.mem"
+    ],
+    [
+     "direct",
+     "send",
+     "f.card",
+     "f.enc",
+     "pixels"
+    ]
+   ]
+  },
+  {
+   "title": "Our own case",
+   "say": "That brings us back to the film from the start. Our stories are drawn live in the learner's browser, by {js}JavaScript. We only need fframes for the {mp4}MP4 file. Rewriting all our drawing code in Rust would give us two versions to keep equal, so we didn't.",
+   "parts": [
+    {
+     "id": "f",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "js",
+       "text": "One browser",
+       "icon": "web"
+      },
+      {
+       "id": "svg",
+       "text": "SVG texts",
+       "icon": "page"
+      },
+      {
+       "id": "ff",
+       "text": "fframes",
+       "icon": "chip"
+      },
+      {
+       "id": "fix",
+       "text": "Small script",
+       "icon": "clock"
+      },
+      {
+       "id": "mp4",
+       "text": "MP4 file",
+       "icon": "box"
+      }
+     ],
+     "links": [
+      [
+       "js",
+       "svg"
+      ],
+      [
+       "svg",
+       "ff"
+      ],
+      [
+       "ff",
+       "fix"
+      ],
+      [
+       "fix",
+       "mp4"
+      ]
+     ]
+    },
+    {
+     "id": "n",
+     "kind": "count",
+     "value": 15953,
+     "label": "frames written",
+     "of": 15953,
+     "ofLabel": "frames in the film"
+    }
+   ],
+   "hidden": [
+    "f.svg",
+    "f.ff",
+    "f.fix",
+    "n"
+   ],
+   "moves": [
+    [
+     "js",
+     "focus",
+     "f.js"
+    ],
+    [
+     "mp4",
+     "focus",
+     "f.mp4"
+    ]
+   ]
+  },
+  {
+   "title": "Text, not screenshots",
+   "say": "Instead, one headless browser runs our normal drawing code and writes each frame as {svg}SVG text. It takes no screenshots. The film has 15,953 {all}frames, but often nothing moves between two of them. We write only those that differ: {few}4,123.",
+   "moves": [
+    [
+     "svg",
+     "show",
+     "f.svg"
+    ],
+    [
+     "svg",
+     "send",
+     "f.js",
+     "f.svg",
+     "SVG text"
+    ],
+    [
+     "all",
+     "show",
+     "n"
+    ],
+    [
+     "few",
+     "change",
+     "n",
+     4123
+    ]
+   ]
+  },
+  {
+   "title": "Draw, then fix the time",
+   "say": "From there, {ff}fframes reads the texts, draws them on the graphics card and encodes them. Skipped frames leave the timing wrong, so a small {fix}script gives each picture its real moment. Finally, the {sound}sound is added.",
+   "moves": [
+    [
+     "ff",
+     "show",
+     "f.ff"
+    ],
+    [
+     "ff",
+     "send",
+     "f.svg",
+     "f.ff",
+     "SVG text"
+    ],
+    [
+     "fix",
+     "show",
+     "f.fix"
+    ],
+    [
+     "fix",
+     "send",
+     "f.ff",
+     "f.fix",
+     "video"
+    ],
+    [
+     "sound",
+     "send",
+     "f.fix",
+     "f.mp4",
+     "with sound"
+    ]
+   ]
+  },
+  {
+   "title": "Processor time",
+   "say": "Was it worth it? We measured that same film, without sound, on our own PC with 12 threads and an AMD card. First, processor time, the work of all cores added up. Eight browsers: {old}411 seconds. fframes on the processor: {cpu}169. On the graphics card: {gpu}37, about 11 times less than before.",
+   "parts": [
+    {
+     "id": "p",
+     "kind": "bars",
+     "items": [
+      {
+       "label": "8 browsers",
+       "value": 411,
+       "unit": "s"
+      },
+      {
+       "label": "fframes, CPU",
+       "value": 169,
+       "unit": "s"
+      },
+      {
+       "label": "fframes, card",
+       "value": 37,
+       "unit": "s"
+      }
+     ]
+    },
+    {
+     "id": "w",
+     "kind": "bars",
+     "items": [
+      {
+       "label": "Wait before",
+       "value": 52,
+       "unit": "s"
+      },
+      {
+       "label": "Wait now",
+       "value": 32,
+       "unit": "s"
+      },
+      {
+       "label": "Our browser",
+       "value": 19,
+       "unit": "s"
+      }
+     ]
+    },
+    {
+     "id": "m",
+     "kind": "bars",
+     "items": [
+      {
+       "label": "Memory before",
+       "value": 2.4,
+       "unit": "GB"
+      },
+      {
+       "label": "Memory now",
+       "value": 0.6,
+       "unit": "GB"
+      }
+     ]
+    }
+   ],
+   "hidden": [
+    "p",
+    "w",
+    "m"
+   ],
+   "moves": [
+    [
+     "old",
+     "show",
+     "p.i0"
+    ],
+    [
+     "cpu",
+     "show",
+     "p.i1"
+    ],
+    [
+     "gpu",
+     "show",
+     "p.i2"
+    ]
+   ]
+  },
+  {
+   "title": "Waiting time",
+   "say": "Waiting time improved less: from {before}52 seconds to {now}32. The reason is our own part. Of those 32 seconds, {ours}19 are our single browser writing the SVG texts. The slow part is now ours, not fframes.",
+   "moves": [
+    [
+     "before",
+     "show",
+     "w.i0"
+    ],
+    [
+     "now",
+     "show",
+     "w.i1"
+    ],
+    [
+     "ours",
+     "show",
+     "w.i2"
+    ],
+    [
+     "ours",
+     "focus",
+     "w.i2"
+    ]
+   ]
+  },
+  {
+   "title": "Memory, and a caveat",
+   "say": "Memory at its highest fell from {before}2.4 gigabytes to {now}0.6. One caution about the processor result: the graphics card's own work is {hidden}not in these numbers. Some of the work moved to the card. It did not all disappear.",
+   "moves": [
+    [
+     "before",
+     "show",
+     "m.i0"
+    ],
+    [
+     "now",
+     "show",
+     "m.i1"
+    ],
+    [
+     "hidden",
+     "focus",
+     "p.i2"
+    ]
+   ]
+  },
+  {
+   "title": "What you pay",
+   "say": "Those gains have a price. It is {rust}Rust: our first build took 5 minutes, and it needs tools such as an assembler and the Vulkan headers. Without a supported {card}graphics card, you fall back to the processor backend, which costs more.",
+   "parts": [
+    {
+     "id": "l",
+     "kind": "steps",
+     "items": [
+      "Rust build and extra tools",
+      "Best with a supported card",
+      "No CSS layout, letters shift",
+      "A file, not a live player"
+     ]
+    },
+    {
+     "id": "t",
+     "kind": "table",
+     "name": "Which one to use",
+     "columns": [
+      "Job",
+      "Choose"
+     ],
+     "widest": [
+      10,
+      10
+     ],
+     "rows": [
+      [
+       "Live",
+       "Browser"
+      ],
+      [
+       "Many files",
+       "fframes"
+      ],
+      [
+       "React team",
+       "Remotion"
+      ]
+     ]
+    }
+   ],
+   "hidden": [
+    "l",
+    "t"
+   ],
+   "moves": [
+    [
+     "rust",
+     "show",
+     "l.i0"
+    ],
+    [
+     "card",
+     "show",
+     "l.i1"
+    ]
+   ]
+  },
+  {
+   "title": "SVG is not a web page",
+   "say": "fframes draws SVG, not web pages. There is no {css}CSS layout, so you or a helper must break a long sentence into lines. Letters also sit a few pixels away from where Chrome puts them. If your export must match the browser exactly, that matters.",
+   "moves": [
+    [
+     "css",
+     "show",
+     "l.i2"
+    ]
+   ]
+  },
+  {
+   "title": "A file comes too late",
+   "say": "The output is also a {file}file, at a fixed frame rate. Our learner can watch a story about one and a half minutes after asking, long before any file exists. fframes cannot replace that live player.",
+   "moves": [
+    [
+     "file",
+     "show",
+     "l.i3"
+    ]
+   ]
+  },
+  {
+   "title": "Which one to use",
+   "say": "These limits make the choice fairly simple. For a {live}live lesson, let the browser draw at the moment of playing. For {many}many files, made on a server from data, take fframes. A web team with React parts may find {react}Remotion easier: it makes videos from React components.",
+   "moves": [
+    [
+     "live",
+     "show",
+     "t.r0"
+    ],
+    [
+     "many",
+     "show",
+     "t.r1"
+    ],
+    [
+     "react",
+     "show",
+     "t.r2"
+    ]
+   ]
+  },
+  {
+   "title": "Choose who draws",
+   "say": "We could switch our film to fframes because of one property. A video frame is a pure function from a {num}number to a {draw}drawing. The {web}browser can draw it live, and {ff}fframes can draw it for the file.",
+   "parts": [
+    {
+     "id": "f",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "num",
+       "text": "Frame number",
+       "icon": "clock"
+      },
+      {
+       "id": "fn",
+       "text": "Drawing",
+       "icon": "code"
+      },
+      {
+       "id": "web",
+       "text": "Browser",
+       "icon": "web"
+      },
+      {
+       "id": "ff",
+       "text": "fframes",
+       "icon": "chip"
+      }
+     ],
+     "links": [
+      [
+       "num",
+       "fn"
+      ],
+      [
+       "fn",
+       "web"
+      ],
+      [
+       "fn",
+       "ff"
+      ]
+     ]
+    }
+   ],
+   "hidden": [
+    "f.fn",
+    "f.web",
+    "f.ff"
+   ],
+   "moves": [
+    [
+     "num",
+     "focus",
+     "f.num"
+    ],
+    [
+     "draw",
+     "show",
+     "f.fn"
+    ],
+    [
+     "draw",
+     "send",
+     "f.num",
+     "f.fn",
+     "900"
+    ],
+    [
+     "web",
+     "show",
+     "f.web"
+    ],
+    [
+     "web",
+     "send",
+     "f.fn",
+     "f.web",
+     "live"
+    ],
+    [
+     "ff",
+     "show",
+     "f.ff"
+    ],
+    [
+     "ff",
+     "send",
+     "f.fn",
+     "f.ff",
+     "SVG"
+    ]
+   ]
+  },
+  {
+   "title": "Check this first",
+   "say": "Before you compare renderers, test your own drawing code. Ask it for frame {late}900 first, then for frame {early}10, and compare them with a normal run. If a picture differs, find what the {code}drawing remembers, and make it depend on the frame number alone.",
+   "moves": [
+    [
+     "late",
+     "send",
+     "f.num",
+     "f.fn",
+     "900"
+    ],
+    [
+     "early",
+     "send",
+     "f.num",
+     "f.fn",
+     "10"
+    ],
+    [
+     "code",
+     "focus",
+     "f.fn"
+    ]
+   ]
+  }
+ ]
+}

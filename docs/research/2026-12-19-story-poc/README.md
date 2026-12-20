@@ -16,6 +16,7 @@ Voice, pictures that move on the spoken word, and captions that follow it. `cach
 | `system`: how the engine works and what each part is good for | Live engine, from facts; two scenes corrected by hand | 7:32 |
 | `tech`: the engine under the hood, and its speed against AI video generators | Live engine, from facts, unedited. Exported with `engine/export.mjs` | 9:36 |
 | `stream`: how a story streams while it is made, against AI video, fframes, Remotion and Manim | Live engine, from facts, unedited. Sound after 61 s, MP4 51 s after the last scene | 8:52 |
+| `fframes`: what fframes is, how it works inside, and how our export uses it | Live engine, from facts, unedited. Playable after 48 s, MP4 in 26 s. Its numbers are from the test before the switch | 7:50 |
 | `deadlock`: how two transfers block each other | Written by the live engine alone, unedited: one stage, one guess, an answered ending | 1:38 |
 
 ```sh
@@ -39,7 +40,7 @@ It listens on this computer only. There is no login, and every story uses the si
 | `engine/server.mjs` | Runs a story: scenes are checked, voiced and sent to the page one by one. Logs the times of each story. |
 | `engine/write.mjs` | The one model call (Opus, low effort, no tools): first a plan, then the scenes. Checks each scene; Sonnet rewrites a broken one, because it answers in seconds. `MODEL=sonnet` starts sooner with weaker scripts. |
 | `engine/sound.mjs`, `listen.py` | Voice (PocketTTS.cpp), word times, and a listening check that speaks a scene again if words are missing. The check only uses time left before the scene is needed. |
-| `engine/export.mjs` | An MP4 of a story the engine still has: `node engine/export.mjs <address>`. It reuses the sound and word times and photographs only frames that differ. |
+| `engine/export.mjs` | An MP4 of a story the engine still has: `node engine/export.mjs <address>`. It reuses the sound and word times; a browser writes each frame that differs as SVG (`engine/frames.js`) and fframes draws and encodes them (`engine/film`, built once with `engine/setup-film.sh`). |
 | `engine/live.js`, `ask.html`, `live.css` | The page. It survives a lost connection. |
 
 Measured on brick in a phone-sized Chromium, from the tap on the button, for stories of 59 to 65 seconds:
@@ -62,7 +63,9 @@ With the fourth brief, "What is Kubernetes for?" started after 25 s, was all rea
 
 **One stage per chapter.** Its first scene brings all the parts and lists in `hidden` what isn't there yet. Later scenes have only moves, so whatever changed stays changed. `send` moves a label along an arrow, and a change on the same mark waits until it arrives. `wait` adds the silence, with a line that runs out under the question. A scene with its own `parts` starts a new chapter; stories from the older briefs do that in every scene and still draw the same.
 
-**Links and export.** The page address ends in the story's id, so it can be opened again or sent to someone, until the engine restarts or has made 30 newer stories. The 576 s story `tech` has 17,291 frames, 4,716 of them different; its MP4 took 57 s on a quiet computer and 143 to 257 s while it was busy with other work. `build.mjs` still photographs every frame.
+**Links and export.** The page address ends in the story's id, so it can be opened again or sent to someone, until the engine restarts or has made 30 newer stories. The MP4 needs `engine/setup-film.sh` once (5 to 10 minutes; new stories never need it again). The 470 s story `fframes` has 14,091 frames, 3,513 of them different, and took 26 s with sound: 2 s to write the frames as SVG, 16 s to draw and encode them, the rest waiting for the sound to be levelled. Without a graphics card the processor draws, in about the same time but with more than twice the processor work (142 s against 63 s).
+
+Before this, eight browsers took screenshots. For the 532 s story `stream`, without sound, that cost 411 s of processor time and 52 s of waiting, against 37 s and 32 s for the first fframes version. At 60 moments of the `fframes` MP4 the pictures matched the live drawing code. `build.mjs` still photographs every frame.
 
 Facts are not checked. For something newer than the model, send the facts under the question, up to 6,000 characters: `blood2` was made that way, and started after 44 s instead of 16 to 27 s.
 
