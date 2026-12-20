@@ -25,7 +25,7 @@ import { absorbed, pendingCallTool, SessionModel } from "../components/session-c
 import type { ChatInput } from "../src/core/input-events.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
 import { newUserMessage, newAnswerResult, newThinkingMessage, needsContinuation, endsInDismissal, pendingQuestionOf } from "../src/core/native-messages.ts";
-import { endsInFailedTurn, newCompactionMarker, newPlanBlockMessage, projectView } from "../src/core/index.ts";
+import { endsInFailedTurn, newCompactionMarker, newPlanBlockMessage, projectView, promptEditFingerprint } from "../src/core/index.ts";
 import { buildProbeHandoffSteer, buildSubagentSteer } from "../src/core/contracts/jobs.ts";
 import { dismissedAnswer } from "../src/core/question-core.ts";
 import { buildAnswer, type QuestionData } from "../src/core/question-core.ts";
@@ -464,6 +464,94 @@ describe("send (one input event, verbatim consumption)", () => {
 		push("[DONE]");
 		await done;
 	});
+
+describe("editPrompt (issue #1636: edit a sent prompt and retry)", () => {
+	const promptMessage = (id: string, text: string): LhMessage => ({ id, role: "user", content: text, timestamp: 1 } as LhMessage);
+
+	it("POSTs one edit-prompt event through send and never appends or truncates optimistically", async () => {
+		const posts: string[] = [];
+		const original = [promptMessage("u1", "first draft"), assistantMsg("a1", "reply")];
+		let posted = false;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const url = String(input);
+			if (url === "/api/chat") { posted = true; posts.push(init!.body as string); return Response.json({ ok: true }); }
+			// The server owns the destructive edit: the refetch, not the client,
+			// lands the truncated + rewritten record.
+			if (url === "/api/chats/chat_x") return Response.json({ messages: posted ? [promptMessage("u1", "second draft")] : original });
+			if (url === "/api/chats/chat_x/stream") return sseResponse("[DONE]");
+			throw new Error(`unexpected fetch: ${url}`);
+		}) as typeof globalThis.fetch;
+		const fingerprint = promptEditFingerprint(original, "u1")!;
+		const m = model({ initialMessages: original });
+		const pending = m.editPrompt("u1", "second draft", fingerprint);
+		// No optimistic bubble and no local truncation while the edit runs.
+		assert.deepEqual(m.getState().nativeMessages.map((x) => x.id), ["u1", "a1"]);
+		assert.equal(m.getState().status, "submitted");
+		await pending;
+		assert.deepEqual(JSON.parse(posts[0]!), {
+			chatId: "chat_x",
+			input: { type: "edit-prompt", messageId: "u1", text: "second draft", fingerprint },
+		});
+		assert.deepEqual(m.getState().nativeMessages.map((x) => x.id), ["u1"], "the record refetch adopted the truncated history");
+		assert.equal((m.getState().nativeMessages[0] as { content: string }).content, "second draft");
+		assert.equal(m.getState().status, "ready");
+	});
+
+	it("surfaces the server's stale-fingerprint 409 without polling or reposting", async () => {
+		const original = [promptMessage("u1", "first draft")];
+		const posts: string[] = [];
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const url = String(input);
+			if (url === "/api/chat") {
+				posts.push(init!.body as string);
+				return Response.json({ error: "This prompt changed since you started editing. Reopen the session and try again." }, { status: 409 });
+			}
+			if (url.startsWith("/api/jobs")) return Response.json({ turnInFlight: false });
+			throw new Error(`unexpected fetch: ${url}`);
+		}) as typeof globalThis.fetch;
+		const m = model({ initialMessages: original, pollMs: 1, waitMaxMs: 10 });
+		await assert.rejects(
+			m.editPrompt("u1", "second draft", promptEditFingerprint(original, "u1")!),
+			/This prompt changed since you started editing\./,
+		);
+		assert.equal(posts.length, 1, "a compare-and-swap refusal is never retried");
+		assert.deepEqual(m.getState().nativeMessages.map((x) => x.id), ["u1"]);
+	});
+
+	it("rejects with the server's message and leaves the record untouched", async () => {
+		const original = [promptMessage("u1", "first draft")];
+		globalThis.fetch = (async (input: RequestInfo | URL) => {
+			const url = String(input);
+			if (url === "/api/chat") return Response.json({ error: "This prompt changed since you opened the editor." }, { status: 400 });
+			throw new Error(`unexpected fetch: ${url}`);
+		}) as typeof globalThis.fetch;
+		const m = model({ initialMessages: original });
+		await assert.rejects(
+			m.editPrompt("u1", "second draft", promptEditFingerprint(original, "u1")!),
+			/This prompt changed since you opened the editor\./,
+		);
+		assert.deepEqual(m.getState().nativeMessages.map((x) => x.id), ["u1"]);
+		assert.equal(m.getState().status, "error");
+	});
+
+	it("surfaces an edit-prompt 400's server message without JSON syntax", async () => {
+		const original = [promptMessage("u1", "first draft")];
+		const serverMessage = "The edited prompt cannot be empty.";
+		globalThis.fetch = (async (input: RequestInfo | URL) => {
+			const url = String(input);
+			if (url === "/api/chat") return Response.json({ error: serverMessage }, { status: 400 });
+			throw new Error(`unexpected fetch: ${url}`);
+		}) as typeof globalThis.fetch;
+		const m = model({ initialMessages: original });
+		await assert.rejects(
+			m.editPrompt("u1", "second draft", promptEditFingerprint(original, "u1")!),
+			(err: Error) => err.message === serverMessage,
+		);
+		assert.equal(m.getState().error?.message, serverMessage, "the banner shows the server's message, not its JSON envelope");
+		assert.deepEqual(m.getState().nativeMessages.map((x) => x.id), ["u1"]);
+		assert.equal(m.getState().status, "error");
+	});
+});
 
 it("Wave C: markers injected mid-run (custom role, follow-up delivery) append to the tail by id", () => {
 	// A never-settling fetch: the send only needs to flip the model into its

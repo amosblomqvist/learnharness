@@ -105,6 +105,7 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 	);
 
 	const send = useCallback((...args: Parameters<SessionModel["send"]>) => model.send(...args), [model]);
+	const editPrompt = useCallback((...args: Parameters<SessionModel["editPrompt"]>) => model.editPrompt(...args), [model]);
 	const continueIfOwed = useCallback((record: readonly LhMessage[]) => void model.continueIfOwed(record), [model]);
 	const steer = useCallback((...args: Parameters<SessionModel["steer"]>) => model.steer(...args), [model]);
 	const submitAnswer = useCallback(
@@ -157,6 +158,7 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 		error: state.error,
 		steerQueue: state.steerQueue,
 		send,
+		editPrompt,
 		continueIfOwed,
 		steer,
 		submitAnswer,

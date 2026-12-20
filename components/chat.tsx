@@ -10,6 +10,7 @@ import { ClipboardImageDraft } from "./clipboard-images";
 import { afterPathInputComposition, isPathInputComposing } from "./path-input";
 import { useLearnerImageClipboard } from "./learner-image-clipboard";
 import { SubmittedImages } from "./submitted-images";
+import { PromptEditor, promptDraftText, promptEditAffordance } from "./prompt-editor";
 import { usePageSurfaceBoundary, SurfaceRegion } from "./plugin-surfaces";
 import { findSurfaceBoundary } from "./plugin-surface-targets";
 import { RightPanelRegion, RightPanelRevealButton } from "./right-panel";
@@ -79,7 +80,7 @@ import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { useSessionPlanOpening } from "./session-plan-opening";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
-import { ArrowRightIcon, DumbbellIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
+import { ArrowRightIcon, DumbbellIcon, MessageCircleQuestionIcon, PencilIcon, WaypointsIcon } from "lucide-react";
 import type { PlanBlockData } from "@/src/core";
 import { QuestionDock } from "@/components/question-dock";
 import { PluginQuestionDockContent } from "./plugin-question-dock";
@@ -311,7 +312,7 @@ export function Chat({
 	// (core/view.ts projectView); sends are ONE explicit input event each
 	// ({chatId, input} — the stash indirection died with the SDK), and the
 	// turn stream is the VERBATIM AgentEvent passthrough the server emits.
-	const { canonicalMessages, reconciliation, reconcile, pluginQuestionAvailability, pluginQuestionDraft, pluginProblemAvailability, pluginProblemDraft, dismissPluginQuestion, readRecord, readStats, messages, replayDemoIds, activeMarkdownPartId, nativeMessages, hasConfirmedConversation, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, questionDraft, questionImageDraft, saveQuestionDraft, status, evaluating, error, stop, clearError, resumeStream, setReattachSettled } =
+	const { canonicalMessages, reconciliation, reconcile, pluginQuestionAvailability, pluginQuestionDraft, pluginProblemAvailability, pluginProblemDraft, dismissPluginQuestion, readRecord, readStats, messages, replayDemoIds, activeMarkdownPartId, nativeMessages, hasConfirmedConversation, contextTokens, send, editPrompt, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, questionDraft, questionImageDraft, saveQuestionDraft, status, evaluating, error, stop, clearError, resumeStream, setReattachSettled } =
 		useChatSession({ chatId, initialMessages, initialError, initiallyInFlight, selectedModel });
 
 	const controller = useOptionalInteractionLayers();
@@ -611,6 +612,10 @@ export function Chat({
 	const busy = localStream || turnInFlight || reconciliation !== "ready";
 	const busyRef = useRef(busy);
 	busyRef.current = busy;
+	// The learner row being edited in place (issue #1636). The id survives the
+	// server's truncation (the prompt itself is kept), so the editor stays
+	// mounted until its save resolves.
+	const [editingPromptId, setEditingPromptId] = useState<string | null>(null);
 	// The attach handoff (stream-reattach wave): the moment a resumed
 	// stream takes over the rendering — the SDK left "ready", so
 	// submitted/streaming means chunks are flowing — localStream covers
@@ -2061,13 +2066,41 @@ export function Chat({
 		// Preserve the learner's rail and literal text, not tutor Markdown.
 		const learnerText = m.parts.filter(part => part.type === "text").map(part => part.text).join("\n");
 		const learnerImages = m.parts.filter(part => part.type === "image");
+		// The sent-prompt edit (issue #1636): only an ordinary learner prompt
+		// carrying the view's fingerprint, on an interactive surface, with no
+		// turn or compaction live. The editor itself stays open across a save
+		// (busy flips) until its promise settles.
+		const editFingerprint = m.promptEditFingerprint;
+		const canEdit = editingPromptId !== m.id && promptEditAffordance({ fingerprint: editFingerprint, busy, compacting, status }) !== undefined;
+		const editing = editingPromptId === m.id && editFingerprint !== undefined;
 		const learner = single("learner", <div data-testid="user-message" data-learner-passage="" data-transcript-row="" data-older-transcript-row={older}
 			className="w-full border-l-[calc(3ch-14px)] border-muted-foreground/30 bg-card py-1 pl-[14px] pr-4 font-ui text-xs">
-			<div className="font-medium uppercase tracking-wide text-muted-foreground">You</div>
-			<div className="lh-prose whitespace-pre-wrap text-foreground" data-transcript-entry-text="">
-				<PathText text={learnerText} />
-			</div>
-			<SubmittedImages images={learnerImages.map(part => ({ type: "image" as const, data: part.data as string, mimeType: part.mimeType as string }))} />
+			{canEdit ? (
+				<div className="flex items-center justify-between gap-2">
+					<div className="font-medium uppercase tracking-wide text-muted-foreground">You</div>
+					<Button type="button" variant="ghost" size="icon-xs" data-testid="prompt-edit" aria-label="Edit prompt" title="Edit prompt"
+						className="text-muted-foreground/60 hover:text-muted-foreground" onClick={() => setEditingPromptId(m.id)}>
+						<PencilIcon aria-hidden="true" />
+					</Button>
+				</div>
+			) : (
+				<div className="font-medium uppercase tracking-wide text-muted-foreground">You</div>
+			)}
+			{editing ? (
+				<PromptEditor initialText={promptDraftText(m)} fingerprint={editFingerprint}
+					onCancel={() => setEditingPromptId(null)}
+					onSave={async (text) => {
+						await editPrompt(m.id, text, editFingerprint);
+						setEditingPromptId(null);
+					}} />
+			) : (
+				<>
+					<div className="lh-prose whitespace-pre-wrap text-foreground" data-transcript-entry-text="">
+						<PathText text={learnerText} />
+					</div>
+					<SubmittedImages images={learnerImages.map(part => ({ type: "image" as const, data: part.data as string, mimeType: part.mimeType as string }))} />
+				</>
+			)}
 		</div>, "message", "learner");
 		if (!learnerText.trim() && !learnerImages.length) learner.entries[0]!.descriptor = undefined;
 		return learner;

@@ -53,7 +53,7 @@ import {
 import { modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope, ROLE_SLOT, type ModelSlotName, type ProviderKeyMissing } from "../core/settings.ts";
 import { beginTurn, endTurn, isTurnRunning } from "./turn-liveness.ts";
 import { claimPreparingTurn, type TurnPreparation } from "./turn-preparation.ts";
-import { applyParkedDismissal } from "./dismissal-park.ts";
+import { applyParkedDismissal, takeParkedDismissal } from "./dismissal-park.ts";
 import { sideConversationEntries } from "../core/side-chat.ts";
 import { sideChats, type SideChatService } from "./side-chat.ts";
 import { savedSessionMemory } from "./session-query/evidence.ts";
@@ -82,6 +82,7 @@ import {
 } from "../core/input-events.ts";
 import { steerDelivered } from "../core/contracts.ts";
 import type {CallUsage} from "../core/contracts.ts";
+import { PromptEditError, promptEditFingerprint, replacePromptText, truncateAfterPrompt } from "../core/prompt-edit.ts";
 
 /**
  * One chat turn over the server-owned native record. Framework-free (plain
@@ -110,6 +111,39 @@ function connectionBackgroundAllowed(provider: string): boolean {
 
 function settlementErrorText(error: unknown): string {
 	return error instanceof TurnPersistenceError || error instanceof NativePoseSettlementError ? error.message : "An error occurred.";
+}
+
+/** The edit's compare-and-swap check against CURRENT saved truth. Throws
+ *  PromptEditError when the target is not (or no longer) an ordinary learner
+ *  prompt, returns "stale" when the client's fingerprint no longer matches,
+ *  and otherwise the rewritten record: the target's text replaced (images and
+ *  every other field preserved), everything after it discarded. Pure — the
+ *  caller owns persistence, side-thread reconciliation and the turn. */
+function promptEditPlan(
+	messages: readonly LhMessage[],
+	input: Extract<TurnInput, { type: "edit-prompt" }>,
+): { messages: LhMessage[] } | "stale" {
+	const current = promptEditFingerprint(messages, input.messageId);
+	if (!current) throw new PromptEditError("The prompt to edit is no longer an ordinary learner message in this session.");
+	const expected = input.fingerprint;
+	if (current.expectedText !== expected.expectedText || current.tailLength !== expected.tailLength ||
+		current.lastMessageId !== expected.lastMessageId || current.tailHash !== expected.tailHash) return "stale";
+	const truncation = truncateAfterPrompt(messages, input.messageId);
+	const target = truncation.messages[truncation.messages.length - 1]!;
+	return { messages: [...truncation.messages.slice(0, -1), replacePromptText(target, input.text)] };
+}
+
+/** The busy shape every turn owner already returns (running turn or
+ *  compaction): the edit never interleaves with either. */
+function busyTurnResponse(): Response {
+	return Response.json({ error: "A turn is already running for this session" }, { status: 409 });
+}
+
+/** The edit lost its compare-and-swap: the transcript moved since the client
+ *  built the fingerprint, so applying it would rewrite history the learner
+ *  never saw. Nothing was changed. */
+function stalePromptEditResponse(): Response {
+	return Response.json({ error: "This prompt changed since you started editing. Reopen the session and try again." }, { status: 409 });
 }
 
 /** A final learner result can wake a whole tool batch, not just its call.
@@ -361,6 +395,21 @@ export async function handleChatInput(
 		}
 	}
 
+	// PROMPT EDIT (issue #1636): a destructive truncate-and-rerun. Refuse it
+	// up front while a turn or compaction owns the chat (the existing 409
+	// shape), and fail fast on a malformed target or an already-stale
+	// fingerprint. The compare-and-swap is revalidated after every await and
+	// again inside the turn claim below.
+	if (input.type === "edit-prompt") {
+		if (isTurnRunning(chatId) || compactionInFlight(chatId)) return busyTurnResponse();
+		try {
+			if (promptEditPlan(record.messages, input) === "stale") return stalePromptEditResponse();
+		} catch (err) {
+			if (err instanceof PromptEditError) return Response.json({ error: err.message }, { status: 400 });
+			throw err;
+		}
+	}
+
 	// THE UNIVERSAL TURN GATE (BYOK, owner, 2026-09-22): a turn needs the
 	// CONVERSATION chain — the chat's own model override over the strong
 	// slot — and there is no factory floor; when both are empty the turn
@@ -488,7 +537,11 @@ export async function handleChatInput(
 	};
 	const sideBudgetError = () => new Error(nativeConversation ? ANTIGRAVITY_SIDE_CONTEXT_BUDGET_ERROR : SIDE_CONTEXT_BUDGET_ERROR);
 	const beforeCompaction = record.messages;
-	await ensureCompacted(
+	// An edit discards its tail, so compacting first would only spend a model
+	// call on history the edit drops (and move the fingerprint it validates).
+	// Busy/compacting chats were already refused; every other input keeps the
+	// structural gate unchanged.
+	if (input.type !== "edit-prompt") await ensureCompacted(
 		{
 			chatStore: stores.chatStore,
 			engine: compactionEngine,
@@ -543,6 +596,17 @@ export async function handleChatInput(
 	const compactedRecord = stores.chatStore.getChat(chatId);
 	if (!compactedRecord) return Response.json({ error: "Unknown chat" }, { status: 404 });
 	record = compactedRecord;
+	// Revalidate the edit's compare-and-swap against the post-gate record,
+	// still before beginTurn: a stale edit must leave no liveness effects
+	// (and no cleared failure notice). Rechecked inside the claim below.
+	if (input.type === "edit-prompt") {
+		try {
+			if (promptEditPlan(record.messages, input) === "stale") return stalePromptEditResponse();
+		} catch (err) {
+			if (err instanceof PromptEditError) return Response.json({ error: err.message }, { status: 400 });
+			throw err;
+		}
+	}
 	// Final admission seam: every image/preflight await is over. Resolve via
 	// the SAME conversation chain, never a parallel role catalog. No await
 	// may intervene before the save-only write or beginTurn/write below.
@@ -681,6 +745,28 @@ export async function handleChatInput(
 
 	turnClaimed = true;
 
+	// THE EDIT'S FINAL COMPARE-AND-SWAP: inside the claim, against a fresh
+	// read, and with no await before the write-ahead save below. The
+	// rewritten record replaces the in-memory record the turn runs on;
+	// `appends` stays empty, because the edited prompt IS the learner's
+	// input and must not be appended a second time. beginTurn already
+	// cleared the retained turn-failure notice (the tail it belonged to is
+	// being discarded).
+	let editKeptIds: Set<string> | undefined;
+	if (input.type === "edit-prompt") {
+		const current = stores.chatStore.getChat(chatId);
+		if (!current) return Response.json({ error: "Unknown chat" }, { status: 404 });
+		let plan: ReturnType<typeof promptEditPlan>;
+		try { plan = promptEditPlan(current.messages, input); }
+		catch (err) {
+			if (err instanceof PromptEditError) return Response.json({ error: err.message }, { status: 400 });
+			throw err;
+		}
+		if (plan === "stale") return stalePromptEditResponse();
+		editKeptIds = new Set(plan.messages.map((message) => message.id));
+		record = { ...current, messages: plan.messages };
+	}
+
 	// Write-ahead persistence: the input's native appends go on disk BEFORE
 	// the turn starts - the learner's answer is durable the instant the
 	// request arrives, and any remount, second tab, or server crash reads
@@ -690,7 +776,12 @@ export async function handleChatInput(
 	// Prospectively check new exchanges from ALL threads for early automatic
 	// refusal. This snapshot does not authorize the final assembled request;
 	// SDK preparation re-collects live text and validates queued steering too.
-	const sideContextSnapshots = sideContext.snapshot(chatId);
+	// An edit already discarded the tail in memory: exclude threads anchored
+	// there from this request's side cargo (they are pruned from the record
+	// once the truncated messages are saved), so their orphaned exchanges are
+	// never re-delivered to the model.
+	const sideContextSnapshots = sideContext.snapshot(chatId)
+		.filter((thread) => !editKeptIds || editKeptIds.has(thread.anchor.messageId));
 	const afterInput = [...record.messages, ...appends];
 	const sideQuestions = hasUnresolvedQuestion(afterInput) ? [] : sideConversationEntries({
 		messages: record.messages, sideChats: sideContextSnapshots,
@@ -733,6 +824,21 @@ export async function handleChatInput(
 		if (!stagedAutomatic) noteSteersDurable(chatId, merged);
 	} catch (err) {
 		console.error(`[chat ${chatId}] input visibility bookkeeping failed:`, err);
+	}
+
+	// Reconcile what the edit orphaned outside `messages` (prompt-edit.ts's
+	// header): side threads anchored to a discarded message are removed now
+	// that the truncated record is durable; usage entries and image snapshots
+	// stay untouched (they are the money/artifact log, not transcript state).
+	// A dismissal parked for a question in the discarded tail is dropped too,
+	// so it can never apply to a re-posed call id in the edited turn.
+	if (editKeptIds) {
+		try {
+			stores.chatStore.updateSideChats(chatId, (threads) => threads.filter((thread) => editKeptIds.has(thread.anchor.messageId)));
+		} catch (err) {
+			console.error(`[chat ${chatId}] side-thread prune failed:`, err);
+		}
+		takeParkedDismissal(chatId);
 	}
 
 	// MONEY CHANNEL (wave 4): one collector per request, fed by the agent's
@@ -799,6 +905,10 @@ export async function handleChatInput(
 		// Retry/Continue already have their runnable input on disk. Keep the
 		// restored tail, including its whole tool-result batch, in current input.
 		const boundary = generatedCall >= 0 ? savedCount + generatedCall + 1
+			// An edit's saved tail IS its new learner prompt (authoring it is the
+			// input): hand everything before it as history and the prompt itself
+			// as current input, exactly like a fresh send.
+			: input.type === "edit-prompt" ? agentMessages.length - 1
 			: input.type === "retry" || input.type === "continue" ? agentMessages.findLastIndex(message => message.role === "assistant") + 1
 			: savedCount;
 		return agentMessages.slice(0, boundary).filter(message => (message as { role: string }).role !== "system").length;

@@ -49,6 +49,10 @@ export * from "./random-id.ts";
 export { copyImmutableData } from "./immutable-data.ts";
 export * from "./compaction.ts";
 export * from "./input-events.ts";
+// prompt-edit.ts (issue #1636): pure record math for editing a sent learner
+// prompt and truncating after it. Browser-safe; the shell renders the editor
+// and the server owns the turn.
+export * from "./prompt-edit.ts";
 export { parseFilePaths, quoteFilePath, filePathLabel, isDirectoryReference, directoryReferencePath } from "./file-paths.ts";
 export type { FilePathPart } from "./file-paths.ts";
 export * from "./citations.ts";
