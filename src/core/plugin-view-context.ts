@@ -64,7 +64,7 @@ export function capturePluginSessionView(source: SessionViewSource): PluginSessi
   if (input.type === "unavailable") return freeze(structuredClone(source)) as unknown as PluginSessionViewContext;
   const { surfaceTarget, ...data } = input;
   const copy = freeze(structuredClone({ ...rest, input: data }));
-  return Object.freeze({ ...copy, input: Object.freeze({ ...copy.input, surfaceTarget }) }) as PluginSessionViewContext;
+  return Object.freeze({ ...copy, input: Object.freeze({ ...copy.input, surfaceTarget }) }) as unknown as PluginSessionViewContext;
 }
 type SessionActionContext<Placement extends "top-bar" | "slash-command"> =
   Omit<Extract<PluginActionContext, { surface: "session"; placement: "top-bar" }>, "placement"> & { placement: Placement };

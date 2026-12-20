@@ -20,7 +20,7 @@ in-app cheat sheet. See [Getting started](getting-started.md) for setup.
 | New session | Mod+N |
 | Rename current session | F2 |
 | Toggle all your thinking in the session | Mod+T |
-| Toggle all Why explanations in the session | Mod+Y |
+| Toggle all Why explanations and Recall/Explain Answer disclosures in the session | Mod+Y |
 | Toggle all agent thinking in the session | Unbound |
 | Find in session / search graph or chains view | Mod+F |
 | Shortcut cheat sheet | ? |
@@ -125,11 +125,17 @@ precedence; focused fields and the right panel retain their own bindings.
   in the practice pause.
 - Plain **Enter outside a typing surface** also submits the active question or
   practice response when valid, or advances from the practice pause. A
-  pointer-clicked transcript button does not steal this submit. Keyboard-focused
-  buttons and buttons in open menus/dialogs retain native Enter activation.
+  pointer-clicked transcript control does not steal this submit. Keyboard-focused
+  buttons and transcript summaries, and buttons in open menus/dialogs, retain
+  native Enter activation. Space also toggles a focused transcript disclosure.
+- From an open, focused tool summary, **→** moves into the first payload box
+  and then to the second if present. **←** returns toward the summary. **↑/↓**
+  scroll within the focused box. Enter in a payload box does not submit or
+  reveal a pending question.
 - When a pending check is closed, **Enter** opens it rather than submitting a
-  hidden answer. In **Thinking while reading**, Enter / Mod+Enter opens that
-  waiting check; otherwise Enter makes a newline and Mod+Enter leaves the field.
+  hidden answer, unless the focused control owns Enter. In **Thinking while
+  reading**, Enter / Mod+Enter opens that waiting check; otherwise Enter makes
+  a newline and Mod+Enter leaves the field.
 - The single-line **Other…** answer submits on Enter, including Shift+Enter.
 - Search/menu fields and the nonmodal right panel own their Enter (including
   Mod+Enter); these keys never submit or advance the main session from a companion.
