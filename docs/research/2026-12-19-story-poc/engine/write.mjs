@@ -103,7 +103,9 @@ export function tidy(scene, stage) {
 	scene.moves ??= [];
 	if (scene.wait) scene.wait = Math.min(8, Math.max(3, scene.wait));
 	// The same stage again is no new stage: drawing it again would lose everything that happened on it.
-	const ids = (s) => s.parts.map((p) => p.kind + p.id).join();
+	// The names alone don't tell: a new stage often calls its parts "f" and "t" again.
+	const shape = (p) => [p.kind, p.id, p.columns, ...(p.nodes ?? p.levels ?? []).map((n) => n.id + (n.text ?? "")), p.rows?.map((r) => r[0]), p.lines, p.items?.map((i) => i.label ?? i), p.left?.title, p.right?.title, p.label];
+	const ids = (s) => JSON.stringify(s.parts.map(shape));
 	if (stage && scene.parts && (!scene.parts.length || ids(scene) === ids(stage))) delete scene.parts;
 	if (!scene.parts) delete scene.hidden;
 	else {
