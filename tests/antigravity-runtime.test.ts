@@ -279,6 +279,141 @@ test("native steering uses a second ACP prompt and settles on its own response",
 	assert.deepEqual(last.content, [{ type: "text", text: "corrected" }]);
 });
 
+test("native steering forwards system reminders per prompt without persisting them in canonical history", { timeout: 5000 }, async () => {
+	let original: number | undefined;
+	let completeSteer: (() => void) | undefined;
+	const fixture = fakeAgy((message, respond, update) => {
+		if (message.method !== "session/prompt") return;
+		if (original === undefined) { original = message.id; update(text("initial")); }
+		else {
+			respond({ stopReason: "cancelled" }, original);
+			update(text("followed reminder"));
+			completeSteer = () => respond({ stopReason: "end_turn" });
+		}
+	});
+	const preparedMessages: (readonly AgentMessage[])[] = [];
+	const dispatches: (readonly AgentMessage[])[] = [];
+	const chatId = "runtime-system-steer";
+	const base = new Agent({
+		initialState: { model, systemPrompt: "Tutor", messages: [], thinkingLevel: "off" },
+		streamFn: rejectAntigravityStream,
+		steeringMode: "all",
+		prepareRequest: request => {
+			preparedMessages.push([...request.context.messages]);
+			if (preparedMessages.length === 2) {
+				return { context: { ...request.context, messages: [...request.context.messages] } };
+			}
+			return undefined;
+		},
+	});
+	const wrapped = createAcpFrontendAgent(base, {
+		chatId,
+		runAcp: fixture.run,
+		onPromptDispatched: messages => dispatches.push(messages),
+	});
+	const systemCountBefore = wrapped.state.messages.filter(message => message.role === "system").length;
+	let initialSeen!: () => void;
+	const first = new Promise<void>(resolve => { initialSeen = resolve; });
+	wrapped.subscribe(event => {
+		if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta" && event.assistantMessageEvent.delta === "initial") initialSeen();
+	});
+	try {
+		const running = wrapped.prompt("initial input");
+		await first;
+		const second = once(fixture.events, "session/prompt");
+		wrapped.steer({ role: "system", timestamp: Date.now(), content: "host reminder" });
+		wrapped.steer({ role: "system", timestamp: Date.now(), content: [{ type: "text", text: "block reminder" }] });
+		await second;
+		assert.deepEqual(prompts(fixture)[1]?.params?.prompt, [
+			{ type: "text", text: "host reminder" },
+			{ type: "text", text: "block reminder" },
+		]);
+		assert.equal(preparedMessages.length, 2);
+		assert.doesNotMatch(JSON.stringify(preparedMessages[0]), /host reminder|block reminder/);
+		assert.match(JSON.stringify(preparedMessages[1]), /host reminder/);
+		assert.match(JSON.stringify(preparedMessages[1]), /block reminder/);
+		assert.ok(completeSteer);
+		completeSteer();
+		await running;
+		await wrapped.waitForIdle();
+		assert.equal(wrapped.state.messages.filter(message => message.role === "system").length, systemCountBefore);
+		assert.doesNotMatch(JSON.stringify(wrapped.state.messages), /host reminder|block reminder/);
+		assert.equal(dispatches.length, 2);
+		assert.doesNotMatch(JSON.stringify(dispatches[1]), /host reminder|block reminder/);
+		const saved = transcript(wrapped.state.messages);
+		assert.deepEqual(saved.map(message => message.role), ["user", "assistant", "assistant"]);
+		const reference = commitLiveAcpSession(chatId, saved);
+		assert.ok(reference);
+		assert.equal(reference.messageCount, saved.length);
+		const last = saved.at(-1);
+		assert.ok(last?.role === "assistant");
+		assert.deepEqual(last.content, [{ type: "text", text: "followed reminder" }]);
+	} finally {
+		await closeLiveAcpSession(chatId);
+	}
+});
+
+for (const mode of ["continue-hook", "finishTurn-steer"] as const) test(`prose-only stop continuation delivers a system reminder on the live ACP session (${mode})`, { timeout: 5000 }, async () => {
+	let turn = 0;
+	const fixture = fakeAgy((message, respond, update) => {
+		if (message.method !== "session/prompt") return;
+		turn++;
+		if (turn === 1) {
+			update(text("Prose explanation without a check."));
+			respond({ stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 5 } });
+		} else {
+			update(text("Follow-up check after reminder."));
+			respond({ stopReason: "end_turn", usage: { inputTokens: 12, outputTokens: 6 } });
+		}
+	});
+	const chatId = `runtime-prose-continuation-${mode}`;
+	const reminder = "Continue now and pose the step check.";
+	let continued = false;
+	let wrapped!: ReturnType<typeof createAcpFrontendAgent>;
+	const base = new Agent({
+		initialState: { model, systemPrompt: "Tutor", messages: [], thinkingLevel: "off" },
+		streamFn: rejectAntigravityStream,
+		steeringMode: "all",
+		finishTurn: () => {
+			if (continued) return undefined;
+			continued = true;
+			if (mode === "finishTurn-steer") {
+				wrapped.steer({ role: "system", timestamp: Date.now(), content: reminder });
+				return undefined;
+			}
+			return { action: "continue" };
+		},
+		...(mode === "continue-hook" ? {
+			prepareNextTurnWithContext: () => ({ messages: [{ role: "system", timestamp: Date.now(), content: reminder }] }),
+		} : {}),
+	});
+	wrapped = createAcpFrontendAgent(base, {
+		chatId,
+		runAcp: fixture.run,
+		requireVisibleReply: true,
+	});
+	const systemCountBefore = wrapped.state.messages.filter(message => message.role === "system").length;
+	try {
+		await wrapped.prompt("learner prediction answer");
+		await wrapped.waitForIdle();
+		assert.equal(fixture.observed.filter(req => req.method === "session/new").length, 1);
+		assert.equal(prompts(fixture).length, 2);
+		assert.deepEqual(prompts(fixture)[1]?.params?.prompt, [{ type: "text", text: reminder }]);
+		assert.equal(wrapped.state.messages.filter(message => message.role === "system").length, systemCountBefore);
+		assert.doesNotMatch(JSON.stringify(wrapped.state.messages), /pose the step check/);
+		const saved = transcript(wrapped.state.messages);
+		assert.deepEqual(saved.map(message => message.role), ["user", "assistant", "assistant"]);
+		const reference = commitLiveAcpSession(chatId, saved);
+		assert.ok(reference);
+		assert.equal(reference.messageCount, saved.length);
+		const last = saved.at(-1);
+		assert.ok(last?.role === "assistant");
+		assert.deepEqual(last.content, [{ type: "text", text: "Follow-up check after reminder." }]);
+	} finally {
+		await closeLiveAcpSession(chatId);
+	}
+});
+
 test("native session resume requires a durable, exact synchronized projection and sends only the append", { timeout: 5000 }, async () => {
 	const fixture = fakeAgy((message, respond, update) => {
 		if (message.method === "session/resume") respond(offer);

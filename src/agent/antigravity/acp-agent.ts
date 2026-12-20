@@ -592,10 +592,13 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 		};
 		const onAbort = () => { release(); cancel(); void live?.mcp?.endTurn(); };
 		signal.addEventListener("abort", onAbort, { once: true });
-		const applyPreparation = async () => {
-			const prepared = await base.prepareRequest?.({ context: context(), model, thinkingLevel: level }, signal);
+		const applyPreparation = async (instructions: readonly AgentMessage[] = []) => {
+			const nextContext = context();
+			nextContext.messages.push(...instructions);
+			const prepared = await base.prepareRequest?.({ context: nextContext, model, thinkingLevel: level }, signal);
 			if (prepared?.context) {
-				state.messages = prepared.context.messages;
+				const transient = new Set(instructions);
+				state.messages = transient.size ? prepared.context.messages.filter(message => !transient.has(message)) : prepared.context.messages;
 				if (prepared.context.tools) state.tools = prepared.context.tools;
 			}
 			if (prepared?.model) model = prepared.model;
@@ -625,6 +628,11 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			void request.then(forget, forget);
 			return request;
 		};
+		const queueNextMessages = async (assistant: AssistantMessage, toolResults: ToolResultMessage[]) => {
+			const next = await base.prepareNextTurnWithContext?.({ message: assistant, toolResults, context: context(), newMessages: state.messages.slice(initialCount) }, signal) ?? await base.prepareNextTurn?.(signal);
+			if (next?.context || next?.model || next?.thinkingLevel) throw new Error("Antigravity cannot replace a live native session context");
+			if (next?.messages) steering.push(...next.messages);
+		};
 		const scheduleSteer = () => {
 			if (!latest || !steering.length || steeringTask || inTool || appStopped || terminal || signal.aborted) return;
 			steeringTask = serialize(async () => {
@@ -635,11 +643,18 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				}
 				const messages = drain(steering, base.steeringMode);
 				const before = state.messages.length;
-				for (const message of messages) await append(message);
+				const instructions = messages.filter(message => message.role === "system");
+				for (const message of messages) if (message.role !== "system") await append(message);
 				promptAdmitted = false;
-				await applyPreparation();
+				await applyPreparation(instructions);
 				if (live && (model.id !== live.modelId || level !== live.thinkingLevel)) throw new Error("Antigravity cannot change a model during a running prompt");
 				const blocks = buildAcpPromptBlocks(state.messages.slice(before));
+				// ACP has no mid-session system role. Carry the host reminder only
+				// on this prompt, outside the canonical conversation and resume hash.
+				for (const { content } of instructions) {
+					if (typeof content === "string") blocks.push({ type: "text", text: content });
+					else blocks.push(...content);
+				}
 				if (!hasAcpPromptContent(blocks)) return;
 				await acquire();
 				if (!signal.aborted && !appStopped) sendPrompt(blocks);
@@ -994,11 +1009,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					}
 					if (proof) throw new Error(UNSYNCHRONIZED_END); // A real pose must stop, not continue the native prompt.
 					if (!signal.aborted && !uncertain) {
-						if (assistant) {
-							const next = await base.prepareNextTurnWithContext?.({ message: assistant, toolResults: [message], context: context(), newMessages: state.messages.slice(initialCount) }, signal) ?? await base.prepareNextTurn?.(signal);
-							if (next?.context || next?.model || next?.thinkingLevel) throw new Error("Antigravity cannot replace a live native session context");
-							if (next?.messages) steering.push(...next.messages);
-						}
+						if (assistant) await queueNextMessages(assistant, [message]);
 						// Validate the prospective post-tool context and run worker
 						// preparation before AGY can consume the host result. New
 						// context messages still require an explicit steer prompt;
@@ -1045,12 +1056,21 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				if (request !== latest) continue;
 				await updateTail;
 				if (updateError) throw updateError;
-				if (!appStopped && !signal.aborted && (steering.length || followUps.length) && acpStopReason(result?.stopReason) === "stop") {
-					const decision = current ? await finishTurn(await flushAssistant("stop", undefined, result?.usage)) : undefined;
+				// The host may request a continuation after a prose-only
+				// answer (via finishTurn returning "continue" or queueing
+				// steering). Decide while ACP can still accept a prompt on
+				// this session.
+				const canRecover = opts.requireVisibleReply && Boolean(base.finishTurn) && !inTool && !uncertain && !outstanding.size &&
+					Boolean(current?.content.some(block => block.type === "text" && block.text.trim()));
+				if (!appStopped && !signal.aborted && (canRecover || steering.length || followUps.length) && acpStopReason(result?.stopReason) === "stop") {
+					const assistant = current ? await flushAssistant("stop", undefined, result?.usage) : undefined;
+					const decision = assistant ? await finishTurn(assistant) : undefined;
 					if (decision?.action === "end") { appStopped = true; break; }
+					if (assistant && decision?.action === "continue") await queueNextMessages(assistant, []);
 					if (!steering.length) steering.push(...drain(followUps, base.followUpMode));
 					scheduleSteer();
 					await steeringTask;
+					if (updateError) throw updateError;
 					if (request !== latest) continue;
 				}
 				break;
