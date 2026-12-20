@@ -687,6 +687,11 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 		});
 		assert.deepEqual(await failingExtractor.runExtraction(chatId), { nodes: 0, chains: 0 });
 		assert.equal(ledgers.readCheckpoints().length, 0);
+		// #1495: the reminder turn was also ignored — the error names the model.
+		assert.equal(
+			extractionError(chatId),
+			'The extractor (model "faux:faux-1") ended without submitting findings. Choose a Cheap model that supports tool calls.',
+		);
 
 		// THE isolation pin: a two-batch chat whose SECOND extractor call
 		// never submits — batch 1 still merges, batch 2 stays uncovered

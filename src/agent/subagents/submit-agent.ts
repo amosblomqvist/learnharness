@@ -7,8 +7,8 @@
  * defaults) applies at the capture.
  */
 
-import type { Usage } from "@earendil-works/pi-ai";
-import type { AgentTool } from "@earendil-works/pi-agent-core";
+import type { AssistantMessage, Usage } from "@earendil-works/pi-ai";
+import type { AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
 import type { TSchema } from "typebox";
 import { invalidInputResult, toToolResult } from "../tool-execute.ts";
 import type { ModelRole } from "../../../config.ts";
@@ -45,6 +45,26 @@ export function healStringifiedArrays(raw: unknown): unknown {
 	return out;
 }
 
+/** The run ended without an accepted submit call. `model` is the last
+ *  reply's provider-qualified id (the usage-stamp form) — a structured
+ *  field, so the user-facing message never echoes raw error text. */
+export class SubmitMissingError extends Error {
+	constructor(
+		message: string,
+		public readonly role: ModelRole,
+		public readonly model: string | undefined,
+	) {
+		super(message);
+		this.name = "SubmitMissingError";
+	}
+}
+
+/** The one reminder turn (#1495): sent when the model ended its turn with
+ *  text instead of the submit call. Every current submit tool accepts
+ *  empty lists. */
+const submitReminder = (toolName: string) =>
+	`Your reply did not call ${toolName}, so nothing was submitted. Call ${toolName} now. If there is nothing to report, call it with empty lists.`;
+
 export async function runSubmitAgent<T>(opts: {
 	role: ModelRole;
 	toolName: string;
@@ -77,40 +97,40 @@ export async function runSubmitAgent<T>(opts: {
 	validate?: (value: T) => string | null;
 }): Promise<T> {
 	let submitted: T | undefined;
-	const result = await runSubagent(
-		[
-			// healToolRecord (owner, 2026-10-09): the standard argument heal
+	const tools: AgentTool<any>[] = [
+		// healToolRecord (owner, 2026-10-09): the standard argument heal
 		// over the extra tools (the auditor's graph set) — same as every
 		// registry.
 		...(opts.extraTools ? Object.values(healToolRecord(opts.extraTools)) : []),
-			{
-				name: opts.toolName,
-				label: opts.toolName,
-				description: opts.toolDescription,
-				parameters: opts.parameters,
-				prepareArguments: (args) =>
-					// The standard heal composes AFTER the caller's shim (the
-					// whitehead generalization, 2026-10-09) — extraction's
-					// healStringifiedArrays stays the inner pass.
-					healEncodedArguments(
-						opts.prepareArguments ? opts.prepareArguments(args) : args,
-						opts.parameters,
-					) as never,
-				execute: async (_toolCallId, input) => {
-					const value = opts.fill(input);
-					const problem = opts.validate?.(value) ?? null;
-					if (problem) return invalidInputResult(opts.toolName, [problem]);
-					submitted = value;
-					return toToolResult(submitted);
-				},
-			} satisfies AgentTool<any>,
-		],
 		{
+			name: opts.toolName,
+			label: opts.toolName,
+			description: opts.toolDescription,
+			parameters: opts.parameters,
+			prepareArguments: (args) =>
+				// The standard heal composes AFTER the caller's shim (the
+				// whitehead generalization, 2026-10-09) — extraction's
+				// healStringifiedArrays stays the inner pass.
+				healEncodedArguments(
+					opts.prepareArguments ? opts.prepareArguments(args) : args,
+					opts.parameters,
+				) as never,
+			execute: async (_toolCallId, input) => {
+				const value = opts.fill(input);
+				const problem = opts.validate?.(value) ?? null;
+				if (problem) return invalidInputResult(opts.toolName, [problem]);
+				submitted = value;
+				return toToolResult(submitted);
+			},
+		} satisfies AgentTool<any>,
+	];
+	const run = (input: { prompt: string } | { messages: AgentMessage[] }, stepOffset: number, maxTurns: number | undefined) =>
+		runSubagent(tools, {
 			role: opts.role,
 			engine: opts.engine,
 			systemPrompt: opts.systemPrompt,
-			prompt: opts.prompt,
-			maxTurns: opts.maxTurns,
+			...input,
+			maxTurns,
 			abortSignal: opts.signal,
 			chatId: opts.chatId,
 			onAssistantMessage: (message, step) =>
@@ -120,14 +140,36 @@ export async function runSubmitAgent<T>(opts: {
 					// pi reports the bare id; usage stamps carry provider:id to
 					// match the price table's uniform keys.
 					`${message.provider}:${message.model}`,
-					step,
+					stepOffset + step,
 					message.stopReason,
 					message.content.filter((c) => c.type === "toolCall").map((c) => (c as { name: string }).name).join(", ") || "(none)",
 				),
 			shouldStop: (_message, toolResults) => toolResults.some((r) => r.toolName === opts.toolName && !r.isError),
-		},
-	);
-	void result;
-	if (!submitted) throw new Error(opts.neverSubmitted);
+		});
+	const assistants = (messages: AgentMessage[]) =>
+		messages.filter((m) => (m as { role?: string }).role === "assistant") as AssistantMessage[];
+
+	const first = await run({ prompt: opts.prompt }, 0, opts.maxTurns);
+	let last = assistants(first.newMessages).at(-1);
+	const turnsUsed = assistants(first.newMessages).length;
+	// At most ONE reminder (#1495), only when the model stopped on plain
+	// text and the turn budget has room. An abort already threw above, and
+	// runSubagent refuses to start on an aborted signal.
+	if (
+		!submitted &&
+		last?.stopReason === "stop" &&
+		!last.content.some((c) => c.type === "toolCall") &&
+		(opts.maxTurns === undefined || turnsUsed < opts.maxTurns)
+	) {
+		const reminded = await run(
+			{
+				messages: [...first.newMessages, { role: "user", content: submitReminder(opts.toolName), timestamp: Date.now() }],
+			},
+			turnsUsed,
+			opts.maxTurns === undefined ? undefined : opts.maxTurns - turnsUsed,
+		);
+		last = assistants(reminded.newMessages).at(-1) ?? last;
+	}
+	if (!submitted) throw new SubmitMissingError(opts.neverSubmitted, opts.role, last ? `${last.provider}:${last.model}` : undefined);
 	return submitted;
 }
