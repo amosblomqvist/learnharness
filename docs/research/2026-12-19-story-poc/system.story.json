@@ -1,0 +1,1213 @@
+{
+ "title": "How our story engine works, and why each part matters",
+ "about": "How the story engine turns a question into a narrated video that plays while it is still being made, its eleven advantages, why each is critical, and what it can't do yet. Made by the engine itself.",
+ "scenes": [
+  {
+   "title": "Made by itself",
+   "say": "You asked how our story engine works. This video was made by that {engine}engine. You send it a {question}question, and it sends back a narrated {story}story, with pictures that move as the voice speaks.",
+   "parts": [
+    {
+     "id": "f",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "you",
+       "text": "You",
+       "icon": "user"
+      },
+      {
+       "id": "text",
+       "text": "Text tutor",
+       "icon": "page"
+      },
+      {
+       "id": "engine",
+       "text": "Story engine",
+       "icon": "gear"
+      }
+     ],
+     "links": [
+      [
+       "you",
+       "text"
+      ],
+      [
+       "you",
+       "engine"
+      ]
+     ]
+    },
+    {
+     "id": "s",
+     "kind": "steps",
+     "items": [
+      "You ask",
+      "You watch",
+      "A new question comes up",
+      "You ask again"
+     ]
+    }
+   ],
+   "hidden": [
+    "f.text",
+    "f.engine",
+    "s"
+   ],
+   "moves": [
+    [
+     "engine",
+     "show",
+     "f.engine"
+    ],
+    [
+     "question",
+     "send",
+     "f.you",
+     "f.engine",
+     "question"
+    ],
+    [
+     "story",
+     "send",
+     "f.engine",
+     "f.you",
+     "story"
+    ]
+   ]
+  },
+  {
+   "title": "Why not text?",
+   "say": "The usual alternative is a {tutor}tutor that answers in text. The whole {answer}answer arrives at once, and it's easy to scan without taking it in. A {voice}voice, with a picture that moves along, keeps you on one thought at a time.",
+   "moves": [
+    [
+     "tutor",
+     "show",
+     "f.text"
+    ],
+    [
+     "answer",
+     "send",
+     "f.text",
+     "f.you",
+     "long text"
+    ],
+    [
+     "voice",
+     "focus",
+     "f.engine"
+    ]
+   ]
+  },
+  {
+   "title": "Learning is a loop",
+   "say": "Think about how you learn something new. You {ask}ask, and you {watch}watch the answer. That gives you a {new}new question, and you ask {again}again. Each round builds on the one before.",
+   "moves": [
+    [
+     "ask",
+     "show",
+     "s.i0"
+    ],
+    [
+     "watch",
+     "show",
+     "s.i1"
+    ],
+    [
+     "new",
+     "show",
+     "s.i2"
+    ],
+    [
+     "again",
+     "show",
+     "s.i3"
+    ]
+   ]
+  },
+  {
+   "title": "Waiting breaks it",
+   "say": "Now imagine every answer takes minutes to arrive. You stop {watching}watching and do something else, and the next {question}question never comes. That gives the engine two jobs: hold your attention, and {answer}answer quickly.",
+   "moves": [
+    [
+     "watching",
+     "fail",
+     "s.i1"
+    ],
+    [
+     "question",
+     "fail",
+     "s.i2"
+    ],
+    [
+     "answer",
+     "focus",
+     "f.engine"
+    ]
+   ]
+  },
+  {
+   "title": "One real question",
+   "say": "To see how it does both, follow one real run. The subject was Blood, a new programming language. The question is typed on a web {page}page, for example on your phone. It goes to Claude {opus}Opus, the language model that writes the story.",
+   "parts": [
+    {
+     "id": "f",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "phone",
+       "text": "Your phone",
+       "icon": "phone"
+      },
+      {
+       "id": "facts",
+       "text": "Facts",
+       "icon": "search"
+      },
+      {
+       "id": "opus",
+       "text": "Claude Opus",
+       "icon": "chip"
+      }
+     ],
+     "links": [
+      [
+       "phone",
+       "opus"
+      ],
+      [
+       "facts",
+       "opus"
+      ]
+     ]
+    },
+    {
+     "id": "p",
+     "kind": "steps",
+     "items": [
+      "List the viewer's questions",
+      "Make chapters that answer them",
+      "Pick a shape for each chapter"
+     ]
+    },
+    {
+     "id": "b",
+     "kind": "bars",
+     "items": [
+      {
+       "label": "Old limit",
+       "value": 10,
+       "unit": "scenes"
+      },
+      {
+       "label": "Deadlock",
+       "value": 14,
+       "unit": "scenes"
+      },
+      {
+       "label": "Blood",
+       "value": 30,
+       "unit": "scenes"
+      }
+     ]
+    }
+   ],
+   "hidden": [
+    "f.facts",
+    "f.opus",
+    "p",
+    "b"
+   ],
+   "moves": [
+    [
+     "page",
+     "focus",
+     "f.phone"
+    ],
+    [
+     "opus",
+     "show",
+     "f.opus"
+    ],
+    [
+     "opus",
+     "send",
+     "f.phone",
+     "f.opus",
+     "Blood?"
+    ]
+   ]
+  },
+  {
+   "title": "Newer than the model",
+   "say": "A model only knows what existed when it was trained. For something newer, the question can carry researched {facts}facts. Opus reads them {together}together with one brief of about ten thousand characters, which tells it how to build a story.",
+   "moves": [
+    [
+     "facts",
+     "show",
+     "f.facts"
+    ],
+    [
+     "together",
+     "send",
+     "f.facts",
+     "f.opus",
+     "facts"
+    ]
+   ]
+  },
+  {
+   "title": "The plan comes first",
+   "say": "Before any scene, Opus writes a plan. It lists every {question}question a curious engineer would ask. Then it makes {chapters}chapters that answer them. Each chapter gets one of six story {shapes}shapes, like a mystery or an experiment.",
+   "moves": [
+    [
+     "question",
+     "show",
+     "p.i0"
+    ],
+    [
+     "chapters",
+     "show",
+     "p.i1"
+    ],
+    [
+     "shapes",
+     "show",
+     "p.i2"
+    ]
+   ]
+  },
+  {
+   "title": "Length follows subject",
+   "say": "That plan also decides the length. An earlier version had a {limit}limit of ten scenes, and Blood lost its context. Without the limit, a story about a {deadlock}deadlock took fourteen scenes, and {blood}Blood took thirty.",
+   "moves": [
+    [
+     "limit",
+     "show",
+     "b.i0"
+    ],
+    [
+     "deadlock",
+     "show",
+     "b.i1"
+    ],
+    [
+     "blood",
+     "show",
+     "b.i2"
+    ]
+   ]
+  },
+  {
+   "title": "Why questions lead",
+   "say": "This is the first advantage: the story is planned from your {questions}questions. It's critical because a mechanism without context has nothing to attach to. With {ten}ten scenes, you could hear how Blood works and still not know why anyone made it.",
+   "moves": [
+    [
+     "questions",
+     "focus",
+     "p.i0"
+    ],
+    [
+     "ten",
+     "fail",
+     "b.i0"
+    ]
+   ]
+  },
+  {
+   "title": "A scene is one line",
+   "say": "With the plan done, Opus writes the scenes. Each one is a single line of JSON, trimmed here to fit. First comes what the voice {says}says. Then come the {parts}parts on screen, here a list of {steps}steps about saving a file.",
+   "parts": [
+    {
+     "id": "c",
+     "kind": "code",
+     "lines": [
+      "\"say\": \"Now {flush}flush it to disk\"",
+      "\"parts\": [{\"id\":\"s\",\"kind\":\"steps\"}]",
+      "\"moves\": [[\"flush\",\"focus\",\"s.i2\"]]"
+     ]
+    },
+    {
+     "id": "s",
+     "kind": "steps",
+     "items": [
+      "Write into a buffer",
+      "Wait until it fills",
+      "Flush it to disk"
+     ]
+    },
+    {
+     "id": "b",
+     "kind": "bars",
+     "items": [
+      {
+       "label": "Blood script",
+       "value": 16,
+       "unit": "KB"
+      },
+      {
+       "label": "Blood MP4",
+       "value": 17700,
+       "unit": "KB"
+      }
+     ]
+    }
+   ],
+   "hidden": [
+    "c",
+    "s",
+    "b"
+   ],
+   "moves": [
+    [
+     "says",
+     "show",
+     "c.l0"
+    ],
+    [
+     "parts",
+     "show",
+     "c.l1"
+    ],
+    [
+     "steps",
+     "show",
+     "s"
+    ]
+   ]
+  },
+  {
+   "title": "Eight ready-made parts",
+   "say": "There are only eight {kinds}kinds of part: flow, table, code, tree, count, bars, steps and pair. The model writes no drawing code. Every subject uses the same eight, and that's critical. If each video {looked}looked different, you'd spend attention on decoding the picture instead of the idea.",
+   "moves": [
+    [
+     "kinds",
+     "focus",
+     "c.l1"
+    ],
+    [
+     "looked",
+     "focus",
+     "s"
+    ]
+   ]
+  },
+  {
+   "title": "A word moves the picture",
+   "say": "Last come the {moves}moves. A move ties a word to a change. Counting starts at zero, so i2 is the third step. When the voice says {flush}flush, that step lights up. Without this, you'd search the screen for what the voice means, and miss the next sentence.",
+   "moves": [
+    [
+     "moves",
+     "show",
+     "c.l2"
+    ],
+    [
+     "flush",
+     "focus",
+     "s.i2"
+    ]
+   ]
+  },
+  {
+   "title": "What happened stays",
+   "say": "The next scene in a chapter keeps this {picture}picture and acts on it. Say the disk write {fails}fails: only that one step changes. You learned the picture once, so every change means something. With a new picture each time, you couldn't tell what changed from what was merely redrawn.",
+   "moves": [
+    [
+     "picture",
+     "focus",
+     "s"
+    ],
+    [
+     "fails",
+     "change",
+     "s.i2",
+     "Flush fails: disk full"
+    ],
+    [
+     "fails",
+     "fail",
+     "s.i2"
+    ]
+   ]
+  },
+  {
+   "title": "Data, not pixels",
+   "say": "Because scenes are data, the whole Blood {script}script is about sixteen kilobytes. Its {film}MP4 is 17.7 megabytes. Text stays sharp and exact, and one {line}line can be fixed without redoing the film. A model that generates pixels gives you no such line to check.",
+   "moves": [
+    [
+     "script",
+     "show",
+     "b.i0"
+    ],
+    [
+     "film",
+     "show",
+     "b.i1"
+    ],
+    [
+     "line",
+     "focus",
+     "c.l2"
+    ]
+   ]
+  },
+  {
+   "title": "Would you show this?",
+   "say": "Models make mistakes, though. Here is the same scene {again}again, as Opus might have written it on a {bad}bad day. Read the code, then look at the picture below it. What would happen when the voice reaches the word flush?",
+   "wait": 5,
+   "moves": [
+    [
+     "again",
+     "change",
+     "s.i2",
+     "Flush it to disk"
+    ],
+    [
+     "bad",
+     "change",
+     "c.l2",
+     "\"moves\": [[\"flush\",\"focus\",\"s.i7\"]]"
+    ]
+   ]
+  },
+  {
+   "title": "Caught before you see it",
+   "say": "Nothing would light up. The move points at {seven}i7, and there are only three {steps}steps. Plain code checks every line for this before anything is shown. A move like this is {out}left out, and the story goes on. If a whole scene can't be drawn, a faster model, Claude Sonnet, {rewrites}rewrites only that one.",
+   "moves": [
+    [
+     "seven",
+     "fail",
+     "c.l2"
+    ],
+    [
+     "steps",
+     "focus",
+     "s"
+    ],
+    [
+     "out",
+     "change",
+     "c.l2",
+     "\"moves\": []"
+    ],
+    [
+     "rewrites",
+     "focus",
+     "c"
+    ]
+   ]
+  },
+  {
+   "title": "Two more advantages",
+   "say": "The {check}check is critical because one broken scene could otherwise ruin the whole story, and your train of thought with it. And you just used another advantage: {quiet}quiet time to guess. Working it out yourself makes it stick better than being told.",
+   "moves": [
+    [
+     "check",
+     "focus",
+     "c.l2"
+    ],
+    [
+     "quiet",
+     "focus",
+     "s.i2"
+    ]
+   ]
+  },
+  {
+   "title": "Giving it a voice",
+   "say": "A checked scene still needs sound that fits it. A voice model called Pocket TTS {speaks}speaks the narration. It starts as soon as the {words}words are written, while the rest of that scene is still coming.",
+   "parts": [
+    {
+     "id": "f",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "voice",
+       "text": "Pocket TTS",
+       "icon": "computer"
+      },
+      {
+       "id": "align",
+       "text": "Aligner",
+       "icon": "clock"
+      },
+      {
+       "id": "listen",
+       "text": "Listener",
+       "icon": "search"
+      },
+      {
+       "id": "web",
+       "text": "Browser",
+       "icon": "web"
+      },
+      {
+       "id": "mp4",
+       "text": "MP4",
+       "icon": "box"
+      }
+     ],
+     "links": [
+      [
+       "voice",
+       "align"
+      ],
+      [
+       "voice",
+       "listen"
+      ],
+      [
+       "align",
+       "web"
+      ],
+      [
+       "web",
+       "mp4"
+      ]
+     ]
+    },
+    {
+     "id": "t",
+     "kind": "table",
+     "name": "Example sentence",
+     "columns": [
+      "Word",
+      "Time",
+      "Heard"
+     ],
+     "widest": [
+      6,
+      6,
+      7
+     ],
+     "rows": [
+      [
+       "Now",
+       "",
+       ""
+      ],
+      [
+       "flush",
+       "",
+       ""
+      ],
+      [
+       "it",
+       "",
+       ""
+      ]
+     ]
+    }
+   ],
+   "hidden": [
+    "f.align",
+    "f.listen",
+    "f.web",
+    "f.mp4",
+    "t"
+   ],
+   "moves": [
+    [
+     "speaks",
+     "focus",
+     "f.voice"
+    ],
+    [
+     "words",
+     "show",
+     "t"
+    ]
+   ]
+  },
+  {
+   "title": "No meter running",
+   "say": "That voice runs on our own {computer}computer. There's no price per minute, and the sound isn't sent to a voice company. It's critical for the loop: if every answer added to a bill, you'd think twice before asking. The {script}script still comes from Claude, over the internet.",
+   "moves": [
+    [
+     "computer",
+     "focus",
+     "f.voice"
+    ],
+    [
+     "script",
+     "focus",
+     "t"
+    ]
+   ]
+  },
+  {
+   "title": "When is each word?",
+   "say": "Next, the engine must know when each word is spoken. An {aligner}aligner compares the sound with the text and finds the {time}time of every word. In this made-up example, flush comes at 0.4 seconds.",
+   "moves": [
+    [
+     "aligner",
+     "show",
+     "f.align"
+    ],
+    [
+     "aligner",
+     "send",
+     "f.voice",
+     "f.align",
+     "sound"
+    ],
+    [
+     "time",
+     "change",
+     "t.r0c1",
+     "0.1 s"
+    ],
+    [
+     "time",
+     "change",
+     "t.r1c1",
+     "0.4 s"
+    ],
+    [
+     "time",
+     "change",
+     "t.r2c1",
+     "0.8 s"
+    ]
+   ]
+  },
+  {
+   "title": "Listening back",
+   "say": "Voice models sometimes skip a word. That's why a speech {recogniser}recogniser listens back and compares. Here it hears the first and last word, and {misses}misses flush. If there is time, the scene is {spoken}spoken again.",
+   "moves": [
+    [
+     "recogniser",
+     "show",
+     "f.listen"
+    ],
+    [
+     "recogniser",
+     "send",
+     "f.voice",
+     "f.listen",
+     "sound"
+    ],
+    [
+     "misses",
+     "change",
+     "t.r0c2",
+     "yes"
+    ],
+    [
+     "misses",
+     "change",
+     "t.r2c2",
+     "yes"
+    ],
+    [
+     "misses",
+     "change",
+     "t.r1c2",
+     "no"
+    ],
+    [
+     "misses",
+     "fail",
+     "t.r1"
+    ],
+    [
+     "spoken",
+     "send",
+     "f.listen",
+     "f.voice",
+     "again"
+    ],
+    [
+     "spoken",
+     "change",
+     "t.r1c2",
+     "yes"
+    ]
+   ]
+  },
+  {
+   "title": "The browser draws",
+   "say": "Your {browser}browser gets the data and the word times, and draws the scene itself. The same drawing also makes the {file}MP4. With two separate drawings, the film you review later could differ from the one you learned from.",
+   "moves": [
+    [
+     "browser",
+     "show",
+     "f.web"
+    ],
+    [
+     "browser",
+     "send",
+     "f.align",
+     "f.web",
+     "word times"
+    ],
+    [
+     "file",
+     "show",
+     "f.mp4"
+    ],
+    [
+     "file",
+     "send",
+     "f.web",
+     "f.mp4",
+     "same drawing"
+    ]
+   ]
+  },
+  {
+   "title": "When a piece fails",
+   "say": "Any of these helpers can break. The {listening}listening check can fail, the word {times}times can fail, and so can the {connection}connection. In each case the story continues. A film that stops halfway leaves you with half an idea, and you may not come back for the rest.",
+   "moves": [
+    [
+     "listening",
+     "fail",
+     "f.listen"
+    ],
+    [
+     "times",
+     "fail",
+     "f.align"
+    ],
+    [
+     "connection",
+     "fail",
+     "f.web"
+    ]
+   ]
+  },
+  {
+   "title": "46 seconds to start",
+   "say": "All of this takes work, yet you don't wait for all of it. Every scene is sent as soon as it's ready. In the Blood run, the {first}first scene was ready after {seconds}46 seconds, and it could start playing.",
+   "parts": [
+    {
+     "id": "n",
+     "kind": "count",
+     "value": 0,
+     "label": "scenes ready",
+     "of": 30,
+     "ofLabel": "scenes in Blood"
+    },
+    {
+     "id": "b",
+     "kind": "bars",
+     "items": [
+      {
+       "label": "First ready",
+       "value": 46,
+       "unit": "s"
+      },
+      {
+       "label": "All ready",
+       "value": 182,
+       "unit": "s"
+      },
+      {
+       "label": "Playing time",
+       "value": 450,
+       "unit": "s"
+      }
+     ]
+    },
+    {
+     "id": "r",
+     "kind": "bars",
+     "items": [
+      {
+       "label": "Make a scene",
+       "value": 5,
+       "unit": "s"
+      },
+      {
+       "label": "Play a scene",
+       "value": 15,
+       "unit": "s"
+      }
+     ]
+    }
+   ],
+   "hidden": [
+    "b",
+    "r"
+   ],
+   "moves": [
+    [
+     "first",
+     "change",
+     "n",
+     1
+    ],
+    [
+     "seconds",
+     "show",
+     "b.i0"
+    ]
+   ]
+  },
+  {
+   "title": "Getting further ahead",
+   "say": "Making one more scene took under {five}five seconds on average. Playing one takes about {fifteen}fifteen. While you watch one scene, the engine can finish about three. Its lead keeps {growing}growing, and in this run it never had to pause.",
+   "moves": [
+    [
+     "five",
+     "show",
+     "r.i0"
+    ],
+    [
+     "fifteen",
+     "show",
+     "r.i1"
+    ],
+    [
+     "growing",
+     "change",
+     "n",
+     10
+    ]
+   ]
+  },
+  {
+   "title": "The loop survives",
+   "say": "After {all}182 seconds, all thirty scenes were ready. The story itself plays for {long}450. Had you waited for the finished film, you'd have stared at nothing for three minutes. Starting at {early}46 seconds is critical because your question is still warm.",
+   "moves": [
+    [
+     "all",
+     "change",
+     "n",
+     30
+    ],
+    [
+     "all",
+     "show",
+     "b.i1"
+    ],
+    [
+     "long",
+     "show",
+     "b.i2"
+    ],
+    [
+     "early",
+     "focus",
+     "b.i0"
+    ]
+   ]
+  },
+  {
+   "title": "The full list: your loop",
+   "say": "You asked for the complete list, with what breaks without each one. Three advantages protect your loop. It plays {early}early, or the loop stops. It plans from your {questions}questions, or you lose the context. Its voice is our {own}own, or every minute has a price.",
+   "parts": [
+    {
+     "id": "a",
+     "kind": "table",
+     "name": "Your loop",
+     "columns": [
+      "Advantage",
+      "Without it"
+     ],
+     "widest": [
+      10,
+      10
+     ],
+     "rows": [
+      [
+       "Early play",
+       "loop stops"
+      ],
+      [
+       "Asks first",
+       "no context"
+      ],
+      [
+       "Own voice",
+       "paid audio"
+      ]
+     ]
+    },
+    {
+     "id": "b",
+     "kind": "table",
+     "name": "Your attention",
+     "columns": [
+      "Advantage",
+      "Without it"
+     ],
+     "widest": [
+      10,
+      10
+     ],
+     "rows": [
+      [
+       "Word-timed",
+       "you search"
+      ],
+      [
+       "One stage",
+       "you get lost"
+      ],
+      [
+       "Same parts",
+       "you decode"
+      ],
+      [
+       "Guess time",
+       "fades fast"
+      ]
+     ]
+    },
+    {
+     "id": "c",
+     "kind": "table",
+     "name": "The engine",
+     "columns": [
+      "Advantage",
+      "Without it"
+     ],
+     "widest": [
+      10,
+      10
+     ],
+     "rows": [
+      [
+       "Plain data",
+       "no repair"
+      ],
+      [
+       "Checked",
+       "story dies"
+      ],
+      [
+       "Carries on",
+       "dead stop"
+      ],
+      [
+       "One render",
+       "mismatch"
+      ]
+     ]
+    }
+   ],
+   "hidden": [
+    "a",
+    "b",
+    "c"
+   ],
+   "moves": [
+    [
+     "early",
+     "show",
+     "a.r0"
+    ],
+    [
+     "questions",
+     "show",
+     "a.r1"
+    ],
+    [
+     "own",
+     "show",
+     "a.r2"
+    ]
+   ]
+  },
+  {
+   "title": "Your attention",
+   "say": "Four more protect your attention. The picture moves on the {word}word, or you search for it. One {picture}picture stays per chapter, or you get lost. The same eight {parts}parts return, or you decode each new look. You get time to {guess}guess, or the idea fades sooner.",
+   "moves": [
+    [
+     "word",
+     "show",
+     "b.r0"
+    ],
+    [
+     "picture",
+     "show",
+     "b.r1"
+    ],
+    [
+     "parts",
+     "show",
+     "b.r2"
+    ],
+    [
+     "guess",
+     "show",
+     "b.r3"
+    ]
+   ]
+  },
+  {
+   "title": "The engine itself",
+   "say": "The last four keep the story whole. Scenes are {data}data, or nobody can repair one line. They are {checked}checked first, or one bad scene ruins the rest. The story carries {on}on through failures, or it stops dead. One {drawing}drawing serves page and MP4, or the two drift apart.",
+   "moves": [
+    [
+     "data",
+     "show",
+     "c.r0"
+    ],
+    [
+     "checked",
+     "show",
+     "c.r1"
+    ],
+    [
+     "on",
+     "show",
+     "c.r2"
+    ],
+    [
+     "drawing",
+     "show",
+     "c.r3"
+    ]
+   ]
+  },
+  {
+   "title": "What slips through",
+   "say": "Eleven advantages still leave a serious gap. Suppose the script contains a wrong {fact}fact. The code {check}check only finds what can't be drawn, and a false sentence draws perfectly well. It goes straight {through}through to you. Nothing checks whether the {facts}facts are right.",
+   "parts": [
+    {
+     "id": "f",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "script",
+       "text": "Script",
+       "icon": "page"
+      },
+      {
+       "id": "check",
+       "text": "Code check",
+       "icon": "shield"
+      },
+      {
+       "id": "you",
+       "text": "You",
+       "icon": "user"
+      }
+     ],
+     "links": [
+      [
+       "script",
+       "check"
+      ],
+      [
+       "check",
+       "you"
+      ]
+     ]
+    },
+    {
+     "id": "t",
+     "kind": "table",
+     "name": "Not solved yet",
+     "columns": [
+      "What",
+      "State"
+     ],
+     "widest": [
+      10,
+      10
+     ],
+     "rows": [
+      [
+       "Facts",
+       "unchecked"
+      ],
+      [
+       "Runs on",
+       "1 computer"
+      ],
+      [
+       "iPhone",
+       "untested"
+      ],
+      [
+       "Learning",
+       "untested"
+      ],
+      [
+       "Our app",
+       "next step"
+      ]
+     ]
+    }
+   ],
+   "hidden": [
+    "t"
+   ],
+   "moves": [
+    [
+     "fact",
+     "focus",
+     "f.script"
+    ],
+    [
+     "check",
+     "send",
+     "f.script",
+     "f.check",
+     "wrong fact"
+    ],
+    [
+     "through",
+     "send",
+     "f.check",
+     "f.you",
+     "wrong fact"
+    ],
+    [
+     "through",
+     "fail",
+     "f.you"
+    ],
+    [
+     "facts",
+     "show",
+     "t.r0"
+    ]
+   ]
+  },
+  {
+   "title": "Not proven yet",
+   "say": "There is more to be honest about. The engine runs on one {computer}computer only. It hasn't been tested on a real {iphone}iPhone. And nobody has tested whether people {learn}learn more from it than from text. The reasons you heard are why it was built this way, not measured results.",
+   "moves": [
+    [
+     "computer",
+     "show",
+     "t.r1"
+    ],
+    [
+     "iphone",
+     "show",
+     "t.r2"
+    ],
+    [
+     "learn",
+     "show",
+     "t.r3"
+    ]
+   ]
+  },
+  {
+   "title": "Where it goes next",
+   "say": "It also isn't inside LearnHarness, our learning {app}app, yet. That is the next step. Until the {facts}facts are checked too, treat a story like a colleague's explanation. Ask your next question while it's fresh, and look up any fact at its source before you {build}build on it.",
+   "moves": [
+    [
+     "app",
+     "show",
+     "t.r4"
+    ],
+    [
+     "facts",
+     "focus",
+     "t.r0"
+    ],
+    [
+     "build",
+     "focus",
+     "f.you"
+    ]
+   ]
+  }
+ ]
+}

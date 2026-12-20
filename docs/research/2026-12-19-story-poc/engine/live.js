@@ -162,6 +162,11 @@ $("question").onsubmit = async (e) => {
 	const reply = await fetch("story", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ topic }) }).then(async (r) => ({ ok: r.ok, ...(await r.json()) }), () => ({ message: "Brick did not answer." }));
 	if (!reply.ok) return (button.disabled = false), ($("note").textContent = reply.message ?? "That did not work. Try again.");
 	$("topic").blur();
+	follow(reply.id);
+};
+// Plays a story of the server, also one that someone else asked for. Its address can be sent around.
+function follow(id) {
+	history.replaceState(null, "", "#" + id);
 	document.body.classList.remove("asking");
 	$("question").hidden = true;
 	$("new").hidden = false;
@@ -172,7 +177,7 @@ $("question").onsubmit = async (e) => {
 	const mine = run;
 	stayAwake();
 	let order = Promise.resolve();
-	source = new EventSource(`events/${reply.id}`);
+	source = new EventSource(`events/${id}`);
 	source.addEventListener("scene", (e) => {
 		const scene = JSON.parse(e.data), sound = download(scene.audio);
 		sound.catch(() => {});
@@ -186,7 +191,7 @@ $("question").onsubmit = async (e) => {
 		source.close();
 		order = order.then(() => {
 			if (mine !== run) return;
-			readyIn = (performance.now() - asked) / 1000;
+			readyIn = (performance.now() - (asked ?? 0)) / 1000;
 			if (waiting && story.length) next();
 		});
 	});
@@ -196,7 +201,9 @@ $("question").onsubmit = async (e) => {
 		ask();
 		$("note").textContent = `That story did not work: ${JSON.parse(e.data).message}`;
 	});
-};
+	// A story the server no longer has.
+	source.onerror = () => source.readyState === EventSource.CLOSED && mine === run && !story.length && (ask(), ($("note").textContent = "That story is gone. Ask for it again."));
+}
 
 const frame = () => {
 	if (playing && !waiting && story.length && sounds[now] === voice.src) (t = Math.min(timeline.scenes[now].start + voice.currentTime, timeline.scenes[now + 1]?.start ?? timeline.duration)), render();
@@ -205,3 +212,4 @@ const frame = () => {
 clear();
 ask();
 frame();
+if (location.hash.length > 1) follow(location.hash.slice(1));
