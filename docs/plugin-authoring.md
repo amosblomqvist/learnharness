@@ -1040,7 +1040,7 @@ const outline = ctx.registerPageWindow({
   },
 });
 // In a learner-invoked action, on the current page or its exact target:
-const opening = const opening = outline.open();
+const opening = outline.open();
 // opening.dispose() closes and forgets this particular opening.
 // outline.close() closes and forgets the current page's opening, even if it restored passively.
 // outline.dispose() unregisters the factory and forgets every page's opening.

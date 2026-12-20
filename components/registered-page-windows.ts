@@ -110,7 +110,8 @@ export function openRegisteredPageWindow(ui: PluginUiStore, source: RegisteredPa
 }
 
 export function closeRegisteredPageWindow(source: RegisteredPageWindowSource, target?: PluginSurfaceTarget): void {
-	const boundary = requireSurfaceBoundary(target ?? findCurrentSurfaceBoundary(document)?.target);
+	const boundary = target === undefined ? findCurrentSurfaceBoundary(document) : requireSurfaceBoundary(target);
+	if (!boundary?.stack?.isConnected) return;
 	const opening = pages.get(boundary)?.get(panelIdentityKey(windowId(source)));
 	if (opening?.source === source) opening.dispose();
 }

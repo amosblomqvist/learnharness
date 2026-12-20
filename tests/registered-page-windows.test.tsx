@@ -231,6 +231,26 @@ for (const hidden of [false, true]) {
 	});
 }
 
+it("omitted close with no current page leaves the hidden pin alone; an explicit expired target still throws", async () => {
+	const f = await fixture(new Map());
+	try {
+		const departed = boundary().target;
+		await act(async () => { f.cover.open(); });
+		await f.click(get("[data-page-surface-corner-pin]"));
+		await act(async () => panel().hide());
+		const remembered = layout();
+		await f.render(<PluginWidgets />);
+		assert.equal(findCurrentSurfaceBoundary(document), undefined);
+		assert.ok(f.mounts[0]!.context.signal.aborted);
+		assert.throws(() => f.cover.close(departed), /no longer active/);
+		await act(async () => f.cover.close());
+		assert.deepEqual(layout(), remembered);
+		await f.enter();
+		assert.equal(f.mounts.length, 2, "return still restores the remembered opening");
+		assert.equal(panel().getSnapshot().visible, false, "close without a page did not reveal the pin");
+	} finally { await f.close(); }
+});
+
 it("restoration waits for activation, and a failed fresh factory is not a ghost or an implicit retry", async () => {
 	const storage = new Map([[pref, JSON.stringify({ version: 2, views: [{ key: ["plugin-view", "fixture", "first"], layout: {
 		entries: [{ id: coverId }], active: coverId, recent: [coverId], visible: true,
