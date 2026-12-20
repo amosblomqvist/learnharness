@@ -88,3 +88,14 @@ API-key files sit beside `data`, not inside it. They are plaintext with restrict
 Click the context/cost row beneath the composer for Session stats. Dollar figures estimate known API costs; subscription, CLI, and custom-endpoint usage are not treated as free. See [context, caching, and costs](compaction-accounting.md) for the details.
 
 Packaged apps support updates under **Settings → General**. Development builds do not run the updater. Report problems through [GitHub Issues](https://github.com/amosblomqvist/learnharness/issues), with reproduction steps and the app/OS version rather than private learning records or keys.
+
+## Linux display problems
+
+If the desktop window flickers, shows blank or shifted bands, or stops redrawing, the GPU or compositor path is the likely cause, especially on Wayland. Start LearnHarness from a terminal with hardware acceleration turned off:
+
+```sh
+LH_DISABLE_GPU=1 ./LearnHarness-<version>-x86_64.AppImage
+LH_DISABLE_GPU=1 learnharness  # .deb install
+```
+
+In a Wayland session the app runs as a native Wayland client. If the problem remains, add `--ozone-platform=x11` to the same command to run it under XWayland. Other Chromium switches, such as `--disable-gpu`, are also accepted on the command line. Turning off hardware acceleration can make the graph and scrolling slower. `LH_DISABLE_GPU=1` works the same way on macOS and Windows.

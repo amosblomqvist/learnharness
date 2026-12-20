@@ -134,6 +134,14 @@ if (process.argv.includes("--browser-service")) {
 		app.setPath("userData", `${app.getPath("userData")}-dev`);
 	}
 
+	// Opt-out for GPU/compositor rendering faults (flicker, torn or blank
+	// bands — mostly Linux Wayland, #191/#552). Must run before app-ready.
+	// Only the visible window: the hidden helper above inherits the variable
+	// through the server's env but keeps its GPU for demo rendering.
+	if (process.env.LH_DISABLE_GPU === "1") {
+		app.disableHardwareAcceleration();
+	}
+
 	// The whole normal boot — lock included — lives in this else: a helper is
 	// a SECOND instance of this very binary on purpose (the running app owns
 	// the lock), so it must never reach this check.
