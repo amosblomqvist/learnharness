@@ -97,9 +97,10 @@ function validateButtonColors(colors: PluginButtonProps["colors"]) {
 	validate(colors, "Button colors", true);
 }
 
-function validateButton({ icon, iconOnly, label, colors }: PluginButtonProps) {
+function validateButton({ icon, iconOnly, hidden, label, colors }: PluginButtonProps) {
 	if (icon !== undefined && typeof icon !== "string") throw new TypeError("Button icon must be SVG markup.");
 	if (iconOnly !== undefined && typeof iconOnly !== "boolean") throw new TypeError("Button iconOnly must be a boolean.");
+	if (hidden !== undefined && typeof hidden !== "boolean") throw new TypeError("Button hidden must be a boolean.");
 	if (iconOnly && (!icon?.trim() || typeof label !== "string" || !label.trim())) {
 		throw new TypeError("Icon-only buttons require a nonblank label and icon.");
 	}
@@ -359,7 +360,7 @@ export function createPluginUiStore() {
 					};
 				},
 				mountButton: (target, props, options) => mount(target, props, options, (props, runtime) => <Button type="button"
-					variant={props.variant} colors={props.colors} size={props.size} disabled={props.disabled} title={props.title}
+					variant={props.variant} colors={props.colors} size={props.size} disabled={props.disabled} hidden={props.hidden} title={props.title}
 					aria-label={props.iconOnly ? props.label : undefined} onClick={() => invoke(props.onClick, runtime.report)}>
 					{props.icon && <span data-slot="button-icon" aria-hidden="true" className="inline-flex shrink-0 items-center justify-center" dangerouslySetInnerHTML={{ __html: props.icon }} />}
 					{!props.iconOnly && props.label}
