@@ -15,6 +15,7 @@ Voice, pictures that move on the spoken word, and captions that follow it. `cach
 | `blood3`: what Blood is, and why engineers are excited | Written by the live engine from a fuller set of facts, unedited. No length limit: eight chapters with context first | 7:32 |
 | `system`: how the engine works and what each part is good for | Live engine, from facts; two scenes corrected by hand | 7:32 |
 | `tech`: the engine under the hood, and its speed against AI video generators | Live engine, from facts, unedited. Exported with `engine/export.mjs` | 9:36 |
+| `stream`: how a story streams while it is made, against AI video, fframes, Remotion and Manim | Live engine, from facts, unedited. Sound after 61 s, MP4 51 s after the last scene | 8:52 |
 | `deadlock`: how two transfers block each other | Written by the live engine alone, unedited: one stage, one guess, an answered ending | 1:38 |
 
 ```sh
