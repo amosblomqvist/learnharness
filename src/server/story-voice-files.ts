@@ -82,10 +82,11 @@ export function createVoiceFiles(options: VoiceFilesOptions) {
 	const complete = (f: VoiceFile) => sizeOf(path.join(dir, f.name)) === f.bytes;
 	const allThere = () => files.every(complete);
 
-	async function fetchOne(f: VoiceFile, signal: AbortSignal) {
+	async function fetchOne(f: VoiceFile, signal: AbortSignal): Promise<void> {
 		const final = path.join(dir, f.name);
 		const part = final + ".part";
 		let have = sizeOf(part);
+		const resumed = have > 0;
 		if (have < f.bytes) {
 			const response = await (options.fetch ?? fetch)(f.url(), { signal, headers: have ? { Range: `bytes=${have}-` } : {} });
 			// A server without ranges sends the whole file: start over.
@@ -106,6 +107,8 @@ export function createVoiceFiles(options: VoiceFilesOptions) {
 		}
 		if (sizeOf(part) !== f.bytes || (await sha256Of(part)) !== f.sha256) {
 			fs.rmSync(part, { force: true });
+			// A part left from an older version of the file can't be resumed: fetch it once from the start.
+			if (resumed) return fetchOne(f, signal);
 			throw new Error(`${f.name} is damaged and was refused. Try again.`);
 		}
 		fs.renameSync(part, final);

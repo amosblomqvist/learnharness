@@ -184,6 +184,24 @@ test("a part that is already there is resumed with a range; a server without ran
 	plain.close();
 });
 
+test("a part left from an older version of a file is fetched again from the start, not refused", async () => {
+	const server = await serve({ ranges: true });
+	for (const [name, stale] of [
+		["dl9", Buffer.alloc(100_000, 7)],
+		["dl10", Buffer.alloc(400_000, 7)],
+	] as const) {
+		const target = path.join(dir, name);
+		fs.mkdirSync(target, { recursive: true });
+		fs.writeFileSync(path.join(target, "one.bin.part"), stale);
+		const files = createVoiceFiles({ dir: target, files: server.files, available: () => true });
+		files.download();
+		await files.settled();
+		assert.equal(files.status().status, "ready", name);
+		assert.deepEqual(fs.readFileSync(path.join(target, "one.bin")), blobs.get("one.bin"));
+	}
+	server.close();
+});
+
 test("a part that had all its bytes is finished without asking again; a file that can't be written is a failure, not a crash", async () => {
 	const server = await serve({ ranges: true });
 	const target = path.join(dir, "dl7");
