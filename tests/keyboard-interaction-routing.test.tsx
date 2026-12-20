@@ -22,6 +22,9 @@ import { installModalDom } from "./modal-dom";
 import { ReadingThinkingField } from "../components/reading-thinking.tsx";
 import { SessionFind } from "../components/session-find.tsx";
 import { rightPanelState } from "../components/right-panel-state.ts";
+import { registerSurfaceBoundary } from "../components/plugin-surface-targets.ts";
+import { bindPluginContentScope } from "../components/plugin-content-scope";
+import { ownPluginQuestionKeys } from "../components/plugin-question-keys";
 
 let root: Root | undefined;
 let cleanup: (() => void) | undefined;
@@ -48,10 +51,24 @@ function fixture(withNativeFocusEvents = false) {
 	const saved = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
 	Object.assign(globalThis, globals);
 	Object.assign(dom.window, { getComputedStyle: style, innerWidth: 1200 });
+	// Linkedom invokes window capture listeners during bubbling. Run the
+	// real capture listeners before target dispatch in key() instead.
+	const keydownCapture = new Set<EventListenerOrEventListenerObject>();
+	const { addEventListener: addWindowListener, removeEventListener: removeWindowListener } = dom.window;
+	dom.window.addEventListener = (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => {
+		if (type === "keydown" && options === true) keydownCapture.add(listener);
+		else addWindowListener(type, listener, options);
+	};
+	dom.window.removeEventListener = (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions) => {
+		if (type === "keydown" && options === true) keydownCapture.delete(listener);
+		else removeWindowListener(type, listener, options);
+	};
 	const restoreModalDom = withNativeFocusEvents ? installModalDom(dom) : undefined;
 	if (withNativeFocusEvents) Object.assign(dom.window, { getSelection: () => ({ anchorNode: null, anchorOffset: 0, focusNode: null, focusOffset: 0 }) });
 	cleanup = () => {
 		restoreModalDom?.();
+		dom.window.addEventListener = addWindowListener;
+		dom.window.removeEventListener = removeWindowListener;
 		proto.focus = originalFocus; proto.blur = originalBlur; proto.scrollIntoView = originalScroll;
 		for (const [key, descriptor] of saved) {
 			if (descriptor) Object.defineProperty(globalThis, key, descriptor);
@@ -66,10 +83,13 @@ function fixture(withNativeFocusEvents = false) {
 	}
 	async function key(target: HTMLElement, key: string, extra: Record<string, unknown> = {}) {
 		const event = new dom.window.Event("keydown", { bubbles: true, cancelable: true });
-		Object.assign(event, { key, ...extra });
+		Object.assign(event, { key, target, ...extra });
 		await act(async () => {
-			// linkedom lacks window capture: invoke the provider's exact step.
-			controller?.captureKeyDown(event as unknown as KeyboardEvent);
+			for (const listener of keydownCapture) {
+				if (typeof listener === "function") listener.call(dom.window, event);
+				else listener.handleEvent(event);
+				if (event.cancelBubble) return;
+			}
 			target.dispatchEvent(event);
 		});
 		return event;
@@ -102,12 +122,14 @@ it("one Escape closes only the cheat sheet's original owner and cannot reach abo
 	} finally { window.removeEventListener("lh:kbd-abort-turn", onAbort); }
 });
 
-it("the cheat sheet lists Toggle all Why on its key and an unbound core action as Unbound", async () => {
+it("the cheat sheet lists right-panel defaults, Toggle all Why and unbound core actions", async () => {
 	const f = fixture();
 	await f.render(<Shortcuts />);
 	await f.key(document.body, "?", { code: "Slash" });
 	const keyFor = (label: string) => [...document.querySelectorAll("[data-testid='cheat-sheet'] div")]
 		.find(row => row.firstElementChild?.textContent === label)?.querySelector("kbd")?.textContent;
+	assert.equal(keyFor("Toggle right panel"), formatBinding("mod+shift+b"));
+	assert.equal(keyFor("Close right panel tab"), formatBinding("mod+w"));
 	assert.equal(keyFor("Toggle all Why"), formatBinding("mod+y"));
 	assert.equal(keyFor("Toggle all agent thinking"), "Unbound");
 });
@@ -127,6 +149,98 @@ it("Shift+Tab resolves a portaled plugin origin, while rebinding still receives 
 		const tab = await f.key(get("search"), "Tab");
 		assert.equal(tab.defaultPrevented, true); assert.equal(candidates, 1); assert.equal(fields, 0);
 	} finally { window.removeEventListener("lh:kbd-cycle-fields", onFields); off(); remove(); }
+});
+
+it("a focused editor claim consumes Tab before capture and bubble host actions", async () => {
+	const f = fixture(true), store = createPluginUiStore();
+	const activation = new AbortController(), mount = new AbortController();
+	const reported: unknown[] = [];
+	const ui = store.createUi({ signal: activation.signal, onError: error => reported.push(error) });
+	const failure = new Error("Synthetic editor failure");
+	let offers = 0, result: boolean | Error = true, questionActions = 0, thinking = 0, fields = 0;
+	await f.render(<><Shortcuts /><div data-testid="mount"><div contentEditable suppressContentEditableWarning tabIndex={0} data-testid="editor"><span data-testid="child" /></div></div><PluginUiHost store={store} /></>);
+	const editor = get("editor"); editor.focus();
+	const unbind = bindPluginContentScope(get("mount"), mount.signal, activation.signal);
+	ui.registerEditorTabHandler(editor, event => {
+		offers++;
+		assert.equal(event.target, editor);
+		assert.equal(event.defaultPrevented, false, "editor gets the original event before host cancellation");
+		if (result instanceof Error) throw result;
+		event.preventDefault();
+		return result;
+	}, { signal: mount.signal });
+	const release = ownPluginQuestionKeys({ eligible: key => key === "Tab", contains: () => false, key: () => "pass", submit() {}, cycle() { questionActions++; } });
+	const countThinking = () => { thinking++; }, countFields = () => { fields++; };
+	window.addEventListener("lh:kbd-cycle-thinking", countThinking);
+	window.addEventListener("lh:kbd-cycle-fields", countFields);
+	const tab = (extra: Record<string, unknown> = {}) => f.key(editor, "Tab", { target: editor, ...extra });
+	try {
+		assert.equal((await tab()).defaultPrevented, true);
+		assert.equal((await tab({ shiftKey: true })).defaultPrevented, true);
+		assert.deepEqual([offers, questionActions, thinking, fields], [2, 0, 0, 0]);
+		result = failure;
+		assert.equal((await tab()).defaultPrevented, true);
+		assert.deepEqual(reported, [failure], "a throw is reported and consumes the key");
+		assert.deepEqual([offers, questionActions, thinking, fields], [3, 0, 0, 0]);
+		result = false;
+		await tab(); await tab({ shiftKey: true });
+		assert.deepEqual([offers, questionActions, thinking, fields], [5, 1, 1, 0], "preventDefault alone does not claim either key");
+		release();
+		await tab(); assert.equal(fields, 1, "unclaimed Tab reaches the field action when no question owns it");
+		for (const extra of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { isComposing: true }, { keyCode: 229 }]) {
+			assert.equal((await tab(extra)).defaultPrevented, true);
+		}
+		await f.key(get("child"), "Tab", { target: get("child") });
+		assert.equal(offers, 6, "modifiers, IME and descendant targets do not reach the handler");
+	} finally {
+		window.removeEventListener("lh:kbd-cycle-thinking", countThinking);
+		window.removeEventListener("lh:kbd-cycle-fields", countFields);
+		release(); mount.abort(); unbind();
+	}
+});
+
+it("editor Tab registration requires an exact owned mount and expires on every retirement path", async () => {
+	const f = fixture(true), store = createPluginUiStore();
+	const activation = new AbortController(), otherActivation = new AbortController(), mount = new AbortController(), caller = new AbortController();
+	const ui = store.createUi({ signal: activation.signal });
+	const other = store.createUi({ signal: otherActivation.signal });
+	await f.render(<><div data-testid="mount"><input data-testid="disposed" /><input data-testid="aborted" /><input data-testid="detached" /><input data-testid="mounted" /><input data-testid="activation" /><button data-testid="not-editor" /></div><div data-testid="modal" /><input data-testid="outside" /><PluginUiHost store={store} /></>);
+	const root = get("mount"), unbind = bindPluginContentScope(root, mount.signal, activation.signal);
+	const options = { signal: caller.signal };
+	let calls = 0;
+	const claim = () => { calls++; return true; };
+	const tab = async (target: HTMLElement) => {
+		target.focus();
+		assert.equal((await f.key(target, "Tab", { target })).defaultPrevented, true);
+	};
+	try {
+		assert.throws(() => ui.registerEditorTabHandler(get("outside"), claim, options), /this plugin's mount/);
+		assert.throws(() => ui.registerEditorTabHandler(get("not-editor"), claim, options), /editable node/);
+		assert.throws(() => other.registerEditorTabHandler(get("disposed"), claim, options), /this plugin's mount/);
+		const dispose = ui.registerEditorTabHandler(get("disposed"), claim, options).dispose;
+		assert.throws(() => ui.registerEditorTabHandler(get("disposed"), claim, options), /already has a Tab handler/);
+		await tab(get("disposed")); assert.equal(calls, 1);
+		const remove = f.addLayer("modal", "modal", get("modal"));
+		await tab(get("disposed")); assert.equal(calls, 1, "covered editor does not receive Tab"); remove();
+		root.setAttribute("inert", ""); await tab(get("disposed")); assert.equal(calls, 1);
+		root.removeAttribute("inert");
+		dispose(); dispose(); await tab(get("disposed")); assert.equal(calls, 1);
+		ui.registerEditorTabHandler(get("aborted"), claim, options);
+		caller.abort(); await tab(get("aborted")); assert.equal(calls, 1);
+		const liveOptions = { signal: new AbortController().signal }, detached = get("detached");
+		ui.registerEditorTabHandler(detached, claim, liveOptions);
+		detached.remove(); root.append(detached);
+		await tab(detached); assert.equal(calls, 1, "the same node reattached does not regain a retired claim");
+		ui.registerEditorTabHandler(get("mounted"), claim, liveOptions);
+		mount.abort(); await tab(get("mounted")); assert.equal(calls, 1);
+		unbind();
+		const replacement = new AbortController();
+		const release = bindPluginContentScope(root, replacement.signal, activation.signal);
+		try {
+			ui.registerEditorTabHandler(get("activation"), claim, liveOptions);
+			activation.abort(); await tab(get("activation")); assert.equal(calls, 1);
+		} finally { replacement.abort(); release(); }
+	} finally { activation.abort(); otherActivation.abort(); mount.abort(); unbind(); }
 });
 
 it("field cycling skips hidden, disabled and modal/popup/view-covered fields, while eligible explicit cycling wraps", async () => {
@@ -231,17 +345,28 @@ it("a walked native question coexists with focused plugin controls without steal
 			assert.equal((await f.key(control, " ")).defaultPrevented, false, id);
 			if (id !== "checkbox") await act(async () => control.click());
 		}
-		for (const id of ["range", "select"]) {
-			const control = get(`plugin-${id}`).querySelector<HTMLElement>("input,select")!; control.focus();
-			for (const command of ["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"]) assert.equal((await f.key(control, command)).defaultPrevented, false, `${id}: ${command}`);
-		}
+		const range = get("plugin-range").querySelector("input")!; range.focus();
+		for (const command of ["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"]) assert.equal((await f.key(range, command)).defaultPrevented, false, command);
+		const select = get("plugin-select").querySelector<HTMLButtonElement>("button[data-thin-select]")!;
+		select.focus();
+		for (const command of [" ", "ArrowLeft", "ArrowRight"]) assert.equal((await f.key(select, command)).defaultPrevented, false, command);
+		assert.equal((await f.key(select, "ArrowDown")).defaultPrevented, true);
+		const popup = document.getElementById(select.getAttribute("aria-controls")!)!;
+		assert.equal(document.activeElement, popup);
+		await f.key(popup, "End");
+		const option = document.activeElement as HTMLButtonElement;
+		assert.equal(option.getAttribute("role"), "menuitemradio");
+		await f.key(option, " "); // Linkedom does not synthesize the native button click.
+		await act(async () => option.click());
+		assert.equal(document.activeElement, select);
+		assert.equal(select.getAttribute("aria-expanded"), "false");
 		const confidence = get("plugin-confidence").querySelector<HTMLElement>("input")!; confidence.focus();
 		await f.key(confidence, "ArrowRight"); assert.equal(changes.at(-1), 70);
 		const segment = get("plugin-segments").querySelector<HTMLElement>("button")!; segment.focus();
 		await f.key(segment, "ArrowRight"); assert.equal(changes.at(-1), "b");
 		assert.equal(nativeRow.getAttribute("aria-checked"), "false"); assert.equal(nativeConfidence.getAttribute("aria-valuetext"), before);
-		// Number hints and shortcuts are exclusively the native dock's feature.
-		assert.equal(nativeRow.querySelector("kbd")?.textContent, "1");
+		// Neither presentation displays number hints; the shortcut still belongs to the native dock.
+		assert.equal(nativeRow.querySelector("kbd"), null);
 		assert.equal(get("plugin-options").querySelector("kbd"), null);
 		const beforeDigits = changes.length;
 		for (const id of ["options", "toggle", "select", "range", "confidence", "segments", "disclosure", "checkbox", "number", "textarea"]) {
@@ -263,6 +388,43 @@ it("a walked native question coexists with focused plugin controls without steal
 		assert.equal((await f.key(arbitrary, "ArrowDown")).defaultPrevented, true);
 	} finally { await act(async () => scope.abort()); }
 });
+
+for (const [source, command] of [["SDK", "Enter"], ["schema", " "], ["schema", "1"]] as const) {
+	it(`the ${source} dropdown keeps ${JSON.stringify(command)} out of a live native question`, async () => {
+		const f = fixture(true), store = createPluginUiStore(), scope = new AbortController();
+		const ui = store.createUi({ signal: scope.signal }), options = { signal: scope.signal };
+		let submits = 0;
+		await f.render(<><QuestionDock toolName="quiz" toolCallId="q" input={{ question: "Pick", options: [{ label: "Yes", value: "yes" }, { label: "No", value: "no" }], correctAnswer: "yes", explanation: "Yes" }} expanded onExpand={() => {}} onSubmit={() => { submits++; }} dictationClaim={false} />
+			<div data-testid="dropdown-target" /><PluginUiHost store={store} /></>);
+		try {
+			const props = { label: "Choice", value: "a", options: [{ value: "a", label: "Alpha" }, { value: "b", label: "Beta" }], onChange() {} };
+			const target = get("dropdown-target"), nativeRow = get("question-dock").querySelector('[data-kbdrow="0"]')!;
+			await act(async () => {
+				if (source === "SDK") ui.mountSelect(target, props, options);
+				else ui.mountSettingsRows(target, { rows: [{ ...props, type: "dropdown", key: "choice" }] }, options);
+			});
+			await f.key(document.body, "ArrowDown");
+			if (command === "Enter") await f.key(document.body, " "); // selected and submittable
+			const selection = command === "Enter" ? "true" : "false";
+			assert.equal(nativeRow.getAttribute("aria-checked"), selection);
+			const trigger = target.querySelector<HTMLButtonElement>("button[data-thin-select]")!;
+			trigger.focus();
+			const event = await f.key(trigger, command);
+			assert.equal(submits, 0, "the dock must not submit its draft");
+			assert.equal(nativeRow.getAttribute("aria-checked"), selection, "the dock must not select a walked row");
+			assert.equal(event.defaultPrevented, false, "the dock must not swallow native button activation");
+			if (command !== "1") {
+				await act(async () => trigger.click()); // native activation is covered in Chromium
+				const menu = document.getElementById(trigger.getAttribute("aria-controls")!)!;
+				assert.equal(document.activeElement, menu);
+				await f.key(menu, "ArrowDown");
+				for (const key of ["Enter", " ", "1", "ArrowRight"]) await f.key(document.activeElement!, key);
+				assert.equal(submits, 0);
+				assert.equal(nativeRow.getAttribute("aria-checked"), selection);
+			} else assert.equal(trigger.getAttribute("aria-expanded"), "false");
+		} finally { await act(async () => scope.abort()); }
+	});
+}
 
 it("ReadingThinking intentionally claims Escape even with no callback, without closing its containing modal", async () => {
 	const f = fixture();
@@ -346,6 +508,121 @@ it("panel keys are local to the active companion; hidden origins never claim mai
 	}
 });
 
+it("the right-panel toggle preserves entries, moves focus like Hide/Show, and ignores empty panels", async () => {
+	const f = fixture(), lifetime = new AbortController();
+	await f.render(<><Shortcuts /><div data-page-frame="" data-testid="frame">
+		<main data-page-main-body="" data-testid="main"><input data-testid="outside" /><button data-testid="reveal" /></main>
+		<aside data-right-panel="" data-testid="panel"><div data-right-panel-entry="" data-testid="entry" tabIndex={-1}><textarea data-testid="draft" /></div></aside>
+	</div></>);
+	const state = registerSurfaceBoundary(get("main"), lifetime.signal, f.controller(), get("frame"), get("panel")).rightPanel!;
+	const unbindReveal = state.bindRevealButton(get("reveal") as HTMLButtonElement);
+	const toggle = (target: HTMLElement, mods: { metaKey?: boolean; ctrlKey?: boolean } = { metaKey: true }, repeat = false) => f.key(target, "B", { shiftKey: true, repeat, ...mods });
+	try {
+		get("outside").focus();
+		assert.equal((await toggle(get("outside"))).defaultPrevented, false);
+		assert.equal(state.getSnapshot().visible, false);
+		state.add({ id: "entry", title: "Entry", root: get("entry"), opener: get("outside"), close() { assert.fail("Hide is not Close"); } });
+		get("draft").focus();
+		assert.equal((await toggle(get("draft"))).defaultPrevented, true);
+		assert.equal(state.getSnapshot().visible, false);
+		assert.equal(f.focus(), get("reveal"));
+		await toggle(get("reveal"), { metaKey: true }, true);
+		assert.equal(state.getSnapshot().visible, false, "holding the chord must not toggle again");
+		await toggle(get("reveal"), { ctrlKey: true });
+		assert.equal(state.getSnapshot().visible, true);
+		assert.equal(f.focus(), get("entry"));
+		assert.equal(state.getSnapshot().entries[0]?.root, get("entry"));
+		get("outside").focus();
+		await toggle(get("outside"));
+		assert.equal(state.getSnapshot().visible, false);
+		assert.equal(f.focus(), get("outside"));
+		await toggle(get("outside"));
+		assert.equal(state.getSnapshot().visible, true);
+		assert.equal(f.focus(), get("outside"));
+	} finally { unbindReveal(); lifetime.abort(); }
+});
+
+it("Mod+W claims only an eligible right-panel tab and returns focus through the entry's close action", async () => {
+	const f = fixture(), lifetime = new AbortController(), closed: string[] = [];
+	await f.render(<><Shortcuts /><div data-page-frame="" data-testid="frame">
+		<main data-page-main-body="" data-testid="main"><input data-testid="outside" /></main>
+		<aside data-right-panel="" data-testid="panel">
+			<div data-right-panel-tab-strip="" role="tablist"><div data-right-panel-tab-slot="first"><button role="tab" data-testid="tab" /></div></div>
+			<div data-right-panel-entry="" data-testid="first" tabIndex={-1}><input data-testid="inactive" /></div>
+			<div data-right-panel-entry="" data-testid="second" tabIndex={-1}><textarea data-testid="editor" /></div>
+		</aside>
+	</div></>);
+	const state = registerSurfaceBoundary(get("main"), lifetime.signal, f.controller(), get("frame"), get("panel")).rightPanel!;
+	for (const id of ["first", "second"]) state.add({ id, title: id, root: get(id), opener: get("outside"), close() { closed.push(id); state.remove(id); } });
+	const press = async (id: string, mods: { metaKey?: boolean; ctrlKey?: boolean; repeat?: boolean } = { ctrlKey: true }) => {
+		get(id).focus();
+		return f.key(get(id), "w", mods);
+	};
+	try {
+		assert.equal((await press("outside")).defaultPrevented, false, "outside the panel a native Close accelerator remains unclaimed");
+		assert.equal((await press("inactive")).defaultPrevented, false, "an inactive entry cannot close the active one");
+		get("outside").focus();
+		assert.equal((await f.key(get("editor"), "w", { ctrlKey: true })).defaultPrevented, false, "an event target alone is not focus");
+		assert.deepEqual(closed, []);
+		assert.equal((await press("editor")).defaultPrevented, true);
+		assert.deepEqual(closed, ["second"]);
+		assert.equal(f.focus(), get("first"));
+		assert.equal((await press("first", { ctrlKey: true, repeat: true })).defaultPrevented, true);
+		assert.deepEqual(closed, ["second"], "holding the chord must not close the next tab");
+		assert.equal((await press("tab", { metaKey: true })).defaultPrevented, true);
+		assert.deepEqual(closed, ["second", "first"]);
+		assert.equal(f.focus(), get("outside"));
+		assert.equal((await press("outside")).defaultPrevented, false);
+	} finally { lifetime.abort(); }
+});
+
+it("a held Ctrl+W stays claimed after the last right-panel tab closes, until release, blur or a new press", async () => {
+	const f = fixture(), lifetime = new AbortController();
+	await f.render(<><Shortcuts /><div data-page-frame="" data-testid="frame">
+		<main data-page-main-body="" data-testid="main"><input data-testid="outside" /></main>
+		<aside data-right-panel="" data-testid="panel"><div data-right-panel-entry="" data-testid="entry" tabIndex={-1}><textarea data-testid="editor" /></div></aside>
+	</div></>);
+	const state = registerSurfaceBoundary(get("main"), lifetime.signal, f.controller(), get("frame"), get("panel")).rightPanel!;
+	const press = (repeat = false) => f.key(f.focus(), "w", { code: "KeyW", ctrlKey: true, repeat });
+	const release = (key: string, code: string) => {
+		get("outside").dispatchEvent(Object.assign(new window.Event("keyup", { bubbles: true }), { key, code }));
+	};
+	let outsideKeydowns = 0;
+	get("outside").addEventListener("keydown", () => { outsideKeydowns++; });
+	try {
+		for (const [end, finish] of [
+			["W keyup", () => release("w", "KeyW")],
+			["modifier keyup", () => release("Control", "ControlLeft")],
+			["window blur", () => window.dispatchEvent(new window.Event("blur"))],
+			["new keydown", async () => assert.equal((await press()).defaultPrevented, false)],
+			["new composing keydown", async () => assert.equal((await f.key(f.focus(), "Process", { code: "KeyW", isComposing: true })).defaultPrevented, false)],
+		] as const) {
+			state.add({ id: "last", title: "Last", root: get("entry"), opener: get("outside"), close() { state.remove("last"); } });
+			get("editor").focus();
+			assert.equal((await press()).defaultPrevented, true);
+			assert.equal(state.getSnapshot().entries.length, 0);
+			assert.equal(f.focus(), get("outside"));
+			for (const [label, key, flags] of [
+				["isComposing", "w", { isComposing: true }],
+				["keyCode 229", "w", { keyCode: 229 }],
+				["Process", "Process", {}],
+			] as const) {
+				const before = outsideKeydowns;
+				const repeat = await f.key(f.focus(), key, { code: "KeyW", ctrlKey: true, repeat: true, ...flags });
+				assert.equal(repeat.defaultPrevented, false, `${label} repeat must stay uncanceled`);
+				assert.equal(outsideKeydowns, before + 1, `${label} repeat must reach the focused leaf`);
+			}
+			const before = outsideKeydowns;
+			assert.equal((await press(true)).defaultPrevented, true, "the repeat must not reach the native Close accelerator");
+			assert.equal(outsideKeydowns, before, "the repeat must not reach a newly focused leaf handler");
+			await finish();
+			assert.equal((await press(true)).defaultPrevented, false, `${end} ends the old claim`);
+			assert.equal((await press()).defaultPrevented, false, "a fresh outside press is unclaimed");
+			assert.equal((await press(true)).defaultPrevented, false, "repeating a fresh outside press is also unclaimed");
+		}
+	} finally { lifetime.abort(); }
+});
+
 it("a covered main popup cannot intercept companion Tab or Escape in the document keyboard route", async () => {
 	const f = fixture(); let panelCloses = 0, popupCloses = 0;
 	await f.render(<><Shortcuts /><div data-page-frame=""><main data-page-main-body="">
@@ -362,16 +639,20 @@ it("a covered main popup cannot intercept companion Tab or Escape in the documen
 	get("older").setAttribute("inert", "");
 	try {
 		get("first").focus();
-		await f.key(get("first"), "Tab", { target: get("first") });
-		assert.equal(f.focus(), get("second"));
-		await f.key(get("second"), "Escape", { target: get("second") });
+		assert.equal((await f.key(get("first"), "Tab", { target: get("first") })).defaultPrevented, true);
+		assert.equal(f.focus().dataset.testid, "first");
+		await f.key(get("first"), "Escape", { target: get("first") });
 		assert.equal(panelCloses, 1); assert.equal(popupCloses, 0);
 	} finally { retireCover(); retirePopup(); retireOlder(); }
 });
 
-it("focused right-panel traversal wraps locally, honors host input thinking, and Ctrl+Tab selects only companion tabs", async () => {
+it("Tab does not move panel focus; thinking and Ctrl+Tab switch only their existing targets", async () => {
 	const f = fixture(); let fields = 0, thinking = 0;
-	await f.render(<><Shortcuts /><input data-testid="outside" /><aside id="fixture-panel" data-right-panel="" data-testid="panel">
+	function MainFields() {
+		useFieldCycle(useCallback(() => [get("outside"), get("next-field")], []));
+		return <><input data-testid="outside" /><textarea data-testid="next-field" /></>;
+	}
+	await f.render(<><Shortcuts /><MainFields /><aside id="fixture-panel" data-right-panel="" data-testid="panel">
 		<button data-testid="resize" tabIndex={0} />
 		<button data-testid="tab-one" data-right-panel-tab="one" id="fixture-panel-tab-one" tabIndex={-1} />
 		<button data-testid="tab-two" data-right-panel-tab="two" id="fixture-panel-tab-two" tabIndex={0} />
@@ -386,16 +667,19 @@ it("focused right-panel traversal wraps locally, honors host input thinking, and
 	const onFields = () => { fields++; }; window.addEventListener("lh:kbd-cycle-fields", onFields);
 	try {
 		const focused = () => f.focus().dataset.testid;
-		get("resize").focus(); await f.key(get("resize"), "Tab"); assert.equal(focused(), "tab-two");
-		await f.key(get("tab-two"), "Tab"); assert.equal(focused(), "input");
-		await f.key(get("input"), "Tab", { shiftKey: true }); assert.equal(thinking, 1); assert.equal(focused(), "input");
-		await f.key(get("input"), "Tab"); assert.equal(focused(), "last", "skip disabled and inactive controls");
-		await f.key(get("last"), "Tab"); assert.equal(focused(), "resize", "wrap without entering main");
-		await f.key(get("resize"), "Tab", { shiftKey: true }); assert.equal(focused(), "last");
+		for (const id of ["resize", "tab-two", "input", "last"]) {
+			get(id).focus();
+			for (const shiftKey of [false, true]) {
+				assert.equal((await f.key(get(id), "Tab", { shiftKey })).defaultPrevented, true);
+				assert.equal(focused(), id, `${shiftKey ? "Shift+Tab" : "Tab"} must not move focus`);
+			}
+		}
+		assert.equal(thinking, 1, "only the focused panel host input claims Shift+Tab");
 		await f.key(get("last"), "Tab", { ctrlKey: true }); assert.equal(state.getSnapshot().active, "one"); assert.equal(focused(), "one");
 		await f.key(get("one"), "Tab", { ctrlKey: true, shiftKey: true }); assert.equal(state.getSnapshot().active, "two"); assert.equal(focused(), "two");
 		assert.equal(fields, 0);
 		get("outside").focus(); await f.key(get("outside"), "Tab", { ctrlKey: true }); assert.equal(state.getSnapshot().active, "two");
 		await f.key(get("outside"), "Tab"); assert.equal(fields, 1, "main field cycle remains unchanged");
+		assert.equal(focused(), "next-field", "Tab in a plain text field focuses the next field");
 	} finally { off(); window.removeEventListener("lh:kbd-cycle-fields", onFields); }
 });

@@ -7,6 +7,9 @@ export interface RightPanelEntry {
 	root: HTMLElement;
 	opener: HTMLElement | null;
 	close(): void;
+	/** Only a live pinned widget has a return presentation. */
+	unpin?(): void;
+	unpinLabel?: string;
 	/** Stable layout identity, distinct from this live DOM entry's ID. */
 	identity?: PanelIdentity;
 }
@@ -30,12 +33,16 @@ const touch = (keys: readonly string[], key: string) => [...keys.filter(item => 
 function remember(layout: PanelLayout, intent: PanelIntent): PanelLayout {
 	const exists = layout.entries.some(entry => sameIdentity(entry.id, intent.id));
 	return { ...layout, entries: exists ? layout.entries.map(entry => sameIdentity(entry.id, intent.id) ? intent : entry) : [...layout.entries, intent],
-		recent: [...layout.recent.filter(id => !sameIdentity(id, intent.id)), intent.id], active: intent.id, visible: true };
+		recent: [...layout.recent.filter(id => !sameIdentity(id, intent.id)), intent.id], active: intent.id, visible: true,
+		floating: layout.floating?.filter(entry => !sameIdentity(entry.id, intent.id)) };
 }
 function forget(layout: PanelLayout, id: PanelIdentity): PanelLayout {
 	const entries = layout.entries.filter(entry => !sameIdentity(entry.id, id));
 	const recent = layout.recent.filter(entry => !sameIdentity(entry, id));
 	return { ...layout, entries, recent, active: recent.at(-1) ?? null, visible: entries.length > 0 && layout.visible };
+}
+function float(layout: PanelLayout, intent: PanelIntent): PanelLayout {
+	return { ...forget(layout, intent.id), floating: [...layout.floating?.filter(entry => !sameIdentity(entry.id, intent.id)) ?? [], intent] };
 }
 
 /** Private page-local registry. Live DOM and remembered opening intent have
@@ -146,7 +153,8 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		const focused = region.ownerDocument.activeElement;
 		const focusedSlot = (focused as Element | null)?.closest?.<HTMLElement>("[data-right-panel-tab-slot]")?.dataset.rightPanelTabSlot;
 		const disappearingChrome = chromeChanges && region.contains(focused) && (!!focusedSlot && (retireTabsExcept !== undefined ? focusedSlot !== retireTabsExcept : focusedSlot === entry?.id) ||
-			!!(focused as Element | null)?.closest?.("[data-right-panel-more]") || entry?.id === NATIVE_SIDE_PANEL && !!(focused as Element | null)?.closest?.("[data-right-panel-native-pin]"));
+			!!(focused as Element | null)?.closest?.("[data-right-panel-more]") || entry?.id === NATIVE_SIDE_PANEL && !!(focused as Element | null)?.closest?.("[data-right-panel-native-pin]") ||
+			!!entry?.unpin && !!(focused as Element | null)?.closest?.("[data-right-panel-unpin]"));
 		const moveFocus = disappearingChrome || (wholeRegion && region.contains(focused)) || (includeReveal && focused === revealButton && !!revealButton) ||
 			!!entry?.root.contains(focused) || anchoredLayers.some(layer => layer.rootRef.current?.contains(focused));
 		return { layers, anchoredLayers, focused, moveFocus, revision: interaction.getFocusRevision(), lifetime: pageLifetime };
@@ -209,6 +217,7 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		check();
 	};
 	const currentPage = () => !pageLifetime?.aborted;
+	const canPresentPin = (signal: AbortSignal) => pageLifetime === signal && !signal.aborted && region.isConnected && !narrow;
 	const savedMutation = (mutate: (previous: PanelLayout) => PanelLayout) => {
 		if (!layoutKey || !layoutStore || !currentPage()) return;
 		updatingLayout = true;
@@ -217,6 +226,7 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 	};
 	const saveVisibility = (visible: boolean) => savedMutation(previous => ({ ...previous, visible: visible && previous.entries.length > 0 }));
 	const saveSelection = (entry: RightPanelEntry) => {
+		if (entry.unpin && !entry.identity) return; // An ad hoc pin does not select or reveal a saved intent.
 		const intent = attachedIntents.get(entryKey(entry));
 		savedMutation(previous => intent ? remember(previous, intent) : { ...previous, visible: previous.entries.length > 0 });
 	};
@@ -277,7 +287,7 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		order = mergeKeys(order, layout.entries.map(entry => panelIdentityKey(entry.id)));
 		recent = mergeKeys(recent, layout.recent.map(panelIdentityKey));
 		if (!widthDirty) preferredWidth = layout.width ?? layoutStore.legacyWidth;
-		if (layout.entries.length || !snapshot.entries.some(entry => !entry.identity)) wantsVisible = layout.visible;
+		if (!snapshot.entries.some(entry => entry.unpin && !entry.identity) && (layout.entries.length || !snapshot.entries.some(entry => !entry.identity))) wantsVisible = layout.visible;
 		const active = passiveActiveFor(snapshot.entries);
 		const retirement = active !== snapshot.active || (snapshot.visible && !wantsVisible)
 			? captureRetirement(snapshot.entries.find(item => item.id === snapshot.active), { wholeRegion: !wantsVisible, includeHeader: true, chromeChanges: active !== snapshot.active, retireTabsExcept: active }) : undefined;
@@ -306,14 +316,16 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 			finishMotion(); wantsVisible = true; recent = touch(recent, key);
 			// A legacy opening has no saved identity, but its explicit Show
 			// still wins over an older hidden preference arriving asynchronously.
-			if (!entry.identity) saveVisibility(true);
+			if (!entry.identity && !entry.unpin) saveVisibility(true);
 			if (entry.opener && !region.contains(entry.opener) && interaction.isElementEligible(entry.opener)) lastPageOpener = entry.opener;
 		}
 		const entries = [...snapshot.entries.filter(item => item.id !== entry.id), entry];
 		const active = explicit ? activeFor(entries) : passiveActiveFor(entries);
 		const retirement = active !== snapshot.active ? captureRetirement(snapshot.entries.find(item => item.id === snapshot.active), { chromeChanges: true, includeReveal: !snapshot.visible, includeHeader: true, retireTabsExcept: active }) : undefined;
 		publish(entries, active, wantsVisible);
-		if (retirement) retire(retirement, null, explicit);
+		// A move owns its own focus handoff. Retire the other tab's
+		// popups, but don't jump focus ahead of the moved content.
+		if (retirement) retire(retirement, null, explicit && !entry.unpin);
 	};
 	const rememberIntent = (intent: PanelIntent) => {
 		savedMutation(previous => remember(previous, intent));
@@ -350,9 +362,12 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		publish(remaining, active, wantsVisible);
 		retire(retirement, entry.opener, restoreFocus && currentPage());
 	};
-	const forgetIntent = (identity: PanelIdentity) => {
+	const forgetIntent = (identity: PanelIdentity, bothPlacements = false) => {
 		if (!currentPage()) return;
-		savedMutation(previous => forget(previous, identity));
+		savedMutation(previous => {
+			const next = forget(previous, identity);
+			return bothPlacements ? { ...next, floating: next.floating?.filter(entry => !sameIdentity(entry.id, identity)) } : next;
+		});
 		const key = panelIdentityKey(identity), attempt = attempts.get(key);
 		attempts.delete(key);
 		// Retire the live root before aborting its content; focus and picker
@@ -423,6 +438,15 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 			savedMutation(previous => ({ ...previous, entries: previous.entries.map(entry => sameIdentity(entry.id, intent.id) ? intent : entry) }));
 		},
 		forgetIntent,
+		/** Explicit placement: remember the floating opening and remove its pin
+		 * in the same store mutation. The adapter owns the live DOM move. */
+		rememberFloating(intent: PanelIntent) { savedMutation(previous => float(previous, intent)); },
+		updateFloating(intent: PanelIntent) {
+			savedMutation(previous => ({ ...previous, floating: previous.floating?.map(entry => sameIdentity(entry.id, intent.id) ? intent : entry) }));
+		},
+		forgetFloating(identity: PanelIdentity) {
+			savedMutation(previous => ({ ...previous, floating: previous.floating?.filter(entry => !sameIdentity(entry.id, identity)) }));
+		},
 		/** Start one mount attempt per exact page and source generation. Failed
 		 * attempts retain intent but don't retry on unrelated store publishes. */
 		requestRemembered(intent: PanelIntent, generation: object, mount: (opening: PanelOpening) => void, signal?: AbortSignal, explicit = false): { dispose(): void } {
@@ -474,6 +498,11 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 			return () => { if (revealButton === button) revealButton = null; };
 		},
 		select,
+		/** Explicit Open from a page widget can reveal its already-open tab. */
+		revealEntry(id: string) {
+			select(id);
+			if (narrow) expandWindow?.();
+		},
 		finishMotion,
 		completeTabFocus() { completeTabFocus?.(); },
 		/** A fit change can retire a focused tab or its anchored More menu. */
@@ -489,7 +518,11 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 			narrow = next;
 			finishMotion();
 			const visible = wantsVisible && !narrow && snapshot.entries.length > 0;
-			if (visible === snapshot.visible) return;
+			if (visible === snapshot.visible) {
+				// The pane can remain closed while the owning cover's Pin becomes available.
+				for (const listener of listeners) listener();
+				return;
+			}
 			const retirement = captureRetirement(snapshot.entries.find(entry => entry.id === snapshot.active), { wholeRegion: !visible, includeReveal: visible });
 			publish(snapshot.entries, snapshot.active, visible);
 			retire(retirement);
@@ -515,20 +548,6 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 			}
 			if (narrow) expandWindow?.();
 		},
-		/** Keep traversal entirely inside this split, including its host controls.
-		 * Background entries remain mounted but are never eligible candidates. */
-		cycleFocus(backwards: boolean) {
-			const current = region.ownerDocument.activeElement;
-			if (!region.contains(current) || !interaction.isElementEligible(current as HTMLElement)) return;
-			const candidates = Array.from(region.querySelectorAll<HTMLElement>("a[href], area[href], button, input, select, textarea, summary, iframe, audio[controls], video[controls], [contenteditable], [tabindex]"))
-				.filter(element => element.tabIndex >= 0 && interaction.isElementEligible(element))
-				.sort((a, b) => (a.tabIndex || Infinity) - (b.tabIndex || Infinity));
-			const index = candidates.indexOf(current as HTMLElement);
-			for (let step = 1; step <= candidates.length; step++) {
-				const next = index < 0 ? (backwards ? candidates.length - step : step - 1) : (index + (backwards ? -step : step) + candidates.length) % candidates.length;
-				if (focus(candidates[next] ?? null)) break;
-			}
-		},
 		cycleTab(backwards: boolean) {
 			const current = region.ownerDocument.activeElement;
 			if (!region.contains(current) || !interaction.isElementEligible(current as HTMLElement) || snapshot.entries.length < 2) return;
@@ -537,8 +556,33 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 			const fromTab = (current as HTMLElement)?.hasAttribute("data-right-panel-tab");
 			select(next.id, fromTab);
 		},
+		hasTabFocus() {
+			if (!currentPage() || !snapshot.visible) return false;
+			const focused = region.ownerDocument.activeElement as HTMLElement | null;
+			const active = snapshot.entries.find(entry => entry.id === snapshot.active);
+			return !!active && region.contains(focused) && interaction.isElementEligible(focused) &&
+				(active.root.contains(focused) || !!focused?.closest("[data-right-panel-tab-strip]"));
+		},
 		closeActive() { snapshot.entries.find(entry => entry.id === snapshot.active)?.close(); },
-		add(entry: RightPanelEntry) { saveVisibility(true); attach(entry, true); },
+		add(entry: RightPanelEntry) { attach(entry, true); },
+		canPresentPin,
+		attachPin(entry: RightPanelEntry & { unpin(): void }, signal: AbortSignal, move: () => boolean, intent?: PanelIntent) {
+			if (!canPresentPin(signal) || !region.contains(entry.root)) return false;
+			// Moving a connected widget may throw. Do not select, reveal, finish
+			// motion, or retire the previous tab until the move has succeeded.
+			if (!move() || pageLifetime !== signal || signal.aborted || !region.contains(entry.root)) return false;
+			if (intent) {
+				rememberIntent(intent);
+				attachedIntents.set(panelIdentityKey(intent.id), intent);
+			}
+			attach(intent ? { ...entry, identity: intent.id } : entry, true);
+			return true;
+		},
+		releasePin(id: string, identity?: PanelIdentity, floating?: PanelIntent) {
+			if (floating) savedMutation(previous => float(previous, floating));
+			else if (identity) savedMutation(previous => forget(previous, identity));
+			remove(id, false);
+		},
 		update(id: string, title: string) {
 			if (snapshot.entries.some(entry => entry.id === id && entry.title !== title)) publish(snapshot.entries.map(entry => entry.id === id ? { ...entry, title } : entry), snapshot.active);
 		},
@@ -552,12 +596,9 @@ export function rightPanelOrigin(target: EventTarget | null): HTMLElement | null
 	return (target as Element | null)?.closest?.<HTMLElement>("[data-right-panel]") ?? null;
 }
 
-export function cycleRightPanel(target: EventTarget | null, backwards: boolean, tabs: boolean): void {
+export function cycleRightPanelTabs(target: EventTarget | null, backwards: boolean): void {
 	const root = rightPanelOrigin(target);
-	const state = root && regions.get(root);
-	if (!state || root.hidden || !(target as Element).closest || (target as Element).closest("[data-right-panel-entry][hidden]")) return;
-	if (tabs) state.cycleTab(backwards);
-	else state.cycleFocus(backwards);
+	if (root && !root.hidden && !(target as Element).closest("[data-right-panel-entry][hidden]")) regions.get(root)?.cycleTab(backwards);
 }
 
 export function closeFocusedRightPanel(target: EventTarget | null): boolean {

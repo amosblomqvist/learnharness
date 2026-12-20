@@ -9,7 +9,6 @@ export const QC_OPTION_MARK = "flex size-4 shrink-0 items-center justify-center 
 // Let markdown wrap or scroll locally rather than widening the row.
 export const QC_OPTION_LABEL = "qc-opt-label min-w-0";
 export const QC_OPTION_LETTER = "text-[0.625rem] font-medium leading-none";
-// Native dock's number hint, also used by the detached layout probe.
 /** Marks the row `data-rtl` when its label text resolves right-to-left, so the
  *  CSS can mirror the row (mark on the right). Reads the BROWSER's resolved
  *  `direction` of the first text block (dir="auto", components/md-bidi.ts):
@@ -29,7 +28,6 @@ function useRtlRowMark() {
 	return label;
 }
 
-export const QC_NUMBER_HINT = "ml-auto text-xs text-muted-foreground/60";
 export const ANSWERED_OPTION_LIST = "flex flex-col gap-1.5 text-sm";
 
 export function QuestionOptionMark({ multiple, selected, letter }: { multiple: boolean; selected: boolean; letter?: string }) {
@@ -41,18 +39,14 @@ export function QuestionOptionMark({ multiple, selected, letter }: { multiple: b
 }
 
 /** One ordinary option; callers own keys, policy, focus and meaning. */
-export function QuestionOptionRow({ multiple, selected, highlighted, letter, numberHint, children, className, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & {
+export function QuestionOptionRow({ multiple, selected, highlighted, letter, children, className, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & {
 	multiple: boolean; selected: boolean; highlighted?: boolean; letter?: string; children: ReactNode;
-	/** Native question dock only; plugin presentation does not supply a hint. */
-	numberHint?: number;
 }) {
 	const labelRef = useRtlRowMark();
 	return <button type="button" role={multiple ? "checkbox" : "radio"} aria-checked={selected} {...props}
 		className={cn(QC_OPTION_ROW, selected ? "border-primary bg-accent" : "hover:bg-accent/50",
 			highlighted && !selected && "ring-1 ring-border bg-accent/40", className)}>
 		<QuestionOptionMark multiple={multiple} selected={selected} letter={letter} />
-		{/* Flex order puts the hint at the row's end; the label stays the last child. */}
-		{numberHint !== undefined && <kbd aria-hidden="true" className={cn("order-last", QC_NUMBER_HINT)}>{numberHint}</kbd>}
 		<span ref={labelRef} dir="auto" className={QC_OPTION_LABEL}>{children}</span>
 	</button>;
 }

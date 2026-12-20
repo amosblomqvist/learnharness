@@ -359,6 +359,9 @@ test("geometry follows the root font size; text-metric styles are part of the la
 	assert.equal(dockContainerMax(1330, 16, null), 1314);
 	assert.equal(dockContainerMax(1330, 20, null), 1310);
 	assert.equal(dockContainerMax(1330, 20, 46), 920, "a set width caps in rem");
+	const compactOuter = dockContainerMax(330, 16, null);
+	assert.equal(compactOuter, 330, "the narrow base dock already fills the block");
+	assert.equal(compactOuter - questionCardGeometry(16, 56).chrome, 272, "the solver sees the opening between the compact shell borders");
 	const a = { fontFamily: null, proseFontSize: 16, codeLigatures: true, mdRendering: { headingWeight: 600 } };
 	assert.notEqual(layoutFontKey(a), layoutFontKey({ ...a, codeLigatures: false }));
 	assert.notEqual(layoutFontKey(a), layoutFontKey({ ...a, mdRendering: { headingWeight: 700 } }));
@@ -369,13 +372,13 @@ test("the width probe includes local inline overflow that row chrome hides, then
 	const root = document.createElement("div"); document.body.append(root);
 	const question = document.createElement("div");
 	const options = document.createElement("div");
-	options.innerHTML = '<button><span><code data-test-inline-atom>long_inline_code</code></span><kbd>1</kbd></button>';
+	options.innerHTML = '<button><span></span><span><code data-test-inline-atom>long_inline_code</code></span></button>';
 	const probe = createQuestionProbe({ root, question, options, confidence: null });
 	try {
 		const box = probe.stacked;
 		const atom = box.querySelector("[data-test-inline-atom]")!;
 		const width = () => Number.parseFloat(box.style.width);
-		const labelWidth = () => width() - 42; // Mark, hint, gaps and padding.
+		const labelWidth = () => width() - 42; // Mock the mark, gap and padding.
 		// Model a 500px span in a 478px label. Its local shortage fits inside
 		// the row's chrome, so the overall box never reports overflow.
 		Object.defineProperties(box, { clientWidth: { get: width }, scrollWidth: { get: width } });

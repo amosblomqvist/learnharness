@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { parseHTML } from "linkedom";
 import {
-	chunkPoint, rawRangeFor, readSourceText, selectorFromBoundaries, sourceElements,
+	captureSelection, chunkPoint, rawRangeFor, readSourceText, resolveCitationRange, selectorFromBoundaries, sourceElements,
 } from "../components/selection-text.ts";
+import { createTextSelector } from "../src/core/citations.ts";
 
 function viewport(html: string) {
 	const { document } = parseHTML(`<html><body><div id="v">${html}</div></body></html>`);
@@ -39,6 +40,120 @@ describe("readSourceText", () => {
 		const v = viewport(`<div data-source-message-id="m"><p>a <span class="katex"><span>?</span></span> b</p></div>`);
 		assert.equal(readSourceText(sourceElements(v, "m")).text, "a  b");
 	});
+});
+
+const table = "| Key | Value |\n| --- | --- |\n| entry | **highlight** |";
+const diagram = "```mermaid title=example\nflowchart LR\nAlpha --> Beta\n```";
+const plugin = "```lesson title=example\noriginal code\n```";
+const following = "Immediately after the table";
+const lastLine = "End after the diagram";
+
+function blockFixture() {
+	const v = viewport(`<div data-source-message-id="m"><p id="before">Opening</p><div id="table"><table><thead><tr><th>Key</th><th>Value</th></tr></thead><tbody><tr><td>entry</td><td><strong>highlight</strong></td></tr></tbody></table></div><p id="after-table">${following}</p><div id="diagram"><svg><text>Alpha</text></svg></div><div id="plugin"><span>Plugin preview</span></div><p id="end">${lastLine}</p></div>`);
+	const tableNode = v.querySelector("table")!;
+	const diagramNode = v.querySelector("#diagram")!;
+	const pluginNode = v.querySelector("#plugin")!;
+	for (const [node, source] of [[tableNode, table], [diagramNode, diagram], [pluginNode, plugin]] as const) node.setAttribute("data-selection-markdown", source);
+	// Linkedom supplies DOM nodes but not text offset ranges. Record the real
+	// endpoints the resolver sets; capture gets an explicit intersecting-node set.
+	const makeRange = (start?: Node, end?: Node, from = 0, to = 0, covered: readonly Node[] = []) => ({
+		startContainer: start!, endContainer: end!, startOffset: from, endOffset: to,
+		cloneRange() { return makeRange(this.startContainer, this.endContainer, this.startOffset, this.endOffset, covered); },
+		intersectsNode(node: Node) { return covered.some(point => node === point || node.contains(point)); },
+		setStart(node: Node, offset: number) { this.startContainer = node; this.startOffset = offset; },
+		setEnd(node: Node, offset: number) { this.endContainer = node; this.endOffset = offset; },
+		setStartBefore(node: Node) { this.setStart(node.parentNode!, Array.from(node.parentNode!.childNodes).indexOf(node as ChildNode)); },
+		setEndAfter(node: Node) { this.setEnd(node.parentNode!, Array.from(node.parentNode!.childNodes).indexOf(node as ChildNode) + 1); },
+	});
+	Object.assign(v.ownerDocument, { createRange: () => makeRange() });
+	Object.assign(v.ownerDocument.defaultView!, { getComputedStyle: () => ({ userSelect: "text" }) });
+	const select = (start: Node, end: Node, from: number, to: number, ...between: Node[]) => captureSelection(v, {
+		isCollapsed: false, rangeCount: 1, getRangeAt: () => makeRange(start, end, from, to, [start, ...between, end]),
+	} as unknown as Selection);
+	const quote = v.querySelector("strong")!.firstChild!;
+	const before = v.querySelector("#before")!.firstChild!;
+	const afterTable = v.querySelector("#after-table")!.firstChild!;
+	const diagramLabel = diagramNode.querySelector("text")!.firstChild!;
+	const preview = pluginNode.querySelector("span")!.firstChild!;
+	const end = v.querySelector("#end")!.firstChild!;
+	return { v, select, quote, before, afterTable, diagramLabel, preview, end, tableNode, pluginNode };
+}
+
+function endpoints(range: Range | null) {
+	assert.ok(range);
+	return [range.startContainer, range.startOffset, range.endContainer, range.endOffset];
+}
+
+it("selects and resolves complete Markdown blocks even when endpoints touch only part of them", () => {
+	const { v, select, quote, before, afterTable, diagramLabel, preview, end, tableNode, pluginNode } = blockFixture();
+	const all = select(before, end, 2, 3, quote, afterTable, diagramLabel, preview)!;
+	assert.equal(all.selector.text, ["ening", table, following, diagram, plugin, "End"].join("\n\n"));
+	assert.deepEqual(endpoints(resolveCitationRange(v, "m", all.selector)), [before, 2, end, 3]);
+	const partial = select(quote, preview, 2, 4, afterTable, diagramLabel)!;
+	assert.equal(partial.selector.text, [table, following, diagram, plugin].join("\n\n"));
+	assert.deepEqual(endpoints(resolveCitationRange(v, "m", partial.selector)), endpoints(partial.range));
+	assert.equal(partial.range.startContainer, tableNode.parentNode);
+	assert.equal(partial.range.endContainer!.childNodes[partial.range.endOffset - 1], pluginNode);
+	assert.equal(select(quote, quote, 1, 3)?.selector.text, table);
+	assert.equal(select(diagramLabel, diagramLabel, 1, 3), null, "SVG-only selection remains ineligible");
+});
+
+it("resolves legacy text exactly inside and beside newly atomic blocks", () => {
+	const { v, quote, afterTable, preview, end } = blockFixture();
+	// Before the change this is the projection, including the table cell text
+	// and plugin label, but no Mermaid text or blank lines.
+	const legacy = ["Opening", "Key", "Value", "entry", "highlight", following, "Plugin preview", lastLine].join("\n");
+	for (const [text, start, from, stop, to] of [
+		["high", quote, 0, quote, 4], // also a substring of the GFM; never widen this legacy quote
+		["light\nImmediately", quote, 4, afterTable, 11],
+		["table\nPlugin", afterTable, following.length - 5, preview, 6],
+		["End after", end, 0, end, 9],
+	] as const) {
+		const offset = legacy.indexOf(text);
+		const selector = createTextSelector(legacy, offset, offset + text.length)!;
+		assert.deepEqual(endpoints(resolveCitationRange(v, "m", selector)), [start, from, stop, to]);
+	}
+});
+
+const label = "Preview complete";
+const duplicatePreview = () => {
+	const v = viewport(`<div data-source-message-id="m"><p>Before preview</p><div id="preview"><span>${label}</span></div><p>After preview</p><p id="prose">${label}</p></div>`);
+	v.querySelector("#preview")!.setAttribute("data-selection-markdown", plugin);
+	Object.assign(v.ownerDocument, { createRange: () => ({
+		setStart(node: Node, offset: number) { Object.assign(this, { startContainer: node, startOffset: offset }); },
+		setEnd(node: Node, offset: number) { Object.assign(this, { endContainer: node, endOffset: offset }); },
+	}) });
+	return v;
+};
+
+it("prefers a legacy label's exact context to a unique weak hit in prose", () => {
+	const v = duplicatePreview();
+	const legacy = ["Before preview", label, "After preview", label].join("\n");
+	const start = legacy.indexOf(label);
+	const selector = createTextSelector(legacy, start, start + label.length)!;
+	const rendered = v.querySelector("#preview span")!.firstChild!;
+	assert.deepEqual(endpoints(resolveCitationRange(v, "m", selector)), [rendered, 0, rendered, label.length]);
+});
+
+it("does not guess at a duplicate legacy label when the Markdown projection has only the prose hit", () => {
+	const v = duplicatePreview();
+	for (const [prefix, suffix] of [["Prior copy ", " moved"], ["", ""]] as const) {
+		assert.equal(resolveCitationRange(v, "m", { text: label, start: 17, end: 17 + label.length, prefix, suffix }), null);
+	}
+});
+
+it("keeps prose unchanged when a selection stops at the first header or starts after the last cell's text", () => {
+	const { v, select, quote, before, afterTable } = blockFixture();
+	assert.equal(select(before, v.querySelector("th")!.firstChild!, 0, 0)?.selector.text, "Opening");
+	assert.equal(select(quote, afterTable, quote.textContent!.length, 11)?.selector.text, "Immediately");
+});
+
+it("does not choose between ambiguous quotes in either projection", () => {
+	const v = viewport(`<div data-source-message-id="m"><p>Opening</p><div class="table"><p>old repeated</p></div><div class="table"><p>old repeated</p></div><p>End</p></div>`);
+	for (const node of v.querySelectorAll(".table")) node.setAttribute("data-selection-markdown", table);
+	for (const text of ["old repeated", table]) {
+		assert.equal(resolveCitationRange(v, "m", { text, start: 0, end: text.length, prefix: "", suffix: "" }), null);
+	}
 });
 
 describe("selectorFromBoundaries", () => {

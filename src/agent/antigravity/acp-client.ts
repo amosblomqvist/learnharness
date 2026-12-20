@@ -20,11 +20,12 @@ export type AcpPromptResult = { stopReason?: string; usage?: AcpUsage };
 
 type PendingRequest = {
 	method: string;
+	onResponseReceived?: () => void;
 	resolve: (value: unknown) => void;
 	reject: (error: Error) => void;
 };
 export type AcpPermissionHandler = (params: Record<string, unknown>) => boolean;
-export type AcpRequestOptions = { signal?: AbortSignal; timeoutMs?: number; onSent?: () => void };
+export type AcpRequestOptions = { signal?: AbortSignal; timeoutMs?: number; onSent?: () => void; onResponseReceived?: () => void };
 
 export class AcpClient {
 	private nextId = 1;
@@ -97,7 +98,7 @@ export class AcpClient {
 			let received = false;
 			let response: unknown;
 			const finish = () => { cleanup(); resolve(response as T); };
-			this.pending.set(id, { method, resolve: (value) => { received = true; response = value; if (confirmed) finish(); }, reject: fail });
+			this.pending.set(id, { method, onResponseReceived: options.onResponseReceived, resolve: (value) => { received = true; response = value; if (confirmed) finish(); }, reject: fail });
 			options.signal?.addEventListener("abort", onAbort, { once: true });
 			try { this.write({ jsonrpc: "2.0", id, method, params }, () => {
 				try {
@@ -175,6 +176,9 @@ export class AcpClient {
 		if (typeof msg.id === "number" && !msg.method) {
 			const entry = this.pending.get(msg.id);
 			if (!entry) return;
+			// Mark the receipt before subsequent lines in the same stdout read,
+			// even when onSent or a higher-level observer is still pending.
+			entry.onResponseReceived?.();
 			const error = msg.error as { message?: string; code?: number } | undefined;
 			// Vendor errors may embed credentials, authorization URLs and local
 			// paths. Keep protocol operation and numeric code, never raw data.

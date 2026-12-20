@@ -102,7 +102,7 @@ function visibleCapture(viewport: HTMLElement): CapturedSelection | null {
 }
 
 /** Only the selected transcript (or neutral document focus) can enter the
- * toolbar. Never intercept the companion's local Tab or another live field. */
+ * toolbar. Never intercept keys from a companion or another live field. */
 function selectionKeyOrigin(event: KeyboardEvent, viewport: HTMLElement, toolbar: HTMLElement) {
 	const doc = viewport.ownerDocument;
 	const target = event.target;
