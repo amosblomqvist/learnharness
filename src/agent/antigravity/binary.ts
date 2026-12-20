@@ -28,6 +28,7 @@ function getWindowsSearchSpec(env: BinaryLookup["env"], homeDir: string): Search
 		knownDirs: [
 			paths.join(localAppData, "agy", "bin"),
 			paths.join(homeDir, ".local", "bin"),
+			paths.join(homeDir, ".gemini", "antigravity-cli", "bin"),
 			env.npm_config_prefix ?? paths.join(appData, "npm"),
 		],
 	};
@@ -44,6 +45,7 @@ function getPosixSearchSpec(env: BinaryLookup["env"], homeDir: string): SearchSp
 		names: ["agy"],
 		knownDirs: [
 			paths.join(homeDir, ".local", "bin"),
+			paths.join(homeDir, ".gemini", "antigravity-cli", "bin"),
 			paths.join(homeDir, ".agy", "bin"),
 			npmBin,
 			"/opt/homebrew/bin",
@@ -60,7 +62,12 @@ export function resolveAntigravityBinary({ env, platform, homeDir, cwd = process
 		? getWindowsSearchSpec(env, homeDir)
 		: getPosixSearchSpec(env, homeDir);
 
-	const pathDirs = (env.PATH ?? "").split(paths.delimiter).filter(Boolean);
+	const override = env.LH_AGY_BINARY?.trim();
+	if (override) {
+		if (!paths.isAbsolute(override) || (platform === "win32" && paths.extname(override).toLowerCase() !== ".exe")) return null;
+		return isExecutable(override) ? override : null;
+	}
+	const pathDirs = (env.PATH ?? (platform === "win32" ? env.Path : undefined) ?? "").split(paths.delimiter).filter(Boolean);
 
 	for (const name of names) {
 		for (const dir of [...pathDirs, ...knownDirs]) {

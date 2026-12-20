@@ -73,7 +73,15 @@ export function acpUsage(usage: AcpUsage): AssistantMessage["usage"] {
 	const output = (usage.outputTokens ?? 0) + (usage.thoughtTokens ?? 0);
 	const cacheRead = usage.cachedReadTokens ?? 0;
 	const cacheWrite = usage.cachedWriteTokens ?? 0;
-	return { input, output, cacheRead, cacheWrite, totalTokens: usage.totalTokens ?? (input + output + cacheRead + cacheWrite), cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+	const reasoning = typeof usage.thoughtTokens === "number" && Number.isFinite(usage.thoughtTokens) && usage.thoughtTokens >= 0
+		? usage.thoughtTokens
+		: undefined;
+	return {
+		input, output, cacheRead, cacheWrite,
+		...(reasoning !== undefined ? { reasoning } : {}),
+		totalTokens: usage.totalTokens ?? (input + output + cacheRead + cacheWrite),
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+	};
 }
 
 export function buildAcpPromptBlocks(messages: readonly AgentMessage[]): AcpContentBlock[] {
