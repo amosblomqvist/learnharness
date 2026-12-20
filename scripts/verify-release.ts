@@ -292,6 +292,11 @@ export function verifyConfigAssumptions(config: unknown, pkg: unknown): { ok: tr
 			bad(`linux.target changed (${JSON.stringify(config.linux.target)}) — expected names no longer hold`);
 		}
 	}
+	const toolsets = config.toolsets;
+	if (!isPlainObject(toolsets) || toolsets.appimage !== "1.0.3") {
+		const actual = isPlainObject(toolsets) ? JSON.stringify(toolsets.appimage) : JSON.stringify(toolsets);
+		bad(`toolsets.appimage is ${actual}, expected "1.0.3" — AppImage packaging must use the static runtime (no libfuse2 dependency)`);
+	}
 	const publish = Array.isArray(config.publish) ? config.publish[0] : undefined;
 	if (!isPlainObject(publish) || publish.provider !== "github" || publish.releaseType !== "draft") {
 		bad(`publish[0] must be the github provider with releaseType "draft" (${JSON.stringify(config.publish)}) — uploads would not land in the draft`);
