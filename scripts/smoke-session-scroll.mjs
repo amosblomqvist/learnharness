@@ -1226,7 +1226,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				}
 			} finally { await page.close(); }
 		});
-		await t.test("narrow transcript wraps long words and scrolls wide math, code, and tables locally", async () => {
+		await t.test("narrow transcript wraps long words and scrolls wide math, code, and tables locally", async child => {
 			const id = "chat_narrow_wrapping";
 			const word = "sampletoken".repeat(32);
 			const tableWords = ["thermodynamics", "electrochemistry", "crystallographic", "bioluminescence"];
@@ -1296,7 +1296,19 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				const find = page.locator('[aria-label="Find in session"]');
 				const ensureVisible = async word => {
 					await find.fill(word);
-					await page.waitForFunction(query => [...(CSS.highlights.get('lh-session-find-active') ?? [])][0]?.toString() === query, { timeout: 5000 }, word);
+					try {
+						await page.waitForFunction(query => [...(CSS.highlights.get('lh-session-find-active') ?? [])][0]?.toString() === query, { timeout: 5000 }, word);
+					} catch (error) {
+						const state = await page.evaluate(query => {
+							const input = document.querySelector('[aria-label="Find in session"]');
+							return { value: input?.value, focused: input === document.activeElement,
+								count: document.querySelector('[data-testid="session-find-count"]')?.textContent,
+								active: [...(CSS.highlights.get('lh-session-find-active') ?? [])][0]?.toString(),
+								inLesson: [...document.querySelectorAll('[data-source-message-id="lesson"]')].some(node => node.textContent.includes(query)) };
+						}, word).catch(() => null);
+						child.diagnostic(`Find ${word} at timeout: ${JSON.stringify(state)}`);
+						throw error;
+					}
 					const result = await page.$eval(columnSelector, column => {
 						const range = [...CSS.highlights.get('lh-session-find-active')][0];
 						const local = range.startContainer.parentElement.closest('.lh-nobreak');

@@ -31,6 +31,7 @@ import {
 	projectView,
 	continueTranscriptSource,
 	sendToUserText,
+	writeAheadDismissalConcludeIndex,
 	type ChatInput,
 	type LhMarkerMessage,
 	type LhMessage,
@@ -1318,12 +1319,13 @@ export class SessionModel {
 		const unsettled = this.statusValue === "submitted" || this.statusValue === "streaming" || this.tail.some(m => m.role === "assistant");
 		if (unsettled) {
 			if (!hasUnchangedTranscriptPrefix(this.base, record)) return;
-			// Write-ahead input and leading steers can show now. A saved assistant
-			// and the rest of its turn only become visible through full reconcile,
-			// which swaps the live tail and performs the proven mount handoff.
-			const firstSavedAssistant = record.findIndex((m, index) => index >= this.base.length && m.role === "assistant");
-			if (firstSavedAssistant >= 0) {
-				record = record.slice(0, firstSavedAssistant);
+			// Adopt write-ahead input (including a host dismissal conclude + ack)
+			// and leading steers now. Defer the first generated step and the rest
+			// of its turn to full reconcile, which owns the live mount handoff.
+			const writeAheadConclude = writeAheadDismissalConcludeIndex(record, this.base.length);
+			const firstSavedStep = record.findIndex((message, index) => index >= this.base.length && index !== writeAheadConclude && message.role === "assistant");
+			if (firstSavedStep >= 0) {
+				record = record.slice(0, firstSavedStep);
 				updateAvailability = false; // the metadata describes the full record, not this prefix
 			}
 		}

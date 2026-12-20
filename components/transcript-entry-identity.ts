@@ -1,4 +1,4 @@
-import { provisionalTranscriptSource, transcriptViewSource, type DemoResult, type LhMessage, type LhViewMessage, type LhViewPart, type SteerDetails } from "@/src/core";
+import { provisionalTranscriptSource, transcriptViewSource, writeAheadDismissalConcludeIndex, type DemoResult, type LhMessage, type LhViewMessage, type LhViewPart, type SteerDetails } from "@/src/core";
 
 let viewGeneration = 0;
 
@@ -52,7 +52,9 @@ export function keepAssistantTranscriptMounts(previous: readonly LhMessage[], re
 		const saved = record[index];
 		return saved && before.get(message.id) === message && after.get(message.id) === saved && sameJson(message, saved);
 	})) return;
-	const saved = record.slice(previous.length).filter(message => message.role === "assistant");
+	// The host's proven write-ahead dismissal is not a streamed model step.
+	const writeAheadConclude = writeAheadDismissalConcludeIndex(record, previous.length);
+	const saved = record.slice(previous.length).filter((_, index) => previous.length + index !== writeAheadConclude).filter(message => message.role === "assistant");
 	if (saved.length !== completed.length || !saved.every((message, i) => {
 		const live = completed[i]!;
 		return !before.has(message.id) && after.get(message.id) === message && live.role === "assistant"

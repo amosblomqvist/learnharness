@@ -11,9 +11,10 @@ import { transcriptEntryIdentity } from "../components/transcript-entry-identity
 import { readTranscriptEntryText } from "../components/transcript-entry-text.ts";
 import { compactionCutIndex, KEEP_RECENT_TOKENS, newCompactionMarker } from "../src/core/compaction.ts";
 import { buildSubagentSteer } from "../src/core/contracts/jobs.ts";
+import { inputAppends } from "../src/core/input-events.ts";
+import { newProblemDismissedMarker, type LhMessage } from "../src/core/native-messages.ts";
 import { projectView } from "../src/core/view.ts";
 import type { ToolCall } from "@earendil-works/pi-ai";
-import type { LhMessage } from "../src/core/native-messages.ts";
 import type { PluginTranscriptEntry, PluginTranscriptEntryActionContext, PluginTranscriptEntryActionRegistration } from "../src/core/plugins.ts";
 import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
 import { parseHTML } from "linkedom";
@@ -226,6 +227,84 @@ test("a turn-start read adopts write-ahead input and leading steers, not the sav
 	}
 	assert.deepEqual(model.getState().nativeMessages, record, "reattaching after persistence still adopts the whole turn");
 });
+
+for (const pair of ["host dismissal", "model conclude", "mismatched ack"] as const) {
+	test(`an early read treats ${pair} as ${pair === "host dismissal" ? "write-ahead input" : "terminal output"}`, async () => {
+		const initial = [newProblemDismissedMarker("previous-problem")];
+		const input = { type: "text", text: "Move on, please." } as const;
+		const lead = inputAppends({ kind: "practice", messages: initial }, input);
+		assert.deepEqual(lead.map(m => m.role), ["assistant", "toolResult", "user"]);
+		const [conclude, ack, learner] = lead;
+		assert.ok(conclude?.role === "assistant" && ack?.role === "toolResult" && learner?.role === "user");
+		if (pair === "model conclude") lead[0] = { ...conclude, api: "openai-completions", provider: "fixture", model: "fixture" };
+		if (pair === "mismatched ack") lead[1] = { ...ack, toolCallId: "another-call" };
+		const step = { ...assistant("saved", [call("quiz")]), stopReason: "toolUse" } as const;
+		const result: LhMessage = { ...ack, id: "saved-tool", toolName: "quiz", toolCallId: "duplicate", details: null };
+		const record = [...initial, ...lead, step, result];
+		const post = Promise.withResolvers<Response>();
+		const model = new SessionModel({ chatId: "one", initialMessages: initial, fetch: async url => {
+			if (url === "/api/chat") return post.promise;
+			if (url === "/api/chats/one/stream") return new Response('data: {"type":"turn-settled"}\n\n');
+			assert.equal(url, "/api/chats/one");
+			return Response.json({ messages: record });
+		} });
+		const sending = model.send(input);
+		try {
+			assert.equal(model.status, "submitted");
+			const provisional = model.getState().nativeMessages.at(-1);
+			assert.notEqual(provisional?.id, learner.id);
+			assert.equal(await model.readRecord({ adoption: "append" }), undefined);
+			assert.deepEqual(model.getState().canonicalMessages, pair === "host dismissal" ? [...initial, ...lead] : initial);
+			assert.equal(model.getState().nativeMessages.at(-1)?.id, pair === "host dismissal" ? learner.id : provisional?.id);
+		} finally {
+			post.resolve(Response.json({ ok: true }));
+			await sending;
+		}
+		assert.deepEqual(model.getState().nativeMessages, record, "terminal reconciliation adopts the entire saved snapshot");
+	});
+}
+
+for (const variant of ["host dismissal", "new dismissal marker", "model conclude", "mismatched ack", "failed ack", "duplicate pair", "pair after learner input", "pair after a generated step"] as const) {
+	test(`terminal-first reconciliation with ${variant} preserves only a proven Thinking mount`, async () => {
+		const initial = [newProblemDismissedMarker("previous-problem")];
+		const lead = inputAppends({ kind: "practice", messages: initial }, { type: "text", text: "Move on, please." });
+		const [conclude, ack, learner] = lead;
+		assert.ok(conclude?.role === "assistant" && ack?.role === "toolResult" && learner?.role === "user");
+		const live = thoughtStep("wire");
+		const saved = { ...live, id: "saved" };
+		let suffix: LhMessage[] = [...lead, saved];
+		if (variant === "model conclude") suffix[0] = { ...conclude, api: "openai-completions", provider: "fixture", model: "fixture" };
+		if (variant === "mismatched ack") suffix[1] = { ...ack, toolCallId: "another-call" };
+		if (variant === "failed ack") suffix[1] = { ...ack, isError: true };
+		if (variant === "duplicate pair") suffix = [conclude, ack, { ...conclude, id: "duplicate-conclude" }, { ...ack, id: "duplicate-ack" }, learner, saved];
+		if (variant === "pair after learner input") suffix = [learner, conclude, ack, saved];
+		if (variant === "pair after a generated step") suffix = [saved, conclude, ack, learner];
+		const record = [...initial, ...suffix];
+		const base = variant === "new dismissal marker" ? [] : initial;
+		const model = new SessionModel({ chatId: "one", initialMessages: base, fetch: async url => {
+			assert.equal(url, "/api/chats/one");
+			return Response.json({ messages: record });
+		} });
+		const wire = controlledWire();
+		const consumed = model.consumeStream(wire.response);
+		wire.emit({ type: "message_start", message: live }, { type: "message_end", message: live });
+		await setImmediate();
+		assert.deepEqual(model.getState().canonicalMessages, base, "nothing has adopted the pair before terminal reconciliation");
+		const thinkingMount = () => projectedMounts(model).find(group => group.thoughts.length > 0);
+		const pending = thinkingMount();
+		assert.ok(pending);
+		wire.emit("[DONE]");
+		await consumed;
+		assert.deepEqual(model.getState().canonicalMessages, record);
+		const settled = thinkingMount();
+		assert.ok(settled);
+		if (variant === "host dismissal" || variant === "new dismissal marker") assert.deepEqual(settled, pending);
+		else {
+			assert.notEqual(settled.group, pending.group);
+			assert.notDeepEqual(settled.thoughts, pending.thoughts);
+		}
+	});
+}
 
 test("a mid-turn refresh cannot erase evidence that the prefix was rewritten", async () => {
 	const live = thoughtStep("wire");
