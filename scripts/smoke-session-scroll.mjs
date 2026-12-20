@@ -936,6 +936,67 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				assert.equal(submits, 0, "focused disclosures must not submit the valid answer");
 			} finally { await page.close(); }
 		});
+		await t.test("Recall and Explain Answer use the Why setting, style, and shortcut", async () => {
+			const id = "chat_answer_disclosure";
+			const at = new Date().toISOString();
+			const result = (toolName, toolCallId, details) => ({
+				id: `${toolCallId}-result`, role: "toolResult", toolName, toolCallId, isError: false, timestamp: 3,
+				content: [{ type: "text", text: "My answer." }], details: { answers: [], dontKnow: false, answeredAt: at, ...details },
+			});
+			const messages = [user("before", "Try a few examples."), quiz,
+				result("quiz", "q1", { kind: "quiz", questionText: quiz.content[0].arguments.question, explanation: "A quiz explanation." }),
+				...["recall", "explain"].flatMap(tool => {
+					const question = `What do you remember about ${tool}?`;
+					const committed = `The committed **${tool} reference**.`;
+					return [assistant(`${tool}-step`, [{ type: "toolCall", id: tool, name: tool, arguments: { question, correctAnswer: committed } }], "toolUse"),
+						result(tool, tool, { kind: "explain", tool, questionText: question, committed, text: "My answer." })];
+				})];
+			await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Answer disclosures", createdAt: at, updatedAt: at, messages }));
+			const page = await browser.newPage();
+			const fields = ':is([data-testid="tucked-explanation"], [data-testid="tucked-answer"])';
+			const waitForOpen = open => page.waitForFunction((selector, wanted) => {
+				const buttons = [...document.querySelectorAll(`${selector} > button`)];
+				return buttons.length === 3 && buttons.every((button, i) => button.getAttribute("aria-expanded") === String(wanted[i]));
+			}, { timeout: 5000 }, fields, open);
+			const toggle = async () => {
+				const mod = process.platform === "darwin" ? "Meta" : "Control";
+				await page.keyboard.down(mod);
+				try { await page.keyboard.press("y"); }
+				finally { await page.keyboard.up(mod); }
+			};
+			try {
+				await page.setViewport({ width: 1180, height: 900 });
+				await page.setRequestInterception(true);
+				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+				await request(base, "/api/settings/appearance", "PUT", { expandByDefault: { why: false } });
+				assert.equal((await page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }))?.status(), 200);
+				await waitForOpen([false, false, false]);
+				await page.waitForSelector(inputSelector("composer"), { visible: true });
+				await page.$eval('[data-testid="tucked-answer"] > button', button => button.click());
+				await waitForOpen([false, true, false]);
+				await toggle();
+				await waitForOpen([true, true, true]);
+				const appearance = await page.$$eval(fields, rows => rows.map(row => {
+					const button = row.querySelector("button");
+					const panel = button.nextElementSibling;
+					const triggerStyle = getComputedStyle(button), panelStyle = getComputedStyle(panel);
+					return { label: button.textContent, strong: panel.querySelector("strong")?.textContent,
+						style: [triggerStyle.fontFamily, triggerStyle.fontSize, triggerStyle.color, panelStyle.color,
+							panelStyle.backgroundColor, panelStyle.borderRadius, panelStyle.paddingBlockStart, panelStyle.marginBlockStart] };
+				}));
+				assert.deepEqual(appearance.map(row => row.label), ["Hide why", "Hide answer", "Hide answer"]);
+				assert.deepEqual(appearance.slice(1).map(row => row.strong), ["recall reference", "explain reference"]);
+				assert.ok(appearance.every(row => JSON.stringify(row.style) === JSON.stringify(appearance[0].style)), "Answer and Why share the rendered style");
+				await toggle();
+				await waitForOpen([false, false, false]);
+				await request(base, "/api/settings/appearance", "PUT", { expandByDefault: { why: true } });
+				assert.equal((await page.reload({ waitUntil: "domcontentloaded" }))?.status(), 200);
+				await waitForOpen([true, true, true]);
+			} finally {
+				await page.close();
+				await request(base, "/api/settings/appearance", "PUT", {});
+			}
+		});
 		await t.test("saved reading thoughts are learner entries before native and plugin question cards", async () => {
 			const id = "chat_saved_reading_thoughts";
 			const at = new Date().toISOString();

@@ -380,7 +380,13 @@ describe("render smoke tests", () => {
 	it("falls back to the saved prompt for a legacy dismissal with unreadable input", () => {
 		const html = renderToStaticMarkup(<AnsweredCard answer={dismissedAnswer("explain", "A saved **recall** prompt")} input={{ correctAnswer: "not a posed question" }} toolName="recall" />);
 		assert.equal(parseHTML(html).document.querySelector("strong")?.textContent, "recall");
-		assert.doesNotMatch(html, /not a posed question|The answer:/);
+		assert.doesNotMatch(html, /not a posed question|tucked-answer/);
+	});
+
+	it("does not offer the committed Answer for a dismissed recall", () => {
+		const html = renderToStaticMarkup(<AnsweredCard answer={dismissedAnswer("explain", "A saved recall prompt")}
+			input={{ question: "Why?", correctAnswer: "Private reference." }} toolName="recall" />);
+		assert.doesNotMatch(html, /Private reference|tucked-answer/);
 	});
 
 	for (const kind of ["ask", "explain"] as const) it(`puts an option-less ${kind} response on the learner rail without quotes`, () => {
@@ -393,7 +399,7 @@ describe("render smoke tests", () => {
 		assert.equal(rail.textContent, `Your answer${text}`);
 		assert.equal(rail.querySelector("button"), null);
 		assert.equal(document.querySelector('[data-testid="your-thinking"]'), null);
-		if (kind === "explain") assert.match(document.toString(), /The reference answer\./);
+		assert.equal(!!document.querySelector('[data-testid="tucked-answer"]'), kind === "explain");
 	});
 
 	it("keeps image-only free-form answers on the answer rail", () => {
@@ -630,15 +636,19 @@ describe("AnsweredCard: the explain variant", () => {
 		createdAt: new Date().toISOString(),
 	});
 
-	it("reveals the single committed answer (reasoning inside it) with NO verdict chips", () => {
+	it("tucks the single committed Answer behind a collapsed disclosure, with no verdict chips", () => {
 		const html = renderToStaticMarkup(<AnsweredCard answer={buildAnswer(explainQD(), { text: "Something about relativity?" })} />);
 		assert.match(html, /Explain/, "labeled as the explain kind");
-		assert.match(html, /The answer:/);
-		assert.match(html, /luminiferous aether/);
-		assert.match(html, /fringe shift/);
-		assert.ok(!html.includes("Why:"), "no separate explanation field — one committed answer (owner 2026-09-27)");
+		assert.match(html, /aria-expanded="false"[^>]*>Answer</);
+		assert.doesNotMatch(html, /The answer:|luminiferous aether|fringe shift|Why:/);
 		assert.ok(!html.includes("incorrect") && !html.includes("correct</"), "no client grading");
 		assert.ok(!html.includes('data-mark="x"') && !html.includes('data-mark="check"'));
+	});
+
+	it("does not offer a disclosure when a legacy answer has no commitment", () => {
+		const qd = { ...explainQD(), committedAnswer: undefined };
+		const html = renderToStaticMarkup(<AnsweredCard answer={buildAnswer(qd, { text: "Something about relativity?" })} />);
+		assert.doesNotMatch(html, /tucked-answer/);
 	});
 
 	it("renders his free text as the answer", () => {
@@ -663,6 +673,7 @@ describe("probe-phase naming: Probe/Recall labels", () => {
 		const html = renderDock({ toolName: "recall", toolCallId: "r1", input: { question: "Explain the chain rule.", correctAnswer: "Outer function times the derivative of the inner." } as never });
 		assert.match(html, /Recall/);
 		assert.ok(!html.includes(">Explain<"), "not the teach label");
+		assert.doesNotMatch(html, /Outer function|tucked-answer/, "the pending dock never shows the commitment");
 	});
 
 	it("an answered probe labels Probe — the phase boundary visible in the transcript", () => {

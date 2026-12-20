@@ -59,7 +59,7 @@ The transcript decides spacing at each seam, inside and between message groups; 
 
 Transcript disclosures share a right-to-down chevron and a muted trigger that brightens on hover or keyboard focus. Expanded agent thinking, ordinary tool payloads, and centered retry and compaction notes use the same quieter ink. Tool arguments remain visible in the collapsed row. Default tool calls show their existing input and output in separate, accessibly named code wells. Both wells fit the wider payload up to the tool row's width cap and scroll independently with the sidebar's overlay scrollbar. Errors stay visibly labeled. Thinking and tool disclosures keep their own open state and keyboard behavior. Workers use a quiet left-aligned line with their current progress inline; available briefs open in place. Planning, Teaching, and History compacted use the same dotted cut.
 
-Dismissed questions use the same question card but start collapsed. The posed prompt, details and choices open in place without an answer, confidence or verdict; a quiz can still show its tucked explanation. For native free-form answers, the learner rail marks the answer as the learner's own words, with no quote marks or thinking toggle.
+Dismissed questions use the same question card but start collapsed. The posed prompt, details and choices open in place without an answer, confidence or verdict; a quiz can still show its tucked explanation. For native free-form answers, the learner rail marks the answer as the learner's own words, with no quote marks or thinking toggle. Answered Recall and Explain questions tuck the committed reference under Answer, using the same presentation, **Why explanations** starting state, and Mod+Y toggle as multiple-choice Why.
 
 ### Side questions
 
