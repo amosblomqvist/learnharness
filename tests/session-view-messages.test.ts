@@ -120,3 +120,29 @@ test("only the opted-in refresh sends one copy per MIME; adoption restores the s
 	assert.equal(pendingQuestionOf(model.getState().nativeMessages)?.toolCallId, "pending");
 	assert.equal(fs.readFileSync(file, "utf8"), before);
 });
+
+
+test("packed replay preserves a submitted turn and restores the saved image once idle", async () => {
+	const png = image("YWJj");
+	const saved = newAnswerResult("call", "ask_user_question", { ...answer, images: { answer: [png] } });
+	const messages = packSessionMessages([saved]);
+	let finish!: (response: Response) => void;
+	const post = new Promise<Response>(resolve => { finish = resolve; });
+	const model = new SessionModel({ chatId: "fixture", initialMessages: [], fetch: async (url, init) => {
+		if (url === "/api/chat") return post;
+		assert.equal(url, "/api/chats/fixture");
+		assert.equal(new Headers(init?.headers).get("Accept"), SESSION_VIEW_MEDIA_TYPE);
+		return Response.json({ messages });
+	} });
+	const sending = model.send({ type: "text", text: "still submitting" });
+	try {
+		assert.equal(model.getState().status, "submitted");
+		assert.equal(await model.readRecord({ adoption: "replay" }), undefined);
+		assert.equal(model.getState().messages.at(-1)?.parts[0]?.text, "still submitting");
+	} finally {
+		finish(new Response("fixture: declined", { status: 400 }));
+		await sending;
+	}
+	const replay = await model.readRecord({ adoption: "replay" });
+	assert.deepEqual(replay?.messages, JSON.parse(JSON.stringify([saved])));
+});
