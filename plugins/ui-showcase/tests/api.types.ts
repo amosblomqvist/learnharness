@@ -38,6 +38,7 @@ export type ButtonPaletteIsOptional = Assert<Equal<PluginButtonProps["colors"], 
 export type ButtonFocusRingIsOptional = Assert<Equal<NonNullable<PluginButtonColors["focusVisible"]>["ring"], string | undefined>>;
 export type ButtonIconsUseTrustedSvgStrings = Assert<Equal<PluginButtonProps["icon"], string | undefined>>;
 export type ButtonIconOnlyIsExplicit = Assert<Equal<PluginButtonProps["iconOnly"], boolean | undefined>>;
+export type ButtonHiddenIsExplicit = Assert<Equal<PluginButtonProps["hidden"], boolean | undefined>>;
 export type ButtonLabelStaysRequired = Assert<Equal<{} extends Pick<PluginButtonProps, "label"> ? true : false, false>>;
 export type ButtonUpdatesRemainControlled = Assert<Equal<Parameters<ReturnType<PluginUi["mountButton"]>["update"]>[0], Partial<PluginButtonProps>>>;
 export type BadgeHasOnlyTextAndColor = Assert<Equal<keyof PluginBadgeProps, "text" | "color">>;

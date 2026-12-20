@@ -207,6 +207,8 @@ export interface PluginButtonProps {
 	iconOnly?: boolean;
 	onClick: () => void | Promise<void>;
 	disabled?: boolean;
+	/** Hide the button without unmounting it; the handle keeps working. A hidden button cannot be focused or clicked. */
+	hidden?: boolean;
 	variant?: "default" | "destructive" | "outline" | "secondary" | "ghost" | "link" | "custom";
 	/** Validated for every variant, applied only to custom. Updates replace this whole object. */
 	colors?: PluginButtonColors;

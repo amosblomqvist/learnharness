@@ -258,6 +258,7 @@ export interface PluginButtonProps {
     iconOnly?: boolean;
     onClick: () => void | Promise<void>;
     disabled?: boolean;
+    hidden?: boolean;
     variant?: "default" | "destructive" | "outline" | "secondary" | "ghost" | "link" | "custom";
     colors?: PluginButtonColors;
     size?: "default" | "xs" | "sm" | "lg" | "icon" | "icon-xs" | "icon-sm" | "icon-lg";
@@ -274,6 +275,7 @@ export interface PluginButtonProps {
 - [iconOnly](#pluginbuttonprops-icononly)
 - [onClick](#pluginbuttonprops-onclick)
 - [disabled](#pluginbuttonprops-disabled)
+- [hidden](#pluginbuttonprops-hidden)
 - [variant](#pluginbuttonprops-variant)
 - [colors](#pluginbuttonprops-colors)
 - [size](#pluginbuttonprops-size)
@@ -315,6 +317,14 @@ onClick: () => void | Promise<void>;
 
 ```ts
 disabled?: boolean;
+```
+
+### PluginButtonProps hidden
+
+Hide the button without unmounting it; the handle keeps working. A hidden button cannot be focused or clicked.
+
+```ts
+hidden?: boolean;
 ```
 
 ### PluginButtonProps variant

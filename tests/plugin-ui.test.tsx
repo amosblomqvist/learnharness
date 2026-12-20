@@ -203,6 +203,11 @@ describe("controlled plugin UI", () => {
 			await act(async () => { handle.update({ label: "Plain", icon: undefined, iconOnly: false, size: "default" }); });
 			assert.equal(target.querySelector("button"), button); assert.equal(button.textContent, "Plain");
 			assert.equal(button.querySelector("svg"), null); assert.equal(button.hasAttribute("aria-label"), false);
+			assert.equal(button.hidden, false, "visible by default");
+			await act(async () => { handle.update({ hidden: true }); });
+			assert.equal(target.querySelector("button"), button, "hiding keeps the mounted button"); assert.equal(button.hidden, true);
+			await act(async () => { handle.update({ hidden: false }); });
+			assert.equal(target.querySelector("button"), button); assert.equal(button.hidden, false);
 			await act(async () => { scope.abort(); handle.update({ iconOnly: true }); await held.onClick(); });
 			assert.equal(latest, 1); assert.equal(target.children.length, 0);
 		} finally { await act(async () => { scope.abort(); root.unmount(); }); }
@@ -216,7 +221,7 @@ describe("controlled plugin UI", () => {
 		const invalid: PluginButtonProps[] = [
 			{ ...props, icon: 42 as unknown as string }, { ...props, iconOnly: "yes" as unknown as boolean },
 			{ ...props, iconOnly: true }, { ...props, iconOnly: true, icon: "  " },
-			{ ...props, iconOnly: true, icon, label: "  " },
+			{ ...props, iconOnly: true, icon, label: "  " }, { ...props, hidden: "yes" as unknown as boolean },
 		];
 		try {
 			for (const value of invalid) assert.throws(() => ui.mountButton(target, value, { signal: scope.signal }), TypeError);
