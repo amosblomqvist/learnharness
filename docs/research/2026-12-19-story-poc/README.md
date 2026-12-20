@@ -9,6 +9,7 @@ Voice, pictures that move on the spoken word, and captions that follow it. `cach
 | `index`: what a database index is | Minimal. No drawing code: a model wrote the scenes as data and ready-made parts draw them | 1:16 |
 | `engine`: how the planned story engine works | Same parts. Written by a coding agent from our own measurements | 1:32 |
 | `rattle`: what Anthropic's Rattle language proves, and what it can't | Same parts. Researched and written by a coding agent with the question-first brief | 2:28 |
+| `blood`: what Anomaly's Blood language makes a function admit | Same as `rattle` | 2:16 |
 
 ```sh
 node build.mjs sql          # sql-story.html
@@ -66,6 +67,8 @@ Facts are not checked.
 The SQL, its results and its error text in `sql` come from a run in PostgreSQL 19 (PGlite). The on-screen error is shortened. The MongoDB and Cassandra behaviour was checked in their documentation, not run.
 
 `rattle` follows Anthropic's README, guide and threat model (commit 3237c149) and the write-up of the three parser bugs. Its arithmetic was run in Rust 1.100. Rattle itself was not built or run. `a / 2 + b / 2` is the `average` in `compiler/proving/proof-terms/tests/examples/claims`; the contract and the sort example are ours.
+
+`blood` follows blood-lang.org, the README of `anomalyco/blood` and the Blood source in `anomalyco/thorn`, `casket` and `bpack`, read on 2026-12-20. The compiler was not public, so nothing about the language itself was tested. `send` and `store` and the fingerprints are ours. The 280 and 201 ms are medians of 13 runs of `fn ` over 57,855 files on a Ryzen 5 4650GE, ripgrep 15.2.0 against bgrep 0.1.7, with identical output.
 
 `index` is the model's text, unedited. Run in PostgreSQL 19 (PGlite) with a million rows, the lookup read 9,346 pages without the index and 4 with it; the story says 10,000 and 4. `lower(email)` did force a full scan. For the query matching half the rows, the story says a full scan is usually cheaper: PostgreSQL rated the two almost equal and still used the city index.
 
