@@ -26,7 +26,7 @@ describe("FACTORY_SETTINGS (the compiled factory layer)", () => {
 		// redesign's chunk budget (2026-09-24); doubled to 8192 with the
 		// digest-aware redesign (2026-09-30), then HALVED BACK to 4096
 		// with the message anchors (owner, 2026-10-13)
-		assert.deepEqual(FACTORY_SETTINGS.graph, { enabled: true, rendering: true, extractionChunkTokens: 4096 });
+		assert.deepEqual(FACTORY_SETTINGS.graph, { enabled: true, rendering: true, extractionChunkTokens: 4096, importConcurrency: 3 });
 		const a = FACTORY_SETTINGS.appearance;
 		assert.equal(a.theme, "default");
 		assert.equal(a.background, null); // the theme's own background, not a factory hex
@@ -136,6 +136,19 @@ describe("sanitizeUserSettings", () => {
 		for (const junk of [0, -1000, NaN, Infinity, "4096", null, true]) {
 			const dropped = sanitizeUserSettings({ version: 1, graph: { extractionChunkTokens: junk } });
 			assert.equal(dropped?.graph?.extractionChunkTokens, undefined, `junk ${String(junk)} drops`);
+		}
+
+		// importConcurrency (#1613): clamp into 1–8, fractions floor, junk drops.
+		const wide = sanitizeUserSettings({ version: 1, graph: { importConcurrency: 5 } });
+		assert.deepEqual(wide?.graph, { importConcurrency: 5 });
+		assert.equal(sanitizeUserSettings({ version: 1, graph: { importConcurrency: 2.9 } })?.graph?.importConcurrency, 2, "fractions floor");
+		assert.equal(sanitizeUserSettings({ version: 1, graph: { importConcurrency: 40 } })?.graph?.importConcurrency, 8, "above the range clamps to 8");
+		for (const low of [0, -3, 0.5]) {
+			assert.equal(sanitizeUserSettings({ version: 1, graph: { importConcurrency: low } })?.graph?.importConcurrency, 1, `${low} clamps to 1`);
+		}
+		for (const junk of [NaN, Infinity, "4", null, true]) {
+			const dropped = sanitizeUserSettings({ version: 1, graph: { importConcurrency: junk } });
+			assert.equal(dropped?.graph?.importConcurrency, undefined, `junk ${String(junk)} drops`);
 		}
 	});
 

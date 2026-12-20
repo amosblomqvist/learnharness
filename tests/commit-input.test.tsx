@@ -240,6 +240,10 @@ it("all built-in number adapters preserve normalization and empty/unset acknowle
 	await f.type(input, "1"); await f.blur(input); assert.equal(graph.at(-1)?.extractionChunkTokens, 500);
 	await f.type(input, "0"); await f.blur(input); assert.equal(graph.length, 1); assert.equal(input.value, "0");
 	await f.type(input, ""); await f.blur(input); assert.equal(graph.at(-1)?.extractionChunkTokens, undefined);
+	input = f.input('[data-testid="input-import-concurrency"]');
+	await f.type(input, "20"); await f.blur(input); assert.equal(graph.at(-1)?.importConcurrency, 8);
+	await f.type(input, "0"); await f.blur(input); assert.equal(graph.at(-1)?.importConcurrency, 1);
+	await f.type(input, ""); await f.blur(input); assert.equal(graph.at(-1)?.importConcurrency, undefined);
 }));
 
 it("worker/compaction adapters acknowledge invalid, accepted and unset outcomes", async () => fixture(async f => {

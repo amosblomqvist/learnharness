@@ -36,6 +36,8 @@ import {
 	DISCLOSURE_KINDS,
 	DISCLOSURES,
 	EXTRACTION_CHUNK_TOKENS_FLOOR,
+	IMPORT_CONCURRENCY_MAX,
+	IMPORT_CONCURRENCY_MIN,
 	TRANSCRIPT_WIDTH_MAX_REM,
 	TRANSCRIPT_WIDTH_MIN_REM,
 	TRANSCRIPT_WIDTH_STEP_REM,
@@ -615,6 +617,33 @@ export function GraphSection({
 						return onSectionChange({
 							...graph,
 							extractionChunkTokens: Math.max(EXTRACTION_CHUNK_TOKENS_FLOOR, Math.round(n)),
+						});
+					}}
+				/>
+			</SettingsRow>
+			{/* #1613: the notes import's in-flight file count (was a hardcoded 3). */}
+			<SettingsRow
+				label="Parallel imports"
+				hint="How many files are sent to extraction at once when importing into the graph. Lower it for slow or rate-limited models."
+				testid="graph-row-import-concurrency"
+			>
+				<CommitInput
+					type="number"
+					min={IMPORT_CONCURRENCY_MIN}
+					max={IMPORT_CONCURRENCY_MAX}
+					step={1}
+					value={String(graph?.importConcurrency ?? "")}
+					placeholder={String(resolved.importConcurrency)}
+					ariaLabel="parallel imports"
+					testid="input-import-concurrency"
+					onCommit={(v) => {
+						if (v === "") return onSectionChange({ ...graph, importConcurrency: undefined });
+						const n = Number(v);
+						if (!Number.isFinite(n)) return false;
+						// Mirror the server sanitize: floor, then clamp into 1–8.
+						return onSectionChange({
+							...graph,
+							importConcurrency: Math.min(IMPORT_CONCURRENCY_MAX, Math.max(IMPORT_CONCURRENCY_MIN, Math.floor(n))),
 						});
 					}}
 				/>

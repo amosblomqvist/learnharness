@@ -18,8 +18,12 @@ const originalFetch = globalThis.fetch;
 let root: Root | undefined, host: HTMLDivElement | undefined;
 let current: ReturnType<typeof useNotesImport>;
 let starts = 0, finishes = 0;
-async function mount() {
+/** The hook reads graph.importConcurrency from /api/settings on mount; answer
+ * that read here so each test's stub sees only import requests. */
+async function mount(settings: unknown = {}) {
 	starts = 0; finishes = 0;
+	const stub = globalThis.fetch;
+	globalThis.fetch = async (url, init) => url === "/api/settings" ? Response.json({ settings }) : stub(url, init);
 	host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host);
 	function Harness() {
 		current = useNotesImport({ onStart: () => { starts++; }, onFinish: () => { finishes++; } });
@@ -143,6 +147,27 @@ it("25 MiB is per file, not per selection; oversized files fail locally while sm
 	const half = new Uint8Array(MAX_IMPORT_BYTES / 2 + 1);
 	await submit([new File([new Uint8Array(MAX_IMPORT_BYTES + 1)], "textbook.pdf"), new File([half], "a.pdf"), new File([half], "b.pdf")]);
 	assert.deepEqual(sent, ["a.pdf", "b.pdf"]); assert.deepEqual(current.errors, ["textbook.pdf: Too big. Max 25 MB."]);
+});
+it("the hook sends as many files at once as graph.importConcurrency says, and re-reads it on a graph save", async () => {
+	const pending: (() => void)[] = [];
+	globalThis.fetch = async (_url, init) => {
+		const file = (init!.body as FormData).get("files") as File;
+		return new Promise<Response>((resolve) => pending.push(() => resolve(Response.json({ results: [completed(0, file.name)] }))));
+	};
+	await mount({ version: 1, graph: { importConcurrency: 1 } });
+	const names = ["a.md", "b.md", "c.md", "d.md", "e.md", "f.md"];
+	await submit(names.slice(0, 3).map((name) => new File([name], name)));
+	assert.equal(pending.length, 1, "one at a time");
+	const imports = globalThis.fetch;
+	globalThis.fetch = async (url, init) => url === "/api/settings" ? Response.json({ settings: { version: 1, graph: { importConcurrency: 4 } } }) : imports(url, init);
+	await act(async () => { window.dispatchEvent(new CustomEvent("lh:settings-saved", { detail: { section: "graph" } })); });
+	await act(async () => { pending[0]!(); });
+	await submit(names.slice(3).map((name) => new File([name], name)));
+	assert.equal(pending.length, 5, "the raised limit fills four slots");
+	await act(async () => { for (const settle of pending.slice(1)) settle(); });
+	assert.equal(pending.length, 6, "the last queued file starts as a slot frees");
+	await act(async () => { pending[5]!(); });
+	assert.equal(current.importing, false);
 });
 it("picker stays enabled during imports, offers Files/Folder, and keeps PDF support", () => {
 	const html = renderToStaticMarkup(<NotesImportControl importing onImportFiles={() => {}} />);

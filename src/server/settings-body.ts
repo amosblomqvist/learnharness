@@ -29,7 +29,7 @@ import type {
 	ModelSlot,
 	RoleModelOverride,
 } from "../core/settings.ts";
-import { BACKGROUND_MODEL_ROLES, CACHE_RETENTIONS, COMPACTION_THRESHOLD_FLOOR, CUSTOM_MODEL_PIN_FLOOR, DISCLOSURE_KINDS, EXTRACTION_CHUNK_TOKENS_FLOOR, isTranscriptMaxWidth, MODEL_SLOTS, TRANSCRIPT_WIDTH_MAX_REM, TRANSCRIPT_WIDTH_MIN_REM } from "../core/settings.ts";
+import { BACKGROUND_MODEL_ROLES, CACHE_RETENTIONS, COMPACTION_THRESHOLD_FLOOR, CUSTOM_MODEL_PIN_FLOOR, DISCLOSURE_KINDS, EXTRACTION_CHUNK_TOKENS_FLOOR, IMPORT_CONCURRENCY_MAX, IMPORT_CONCURRENCY_MIN, isTranscriptMaxWidth, MODEL_SLOTS, TRANSCRIPT_WIDTH_MAX_REM, TRANSCRIPT_WIDTH_MIN_REM } from "../core/settings.ts";
 import { WRITABLE_TOOL_KEYS } from "../core/pending.ts";
 import { isSearchEngineId, SEARCH_ENGINES } from "../core/search.ts";
 import { isDictationLanguage, isDictationEngineId, isGroqDictationModel } from "../core/dictation.ts";
@@ -406,6 +406,16 @@ export function parseGraphSettingsBody(body: unknown): SettingsBodyResult<GraphS
 			};
 		}
 		settings.extractionChunkTokens = floored;
+	}
+	if (raw.importConcurrency !== undefined) {
+		if (typeof raw.importConcurrency !== "number" || !Number.isFinite(raw.importConcurrency)) {
+			return { ok: false, error: "importConcurrency must be a number" };
+		}
+		const floored = Math.floor(raw.importConcurrency);
+		if (floored < IMPORT_CONCURRENCY_MIN || floored > IMPORT_CONCURRENCY_MAX) {
+			return { ok: false, error: `importConcurrency must be between ${IMPORT_CONCURRENCY_MIN} and ${IMPORT_CONCURRENCY_MAX}` };
+		}
+		settings.importConcurrency = floored;
 	}
 	return { ok: true, settings };
 }
