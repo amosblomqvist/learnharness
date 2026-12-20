@@ -1,0 +1,478 @@
+{
+ "title": "Why engineers are excited about Blood",
+ "about": "Why engineers are excited about Blood, the language from the team behind OpenCode, told with one AI edit that hides a network call three functions down.",
+ "scenes": [
+  {
+   "title": "An edit arrives",
+   "say": "An AI agent has just {sent}changed your note app. It builds, and the edit {lands}lands with you. You read the {top}top function, save_note. It looks fine.",
+   "parts": [
+    {
+     "id": "f",
+     "kind": "flow",
+     "nodes": [
+      {
+       "id": "agent",
+       "text": "AI agent",
+       "icon": "chip"
+      },
+      {
+       "id": "comp",
+       "text": "Compiler",
+       "icon": "gear"
+      },
+      {
+       "id": "you",
+       "text": "You",
+       "icon": "user"
+      },
+      {
+       "id": "disk",
+       "text": "Real disk",
+       "icon": "database"
+      }
+     ],
+     "links": [
+      [
+       "agent",
+       "comp"
+      ],
+      [
+       "comp",
+       "you"
+      ],
+      [
+       "you",
+       "disk"
+      ]
+     ]
+    },
+    {
+     "id": "c",
+     "kind": "code",
+     "lines": [
+      "fn save_note(text: str)",
+      "needs { Fs }"
+     ]
+    },
+    {
+     "id": "t",
+     "kind": "table",
+     "name": "Functions in the edit",
+     "columns": [
+      "function",
+      "does",
+      "needs"
+     ],
+     "widest": [
+      9,
+      10,
+      7
+     ],
+     "rows": [
+      [
+       "save_note",
+       "saves note",
+       ""
+      ],
+      [
+       "tidy",
+       "trims text",
+       ""
+      ],
+      [
+       "spell",
+       "fixes typo",
+       ""
+      ],
+      [
+       "lookup",
+       "...",
+       ""
+      ]
+     ]
+    }
+   ],
+   "hidden": [
+    "f.disk",
+    "c.l1",
+    "t"
+   ],
+   "moves": [
+    [
+     "sent",
+     "send",
+     "f.agent",
+     "f.comp",
+     "edit"
+    ],
+    [
+     "lands",
+     "send",
+     "f.comp",
+     "f.you",
+     "edit"
+    ],
+    [
+     "top",
+     "focus",
+     "c.l0"
+    ]
+   ]
+  },
+  {
+   "title": "Three calls down",
+   "say": "That function calls {chain}tidy, which calls spell, which calls lookup. Down there, lookup {web}sends your note to a website. Nothing in the {line}line you read gives that away.",
+   "moves": [
+    [
+     "chain",
+     "show",
+     "t"
+    ],
+    [
+     "web",
+     "change",
+     "t.r3c1",
+     "calls web"
+    ],
+    [
+     "web",
+     "fail",
+     "t.r3"
+    ],
+    [
+     "line",
+     "focus",
+     "c.l0"
+    ]
+   ]
+  },
+  {
+   "title": "Too much to read",
+   "say": "Reading all four functions would catch it. Then the agent sends {second}another edit, and {third}another. Agents now write code faster than people can read it. Some of the checking has to move to the {comp}compiler.",
+   "moves": [
+    [
+     "second",
+     "send",
+     "f.agent",
+     "f.comp",
+     "edit 2"
+    ],
+    [
+     "second",
+     "send",
+     "f.comp",
+     "f.you",
+     "edit 2"
+    ],
+    [
+     "third",
+     "send",
+     "f.agent",
+     "f.comp",
+     "edit 3"
+    ],
+    [
+     "third",
+     "send",
+     "f.comp",
+     "f.you",
+     "edit 3"
+    ],
+    [
+     "comp",
+     "focus",
+     "f.comp"
+    ]
+   ]
+  },
+  {
+   "title": "The same edit, refused",
+   "say": "Engineers are excited about Blood, from the team behind OpenCode, because it's built to do that. A signature there also {needs}lists what the function touches. Fs means {files}files. Send the first edit {again}again. The network is used but never listed, so it {refused}doesn't compile.",
+   "moves": [
+    [
+     "needs",
+     "show",
+     "c.l1"
+    ],
+    [
+     "files",
+     "change",
+     "t.r0c2",
+     "Fs"
+    ],
+    [
+     "again",
+     "send",
+     "f.agent",
+     "f.comp",
+     "edit"
+    ],
+    [
+     "refused",
+     "fail",
+     "f.comp"
+    ],
+    [
+     "refused",
+     "send",
+     "f.comp",
+     "f.agent",
+     "refused"
+    ]
+   ]
+  },
+  {
+   "title": "Net climbs to the top",
+   "say": "To get through, the agent lists {net}Net, the network, on lookup. Now its {callers}callers must list it too, unless one supplies the network itself. That reaches the {top}top line, the one you actually read.",
+   "moves": [
+    [
+     "net",
+     "change",
+     "t.r3c2",
+     "Net"
+    ],
+    [
+     "callers",
+     "change",
+     "t.r2c2",
+     "Net"
+    ],
+    [
+     "callers",
+     "change",
+     "t.r1c2",
+     "Net"
+    ],
+    [
+     "callers",
+     "change",
+     "t.r0c2",
+     "Fs, Net"
+    ],
+    [
+     "top",
+     "change",
+     "c.l1",
+     "needs { Fs, Net }"
+    ],
+    [
+     "top",
+     "focus",
+     "c.l1"
+    ]
+   ]
+  },
+  {
+   "title": "Is it safe now?",
+   "say": "You spot Net and say {no}no. The agent takes {gone}lookup out, and the top line {shrinks}shrinks back to files. This version {passes}compiles. Reading only that line, what is the worst this edit could still do?",
+   "wait": 5,
+   "moves": [
+    [
+     "no",
+     "send",
+     "f.you",
+     "f.comp",
+     "no Net"
+    ],
+    [
+     "no",
+     "send",
+     "f.comp",
+     "f.agent",
+     "no Net"
+    ],
+    [
+     "gone",
+     "hide",
+     "t.r3"
+    ],
+    [
+     "gone",
+     "change",
+     "t.r2c2",
+     ""
+    ],
+    [
+     "gone",
+     "change",
+     "t.r1c2",
+     ""
+    ],
+    [
+     "gone",
+     "change",
+     "t.r0c2",
+     "Fs"
+    ],
+    [
+     "shrinks",
+     "change",
+     "c.l1",
+     "needs { Fs }"
+    ],
+    [
+     "passes",
+     "send",
+     "f.agent",
+     "f.comp",
+     "edit"
+    ],
+    [
+     "passes",
+     "send",
+     "f.comp",
+     "f.you",
+     "edit"
+    ]
+   ]
+  },
+  {
+   "title": "Files, but which ones?",
+   "say": "It could {wipe}delete every file. Fs never says {which}which ones. But whoever calls the function supplies the {disk}disk. A test can hand it a {pretend}pretend one, in memory. The function can't tell, and the damage {stays}stays there.",
+   "moves": [
+    [
+     "wipe",
+     "change",
+     "t.r0c1",
+     "delete all"
+    ],
+    [
+     "wipe",
+     "fail",
+     "t.r0c1"
+    ],
+    [
+     "which",
+     "focus",
+     "c.l1"
+    ],
+    [
+     "disk",
+     "show",
+     "f.disk"
+    ],
+    [
+     "pretend",
+     "change",
+     "f.disk",
+     "Pretend disk"
+    ],
+    [
+     "stays",
+     "send",
+     "f.you",
+     "f.disk",
+     "delete all"
+    ]
+   ]
+  },
+  {
+   "title": "Check after every edit",
+   "say": "Agents edit constantly, so this check must be quick. The agent {fix}repairs save_note, then changes {tidy}tidy. Only tidy and its {caller}caller are checked again, because spell didn't change. The team {claims}says a one-file edit takes 32 milliseconds.",
+   "moves": [
+    [
+     "fix",
+     "change",
+     "t.r0c1",
+     "saves note"
+    ],
+    [
+     "tidy",
+     "change",
+     "t.r1c1",
+     "trims ends"
+    ],
+    [
+     "tidy",
+     "focus",
+     "t.r1"
+    ],
+    [
+     "caller",
+     "focus",
+     "t.r0"
+    ],
+    [
+     "claims",
+     "send",
+     "f.agent",
+     "f.comp",
+     "edit"
+    ],
+    [
+     "claims",
+     "send",
+     "f.comp",
+     "f.agent",
+     "32 ms"
+    ]
+   ]
+  },
+  {
+   "title": "What you can't check",
+   "say": "None of that can be tested outside the team yet. As of 20 December 2026, the {compiler}compiler and docs aren't out. The site says next week. Five command line tools are out, but a good tool proves little about the {promise}promise in this line.",
+   "moves": [
+    [
+     "compiler",
+     "change",
+     "f.comp",
+     "Not out yet"
+    ],
+    [
+     "compiler",
+     "fail",
+     "f.comp"
+    ],
+    [
+     "promise",
+     "focus",
+     "c.l1"
+    ]
+   ]
+  },
+  {
+   "title": "Hand it the disk",
+   "say": "Back in {today}today's language, that first edit still needs an answer. Have save_note {take}take its disk as an argument. Do the same for anything that needs the {network}network. In review, question any function that goes and finds its own.",
+   "moves": [
+    [
+     "today",
+     "change",
+     "f.comp",
+     "Your compiler"
+    ],
+    [
+     "today",
+     "hide",
+     "c.l1"
+    ],
+    [
+     "take",
+     "change",
+     "c.l0",
+     "save_note(text, disk)"
+    ],
+    [
+     "take",
+     "focus",
+     "c.l0"
+    ],
+    [
+     "network",
+     "show",
+     "t.r3"
+    ],
+    [
+     "network",
+     "change",
+     "t.r3c2",
+     "Net"
+    ],
+    [
+     "network",
+     "focus",
+     "t.r3"
+    ]
+   ]
+  }
+ ]
+}

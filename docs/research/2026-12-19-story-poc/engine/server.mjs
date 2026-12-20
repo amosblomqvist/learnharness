@@ -112,9 +112,9 @@ const server = createServer(async (q, r) => {
 		// Only our own page may ask: another site open in the same browser can't send this type without permission.
 		if (q.headers["content-type"] !== "application/json") return say(415, "{}");
 		let body = "";
-		for await (const c of q) if ((body += c).length > 4000) return say(413, "{}");
-		let topic;
-		try { topic = String(JSON.parse(body).topic ?? "").trim().slice(0, 400); } catch {}
+		for await (const c of q) if ((body += c).length > 8000) return say(413, "{}");
+		let topic; // May carry facts under the question, for what the model can't know yet.
+		try { topic = String(JSON.parse(body).topic ?? "").trim().slice(0, 6000); } catch {}
 		if (!topic) return say(400, '{"message":"Write what to explain"}');
 		if ([...stories.values()].filter((s) => !s.over).length >= 2) return say(429, '{"message":"Two stories are already being made. Try again in a moment."}');
 		const made = { id: randomUUID(), topic, events: [], files: [], watching: new Set(), over: false };

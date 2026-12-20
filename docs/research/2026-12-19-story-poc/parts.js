@@ -80,10 +80,10 @@ function drawStage(scene, i, acts, here) {
 	const all = (target, value) => [String(value), ...acts.filter((a) => a.act === "change" && a.to === target).map((a) => a.value)];
 	const touched = (target) => acts.some((a) => a.to === target);
 	// Words a "change" move can replace. A new version is added next to the old one, no wider than the room there is.
-	const word = (target, part, x, y, s, size, more, extra, role = "on", room = 1e4, name = target) => {
+	const word = (target, part, x, y, s, size, more, extra, role = "on", room = 1e4, name = target, first = text(x, y, s, size, more)) => {
 		words[name] = { n: 0, x, y, size, more, room, em: /class="m"/.test(more) ? MONO : BOLD };
 		base[id(name + "~0")] = { x: 0, y: 0, o: 1 };
-		return paint(name + "~", role, target, part, `<g id="${id(name + "~0")}">${text(x, y, s, size, more)}</g>`, extra);
+		return paint(name + "~", role, target, part, `<g id="${id(name + "~0")}">${first}</g>`, extra);
 	};
 	// A dot that runs along a line and arrives when the thing at its end is explained.
 	const runner = (name, points, part, target) => {
@@ -110,10 +110,11 @@ function drawStage(scene, i, acts, here) {
 				columns.map((c, j) => paint(`${p}.h${j}`, "soft", null, p, text(X[j], 50, c, 34))).join("") +
 				rows.map((r, k) => group(`${p}.r${k}`, 0, head + k * step, paint(`${p}.r${k}.card`, "pill", `${p}.r${k}`, p, box(14, 0, W - 28, step - 6)) + r.map((c, j) => {
 					const to = `${p}.r${k}c${j}`, wide = longest(all(to, c)) * size * MONO, room = (X[j + 1] ?? W - pad + gap) - X[j] - gap;
-					if (lasts && c === "...") return paint(`${to}.bar`, "bar", null, p, box(X[j], step / 2 - 3 - size * 0.26, chars[j] * size * MONO * 0.8, size * 0.52, 99), { sweep: k, lit: true });
+					// Text that doesn't matter yet is a grey line, until a "change" writes it out.
+					const line = lasts && c === "..." ? paint(`${to}.bar`, "bar", null, p, box(X[j], step / 2 - 3 - size * 0.26, chars[j] * size * MONO * 0.8, size * 0.52, 99), { sweep: k, lit: true }) : undefined;
 					if (ghosts && !matters[k]) return paint(`${to}.bar`, "bar", null, p, box(X[j], step / 2 - 3 - size * 0.26, Math.min(chars[j], Math.max(1.5, String(c).length * 0.9)) * size * MONO, size * 0.52, 99), { sweep: k, lit: true });
 					return group(to, 0, 0, paint(`${to}.pill`, "pill", to, p, box(X[j] - 16, 5, (lasts ? room : wide) + 32, step - 16, 12), { row: `${p}.r${k}` }) +
-						word(to, p, X[j], step / 2 - 3 + size * 0.35, c, size, mono, { row: `${p}.r${k}`, sweep: k }, "on", lasts ? room : 1e4), to);
+						word(to, p, X[j], step / 2 - 3 + size * 0.35, c, size, mono, { row: `${p}.r${k}`, sweep: k }, "on", lasts ? room : 1e4, to, line), to);
 				}).join(""), `${p}.r${k}`)).join("")) };
 		},
 		code({ id: p, lines }) {
