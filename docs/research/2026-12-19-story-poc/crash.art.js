@@ -47,7 +47,18 @@ const dark = g("night", { x: 540, y: DY, o: 0 }, box(-441, -251, 882, 502, "#0b0
 const net = g("net", { x: 540, y: 1640, o: 1 }, box(-210, -80, 420, 160, C.card, 26) + icon("cloud", -130, 0, 84, C.ink) + text(-60, 16, "send(note)", { size: 40, cls: "m" }) + `<path d="M0 -80V-128" stroke="${C.ink}" stroke-width="12" stroke-linecap="round"/>`) +
 	g("netBad", { x: 540, y: 1180, o: 0 }, box(-210, -80, 420, 160, C.bad, 26) + icon("cloud", -130, 0, 84, C.dark) + text(-60, 16, "send(note)", { size: 40, cls: "m", fill: C.dark }) + `<path d="M0 -80V-128" stroke="${C.bad}" stroke-width="12" stroke-linecap="round"/>`) +
 	g("wont", { x: 540, y: 1350, s: 0 }, text(0, 0, "won't compile", { size: 54, fill: C.bad, at: "middle" }));
-export const svg = `<g id="cam">${disks}${files}${cable}${saveCard}${steps3}${steps4}${gap}${under}${dark}${net}</g>`;
+
+// ---- Why people care: a title card, a thousand crashes, one recheck, two bars.
+const cover = g("cName", { x: 540, y: 440, o: 0 }, text(0, 0, "Blood", { size: 190, at: "middle" })) + g("cStars", { x: 540, y: 700, o: 0 }, text(0, 0, "2,500+", { size: 150, at: "middle", fill: C.acc }) + text(0, 78, "stars on GitHub", { size: 50, at: "middle", fill: C.soft })) + g("cNo", { x: 540, y: 960, s: 0 }, box(-290, -62, 580, 124, C.bad, 22) + text(0, 18, "you can't run it yet", { size: 52, at: "middle", fill: C.dark }));
+const many = g("many", { x: 100, y: 1050, v: 0, o: 0 }, `<path id="cells" d="" fill="${C.soft}"/>` + text(440, 385, "", { size: 46, at: "middle", id: "manyT" }));
+const cells = [...Array(24)].map((_, k) => [k % 8, Math.floor(k / 8)]), at = ([c, r]) => [155 + c * 110, 1085 + r * 82], changed = 10, users = [5, 20];
+const funcs = g("funcs", { o: 0 }, cells.map((k) => { const [x, y] = at(k); return box(x - 48, y - 32, 96, 64, C.card, 12); }).join("")) +
+	g("fUse", { o: 0 }, users.map((u) => { const [x, y] = at(cells[u]), [a, b] = at(cells[changed]); return `<path d="M${a} ${b}L${x} ${y}" stroke="${C.acc}" stroke-width="5"/>` + box(x - 48, y - 32, 96, 64, "#6b5c2f", 12, `stroke="${C.acc}" stroke-width="5"`); }).join("")) +
+	g("fOne", { x: at(cells[changed])[0], y: at(cells[changed])[1], s: 0 }, box(-48, -32, 96, 64, C.acc, 12)) +
+	g("ms", { x: 540, y: 1410, o: 0 }, `<text y="0" font-size="110" text-anchor="middle" fill="${C.acc}">32 ms<tspan font-size="42" fill="${C.soft}" dx="26">says the team</tspan></text>`);
+const bar = (id, y, name, ms, color) => g(id, { x: 100, y, o: 0 }, text(0, -22, name, { size: 44 }) + text(880, -22, ms + " ms", { size: 44, at: "end" })) + g(id + "B", { x: 100, y, sx: 0 }, box(0, 0, 880 * ms / 280, 74, color, 12));
+const bars = bar("bgB", 1130, "bgrep, written in Blood", 201, C.acc) + bar("rgB", 1310, "ripgrep, written in Rust", 280, C.soft);
+export const svg = `<g id="cam">${cover}${g("set", { o: 0, y: 70 }, disks + files + cable + saveCard + steps3 + steps4 + gap + under + dark + net + many + funcs + bars)}</g>`;
 
 // ---- The moves.
 const m = [], add = (at, who, values, seconds = 0.35, kind = "out") => m.push([at, who, values, seconds, kind]);
@@ -57,6 +68,8 @@ const old = (at) => add(at, "note", { c: 0, v: 1, e: 0 }, 0.01, "line");
 const clear = (at) => (add(at, "note", { v: 0 }, 0.25), add(at, "note", { e: 1 }, 0.2));
 const crash = (at, s = 0.16) => { add(at, "night", { o: 0.9 }, 0.05); add(at, "bolt", { s: 1 }, 0.1, "back"); add(`${at}+${s + 0.12}`, "bolt", { s: 0 }, 0.12, "in"); add(`${at}+${s + 0.16}`, "night", { o: 0 }, 0.2); };
 const result = (at, id) => add(at, id, { s: 1 }, 0.32, "back");
+// 0 the language nobody can run
+add("star-0.5", "cStars", { o: 1 }, 0.3); add("run-0.3", "cNo", { s: 1 }, 0.35, "back"); show("name-0.35", "cName"); hide("lose-0.5", ["cName", "cStars"]); add("lose-0.5", "cNo", { s: 0 }, 0.2, "in"); add("lose-0.3", "set", { o: 1, y: 0 }, 0.5);
 // 1 the accident
 add("note-0.4", "note", { s: 1.5 }, 0.25); add("note", "note", { s: 1.4 }, 0.4);
 show("save-0.5", ["a1", "a2", "a3"]); add("eight-0.2", "fn", { s: 1.02 }, 0.2); add("eight+0.1", "fn", { s: 1 }, 0.3);
@@ -96,11 +109,18 @@ run.forEach((r, i) => {
 });
 for (const [i, d] of [0, 0.1, 0.2, 0.3].entries()) { add(`nope+${d}`, `b${i + 1}R`, { s: 1.1 }, 0.15); add(`nope+${d + 0.18}`, `b${i + 1}R`, { s: 1 }, 0.25); }
 add("never-0.3", "tmp", { x: 540, s: 1.4 }, 0.45, "both");
+// a thousand of them, and what that is good for
+hide("thou-0.5", ["b1", "b2", "b3", "b4", "under"]); for (const i of [1, 2, 3, 4]) add("thou-0.5", `b${i}R`, { s: 0 }, 0.2, "in");
+show("thou-0.35", "many"); add("thou-0.3", "many", { v: 1 }, 3.4, "in"); for (let i = 0; i < 9; i++) crash(`thou+${(i * 0.34).toFixed(2)}`, 0.02);
+hide("one-0.9", "many"); show("one-0.7", "funcs"); add("one-0.3", "fOne", { s: 1 }, 0.3, "back"); show("uses-0.4", "fUse"); show("ms-0.3", "ms");
+hide("line-0.6", ["funcs", "fUse", "ms"]); add("line-0.6", "fOne", { s: 0 }, 0.2, "in");
 // 9 the second job of the same line
-hide("line-0.5", ["b1", "b2", "b3", "b4", "under"]); for (const i of [1, 2, 3, 4]) add("line-0.5", `b${i}R`, { s: 0 }, 0.2, "in"); show("line-0.2", ["needHi", "needInk"]);
+show("line-0.2", ["needHi", "needInk"]);
 add("net-0.5", "net", { y: 1114 }, 0.55); add("net+0.1", "net", { y: 1180 }, 0.3, "back"); show("no-0.5", "netBad", 0.12); add("no-0.3", "wont", { s: 1 }, 0.3, "back");
 // 10 the honest part, and the part to keep
-hide("out-0.6", ["needHi", "needInk", "netBad"]); add("out-0.6", "net", { o: 0 }, 0.2); add("out-0.6", "wont", { s: 0 }, 0.2, "in");
+hide("cost-0.8", ["needHi", "needInk", "netBad"]); add("cost-0.8", "net", { o: 0 }, 0.2); add("cost-0.8", "wont", { s: 0 }, 0.2, "in");
+for (const [mark, id] of [["bg-0.4", "bgB"], ["rg-0.4", "rgB"]]) { show(mark, id); add(mark, id + "B", { sx: 1 }, id === "bgB" ? 0.5 : 0.7, "line"); }
+hide("today-0.8", ["bgB", "rgB", "bgBB", "rgBB"]);
 hide("today-0.4", "code"); show("today-0.2", ["any", "anyInk"]); show("disk-0.3", ["anyHi", "anyInk2"]);
 add("plug-0.15", "cable", { sy: 0.2 }, 0.3, "both"); add("plug-0.15", "plug", { y: 772 }, 0.3, "both"); add("plug", "night", { o: 0.9 }, 0.06); add("plug", "bolt", { s: 1 }, 0.16, "back");
 export const moves = m;
@@ -113,5 +133,10 @@ export function draw(now, before, $) {
 		$(id + "T").textContent = s.slice(0, Math.round(v * s.length));
 		$(id + "E").style.opacity = v < 0.02 ? e : 0;
 	}
+	const n = Math.round(now.many.v * 1000);
+	let d = "";
+	for (let k = 0; k < n; k++) d += `M${(k % 50) * 17.6 + 1.5} ${Math.floor(k / 50) * 16.5}h13v12h-13z`;
+	$("cells").setAttribute("d", d);
+	$("manyT").textContent = `${n.toLocaleString("en")} crashes, 0 lost notes`;
 	$("tmpN").textContent = now.tmp.n > 0.5 ? "note.txt" : "note.new";
 }

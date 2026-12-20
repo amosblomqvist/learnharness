@@ -10,7 +10,7 @@ Voice, pictures that move on the spoken word, and captions that follow it. `cach
 | `engine`: how the planned story engine works | Same parts. Written by a coding agent from our own measurements | 1:32 |
 | `rattle`: what Anthropic's Rattle language proves, and what it can't | Same parts. Researched and written by a coding agent with the question-first brief | 2:28 |
 | `blood`: what Anomaly's Blood language makes a function admit | Same as `rattle` | 2:16 |
-| `crash`: the same subject as `blood`, told as one experiment on one picture | Drawn by hand (`crash.art.js`), no ready-made parts | 2:00 |
+| `crash`: the same subject as `blood`, told as one experiment on one picture | Drawn by hand (`crash.art.js`), no ready-made parts | 2:49 |
 
 ```sh
 node build.mjs sql          # sql-story.html
@@ -71,7 +71,7 @@ The SQL, its results and its error text in `sql` come from a run in PostgreSQL 1
 
 `blood` follows blood-lang.org, the README of `anomalyco/blood` and the Blood source in `anomalyco/thorn`, `casket` and `bpack`, read on 2026-12-20. The compiler was not public, so nothing about the language itself was tested. `send` and `store` and the fingerprints are ours. The 280 and 201 ms are medians of 13 runs of `fn ` over 57,855 files on a Ryzen 5 4650GE, ripgrep 15.2.0 against bgrep 0.1.7, with identical output.
 
-`crash` is a test of another script shape: one stage that never changes, a run you watch, one long silence to guess in, and no closing question. What each crash leaves behind comes from `node crash.sim.mjs`, a worst-case model where unflushed writes are lost. It is not Blood running.
+`crash` is a test of another script shape: one stage that never changes, a run you watch, one long silence to guess in, and no closing question. What each crash leaves behind comes from `node crash.sim.mjs`, a worst-case model where unflushed writes are lost. It is not Blood running. Why people are excited comes from posts on X read on 2026-12-20, above all [this one](https://x.com/harsh_ps2003/status/2133261003047526641) by a reader of the team's code; the 32 ms is the team's own number.
 
 `index` is the model's text, unedited. Run in PostgreSQL 19 (PGlite) with a million rows, the lookup read 9,346 pages without the index and 4 with it; the story says 10,000 and 4. `lower(email)` did force a full scan. For the query matching half the rows, the story says a full scan is usually cheaper: PostgreSQL rated the two almost equal and still used the city index.
 
