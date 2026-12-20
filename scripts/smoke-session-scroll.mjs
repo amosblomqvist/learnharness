@@ -29,7 +29,7 @@ const quiz = assistant("quiz", [{ type: "toolCall", id: "q1", name: "quiz", argu
 	question: "Which part of the example makes sense?", options: [{ label: "Yes", value: "yes" }, { label: "No", value: "no" }], correctAnswer: "yes", explanation: "Yes is correct.",
 } }], "toolUse");
 
-function loopbackProvider(waitForFinish) {
+function loopbackProvider(waitForStart, waitForFinish) {
 	return createServer(async (req, res) => {
 		if (req.method === "GET" && req.url === "/v1/models") {
 			res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ object: "list", data: [{ id: model }] }));
@@ -42,10 +42,11 @@ function loopbackProvider(waitForFinish) {
 			const chunks = [];
 			for await (const chunk of req) chunks.push(chunk);
 			assert.equal(JSON.parse(Buffer.concat(chunks).toString()).model, model);
+			const finish = waitForFinish();
+			await waitForStart();
 			res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
 			const event = (delta, finish_reason = null) => `data: ${JSON.stringify({ id: "chatcmpl-scroll", object: "chat.completion.chunk", created: 1, model,
 				choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
-			const finish = waitForFinish();
 			res.write(event({ role: "assistant" }));
 			await delay(900); // Leave time to distinguish the submit from streamed growth.
 			res.write(event({ content: firstToken }));
@@ -179,8 +180,8 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 	await writeFile(auth, "{}");
 	const childEnv = { PATH: process.env.PATH, HOME: home, TMPDIR: path.join(home, "tmp"), npm_config_cache: path.join(home, "npm"),
 		LH_DATA_DIR: data, LH_AUTH_FILE: auth, LH_IGNORE_ENV_KEYS: "1", NEXT_TELEMETRY_DISABLED: "1" };
-	let replyDone;
-	const provider = loopbackProvider(() => replyDone.promise);
+	let replyStart, replyDone;
+	const provider = loopbackProvider(() => replyStart?.promise, () => replyDone.promise);
 	let browser, server, serverOutput = "";
 	try {
 		const reservation = createServer();
@@ -270,6 +271,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 			const short = scenario === "short" || scenario === "stop";
 			await t.test(description, async child => {
 				const id = `chat_scroll_${scenario}`;
+				replyStart = scenario === "send" ? Promise.withResolvers() : undefined;
 				replyDone = Promise.withResolvers();
 				const history = [user("u1", "Earlier synthetic question."), reply("a1", answer ? 12 : 2), user("u2", "Another synthetic question."), reply("a2", answer ? 14 : 3)];
 				// With the tall draft this still overflows the viewport even when
@@ -326,6 +328,20 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					const before = await startTrace(page);
 					assert.ok(before.top > (short ? 0 : 200) && before.total - before.viewport - before.top <= 2, JSON.stringify(before));
 					await page.keyboard.press("Enter");
+					if (replyStart) {
+						const thinking = `${columnSelector} [data-testid="braille-spinner"][aria-label="Thinking"]`;
+						await page.waitForSelector(thinking, { visible: true });
+						const geometry = await page.$eval(thinking, (spinner, selector) => {
+							const column = spinner.closest(selector);
+							const learner = [...column.querySelectorAll('[data-testid="user-message"]')].at(-1);
+							const style = getComputedStyle(column);
+							return { gap: spinner.parentElement.getBoundingClientRect().top - learner.getBoundingClientRect().bottom,
+								line: parseFloat(style.getPropertyValue("--lh-prose-size")) * parseFloat(style.getPropertyValue("--lh-prose-leading")) };
+						}, columnSelector);
+						assert.ok(Math.abs(geometry.gap - geometry.line) < 1, `optimistic Thinking gap must be one reading line: ${JSON.stringify(geometry)}`);
+						child.diagnostic(`Optimistic Thinking: ${geometry.gap}px gap, ${geometry.line}px reading line`);
+						replyStart.resolve();
+					}
 					await page.waitForFunction((selector, token) => document.querySelector(selector).textContent.includes(token), {}, columnSelector, firstToken);
 					const trace = await page.evaluate(() => window.stopScrollSmokeTrace());
 					const lowest = trace.reduce((a, b) => a.top <= b.top ? a : b);
@@ -361,6 +377,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					if (error.name !== "AssertionError") child.diagnostic(`${navigations.slice(-3).join(" → ")}\n${browserErrors.slice(-3).join("\n")}\n${serverOutput.slice(-6000)}`);
 					throw error;
 				} finally {
+					replyStart?.resolve();
 					replyDone.resolve();
 					await page.close();
 				}

@@ -32,8 +32,6 @@ import {
 import { Message, MessageContent, MessageResponse } from "@/components/ai-elements/message";
 import { PathText } from "@/components/file-path-chip";
 import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/ai-elements/reasoning";
-import { Shimmer } from "@/components/ai-elements/shimmer";
-import { BrailleSpinner } from "@/components/braille-spinner";
 import { ToolPartRenderer, transcriptToolPresentation } from "@/components/plugin-renderers";
 import { AnsweredCard } from "@/components/answered-card";
 import { MalformedQuestion } from "@/components/malformed-question";
@@ -118,7 +116,7 @@ import type { SessionInputViewReader, SessionViewTargets, NativeQuestionViewStat
 import type { DispatchJobStatus, Phase3, QuestionAnswerData, QuestionFormDraft, TurnUsage, SessionPricing } from "@/src/core";
 import { isSubagentSteer, newestLearnerTurnFrom } from "./transcript-rows";
 import { renderTranscriptFlow, type TranscriptEntry, type TranscriptEntryKind, type TranscriptGroup } from "./transcript-flow";
-import { TranscriptNote } from "./transcript-entry";
+import { TranscriptNote, TranscriptWorkingNote } from "./transcript-entry";
 import { TRANSCRIPT_QUIET_ACTION_INK, TranscriptEntryActions, transcriptActionAnchor } from "./transcript-entry-actions";
 import { transcriptEntryIdentity } from "./transcript-entry-identity";
 import { useDemoTranscriptRows, useRestoredDemoPanels } from "./demo-transcript";
@@ -252,12 +250,7 @@ const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayout
 /** One immediate optimistic placeholder; only its wording changes during
  * host-managed submission evaluation. The spinner keeps its identity. */
 export function PendingTurnIndicator({ evaluating }: { evaluating: boolean }) {
-	return (
-		<span className="flex items-center gap-2 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
-			<BrailleSpinner label={evaluating ? "Evaluating" : "Thinking"} />
-			<Shimmer duration={1}>{evaluating ? "EVALUATING…" : "THINKING…"}</Shimmer>
-		</span>
-	);
+	return <TranscriptWorkingNote label={evaluating ? "Evaluating" : "Thinking"} />;
 }
 
 /**
@@ -1943,7 +1936,7 @@ export function Chat({
 			if (segments.length || working) entries.push({
 				// The empty live cue and the first real token share a disclosure
 				// for this step, even though only the real part has plugin provenance.
-				key: `thought:${first.stepKey ?? first.key}`, kind: segments.length ? "work" : "transient", rail: true,
+				key: `thought:${first.stepKey ?? first.key}`, kind: "work", provisional: !segments.length, rail: true,
 				descriptor: segments[0] && describeEntry(segments[0].part, "thinking", "reasoning", working, "tutor"),
 				node: <Reasoning isStreaming={working}>
 					<ReasoningTrigger />
@@ -2083,16 +2076,10 @@ export function Chat({
 	const transcriptTail: TranscriptEntry[] = [];
 	if (messages.length === 0 && !busy) transcriptTail.push({ key: "empty", kind: "block", node: <ConversationEmptyState
 		title="New session" description="The teacher will open by probing what you already know." /> });
-	// The submitted cue bridges the provider-connect gap until the first
-	// applied event supplies the streaming Thinking row. Compaction is the
-	// same temporary cue, before beginTurn or after settle. Neither commits a rule.
-	if (compacting) transcriptTail.push({ key: "compacting", kind: "transient", node: (
-		<span className="flex items-center gap-2 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
-			<BrailleSpinner label="Compacting context" />
-			<Shimmer duration={1}>COMPACTING CONTEXT…</Shimmer>
-		</span>
-	) });
-	if (status === "submitted" || turnInFlight) transcriptTail.push({ key: "working", kind: "transient", node: <PendingTurnIndicator evaluating={evaluating} /> });
+	// These cues use the spacing of reasoning but may disappear without
+	// leaving a row, so neither can commit a rule.
+	if (compacting) transcriptTail.push({ key: "compacting", kind: "work", provisional: true, node: <TranscriptWorkingNote label="Compacting context" /> });
+	if (status === "submitted" || turnInFlight) transcriptTail.push({ key: "working", kind: "work", provisional: true, node: <PendingTurnIndicator evaluating={evaluating} /> });
 	if (openingError) transcriptTail.push({ key: "opening-error", kind: "block", node: <p role="alert" className="text-sm text-destructive">{openingError}</p> });
 	if (error) transcriptTail.push({ key: "error", kind: "block", node: (
 		<div className="flex items-center justify-between gap-3 rounded-lg border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm">
