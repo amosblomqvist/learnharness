@@ -31,14 +31,21 @@ export async function fetchStory(id: string): Promise<StoryRecord | undefined> {
 	}
 }
 
+/** Lets a card in the chat read its story again once the panel has saved how it ended. */
+const OUTCOME_SAVED = "lh-story-outcome";
+
 export function useStoryRecord(id: string | undefined) {
 	const [record, set] = useState<StoryRecord>();
 	useEffect(() => {
 		let live = true;
 		set(undefined);
-		if (id) void fetchStory(id).then((r) => live && set(r));
+		if (!id) return;
+		const read = () => void fetchStory(id).then((r) => live && set(r));
+		read();
+		window.addEventListener(OUTCOME_SAVED, read);
 		return () => {
 			live = false;
+			window.removeEventListener(OUTCOME_SAVED, read);
 		};
 	}, [id]);
 	return record;
@@ -51,6 +58,7 @@ export async function postStoryOutcome(id: string, outcome: StoryOutcome, scene:
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ outcome, scene }),
 		});
+		window.dispatchEvent(new Event(OUTCOME_SAVED));
 		return res.ok;
 	} catch {
 		return false;

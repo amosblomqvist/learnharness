@@ -1063,9 +1063,15 @@ function isDismissedResult(m: LhMessage): boolean {
 	return details?.dismissed === true || readPluginQuestionCancellation((m as ToolResultMessage).details) !== null;
 }
 
-/** A started story ended that turn on purpose: the learner watches, and its outcome wakes the tutor. */
-function isStartedStory(m: ToolResultMessage): boolean {
-	return m.toolName === "story" && typeof (m.details as Partial<StoryToolDetails> | null)?.storyId === "string";
+/** The last turn started a story and nothing was said since: the learner watches, so neither a continuation
+ *  nor a background result may make the tutor talk. The story's outcome or the learner's message ends this. */
+export function endsInStartedStory(record: readonly LhMessage[]): boolean {
+	let end = record.length;
+	while (end > 0 && record[end - 1]!.role === "custom" && nativeInputCause(record[end - 1]!, []) === "neutral") end--;
+	for (let last = record[end - 1]; last?.role === "toolResult"; last = record[--end - 1]) {
+		if (last.toolName === "story" && typeof (last.details as Partial<StoryToolDetails> | null)?.storyId === "string") return true;
+	}
+	return false;
 }
 
 /** The dismissal pause (owner design 2026-10-03, "A2"): the record ends
@@ -1207,7 +1213,7 @@ export function needsContinuation(record: readonly LhMessage[]): boolean {
 	// answer = the reaction is owed. One law with the pump's pause
 	// (endsInDismissal reads the same last result), so continuation,
 	// delivery-holding, and the pause can never disagree.
-	if (isDismissedResult(messages[messages.length - 1]!) || endsInQuestionRecovery(messages)) {
+	if (isDismissedResult(messages[messages.length - 1]!) || endsInQuestionRecovery(messages) || endsInStartedStory(messages)) {
 		return false;
 	}
 	const owner = messages[start - 1];
@@ -1233,7 +1239,7 @@ export function needsContinuation(record: readonly LhMessage[]): boolean {
 						!!pluginProblemForCall(messages, { messageId: owner.id, contentIndex, toolCallId: call.id, toolName: call.name }),
 				)),
 	);
-	if (posedProblem || results.some(isStartedStory)) return false;
+	if (posedProblem) return false;
 	const answered = new Set(results.map((m) => m.toolCallId));
 	const calls = (content as Array<{ type?: string; id?: string; name?: string }>).filter(
 		(b) => b.type === "toolCall" && typeof b.id === "string",

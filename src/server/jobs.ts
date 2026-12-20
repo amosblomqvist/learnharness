@@ -68,7 +68,14 @@ import {
 } from "../core/contracts.ts";
 import type { TurnInput, UserSteerInput } from "../core/input-events.ts";
 import type { StoryContext } from "../core/story.ts";
-import { hasUnresolvedQuestion, endsInDismissal, endsInQuestionRecovery, newUserSteer, type LhMessage } from "../core/native-messages.ts";
+import {
+	hasUnresolvedQuestion,
+	endsInDismissal,
+	endsInQuestionRecovery,
+	endsInStartedStory,
+	newUserSteer,
+	type LhMessage,
+} from "../core/native-messages.ts";
 import { prepareSubmissionImages, submissionImagePolicyKey } from "./submission-images.ts";
 import { fireJobAbort, isJobLive } from "../agent/subagents/aborts.ts";
 import { stores, effectiveSettings } from "./stores.ts";
@@ -633,7 +640,9 @@ async function pump(chatId: string): Promise<void> {
 			// derived from the tail, so any user message un-holds by construction.
 			// An interrupted question-recovery request also waits for explicit
 			// input; a queued job must not restart its replacement turn.
-			if (endsInDismissal(fresh.messages) || endsInQuestionRecovery(fresh.messages) || !automaticFollowUpAllowed(chatId)) {
+			// A story the learner watches holds everything but its own outcome.
+			const watching = endsInStartedStory(fresh.messages) && !fire.some((entry) => entry.steer.customType === "story-outcome");
+			if (watching || endsInDismissal(fresh.messages) || endsInQuestionRecovery(fresh.messages) || !automaticFollowUpAllowed(chatId)) {
 				parked = true;
 				return;
 			}

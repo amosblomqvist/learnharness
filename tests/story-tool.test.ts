@@ -118,3 +118,35 @@ test("a story that started is the last thing the tutor does in its turn", async 
 		assert.equal(needsContinuation(agent.state.messages as any), false);
 	}
 });
+
+test("while a story is open other results wait, and come with its outcome", async () => {
+	const chat = stores.chatStore.createChat("Quiet");
+	const opened = [
+		{ id: "m1", role: "user", content: "As a story, please.", timestamp: 1 },
+		{ id: "m2", ...fauxAssistantMessage([fauxToolCall("story", input, { id: "s1" })], { stopReason: "toolUse" }) },
+		{
+			id: "m3",
+			role: "toolResult",
+			toolCallId: "s1",
+			toolName: "story",
+			content: [],
+			details: { storyId: "story_q" },
+			isError: false,
+			timestamp: 2,
+		},
+	] as any[];
+	stores.chatStore.saveMessages(chat.id, opened);
+	const note = (customType: string, id: string) =>
+		({ id, role: "custom", customType, content: "note", display: false, details: { storyId: id, chatId: chat.id }, timestamp: 3 }) as any;
+	const woken: string[][] = [];
+	setTurnRunner(async (chatId, turn) => {
+		woken.push((turn as any).steers.map((s: any) => s.id));
+		stores.chatStore.saveMessages(chatId, [...stores.chatStore.getChat(chatId)!.messages, ...(turn as any).steers]);
+		return 200;
+	});
+	const held = deliverJobResult(note("probe-handoff", "handoff"));
+	await new Promise((r) => setTimeout(r, 1500));
+	assert.deepEqual(woken, []);
+	await Promise.all([held, deliverJobResult(note("story-outcome", "outcome"))]);
+	assert.deepEqual(woken, [["handoff", "outcome"]]);
+});
