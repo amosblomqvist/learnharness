@@ -136,17 +136,15 @@ test("a scene added later continues where the last one ended", () => {
 	assert.equal(stage.caption(2.5)?.index, 1);
 });
 
-test("events arrive named or wrapped, and a reconnect does not repeat scenes", () => {
-	const wrapped = parseStoryEvent("scene", JSON.stringify({ type: "scene", scene }), "0");
-	const bare = parseStoryEvent("scene", JSON.stringify(scene), "1");
-	assert.deepEqual([wrapped?.type, bare?.type], ["scene", "scene"]);
-	assert.equal(parseStoryEvent("message", JSON.stringify({ type: "done" }))?.type, "done");
-	assert.equal(parseStoryEvent("scene", "not json"), undefined);
-	let feed = feedStep(emptyFeed, { type: "planned" });
-	feed = feedStep(feedStep(feed, wrapped!), { type: "scene", scene, index: 0 });
-	assert.deepEqual([feed.phase, feed.scenes.length], ["ready", 1]);
-	feed = feedStep(feed, { type: "failed", message: "No." });
-	assert.deepEqual([feed.phase, feed.error], ["failed", "No."]);
+test("a reconnect or a second connection does not repeat scenes", () => {
+	const events = [{ type: "planned" }, { type: "scene", scene }, { type: "scene", scene }].map((e, i) =>
+		parseStoryEvent(JSON.stringify(e), String(i))!,
+	);
+	assert.equal(parseStoryEvent("not json", "0"), undefined);
+	let feed = [...events, ...events].reduce(feedStep, emptyFeed);
+	assert.deepEqual([feed.phase, feed.scenes.length], ["ready", 2]);
+	feed = feedStep(feed, { type: "failed", message: "No.", id: 3 });
+	assert.deepEqual([feed.phase, feed.error, feed.scenes.length], ["failed", "No.", 2]);
 });
 
 test("drawing a later scene that only has moves works when stages and scenes don't line up", () => {

@@ -56,7 +56,6 @@ const host = () => (g.__lhStories ??= build());
 
 export const stories: StoryService = new Proxy({} as StoryService, { get: (_, key) => host().stories[key as keyof StoryService] });
 export const storyVoiceFiles = () => host().files;
-export const closeStoryVoice = () => g.__lhStories?.voice.close();
 
 /** The `story` tool's host for one chat; undefined where the build has no voice program. */
 export function storyToolHost(chatId: string): StoryHost | undefined {

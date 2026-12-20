@@ -4,7 +4,6 @@
  * out, in order (the protocol is in .agent/missions/stories/MISSION.md).
  */
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";

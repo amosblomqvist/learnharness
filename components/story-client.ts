@@ -2,7 +2,7 @@ import { useEffect, useReducer, useState } from "react";
 import { emptyFeed, feedStep, parseStoryEvent, type StoryFeed } from "@/lib/story-feed";
 import type { StoryOutcome, StoryRecord } from "@/src/core";
 
-const names = ["planned", "scene", "done", "failed", "message"];
+const names = ["planned", "scene", "done", "failed"] as const;
 
 /** The scenes of one story as they arrive. The stream replays everything that happened, so it is all that is needed. */
 export function useStoryFeed(id: string): StoryFeed {
@@ -11,7 +11,7 @@ export function useStoryFeed(id: string): StoryFeed {
 		const source = new EventSource(`/api/stories/${encodeURIComponent(id)}/events`);
 		const listen = (name: string) =>
 			source.addEventListener(name, (e) => {
-				const event = parseStoryEvent(name, (e as MessageEvent<string>).data, (e as MessageEvent).lastEventId);
+				const event = parseStoryEvent((e as MessageEvent<string>).data, (e as MessageEvent).lastEventId);
 				if (!event) return;
 				step(event);
 				if (event.type === "done" || event.type === "failed") source.close();
