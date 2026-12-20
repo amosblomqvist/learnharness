@@ -728,6 +728,47 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await expectFocus(copy);
 			} finally { await page.close(); }
 		});
+		await t.test("Thinking after a failed Research brief uses the full card gap", async child => {
+			const at = new Date().toISOString();
+			const fixtures = [["Research failed: Sign-in required.", "research-brief-card", 1],
+				["A brief from the research agent.", "research-complete-badge", 0.5]];
+			for (const [brief, card] of fixtures) {
+				const id = `chat_${card.replaceAll("-", "_")}`;
+				const marker = { id: "steer_research", role: "custom", customType: "subagent-steer", display: true,
+					content: brief, timestamp: 2, details: { jobId: "research", kind: "research", toolCallId: "research", result: { brief, sources: [] } } };
+				const reply = assistant("thought", [{ type: "thinking", thinking: "Consider the result." }, { type: "text", text: "Here is the best available explanation." }]);
+				const messages = [user("before", "Try to find a reference."), marker, reply];
+				await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Research spacing", createdAt: at, updatedAt: at, messages }));
+			}
+			const page = await browser.newPage();
+			try {
+				await page.setRequestInterception(true);
+				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+				for (const [proseFontSize, width] of [[16, 1360], [24, 640]]) {
+					await request(base, "/api/settings/appearance", "PUT", { proseFontSize });
+					await page.setViewport({ width, height: 900 });
+					for (const [, card, lines] of fixtures) {
+						const id = `chat_${card.replaceAll("-", "_")}`;
+						assert.equal((await page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }))?.status(), 200);
+						await page.waitForSelector(`${columnSelector} [data-slot="collapsible-trigger"]`, { timeout: 5000 });
+						// The SSR trigger can appear before AppearanceProvider applies the reading size.
+						await page.waitForFunction(font => getComputedStyle(document.documentElement).getPropertyValue("--lh-prose-size").trim() === font, { timeout: 5000 }, `${proseFontSize}px`);
+						const gap = await page.$eval(columnSelector, async (column, card) => {
+							await document.fonts.ready;
+							const artifact = column.querySelector(`[data-testid="${card}"]`);
+							const thinking = column.querySelector('[data-slot="collapsible-trigger"]').closest(".lh-transcript-action-entry");
+							return thinking.getBoundingClientRect().top - artifact.getBoundingClientRect().bottom;
+						}, card);
+						const expected = lines * proseFontSize * 1.5;
+						assert.ok(Math.abs(gap - expected) < 0.1, `${card} at ${width}px: ${gap}px vs ${expected}px`);
+						child.diagnostic(`${card} at ${width}px and ${proseFontSize}px reading size: ${gap}px`);
+					}
+				}
+			} finally {
+				await page.close();
+				await request(base, "/api/settings/appearance", "PUT", {});
+			}
+		});
 		await t.test("the prose rule stays at its seam when a live-only parallel trace disappears", async () => {
 			const id = "chat_parallel_live_rhythm";
 			const intro = assistant("intro", [{ type: "text", text: "A saved explanation." }]);

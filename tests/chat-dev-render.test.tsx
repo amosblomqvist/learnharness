@@ -262,6 +262,26 @@ describe("chat server render (React development build)", () => {
 		assert.deepEqual(stepsInOrder(html), ["fixture prose before", "transcript-prose-rule", "phase-divider-plan", "fixture prose after", "phase-divider-teach", "answered-card"]);
 	});
 
+	it("spaces full Research and PDF briefs as cards, but keeps compact completion lines in the work run", () => {
+		const pdfJob = { ...researchJob, kind: "pdf" as const, id: "job-pdf", toolCallId: "call-pdf" };
+		const pdf = { path: "fixture.pdf", question: "What is on page one?", pagesRead: [], pagesConsulted: [] };
+		const cases = [
+			[researchJob, researchFailed, "research-brief-card", true],
+			[researchJob, researchFinished, "research-complete-badge", false],
+			[pdfJob, { ...pdf, brief: "PDF failed: fixture failure." }, "pdf-brief-card", true],
+			[pdfJob, { ...pdf, brief: "A saved result from the PDF reader." }, "pdf-complete-badge", false],
+		] as const;
+		const thought = assistant("thought", [{ type: "thinking", thinking: "Consider the result." }]);
+		for (const [job, result, testId, full] of cases) {
+			const { document } = parseHTML(renderChat([buildSubagentSteer(job, result), thought]));
+			assert.ok(document.querySelector(`[data-testid="${testId}"]`), `renders ${testId}`);
+			const row = document.querySelector('[data-slot="collapsible-trigger"]')?.closest(".lh-transcript-action-entry");
+			assert.ok(row, `Thinking follows ${testId}`);
+			assert.equal(row.previousElementSibling?.className, full ? "lh-transcript-space lh-transcript-space-change" : "lh-transcript-space", testId);
+			assert.equal(document.querySelector('[data-testid="transcript-prose-rule"]'), null, "neither seam is a prose boundary");
+		}
+	});
+
 	it("gives a sub-agent return one leading rule, not a sandwich", () => {
 		const html = renderChat([prose("intro", "fixture prose before"), buildSubagentSteer(researchJob, researchFinished), prose("lesson", "fixture prose after")]);
 		assert.deepEqual(stepsInOrder(html), ["fixture prose before", "transcript-prose-rule", "research-complete-badge", "fixture prose after"]);
