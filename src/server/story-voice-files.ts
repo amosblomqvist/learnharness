@@ -21,9 +21,15 @@ export interface VoiceFile {
 	bytes: number;
 	sha256: string;
 }
-const own = (name: string, bytes: number, sha256: string): VoiceFile => ({ name, url: () => VOICE_BASE_URL() + name, bytes, sha256 });
+const own = (name: string, bytes: number, sha256: string, remote = name): VoiceFile => ({
+	name,
+	url: () => VOICE_BASE_URL() + remote,
+	bytes,
+	sha256,
+});
 export const VOICE_FILES: VoiceFile[] = [
-	own("flow_lm_main.onnx", 302367024, "c254cd1908636d25ab66045ddb7193daa1fb4cf254a402b6d3169973bca148fc"),
+	// Pocket Reader's phone copy: weights in 8-bit blocks of 32, 85 MB instead of 302 MB, as accurate as FP32 there.
+	own("flow_lm_main.onnx", 85221975, "2b9ca367d8b3be5003c82e3dabeec2b7c26d42c58bdf80f3176a47cab740a03f", "flow_lm_main_8bit.onnx"),
 	own("flow_lm_flow_int8.onnx", 9937248, "64dd8fd784f5f2975c778f738ac6672732403a5474c148969b3b0af78793b271"),
 	own("mimi_decoder_int8.onnx", 22638279, "0dc86be7425d4c63922ecaf3b33eee8921a0f3a42b91f8d98119183758a2dced"),
 	own("text_conditioner.onnx", 16388310, "102c80a66b6839928f43bf690e8cc29ac6fce6c40fa360a9cf5d8287bfa704f2"),

@@ -185,7 +185,7 @@ fs.writeFileSync(path.join(lic, "audio.cpp-ThirdPartyNotices.txt"), notices);
 fs.writeFileSync(
 	path.join(lic, "README.txt"),
 	"Third-party software in this folder. The models the app downloads (Kyutai Pocket TTS, CC BY 4.0, converted to\n" +
-		"ONNX and partly INT8; the MMS word-timing model, CC BY-NC 4.0) are described in THIRD_PARTY_NOTICES.md.\n",
+		"ONNX, partly INT8 and partly in 8-bit blocks; the MMS word-timing model, CC BY-NC 4.0) are described in THIRD_PARTY_NOTICES.md.\n",
 );
 
 if (mac) {

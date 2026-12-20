@@ -119,6 +119,10 @@ async function serve(options: { ranges?: boolean; damage?: string; slow?: boolea
 test("the voice files are listed with size and checksum", () => {
 	assert.equal(VOICE_FILES.length, 7);
 	assert.equal(VOICE_FILES.at(-1)!.bytes, 205171744);
+	// The main voice model is the 8-bit copy, saved under the name the engine opens.
+	assert.equal(VOICE_FILES[0]!.name, "flow_lm_main.onnx");
+	assert.match(VOICE_FILES[0]!.url(), /\/flow_lm_main_8bit\.onnx$/);
+	assert.equal(VOICE_FILES[0]!.bytes, 85221975);
 	assert.match(
 		VOICE_FILES.at(-1)!.url(),
 		/huggingface\.co\/yashsingh1\/mms-forced-aligner-gguf\/resolve\/27a009eb567352da0f88adc3e4c02184dd8fe9fe\//,
