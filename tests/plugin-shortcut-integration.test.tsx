@@ -113,6 +113,16 @@ test("Settings rebinds, clears and resets plugin overrides in the existing keyma
 	} finally { await f.finish(); }
 });
 
+test("saved plugin bindings to right-panel shortcuts display the existing core conflict", async () => {
+	const f = await domFixture(true);
+	try {
+		await act(async () => saveOverrides({ "plugin:fixture:draw": "mod+shift+b", "plugin:fixture:library": "mod+w" }));
+		const row = (id: string) => f.document.querySelector(`[data-testid='kbd-row-plugin:fixture:${id}']`)!.textContent;
+		assert.match(row("draw")!, /Inactive:.*core shortcut.*Toggle right panel/);
+		assert.match(row("library")!, /Inactive:.*core shortcut.*Close right panel tab/);
+	} finally { await f.finish(); }
+});
+
 test("manager captures shortcut metadata, validates defaults, preserves action busy/errors and fences stale page readers", async () => {
 	let ctx!: PluginFrontendContext, complete!: () => void, pathname = "/";
 	const manager = new PluginFrontendManager({ fetch: async () => Response.json({}), importModule: async () => ({ activate(value) { ctx = value; } }), pathname: () => pathname, navigate() {} });

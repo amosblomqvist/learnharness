@@ -64,12 +64,15 @@
  */
 
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { GraphFolderFilterControl, useGraphFolderSelection } from "@/components/graph-folder-filter";
+import { useSourceDirectory } from "@/components/source-directory";
 import { NotesImportControl, NotesImportErrors, NotesImportNotices, useNotesImport } from "@/components/notes-import.tsx";
 import { PluginGraphActions } from "@/components/plugin-chrome";
-import { SettingsSlider as SettingSlider } from "@/components/settings/controls";
+import { SettingsSlider as SettingSlider, ThinSelect } from "@/components/settings/controls";
 import Link from "next/link";
 import { FileTextIcon, ListTreeIcon, Loader2Icon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
-import { incrementalLayout, propositionSessionHref, type GraphCostSummary, type GraphNode, type GraphSnapshot } from "@/src/core";
+import { graphFolderIds, graphFolderVisibleIds, incrementalLayout, propositionSessionHref, type GraphCostSummary, type GraphNode, type GraphSnapshot } from "@/src/core";
 import { planCostLabel } from "@/components/usage-format";
 import { CLUSTER_LIGHTNESS, GraphCanvasRenderer, type GraphRenderSettings } from "./graph-canvas.ts";
 import { useAppearance } from "@/components/settings/appearance";
@@ -140,6 +143,21 @@ export function isNodeVisible(node: Pick<GraphNode, "name" | "statement">, query
 	const q = query.trim().toLowerCase();
 	if (!q) return true;
 	return node.name.toLowerCase().includes(q) || node.statement.toLowerCase().includes(q);
+}
+
+/** Search alone retains its existing behavior. With an active folder filter,
+ * a junction can only draw if every endpoint survives the combined view. */
+export function graphVisibleIds(snapshot: Pick<GraphSnapshot, "nodes" | "impLinks">, query: string, folderVisibleIds: ReadonlySet<string> | null): Set<string> {
+	const visible = new Set<string>();
+	for (const node of snapshot.nodes) {
+		if ((folderVisibleIds === null || folderVisibleIds.has(node.id)) && isNodeVisible(node, query)) visible.add(node.id);
+	}
+	if (folderVisibleIds !== null && query.trim()) {
+		for (const { id, premises, conclusion } of snapshot.impLinks) {
+			if (!visible.has(conclusion) || !premises.every((premise) => visible.has(premise))) visible.delete(id);
+		}
+	}
+	return visible;
 }
 
 /** In-place sessions patch for a live rename (rename-shuffle fix,
@@ -582,28 +600,12 @@ function GraphSettingsControl({
 										regions: { ...cur.regions, edgeAlpha: fromLadderPosition(p, REGION_EDGE_ALPHA_LADDER) },
 									}))}
 							/>
-							<label
-								className={`flex items-center justify-between gap-2 text-[11px] text-muted-foreground${!regionTuning.enabled ? " opacity-40" : ""}`}
-							>
+							<div className={`flex items-center justify-between gap-2 text-[11px] text-muted-foreground${!regionTuning.enabled ? " opacity-40" : ""}`}>
 								<span>Bitmap resolution</span>
-								<select
-									disabled={!regionTuning.enabled}
-									className="rounded-md border bg-background px-1.5 py-0.5 text-xs tabular-nums text-foreground"
-									value={regionTuning.bitmap}
-									onChange={(e) =>
-										changeSettings((cur) => ({
-											...cur,
-											regions: { ...cur.regions, bitmap: Number(e.target.value) },
-										}))
-									}
-								>
-									{REGION_BITMAP_OPTIONS.map((o) => (
-										<option key={o} value={o}>
-											{o}
-										</option>
-									))}
-								</select>
-							</label>
+								<ThinSelect ariaLabel="Bitmap resolution" disabled={!regionTuning.enabled} value={String(regionTuning.bitmap)}
+									options={REGION_BITMAP_OPTIONS.map(o => ({ value: String(o), label: String(o) }))}
+									onChange={value => changeSettings(cur => ({ ...cur, regions: { ...cur.regions, bitmap: Number(value) } }))} />
+							</div>
 							{/* Cluster labels moved here 2026-09-16 (user: cluster
 							    stuff lives in the regions section). Decoupled from
 							    the Background colors switch above — labels follow
@@ -729,23 +731,12 @@ function GraphSettingsControl({
 							    forces first, then the mode + its conditional
 							    controls at the very bottom — the grayed group reads
 							    as a self-contained sub-section. */}
-							<label className="flex items-center justify-between gap-2 text-xs">
+							<div className="flex items-center justify-between gap-2 text-xs">
 								Depth anchor
-								<select
-									className="rounded border bg-background px-1 py-0.5 text-xs"
-									value={physicsTuning.depthMode}
-									onChange={(e) =>
-										changeSettings((cur) => ({
-											...cur,
-											physics: { ...cur.physics, depthMode: e.target.value as GraphRenderSettings["physics"]["depthMode"] },
-										}))
-									}
-								>
-									<option value="off">Off</option>
-									<option value="vertical">Vertical (up)</option>
-									<option value="radial">Radial (outward)</option>
-								</select>
-							</label>
+								<ThinSelect ariaLabel="Depth anchor" value={physicsTuning.depthMode}
+									options={[{ value: "off", label: "Off" }, { value: "vertical", label: "Vertical (up)" }, { value: "radial", label: "Radial (outward)" }]}
+									onChange={depthMode => changeSettings(cur => ({ ...cur, physics: { ...cur.physics, depthMode } }))} />
+							</div>
 							<SettingSlider
 								label="Depth strength"
 								disabled={physicsTuning.depthMode === "off"}
@@ -899,6 +890,22 @@ export function GraphChromeRow({
  *  overrides are what keep the card's own type. */
 const NODE_CARD_TYPE = "[--font-prose:var(--font-ui)] " +
 	"[&_[data-streamdown=inline-code]]:[font-size:inherit] [&_[data-streamdown=inline-code]]:[color:inherit]";
+/** The empty graph keeps the first action clear without zero-valued statistics. */
+export function GraphEmptyState() {
+	return (
+		<div className="flex h-full w-full items-center justify-center px-4">
+			<div className="flex flex-col items-center gap-3 text-center text-muted-foreground">
+				<WaypointsIcon className="size-10 opacity-40" strokeWidth={1.25} />
+				<div className="text-lg font-medium text-foreground">Knowledge graph</div>
+				<div className="max-w-sm text-sm">
+					<p>Start a session to begin learning.</p>
+					<p className="mt-1 text-xs">Attach your material with the paperclip or drag and drop.</p>
+				</div>
+			</div>
+		</div>
+	);
+}
+
 export function NodeCardText({ name, statement }: Pick<GraphNode, "name" | "statement">) {
 	return (
 		<>
@@ -950,7 +957,11 @@ export function GraphView({
 	practiceSelection,
 	onPracticeSelectionChange,
 	onChainSelectClose,
+	folderFilterSlot,
 }: {
+	/** Where the folder filter control portals: the home header's top-left
+	 *  chrome, after the sidebar toggle. Absent → no folder filter control. */
+	folderFilterSlot?: HTMLElement | null;
 	/** PRACTICE SELECT (owner vision, 2026-10-04): the LIFTED, persistent
 	 *  pick set — every check/clear in the chain table (however opened)
 	 *  reports the full node list up immediately; the composer-side chip
@@ -967,6 +978,8 @@ export function GraphView({
 	const cardRef = useRef<HTMLDivElement | null>(null);
 	const { resolvedMode, colors } = useAppearance();
 	const [snapshot, setSnapshot] = useState<GraphSnapshot | null>(null);
+	// Until the first successful /api/graph answer, the graph is unknown, not empty.
+	const [loadFailed, setLoadFailed] = useState(false);
 	const [selected, setSelected] = useState<Selection | null>(null);
 	// The latest snapshot for the renderer's click callbacks (they are
 	// constructed once, so they read through this ref, never a closure).
@@ -1041,18 +1054,35 @@ export function GraphView({
 	// changes (its camera is never reset by either); `posRef` carries the
 	// frozen layout out of the layout effect.
 	const rendererRef = useRef<GraphCanvasRenderer | null>(null);
+	const physicsRendererRef = useRef<GraphCanvasRenderer | null>(null);
 	const posRef = useRef<Map<string, { x: number; y: number }> | null>(null);
 
-	// The id set that survives the current search — consumed by the
-	// visibility feed and the "no matches" hint.
-	const visibleIds = useMemo(() => {
-		const set = new Set<string>();
-		if (snapshot)
-			for (const node of snapshot.nodes) {
-				if (isNodeVisible(node, query)) set.add(node.id);
-			}
-		return set;
-	}, [snapshot, query]);
+	// FOLDER FILTER (approved plan): view only. The shared organization's
+	// placements map sources to folders; a proposition shows when ANY of its
+	// surviving sources sits in a ticked folder (subfolders included when
+	// ticked). Search and folder filter both apply.
+	const { directory: sourceDirectoryState } = useSourceDirectory(true);
+	const organization = sourceDirectoryState?.organization;
+	const { selected: folderSelection, setSelected: setFolderSelection } = useGraphFolderSelection(organization);
+	const listedFolders = useMemo(() => {
+		if (!organization || !snapshot) return new Set<string>();
+		const sources = new Set<string>();
+		for (const node of snapshot.propositions) for (const id of snapshot.nodeSessions[node.id] ?? []) sources.add(id);
+		return graphFolderIds(organization, sources);
+	}, [organization, snapshot]);
+	const folderVisibleIds = useMemo(() => !organization || !snapshot ? null : graphFolderVisibleIds({
+		organization,
+		selected: folderSelection,
+		listed: listedFolders,
+		propositionIds: snapshot.propositions.map((node) => node.id),
+		nodeSources: snapshot.nodeSessions,
+		impLinks: snapshot.impLinks,
+	}), [organization, snapshot, folderSelection, listedFolders]);
+	const filtering = query.trim() !== "" || folderVisibleIds !== null;
+	// The id set that survives the current search AND folder filter —
+	// consumed by the visibility feed and the "no matches" hint.
+	const visibleIds = useMemo(() => snapshot ? graphVisibleIds(snapshot, query, folderVisibleIds) : new Set<string>(),
+		[snapshot, query, folderVisibleIds]);
 
 	// Fetch the derived graph. Re-runs when a background pipeline run
 	// finishes (refreshTick) — its merges just landed in the ledger.
@@ -1075,11 +1105,17 @@ export function GraphView({
 	useEffect(() => {
 		let cancelled = false;
 		fetch("/api/graph")
-			.then((res) => res.json() as Promise<GraphSnapshot>)
-			.then((data) => {
-				if (!cancelled) setSnapshot(data);
+			.then((res) => {
+				if (!res.ok) throw new Error(`Graph request failed (${res.status})`);
+				return res.json() as Promise<GraphSnapshot>;
 			})
-			.catch((err) => console.error("[graph] fetch failed:", err));
+			.then((data) => {
+				if (!cancelled) { setSnapshot(data); setLoadFailed(false); }
+			})
+			.catch((err) => {
+				console.error("[graph] fetch failed:", err);
+				if (!cancelled) setLoadFailed(true);
+			});
 		return () => {
 			cancelled = true;
 		};
@@ -1289,6 +1325,7 @@ export function GraphView({
 	// away (the empty-graph placeholder replaces it). The callbacks are
 	// created once and read through refs, so they never go stale.
 	const isEmpty = snapshot === null || snapshot.nodes.length === 0;
+	const loading = snapshot === null && !loadFailed;
 	useEffect(() => {
 		if (isEmpty) return;
 		const canvas = canvasRef.current;
@@ -1379,6 +1416,7 @@ export function GraphView({
 		rendererRef.current = renderer;
 		return () => {
 			rendererRef.current = null;
+			physicsRendererRef.current = null;
 			// Flush a pending camera write so an unmount <250ms after a
 			// move still persists the user's last standpoint.
 			if (cameraTimer && lastCamera) {
@@ -1437,10 +1475,10 @@ export function GraphView({
 	// Feed #3 — visibility: hidden nodes drop out of rendering, picking,
 	// hover, AND labels; edges drop when either endpoint is hidden.
 	useEffect(() => {
-		rendererRef.current?.setVisible(query.trim() ? visibleIds : null);
+		rendererRef.current?.setVisible(filtering ? visibleIds : null);
 		// The open detail card cannot outlive its node's visibility.
 		setSelected((sel) => (sel && visibleIds.has(sel.node.id) ? sel : null));
-	}, [visibleIds, query]);
+	}, [visibleIds, filtering, isEmpty]);
 
 	// Feed #4 — region tuning. `isEmpty` in the deps (same as Feed #2):
 	// the settings fetch resolves BEFORE the snapshot creates the renderer,
@@ -1452,9 +1490,16 @@ export function GraphView({
 
 	// Feed #5 — physics tuning: rebuilds the live sim in place (drag pins
 	// survive; a mid-settle change re-anneals, the honest response). Same
-	// isEmpty dep as Feed #4 — see there.
+	// isEmpty dep as Feed #4 — see there. The initial feed to each renderer
+	// applies tuning without moving the layout, even if controls were touched
+	// before an empty/non-empty transition recreated the canvas. Subsequent
+	// user changes re-anneal; saved tuning arriving on load does not.
 	useEffect(() => {
-		rendererRef.current?.setPhysicsTuning(physicsTuning);
+		const renderer = rendererRef.current;
+		if (!renderer) return;
+		const reheat = physicsRendererRef.current === renderer && userTouched.current;
+		renderer.setPhysicsTuning(physicsTuning, reheat);
+		physicsRendererRef.current = renderer;
 	}, [physicsTuning, isEmpty]);
 
 	// Position the detail card: below the clicked node, flipped above near
@@ -1467,20 +1512,23 @@ export function GraphView({
 		return observeNodeCardPosition(card, container, selected.anchor);
 	}, [selected, isEmpty]);
 
+	const folderFilter = folderFilterSlot && !isEmpty && organization ? createPortal(
+		<GraphFolderFilterControl organization={organization} listed={listedFolders}
+			selected={folderSelection} onChange={setFolderSelection} />,
+		folderFilterSlot,
+	) : null;
+
 	return (
 		<div className="relative h-full w-full">
-			{isEmpty ? (
-				// The empty graph keeps the first action clear without zero-valued statistics.
-				<div className="flex h-full w-full items-center justify-center px-4">
-					<div className="flex flex-col items-center gap-3 text-center text-muted-foreground">
-						<WaypointsIcon className="size-10 opacity-40" strokeWidth={1.25} />
-						<div className="text-lg font-medium text-foreground">Knowledge graph</div>
-						<div className="max-w-sm text-sm">
-							<p>Start a session to begin learning.</p>
-							<p className="mt-1 text-xs">Attach your material with the paperclip or drag and drop.</p>
-						</div>
-					</div>
+			{loading ? (
+				// Not loaded yet: the empty-graph prompt would flash over a graph that has nodes.
+				<div className="h-full w-full" aria-busy="true" />
+			) : snapshot === null ? (
+				<div className="flex h-full w-full items-center justify-center px-4 text-center text-sm text-muted-foreground" role="status">
+					Unable to load knowledge graph.
 				</div>
+			) : isEmpty ? (
+				<GraphEmptyState />
 			) : (
 				<div ref={containerRef} className="relative h-full w-full">
 					{/* THE single canvas: every layer (hulls, edges, nodes, both
@@ -1543,7 +1591,7 @@ export function GraphView({
 
 
 
-			<PluginGraphActions />
+			<PluginGraphActions folderFilterVisible={folderFilter !== null} />
 
 			{/* Legend + filters: search box and per-state toggle rows. */}
 			{/* Top-right controls — separate floating containers (owner,
@@ -1571,7 +1619,7 @@ export function GraphView({
 			    against the full-bleed parent) — the row NEVER wraps (owner
 			    rejected the two-row fold); in narrow windows the search is
 			    the flexible element and shrinks instead. */}
-			<div className="lh-no-drag lh-wco-floating absolute right-2 top-2 z-10 flex max-w-[calc(100%-5.5rem)] flex-col items-end gap-2">
+			<div data-graph-right-chrome="" className="lh-no-drag lh-wco-floating absolute top-2 z-10 flex flex-col items-end gap-2">
 			{/* z-20 (2026-09-20): the row paints above the cost number below
 			    it — without this, the later-in-DOM cost control layered over
 			    the settings/coverage dropdowns (owner report), still hoverable
@@ -1581,6 +1629,7 @@ export function GraphView({
 				{/* The actions row (empty-graph chrome wave, owner 2026-09-25):
 				    Import Notes always — the empty graph's entry point; search +
 				    settings only when nodes exist, fading in on their mount. */}
+				{folderFilter}
 				<GraphChromeRow
 					isEmpty={isEmpty}
 					query={query}

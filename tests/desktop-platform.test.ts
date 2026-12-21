@@ -75,7 +75,7 @@ describe("desktop development startup", () => {
 				return mainRequire(id);
 			},
 			process: { platform: "linux", argv: [], env: { LH_DEV_URL: devUrl }, on() {} },
-			AbortController,
+			AbortController, URL,
 			__dirname: dirname(mainFile),
 		};
 		runInNewContext(mainSource, context, { filename: mainFile });
@@ -93,6 +93,9 @@ describe("desktop appearance boot and IPC", () => {
 	it("constructs light native chrome before renderer reporting and accepts appearance only from its exact main-frame origin", async () => {
 		const origin = "http://127.0.0.1:9000";
 		const handlers = new Map<string, (event: unknown, value: unknown) => void>();
+		const invokes = new Map<string, (event: unknown, value?: unknown) => Promise<void>>();
+		const opened: string[] = [];
+		let isDirectory = true;
 		const windows: FakeWindow[] = [];
 		class FakeWindow {
 			static getAllWindows() { return windows; }
@@ -115,10 +118,11 @@ describe("desktop appearance boot and IPC", () => {
 						quit() {}, on() {}, once() {}, removeListener() {}, whenReady: async () => {} },
 					BrowserWindow: FakeWindow, nativeTheme,
 					Menu: { buildFromTemplate() {}, setApplicationMenu() {} },
-					ipcMain: { handle() {}, on: (name: string, fn: (event: unknown, value: unknown) => void) => handlers.set(name, fn) },
+					shell: { openPath: async (target: string) => { opened.push(target); return ""; } },
+					ipcMain: { handle: (name: string, fn: (event: unknown, value?: unknown) => Promise<void>) => invokes.set(name, fn), on: (name: string, fn: (event: unknown, value: unknown) => void) => handlers.set(name, fn) },
 					session: { defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
 				};
-				if (id === "node:fs") return { mkdirSync() {}, appendFileSync() {} };
+				if (id === "node:fs") return { mkdirSync() {}, appendFileSync() {}, promises: { lstat: async () => ({ isDirectory: () => isDirectory }) } };
 				if (id === "./appearance-chrome.cjs") return { ...chrome, readAppearance: (directory: string) => {
 					bootDirectory = directory; return { mode: "light", background: "#faf9f5" };
 				} };
@@ -147,6 +151,13 @@ describe("desktop appearance boot and IPC", () => {
 		assert.equal(win.background, "#101010");
 		assert.equal(nativeTheme.themeSource, "system");
 		assert.deepEqual(win.overlay, { color: "#101010", symbolColor: "#e5e5e5" });
+		const openFolder = invokes.get("lh:plugins:open-folder")!;
+		const trusted = { sender: win.webContents, senderFrame: win.webContents.mainFrame };
+		await assert.rejects(openFolder({ ...trusted, senderFrame: { url: origin } }), /Untrusted/);
+		await openFolder(trusted, "/fixture/ignored-renderer-path");
+		isDirectory = false;
+		await assert.rejects(openFolder(trusted), /Could not open/);
+		assert.deepEqual(opened, ["/fixture/server-data/plugins"]);
 	});
 });
 
@@ -212,17 +223,23 @@ describe("desktop window chrome", () => {
 						bridge = api;
 					},
 				},
-				ipcRenderer: { on() {}, send: (...args: unknown[]) => sent.push(args) },
+				ipcRenderer: {
+					on() {}, send: (...args: unknown[]) => sent.push(args), invoke: (...args: unknown[]) => sent.push(args),
+					sendSync: (...args: unknown[]) => { sent.push(args); return { ok: true, value: "cached layout" }; },
+				},
 			}),
 		};
 		runInNewContext(readFileSync(new URL("../electron/preload.cjs", import.meta.url), "utf8"), context);
 		assert.equal(bridge.platform, "win32");
 		assert.deepEqual(Object.keys(bridge).sort(), [
-			"chatgpt", "checkForUpdates", "chooseAttachmentFolder", "expandWindow", "getPathForFile", "getUpdateState", "getZoom", "installUpdate", "onOpenSettings", "onUpdateStatus", "onZoom", "platform", "setAppearance", "subscriptions",
+			"chatgpt", "checkForUpdates", "chooseAttachmentFolder", "dismissStartupMessage", "expandWindow", "getPathForFile", "getUpdateState", "getZoom", "installUpdate", "onOpenSettings", "onUpdateStatus", "onZoom", "openPluginsFolder", "platform", "setAppearance", "subscriptions", "takeStartupMessage", "uiPreferences",
 		]);
 		const appearance = { mode: "light", background: "#eeeeee" };
 		(bridge.setAppearance as (a: unknown) => void)(appearance);
-		assert.deepEqual(sent, [["lh:appearance", appearance]]);
+		const preferences = bridge.uiPreferences as { read(key: string): string; write(key: string, value: string): void };
+		assert.equal(preferences.read("lh:right-panel-layout"), "cached layout");
+		preferences.write("lh:right-panel-layout", "layout");
+		assert.deepEqual(sent, [["lh:appearance", appearance], ["lh:ui-preferences:read", "lh:right-panel-layout"], ["lh:ui-preferences:write", "lh:right-panel-layout", "layout"]]);
 		assert.deepEqual(Object.keys(bridge.subscriptions as object).sort(), ["cancel", "consent", "disconnect", "login", "onChange", "open", "respond", "retry", "status"]);
 	});
 });

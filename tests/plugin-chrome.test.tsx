@@ -1,15 +1,19 @@
-import React, { act } from "react";
+import React, { act, useRef } from "react";
 (globalThis as Record<string, unknown>).React = React;
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { renderWithInteractionLayers as renderToStaticMarkup } from "./interaction-layer-render.tsx";
 import { placedPluginActions, pluginActionDisabled, fitPluginTopBarActions, PluginSidebarActions, PluginGraphActions, PluginTopBarActions } from "../components/plugin-chrome.tsx";
 import { TopBar } from "../components/top-bar.tsx";
+import { PluginWidgets } from "../components/plugins.tsx";
+import { usePageSurfaceBoundary } from "../components/plugin-surfaces.tsx";
+import { SidebarProvider, useSidebar } from "../components/sidebar.tsx";
 import type { FrontendPlugin } from "../components/plugin-manager.ts";
-import type { PluginActionContext, PluginFrontendContext } from "../src/core/plugins.ts";
+import type { PluginActionContext, PluginFrontendContext, PluginTopBarMountContext } from "../src/core/plugins.ts";
 import type { PluginSurfaceTarget } from "../src/core/plugin-ui.ts";
 import { createPluginSessionActionContext } from "../src/core/plugin-view-context.ts";
 import { mountPluginChrome, pluginInfo } from "./helpers/plugin-chrome.tsx";
+import { waitForPluginIcon } from "./helpers/plugin-icon.ts";
 
 const sidebar = { placement: "sidebar", surface: "sidebar" } as const;
 // Chrome forwards the opaque target; this fixture never mounts a surface.
@@ -19,7 +23,7 @@ const session = createPluginSessionActionContext({ placement: "top-bar", surface
 }));
 function plugin(id = "fixture"): FrontendPlugin {
 	return { info: pluginInfo(id), phase: "active", views: [{ id: "overview", name: "Overview", mount() {} }],
-		actions: [{ id: "run", name: "Run", run() {} }], placements: [], actionBusy: [], busy: false };
+		actions: [{ id: "run", name: "Run", run() {} }], placements: [], actionBusy: [], selectionActions: [], busy: false };
 }
 
 describe("explicit plugin chrome", () => {
@@ -74,6 +78,113 @@ describe("explicit plugin chrome", () => {
 		assert.equal(renderToStaticMarkup(<PluginTopBarActions context={session} />), "");
 	});
 
+	it("graph actions reserve the folder filter row when shown and stay below the closed sidebar toggle", async () => {
+		function GraphRail({ filter }: { filter: boolean }) {
+			const { toggle } = useSidebar();
+			return <><button data-testid="toggle-sidebar" onClick={toggle}>Toggle</button><PluginGraphActions folderFilterVisible={filter} /></>;
+		}
+		const saved = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+		Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: () => "1", setItem() {} } });
+		let f: Awaited<ReturnType<typeof mountPluginChrome>> | undefined;
+		try {
+			const graph = (filter: boolean) => <SidebarProvider><GraphRail filter={filter} /></SidebarProvider>;
+			f = await mountPluginChrome({ activate(ctx) {
+				ctx.registerAction({ id: "run", name: "Fixture action", run() {} });
+				ctx.placeAction({ id: "first", actionId: "run", location: "graph" });
+				ctx.placeAction({ id: "second", actionId: "run", location: "graph" });
+			} }, graph(true));
+			const rail = () => f!.document.querySelector('[data-testid="plugin-graph-actions"]')!;
+			assert.ok(rail().classList.contains("top-11"), "visible folder filter owns the first 44px");
+			assert.ok(!rail().classList.contains("lh-plugin-graph-closed"));
+			await f.render(graph(false));
+			assert.ok(rail().classList.contains("top-0"), "empty graph can use the first row");
+			await f.render(graph(true));
+			await f.click(f.document.querySelector<HTMLButtonElement>('[data-testid="toggle-sidebar"]')!);
+			assert.ok(rail().classList.contains("lh-plugin-graph-closed") && rail().classList.contains("left-0"));
+			assert.deepEqual([...rail().querySelectorAll('button')].map(button => button.dataset.pluginAction), ["fixture/first", "fixture/second"]);
+		} finally {
+			await f?.close();
+			if (saved) Object.defineProperty(globalThis, "localStorage", saved); else Reflect.deleteProperty(globalThis, "localStorage");
+		}
+	});
+
+	it("custom top-bar items mount only in the winning slot, preserve local keys, and retire child popovers", async () => {
+		const mounts: PluginTopBarMountContext[] = [], cleaned: AbortSignal[] = [];
+		let unregister!: () => void, finish!: (cleanup: () => void) => void, externalKeys = 0, leafKeys = 0, userCloses = 0, runs = 0;
+		let title = "First snapshot";
+		function Page() {
+			const body = useRef<HTMLDivElement>(null);
+			const target = usePageSurfaceBoundary({ bodyRef: body, active: true, viewKey: "fixture" });
+			const read = () => createPluginSessionActionContext({ ...session, surfaceTarget: target! }, () => ({
+				...session.view, title, messages: [], transcript: [],
+			}));
+			return <div ref={body}><TopBar><h1 data-plugin-chrome-title>Fixture</h1><div className="min-w-4 flex-1" />
+				{target && <PluginTopBarActions context={read()} captureContext={read} />}</TopBar><PluginWidgets /></div>;
+		}
+		const f = await mountPluginChrome({ activate(ctx) {
+			ctx.registerAction({ id: "run", name: "Standard action", run() { runs++; } });
+			ctx.placeAction({ id: "top", actionId: "run", location: "top-bar", sessions: ["teaching"] });
+			unregister = ctx.registerTopBarItem({ id: "tool", label: "Custom tool", width: 96, sessions: ["teaching"], mount(slot, context) {
+				const button = slot.ownerDocument.createElement("button");
+				button.textContent = "Real control"; button.dataset.realControl = "";
+				button.addEventListener("keydown", () => { leafKeys++; });
+				button.addEventListener("click", () => ctx.ui.openPopover(button, { title: "Child tool", content: document.createElement("div"), onClose: () => { userCloses++; } }, { signal: ctx.signal }));
+				assert.equal(slot.ownerDocument.querySelectorAll("[data-real-control]").length, 0, "no duplicate mount even during relocation");
+				slot.append(button); mounts.push(context);
+				return mounts.length === 1 ? new Promise<void | (() => void)>(resolve => { finish = resolve; }) : () => { cleaned.push(context.signal); };
+			} });
+		} }, <Page />);
+		try {
+			const control = () => f.document.querySelector<HTMLButtonElement>("[data-real-control]");
+			const popover = () => f.document.querySelector<HTMLElement>('[data-testid="plugin-top-bar-popover"]');
+			const child = () => f.document.querySelector('[aria-label="Child tool"]');
+			const more = () => f.document.querySelector<HTMLButtonElement>('[aria-label="More plugin actions"]')!;
+			const key = (node: EventTarget, name: string) => {
+				const event = Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), { key: name });
+				node.dispatchEvent(event); return event;
+			};
+			assert.ok(control()); assert.equal(mounts.length, 1);
+			const [inline] = mounts, before = inline!.readContext();
+			title = "New snapshot";
+			assert.equal(before?.surface === "session" && before.view.title, "First snapshot");
+			const after = inline!.readContext();
+			assert.equal(after?.surface === "session" && after.view.title, "New snapshot");
+			f.document.addEventListener("keydown", () => { externalKeys++; });
+			await act(async () => {
+				control()!.focus();
+				for (const name of ["Enter", " ", "ArrowLeft", "1"]) assert.equal(key(control()!, name).defaultPrevented, false);
+			});
+			assert.deepEqual([leafKeys, externalKeys], [4, 0]);
+			await act(async () => { key(f.document.querySelector('[data-plugin-action="fixture/top"]')!, "Enter"); });
+			assert.equal(externalKeys, 1, "ordinary action keys keep their existing routing");
+			await f.click(control()!); assert.ok(child());
+			await f.resize(280);
+			assert.equal(control(), null); assert.equal(child(), null);
+			assert.equal(inline!.signal.aborted, true); assert.equal(inline!.readContext(), undefined); assert.equal(userCloses, 0);
+			await act(async () => { finish(() => cleaned.push(inline!.signal)); });
+			assert.deepEqual(cleaned, [inline!.signal]); assert.equal(mounts.length, 1, "closed More does not mount custom content");
+			await f.click(more());
+			assert.ok(popover()); assert.ok(popover()!.contains(control())); assert.equal(mounts.length, 2);
+			const action = popover()!.querySelector<HTMLElement>("[data-plugin-action]")!;
+			assert.equal(f.document.activeElement, action);
+			await act(async () => {
+				assert.equal(key(action, "Home").defaultPrevented, true, "standard actions still own row navigation");
+				control()!.focus(); assert.equal(key(control()!, "ArrowDown").defaultPrevented, false);
+				assert.equal(f.document.activeElement, control());
+				assert.equal(key(control()!, "Tab").defaultPrevented, true);
+				assert.equal(f.document.activeElement, control(), "no Tab cycling exception");
+			});
+			await f.click(control()!); assert.ok(child()); assert.ok(popover());
+			await act(async () => { key(f.document.activeElement!, "Escape"); });
+			assert.equal(child(), null); assert.ok(popover()); assert.equal(f.document.activeElement, control());
+			await f.click(action); assert.equal(runs, 1); assert.equal(popover(), null); assert.equal(mounts[1]!.signal.aborted, true);
+			await f.resize(900); assert.ok(control()); assert.equal(mounts.length, 3);
+			await act(async () => { unregister(); unregister(); });
+			assert.equal(control(), null); assert.equal(mounts[2]!.signal.aborted, true);
+			assert.deepEqual(cleaned, mounts.map(mount => mount.signal));
+		} finally { await f.close(); }
+	});
+
 	it("real provider renders only placements, counts core doors, shares busy state and overflows adaptively", async () => {
 		let context!: PluginFrontendContext, release!: () => void;
 		const runs: PluginActionContext[] = [];
@@ -84,8 +195,11 @@ describe("explicit plugin chrome", () => {
 			ctx.registerAction({ id: "unplaced", name: "Invisible action", run() {} });
 			for (let i = 0; i < 3; i++) ctx.placeAction({ id: `sidebar-${i}`, actionId: "run", location: "sidebar" });
 			ctx.placeAction({ id: "graph", actionId: "run", location: "graph" });
-			ctx.placeAction({ id: "top", actionId: "run", location: "top-bar", sessions: ["teaching"] });
-		} }, <><PluginSidebarActions><button>Teaching</button><button>Practice</button></PluginSidebarActions><PluginGraphActions /><TopBar><h1 data-plugin-chrome-title>Session</h1><div className="min-w-4 flex-1" aria-hidden="true" /><PluginTopBarActions context={session} /></TopBar></>);
+			ctx.placeAction({ id: "top", actionId: "run", location: "top-bar", sessions: ["teaching"], iconOnly: true });
+			ctx.registerAction({ id: "fallback", name: "Uses manifest icon", run() {} });
+			ctx.placeAction({ id: "fallback", actionId: "fallback", location: "top-bar", sessions: ["teaching"] });
+		} }, <><PluginSidebarActions><button>Teaching</button><button>Practice</button></PluginSidebarActions><PluginGraphActions /><TopBar><h1 data-plugin-chrome-title>Session</h1><div className="min-w-4 flex-1" aria-hidden="true" /><PluginTopBarActions context={session} /></TopBar></>,
+		{ catalogFetch: async () => { const info = pluginInfo(); return Response.json({ plugins: [{ ...info, manifest: { ...info.manifest!, icon: "layers" } }], directory: "/in-memory-plugins" }); } });
 		try {
 			const grid = () => f.document.querySelector('[data-testid="sidebar-actions"]')!;
 			assert.ok(grid().className.includes("grid-cols-1"), "five total actions is one column");
@@ -105,10 +219,23 @@ describe("explicit plugin chrome", () => {
 			assert.ok(graphButton.classList.contains("pointer-events-auto"), "buttons opt back into hit testing and wheel events bubble to the rail");
 			assert.ok(graphButton.className.includes("size-9") && graphButton.className.includes("bg-card/85"));
 			assert.equal(graphButton.getAttribute("title"), "Fixture action");
+			assert.ok(await waitForPluginIcon(() => f.document.querySelector('[data-plugin-action="fixture/fallback"] .lucide-layers')));
 			assert.ok(graphButton.querySelector("[data-fixture-svg]"));
+			assert.equal(graphButton.querySelector(".lucide-layers"), null, "explicit action SVG wins over the manifest icon");
+			const inline = f.document.querySelector<HTMLButtonElement>('[data-plugin-action="fixture/top"]')!;
+			assert.ok(inline.querySelector("[data-fixture-svg]"));
+			assert.equal(inline.textContent, "", "only the icon is visible in the top bar");
+			assert.equal(inline.getAttribute("aria-label"), "Fixture action");
+			assert.equal(inline.title, "Fixture action");
+			assert.equal(f.document.querySelector('[data-plugin-action="fixture/fallback"]')?.textContent, "Uses manifest icon");
+			assert.equal(f.document.querySelector('[data-testid="plugin-top-bar-actions"] > [aria-hidden="true"]')?.textContent, "Uses manifest icon",
+				"overflow measures the actual inline presentation");
+			assert.throws(() => context.placeAction({ id: "invalid", actionId: "run", location: "top-bar", sessions: ["teaching"], iconOnly: "true" as unknown as boolean }), /iconOnly must be a boolean/);
 			await f.click(graphButton);
 			assert.deepEqual(runs, [{ placement: "graph", surface: "graph" }]);
 			assert.equal(graphButton.disabled, true);
+			assert.equal(inline.disabled, true);
+			assert.equal(inline.getAttribute("aria-busy"), "true");
 			assert.equal(grid().querySelectorAll("button[disabled]").length, 10, "same action busy across every placement");
 			await f.click(graphButton); assert.equal(runs.length, 1);
 			await act(async () => { release(); });
@@ -118,7 +245,11 @@ describe("explicit plugin chrome", () => {
 			assert.ok(trigger, "overflow trigger survives when the title consumes the available width");
 			await f.click(trigger);
 			assert.ok(f.document.querySelector('[data-testid="plugin-top-bar-menu"] [role="menu"][aria-label="More plugin actions"]'));
-			assert.equal(f.document.querySelector('[data-testid="plugin-top-bar-menu"] [data-plugin-action="fixture/top"]')?.getAttribute("role"), "menuitem");
+			const overflow = f.document.querySelector('[data-testid="plugin-top-bar-menu"] [data-plugin-action="fixture/top"]')!;
+			assert.equal(overflow.getAttribute("role"), "menuitem");
+			assert.equal(overflow.textContent, "Fixture action", "the More menu still shows the action name");
+			assert.ok(overflow.querySelector("[data-fixture-svg]"));
+			assert.ok(await waitForPluginIcon(() => f.document.querySelector('[data-testid="plugin-top-bar-menu"] [data-plugin-action="fixture/fallback"] .lucide-layers')));
 			await f.click(f.document.querySelector<HTMLButtonElement>('[data-testid="plugin-top-bar-menu"] button')!);
 			assert.deepEqual(runs[1], session);
 			assert.equal(f.document.querySelector('[data-testid="plugin-top-bar-menu"]'), null);
