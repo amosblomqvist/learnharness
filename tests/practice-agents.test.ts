@@ -418,6 +418,18 @@ describe("practice prompt composition (own directory + the formatting appendix)"
 		assert.ok(prompt.indexOf("# The practice session") < prompt.indexOf("## Formatting"), "formatting rides as the appendix");
 	});
 
+	it("shared formatting uses judgment over forced structure, and teacher applies the method proportionally with a prediction-miss bridge", () => {
+		for (const agent of ["practice", "prober", "teacher"] as const) {
+			const instructions = composeInstructions(agent);
+			assert.match(instructions, /never forcing structure out of habit and never skipping one when it clarifies/);
+			assert.doesNotMatch(instructions, /default is a structured document|when in doubt, structure it/i);
+		}
+		const teacher = composeInstructions("teacher");
+		assert.match(teacher, /Apply them proportionally at every scale/);
+		assert.doesNotMatch(teacher, /from a one-liner to a deep dive/);
+		assert.match(teacher, /When a miss reveals no method, walk through the intermediate steps before posing a fresh check/);
+	});
+
 	it("base precedes doctrine (00- sorts before 10-)", () => {
 		const prompt = composeInstructions("practice");
 		assert.ok(prompt.indexOf("The agent") < prompt.indexOf("# The practice session"));
