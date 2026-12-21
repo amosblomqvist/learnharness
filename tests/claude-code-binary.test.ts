@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { resolveClaudeBinary } from "../src/agent/claude-code/binary.ts";
+import { resolveClaudeBinaries, resolveClaudeBinary } from "../src/agent/claude-code/binary.ts";
 
 const HOME = "/home/u";
 
@@ -94,4 +94,68 @@ test("relative Windows PATH entries are fixed to an absolute discovery identity"
 
 test("returns null when every location misses", () => {
 	assert.equal(resolveWith([], { PATH: "/usr/bin:/bin" }), null);
+});
+
+test("POSIX returns all hits in order, preserving case and removing duplicates", () => {
+	const expected = ["/Tools/claude", "/tools/claude", `${HOME}/.local/bin/claude`, "/usr/local/bin/claude"];
+	assert.deepEqual(resolveClaudeBinaries({
+		env: { PATH: `/Tools:/tools:/Tools:${HOME}/.local/bin` },
+		platform: "linux", homeDir: HOME, isExecutable: (p) => expected.includes(p),
+	}), expected);
+});
+
+test("Windows Path fallback deduplicates case-insensitively and preserves precedence", () => {
+	const homeDir = "C:\\Users\\u";
+	const expected = [
+		"C:\\Tools\\claude.exe",
+		`${homeDir}\\.local\\bin\\claude.exe`,
+		`${homeDir}\\.claude\\local\\claude.exe`,
+		"D:\\Local\\Microsoft\\WinGet\\Links\\claude.exe",
+		"D:\\Scoop\\shims\\claude.exe",
+		"D:\\npm\\claude.exe",
+		"D:\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe",
+	];
+	const env = { Path: "C:\\Tools;c:\\tools", LOCALAPPDATA: "D:\\Local", SCOOP: "D:\\Scoop", npm_config_prefix: "D:\\npm" };
+	const lookup = { env, platform: "win32" as const, homeDir,
+		isExecutable: (p: string) => expected.some((hit) => hit.toLowerCase() === p.toLowerCase()) };
+	assert.deepEqual(resolveClaudeBinaries(lookup), expected);
+	assert.deepEqual(resolveClaudeBinaries({ ...lookup, env: { ...env, PATH: "" } }), expected.slice(1));
+});
+
+test("Windows discovers default WinGet Links and Scoop shims off PATH", () => {
+	const homeDir = "C:\\Users\\u";
+	const winGet = `${homeDir}\\AppData\\Local\\Microsoft\\WinGet\\Links\\claude.exe`;
+	const scoop = `${homeDir}\\scoop\\shims\\claude.exe`;
+	assert.equal(resolveWith([winGet, scoop], {}, "win32", homeDir), winGet);
+	assert.equal(resolveWith([scoop], {}, "win32", homeDir), scoop);
+});
+
+test("Windows install roots fall back to home when unset, empty or not fully qualified", () => {
+	const homeDir = "C:\\Users\\u";
+	const expected = [
+		`${homeDir}\\AppData\\Local\\Microsoft\\WinGet\\Links\\claude.exe`,
+		`${homeDir}\\scoop\\shims\\claude.exe`,
+	];
+	for (const root of [undefined, "", "relative", "D:relative", "\\root-relative"]) {
+		const checked: string[] = [];
+		assert.deepEqual(resolveClaudeBinaries({
+			env: { LOCALAPPDATA: root, SCOOP: root }, platform: "win32", homeDir, cwd: "D:\\server",
+			isExecutable: (candidate) => { checked.push(candidate); return expected.includes(candidate); },
+		}), expected);
+		assert.deepEqual(checked.filter((candidate) => candidate.includes("WinGet") || candidate.endsWith("\\shims\\claude.exe")), expected);
+	}
+});
+
+test("single-binary lookup stops checking directories at the first hit", () => {
+	const checked: string[] = [];
+	const binary = "/local/bin/claude";
+	assert.equal(resolveClaudeBinary({
+		env: { PATH: "/missing:/local/bin:/trailing" },
+		platform: "linux", homeDir: HOME,
+		isExecutable: (candidate) => {
+			checked.push(candidate);
+			return candidate === binary;
+		},
+	}), binary);
+	assert.deepEqual(checked, ["/missing/claude", binary]);
 });

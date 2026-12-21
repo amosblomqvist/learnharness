@@ -25,11 +25,26 @@
 - [PluginManifest](#pluginmanifest)
 - [PluginNotification](#pluginnotification)
 - [PluginPageActionContext](#pluginpageactioncontext)
+- [PluginPageWindowRegistration](#pluginpagewindowregistration)
+- [PluginRegisteredPageWindow](#pluginregisteredpagewindow)
+- [PluginRegisteredSidePanel](#pluginregisteredsidepanel)
+- [PluginSelection](#pluginselection)
+- [PluginSelectionAction](#pluginselectionaction)
+- [PluginSelectionSource](#pluginselectionsource)
 - [PluginSettingsRegistration](#pluginsettingsregistration)
+- [PluginSidePanelContext](#pluginsidepanelcontext)
+- [PluginSidePanelRegistration](#pluginsidepanelregistration)
 - [PluginToolContext](#plugintoolcontext)
 - [PluginToolRenderer](#plugintoolrenderer)
 - [PluginToolRenderProps](#plugintoolrenderprops)
 - [PluginTools](#plugintools)
+- [PluginTopBarItem](#plugintopbaritem)
+- [PluginTopBarMountContext](#plugintopbarmountcontext)
+- [PluginTranscriptEntry](#plugintranscriptentry)
+- [PluginTranscriptEntryAction](#plugintranscriptentryaction)
+- [PluginTranscriptEntryActionContext](#plugintranscriptentryactioncontext)
+- [PluginTranscriptEntryActionRegistration](#plugintranscriptentryactionregistration)
+- [PluginTranscriptEntryButton](#plugintranscriptentrybutton)
 - [PluginView](#pluginview)
 
 ## PluginAction
@@ -72,7 +87,7 @@ name: string;
 
 ### PluginAction icon
 
-Trusted plugin SVG markup. The host still renders the surrounding button.
+Trusted plugin SVG markup. If absent, the host uses the manifest icon or Puzzle.
 
 ```ts
 icon?: string;
@@ -180,6 +195,7 @@ export type PluginActionPlacement = {
     location: "top-bar";
     sessions?: ("teaching" | "practice")[];
     views?: string[];
+    iconOnly?: boolean;
 };
 ```
 
@@ -190,6 +206,7 @@ export type PluginActionPlacement = {
 - [location](#pluginactionplacement-location) — 2 signatures/variants
 - [sessions](#pluginactionplacement-sessions)
 - [views](#pluginactionplacement-views)
+- [iconOnly](#pluginactionplacement-icononly)
 
 ### PluginActionPlacement id
 
@@ -231,6 +248,14 @@ sessions?: ("teaching" | "practice")[];
 
 ```ts
 views?: string[];
+```
+
+### PluginActionPlacement iconOnly
+
+Hide the inline label only. The accessible name, tooltip and More menu still use the action name. Older hosts ignore this flag.
+
+```ts
+iconOnly?: boolean;
 ```
 
 ## PluginAgentKind
@@ -665,9 +690,14 @@ export interface PluginFrontendContext {
     readonly signal: AbortSignal;
     cleanup(dispose: PluginCleanup): void;
     registerView(view: PluginView): () => void;
+    registerSidePanel(panel: PluginRegisteredSidePanel): PluginSidePanelRegistration;
+    registerPageWindow(window: PluginRegisteredPageWindow): PluginPageWindowRegistration;
     registerAction(action: PluginAction): () => void;
     placeAction(placement: PluginActionPlacement): () => void;
+    registerTopBarItem(item: PluginTopBarItem): () => void;
     refreshActions(): void;
+    registerSelectionAction(action: PluginSelectionAction): () => void;
+    registerTranscriptEntryAction(action: PluginTranscriptEntryAction): PluginTranscriptEntryActionRegistration;
     registerSubmissionInterceptor(definition: PluginSubmissionInterceptor): () => void;
     refreshSubmissions(): void;
     registerSettings(mount: PluginView["mount"]): () => void;
@@ -701,7 +731,7 @@ export interface PluginFrontendContext {
 }
 ```
 
-**Related types:** [PluginAction](plugins.md#pluginaction), [PluginActionPlacement](plugins.md#pluginactionplacement), [PluginCleanup](plugins.md#plugincleanup), [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer), [PluginManifest](plugins.md#pluginmanifest), [PluginNotification](plugins.md#pluginnotification), [PluginProblemRenderer](plugin-problems.md#pluginproblemrenderer), [PluginQuestionRenderer](plugin-questions.md#pluginquestionrenderer), [PluginSettingsRegistration](plugins.md#pluginsettingsregistration), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSubmissionInterceptor](plugin-submissions.md#pluginsubmissioninterceptor), [PluginToolRenderer](plugins.md#plugintoolrenderer), [PluginUi](plugin-ui.md#pluginui), [PluginView](plugins.md#pluginview), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [ServerEvent](events.md#serverevent).
+**Related types:** [PluginAction](plugins.md#pluginaction), [PluginActionPlacement](plugins.md#pluginactionplacement), [PluginCleanup](plugins.md#plugincleanup), [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer), [PluginManifest](plugins.md#pluginmanifest), [PluginNotification](plugins.md#pluginnotification), [PluginPageWindowRegistration](plugins.md#pluginpagewindowregistration), [PluginProblemRenderer](plugin-problems.md#pluginproblemrenderer), [PluginQuestionRenderer](plugin-questions.md#pluginquestionrenderer), [PluginRegisteredPageWindow](plugins.md#pluginregisteredpagewindow), [PluginRegisteredSidePanel](plugins.md#pluginregisteredsidepanel), [PluginSelectionAction](plugins.md#pluginselectionaction), [PluginSettingsRegistration](plugins.md#pluginsettingsregistration), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSidePanelRegistration](plugins.md#pluginsidepanelregistration), [PluginSubmissionInterceptor](plugin-submissions.md#pluginsubmissioninterceptor), [PluginToolRenderer](plugins.md#plugintoolrenderer), [PluginTopBarItem](plugins.md#plugintopbaritem), [PluginTranscriptEntryAction](plugins.md#plugintranscriptentryaction), [PluginTranscriptEntryActionRegistration](plugins.md#plugintranscriptentryactionregistration), [PluginUi](plugin-ui.md#pluginui), [PluginView](plugins.md#pluginview), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [ServerEvent](events.md#serverevent).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -709,9 +739,14 @@ export interface PluginFrontendContext {
 - [signal](#pluginfrontendcontext-signal)
 - [cleanup](#pluginfrontendcontext-cleanup)
 - [registerView](#pluginfrontendcontext-registerview)
+- [registerSidePanel](#pluginfrontendcontext-registersidepanel)
+- [registerPageWindow](#pluginfrontendcontext-registerpagewindow)
 - [registerAction](#pluginfrontendcontext-registeraction)
 - [placeAction](#pluginfrontendcontext-placeaction)
+- [registerTopBarItem](#pluginfrontendcontext-registertopbaritem)
 - [refreshActions](#pluginfrontendcontext-refreshactions)
+- [registerSelectionAction](#pluginfrontendcontext-registerselectionaction)
+- [registerTranscriptEntryAction](#pluginfrontendcontext-registertranscriptentryaction)
 - [registerSubmissionInterceptor](#pluginfrontendcontext-registersubmissioninterceptor)
 - [refreshSubmissions](#pluginfrontendcontext-refreshsubmissions)
 - [registerSettings](#pluginfrontendcontext-registersettings) — 3 signatures/variants
@@ -778,6 +813,38 @@ registerView(view: PluginView): () => void;
 
 **Returns:** `() => void`.
 
+### PluginFrontendContext registerSidePanel
+
+Activation-owned restorable companion. Registration alone never opens it.
+Invalid/duplicate IDs throw. Explicit open remembers layout, not content;
+ordinary ad hoc ui.openSidePanel calls remain ephemeral.
+
+```ts
+registerSidePanel(panel: PluginRegisteredSidePanel): PluginSidePanelRegistration;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `panel` | `PluginRegisteredSidePanel` |
+
+**Returns:** `PluginSidePanelRegistration`.
+
+### PluginFrontendContext registerPageWindow
+
+Register an activation-owned page window. Registration alone never
+opens anything. Layout, not content, is remembered; a cover only returns
+if pinned. Ad hoc surfaces and floating windows remain live-only.
+
+```ts
+registerPageWindow(window: PluginRegisteredPageWindow): PluginPageWindowRegistration;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `window` | `PluginRegisteredPageWindow` |
+
+**Returns:** `PluginPageWindowRegistration`.
+
 ### PluginFrontendContext registerAction
 
 Register an invokable action and optional shortcut, but no button placement.
@@ -809,15 +876,62 @@ placeAction(placement: PluginActionPlacement): () => void;
 
 **Returns:** `() => void`.
 
+### PluginFrontendContext registerTopBarItem
+
+Place a compact custom mount on explicit top bars. Host owns the slot and
+overflow. Duplicate/invalid registrations throw; return unregister.
+
+```ts
+registerTopBarItem(item: PluginTopBarItem): () => void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `item` | `PluginTopBarItem` |
+
+**Returns:** `() => void`.
+
 ### PluginFrontendContext refreshActions
 
-Explicitly notify the host when dynamic action enabled state changes.
+Explicitly notify the host when dynamic action or selection-action
+availability changes.
 
 ```ts
 refreshActions(): void;
 ```
 
 **Returns:** `void`.
+
+### PluginFrontendContext registerSelectionAction
+
+Add a selection-toolbar button for persisted tutor text in native teaching
+and practice transcripts. Registration is explicit placement here.
+Invalid/duplicate definitions throw; returns unregister.
+
+```ts
+registerSelectionAction(action: PluginSelectionAction): () => void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `action` | `PluginSelectionAction` |
+
+**Returns:** `() => void`.
+
+### PluginFrontendContext registerTranscriptEntryAction
+
+Contribute fixed-width, host-rendered buttons to main session transcript
+entries chosen by this plugin. Invalid or duplicate definitions throw.
+
+```ts
+registerTranscriptEntryAction(action: PluginTranscriptEntryAction): PluginTranscriptEntryActionRegistration;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `action` | `PluginTranscriptEntryAction` |
+
+**Returns:** `PluginTranscriptEntryActionRegistration`.
 
 ### PluginFrontendContext registerSubmissionInterceptor
 
@@ -1605,6 +1719,7 @@ export interface PluginManifest {
     minAppVersion: string;
     description?: string;
     author?: string;
+    icon?: string;
     main?: string;
     backend?: string;
     styles?: string;
@@ -1620,6 +1735,7 @@ export interface PluginManifest {
 - [minAppVersion](#pluginmanifest-minappversion)
 - [description](#pluginmanifest-description)
 - [author](#pluginmanifest-author)
+- [icon](#pluginmanifest-icon)
 - [main](#pluginmanifest-main)
 - [backend](#pluginmanifest-backend)
 - [styles](#pluginmanifest-styles)
@@ -1664,6 +1780,14 @@ description?: string;
 
 ```ts
 author?: string;
+```
+
+### PluginManifest icon
+
+Optional Lucide kebab-case name; missing or unsupported names display Puzzle.
+
+```ts
+icon?: string;
 ```
 
 ### PluginManifest main
@@ -1816,6 +1940,456 @@ viewId: string;
 pathname: string;
 ```
 
+## PluginPageWindowRegistration
+
+Public SDK type, exported as `PluginPageWindowRegistration`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginPageWindowRegistration {
+    open(target?: import("./plugin-ui.ts").PluginSurfaceTarget): {
+        dispose(): void;
+    };
+    close(target?: import("./plugin-ui.ts").PluginSurfaceTarget): void;
+    dispose(): void;
+}
+```
+
+**Related types:** [PluginSurfaceTarget](plugin-ui.md#pluginsurfacetarget).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [open](#pluginpagewindowregistration-open)
+- [open.dispose](#pluginpagewindowregistration-opendispose)
+- [close](#pluginpagewindowregistration-close)
+- [dispose](#pluginpagewindowregistration-dispose)
+
+### PluginPageWindowRegistration open
+
+Open once per registration and live page. An explicit open selects the
+tab of a pinned opening, including a restored pin, and requests that the
+right panel show, subject to narrow-width suppression. Omit the target
+to capture the current page synchronously. An expired explicit target
+throws. The handle closes and forgets this opening only.
+
+```ts
+open(target?: import("./plugin-ui.ts").PluginSurfaceTarget): {
+    dispose(): void;
+};
+```
+
+| Parameter | Type |
+| --- | --- |
+| `target?` | `import("./plugin-ui.ts").PluginSurfaceTarget` |
+
+**Returns:** `{         dispose(): void;     }`.
+
+### PluginPageWindowRegistration open.dispose
+
+```ts
+dispose(): void;
+```
+
+**Returns:** `void`.
+
+### PluginPageWindowRegistration close
+
+Close and forget this registration's opening on the live page without
+selecting or revealing its tab. No opening on that page is a no-op.
+Omit the target to capture the current page; an expired explicit target throws.
+
+```ts
+close(target?: import("./plugin-ui.ts").PluginSurfaceTarget): void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `target?` | `import("./plugin-ui.ts").PluginSurfaceTarget` |
+
+**Returns:** `void`.
+
+### PluginPageWindowRegistration dispose
+
+Unregister, abort live mounts and forget this window on all pages.
+
+```ts
+dispose(): void;
+```
+
+**Returns:** `void`.
+
+## PluginRegisteredPageWindow
+
+Public SDK type, exported as `PluginRegisteredPageWindow`. Import with `import type`; the SDK has no runtime exports.
+
+Register a page-owned window factory, not a separate desktop window.
+
+```ts
+export interface PluginRegisteredPageWindow {
+    id: string;
+    title: string;
+    presentation?: "floating" | "surface";
+    background?: "dimmed" | "opaque";
+    dockable?: boolean;
+    mount(container: HTMLElement, context: PluginSidePanelContext): void | PluginCleanup | Promise<void | PluginCleanup>;
+}
+```
+
+**Related types:** [PluginCleanup](plugins.md#plugincleanup), [PluginSidePanelContext](plugins.md#pluginsidepanelcontext).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [id](#pluginregisteredpagewindow-id)
+- [title](#pluginregisteredpagewindow-title)
+- [presentation](#pluginregisteredpagewindow-presentation)
+- [background](#pluginregisteredpagewindow-background)
+- [dockable](#pluginregisteredpagewindow-dockable)
+- [mount](#pluginregisteredpagewindow-mount)
+
+### PluginRegisteredPageWindow id
+
+Stable, plugin-local ID. Never encode drafts or content.
+
+```ts
+id: string;
+```
+
+### PluginRegisteredPageWindow title
+
+```ts
+title: string;
+```
+
+### PluginRegisteredPageWindow presentation
+
+Presentation before Pin and after Unpin. Defaults to floating.
+
+```ts
+presentation?: "floating" | "surface";
+```
+
+### PluginRegisteredPageWindow background
+
+Cover background before Pin and after Unpin when presentation is surface.
+Defaults to dimmed. Does not affect floating windows or pinned tabs.
+
+```ts
+background?: "dimmed" | "opaque";
+```
+
+### PluginRegisteredPageWindow dockable
+
+Offer host Pin in pages with an exact right panel. Off by default.
+
+```ts
+dockable?: boolean;
+```
+
+### PluginRegisteredPageWindow mount
+
+Fresh content and signal on each page entry. Pin and Unpin keep this
+same live mount. Return cleanup and scope child UI to context.signal.
+
+```ts
+mount(container: HTMLElement, context: PluginSidePanelContext): void | PluginCleanup | Promise<void | PluginCleanup>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `container` | `HTMLElement` |
+| `context` | `PluginSidePanelContext` |
+
+**Returns:** `void \| PluginCleanup \| Promise<void \| PluginCleanup>`.
+
+## PluginRegisteredSidePanel
+
+Public SDK type, exported as `PluginRegisteredSidePanel`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginRegisteredSidePanel {
+    id: string;
+    title: string;
+    mount(container: HTMLElement, context: PluginSidePanelContext): void | PluginCleanup | Promise<void | PluginCleanup>;
+}
+```
+
+**Related types:** [PluginCleanup](plugins.md#plugincleanup), [PluginSidePanelContext](plugins.md#pluginsidepanelcontext).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [id](#pluginregisteredsidepanel-id)
+- [title](#pluginregisteredsidepanel-title)
+- [mount](#pluginregisteredsidepanel-mount)
+
+### PluginRegisteredSidePanel id
+
+Stable, plugin-local ID. One opening per exact view; never encode drafts or content.
+
+```ts
+id: string;
+```
+
+### PluginRegisteredSidePanel title
+
+```ts
+title: string;
+```
+
+### PluginRegisteredSidePanel mount
+
+Fresh mount on view entry/restoration; never reuse departed DOM or callbacks.
+Return cleanup, and scope child UI/work to the supplied mount signal.
+
+```ts
+mount(container: HTMLElement, context: PluginSidePanelContext): void | PluginCleanup | Promise<void | PluginCleanup>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `container` | `HTMLElement` |
+| `context` | `PluginSidePanelContext` |
+
+**Returns:** `void \| PluginCleanup \| Promise<void \| PluginCleanup>`.
+
+## PluginSelection
+
+Public SDK type, exported as `PluginSelection`. Import with `import type`; the SDK has no runtime exports.
+
+Detached tutor-text selection. No live DOM or browser range is exposed.
+
+```ts
+export interface PluginSelection {
+    readonly markdown?: string;
+    readonly text: string;
+    readonly source: PluginSelectionSource;
+    readonly selector: Readonly<{
+        start: number;
+        end: number;
+        prefix: string;
+        suffix: string;
+    }>;
+    readonly sessionId: string;
+    readonly kind: "teaching" | "practice";
+    readonly surfaceTarget: import("./plugin-ui.ts").PluginSurfaceTarget;
+    readonly signal: AbortSignal;
+}
+```
+
+**Related types:** [PluginSelectionSource](plugins.md#pluginselectionsource), [PluginSurfaceTarget](plugin-ui.md#pluginsurfacetarget).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [markdown](#pluginselection-markdown)
+- [text](#pluginselection-text)
+- [source](#pluginselection-source)
+- [selector](#pluginselection-selector)
+- [sessionId](#pluginselection-sessionid)
+- [kind](#pluginselection-kind)
+- [surfaceTarget](#pluginselection-surfacetarget)
+- [signal](#pluginselection-signal)
+
+### PluginSelection markdown
+
+The selected passage reconstructed as Markdown for an admitted run.
+Omitted from predicates and when conversion is uncertain; fall back to text.
+Atomic Markdown blocks are the same as in text. Prose links keep only labels.
+run may receive a different frozen object than the selection predicates.
+
+```ts
+readonly markdown?: string;
+```
+
+### PluginSelection text
+
+Selected text as used by Ask and Cite: rendered prose and ordinary code,
+TeX formulas, GFM tables, and full Mermaid and plugin Markdown fences.
+A selection touching part of one of those rendered blocks includes it all.
+
+```ts
+readonly text: string;
+```
+
+### PluginSelection source
+
+```ts
+readonly source: PluginSelectionSource;
+```
+
+### PluginSelection selector
+
+UTF-16 offsets into the whitespace-normalized projected message text, with
+up to 32 normalized units of context on each side.
+
+```ts
+readonly selector: Readonly<{
+    start: number;
+    end: number;
+    prefix: string;
+    suffix: string;
+}>;
+```
+
+### PluginSelection sessionId
+
+```ts
+readonly sessionId: string;
+```
+
+### PluginSelection kind
+
+```ts
+readonly kind: "teaching" | "practice";
+```
+
+### PluginSelection surfaceTarget
+
+Exact invocation page for page-owned surfaces and companion entries.
+
+```ts
+readonly surfaceTarget: import("./plugin-ui.ts").PluginSurfaceTarget;
+```
+
+### PluginSelection signal
+
+Expires on page departure, action unregister or plugin deactivation,
+not selection dismissal, action settlement or temporary page coverage.
+
+```ts
+readonly signal: AbortSignal;
+```
+
+## PluginSelectionAction
+
+Public SDK type, exported as `PluginSelectionAction`. Import with `import type`; the SDK has no runtime exports.
+
+A button alongside native Cite and Ask on selected tutor text.
+
+```ts
+export interface PluginSelectionAction {
+    id: string;
+    name: string;
+    ariaLabel?: string;
+    icon?: string;
+    visible?: (selection: PluginSelection) => boolean;
+    disabledLabel?: (selection: PluginSelection) => string | null;
+    run(selection: PluginSelection): void | Promise<void>;
+}
+```
+
+**Related types:** [PluginSelection](plugins.md#pluginselection).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [id](#pluginselectionaction-id)
+- [name](#pluginselectionaction-name)
+- [ariaLabel](#pluginselectionaction-arialabel)
+- [icon](#pluginselectionaction-icon)
+- [visible](#pluginselectionaction-visible)
+- [disabledLabel](#pluginselectionaction-disabledlabel)
+- [run](#pluginselectionaction-run)
+
+### PluginSelectionAction id
+
+```ts
+id: string;
+```
+
+### PluginSelectionAction name
+
+```ts
+name: string;
+```
+
+### PluginSelectionAction ariaLabel
+
+Defaults to name.
+
+```ts
+ariaLabel?: string;
+```
+
+### PluginSelectionAction icon
+
+Trusted plugin SVG markup. If absent, the host uses the manifest icon or Puzzle.
+
+```ts
+icon?: string;
+```
+
+### PluginSelectionAction visible
+
+Pure synchronous availability predicate; defaults to true.
+
+```ts
+visible?: (selection: PluginSelection) => boolean;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `selection` | `PluginSelection` |
+
+**Returns:** `boolean`.
+
+### PluginSelectionAction disabledLabel
+
+Pure synchronous predicate; a nonblank reason replaces the label and
+disables the button. A null or blank result leaves it enabled.
+
+```ts
+disabledLabel?: (selection: PluginSelection) => string | null;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `selection` | `PluginSelection` |
+
+**Returns:** `string \| null`.
+
+### PluginSelectionAction run
+
+Admission rechecks the live selection and page. An accepted invocation
+dismisses the toolbar immediately and stays single-flight until settled.
+Thrown or rejected errors are reported by the host.
+
+```ts
+run(selection: PluginSelection): void | Promise<void>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `selection` | `PluginSelection` |
+
+**Returns:** `void \| Promise<void>`.
+
+## PluginSelectionSource
+
+Public SDK type, exported as `PluginSelectionSource`. Import with `import type`; the SDK has no runtime exports.
+
+Source of a selection in a native session transcript.
+
+```ts
+export type PluginSelectionSource = {
+    readonly kind: "message";
+    readonly messageId: string;
+};
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [kind](#pluginselectionsource-kind)
+- [messageId](#pluginselectionsource-messageid)
+
+### PluginSelectionSource kind
+
+```ts
+readonly kind: "message";
+```
+
+### PluginSelectionSource messageId
+
+```ts
+readonly messageId: string;
+```
+
 ## PluginSettingsRegistration
 
 Public SDK type, exported as `PluginSettingsRegistration`. Import with `import type`; the SDK has no runtime exports.
@@ -1825,6 +2399,122 @@ export type PluginSettingsRegistration = PluginView["mount"] | import("./plugin-
 ```
 
 **Related types:** [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginView](plugins.md#pluginview).
+
+## PluginSidePanelContext
+
+Public SDK type, exported as `PluginSidePanelContext`. Import with `import type`; the SDK has no runtime exports.
+
+Fresh view identity and mount lifetime for a registered companion. Session
+snapshots are detached at mount; do not retain the target after its expiry.
+
+```ts
+export type PluginSidePanelContext = (Extract<PluginPageActionContext, {
+    surface: "session" | "plugin-view";
+}> | {
+    surface: "home";
+} | {
+    surface: "draft";
+    kind: "teaching" | "practice";
+}) & {
+    readonly surfaceTarget: import("./plugin-ui.ts").PluginSurfaceTarget;
+    readonly signal: AbortSignal;
+};
+```
+
+**Related types:** [PluginPageActionContext](plugins.md#pluginpageactioncontext), [PluginSurfaceTarget](plugin-ui.md#pluginsurfacetarget).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [surface](#pluginsidepanelcontext-surface) — 2 signatures/variants
+- [kind](#pluginsidepanelcontext-kind)
+- [surfaceTarget](#pluginsidepanelcontext-surfacetarget)
+- [signal](#pluginsidepanelcontext-signal)
+
+### PluginSidePanelContext surface
+
+```ts
+surface: "home";
+```
+
+```ts
+surface: "draft";
+```
+
+### PluginSidePanelContext kind
+
+```ts
+kind: "teaching" | "practice";
+```
+
+### PluginSidePanelContext surfaceTarget
+
+```ts
+readonly surfaceTarget: import("./plugin-ui.ts").PluginSurfaceTarget;
+```
+
+### PluginSidePanelContext signal
+
+```ts
+readonly signal: AbortSignal;
+```
+
+## PluginSidePanelRegistration
+
+Public SDK type, exported as `PluginSidePanelRegistration`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginSidePanelRegistration {
+    open(target?: import("./plugin-ui.ts").PluginSurfaceTarget): {
+        dispose(): void;
+    };
+    dispose(): void;
+}
+```
+
+**Related types:** [PluginSurfaceTarget](plugin-ui.md#pluginsurfacetarget).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [open](#pluginsidepanelregistration-open)
+- [open.dispose](#pluginsidepanelregistration-opendispose)
+- [dispose](#pluginsidepanelregistration-dispose)
+
+### PluginSidePanelRegistration open
+
+Remember an opening in the exact live view, selecting it if already open.
+Without a target, capture the current view synchronously at this call.
+An expired explicit target throws. The returned handle closes/forgets
+only this opening; old or expired handles cannot affect later openings.
+
+```ts
+open(target?: import("./plugin-ui.ts").PluginSurfaceTarget): {
+    dispose(): void;
+};
+```
+
+| Parameter | Type |
+| --- | --- |
+| `target?` | `import("./plugin-ui.ts").PluginSurfaceTarget` |
+
+**Returns:** `{         dispose(): void;     }`.
+
+### PluginSidePanelRegistration open.dispose
+
+```ts
+dispose(): void;
+```
+
+**Returns:** `void`.
+
+### PluginSidePanelRegistration dispose
+
+Unregister, abort mounts and forget this panel's saved openings.
+
+```ts
+dispose(): void;
+```
+
+**Returns:** `void`.
 
 ## PluginToolContext
 
@@ -2038,6 +2728,387 @@ create(context: PluginToolContext): AgentTool<any>[];
 | `context` | `PluginToolContext` |
 
 **Returns:** `AgentTool<any>[]`.
+
+## PluginTopBarItem
+
+Public SDK type, exported as `PluginTopBarItem`. Import with `import type`; the SDK has no runtime exports.
+
+An explicitly placed compact top-bar control, not a registered action.
+
+```ts
+export interface PluginTopBarItem {
+    id: string;
+    label: string;
+    sessions?: ("teaching" | "practice")[];
+    views?: string[];
+    width: number;
+    mount(container: HTMLElement, context: PluginTopBarMountContext): void | PluginCleanup | Promise<void | PluginCleanup>;
+}
+```
+
+**Related types:** [PluginCleanup](plugins.md#plugincleanup), [PluginTopBarMountContext](plugins.md#plugintopbarmountcontext).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [id](#plugintopbaritem-id)
+- [label](#plugintopbaritem-label)
+- [sessions](#plugintopbaritem-sessions)
+- [views](#plugintopbaritem-views)
+- [width](#plugintopbaritem-width)
+- [mount](#plugintopbaritem-mount)
+
+### PluginTopBarItem id
+
+```ts
+id: string;
+```
+
+### PluginTopBarItem label
+
+Accessible item name, also visible beside the control in overflow.
+
+```ts
+label: string;
+```
+
+### PluginTopBarItem sessions
+
+```ts
+sessions?: ("teaching" | "practice")[];
+```
+
+### PluginTopBarItem views
+
+IDs of this plugin's own views only. At least one target is required.
+
+```ts
+views?: string[];
+```
+
+### PluginTopBarItem width
+
+Reserved width in CSS pixels, positive and at most 192. Height is 36px.
+
+```ts
+width: number;
+```
+
+### PluginTopBarItem mount
+
+Mount into the host-bounded slot; return optional sync/async cleanup.
+The same control can mount in the bar or in More, but never both.
+
+```ts
+mount(container: HTMLElement, context: PluginTopBarMountContext): void | PluginCleanup | Promise<void | PluginCleanup>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `container` | `HTMLElement` |
+| `context` | `PluginTopBarMountContext` |
+
+**Returns:** `void \| PluginCleanup \| Promise<void \| PluginCleanup>`.
+
+## PluginTopBarMountContext
+
+Public SDK type, exported as `PluginTopBarMountContext`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginTopBarMountContext {
+    readonly signal: AbortSignal;
+    readonly surfaceTarget: import("./plugin-ui.ts").PluginSurfaceTarget;
+    readContext(): Extract<PluginActionContext, {
+        placement: "top-bar";
+    }> | undefined;
+}
+```
+
+**Related types:** [PluginActionContext](plugins.md#pluginactioncontext), [PluginSurfaceTarget](plugin-ui.md#pluginsurfacetarget).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [signal](#plugintopbarmountcontext-signal)
+- [surfaceTarget](#plugintopbarmountcontext-surfacetarget)
+- [readContext](#plugintopbarmountcontext-readcontext)
+
+### PluginTopBarMountContext signal
+
+Expires on departure, unregistration, disable, or placement unmount.
+
+```ts
+readonly signal: AbortSignal;
+```
+
+### PluginTopBarMountContext surfaceTarget
+
+The exact page instance containing this mount.
+
+```ts
+readonly surfaceTarget: import("./plugin-ui.ts").PluginSurfaceTarget;
+```
+
+### PluginTopBarMountContext readContext
+
+Capture current context from this page, or undefined after expiry. Session
+snapshots are detached at read time, not captured when the item mounts.
+
+```ts
+readContext(): Extract<PluginActionContext, {
+    placement: "top-bar";
+}> | undefined;
+```
+
+**Returns:** `Extract<PluginActionContext, {         placement: "top-bar";     }> \| undefined`.
+
+## PluginTranscriptEntry
+
+Public SDK type, exported as `PluginTranscriptEntry`. Import with `import type`; the SDK has no runtime exports.
+
+A learner-facing entry in the main session transcript, not a native message or DOM row.
+
+```ts
+export interface PluginTranscriptEntry {
+    readonly id: string;
+    readonly sessionId: string;
+    readonly kind: "message" | "thinking" | "question" | "problem" | "plan" | "artifact" | "tool" | "notice" | "other";
+    readonly author?: "tutor" | "learner";
+    readonly streaming: boolean;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [id](#plugintranscriptentry-id)
+- [sessionId](#plugintranscriptentry-sessionid)
+- [kind](#plugintranscriptentry-kind)
+- [author](#plugintranscriptentry-author)
+- [streaming](#plugintranscriptentry-streaming)
+
+### PluginTranscriptEntry id
+
+Opaque entry identity scoped to the session. A provisional entry can be
+replaced on reconciliation; an ID alone never identifies a live view.
+
+```ts
+readonly id: string;
+```
+
+### PluginTranscriptEntry sessionId
+
+```ts
+readonly sessionId: string;
+```
+
+### PluginTranscriptEntry kind
+
+```ts
+readonly kind: "message" | "thinking" | "question" | "problem" | "plan" | "artifact" | "tool" | "notice" | "other";
+```
+
+### PluginTranscriptEntry author
+
+```ts
+readonly author?: "tutor" | "learner";
+```
+
+### PluginTranscriptEntry streaming
+
+```ts
+readonly streaming: boolean;
+```
+
+## PluginTranscriptEntryAction
+
+Public SDK type, exported as `PluginTranscriptEntryAction`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginTranscriptEntryAction {
+    id: string;
+    button(entry: PluginTranscriptEntry): PluginTranscriptEntryButton | null;
+    run(context: PluginTranscriptEntryActionContext): void | Promise<void>;
+}
+```
+
+**Related types:** [PluginTranscriptEntry](plugins.md#plugintranscriptentry), [PluginTranscriptEntryActionContext](plugins.md#plugintranscriptentryactioncontext), [PluginTranscriptEntryButton](plugins.md#plugintranscriptentrybutton).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [id](#plugintranscriptentryaction-id)
+- [button](#plugintranscriptentryaction-button)
+- [run](#plugintranscriptentryaction-run)
+
+### PluginTranscriptEntryAction id
+
+Route-safe ID, unique among this plugin's transcript entry actions.
+
+```ts
+id: string;
+```
+
+### PluginTranscriptEntryAction button
+
+Pure synchronous presentation for this entry, or null for no button.
+It receives only entry metadata. The host checks it again before each run.
+
+```ts
+button(entry: PluginTranscriptEntry): PluginTranscriptEntryButton | null;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `entry` | `PluginTranscriptEntry` |
+
+**Returns:** `PluginTranscriptEntryButton \| null`.
+
+### PluginTranscriptEntryAction run
+
+Runs only for an available entry button in its original page. One run per
+entry and page at a time; the host reports thrown and rejected errors.
+
+```ts
+run(context: PluginTranscriptEntryActionContext): void | Promise<void>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `context` | `PluginTranscriptEntryActionContext` |
+
+**Returns:** `void \| Promise<void>`.
+
+## PluginTranscriptEntryActionContext
+
+Public SDK type, exported as `PluginTranscriptEntryActionContext`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginTranscriptEntryActionContext {
+    readonly entry: PluginTranscriptEntry;
+    readonly text?: string;
+    readonly surfaceTarget: import("./plugin-ui.ts").PluginSurfaceTarget;
+    readonly signal: AbortSignal;
+}
+```
+
+**Related types:** [PluginSurfaceTarget](plugin-ui.md#pluginsurfacetarget), [PluginTranscriptEntry](plugins.md#plugintranscriptentry).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [entry](#plugintranscriptentryactioncontext-entry)
+- [text](#plugintranscriptentryactioncontext-text)
+- [surfaceTarget](#plugintranscriptentryactioncontext-surfacetarget)
+- [signal](#plugintranscriptentryactioncontext-signal)
+
+### PluginTranscriptEntryActionContext entry
+
+Fresh detached entry metadata at admission, unchanged across awaits.
+
+```ts
+readonly entry: PluginTranscriptEntry;
+```
+
+### PluginTranscriptEntryActionContext text
+
+Displayed text when available for this entry. No raw payload or hidden content.
+
+```ts
+readonly text?: string;
+```
+
+### PluginTranscriptEntryActionContext surfaceTarget
+
+Exact session page for page-owned surfaces and companion entries.
+
+```ts
+readonly surfaceTarget: import("./plugin-ui.ts").PluginSurfaceTarget;
+```
+
+### PluginTranscriptEntryActionContext signal
+
+Expires on entry removal, page departure, disposal or plugin deactivation;
+not on overflow dismissal or run settlement.
+
+```ts
+readonly signal: AbortSignal;
+```
+
+## PluginTranscriptEntryActionRegistration
+
+Public SDK type, exported as `PluginTranscriptEntryActionRegistration`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginTranscriptEntryActionRegistration {
+    refresh(entryId?: string): void;
+    dispose(): void;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [refresh](#plugintranscriptentryactionregistration-refresh)
+- [dispose](#plugintranscriptentryactionregistration-dispose)
+
+### PluginTranscriptEntryActionRegistration refresh
+
+Re-evaluate this action's buttons, optionally for only the given entry ID.
+
+```ts
+refresh(entryId?: string): void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `entryId?` | `string` |
+
+**Returns:** `void`.
+
+### PluginTranscriptEntryActionRegistration dispose
+
+Idempotently remove this registration and expire its invocation signals.
+
+```ts
+dispose(): void;
+```
+
+**Returns:** `void`.
+
+## PluginTranscriptEntryButton
+
+Public SDK type, exported as `PluginTranscriptEntryButton`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginTranscriptEntryButton {
+    readonly label: string;
+    readonly icon?: string;
+    readonly disabled?: boolean;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [label](#plugintranscriptentrybutton-label)
+- [icon](#plugintranscriptentrybutton-icon)
+- [disabled](#plugintranscriptentrybutton-disabled)
+
+### PluginTranscriptEntryButton label
+
+Accessible name, tooltip and overflow label. Must not be blank.
+
+```ts
+readonly label: string;
+```
+
+### PluginTranscriptEntryButton icon
+
+Host icon name, not SVG. If absent or unavailable the host uses a fallback.
+
+```ts
+readonly icon?: string;
+```
+
+### PluginTranscriptEntryButton disabled
+
+```ts
+readonly disabled?: boolean;
+```
 
 ## PluginView
 

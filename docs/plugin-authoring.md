@@ -16,6 +16,9 @@ these are separate numbers, not interchangeable compatibility guarantees.
 | Need | Read |
 | --- | --- |
 | First plugin and installation | [Quick start](#quick-start), then [package layout](#package-and-installation) |
+| Release ZIPs and automatic catalog discovery | [Get your plugin discovered](#get-your-plugin-discovered) |
+| Icons for installed plugins and actions | [Choose a plugin icon](#choose-a-plugin-icon) |
+| Data, compatibility and lifecycle conventions | [Good plugin practices](#good-plugin-practices) |
 | Every public signature, property and supporting type | [Complete API reference](plugin-api/README.md) |
 | Real projects and source reading routes | [Examples](plugin-examples.md) |
 | Teaching questions and grading | [Question contract](plugin-question-contract.md) |
@@ -56,23 +59,22 @@ npm run build
 Only build code you trust: dependency installation and build scripts execute local code.
 LearnHarness itself runs no npm commands. Builds must preserve sibling `data/`.
 
-For a new plugin, download and extract **Download authoring skill**, then give the whole
-`learnharness-plugins/` folder to your coding agent and ask it to read `SKILL.md`. Its README
-explains agent setup. The included SDK works without a LearnHarness checkout; plugin
-build tools/dependencies are installed separately.
+For a new plugin, use **Settings → Community plugins → Download authoring skill**.
+Extract the ZIP, then give the whole `learnharness-plugins/` folder to your coding agent
+and ask it to read `SKILL.md`. Its README explains agent setup. The included SDK works
+without a LearnHarness checkout; plugin build tools/dependencies are installed separately.
 
-Start with **Hello** for the smallest plugin. Then use [the example reading routes](plugin-examples.md)
-to explore **UI Showcase**, **Drawing Pad**, **Coding Questions**, **Flashcards** and
-**Rich Code Blocks**. The skill includes their actual source projects, not parallel
-example implementations. Managed Agent and Teaching Extension are focused recipes for
-capabilities the larger projects do not demonstrate as directly.
+Start with **Hello** for the smallest plugin. Then use the [example reading routes](plugin-examples.md)
+to explore the **UI Showcase** developer gallery and the shipped Core plugins, including
+**Session Notes**. The skill includes their actual source projects, not parallel example
+implementations. Managed Agent and Teaching Extension are focused recipes for capabilities
+the larger projects do not demonstrate as directly.
 
 Hello and the two focused recipes include no-build distributions that can be
 [installed directly](#install-a-prebuilt-package); their exported manifests require the
 producing app version in `bundle.json`. Official source-reference manifests remain
-unchanged. Four official projects are Core plugins with reserved IDs: read their code,
-not instructions to install unchanged Community copies. UI Showcase is a Community
-developer gallery. Model-using recipes may incur cost when explicitly run. Nothing is
+unchanged. Core plugin IDs are reserved: study the source rather than installing unchanged
+Community copies. Model-using recipes may incur cost when explicitly run. Nothing is
 installed automatically; keep the skill together and never install the entire skill as
 a plugin.
 
@@ -88,6 +90,9 @@ a plugin.
 | Custom practice problem and editor | `registerProblemType` + `registerProblemRenderer`; [problem contract](plugin-problem-contract.md) |
 | Transform learner input or attach images | `registerSubmissionInterceptor`; [session extensions](plugin-session-extension-contract.md) |
 | Cover the current page body | `ctx.ui.openSurface`; [surface contract](plugin-session-extension-contract.md#8-public-surface-contract) |
+| Remember a floating window or a cover pinned in this page | `ctx.registerPageWindow`, then `window.open()`; [page-window guide](#registered-page-windows) |
+| Add an ordinary companion that reopens when the learner returns to this view | `ctx.registerSidePanel`, then `panel.open()`; [right-panel guide](#right-panel) |
+| Show a one-off companion that should disappear when the learner leaves the page | `ctx.ui.openSidePanel`; [right-panel contract](plugin-session-extension-contract.md#9-public-right-panel-contract) |
 | Render code fences or tool results | `registerCodeBlock`, `registerToolRenderer` below |
 | Display a controlled hierarchy | `ctx.ui.mountTree`; [tree contract](plugin-tree-contract.md) |
 | Convert an uploaded PDF/text file | Frontend `ctx.documents.toMarkdown` below |
@@ -128,7 +133,7 @@ Community packages use this writable installation layout:
 
 A manifest has `apiVersion: 1`, lowercase-hyphen `id` matching the workspace folder,
 `name`, numeric `x.y.z` `version` and `minAppVersion`; optional fields are `description`,
-`author`, `main`, `backend` and `styles`. At least one of `main` or `backend` is required.
+`author`, `icon`, `main`, `backend` and `styles`. At least one of `main` or `backend` is required.
 Entry filenames name files at the root of `dist/` with their required extensions, not
 paths into source or data. Malformed/incompatible packages are reported without evaluation.
 
@@ -147,14 +152,14 @@ paths into source or data. Malformed/incompatible packages are reported without 
   development registration, legacy-layout fallback, or hot code replacement.
 
 Core and community plugins use the same APIs, but have separate code/data locations.
-The app ships Flashcards, Coding Questions, Drawing Pad and Rich Code Blocks as flat
-built packages in app `core-plugins/<id>/`, loaded directly without a user-data code
+The app ships Flashcards, Coding Questions, Drawing Pad, Rich Code Blocks and Session Notes
+as flat built packages in app `core-plugins/<id>/`, loaded directly without a user-data code
 copy. Their writable settings/records live in `<learning data>/core-plugin-data/<id>/`.
 Always use `ctx.directory` for code and `ctx.dataDirectory` for writable records; do not
 infer one from the other. Core plugins update with the app and are managed in
-**Settings → Core plugins**; all four start disabled, existing explicit choices survive
+**Settings → Core plugins**; they start disabled, existing explicit choices survive
 updates, and disabling never deletes data. Their IDs (`flashcards`, `coding-questions`,
-`drawing-pad`, `rich-code-blocks`) are reserved even if a core package is broken/missing.
+`drawing-pad`, `rich-code-blocks`, `session-notes`) are reserved even if a core package is broken/missing.
 Conflicting community folders are skipped with a diagnostic and are not modified.
 
 Repository source stays in `plugins/`. `npm run plugins:build-core` builds the selected
@@ -162,28 +167,33 @@ catalog in `core-plugins.json` and stages generated packages. UI Showcase remain
 source/developer example, not a shipped core package. This build command never installs
 or enables a package in a learning-data directory.
 
+### Choose a plugin icon
+
+LearnHarness 0.9.0 supports an optional manifest `icon` for the installed plugin. Pick
+a name from [Lucide](https://lucide.dev/icons/) and add it to `manifest.json`, for example
+`"icon": "book-open"`. Use lowercase kebab-case (ASCII letters and digits, up to 64
+characters), not SVG, an image path or a URL. Test it in the app version you target:
+missing, malformed or unsupported names fall back to **Puzzle**. You can see the icon
+in the installed list and, when enabled, the plugin's entry in the Settings sidebar.
+The app-owned Flashcards plugin uses its own Settings glyph.
+
+Ordinary and selection actions inherit the manifest icon or Puzzle unless they supply
+their own optional trusted SVG `icon` in code. That registration field is different from
+the manifest's Lucide name. Browse reads an optional icon from the listed release, not
+from the installed manifest. Automatic discovery does not copy the manifest icon into
+that release metadata. Icons do not affect package admission.
+
 ### Install a prebuilt package
 
-For catalog distribution, upload a built ZIP asset to a stable public GitHub Release.
-Use a version tag matching the manifest version (with optional `v` prefix); do not use
-GitHub-generated source archives. The archive must contain built files at its root or
-inside the exact `<plugin-id>/dist/` prefix. Only built root files and the `assets/`
-tree are installed, not package wrappers, plugin data or nested documentation. Use
-portable slash-separated paths and ordinary stored/deflated ZIP files (no links,
-encryption, ZIP64 or conflicting names). Compressed downloads are capped at 16 MiB;
-expanded entries at 48 MiB total and 16 MiB per file. No npm install or source build
-runs on the user's machine. The manifest must match the listing's ID, version,
-minimum app version and plugin API version. The website owns the community catalog;
-listing requires a verified package and does not enable the plugin or endorse its code.
-
-For manual installation, copy/extract the plugin so its built files occupy
+To install manually, copy/extract the plugin so its built files occupy
 `<plugins-directory>/<plugin-id>/dist/manifest.json` and sibling bundles/assets. The
 included no-build examples already have the `<plugin-id>/dist/` layout: copy an example's
 whole folder, refresh the list and enable it. No Node/npm setup is required for those
 examples. Do not add an extra nested `dist/<plugin-id>/` layer.
 
-When updating an existing plugin, replace only its `dist/` and preserve sibling `data/`.
-Restart LearnHarness to load updates to already-loaded code.
+When updating an existing plugin manually, replace only its `dist/` and preserve sibling
+`data/`. Restart LearnHarness to load updates to already-loaded code. To distribute a
+release for the community catalog, follow [Get your plugin discovered](#get-your-plugin-discovered).
 
 ### Develop outside the plugins directory
 
@@ -227,6 +237,163 @@ in-place build without copying. For that workflow, prefer plain `npm run build`.
 Refresh/enable a new plugin afterwards; restart LearnHarness for already-loaded code.
 The command does not automatically enable plugins or restart the app.
 
+## Get your plugin discovered
+
+LearnHarness automatically discovers candidates from public GitHub repositories with
+the [`learnharness-plugin`](https://github.com/topics/learnharness-plugin) topic. Discovery
+is not approval or a listing. Prepare a release the catalog can check without installing
+or executing your code:
+
+### 1. Set the identity and build a release
+
+- Use a public, non-archived GitHub repository for one plugin. Pick a stable, non-Core
+  manifest `id` of at most 80 characters: lowercase ASCII letters and digits, with
+  hyphens between groups (for example `my-plugin`). The repository name need not match.
+- Set `apiVersion: 1`, a nonblank `name` (up to 128 characters), `version` and
+  `minAppVersion` in the built manifest. Use plain `x.y.z` for both versions, with no
+  leading zeroes, prerelease/build suffixes, or more than eight digits per component.
+  Set `minAppVersion` to the oldest app that provides all capabilities the release needs.
+  Optional `author` (up to 128 characters) and `description` (up to 512) are useful for
+  the listing.
+- Build with the matching public SDK (for example `npm run build` in the plugin project).
+  The manifest must name at least one of a browser ES module (`main`, `.js`) or a Node
+  CommonJS module (`backend`, `.cjs`). Optional `styles` (`.css`) requires `main`. Every
+  declared entry must be a nonempty file next to `manifest.json`, not a path.
+
+### 2. Make one ZIP of the built output
+
+Put **the contents of `dist/`** at the ZIP root: `manifest.json`, the declared entries
+and any packaged assets. The other accepted layout puts those same files in an exact
+`<plugin-id>/dist/` wrapper, where `<plugin-id>` matches the manifest. Use one layout,
+not both. A manifest found only inside bare `dist/` or GitHub's generated source wrapper
+is not recognized. The installer copies every regular file at the selected package root
+and under `assets/`, even if the manifest does not reference it. Don't include stray
+root files. Bundle runtime dependencies; don't include loose `node_modules/`, source
+trees, `data/`, secrets or learner records. The app does not run npm or build anything
+at install time.
+
+- Use a single-volume, stored or deflated ZIP with regular files and directories only:
+  no symlinks, encryption, ZIP64 or duplicate/conflicting paths (including case collisions).
+  Use forward slashes and portable ASCII names: start each segment with a letter or digit,
+  use only letters, digits, dots, underscores or hyphens, and avoid trailing dots and
+  Windows device names. Limits: 128 characters per segment, 240 per path, 16 segments.
+- Limits for the whole archive: **16 MiB compressed, 48 MiB expanded total, 16 MiB per
+  expanded file, and 768 entries** (including directory entries). The UTF-8 manifest
+  is capped at **32 KiB**.
+- Name the file, for example, `my-plugin-1.2.3.zip`. The asset name must start with an
+  ASCII letter or digit, use only ASCII letters/digits, `.`, `_` or `-`, end in lowercase
+  `.zip`, and be at most 128 characters including the suffix.
+
+### 3. Preflight the exact ZIP locally
+
+1. List and test the ZIP (e.g. `unzip -l my-plugin-1.2.3.zip` and
+   `unzip -t my-plugin-1.2.3.zip`). Check the layout, sizes and names above, including
+   the absence of private or stray files. Extract it to a scratch folder and read the
+   **archived** `manifest.json`, not just the source manifest. Verify the ID, both
+   versions and API number, and check that every declared entry exists and is nonempty.
+2. In a disposable LearnHarness profile, [manually install](#install-a-prebuilt-package)
+   the extracted files without rebuilding them. With Community plugins allowed, refresh,
+   check that the plugin appears disabled, then enable it and exercise the capabilities
+   you ship on the app version you claim to support. Test restart, cleanup, and a
+   code-only update with disposable plugin data.
+3. Keep the tested ZIP for upload. The [local installer](#develop-outside-the-plugins-directory)
+   can check and install a project's built `dist/`, **not** check the release ZIP or
+   the GitHub release. The authoring skill does not include a catalog validator. A
+   local unzip/test install is a preflight, not a catalog pass.
+
+### 4. Publish the release and add the repository topic
+
+1. Tag the release commit `v1.2.3` or `1.2.3` for manifest `version: "1.2.3"`. Use one
+   spelling, not both. Publish a GitHub **Release** at that tag, not a draft, prerelease,
+   or a tag alone. Upload **exactly one ZIP asset**, the preflighted build. GitHub's
+   automatically generated **Source code** downloads do not count as uploaded assets;
+   don't upload separate platform ZIPs. Check that the release and asset are publicly
+   accessible without signing in.
+2. Add **`learnharness-plugin`** to the GitHub repository's topics (in the repo's **About**
+   settings). It's a repository topic, not a release label or a manifest field. Keep it
+   on the repo for future releases. Optionally keep a README at the tagged commit so
+   Browse can show it; use relative links to in-repo PNG/JPEG screenshots at that
+   commit, not externally hosted images. A README is not required for install.
+
+### What happens next
+
+**First-time listings.** When enabled, topic discovery runs daily and selects at most
+one eligible release per repository per run, so intermediate releases may be skipped.
+Static checks verify the exact ZIP against GitHub's asset SHA-256 and check the archive,
+manifest identity, version and built entries without building or running the plugin.
+A first listing requires maintainer approval after a limited screen of those exact
+bytes for signs of malicious behavior or a seriously broken plugin. Listing is not a
+security endorsement or a sandbox. The schedule does not guarantee a listing or its timing.
+
+**New releases for listed plugins.** When enabled, a separate hourly check can list
+an eligible newer stable release without another human screen. It checks the highest
+newer stable version, not every intermediate release. The GitHub repository and owner
+must match their previously reviewed numeric IDs, and the manifest must keep the same
+plugin ID. Listings without a reviewed identity binding are not enrolled automatically.
+The same static package checks apply, along with checks on the README from the tagged
+commit if available. A README is optional. When the hourly check is enabled, it usually
+picks up a qualifying release on the next run. That is not a deadline for appearing in
+Browse or being installed. Adding a new version keeps older compatible versions listed
+and does not require an app release.
+
+Keep the same repository and plugin ID, bump manifest `version`, and build, preflight
+and publish a new matching tag, release and ZIP.
+
+#### If automatic publication pauses
+
+Automatic publication stops if the
+reviewed baseline release's tag or ZIP is missing or changed, or if the check finds a
+changed tag or ZIP for the same version of any listed release. A missing older release
+other than the reviewed baseline does not by itself block publication. A change of
+repository or owner identity (such as a transfer) also blocks it. Changed baseline
+evidence can be accepted through a guarded replacement: a maintainer reviews the exact
+replacement tag, commit and ZIP. A changed repository or owner identity requires a
+separately reviewed identity binding. If you restore the reviewed tag to its original
+commit and restore the exact ZIP, no new review of that evidence is needed.
+
+Archiving the repo, or removing the topic from a repo discovered by topic, pauses
+automatic publication for a bound plugin while that condition lasts. Unarchiving does
+not enroll a listing that was left out of the reviewed bindings.
+
+**Installing and updating in the app.** With Restricted mode off, users can find listed plugins in
+**Settings → Community plugins → Browse**. The app offers the highest compatible listed
+release, verifies its ZIP again and leaves a new installation disabled. For an unchanged
+catalog install, **Update now** or the per-plugin, opt-in **Automatic updates** setting
+can stage a newer listed compatible release. On a subsequent permitted cold start, the
+app applies it only if that exact release is still listed and the old build and staged
+ZIP still pass verification. It preserves `data/` and enablement. Manual or locally
+modified builds are not managed by catalog updates.
+
+## Good plugin practices
+
+These are authoring recommendations, not additional catalog checks.
+
+- **Own only your data.** Keep plugin-owned persistent state under backend
+  `ctx.dataDirectory` and use `ctx.directory` for packaged code/assets. Don't reach
+  into other plugins' data, host credentials or raw session/graph files. Use
+  [read-only `ctx.learning`](#backend-and-data) for saved records and
+  [public view context](plugin-view-context.md) for what the learner is doing now.
+  Use documented host mechanisms for changes the learner authorizes, such as a
+  submission interceptor participating in native submission; don't rewrite records.
+  Persist only the learner data the feature needs, and keep it and any secrets out of
+  bundles, test fixtures and logs you share.
+- **Preserve data across code changes.** Build and replace only `dist/`; never clean
+  sibling `data/`. Version your own durable format, test migrations on copies, and
+  refuse to rewrite newer or unknown formats. Don't touch host-managed records under
+  the plugin data directory.
+- **Use public interfaces.** Use the type-only SDK and supplied contexts, not host
+  imports, private endpoints or DOM scraping. Prefer `ctx.ui` for host widgets and
+  dialogs, scope custom CSS to your mounts, and set a truthful `minAppVersion`.
+  Feature-detect optional newer APIs if you support older hosts.
+- **Respect lifetimes.** Use activation and per-mount signals for the work they own,
+  clean up listeners/timers/subscriptions/mounts, and check cancellation or staleness
+  after awaits before publishing results or writing files. Avoid side effects at
+  module import time.
+- **Make external effects intentional.** Explain network transfers and possible model
+  costs. For model calls, use the documented host APIs with an explicit available model
+  and truthful purpose, rather than borrowing host keys or silently switching providers.
+  Use disposable profiles, synthetic data and fake or loopback providers for routine tests.
+
 ## Frontend lifecycle and navigation
 
 ```js
@@ -250,10 +417,10 @@ export function activate(ctx) {
 ```
 
 Activation is once per enabled plugin **per window**. Returned cleanup and
-`ctx.cleanup(fn)` run on disable. Register views/actions/settings during activation;
-do not start side effects at module top level, because native modules remain cached.
-View/action IDs are 1–128 ASCII letters, digits, dots, underscores or hyphens, starting
-with a letter or digit. Display names are ordinary text.
+`ctx.cleanup(fn)` run on disable. Register views/actions/side panels/settings during
+activation; do not start side effects at module top level, because native modules
+remain cached. View/action/side-panel IDs are 1–128 ASCII letters, digits, dots,
+underscores or hyphens, starting with a letter or digit. Display names are ordinary text.
 
 A view mounts only the feature body. The host owns its top bar, title, placed actions,
 overflow and settings gear. `mount(container, signal)` may return cleanup asynchronously;
@@ -275,14 +442,17 @@ or graph-selection internals.
 ### Actions
 
 Register an action **before** placing it. An action has `id`, `name`, optional trusted
-SVG `icon`, optional declarative `shortcut`, optional `disabled` boolean/context predicate, and `run(context)` (sync or
+SVG `icon` (otherwise the manifest icon or Puzzle), optional declarative `shortcut`, optional `disabled` boolean/context predicate, and `run(context)` (sync or
 async). The host supplies button/tooltip, busy/repeat prevention and error reporting.
 Use `ctx.refreshActions()` when plugin state changes a dynamic predicate.
 
 Placements have independent IDs/unregister handles: `{ id, actionId, location }`.
 `sidebar` shares the core action area; `graph` uses the graph action strip. `top-bar`
 requires explicit `sessions: ["teaching", "practice"]` (either subset) and/or `views`
-(this plugin's view IDs). Registration alone creates no navigation chrome.
+(this plugin's view IDs). A `top-bar` placement may also set `iconOnly: true` to
+hide its inline text. The action name remains the tooltip and accessible name, and
+**More plugin actions** still shows the icon and name together. Older hosts ignore
+this field and show the labelled button. Registration alone creates no navigation chrome.
 
 | Context `placement` / `surface` | Additional fields |
 | --- | --- |
@@ -302,6 +472,135 @@ awaits. Reads never reveal input, flush dictation, save, process or submit. Disa
 predicates receive the same read-only shape; clicks capture anew. Respect supplied
 reveal/availability flags when choosing learner-facing references: full history is
 inspectable, not sanitized to currently painted prose. See the [view-context contract](plugin-view-context.md).
+
+### Selection actions
+
+`ctx.registerSelectionAction()` explicitly adds a button to the same selection toolbar
+as native Cite and Ask. It does not need `registerAction()` or `placeAction()` and
+creates no top-bar button or shortcut. Cite and Ask retain precedence, followed by
+active plugins in host order and each plugin’s registration order. This example uses a
+**temporary** panel so a one-off selection result does not reopen on a later visit.
+
+```ts
+const unregister = ctx.registerSelectionAction({
+  id: "inspect", name: "Inspect selection",
+  disabledLabel: selection => selection.text.length > 4000 ? "Shorten selection" : null,
+  async run(selection) {
+    const result = await ctx.call<string>("inspect", { text: selection.text });
+    if (selection.signal.aborted) return;
+    ctx.ui.openSidePanel(selection.surfaceTarget, {
+      title: "Selection inspection",
+      content(container) { container.textContent = result; },
+    }, { signal: selection.signal });
+  },
+});
+```
+
+The toolbar is for persisted tutor text in native teaching and practice transcripts,
+not learner inputs, arbitrary page text, side replies, other views or in-progress
+streamed text. One source is one native message; selections spanning messages are
+ineligible. `PluginSelection` contains the exact projected selected text, source
+message ID, session ID/kind and quote selector (UTF-16 offsets in the whitespace-
+normalized projection of the message and up to 32 normalized units of prefix/suffix).
+It uses the same text as Ask and Cite: rendered prose and ordinary code stay plain;
+formulas carry TeX delimiters, and rendered tables, Mermaid and plugin code blocks
+carry their whole Markdown source, even if the selection only touches part of a
+block. Blank lines separate those Markdown blocks from adjacent text. Selecting
+only a diagram with no selectable text remains unsupported. This is not the raw
+Markdown of the entire message or `Selection.toString()`. No DOM, live Range, native
+record or hidden transcript is supplied. Text/source/selector metadata is detached
+and frozen.
+
+To retain formatting (for example when appending to a Markdown note), use
+`selection.markdown ?? selection.text` in `run`. The optional `markdown` is
+reconstructed from the selected passage: it keeps headings, emphasis, lists and
+other supported Markdown structure, but link labels do not include destinations.
+Tables, Mermaid and plugin fences carry the same atomic Markdown as in `text`.
+The host omits `markdown` from `visible` and `disabledLabel`, on older hosts and
+when it cannot reliably reconstruct the selection. `run` may receive a different
+frozen object than the predicates; the quote, page target and signal are unchanged.
+
+An action has `id`, `name`, optional `ariaLabel` (defaults to name), optional trusted
+SVG `icon` (otherwise the manifest icon or Puzzle), `visible` (sync boolean, defaults to true),
+`disabledLabel` (sync string or null; a nonblank reason replaces the button label
+and accessible name) and sync/async `run`. IDs are route-safe like ordinary actions,
+unique within this plugin's selection registrations. Definitions are captured on
+registration; unregister/re-register to change metadata. Keep predicates pure and
+synchronous; a throw or invalid result hides the action and reports a plugin error.
+`ctx.refreshActions()` refreshes both ordinary and selection-action availability.
+The host checks current page, exact registration, live selection and predicates again
+on invocation. Accepted clicks close the toolbar immediately, including async work;
+there is no keep-open return value. The exact action is busy until its returned work
+settles; other actions remain available. Errors are reported to the active registration.
+A stale or ineligible action never runs.
+
+`selection.surfaceTarget` is the opaque invocation page, and `selection.signal`
+expires when this page is left, the registration removed or the plugin deactivated
+(not on selection dismissal, run settlement or temporary page coverage). Use that
+signal for page-owned widgets and as a cooperative post-await guard; pass the explicit
+surface target to `openSurface`/`openSidePanel`, not the implicit current-page overload
+after awaiting. This does not force-stop accepted domain work. Activation-global
+work such as audio playback can use the existing activation APIs/lifetime intentionally.
+The toolbar does not supply a live anchor for a result popup; ordinary plugin menus
+still belong to their own eligible anchors. Returned unregister is idempotent and the
+activation automatically removes its registrations.
+
+### Transcript entry actions
+
+Use `ctx.registerTranscriptEntryAction()` to add an icon button to a row in the main
+teaching or practice transcript. It does not need an ordinary action, placement, or
+shortcut. `button(entry)` is a pure synchronous predicate. It receives only the
+session-scoped opaque ID, kind, optional author, and streaming state. Return `null`
+for no button, or `{ label, icon?, disabled? }`. The nonblank label is also the
+accessible name, tooltip and overflow label. `icon` is a host icon name (such as
+`"copy"`), not SVG. Without a supplied icon the host uses the manifest icon or Puzzle.
+
+```ts
+const inspect = ctx.registerTranscriptEntryAction({
+  id: "inspect-passage",
+  button(entry) {
+    return entry.kind === "message" && entry.author === "tutor" && !entry.streaming
+      ? { label: "Inspect tutor passage", icon: "search" }
+      : null;
+  },
+  async run({ text, surfaceTarget, signal }) {
+    if (!text) return;
+    const result = await ctx.call<string>("inspect", { text });
+    if (signal.aborted) return;
+    ctx.ui.openSidePanel(surfaceTarget, {
+      title: "Passage inspection",
+      content(container) { container.textContent = result; },
+    }, { signal });
+  },
+});
+```
+
+Substantive rows include tutor and learner messages, thinking headers, question and
+problem cards, plans, artifacts, tool traces and notices. Blank, structural and dock-only
+placeholders, side conversations and other projections do not receive buttons. The
+host keeps native row controls first and orders plugin actions consistently by plugin
+and action ID. When the measured stack does not fit, the row uses one vertical
+ellipsis **Transcript actions** menu. If a dock-only native control would overlap
+the next row's plugin control, the host puts both in that row's menu without
+changing which entry a plugin action receives. The host chooses the placement and
+provides no DOM or popup anchor to the plugin.
+
+On an eligible activation the host checks the same registration, page, entry and
+button predicate again. `run` receives fresh, detached entry metadata. It may also
+receive display text from that tutor or learner message, read only on activation.
+Text is optional and may omit rich fragments the host cannot safely represent as
+plain display text. It never falls back to original Markdown, tool input/output,
+citation source, collapsed thinking or another row. Use `text` as display text,
+not as a source selector. Entry IDs are not message IDs; provisional or ambiguous
+legacy entries can receive a new ID when their projection is replaced.
+
+A pending run disables only that action on the matching entry and page. The signal
+expires when the entry is removed, the page is left, the registration is disposed,
+or the plugin is deactivated. It does not expire on overflow dismissal or run
+settlement. Use it and the exact `surfaceTarget` after an `await`, not whichever
+session is then active. `inspect.refresh(entryId)` rechecks this action on one entry;
+`inspect.refresh()` rechecks its mounted entries. `inspect.dispose()` removes only
+this registration. The host reports predicate and invocation failures.
 
 ### Action shortcuts
 
@@ -358,12 +657,36 @@ not transient disabled/busy/focus state. Nonoverlapping scopes may share a chord
 saved assignments conflict after scope changes or manual storage edits, affected
 bindings fail closed and Settings explains the conflict. Clickable actions still work.
 
+### Custom top-bar controls
+
+Use `ctx.registerTopBarItem({ id, label, sessions?, views?, width, mount })` when
+an ordinary `placeAction` button is not enough. This is separate from registering
+or placing actions; sidebar and graph contributions still use standard actions.
+An item needs a route-safe ID, nonblank accessible label, and explicit teaching/
+practice targets and/or IDs from **its own** plugin views. Reserve a finite CSS-pixel
+width above 0 and at most 192. The host gives the control a 36px-high slot.
+
+`mount(container, { signal, surfaceTarget, readContext })` receives the live page's
+opaque target and may return cleanup (including asynchronously). `readContext()`
+reads a fresh, detached top-bar context when called, or `undefined` once retired.
+Only one slot mounts: the bar or, if it no longer fits, directly in **More plugin actions**
+while More is open. Moving between slots remounts the control with a new signal;
+keep any desired continuing state outside the mount. The signal ends on departure,
+More closure for its contents, unregister, or plugin disable. Use it for nested widgets.
+The returned unregister function is idempotent.
+
+The host does not add Tab navigation or register keyboard shortcuts for custom
+controls. Use a separate action with an explicit shortcut for any keyboard entry
+point, and own the behavior of your focused controls. Standard overflow actions
+keep their existing keyboard behavior; in mixed More, arrow/Home/End navigation
+is scoped to the standard action buttons.
+
 ### Controlled host UI
 
-All 15 `ctx.ui` methods take final `{ signal }` options and return a handle with
-shallow `update(partialProps)` and idempotent `dispose()`. Replace whole nested props
-when updating them. Abort/plugin disable disposes associated mounts/overlays. The
-plugin owns values and persistence; feed accepted values back through `update`.
+`ctx.ui` methods take final `{ signal }` options. Mount and overlay methods return a
+handle with shallow `update(partialProps)` and idempotent `dispose()`. Replace whole
+nested props when updating them. Abort/plugin disable disposes associated mounts/overlays.
+The plugin owns values and persistence; feed accepted values back through `update`.
 
 | Method | Main props |
 | --- | --- |
@@ -375,15 +698,30 @@ plugin owns values and persistence; feed accepted values back through `update`.
 | `mountStandardComposer` | `{composer,model,thinking,dictation}` using independent control props |
 | `mountButton` | `label`, `onClick`; optional `icon`, `iconOnly`, `disabled`, `variant`, `colors`, `size`, `title` |
 | `mountBadge` | `text`, optional `color` |
+| `mountToggle` | `label`, `checked`, `onChange`; optional `disabled`, `title` |
+| `mountSelect` | `label`, `value`, `options: [{value,label,disabled?}]`, `onChange`; optional `disabled` |
+| `mountSlider` | `label`, `value`, `min`, `max`, `onChange`; optional `step`, `display`, `showLabel`, `disabled` |
+| `mountSegmentedControl` | Same props as `mountSelect`; segmented radios with local arrow navigation |
+| `mountCheckbox` | `label`, `checked`, `onChange`; optional `indeterminate`, `disabled` |
+| `mountInput` | `label`, string `value`, `onChange`; optional `type: "text" \| "number"`, `placeholder`, `min`, `max`, `step`, `disabled`, `readOnly` |
+| `mountTextarea` | `label`, string `value`, `onChange`; optional `placeholder`, `rows`, `disabled`, `readOnly` |
+| `mountDisclosure` | `label`, `expanded`, `content`, `onChange`; optional `disabled` |
+| `mountOptionList` | `label`, `mode: "single" \| "multiple"`, `options`, `selected` keys, `onChange`; optional `disabled` |
+| `mountAnsweredOptions` | `label`, `options` with explicit selected/correct flags |
+| `mountConfidencePicker` | `label`, `value: 0 \| 30 \| 50 \| 70 \| 90 \| 100`, `onChange`; optional `disabled` |
+| `mountConfidenceReadout` | `label`, finite percentage `value` from 0–100 |
 | `mountSettingsRows` | `{rows}` as described below |
 | `mountWorkerResult` | `label`, terminal `status`, `text`; optional `content`, `presentation` |
 | `mountMarkdown` | `text` (complete static Markdown) |
 | `mountTree` | Accessible `label`, controlled `rows`; optional `header`, trailing `columns` |
 | `openMenu` | `items: [{key,label,onSelect,disabled?}]`; optional `label`, `preferredSide`, `onClose` |
+| `openPopover` | Accessible `title`, `content`; optional `preferredSide`, `align`, `onClose` |
 | `openDialog` | Accessible `title`, `content`, optional `onClose` |
-| `openSurface` | Accessible `title`, `content`; optional `background`, `onClose`; optional explicit native-view target |
+| `openSurface` | Accessible `title`, `content`; optional `background`, `onClose`; optional explicit live-view target and `dockable` opening option |
+| `openFloatingWindow` | Accessible `title` and visible caption, `content`, optional `onClose`; optional explicit live-view target and `dockable` opening option |
+| `openSidePanel` | Ad hoc entry: accessible `title` (tab label), `content`, optional `onClose`; optional explicit live-view target |
 
-Mount methods take a container before props; `openMenu` takes an anchor. See the types
+Mount methods take a container before props; `openMenu` and `openPopover` take an anchor. See the types
 for complete signatures. Callbacks may be async; errors surface rather than count as success.
 
 Calling `openMenu` again from the same UI owner with the exact same anchor element
@@ -393,6 +731,53 @@ handle and does not use its incoming props or callback. Other UI owners and anch
 remain independent. Outside clicks (including other buttons), menu actions and Escape
 keep their existing dismissal rules; only Escape restores anchor focus. Explicit
 handle disposal and caller/plugin/surface expiry remain disposal, without `onClose`.
+
+Use `ctx.ui.openPopover(anchor, { title, content, preferredSide?, align?, onClose? }, { signal })`
+for arbitrary transient content next to a live element. `content` is an `HTMLElement`
+or a `(container, signal) => cleanup` mount like other host content. The title names
+an accessible nonmodal dialog; there is no visible title bar, close button or action
+inference. It opens down and aligns right by default, flips to the roomier side when
+needed, and scrolls internally when constrained. The host initially focuses an
+eligible editable field, then a control, then the popover itself. Otherwise it adds
+no local Tab loop or menu-key navigation. Escape dismisses and restores the original
+invoker if still eligible; outside pointerdown dismisses without stealing focus.
+Clicking inside, including owned child popups, doesn't dismiss it.
+
+Repeated calls from the same UI owner on the identical anchor toggle the popover,
+independently of `openMenu`. The latest `onClose` fires once on dismissal and cannot
+veto it. Explicit disposal, abort, scope/owner retirement or a locally unavailable
+anchor (for example, hidden, disabled or detached) expire it silently. A temporary
+host cover can retain the same popover, but the anchor must still be available when
+the cover leaves. For a working example of both APIs, see the UI Showcase calculator.
+
+#### Tab in a custom editor
+
+The host disables browser Tab traversal. To bind Tab and Shift+Tab in your own
+editor (for example, to indent and outdent), register the exact editable node
+that receives focus, not its surrounding widget or panel. Register it after
+attaching it to your plugin's mount, and pass that mount's signal. Older hosts
+lack this method, so feature-detect it if your plugin supports them:
+
+```ts
+// A CodeMirror view configured with keymap.of([indentWithTab]).
+if (typeof ctx.ui.registerEditorTabHandler === "function") {
+  ctx.ui.registerEditorTabHandler(view.contentDOM,
+    event => runScopeHandlers(view, event, "editor"), { signal });
+}
+```
+
+Only one handler may be live for a node. It runs synchronously on the original
+keydown before any host Tab binding, only when the node is focused and eligible.
+Ctrl, Meta, Alt and IME key events are not offered. Return `true` to consume the
+key; return `false` without stopping propagation to let the host handle it.
+Calling `preventDefault()` alone does not claim the key. An exception is reported
+and consumes the key rather than triggering a second action. Regardless of the
+handler's result, the host still cancels native Tab navigation in capture.
+
+The returned handle has an idempotent `dispose()` and no `update()`. Dispose it
+when replacing an editor, or let it expire on detachment, mount/caller abort or
+plugin deactivation. Coverage or hiding makes a retained editor temporarily
+ineligible. This API does not register shortcuts or implement focus traversal.
 
 **Writing controls.** Model/thinking pickers use the host catalog without changing core
 defaults or choosing fallback models. Their compact typography is self-contained. The
@@ -430,12 +815,167 @@ text and a `color-mix(in oklab, color 15%, transparent)` background; omission is
 Invalid types/color syntax (including CSS-wide keywords) reject atomically. No scoring,
 persistence, click behavior or live announcement is implied.
 
+**Standalone controls.** Use the native switches, app dropdown, segmented radios,
+range, checkbox, text/number input, textarea and disclosure directly in views, dialogs,
+or editor bodies. They are not settings rows: no validation callback, automatic save,
+commit-on-blur, normalization, pending lock or inline error message is implied. Supply
+accepted values with `update` (and `disabled` while awaiting work, if desired). Text
+and number inputs publish live strings, including empty strings, without trimming or
+conversion. A browser number editor can report an empty string for an incomplete token;
+keep anything important in plugin-owned draft state. `min`/`max`/`step` on a number input
+are browser affordances, not save validation. `mountSlider` requires finite inclusive
+bounds and an aligned value (`step` defaults to 1); `display` changes visible value text
+only, and `showLabel` defaults to true. Options of selects/segments must have unique
+values and include the controlled value; they may be individually disabled. A checkbox's
+`indeterminate` bit is independently caller-controlled, not a third saved value.
+
+All interactive new mounts return `PluginFocusableWidgetHandle` with `focus()` in addition
+to update/dispose. Focus goes to the real control (selected or first enabled option for a
+choice group), does nothing before render or after disposal, and cannot steal focus
+from a hidden, disabled or covered surface. Choice focus resolves the accepted keys and
+order even between `update` and the next render, considering only currently rendered,
+eligible controls. There is no autofocus on update or change to
+the app-wide Tab/Shift+Tab policy. Labels supply required nonblank accessible names;
+toggle/select/checkbox/input/textarea labels are not automatically visible headings.
+The segmented labels and disclosure trigger show visible text. Focused segmented
+radios use local arrows (and Home/End) to move and propose the new choice. A disclosure mounts
+its `PluginUiContent` only when expanded; collapse, replacement or expiry aborts the
+content's signal and runs cleanup, including late async cleanup. No persisted expansion
+or built-in Why semantics is added.
+
+**Question option presentation.** `mountOptionList` shares the native question-row
+shell and selection marks. It accepts options with unique stable `key`, accessible
+`label` (plain visible text by default), optional `letter`, `description` (Markdown),
+`disabled`, and either `markdown` or `content` as a visual label override. The latter
+is the usual signal-scoped `PluginUiContent`; it is a *noninteractive* slot, not a nested
+editor/button. Option Markdown uses the built-in renderer with passive links;
+descriptions remain accessible alongside the option's name. Keep mount
+function identities stable and retain drafts outside content DOM. Row removal/content
+replacement/disposal abort the relevant content mount. The plugin owns order and selected
+keys; single mode allows zero or one and clicking an option picks it; multiple mode
+allows independent toggles. Use Up/Down to walk enabled rows when focused and Space to
+activate; normal button Enter behavior remains subject to host submission rules in
+native sessions. A widget's local Space/arrow operations take precedence over the
+unrelated native question's row/rail shortcuts when that widget is focused, without
+changing the host's Tab, Enter or Escape rules. This is not the
+native dock's global keyboard machine and it adds no special “Other” or “I don't know”
+answer semantics.
+
+`mountAnsweredOptions` shares the native static answered rows. Each option supplies
+`selected: boolean` and optional `correct: boolean`. Omit `correct` for ungraded paint;
+provide it only when you already have that information. Selected correct/incorrect rows
+show green/red marks and tints; unselected correct rows show an outline/check; unselected
+incorrect rows remain neutral. These flags are presentation, not an assessment or
+score schema. No host answer is looked up, correctness computed, grade saved, or mastery
+updated. Combine with badges, Markdown and disclosures as needed. `mountConfidencePicker`
+uses the exact native six stops, rail, ticks and thumb; focused arrow/Home/End keys walk
+stops, and a disabled picker shows “—”. `mountConfidenceReadout` uses the static rail
+and percentage without a thumb, including non-stop historical percentages. Neither
+control owns a native confidence record or adds confidence to submission payloads.
+
+**In a question/problem editor.** Use its own mount signal and publish drafts through the
+existing editor context. The host still owns Enter submission, Tab field cycling, Escape
+and reserved Mod+Enter. `handleKeyDown` is the editor's opt-in override for plain
+Tab/Enter/Shift+Enter/Escape; returning `"handled"` claims the event: you own the action (or intentional suppression), not a
+reliance on the browser's default. Space and local arrow keys
+retain their ordinary widget behavior. No synthetic key dispatch or private host DOM
+queries are needed. Here is an editor body for a plugin whose answer schema is a string
+choice `"a" | "b"` (the backend registration is separate):
+
+```js
+mountAnswerEditor(container, context) {
+  const selected = answer => answer.status !== "empty" &&
+    ["a", "b"].includes(answer.value) ? [answer.value] : [];
+  let active = context.active;
+  const options = [{ key: "a", label: "First" }, { key: "b", label: "Second" }];
+  const widget = ctx.ui.mountOptionList(container, {
+    label: "Choose an answer", mode: "single", options,
+    selected: selected(context.answer), disabled: !active,
+    onChange(keys) {
+      if (!active || context.signal.aborted) return;
+      widget.update({ selected: keys });
+      context.onChange(keys.length ? { status: "ready", value: keys[0] }
+        : { status: "empty" });
+    },
+  }, { signal: context.signal });
+  return {
+    update({ answer, active: nextActive }) {
+      active = nextActive;
+      widget.update({ selected: selected(answer), disabled: !active });
+    },
+    focus() { widget.focus(); },
+    dispose() { widget.dispose(); },
+    // No override: Enter submits through host; Tab cycles existing host fields.
+  };
+}
+```
+
+The same pattern works in a practice problem's `mountSubmissionEditor`, using its
+`submission` state rather than `answer`. Pass input editing strings separately from any
+plugin assessment. `mountAnsweredOptions` can be used in `mountAnswered`/`mountSubmitted`
+with caller-supplied historical flags, without affecting the host's saved result.
+
+**Saved outcome badges.** Use `formatGradingBadge` for [answered questions](plugin-question-contract.md#7-frontend-slots-drafts-and-lifetime)
+or `formatProcessingBadge` for [submitted practice attempts](plugin-problem-contract.md#frontend-registration-and-native-dock)
+to put your own label and CSS tone in the standard heading. Return `PluginBadgeProps`,
+just like `ctx.ui.mountBadge`, from the frozen saved outcome. The host paints it and leaves
+the rich body and footer intact. No formatter, `undefined` or a failed formatter keeps the
+legacy header slot. No grading or processing data changes.
+
 **Markdown.** `mountMarkdown` uses the actual shared host pipeline for math, highlighted
 code, tables, callouts, Mermaid, images and typography, with built-ins only: registered
 plugin fence renderers do not run. It omits auxiliary copy/download/retry/expand/zoom/
 disclosure controls. Links retain native new-tab behavior with `noopener noreferrer`;
 invalid Mermaid shows its error/source directly. Do not fabricate a worker result just
 to obtain Markdown styling or import a private renderer.
+
+**Code in an editor.** Use `ctx.ui.highlightCode({ text, language }, { signal })` for
+an editor that owns the actual text and selection. Unlike `mountMarkdown`, this does
+not render or mount anything. It returns sorted, nonoverlapping `[from, to)` UTF-16
+ranges into the **exact** `text` passed (no normalization, including CRLF and tabs).
+Use `light` or `dark` for the current host mode; both use the same syntax palettes as
+native code fences. Gaps and `null` colors inherit your editor's text color. The API
+supplies foreground colors only, not HTML, fonts, backgrounds or custom grammars.
+
+```ts
+if (typeof ctx.ui.highlightCode === "function") {
+  try {
+    const result = await ctx.ui.highlightCode({ text: snapshot, language: "js" }, { signal });
+    if (!signal.aborted && !ctx.signal.aborted && isCurrentSnapshot(snapshot)) {
+      setEditorMarks(result.status === "highlighted" ? result.ranges : []);
+    }
+  } catch (error) {
+    if (!signal.aborted && !ctx.signal.aborted) throw error;
+  }
+}
+```
+
+This is additive to API v1. Older hosts may not have the method; feature-detect it
+and leave the source readable without marks. Keep text and selection in your editor,
+not in an HTML replacement. Use an editor/mount signal, cancel superseded work, and
+check snapshot identity before applying any result. Either caller or activation abort
+rejects with the signal's reason; handle cancellation as normal. Invalid argument
+types reject with `TypeError`.
+
+Empty source and plain text (`text`, `txt`, `plain`, `plaintext`, or `""` as the
+language) return `highlighted` with no ranges. Bundled grammar names and aliases are
+case-insensitive. A `plain` result leaves all text unstyled: `unsupported-language`
+for unknown grammars, `too-large` for input or token limits, `unavailable` for busy,
+failed, or slow highlighting. The host currently admits at most 24,000 UTF-16 units
+of source, 400 lines, 2,000 UTF-16 units per line, 64 units of language name, and
+4,000 output tokens. There are up to four concurrent plugin requests and four new
+grammar loads started by plugins in flight per app window. Readiness waits up to five
+seconds for grammar loading. Ready calls run in separate tasks so the browser has a
+chance to paint between them. The first use of a grammar may need to compile regular
+expressions. Tokenization falls back to plain after a soft 150 ms budget on first use
+or 40 ms on later uses. A synchronous regex cannot be interrupted mid-scan, so these
+are not hard wall-clock limits. Debounce edits and use
+bounded code regions rather than submitting a whole document on every keystroke.
+Highlighting does not log source, send it to a service, or write it to disk. This
+API and plugin Markdown do not use the native transcript token cache. They discard
+their mutable tokenizer state after each call, sharing only bundled grammar and
+palette assets and compiled literal bundled patterns. This describes the host's
+caches, not browser isolation. Host grammar chunks may load on demand.
 
 **Trees.** `mountTree` is controlled presentation, not a file/deck controller. Own the
 hierarchy, selection, actions, storage and scroll container. Use globally unique row
@@ -467,6 +1007,137 @@ then fields/headings/frame. No async autofocus retry or focus-on-update is promi
 Shared modal/menu/Escape/focus ownership follows the [interaction contract](dialog-overlay-contract.md);
 Tab/Shift+Tab do not become browser focus navigation. See the [surface contract](plugin-session-extension-contract.md#8-public-surface-contract)
 for lifetime, stacking, close and return-focus rules.
+
+**Floating windows and pinning.** Use `ctx.ui.openFloatingWindow({title, content}, {signal})`
+for a page-owned nonmodal window with a host caption, drag/resize handles and close
+control. It takes the same current-page or exact-target overloads as `openSurface`.
+Opening either with `{signal, dockable: true}` opts in to the host's Pin control;
+it is not a prop you can change with `update`. The host moves the existing content
+to the owning page's right panel and uses the widget's nonblank `title` for its
+tab. Unpin returns to the original presentation. Neither direction calls `onClose` or remounts your content;
+temporary anchored popups may dismiss. On browsers without `Element.moveBefore()`
+(such as Safari, iOS browsers using WebKit, and older browsers), moving the same
+DOM nodes can still reload embedded frames, pause media, or lose editor focus or
+selection. The host restores focus or selection where safe and possible. The X
+on the tab is a real close. Don't add a second copy of the widget or its chrome.
+An ad hoc opening remains temporary even when pinned.
+
+#### Registered page windows
+
+Register a factory during activation if the host should remember layout per page:
+
+```ts
+const outline = ctx.registerPageWindow({
+  id: "outline",
+  title: "Outline",
+  dockable: true,
+  mount(container, context) {
+    const heading = container.ownerDocument.createElement("h2");
+    heading.textContent = context.surface === "session" ? "Session outline" : "Outline";
+    container.append(heading);
+    // Use context.signal for per-mount requests and child widgets.
+    return () => heading.remove();
+  },
+});
+// In a learner-invoked action, on the current page or its exact target:
+const opening = outline.open();
+// opening.dispose() closes and forgets this particular opening.
+// outline.close() closes and forgets the current page's opening, even if it restored passively.
+// outline.dispose() unregisters the factory and forgets every page's opening.
+```
+
+Registration itself opens nothing. `open()` captures the current page synchronously;
+`open(surfaceTarget)` requires the exact live target. Reopening on the same live page
+reuses the instance. Explicitly opening a pinned instance, including a restored pin,
+selects its tab and requests that the right panel show. The usual narrow-width
+suppression still applies. `presentation` defaults to `"floating"`; `"surface"` starts
+as a full-page cover with a Pin control only if `dockable: true` and a matching right panel
+is available. Its `background` is `"dimmed"` by default, or `"opaque"` as with
+`openSurface`; the option does not change floating or pinned presentation. A cover that
+was left pinned returns pinned and Unpin brings back the cover. An unpinned cover does
+not reopen. A floating window returns at the saved position and size, fitted to the
+current viewport. Restored layout does not take focus.
+
+Use `close(target?)` to close and forget the exact opening without selecting or revealing
+its tab, including one that restored without an `open()` call. Like `open()`, it captures
+the current page when no target is supplied and throws for an expired explicit target.
+If there is no opening for that registration on the live page, it does nothing.
+
+Only placement and layout survive navigation or app restart. Each return mounts
+fresh content and a fresh `context.signal`. To keep plugin data or drafts, use your own
+plugin storage. Existing `ctx.ui.openSurface` and `ctx.ui.openFloatingWindow` calls do
+not gain persistence, even with `dockable: true`. `registerSidePanel` is still the
+simpler choice for content that should always be a side tab. Plugins supporting older
+LearnHarness releases must feature-detect `registerPageWindow` (and `close` on its
+registration if used) or set their minimum version.
+See the [page-window contract](plugin-session-extension-contract.md#registered-page-windows).
+
+#### Right panel
+
+The nonmodal right-hand split is shared with docked native Side Questions.
+The page reflows beside it; the learner controls the width. Multiple entries have tabs;
+only the active one is interactive, and switching tabs or hiding the whole panel keeps
+its live content mounted for that visit.
+
+- **Registered (recommended for ordinary panels):** `ctx.registerSidePanel({id, title, mount})`
+  during activation gives the host a factory with a stable identity. Registration alone
+  does not open a tab. Call the returned registration's `open(target?)` from an action or
+  other current-view interaction. Repeated opens select the same entry in that view,
+  rather than creating duplicates. The host can reopen it when the learner returns, using
+  a fresh container and mount context.
+- **Temporary (ad hoc):** use `ctx.ui.openSidePanel(props, {signal})` or
+  `ctx.ui.openSidePanel(surfaceTarget, props, {signal})` for one-off content, such as a
+  selection result that should disappear when the learner leaves. Each call creates an
+  independent entry with controlled props and optional `onClose`. No registration is
+  required; the entry and its local state do not survive leaving or reloading the page.
+  Existing plugins using this API behave as before.
+
+For example, inside `activate(ctx)`:
+
+```ts
+const notes = ctx.registerSidePanel({
+  id: "notes",
+  title: "Notes",
+  mount(container, context) {
+    const label = container.ownerDocument.createElement("p");
+    label.textContent = context.surface === "session"
+      ? `Notes for ${context.sessionId}` : "View notes";
+    container.append(label);
+    return () => label.remove();
+  },
+});
+ctx.registerAction({
+  id: "open-notes", name: "Open notes",
+  run(context) {
+    if (context.surface === "session") notes.open(context.surfaceTarget);
+    else notes.open();
+  },
+});
+```
+
+Place the action or give it a shortcut as described above. `open()` captures the current
+view synchronously; pass an explicit live `surfaceTarget` to bind to an earlier capture.
+Explicit expired targets throw for a live registration; expired handles cannot affect
+a later opening. The mount
+context distinguishes `home`, `draft` (teaching/practice), `session`, and `plugin-view`.
+It includes a fresh opaque target and **per-mount** `signal`; session contexts include
+the detached readonly `view` snapshot, and plugin-view contexts identify the viewed
+plugin and view. Pass that signal to nested UI and release resources in mount cleanup.
+Never retain the container, target or callbacks after the mount expires.
+
+Closing a registered tab, or calling its exact opening handle's `dispose()`, forgets
+that opening. Registration `dispose()` unregisters it and forgets its openings across
+views. Ordinary page departure or transient mount/activation failure releases live
+resources but does not imply explicit close: remembered entries can remount on a return
+visit. Keep stable IDs across compatible builds; use different IDs for different panel
+identities, never IDs containing learner content. The host owns bounded, per-view layout
+preferences (not plugin data), including order, active/recent tabs, visibility and width.
+These can survive browser reloads and desktop app restarts when storage is available,
+but never include panel content, unsent drafts or DOM. Reload plugin-owned data from its
+normal source at each mount.
+
+See the [right-panel contract](plugin-session-extension-contract.md#9-public-right-panel-contract)
+for exact lifecycle, restoration and keyboard behavior.
 
 ### Dedicated settings
 
@@ -524,7 +1195,12 @@ per-plugin process or forced termination of uncooperative code.
 Register JSON-compatible operations with `ctx.handle(name, handler)` and call them
 from the frontend with `await ctx.call(name, input)`. This routes only to that plugin,
 not arbitrary HTTP endpoints. Validate inputs, expose genuine errors, and use atomic
-writes for important plugin-owned state under `ctx.dataDirectory`.
+writes for important plugin-owned state under `ctx.dataDirectory`. Keep secrets such as
+API keys in `credentials.json` directly in `ctx.dataDirectory`. The shared agent file
+access guard refuses reads of that filename and its `.credentials.json-<uuid>.tmp`
+atomic-write temporary; recursive file searches skip them. This is a filename/location
+convention, not a secret store, sandbox, content scanner or guarantee that file names
+are hidden. Other plugin data remains subject to the ordinary file access policy.
 
 `ctx.learning` is read-only:
 
@@ -565,6 +1241,8 @@ HTMLElement and return cleanup; replacement/unregister/disable aborts its signal
 Async cleanup is supported. Errors/missing renderers fall back to readable source/results.
 
 Fence hooks participate in shared extensible Markdown, but not `mountMarkdown`.
+The host adds a **Copy source** corner outside the plugin mount in the transcript.
+It copies the complete Markdown fence, including its language and metadata.
 Built-in Mermaid/dedicated/hidden tool claims stay reserved; collisions report errors.
 Producer identity is metadata, not a sandbox preventing cross-plugin tool presentation.
 Use safe text/trusted assets, never unsanitized model HTML. A renderer does not create
@@ -591,6 +1269,12 @@ These extension points share native host lifecycles; they are not generic form A
   `refreshSubmissions()` updates readiness. Clear captured plugin material only through
   acknowledged `onAccepted`, not model retries, dismissals or lost acknowledgments.
   Ready custom editor values remain mandatory. [Session-extension contract](plugin-session-extension-contract.md).
+
+Teaching and practice editor handles can optionally return `getPreferredContentWidth()`
+from the posed content. With **Adapt question layout** on, the host may widen the open
+dock within its existing bounds; plugins do not own the outer card. See the [editor
+contract](plugin-question-contract.md#7-frontend-slots-drafts-and-lifetime) for timing,
+units, and fallback.
 
 Do not infer authority from raw model tool names or private DOM, reconstruct shuffled
 options from saved history, fabricate native answer envelopes, or re-run processing on
@@ -708,7 +1392,7 @@ See [host architecture and testing seams](plugin-architecture.md#testing).
 
 ## Deliberate limits
 
-No automatic community updates, sandbox/per-plugin process, hot replacement,
-programmable core-data writes, general UI/forms or raw keyboard-event framework, or automatic replay
-of interrupted arbitrary tools. The platform supplies mechanisms, not feature prompts,
-algorithms, defaults or deletion policy; product decisions belong to the human.
+No sandbox/per-plugin process, hot replacement, programmable core-data writes, general
+UI/forms or raw keyboard-event framework, or automatic replay of interrupted arbitrary
+tools. The platform supplies mechanisms, not feature prompts, algorithms, defaults or
+deletion policy; product decisions belong to the human.
