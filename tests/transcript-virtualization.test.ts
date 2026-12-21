@@ -134,6 +134,31 @@ test("server rendering emits a bounded tail window rather than the full history"
 	assert.ok(!html.includes("Passage 0."));
 });
 
+test("a running inline demo remains mounted outside the regular tail window", () => {
+	const rows = transcriptRows(Array.from({ length: 1000 }, (_, index): LhViewMessage => ({ id: `message-${index}`, role: "user",
+		parts: [{ type: "text", text: `Unique passage ${index}. `.repeat(100) }] })));
+	const render = () => renderToStaticMarkup(React.createElement(StickToBottom, { children: React.createElement(VirtualTranscript, {
+		rows, handleRef: { current: null }, children: row => React.createElement("p", {}, row.message.parts[0]?.text),
+	}) }));
+	const before = render();
+	assert.doesNotMatch(before, /Unique passage 2\./);
+	rows[2]!.keepMounted = true;
+	const held = render();
+	assert.match(held, /Unique passage 2\./);
+	assert.match(held, /Unique passage 999\./);
+	assert.equal((held.match(/data-transcript-row=/g) ?? []).length, (before.match(/data-transcript-row=/g) ?? []).length + 1);
+	rows[2]!.keepMounted = false;
+	assert.doesNotMatch(render(), /Unique passage 2\./);
+});
+
+test("virtual row keys disambiguate legacy IDs and retain upstream adopted group keys", () => {
+	const live: LhViewMessage = { id: "wire", role: "assistant", parts: [{ type: "text", text: "work" }] };
+	const saved: LhViewMessage = { ...live, id: "persisted" };
+	const rows = transcriptRows([live, { ...live }], ["adopted-group", "another-occurrence"]);
+	assert.notEqual(rows[0]!.key, rows[1]!.key);
+	assert.equal(transcriptRows([saved], ["adopted-group"])[0]!.key, rows[0]!.key);
+});
+
 test("data Find reaches unmounted rows and preserves literal matching and global occurrence order", () => {
 	const rows = transcriptRows(Array.from({ length: 1000 }, (_, index): LhViewMessage => ({ id: `message-${index}`, role: "assistant",
 		parts: [{ type: "text", text: index === 725 ? "Needle and **NEEDLE** [a.b](https://excluded.invalid)" : "other text" }] })));

@@ -7,7 +7,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { SubmittedImages } from "./submitted-images";
 import { LearnerAnswer, ThinkingBlock } from "@/components/thinking-block";
 import { DismissedNativeQuestionCard } from "@/components/dismissed-question-card";
-import { QUESTION_NEUTRAL_STATUS_COLOR, QUESTION_TRANSCRIPT_CARD, QuestionTranscriptPrompt, QuestionWhy } from "@/components/question-transcript-presentation";
+import { QUESTION_NEUTRAL_STATUS_COLOR, QUESTION_TRANSCRIPT_CARD, QuestionDisclosure, QuestionTranscriptPrompt } from "@/components/question-transcript-presentation";
 import { PathText } from "@/components/file-path-chip";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import type { QuestionAnswerData } from "@/src/core";
@@ -49,8 +49,8 @@ export function AnsweredCard(props: AnsweredCardProps) {
  * explanation. Ask answers are NOT graded — a plain record of what was said.
  * (The v1 bug this pins: ask answers must never get quiz grading UI.)
  * Explain answers are graded by the MODEL in its next reply, not by the
- * client — the card reveals his answer, the committed correct answer, and
- * the explanation, with NO verdict chips (owner ruling 2026-09-27).
+ * client — the card keeps the learner's answer visible and tucks the
+ * committed answer (including its reasoning) behind Answer, with no verdict.
  */
 function AnsweredQuestion({ answer: savedAnswer, input, stateKey, toolCallId }: AnsweredCardProps) {
 	const answer = answerForPresentation(savedAnswer, input);
@@ -251,17 +251,9 @@ function AnsweredQuestion({ answer: savedAnswer, input, stateKey, toolCallId }: 
 				/>
 			)}
 
-			{isQuiz && answer.explanation && <QuestionWhy explanation={answer.explanation} stateKey={stateKey} />}
-
-			{/* The explain reveal (owner ruling 2026-09-27): the committed answer
-			    — one field, reasoning included — shown on submit; no verdict,
-			    the model's next reply IS the grading. */}
-			{isExplain && answer.committed && (
-				<div className="mt-3 rounded-lg bg-muted py-2 text-sm text-muted-foreground">
-					<span className="font-medium text-foreground">The answer: </span>
-					<ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{answer.committed}</ToolContentResponse>
-				</div>
-			)}
+			{isQuiz && answer.explanation && <QuestionDisclosure label="Why" text={answer.explanation} stateKey={stateKey} />}
+			{isExplain && typeof answer.committed === "string" && answer.committed.trim()
+				&& <QuestionDisclosure label="Answer" text={answer.committed} stateKey={stateKey} />}
 		</div>
 	);
 }

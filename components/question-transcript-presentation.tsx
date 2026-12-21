@@ -27,11 +27,11 @@ export function QuestionTranscriptPrompt({ question, details, questionRef, detai
 	</>;
 }
 
-/** Why follows the same disclosure setting with or without a verdict. */
-export function QuestionWhy({ explanation, stateKey }: { explanation: string; stateKey?: string }) {
-	const [open, setOpen] = useDisclosure("why", stateKey ?? explanation);
+/** Why and Answer share the same presentation and disclosure setting. */
+export function QuestionDisclosure({ label, text, stateKey }: { label: "Why" | "Answer"; text: string; stateKey?: string }) {
+	const [open, setOpen] = useDisclosure("why", JSON.stringify([label, stateKey ?? text]));
 	return (
-		<div className="mt-2" data-testid="tucked-explanation">
+		<div className="mt-2" data-testid={label === "Why" ? "tucked-explanation" : "tucked-answer"}>
 			<button
 				type="button"
 				aria-expanded={open}
@@ -41,14 +41,14 @@ export function QuestionWhy({ explanation, stateKey }: { explanation: string; st
 				}}
 				className={cn(transcriptDisclosureTriggerClass, "w-fit font-medium")}
 			>
-				{open ? "Hide why" : "Why"}
+				{open ? `Hide ${label.toLowerCase()}` : label}
 				<TranscriptChevron />
 			</button>
 			{open && (
 				<div className="mt-1.5 rounded-lg bg-muted py-2 text-sm text-foreground/50">
-					<span className="font-medium text-muted-foreground">Why: </span>
+					<span className="font-medium text-muted-foreground">{`${label}: `}</span>
 					{/* Keep the first paragraph next to its label; later paragraphs remain separate. */}
-					<ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{explanation}</ToolContentResponse>
+					<ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{text}</ToolContentResponse>
 				</div>
 			)}
 		</div>

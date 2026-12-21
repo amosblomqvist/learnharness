@@ -79,6 +79,7 @@ export function VirtualTranscript({ rows, handleRef, preferredSourceRows, childr
 		}
 		return measureElement(element, entry, instance);
 	}, []);
+	const retainedRows = useMemo(() => rows.flatMap((row, index) => row.keepMounted ? [index] : []), [rows]);
 	const rangeExtractor = useCallback((range: Range) => {
 		const instance = virtualizerRef.current;
 		const indexes = new Set(jump ? [] : transcriptWindow(range, instance?.measurementsCache ?? [], instance?.scrollRect?.height ?? 900));
@@ -86,9 +87,9 @@ export function VirtualTranscript({ rows, handleRef, preferredSourceRows, childr
 			for (let index = jump.sourceStart; index <= jump.sourceEnd && index < rows.length; index++) indexes.add(index);
 			for (let index = jump.tailStart; index < rows.length; index++) indexes.add(index);
 		}
-		for (const index of [...interactionRows, ...(pinned === null ? [] : [pinned])]) if (index < rows.length) indexes.add(index);
+		for (const index of [...interactionRows, ...retainedRows, ...(pinned === null ? [] : [pinned])]) if (index < rows.length) indexes.add(index);
 		return [...indexes].sort((a, b) => a - b);
-	}, [jump, interactionRows, pinned, rows.length]);
+	}, [jump, interactionRows, retainedRows, pinned, rows.length]);
 	const virtualizer = useVirtualizer({
 		count: rows.length,
 		getScrollElement, getItemKey, estimateSize,
@@ -264,7 +265,8 @@ export function VirtualTranscript({ rows, handleRef, preferredSourceRows, childr
 		if (!scroll) return;
 		const release = () => { cancelJumpRef.current(); setPinned(null); };
 		const retain = () => {
-			const indexes = transcriptInteractionRows(root.current, document.activeElement, document.getSelection());
+			const document = scroll.ownerDocument;
+			const indexes = transcriptInteractionRows(root.current, document.activeElement, document.getSelection?.() ?? null);
 			setInteractionRows(previous => previous.length === indexes.length && previous.every((index, at) => index === indexes[at]) ? previous : indexes);
 		};
 		scroll.addEventListener("wheel", release, { passive: true });

@@ -10,9 +10,11 @@ export interface TranscriptRow {
 	end: number;
 	sourceIds: readonly string[];
 	gapAfter: number;
+	/** A running inline demo must retain its live iframe outside the window. */
+	keepMounted?: boolean;
 }
 
-export function transcriptRows(messages: readonly LhViewMessage[]): TranscriptRow[] {
+export function transcriptRows(messages: readonly LhViewMessage[], groupKeys?: readonly string[]): TranscriptRow[] {
 	const rows: TranscriptRow[] = [];
 	messages.forEach((message, messageIndex) => {
 		const starts = [0];
@@ -28,7 +30,7 @@ export function transcriptRows(messages: readonly LhViewMessage[]): TranscriptRo
 				const id = part.sourceMessageId ?? textPartMessageId(part.id);
 				if (id) sourceIds.add(id);
 			}
-			rows.push({ key: `${message.id || `message-${messageIndex}`}:${message.parts[start]?.sourceMessageId ?? start}`,
+			rows.push({ key: groupKeys ? JSON.stringify([groupKeys[messageIndex], step]) : `${message.id || `message-${messageIndex}`}:${message.parts[start]?.sourceMessageId ?? start}`,
 				message, messageIndex, start, end, sourceIds: [...sourceIds], gapAfter: end === message.parts.length ? 16 : 8 });
 		});
 	});

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { Type } from "typebox";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { definition as codingDefinition } from "../plugins/coding-questions/src/contract.ts";
 import type { PluginBackendContext } from "../src/core/plugins.ts";
 
@@ -12,6 +13,7 @@ import type { PluginBackendContext } from "../src/core/plugins.ts";
 const root = mkdtempSync(join(tmpdir(), "lh-agy-annotated-host-"));
 const oldPath = process.env.PATH;
 const bin = join(root, "bin"), log = join(root, "calls.jsonl"), script = join(root, "fixture.cjs");
+const expireResume = join(root, "expire-next-resume");
 const pluginId = "annotated-question-fixture";
 process.env.LH_DATA_DIR = join(root, "data");
 process.env.LH_AUTH_FILE = join(root, "auth.json");
@@ -37,6 +39,9 @@ rl.on('line', async line => {
  if(method==='initialize') reply({protocolVersion:1,agentInfo:{name:'Antigravity ACP Server',version:'1.5.28'},agentCapabilities:{promptCapabilities:{image:true},mcpCapabilities:{http:true},sessionCapabilities:{resume:{},close:{}}}});
  else if(method==='session/new'||method==='session/resume') {
   resumed=method==='session/resume';server=params.mcpServers?.[0];
+  if(resumed && fs.existsSync(${JSON.stringify(expireResume)})) {
+   fs.unlinkSync(${JSON.stringify(expireResume)});return send({jsonrpc:'2.0',id,error:{code:-32000,message:'Session expired'}});
+  }
   if(server) await fetch(server.url,{method:'POST',headers:{'Content-Type':'application/json',Authorization:server.headers[0].value},body:JSON.stringify({jsonrpc:'2.0',id:0,method:'tools/list',params:{}})});
   reply({sessionId,configOptions:[{id:'model',type:'select',currentValue:'fixture-model',options:[{value:'fixture-model',name:'Fixture model'}]}]});
  } else if(method==='session/prompt') {
@@ -51,7 +56,7 @@ rl.on('line', async line => {
    record({method:'tool-result',result:next});
    return reply({stopReason:next?.isError?'refusal':'cancelled',usage:{inputTokens:7,outputTokens:3,totalTokens:10}});
   }
-  if(resumed && !graded) {
+  if((resumed && !graded) || params.prompt.at(-1)?.text?.startsWith('[Tool result for coding_question]')) {
    send({jsonrpc:'2.0',method:'session/update',params:{sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Native reaction to the learner'}}}});
    return reply({stopReason:'end_turn',usage:{inputTokens:7,outputTokens:3,totalTokens:10}});
   }
@@ -71,7 +76,7 @@ const { chatStore } = await import("../src/store/chats.ts");
 const { getPluginHost } = await import("../src/server/plugins.ts");
 const { handleChatInput } = await import("../src/server/chat-handler.ts");
 const { runningTurn, turnFailure } = await import("../src/server/turn-runs.ts");
-const { pendingPluginQuestionOf, pluginQuestionCallsOf } = await import("../src/core/native-messages.ts");
+const { newUserMessage, pendingPluginQuestionOf, pluginQuestionCallsOf } = await import("../src/core/native-messages.ts");
 const { sideChatLessonDocument } = await import("../src/core/side-chat.ts");
 const { readPluginQuestionAnswer, readPluginQuestionCancellation, pluginQuestionCancellationText } = await import("../src/core/plugin-questions.ts");
 const { closeLiveAcpSession, verifyAcpResumePrefix } = await import("../src/agent/antigravity/acp-agent.ts");
@@ -135,12 +140,19 @@ async function cool(id: string) {
 function get(id: string) {
 	return getChat(new Request(`http://localhost/api/chats/${id}`), { params: Promise.resolve({ id }) }).then(r => r.json());
 }
-for (const graded of [false, true]) test(`actual host cold ${graded ? "graded Coding Questions" : "ungraded Community"} answer resumes only its exact bound result`, { timeout: 20_000 }, async () => {
-	const id = fresh(), beforeGrade = grades.length;
+for (const mode of ["community", "coding", "expired coding"] as const) test(
+	mode === "expired coding" ? "expired native session rebuilds a long lesson without clipping its graded answer"
+		: `actual host cold ${mode === "coding" ? "graded Coding Questions" : "ungraded Community"} answer resumes only its exact bound result`,
+	{ timeout: 20_000 }, async () => {
+	const id = fresh(), beforeGrade = grades.length, graded = mode !== "community";
+	if (mode === "expired coding") chatStore.saveMessages(id, Array.from({ length: 60 }, (_, i) => [
+		newUserMessage(`Older lesson turn ${i}:` + "x".repeat(4_500)),
+		{ ...fauxAssistantMessage("Earlier tutor reply"), id: `reply-${i}` },
+	]).flat());
 	try {
 		let wire = await turn(id, { type: "text", text: graded ? "Start coding" : "Start community" });
 		if (graded) {
-			// Real queued probe→teacher wake; no factory or synthetic history.
+			// The queued probe-to-teacher transition poses the actual question.
 			const deadline = Date.now() + 10_000;
 			while (!pendingPluginQuestionOf(chatStore.getChat(id)!.messages) || runningTurn(id)) {
 				assert(Date.now() < deadline, JSON.stringify(chatStore.getChat(id)));
@@ -174,6 +186,7 @@ for (const graded of [false, true]) test(`actual host cold ${graded ? "graded Co
 		assert.deepEqual(chatStore.getChat(id), posed);
 		await cool(id);
 		const before = entries().length;
+		if (mode === "expired coding") writeFileSync(expireResume, "");
 		const save = chatStore.saveMessages;
 		let savedAhead = false;
 		chatStore.saveMessages = (chatId, messages) => {
@@ -202,11 +215,28 @@ for (const graded of [false, true]) test(`actual host cold ${graded ? "graded Co
 		assert.deepEqual(answer.grading, graded ? { result: gradeObservation } : undefined);
 		assert.equal(pluginQuestionCallsOf(after.messages).length, 0);
 		assert.match(after.antigravityResume?.fingerprint ?? "", /^v4:/);
-		const prompt = resumedPrompt(before);
-		assert.equal(prompt, `[Tool result for ${pending.occurrence.toolName}]:\n${JSON.stringify(answer)}\n`, "native continuation carries exactly the bound host answer");
-		assert.doesNotMatch(prompt, /Start coding|Start community|PRIVATE-COMMITTED-SOLUTION|PRIVATE-TEST-RECIPE|PRIVATE-PROBE-REFERENCE|Question posed/);
-		if (graded) assert.match(prompt, /FIXED-GRADE-OBSERVATION/);
-		else assert.doesNotMatch(prompt, /grading/);
+		const expected = `[Tool result for ${pending.occurrence.toolName}]:\n${JSON.stringify(answer)}\n`;
+		if (mode === "expired coding") {
+			const calls = entries().slice(before);
+			const prompts = calls.filter(call => call.method === "session/prompt");
+			assert.equal(prompts.length, 1);
+			assert(calls.some(call => call.method === "session/resume" && call.pid !== prompts[0]!.pid));
+			assert(calls.some(call => call.method === "session/new" && call.pid === prompts[0]!.pid));
+			const blocks = prompts[0]!.prompt!;
+			const rendered = blocks.map(block => block.text ?? "").join("\n\n");
+			assert.match(rendered, /Write a function/);
+			assert.doesNotMatch(rendered, /Older lesson turn 0:/);
+			assert.equal(blocks.at(-1)?.text, expected);
+			// CLI 1.5.30 clips the rendered USER_REQUEST, not the JSON transport.
+			const bytes = Buffer.byteLength(`<USER_REQUEST>\n${rendered}\n</USER_REQUEST>`);
+			assert(bytes <= 192_000, `fresh handoff rendered ${bytes} bytes for the CLI`);
+		} else {
+			const prompt = resumedPrompt(before);
+			assert.equal(prompt, expected, "native continuation carries exactly the bound host answer");
+			assert.doesNotMatch(prompt, /Start coding|Start community|PRIVATE-COMMITTED-SOLUTION|PRIVATE-TEST-RECIPE|PRIVATE-PROBE-REFERENCE|Question posed/);
+			if (graded) assert.match(prompt, /FIXED-GRADE-OBSERVATION/);
+			else assert.doesNotMatch(prompt, /grading/);
+		}
 		assert.equal((await get(id)).antigravityResume, undefined);
 	} finally { await closeLiveAcpSession(id); }
 });
