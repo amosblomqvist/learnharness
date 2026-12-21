@@ -1,0 +1,22 @@
+{
+  "name": "@learnharness/chess",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "npm run build && node --test tests/*.test.mjs",
+    "test:browser": "node tests/browser.mjs"
+  },
+  "devDependencies": {
+    "@fontsource-variable/dm-sans": "5.3.1",
+    "@fontsource/jetbrains-mono": "5.3.1",
+    "chess.js": "1.4.0",
+    "chessboard-element": "1.2.0",
+    "esbuild": "0.28.2",
+    "lucide": "1.33.0",
+    "preact": "11.3.0",
+    "stockfish": "19.0.2"
+  }
+}

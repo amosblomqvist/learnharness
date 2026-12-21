@@ -542,8 +542,9 @@ function installUpdateNow() {
 }
 
 function setupAutoUpdater() {
-	if (!app.isPackaged) {
-		log("auto-update: dev build — updater disabled");
+	// Local builds opt out of the public release feed via electron-builder extraMetadata.
+	if (!app.isPackaged || require("../package.json").updateChannel === "local") {
+		log("auto-update: local build — updater disabled");
 		reportUpdateStatus("disabled");
 		return;
 	}

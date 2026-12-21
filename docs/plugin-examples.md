@@ -26,9 +26,8 @@ of replacing these primary examples.
 ## Core references are not Community packages
 
 The IDs **`flashcards`**, **`coding-questions`**, **`drawing-pad`**,
-**`rich-code-blocks`** and **`session-notes`** are reserved for app-shipped Core plugins, even when a Core
-package is disabled, broken or missing. Their sources are included for study and
-adaptation, not installation as Community duplicates. Enable the app-supplied features
+**`rich-code-blocks`**, **`session-notes`** and **`chess`** are reserved for app-shipped Core plugins, even when a Core
+package is disabled, broken or missing. The source examples included in the authoring kit are for study and adaptation. Enable the app-supplied features
 in **Settings → Core plugins**. App updates supply Core code; writable records live
 under `<learning data>/core-plugin-data/<id>/`, separate from that code.
 
