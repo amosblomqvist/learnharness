@@ -1,5 +1,9 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
+import { gfmFromMarkdown } from "mdast-util-gfm";
 import { mathFromMarkdown } from "mdast-util-math";
+import { cjkFriendlyExtension } from "micromark-extension-cjk-friendly";
+import { gfmStrikethroughCjkFriendly } from "micromark-extension-cjk-friendly-gfm-strikethrough";
+import { gfm } from "micromark-extension-gfm";
 import { math } from "micromark-extension-math";
 import type { RootContent } from "mdast";
 import { repairMathForDisplay, transformMathDelimiters } from "@/src/core";
@@ -18,7 +22,9 @@ function hasMaterial(node: RootContent): boolean {
 
 function parse(source: string) {
 	return fromMarkdown(source, {
-		extensions: [math({ singleDollarTextMath: true })], mdastExtensions: [mathFromMarkdown()],
+		// Match Streamdown’s tokenizer order, including punctuation-adjacent CJK emphasis.
+		extensions: [cjkFriendlyExtension(), gfm(), gfmStrikethroughCjkFriendly(), math({ singleDollarTextMath: true })],
+		mdastExtensions: [gfmFromMarkdown(), mathFromMarkdown()],
 	});
 }
 
@@ -28,14 +34,27 @@ const forDisplay = (statement: string) => transformMathDelimiters(repairMathForD
  * print invisible author metadata even when an ambiguous boundary won't fold. */
 export function practiceStatementExcerpt(statement: string) {
 	if (!statement.includes(marker)) return statement;
-	const display = forDisplay(statement);
-	let excerpt = display;
-	for (const node of parse(display).children.reverse()) {
-		if (node.type !== "html" || node.value !== marker || !node.position) continue;
-		const { start, end } = node.position;
-		if (start.offset != null && end.offset != null) excerpt = excerpt.slice(0, start.offset) + excerpt.slice(end.offset);
+	// Repair can shift offsets and even create an extra marker inside math or
+	// encoded code. Tag only original occurrences, solely for the display parse.
+	let tag = "lhExcerpt";
+	while (statement.includes(tag)) tag += "x";
+	const tagged = statement.replaceAll(marker, (_, offset: number) => `<!-- ${tag}${offset} -->`);
+	const display = forDisplay(tagged);
+	const token = new RegExp(`[ \\t]*<!-- ${tag}(\\d+) -->`, "y");
+	const hidden = new Set<number>();
+	function visit(node: RootContent) {
+		if ("children" in node) node.children.forEach(visit);
+		if (node.type !== "html") return;
+		const start = node.position?.start.offset, end = node.position?.end.offset;
+		if (start == null || end == null) return;
+		// An HTML block may contain adjacent comments and trailing prose. Only
+		// remove leading comment tokens, never the block, attributes or text.
+		token.lastIndex = start;
+		let match;
+		while ((match = token.exec(display)) && token.lastIndex <= end) hidden.add(Number(match[1]));
 	}
-	return excerpt === display ? statement : excerpt;
+	parse(display).children.forEach(visit);
+	return statement.replaceAll(marker, (original, offset: number) => hidden.has(offset) ? "" : original);
 }
 
 function containsRawHtml(node: RootContent): boolean {

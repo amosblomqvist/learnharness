@@ -96,6 +96,20 @@ describe("PracticeDock", () => {
 		assert.doesNotMatch(dock(false), /lh:task|Give your final answer/);
 	});
 
+	it("retains a rounding rule referenced only by the final request in the expanded retry dock", () => {
+		const statement = ["Use the measurement.", "[^1]: Round to two places.", "<!-- lh:task -->", "Calculate it.[^1]"].join("\n\n");
+		const html = renderToStaticMarkup(<PracticeDock problemCallId="p" input={{ statement }} followUp expanded onExpand={() => {}} onSubmit={() => {}} />);
+		assert.match(html, /Round to two places/);
+		assert.match(html, /Calculate it/);
+		assert.doesNotMatch(html, /Show full problem/);
+	});
+
+	it("hides only the genuine author comment in the first collapsed bar", () => {
+		const statement = "Read `<!-- lh:task -->` literally. <!-- lh:task --> Keep this rule.";
+		const html = renderToStaticMarkup(<PracticeDock problemCallId="p" input={{ statement }} expanded={false} onExpand={() => {}} onSubmit={() => {}} />);
+		assert.match(html, /Read `&lt;!-- lh:task --&gt;` literally\.  Keep this rule/);
+	});
+
 	it("restores a marked request without replacing the editor or its draft", async () => {
 		const fixture = await mountPluginChrome({ activate() {} }, <PracticeDock problemCallId="p" input={{ statement: "Exports fell in the same year.\n\n<!-- lh:task -->\n\nWhy did trade decline?" }}
 			followUp expanded onExpand={() => {}} onSubmit={() => {}} />);
