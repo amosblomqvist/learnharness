@@ -31,9 +31,8 @@
  * grays whole-row (a choice without a key would only BLOCK another
  * engine's auto-activation).
  *
- * Tools — the owner's final list (2026-09-19): research, demo, visual, pdf.
- * Absent key = enabled in the schema; the UI writes explicit booleans for
- * all four (simpler to reason about, sanitize-equivalent).
+ * Tool settings include the job tools (research, demo, visual, pdf) and
+ * main-session memory. An absent key means enabled; toggles write booleans.
  *
  * Prompts: GET /api/settings/prompts segments — Teacher, Prober, Practice,
  * then Shared LAST. The server returns each agent's actual segments,
@@ -55,8 +54,7 @@ import { useInteractionLayers } from "@/components/interaction-layers";
 import { useSettingsSaved } from "@/components/settings-signal";
 import { defaultOrderLevel, populateLevel } from "@/components/thinking-default";
 import { RefreshCw } from "lucide-react";
-import { refreshRemoteModelCatalog, useModelCatalog } from "@/components/model-catalog";
-import type { ModelCatalogRefreshOutcome } from "@/src/core";
+import { CATALOG_REFRESH_MESSAGES, MODEL_CATALOG_LOAD_ERROR, refreshRemoteModelCatalog, useModelCatalog } from "@/components/model-catalog";
 import { Hint } from "@/components/ui/hint";
 import { Button } from "@/components/ui/button";
 import { PromptSegmentDialog, type PromptDeleteOutcome, type PromptSaveOutcome } from "./prompt-segment-dialog";
@@ -65,6 +63,7 @@ import type React from "react";
 import {
 	COMPACTION_THRESHOLD_FLOOR,
 	MODEL_SLOTS,
+	QUERY_SESSIONS_TOOL,
 	SEARCH_ENGINES,
 	resolveSettings,
 	isFileAccessFolder,
@@ -91,17 +90,8 @@ const SLOT_META: Record<ModelSlotName, { label: string; roster: string }> = {
 	vision: { label: "Vision", roster: "The assistants that draw and read PDFs" },
 };
 
-/** The owner's final toggleable-tool list (confirm with the user before
- *  changing — the Teacher stream settled this 2026-09-19). */
+/** The job-tool rows (the memory switch carries its own label and help). */
 export const TOGGLE_TOOLS = ["research", "demo", "visual", "pdf"] as const;
-
-const CATALOG_REFRESH_MESSAGES: Record<ModelCatalogRefreshOutcome | "pending" | "failed", string> = {
-	pending: "Refreshing…",
-	updated: "Model catalog updated.",
-	unchanged: "No catalog changes found.",
-	"no-providers": "No configured providers support catalog refresh.",
-	failed: "Could not refresh. Your current catalog is still available.",
-};
 
 function ModelCatalogRefreshRow() {
 	const [state, setState] = useState<keyof typeof CATALOG_REFRESH_MESSAGES>();
@@ -609,7 +599,7 @@ export function AgentSection({
 					onClick={() => { setAdvancedModels(!advancedModels); setOpenMenu(null); }}
 					className="mb-1 self-start text-xs text-muted-foreground hover:text-foreground"
 				>{advancedModels ? "Hide advanced settings" : "Show advanced settings"}</button>
-				{catalogFailed && <p role="alert" className="text-xs text-error">Model catalog could not be loaded. Check the connection and retry. <button type="button" className="underline" onClick={refreshCatalog}>Retry</button></p>}
+				{catalogFailed && <p role="alert" className="text-xs text-error">{MODEL_CATALOG_LOAD_ERROR} <button type="button" className="underline" onClick={refreshCatalog}>Retry</button></p>}
 				{MODEL_SLOTS.map((slot) => {
 					const override = models?.[slot];
 					const modelId = override?.model?.id ?? "";
@@ -709,8 +699,8 @@ export function AgentSection({
 											}}
 											footer={
 												catalog && catalog.length === 0
-													? "No models — add a provider key in Keys"
-													: "Runs every agent of this tier"
+													? "No models — add a provider key in Providers"
+													: undefined
 											}
 										/>
 									</MenuShell>
@@ -802,6 +792,17 @@ export function AgentSection({
 						</SettingsRow>
 					);
 				})()}
+				<SettingsRow
+					label="Session tools"
+					hint="Lets the main session agent search and query saved learning sessions."
+					testid="session-tools-row"
+				>
+					<Toggle
+						checked={agent?.tools?.[QUERY_SESSIONS_TOOL] ?? true}
+						label="Session tools"
+						onChange={(on) => onSectionChange(composeTool(agent, QUERY_SESSIONS_TOOL, on))}
+					/>
+				</SettingsRow>
 				{/* The quizzing mechanic (owner 2026-09-27): segmented — exactly one
 				    of Multiple choice / Free recall is active; the choice swaps which
 				    quizzing tool BOTH agents carry (prober checks + teach checks).

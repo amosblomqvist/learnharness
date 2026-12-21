@@ -1,11 +1,11 @@
-import React from "react";
+import React, { act } from "react";
 (globalThis as Record<string, unknown>).React = React;
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { renderWithInteractionLayers as renderToStaticMarkup } from "./interaction-layer-render.tsx";
 import { PluginViewScreen } from "../components/plugin-view.tsx";
 import { SettingsDialogProvider } from "../components/settings/settings-dialog.tsx";
-import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
+import { mountPluginChrome, pluginInfo } from "./helpers/plugin-chrome.tsx";
 import { parseHTML } from "linkedom";
 
 describe("plugin view host shell", () => {
@@ -29,13 +29,17 @@ describe("plugin view host shell", () => {
 		const region = document.querySelector("[data-session-surface-region]"); assert.ok(region);
 		assert.equal(region.parentElement, viewport.parentElement);
 		assert.equal(viewport.contains(region), false);
-		const shell = document.querySelector("header")?.parentElement; assert.ok(shell);
+		const main = document.querySelector("header")?.parentElement; assert.ok(main);
+		const shell = main.parentElement; assert.ok(shell); assert.ok(shell.hasAttribute("data-page-frame"));
 		assert.ok(shell.classList.contains("h-dvh"));
-		assert.ok(!shell.classList.contains("overflow-y-auto"), "the full page is not the scroll owner");
+		assert.equal(document.querySelector("[data-right-panel]")?.parentElement, shell);
+		assert.ok(!main.classList.contains("overflow-y-auto") && !shell.classList.contains("overflow-y-auto"), "the full page is not the scroll owner");
 	});
 
-	it("mounts view content, limits top-bar actions to own view and gear opens its settings page", async () => {
+	for (const available of [true, false]) it(`mounts view content, limits top-bar actions to own view and gear opens its settings page (${available ? "update status available" : "update status request fails"})`, async () => {
 		let settingsMounts = 0;
+		const updateStatus = Promise.withResolvers<Response>();
+		const updateRequests: { url: string; method: string }[] = [];
 		const f = await mountPluginChrome({ activate(ctx) {
 			ctx.registerView({ id: "overview", name: "Fixture overview", mount(container) { container.textContent = "View content"; } });
 			ctx.registerAction({ id: "own", name: "Own view action", run() {} });
@@ -43,7 +47,16 @@ describe("plugin view host shell", () => {
 			ctx.placeAction({ id: "own-top", actionId: "own", location: "top-bar", views: ["overview"] });
 			ctx.placeAction({ id: "other-top", actionId: "other", location: "top-bar", views: ["elsewhere"] });
 			ctx.registerSettings(container => { settingsMounts++; container.textContent = "Fixture settings content"; });
-		} }, <SettingsDialogProvider><PluginViewScreen pluginId="fixture" viewId="overview" /></SettingsDialogProvider>);
+		} }, <SettingsDialogProvider><PluginViewScreen pluginId="fixture" viewId="overview" /></SettingsDialogProvider>, {
+			// An active Community build requires Community On in the host snapshot.
+			catalogFetch: async () => Response.json({ plugins: [pluginInfo()], directory: "/in-memory-plugins", communityEnabled: true }),
+			fetch: async (input, init) => {
+				const url = String(input);
+				if (url !== "/api/plugin-catalog/fixture/update") throw new Error("No other requests in the plugin view fixture");
+				updateRequests.push({ url, method: init?.method ?? "GET" });
+				return updateStatus.promise;
+			},
+		});
 		try {
 			assert.equal(f.document.querySelector("h1")?.textContent, "Fixture overview");
 			assert.ok(f.document.body.textContent?.includes("View content"));
@@ -52,8 +65,21 @@ describe("plugin view host shell", () => {
 			assert.equal(settingsMounts, 0);
 			await f.click(f.document.querySelector<HTMLButtonElement>('[aria-label="Plugin settings"]')!);
 			assert.equal(settingsMounts, 1);
-			assert.ok(f.document.body.textContent?.includes("Fixture settings content"));
+			const page = f.document.querySelector('[data-testid="section-plugin-fixture"]');
+			assert.ok(page);
+			const text = () => page.textContent ?? "";
+			assert.ok(text().includes("Fixture settings content"));
 			assert.equal(f.document.querySelector('[data-testid="settings-nav-plugin:fixture"]')?.getAttribute("aria-current"), "true");
+			assert.deepEqual(updateRequests, [{ url: "/api/plugin-catalog/fixture/update", method: "GET" }]);
+			assert.match(text(), /Checking plugin update status/);
+			await act(async () => {
+				if (available) updateStatus.resolve(Response.json({ source: "manual", version: "1.0.0" }));
+				else updateStatus.reject(new TypeError("Fixture update status unavailable"));
+			});
+			assert.ok(page.isConnected && text().includes("Fixture settings content"), "update status is independent of author settings");
+			assert.equal(settingsMounts, 1);
+			if (available) assert.match(text(), /Installed manually/);
+			else assert.equal(page.querySelector('[role="alert"]')?.textContent, "Could not check plugin update status.");
 		} finally { await f.close(); }
 	});
 

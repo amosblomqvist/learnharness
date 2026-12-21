@@ -49,6 +49,7 @@ import { emit } from "../core/events.ts";
 import type { ChatStore } from "../core/ports.ts";
 import type { PiEngine } from "../agent/models.ts";
 import { runSubagent } from "../agent/subagents/pi-run.ts";
+import { ANTIGRAVITY_PROVIDER } from "../agent/antigravity/constants.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 
 /** The summarizer's system prompt — server-owned operational framing,
@@ -230,14 +231,20 @@ async function compact(deps: CompactionDeps, chatId: string): Promise<void> {
 	const summaryMessages = priorSummary
 		? span.filter((m) => m.role !== "custom" || m.customType !== "compaction")
 		: span;
-	const spanText = serializeForSummary(summaryMessages);
-	const fullSpan = priorSummary ? `[SYSTEM NOTE — prior compaction summary, still authoritative where not superseded]\n${priorSummary}\n\n${spanText}` : spanText;
+	let prompt: string;
+	try {
+		const spanText = serializeForSummary(summaryMessages);
+		const fullSpan = priorSummary ? `[SYSTEM NOTE — prior compaction summary, still authoritative where not superseded]\n${priorSummary}\n\n${spanText}` : spanText;
 
-	const prompt = buildCompactionPrompt({
-		spanText: fullSpan,
-		planTreeText: planTreeToText(record.tree, messages),
-		kind: deps.kind,
-	});
+		prompt = buildCompactionPrompt({
+			spanText: fullSpan,
+			planTreeText: planTreeToText(record.tree, messages),
+			kind: deps.kind,
+		});
+	} catch (err) {
+		console.error(`[chat ${chatId}] compaction failed:`, err);
+		return;
+	}
 
 	emit("compaction-changed", { chatId, running: true });
 	try {
@@ -313,7 +320,9 @@ export async function ensureCompacted(deps: CompactionDeps, chatId: string): Pro
 		await concurrent;
 		return;
 	}
-	if (deps.canStart?.() === false) return;
+	// AGY owns its native history and compaction. Preserve the structural
+	// wait above, but never generate a host summary or cut for this route.
+	if (deps.engine.model.provider === ANTIGRAVITY_PROVIDER || deps.canStart?.() === false) return;
 	const record = deps.chatStore.getChat(chatId);
 	if (!record) return;
 	const model = deps.includeReasoning ? deps.engine.model : undefined;
@@ -343,7 +352,7 @@ export async function ensureCompacted(deps: CompactionDeps, chatId: string): Pro
 export function kickCompaction(buildDeps: () => CompactionDeps | null, chatId: string): void {
 	if (state().inFlight.has(chatId)) return;
 	const deps = buildDeps();
-	if (!deps || deps.canStart?.() === false) return;
+	if (!deps || deps.engine.model.provider === ANTIGRAVITY_PROVIDER || deps.canStart?.() === false) return;
 	const record = deps.chatStore.getChat(chatId);
 	if (!record) return;
 	if (projectedContextTokens(record.messages, deps.systemPromptTokens, deps.includeReasoning ? deps.engine.model : undefined) <= deps.thresholdTokens) return;
