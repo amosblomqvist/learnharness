@@ -369,7 +369,7 @@ function saveTree(id: string, tree: PlanTree): void {
 }
 
 function saveConclusion(id: string, conclusion: ChatRecord["conclusion"]): void {
-	const record = getChat(id);
+	const record = getStoredChat(id);
 	if (!record) throw new Error(`Chat not found: ${id}`);
 	if (conclusion) record.conclusion = conclusion;
 	else delete record.conclusion;

@@ -247,3 +247,17 @@ test("compaction never persists conclusion-derived status text, so Reopen cannot
 	assert.doesNotMatch(prompt, /\[skipped\]/);
 	assert.ok(chatStore.getChat(id)!.conclusion, "the conclusion itself is untouched");
 });
+
+test("ending and reopening a session keeps private side-thread resume references", async () => {
+	const id = newChat();
+	const thread = { id: "side1", open: true, createdAt: "2026-01-01T00:00:00Z",
+		anchor: { messageId: "m1", partId: "m1-t0", blockIndex: 0, blockText: "Lesson input" },
+		messages: [{ id: "q1", role: "user" as const, text: "Side question", at: "2026-01-01T00:00:00Z" }] };
+	const resume = { sessionId: "private-cli-session", messageCount: 1, fingerprint: "a".repeat(64) };
+	chatStore.updateSideChats(id, () => [thread]);
+	chatStore.saveSideAntigravityResume(id, thread, undefined, resume);
+	assert.equal((await route(id, "POST")).status, 200);
+	assert.deepEqual(chatStore.getSideAntigravityResume(id, thread.id), resume);
+	assert.equal((await route(id, "DELETE")).status, 200);
+	assert.deepEqual(chatStore.getSideAntigravityResume(id, thread.id), resume);
+});
