@@ -42,6 +42,7 @@ import { pluginProblemForCall, readPluginProblemSubmission, type PluginProblemSn
 import { CLAUDE_CODE_PROVIDER } from "./contracts/claude-code.ts";
 import { ANTIGRAVITY_PROVIDER, ANTIGRAVITY_POSE_UNSYNCHRONIZED, ANTIGRAVITY_POSE_METADATA_UNAVAILABLE, antigravityPoseErrorId } from "./contracts/antigravity.ts";
 import {
+	COMPACTED_HISTORY_HEADER,
 	CONCLUDE_ACK_TEXT,
 	HANDOFF_TEXT,
 	NEXT_PROBLEM_TEXT,
@@ -419,6 +420,9 @@ export function newProblemDismissedMarker(problemCallId: string): LhMarkerMessag
 	};
 }
 
+const DISMISSAL_CONCLUDE_SOURCE = { api: "faux", provider: "synthetic", model: "synthetic-conclude" } as const;
+const dismissalConcludeCallId = (problemCallId: string): string => `call_conc_${problemCallId}`;
+
 /** The dismissal's deferred conclude (owner ruling 2026-10-04): the pair
  *  prepended to the user's NEXT input — a synthetic assistant message
  *  carrying a conclude call (outcome "dismissed") plus its ack result, so
@@ -429,16 +433,14 @@ export function newProblemDismissedMarker(problemCallId: string): LhMarkerMessag
 export function concludedByDismissalPair(
 	problemCallId: string,
 ): [LhMessage & AssistantMessage, LhMessage & ToolResultMessage] {
-	const callId = `call_conc_${problemCallId}`;
+	const callId = dismissalConcludeCallId(problemCallId);
 	const now = Date.now();
 	// The stamps are placeholders by design: history serialization reads
 	// ONLY the content blocks (verified in pi-ai's converters), and the
 	// app's money channel is the parallel turns log, never message
 	// objects — so "synthetic" never corrupts a wire view or a cost fold.
 	const syntheticStamps = {
-		api: "faux",
-		provider: "synthetic",
-		model: "synthetic-conclude",
+		...DISMISSAL_CONCLUDE_SOURCE,
 		usage: {
 			input: 0,
 			output: 0,
@@ -468,6 +470,50 @@ export function concludedByDismissalPair(
 			timestamp: now,
 		},
 	];
+}
+
+function isDismissalConcludeSource(message: AssistantMessage): boolean {
+	return message.api === DISMISSAL_CONCLUDE_SOURCE.api && message.provider === DISMISSAL_CONCLUDE_SOURCE.provider && message.model === DISMISSAL_CONCLUDE_SOURCE.model;
+}
+
+/** Find the one host dismissal pair at the head of the new input, if proven.
+ *  The dismissal marker may already be in the adopted prefix, or may have
+ *  just landed. Preflight can append the active compaction before the pair;
+ *  no fresh input or output can precede it in the same write-ahead batch.
+ *  A steer left by an earlier wake is a separate attempt. If it is not
+ *  already adopted, fail closed and let full reconciliation show the pair. */
+export function writeAheadDismissalConcludeIndex(record: readonly LhMessage[], from: number): number {
+	let index = from;
+	while (index < record.length && record[index]!.role !== "assistant") index++;
+	const conclude = record[index], ack = record[index + 1];
+	if (conclude?.role !== "assistant" || !isDismissalConcludeSource(conclude) ||
+		conclude.stopReason !== "toolUse" || !Array.isArray(conclude.content) || conclude.content.length !== 1 ||
+		ack?.role !== "toolResult" || ack.toolName !== PRACTICE_CONCLUDE_TOOL || ack.isError !== false ||
+		!conclude.id || !ack.id || conclude.id === ack.id) return -1;
+	const call = conclude.content[0];
+	const details = ack.details as { outcome?: unknown; problemCallId?: unknown } | null | undefined;
+	if (call?.type !== "toolCall" || call.name !== PRACTICE_CONCLUDE_TOOL || call.arguments?.outcome !== "dismissed" ||
+		details?.outcome !== "dismissed" || typeof details.problemCallId !== "string" || !details.problemCallId ||
+		call.id !== dismissalConcludeCallId(details.problemCallId) || ack.toolCallId !== call.id) return -1;
+	const before = record.slice(0, index);
+	const marker = before.findLastIndex(message => message.role === "custom" && message.customType === "problem-dismissed");
+	if (pendingProblemDismissalOf(before) !== details.problemCallId) return -1;
+	const head = Math.max(from, marker + 1);
+	if (index !== head) {
+		if (index !== head + 1) return -1;
+		const compaction = activeCompactionOf(record);
+		const summaryHeader = `${COMPACTED_HISTORY_HEADER}\n\n`;
+		if (!compaction || record[head] !== compaction || !compaction.id || compaction.display !== true ||
+			typeof compaction.content !== "string" || !compaction.content.startsWith(summaryHeader) ||
+			!compaction.content.slice(summaryHeader.length).trim() ||
+			record.some((message, offset) => offset !== head && message.id === compaction.id)) return -1;
+		const kept = keptIndexFor(before, compaction);
+		if (kept <= 0 || kept >= head) return -1; // preflight kept a real tail before writing the marker
+	}
+	if (record.some((message, offset) => offset !== index && offset !== index + 1 && (
+		message.id === conclude.id || message.id === ack.id || (offset >= from && message.role === "assistant" && isDismissalConcludeSource(message))
+	))) return -1;
+	return index;
 }
 
 /** The active-problem fold (the conclude-before-next-problem gate): the

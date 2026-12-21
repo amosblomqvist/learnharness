@@ -20,13 +20,6 @@ export function cleanKatexText(value: string): string {
 	return value.replace(/\u200b/g, "").replace(/\u00a0/g, " ");
 }
 
-export const INLINE_DECORATOR_SCOPES: readonly PluginInlineDecoratorScope[] = Object.freeze([
-	"teaching:settled",
-	"teaching:prompt",
-	"practice:settled",
-	"practice:prompt",
-]);
-
 export const DEFAULT_INLINE_DECORATOR_SCOPES: readonly PluginInlineDecoratorScope[] = Object.freeze([
 	"teaching:settled",
 	"practice:settled",
