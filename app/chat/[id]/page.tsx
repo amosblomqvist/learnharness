@@ -1,8 +1,8 @@
 import { notFound } from "next/navigation";
-import { Chat } from "@/components/chat";
-import { ComposerModelDisplay } from "@/components/model-picker";
+import { ChatFromSeed } from "@/components/chat";
+import { serializeSessionSeed } from "@/components/session-seed";
 import { ANTIGRAVITY_PROVIDER, CLAUDE_CODE_PROVIDER, cliContextWindowOf, coverageBasisOf, measuredContextTokens, resolveSettings, sessionCacheHitRate, sideChatHistoryIds, slotsConfigured } from "@/src/core";
-import { antigravityDiscoveryNeeded, catalogEntryForSelection, catalogProviders, compactionInFlight, firstComposerModel, getChat, getChatOpening, isTurnRunning, readDispatchJobStatuses, readSettingsRecord, sessionCost, sessionCoverage, turnFailure } from "@/src/server";
+import { antigravityDiscoveryNeeded, catalogEntryForSelection, catalogProviders, compactionInFlight, firstComposerModel, getChat, getChatOpening, isTurnRunning, nativeTurnFailure, projectNativePoseMessages, readDispatchJobStatuses, readSettingsRecord, sessionCost, sessionCoverage, turnFailure } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
@@ -16,7 +16,9 @@ export default async function ChatPage({
 	const [{ id }, { prompt }] = await Promise.all([params, searchParams]);
 	const initiallyInFlight = isTurnRunning(id);
 	const initiallyCompacting = compactionInFlight(id);
-	const chat = prompt || initiallyInFlight || initiallyCompacting ? getChat(id) : getChatOpening(id);
+	const initialError = turnFailure(id);
+	const needsFullHistory = prompt || initiallyInFlight || initiallyCompacting || initialError || nativeTurnFailure(id)?.length;
+	const chat = needsFullHistory ? getChat(id) : getChatOpening(id);
 	if (!chat) notFound();
 	// The persistent setup CTA's seed (BYOK, owner 2026-09-22): slotsConfigured
 	// over the settings record, server-read — the same gate home/new read. The
@@ -36,22 +38,26 @@ export default async function ChatPage({
 	const usage = opening?.dockUsage ?? {
 		contextTokens: measuredContextTokens(chat.messages), cliContextWindow: cliContextWindowOf(chat.messages),
 	};
+	const seedJson = serializeSessionSeed({
+		// Keep the indexed tail identical to its saved layout; full openings
+		// also match the native pose projection of GET /api/chats/[id].
+		messages: "partial" in chat && chat.partial ? chat.messages : projectNativePoseMessages(chat, initiallyInFlight),
+		jobs: readDispatchJobStatuses(chat.id),
+		modelDisplay: firstComposerModel(record?.models, chat.settings),
+	});
 	return (
-		<ComposerModelDisplay seed={firstComposerModel(record?.models, chat.settings)}>
-		<Chat
+		<ChatFromSeed
 			key={chat.id}
 			chatId={chat.id}
 			title={chat.title}
 			kind={chat.kind ?? "teach"}
-			// The record is native agent history; the client derives its view.
-			initialMessages={chat.messages}
+			seedJson={seedJson}
 			openingLayout={opening?.openingLayout}
 			openingPresentation={opening?.presentation}
 			initialSideHistoryIds={opening?.presentation.sideHistoryIds ?? sideChatHistoryIds("sideChats" in chat ? chat.sideChats : undefined)}
 			initialCoverage={coverage}
 			initialGraph={{ enabled: graph.enabled, chunkTokens: graph.extractionChunkTokens }}
-			initialJobs={readDispatchJobStatuses(chat.id)}
-			initialError={turnFailure(chat.id)}
+			initialError={initialError}
 			initialConfigured={initialConfigured}
 			initialZeroKeys={initialZeroKeys}
 			initialDock={{
@@ -67,6 +73,5 @@ export default async function ChatPage({
 			initiallyInFlight={initiallyInFlight}
 			initiallyCompacting={initiallyCompacting}
 		/>
-		</ComposerModelDisplay>
 	);
 }

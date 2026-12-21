@@ -168,3 +168,37 @@ test("future schemas and deleted records cannot open through their indices", asy
 	fs.unlinkSync(file);
 	assert.equal(getChatOpening(chat.id), null);
 });
+
+test("the chat page JSON-seeds indexed tail rows, but uses the full native projection for a failed turn", async () => {
+	const { default: ChatPage } = await import("../app/chat/[id]/page.tsx");
+	const { parseSessionSeed } = await import("../components/session-seed.ts");
+	const { rememberTurnFailure, clearTurnFailure } = await import("../src/server/turn-runs.ts");
+	const { ANTIGRAVITY_PROVIDER, antigravityPoseErrorId } = await import("../src/core/contracts/antigravity.ts");
+	const chat = chatStore.createChat("Indexed seed boundary", "practice");
+	const last: LhMessage = {
+		id: "failed-native-step", role: "assistant", content: [], api: "openai-completions",
+		provider: ANTIGRAVITY_PROVIDER, model: "fixture", timestamp: Date.now(), stopReason: "stop",
+		usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+	};
+	const history = [...messages, last];
+	chatStore.saveMessages(chat.id, history);
+	await rebuildChatHistoryIndex(fileFor(chat.id));
+	const openPage = async () => (await ChatPage({ params: Promise.resolve({ id: chat.id }), searchParams: Promise.resolve({}) })).props as
+		{ seedJson: string; initialError?: string; openingLayout?: ReturnType<typeof transcriptOpeningLayout> };
+	const indexed = await openPage();
+	const indexedSeed = parseSessionSeed(indexed.seedJson);
+	assert.deepEqual(indexedSeed.messages, history.slice(-40));
+	assert.deepEqual(indexed.openingLayout, transcriptOpeningLayout(history));
+
+	rememberTurnFailure(chat.id, "Native settlement failed", [{ messageId: last.id, errorMessage: "Native settlement failed", pose: false }]);
+	try {
+		const full = await openPage();
+		assert.equal(full.openingLayout, undefined);
+		assert.equal(full.initialError, "Native settlement failed");
+		const fullSeed = parseSessionSeed(full.seedJson);
+		assert.deepEqual(fullSeed.messages.slice(0, -1), history);
+		assert.equal(fullSeed.messages.at(-1)?.id, antigravityPoseErrorId(last.id));
+	} finally {
+		clearTurnFailure(chat.id);
+	}
+});

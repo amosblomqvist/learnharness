@@ -2,6 +2,29 @@ import type { Range } from "@tanstack/react-virtual";
 
 interface Position { start: number; end: number }
 
+export function transcriptInteractionRows(
+	root: HTMLElement | null,
+	focusedElement: Element | null,
+	selection: Pick<Selection, "anchorNode" | "focusNode" | "isCollapsed"> | null,
+): number[] {
+	const rowIndex = (node: Node | null) => {
+		const element = node?.nodeType === 1 ? node as Element : node?.parentElement;
+		const row = element?.closest<HTMLElement>("[data-transcript-row]");
+		return row && root?.contains(row) ? Number(row.dataset.transcriptRow) : null;
+	};
+	const indexes: number[] = [];
+	const focused = rowIndex(focusedElement);
+	if (focused !== null) indexes.push(focused);
+	if (selection && !selection.isCollapsed) {
+		const start = rowIndex(selection.anchorNode);
+		const end = rowIndex(selection.focusNode);
+		if (start !== null && end !== null) {
+			for (let index = Math.min(start, end); index <= Math.max(start, end); index++) indexes.push(index);
+		}
+	}
+	return indexes;
+}
+
 /** Capture the passage already on screen before measurements move rows.
  * Use actual DOM boxes: an unmeasured row's estimated end can overlap the
  * viewport even though its real content ends above the reader. */

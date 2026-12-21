@@ -170,3 +170,20 @@ test("streaming reuses unchanged search runs without retaining old versions of t
 		assert.equal(cache.size, 2);
 	}
 });
+
+test("a running inline demo remains mounted outside the regular tail window", () => {
+	const rows = transcriptRows(Array.from({ length: 1000 }, (_, index): LhViewMessage => ({ id: `message-${index}`, role: "user",
+		parts: [{ type: "text", text: `Unique passage ${index}. `.repeat(100) }] })));
+	const render = () => renderToStaticMarkup(React.createElement(StickToBottom, { children: React.createElement(VirtualTranscript, {
+		rows, handleRef: { current: null }, children: row => React.createElement("p", {}, row.message.parts[0]?.text),
+	}) }));
+	const before = render();
+	assert.doesNotMatch(before, /Unique passage 2\./);
+	rows[2]!.keepMounted = true;
+	const held = render();
+	assert.match(held, /Unique passage 2\./);
+	assert.match(held, /Unique passage 999\./);
+	assert.equal((held.match(/data-transcript-row=/g) ?? []).length, (before.match(/data-transcript-row=/g) ?? []).length + 1);
+	rows[2]!.keepMounted = false;
+	assert.doesNotMatch(render(), /Unique passage 2\./);
+});

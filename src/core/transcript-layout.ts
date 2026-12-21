@@ -12,6 +12,8 @@ export interface TranscriptRow {
 	end: number;
 	sourceIds: readonly string[];
 	gapAfter: number;
+	/** A playing demo must keep its iframe when it leaves the virtual window. */
+	keepMounted?: boolean;
 }
 
 export function transcriptRows(messages: readonly LhViewMessage[]): TranscriptRow[] {

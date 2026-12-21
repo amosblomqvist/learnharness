@@ -8,7 +8,7 @@ import type { TranscriptRowSize } from "@/src/core";
 import { estimateTranscriptRow, type TranscriptRow } from "./transcript-rows";
 import { TranscriptRowState } from "./transcript-row-state";
 import { TRANSCRIPT_OVERSCAN, transcriptJumpWindow, transcriptJumpRestoreOffset, transcriptJumpTravel, type TranscriptJumpWindow } from "./transcript-jump";
-import { transcriptReadingAnchor, transcriptWindow } from "./transcript-window";
+import { transcriptInteractionRows, transcriptReadingAnchor, transcriptWindow } from "./transcript-window";
 import { useTranscriptScrollbar } from "./transcript-scrollbar";
 
 const TranscriptRowBody = memo(function TranscriptRowBody({ row, state, render }: {
@@ -94,6 +94,7 @@ export function VirtualTranscript({ rows, handleRef, children, openingLayout, hi
 		}
 		return measureElement(element, entry, instance);
 	}, []);
+	const retainedRows = useMemo(() => slots.flatMap((row, index) => "keepMounted" in row && row.keepMounted ? [index] : []), [slots]);
 	const rangeExtractor = useCallback((range: Range) => {
 		const instance = virtualizerRef.current;
 		const indexes = new Set(jump ? [] : transcriptWindow(range, instance?.measurementsCache ?? [], instance?.scrollRect?.height ?? 900));
@@ -101,9 +102,9 @@ export function VirtualTranscript({ rows, handleRef, children, openingLayout, hi
 			for (let index = jump.sourceStart; index <= jump.sourceEnd && index < slots.length; index++) indexes.add(index);
 			for (let index = jump.tailStart; index < slots.length; index++) indexes.add(index);
 		}
-		for (const index of [...interactionRows, ...(pinned === null ? [] : [pinned])]) if (index < slots.length) indexes.add(index);
+		for (const index of [...interactionRows, ...retainedRows, ...(pinned === null ? [] : [pinned])]) if (index < slots.length) indexes.add(index);
 		return [...indexes].sort((a, b) => a - b);
-	}, [jump, interactionRows, pinned, slots.length]);
+	}, [jump, interactionRows, retainedRows, pinned, slots.length]);
 	const virtualizer = useVirtualizer({
 		count: slots.length,
 		getScrollElement, getItemKey, estimateSize,
@@ -304,20 +305,10 @@ export function VirtualTranscript({ rows, handleRef, children, openingLayout, hi
 	useEffect(() => {
 		const scroll = context.scrollRef.current;
 		if (!scroll) return;
+		const document = scroll.ownerDocument;
 		const release = () => { cancelJumpRef.current(); setPinned(null); };
 		const retain = () => {
-			const selection = document.getSelection();
-			const indexOf = (element: Element | null | undefined) => {
-				const row = element?.closest<HTMLElement>("[data-transcript-row]");
-				return row && root.current?.contains(row) ? Number(row.dataset.transcriptRow) : null;
-			};
-			const indexes: number[] = [];
-			const focused = indexOf(document.activeElement);
-			if (focused !== null) indexes.push(focused);
-			if (selection && !selection.isCollapsed) {
-				const start = indexOf(selection.anchorNode?.parentElement), end = indexOf(selection.focusNode?.parentElement);
-				if (start !== null && end !== null) for (let index = Math.min(start, end); index <= Math.max(start, end); index++) indexes.push(index);
-			}
+			const indexes = transcriptInteractionRows(root.current, document.activeElement, document.getSelection?.() ?? null);
 			setInteractionRows(previous => previous.length === indexes.length && previous.every((index, at) => index === indexes[at]) ? previous : indexes);
 		};
 		scroll.addEventListener("wheel", release, { passive: true });
