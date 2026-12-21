@@ -33,27 +33,27 @@ import {
 	CUSTOM_PROVIDER,
 	normalizeBaseUrl,
 	type AuthKeyStatus,
+	type AuthProviderInfo,
 	type CustomModel,
 	type CustomModelOverride,
 } from "@/src/core";
 import { Button } from "@/components/ui/button";
-import { SettingsGroup } from "./controls.tsx";
+import { SettingsGroup, ThinSelect } from "./controls.tsx";
 import { SubscriptionConnections } from "./subscription-connections.tsx";
 import { ClaudeCodeInstallationStatus } from "./claude-code-status.tsx";
+import { AntigravityInstallationStatus } from "./antigravity-status.tsx";
 import { ProviderMenuList } from "./model-menu.tsx";
 import { useInteractionLayer, useInteractionLayers, useOptionalInteractionLayers } from "@/components/interaction-layers";
 import { isInteractionScopeEligible } from "@/components/plugin-input-focus";
 import { MenuShell } from "@/components/menu-shell";
 import { notifySettingsSaved } from "@/components/settings-signal";
 import { DictationLanguageSetting } from "@/components/dictation-language";
+import { useDictationLanguage } from "@/components/dictation-preference";
+import { CustomDictationSettings, DictationEngineSetting, GroqDictationModelSetting, ParakeetDictationSettings } from "./dictation-settings";
 
 /** One pi-ai provider with plain API-key auth (the Platform seam —
  *  derived from pi-ai's own env-key table; no drift possible). */
-export interface ProviderKeyInfo {
-	id: string;
-	envVar: string;
-	label: string;
-}
+export type ProviderKeyInfo = AuthProviderInfo;
 
 interface KeysResponse {
 	keys: AuthKeyStatus[];
@@ -113,7 +113,8 @@ export function classifyKeys(
 } {
 	const byId = new Map(statuses.map((s) => [s.id, s]));
 	const isTool = (id: string) => (TOOL_IDS as readonly string[]).includes(id);
-	const providerEnv = new Set((providers ?? []).map((p) => p.envVar));
+	const providerEnv = new Set((providers ?? []).flatMap(({ envVar, legacyEnvVar }) =>
+		legacyEnvVar ? [envVar, legacyEnvVar] : [envVar]));
 	const synth = (id: string): AuthKeyStatus => ({
 		id,
 		info: null,
@@ -149,6 +150,10 @@ export function classifyKeys(
 export function providerKeyLabel(id: string, providers: readonly ProviderKeyInfo[] | undefined): string | undefined {
 	const matches = providers?.filter((p) => p.envVar === id);
 	if (matches?.some((p) => p.id === "opencode") && matches.some((p) => p.id === "opencode-go")) return "OpenCode (Zen / Go)";
+	if (providers?.some((p) => p.legacyEnvVar === id)) {
+		if (id === "QWEN_TOKEN_PLAN_API_KEY") return "Qwen Token Plan";
+		if (id === "QWEN_TOKEN_PLAN_CN_API_KEY") return "Qwen Token Plan CN";
+	}
 	return matches?.[0]?.label;
 }
 
@@ -168,7 +173,9 @@ export function keyStatusLine(status: AuthKeyStatus): string {
 function KeyTableRow({
 	label,
 	docsUrl,
+	hint,
 	status,
+	visible = true,
 	expanded,
 	anotherRowOpen = false,
 	onToggle,
@@ -180,12 +187,15 @@ function KeyTableRow({
 	label: string;
 	/** The "Get key ↗" target — curated keys carry one. */
 	docsUrl?: string;
+	hint?: string;
 	status: AuthKeyStatus;
+	/** Keep the owner mounted while its dictation engine is not selected. */
+	visible?: boolean;
 	expanded: boolean;
 	anotherRowOpen?: boolean;
 	onToggle: () => void;
 	onSave: (value: string) => Promise<string | null>;
-	onDelete?: () => Promise<void>;
+	onDelete?: () => Promise<string | null>;
 	/** Folds the editor (owner, fix wave: the way OUT of a paste prompt
 	 *  must be visible — Cancel beside Save/Delete, not only Esc). */
 	onCancel: () => void;
@@ -231,6 +241,18 @@ function KeyTableRow({
 		setBusy(false);
 	}
 
+	async function remove() {
+		if (busy || !onDelete) return;
+		setBusy(true);
+		setError(null);
+		const err = await onDelete();
+		if (err) setError(err);
+		setBusy(false);
+	}
+
+	// Retain the draft owner but no focus targets while another engine is selected.
+	if (!visible) return null;
+
 	// INLINE editing (owner, fix wave: "type the keys in line — more
 	// table-like"): the expanded row becomes the editor itself — label
 	// left, the paste field filling the middle, Save | Cancel (| Delete)
@@ -275,7 +297,7 @@ function KeyTableRow({
 					{status.present && status.source === "file" && onDelete && (
 						<button
 							type="button"
-							onClick={() => void onDelete()}
+							onClick={() => void remove()}
 							disabled={busy}
 							data-testid={`${testid}-delete`}
 							className="shrink-0 text-xs text-muted-foreground/70 underline-offset-2 hover:text-error hover:underline"
@@ -284,6 +306,7 @@ function KeyTableRow({
 						</button>
 					)}
 				</div>
+				{hint && <p className="px-1 text-xs text-muted-foreground">{hint}</p>}
 				{error && (
 					<p role="alert" data-testid={`${testid}-error`} className="px-1 text-xs text-error">
 						{error}
@@ -405,6 +428,14 @@ function AddProviderRow({
 	);
 }
 
+const DICTATION_KEY_ROWS = [
+	{ engine: "deepgram", id: "DEEPGRAM_API_KEY", row: "DEEPGRAM_API_KEY", label: "Deepgram API key", testid: "key-deepgram_api_key" },
+	{ engine: "openai", id: "OPENAI_API_KEY", row: "dictation:OPENAI_API_KEY", label: "OpenAI API key", testid: "dictation-key-openai" },
+	{ engine: "groq", id: "GROQ_API_KEY", row: "dictation:GROQ_API_KEY", label: "Groq API key", testid: "dictation-key-groq" },
+] as const;
+const CUSTOM_DICTATION_ROW = "dictation:custom";
+const isDictationEditor = (row: string | null) => row === CUSTOM_DICTATION_ROW || DICTATION_KEY_ROWS.some(item => item.row === row);
+
 export function KeysSection({
 	/** A deep-linked row to unfold on arrival (zero-keys wave): the
 	 *  dictation error's click lands here on DEEPGRAM_API_KEY. Followed
@@ -414,6 +445,7 @@ export function KeysSection({
 }: {
 	initialRow?: string;
 }) {
+	const { section: dictation, selectedEngine: engine, load: loadDictationConfig } = useDictationLanguage();
 	const [statuses, setStatuses] = useState<AuthKeyStatus[] | null>(null);
 	const [providers, setProviders] = useState<ProviderKeyInfo[] | undefined>(undefined);
 	const [loading, setLoading] = useState(true);
@@ -430,15 +462,43 @@ export function KeysSection({
 	const [custom, setCustom] = useState<CustomStatus | null>(null);
 	const [addingCustom, setAddingCustom] = useState(false);
 	const [customEditorMounted, setCustomEditorMounted] = useState(false);
+	const engineRow = engine === "custom" ? CUSTOM_DICTATION_ROW : DICTATION_KEY_ROWS.find(item => item.engine === engine)?.row;
+	const hiddenEditor = isDictationEditor(openRow) && engineRow !== openRow;
+	// A switch folds the old editor, but its mounted owner retains the draft.
+	useEffect(() => {
+		if (hiddenEditor && dictation !== undefined && statuses !== null) setOpenRow(null);
+	}, [hiddenEditor, dictation, statuses]);
 	const editorScopeRef = useRef<HTMLDivElement>(null);
 	const loaded = !loading && statuses !== null;
-	const classified = loaded ? classifyKeys(statuses, providers) : null;
-	const activeOpenRow =
-		openRow !== null && classified !== null
-			? [...classified.providerRows, ...classified.toolRows].find(
-					(status) => status.id === openRow && status.source !== "env",
-				)?.id ?? null
-			: null;
+	const loadedStatuses = loaded ? statuses : null;
+	const classified = loadedStatuses ? classifyKeys(loadedStatuses, providers) : null;
+	const deepgram = classified ? classified.toolRows.find((status) => status.id === "DEEPGRAM_API_KEY")! : null;
+	const dictationRows = classified && loadedStatuses
+		? DICTATION_KEY_ROWS.map((item) => ({
+				...item,
+				status:
+					item.engine === "deepgram"
+						? deepgram!
+						: loadedStatuses.find((value) => value.id === item.id) ?? {
+								id: item.id,
+								info: null,
+								present: false,
+								masked: null,
+								source: "none" as const,
+								shadowedByEnv: false,
+							},
+			}))
+		: [];
+	const isEditableOpenRow = (() => {
+		if (openRow === null || classified === null) return false;
+		if (openRow === CUSTOM_DICTATION_ROW) return true;
+		const dictationRow = dictationRows.find((item) => item.row === openRow);
+		if (dictationRow) return dictationRow.status.source !== "env";
+		return [...classified.providerRows, ...classified.toolRows.filter((status) => status.id !== "DEEPGRAM_API_KEY")].some(
+			(status) => status.id === openRow && status.source !== "env",
+		);
+	})();
+	const activeOpenRow = isEditableOpenRow && !hiddenEditor ? openRow : null;
 	useInteractionLayer({
 		kind: "view", rootRef: editorScopeRef,
 		enabled: activeOpenRow !== null || adding !== null || addingCustom,
@@ -449,6 +509,14 @@ export function KeysSection({
 			return "closed";
 		},
 	});
+	function toggleDictationEditor(row: string) {
+		setAdding(null);
+		setAddingCustom(false);
+		setOpenRow(previous => previous === row ? null : row);
+	}
+	function foldDictationEditor(row: string) {
+		setOpenRow(previous => previous === row ? null : previous);
+	}
 	const discardCustomEditor = () => { setAddingCustom(false); setCustomEditorMounted(false); };
 	const discardProviderEditor = (id: string) => {
 		setAdding(null);
@@ -476,30 +544,36 @@ export function KeysSection({
 
 	useEffect(() => {
 		void reload();
-	}, []);
+		// Settings might have changed in another window while this section was closed.
+		void loadDictationConfig(true).catch(() => {});
+	}, [loadDictationConfig]);
 
 	// The deep-link follow: a retarget while the section is open (the
 	// same while-open pattern the dialog's section nav uses) unfolds the
 	// named row; a fresh mount seeds it via the useState initializer.
 	useEffect(() => {
-		if (initialRow !== undefined) setOpenRow(initialRow);
-	}, [initialRow]);
+		if (initialRow === "dictation") {
+			setOpenRow(null);
+			editorScopeRef.current?.querySelector('[data-testid="group-dictation"]')?.scrollIntoView?.({ block: "nearest" });
+		} else if (initialRow !== undefined) setOpenRow(initialRow);
+	}, [initialRow, loading]);
 
 	// Drop non-editable targets (such as env-owned deep links) once loaded so
 	// they cannot arm an invisible layer or open later if statuses refresh.
 	useEffect(() => {
-		if (loaded && openRow !== null && activeOpenRow === null) setOpenRow(null);
-	}, [loaded, openRow, activeOpenRow]);
+		if (loaded && openRow !== null && !isEditableOpenRow) setOpenRow(null);
+	}, [loaded, openRow, isEditableOpenRow]);
 
 	async function saveKey(id: string, value: string): Promise<string | null> {
 		const res = await fetch(`/api/keys/${id}`, {
 			method: "PUT",
 			headers: { "content-type": "application/json" },
 			body: JSON.stringify({ value }),
-		});
+		}).catch(() => null);
+		if (!res) return "Could not confirm save. Check your connection and try again.";
 		if (!res.ok) {
-			const body = (await res.json().catch(() => ({}))) as { error?: string };
-			return body.error ?? `Save failed (${res.status})`;
+			const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
+			return typeof body?.error === "string" ? body.error : `Save failed (${res.status})`;
 		}
 		await reload();
 		// The cross-surface keys signal (zero-keys wave): the zero-keys pill,
@@ -509,10 +583,16 @@ export function KeysSection({
 		return null;
 	}
 
-	async function deleteKey(id: string): Promise<void> {
-		await fetch(`/api/keys/${id}`, { method: "DELETE" }).catch(() => undefined);
+	async function deleteKey(id: string): Promise<string | null> {
+		const res = await fetch(`/api/keys/${id}`, { method: "DELETE" }).catch(() => null);
+		if (!res) return "Could not confirm deletion. Check your connection and try again.";
+		if (!res.ok) {
+			const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
+			return typeof body?.error === "string" ? body.error : `Delete failed (${res.status})`;
+		}
 		await reload();
 		notifySettingsSaved("keys");
+		return null;
 	}
 
 	/** Forget the custom endpoint (config + key server-side), same rhythm as
@@ -541,14 +621,15 @@ export function KeysSection({
 		}
 	}
 
-	const renderKeyRow = (status: AuthKeyStatus, label: string) => (
+	const renderKeyRow = (status: AuthKeyStatus, label: string, hint?: string) => (
 		<KeyTableRow
 			key={status.id}
+			hint={hint}
 			label={label}
 			docsUrl={status.info?.docsUrl}
 			status={status}
 			expanded={activeOpenRow === status.id}
-			anotherRowOpen={activeOpenRow !== null && activeOpenRow !== status.id}
+			anotherRowOpen={(activeOpenRow !== null && activeOpenRow !== status.id) || adding !== null || addingCustom}
 			onToggle={() => setOpenRow(activeOpenRow === status.id ? null : status.id)}
 			onSave={async (v) => {
 				const err = await saveKey(status.id, v);
@@ -571,7 +652,7 @@ export function KeysSection({
 					<CustomEndpointRow
 						status={custom}
 						expanded={addingCustom}
-						onToggle={() => { setCustomEditorMounted(true); setAddingCustom((v) => !v); }}
+						onToggle={() => { setOpenRow(row => isDictationEditor(row) ? null : row); setCustomEditorMounted(true); setAddingCustom((v) => !v); }}
 					/>
 				)}
 				{customEditorMounted && (
@@ -606,6 +687,7 @@ export function KeysSection({
 					<AddProviderRow
 						addable={custom?.baseUrl ? addable : [...addable, CUSTOM_PROVIDER_INFO]}
 						onPick={(p) => {
+							setOpenRow(row => isDictationEditor(row) ? null : row);
 							setAddError(null);
 							if (p.id === CUSTOM_PROVIDER.id) {
 								setAdding(null);
@@ -641,24 +723,38 @@ export function KeysSection({
 
 			<SettingsGroup label="External CLI" testid="group-external-cli">
 				<ClaudeCodeInstallationStatus />
+				<AntigravityInstallationStatus />
 			</SettingsGroup>
 
-			{(["Dictation", "Search"] as const).map((label) => <SettingsGroup key={label} label={label} testid={label === "Dictation" ? "group-dictation" : "group-search"}>
-				{toolRows.filter((status) => label === "Dictation" ? status.id === "DEEPGRAM_API_KEY" : status.id !== "DEEPGRAM_API_KEY").map((status) =>
-					renderKeyRow(status, status.info?.label ?? status.id),
-				)}
-				{label === "Dictation" && <>
+			<SettingsGroup label="Dictation" testid="group-dictation">
+				<DictationEngineSetting />
+				{dictationRows.map(item => {
+					const { status } = item;
+					return <KeyTableRow key={item.row} visible={engine === item.engine}
+						label={status.info?.label ?? item.label} docsUrl={status.info?.docsUrl} status={status}
+						expanded={activeOpenRow === item.row}
+						anotherRowOpen={(activeOpenRow !== null && activeOpenRow !== item.row) || adding !== null || addingCustom}
+						onToggle={() => toggleDictationEditor(item.row)}
+						onSave={async value => { const err = await saveKey(item.id, value); if (!err) foldDictationEditor(item.row); return err; }}
+						onCancel={() => foldDictationEditor(item.row)} onDelete={() => deleteKey(item.id)} testid={item.testid}
+					/>;
+				})}
+				<CustomDictationSettings shown={engine === "custom"} expanded={activeOpenRow === CUSTOM_DICTATION_ROW}
+					onToggle={() => toggleDictationEditor(CUSTOM_DICTATION_ROW)} onFold={() => foldDictationEditor(CUSTOM_DICTATION_ROW)} />
+				{engine === "parakeet" ? <ParakeetDictationSettings /> : engine != null && <>
+					{engine === "groq" && <GroqDictationModelSetting />}
 					<DictationLanguageSetting />
-					<p data-testid="dictation-setup-hint" className="px-1 text-[11px] leading-relaxed text-muted-foreground/70">
-						Create a <a
-							href="https://console.deepgram.com/"
-							target="_blank"
-							rel="noreferrer"
-							className="underline underline-offset-2 hover:text-foreground"
-						>Deepgram API key</a> with the Member role or higher, then add it above.
-					</p>
+					{engine === "deepgram" && <p data-testid="dictation-setup-hint" className="px-1 text-[11px] leading-relaxed text-muted-foreground/70">
+						Create a <a href="https://console.deepgram.com/" target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">Deepgram API key</a> with the Member role or higher, then add it above.
+					</p>}
+					{(engine === "openai" || engine === "groq") && <p className="text-[11px] text-muted-foreground/70">Audio is sent to {engine === "openai" ? "OpenAI" : "Groq"} using your API key.</p>}
 				</>}
-			</SettingsGroup>)}
+			</SettingsGroup>
+			<SettingsGroup label="Search" testid="group-search">
+				{toolRows.filter(status => status.id !== "DEEPGRAM_API_KEY").map((status) =>
+					renderKeyRow(status, status.info?.label ?? status.id, status.id === "DEEPSEEK_SEARCH_API_KEY" ? status.info?.description : undefined),
+				)}
+			</SettingsGroup>
 
 		</div>
 	);
@@ -966,11 +1062,11 @@ function CustomEndpointEditor({
 				disabled={busy}
 				className="h-7 min-w-0 rounded-sm border border-border bg-background px-1.5 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground/60 focus:border-muted-foreground/50"
 			/>
-			<label className="flex items-center gap-2 text-xs">Authentication
-				<select aria-label="Custom endpoint authentication" data-testid="custom-auth-mode" value={authMode} disabled={busy || pinsBusy} onChange={(e) => { setAuthMode(e.target.value as "keyless" | "apiKey"); setReuseKey(false); }}>
-					<option value="keyless">Keyless</option><option value="apiKey">API key</option>
-				</select>
-			</label>
+			<div className="flex items-center gap-2 text-xs">Authentication
+				<ThinSelect ariaLabel="Custom endpoint authentication" testid="custom-auth-mode" value={authMode} disabled={busy || pinsBusy}
+					options={[{ value: "keyless", label: "Keyless" }, { value: "apiKey", label: "API key" }]}
+					onChange={value => { setAuthMode(value); setReuseKey(false); }} />
+			</div>
 			{authMode === "apiKey" && keySource === "env" && <p className="text-[11px] text-muted-foreground" data-testid="custom-env-owned">Environment supplies the effective key. Change the environment to replace it.</p>}
 			{authMode === "apiKey" && keyPresent && (changedTarget || keyReuseRequired) && <label className="text-[11px]"><input type="checkbox" data-testid="custom-reuse-key" checked={reuseKey} onChange={(e) => setReuseKey(e.target.checked)} /> Allow reuse of the effective existing key for this URL</label>}
 			<div className="flex items-center gap-2">
@@ -980,7 +1076,6 @@ function CustomEndpointEditor({
 					onChange={(e) => {
 						setKey(e.target.value);
 						setKeyTouched(true);
-						if (!e.target.value.trim()) setAuthMode("keyless");
 					}}
 					placeholder={keyPresent ? "Leave blank to keep effective key" : "API key"}
 					aria-label="Custom endpoint API key"
@@ -1054,18 +1149,9 @@ function CustomEndpointEditor({
 										disabled={pinsBusy}
 										className="h-7 w-20 shrink-0 rounded-sm border border-border bg-background px-1.5 text-right font-mono text-[11px] text-foreground outline-none placeholder:text-muted-foreground/60 focus:border-muted-foreground/50"
 									/>
-									<select
-										value={d.reasoning}
-										onChange={(e) => setDraft(m, { reasoning: e.target.value as PinDraft["reasoning"] })}
-										aria-label={`${m.id} reasoning effort support`}
-										data-testid={pinTestid("custom-pin-reasoning", m.id)}
-										disabled={pinsBusy}
-										className="h-7 shrink-0 rounded-sm border border-border bg-background px-1 font-ui text-[11px] text-foreground outline-none focus:border-muted-foreground/50"
-									>
-										<option value="">Reasoning effort: Use reported</option>
-										<option value="on">Reasoning effort: Supported</option>
-										<option value="off">Reasoning effort: Not supported</option>
-									</select>
+									<ThinSelect value={d.reasoning} onChange={reasoning => setDraft(m, { reasoning })}
+										ariaLabel={`${m.id} reasoning effort support`} testid={pinTestid("custom-pin-reasoning", m.id)} disabled={pinsBusy}
+										options={[{ value: "", label: "Reasoning effort: Use reported" }, { value: "on", label: "Reasoning effort: Supported" }, { value: "off", label: "Reasoning effort: Not supported" }]} />
 								</div>
 							);
 						})}

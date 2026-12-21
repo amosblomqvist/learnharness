@@ -422,23 +422,24 @@ try {
     const presentation = await output.evaluate((root, label) => {
       const card = root.closest('[data-testid="plugin-question-answered"]');
       const heading = card.firstElementChild, hostLabel = heading.firstChild;
-      const badgeRoot = heading.querySelector(".lh-coding-test-result__badge");
-      const badge = badgeRoot && [...badgeRoot.querySelectorAll("*")].find(node => node.children.length === 0 && node.textContent === label);
+      const badge = heading.querySelector('[data-slot="status-badge"]');
+      const legacyBadge = badge?.closest(".lh-coding-test-result__badge");
       const submitted = card.querySelector('[aria-label="Submitted code"]');
       const colorFor = value => { const probe = document.createElement("span"); probe.style.color = value; root.append(probe); const color = getComputedStyle(probe).color; probe.remove(); return color; };
-      return { badge: !!badge, color: badge ? getComputedStyle(badge).color : null,
-        green: colorFor("var(--color-green-500, #22c55e)"), red: colorFor("var(--color-red-500, #ef4444)"),
-        hostLabel: hostLabel?.textContent, badgeStatus: badgeRoot?.dataset.testStatus,
-        afterHostLabel: !!badgeRoot && !!(hostLabel.compareDocumentPosition(badgeRoot) & Node.DOCUMENT_POSITION_FOLLOWING),
-        inHeadingNotBody: !!badgeRoot && heading.contains(badgeRoot) && !root.contains(badgeRoot),
-        badgeCount: card.querySelectorAll(".lh-coding-test-result__badge").length,
-        aboveCode: !!badgeRoot && !!submitted && !!(badgeRoot.compareDocumentPosition(submitted) & Node.DOCUMENT_POSITION_FOLLOWING),
+      return { badge: badge?.textContent === label, color: badge ? getComputedStyle(badge).color : null,
+        green: colorFor("var(--lh-success)"), red: colorFor("var(--lh-error)"),
+        hostLabel: hostLabel?.textContent, legacyBadgeStatus: legacyBadge?.dataset.testStatus,
+        afterHostLabel: !!badge && !!(hostLabel.compareDocumentPosition(badge) & Node.DOCUMENT_POSITION_FOLLOWING),
+        inHeadingNotBody: !!badge && heading.contains(badge) && !root.contains(badge),
+        badgeCount: card.querySelectorAll('[data-slot="status-badge"]').length,
+        aboveCode: !!badge && !!submitted && !!(badge.compareDocumentPosition(submitted) & Node.DOCUMENT_POSITION_FOLLOWING),
         parsedOutputTags: root.querySelectorAll("script, [data-native-output]").length };
     }, label);
     assert.equal(presentation.badge, true); assert.equal(presentation.aboveCode, true); assert.equal(presentation.parsedOutputTags, 0);
     assert.equal(presentation.hostLabel, "Coding question"); assert.equal(presentation.afterHostLabel, true);
-    assert.equal(presentation.inHeadingNotBody, true, "The public headerContainer badge is in the host heading suffix, outside the result body");
-    assert.equal(presentation.badgeCount, 1); assert.equal(presentation.badgeStatus, result.status);
+    assert.equal(presentation.inHeadingNotBody, true, "One native badge sits in the heading, outside the result body");
+    assert.equal(presentation.badgeCount, 1);
+    if (presentation.legacyBadgeStatus !== undefined) assert.equal(presentation.legacyBadgeStatus, result.status);
     if (result.status === "passed") assert.equal(presentation.color, presentation.green);
     else if (result.status === "failed") assert.equal(presentation.color, presentation.red);
     else { assert.notEqual(presentation.color, presentation.green); assert.notEqual(presentation.color, presentation.red); }

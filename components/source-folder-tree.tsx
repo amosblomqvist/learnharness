@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useContext, useLayoutEffect, useRef, useState, type DragEvent, type HTMLAttributes, type ReactNode } from "react";
-import { FolderIcon, FolderOpenIcon } from "lucide-react";
+import { FolderIcon, FolderOpenIcon, FolderPlusIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { canMoveFolder, folderIsEmpty, fuzzyScore, placementOf, folderEntryCheck, type SourceEntrySelection, type OrganizationAction, type SourceDirectory } from "@/src/core";
 import type { ChainSort } from "./chain-table";
@@ -101,17 +101,19 @@ interface TreeSource {
 	key: string; birth: string | null; label: string | null; nodeIds: string[]; newestCreatedAt: string;
 }
 export function SourceFolderTree<T extends TreeSource>({ groups, directory, query, sort, renderSource, onAction, expanded,
-	onToggleExpanded, selection, selectedFolders, onToggleNodes, onToggleFolder, allSourceNodes, allowEmptySelection = true, collapsedForSearch, sourceSelection }: {
+	onToggleExpanded, onFolderCreated, selection, selectedFolders, onToggleNodes, onToggleFolder, allSourceNodes, allowEmptySelection = true, collapsedForSearch, sourceSelection }: {
 	groups: T[]; directory?: SourceDirectory; query: string; sort: ChainSort;
 	renderSource: (source: T, depth: number) => ReactNode;
 	allSourceNodes?: ReadonlyMap<string, ReadonlySet<string>>;
 	allowEmptySelection?: boolean;
 	collapsedForSearch?: ReadonlySet<string>;
 	sourceSelection?: SourceEntrySelection;
+	onFolderCreated?: (id: string | void, parentId: string) => void;
 	onAction?: OrganizationChange; expanded: ReadonlySet<string>; onToggleExpanded: (id: string) => void;
 	selection: ReadonlySet<string>; selectedFolders: ReadonlySet<string>;
 	onToggleNodes: (ids: string[], next: boolean) => void; onToggleFolder: (id: string, next: boolean) => void;
 }) {
+	const [creatingIn, setCreatingIn] = useState<string | null>(null);
 	const [dropTarget, setDropTarget] = useState<string | null | undefined>(undefined);
 	const [draggedItem, setDraggedItem] = useState<{ kind: "source" | "folder"; id: string }>();
 	if (!directory) return <>{groups.map((g) => renderSource(g, 0))}</>;
@@ -172,12 +174,13 @@ export function SourceFolderTree<T extends TreeSource>({ groups, directory, quer
 		return items.map((item) => {
 			if (item.kind === "source") return <div key={item.id} {...dropProps(parentId)}>{renderSource(item.source, depth)}</div>;
 			const folder = item.folder;
-			const open = search ? !collapsedForSearch?.has(folder.id) : expanded.has(folder.id);
+			const creatingHere = creatingIn === folder.id;
+			const open = creatingHere || (search ? !collapsedForSearch?.has(folder.id) : expanded.has(folder.id));
 			const members = nodeIds(folder.id);
 			const empty = folderIsEmpty(state, folder.id, ids);
 			const selectedCount = members.filter((id) => selection.has(id)).length;
 			const entryCheck = sourceSelection ? folderEntryCheck(directory, folder.id, sourceSelection) : undefined;
-			const hasChildren = state.folders.some((f) => f.parentId === folder.id && visibleFolder(f.id)) || groups.some((g) => parentOf(g) === folder.id);
+			const hasChildren = creatingHere || state.folders.some((f) => f.parentId === folder.id && visibleFolder(f.id)) || groups.some((g) => parentOf(g) === folder.id);
 			return <div key={folder.id} data-testid={`source-folder-${folder.id}`} {...treeBranchLayout()} {...dropProps(folder.id)}>
 				<SourceDragRow {...chainRow(["folder", folder.id], depth, open)} kind="folder" id={folder.id} name={folder.name} enabled={Boolean(onAction)} data-testid={`folder-row-${folder.id}`}
 					data-drop-active={dropTarget === folder.id}
@@ -202,10 +205,24 @@ export function SourceFolderTree<T extends TreeSource>({ groups, directory, quer
 					</button>
 					{onAction ? <EditableSourceName name={folder.name} onSave={(name) => onAction({ action: "rename-folder", id: folder.id, name })} />
 						: <span className="min-w-0 flex-1 truncate text-sm font-medium">{folder.name}</span>}
+					{onAction && <button type="button" data-testid={`folder-new-subfolder-${folder.id}`}
+						aria-label={`New subfolder in ${folder.name}`} title="New subfolder"
+						onClick={() => { if (!open) onToggleExpanded(folder.id); setCreatingIn(folder.id); }}
+						className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring">
+						<FolderPlusIcon aria-hidden="true" className="size-3.5" />
+					</button>}
 					<TreeCell widthClassName="w-14" align="right" className="text-xs tabular-nums text-muted-foreground">{members.length}</TreeCell>
 					<TreeCell widthClassName="w-20" align="right" className="text-xs tabular-nums text-muted-foreground">{folder.createdAt.slice(0, 10)}</TreeCell>
 				</SourceDragRow>
 				{open && hasChildren && <TreeGuide selectionColumn through depth={depth} data-testid={`folder-thread-${folder.id}`} />}
+				{creatingHere && onAction && <div data-testid={`new-subfolder-row-${folder.id}`} className="flex items-center py-2 pr-3" style={{ paddingLeft: 12 + (depth + 1) * 36 }}>
+					<EditableSourceName name="" initiallyEditing onCancel={() => setCreatingIn(null)}
+						onSave={async name => {
+							const id = await onAction({ action: "create-folder", name, parentId: folder.id });
+							onFolderCreated?.(id, folder.id);
+							setCreatingIn(current => current === folder.id ? null : current);
+						}} />
+				</div>}
 				{open && renderLevel(folder.id, depth + 1)}
 				<TreeSeparator data-testid={`folder-separator-${folder.id}`} inset={depth === 0 ? 0 : depth * 36 + 1} />
 			</div>;

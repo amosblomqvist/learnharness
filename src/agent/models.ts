@@ -8,6 +8,7 @@ import {
 	type Models,
 	type MutableModels,
 	type Provider,
+	type SimpleStreamOptions,
 	type StreamFunction,
 } from "@earendil-works/pi-ai";
 import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
@@ -16,11 +17,15 @@ import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { type ModelRole } from "../../config.ts";
 import { DEFAULT_THINKING_ORDER } from "../core/settings.ts";
 import packageMetadata from "../../package.json" with { type: "json" };
+import { capturePreparedBackgroundPayload } from "./background-capture.ts";
 import { chatGPTModel } from "./chatgpt-bridge.ts";
 import { chatGPTStream } from "./chatgpt-stream.ts";
 import type { ChatGPTDispatchLifecycle } from "./chatgpt-request-cycle.ts";
 import { createClaudeCodeProvider } from "./claude-code/provider.ts";
 import { streamClaudeCode } from "./claude-code/stream.ts";
+import { antigravityModel } from "./antigravity/catalog.ts";
+import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
+import { rejectAntigravityStream } from "./antigravity/provider.ts";
 import { nativeSubscriptionId, nativeSubscriptionModel } from "./subscription-bridge.ts";
 import { nativeSubscriptionStream } from "./subscription-stream.ts";
 
@@ -141,12 +146,71 @@ export interface ResolvedModelSpec {
 /** The first entry of the baked default order the model supports (owner,
  *  2026-09-22). A non-reasoning model reports exactly ["off"], so the
  *  order walk lands there naturally. */
-function defaultThinkingLevel(model: Model<Api>): ThinkingLevel {
+export function defaultThinkingLevel(model: Model<Api>): ThinkingLevel {
 	const supported = getSupportedThinkingLevels(model);
 	for (const level of DEFAULT_THINKING_ORDER) {
 		if (supported.includes(level)) return level;
 	}
 	return supported[0] ?? "off";
+}
+
+const GEMINI_SKIP_THOUGHT_SIGNATURE = "skip_thought_signature_validator";
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+	typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * Gemini 3+ requires a signature on the first function call of each model
+ * step. Pi strips foreign signatures in `google-shared.js`; use Google's
+ * documented migration sentinel, leaving parallel siblings and native
+ * signatures untouched (including signatures on text or thinking parts).
+ * https://ai.google.dev/gemini-api/docs/generate-content/thought-signatures
+ */
+export function ensureGeminiFunctionCallSignatures(payload: unknown): unknown {
+	if (!isPlainRecord(payload) || !Array.isArray(payload.contents)) return payload;
+	let contentsChanged = false;
+	const nextContents = payload.contents.map((entry) => {
+		if (!isPlainRecord(entry) || entry.role !== "model" || !Array.isArray(entry.parts)) return entry;
+		const firstCall = entry.parts.findIndex((part) => isPlainRecord(part) && part.functionCall != null);
+		if (firstCall === -1) return entry;
+		const part = entry.parts[firstCall];
+		if (typeof part.thoughtSignature === "string" && part.thoughtSignature.length > 0) return entry;
+		const nextParts = entry.parts.slice();
+		nextParts[firstCall] = { ...part, thoughtSignature: GEMINI_SKIP_THOUGHT_SIGNATURE };
+		contentsChanged = true;
+		return { ...entry, parts: nextParts };
+	});
+	return contentsChanged ? { ...payload, contents: nextContents } : payload;
+}
+
+function withGoogleSignatureGuard(
+	model: Model<Api>,
+	requestOptions: SimpleStreamOptions,
+): SimpleStreamOptions {
+	if (model.api !== "google-generative-ai" && model.api !== "google-vertex") {
+		return requestOptions;
+	}
+	// Gemini 2.5 and earlier do not require signatures. Moving aliases may
+	// resolve to Gemini 3 or later; do not apply this repair to Gemma or other
+	// models that merely share a Google transport.
+	const id = model.id.toLowerCase();
+	const major = id.match(/^gemini-(\d+)/)?.[1];
+	if (!(major && Number(major) >= 3) && !/^gemini-(?:flash|flash-lite|pro)-latest$/.test(id)) {
+		return requestOptions;
+	}
+	const callerOnPayload = requestOptions.onPayload;
+	return {
+		...requestOptions,
+		onPayload: async (payload, targetModel) => {
+			const replaced = await callerOnPayload?.(payload, targetModel);
+			const prepared = replaced !== undefined ? replaced : payload;
+			const repaired = ensureGeminiFunctionCallSignatures(prepared);
+			// Background capture's caller hook sees the payload before repair.
+			// Replace that diagnostic snapshot with the final prepared body.
+			if (repaired !== prepared) capturePreparedBackgroundPayload(repaired, targetModel);
+			return repaired;
+		},
+	};
 }
 
 /** The production engine for a RESOLVED spec (model slots wave,
@@ -157,7 +221,8 @@ function defaultThinkingLevel(model: Model<Api>): ThinkingLevel {
 export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (() => boolean) = true, lifecycle?: ChatGPTDispatchLifecycle, cacheRetention?: () => CacheRetention | undefined): PiEngine {
 	const models: Models = piModels();
 	const nativeId = nativeSubscriptionId(spec.provider);
-	const registeredModel = spec.provider === "chatgpt" ? chatGPTModel(spec.id) : nativeId ? nativeSubscriptionModel(spec.provider, spec.id) : models.getModel(spec.provider, spec.id);
+	const registeredModel = spec.provider === ANTIGRAVITY_PROVIDER ? antigravityModel(spec.id)
+		: spec.provider === "chatgpt" ? chatGPTModel(spec.id) : nativeId ? nativeSubscriptionModel(spec.provider, spec.id) : models.getModel(spec.provider, spec.id);
 	const custom = providerSource?.isCustom(spec.provider) ?? false;
 	// Custom endpoint owners authorize image attempts independently of sparse
 	// discovery metadata. Never promote the registered/catalog capabilities.
@@ -173,6 +238,9 @@ export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (
 	const level = thinkingPreference
 		? clampThinkingLevel(model, thinkingPreference)
 		: defaultThinkingLevel(model);
+	// ACP is an independent managed agent, not a Pi API transport. Keep model
+	// metadata for the app's configuration and refuse accidental raw calls.
+	if (model.provider === ANTIGRAVITY_PROVIDER) return { model, level, streamFn: rejectAntigravityStream };
 	// A lesson's agent loop can stay alive through many tool calls. Remember
 	// only that this is a custom route, never its configuration for that run.
 	return {
@@ -201,7 +269,12 @@ export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (
 				const currentLevel = thinkingPreference
 					? clampThinkingLevel(currentModel, thinkingPreference)
 					: defaultThinkingLevel(currentModel);
-				return current.streamSimple(permitImages(currentModel), context, { ...requestOptions, reasoning: currentLevel === "off" ? undefined : currentLevel });
+				const customModel = permitImages(currentModel);
+				return current.streamSimple(
+					customModel,
+					context,
+					{ ...requestOptions, reasoning: currentLevel === "off" ? undefined : currentLevel },
+				);
 			}
 			const purpose = typeof background === "function" ? background : () => background;
 			const stream = spec.provider === "chatgpt" ? chatGPTStream(purpose, lifecycle) : nativeId ? nativeSubscriptionStream(models.getProvider(nativeId)!, purpose, lifecycle) : models.streamSimple.bind(models);
@@ -210,7 +283,7 @@ export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (
 			const wireModel = requestModel.provider === "anthropic" && requestModel.api === "anthropic-messages"
 				? { ...requestModel, compat: { ...requestModel.compat, supportsMessageThreads: false } }
 				: requestModel;
-			return stream(wireModel, context, requestOptions);
+			return stream(wireModel, context, withGoogleSignatureGuard(wireModel, requestOptions));
 		},
 	};
 }
