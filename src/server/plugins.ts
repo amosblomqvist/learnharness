@@ -11,11 +11,13 @@ import { createPluginTaskRecordStore, readPluginTaskRecord, recoverPluginTaskRec
 import corePluginIds from "../../core-plugins.json";
 import { assertGraphFormat } from "../store/graph-format.ts";
 import { createPluginLearningData } from "./plugin-learning.ts";
+import { sideChats } from "./side-chat.ts";
 import { createPluginInference } from "./plugin-inference.ts";
 import { createPluginBackgroundTool, recoverPluginBackgroundJob } from "./plugin-background-tools.ts";
 import { registerPluginWorkerActivity } from "./plugin-worker-activity.ts";
 import { deliverJobResult, setPluginJobRecovery } from "./jobs.ts";
 import { createPluginHost } from "./plugin-host.ts";
+import { createCommunityPluginCatalog } from "./community-plugin-catalog.ts";
 import { createPluginTransport } from "./plugin-transport.ts";
 import { createPluginDocumentConverter } from "./plugin-documents.ts";
 import type { AgentBuildOptions } from "../agent/teacher-agent.ts";
@@ -42,16 +44,20 @@ function runtime(): Runtime {
 	if (global.__lhPlugins) return global.__lhPlugins;
 	const learning = createPluginLearningData({
 		directory: PATHS.data, chatStore: stores.chatStore, graphStore: stores.graphStore,
-		isBusy: isTurnRunning, isCompacting: compactionInFlight,
+		isBusy: isTurnRunning, isCompacting: compactionInFlight, projectSideThreads: sideChats.projectThreads,
 		readMetadata(name) {
 			assertGraphFormat();
 			try { return JSON.parse(fs.readFileSync(name === "format.json" ? GRAPH_FORMAT_FILE : RENDER_SETTINGS_FILE, "utf8")); }
 			catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
 		},
 	});
-	const installationErrors: Record<string, string> = Object.create(null);
 	const host = createPluginHost({
-		directory: pluginDirectory, core, appVersion: packageJson.version, installationErrors,
+		directory: pluginDirectory, core, appVersion: packageJson.version,
+		// The host first restores any interrupted build swap, then sweeps
+		// task records (including disabled packages), then discovers code.
+		recoverTaskRecords: () => Object.fromEntries(Object.entries(recoverPluginTaskRecords(pluginDirectory, coreData)).map(([id, error]) => [id, `Task recovery failed: ${error}`])),
+		readCommunityCatalog: communityPluginCatalog.readFeed,
+		downloadCommunityUpdate: communityPluginCatalog.downloadUpdate,
 		// The process-global runtime owns one admission slot across all plugins
 		// and every separately compiled Next route module.
 		convertDocument: createPluginDocumentConverter().convert,
@@ -82,7 +88,7 @@ function runtime(): Runtime {
 			};
 		},
 		subscribeEvents: subscribe,
-		onChange: () => emit("plugins-changed", {}),
+		onChange: communityEnabled => emit("plugins-changed", { communityEnabled }),
 		onNotification: (notification) => emit("plugin-message", notification),
 	});
 	// Defer recovery/activation until the process-wide holder is published.
@@ -92,12 +98,8 @@ function runtime(): Runtime {
 			readTask: (pluginId, taskId, requestId) => readPluginTaskRecord(pluginDirectory, pluginId, taskId, requestId, coreData),
 			registerAbort: registerJobAbort, unregisterAbort: unregisterJobAbort,
 		}));
-		// Exclusive bootstrap sweep, including disabled packages whose services
-		// will not construct. Read-only job recovery never activates plugin code.
-		for (const [id, error] of Object.entries(recoverPluginTaskRecords(pluginDirectory, coreData))) {
-			installationErrors[id] = `Task recovery failed: ${error}`;
-		}
-		await host.initialize();
+		// List and Off stay available during asynchronous saved community activation.
+		await host.initialize({ backgroundCommunity: true });
 	});
 	global.__lhPlugins = { host, ready };
 	return global.__lhPlugins;
@@ -118,3 +120,5 @@ export async function getPluginQuestionTypeResolver(): Promise<Host["resolveQues
 	return (await getPluginHost()).resolveQuestionType;
 }
 export const pluginTransport = createPluginTransport({ getHost: getPluginHost, directory: pluginDirectory });
+
+export const communityPluginCatalog = createCommunityPluginCatalog({ getHost: getPluginHost, appVersion: packageJson.version, coreIds: core.ids });

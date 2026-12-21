@@ -19,6 +19,7 @@ it("same-mode theme/override changes feed new paint to the mounted graph without
 		positions: { n1: { x: 10, y: 20 } },
 	} as unknown as GraphSnapshot;
 	let graphReads = 0;
+	let failGraphRead = false;
 	const globals = {
 		window: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement,
 		Element: dom.window.Element, Node: dom.window.Node, SVGElement: dom.window.SVGElement,
@@ -33,7 +34,7 @@ it("same-mode theme/override changes feed new paint to the mounted graph without
 		fetch: async (input: unknown) => {
 			switch (String(input)) {
 				case "/api/themes": return Response.json({ themes: BUILTIN_THEMES });
-				case "/api/graph": graphReads++; return Response.json(snapshot);
+				case "/api/graph": graphReads++; return failGraphRead ? Response.json({ error: "Unavailable" }, { status: 503 }) : Response.json(snapshot);
 				case "/api/graph/render-settings": return Response.json({});
 				case "/api/graph/status": return Response.json({ runs: [] });
 				case "/api/graph/costs": return Response.json(null);
@@ -82,6 +83,14 @@ it("same-mode theme/override changes feed new paint to the mounted graph without
 		assert.equal(feeds.at(-1)!.colors.label, "#654321");
 		assert.equal(new Set(renderers).size, 1, "palette changes preserve the renderer/camera instance");
 		assert.equal(graphReads, 1, "no snapshot event is needed to refresh the palette");
+		const canvas = document.querySelector("canvas");
+		assert.ok(canvas);
+		failGraphRead = true;
+		t.mock.method(console, "error", () => {});
+		await act(async () => window.dispatchEvent(new dom.window.Event("lh:graph-revision")));
+		assert.equal(graphReads, 2, "revision triggers a refresh");
+		assert.equal(document.querySelector("canvas"), canvas, "failed refresh preserves the populated canvas");
+		assert.ok(!document.body.textContent?.includes("Unable to load knowledge graph."));
 	} finally {
 		await act(async () => root.unmount());
 		t.mock.restoreAll();

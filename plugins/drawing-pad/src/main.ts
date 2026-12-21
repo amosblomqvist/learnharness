@@ -1,4 +1,4 @@
-import type { PluginAction, PluginActionContext, PluginFrontendContext, PluginSettingsSchema, PluginSurfaceProps, PluginWidgetHandle } from "learnharness-plugin-api";
+import type { PluginAction, PluginActionContext, PluginFrontendContext, PluginPageWindowRegistration, PluginSettingsSchema, PluginSidePanelContext, PluginSurfaceProps, PluginSurfaceTarget, PluginWidgetHandle } from "learnharness-plugin-api";
 import { abortable } from "./abort.ts";
 import { exportSheet } from "./capture.ts";
 import { acceptedPoseKeys, occurrenceKey, parsePoseResponse } from "./poses.ts";
@@ -16,13 +16,21 @@ interface OpenPad {
   mounted?: MountedSheet;
   closed: boolean;
 }
+interface PagePad {
+  session: SessionSheet;
+  signal: AbortSignal;
+  mounted: MountedSheet;
+}
 export async function activate(ctx: PluginFrontendContext): Promise<() => void> {
   let disposed = false, open: OpenPad | undefined, current: Settings | undefined;
+  let pageWindow: PluginPageWindowRegistration | undefined;
+  const pagePads = new Map<PluginSurfaceTarget, PagePad>();
+  const pendingOpens = new WeakSet<PluginSurfaceTarget>();
   let settings: PluginWidgetHandle<PluginSettingsSchema> | undefined;
   const cleanups: (() => void)[] = [];
   const paletteController = new AbortController();
   let appliedPalette = appPalette().key, paletteTask: Promise<void> | undefined;
-  // Opaque public path strings are associated ONLY on an actual contextual click.
+  // Associate opaque paths only with a contextual action or a fresh host mount.
   // No route parsing or global-current-session inference is used for targeting.
   const pageSessions = new Map<string, string>();
   // Everything the host reads from this plugin: the Draw label (pending),
@@ -36,7 +44,48 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     if (key !== hostKey) { hostKey = key; ctx.refreshActions(); ctx.refreshSubmissions(); }
     if (reason === "sheet" && current && [...sheets.sessions.values()].some(state => state.draft && state.draft.palette !== appPalette().key))
       void refreshPalette().catch(report);
-  }, state => { if (open?.session === state) close(open); }, activeInk);
+  }, state => {
+    if (open?.session === state) close(open);
+    for (const [target, pad] of pagePads) if (pad.session === state && !pad.signal.aborted) closeOpening(target);
+  }, activeInk);
+  function livePagePad(target: PluginSurfaceTarget): PagePad | undefined {
+    const pad = pagePads.get(target);
+    return pad && !pad.signal.aborted ? pad : undefined;
+  }
+  function closeOpening(target: PluginSurfaceTarget): void {
+    pendingOpens.delete(target);
+    pageWindow?.close(target);
+  }
+  function mountPagePad(container: HTMLElement, context: PluginSidePanelContext): void | (() => void) {
+    if (disposed || ctx.signal.aborted || context.signal.aborted) return;
+    if (context.surface !== "session") throw new Error("Drawing Pad requires a session view.");
+    const { sessionId, kind, surfaceTarget: target, signal, view } = context;
+    pendingOpens.delete(target);
+    const hadState = sheets.sessions.has(sessionId);
+    const state = sheets.session(sessionId, kind);
+    const path = ctx.app.pathname();
+    const mapped = pageSessions.get(path) === sessionId;
+    pageSessions.set(path, sessionId);
+    sheets.observePoses(state, acceptedPoseKeys(view.messages), !hadState);
+    sheets.dropUntouched(state);
+    const mounted = mountSheet(container, ctx, sheets, state, view.input, signal);
+    if (signal.aborted || disposed) { mounted.dispose(); return; }
+    const pad: PagePad = { session: state, signal, mounted };
+    pagePads.set(target, pad);
+    const release = () => {
+      mounted.dispose();
+      if (pagePads.get(target) !== pad) return;
+      pagePads.delete(target);
+      // Host close and page departure both abort content. Neither is authority
+      // to dispose a registered opening here: navigation must retain its pin.
+      queueMicrotask(() => {
+        if (!disposed && ![...pagePads.values()].some(other => other.session === state && !other.signal.aborted)) sheets.dropUntouched(state);
+      });
+    };
+    signal.addEventListener("abort", release, { once: true });
+    if (!mapped && sheets.pending(state)) ctx.refreshActions();
+    return () => { signal.removeEventListener("abort", release); release(); };
+  }
   function close(pad: OpenPad): void {
     if (pad.closed) return;
     pad.closed = true;
@@ -46,6 +95,16 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
   }
   function toggle(context: SessionAction): void {
     if (!context.view) throw new Error("This LearnHarness build does not expose the session view context required by Drawing Pad.");
+    if (pageWindow) {
+      const target = context.surfaceTarget;
+      if (pendingOpens.has(target) || livePagePad(target)) closeOpening(target);
+      else {
+        pendingOpens.add(target);
+        try { pageWindow.open(target); }
+        catch (error) { pendingOpens.delete(target); throw error; }
+      }
+      return;
+    }
     const hadState = sheets.sessions.has(context.sessionId);
     const state = sheets.session(context.sessionId, context.kind);
     const wasOpen = open?.session === state;
@@ -84,8 +143,8 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
   const action: PluginAction = {
     id: "draw", icon: PEN,
     shortcut: { scope: { sessions: ["teaching", "practice"] }, defaultBinding: "mod+shift+d" },
-    // A readonly string accessor uses public pathname + our click-time mapping;
-    // no state capture occurs in disabled/render-time predicates.
+    // A readonly string accessor uses the mapping established at action/mount
+    // time; no state capture occurs in disabled/render-time predicates.
     get name() {
       const id = pageSessions.get(ctx.app.pathname());
       const state = id ? sheets.sessions.get(id) : undefined;
@@ -94,9 +153,9 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     run(context) { if (context.surface === "session") toggle(context); },
   };
   function editingPad(context: PluginActionContext): MountedSheet | undefined {
-    if (disposed || ctx.signal.aborted || context.surface !== "session" || !open || open.closed ||
-      open.session.id !== context.sessionId || open.session.kind !== context.kind) return;
-    const mounted = open.mounted;
+    if (disposed || ctx.signal.aborted || context.surface !== "session") return;
+    const mounted = livePagePad(context.surfaceTarget)?.mounted ??
+      (open?.session.id === context.sessionId && open.session.kind === context.kind ? open.mounted : undefined);
     return mounted?.canUseEditingShortcuts() ? mounted : undefined;
   }
   const undoAction: PluginAction = {
@@ -184,7 +243,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     paletteController.abort();
     if (open) close(open);
     for (const cleanup of cleanups.splice(0)) cleanup();
-    settings?.dispose(); sheets.dispose(); pageSessions.clear();
+    settings?.dispose(); sheets.dispose(); pagePads.clear(); pageSessions.clear();
   };
   ctx.cleanup(dispose);
   cleanups.push(ctx.onNotification(event => {
@@ -207,11 +266,20 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
   try {
     await refreshSettings();
     if (disposed || ctx.signal.aborted) return dispose;
+    if (typeof ctx.registerPageWindow === "function") {
+      const registration = ctx.registerPageWindow({ id: "drawing-pad", title: "Drawing pad", presentation: "surface", background: "opaque", dockable: true, mount: mountPagePad });
+      // Earlier development hosts offered registered windows without close;
+      // they cannot toggle a passively restored pad without revealing its tab.
+      if (typeof registration.close === "function") {
+        pageWindow = registration;
+        cleanups.push(() => registration.dispose());
+      } else registration.dispose();
+    }
     cleanups.push(ctx.registerAction(action));
     cleanups.push(ctx.registerAction(undoAction));
     cleanups.push(ctx.registerAction(toggleToolsAction));
     cleanups.push(ctx.registerAction(handAction));
-    cleanups.push(ctx.placeAction({ id: "session-draw", actionId: "draw", location: "top-bar", sessions: ["teaching", "practice"] }));
+    cleanups.push(ctx.placeAction({ id: "session-draw", actionId: "draw", location: "top-bar", sessions: ["teaching", "practice"], iconOnly: true }));
     cleanups.push(ctx.registerSubmissionInterceptor({
       id: "drawing", priority: 0,
       hasPendingInput(target) {
@@ -226,6 +294,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
         if (!state) return;
         context.signal.throwIfAborted();
         if (open?.session === state) open.mounted?.flush();
+        else livePagePad(context.surfaceTarget)?.mounted.flush();
         if (state.kind === "practice") {
           sheets.observePoses(state, acceptedPoseKeys(context.messages));
           await refreshPoses(state, context.signal);
