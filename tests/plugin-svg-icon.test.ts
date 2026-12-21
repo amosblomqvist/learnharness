@@ -140,4 +140,17 @@ describe("isValidPluginSvgIcon strict allowlist", () => {
 			true,
 		);
 	});
+
+	it("accepts valid self-closing <svg ... /> icons", () => {
+		assert.equal(isValidPluginSvgIcon('<svg data-selection-icon="true" />'), true);
+		assert.equal(isValidPluginSvgIcon("<svg/>"), true);
+	});
+
+	it("rejects malicious, trailing, duplicate, or nested self-closing <svg ... /> payloads", () => {
+		assert.equal(isValidPluginSvgIcon('<svg onload="alert(1)" />'), false);
+		assert.equal(isValidPluginSvgIcon("<svg/><script>alert(1)</script>"), false);
+		assert.equal(isValidPluginSvgIcon("<svg/>trailing"), false);
+		assert.equal(isValidPluginSvgIcon("<svg><svg/></svg>"), false);
+		assert.equal(isValidPluginSvgIcon("<svg></svg><svg/>"), false);
+	});
 });

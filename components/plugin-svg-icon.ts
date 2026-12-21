@@ -123,7 +123,7 @@ export function isValidPluginSvgIcon(value: unknown): value is string {
 	const trimmed = value.trim();
 	if (!trimmed || trimmed.length > MAX_PLUGIN_SVG_ICON_LENGTH) return false;
 	if (DISALLOWED_CONTROL_RE.test(trimmed) || trimmed.includes("\\")) return false;
-	if (!/^<svg(?=[\s>])/i.test(trimmed) || !/<\/svg\s*>$/i.test(trimmed)) return false;
+	if (!/^<svg(?=[\s/>])/i.test(trimmed)) return false;
 
 	let i = 0;
 	let svgOpenCount = 0;
@@ -185,6 +185,10 @@ export function isValidPluginSvgIcon(value: unknown): value is string {
 			if (trimmed[i] === "/") {
 				if (trimmed[i + 1] !== ">") return false;
 				i += 2;
+				if (tag === "svg") {
+					svgCloseCount++;
+					if (svgCloseCount !== 1 || i !== trimmed.length) return false;
+				}
 				closed = true;
 				break;
 			}
