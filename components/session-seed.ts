@@ -1,6 +1,6 @@
 import type { ComponentProps } from "react";
 import type { DispatchJobStatus, LhMessage } from "@/src/core";
-import { packSessionMessages, unpackSessionMessages, type SessionViewMessage } from "../src/core/session-view-messages.ts";
+import { packSessionMessages, unpackSessionMessages, type SessionViewMessage } from "@/src/core";
 import type { ComposerModelDisplay } from "./model-picker";
 
 interface SessionSeed {
