@@ -236,30 +236,34 @@ describe("failed-response Retry (issue #110)", () => {
 		assert.deepEqual(contexts.at(-1), ["user"], "the plan block remains UI-only");
 	});
 
-	it("does not reexecute completed tools before a later model failure", async () => {
+	it("persists multi-step output only at settlement and does not reexecute completed tools on Retry", async () => {
 		let executions = 0;
+		const chat = createConfiguredChat("Test: no completed tool replay");
+		const observed: string[][] = [];
 		const { engine, contexts } = scripted([
 			() => fauxAssistantMessage([fauxToolCall("save_note", {}, { id: "note-1" })], { stopReason: "toolUse" }),
-			networkFailure,
-			() => fauxAssistantMessage("The saved note is ready."),
+			() => { observed.push(roles(chat.id)); throw new Error("fetch failed"); },
+			() => { observed.push(roles(chat.id)); return fauxAssistantMessage("The saved note is ready."); },
 		]);
 		const tools: AgentBuildOptions["tools"] = {
 			save_note: {
 				name: "save_note", label: "save_note", description: "Record one fixture side effect.", parameters: Type.Object({}),
 				execute: async () => {
 					executions++;
+					observed.push(roles(chat.id));
 					return { content: [{ type: "text", text: "Note saved" }], details: { saved: true } };
 				},
 			},
 		};
 		const factory: AgentFactory = (opts) => createTeacherAgent(undefined, { ...opts, engine, tools });
-		const chat = createConfiguredChat("Test: no completed tool replay");
 		await turn(engine, chat.id, { type: "text", text: "save a note" }, factory);
 		assert.equal(executions, 1);
 		const before = chatStore.getChat(chat.id)!.messages;
 		assert.deepEqual(roles(chat.id), ["user", "assistant", "toolResult", "assistant"]);
 		assert.equal((await turn(engine, chat.id, { type: "retry" }, factory)).status, 200);
 		assert.equal(executions, 1, "Retry requests another response, not execution of stored calls");
+		assert.deepEqual(observed, [["user"], ["user"], ["user", "assistant", "toolResult", "assistant"]],
+			"tool execution and the next model step see only write-ahead input on disk; Retry starts from the intact prior attempt");
 		assertPreserved(before, chatStore.getChat(chat.id)!.messages);
 		assert.deepEqual(contexts.at(-1), ["user", "assistant", "toolResult"]);
 	});
