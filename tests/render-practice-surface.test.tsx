@@ -74,33 +74,39 @@ describe("PracticeDock", () => {
 		assert.equal(hasPracticeAttempt([...history, newThinkingMessage("same", "")], pose), true);
 	});
 
-	it("keeps reference material across subjects without repeating the request", () => {
+	it("retains every kind of reference material and folds only the marked final request", () => {
 		const statement = [
-			"Explain the result.",
+			"Values are in kPa.",
 			"~~~js\nlet count = 3;\n~~~",
 			"| Year | Count |\n| --- | --- |\n| 1980 | 10 |",
 			"$$\nx^2\n$$",
 			"> A passage to interpret.",
+			"Caption: measurements were taken at sea level.",
+			"<!-- lh:task -->",
 			"Give your final answer.",
 		].join("\n\n");
 		const dock = (expanded: boolean) => renderToStaticMarkup(
 			<PracticeDock problemCallId="p" input={{ statement }} followUp expanded={expanded} onExpand={() => {}} onSubmit={() => {}} />,
 		);
 		const html = dock(true);
-		for (const marker of ["md-code", "md-table", "md-math", "A passage to interpret.", "YOUR THINKING", "Show full problem"]) {
+		for (const marker of ["md-code", "md-table", "md-math", "Values are in kPa.", "Caption: measurements were taken at sea level.", "A passage to interpret.", "YOUR THINKING", "Show full problem"]) {
 			assert.ok(html.includes(marker), marker);
 		}
-		assert.doesNotMatch(html, /Explain the result|Give your final answer/);
-		assert.doesNotMatch(dock(false), /Explain the result|Give your final answer/);
+		assert.doesNotMatch(html, /lh:task|Give your final answer/);
+		assert.doesNotMatch(dock(false), /lh:task|Give your final answer/);
 	});
 
-	it("can restore a prose problem in place without replacing the editor", async () => {
-		const fixture = await mountPluginChrome({ activate() {} }, <PracticeDock problemCallId="p" input={{ statement: "Why did trade decline?" }}
+	it("restores a marked request without replacing the editor or its draft", async () => {
+		const fixture = await mountPluginChrome({ activate() {} }, <PracticeDock problemCallId="p" input={{ statement: "Exports fell in the same year.\n\n<!-- lh:task -->\n\nWhy did trade decline?" }}
 			followUp expanded onExpand={() => {}} onSubmit={() => {}} />);
 		try {
 			const dock = fixture.document.querySelector('[data-testid="practice-dock"]')!;
 			const field = dock.querySelector('[contenteditable]')!;
 			assert.ok(field);
+			await act(async () => {
+				field.textContent = "My draft";
+				field.dispatchEvent(new fixture.document.defaultView!.Event("input", { bubbles: true }));
+			});
 			const toggle = dock.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
 			assert.doesNotMatch(dock.textContent!, /Why did trade decline/);
 			await act(async () => toggle.click());
@@ -108,6 +114,7 @@ describe("PracticeDock", () => {
 			await act(async () => toggle.click());
 			assert.doesNotMatch(dock.textContent!, /Why did trade decline/);
 			assert.equal(dock.querySelector('[contenteditable]'), field);
+			assert.equal(field.textContent, "My draft");
 		} finally { await fixture.close(); }
 	});
 

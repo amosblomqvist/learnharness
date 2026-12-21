@@ -3,9 +3,9 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ViewReaderRef } from "./session-view-readers";
 import { ChevronRightIcon } from "lucide-react";
-import type { Root } from "hast";
+import { practiceRetryStatement, practiceStatementExcerpt } from "./practice-retry-statement";
 import type { LhMessage } from "@/src/core";
-import { streamdownRehypePlugins, ToolContentResponse } from "@/components/ai-elements/message";
+import { ToolContentResponse } from "@/components/ai-elements/message";
 import { Button } from "@/components/ui/button";
 import { joinDictation, useDictationTarget } from "@/components/dictation";
 import { useEnterSubmits } from "@/components/enter-submits";
@@ -27,28 +27,16 @@ export function hasPracticeAttempt(messages: readonly LhMessage[], pose: { messa
 	return false;
 }
 
-// Filter after the normal Markdown safety pass, before KaTeX replaces
-// display-math pre elements. Never parse the tutor's reply or the solution.
-function referenceBlocks() {
-	return (tree: Root) => {
-		tree.children = tree.children.filter(node => node.type === "element"
-			&& ["pre", "table", "blockquote"].includes(node.tagName));
-	};
-}
-
-function FollowUpReference({ statement }: { statement: string }) {
+function FollowUpReference({ fullStatement, context }: { fullStatement: string; context: string | null }) {
 	const [full, setFull] = useState(false);
-	const referencePlugins = useMemo(() => [...streamdownRehypePlugins, referenceBlocks], []);
 	return (
 		<>
-			<button type="button" aria-expanded={full} onClick={() => setFull(!full)}
+			{context !== null && <button type="button" aria-expanded={full} onClick={() => setFull(!full)}
 				className="mb-1 flex cursor-pointer items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground">
 				<ChevronRightIcon className={cn("size-3", full && "rotate-90")} />
 				{full ? "Hide full problem" : "Show full problem"}
-			</button>
-			<ToolContentResponse key={full ? "full" : "reference"} rehypePlugins={full ? streamdownRehypePlugins : referencePlugins}>
-				{statement}
-			</ToolContentResponse>
+			</button>}
+			<ToolContentResponse>{full || context === null ? fullStatement : context}</ToolContentResponse>
 		</>
 	);
 }
@@ -108,6 +96,9 @@ export interface PracticeDockProps {
 
 export function PracticeDock({ viewReader, problemCallId, input, followUp, expanded, onExpand, onSubmit, onPrepareSubmission, customInput, hasPendingInput = false, preparing = false, onEscape, compactionRunning = false }: PracticeDockProps) {
 	const controller = useOptionalInteractionLayers();
+	const source = typeof input?.statement === "string" ? input.statement : "";
+	const statement = useMemo(() => customInput ? { full: source, context: null }
+		: practiceRetryStatement(source), [source, customInput]);
 	const clipboard = useLearnerImageClipboard(Boolean(expanded && onPrepareSubmission && !customInput));
 	const rootRef = useRef<HTMLElement>(null);
 	const [nativeThinking, setNativeThinking] = useState("");
@@ -183,7 +174,7 @@ export function PracticeDock({ viewReader, problemCallId, input, followUp, expan
 			>
 				<ChevronRightIcon className="size-4 shrink-0 rotate-90" />
 				<span className="font-medium">{followUp ? "Your thinking" : "Problem"}</span>
-				{!followUp && <span className="min-w-0 flex-1 truncate">{input.statement}</span>}
+				{!expanded && !followUp && <span className="min-w-0 flex-1 truncate">{customInput ? source : practiceStatementExcerpt(statement.full)}</span>}
 			</button>
 		);
 	if (!expanded && !customInput) return bar;
@@ -198,11 +189,11 @@ export function PracticeDock({ viewReader, problemCallId, input, followUp, expan
 			    markdown + LaTeX rendered, capped by the measured column
 			    (--dock-max-h; the old fixed 40vh cut long problems short). */}
 			<div data-dock-scroll-area="" className="max-h-[var(--dock-max-h,40vh)] overflow-y-auto px-4 pt-3 pb-2">
-				{followUp ? <FollowUpReference statement={input.statement} /> : (
+				{followUp ? <FollowUpReference key={source} fullStatement={statement.full} context={statement.context} /> : (
 					<>
 						<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">Problem</div>
 						<div className="lh-prose text-[15px]">
-							<ToolContentResponse>{input.statement}</ToolContentResponse>
+							<ToolContentResponse>{statement.full}</ToolContentResponse>
 						</div>
 					</>
 				)}

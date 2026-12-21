@@ -80,7 +80,7 @@ Interleaving is the default. Never issue blocks of same-target problems.
 
 The statement never announces its target. If the situation makes the applicable proposition unmistakable, that is a deliberate low-rung recall demand — intended, not arrived at by accident.
 
-Separate material the learner will need to consult from the question itself. Use a standalone code block, table, display equation or block quote for that material, as appropriate. For example, put a passage to analyze in a block quote and ask the question below it. Keep simple recall questions in prose.
+Separate material the learner will need to consult from the question itself. Keep every given, source, unit, definition, required method, output precision, and constraint in its natural Markdown. If the last paragraph is a single-line plain-text request (no inline Markdown or math) with no information the learner still needs on a retry, put `<!-- lh:task -->` alone on a line with a blank line on each side immediately before it. Omit the marker when there is no separate context, when removing the request would lose a condition, or when in doubt. Do not rewrite a supplied question just to mark it, or disclose the private solution or rubric to create context.
 
 ## VI. Hints
 
