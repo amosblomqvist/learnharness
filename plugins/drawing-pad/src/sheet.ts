@@ -36,9 +36,7 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   let disposed = false, preparing = !state.draft, active: Stroke | undefined, activeDraftId: number | undefined;
   let pointerId: number | undefined;
   let panDrag: { x: number; y: number; pan: SessionSheet["pan"]; rightButton: boolean } | undefined;
-  let reference: HTMLElement | undefined;
-  let referenceMount: ReturnType<typeof mountReference> | undefined;
-  let failure: string | undefined;
+  let preparation: AbortController | undefined, failure: string | undefined;
   // The first call fixes the context attributes. Keep this canvas CPU-backed:
   // an accelerated canvas made pan and erase frame times worse in device tests.
   let ink: CanvasRenderingContext2D | undefined;
@@ -285,46 +283,65 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
     else if (reason === "ink") { applyScheduledInk(); renderChrome(); syncInk(); }
     else render();
   };
+  const visible = () => viewport.clientWidth > 0 && viewport.clientHeight > 0 && !viewport.closest("[hidden], [inert]");
+  // Hiding a panel can retain full-size contents for motion, so a resize
+  // alone cannot tell us when to cancel (or resume) initial preparation.
+  const visibility = new MutationObserver(records => {
+    if (records.some(({ target }) => target.contains(viewport))) prepareVisibleSheet();
+  });
+  if (preparing) visibility.observe(root.ownerDocument.documentElement, { subtree: true, attributes: true, attributeFilter: ["hidden", "inert"] });
+  function prepareVisibleSheet() {
+    if (disposed || signal.aborted || !preparing) return;
+    if (!visible()) { preparation?.abort(); return; }
+    if (preparation) return;
+    const attempt = preparation = new AbortController();
+    const captureSignal = AbortSignal.any([signal, attempt.signal]);
+    void (async () => {
+      let reference: HTMLElement | undefined, referenceMount: ReturnType<typeof mountReference> | undefined;
+      try {
+        await frame(captureSignal);
+        captureSignal.throwIfAborted();
+        if (!visible()) return;
+        const width = viewport.clientWidth, height = viewport.clientHeight;
+        const content = referenceFor(input);
+        let slots: HTMLElement[] = [];
+        if (content) {
+          reference = document.createElement("div"); reference.className = "drawing-pad-reference";
+          // Match the native question-content width independently of the viewport.
+          reference.setAttribute("aria-hidden", "true");
+          root.append(reference);
+          referenceMount = mountReference(reference, ctx, content, captureSignal); slots = referenceMount.slots;
+        }
+        let palette: string, sheet: Awaited<ReturnType<typeof captureBackground>>;
+        do {
+          palette = appPalette().key;
+          sheet = await captureBackground(reference, slots, width, height, getComputedStyle(root).backgroundColor, captureSignal);
+        } while (palette !== appPalette().key);
+        if (!visible() || captureSignal.aborted) return;
+        preparing = false; visibility.disconnect();
+        sheets.create(state, { ...sheet, reference: content, palette });
+      } catch (error) {
+        if (!captureSignal.aborted && visible()) {
+          preparing = false; visibility.disconnect();
+          failure = `Could not prepare the drawing background. ${error instanceof Error ? error.message : ""} Close and reopen Draw to try again.`;
+          render();
+        }
+      } finally {
+        referenceMount?.dispose(); reference?.remove(); preparation = undefined;
+        prepareVisibleSheet();
+      }
+    })();
+  }
   const unsubscribe = sheets.onChange(changed);
-  const resize = new ResizeObserver(render); resize.observe(viewport);
+  const resize = new ResizeObserver(() => { render(); prepareVisibleSheet(); }); resize.observe(viewport);
   const dispose = () => {
     if (disposed) return;
-    disposed = true; flush(); pointerId = undefined; cancelInk();
-    unsubscribe(); resize.disconnect(); referenceMount?.dispose();
+    disposed = true; preparation?.abort(); flush(); pointerId = undefined; cancelInk();
+    unsubscribe(); resize.disconnect(); visibility.disconnect();
     for (const button of buttons) button.dispose();
     signal.removeEventListener("abort", dispose); root.remove();
   };
   signal.addEventListener("abort", dispose, { once: true });
-  render();
-  if (preparing) void (async () => {
-    try {
-      await frame(signal);
-      signal.throwIfAborted();
-      const width = viewport.clientWidth, height = viewport.clientHeight;
-      const content = referenceFor(input);
-      let slots: HTMLElement[] = [];
-      if (content) {
-        reference = document.createElement("div"); reference.className = "drawing-pad-reference";
-        // CSS mirrors the native composer's normal question-content width,
-        // independent of the viewport. Freeze that wrapping once for this sheet.
-        reference.setAttribute("aria-hidden", "true");
-        root.append(reference);
-        referenceMount = mountReference(reference, ctx, content, signal); slots = referenceMount.slots;
-      }
-      let palette: string, sheet: Awaited<ReturnType<typeof captureBackground>>;
-      do {
-        palette = appPalette().key;
-        sheet = await captureBackground(reference, slots, width, height, getComputedStyle(root).backgroundColor, signal);
-      } while (palette !== appPalette().key);
-      if (disposed || signal.aborted) return;
-      preparing = false;
-      sheets.create(state, { ...sheet, reference: content, palette });
-    } catch (error) {
-      if (!disposed && !signal.aborted) {
-        preparing = false; failure = `Could not prepare the drawing background. ${error instanceof Error ? error.message : ""} Close and reopen Draw to try again.`;
-        render();
-      }
-    } finally { referenceMount?.dispose(); reference?.remove(); }
-  })();
+  render(); prepareVisibleSheet();
   return { flush, dispose, canUseEditingShortcuts, canUndo, undo: undoHistory, togglePenEraser, selectHand };
 }

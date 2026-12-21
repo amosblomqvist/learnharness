@@ -323,8 +323,8 @@ export function activeCompactionOf(messages: readonly LhMessage[]): (LhMarkerMes
 		if ((m as { role?: string }).role !== "custom") continue;
 		const marker = m as LhMarkerMessage;
 		if (marker.customType === "compaction") {
-			const details = marker.details as Partial<CompactionDetails>;
-			if (typeof details.firstKeptMessageId === "string") {
+			const details = marker.details as Partial<CompactionDetails> | null | undefined;
+			if (typeof details?.firstKeptMessageId === "string") {
 				return marker as LhMarkerMessage & { details: CompactionDetails };
 			}
 		}

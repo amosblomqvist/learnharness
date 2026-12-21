@@ -21,6 +21,10 @@ fence names. Do not install this build into a Community `plugins/drawing-pad/` f
   accessible name, and label in **More plugin actions** say **Draw (unsent)** when
   visible ink is eligible for the next learner content submission in that session.
   X/Escape closes without sending or discarding.
+- On hosts with registered page windows, **Pin to side** moves the open pad into
+  the right panel. Unpin returns it to the main pane. Hiding the panel keeps the
+  pad open. If you leave a session with its pad pinned, it comes back pinned when
+  you return. Closing the pad forgets the pin, not the session's unsent work.
 - A revealed, available built-in question shows question/context/options in the host's
   actual order. A native practice problem shows its statement. Public `mountMarkdown`
   preserves the host's Markdown/math rendering. Unrevealed questions, custom question
@@ -137,8 +141,9 @@ values are not published as saved settings.
 
 ## Public-API boundary
 
-Reference content comes solely from click-time `context.view.input`. Full history,
-solutions, custom payloads and unsent learner drafts are not used to build references.
+Reference content comes solely from the public session view's `input` at mount
+(or at the Draw action on older hosts). Full history, solutions, custom payloads
+and unsent learner drafts are not used to build references.
 The backend's read-only `get-session-poses` operation returns **only accepted pose
 occurrence identifiers** from public native acknowledgment records. Existing
 `turn-settled`/`record-changed` notifications and resync reads detect new poses, including
