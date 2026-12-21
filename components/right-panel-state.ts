@@ -7,8 +7,9 @@ export interface RightPanelEntry {
 	root: HTMLElement;
 	opener: HTMLElement | null;
 	close(): void;
-	/** Only a live pinned cover/window has a return presentation. */
+	/** Only a live pinned widget has a return presentation. */
 	unpin?(): void;
+	unpinLabel?: string;
 	/** Stable layout identity, distinct from this live DOM entry's ID. */
 	identity?: PanelIdentity;
 }
@@ -497,6 +498,11 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 			return () => { if (revealButton === button) revealButton = null; };
 		},
 		select,
+		/** Explicit Open from a page widget can reveal its already-open tab. */
+		revealEntry(id: string) {
+			select(id);
+			if (narrow) expandWindow?.();
+		},
 		finishMotion,
 		completeTabFocus() { completeTabFocus?.(); },
 		/** A fit change can retire a focused tab or its anchored More menu. */
@@ -558,7 +564,7 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 				(active.root.contains(focused) || !!focused?.closest("[data-right-panel-tab-strip]"));
 		},
 		closeActive() { snapshot.entries.find(entry => entry.id === snapshot.active)?.close(); },
-		add(entry: RightPanelEntry) { saveVisibility(true); attach(entry, true); },
+		add(entry: RightPanelEntry) { attach(entry, true); },
 		canPresentPin,
 		attachPin(entry: RightPanelEntry & { unpin(): void }, signal: AbortSignal, move: () => boolean, intent?: PanelIntent) {
 			if (!canPresentPin(signal) || !region.contains(entry.root)) return false;

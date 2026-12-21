@@ -11,6 +11,15 @@ test("reports the actual TeX error and original source line, without console ins
   assert.equal(texErrorMessage(failure("! Undefined control sequence.\r\nl.4 \\unknowncommand"), source.replaceAll("\n", "\r\n")), texErrorMessage(error, source));
 });
 
+test("bare diagram errors use authored context, not generated wrapper text", () => {
+  const source = String.raw`\begin{tikzpicture}\unknowncmd\end{tikzpicture}`;
+  const error = "! Undefined control sequence.\nl.2 ";
+  assert.equal(texErrorMessage(failure(error + "\\unknowncmd"), source),
+    "TeX compilation failed: Undefined control sequence. Line 1: " + source);
+  assert.equal(texErrorMessage(failure(error + "\\begin{document}"), source),
+    "TeX compilation failed: Undefined control sequence.");
+});
+
 test("keeps wrapped package diagnostics but omits engine help and unrelated transcript text", () => {
   const error = failure("! Package pgfkeys Error: I do not know the key '/tikz/unknown',\n to which you passed 'abc', and I am going to ignore it.\n\nSee the pgfkeys package documentation for explanation.\nType H <return> for immediate help.\n ...\nl.2 \\begin{tikzpicture}[unknown=abc]\n! Emergency stop.");
   const message = texErrorMessage(error, String.raw`\begin{tikzpicture}[unknown=abc]`);
