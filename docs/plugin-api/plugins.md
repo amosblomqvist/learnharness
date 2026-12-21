@@ -1975,6 +1975,7 @@ export interface PluginPageWindowRegistration {
     open(target?: import("./plugin-ui.ts").PluginSurfaceTarget): {
         dispose(): void;
     };
+    close(target?: import("./plugin-ui.ts").PluginSurfaceTarget): void;
     dispose(): void;
 }
 ```
@@ -1985,6 +1986,7 @@ export interface PluginPageWindowRegistration {
 
 - [open](#pluginpagewindowregistration-open)
 - [open.dispose](#pluginpagewindowregistration-opendispose)
+- [close](#pluginpagewindowregistration-close)
 - [dispose](#pluginpagewindowregistration-dispose)
 
 ### PluginPageWindowRegistration open
@@ -2015,6 +2017,22 @@ dispose(): void;
 
 **Returns:** `void`.
 
+### PluginPageWindowRegistration close
+
+Close and forget this registration's opening on the live page without
+selecting or revealing its tab. No opening on that page is a no-op.
+Omit the target to capture the current page; an expired explicit target throws.
+
+```ts
+close(target?: import("./plugin-ui.ts").PluginSurfaceTarget): void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `target?` | `import("./plugin-ui.ts").PluginSurfaceTarget` |
+
+**Returns:** `void`.
+
 ### PluginPageWindowRegistration dispose
 
 Unregister, abort live mounts and forget this window on all pages.
@@ -2036,6 +2054,7 @@ export interface PluginRegisteredPageWindow {
     id: string;
     title: string;
     presentation?: "floating" | "surface";
+    background?: "dimmed" | "opaque";
     dockable?: boolean;
     mount(container: HTMLElement, context: PluginSidePanelContext): void | PluginCleanup | Promise<void | PluginCleanup>;
 }
@@ -2048,6 +2067,7 @@ export interface PluginRegisteredPageWindow {
 - [id](#pluginregisteredpagewindow-id)
 - [title](#pluginregisteredpagewindow-title)
 - [presentation](#pluginregisteredpagewindow-presentation)
+- [background](#pluginregisteredpagewindow-background)
 - [dockable](#pluginregisteredpagewindow-dockable)
 - [mount](#pluginregisteredpagewindow-mount)
 
@@ -2071,6 +2091,15 @@ Presentation before Pin and after Unpin. Defaults to floating.
 
 ```ts
 presentation?: "floating" | "surface";
+```
+
+### PluginRegisteredPageWindow background
+
+Cover background before Pin and after Unpin when presentation is surface.
+Defaults to dimmed. Does not affect floating windows or pinned tabs.
+
+```ts
+background?: "dimmed" | "opaque";
 ```
 
 ### PluginRegisteredPageWindow dockable

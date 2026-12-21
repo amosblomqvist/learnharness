@@ -337,7 +337,7 @@ export function createPluginUiStore() {
 			}
 			return {
 				[openRegisteredWidget]: (source, presentation) => openPageWidget(source.presentation === "surface" ? "cover" : "floating", {
-					title: source.title, onClose: presentation.close,
+					title: source.title, background: source.background, onClose: presentation.close,
 					content: (container: HTMLElement) => source.mount(container, presentation.boundary.readPanelContext!, () => presentation.failed()),
 				}, { signal: source.signal, dockable: source.dockable }, undefined, presentation),
 				registerEditorTabHandler: (editor, handle, { signal }) => registerEditorTabHandler(editor, handle, {
