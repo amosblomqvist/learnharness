@@ -125,9 +125,9 @@ describe("SideThreadPopover resize handles and overflow", () => {
 		assert.equal(popover.style.zIndex, "60");
 		assert.equal(popover.firstElementChild?.getAttribute("data-testid"), "side-thread");
 
-		const handles = Array.from(popover.querySelectorAll<HTMLElement>("[data-side-resize]"));
+		const handles = Array.from(popover.querySelectorAll<HTMLElement>("[data-floating-resize]"));
 		assert.equal(handles.length, 8);
-		const byEdge = new Map(handles.map((el) => [el.getAttribute("data-side-resize")!, el.getAttribute("class")!.split(/\s+/)]));
+		const byEdge = new Map(handles.map((el) => [el.getAttribute("data-floating-resize")!, el.getAttribute("class")!.split(/\s+/)]));
 		const forbidden = new Set(["top-0", "bottom-0", "left-0", "right-0"]);
 		for (const [edge, tokens] of byEdge) {
 			for (const token of tokens) {
@@ -371,12 +371,18 @@ describe("SideThreadPopover observer stability and placement diffing", () => {
 
 		// Switch composer callback to an element whose rect changes ONLY bottom (158 -> 208; left/width/top/maxHeight identical).
 		await renderPopover(state, () => composerB);
+		assert.equal(popover.style.bottom, "208px", "must update placement via latest composer ref when bottom changes");
+		assert.equal(counts.observerConstructs(), 2, "composer switch must not recreate MutationObservers");
+		assert.equal(counts.observerDisconnects(), 0, "composer switch must not disconnect MutationObservers");
+
+		// A subsequent geometry shift affecting ONLY bottom (208 -> 248) updates on resize with a single render.
+		composerB.getBoundingClientRect = () => rectOf(100, 560, 500, 630) as DOMRect;
 		counts.resetRenders();
 		await act(async () => {
 			dom.window.dispatchEvent(new dom.window.Event("resize"));
 		});
 		await flushRaf();
-		assert.equal(popover.style.bottom, "208px", "must update placement via latest composerRef when bottom changes");
+		assert.equal(popover.style.bottom, "248px", "must update placement on resize when only bottom changes");
 		assert.equal(counts.renders(), 1, "must re-render once when bottom changes");
 
 		// Changing state.anchor triggers synchronous re-placement without recreating observers.

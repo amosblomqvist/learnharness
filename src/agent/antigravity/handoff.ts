@@ -59,11 +59,11 @@ function omitInlineImage(_key: string, value: unknown): unknown {
 
 type Line = { text: string; bytes: number };
 
-function historyLine(entry: object): Line {
+function historyLine(entry: object, renderedText = false): Line {
 	const text = JSON.stringify(entry, omitInlineImage);
-	// The outer JSON string's two quotes are not added, but its escaped
-	// newline separator is exactly two bytes. Count as one contribution.
-	return { text, bytes: Buffer.byteLength(JSON.stringify(text)) };
+	// Each rendered line adds one real newline. In serialized ACP JSON the
+	// escaped newline costs two bytes, exactly replacing the outer quotes.
+	return { text, bytes: renderedText ? Buffer.byteLength(text) + 1 : Buffer.byteLength(JSON.stringify(text)) };
 }
 
 function byteCap(maxBytes: number | undefined): number {
@@ -98,6 +98,8 @@ export function renderAcpHistoryHandoff(messages: readonly AgentMessage[], maxBy
 export interface AcpHistoryHandoffOptions {
 	/** Omit to use ACP_HANDOFF_MAX_BYTES; explicitly pass undefined for no ceiling. */
 	maxBytes?: number | undefined;
+	/** Main lesson replay counts rendered text rather than serialized ACP blocks. */
+	byteMeasure?: "rendered-text";
 	/** A verified native resume's intervening delta must not apply a fresh history cut. */
 	applyCompaction?: boolean;
 	/** The split current suffix, used only to locate the active marker and its cut. */
@@ -120,7 +122,7 @@ function occurrenceKey(message: AssistantMessage, index: number, call: { id: str
 	return pluginQuestionOccurrenceKey({ messageId: (message as LhMessage).id, contentIndex: index, toolCallId: call.id, toolName: call.name });
 }
 
-function requiredLines(messages: readonly AgentMessage[], options: AcpHistoryHandoffOptions): Map<number, Line> | undefined {
+function requiredLines(messages: readonly AgentMessage[], options: AcpHistoryHandoffOptions, lineFor: (entry: object) => Line): Map<number, Line> | undefined {
 	const occurrences = new Set(options.requiredToolCallOccurrences?.map(pluginQuestionOccurrenceKey));
 	const ids = new Set(options.requiredToolCallIds);
 	for (const occurrence of options.requiredToolCallOccurrences ?? []) ids.delete(occurrence.toolCallId);
@@ -129,7 +131,7 @@ function requiredLines(messages: readonly AgentMessage[], options: AcpHistoryHan
 	const lines = new Map<number, Line>();
 	for (let index = 0; index < messages.length && (ids.size || occurrences.size || results.size); index++) {
 		const message = messages[index]!;
-		if (message.role === "toolResult" && results.delete(message)) lines.set(index, historyLine(historyEntry(message)!));
+		if (message.role === "toolResult" && results.delete(message)) lines.set(index, lineFor(historyEntry(message)!));
 		if (message.role !== "assistant") continue;
 		const calls = new Set<number>();
 		for (const [contentIndex, call] of message.content.entries()) {
@@ -142,7 +144,7 @@ function requiredLines(messages: readonly AgentMessage[], options: AcpHistoryHan
 				calls.add(contentIndex);
 			}
 		}
-		if (calls.size) lines.set(index, historyLine(assistantEntry(message, calls, options.preparedInput)!));
+		if (calls.size) lines.set(index, lineFor(assistantEntry(message, calls, options.preparedInput)!));
 	}
 	if (foundIds.size === ids.size && !occurrences.size && !results.size) return lines;
 }
@@ -193,7 +195,9 @@ function projectedTurnTimestamp(messages: readonly AgentMessage[], start: number
  * Undefined means required context is unavailable or cannot fit. */
 export function selectAcpHistoryHandoff(history: readonly AgentMessage[], options: AcpHistoryHandoffOptions = {}): AcpContentBlock[] | undefined {
 	const cap = byteCap(Object.hasOwn(options, "maxBytes") ? options.maxBytes : ACP_HANDOFF_MAX_BYTES);
-	if (cap < 2) return;
+	const renderedText = options.byteMeasure === "rendered-text";
+	if (!renderedText && cap < 2) return;
+	const lineFor = (entry: object) => historyLine(entry, renderedText);
 	const tail = options.applyCompaction === false ? undefined : options.compactionTail;
 	const record = (tail?.length ? [...history, ...tail] : history) as readonly LhMessage[];
 	const active = options.applyCompaction === false ? null : activeCompactionOf(record);
@@ -208,19 +212,19 @@ export function selectAcpHistoryHandoff(history: readonly AgentMessage[], option
 
 	// Every host uses the same priority: exact pending call/validated batch
 	// first, necessary lesson state second, then any safe summary, then turns.
-	const required = requiredLines(messages, options);
+	const required = requiredLines(messages, options, lineFor);
 	if (!required) return; // Never recover a required entry from before the active cut.
-	let remaining = cap - HEADER_BYTES;
+	let remaining = cap - (renderedText ? Buffer.byteLength(HEADER) : HEADER_BYTES);
 	for (const line of required.values()) remaining -= line.bytes;
 	if (remaining < 0 && required.size) return;
-	const lesson = options.lessonContext && historyLine({ role: "host context", kind: "lesson", content: options.lessonContext });
+	const lesson = options.lessonContext && lineFor({ role: "host context", kind: "lesson", content: options.lessonContext });
 	if (lesson) {
 		if (lesson.bytes > remaining) return;
 		remaining -= lesson.bytes;
 	}
 
 	const summaryEntry = summaryMarker ? historyEntry(summaryMarker) : undefined;
-	const summary = summaryEntry ? historyLine(summaryEntry) : undefined;
+	const summary = summaryEntry ? lineFor(summaryEntry) : undefined;
 	const lines: Line[] = [];
 	if (lesson) lines.push(lesson);
 	if (summary && summary.bytes <= remaining) {
@@ -247,7 +251,7 @@ export function selectAcpHistoryHandoff(history: readonly AgentMessage[], option
 			datedThrough = kept;
 		}
 		if (quoted && (start === undefined || (timestamp !== undefined && quoted.timestamp > timestamp))) {
-			const line = historyLine({ role: "host context", kind: "lesson turn", content: quoted.text });
+			const line = lineFor({ role: "host context", kind: "lesson turn", content: quoted.text });
 			if (line.bytes > remaining) break;
 			turns.push([line]);
 			remaining -= line.bytes;
@@ -261,7 +265,7 @@ export function selectAcpHistoryHandoff(history: readonly AgentMessage[], option
 		for (let i = start; i < kept && cost <= remaining; i++) {
 			const entry = historyEntry(messages[i]!, options.preparedInput);
 			if (!entry) continue;
-			const line = historyLine(entry);
+			const line = lineFor(entry);
 			cost += line.bytes - (required.get(i)?.bytes ?? 0);
 			turn.push(line);
 		}

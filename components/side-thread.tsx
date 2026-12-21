@@ -1,16 +1,16 @@
 "use client";
 
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowRight, CornerDownLeft, GripVertical, MessageCircleQuestion, Mic, Pin, PinOff, Square } from "lucide-react";
+import { ArrowRight, CornerDownLeft, MessageCircleQuestion, Mic, Square } from "lucide-react";
 import { actionForBinding, collectCitations, eventBinding, isAntigravitySideContinuationUnavailable, SIDE_QUOTE_MAX_CHARS, SIDE_QUESTION_MAX_CHARS, type TextSelector, type TutorCitation } from "@/src/core";
 import { rmsToMeter, type DictationPhase } from "./dictation";
 import { CitationActionsContext } from "./citation-chip";
 import { MessageResponse } from "./ai-elements/message";
 import { BrailleSpinner } from "./braille-spinner";
-import { Button } from "./ui/button";
-import { HostCloseButton } from "./host-close-button";
 import { Textarea } from "./ui/textarea";
-import { fitResizableSideThreadFrame, placeSideThread, resizeSideThread, type SideThreadFrame, type SideThreadResizeEdge, type SideThreadPlacement, type SideThreadViewport } from "./side-thread-float";
+import { FloatingPinButton, FloatingWindow, FloatingWindowHeader } from "./floating-window";
+import type { FloatingFrame, FloatingViewport } from "./floating-window-geometry";
+import { placeSideThread } from "./side-thread-float";
 import { nativeSelectionAction, type SelectionAction } from "./selection-action-registry";
 import type { SideThreadAnchor, SideThreadOpenArgs, SideThreadState } from "./use-side-thread";
 import { useOptionalInteractionLayers } from "./interaction-layers";
@@ -121,17 +121,11 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 					event.stopPropagation();
 				}
 			}}>
-			{!panelChrome && <div className={`flex items-center gap-1.5 ${onDragStart ? "cursor-grab touch-none select-none active:cursor-grabbing" : ""}`}
-				data-testid="side-thread-header" onPointerDown={onDragStart}>
-				{onDragStart && <GripVertical aria-hidden="true" className="-ml-1 size-3.5 text-muted-foreground" />}
-				<MessageCircleQuestion aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-				<span className="min-w-0 flex-1 truncate font-ui text-xs text-muted-foreground">Side question</span>
-				<Button type="button" size="icon-xs" variant="ghost" aria-label={state.mode === "popover" ? "Dock side conversation" : "Float side conversation"}
-					title={state.mode === "popover" ? "Pin to side" : "Unpin to float"} onClick={state.mode === "popover" ? onExpand : onFloat}>
-					{state.mode === "popover" ? <Pin aria-hidden="true" /> : <PinOff aria-hidden="true" />}
-				</Button>
-				<HostCloseButton aria-label="Close side conversation" title="Close" onClick={onClose} />
-			</div>}
+			{!panelChrome && <FloatingWindowHeader title="Side question" testId="side-thread-header" startDrag={onDragStart}
+				icon={<MessageCircleQuestion aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />}
+				actions={<FloatingPinButton unpin={state.mode === "panel"} label={state.mode === "popover" ? "Dock side conversation" : "Float side conversation"}
+					title={state.mode === "popover" ? "Pin to side" : "Unpin to float"} onClick={state.mode === "popover" ? onExpand : onFloat} />}
+				close={onClose} closeLabel="Close side conversation" />}
 			<div ref={scrollRef} data-side-scroll="" className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto font-prose">
 				{state.messages.map((message) => (
 					<div key={message.id} data-testid={message.role === "user" ? "side-learner-message" : "side-helper-message"} className={message.role === "user" ? "ml-auto flex w-fit max-w-[70%] flex-col gap-1.5 rounded-xl bg-muted px-3 py-2 text-sm [overflow-wrap:anywhere]" : "flex flex-col gap-1.5 text-sm"}>
@@ -201,167 +195,45 @@ function anchorPlacement(anchor: SideThreadAnchor, composer: () => HTMLElement |
 	return { kind, rect: new DOMRect(Math.max(8, window.innerWidth - 440), 80, 400, 0) };
 }
 
-function sideThreadViewport(): SideThreadViewport {
-	const viewport: SideThreadViewport = { width: window.innerWidth, height: window.innerHeight };
-	const root = document.documentElement;
-	if (root.classList.contains("lh-electron") && root.dataset.lhPlatform === "darwin") {
-		const css = getComputedStyle(root);
-		const zoom = Number.parseFloat(css.getPropertyValue("--lh-zoom")) || 1;
-		const width = Number.parseFloat(css.getPropertyValue("--lh-traffic-lights-width")) / zoom;
-		const height = Number.parseFloat(css.getPropertyValue("--lh-traffic-lights-height")) / zoom;
-		if (Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0) viewport.trafficLights = { width, height };
-	}
-	return viewport;
-}
-
-const RESIZE_HANDLES: { edge: SideThreadResizeEdge; className: string }[] = [
-	{ edge: "n", className: "inset-x-1.5 -top-1.5 h-2 cursor-ns-resize" },
-	{ edge: "s", className: "inset-x-1.5 -bottom-1.5 h-2 cursor-ns-resize" },
-	{ edge: "w", className: "inset-y-1.5 -left-1.5 w-2 cursor-ew-resize" },
-	{ edge: "e", className: "inset-y-1.5 -right-1.5 w-2 cursor-ew-resize" },
-	{ edge: "nw", className: "-left-1.5 -top-1.5 size-3 cursor-nwse-resize" },
-	{ edge: "ne", className: "-right-1.5 -top-1.5 size-3 cursor-nesw-resize" },
-	{ edge: "sw", className: "-bottom-1.5 -left-1.5 size-3 cursor-nesw-resize" },
-	{ edge: "se", className: "-bottom-1.5 -right-1.5 size-3 cursor-nwse-resize" },
-];
-
 /** Retains #451's anchored placement and draggable header; all eight
  * borders/corners resize the floating window without changing the dock.
  * Render as native session content, not a body portal: whole-session surfaces
  * must cover/inactivate this companion without closing it or losing its draft. */
-export function SideThreadPopover({ state, chatId, composer, dockAnchor, ...handlers }: {
+export function SideThreadPopover({ state, chatId, composer, dockAnchor, onInitialFrame, onFrameCommit, ...handlers }: {
 	state: SideThreadState; chatId: string; composer: () => HTMLElement | null; dockAnchor?: () => HTMLElement | null;
+	onInitialFrame?: (frame: FloatingFrame) => void; onFrameCommit?: (frame: FloatingFrame) => void;
 } & SideThreadHandlers) {
 	const controller = useOptionalInteractionLayers();
 	const boxRef = useRef<HTMLDivElement>(null);
-	const [placement, setPlacement] = useState<SideThreadPlacement | null>(null);
-	const [frame, setFrame] = useState<SideThreadFrame | null>(null);
-	const frameRef = useRef(frame); frameRef.current = frame;
-	const dragCleanupRef = useRef<(() => void) | null>(null);
-	useLayoutEffect(() => () => { dragCleanupRef.current?.(); }, []);
-	const { anchor } = state;
-	const anchored = frame === null;
+	const anchor = state.anchor;
 	const observedDock = anchor.kind === "composer" ? dockAnchor : undefined;
-	const target = useRef({ anchor, composer });
-	const place = useCallback(() => {
-		const box = boxRef.current;
-		if (!box) return;
-		const viewport = sideThreadViewport();
-		const frame = frameRef.current;
-		if (frame) {
-			const next = fitResizableSideThreadFrame(frame, viewport);
-			if (next.x !== frame.x || next.y !== frame.y || next.width !== frame.width || next.height !== frame.height) setFrame(next);
-			return;
-		}
+	const targetRef = useRef({ anchor, composer, dockAnchor });
+	targetRef.current = { anchor, composer, dockAnchor };
+	const observeAnchor = useCallback((box: HTMLElement) => ({
+		// The main column moves when a right tab opens/resizes; the dock can reflow on its own.
+		area: box.parentElement?.firstElementChild,
+		dock: observedDock?.(),
+	}), [observedDock]);
+	const place = useCallback((box: HTMLElement, viewport: FloatingViewport) => {
 		const content = box.firstElementChild as HTMLElement | null;
 		const scroller = box.querySelector<HTMLElement>("[data-side-scroll]");
 		const natural = (content?.scrollHeight ?? 0) + (scroller ? scroller.scrollHeight - scroller.clientHeight : 0);
-		const next = placeSideThread({ ...anchorPlacement(target.current.anchor, target.current.composer, dockAnchor), viewport, contentHeight: natural + 26 });
-		const { left, width, top, bottom } = next.style;
-		setPlacement(previous => previous?.maxHeight === next.maxHeight && previous.style.left === left && previous.style.width === width
-			&& previous.style.top === top && previous.style.bottom === bottom ? previous : next);
-	}, [dockAnchor]);
-	// Chat can move a transcript anchor on a commit without changing the
-	// column's size or scroll position. Reread it without rebinding observers.
-	useLayoutEffect(() => {
-		const changed = target.current.anchor !== anchor;
-		target.current = { anchor, composer };
-		if (anchored && (!placement || changed || anchor.kind !== "composer")) place();
-	});
-	useLayoutEffect(() => {
-		let raf = 0;
-		const rePlace = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(place); };
-		const observer = new MutationObserver(rePlace);
-		const chromeObserver = new MutationObserver(rePlace);
-		chromeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["style", "class", "data-lh-platform"] });
-		const sizeObserver = anchored && typeof ResizeObserver !== "undefined" ? new ResizeObserver(rePlace) : null;
-		if (anchored) {
+		const { anchor: currentAnchor, composer: currentComposer, dockAnchor: currentDockAnchor } = targetRef.current;
+		return placeSideThread({ ...anchorPlacement(currentAnchor, currentComposer, currentDockAnchor), viewport, contentHeight: natural + 26 });
+	}, []);
+	return <FloatingWindow boxRef={boxRef} title="Side question" testId="side-thread-popover" resizeTestPrefix="side-thread-resize"
+		zIndex={60} place={place} observeAnchor={observeAnchor} initialFrame={state.initialFrame} onFrameCommit={onFrameCommit}
+		onPlaced={() => {
 			const box = boxRef.current;
-			if (box) observer.observe(box, { childList: true, subtree: true, characterData: true });
-			// The main column moves when a right tab opens/resizes; the shell also
-			// changes size on its own (fold/reveal, draft growth and dock morphs).
-			const main = box?.parentElement?.firstElementChild;
-			if (main && main !== box) sizeObserver?.observe(main);
-			const dock = observedDock?.();
-			if (dock) {
-				sizeObserver?.observe(dock, { box: "border-box" });
-				// Catch composer/variant replacement even if the shell size is unchanged.
-				observer.observe(dock, { childList: true });
+			if (!box || state.restored) return;
+			if (onInitialFrame) {
+				const { left: x, top: y, width, height } = box.getBoundingClientRect();
+				if (width > 0 && height > 0) onInitialFrame({ x, y, width, height });
 			}
-			window.addEventListener("scroll", rePlace, true);
-		}
-		window.addEventListener("resize", rePlace);
-		return () => { cancelAnimationFrame(raf); observer.disconnect(); chromeObserver.disconnect(); sizeObserver?.disconnect(); window.removeEventListener("scroll", rePlace, true); window.removeEventListener("resize", rePlace); };
-	}, [anchored, observedDock, place]);
-	const placed = placement !== null;
-	useEffect(() => {
-		if (placed && isInteractionScopeEligible(boxRef.current, controller)) boxRef.current?.querySelector<HTMLElement>('[data-testid="side-thread-input"]')?.focus({ preventScroll: true });
-	}, [placed, controller]);
-	const track = (event: React.PointerEvent<HTMLElement>, onMove: (event: PointerEvent) => void) => {
-		if (event.isPrimary === false) return;
-		dragCleanupRef.current?.();
-		const handle = event.currentTarget;
-		const pointerId = event.pointerId;
-		try {
-			handle.setPointerCapture?.(pointerId);
-		} catch {
-			/* pointer capture unavailable */
-		}
-		let cleaned = false;
-		const cleanup = (releaseCapture = true) => {
-			if (cleaned) return;
-			cleaned = true;
-			handle.removeEventListener("pointermove", handleMove);
-			handle.removeEventListener("pointerup", onEnd);
-			handle.removeEventListener("pointercancel", onEnd);
-			handle.removeEventListener("lostpointercapture", onEnd);
-			if (releaseCapture) {
-				try {
-					if (typeof handle.hasPointerCapture !== "function" || handle.hasPointerCapture(pointerId)) {
-						handle.releasePointerCapture?.(pointerId);
-					}
-				} catch {
-					/* pointer capture already released */
-				}
-			}
-			if (dragCleanupRef.current === cleanup) dragCleanupRef.current = null;
-		};
-		const handleMove = (move: PointerEvent) => {
-			if (move.pointerId !== pointerId) return;
-			onMove(move);
-		};
-		const onEnd = (endEvent: Event) => {
-			const endPointerId = (endEvent as Partial<PointerEvent>).pointerId;
-			if (typeof endPointerId === "number" && endPointerId !== pointerId) return;
-			cleanup(endEvent.type !== "lostpointercapture");
-		};
-		dragCleanupRef.current = cleanup;
-		handle.addEventListener("pointermove", handleMove);
-		handle.addEventListener("pointerup", onEnd);
-		handle.addEventListener("pointercancel", onEnd);
-		handle.addEventListener("lostpointercapture", onEnd);
-	};
-	const currentFrame = (): SideThreadFrame => { const rect = boxRef.current!.getBoundingClientRect(); return frameRef.current ?? { x: rect.left, y: rect.top, width: rect.width, height: rect.height }; };
-	const startDrag = (event: React.PointerEvent<HTMLElement>) => {
-		if (event.isPrimary === false || event.button !== 0 || (event.target as Element).closest("button") || !boxRef.current) return;
-		event.preventDefault(); const start = currentFrame();
-		const dx = event.clientX - start.x; const dy = event.clientY - start.y; setFrame(start);
-		track(event, (move) => setFrame(fitResizableSideThreadFrame({ ...start, x: move.clientX - dx, y: move.clientY - dy }, sideThreadViewport())));
-	};
-	const startResize = (event: React.PointerEvent<HTMLElement>, edge: SideThreadResizeEdge) => {
-		if (event.isPrimary === false || event.button !== 0 || !boxRef.current) return;
-		event.preventDefault(); const start = currentFrame(); const origin = { x: event.clientX, y: event.clientY }; setFrame(start);
-		track(event, (move) => setFrame(resizeSideThread(start, edge, { x: move.clientX - origin.x, y: move.clientY - origin.y }, sideThreadViewport())));
-	};
-	const style: React.CSSProperties = frame ? { left: frame.x, top: frame.y, width: frame.width, height: frame.height }
-		: placement ? { ...placement.style, maxHeight: placement.maxHeight } : { left: 0, top: 0, visibility: "hidden" };
-	return <div ref={boxRef} role="dialog" aria-label="Side question" data-testid="side-thread-popover"
-		style={{ position: "fixed", zIndex: 60, ...style }} className="lh-no-drag flex flex-col overflow-visible rounded-xl border bg-background/50 p-3 text-sm shadow-xl backdrop-blur-[18px]">
-		<SideThreadBody key={state.threadId} state={state} chatId={chatId} {...handlers} onDragStart={startDrag} />
-		{RESIZE_HANDLES.map(({ edge, className }) => <div key={edge} aria-hidden="true" data-side-resize={edge}
-			data-testid={edge === "s" ? "side-thread-resize" : `side-thread-resize-${edge}`} className={`absolute touch-none ${className}`}
-			onPointerDown={(event) => startResize(event, edge)} />)}
-	</div>;
+			if (isInteractionScopeEligible(box, controller)) box.querySelector<HTMLElement>('[data-testid="side-thread-input"]')?.focus({ preventScroll: true });
+		}}>
+		{startDrag => <SideThreadBody key={state.threadId} state={state} chatId={chatId} {...handlers} onDragStart={startDrag} />}
+	</FloatingWindow>;
 }
 export function SideThreadPanel({ children }: { children: ReactNode }) {
 	return <aside aria-label="Side question" data-testid="side-thread-panel" className="flex min-h-0 min-w-0 flex-1 flex-col p-3">{children}</aside>;
