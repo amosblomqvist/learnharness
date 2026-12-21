@@ -5,6 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxToolCall, type ImageContent } from "@earendil-works/pi-ai";
 import { SessionModel } from "../components/session-core.ts";
+import { parseSessionSeed, serializeSessionSeed } from "../components/session-seed.ts";
 import { bindStoredReadContents, storedReadContent, toolResultImages } from "../components/stored-read-images.ts";
 import { projectView } from "../src/core/view.ts";
 import { newAnswerResult, pendingQuestionOf, toLlmMessages, type LhMessage } from "../src/core/native-messages.ts";
@@ -42,6 +43,15 @@ test("session images round-trip in content order without changing other blocks o
 	assert.throws(() => unpackSessionMessages([{ ...result, content: [99] }]), /Missing session image/);
 });
 
+
+test("the JSON page seed sends a submitted image once and restores the native transcript", () => {
+	const data = Buffer.alloc(512 * 1024, 17).toString("base64");
+	const result = newAnswerResult("call", "ask_user_question", { ...answer, images: { answer: [image(data)] } });
+	const seed = { messages: [result], jobs: [], modelDisplay: {} };
+	const json = serializeSessionSeed(seed);
+	assert.equal(json.split(data).length - 1, 1);
+	assert.deepEqual(parseSessionSeed(json), JSON.parse(JSON.stringify(seed)));
+});
 
 test("byte-identical PNG/GIF submissions pack only against their own MIME in either order", () => {
 	const data = Buffer.alloc(512 * 1024, 17).toString("base64");

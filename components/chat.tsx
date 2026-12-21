@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createContext, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { useChatSession } from "@/components/session";
 import { usePlugins } from "./plugins";
@@ -17,6 +17,8 @@ import { NATIVE_SIDE_PANEL, NATIVE_SIDE_PANEL_IDENTITY, rightPanelOrigin } from 
 import { scheduleOpeningSubmission } from "./plugin-submission-opening";
 import { activeProblemOccurrenceOf, nativeSubmissionDraftKey, buildAnswer, toClientQuestion, type PluginSubmission, type PluginSubmissionTarget, type QuestionData } from "@/src/core";
 import { validatePluginBuiltinSubmissionAnswer } from "@/src/core";
+import { ComposerModelDisplay } from "./model-picker";
+import { parseSessionSeed } from "./session-seed";
 import { visibleQueuedSteers } from "@/components/session-core";
 import { SetupDialog } from "@/components/setup-dialog";
 import { Hint } from "@/components/ui/hint";
@@ -86,7 +88,7 @@ import { PluginQuestionDockContent } from "./plugin-question-dock";
 import { PluginQuestionPart, pluginQuestionTranscript } from "./plugin-question-part";
 import { pluginQuestionKeySuppressed, composingQuestionKey } from "./plugin-question-keys";
 import { capturePluginQuestionDismissal, confirmPluginQuestionDismissal, type PluginQuestionDismissalTarget } from "./plugin-question-dismissal";
-import { pendingPluginQuestionOf, pluginQuestionCallsOf, unpackSessionMessages, type SessionViewMessage } from "@/src/core";
+import { pendingPluginQuestionOf, pluginQuestionCallsOf } from "@/src/core";
 import { pluginQuestionOccurrenceKey, type PluginQuestionSnapshot } from "@/src/core";
 import type { PluginQuestionDraft } from "./session-core";
 import { SessionFind } from "@/components/session-find";
@@ -253,6 +255,14 @@ export function PendingTurnIndicator({ evaluating }: { evaluating: boolean }) {
 	return <TranscriptWorkingNote label={evaluating ? "Evaluating" : "Thinking"} />;
 }
 
+/** The Server Component handoff. Decode once per seed, before mounting the session. */
+export function ChatFromSeed({ seedJson, ...props }: Omit<ComponentProps<typeof Chat>, "initialMessages" | "initialJobs"> & { seedJson: string }) {
+	const { messages, jobs, modelDisplay } = useMemo(() => parseSessionSeed(seedJson), [seedJson]);
+	return <ComposerModelDisplay seed={modelDisplay}>
+		<Chat {...props} initialMessages={messages} initialJobs={jobs} />
+	</ComposerModelDisplay>;
+}
+
 /**
  * The teaching session. All chat state lives in useChat; the server persists
  * the canonical transcript after every turn.
@@ -265,7 +275,7 @@ export function PendingTurnIndicator({ evaluating }: { evaluating: boolean }) {
 export function Chat({
 	chatId,
 	title,
-	initialMessages: receivedMessages,
+	initialMessages,
 	initialJobs,
 	initialError,
 	initialPrompt,
@@ -276,7 +286,7 @@ export function Chat({
 }: {
 	chatId: string;
 	title: string;
-	initialMessages: SessionViewMessage[];
+	initialMessages: LhMessage[];
 	/** Dispatch status from disk for the first paint, before the live feed. */
 	initialJobs?: DispatchJobStatus[];
 	/** Memory-only settlement notice supplied on reopening. */
@@ -299,7 +309,6 @@ export function Chat({
 	 *  only decides whether the pill rides the composer. */
 	initialConfigured?: boolean;
 }) {
-	const initialMessages = useMemo(() => unpackSessionMessages(receivedMessages), [receivedMessages]);
 	// Reattach plumbing (background-turn runner wave): the hook holds the
 	// settled terminal's callback — a stable ref assigned below, once
 	// syncFromServer exists (refs, not closures: no stale capture).
