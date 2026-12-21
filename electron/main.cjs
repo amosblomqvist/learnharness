@@ -56,6 +56,11 @@ const PRODUCT_NAME = "LearnHarness";
 // Must run before the LH_DEV_URL suffix below — dev becomes
 // "LearnHarness-dev".
 app.setName(PRODUCT_NAME);
+// Electron only exposes speech-dispatcher voices (window.speechSynthesis) on
+// Linux when launched with this switch. Enable it in code so desktop TTS works
+// without relying on CLI flags, which the in-app AppImage updater drops when
+// it relaunches the app (learnharness#1667).
+if (process.platform === "linux") app.commandLine.appendSwitch("enable-speech-dispatcher");
 const AUTH_FILE = () => path.join(app.getPath("userData"), "auth.json");
 const DATA_DIR = () => path.join(app.getPath("userData"), "data");
 
