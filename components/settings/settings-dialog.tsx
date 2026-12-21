@@ -533,6 +533,7 @@ export function SettingsDialogBody({
 										models={record.models}
 										graph={record.graph}
 										compaction={record.compaction}
+										antigravityEnabled={record.antigravity?.enabled === true}
 										onModelsChange={(next: ModelsSettings) =>
 											void write("models", next)
 										}
