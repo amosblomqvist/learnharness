@@ -54,7 +54,7 @@ const { createProberAgent, createTeacherAgent, createPracticeAgent, composeInstr
 const { createProberTools, createTeacherTools } = await import("../src/agent/tools.ts");
 const { practiceTools } = await import("../src/agent/tools/practice.ts");
 const { PdfJobCard } = await import("../components/artifacts/job-card.tsx");
-const { ToolPartRenderer } = await import("../components/plugin-renderers.tsx");
+const { ToolPartRenderer, transcriptToolPresentation } = await import("../components/plugin-renderers.tsx");
 const { JobsContext } = await import("../components/jobs-context.ts");
 
 const PDF_FIXTURE = path.join(import.meta.dirname, "fixtures", "sample-3page.pdf");
@@ -747,6 +747,16 @@ describe("issue #1315: awaited PDF reading agents", () => {
 		);
 		assert.match(stopErrorHtml, /job-aborted-badge/);
 		assert.match(stopErrorHtml, /aborted by the learner/);
+		// The transcript renders tool parts through ToolPartRenderer, which must
+		// not hide the settled aborted call.
+		const stopErrorTranscriptHtml = renderToStaticMarkup(
+			<JobsContext.Provider value={[{ ...runningJob, status: "error", error: "Aborted by learner" }]}>
+				<ToolPartRenderer part={{ type: "tool-pdf", state: "output-error", toolCallId: "call-ui-1", input: {}, errorText: "Operation aborted" }} />
+			</JobsContext.Provider>,
+		);
+		assert.match(stopErrorTranscriptHtml, /job-aborted-badge/);
+		assert.equal(transcriptToolPresentation({ type: "tool-pdf", state: "output-error", toolCallId: "call-ui-1", input: {}, errorText: "Operation aborted" }).visibility, "work");
+		assert.equal(transcriptToolPresentation({ type: "tool-pdf", state: "output-error", toolCallId: "call-ui-missing", input: {}, errorText: "Cannot open PDF /gone.pdf: no such file" }).visibility, null);
 
 		// Admission path error (not an abort) does not falsely render AbortedBadge.
 		const admissionErrorHtml = renderToStaticMarkup(
