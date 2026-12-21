@@ -2,8 +2,9 @@
 
 import { useContext } from "react";
 import { CircleX } from "lucide-react";
-import { DispatchCard } from "@/components/artifacts/dispatch-card";
+import { DispatchCard, showsToolDispatch } from "@/components/artifacts/dispatch-card";
 import { JobsContext } from "@/components/jobs-context";
+import { TranscriptNote } from "@/components/transcript-entry";
 import { MessageResponse } from "@/components/ai-elements/message";
 import { WorkerResultDetails } from "@/components/artifacts/worker-result-presentation";
 import { isModelsRefusal, isProviderKeyRefusal, isSubagentFailure, isWebSourceUrl, type ArtifactPartProps, type PdfResult, type ResearchResult } from "@/src/core";
@@ -18,7 +19,7 @@ import { isModelsRefusal, isProviderKeyRefusal, isSubagentFailure, isWebSourceUr
  * injected after the wake turn) and renders there via ResearchBriefCard.
  */
 export function JobCard({ part }: ArtifactPartProps) {
-	if (part.state !== "output-available") return null;
+	if (!showsToolDispatch(part)) return null;
 	return <DispatchCard toolCallId={part.toolCallId} kind="research" />;
 }
 
@@ -36,16 +37,12 @@ export function PdfJobCard({ part }: ArtifactPartProps) {
 	if (part.state === "output-error") {
 		const job = jobs.find((j) => j.toolCallId === part.toolCallId);
 		const errorText = part.errorText ?? (typeof part.output === "string" ? part.output : "");
-		if (
-			job?.delivery?.kind === "abort" ||
-			job?.error === "Aborted by learner" ||
-			/abort/i.test(errorText)
-		) {
+		if (job?.error === "Aborted by learner" || /abort/i.test(errorText)) {
 			return <AbortedBadge kind="pdf" />;
 		}
 		return null;
 	}
-	if (part.state !== "output-available") return null;
+	if (!showsToolDispatch(part)) return null;
 	const output = part.output as (PdfResult & { aborted?: boolean }) | { aborted?: boolean } | undefined;
 	if (output && typeof output === "object" && output.aborted === true) {
 		return <AbortedBadge kind="pdf" />;
@@ -67,11 +64,11 @@ export function PdfJobCard({ part }: ArtifactPartProps) {
 /** The aborted-job chip: shared by inline-aborted pdf calls and aborted-job steers. */
 export function AbortedBadge({ kind }: { kind: string }) {
 	return (
-		<div data-testid="job-aborted-badge" className="flex items-center gap-2 text-xs text-muted-foreground">
-			<CircleX className="size-3.5" />
+		<TranscriptNote testId="job-aborted-badge">
+			<CircleX aria-hidden="true" className="size-3.5 shrink-0" />
 			<span className="font-medium uppercase tracking-wide">{kind}</span>
 			<span>aborted by the learner</span>
-		</div>
+		</TranscriptNote>
 	);
 }
 

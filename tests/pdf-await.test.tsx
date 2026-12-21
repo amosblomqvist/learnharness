@@ -707,7 +707,7 @@ describe("issue #1315: awaited PDF reading agents", () => {
 			pagesConsulted: [1, 2],
 		};
 		const doneHtml = renderToStaticMarkup(
-			<JobsContext.Provider value={[{ ...runningJob, status: "done", result: pdfResult }]}>
+			<JobsContext.Provider value={[{ ...runningJob, status: "done" }]}>
 				<PdfJobCard part={{ type: "tool-pdf", state: "output-available", toolCallId: "call-ui-1", input: {}, output: pdfResult }} />
 			</JobsContext.Provider>,
 		);
@@ -723,7 +723,7 @@ describe("issue #1315: awaited PDF reading agents", () => {
 			pagesConsulted: [],
 		};
 		const failHtml = renderToStaticMarkup(
-			<JobsContext.Provider value={[{ ...runningJob, status: "error", error: "unreadable", result: failResult }]}>
+			<JobsContext.Provider value={[{ ...runningJob, status: "error", error: "unreadable" }]}>
 				<PdfJobCard part={{ type: "tool-pdf", state: "output-available", toolCallId: "call-ui-1", input: {}, output: failResult }} />
 			</JobsContext.Provider>,
 		);
@@ -741,7 +741,7 @@ describe("issue #1315: awaited PDF reading agents", () => {
 		// Pressing Stop mid-read settles the part as output-error ("Operation aborted");
 		// PdfJobCard still renders AbortedBadge both live and after reload.
 		const stopErrorHtml = renderToStaticMarkup(
-			<JobsContext.Provider value={[{ ...runningJob, status: "error", error: "Aborted by learner", delivery: { kind: "abort", status: "delivered" } }]}>
+			<JobsContext.Provider value={[{ ...runningJob, status: "error", error: "Aborted by learner" }]}>
 				<PdfJobCard part={{ type: "tool-pdf", state: "output-error", toolCallId: "call-ui-1", input: {}, errorText: "Operation aborted" }} />
 			</JobsContext.Provider>,
 		);
@@ -764,7 +764,7 @@ describe("issue #1315: awaited PDF reading agents", () => {
 			pagesConsulted: [],
 		};
 		const byokHtml = renderToStaticMarkup(
-			<JobsContext.Provider value={[{ ...runningJob, status: "error", error: "No model configured — set up your models first (missing: vision)", result: byokResult }]}>
+			<JobsContext.Provider value={[{ ...runningJob, status: "error", error: "No model configured — set up your models first (missing: vision)" }]}>
 				<PdfJobCard part={{ type: "tool-pdf", state: "output-available", toolCallId: "call-ui-1", input: {}, output: byokResult }} />
 			</JobsContext.Provider>,
 		);

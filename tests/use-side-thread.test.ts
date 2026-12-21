@@ -35,6 +35,12 @@ describe("one durable side companion", () => {
 		assert.equal(next.mode, "panel"); assert.equal(next.threadId, "side_next"); assert.deepEqual(next.messages, []);
 		assert.equal(docked?.messages, thread.messages);
 	});
+	it("reopens a closed companion in the last chosen mode", () => {
+		const closed = reduce(reduce(open(), { type: "mode", mode: "panel" }), { type: "close" });
+		assert.equal(closed, null);
+		assert.equal(reduce(closed, { type: "open", segmentId: "lesson", anchor, mode: "panel" })?.mode, "panel");
+		assert.equal(reduce(null, { type: "open", segmentId: "lesson", anchor })?.mode, "popover");
+	});
 	it("uses replacement text snapshots, not appended duplicate deltas", () => {
 		let state = reduce(open(), { type: "start", threadId: thread.id });
 		state = reduce(state, { type: "text", threadId: thread.id, text: "One" });
