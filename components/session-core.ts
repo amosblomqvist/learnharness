@@ -33,10 +33,12 @@ import {
 	sendToUserText,
 	writeAheadDismissalConcludeIndex,
 	type ChatInput,
+	type EditPromptInput,
 	type LhMarkerMessage,
 	type LhMessage,
 	type LhViewMessage,
 	type LiveExecution,
+	type PromptEditFingerprint,
 	type QuestionAnswerData,
 	type QuestionDraft,
 	type TurnUsage,
@@ -133,6 +135,16 @@ class StreamReadError extends Error {
 	constructor(cause: unknown) {
 		super(cause instanceof Error ? cause.message : String(cause), { cause });
 	}
+}
+
+/** The server's {error} envelope when a refusal body is one; the raw body
+ *  otherwise (model/key envelopes stay verbatim for their own parsers). */
+function refusalMessage(body: string): string {
+	try {
+		const refusal = JSON.parse(body) as { error?: unknown } | null;
+		if (typeof refusal?.error === "string" && refusal.error.length > 0) return refusal.error;
+	} catch { /* Non-envelope failures keep their original text. */ }
+	return body;
 }
 
 /** Wire events; return true ONLY for the explicit completion marker. */
@@ -629,6 +641,11 @@ export class SessionModel {
 		};
 		let response = await post();
 		if (input.type === "plugin-question-answer" || input.type === "plugin-problem-submission") return response;
+		// A prompt edit's 409 is a compare-and-swap answer (a stale fingerprint
+		// never becomes applicable by waiting) or a turn that raced the UI gate.
+		// Surface the server's message immediately instead of polling and
+		// re-POSTing an edit the transcript has already invalidated.
+		if (input.type === "edit-prompt") return response;
 		let waited = 0;
 		while (response.status === 409) {
 			await response.body?.cancel().catch(() => {});
@@ -1042,20 +1059,21 @@ export class SessionModel {
 			}
 			if (res.status === 409) {
 				settleDelivery();
-				throw new Error("A turn is already running — try again in a moment.");
+				// The edit's 409s carry the compare-and-swap answer (stale
+				// fingerprint) or the busy refusal: the server's message is the
+				// only honest one to show. Other inputs keep the established copy.
+				const editMessage = input.type === "edit-prompt" ? refusalMessage(await res.text().catch(() => "")) : "";
+				throw new Error(editMessage || "A turn is already running — try again in a moment.");
 			}
 			if (!res.ok) {
 				settleDelivery();
-				// Keep model/key refusal envelopes verbatim: the page's refusal
-				// flow parses them. Retry's 400s are ordinary user-facing
-				// guidance, so show their error text without JSON syntax.
+				// Keep model/key refusal envelopes (503) verbatim: the page's
+				// refusal flow parses them. A 400 is an input refusal for ANY
+				// input type (retry, edit-prompt, ...), so its {error} envelope
+				// is ordinary user-facing guidance: show the message without
+				// JSON syntax.
 				let message = (await res.text()) || `The send failed (${res.status}).`;
-				if ((input.type === "retry" || input.type === "retry-question") && res.status === 400) {
-					try {
-						const refusal = JSON.parse(message) as { error?: unknown } | null;
-						if (typeof refusal?.error === "string" && refusal.error.length > 0) message = refusal.error;
-					} catch { /* Non-envelope failures keep their original text. */ }
-				}
+				if (res.status === 400) message = refusalMessage(message);
 				throw new Error(message);
 			}
 			accepted = true;
@@ -1115,6 +1133,23 @@ export class SessionModel {
 			// Opening-message callers restore a draft, never automatically retry.
 			return accepted;
 		}
+	}
+
+	/**
+	 * EDIT A SENT PROMPT (issue #1636): replace the prompt's text and re-run
+	 * from it. The edit is destructive and server-owned, so this rides the
+	 * ordinary send machinery with NO optimistic append or truncation: the
+	 * POST is the only local effect, and the server's stream/record lands the
+	 * new transcript. Rejects with the server's message so the inline editor
+	 * can stay open and show it.
+	 */
+	async editPrompt(messageId: string, text: string, fingerprint: PromptEditFingerprint): Promise<void> {
+		const event: EditPromptInput = { type: "edit-prompt", messageId, text, fingerprint };
+		const previousError = this.errorValue;
+		const accepted = await this.send(event);
+		if (accepted) return;
+		const failure = this.errorValue !== null && this.errorValue !== previousError ? this.errorValue.message : undefined;
+		throw new Error(failure === undefined ? "The prompt edit was not sent. Try again when the session is idle." : refusalMessage(failure));
 	}
 
 	/**

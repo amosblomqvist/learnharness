@@ -19,6 +19,9 @@
  *   retry   — retry a failed model response (issue #110), without new
  *             input. Failed attempts stay in the record; only the retry's
  *             temporary agent history omits the trailing failures.
+ *   edit-prompt (issue #1636) — replace an already-sent learner prompt's
+ *             text and discard everything after it, then run from there.
+ *             Guarded by a compare-and-swap fingerprint; never an append.
  *
  * (The plan verdict input died 2026-09-26 with the verdict itself — the
  * learner's post-plan reply is a natural text message.)
@@ -51,6 +54,13 @@ import {
 import { QUESTION_TOOLS, toolQuestionKind } from "./pending.ts";
 import { isPluginQuestionJson, type JsonValue, type PluginQuestionOccurrence } from "./plugin-questions.ts";
 import { preparePluginProblemSubmissionImages, type PluginProblemSubmissionImages } from "./plugin-submissions.ts";
+import { PROMPT_EDIT_MAX_CHARS, type PromptEditFingerprint } from "./prompt-edit.ts";
+
+/** Edit an already-sent learner prompt and re-run from that point (issue
+ *  #1636). Destructive by design: the handler replaces the target's text and
+ *  discards every later message, so the fingerprint is the compare-and-swap
+ *  token that guards against editing a transcript the client no longer sees. */
+export interface EditPromptInput { type: "edit-prompt"; messageId: string; text: string; fingerprint: PromptEditFingerprint; }
 
 export type PluginQuestionAnswerInput = { type: "plugin-question-answer"; questionId: string; occurrence: PluginQuestionOccurrence; answer: JsonValue; thinking?: string; readingThinking?: string; images?: PluginSubmissionImages };
 export type PluginProblemSubmissionInput = { type: "plugin-problem-submission"; problemId: string; occurrence: PluginSubmissionOccurrence; submission: JsonValue; thinking?: string; images?: PluginProblemSubmissionImages };
@@ -65,6 +75,8 @@ export type ChatInput =
 	| { type: "continue" }
 	/** The failed-turn retry (issue #110): the banner's Retry button. */
 	| { type: "retry" }
+	/** Edit a sent learner prompt and re-run from it (issue #1636). */
+	| EditPromptInput
 	/** Explicit replacement of the current malformed question batch. */
 	| { type: "retry-question"; messageId: string; contentIndex: number; toolCallId: string }
 	/** The practice dock's two buttons (owner, 2026-10-04): the learner's
@@ -191,6 +203,20 @@ export function assertPluginQuestionInputAllowed(messages: readonly LhMessage[],
 	}
 }
 
+/** The edit's CAS token, field by field: the record is JSON, so every field
+ *  is required and exactly typed (a missing tailHash must never silently
+ *  compare as "" and weaken the check). */
+function parsePromptEditFingerprint(value: unknown): PromptEditFingerprint {
+	if (!value || typeof value !== "object" || Array.isArray(value)) throw new ChatInputError("edit-prompt input requires its prompt fingerprint");
+	const f = value as Record<string, unknown>;
+	if (typeof f.expectedText !== "string" ||
+		typeof f.tailLength !== "number" || !Number.isSafeInteger(f.tailLength) || f.tailLength < 0 ||
+		typeof f.lastMessageId !== "string" || typeof f.tailHash !== "string") {
+		throw new ChatInputError("edit-prompt input requires its prompt fingerprint");
+	}
+	return { expectedText: f.expectedText, tailLength: f.tailLength, lastMessageId: f.lastMessageId, tailHash: f.tailHash };
+}
+
 function parsePluginQuestionOccurrence(value: unknown): PluginQuestionOccurrence {
 	if (!value || typeof value !== "object") throw new ChatInputError("Plugin question input requires an exact occurrence");
 	const o = value as Record<string, unknown>;
@@ -263,6 +289,12 @@ export function parseChatInput(input: unknown): ChatInput {
 			return { type: "continue" };
 		case "retry":
 			return { type: "retry" };
+		case "edit-prompt":
+			if (typeof i.messageId !== "string" || !i.messageId) throw new ChatInputError("edit-prompt input requires messageId");
+			// The edited prompt's own validity (non-blank, images) is the
+			// replacement's business; the wire only bounds its size.
+			if (typeof i.text !== "string" || i.text.length > PROMPT_EDIT_MAX_CHARS) throw new ChatInputError(`edit-prompt input requires text of at most ${PROMPT_EDIT_MAX_CHARS} characters`);
+			return { type: "edit-prompt", messageId: i.messageId, text: i.text, fingerprint: parsePromptEditFingerprint(i.fingerprint) };
 		case "retry-question":
 			if (typeof i.messageId !== "string" || !i.messageId || typeof i.toolCallId !== "string" || !i.toolCallId ||
 				typeof i.contentIndex !== "number" || !Number.isSafeInteger(i.contentIndex) || i.contentIndex < 0) {
@@ -321,6 +353,10 @@ export function inputAppends(
 		case "retry":
 			// The input already landed write-ahead. retryDrops affects only
 			// the temporary agent history — nothing new appends here.
+			return [];
+		case "edit-prompt":
+			// Not an append: the handler rewrites the record in place
+			// (replace the target's text, truncate after it) before running.
 			return [];
 		case "retry-question":
 			return questionRecoveryAppends(record.messages, input);

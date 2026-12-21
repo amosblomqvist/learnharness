@@ -39,6 +39,7 @@ import { readPluginQuestionMessageAnnotation, readPluginQuestionCancellation, ty
 import { pluginProblemForCall, type PluginProblemSnapshot } from "./plugin-problems.ts";
 import { activeCompactionOf, type CompactionDetails } from "./compaction.ts";
 import { QUESTION_TOOLS } from "./pending.ts";
+import { promptEditFingerprints, type PromptEditFingerprint } from "./prompt-edit.ts";
 import type { SubagentArtifactData, SubagentResultMeta } from "./contracts/jobs.ts";
 import type { PlanBlockData } from "./contracts/chat.ts";
 import { withTranscriptViewSource as sourced } from "./transcript-view-source.ts";
@@ -75,6 +76,11 @@ export interface LhViewMessage {
 	parts: LhViewPart[];
 	/** The subagentResult meta the steer cards read (marker details). */
 	metadata?: unknown;
+	/** Compare-and-swap token for editing this learner prompt (issue #1636).
+	 *  Present ONLY on ordinary native user messages — never on markers,
+	 *  tool results, assistant groups or synthetic user-side parts (the
+	 *  compaction cut, plan splices): those are not prompts a learner wrote. */
+	promptEditFingerprint?: PromptEditFingerprint;
 }
 
 /** A tool call's live execution outcome (from tool_execution_end). */
@@ -184,6 +190,10 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 	// was summarized away. Everything before it stays visible to the
 	// user (full history is never hidden); only the MODEL's context jumps.
 	const compaction = activeCompactionOf(messages);
+	// Every editable prompt's fingerprint in one backward pass: the old
+	// per-message call re-stringified the whole suffix for each one, on every
+	// streaming update. See prompt-edit.ts.
+	const promptEdits = promptEditFingerprints(messages);
 
 	for (const [mi, m] of messages.entries()) {
 		const role = (m as { role?: string }).role;
@@ -209,7 +219,12 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 				if (block.type === "image") return [{ ...block as ImageContent }];
 				return [];
 			});
-			out.push(sourced({ id: m.id, role: "user", parts }, m, mi));
+			// The edit token rides the SAME messages array the client holds, so
+			// client and server fingerprint identical native history (see
+			// prompt-edit.ts). Non-prompt user-side messages never reach here:
+			// markers and synthetic parts are projected outside this branch.
+			const edit = promptEdits.get(m.id);
+			out.push(sourced({ id: m.id, role: "user", parts, ...(edit ? { promptEditFingerprint: edit } : {}) }, m, mi));
 			continue;
 		}
 
