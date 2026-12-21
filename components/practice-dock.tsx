@@ -96,9 +96,14 @@ export interface PracticeDockProps {
 
 export function PracticeDock({ viewReader, problemCallId, input, followUp, expanded, onExpand, onSubmit, onPrepareSubmission, customInput, hasPendingInput = false, preparing = false, onEscape, compactionRunning = false }: PracticeDockProps) {
 	const controller = useOptionalInteractionLayers();
-	const source = typeof input?.statement === "string" ? input.statement : "";
+	// Saved tool arguments can still contain a number after boundary validation.
+	const rawStatement: unknown = input?.statement;
+	const source = typeof rawStatement === "string" ? rawStatement : "";
+	const legacyNumber = typeof rawStatement === "number" && Number.isFinite(rawStatement) ? rawStatement : undefined;
 	const statement = useMemo(() => customInput ? { full: source, context: null }
 		: practiceRetryStatement(source), [source, customInput]);
+	// Preserve the renderer's legacy non-string path despite its string prop type.
+	const fullStatement = (legacyNumber ?? statement.full) as string;
 	const clipboard = useLearnerImageClipboard(Boolean(expanded && onPrepareSubmission && !customInput));
 	const rootRef = useRef<HTMLElement>(null);
 	const [nativeThinking, setNativeThinking] = useState("");
@@ -174,7 +179,7 @@ export function PracticeDock({ viewReader, problemCallId, input, followUp, expan
 			>
 				<ChevronRightIcon className="size-4 shrink-0 rotate-90" />
 				<span className="font-medium">{followUp ? "Your thinking" : "Problem"}</span>
-				{!expanded && !followUp && <span className="min-w-0 flex-1 truncate">{customInput ? source : practiceStatementExcerpt(statement.full)}</span>}
+				{!expanded && !followUp && <span className="min-w-0 flex-1 truncate">{legacyNumber ?? (customInput ? source : practiceStatementExcerpt(statement.full))}</span>}
 			</button>
 		);
 	if (!expanded && !customInput) return bar;
@@ -189,11 +194,11 @@ export function PracticeDock({ viewReader, problemCallId, input, followUp, expan
 			    markdown + LaTeX rendered, capped by the measured column
 			    (--dock-max-h; the old fixed 40vh cut long problems short). */}
 			<div data-dock-scroll-area="" className="max-h-[var(--dock-max-h,40vh)] overflow-y-auto px-4 pt-3 pb-2">
-				{followUp ? <FollowUpReference key={source} fullStatement={statement.full} context={statement.context} /> : (
+				{followUp ? <FollowUpReference key={source} fullStatement={fullStatement} context={statement.context} /> : (
 					<>
 						<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">Problem</div>
 						<div className="lh-prose text-[15px]">
-							<ToolContentResponse>{statement.full}</ToolContentResponse>
+							<ToolContentResponse>{fullStatement}</ToolContentResponse>
 						</div>
 					</>
 				)}
