@@ -25,7 +25,8 @@ import type { ArtifactPartProps, DemoResult, PluginSurfaceTarget } from "@/src/c
  * postMessage {type:"demo-resize",height} (parent sizes the iframe) and
  * window.onerror → {type:"demo-error",message} (error chip on the card, with
  * a "Send to teacher" button that feeds the error back into the lesson — the
- * fix loop).
+ * fix loop). Demos may also post {type:"demo-result",summary} when an
+ * exercise finishes; the parent shows a result chip with the same send path.
  *
  * Bridge message handling is a pure function (reduceDemoBridgeState) so
  * tests cover it without a DOM.
@@ -60,9 +61,10 @@ export function buildDemoSrcDoc(html: string): string {
 export interface DemoBridgeState {
 	height: number | null;
 	error: string | null;
+	result: string | null;
 }
 
-export const INITIAL_DEMO_BRIDGE_STATE: DemoBridgeState = { height: null, error: null };
+export const INITIAL_DEMO_BRIDGE_STATE: DemoBridgeState = { height: null, error: null, result: null };
 
 const MIN_HEIGHT = 80;
 const MAX_HEIGHT = 2400;
@@ -70,7 +72,7 @@ const MAX_HEIGHT = 2400;
 /** Pure reducer over incoming postMessage data (contracts.ts DemoBridgeMessage). */
 export function reduceDemoBridgeState(state: DemoBridgeState, data: unknown): DemoBridgeState {
 	if (typeof data !== "object" || data === null) return state;
-	const message = data as { type?: unknown; height?: unknown; message?: unknown };
+	const message = data as { type?: unknown; height?: unknown; message?: unknown; summary?: unknown };
 	if (message.type === "demo-resize") {
 		if (typeof message.height !== "number" || !Number.isFinite(message.height) || message.height <= 0) return state;
 		const height = Math.min(Math.max(Math.round(message.height), MIN_HEIGHT), MAX_HEIGHT);
@@ -79,6 +81,11 @@ export function reduceDemoBridgeState(state: DemoBridgeState, data: unknown): De
 	if (message.type === "demo-error") {
 		const text = typeof message.message === "string" && message.message.trim() ? message.message : "unknown error";
 		return text === state.error ? state : { ...state, error: text };
+	}
+	if (message.type === "demo-result") {
+		const summary = typeof message.summary === "string" ? message.summary.trim() : "";
+		if (!summary) return state;
+		return summary === state.result ? state : { ...state, result: summary };
 	}
 	return state;
 }
@@ -306,6 +313,12 @@ function DemoFrame({ title, html, dock, docked, inverted, onInvert, sourcePendin
 					onSend={actions && !sourcePending ? () => actions.sendText(`The demo "${title}" threw an error: ${state.error}`) : undefined}
 				/>
 			)}
+			{state.result && (
+				<DemoResultChip
+					summary={state.result}
+					onSend={actions && !sourcePending ? () => actions.sendText(`Results from demo "${title}": ${state.result}`) : undefined}
+				/>
+			)}
 			<iframe
 				ref={iframeRef}
 				title={title}
@@ -373,6 +386,36 @@ export function DemoErrorChip({
 					onClick={onSend}
 					className="rounded-md border border-error/40 px-2 py-1 text-xs font-medium hover:bg-error/15"
 					data-testid="demo-error-send"
+				>
+					Send to teacher
+				</button>
+			)}
+		</div>
+	);
+}
+
+export function DemoResultChip({
+	summary,
+	onSend,
+}: {
+	summary: string;
+	onSend?: () => void;
+}) {
+	return (
+		<div
+			className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-sm"
+			data-testid="demo-result-chip"
+		>
+			<span className="font-medium">Demo result</span>
+			<span className="min-w-0 flex-1 truncate font-mono text-xs" title={summary}>
+				{summary}
+			</span>
+			{onSend && (
+				<button
+					type="button"
+					onClick={onSend}
+					className="rounded-md border px-2 py-1 text-xs font-medium hover:bg-accent"
+					data-testid="demo-result-send"
 				>
 					Send to teacher
 				</button>

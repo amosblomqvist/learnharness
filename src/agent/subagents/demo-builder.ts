@@ -56,6 +56,10 @@ Runtime contract (the document runs in a sandboxed iframe, sandbox="allow-script
 - NO localStorage, sessionStorage, or document.cookie — the sandbox makes them throw.
 - The parent sizes the iframe to the document height automatically; just build normal flowing layout.
   Make the demo fill the width and size its own height sensibly.
+- Reporting results: if this is an exercise/quiz that collects answers or reaches a score/final state, call
+  parent.postMessage({type:"demo-result", summary:"<concise result: score and per-item outcomes/misses>"}, "*")
+  once when the learner reaches the final screen (not on every interaction). For pure exploratory demos with no
+  completion, do not send a result.
 
 Build quality:
 - The demo must directly serve the brief: every control named in the brief must exist and do the thing.
