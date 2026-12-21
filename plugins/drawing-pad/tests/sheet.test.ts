@@ -60,10 +60,13 @@ class FakeElement {
   listeners = new Map<string, Set<(event: unknown) => void>>();
   clientWidth = 800;
   clientHeight = 600;
+  ownerDocument?: { documentElement: FakeElement };
   private _src = "";
   private capturedPointers = new Set<number>();
 
-  constructor(readonly tagName: string) {}
+  constructor(readonly tagName: string, ownerDocument?: { documentElement: FakeElement }) {
+    this.ownerDocument = ownerDocument;
+  }
   get src() { return this._src; }
   set src(value: string) { this._src = value; this.attributes.set("src", value); }
   append(...nodes: FakeElement[]) {
@@ -97,6 +100,21 @@ class FakeElement {
   setPointerCapture(id: number) { this.capturedPointers.add(id); }
   hasPointerCapture(id: number) { return this.capturedPointers.has(id); }
   releasePointerCapture(id: number) { this.capturedPointers.delete(id); }
+  contains(node: FakeElement | null): boolean {
+    for (let cur: FakeElement | undefined = node ?? undefined; cur; cur = cur.parent) {
+      if (cur === this) return true;
+    }
+    return false;
+  }
+  closest(selector: string): FakeElement | null {
+    const attrs = [...selector.matchAll(/\[([^\]=]+)\]/g)].map(m => m[1]!);
+    for (let cur: FakeElement | undefined = this; cur; cur = cur.parent) {
+      for (const attr of attrs) {
+        if ((attr === "hidden" && cur.hidden) || cur.attributes.has(attr)) return cur;
+      }
+    }
+    return null;
+  }
   findByClass(name: string): FakeElement | undefined {
     if (this.className === name) return this;
     for (const child of this.children) {
@@ -133,17 +151,21 @@ function withFakeBrowser<T>(fn: (env: {
     window: globalThis.window,
     Image: globalThis.Image,
     ResizeObserver: globalThis.ResizeObserver,
+    MutationObserver: globalThis.MutationObserver,
     requestAnimationFrame: globalThis.requestAnimationFrame,
     cancelAnimationFrame: globalThis.cancelAnimationFrame,
     HTMLElement: globalThis.HTMLElement,
   };
+  const docEl = new FakeElement("html");
   const fakeDoc = {
+    documentElement: docEl,
     createElement(tag: string) {
-      if (tag === "canvas") { const c = new FakeCanvas(); createdCanvases.push(c); return c; }
-      return new FakeElement(tag);
+      if (tag === "canvas") { const c = new FakeCanvas(); c.ownerDocument = fakeDoc; createdCanvases.push(c); return c; }
+      return new FakeElement(tag, fakeDoc);
     },
     activeElement: null,
   };
+  docEl.ownerDocument = fakeDoc;
   class FakeImage {
     src = "";
     constructor() { imageCalls.push(this); }
@@ -153,11 +175,16 @@ function withFakeBrowser<T>(fn: (env: {
     observe() {}
     disconnect() {}
   }
+  class FakeMutationObserver {
+    observe() {}
+    disconnect() {}
+  }
   Object.assign(globalThis, {
     document: fakeDoc,
     window: { devicePixelRatio: 1 },
     Image: FakeImage,
     ResizeObserver: FakeResizeObserver,
+    MutationObserver: FakeMutationObserver,
     HTMLElement: FakeElement,
     requestAnimationFrame(cb: () => void) { const id = ++frameId; frames.set(id, cb); return id; },
     cancelAnimationFrame(id: number) { frames.delete(id); },
