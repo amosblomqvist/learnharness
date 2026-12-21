@@ -27,6 +27,7 @@ import { renderWithInteractionLayers as renderToStaticMarkup } from "./interacti
 import { installModalDom } from "./modal-dom.ts";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { ConcludeCard, AmendConcludeCard } from "../components/practice-cards.tsx";
+import { artifactTranscriptEntryKind } from "../components/artifacts/index.ts";
 import { ToolPartRenderer, reservedToolRendererNames } from "../components/plugin-renderers.tsx";
 
 import * as nativeMessages from "../src/core/native-messages.ts";
@@ -665,8 +666,9 @@ describe("amend_conclude view, session-markdown & side-chat", () => {
 // ── 4. Component / UI ────────────────────────────────────────────────────────
 
 describe("amend_conclude UI components", () => {
-	it("reserves amend_conclude in reservedToolRendererNames", () => {
+	it("reserves amend_conclude in reservedToolRendererNames and classifies AmendConcludeCard as problem", () => {
 		assert.ok(reservedToolRendererNames().includes("amend_conclude"));
+		assert.equal(artifactTranscriptEntryKind(AmendConcludeCard), "problem");
 	});
 
 	it("ConcludeCard shows effective verdict + Amended badge, and MetadataPopover displays original + reason + revisions", async () => {
@@ -765,6 +767,7 @@ describe("amend_conclude UI components", () => {
 		);
 		assert.match(okHtml, /data-testid="amend-conclude-card"/);
 		assert.match(okHtml, /Verdict amended · Solved/);
+		assert.doesNotMatch(okHtml, /\bmy-1\b/);
 
 		for (const state of ["output-error", "input-available", "input-streaming"] as const) {
 			const hidden = renderToStaticMarkup(
