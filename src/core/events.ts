@@ -8,6 +8,7 @@
 
 /** The core event vocabulary plus the namespaced plugin extension channel. */
 export interface ServerEvents {
+	"selection-visuals-changed": { chatId: string };
 	/** A native conversation turn began server-side, including sends, wake
 	 * turns and turns initiated from another window. */
 	"turn-started": { chatId: string };
@@ -49,6 +50,7 @@ export type ServerEventType = keyof ServerEvents;
  *  name (types are erased; this list is the single source of truth for
  *  what the SSE channel can carry). */
 export const SERVER_EVENT_TYPES = [
+	"selection-visuals-changed",
 	"turn-started",
 	"turn-settled",
 	"jobs-changed",

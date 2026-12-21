@@ -1,0 +1,2 @@
+matplotlib==3.11.2
+manim==0.22.1
