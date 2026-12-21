@@ -532,6 +532,7 @@ export function KeysSection({
 
 	const { providerRows, toolRows, unknownRows, addable } = classifyKeys(statuses, providers);
 	const deepgram = toolRows.find(status => status.id === "DEEPGRAM_API_KEY")!;
+	const tinyfish = toolRows.find(status => status.id === "TINYFISH_API_KEY")!;
 
 
 	async function saveNewProvider(p: ProviderKeyInfo, value: string) {
@@ -665,7 +666,7 @@ export function KeysSection({
 				</>}
 			</SettingsGroup>
 			<SettingsGroup label="Search" testid="group-search">
-				{toolRows.filter(status => status.id !== "DEEPGRAM_API_KEY").map((status) => (
+				{toolRows.filter(status => status.id !== "DEEPGRAM_API_KEY" && status.id !== "TINYFISH_API_KEY").map((status) => (
 					<KeyTableRow
 						key={status.id}
 						hint={status.id === "DEEPSEEK_SEARCH_API_KEY" ? status.info?.description : undefined}
@@ -684,6 +685,24 @@ export function KeysSection({
 						testid={`key-${status.id.toLowerCase()}`}
 					/>
 				))}
+			</SettingsGroup>
+			<SettingsGroup label="Web fetch" testid="group-web-fetch">
+				<KeyTableRow
+					hint={tinyfish.info?.description}
+					label={tinyfish.info?.label ?? tinyfish.id}
+					docsUrl={tinyfish.info?.docsUrl}
+					status={tinyfish}
+					expanded={openRow === tinyfish.id}
+					onToggle={() => setOpenRow(openRow === tinyfish.id ? null : tinyfish.id)}
+					onSave={async (v) => {
+						const err = await saveKey(tinyfish.id, v);
+						if (!err) setOpenRow(null);
+						return err;
+					}}
+					onCancel={() => setOpenRow(null)}
+					onDelete={() => deleteKey(tinyfish.id)}
+					testid="key-tinyfish_api_key"
+				/>
 			</SettingsGroup>
 
 		</div>

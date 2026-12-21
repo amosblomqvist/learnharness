@@ -72,6 +72,12 @@ export const AUTH_KEYS: readonly AuthKeyInfo[] = [
 		description: "Search queries are sent to DeepSeek and billed to your DeepSeek account.",
 		docsUrl: "https://platform.deepseek.com/api_keys",
 	},
+	{
+		id: "TINYFISH_API_KEY",
+		label: "TinyFish",
+		description: "TinyFetch fallback for web_fetch when Readability cannot extract a JS-rendered page.",
+		docsUrl: "https://agent.tinyfish.ai/api-keys",
+	},
 ] as const;
 
 const AUTH_KEY_IDS: ReadonlySet<string> = new Set(AUTH_KEYS.map((k) => k.id));
@@ -206,6 +212,7 @@ export function validateKeyShape(id: string, rawValue: string): KeyShapeResult {
 		case "EXA_API_KEY":
 		case "OLLAMA_API_KEY":
 		case "DEEPSEEK_SEARCH_API_KEY":
+		case "TINYFISH_API_KEY":
 			// No documented key prefix: use the provider-key paste guard.
 			return nonEmpty(12);
 		case "FIRECRAWL_API_KEY":
