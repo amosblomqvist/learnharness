@@ -17,7 +17,7 @@ import { readTool } from "../src/agent/tools/read.ts";
 import { questionResult } from "../src/agent/tool-execute.ts";
 import { newAnswerResult, newGraphContextMessage, toLlmMessages } from "../src/core/native-messages.ts";
 import { newCompactionMarker } from "../src/core/compaction.ts";
-import { createAcpFrontendAgent, closeLiveAcpSession, commitLiveAcpSession, hasEphemeralAcpResume, verifyAcpResumePrefix, type AcpFrontendOptions, type RunAcpBinary } from "../src/agent/antigravity/acp-agent.ts";
+import { acpUsage, createAcpFrontendAgent, closeLiveAcpSession, commitLiveAcpSession, hasEphemeralAcpResume, verifyAcpResumePrefix, type AcpFrontendOptions, type RunAcpBinary } from "../src/agent/antigravity/acp-agent.ts";
 import { modelFromAntigravityOffer } from "../src/agent/antigravity/catalog.ts";
 import { AcpClient } from "../src/agent/antigravity/acp-client.ts";
 import { ANTIGRAVITY_MAX_PROMPT_BYTES } from "../src/agent/antigravity/prompt-budget.ts";
@@ -1519,5 +1519,147 @@ test("tool-free native agent preserves native occupancy and actual usage; ignore
 	assert.deepEqual(result.content, [{ type: "thinking", thinking: "thought" }, { type: "text", text: "reply" }]);
 	assert.equal((result as { cliContextUsed?: number }).cliContextUsed, 700);
 	assert.equal(result.usage.input, 10);
-	assert.equal(result.usage.output, 5);
+	assert.equal(result.usage.output, 3);
+	assert.equal(result.usage.totalTokens, 13);
+});
+
+test("acpUsage avoids double-counting thoughtTokens on inclusive ACP payloads while supporting exclusive payloads", () => {
+	// Inclusive payload with totalTokens (in + out + cacheRead + cacheWrite === totalTokens).
+	assert.deepEqual(
+		acpUsage({
+			inputTokens: 80443,
+			outputTokens: 2297,
+			cachedReadTokens: 74526,
+			cachedWriteTokens: 0,
+			thoughtTokens: 1896,
+			totalTokens: 157266,
+		}),
+		{
+			input: 80443,
+			output: 2297,
+			cacheRead: 74526,
+			cacheWrite: 0,
+			totalTokens: 157266,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+		},
+	);
+
+	// Inclusive payload without totalTokens (outputTokens already includes thoughtTokens).
+	assert.deepEqual(
+		acpUsage({
+			inputTokens: 47423,
+			outputTokens: 3179,
+			thoughtTokens: 2999,
+		}),
+		{
+			input: 47423,
+			output: 3179,
+			cacheRead: 0,
+			cacheWrite: 0,
+			totalTokens: 50602,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+		},
+	);
+
+	// Exclusive payload proven by exact totalTokens === baseTotal + thoughtTokens.
+	assert.deepEqual(
+		acpUsage({
+			inputTokens: 10,
+			outputTokens: 3,
+			thoughtTokens: 2,
+			totalTokens: 15,
+		}),
+		{
+			input: 10,
+			output: 5,
+			cacheRead: 0,
+			cacheWrite: 0,
+			totalTokens: 15,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+		},
+	);
+
+	// Boundary, malformed, and unmapped-bucket payloads.
+	assert.equal(acpUsage({ inputTokens: 10, outputTokens: 1, thoughtTokens: 5 }).output, 6);
+	assert.equal(acpUsage({ inputTokens: 10, outputTokens: 1, thoughtTokens: 5 }).totalTokens, 16);
+	assert.equal(acpUsage({ inputTokens: 10, thoughtTokens: 4 }).output, 4);
+	assert.equal(acpUsage({ inputTokens: 10, thoughtTokens: 4 }).totalTokens, 14);
+	assert.deepEqual(acpUsage({}), {
+		input: 0,
+		output: 0,
+		cacheRead: 0,
+		cacheWrite: 0,
+		totalTokens: 0,
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+	});
+	assert.equal(acpUsage({ inputTokens: 10, outputTokens: 4, thoughtTokens: 0, totalTokens: 14 }).output, 4);
+	// Negative raw output fails closed (never adds thoughtTokens).
+	assert.equal(acpUsage({ inputTokens: 10, outputTokens: -1, thoughtTokens: 5 }).output, -1);
+	// Non-finite thoughtTokens or totalTokens fail closed to raw output.
+	assert.equal(acpUsage({ inputTokens: 10, outputTokens: 4, thoughtTokens: Number.NaN, totalTokens: 14 }).output, 4);
+	assert.equal(acpUsage({ inputTokens: 10, outputTokens: 4, thoughtTokens: 2, totalTokens: Number.POSITIVE_INFINITY }).output, 4);
+	// Inclusive payload with an unmapped extra bucket (totalTokens > baseTotal + thoughtTokens) stays inclusive.
+	const unmapped = acpUsage({ inputTokens: 1000, outputTokens: 200, cachedReadTokens: 500, thoughtTokens: 50, totalTokens: 1800 });
+	assert.equal(unmapped.output, 200);
+	assert.equal(unmapped.totalTokens, 1800);
+
+	// Pure-thinking inclusive turn (rawOutput === thought) must not double-count.
+	const pureThinking = acpUsage({ inputTokens: 10, outputTokens: 5, thoughtTokens: 5 });
+	assert.equal(pureThinking.output, 5);
+	assert.equal(pureThinking.totalTokens, 15);
+	// Infinite or negative thoughtTokens fail closed to raw output.
+	assert.equal(acpUsage({ inputTokens: 10, outputTokens: 4, thoughtTokens: Number.POSITIVE_INFINITY }).output, 4);
+	assert.equal(acpUsage({ inputTokens: 10, outputTokens: 4, thoughtTokens: -2, totalTokens: 12 }).output, 4);
+	// Exclusive payloads with cachedReadTokens / cachedWriteTokens match exact totalTokens === baseTotal + thought.
+	const exclusiveCacheRead = acpUsage({ inputTokens: 10, outputTokens: 3, cachedReadTokens: 100, thoughtTokens: 2, totalTokens: 115 });
+	assert.equal(exclusiveCacheRead.output, 5);
+	assert.equal(exclusiveCacheRead.totalTokens, 115);
+	const exclusiveCacheWrite = acpUsage({ inputTokens: 10, outputTokens: 3, cachedWriteTokens: 40, thoughtTokens: 2, totalTokens: 55 });
+	assert.equal(exclusiveCacheWrite.output, 5);
+	assert.equal(exclusiveCacheWrite.totalTokens, 55);
+	// Non-finite baseTotal or finite-to-Infinity overflow (baseTotal + thought === Infinity === totalTokens) stay inclusive.
+	assert.equal(acpUsage({ inputTokens: Number.POSITIVE_INFINITY, outputTokens: 4, thoughtTokens: 2, totalTokens: Number.POSITIVE_INFINITY }).output, 4);
+	assert.equal(
+		acpUsage({ inputTokens: 0, outputTokens: Number.MAX_VALUE * 0.6, thoughtTokens: Number.MAX_VALUE * 0.6, totalTokens: Number.POSITIVE_INFINITY }).output,
+		Number.MAX_VALUE * 0.6,
+	);
+});
+
+test("native ACP runtime propagates inclusive and exclusive usage without double-counting thoughtTokens", { timeout: 5000 }, async () => {
+	const inclusiveFixture = fakeAgy((message, respond, update) => {
+		if (message.method !== "session/prompt") return;
+		update(text("ok"));
+		respond({
+			stopReason: "end_turn",
+			usage: {
+				inputTokens: 80443,
+				outputTokens: 2297,
+				cachedReadTokens: 74526,
+				cachedWriteTokens: 0,
+				thoughtTokens: 1896,
+				totalTokens: 157266,
+			},
+		});
+	});
+	const inclusiveAgent = agent({ runAcp: inclusiveFixture.run });
+	await inclusiveAgent.prompt("inclusive");
+	const inclusiveMsg = inclusiveAgent.state.messages.at(-1);
+	assert.ok(inclusiveMsg?.role === "assistant");
+	assert.equal(inclusiveMsg.usage.output, 2297);
+	assert.equal(inclusiveMsg.usage.totalTokens, 157266);
+
+	const exclusiveFixture = fakeAgy((message, respond, update) => {
+		if (message.method !== "session/prompt") return;
+		update(text("ok"));
+		respond({
+			stopReason: "end_turn",
+			usage: { inputTokens: 10, outputTokens: 3, thoughtTokens: 2, totalTokens: 15 },
+		});
+	});
+	const exclusiveAgent = agent({ runAcp: exclusiveFixture.run });
+	await exclusiveAgent.prompt("exclusive");
+	const exclusiveMsg = exclusiveAgent.state.messages.at(-1);
+	assert.ok(exclusiveMsg?.role === "assistant");
+	assert.equal(exclusiveMsg.usage.output, 5);
+	assert.equal(exclusiveMsg.usage.totalTokens, 15);
 });
