@@ -295,6 +295,13 @@ describe("persistent practice nudges", () => {
 		}
 	});
 
+	it("keeps a guiding question distinct from a request for the final solution", () => {
+		const prompt = normalizeWhitespace(composeInstructions("practice"));
+		assert.match(prompt, /Separate material the learner will need to consult from the question itself/);
+		assert.match(prompt, /ask only for the next missing step and wait/);
+		assert.match(prompt, /Ask for the final synthesis only if it is still missing/);
+	});
+
 	it("keeps the many-claims default, hint ladder, dismissal, and explicit-go-ahead pause", () => {
 		const prompt = normalizeWhitespace(composeInstructions("practice"));
 		assert.match(prompt, /A problem may take many claims; staying is the default/);

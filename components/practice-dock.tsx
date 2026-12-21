@@ -1,9 +1,11 @@
 "use client";
 
-import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ViewReaderRef } from "./session-view-readers";
 import { ChevronRightIcon } from "lucide-react";
-import { ToolContentResponse } from "@/components/ai-elements/message";
+import type { Root } from "hast";
+import type { LhMessage } from "@/src/core";
+import { streamdownRehypePlugins, ToolContentResponse } from "@/components/ai-elements/message";
 import { Button } from "@/components/ui/button";
 import { joinDictation, useDictationTarget } from "@/components/dictation";
 import { useEnterSubmits } from "@/components/enter-submits";
@@ -13,6 +15,43 @@ import { afterPathInputComposition, isPathInputComposing, PathInput } from "@/co
 import { restoreSubmittedText, type PrepareThinkingSubmission } from "./plugin-submission-adapters";
 import { LearnerImageStrip, useLearnerImageClipboard } from "./learner-image-clipboard";
 import { cn } from "@/lib/utils";
+
+/** Bound the search to this pose: historical tool-call IDs can repeat. */
+export function hasPracticeAttempt(messages: readonly LhMessage[], pose: { messageId: string; toolCallId: string }) {
+	for (let i = messages.length - 1; i >= 0; i--) {
+		const message = messages[i]!;
+		if (message.id === pose.messageId) break;
+		if (message.role === "custom" && message.customType === "practice-thinking"
+			&& (message.details as { problemCallId?: string } | null)?.problemCallId === pose.toolCallId) return true;
+	}
+	return false;
+}
+
+// Filter after the normal Markdown safety pass, before KaTeX replaces
+// display-math pre elements. Never parse the tutor's reply or the solution.
+function referenceBlocks() {
+	return (tree: Root) => {
+		tree.children = tree.children.filter(node => node.type === "element"
+			&& ["pre", "table", "blockquote"].includes(node.tagName));
+	};
+}
+
+function FollowUpReference({ statement }: { statement: string }) {
+	const [full, setFull] = useState(false);
+	const referencePlugins = useMemo(() => [...streamdownRehypePlugins, referenceBlocks], []);
+	return (
+		<>
+			<button type="button" aria-expanded={full} onClick={() => setFull(!full)}
+				className="mb-1 flex cursor-pointer items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground">
+				<ChevronRightIcon className={cn("size-3", full && "rotate-90")} />
+				{full ? "Hide full problem" : "Show full problem"}
+			</button>
+			<ToolContentResponse key={full ? "full" : "reference"} rehypePlugins={full ? streamdownRehypePlugins : referencePlugins}>
+				{statement}
+			</ToolContentResponse>
+		</>
+	);
+}
 
 /**
  * The practice dock (practice sessions, owner design 2026-10-04): an
@@ -25,8 +64,8 @@ import { cn } from "@/lib/utils";
  * many submissions; each starts a turn.
  *
  * Collapse (scroll-up → slim bar) is owned by the DockOverlay; this
- * component is content only, and the expanded form stays MOUNTED while
- * collapsed (hidden) so a half-written trace survives scrolling.
+ * component keeps the draft above the collapsed/expanded branches so
+ * a half-written trace survives scrolling.
  *
  * The commitment (modelSolution, decisionPoints, …) rides the tool call's
  * arguments and is NOT rendered here — only the statement is the
@@ -41,6 +80,7 @@ export interface PracticeDockProps {
 	/** The pose's arguments — only the statement is the learner's (the
 	 *  mode badge would edge toward announcing the target; dropped). */
 	input: { statement: string };
+	followUp?: boolean;
 	/** Collapse state, owned by the DockOverlay. */
 	expanded: boolean;
 	onExpand: () => void;
@@ -66,7 +106,7 @@ export interface PracticeDockProps {
 	compactionRunning?: boolean;
 }
 
-export function PracticeDock({ viewReader, problemCallId, input, expanded, onExpand, onSubmit, onPrepareSubmission, customInput, hasPendingInput = false, preparing = false, onEscape, compactionRunning = false }: PracticeDockProps) {
+export function PracticeDock({ viewReader, problemCallId, input, followUp, expanded, onExpand, onSubmit, onPrepareSubmission, customInput, hasPendingInput = false, preparing = false, onEscape, compactionRunning = false }: PracticeDockProps) {
 	const controller = useOptionalInteractionLayers();
 	const clipboard = useLearnerImageClipboard(Boolean(expanded && onPrepareSubmission && !customInput));
 	const rootRef = useRef<HTMLElement>(null);
@@ -142,8 +182,8 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 				className="flex w-full cursor-pointer items-center gap-2 px-4 py-3 text-left text-sm text-muted-foreground transition-colors hover:text-foreground"
 			>
 				<ChevronRightIcon className="size-4 shrink-0 rotate-90" />
-				<span className="font-medium">Problem</span>
-				<span className="min-w-0 flex-1 truncate">{input.statement}</span>
+				<span className="font-medium">{followUp ? "Your thinking" : "Problem"}</span>
+				{!followUp && <span className="min-w-0 flex-1 truncate">{input.statement}</span>}
 			</button>
 		);
 	if (!expanded && !customInput) return bar;
@@ -158,10 +198,14 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 			    markdown + LaTeX rendered, capped by the measured column
 			    (--dock-max-h; the old fixed 40vh cut long problems short). */}
 			<div data-dock-scroll-area="" className="max-h-[var(--dock-max-h,40vh)] overflow-y-auto px-4 pt-3 pb-2">
-				<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">Problem</div>
-				<div className="lh-prose text-[15px]">
-					<ToolContentResponse>{input.statement}</ToolContentResponse>
-				</div>
+				{followUp ? <FollowUpReference statement={input.statement} /> : (
+					<>
+						<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">Problem</div>
+						<div className="lh-prose text-[15px]">
+							<ToolContentResponse>{input.statement}</ToolContentResponse>
+						</div>
+					</>
+				)}
 			</div>
 
 			{customInput?.editor}

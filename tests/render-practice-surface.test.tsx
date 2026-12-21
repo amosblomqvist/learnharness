@@ -10,14 +10,16 @@
  * data part; the dismissal's silence).
  */
 
-import React from "react";
+import React, { act } from "react";
 (globalThis as Record<string, unknown>).React = React;
 
 import assert from "node:assert/strict";
 import { renderWithInteractionLayers as renderToStaticMarkup } from "./interaction-layer-render.tsx";
 import { describe, it } from "node:test";
 
-import { PracticeDock } from "../components/practice-dock.tsx";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
+import { PracticeDock, hasPracticeAttempt } from "../components/practice-dock.tsx";
 import { ConcludeCard, ProblemCard, ThinkingCard } from "../components/practice-cards.tsx";
 import { GraphContextCard } from "../components/graph-context-card.tsx";
 import { newGraphContextMessage } from "../src/core/native-messages.ts";
@@ -61,6 +63,52 @@ describe("PracticeDock", () => {
 		// The buttons carry their lane in the disabled gate; both start
 		// disabled (empty field).
 		assert.match(html, /disabled/);
+	});
+
+	it("counts only attempts after this pose, even when a call ID is reused", () => {
+		const pose = { messageId: "current", toolCallId: "same" };
+		const problem = fauxAssistantMessage([fauxToolCall("problem", { statement: "New task" }, { id: "same" })]);
+		const history = [newThinkingMessage("same", "Earlier problem"), { ...problem, id: "current" }];
+		assert.equal(hasPracticeAttempt(history, pose), false);
+		assert.equal(hasPracticeAttempt([...history, newThinkingMessage("other", "unrelated")], pose), false);
+		assert.equal(hasPracticeAttempt([...history, newThinkingMessage("same", "")], pose), true);
+	});
+
+	it("keeps reference material across subjects without repeating the request", () => {
+		const statement = [
+			"Explain the result.",
+			"~~~js\nlet count = 3;\n~~~",
+			"| Year | Count |\n| --- | --- |\n| 1980 | 10 |",
+			"$$\nx^2\n$$",
+			"> A passage to interpret.",
+			"Give your final answer.",
+		].join("\n\n");
+		const dock = (expanded: boolean) => renderToStaticMarkup(
+			<PracticeDock problemCallId="p" input={{ statement }} followUp expanded={expanded} onExpand={() => {}} onSubmit={() => {}} />,
+		);
+		const html = dock(true);
+		for (const marker of ["md-code", "md-table", "md-math", "A passage to interpret.", "YOUR THINKING", "Show full problem"]) {
+			assert.ok(html.includes(marker), marker);
+		}
+		assert.doesNotMatch(html, /Explain the result|Give your final answer/);
+		assert.doesNotMatch(dock(false), /Explain the result|Give your final answer/);
+	});
+
+	it("can restore a prose problem in place without replacing the editor", async () => {
+		const fixture = await mountPluginChrome({ activate() {} }, <PracticeDock problemCallId="p" input={{ statement: "Why did trade decline?" }}
+			followUp expanded onExpand={() => {}} onSubmit={() => {}} />);
+		try {
+			const dock = fixture.document.querySelector('[data-testid="practice-dock"]')!;
+			const field = dock.querySelector('[contenteditable]')!;
+			assert.ok(field);
+			const toggle = dock.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
+			assert.doesNotMatch(dock.textContent!, /Why did trade decline/);
+			await act(async () => toggle.click());
+			assert.match(dock.textContent!, /Why did trade decline/);
+			await act(async () => toggle.click());
+			assert.doesNotMatch(dock.textContent!, /Why did trade decline/);
+			assert.equal(dock.querySelector('[contenteditable]'), field);
+		} finally { await fixture.close(); }
 	});
 
 	it("collapsed: the slim bar carries the statement excerpt", () => {
