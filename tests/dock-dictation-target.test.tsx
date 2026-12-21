@@ -78,7 +78,7 @@ test("the production teaching dock returns dictation to reading after scrolling 
 			},
 			fetch: async input => {
 				if (String(input) === "/api/models") return Response.json({ providers: [], models: [], slots: {} });
-				if (String(input) === "/api/settings") return Response.json({ settings: { version: 1, dictation: { language: "en" } } });
+				if (String(input) === "/api/settings") return Response.json({ settings: { version: 1, dictation: { language: "en" } }, dictationEngine: "deepgram" });
 				if (String(input) === "/api/stt/token") return Response.json({ token: "synthetic-token" });
 				assert.fail(`Unexpected request: ${String(input)}`);
 			},
