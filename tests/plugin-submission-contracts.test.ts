@@ -63,6 +63,12 @@ describe("browser native image structure (not byte processing)", () => {
 		for (const mimeType of ["image/png", "image/jpeg", "image/webp", "image/gif"]) assert.deepEqual(preparePluginSubmissionImage({ ...image, mimeType }), { ...image, mimeType });
 		for (const invalid of ["drawing.png", { ...image, type: "file" }, { ...image, mimeType: "image/svg+xml" }, { ...image, data: "" }, { ...image, data: "data:image/png;base64,aGVsbG8=" }, { ...image, data: "blob:foo" }, { ...image, data: "aGV sbG8=" }, { ...image, data: "aGVsbG8" }, { ...image, data: "Zh==" }, { ...image, data: "Zm9=" }, { ...image, extra: true }]) assert.throws(() => preparePluginSubmissionImage(invalid));
 	});
+	it("validates large base64 strings without regex recursion or stack overflow", () => {
+		const large = "A".repeat(1024 * 1024);
+		assert.equal(large.length % 4, 0);
+		assert.deepEqual(preparePluginSubmissionImage({ ...image, data: large }), { ...image, data: large });
+		assert.throws(() => preparePluginSubmissionImage({ ...image, data: `${large}=` }));
+	});
 	it("omits empty image channels, rejects unknown channels, and never interprets paths", () => {
 		assert.deepEqual(preparePluginSubmissionImages({ answer: [], thinking: [image] }), { thinking: [image] });
 		assert.deepEqual(validatePluginSubmissionImages({ answer: [], thinking: [image] }), { thinking: [image] });
