@@ -99,7 +99,7 @@ test("dictation editors claim leaf Escape, retain drafts through folding and eng
 		assert.deepEqual(writes, []);
 		await selectEngine("deepgram");
 		assert.equal(document.querySelector('[data-testid="dictation-custom-editor-toggle"]'), null);
-		await click(byTest("key-deepgram_api_key-row"));
+		await click(byTest("key-deepgram_api_key-action"));
 		await type(byTest("key-deepgram_api_key-input") as HTMLInputElement, "draft-deepgram");
 		await selectEngine("custom");
 		assert.equal(document.querySelector('[data-testid="key-deepgram_api_key-input"]'), null);
@@ -124,7 +124,7 @@ test("dictation editors claim leaf Escape, retain drafts through folding and eng
 		await toggle(); assert.equal(field("model").value, "changed-model");
 		await selectEngine("deepgram");
 		assert.equal(document.querySelector('[data-testid="key-deepgram_api_key-input"]'), null, "switching back is folded");
-		await click(byTest("key-deepgram_api_key-row"));
+		await click(byTest("key-deepgram_api_key-action"));
 		assert.equal((byTest("key-deepgram_api_key-input") as HTMLInputElement).value, "draft-deepgram");
 		assert.equal(writes.length, 5);
 		await key(byTest("key-deepgram_api_key-input"), "Escape");

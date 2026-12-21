@@ -181,6 +181,9 @@ function createFakeKeysHarness() {
 	globalThis.fetch = async (input, init) => {
 		const path = String(input);
 		const method = init?.method ?? "GET";
+		if (path === "/api/settings") {
+			return Response.json({ settings: { version: 1, dictation: { engine: "deepgram" } }, dictationEngine: "deepgram" });
+		}
 		if (path.startsWith("/api/custom-provider")) {
 			return Response.json(
 				{ baseUrl: "", authMode: "keyless", keySource: "none", keyPresent: false, models: [], overrides: {}, manualModels: [] },

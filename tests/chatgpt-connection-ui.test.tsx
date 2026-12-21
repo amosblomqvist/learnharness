@@ -113,7 +113,7 @@ test("Providers has five ordered sections including External CLI; unknown variab
  const searchRow = byTest("key-deepseek_search_api_key");
  assert(searchRow.closest('[data-testid="group-search"]'));
  assert(!searchRow.textContent?.includes("billed"));
- await click(byTest("key-deepseek_search_api_key-row"));
+ await click(byTest("key-deepseek_search_api_key-action"));
  assert.match(byTest("key-deepseek_search_api_key").textContent!, /sent to DeepSeek and billed to your DeepSeek account/);
  assert(!document.querySelector('[data-testid="key-ollama_base_url"]'));
  assert(byTest("unknown-FUTURE_VAR").closest('[data-testid="group-provider-keys"]'));

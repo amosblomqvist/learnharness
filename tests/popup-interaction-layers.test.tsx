@@ -367,7 +367,7 @@ test("ordinary credential mutations keep drafts and signal only acknowledged sav
 	const draft = () => (byTest(`${row}-input`) as HTMLInputElement).value;
 	try {
 		await render(<KeysSettings />);
-		await clickRow("row");
+		await clickRow("action");
 		await type(`${row}-input`, "synthetic-draft");
 		const before = reads;
 		await clickRow("save");
@@ -390,7 +390,7 @@ test("ordinary credential mutations keep drafts and signal only acknowledged sav
 		await clickRow("save");
 		assert.equal(document.querySelector(`[data-testid="${row}-editor"]`), null);
 		assert.equal(signals, 1);
-		await clickRow("row");
+		await clickRow("action");
 		await clickRow("delete");
 		assert.equal(document.querySelector(`[data-testid="${row}-delete"]`), null);
 		assert.equal(document.querySelector(`[data-testid="${row}-error"]`), null);
