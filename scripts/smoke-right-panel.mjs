@@ -335,6 +335,25 @@ export function activate(ctx) {
 			console.error(`${label}: unsafe corner or rightward jump at Show start: ${JSON.stringify(samples)}`);
 		} else console.log(`${label} corner clear throughout ${samples.length} motion samples, no rightward Show jump`);
 	};
+	await goto('/chat/chat_panel_teach');
+	await click('[aria-label="Panel proof"]'); await visible(panel);
+	// CSS zoom reproduces Chromium's fractional border snapping in layout.
+	// A deviceScaleFactor override alone only changes the output scale.
+	await page.$eval(panel, e => { e.style.zoom = '1.25'; });
+	await click('[aria-label="Hide right panel"]'); await settleMotion();
+	const hiddenBounds = await page.$eval('[data-right-panel][hidden][data-right-panel-retained]', e => {
+		const frame = e.parentElement, root = document.documentElement;
+		return {
+			// The document's integer scrollWidth can round away the overhang.
+			overhang: frame.firstElementChild.getBoundingClientRect().right - frame.getBoundingClientRect().right,
+			viewport: [root.clientWidth, root.clientHeight],
+			page: [root.scrollWidth, root.scrollHeight],
+		};
+	});
+	assert.equal(hiddenBounds.overhang, 0, 'main column ends at the frame edge with the retained panel hidden at fractional zoom');
+	assert.deepEqual(hiddenBounds.page, hiddenBounds.viewport, 'hiding the panel does not add page overflow');
+	console.log('Retained panel does not overflow the page at fractional zoom');
+
 	// Keep the anchor's size, viewport and page size stable: only its x moves.
 	await goto('/plugins/panel-proof/editor-tab');
 	const tabEditor = '[data-tab-editor]', plainTab = '[data-plain-tab]';
@@ -602,7 +621,6 @@ export function activate(ctx) {
 	}), Array(3).fill('cubic-bezier(0.4, 0, 0.2, 1)'), 'explicit motion uses the left sidebar easing on pane and reveal');
 	await page.waitForFunction(() => { const w = document.querySelector('[data-right-panel]').getBoundingClientRect().width; return w > 1 && w < 352; });
 	await settleMotion();
-	assert.equal(await page.$eval('[data-right-panel]', e => e.getBoundingClientRect().width + parseFloat(getComputedStyle(e).marginLeft)), 0);
 	assert.equal(await page.$eval(helper, e => e.value), 'Native retained draft');
 	await click('[aria-label="Show right panel"]'); await visible(helper);
 	assert.ok(await page.$eval('[data-right-panel]', e => e.hasAttribute('data-right-panel-motion') && !e.inert && !e.hidden));

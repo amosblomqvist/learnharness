@@ -3,8 +3,12 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { Agent } from "@earendil-works/pi-agent-core";
 import { createFauxCore, createProvider, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
+import { buildSubagentSteer } from "../src/core/contracts.ts";
+import { subscribe } from "../src/core/events.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
 import type { AntigravityResumeReference } from "../src/core/antigravity-resume.ts";
 import type { PluginQuestionSnapshot } from "../src/core/plugin-questions.ts";
@@ -73,7 +77,9 @@ after(() => { process.env.PATH = oldPath; rmSync(scratch, { recursive: true, for
 
 const { settingsStore } = await import("../src/store/settings.ts");
 const { chatStore } = await import("../src/store/chats.ts");
+const { jobStore } = await import("../src/store/jobs.ts");
 const { handleChatInput } = await import("../src/server/chat-handler.ts");
+const { deliverJobResult, discardChatDeliveries, registerLiveAgent, unregisterLiveAgent } = await import("../src/server/jobs.ts");
 const { clearTurnFailure, runningTurn, turnFailure } = await import("../src/server/turn-runs.ts");
 const { danglingQuestionOf, activeProblemOf, newUserMessage, newAnswerResult, newProblemDismissedMarker, pendingPluginQuestionOf, pluginQuestionCallsOf, PRACTICE_PROBLEM_TOOL } = await import("../src/core/native-messages.ts");
 const { newSideThread, newSideQuestion, sideChatLessonDocument, sideConversationEntries } = await import("../src/core/side-chat.ts");
@@ -84,6 +90,7 @@ const { closeLiveAcpSession } = await import("../src/agent/antigravity/acp-agent
 const { antigravityModels, setAntigravityModels } = await import("../src/agent/antigravity/catalog.ts");
 const { refreshAntigravityCatalog } = await import("../src/server/antigravity-config.ts");
 const { POST: postChat } = await import("../app/api/chat/route.ts");
+const { POST: postSteer } = await import("../app/api/chats/[id]/steer/route.ts");
 const { GET: getChat } = await import("../app/api/chats/[id]/route.ts");
 const { GET: listChats } = await import("../app/api/chats/route.ts");
 const { projectNativePoseMessages } = await import("../src/server/antigravity-pose.ts");
@@ -174,8 +181,8 @@ async function coldNativeRead(id: string) {
  settingsStore.writeSettings({ version: 1, antigravity: { enabled: true } });
 }
 
-function questionAnswer(toolCallId: string): Parameters<typeof handleChatInput>[1] {
- return { type: "answer", toolCallId, answer: { kind: "ask", questionText: "What next?", dontKnow: false, answers: [], text: continueText, answeredAt: new Date().toISOString() } };
+function questionAnswer(toolCallId: string, text = continueText): Parameters<typeof handleChatInput>[1] {
+ return { type: "answer", toolCallId, answer: { kind: "ask", questionText: "What next?", dontKnow: false, answers: [], text, answeredAt: new Date().toISOString() } };
 }
 
 async function runOtherModel(id: string, previousRef?: AntigravityResumeReference) {
@@ -288,6 +295,105 @@ test("no automatic fresh fallback after a native prompt is dispatched; an explic
    const continued = await continueWithNative(chat.id, { type: "retry" }, failedInput);
    assert.deepEqual(continued.messages.slice(0, failed.messages.length), failed.messages, "the failed attempt remains on disk");
  } finally { await closeLiveAcpSession(chat.id); }
+});
+
+for (const oversized of [false, true]) test(oversized
+ ? "fresh lesson replay refuses an oversized parked steer without consuming it or the saved answer"
+ : "fresh lesson replay delivers the answer and an already accepted parked steer exactly once", { timeout: 20_000 }, async (t) => {
+ const chat = newSession();
+ const call = fauxToolCall("ask_user_question", { question: "Bound question for parked steer fixture" }, { id: "parked-fixture-call" });
+ const posed = { ...fauxAssistantMessage([call], { stopReason: "toolUse" }), id: "parked-fixture-pose" };
+ // Each input would fit by itself. A background wake must not send the
+ // steer with the (now historical) answer dropped to make room.
+ const input = { type: "steer", id: "parked-fixture-input", text: "Parked learner steer" + (oversized ? "答".repeat(40_000) : "") };
+ const answerText = continueText + (oversized ? "x".repeat(90_000) : "");
+ const faux = createFauxCore({});
+ const priorAgent = new Agent({ initialState: { model: faux.getModel() }, streamFn: faux.streamSimple });
+ const queueCompletion = (label: string) => {
+   const job = jobStore.createJob({ kind: "research", chatId: chat.id, toolCallId: label });
+   const result = { brief: label, sources: [] };
+   jobStore.updateJob(job.id, { status: "done", result, activity: "finished", delivery: { kind: "result", status: "pending" } });
+   const steer = buildSubagentSteer(job, result);
+   return { job, steer, delivery: deliverJobResult(steer) };
+ };
+ let starts = 0;
+ const unsubscribe = subscribe(event => { if (event.type === "turn-started" && event.chatId === chat.id) starts++; });
+ try {
+   // Model a steer accepted by the previous ordinary run but not delivered
+   // before its stopping question. Only the canonical pose survives that run.
+   registerLiveAgent(chat.id, priorAgent);
+   const ack = await postSteer(new Request("http://localhost/api/chats/fixture/steer", { method: "POST", body: JSON.stringify({ input }) }), { params: Promise.resolve({ id: chat.id }) });
+   assert.equal(ack.status, 200, await ack.text());
+   const parked = priorAgent.peekQueuedMessages();
+   assert.equal(parked.length, 1);
+   unregisterLiveAgent(chat.id);
+   priorAgent.clearSteeringQueue();
+   chatStore.saveMessages(chat.id, [newUserMessage("Earlier learner input"), posed]);
+
+   const completions = oversized ? [queueCompletion("Completed before the answer")] : [];
+   const before = readFileSync(promptLog, "utf8").length;
+   const wire = await runInput(chat.id, questionAnswer(call.id, answerText));
+   const saved = chatStore.getChat(chat.id)!;
+   const answers = saved.messages.filter(message => message.role === "toolResult" && message.toolCallId === call.id);
+   assert.equal(answers.length, 1, "the learner's answer remains saved");
+   assert(JSON.stringify(answers[0]).includes(answerText));
+   const sent = readFileSync(promptLog, "utf8").slice(before);
+   if (oversized) {
+     assert.equal(sent, "", "no native prompt was sent");
+     const notice = "This lesson's pending input is too large for Antigravity to resume. Switch this lesson to another provider to continue.";
+     assert(wire.includes(notice));
+
+     const save = chatStore.saveMessages;
+     const file = join(scratch, "chats", `${chat.id}.json`);
+     const held = t.mock.method(chatStore, "saveMessages", (...args: Parameters<typeof save>) =>
+       args[0] === chat.id ? withHeldChatRename(file, () => save(...args)) : save(...args));
+     try {
+       const failed = await handleChatInput(chat.id, { type: "text", text: "Refused explicit write-ahead" });
+       assert.equal(failed.status, 500);
+       assert.match(await failed.text(), /Your input could not be saved/);
+     } finally { held.mock.restore(); }
+     assert.deepEqual(chatStore.getChat(chat.id)!.messages, saved.messages, "a reservation is not an admitted explicit turn");
+
+     completions.push(queueCompletion("Completed after the refused explicit write"));
+     // Wait beyond the idle pump's poll + grace window for real job delivery.
+     await delay(1_500);
+     assert.equal(starts, 2, "only the two explicit reservations, no automatic wake");
+     assert.equal(readFileSync(promptLog, "utf8").slice(before), "", "no delayed native prompt was sent");
+     const raced = await handleChatInput(chat.id, { type: "steers", steers: completions.map(entry => entry.steer) });
+     assert.equal(raced.status, 403, "a wake already entering the handler also stays pending");
+     const continued = await handleChatInput(chat.id, { type: "continue" });
+     assert.equal(continued.status, 403, "an automatic Continue from an older client snapshot is not explicit input");
+     assert.equal(await continued.text(), notice);
+     assert.deepEqual(chatStore.getChat(chat.id)!.messages, saved.messages);
+     assert(!saved.messages.some(message => message.id === input.id));
+     for (const { job } of completions) assert.equal(jobStore.getJob(job.id)?.delivery?.status, "pending");
+     await runOtherModel(chat.id);
+     await Promise.all(completions.map(entry => entry.delivery));
+     const recovered = chatStore.getChat(chat.id)!.messages;
+     assert.deepEqual(recovered.slice(0, saved.messages.length), saved.messages);
+     assert.deepEqual(recovered.filter(message => message.id === input.id), parked, "an explicit switch delivers the identical parked input once");
+     for (const { job, steer } of completions) {
+       assert.equal(recovered.filter(message => message.id === steer.id).length, 1);
+       assert.equal(jobStore.getJob(job.id)?.delivery?.status, "delivered");
+     }
+     assert.equal(starts, 3, "recovery added only the explicit learner turn");
+   } else {
+     registerLiveAgent(chat.id, priorAgent);
+     assert.match(wire, /Continued native output/);
+     assert.equal(sent.trim().split("\n").length, 1);
+     assert.match(sent, /Bound question for parked steer fixture/);
+     assert.equal(sent.split(continueText).length - 1, 1);
+     assert.equal(sent.split(input.text).length - 1, 1);
+     assert.equal(saved.messages.filter(message => message.id === input.id).length, 1);
+     assert.deepEqual(priorAgent.peekQueuedMessages(), [], "delivered input is not parked again");
+   }
+ } finally {
+   unsubscribe();
+   unregisterLiveAgent(chat.id);
+   discardChatDeliveries(chat.id);
+   clearTurnFailure(chat.id);
+   await closeLiveAcpSession(chat.id);
+ }
 });
 
 test("fresh handoff keeps the entire answered sibling batch even if its assistant prose does not fit", { timeout: 20_000 }, async () => {
