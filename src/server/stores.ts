@@ -1,3 +1,4 @@
+import { createUniversalGraphStore, knowledgeStore, knowledgeOrigin, sharedKnowledgeEnabled } from '../store/universal-knowledge.ts';
 /**
  * THE COMPOSITION ROOT for storage — the single place concrete store
  * adapters are wired. Everything else (core, services, agents) codes against
@@ -7,7 +8,7 @@
  */
 
 import { chatStore } from "../store/chats.ts";
-import { graphStore } from "../store/graph.ts";
+import { graphStore as legacyGraphStore } from "../store/graph.ts";
 import { sourceOrganizationStore } from "../store/source-organization.ts";
 import { jobStore } from "../store/jobs.ts";
 import { settingsStore } from "../store/settings.ts";
@@ -18,7 +19,7 @@ import { configureWorkerRequestAdmission } from "../agent/worker-request-admissi
 /** The wired adapters. Satisfies core/graph.ts's GraphDeps structurally. */
 export const stores = {
 	chatStore,
-	graphStore,
+	graphStore: sharedKnowledgeEnabled() ? createUniversalGraphStore({store:knowledgeStore, origin:knowledgeOrigin, local:legacyGraphStore, sourceName:id=>chatStore.getChat(id)?.title}) : legacyGraphStore,
 	sourceOrganizationStore,
 	jobStore,
 	settingsStore,

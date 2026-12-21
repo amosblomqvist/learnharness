@@ -69,7 +69,7 @@ export function graphRevision(): number {
 			/* absent — nothing has ever written it */
 		}
 	}
-	return revision;
+	return revision + (stores.graphStore.revision?.() ?? 0);
 }
 
 // ─── single-node deletion (node interlude, owner-locked full-death) ──────────

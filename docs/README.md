@@ -29,3 +29,5 @@
 ## About these docs
 
 These guides follow the repository source. For a particular installed release, use the documentation at its Git tag and its release notes. Archived plans are historical; unmerged proposals are not documented as available features.
+
+- [Universal knowledge store](universal-knowledge.md): shared graph, evidence-backed personalization, explicit migration, and paired learn integration.

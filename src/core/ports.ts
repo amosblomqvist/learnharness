@@ -119,6 +119,9 @@ export interface ChatStore {
 // stays.
 
 export interface GraphStore {
+	/** Shared backends commit multi-ledger operations atomically and reject stale audits. */
+	transaction?<T>(operation: () => T, expectedRevision?: number): T;
+	revision?(): number;
 	/** Append one GraphNode (ids are unique — no merging needed). */
 	appendNode(node: GraphNode): void;
 	/** Raw node lines in append order. */

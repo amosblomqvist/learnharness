@@ -1,3 +1,4 @@
+import { learningToolsForSession, sharedKnowledgeEnabled, KNOWLEDGE_INSTRUCTIONS } from '../store/universal-knowledge.ts';
 import type { Usage } from "@earendil-works/pi-ai";
 import {
 	createPracticeAgent,
@@ -805,6 +806,7 @@ export async function handleChatInput(
 	};
 	const requiredBatch = nativeAcp ? nativeAnswerBatch(record.messages, input, appends) : undefined;
 	const agentOpts: AgentBuildOptions = {
+		...(sharedKnowledgeEnabled() ? {knowledgeTools: learningToolsForSession(stores.chatStore.getChat(chatId) ?? record, modelId), knowledgeInstructions: KNOWLEDGE_INSTRUCTIONS} : {}),
 		pluginContributions,
 		engine,
 		callPurpose,

@@ -105,6 +105,7 @@ function chainKey(premises: ReadonlyArray<string>, conclusion: string): string {
  *  exactly this merge happened). The notes path passes neither and keeps
  *  the whole-file checkpoint. */
 export interface MergeSource {
+	expectedGraphRevision?: number;
 	foldedAt: string;
 	/** The batch being merged (chat path): one entry per message in the
 	 *  extracted batch — undefined (notes path / coverage-less callers) →
@@ -146,7 +147,12 @@ const samePoint = (a: ProvenancePoint, b: ProvenancePoint): boolean =>
  * ("src_…") for the format-agnostic import path. The `source` parameter
  * carries the checkpoint stamp; the merger itself is chat-store-free.
  */
-export function mergeFindings(
+export function mergeFindings(chatId: string, findings: SessionFindings, verdicts: AuditVerdicts, deps: GraphDeps, source: MergeSource): EmissionStats {
+	const run = () => mergeFindingsInTransaction(chatId, findings, verdicts, deps, source);
+	return deps.graphStore.transaction ? deps.graphStore.transaction(run, source.expectedGraphRevision) : run();
+}
+
+function mergeFindingsInTransaction(
 	chatId: string,
 	findings: SessionFindings,
 	verdicts: AuditVerdicts,
@@ -434,7 +440,11 @@ export interface DerivedGraph {
  * arg_ id / premises / createdAt are the chain's identity.
  * `store events, derive state` — this is the only reader that matters.
  */
-export function getGraph(graphStore: Pick<GraphStore, "readNodes" | "readChains">): DerivedGraph {
+export function getGraph(graphStore: Pick<GraphStore, "readNodes" | "readChains" | "transaction">): DerivedGraph {
+	const run = () => getGraphSnapshot(graphStore);
+	return graphStore.transaction ? graphStore.transaction(run) : run();
+}
+function getGraphSnapshot(graphStore: Pick<GraphStore, "readNodes" | "readChains">): DerivedGraph {
 	// Merge node lines by id (first line defines; later lines add phrasings).
 	const byId = new Map<string, GraphNode>();
 	for (const line of graphStore.readNodes()) {
