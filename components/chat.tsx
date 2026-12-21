@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createContext, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { useChatSession } from "@/components/session";
 import { usePlugins } from "./plugins";
@@ -17,6 +17,8 @@ import { NATIVE_SIDE_PANEL, NATIVE_SIDE_PANEL_IDENTITY, rightPanelOrigin } from 
 import { scheduleOpeningSubmission } from "./plugin-submission-opening";
 import { activeProblemOccurrenceOf, nativeSubmissionDraftKey, buildAnswer, toClientQuestion, type PluginSubmission, type PluginSubmissionTarget, type QuestionData } from "@/src/core";
 import { validatePluginBuiltinSubmissionAnswer } from "@/src/core";
+import { ComposerModelDisplay } from "./model-picker";
+import { parseSessionSeed } from "./session-seed";
 import { visibleQueuedSteers } from "@/components/session-core";
 import { SetupDialog } from "@/components/setup-dialog";
 import { Hint } from "@/components/ui/hint";
@@ -251,6 +253,14 @@ const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayout
  * host-managed submission evaluation. The spinner keeps its identity. */
 export function PendingTurnIndicator({ evaluating }: { evaluating: boolean }) {
 	return <TranscriptWorkingNote label={evaluating ? "Evaluating" : "Thinking"} />;
+}
+
+/** The Server Component handoff. Decode once per seed, before mounting the session. */
+export function ChatFromSeed({ seedJson, ...props }: Omit<ComponentProps<typeof Chat>, "initialMessages" | "initialJobs"> & { seedJson: string }) {
+	const { messages, jobs, modelDisplay } = useMemo(() => parseSessionSeed(seedJson), [seedJson]);
+	return <ComposerModelDisplay seed={modelDisplay}>
+		<Chat {...props} initialMessages={messages} initialJobs={jobs} />
+	</ComposerModelDisplay>;
 }
 
 /**
