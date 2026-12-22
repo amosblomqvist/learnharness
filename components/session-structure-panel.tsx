@@ -2,14 +2,16 @@
 
 import { useId, useLayoutEffect, useRef, useSyncExternalStore, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { CheckIcon, CircleHelpIcon, FilmIcon, MinusIcon, XIcon } from "lucide-react";
-import type { Phase3, PluginSurfaceTarget } from "@/src/core";
+import { derivedNodeStatus, type DerivedPlanStatuses, type Phase3, type PlanNodeStatus, type PlanTree, type PluginSurfaceTarget } from "@/src/core";
 import { cn } from "@/lib/utils";
 import { OverlayScrollArea } from "./overlay-scroll";
 import { HostMarkdown } from "./host-markdown";
 import { transcriptLearnerSurfaceClass } from "./transcript-entry";
 import { QUESTION_TRANSCRIPT_CARD } from "./question-transcript-presentation";
 import { findSurfaceBoundary } from "./plugin-surface-targets";
-import type { OverviewChild, OverviewDestination, OverviewPhase, OverviewQuestionStatus } from "./session-overview-model";
+import { ARROW_HEAD } from "./plan-block";
+import type { OverviewChild, OverviewDestination, OverviewEntry, OverviewPhase, OverviewQuestionStatus } from "./session-overview-model";
+import { overviewPlanRuns } from "./session-overview-plan";
 
 const title = "Session structure";
 const noSubscribe = () => () => {};
@@ -88,8 +90,8 @@ const readingDetail = "font-prose text-[length:calc(var(--lh-prose-size)*0.875)]
 // display sizes: the outline stays at reading scale even for large headings.
 const headingWeight = { fontWeight: "var(--lh-heading-weight, 900)" };
 
-function OutlineText({ text, markdown }: { text: string; markdown?: string }) {
-	return <div className="lh-structure-markdown min-w-0 flex-1 truncate" dir="auto">
+function OutlineText({ text, markdown, wrap }: { text: string; markdown?: string; wrap?: boolean }) {
+	return <div className={cn("lh-structure-markdown min-w-0 flex-1 wrap-anywhere", !wrap && "line-clamp-1")} dir="auto">
 		{markdown ? <HostMarkdown text={markdown.replace(/[ \t]*(?:\\)?\r?\n[ \t]*/g, " ")} passiveLinks /> : text}
 	</div>;
 }
@@ -98,11 +100,11 @@ function OutlineText({ text, markdown }: { text: string; markdown?: string }) {
 // action in a row, even when the source includes a link or an inline formula.
 function OutlineRow({ text, markdown, label, icon, className, style, status, level, onClick }: {
 	text: string; markdown?: string; label?: string; icon?: ReactNode; className?: string; style?: CSSProperties;
-	status?: OverviewQuestionStatus; level?: 3 | 4; onClick(): void;
+	status?: OverviewQuestionStatus; level?: number; onClick(): void;
 }) {
 	return <div className={cn(rowClass, className)} style={style} role={level ? "heading" : undefined} aria-level={level}>
 		{icon}
-		<div aria-hidden="true" className="min-w-0 flex-1"><OutlineText text={text} markdown={markdown} /></div>
+		<div aria-hidden="true" className="min-w-0 flex-1"><OutlineText text={text} markdown={markdown} wrap={level !== undefined} /></div>
 		<button type="button" data-overview-control="" data-overview-question={status} aria-label={label ?? text}
 			className="absolute inset-0 w-full cursor-pointer rounded-[inherit] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
 			onClick={onClick} />
@@ -114,6 +116,12 @@ function QuestionRow({ child, onJump }: { child: Extract<OverviewChild, { kind: 
 	return <OutlineRow text={child.text} markdown={child.markdown} label={`Question, ${child.status}: ${child.text}`} status={child.status}
 		className={cn(QUESTION_TRANSCRIPT_CARD, readingDetail, "rounded-md font-medium")} onClick={() => onJump(child.target)}
 		icon={<Icon aria-hidden="true" className={cn("size-3.5 shrink-0 text-muted-foreground", child.status === "correct" && "text-(--lh-success)", child.status === "incorrect" && "text-(--lh-error)")} />} />;
+}
+
+function LearnerRow({ entry, onJump }: { entry: Extract<OverviewEntry, { kind: "learner" }>; onJump(target: OverviewDestination): void }) {
+	return <div className={cn(transcriptLearnerSurfaceClass, "text-xs")}>
+		<OutlineRow text={entry.text} label={`You: ${entry.text}`} className={cn(reading, "rounded-none pl-[14px]")} onClick={() => onJump(entry.target)} />
+	</div>;
 }
 
 function moveFocus(event: KeyboardEvent<HTMLElement>) {
@@ -129,54 +137,83 @@ function moveFocus(event: KeyboardEvent<HTMLElement>) {
 	controls[next]?.focus();
 }
 
-export function SessionStructurePanel({ phases, filters, onFilters, onJump }: {
-	phases: readonly OverviewPhase[]; filters: StructureOptions; onFilters(next: StructureOptions): void; onJump(target: OverviewDestination): void;
+function entryList(entries: readonly OverviewEntry[], phase: Phase3, filters: StructureOptions, level: number, onJump: (target: OverviewDestination) => void) {
+	return entries.flatMap(entry => {
+		if (entry.kind === "demo") return phase !== "probe" && filters.demos ? [<li key={entry.target.id}>
+			<OutlineRow text={entry.text} label={`Demo: ${entry.text}`} className={cn(QUESTION_TRANSCRIPT_CARD, readingDetail, "rounded-md font-medium")} onClick={() => onJump(entry.target)}
+				icon={<FilmIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />} />
+		</li>] : [];
+		if (entry.kind === "learner") return phase !== "probe" && filters.learner ? [<li key={entry.id}><LearnerRow entry={entry} onJump={onJump} /></li>] : [];
+		const items = entry.items.flatMap(item => {
+			if (item.kind === "question") return filters.questions ? [<li key={item.target.id}><QuestionRow child={item} onJump={onJump} /></li>] : [];
+			if (phase === "probe") return [];
+			if (item.kind === "prose") return filters.prose ? [<li key={`prose:${item.target.id}`}>
+				<OutlineRow text={item.text} markdown={item.markdown} className={cn(readingDetail, "text-muted-foreground")} onClick={() => onJump(item.target)} />
+			</li>] : [];
+			const main = item === entry.heading;
+			if (main ? !filters.headings : !filters.subheadings) return [];
+			const depth = main ? 0 : Math.max(1, item.depth - (entry.heading?.depth ?? 0));
+			return [<li key={`${item.target.id}:${item.target.heading!.index}`} className={main ? undefined : "border-l border-border pl-2"}
+				style={main ? undefined : { marginInlineStart: `${Math.min(5, depth) * 0.5}rem` }}>
+				<OutlineRow text={item.text} markdown={item.markdown} className={main ? reading : readingDetail}
+					style={headingWeight} level={Math.min(6, level + depth)} onClick={() => onJump(item.target)} />
+			</li>];
+		});
+		return items.length ? [<li key={entry.id}><ol className="space-y-0.5">{items}</ol></li>] : [];
+	});
+}
+
+// Match the Plan's rectangular boxes, reading font, and status inks.
+function PlanNodeLabel({ title, status }: { title: string; status: PlanNodeStatus }) {
+	return <h3 className={cn("relative w-fit min-w-8 max-w-full border px-3 py-1.5 text-center font-prose text-xs wrap-anywhere",
+		status === "upcoming" ? "border-border bg-card text-muted-foreground/80" : "border-line-strong bg-background/50 text-line-strong",
+		status === "current" && "bg-yellow-400/10 font-medium shadow-[0_0_8px_color-mix(in_srgb,var(--color-yellow-400)_30%,transparent)]")}>
+		{title}
+	</h3>;
+}
+
+function PlanRunArrow() {
+	return <div aria-hidden="true" data-overview-plan-arrow="" className="pointer-events-none absolute inset-y-0 left-3 w-px bg-line-strong">
+		<svg viewBox="0 0 50.2 104" className="absolute -bottom-px left-1/2 h-3 w-1.5 -translate-x-1/2 translate-y-1/4 rotate-90 fill-line-strong">
+			<path d={ARROW_HEAD} />
+		</svg>
+	</div>;
+}
+
+export function SessionStructurePanel({ phases, plan = null, planStatus, filters, onFilters, onJump }: {
+	phases: readonly OverviewPhase[]; plan?: PlanTree | null; planStatus?: DerivedPlanStatuses;
+	filters: StructureOptions; onFilters(next: StructureOptions): void; onJump(target: OverviewDestination): void;
 }) {
-	const shown = phases.map(({ phase, entries }) => ({ phase, entries: entries.flatMap<OverviewPhase["entries"][number]>(entry => {
-		if (entry.kind === "demo") return phase !== "probe" && filters.demos ? [entry] : [];
-		if (entry.kind === "learner") return phase !== "probe" && filters.learner ? [entry] : [];
-		const heading = phase !== "probe" && filters.headings ? entry.heading : undefined;
-		const prose = phase !== "probe" && filters.prose ? entry.prose : undefined;
-		const children = entry.children.filter(child => child.kind === "heading" ? phase !== "probe" && filters.subheadings : filters.questions);
-		return heading || prose || children.length ? [{ ...entry, heading, prose, children }] : [];
-	}) }));
-	const empty = shown.every(phase => !phase.entries.length);
+	const opening = filters.learner ? phases.find(section => section.phase === "probe")?.entries.find(entry => entry.kind === "learner") : undefined;
+	const shown = phases.map(({ phase, entries }) => {
+		if (phase !== "teach") return { phase, rows: entryList(entries, phase, filters, 3, onJump) };
+		const runs = overviewPlanRuns(entries, plan);
+		const currentRun = runs.findLastIndex(run => run.node?.id === planStatus?.current);
+		return { phase, rows: runs.flatMap(({ node, entries: runEntries, arrowToNext }, index) => {
+			const rows = entryList(runEntries, phase, filters, node ? 4 : 3, onJump);
+			if (!node) return rows;
+			const status = planStatus ? derivedNodeStatus(planStatus, node.id) : "visited";
+			const first = runEntries[0]!;
+			return [<li key={first.kind === "demo" ? first.target.id : first.id} data-overview-plan-node={node.id}>
+				<PlanNodeLabel title={node.title} status={status === "current" && index !== currentRun ? "visited" : status} />
+				<div className="relative pb-3">
+					{arrowToNext && <PlanRunArrow />}
+					{rows.length > 0 && <ol className="ml-7 space-y-1 pt-1.5">{rows}</ol>}
+				</div>
+			</li>];
+		}) };
+	});
+	const empty = !opening && shown.every(phase => !phase.rows.length);
 	return <nav aria-label={title} className="flex min-h-0 flex-1 flex-col font-ui" onKeyDown={moveFocus} data-session-structure="">
-		{/* Keep positioned descendants (including sr-only labels) in the
-		    scroller's containing block so offscreen rows cannot scroll the page. */}
+		{/* Positioned content must stay inside the scroller's containing block. */}
 		<OverlayScrollArea className="relative px-3 py-3">
-			{empty ? <p className="px-2 py-3 text-sm text-muted-foreground">No entries yet.</p> : shown.map(({ phase, entries }) => (
-				<section className="mb-4 last:mb-0" key={phase}>
-					<h2 className="flex items-center gap-2 px-2 pb-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground after:flex-1 after:border-t after:border-dotted after:border-border">{phaseLabel[phase]}</h2>
-					<ol className="space-y-1">
-						{entries.map(entry => {
-							if (entry.kind === "demo") return <li key={entry.target.id}>
-								<OutlineRow text={entry.text} label={`Demo: ${entry.text}`} className="text-xs" onClick={() => onJump(entry.target)}
-									icon={<FilmIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />} />
-							</li>;
-							if (entry.kind === "learner") return <li key={entry.id} className={cn(transcriptLearnerSurfaceClass, "text-xs")}>
-								<OutlineRow text={entry.text} label={`You: ${entry.text}`} className={cn(reading, "rounded-none pl-[14px]")} onClick={() => onJump(entry.target)} />
-							</li>;
-							const { heading, prose, children } = entry;
-							const firstDepth = Math.min(...children.filter(child => child.kind === "heading").map(child => child.depth));
-							return <li key={entry.id}>
-								{heading && <OutlineRow text={heading.text} markdown={heading.markdown} className={reading}
-									style={headingWeight} level={3} onClick={() => onJump(heading.target)} />}
-								{prose && <OutlineRow text={prose.text} markdown={prose.markdown} className={cn(readingDetail, "text-muted-foreground")}
-									onClick={() => onJump(prose.target)} />}
-								{children.length > 0 && <ol className="space-y-0.5">
-									{children.map(child => child.kind === "question" ? <li key={child.target.id}><QuestionRow child={child} onJump={onJump} /></li>
-										: <li key={`${child.target.id}:${child.target.heading!.index}`} className="border-l border-border pl-2"
-											style={{ marginInlineStart: `${0.5 + Math.min(3, child.depth - firstDepth) * 0.5}rem` }}>
-											<OutlineRow text={child.text} markdown={child.markdown} className={readingDetail}
-												style={headingWeight} level={4} onClick={() => onJump(child.target)} />
-										</li>)}
-								</ol>}
-							</li>;
-						})}
-					</ol>
-				</section>
-			))}
+			{empty ? <p className="px-2 py-3 text-sm text-muted-foreground">No entries to show.</p> : <div className="space-y-3">
+				{opening && <LearnerRow entry={opening} onJump={onJump} />}
+				{shown.map(({ phase, rows }) => <section className="space-y-3" key={phase}>
+					<h2 className="flex items-center gap-2 px-2 text-xs font-medium uppercase tracking-wide text-muted-foreground after:flex-1 after:border-t after:border-dotted after:border-border">{phaseLabel[phase]}</h2>
+					{rows.length > 0 && <ol className={phase === "teach" ? undefined : "space-y-1"}>{rows}</ol>}
+				</section>)}
+			</div>}
 		</OverlayScrollArea>
 		<div role="group" aria-label="Show in session structure" className="flex shrink-0 flex-wrap items-center gap-1 border-t border-border px-3 py-2">
 			{options.map(([key, label]) => <button key={key} type="button" data-overview-control="" aria-pressed={filters[key]}

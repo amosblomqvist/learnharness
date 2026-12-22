@@ -10,31 +10,35 @@ describe("session overview Markdown", () => {
 			"Read the [lesson](/chat/test).", "The next line.", "A third line.", "",
 			"## Another point",
 		].join("\n");
-		assert.deepEqual(readOverviewText(source), {
+		const summary = readOverviewText(source);
+		assert.deepEqual(summary, {
 			headings: [
-				{ index: 0, depth: 3, text: "One small point", markdown: "One **small** point" },
-				{ index: 1, depth: 1, text: "Main term & x", markdown: "Main `term` &amp; $x$" },
-				{ index: 2, depth: 2, text: "Another point", markdown: "Another point" },
+				{ index: 0, depth: 3, text: "One small point", markdown: "One **small** point", offset: 0 },
+				{ index: 1, depth: 1, text: "Main term & x", markdown: "Main `term` &amp; $x$", offset: source.indexOf("Main") },
+				{ index: 2, depth: 2, text: "Another point", markdown: "Another point", offset: source.indexOf("## Another point") },
 			],
 			preview: "Read the lesson. The next line.",
 			previewMarkdown: "Read the [lesson](/chat/test).\nThe next line.\nA third line.",
+			previewOffset: source.indexOf("Read the"),
 		});
 	});
 
 	it("falls back to the opening prose without formatting or callout markers", () => {
 		assert.deepEqual(readOverviewText("> [!IMPORTANT]\n> Keep the **invariant**.\n\n- First step.\n- Second step."), {
-			headings: [], preview: "Keep the invariant. First step.", previewMarkdown: "Keep the **invariant**.",
+			headings: [], preview: "Keep the invariant. First step.", previewMarkdown: "Keep the **invariant**.", previewOffset: 2,
 		});
-		assert.deepEqual(readOverviewText("```\n# example\n```"), { headings: [], preview: "", previewMarkdown: "" });
+		assert.deepEqual(readOverviewText("```\n# example\n```"), { headings: [], preview: "", previewMarkdown: "", previewOffset: 0 });
 	});
 
 	it("keeps empty headings out of the outline without shifting later destinations", () => {
 		assert.deepEqual(readOverviewText("##\n\n### Same\n\n### Same").headings, [
-			{ depth: 3, index: 1, text: "Same", markdown: "Same" }, { depth: 3, index: 2, text: "Same", markdown: "Same" },
+			{ depth: 3, index: 1, text: "Same", markdown: "Same", offset: 4 }, { depth: 3, index: 2, text: "Same", markdown: "Same", offset: 14 },
 		]);
 	});
 
 	it("bounds very long previews without cutting a surrogate pair", () => {
 		assert.equal(compactOverviewText("🌱".repeat(201)), "🌱".repeat(199) + "…");
+		const title = "🌱".repeat(250);
+		assert.equal(readOverviewText(`# ${title}`).headings[0]?.text, title, "headings stay complete");
 	});
 });

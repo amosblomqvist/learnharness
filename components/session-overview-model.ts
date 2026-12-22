@@ -3,6 +3,7 @@ import {
 	transcriptViewSource, type DemoResult, type LhViewMessage, type LhViewPart, type Phase3, type QuestionAnswerData,
 	type SubagentArtifactData,
 } from "@/src/core";
+import { teachingPlanNodes } from "./session-overview-plan";
 import { compactOverviewText, readOverviewText, type OverviewHeading } from "./session-overview-text";
 import { isSubagentSteer, transcriptTeachingCut } from "./transcript-rows";
 
@@ -26,17 +27,21 @@ export interface OverviewLearner {
 	target: OverviewDestination;
 }
 
+type OverviewProse = { kind: "prose"; text: string; markdown: string; target: OverviewDestination };
+export type OverviewTurnItem = OverviewChild | OverviewProse;
+
 export interface OverviewTurn {
 	kind: "turn";
 	id: string;
 	heading?: Extract<OverviewChild, { kind: "heading" }>;
-	prose?: { text: string; markdown: string; target: OverviewDestination };
-	children: OverviewChild[];
+	items: OverviewTurnItem[];
 }
+
+export type OverviewEntry = (OverviewTurn | OverviewLearner | OverviewDemo) & { planNodeId?: string };
 
 export interface OverviewPhase {
 	phase: Phase3;
-	entries: (OverviewTurn | OverviewLearner | OverviewDemo)[];
+	entries: OverviewEntry[];
 }
 
 type SourceIdentifier = (source: LhViewMessage | LhViewPart) => string | undefined;
@@ -79,8 +84,9 @@ function question(part: LhViewPart): { text: string; status: OverviewQuestionSta
 
 type ProtoTurn = {
 	id: string;
-	prose?: OverviewTurn["prose"];
-	children: OverviewChild[];
+	planNodeId?: string;
+	items: OverviewTurnItem[];
+	hasProse: boolean;
 };
 
 /** A browser-only projection of the transcript in reading order. Tutor turns
@@ -88,19 +94,19 @@ type ProtoTurn = {
  * billing entries. Phase cuts may additionally split a continuous group. */
 export function sessionOverview(rows: readonly LhViewMessage[], entriesAtAnswer: ReadonlyMap<string, ReadonlyMap<number, string>>,
 	phaseByRow: readonly Phase3[], identify: SourceIdentifier): OverviewPhase[] {
+	const planNodes = teachingPlanNodes(rows, phaseByRow);
 	const phases: OverviewPhase[] = [{ phase: "probe", entries: [] }];
 	let section = phases[0]!;
 	let turn: ProtoTurn | undefined;
 	const flush = () => {
 		if (!turn) return;
-		const { id, children, prose } = turn;
+		const { id, items, planNodeId } = turn;
 		turn = undefined;
 		let heading: OverviewTurn["heading"];
-		for (const child of children) {
-			if (child.kind === "heading" && (!heading || child.depth < heading.depth)) heading = child;
+		for (const item of items) {
+			if (item.kind === "heading" && (!heading || item.depth < heading.depth)) heading = item;
 		}
-		if (prose || children.length) section.entries.push({ kind: "turn", id, heading, prose,
-			children: children.filter(child => child !== heading) });
+		if (items.length) section.entries.push({ kind: "turn", id, heading, items, planNodeId });
 	};
 	const phase = (next: Phase3) => {
 		if (next === section.phase) return;
@@ -108,7 +114,11 @@ export function sessionOverview(rows: readonly LhViewMessage[], entriesAtAnswer:
 		section = { phase: next, entries: [] };
 		phases.push(section);
 	};
-	const start = (id: string) => turn ??= { id, children: [] };
+	const start = (id: string, part: LhViewPart) => {
+		const planNodeId = section.phase === "teach" ? planNodes.get(part) : undefined;
+		if (turn && turn.planNodeId !== planNodeId) flush();
+		return turn ??= { id, planNodeId, items: [], hasProse: false };
+	};
 
 	for (const [index, row] of rows.entries()) {
 		if (row.role === "assistant") {
@@ -121,10 +131,16 @@ export function sessionOverview(rows: readonly LhViewMessage[], entriesAtAnswer:
 				if (part.type === "text" && part.text?.trim()) {
 					const id = identify(part);
 					if (!id) continue;
-					const current = start(id);
+					const current = start(id, part);
 					const summary = summarize(part, part.text);
-					if (summary.preview) current.prose ??= { text: summary.preview, markdown: summary.previewMarkdown, target: { id } };
-					for (const { depth, index, text, markdown } of summary.headings) current.children.push({ kind: "heading", depth, text, markdown, target: { id, heading: { index, depth } } });
+					const prose = !current.hasProse && summary.preview ? { kind: "prose" as const, text: summary.preview, markdown: summary.previewMarkdown, target: { id } } : undefined;
+					let added = false;
+					for (const { depth, index, text, markdown, offset } of summary.headings) {
+						if (prose && !added && summary.previewOffset < offset) { current.items.push(prose); added = true; }
+						current.items.push({ kind: "heading", depth, text, markdown, target: { id, heading: { index, depth } } });
+					}
+					if (prose && !added) current.items.push(prose);
+					current.hasProse ||= !!prose;
 					continue;
 				}
 				const details = question(part);
@@ -132,7 +148,7 @@ export function sessionOverview(rows: readonly LhViewMessage[], entriesAtAnswer:
 				const id = identify(part);
 				if (!id) continue;
 				const summary = summarize(part, repairMathForDisplay(details.text));
-				start(id).children.push({ kind: "question", status: details.status,
+				start(id, part).items.push({ kind: "question", status: details.status,
 					text: summary.preview || summary.headings[0]?.text || "Question",
 					markdown: summary.previewMarkdown || summary.headings[0]?.markdown || "", target: { id } });
 			}
@@ -147,7 +163,7 @@ export function sessionOverview(rows: readonly LhViewMessage[], entriesAtAnswer:
 			const id = identify(row);
 			if (id && typeof demo?.title === "string" && typeof demo.html === "string" && demo.html.length) {
 				flush();
-				section.entries.push({ kind: "demo", text: compactOverviewText(demo.title) || "Demo", target: { id } });
+				section.entries.push({ kind: "demo", text: compactOverviewText(demo.title) || "Demo", target: { id }, planNodeId: planNodes.get(row) });
 			}
 			continue;
 		}
@@ -157,7 +173,7 @@ export function sessionOverview(rows: readonly LhViewMessage[], entriesAtAnswer:
 		if (!text && !row.parts.some(part => part.type === "image")) continue;
 		flush();
 		const id = identify(row);
-		if (id) section.entries.push({ kind: "learner", id, text: text || "Image", target: { id } });
+		if (id) section.entries.push({ kind: "learner", id, text: text || "Image", target: { id }, planNodeId: planNodes.get(row) });
 	}
 	flush();
 	return phases;

@@ -14,6 +14,7 @@ interface TextNode {
 interface OverviewSnippet {
 	text: string;
 	markdown: string;
+	offset: number;
 }
 
 export interface OverviewHeading extends OverviewSnippet {
@@ -54,7 +55,7 @@ function* proseParagraphs(nodes: readonly TextNode[], source: string, inQuote = 
 				markdown = markdown.replace(/(\r?\n)(?: {0,3}>[ \t]?)+/g, "$1");
 				if (index === 0) { text = text.replace(alert, ""); markdown = markdown.replace(alert, ""); }
 			}
-			if (text.trim()) yield { text, markdown: markdown.trim() };
+			if (text.trim()) yield { text, markdown: markdown.trim(), offset: node.position?.start.offset ?? 0 };
 		} else if (node.type === "blockquote" || node.type === "list" || node.type === "listItem") {
 			yield* proseParagraphs(node.children ?? [], source, inQuote || node.type === "blockquote");
 		}
@@ -79,15 +80,16 @@ export function readOverviewText(markdown: string) {
 	const headings = children.flatMap((node): OverviewHeading[] => {
 		if (node.type !== "heading") return [];
 		const index = headingIndex++;
-		const text = compactOverviewText(inlineText(node));
-		return text ? [{ depth: node.depth, index, text, markdown: inlineSource(node, source) }] : [];
+		const text = inlineText(node).replace(/\s+/gu, " ").trim();
+		return text ? [{ depth: node.depth, index, text, markdown: inlineSource(node, source), offset: node.position?.start.offset ?? 0 }] : [];
 	});
 	const lines: string[] = [];
 	let previewMarkdown = "";
+	let previewOffset = 0;
 	for (const paragraph of proseParagraphs(children, source)) {
-		previewMarkdown ||= paragraph.markdown;
+		if (lines.length === 0) { previewMarkdown = paragraph.markdown; previewOffset = paragraph.offset; }
 		lines.push(...paragraph.text.split(/\r?\n/).filter(line => line.trim()).slice(0, 2 - lines.length));
 		if (lines.length === 2) break;
 	}
-	return { headings, preview: compactOverviewText(lines.join(" ")), previewMarkdown };
+	return { headings, preview: compactOverviewText(lines.join(" ")), previewMarkdown, previewOffset };
 }

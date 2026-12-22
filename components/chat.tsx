@@ -58,6 +58,7 @@ import { StatsBar } from "@/components/stats-bar";
 import { useServerEvent, useServerResync } from "@/components/server-events";
 import {
 	isProviderKeyRefusal,
+	derivePlanStatuses,
 	firstSourceTextParts,
 	firstTeachingStepByNode,
 	cliContextWindowOf,
@@ -1859,6 +1860,7 @@ export function Chat({
 	const structureOpen = structurePanel.root !== null;
 	const overviewId = useCallback((source: LhViewMessage | LhViewPart) => structureOpen ? transcriptIds.entry(source, "overview") : undefined, [structureOpen, transcriptIds]);
 	const overview = useMemo(() => structureOpen ? sessionOverview(messages, sideEntries, phases, overviewId) : [], [structureOpen, messages, sideEntries, phases, overviewId]);
+	const overviewPlanStatus = useMemo(() => structureOpen && planTree ? derivePlanStatuses(planTree, messages) : undefined, [structureOpen, planTree, messages]);
 	const followStructure = (destination: OverviewDestination) => {
 		const context = scrollContextRef.current;
 		const transcript = context?.scrollRef.current;
@@ -2513,7 +2515,7 @@ export function Chat({
 					/>
 				</SideThreadPanel>
 			)} />
-			{structurePanel.root && createPortal(<SessionStructurePanel phases={overview} filters={structureFilters}
+			{structurePanel.root && createPortal(<SessionStructurePanel phases={overview} plan={planTree} planStatus={overviewPlanStatus} filters={structureFilters}
 				onFilters={setStructureFilters} onJump={followStructure} />, structurePanel.root)}
 		</div>
 		</CitationActionsContext.Provider>

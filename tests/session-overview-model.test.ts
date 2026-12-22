@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { newAnswerResult, phaseTimeline, projectView, sideEntryPoints, type LhMessage } from "../src/core";
 import { sessionOverview } from "../components/session-overview-model";
+import { overviewPlanRuns } from "../components/session-overview-plan";
 import { transcriptEntryIdentity } from "../components/transcript-entry-identity";
 
 function tutor(id: string, ...content: unknown[]): LhMessage {
@@ -10,8 +11,8 @@ function tutor(id: string, ...content: unknown[]): LhMessage {
 const text = (value: string) => ({ type: "text", text: value });
 const call = (name: string, id: string, args: object = {}) => ({ type: "toolCall", name, id, arguments: args });
 const learner = (id: string, content: string): LhMessage => ({ role: "user", id, content, timestamp: 0 });
-const posed = (id: string, question: string) => call("quiz", id, {
-	type: "check", nodeId: "path", question, options: [{ label: "A" }, { label: "B" }], correctAnswer: "A", explanation: "SECRET",
+const posed = (id: string, question: string, nodeId = "path", type = "check") => call("quiz", id, {
+	type, nodeId, question, options: [{ label: "A" }, { label: "B" }], correctAnswer: "A", explanation: "SECRET",
 });
 function outline(history: LhMessage[]) {
 	const rows = projectView(history);
@@ -28,7 +29,7 @@ describe("session overview", () => {
 			learner("me", "How does this work?"), tutor("probe", text("Let’s find out."), call("probe_done", "done")), phaseResult, handoff,
 			tutor("plan", text("# The plan")), tutor("teach", text("## Walk the path"), posed("q", "Where to next?")),
 		]);
-		assert.deepEqual(result.map(section => [section.phase, section.entries.map(entry => entry.kind === "turn" ? entry.heading?.text ?? entry.prose?.text : entry.text)]), [
+		assert.deepEqual(result.map(section => [section.phase, section.entries.map(entry => entry.kind === "turn" ? entry.heading?.text ?? entry.items.find(item => item.kind === "prose")?.text : entry.text)]), [
 			["probe", ["How does this work?", "Let’s find out."]], ["plan", ["The plan"]], ["teach", ["Walk the path"]],
 		]);
 	});
@@ -46,12 +47,37 @@ describe("session overview", () => {
 		const [first, second] = probe.entries;
 		assert.ok(first?.kind === "turn" && second?.kind === "turn");
 		assert.equal(probe.entries.length, 2);
-		assert.deepEqual([first.heading?.text, first.prose?.text, second.heading?.text], ["Largest so far", "Opening lines.", "Main heading"]);
-		const firstQuestion = first.children[1], secondQuestion = second.children[1];
+		assert.deepEqual([first.heading?.text, first.items.find(item => item.kind === "prose")?.text, second.heading?.text], ["Largest so far", "Opening lines.", "Main heading"]);
+		const firstQuestion = first.items.find(item => item.kind === "question"), secondQuestion = second.items.find(item => item.kind === "question");
 		assert.ok(firstQuestion?.kind === "question" && secondQuestion?.kind === "question");
 		assert.deepEqual([firstQuestion.status, secondQuestion.status], ["incorrect", "pending"]);
 		assert.notEqual(firstQuestion.target.id, secondQuestion.target.id);
 		assert.doesNotMatch(JSON.stringify(probe), /Hidden analysis|SECRET/);
+	});
+
+	it("keeps chronological Plan runs, backfills a check's prose, and opens predictions at the pose", () => {
+		const phaseResult = { role: "toolResult", id: "probe-result", toolName: "probe_done", toolCallId: "done", details: { ok: true }, content: [], isError: false, timestamp: 0 } as LhMessage;
+		const handoff = { role: "custom", id: "handoff", customType: "probe-handoff", content: "INTERNAL", timestamp: 0 } as LhMessage;
+		const demo = { role: "custom", id: "demo", customType: "subagent-steer", content: "INTERNAL", timestamp: 0,
+			details: { kind: "demo", jobId: "job", toolCallId: "demo-call", result: { title: "A drawing", tested: true, html: "<div/>" } } } as LhMessage;
+		const teaching = outline([
+			learner("me", "How does this work?"), tutor("probe", call("probe_done", "done")), phaseResult, handoff,
+			tutor("plan", text("# The plan")), tutor("first", text("# Intro to A"), posed("qa", "A check?", "a")),
+			learner("followup", "Say more about A"), tutor("lead-in", text("# One more point about A"), posed("qb", "Predict B?", "b", "predict")),
+			tutor("b-teaching", text("# B explained")), demo, tutor("b-check", posed("qbc", "Check B?", "b")),
+			tutor("back", text("# Back to A"), posed("qac", "Check A again?", "a")),
+			tutor("unknown", text("# An old topic"), posed("qo", "Check the old topic?", "deleted")),
+		]).find(section => section.phase === "teach");
+		assert.ok(teaching);
+		const runs = overviewPlanRuns(teaching.entries, { version: 1,
+			nodes: ["a", "b", "untaught"].map(id => ({ id, title: id })), edges: [{ from: "a", to: "b" }, { from: "b", to: "untaught" }] });
+		assert.deepEqual(runs.map(run => [run.node?.id, run.arrowToNext, run.entries.flatMap(entry => entry.kind === "turn"
+			? entry.items.filter(item => item.kind !== "prose").map(item => item.text) : [entry.text])]), [
+			["a", true, ["Intro to A", "A check?", "Say more about A", "One more point about A"]],
+			["b", false, ["Predict B?", "B explained", "A drawing", "Check B?"]],
+			["a", false, ["Back to A", "Check A again?"]],
+			[undefined, false, ["An old topic", "Check the old topic?"]],
+		]);
 	});
 
 	it("uses neutral statuses for a dismissal or an ungraded question and places a playable demo at delivery", () => {
@@ -64,9 +90,9 @@ describe("session overview", () => {
 		assert.ok(section);
 		const [before, artifact, after] = section.entries;
 		assert.ok(before?.kind === "turn" && artifact?.kind === "demo" && after?.kind === "turn");
-		assert.deepEqual(before.children.map(c => c.kind === "question" && c.status), ["dismissed", "answered"]);
+		assert.deepEqual(before.items.map(c => c.kind === "question" && c.status), ["dismissed", "answered"]);
 		assert.equal(artifact.text, "Interactive rings");
-		assert.equal(after.prose?.text, "Back to the lesson.");
+		assert.equal(after.items.find(item => item.kind === "prose")?.text, "Back to the lesson.");
 		assert.doesNotMatch(JSON.stringify(section), /Raw delivery envelope|My words/);
 	});
 });

@@ -87,7 +87,8 @@ export function activate(ctx) {
 	] }));
 	const outlineMessages = Array.from({ length: 60 }, (_, i) => {
 		const id = `probe${i}`;
-		return { type: "toolCall", id, name: "probe", arguments: { question: `Question ${i}: what is $x^2$?`, options: [{ value: "a", label: "A" }, { value: "b", label: "B" }], correctAnswer: "a", explanation: "A is correct." } };
+		const question = `Question ${i}: what is $x^2$?${i === 0 ? " This extra text makes the first question long enough that it would wrap several times if the outline did not clamp it." : ""}`;
+		return { type: "toolCall", id, name: "probe", arguments: { question, options: [{ value: "a", label: "A" }, { value: "b", label: "B" }], correctAnswer: "a", explanation: "A is correct." } };
 	});
 	fs.writeFileSync(path.join(data, "chats/chat_panel_outline.json"), JSON.stringify({
 		version: 1, id: "chat_panel_outline", title: "Long outline", kind: "teach", createdAt: at, updatedAt: at, tree: { nodes: [], edges: [], version: 1 }, messages: [
@@ -370,10 +371,13 @@ export function activate(ctx) {
 	await visible(`${outlineScroll} .katex`);
 	const outlineBounds = await page.$eval(outlineScroll, scroller => {
 		const root = document.scrollingElement;
-		return { clips: scroller.scrollHeight > scroller.clientHeight, page: root.scrollHeight, viewport: root.clientHeight };
+		const lines = [...scroller.querySelectorAll("ol .lh-structure-markdown")].map(row => row.clientHeight);
+		return { clips: scroller.scrollHeight > scroller.clientHeight, page: root.scrollHeight, viewport: root.clientHeight, lines };
 	});
 	assert.ok(outlineBounds.clips, 'the long outline must overflow its scroller to exercise the regression');
 	assert.equal(outlineBounds.page, outlineBounds.viewport, 'the long outline must not add an outer page scrollbar');
+	assert.equal(outlineBounds.lines.length, 60);
+	assert.equal(outlineBounds.lines[0], outlineBounds.lines[1], 'a long question with inline math stays on one line');
 	console.log('Long Session Structure scrolls within its own panel');
 
 	// Keep the anchor's size, viewport and page size stable: only its x moves.
