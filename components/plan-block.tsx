@@ -85,7 +85,7 @@ export function PlanLayoutProbe({ probe }: { probe: PlanProbe }) {
 	return (
 		<svg aria-hidden="true" visibility="hidden" data-plan-probe="" width={1} height={1}
 			className="pointer-events-none absolute top-0 left-0 overflow-hidden"
-			style={{ fontFamily: "var(--font-prose)" }}
+			style={{ fontFamily: "var(--font-prose)", contain: "strict" }}
 		>
 			<text ref={probe.sentinel} className={PROBE_TYPE}>{SENTINEL_TEXT}</text>
 			<text ref={probe.measurer} className={PROBE_TYPE} />
@@ -171,6 +171,34 @@ function probeMeasure(el: SVGTextElement, box: HTMLDivElement): LabelMeasure {
 const NO_NODES: readonly LayoutNode[] = [];
 const NO_EDGES: ReadonlyArray<{ from: string; to: string }> = [];
 
+/** Bounded shared cache across PlanBlock / PlanMarginalia / PlanPopup so opening
+ *  the popup or re-running rAF / fonts.ready for an already-measured plan does
+ *  not repeat SVG text measurement and DOM range line-breaking. */
+const MAX_PLAN_LAYOUT_CACHE = 32;
+const planLayoutCache = new Map<string, PlanLayout>();
+
+function getCachedPlanLayout(key: string): PlanLayout | undefined {
+	const hit = planLayoutCache.get(key);
+	if (!hit) return undefined;
+	planLayoutCache.delete(key);
+	planLayoutCache.set(key, hit);
+	return hit;
+}
+
+function setCachedPlanLayout(key: string, layout: PlanLayout): void {
+	if (planLayoutCache.has(key)) planLayoutCache.delete(key);
+	else if (planLayoutCache.size >= MAX_PLAN_LAYOUT_CACHE) {
+		const oldest = planLayoutCache.keys().next().value;
+		if (oldest !== undefined) planLayoutCache.delete(oldest);
+	}
+	planLayoutCache.set(key, layout);
+}
+
+/** Clear the shared real-font layout cache (for font invalidation and tests). */
+export function clearPlanLayoutCache(): void {
+	planLayoutCache.clear();
+}
+
 /**
  * One plan's layout, measured in the real font (null plan = empty layout).
  * Pass the result to the PlanDiagram that draws this plan.
@@ -208,42 +236,82 @@ export function usePlanLayout(plan: { nodes: readonly LayoutNode[]; edges: Reado
 	const breaker = useRef<HTMLDivElement>(null);
 	const chart = useMemo(() => blockLayout(nodes, edges, chartMeasure), [nodes, edges]);
 	const [measured, setMeasured] = useState<{ nodes: typeof nodes; edges: typeof edges; layout: PlanLayout } | null>(null);
+	const measuredRef = useRef(measured);
+	measuredRef.current = measured;
+	const prevFontFamilyRef = useRef(fontFamily);
 	useLayoutEffect(() => {
+		const fontFamilyChanged = prevFontFamilyRef.current !== fontFamily;
+		prevFontFamilyRef.current = fontFamily;
 		const watch = sentinel.current;
 		const el = measurer.current;
 		const box = breaker.current;
 		if (nodes.length === 0 || !watch || !el || !box || typeof el.getComputedTextLength !== "function") return;
-		const measure = () => {
-			if (watch.getComputedTextLength() === 0) return; // not rendered yet
-			setMeasured({ nodes, edges, layout: blockLayout(nodes, edges, probeMeasure(el, box)) });
+		const commit = (layout: PlanLayout, sync: boolean) => {
+			const current = measuredRef.current;
+			if (current && current.nodes === nodes && current.edges === edges && current.layout === layout) return;
+			const next = { nodes, edges, layout };
+			measuredRef.current = next;
+			if (sync) flushSync(() => setMeasured(next));
+			else setMeasured(next);
 		};
-		measure();
-		const remeasure = () => flushSync(measure);
+		const measure = (sync: boolean, bypassCache: boolean) => {
+			const sentinelLen = watch.getComputedTextLength();
+			if (sentinelLen === 0) return; // not rendered yet
+			const style = getComputedStyle(el);
+			const bbox = typeof watch.getBBox === "function" ? watch.getBBox() : null;
+			const bboxKey = bbox ? `${Math.round(bbox.width * 100)}x${Math.round(bbox.height * 100)}` : "";
+			const cacheKey = `${geometryKey}\0${fontFamily}\0${style.font ?? ""}\0${style.fontFamily ?? ""}\0${style.fontSize ?? ""}\0${Math.round(sentinelLen * 100)}\0${bboxKey}`;
+			if (!bypassCache) {
+				const cached = getCachedPlanLayout(cacheKey);
+				if (cached) {
+					commit(cached, sync);
+					return;
+				}
+			}
+			const layout = blockLayout(nodes, edges, probeMeasure(el, box));
+			setCachedPlanLayout(cacheKey, layout);
+			commit(layout, sync);
+		};
+		if (fontFamilyChanged) {
+			// Wait for the scheduled frame so Appearance's layout effect applies
+			// --font-prose first; clear stale cached layouts for the old font.
+			planLayoutCache.clear();
+		} else {
+			measure(false, false);
+		}
+		const remeasure = () => measure(true, false);
 		const frame = requestAnimationFrame(remeasure);
 		// A loaded subset may affect only glyphs absent from SENTINEL_TEXT.
-		// Do not gate these notifications on the sentinel's dimensions.
+		// Invalidate the shared cache and re-measure unconditionally.
+		const onLoadingDone = () => {
+			planLayoutCache.clear();
+			measure(true, true);
+		};
 		const fonts = document.fonts;
-		fonts?.addEventListener("loadingdone", remeasure);
+		fonts?.addEventListener("loadingdone", onLoadingDone);
 		let active = true;
-		void fonts?.ready.then(() => { if (active) remeasure(); });
+		if (fonts && fonts.status !== "loaded") {
+			void fonts.ready.then(() => { if (active) measure(true, false); });
+		}
 		let observer: ResizeObserver | undefined;
 		if (typeof ResizeObserver !== "undefined") {
 			let seen = watch.getBBox();
 			observer = new ResizeObserver(() => {
 				const now = watch.getBBox();
 				if (now.width === seen.width && now.height === seen.height) return;
+				const wasHidden = seen.width === 0 && seen.height === 0;
 				seen = now;
-				remeasure();
+				measure(true, !wasHidden);
 			});
 			observer.observe(watch);
 		}
 		return () => {
 			active = false;
 			cancelAnimationFrame(frame);
-			fonts?.removeEventListener("loadingdone", remeasure);
+			fonts?.removeEventListener("loadingdone", onLoadingDone);
 			observer?.disconnect();
 		};
-	}, [nodes, edges, fontFamily]);
+	}, [geometryKey, nodes, edges, fontFamily]);
 	const layout = measured && measured.nodes === nodes && measured.edges === edges ? measured.layout : chart;
 	const probe: PlanProbe = { sentinel, measurer, breaker };
 	return { layout, probe };
