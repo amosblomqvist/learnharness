@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { DICTATION_ENGINES, GROQ_DICTATION_MODELS, isDictationEngineId, isGroqDictationModel, normalizeBaseUrl, type LocalSttStatus } from "@/src/core";
+import { DEFAULT_HEX_DICTATION_MODEL, DICTATION_ENGINES, GROQ_DICTATION_MODELS, isDictationEngineId, isGroqDictationModel, normalizeBaseUrl, type HexSttStatus, type LocalSttStatus } from "@/src/core";
 import { useDictationLanguage } from "@/components/dictation-preference";
 import { useDictationActive } from "@/components/dictation-state";
 import { SettingsMenuTrigger, SettingsRow } from "./controls";
@@ -79,6 +79,41 @@ export function GroqDictationModelSetting() {
 				if (isGroqDictationModel(value)) void preference.savePatch({ groqModel: value });
 			}} />
 	</SettingsRow>;
+}
+
+export function HexDictationSettings() {
+	const preference = useDictationLanguage();
+	const active = useDictationActive();
+	const [status, setStatus] = useState<HexSttStatus | null>(null);
+	const [error, setError] = useState<string | null>(null);
+	useEffect(() => {
+		let cancelled = false;
+		void fetch("/api/stt/hex").then(async response => {
+			if (!response.ok) throw new Error();
+			const next = await response.json() as HexSttStatus;
+			if (!cancelled) setStatus(next);
+		}).catch(() => { if (!cancelled) setError("Could not check Hex"); });
+		return () => { cancelled = true; };
+	}, []);
+	const installed = status?.state === "ready" ? status.models.filter(model => model.installed) : [];
+	const saved = preference.section?.hexModel || DEFAULT_HEX_DICTATION_MODEL;
+	const choices: { id: string; label: string }[] = installed.map(model => ({ id: model.id, label: model.name }));
+	if (!choices.some(choice => choice.id === saved)) choices.unshift({ id: saved, label: `${saved} (not installed)` });
+	const hint = error ?? (status === null ? "Checking Hex…"
+		: status.state === "not-running" ? "Hex is not running"
+		: status.state === "incompatible" ? `Local API ${status.apiVersion}, not 2`
+		: installed.length === 0 ? "No Hex models installed. Install one in Hex."
+		: `${installed.length} installed`);
+	return <>
+		<SettingsRow label="Hex model" hint={hint} dimmed={active}>
+			{status?.state === "ready" && <DictationChoiceMenu label="Hex model" selected={saved} choices={choices} placeholder="Choose a model"
+				testid="dictation-hex-model" disabled={active || preference.saving} onPick={value => {
+					if (typeof value === "string") void preference.savePatch({ hexModel: value });
+				}} />}
+		</SettingsRow>
+		{status?.state === "not-running" && <p className="text-xs text-muted-foreground">Open Hex, then choose a model here.</p>}
+		{status?.state === "incompatible" && <p className="text-xs text-muted-foreground">This Hex uses local API {status.apiVersion}, not 2. Update Hex or LearnHarness.</p>}
+	</>;
 }
 
 const actionClass = "shrink-0 rounded-sm border border-border px-2 py-1 text-xs hover:border-muted-foreground disabled:opacity-40";

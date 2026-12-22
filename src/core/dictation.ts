@@ -1,6 +1,7 @@
 export const DICTATION_ENGINES = [
 	{ id: "deepgram", label: "Deepgram", keyId: "DEEPGRAM_API_KEY" },
 	{ id: "parakeet", label: "Parakeet (on-device)" },
+	{ id: "hex", label: "Hex (local app)" },
 	{ id: "custom", label: "Custom transcription server" },
 	{ id: "openai", label: "OpenAI", keyId: "OPENAI_API_KEY" },
 	{ id: "groq", label: "Groq", keyId: "GROQ_API_KEY" },
@@ -11,6 +12,7 @@ export function isDictationEngineId(value: unknown): value is DictationEngineId 
 }
 export const GROQ_DICTATION_MODELS = ["whisper-large-v3-turbo", "whisper-large-v3"] as const;
 export type GroqDictationModel = (typeof GROQ_DICTATION_MODELS)[number];
+export const DEFAULT_HEX_DICTATION_MODEL = "parakeet_unified_en";
 export function isGroqDictationModel(value: unknown): value is GroqDictationModel {
 	return GROQ_DICTATION_MODELS.some(model => model === value);
 }
