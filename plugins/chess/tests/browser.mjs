@@ -11,7 +11,7 @@ import http from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import puppeteer from 'puppeteer-core';
 import { stopOwnedSmokeServer } from '../../../scripts/lib/owned-smoke-lifetime.mjs';
-import { fen, task, alternative, plan, pgn } from './fixtures.mjs';
+import { fen, task, explanation, alternative, plan, pgn } from './fixtures.mjs';
 
 const root = path.resolve(import.meta.dirname, '../../..');
 const payload = process.env.CHESS_PAYLOAD || path.join(root, '.next/standalone');
@@ -26,6 +26,7 @@ const profile = path.join(data, 'core-plugin-data/chess/schach-v1.json');
 const memory = () => JSON.parse(fs.readFileSync(profile, 'utf8'));
 const errors = [],
   requests = [];
+let responseGate;
 let server,
   browser,
   page,
@@ -39,7 +40,21 @@ function choose(body) {
   const last = body.messages.at(-1);
   if (last.role === 'tool' && !last.content.includes('suggestions'))
     console.error('Tool', JSON.stringify(last.content).slice(0, 320));
-  if (info.needsBoard && last.role !== 'tool') return ['inspect_position', { fen, moves: ['c4d5'] }];
+  if (info.type === 'review' && info.needsBoard && last.role !== 'tool')
+    return ['inspect_position', { fen, moves: ['c4d5'] }];
+  if (info.kind === 'dialog' && info.history.at(-1)?.text === 'Weiter zur nächsten Stellung.') {
+    return [
+      'submit_result',
+      {
+        result: {
+          text: 'Welche Idee hast du mit dem Springer?',
+          board: 'r3k3/5ppp/8/3N4/8/8/5PPP/6K1 w - - 0 1',
+          solution: 'd5c7',
+          forkTargets: ['a8', 'e8'],
+        },
+      },
+    ];
+  }
   const results = {
     guard: { timing: 'before', reply: info.regularReply, text: 'Welche Antwort droht?' },
     plan: { ...plan, evidence: info.positions?.includes(fen) ? plan.evidence : [] },
@@ -47,13 +62,17 @@ function choose(body) {
       text: 'Schauen wir auf den ersten Zug.',
       moments: [{ ply: 1, reason: 'Welche Felder bleiben offen?' }],
     },
-    dialog: info.branch
-      ? { ...alternative, text: 'Eine Alternative zum Königszug.', origin: 'previous' }
-      : info.needsBoard
-        ? task
-        : info.provisional && info.move
-          ? alternative
-          : { text: 'Vergleiche den Schutz beider Figuren.' },
+    dialog: info.hintOnly
+      ? { text: 'Prüfe, was den Springer bindet.' }
+      : info.history.at(-1)?.text === 'Zeig mir eine konkrete Zugfolge.'
+        ? explanation
+        : info.branch
+          ? { ...alternative, text: 'Eine Alternative zum Königszug.', origin: 'previous' }
+          : info.needsBoard
+            ? task
+            : info.provisional && info.move
+              ? alternative
+              : { text: 'Vergleiche den Schutz beider Figuren.' },
   };
   return ['submit_result', { result: results[info.kind] }];
 }
@@ -65,6 +84,7 @@ const endpoint = http.createServer(async (req, res) => {
     let raw = '';
     for await (const chunk of req) raw += chunk;
     const [name, args] = choose(JSON.parse(raw));
+    if (responseGate) await responseGate.promise;
     const id = 'call_' + ++serial;
     const send = (delta, reason = null) =>
       res.write('data: ' + JSON.stringify({ id, choices: [{ index: 0, delta, finish_reason: reason }] }) + '\n\n');
@@ -231,7 +251,26 @@ try {
   await button('Zum Brett');
   await wait('.answer');
   await wait('.compose');
+  await click('.responseTime');
+  await text('Modellauftrag inkl.');
+  await click('.responseTime');
   await take('first');
+  const noSolution = async () => {
+    assert.equal(
+      await page.$$eval('.answer button', (nodes) =>
+        nodes.some((b) => b.textContent.includes('Variante ansehen'))
+      ),
+      false
+    );
+    const first = Object.values(memory().sessions)[0].chat.find((m) => m.who === 'coach');
+    assert.equal(first.solution, undefined);
+    assert.deepEqual(first.steps, []);
+  };
+  await noSolution();
+  await label('Hinweis');
+  await text('Prüfe, was den Springer bindet.');
+  await idle();
+  await noSolution();
   assert.equal(await page.$$eval('.board .cell', (a) => a.length), 64);
   await square('c4');
   await square('d5');
@@ -243,10 +282,59 @@ try {
       const r = e.getBoundingClientRect();
       return [r.x + r.width / 2, r.y + r.height / 2];
     });
+  const studentMarks = () =>
+    page.$$eval('.board .student[data-mark], .board .student [data-mark]', (nodes) =>
+      nodes.map((n) => n.dataset.mark).sort()
+    );
+  const doubleClick = async (sq) => page.mouse.click(...(await center(sq)), { count: 2 });
+  const mark = async (sq) => page.mouse.click(...(await center(sq)), { button: 'right' });
+  const arrow = async (from, to) => {
+    await page.mouse.move(...(await center(from)));
+    await page.mouse.down({ button: 'right' });
+    await page.mouse.move(...(await center(to)), { steps: 6 });
+    await page.mouse.up({ button: 'right' });
+  };
+  const submitWithMarks = async (name, scope, expected) => {
+    responseGate = Promise.withResolvers();
+    try {
+      await button(name, scope);
+      await wait('.pending');
+      assert.deepEqual(await studentMarks(), expected);
+    } finally {
+      responseGate.resolve();
+      responseGate = undefined;
+    }
+  };
+  // Drag a marked piece, then edit only the targeted annotation.
+  await mark('c4');
+  await arrow('a1', 'a6');
   await page.mouse.move(...(await center('c4')));
   await page.mouse.down();
   await page.mouse.move(...(await center('d5')), { steps: 6 });
   await page.mouse.up();
+  await wait('.draftmove');
+  assert.deepEqual(await studentMarks(), ['a1a6', 'c4']);
+  await square('c4');
+  assert.deepEqual(await studentMarks(), ['a1a6']);
+  await page.keyboard.down('Shift');
+  await page.mouse.click(...(await center('c6')), { button: 'right' });
+  await page.keyboard.up('Shift');
+  await wait('[data-mark="c6:green"]');
+  await square('b2');
+  assert.deepEqual(await studentMarks(), ['a1a6', 'c6:green']);
+  await arrow('b4', 'd5');
+  await square('c4');
+  assert.deepEqual(await studentMarks(), ['a1a6', 'c6:green']);
+  await doubleClick('d5');
+  assert.deepEqual(await studentMarks(), ['a1a6', 'c6:green']);
+  await doubleClick('a4');
+  assert.deepEqual(await studentMarks(), ['c6:green']);
+  await mark('b3');
+  await doubleClick('c6');
+  assert.deepEqual(await studentMarks(), ['b3']);
+  await arrow('a1', 'a6');
+  await doubleClick('h3');
+  assert.deepEqual(await studentMarks(), []);
   await wait('.draftmove');
   await label('Pfeil zeichnen');
   await square('e1');
@@ -260,6 +348,12 @@ try {
   await size(1030, 710);
   await take('compact');
   await size();
+  await noSolution();
+  await button('Zwischenfrage');
+  await fill('.compose textarea', 'Zeig mir eine konkrete Zugfolge.');
+  await button('Fragen');
+  await text(explanation.text);
+  await idle();
   await button('Variante ansehen');
   await button('Weiter', '.vcontrols');
   await button('Weiter', '.vcontrols');
@@ -267,12 +361,15 @@ try {
   await take('variation');
   await button('Zurück', '.vcontrols');
   await button('Weiter', '.vcontrols');
+  await mark('b3');
   await button('Zur Variante fragen');
   await fill('.variant textarea', 'Kann er stattdessen nach f8?');
-  await button('Fragen', '.variant');
+  await submitWithMarks('Fragen', '.variant', ['b3']);
   await text('Eine Alternative');
   await idle();
   assert.equal(requests.at(-1).info.branch.step, 2);
+  assert.deepEqual(requests.at(-1).info.marks, ['b3']);
+  assert.deepEqual(await studentMarks(), ['e1e8', 'e7']);
   await button('Variante ansehen', '.answer:last-child');
   await button('Weiter', '.vcontrols');
   await text('König e8 → f8');
@@ -294,9 +391,17 @@ try {
   await button('Stunde fortsetzen');
   await wait('.draftmove');
   assert.equal(await page.$eval('.compose textarea', (e) => e.value), 'Ich sehe die Fesselung.');
-  await button('Abschicken');
+  await page.keyboard.down('Alt');
+  await mark('d7');
+  await page.keyboard.up('Alt');
+  await submitWithMarks('Abschicken', '.compose', ['d7:blue', 'e1e8', 'e7']);
   await text('Vergleiche den Schutz');
   await idle();
+  const submitted = requests.at(-1).info;
+  assert.equal(submitted.move.uci, 'c4d5');
+  assert.deepEqual(submitted.marks, ['e1e8', 'e7', 'd7:blue']);
+  assert.deepEqual(submitted.history.at(-1).marks, submitted.marks);
+  assert.deepEqual(await studentMarks(), []);
   await finish();
   await text(plan.title);
   await take('next');
@@ -306,6 +411,37 @@ try {
   await click('.row');
   await wait('.compose');
   assert.equal(requests.at(-1).info.topic, 'Fesselungen');
+  // A click at an overlap removes only the topmost of the user's drawings.
+  await mark('e7');
+  await arrow('e6', 'e8');
+  await label('Brett drehen');
+  await square('e7');
+  assert.deepEqual(await studentMarks(), ['e7']);
+  await square('e7');
+  assert.deepEqual(await studentMarks(), []);
+  await wait('.tint.teacher[data-mark="e7"]');
+  await mark('a2');
+  await arrow('h2', 'h7');
+  await doubleClick('c2');
+  assert.deepEqual(await studentMarks(), []);
+  await wait('.tint.teacher[data-mark="e7"]');
+  await mark('a2');
+  await label('Eigene Markierungen entfernen');
+  assert.deepEqual(await studentMarks(), []);
+  await wait('.tint.teacher[data-mark="e7"]');
+  await mark('b3');
+  await fill('.compose textarea', 'Ich sehe eine Fesselung.');
+  await submitWithMarks('Abschicken', '.compose', ['b3']);
+  await text('Vergleiche den Schutz');
+  await idle();
+  assert.deepEqual(await studentMarks(), ['b3']);
+  assert.deepEqual(requests.at(-1).info.teacherMarks, ['e7']);
+  await fill('.compose textarea', 'Weiter zur nächsten Stellung.');
+  await submitWithMarks('Abschicken', '.compose', ['b3']);
+  await text('Welche Idee hast du mit dem Springer?');
+  await idle();
+  assert.deepEqual(requests.at(-1).info.marks, ['b3']);
+  assert.deepEqual(await studentMarks(), []);
   await finish();
   await button('Lernprofil');
   await wait('.modal');
@@ -313,16 +449,28 @@ try {
   await button('Partie spielen');
   await button('Frei');
   await button('Partie starten');
+  await wait('.board');
+  await mark('e4');
+  await arrow('b1', 'c3');
   await square('e2');
+  assert.deepEqual(await studentMarks(), ['b1c3', 'e4']);
   await square('e4');
-  await page.waitForFunction(() => document.querySelectorAll('.board .moved').length === 2);
+  await page.waitForFunction(
+    () =>
+      document.querySelectorAll('.board .moved').length === 2 &&
+      document.querySelector('.turn')?.textContent.includes('Weiß am Zug')
+  );
   await idle();
+  assert.deepEqual(await studentMarks(), []);
   await take('game');
+  await mark('a5');
   await fill('.compose textarea', 'Worauf achten?');
   await button('Fragen');
   await text('Vergleiche den Schutz');
   await idle();
   assert.equal(Object.values(memory().sessions).at(-1).game.help.length, 1);
+  assert.deepEqual(requests.at(-1).info.marks, ['a5']);
+  assert.deepEqual(await studentMarks(), ['a5']);
   await button('Aufgeben', 'header');
   await button('Aufgeben', '.modal');
   await button('Gemeinsam analysieren');
@@ -354,6 +502,7 @@ try {
   ]) {
     const game = Object.values(memory().sessions).at(-1);
     const rev = game.rev;
+    await mark('f6');
     await square(from);
     await square(to);
     for (let i = 0; memory().sessions[game.id].rev === rev; i++) {
@@ -365,8 +514,12 @@ try {
     await page.waitForFunction(() => document.querySelector('.turn').innerText.includes('Weiß'));
   }
   await wait('.continue');
+  assert.deepEqual(requests.at(-1).info.marks, ['f6']);
+  assert.deepEqual(await studentMarks(), ['f6']);
   await button('Zug überdenken');
   await page.waitForSelector('.continue', { hidden: true });
+  await idle();
+  assert.deepEqual(await studentMarks(), []);
   await goHome();
   await click('button[aria-label="Plugin settings"]');
   await wait('.lh-schach-settings section button');

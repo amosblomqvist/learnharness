@@ -118,12 +118,23 @@ function App({ ctx, signal }) {
   }
   async function action(kind, options = {}) {
     const { id, rev } = state.current;
-    await flush();
-    if (!ref.alive || ref.id !== id) return;
+    if (options.draft && ref.draft?.id === id && ref.draft.rev === rev) {
+      // The action persists the entire draft with the pending job.
+      clearTimeout(ref.timer);
+      ref.draft = null;
+      await ref.saving;
+    } else await flush();
+    if (!ref.alive || ref.id !== id) return false;
     if (kind === 'finish' || (kind === 'resign' && !state.current.game.moves.length)) ref.finishing = id;
-    const data = await ctx.call('action', { id, rev, action: kind, ...options });
-    accept(data);
-    await refresh();
+    try {
+      const data = await ctx.call('action', { id, rev, action: kind, ...options });
+      accept(data);
+      return true;
+    } catch (e) {
+      if (options.draft && !state.current.game && ref.alive && ref.id === id && !ref.draft)
+        storeDraft({ id, rev }, options.draft);
+      throw e;
+    }
   }
   function popup(kind) {
     const handle = ctx.ui.openDialog(
@@ -216,7 +227,12 @@ function App({ ctx, signal }) {
               <Room
                 key={roomKey}
                 {...{ s, ctx, report, storeDraft }}
-                action={(...args) => action(...args).catch(report)}
+                action={(...args) =>
+                  action(...args).catch((e) => {
+                    report(e);
+                    return false;
+                  })
+                }
               />
             ) : (
               <div class="home">

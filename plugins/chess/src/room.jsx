@@ -13,12 +13,36 @@ import {
   EyeOff,
   Check,
 } from 'lucide';
-import { Chess, at, de, line, uci, names } from './chess.js';
+import { Chess, at, de, line, uci, names, markLabel } from './chess.js';
 import { Board, Icon, Piece, Tool, Pager } from './board.jsx';
 import { Mic } from './dashboard.jsx';
 
 const blank = () => ({ move: null, marks: [], text: '', question: '' });
 const number = (fen, color) => fen.split(' ')[5] + (color === 'w' ? '. ' : '… ');
+function ResponseTime({ timing }) {
+  const [open, toggle] = useState(false);
+  const seconds = (ms) => (ms / 1000).toFixed(1).replace('.', ',') + ' s';
+  return (
+    <>
+      <button
+        class="responseTime"
+        aria-expanded={open}
+        aria-label={'Antwortzeit ' + seconds(timing.totalMs) + ', Details'}
+        onClick={() => toggle(!open)}
+      >
+        {seconds(timing.totalMs)}
+      </button>
+      {open && (
+        <div class="timingDetail">
+          {timing.provider} · {timing.id} · {timing.thinkingLevel || 'Standard'}
+          <br />
+          Modellauftrag inkl. Werkzeugen und Prüfung {seconds(timing.workerMs)} · Sonstige Verarbeitung{' '}
+          {timing.totalMs - timing.workerMs} ms
+        </div>
+      )}
+    </>
+  );
+}
 function variantTitle(m) {
   if (!m) return 'Ausgangsstellung';
   if (m.san.startsWith('O-O')) return m.san.startsWith('O-O-O') ? 'Lange Rochade' : 'Kurze Rochade';
@@ -266,6 +290,11 @@ export function Room({ ctx, s, action, report, storeDraft }) {
         setDraft(s.draft);
         if (pending.current === 'send' || pending.current === 'start' || !pending.current)
           rotate(new Chess(s.fen).turn() === 'b');
+      } else if (
+        ['ask', 'hint', 'branch'].includes(pending.current) ||
+        (pending.current === 'move' && paused?.timing === 'before')
+      ) {
+        setDraft((current) => ({ ...blank(), marks: current.marks }));
       } else if (pending.current !== 'star') setDraft(blank());
       if (s.type !== lastType.current || (s.selected !== undefined && pending.current === 'recap')) {
         setPly(s.selected || 0);
@@ -316,7 +345,7 @@ export function Room({ ctx, s, action, report, storeDraft }) {
   }
   function command(kind, extra) {
     pending.current = kind;
-    action(kind, extra);
+    return action(kind, extra);
   }
   const timedOut = !s.chat.length && lesson;
   const isClosed = s.closed;
@@ -328,9 +357,12 @@ export function Room({ ctx, s, action, report, storeDraft }) {
     }));
     show({ start: m.fen, steps }, 1);
   }
-  const currentBoard = v ? pos?.fen || v.start : fen;
-  const own = v ? branchMarks : d.marks;
-  const teacher = v ? pos?.marks || [] : last?.fen === fen ? last.marks || [] : [];
+  // Keep the annotated variation on the board while the chat waits for the answer.
+  const sent = !v && s.pendingBranch;
+  const sentStep = sent?.step ? line(sent.start, sent.moves)[sent.step - 1] : null;
+  const currentBoard = v ? pos?.fen || v.start : sent ? sentStep?.fen || sent.start : fen;
+  const own = v ? branchMarks : sent ? sent.marks : d.marks;
+  const teacher = v ? pos?.marks || [] : sent ? sent.teacherMarks : last?.fen === fen ? last.marks || [] : [];
   function askBranch(question) {
     const branch = {
       start: v.start,
@@ -356,18 +388,20 @@ export function Room({ ctx, s, action, report, storeDraft }) {
       <div class="room">
         <Board
           fen={currentBoard}
+          playing={s.type === 'game' && !v}
+          pendingMove={s.busy === 'move'}
           flip={flip}
           rotate={() => rotate(!flip)}
-          move={v ? null : d.move}
+          move={v || sent ? null : d.move}
           undo={() => update({ move: null })}
-          last={v ? pos : selected}
+          last={v ? pos : sent ? sentStep : selected}
           focus={focus}
           readonly={viewOnly}
           teacher={teacher}
           own={own}
           draw={roomLocked ? null : v ? drawBranch : (marks) => update({ marks })}
-          onMove={viewOnly ? null : (move) => (lesson ? update({ move }) : command('move', { move }))}
-          pager={pager}
+          onMove={viewOnly ? null : (move) => (lesson ? update({ move }) : command('move', { move, marks: own }))}
+          pager={sent ? null : pager}
         />
         <section class="conversation">
           {v ? (
@@ -501,14 +535,7 @@ export function Room({ ctx, s, action, report, storeDraft }) {
                             </>
                           )}
                           {m.text}
-                          {m.marks?.length > 0 && (
-                            <small>
-                              Markiert ·{' '}
-                              {m.marks
-                                .map((x) => (x.length === 4 ? x.slice(0, 2) + ' → ' + x.slice(2) : x))
-                                .join(', ')}
-                            </small>
-                          )}
+                          {m.marks?.length > 0 && <small>Markiert · {m.marks.map(markLabel).join(', ')}</small>}
                         </div>
                       ) : (
                         <div class="answer" key={i}>
@@ -517,6 +544,7 @@ export function Room({ ctx, s, action, report, storeDraft }) {
                               <Icon i={GraduationCap} />
                             </span>
                             Schachlehrer
+                            {m.timing && <ResponseTime timing={m.timing} />}
                           </div>
                           {i === s.chat.findIndex((msg) => msg.who === 'coach') && lesson && <h2>{s.title}</h2>}
                           <Prose

@@ -420,8 +420,15 @@ export function Sheet({ kind, state, ctx, go, create, action, report }) {
         er sofort.
       </p>
       <p>
-        Mit der rechten Maustaste markierst du Felder oder ziehst Pfeile. Die Werkzeugleiste funktioniert auch mit
-        dem Trackpad. Blaue Markierungen gehen mit deiner Nachricht an den Lehrer, orange sind seine Hinweise.
+        Rechtsklick färbt ein Feld rot, Rechtsziehen zeichnet einen orangefarbenen Pfeil. Halte ⇧ für Grün, Option
+        (Alt) für Blau oder ⌘ (Strg) für rote Pfeile und orangefarbene Felder. Auf dem Trackpad kannst du auch die
+        Werkzeuge über dem Brett verwenden.
+      </p>
+      <p>
+        Im Zugmodus entfernt ein Linksklick auf einen eigenen Pfeil oder ein markiertes Feld nur diese Markierung.
+        Ein Doppelklick auf ein leeres Feld oder ein Klick auf den Radierer löscht alle eigenen Markierungen. Beim
+        Ziehen und bei Rückfragen bleiben sie sichtbar. Der Lehrer erhält sie mit deiner Nachricht. Seine Hinweise
+        sind violett.
       </p>
       <p>In Varianten navigierst du mit ← und →. Escape bringt dich zum Entwurf zurück.</p>
       <h3>Technik</h3>

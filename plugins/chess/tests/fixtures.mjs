@@ -4,7 +4,11 @@ export const task = {
   text: 'Sieh dir den schwarzen Turm und den Springer an. Welche Idee hast du?',
   board: fen,
   solution: 'c4d5',
+  forkTargets: [],
   marks: ['e7'],
+};
+export const explanation = {
+  text: 'Hier ist die erbetene Zugfolge.',
   variation: [
     { move: 'c4d5', explain: 'Der Läufer nimmt den Turm (Lxd5).', marks: ['e1e8'] },
     { move: 'e8d7', explain: 'Der König geht nach d7 (Kd7).', marks: ['e7'] },

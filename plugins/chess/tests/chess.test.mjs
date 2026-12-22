@@ -8,6 +8,7 @@ import { createRequire } from 'node:module';
 import {
   Chess,
   DEFAULT_POSITION,
+  absolutePins,
   position,
   marks,
   line,
@@ -20,9 +21,16 @@ import {
 import { createEngine, describe } from '../src/engine.js';
 import { newGame, gameMove, opponent, makeTurn, decide, keyPositions } from '../src/games.js';
 import { importGame } from '../src/import.js';
-import { registerTeacher, materialize, modelFor, contextFor } from '../src/teacher.js';
+import {
+  registerTeacher,
+  materialize,
+  modelFor,
+  contextFor,
+  promptContext,
+  lessonMessages,
+} from '../src/teacher.js';
 import { openStore, updateProfile } from '../src/store.js';
-import { fen, task, alternative, plan, pgn } from './fixtures.mjs';
+import { fen, task, explanation, alternative, plan, pgn } from './fixtures.mjs';
 
 const directory = resolve(import.meta.dirname, '../dist');
 const { activate } = createRequire(import.meta.url)(join(directory, 'backend.cjs'));
@@ -188,24 +196,59 @@ function teaching(t) {
     },
     fish
   );
-  return { dialog: defs['schach-unterricht'], planner: defs['schach-plan'] };
+  return { defs, dialog: defs['schach-unterricht'], planner: defs['schach-plan'] };
 }
-test('new positions require an in-task engine inspection and a legal explained solution', async (t) => {
-  const { dialog } = teaching(t);
+test('new positions are engine-checked even without a separate model inspection', async (t) => {
+  const { dialog, defs } = teaching(t);
+  for (const id of ['schach-aufgabe', 'schach-hinweis']) {
+    assert.equal(defs[id].resultSchema.properties.variation, undefined);
+    assert.equal(defs[id].resultSchema.additionalProperties, false);
+  }
+  assert.ok(defs['schach-frage'].resultSchema.properties.variation);
   const ctx = {
     taskId: 'lesson',
     signal,
     input: { fen: DEFAULT_POSITION, canChange: true, needsBoard: true, total: 0 },
   };
-  await assert.rejects(dialog.validateResult(task, ctx), /inspect_position/);
+  await dialog.validateResult(task, ctx);
+  const mistake = { ...task, solution: 'e1a1' };
+  await assert.rejects(dialog.validateResult(mistake, ctx), /verliert gegenüber/);
+  const fork = {
+    ...task,
+    board: 'r3k3/5ppp/8/3N4/8/8/5PPP/6K1 w - - 0 1',
+    solution: 'd5c7',
+    forkTargets: ['a8', 'e8'],
+  };
+  await defs['schach-aufgabe'].validateResult(fork, ctx);
+  const falseFork = {
+    ...task,
+    board: '2r1k3/8/8/3N4/8/8/6PP/6K1 w - - 0 1',
+    solution: 'd5b6',
+    forkTargets: ['c8', 'e8'],
+  };
+  await assert.rejects(defs['schach-aufgabe'].validateResult(falseFork, ctx), /Keine Gabel/);
   const [inspect] = dialog.tools(ctx);
   const inspected = await inspect.execute('id', { fen, moves: ['c4d5'] });
   assert.equal(JSON.parse(inspected.content[0].text).sequence[0].san, 'Lxd5');
   await dialog.validateResult(task, ctx);
-  await assert.rejects(dialog.validateResult(task, { ...ctx, taskId: 'other' }), /inspect_position/);
-  await assert.rejects(dialog.validateResult({ ...task, variation: [] }, ctx), /aufklappbare/);
+  await dialog.validateResult(task, { ...ctx, taskId: 'other' });
+  await assert.rejects(dialog.validateResult({ ...task, solution: '' }, ctx), /Lösungskandidaten/);
+  await assert.rejects(dialog.validateResult({ ...task, ...explanation }, ctx), /Keine Lösung/);
+  await assert.rejects(dialog.validateResult({ ...task, marks: ['c4d5'] }, ctx), /Keine Lösung/);
+  const later = { ...ctx, input: { ...ctx.input, needsBoard: false } };
+  await dialog.validateResult({ ...task, ...explanation, theory: true }, later);
+  await assert.rejects(dialog.validateResult({ ...task, ...explanation }, later), /Keine Lösung/);
+  const question = { ...ctx, input: { fen, provisional: true, canChange: false } };
+  await defs['schach-frage'].validateResult(explanation, question);
   await assert.rejects(
-    dialog.validateResult({ ...task, variation: [task.variation[0], { move: 'e7d5', explain: 'illegal' }] }, ctx)
+    defs['schach-hinweis'].validateResult(explanation, { ...ctx, input: { fen, hintOnly: true } }),
+    /Hinweis/
+  );
+  await assert.rejects(
+    dialog.validateResult(
+      { ...explanation, variation: [explanation.variation[0], { move: 'e7d5', explain: 'illegal' }] },
+      question
+    )
   );
   await assert.rejects(dialog.validateResult(task, { ...ctx, input: { ...ctx.input, canChange: false } }));
   await assert.rejects(
@@ -311,6 +354,9 @@ test('real bundled backend keeps drafts, cancellation and retry safe and loads t
   api.action({ id, action: 'retry', rev: 0 });
   await until(() => !current().busy);
   assert.equal(current().rev, 1);
+  assert.deepEqual(current().chat.at(-1).steps, []);
+  assert.equal(current().chat.at(-1).solution, undefined);
+  assert.equal(current().chat.at(-1).timing.id, 'teacher');
   const value = {
     text: 'Darf der Springer ziehen?',
     move: 'c4d5',
@@ -320,9 +366,12 @@ test('real bundled backend keeps drafts, cancellation and retry safe and loads t
   api.draft({ id, rev: 1, value });
   api.draft({ id, rev: 0, value: {} });
   assert.equal(current().draft.move, 'c4d5');
+  value.text += ' Letzte Eingabe vor dem Absenden.';
+  value.marks.push('d5:blue');
   api.action({ id, rev: 1, action: 'ask', draft: value });
   await until(() => jobs.length === 2);
   assert.equal(jobs[1].input.provisional, true);
+  assert.ok(!jobs[1].prompt.includes('workerMs'));
   assert.deepEqual(jobs[1].input.marks, value.marks);
   assert.throws(() => api.action({ id, rev: 1, action: 'send', draft: value }), /geändert/);
   api.action({ id, action: 'cancel' });
@@ -335,4 +384,63 @@ test('real bundled backend keeps drafts, cancellation and retry safe and loads t
   await api.settings({ role: 'coach', value: null });
   assert.equal(api.snapshot().settings.coach, null);
   assert.equal(jobs.length, 2);
+});
+
+test('live prompts preserve the current question, draft and position while planning retains the history', () => {
+  const chat = Array.from({ length: 18 }, (_, i) => ({
+    who: 'user',
+    text: String(i),
+    fen,
+    help: true,
+    marks: ['e7:green'],
+  }));
+  const body = contextFor({ type: 'lesson', fen, chat }, plan).body;
+  const input = {
+    kind: 'dialog',
+    fen,
+    previousFen: DEFAULT_POSITION,
+    draftFen: line(fen, ['c4d5'])[0].fen,
+    provisional: true,
+    afterMove: {
+      fen: line(fen, ['c4d5'])[0].fen,
+      whiteCentipawns: 300,
+      suggestions: [{ scoreForMover: -300, moves: ['e8f8'] }],
+    },
+  };
+  const live = promptContext(body, input);
+  assert.equal(live.previousFen, DEFAULT_POSITION);
+  assert.equal(live.draftFen, input.draftFen);
+  assert.equal(live.afterMove.suggestions[0].cp, 300);
+  assert.equal(live.history.at(-1).text, '17');
+  assert.equal(live.history.at(-1).help, true);
+  assert.deepEqual(live.history.at(-1).marks, ['e7:green']);
+  assert.equal(live.history.length, 12);
+  assert.equal(live.profile.stage, plan.stages[0]);
+  assert.equal(promptContext(body, { kind: 'plan' }).history.length, 18);
+  const guard = promptContext(body, {
+    kind: 'guard',
+    fen: input.draftFen,
+    before: { fen, suggestions: [] },
+    after: input.afterMove,
+  });
+  assert.equal(guard.before.fen, fen);
+  assert.equal(guard.fen, input.draftFen);
+  assert.equal(guard.history.length, 3);
+});
+
+test('legacy automatic solutions stay hidden, requested variations remain available', () => {
+  const old = { who: 'coach', ...materialize(explanation, { fen }) };
+  const session = { chat: [old, { who: 'user', fen, help: true }, old] };
+  const chat = lessonMessages(session);
+  assert.deepEqual(chat[0].steps, []);
+  assert.equal(chat[2].steps.length, 3);
+  assert.equal(session.chat[0].steps.length, 3);
+});
+
+test('absolute pins distinguish a real pin from an extra blocker on the diagonal', () => {
+  assert.deepEqual(absolutePins(fen), [{ square: 'e7', king: 'e8', attacker: 'e1' }]);
+  const spanish = line(DEFAULT_POSITION, ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1b5', 'd7d6']);
+  assert.deepEqual(absolutePins(spanish[4].fen), []);
+  assert.deepEqual(absolutePins(spanish[5].fen), [{ square: 'c6', king: 'e8', attacker: 'b5' }]);
+  assert.deepEqual(absolutePins('4k3/8/8/8/8/8/4R3/4K3 b - - 0 1'), []);
 });

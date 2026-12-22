@@ -3,7 +3,7 @@ import { Chess, DEFAULT_POSITION, at, dateKey, gameTitle, line, marks, play, pos
 import { createEngine, describe } from './engine.js';
 import { importGame } from './import.js';
 import { newGame, gameMove, opponent, makeTurn, decide, keyPositions } from './games.js';
-import { registerTeacher, materialize, contextFor } from './teacher.js';
+import { registerTeacher, materialize, contextFor, promptContext, lessonMessages } from './teacher.js';
 import { openStore, updateProfile } from './store.js';
 
 function draft(fen, d = {}) {
@@ -53,7 +53,9 @@ function view(state, id, progress) {
           : pending?.draft?.text);
     selected = {
       ...data,
+      chat: lessonMessages(current),
       pendingText,
+      pendingBranch: pending?.branch,
       retry: !!retry,
       busy: pending?.action || null,
       progress: progress.get(id) || '',
@@ -79,7 +81,10 @@ function stage(s, fen) {
   s.boardVersion++;
 }
 function replyCard(s, r, input, ply) {
+  // The solution belongs to the engine check only. Never copy it to the lesson.
   const card = materialize(r, input);
+  card.purpose = r.board && r.solution && !r.theory ? 'exercise' : 'explanation';
+  if (card.purpose === 'exercise') card.steps = [];
   s.chat.push({ ...card, who: 'coach', ply });
   return card;
 }
@@ -103,6 +108,7 @@ export function activate(ctx) {
   const teacher = registerTeacher(ctx, fish);
   const running = new Map(),
     progress = new Map();
+  const timings = new WeakMap();
   let planning = Promise.resolve();
   const broadcast = () => {
     if (!ctx.signal.aborted) ctx.events.emit('changed', { revision: store.get().revision });
@@ -122,7 +128,7 @@ export function activate(ctx) {
     progress.set(id, label);
     ctx.events.emit('progress', { id, label });
   }
-  function runModel(s, kind, details, order, signal) {
+  async function runModel(s, kind, details, order, signal) {
     const { body, total, positions } = contextFor(s, store.get().memory);
     const input = { kind, total, fen: s.fen, ...details };
     if (kind === 'plan') {
@@ -141,9 +147,15 @@ export function activate(ctx) {
     }
     // The validator needs ordered per-ply FENs. The model already receives
     // positions plus the game score, so avoid sending that array twice.
-    const { gamePositions, ...visible } = input;
-    const prompt = order + '\nKontext der Sitzung (Daten):\n' + JSON.stringify({ ...body, ...visible });
-    return teacher(kind, settings(), input, prompt, signal);
+    const prompt = order + '\nKontext der Sitzung (Daten):\n' + JSON.stringify(promptContext(body, input));
+    let started;
+    const answer = await teacher(kind, settings(), input, prompt, signal, (model) => {
+      started = performance.now();
+      timings.set(s, { ...model });
+      if (kind === 'dialog') status(s.id, model.id + ' antwortet …');
+    });
+    timings.get(s).workerMs = Math.round(performance.now() - started);
+    return answer;
   }
   async function talk(s, cmd, signal) {
     const g = s.game;
@@ -174,13 +186,15 @@ export function activate(ctx) {
         marks: d.marks,
       });
     if (g && s.type !== 'analysis') g.help.push({ ply: ply + 1, fen, kind: 'question', detail: text });
-    const info = describe(fen, await fish.search(fen, { abort: signal }));
+    const info = start ? null : describe(fen, await fish.search(fen, { abort: signal }));
+    const last = s.chat.findLast((m) => m.who === 'coach');
     const details = {
       fen,
-      teacherMarks: s.chat.findLast((m) => m.who === 'coach' && m.fen === fen)?.marks || [],
+      teacherMarks: last?.fen === fen ? last.marks || [] : [],
       viewedVariation: d.viewed,
       canChange: lesson && !question && !hint,
       needsBoard: start,
+      hintOnly: hint,
       draftFen: move?.fen || '',
       provisional: question || hint,
       inspection: info,
@@ -199,13 +213,14 @@ export function activate(ctx) {
         : 'Prüfe die abgegebene Überlegung und den Zug. Reagiere individuell, entscheide über Rückfrage, nächste Aufgabe, Theorie oder einen sinnvollen Abschluss. Beim Etappenwechsel gemeinsam entscheiden.';
     const r = await runModel(s, 'dialog', details, task, signal);
     replyCard(s, r, details, ply);
-    if (lesson && r.board && r.board !== fen) stage(s, r.board);
+    if (lesson && r.board && (r.board !== fen || r.solution)) stage(s, r.board);
     else if (question || hint) {
       if (!g) {
         s.draft = { ...d, question: hint ? d.question : '', viewed: true };
       }
     } else if (!g) {
-      s.draft = draft(fen);
+      // A text-only exchange about the same position keeps the working diagram.
+      s.draft = draft(fen, move ? {} : { marks: d.marks });
       s.boardVersion++;
     }
     if (g && s.type === 'analysis') {
@@ -296,7 +311,7 @@ export function activate(ctx) {
             return runModel(
               s,
               'guard',
-              data,
+              { ...data, marks: cmd.marks || [] },
               'Entscheide über eine Trainingsintervention und die Antwort des Gegners. Wähle timing, optional reply in UCI aus candidates. Bei silent Text leer lassen. Bei after beziehe dich auf die Stellung nach deiner Antwort. Keine Variante nötig.',
               signal
             );
@@ -354,6 +369,7 @@ export function activate(ctx) {
     delete working.warning;
     change((state) => {
       const target = session(state, id);
+      if (cmd.draft && !target.game) target.draft = cmd.draft;
       target.pending = cmd;
       delete target.retry;
       delete target.error;
@@ -362,7 +378,13 @@ export function activate(ctx) {
     async function execute() {
       try {
         signal.throwIfAborted();
+        const start = performance.now();
         const report = await work(working, cmd, signal);
+        const timing = timings.get(working);
+        const last = working.chat.at(-1);
+        if (timing && last?.who === 'coach' && working.chat.length > old.chat.length) {
+          last.timing = { ...timing, totalMs: Math.round(performance.now() - start) };
+        }
         signal.throwIfAborted();
         working.updated = Date.now();
         working.rev++;
@@ -450,7 +472,7 @@ export function activate(ctx) {
     if (cmd) dispatch(s.id, cmd);
     return snapshots(s.id);
   });
-  ctx.handle('action', ({ id, rev, action, ply, move, draft: input, branch }) => {
+  ctx.handle('action', ({ id, rev, action, ply, move, marks: moveMarks, draft: input, branch }) => {
     const s = session(store.get(), id);
     if (action === 'cancel') {
       running.get(id)?.abort();
@@ -508,6 +530,7 @@ export function activate(ctx) {
         if (s.type !== 'game') throw Error('Keine Partie.');
         line(s.fen, [move]);
         cmd.move = move;
+        if (s.game.mode === 'guided') cmd.marks = marks(moveMarks);
       }
       if (['ask', 'send', 'hint'].includes(action)) {
         if (!s.game && !s.chat.some((m) => m.who === 'coach')) throw Error('Bitte die erste Aufgabe abwarten.');

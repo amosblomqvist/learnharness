@@ -65,17 +65,42 @@ export function position(fen) {
   }
   return c;
 }
+// A pin to the king exists only if removing this friendly piece reveals
+// a new attacker. Merely lining up with a king is insufficient.
+export function absolutePins(fen) {
+  const c = new Chess(fen);
+  const pins = [];
+  for (const color of ['w', 'b']) {
+    const enemy = color === 'w' ? 'b' : 'w';
+    const [king] = c.findPiece({ color, type: 'k' });
+    const baseline = c.attackers(king, enemy);
+    for (const piece of c.board().flat()) {
+      if (piece?.color !== color || piece.type === 'k') continue;
+      const square = piece.square;
+      c.remove(square);
+      for (const attacker of c.attackers(king, enemy)) {
+        if (!baseline.includes(attacker)) pins.push({ square, king, attacker });
+      }
+      c.put(piece, square);
+    }
+  }
+  return pins;
+}
 export function result(c) {
   if (c.isCheckmate()) return c.turn() === 'w' ? '0-1' : '1-0';
   if (c.isDraw()) return '1/2-1/2';
   return '';
 }
+// Unmodified marks retain the original coordinate format used by the teacher.
+const markPattern = /^([a-h][1-8])([a-h][1-8])?(?::(green|blue|red|orange))?$/;
+const markColors = { green: 'grün', blue: 'blau', red: 'rot', orange: 'orange' };
+export function markLabel(mark) {
+  const [coords, color] = mark.split(':');
+  const label = coords.length === 4 ? coords.slice(0, 2) + ' → ' + coords.slice(2) : coords;
+  return color ? label + ' (' + markColors[color] + ')' : label;
+}
 export function marks(xs = []) {
-  if (
-    !Array.isArray(xs) ||
-    xs.length > 32 ||
-    xs.some((s) => typeof s !== 'string' || !/^(?:[a-h][1-8]){1,2}$/.test(s))
-  )
+  if (!Array.isArray(xs) || xs.length > 32 || xs.some((s) => typeof s !== 'string' || !markPattern.test(s)))
     throw Error('Ungültige Brettmarkierung.');
   return xs;
 }

@@ -4,7 +4,7 @@
   "name": "Schach",
   "icon": "chess-knight",
   "description": "Deutschsprachiger Schachunterricht mit interaktivem Brett, Lernplan, Partien und lokaler Stockfish-Analyse.",
-  "version": "0.1.0",
+  "version": "0.2.2",
   "minAppVersion": "0.9.2",
   "main": "main.js",
   "backend": "backend.cjs",
