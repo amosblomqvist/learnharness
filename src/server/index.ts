@@ -49,7 +49,7 @@ export * from "./settings-body.ts";
 export { batchTranscriptionPost } from "./batch-stt.ts";
 export { customSttKeyGet, customSttKeyMutation, clearCustomSttKey } from "./custom-stt-key.ts";
 export { localSttStatusResponse, localSttDownloadResponse, localSttRemoveResponse, transcribeParakeet } from "./local-stt/http.ts";
-export { hexSttStatusResponse, transcribeHex, HexSttError } from "./hex-stt.ts";
+export { hexSttStatusResponse } from "./hex-stt.ts";
 export { fileAccessConfigurationError } from "./file-access.ts";
 export * from "./turn-liveness.ts";
 export * from "./turn-runs.ts";

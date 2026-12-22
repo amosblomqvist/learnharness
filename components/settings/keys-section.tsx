@@ -663,7 +663,7 @@ export function KeysSection({
 						Create a <a href="https://console.deepgram.com/" target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">Deepgram API key</a> with the Member role or higher, then add it above.
 					</p>}
 					{(engine === "openai" || engine === "groq") && <p className="text-[11px] text-muted-foreground/70">Audio is sent to {engine === "openai" ? "OpenAI" : "Groq"} using your API key.</p>}
-					{engine === "hex" && <p className="text-[11px] text-muted-foreground/70">Audio is sent to Hex on this machine.</p>}
+					{engine === "hex" && <p className="text-[11px] text-muted-foreground/70">Audio is sent to Hex on the machine running LearnHarness.</p>}
 				</>}
 			</SettingsGroup>
 			<SettingsGroup label="Search" testid="group-search">

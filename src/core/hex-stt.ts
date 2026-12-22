@@ -11,5 +11,6 @@ export interface HexModelInfo {
 /** The local Hex app's reachability and models, as the browser sees it. */
 export type HexSttStatus =
 	| { state: "not-running" }
+	| { state: "unreachable" }
 	| { state: "incompatible"; apiVersion: string }
 	| { state: "ready"; models: readonly HexModelInfo[] };

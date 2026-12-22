@@ -210,17 +210,19 @@ export async function startDictationSession(config: DictationRunConfig, events: 
 	} else if (config.engine === "custom") {
 		if (!config.customBaseUrl || !config.customModel) throw new DictationSetupError("Set up the transcription server", "dictation");
 	} else if (config.engine === "hex") {
-		if (!config.hexModel) throw new DictationSetupError("Choose a Hex model in Settings.", "dictation");
+		if (!config.hexModel) throw new DictationSetupError("Choose a Hex model in Settings", "dictation");
 		const response = await fetch("/api/stt/hex", { signal });
 		if (!response.ok) throw new Error("Could not check Hex");
 		const status = await response.json() as HexSttStatus;
-		if (status.state === "not-running") throw new DictationSetupError("Open Hex and try again.", "dictation");
-		if (status.state === "incompatible") throw new DictationSetupError(`This Hex uses local API ${status.apiVersion}, not 2. Update Hex or LearnHarness.`, "dictation");
+		if (status.state === "not-running") throw new DictationSetupError("Open Hex, then try again", "dictation");
+		if (status.state === "unreachable") throw new DictationSetupError("Hex is not responding. Restart Hex and try again", "dictation");
+		if (status.state === "incompatible") throw new DictationSetupError(`This Hex uses local API ${status.apiVersion}, not 2. Update Hex or LearnHarness`, "dictation");
 		const model = status.models.find(m => m.id === config.hexModel);
-		if (!model) throw new DictationSetupError(`Hex model ${config.hexModel} is not available. Choose a Hex model in Settings.`, "dictation");
-		if (!model.installed) throw new DictationSetupError(`Install ${model.name} in Hex, or choose another Hex model in Settings.`, "dictation");
+		if (!model) throw new DictationSetupError(`Hex model ${config.hexModel} is not available. Choose a Hex model in Settings`, "dictation");
+		if (!model.installed) throw new DictationSetupError(`Install ${model.name} in Hex, or choose another Hex model in Settings`, "dictation");
 		const hint = batchDictationLanguageHint(config.language);
-		if (hint && model.languages.length > 0 && !model.languages.includes(hint) && !model.languages.includes("*")) throw new DictationSetupError(`${model.name} does not support ${hint}. Change the dictation language or Hex model in Settings.`, "dictation");
+		if (!hint && !model.supportsLanguageDetection) throw new DictationSetupError(`${model.name} cannot detect language automatically. Choose a language or Hex model in Settings`, "dictation");
+		if (hint && model.languages.length > 0 && !model.languages.includes(hint)) throw new DictationSetupError(`${model.name} does not support ${hint}. Change the dictation language or Hex model in Settings`, "dictation");
 	} else {
 		const keyId = config.engine === "openai" ? "OPENAI_API_KEY" : "GROQ_API_KEY";
 		const response = await fetch("/api/keys", { signal });

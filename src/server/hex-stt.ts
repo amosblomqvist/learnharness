@@ -41,8 +41,9 @@ type Discovery =
 async function readDiscovery(deps: HexSttDeps): Promise<Discovery | null> {
 	let raw: string;
 	try {
-		const fd = fs.openSync(discoveryFile(deps), "r");
+		const fd = fs.openSync(discoveryFile(deps), fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
 		try {
+			if (!fs.fstatSync(fd).isFile()) return null;
 			const buffer = Buffer.alloc(DISCOVERY_LIMIT + 1);
 			const read = fs.readSync(fd, buffer, 0, buffer.length, 0);
 			if (read > DISCOVERY_LIMIT) return null;
@@ -63,7 +64,8 @@ async function readDiscovery(deps: HexSttDeps): Promise<Discovery | null> {
 	const { port, token, apiVersion } = value as Record<string, unknown>;
 	if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) return null;
 	if (typeof token !== "string" || token.length < 1 || token.length > 512) return null;
-	if (apiVersion !== "2") return { state: "incompatible", apiVersion: String(apiVersion).slice(0, 32) };
+	if (typeof apiVersion !== "string") return null;
+	if (apiVersion !== "2") return { state: "incompatible", apiVersion: apiVersion.slice(0, 32) };
 	return { state: "ready", url: `http://127.0.0.1:${port}`, token };
 }
 
@@ -90,7 +92,8 @@ function parseModels(body: unknown): HexModelInfo[] {
 }
 
 /** Probe the local API document and, when it is compatible, its model list.
- *  Every network or parse failure reads the same as Hex not running. */
+ *  A missing or unusable document reads as not-running; a compatible document
+ *  whose model list cannot be read reads as unreachable. */
 export async function hexSttStatus(deps: HexSttDeps = {}): Promise<HexSttStatus> {
 	const discovery = await readDiscovery(deps);
 	if (!discovery) return { state: "not-running" };
@@ -98,17 +101,20 @@ export async function hexSttStatus(deps: HexSttDeps = {}): Promise<HexSttStatus>
 	const signal = AbortSignal.timeout(3000);
 	try {
 		const upstream = await (deps.fetchFn ?? fetch)(`${discovery.url}/models`, {
+			method: "GET",
+			redirect: "error",
+			cache: "no-store",
 			headers: { Authorization: `Bearer ${discovery.token}` },
 			signal,
 		});
 		if (!upstream.ok) {
 			void upstream.body?.cancel().catch(() => undefined);
-			return { state: "not-running" };
+			return { state: "unreachable" };
 		}
 		const body = JSON.parse(new TextDecoder().decode(await readBytes(upstream, RESPONSE_LIMIT, signal))) as unknown;
 		return { state: "ready", models: parseModels(body) };
 	} catch {
-		return { state: "not-running" };
+		return { state: "unreachable" };
 	}
 }
 
@@ -127,7 +133,7 @@ export async function transcribeHex(
 ): Promise<string> {
 	const discovery = await readDiscovery(deps);
 	if (!discovery) throw new HexSttError(503, NOT_RUNNING);
-	if (discovery.state === "incompatible") throw new HexSttError(503, `This Hex speaks local API ${discovery.apiVersion}, not 2. Update Hex or LearnHarness.`);
+	if (discovery.state === "incompatible") throw new HexSttError(503, `This Hex uses local API ${discovery.apiVersion}, not 2. Update Hex or LearnHarness.`);
 	signal.throwIfAborted();
 	const payload = new Uint8Array(await audio.arrayBuffer());
 	const query = new URLSearchParams({ model });
@@ -137,6 +143,7 @@ export async function transcribeHex(
 		upstream = await (deps.fetchFn ?? fetch)(`${discovery.url}/transcriptions?${query}`, {
 			method: "POST",
 			redirect: "error",
+			cache: "no-store",
 			signal,
 			headers: {
 				Authorization: `Bearer ${discovery.token}`,

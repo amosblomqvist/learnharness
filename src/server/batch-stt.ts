@@ -28,8 +28,8 @@ function recordingConfig(request: Request): Config | undefined {
 		if (!isDictationEngineId(engine) || !isDictationLanguage(language) || !isGroqDictationModel(groqModel)) return;
 		if (typeof customBaseUrl !== "string" || customBaseUrl.length > 2048 || normalizeBaseUrl(customBaseUrl) !== customBaseUrl) return;
 		if (typeof customModel !== "string" || customModel.length > 256 || customModel.trim() !== customModel) return;
-		if (typeof hexModel !== "string" || hexModel.length > 256 || hexModel.trim() !== hexModel) return;
-		return { engine, language, customBaseUrl, customModel, groqModel, hexModel };
+		if (engine === "hex" && (typeof hexModel !== "string" || hexModel.length > 256 || hexModel.trim() !== hexModel)) return;
+		return { engine, language, customBaseUrl, customModel, groqModel, hexModel: typeof hexModel === "string" ? hexModel : "" };
 	} catch { return; }
 }
 
@@ -41,8 +41,6 @@ function stillCurrent(config: Config): boolean {
 		&& (config.engine !== "custom" || (config.customBaseUrl === current.customBaseUrl && config.customModel === current.customModel))
 		&& (config.engine !== "hex" || config.hexModel === current.hexModel);
 }
-
-
 
 /** OpenAI documents distinct quota, spend, and rate-limit failures under
  * HTTP 429. Classify only known structured codes/types; never display the

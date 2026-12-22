@@ -368,7 +368,8 @@ export function sanitizeDictationSettings(raw: Record<string, unknown>): Dictati
 	if (isDictationLanguage(raw.language)) result.language = raw.language;
 	if (typeof raw.customBaseUrl === "string" && raw.customBaseUrl.length <= 2048) result.customBaseUrl = normalizeBaseUrl(raw.customBaseUrl);
 	if (typeof raw.customModel === "string" && raw.customModel.length <= 256) result.customModel = raw.customModel.trim();
-	if (typeof raw.hexModel === "string" && raw.hexModel.length <= 256) result.hexModel = raw.hexModel.trim();
+	const hexModel = typeof raw.hexModel === "string" ? raw.hexModel.trim() : "";
+	if (hexModel && hexModel.length <= 256) result.hexModel = hexModel;
 	if (isGroqDictationModel(raw.groqModel)) result.groqModel = raw.groqModel;
 	return result;
 }

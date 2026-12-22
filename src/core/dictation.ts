@@ -12,10 +12,10 @@ export function isDictationEngineId(value: unknown): value is DictationEngineId 
 }
 export const GROQ_DICTATION_MODELS = ["whisper-large-v3-turbo", "whisper-large-v3"] as const;
 export type GroqDictationModel = (typeof GROQ_DICTATION_MODELS)[number];
-export const DEFAULT_HEX_DICTATION_MODEL = "parakeet_unified_en";
 export function isGroqDictationModel(value: unknown): value is GroqDictationModel {
 	return GROQ_DICTATION_MODELS.some(model => model === value);
 }
+export const DEFAULT_HEX_DICTATION_MODEL = "parakeet_unified_en";
 export const DICTATION_SAMPLE_RATE = 16000;
 /** Batch engines buffer at most ten minutes of mono s16le audio. */
 export const DICTATION_MAX_PCM_BYTES = 10 * 60 * DICTATION_SAMPLE_RATE * 2;
