@@ -8,7 +8,7 @@ import type { LhMessage } from "../src/core/native-messages.ts";
 import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
 
 test("the native Practice dock waits for the saved thinking event before folding", async () => {
-	const statement = "~~~js\nconst ticks = 7;\n~~~\n\n<!-- lh:task -->\n\nReport `ticks`. Why did it change?";
+	const statement = "~~~js\nconst ticks = 7;\n~~~\n\n<!-- lh:task -->\n\n1. Evaluate **`ticks * 3`**.\n2. What changes if you add one?";
 	const messages: LhMessage[] = [
 		{ ...fauxAssistantMessage(""), id: "pose", content: [{ type: "toolCall", id: "p", name: "problem", arguments: { statement, mode: "recall", modelSolution: "fixture" } }], stopReason: "toolUse" },
 		{ id: "ack", role: "toolResult", toolCallId: "p", toolName: "problem", content: [{ type: "text", text: "Problem posed." }], details: null, isError: false, timestamp: 2 },
@@ -50,7 +50,7 @@ test("the native Practice dock waits for the saved thinking event before folding
 		});
 		const dock = view.document.querySelector('[data-testid="practice-dock"]')!;
 		const field = dock.querySelector<HTMLElement>("[data-file-path-input]")!, send = dock.querySelector<HTMLButtonElement>('[data-testid="practice-send"]')!;
-		const assertFull = () => { assert.match(dock.textContent!, /Why did it change/); assert.doesNotMatch(dock.textContent!, /Show full problem/); };
+		const assertFull = () => { assert.match(dock.textContent!, /What changes if you add one/); assert.doesNotMatch(dock.textContent!, /Show full problem/); };
 		assertFull();
 		await act(async () => { field.textContent = "First estimate"; field.dispatchEvent(new window.Event("input", { bubbles: true })); });
 		await act(async () => send.click());
@@ -63,8 +63,14 @@ test("the native Practice dock waits for the saved thinking event before folding
 		await act(async () => settle(Response.json({ ok: true })));
 		assert.match(dock.textContent!, /Show full problem/);
 		assert.match(dock.textContent!, /const ticks = 7/);
-		assert.doesNotMatch(dock.textContent!, /Why did it change/);
-		assert.match(view.document.querySelector('[data-testid="problem-card"]')!.textContent!, /Why did it change/);
+		assert.doesNotMatch(dock.textContent!, /What changes if you add one/);
+		assert.match(view.document.querySelector('[data-testid="problem-card"]')!.textContent!, /What changes if you add one/);
+		const toggle = [...dock.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === "Show full problem")!;
+		await act(async () => toggle.click());
+		assert.match(dock.textContent!, /What changes if you add one/);
+		assert.doesNotMatch(dock.textContent!, /lh:task/);
+		await act(async () => toggle.click());
+		assert.doesNotMatch(dock.textContent!, /What changes if you add one/);
 	} finally {
 		await view?.close();
 		for (const [k, desc] of saved) if (desc) Object.defineProperty(globalThis, k, desc); else Reflect.deleteProperty(globalThis, k);

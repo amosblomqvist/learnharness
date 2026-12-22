@@ -299,9 +299,9 @@ describe("persistent practice nudges", () => {
 		const prompt = normalizeWhitespace(composeInstructions("practice"));
 		assert.match(prompt, /Separate material the learner will need to consult from the question itself/);
 		assert.ok(prompt.includes("<!-- lh:task -->"));
-		assert.match(prompt, /related questions can be separate sentences/);
-		assert.match(prompt, /Inline code may name a variable or repeat an expression already visible/);
-		assert.match(prompt, /removing the request would lose a condition/);
+		assert.match(prompt, /ask several questions, use a list or multiple paragraphs/);
+		assert.match(prompt, /name new expressions to evaluate/);
+		assert.match(prompt, /a split would remove something needed on a retry/);
 		assert.match(prompt, /ask only for the next missing step and wait/);
 		assert.match(prompt, /Ask for the final synthesis only if it is still missing/);
 	});

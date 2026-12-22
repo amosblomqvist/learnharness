@@ -12,84 +12,83 @@ describe("native retry problem boundary", () => {
 			const source = join(prefix, marker, "Bestimme den Druck.").replaceAll("\n", nl) + nl;
 			assert.deepEqual(practiceRetryStatement(source), {
 				context: (prefix + "\n\n").replaceAll("\n", nl),
-				full: join(prefix, "Bestimme den Druck.").replaceAll("\n", nl) + nl,
+				full: source,
 			});
 		}
 	});
 
-	it("folds a marked prose paragraph with inline references, including related questions and soft wraps", () => {
-		const prefix = join("Report volumes in mL, rounded to one place.", "~~~js\nconst initial = 14;\nconst total = initial + 3;\n~~~", "| Container | Target |\n|---|---|\n| A | 17 |");
-		for (const newline of ["\n", "\r\n"]) {
-			for (const request of ["Find `total`. Why does `initial + 3` give that result?", "Find `total`.\nWhy does `initial + 3` give that result?"]) {
-				const full = join(prefix, marker, request).replaceAll("\n", newline);
-				assert.deepEqual(practiceRetryStatement(full), {
-					full: join(prefix, request).replaceAll("\n", newline),
-					context: (prefix + "\n\n").replaceAll("\n", newline),
-				});
-			}
+	it("trusts the marked questions rather than matching expressions to the givens", () => {
+		const prefix = "Let `ticks = 7` and `step = 3`. Use integer arithmetic.";
+		for (const task of [
+			"Evaluate `ticks % step` and `ticks + 2 * step`. Explain your result.",
+			"1. Evaluate **`ticks % step`**.\n2. Compare your result with $2s$.",
+			"Which expression changes?  \nWhy?\n\nExplain your reasoning.",
+			"Find the result of `ticks\n% step`. Then [check the rule](/rule).",
+			"丸め方を**説明（例つき）。**で示して。", "~~Estimate.~~ Instead, calculate the result.",
+			"What result does this expression produce?\n\n~~~js\nticks % step\n~~~",
+		]) {
+			const full = join(prefix, marker, task);
+			assert.deepEqual(practiceRetryStatement(full), { full, context: prefix + "\n\n" }, task);
 		}
 	});
 
-	it("keeps new code, hidden reference metadata and explicitly structured tasks visible", () => {
-		const prefix = join("The `jobs` queue ends at noon.", "[target]: https://example.net/newValue", "[^1]: Unused: extra.");
-		for (const request of ["Calculate `job`.", "Calculate `newValue`.", "Calculate `extra`.",
-			"Apply `jobs = 5`.", "Use `jobs` and [the target][target].", "Use `jobs` and consult the note.[^1]",
-			"Use `jobs` and $z$.", "Use **`jobs`**.", "First line  \nsecond line.", "Use `jo\nbs`.",
-			"Use `jobs`.\n\nKeep the other condition."]) {
-			const full = join(prefix, marker, request);
-			assert.deepEqual(practiceRetryStatement(full), { full, context: null }, request);
-		}
-		const legacy = join(prefix, "Calculate `jobs`.");
-		assert.deepEqual(practiceRetryStatement(legacy), { full: legacy, context: null });
-	});
-
-	it("does not mistake part of a number, operator, expression or diagram for a visible reference", () => {
-		for (const [prefix, request] of [
-			["The ratio is `3.14`.", "Round to `3` places."],
-			["~~~js\nreturn left <= right;\n~~~", "Use `<` to compare the values."],
-			["~~~js\nreturn left === right;\n~~~", "What changes if you use `==` instead?"],
-			["~~~js\nif (x < 3.14) use(x);\n~~~", "Explain `x < 3`."],
-			["~~~js\nreturn x < limit.id;\n~~~", "Evaluate `x < limit`."],
-			["~~~mermaid\nflowchart LR\ninternalKey[Human label]\n~~~", "Report `internalKey`."],
-		] as const) {
-			const full = join(prefix, marker, request);
-			assert.deepEqual(practiceRetryStatement(full), { full, context: null }, request);
+	it("accepts a standalone marker without demanding blank lines, exact horizontal spaces, or column one", () => {
+		for (const nl of ["\n", "\r\n"]) for (const token of [marker, "   " + marker + "\t", "<!--lh:task-->", "<!--\tlh:task  -->"]) {
+			const prefix = `# Scale: 2 mV per division${nl}`;
+			const full = `${prefix}${token}${nl}- Read the first value.${nl}- Explain the difference.`;
+			assert.deepEqual(practiceRetryStatement(full), { full, context: prefix }, full);
+			assert.doesNotMatch(practiceStatementExcerpt(full), /lh:task/);
 		}
 	});
 
-	it("leaves all legacy, literal, incomplete or ambiguous statements intact", () => {
-		const examples = [
-			join("In °C.", "Give the answer to two decimals."),
-			join("Facts.", marker, marker, "Explain."),
-			join(marker, "Explain."), join("# Heading", marker, "Explain."),
-			join("[ref]: /help", marker, "Explain."),
-			join("Facts.", marker), join("Facts.", marker, "Explain.", "Footnote."),
-			join("Facts.", marker, "First line  \nsecond line."),
-			join("Facts.", marker, "Bestimme $I$."),
-			join("Facts.", marker, "- First task"),
-			"Facts.\n" + marker + "\n\nExplain.", "Facts.\n\n" + marker + "\nExplain.",
-			join("Facts.", "> " + marker, "Explain."),
-			join("Facts.", "~~~text\n" + marker + "\n~~~", "Explain."),
-			join("Facts.", "$$\nx\n\n" + marker + "\n\ny\n$$"),
-			join("Use this formula.", "\\[\nx\n\n" + marker + "\n\ny\\]"),
-			join("Facts.", "<div>\nOpen", marker, "Which value?"),
-		];
-		for (const full of examples) assert.deepEqual(practiceRetryStatement(full), { full, context: null }, full);
-	});
-
-	it("only folds plain GFM requests when the prefix can stand alone", () => {
+	it("distinguishes author metadata from literal, nested, or ambiguous comments", () => {
+		for (const prefix of [
+			"Print `" + marker + "` unchanged.", "~~~html\n" + marker + "\n~~~", "$$\nx\n" + marker + "\ny\n$$",
+			"[A](https://example.org) with H<sub>2</sub>O.", "A distance.<br/>", "<p>Temperature: <b>20 °C</b>.</p>", "A distance.\n\n<!-- editorial note -->",
+			"<details>\n\n" + marker + "\n\nLab notes.\n\n</details>\n\nRead the scales.",
+			"Literal in legacy math:\n\n\\[\nx\n\n" + marker + "\n\ny\\]",
+		]) {
+			const full = join(prefix, marker, "Describe the notation.");
+			assert.deepEqual(practiceRetryStatement(full), { full, context: prefix + "\n\n" }, full);
+		}
 		for (const full of [
-			join("Given a measurement.", "[^1]: Round to two places.", marker, "Calculate it.[^1]"),
-			join("[^1]: Normalized at 15 °C.", marker, "Calculate it."),
-			join("Given a measurement.", marker, "Explain ~~this~~ result."),
-			join("Given a measurement.", marker, "Use example.org or www.example.org."),
-			join("丸めは指定どおりに。", marker, "報告は~~旧規則（2桁）。~~新規則（4桁）で。"),
-			join("Given a measurement.", marker, "**条件（4桁）。**で答えて。"),
+			join("In °C.", "Give the answer to two decimals."), join("Facts.", marker, marker, "Explain."),
+			join(marker, "Explain."), join("#", marker, "Explain."), join("[ref]: /help", marker, "Explain."),
+			join("Facts.", marker), join("Facts.", marker, "<!-- unused -->"), join("Facts.", marker, "[ref]: /help"),
+			join("Facts.", "> " + marker, "Explain."), join("Facts.", "- " + marker, "Explain."),
+			join("Facts.", "    " + marker, "Explain."), join("Facts.", "~~~text\n" + marker + "\n~~~", "Explain."),
+			join("Facts.", "$$\nx\n\n" + marker + "\n\ny\n$$"), join("Facts.", "\\[\nx\n\n" + marker + "\n\ny\\]"),
+			join("Facts.", marker + " not on its own line", "Explain."), join("<details open>\nFacts.", marker, "Explain.</details>"),
+			join("Facts.", "<div>\nOpen", marker, "Which value?"),
+			join("<template>Only hidden content.</template>", marker, "Explain."),
 		]) assert.deepEqual(practiceRetryStatement(full), { full, context: null }, full);
+	});
 
-		assert.equal(practiceRetryStatement(join("温度は15度。", marker, "測定値を計算して。")).context, "温度は15度。\n\n");
-		const prefix = join("Given a measurement.[^1]", "[^1]: Round to two places.");
-		assert.equal(practiceRetryStatement(join(prefix, marker, "Calculate it.")).context, prefix + "\n\n");
+	it("folds self-contained references but never drops a definition or a visible footnote", () => {
+		for (const [prefix, task] of [
+			["Given [scale][s] and a tolerance.[^1]\n\n[s]: /scale\n\n[^1]: Round to two places.", "Compute using [scale][s].[^1]"],
+			["Measured: 12 mL.\n\n[s]: /survey", "Read [the survey][s]."],
+			["[^p]\n\n[^p]: Assumed slope: 2.", "Compute the result."],
+		] as const) {
+			const full = join(prefix, marker, task);
+			assert.deepEqual(practiceRetryStatement(full), { full, context: prefix + "\n\n" }, full);
+		}
+		for (const [prefix, task] of [
+			["Given [scale][s].", "Compute it.\n\n[s]: /scale"],
+			["Given ![scale][s].", "Compute it.\n\n[s]: /scale.png"],
+			["Given a tolerance.[^1]", "Compute it.\n\n[^1]: Round to two places."],
+			["Measured: 12 mL.\n\n[^1]: Round to two places.", "Compute it.[^1]"],
+			["Given a tolerance.[^a]\n\n[^a]: See [^b].", "Compute it.\n\n[^b]: Round to two places."],
+		] as const) {
+			const full = join(prefix, marker, task);
+			assert.deepEqual(practiceRetryStatement(full), { full, context: null }, full);
+		}
+	});
+
+	it("keeps recovered layout even when the complete document supplied the evidence for it", () => {
+		const prefix = String.raw`Read the example.\n- Retain the units.`;
+		const full = join(prefix, marker, String.raw`What is the result?\nExplain.`);
+		assert.deepEqual(practiceRetryStatement(full), { full, context: "Read the example.\n- Retain the units.\n\n" });
 	});
 
 	it("removes comment tokens from the plain excerpt, not adjacent text, literal examples or original math", () => {

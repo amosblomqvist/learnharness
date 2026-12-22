@@ -1,24 +1,19 @@
+import { raw } from "hast-util-raw";
+import { sanitize } from "hast-util-sanitize";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { mathFromMarkdown } from "mdast-util-math";
+import { toHast } from "mdast-util-to-hast";
 import { cjkFriendlyExtension } from "micromark-extension-cjk-friendly";
 import { gfmStrikethroughCjkFriendly } from "micromark-extension-cjk-friendly-gfm-strikethrough";
 import { gfm } from "micromark-extension-gfm";
 import { math } from "micromark-extension-math";
-import type { RootContent } from "mdast";
+import type { Nodes as HtmlNode } from "hast";
+import type { FootnoteDefinition, Root, RootContent } from "mdast";
 import { repairMathForDisplay, transformMathDelimiters } from "@/src/core";
 
-const marker = "<!-- lh:task -->";
-const blankLine = /^[ \t]*(?:\r?\n[ \t]*){2,}$/;
-
-function hasMaterial(node: RootContent): boolean {
-	if (node.type === "text" || node.type === "code" || node.type === "inlineCode"
-		|| node.type === "math" || node.type === "inlineMath") return !!node.value.trim();
-	if (node.type === "image" || node.type === "imageReference") return true;
-	if (node.type === "heading" || node.type === "definition" || node.type === "html"
-		|| node.type === "footnoteDefinition") return false;
-	return "children" in node && node.children.some(hasMaterial);
-}
+const markers = /<!--[ \t]*lh:task[ \t]*-->/g;
+const forDisplay = (statement: string) => transformMathDelimiters(repairMathForDisplay(statement));
 
 function parse(source: string) {
 	return fromMarkdown(source, {
@@ -28,18 +23,26 @@ function parse(source: string) {
 	});
 }
 
-const forDisplay = (statement: string) => transformMathDelimiters(repairMathForDisplay(statement));
-
-/** The slim first-attempt bar is plain text, unlike the Markdown body. Don't
- * print invisible author metadata even when an ambiguous boundary won't fold. */
-export function practiceStatementExcerpt(statement: string) {
-	if (!statement.includes(marker)) return statement;
-	// Repair can shift offsets and even create an extra marker inside math or
-	// encoded code. Tag only original occurrences, solely for the display parse.
+// Display repair can shift offsets and turn a marker into literal code or math.
+// A temporary ID ties each parsed comment back to its own original source span.
+function tagMarkers(statement: string) {
 	let tag = "lhExcerpt";
 	while (statement.includes(tag)) tag += "x";
-	const tagged = statement.replaceAll(marker, (_, offset: number) => `<!-- ${tag}${offset} -->`);
-	const display = forDisplay(tagged);
+	const originals = new Map<number, string>();
+	const source = statement.replace(markers, (original, offset: number) => {
+		originals.set(offset, original);
+		return `<!-- ${tag}${offset} -->`;
+	});
+	const restore = (text: string) => text.replace(new RegExp(`<!-- ${tag}(\\d+) -->`, "g"), (match, offset) => originals.get(Number(offset)) ?? match);
+	return { tag, source, restore };
+}
+
+/** A slim first-attempt bar is plain text. Remove real comment tokens, not
+ * adjacent text, HTML attributes, or examples that show the marker literally. */
+export function practiceStatementExcerpt(statement: string) {
+	if (!statement.includes("lh:task")) return statement;
+	const { tag, source } = tagMarkers(statement);
+	const display = forDisplay(source);
 	const token = new RegExp(`[ \\t]*<!-- ${tag}(\\d+) -->`, "y");
 	const hidden = new Set<number>();
 	function visit(node: RootContent) {
@@ -47,71 +50,110 @@ export function practiceStatementExcerpt(statement: string) {
 		if (node.type !== "html") return;
 		const start = node.position?.start.offset, end = node.position?.end.offset;
 		if (start == null || end == null) return;
-		// An HTML block may contain adjacent comments and trailing prose. Only
-		// remove leading comment tokens, never the block, attributes or text.
 		token.lastIndex = start;
 		let match;
 		while ((match = token.exec(display)) && token.lastIndex <= end) hidden.add(Number(match[1]));
 	}
 	parse(display).children.forEach(visit);
-	return statement.replaceAll(marker, (original, offset: number) => hidden.has(offset) ? "" : original);
+	return statement.replace(markers, (original, offset: number) => hidden.has(offset) ? "" : original);
 }
 
-function containsRawHtml(node: RootContent): boolean {
-	return node.type === "html" || ("children" in node && node.children.some(containsRawHtml));
+function hasMaterial(node: RootContent): boolean {
+	if (node.type === "text" || node.type === "code" || node.type === "inlineCode"
+		|| node.type === "math" || node.type === "inlineMath") return !!node.value.trim();
+	if (node.type === "image" || node.type === "imageReference") return true;
+	if (node.type === "footnoteDefinition") return false;
+	return "children" in node && node.children.some(hasMaterial);
 }
 
-// An inline name can point back to a visible label or code. Expressions
-// need an exact, delimited occurrence in code: "x < 3" is not "x < 3.14".
-// Bare numbers or operators can introduce a precision or a changed operation.
-const identifier = /^[$_\p{ID_Start}][$\p{ID_Continue}]*$/u;
-const words = /[$\p{ID_Continue}]+/gu;
+function hasHtml(node: RootContent): boolean {
+	return node.type === "html" || ("children" in node && node.children.some(hasHtml));
+}
 
-function showsReference(node: RootContent, ref: string): boolean {
-	if (node.type === "footnoteDefinition" || (node.type === "code" && node.lang === "mermaid")) return false;
-	if (node.type === "text" || node.type === "inlineCode" || node.type === "code") {
-		if (identifier.test(ref)) return node.value.match(words)?.includes(ref) ?? false;
-		if (node.type === "text" || !ref.match(words)?.some(word => identifier.test(word))) return false;
-		for (let i = node.value.indexOf(ref); i >= 0; i = node.value.indexOf(ref, i + 1)) {
-			const left = node.value[i - 1], right = node.value[i + ref.length];
-			if ((!left || /[\s=,;([{]/.test(left)) && (!right || /[\s,;)\]}]/.test(right))) return true;
+function htmlTree(children: RootContent[]) {
+	return raw(toHast({ type: "root", children }, { allowDangerousHtml: true }));
+}
+
+function hasVisibleHtml(node: HtmlNode): boolean {
+	if (node.type === "text") return !!node.value.trim();
+	if (node.type === "element" && node.tagName === "img") return true;
+	return "children" in node && node.children.some(hasVisibleHtml);
+}
+
+// GFM definitions are document-scoped: a cut can invalidate a retained link
+// or make a visible footnote disappear, including one reached via another note.
+function keepsReferences(before: RootContent[], after: RootContent[]): boolean {
+	const notes = new Map<string, FootnoteDefinition>();
+	const linksBefore = new Set<string>(), notesBefore = new Set<string>();
+	function collect(node: RootContent, retained: boolean) {
+		if (node.type === "definition" && retained) linksBefore.add(node.identifier);
+		if (node.type === "footnoteDefinition") {
+			if (!notes.has(node.identifier)) notes.set(node.identifier, node);
+			if (retained) notesBefore.add(node.identifier);
 		}
-		return false;
+		if ("children" in node) node.children.forEach(child => collect(child, retained));
 	}
-	return "children" in node && node.children.some(child => showsReference(child, ref));
+	before.forEach(n => collect(n, true)); after.forEach(n => collect(n, false));
+	function used(nodes: RootContent[]) {
+		const links = new Set<string>(), footnotes = new Set<string>();
+		function visit(n: RootContent) {
+			if (n.type === "footnoteDefinition") return; // Visible only if referenced.
+			if (n.type === "linkReference" || n.type === "imageReference") links.add(n.identifier);
+			if (n.type === "footnoteReference" && !footnotes.has(n.identifier)) {
+				footnotes.add(n.identifier); notes.get(n.identifier)?.children.forEach(visit);
+			}
+			if ("children" in n) n.children.forEach(visit);
+		}
+		nodes.forEach(visit);
+		return { links, footnotes };
+	}
+	const retained = used(before);
+	if ([...retained.links].some(id => !linksBefore.has(id)) || [...retained.footnotes].some(id => !notesBefore.has(id))) return false;
+	return ![...used(after).footnotes].some(id => notesBefore.has(id) && !retained.footnotes.has(id));
 }
 
-/** Only an author's explicit boundary may hide anything. No guessing from prose,
- * Markdown layout, tutor replies, the rubric or the learner's answer. */
-function boundary(source: string): { start: number; end: number } | null {
-	const offset = source.indexOf(marker);
-	if (offset < 0 || offset !== source.lastIndexOf(marker)) return null;
-	const { children } = parse(source);
-	const i = children.length - 2;
-	const node = children[i], task = children[i + 1], material = children.slice(0, i);
-	if (i < 1 || node?.type !== "html" || node.value !== marker || node.position?.start.column !== 1
-		|| task?.type !== "paragraph" || !task.position || task.position.start.column !== 1
-		|| !material.some(hasMaterial) || material.some(containsRawHtml)) return null;
-	if (!task.children.some(c => c.type === "text" && c.value.trim())
-		|| !task.children.every(c => c.type === "text" || (c.type === "inlineCode" && !!c.value.trim()
-			&& c.position?.start.line === c.position?.end.line && material.some(n => showsReference(n, c.value))))) return null;
-	const before = children[i - 1]!.position?.end.offset, after = task.position.start.offset;
-	const end = offset + marker.length;
-	if (node.position.start.offset !== offset || node.position.end.offset !== end || before == null || after == null
-		|| !blankLine.test(source.slice(before, offset)) || !blankLine.test(source.slice(end, after))) return null;
-	return { start: offset, end: after };
+function boundary(tree: Root, tag: string) {
+	const token = new RegExp(`^[ \\t]*<!-- (${tag}(\\d+)) -->[ \\t]*$`);
+	const candidates = tree.children.flatMap((node, i) => {
+		const match = node.type === "html" && token.exec(node.value);
+		const start = node.position?.start.offset;
+		return match && start != null ? [{ i, id: match[1]!, offset: Number(match[2]), start }] : [];
+	});
+	if (!candidates.length) return null;
+	const candidateIndices = new Set(candidates.map(c => c.i));
+	// CommonMark can end an HTML block at a blank line even when an actual
+	// element stays open. Accept balanced markup; never split inside an element.
+	const withHtml = tree.children.some((n, i) => !candidateIndices.has(i) && hasHtml(n));
+	const html = withHtml ? htmlTree(tree.children) : null;
+	const rootComments = html?.type === "root" ? new Set(html.children.flatMap(n => n.type === "comment" ? [n.value.trim()] : [])) : null;
+	const actual = rootComments ? candidates.filter(c => rootComments.has(c.id)) : candidates;
+	if (actual.length !== 1) return null;
+	const cut = actual[0]!;
+	const before = tree.children.slice(0, cut.i), after = tree.children.slice(cut.i + 1);
+	const visible = (nodes: RootContent[]) => !nodes.some(hasHtml) && nodes.some(hasMaterial)
+		|| (nodes.length > 0 && hasVisibleHtml(sanitize(htmlTree(nodes))));
+	return visible(before) && visible(after) && keepsReferences(before, after) ? cut : null;
 }
 
-/** The saved string stays intact. The optional prefix includes *all* original
- * learner material, including paragraphs, lists, units and narrative captions. */
+/** Only an explicit author boundary can fold the dock. Its suffix is the task,
+ * regardless of how its questions are worded or formatted. Full Markdown (also
+ * used by the transcript) is never reconstructed from the two halves. */
 export function practiceRetryStatement(statement: string): { full: string; context: string | null } {
-	const fallback = { full: statement, context: null };
-	if (!statement.includes(marker)) return fallback;
-	const raw = boundary(statement);
-	if (!raw) return fallback;
-	// The renderer also recovers legacy Markdown/math. Never fold something
-	// that is structural in the raw text but literal in the displayed text.
-	const rendered = forDisplay(statement);
-	if (rendered !== statement && !boundary(rendered)) return fallback;
-	return { full: statement.slice(0, raw.start) + statement.slice(raw.end), context: statement.slice(0, raw.start) };
+	const result = { full: statement, context: null as string | null };
+	if (!statement.includes("lh:task")) return result;
+	const { tag, source, restore } = tagMarkers(statement);
+	const display = forDisplay(source);
+	const cut = boundary(parse(display), tag);
+	if (!cut) return result;
+	// If recovery changed the Markdown, it cannot turn originally literal text
+	// into metadata. Other original literals need not invalidate the real cut.
+	if (source !== display && !parse(source).children.some(n => n.type === "html" && n.value.trim() === `<!-- ${cut.id} -->`)) return result;
+	const start = Math.max(statement.lastIndexOf("\n", cut.offset - 1), statement.lastIndexOf("\r", cut.offset - 1)) + 1;
+	const context = statement.slice(0, start);
+	if (source === display) return { full: statement, context };
+	// Layout recovery can depend on evidence on both sides. If the prefix
+	// would render differently alone, retain its already-recovered display.
+	const renderedContext = restore(display.slice(0, cut.start));
+	if (forDisplay(context) === renderedContext) return { full: statement, context };
+	return forDisplay(renderedContext) === renderedContext ? { full: statement, context: renderedContext } : result;
 }
