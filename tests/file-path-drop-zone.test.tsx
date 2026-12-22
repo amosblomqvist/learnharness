@@ -48,7 +48,11 @@ async function fixture({ desktop = true, claimed = true, onContentRoot }: {
 	for (const [name, next] of Object.entries({
 		React, window: win, document: doc, Node: win.Node, HTMLElement: win.HTMLElement, Element: win.Element,
 		Event: win.Event, CustomEvent: win.CustomEvent, IS_REACT_ACT_ENVIRONMENT: true,
-		fetch: () => { uploads++; throw new Error("No network expected for file drops"); },
+		fetch: async (url: string) => {
+			uploads++;
+			if (desktop) throw new Error("No network expected for file drops");
+			return Response.json({ path: `/data/uploads/${uploads}/${new URL(url, "http://x").searchParams.get("name")}` });
+		},
 	})) {
 		previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
 		Object.defineProperty(globalThis, name, { configurable: true, writable: true, value: next });
@@ -112,6 +116,7 @@ async function fixture({ desktop = true, claimed = true, onContentRoot }: {
 			restorePathSelection(editor, { anchor: offset, focus: offset });
 			doc.dispatchEvent(new win.Event("selectionchange"));
 		},
+		get uploads() { return uploads; },
 		assertPathOnly() { assert.equal(byteReads, 0); assert.equal(uploads, 0); assert.equal(submits, 0); assert.equal(keys, 0); },
 	};
 }
@@ -153,24 +158,33 @@ test("unfocused drop uses the dictation target registry, not the last focused ed
 	f.assertPathOnly();
 });
 
-test("browser drop prevents navigation, explains desktop-only local paths and never infers File.name", async () => {
+test("browser drop prevents navigation, uploads files and inserts server paths at the drop-time editor", async () => {
 	const f = await fixture({ desktop: false });
-	const transfer = f.transfer([f.file("/not/a/backing/path.pdf")]);
+	f.focusEditor(4);
+	const transfer = f.transfer([f.file("notes.pdf"), f.file("folder")], [1]);
 	const enter = await f.event("dragenter", transfer);
 	assert.equal(enter.defaultPrevented, true);
-	assert.match(f.doc.querySelector('[data-testid="file-path-drop-indicator"]')!.textContent!, /desktop app/);
-	const over = await f.event("dragover", transfer);
-	assert.equal(over.defaultPrevented, true);
+	assert.match(f.doc.querySelector('[data-testid="file-path-drop-indicator"]')!.textContent!, /Drop to upload files/);
+	assert.equal((await f.event("dragover", transfer)).defaultPrevented, true);
 	assert.equal(transfer.dropEffect, "copy");
-	const drop = await f.event("drop", transfer);
-	assert.equal(drop.defaultPrevented, true);
-	assert.match(f.status, /Local file paths can only be attached in the desktop app/);
-	assert.match(f.status, /paste a full path instead/);
-	assert.equal(f.doc.querySelector('[data-testid="file-path-drop-indicator"]'), null);
-	assert.equal(f.value, "readthis");
+	assert.equal((await f.event("drop", transfer)).defaultPrevented, true);
+	assert.equal(f.uploads, 1, "a folder is never uploaded");
+	assert.equal(f.value, "read `/data/uploads/1/notes.pdf` this");
+	assert.match(f.status, /Folders can't be uploaded/);
 	assert.deepEqual(f.appends, []);
 	assert.deepEqual(f.resolved, []);
-	f.assertPathOnly();
+	assert.equal(f.doc.querySelector('[data-testid="file-path-drop-indicator"]'), null);
+});
+
+test("browser drop without a focused editor uses the primary input; without any chat it says so", async () => {
+	const f = await fixture({ desktop: false });
+	await f.event("drop", f.transfer([f.file("notes.pdf")]));
+	assert.deepEqual(f.appends, ["`/data/uploads/1/notes.pdf`"]);
+	assert.equal(f.status, "");
+	await cleanup!();
+	const idle = await fixture({ desktop: false, claimed: false });
+	await idle.event("drop", idle.transfer([idle.file("notes.pdf")]));
+	assert.match(idle.status, /Open a chat to attach files/);
 });
 
 test("mixed files and directories retain one original path each in drop order; invalid paths are skipped", async () => {
@@ -238,7 +252,7 @@ test("non-file drags stay native; sidebar file drops prevent navigation without 
 
 test("nested enter/leave depth keeps the drop overlay until the zone is left; notice is dismissible", async () => {
 	const f = await fixture({ desktop: false });
-	const transfer = f.transfer([f.file("notes.pdf")]);
+	const transfer = f.transfer([f.file("folder")], [0]);
 	await f.event("dragenter", transfer);
 	await f.event("dragenter", transfer);
 	await f.event("dragleave", transfer);

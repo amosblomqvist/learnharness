@@ -39,11 +39,14 @@ async function fixture({ desktop = true } = {}) {
 	let folderResult: string | null | Error = null;
 	let byteReads = 0;
 	let sends = 0;
+	const uploads: { url: string; body: unknown }[] = [];
+	let reply: () => Response | Promise<Response> = () => Response.json({ path: `/data/uploads/${uploads.length}/file.pdf` });
 	let value = "readthis";
 	const previous = new Map<string, PropertyDescriptor | undefined>();
 	for (const [name, next] of Object.entries({
 		React, window: win, document: doc, Node: win.Node, HTMLElement: win.HTMLElement, Element: win.Element,
 		Event: win.Event, CustomEvent: win.CustomEvent, IS_REACT_ACT_ENVIRONMENT: true, innerWidth: 1000, innerHeight: 800,
+		fetch: async (url: string, init: RequestInit) => { uploads.push({ url, body: init.body }); return reply(); },
 	})) {
 		previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
 		Object.defineProperty(globalThis, name, { configurable: true, writable: true, value: next });
@@ -82,6 +85,8 @@ async function fixture({ desktop = true } = {}) {
 		get pickerClicks() { return pickerClicks; },
 		get folderCalls() { return folderCalls; },
 		get sends() { return sends; },
+		uploads,
+		setReply(next: typeof reply) { reply = next; },
 		setFolderResult(result: typeof folderResult) { folderResult = result; },
 		async choice(label: string) {
 			await act(async () => { Array.from(doc.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find((button) => button.textContent === label)!.click(); });
@@ -174,9 +179,9 @@ describe("composer attach button", () => {
 		assert.deepEqual(result, { paths: ["/notes/a.pdf"], skipped: 2 });
 	});
 
-	it("server render is the browser case: a disabled-looking paperclip between the input and Send", () => {
+	it("server render is the browser case: an upload paperclip without a choice menu, between the input and Send", () => {
 		const html = renderToStaticMarkup(<Composer busy={false} value="" onChange={() => {}} onSend={() => {}} onStop={() => {}} canSend={false} />);
-		assert.match(html, /aria-label="Attach files"[^>]*aria-disabled="true"|aria-disabled="true"[^>]*aria-label="Attach files"/);
+		assert.doesNotMatch(html, /aria-label="Attach files"[^>]*aria-haspopup|aria-disabled="true"[^>]*aria-label="Attach files"/);
 		const editor = html.indexOf("data-file-path-input");
 		const attach = html.indexOf('data-testid="attach-files"');
 		const send = html.indexOf('aria-label="Send"');
@@ -287,12 +292,36 @@ describe("composer attach button", () => {
 		assert.equal(f.sends, 0);
 	});
 
-	it("browser: the button stays inert and the picker never opens", async () => {
+	it("browser: the button opens the picker directly, uploads each file and inserts the server paths at the caret", async () => {
 		const f = await fixture({ desktop: false });
+		f.caret(4);
+		await act(async () => { f.button.click(); });
+		assert.equal(f.pickerClicks, 1);
+		assert.equal(f.doc.querySelector('[role="menu"]'), null, "no Files/Folder choice without native folders");
+		const files = [f.file("week 3 & 4.pdf"), f.file("b.pdf")];
+		await f.pick(files);
+		assert.deepEqual(f.uploads.map((upload) => upload.url), ["/api/uploads?name=week%203%20%26%204.pdf", "/api/uploads?name=b.pdf"]);
+		assert.deepEqual(f.uploads.map((upload) => upload.body), files, "the File streams as the raw body");
+		assert.equal(f.value, "read `/data/uploads/1/file.pdf` `/data/uploads/2/file.pdf` this");
+		assert.equal(f.button.getAttribute("aria-disabled"), "false");
+		assert.equal(f.doc.querySelector('[role="status"]'), null);
+		assert.equal(f.sends, 0);
+	});
+
+	it("browser: a running upload shows progress and blocks a second pick; a failure is named and leaves the draft", async () => {
+		const f = await fixture({ desktop: false });
+		let finish!: (response: Response) => void;
+		f.setReply(() => new Promise<Response>((resolve) => { finish = resolve; }));
+		await f.pick([f.file("slides.pdf")]);
+		assert.match(f.doc.querySelector('[role="status"]')!.textContent!, /Uploading slides\.pdf/);
 		assert.equal(f.button.getAttribute("aria-disabled"), "true");
 		await act(async () => { f.button.click(); });
 		assert.equal(f.pickerClicks, 0);
-		await f.pick([f.file("a.pdf", "/a.pdf")]);
+		await act(async () => { finish(Response.json({ error: "Too big. Max 64 MiB per file." }, { status: 413 })); });
+		assert.equal(f.doc.querySelector('[role="status"]')!.textContent, "slides.pdf: Too big. Max 64 MiB per file.");
 		assert.equal(f.value, "readthis");
+		f.setReply(() => { throw new TypeError("offline"); });
+		await f.pick([f.file("again.pdf")]);
+		assert.equal(f.doc.querySelector('[role="status"]')!.textContent, "again.pdf: Could not reach the server.");
 	});
 });
