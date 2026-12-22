@@ -50,6 +50,7 @@
         src = lib.fileset.toSource {
           root = ./.;
           fileset = lib.fileset.unions [
+            ./config.ts
             ./package.json
             ./package-lock.json
             ./scripts/build-plugin-types.mjs
