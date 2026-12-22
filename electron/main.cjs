@@ -36,6 +36,7 @@ const { desktopAPIHeaders } = require("./desktop-api.cjs");
 const { repointDesktopEntries } = require("./desktop-entry.cjs");
 const { registerUIPreferences } = require("./ui-preferences.cjs");
 const { openWebSubscriptionBrowser } = require("./web-subscription-browser.cjs");
+const { readServer, saveServer, askForServer, reachServer } = require("./server-connection.cjs");
 const { randomBytes } = require("node:crypto");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
@@ -58,6 +59,10 @@ const PRODUCT_NAME = "LearnHarness";
 app.setName(PRODUCT_NAME);
 const AUTH_FILE = () => path.join(app.getPath("userData"), "auth.json");
 const DATA_DIR = () => path.join(app.getPath("userData"), "data");
+
+// A shared server chosen in the app menu, or null for this app's own server.
+// The development override always wins. See server-connection.cjs.
+const remoteServer = process.env.LH_DEV_URL ? null : readServer(app.getPath("userData"));
 
 // Resolve the saved palette before window creation; renderer reports keep
 // it current after live saves. This helper needs no compiled server bundle.
@@ -133,6 +138,10 @@ if (process.argv.includes("--browser-service")) {
 	if (process.env.LH_DEV_URL) {
 		app.setPath("userData", `${app.getPath("userData")}-dev`);
 	}
+
+	// Microphone and clipboard need a secure context. A shared server on a
+	// private network (VPN) may use plain http; trust exactly that origin.
+	if (remoteServer?.startsWith("http:")) app.commandLine.appendSwitch("unsafely-treat-insecure-origin-as-secure", remoteServer);
 
 	// The whole normal boot — lock included — lives in this else: a helper is
 	// a SECOND instance of this very binary on purpose (the running app owns
@@ -352,6 +361,7 @@ function createWindow(url, beforeLoad) {
 			sandbox: true,
 			nodeIntegration: false,
 			...(process.env.LH_DEV_URL ? { additionalArguments: ["--lh-web-subscriptions"] } : {}),
+			...(remoteServer ? { additionalArguments: ["--lh-web-subscriptions", "--lh-remote-server"] } : {}),
 			preload: path.join(__dirname, "preload.cjs"),
 		},
 		// Live-resize + first-paint flash (owner, 2026-09-17): during a resize
@@ -409,6 +419,14 @@ function createWindow(url, beforeLoad) {
 	attachContextMenu(win, { Menu });
 
 	beforeLoad?.(win);
+	if (remoteServer) {
+		// A reload or reopened window while the server is away: ask, then load again.
+		win.webContents.on("did-fail-load", (_event, code, _description, _target, isMainFrame) => {
+			if (!isMainFrame || code === -3) return; // -3: superseded navigation
+			win.show();
+			void connectRemote(win).then((ready) => { if (ready && !win.isDestroyed()) void win.loadURL(url); });
+		});
+	}
 	void win.loadURL(url);
 	// Zoom truth reaches the renderer for EVERY load (reload, nav): the
 	// renderer's --lh-zoom must never go stale. The fallback catcher below
@@ -634,6 +652,44 @@ function applyZoom(win, factor) {
 	win.webContents.send("lh:zoom", factor);
 }
 
+/** Every server change is a fresh boot in the other mode. */
+function relaunch() {
+	app.relaunch();
+	app.quit();
+}
+
+async function changeServer(parent) {
+	const changed = await askForServer({ BrowserWindow, profile: app.getPath("userData"), parent });
+	if (changed) relaunch();
+	return changed;
+}
+
+async function useLocalServer() {
+	const { response } = await dialog.showMessageBox({
+		type: "question", message: "Use this Mac's own server?",
+		detail: "The app restarts with the learning data stored on this Mac. Sessions on the shared server stay there and are not merged.",
+		buttons: ["Use Local Server", "Cancel"], defaultId: 1, cancelId: 1,
+	});
+	if (response !== 0) return;
+	saveServer(app.getPath("userData"), null);
+	relaunch();
+}
+
+/** True once the shared server answers; otherwise the app is quitting. */
+async function connectRemote(parent) {
+	const startup = new AbortController();
+	const cancel = () => startup.abort(new Error("Connection cancelled by application quit"));
+	app.once("before-quit", cancel);
+	try {
+		const outcome = await reachServer(remoteServer, { dialog, signal: startup.signal, parent, askServer: () => changeServer(parent) });
+		log(`shared server ${remoteServer}: ${outcome}`);
+		if (outcome === "quit" && !startup.signal.aborted) app.quit();
+		return outcome === "ready";
+	} finally {
+		app.removeListener("before-quit", cancel);
+	}
+}
+
 /** macOS needs an application menu with the Edit roles — without one,
  *  Cmd+C/V/A do nothing in the renderer. Everything else stays minimal. */
 function installMenu() {
@@ -644,6 +700,9 @@ function installMenu() {
 				{ role: "about" },
 				// Manual checks report their result in Settings → General.
 				{ label: "Check for Updates…", click: () => checkForUpdatesFromMenu() },
+				{ type: "separator" },
+				{ label: "Connect to Server…", click: () => void changeServer() },
+				...(remoteServer ? [{ label: "Use Local Server…", click: () => void useLocalServer() }] : []),
 				{ type: "separator" },
 				{ role: "hide" },
 				{ role: "hideOthers" },
@@ -716,8 +775,9 @@ async function main() {
 	// spawn, no packaging, full HMR. The rest of this shell still applies
 	// (guards, menu, single instance).
 	const devUrl = process.env.LH_DEV_URL;
-	const url = devUrl ?? `http://127.0.0.1:${await freePort()}`;
-	if (!devUrl) {
+	const externalUrl = devUrl ?? remoteServer;
+	const url = externalUrl ?? `http://127.0.0.1:${await freePort()}`;
+	if (!externalUrl) {
 		desktopAPISecret = randomBytes(32).toString("hex");
 		const ownedOrigin = new URL(url).origin;
 		// All URLs, not only /api: remove the header again on external redirects.
@@ -747,6 +807,9 @@ async function main() {
 		await startServer(new URL(url).port);
 		await waitUntilUp(url);
 		log(`server up: ${url}`);
+	} else if (remoteServer) {
+		installMenu(); // Paste must work in the address form before any window opens.
+		if (!await connectRemote()) return;
 	} else {
 		log(`dev mode: ${devUrl} — waiting for server`);
 		const { waitForDevServer } = require("./dev-server-readiness.cjs");
@@ -790,7 +853,7 @@ async function main() {
 	// The dev shell has no browser tabs. Only a one-use action on its own
 	// Next server may be resolved here; never accept an arbitrary external URL.
 	ipcMain.handle("lh:subscriptions:web-browser", async (event, action) => {
-		if (!devUrl || !trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, new URL(url).origin, BrowserWindow)) throw new Error("Untrusted development request.");
+		if (!externalUrl || !trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, new URL(url).origin, BrowserWindow)) throw new Error("Untrusted development request.");
 		await openWebSubscriptionBrowser(action, new URL(url).origin, { openExternal: (target) => shell.openExternal(target) });
 	});
 

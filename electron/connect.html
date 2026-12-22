@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'">
+<title>Connect to Server</title>
+<style>
+	:root { color-scheme: light dark; }
+	body { margin: 0; padding: 20px; font: 13px system-ui; background: Canvas; color: CanvasText; }
+	label { display: block; font-weight: 600; margin-bottom: 6px; }
+	input { box-sizing: border-box; width: 100%; padding: 7px 9px; font: inherit; }
+	p { margin: 8px 0 0; min-height: 34px; line-height: 17px; opacity: .75; }
+	p[data-error] { color: #d33; opacity: 1; }
+	div { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+	button { font: inherit; padding: 5px 14px; }
+</style>
+</head>
+<body>
+<form id="form">
+	<label for="address">Server address</label>
+	<input id="address" autocomplete="off" spellcheck="false" placeholder="http://192.168.1.20:3000" autofocus>
+	<p id="note" role="status">The app restarts and shows the sessions on that server. Learning data on this Mac stays here.</p>
+	<div><button type="button" id="cancel">Cancel</button><button type="submit">Connect</button></div>
+</form>
+<script src="connect.js"></script>
+</body>
+</html>

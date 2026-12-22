@@ -43,15 +43,21 @@ ipcRenderer.on("lh:open-settings", (_event, section) => {
 	else pendingOpenSettings = section;
 });
 
+// Paths on this computer mean nothing to a shared server elsewhere: without
+// these entries the page uploads attachments, exactly like a browser.
+const remoteServer = process.argv?.includes("--lh-remote-server") === true;
+
 contextBridge.exposeInMainWorld("lh", {
 	platform: process.platform,
 	takeStartupMessage: () => ipcRenderer.invoke("lh:startup-message:take"),
 	dismissStartupMessage: (id) => ipcRenderer.invoke("lh:startup-message:dismiss", id),
-	// Resolve only a renderer-supplied, OS-backed File. No filesystem API,
-	// uploads, copies, or DOM File IPC to main; sandbox/isolation stay on.
-	getPathForFile: (file) => webUtils.getPathForFile(file),
-	chooseAttachmentFolder: () => ipcRenderer.invoke("lh:attachment:pick", "folder"),
-	openPluginsFolder: () => ipcRenderer.invoke("lh:plugins:open-folder"),
+	...(remoteServer ? {} : {
+		// Resolve only a renderer-supplied, OS-backed File. No filesystem API,
+		// uploads, copies, or DOM File IPC to main; sandbox/isolation stay on.
+		getPathForFile: (file) => webUtils.getPathForFile(file),
+		chooseAttachmentFolder: () => ipcRenderer.invoke("lh:attachment:pick", "folder"),
+		openPluginsFolder: () => ipcRenderer.invoke("lh:plugins:open-folder"),
+	}),
 	// Host-owned preferences only. Main checks the exact sender and key/codec.
 	uiPreferences: {
 		// One cached snapshot per renderer document, before any layout action.
