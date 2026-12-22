@@ -61,6 +61,26 @@ function containsRawHtml(node: RootContent): boolean {
 	return node.type === "html" || ("children" in node && node.children.some(containsRawHtml));
 }
 
+// An inline name can point back to a visible label or code. Expressions
+// need an exact, delimited occurrence in code: "x < 3" is not "x < 3.14".
+// Bare numbers or operators can introduce a precision or a changed operation.
+const identifier = /^[$_\p{ID_Start}][$\p{ID_Continue}]*$/u;
+const words = /[$\p{ID_Continue}]+/gu;
+
+function showsReference(node: RootContent, ref: string): boolean {
+	if (node.type === "footnoteDefinition" || (node.type === "code" && node.lang === "mermaid")) return false;
+	if (node.type === "text" || node.type === "inlineCode" || node.type === "code") {
+		if (identifier.test(ref)) return node.value.match(words)?.includes(ref) ?? false;
+		if (node.type === "text" || !ref.match(words)?.some(word => identifier.test(word))) return false;
+		for (let i = node.value.indexOf(ref); i >= 0; i = node.value.indexOf(ref, i + 1)) {
+			const left = node.value[i - 1], right = node.value[i + ref.length];
+			if ((!left || /[\s=,;([{]/.test(left)) && (!right || /[\s,;)\]}]/.test(right))) return true;
+		}
+		return false;
+	}
+	return "children" in node && node.children.some(child => showsReference(child, ref));
+}
+
 /** Only an author's explicit boundary may hide anything. No guessing from prose,
  * Markdown layout, tutor replies, the rubric or the learner's answer. */
 function boundary(source: string): { start: number; end: number } | null {
@@ -68,12 +88,13 @@ function boundary(source: string): { start: number; end: number } | null {
 	if (offset < 0 || offset !== source.lastIndexOf(marker)) return null;
 	const { children } = parse(source);
 	const i = children.length - 2;
-	const node = children[i], task = children[i + 1];
+	const node = children[i], task = children[i + 1], material = children.slice(0, i);
 	if (i < 1 || node?.type !== "html" || node.value !== marker || node.position?.start.column !== 1
 		|| task?.type !== "paragraph" || !task.position || task.position.start.column !== 1
-		|| task.position.start.line !== task.position.end.line
-		|| !task.children.every(c => c.type === "text") || !children.slice(0, i).some(hasMaterial)
-		|| children.slice(0, i).some(containsRawHtml)) return null;
+		|| !material.some(hasMaterial) || material.some(containsRawHtml)) return null;
+	if (!task.children.some(c => c.type === "text" && c.value.trim())
+		|| !task.children.every(c => c.type === "text" || (c.type === "inlineCode" && !!c.value.trim()
+			&& c.position?.start.line === c.position?.end.line && material.some(n => showsReference(n, c.value))))) return null;
 	const before = children[i - 1]!.position?.end.offset, after = task.position.start.offset;
 	const end = offset + marker.length;
 	if (node.position.start.offset !== offset || node.position.end.offset !== end || before == null || after == null

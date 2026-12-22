@@ -66,12 +66,23 @@ describe("PracticeDock", () => {
 	});
 
 	it("counts only attempts after this pose, even when a call ID is reused", () => {
-		const pose = { messageId: "current", toolCallId: "same" };
+		const pose = { messageId: "current", contentIndex: 0, toolCallId: "same", toolName: "problem" };
 		const problem = fauxAssistantMessage([fauxToolCall("problem", { statement: "New task" }, { id: "same" })]);
 		const history = [newThinkingMessage("same", "Earlier problem"), { ...problem, id: "current" }];
 		assert.equal(hasPracticeAttempt(history, pose), false);
 		assert.equal(hasPracticeAttempt([...history, newThinkingMessage("other", "unrelated")], pose), false);
 		assert.equal(hasPracticeAttempt([...history, newThinkingMessage("same", "")], pose), true);
+		// Native streaming can already display a newer pose that isn't in the saved record.
+		const answered = [...history, newThinkingMessage("same", "Earlier response")];
+		assert.equal(hasPracticeAttempt(answered, { ...pose, messageId: "new-live-owner" }), false);
+		assert.equal(hasPracticeAttempt(history, pose, answered), false, "optimistic attempt is not saved");
+		assert.equal(hasPracticeAttempt(answered, pose, [...answered, history[1]!]), false, "duplicate live owner");
+		assert.equal(hasPracticeAttempt(answered, { ...pose, contentIndex: 1 }), false);
+		assert.equal(hasPracticeAttempt(answered, { ...pose, toolName: "plugin_problem" }), false);
+		assert.equal(hasPracticeAttempt([...answered, history[1]!], pose), false, "duplicate owner ID");
+		const duplicateCalls = { ...problem, id: "current", content: [...problem.content, ...problem.content] };
+		assert.equal(hasPracticeAttempt([duplicateCalls, answered.at(-1)!], pose), false, "ambiguous same-message call ID");
+		assert.equal(hasPracticeAttempt([...history, { ...problem, id: "later" }, answered.at(-1)!], pose), false);
 	});
 
 	it("retains every kind of reference material and folds only the marked final request", () => {
@@ -110,23 +121,25 @@ describe("PracticeDock", () => {
 		assert.match(html, /Read `&lt;!-- lh:task --&gt;` literally\.  Keep this rule/);
 	});
 
-	it("restores a marked request without replacing the editor or its draft", async () => {
-		const fixture = await mountPluginChrome({ activate() {} }, <PracticeDock problemCallId="p" input={{ statement: "Exports fell in the same year.\n\n<!-- lh:task -->\n\nWhy did trade decline?" }}
+	it("restores a marked coding request without replacing the editor or its draft", async () => {
+		const fixture = await mountPluginChrome({ activate() {} }, <PracticeDock problemCallId="p" input={{ statement: "~~~js\nlet depth = 2;\n~~~\n\nReport in mm, rounded to one place.\n\n<!-- lh:task -->\n\nFind `depth`.\nWhy does it change?" }}
 			followUp expanded onExpand={() => {}} onSubmit={() => {}} />);
 		try {
 			const dock = fixture.document.querySelector('[data-testid="practice-dock"]')!;
 			const field = dock.querySelector('[contenteditable]')!;
 			assert.ok(field);
+			assert.match(dock.textContent!, /rounded to one place/);
 			await act(async () => {
 				field.textContent = "My draft";
 				field.dispatchEvent(new fixture.document.defaultView!.Event("input", { bubbles: true }));
 			});
 			const toggle = dock.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
-			assert.doesNotMatch(dock.textContent!, /Why did trade decline/);
+			assert.doesNotMatch(dock.textContent!, /Why does it change/);
 			await act(async () => toggle.click());
-			assert.match(dock.textContent!, /Why did trade decline/);
+			assert.match(dock.textContent!, /Why does it change/);
+			assert.ok([...dock.querySelectorAll("code")].some(code => code.textContent === "depth"));
 			await act(async () => toggle.click());
-			assert.doesNotMatch(dock.textContent!, /Why did trade decline/);
+			assert.doesNotMatch(dock.textContent!, /Why does it change/);
 			assert.equal(dock.querySelector('[contenteditable]'), field);
 			assert.equal(field.textContent, "My draft");
 		} finally { await fixture.close(); }

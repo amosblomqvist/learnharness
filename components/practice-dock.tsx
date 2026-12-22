@@ -4,7 +4,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode
 import type { ViewReaderRef } from "./session-view-readers";
 import { ChevronRightIcon } from "lucide-react";
 import { practiceRetryStatement, practiceStatementExcerpt } from "./practice-retry-statement";
-import type { LhMessage } from "@/src/core";
+import type { LhMessage, PluginSubmissionOccurrence } from "@/src/core";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { Button } from "@/components/ui/button";
 import { joinDictation, useDictationTarget } from "@/components/dictation";
@@ -16,11 +16,19 @@ import { restoreSubmittedText, type PrepareThinkingSubmission } from "./plugin-s
 import { LearnerImageStrip, useLearnerImageClipboard } from "./learner-image-clipboard";
 import { cn } from "@/lib/utils";
 
-/** Bound the search to this pose: historical tool-call IDs can repeat. */
-export function hasPracticeAttempt(messages: readonly LhMessage[], pose: { messageId: string; toolCallId: string }) {
-	for (let i = messages.length - 1; i >= 0; i--) {
-		const message = messages[i]!;
-		if (message.id === pose.messageId) break;
+/** The saved record is the prefix of live history. The dock may already own
+ * a newer streamed pose, or contain an optimistic, unconfirmed first attempt. */
+export function hasPracticeAttempt(saved: readonly LhMessage[], pose: PluginSubmissionOccurrence, live = saved): boolean {
+	const isOwner = (m: LhMessage) => m.id === pose.messageId;
+	const index = live.findIndex(isOwner);
+	const owner = saved[index];
+	if (owner?.role !== "assistant" || owner.id !== pose.messageId || index !== live.findLastIndex(isOwner)) return false;
+	const call = owner.content[pose.contentIndex];
+	if (pose.toolName !== "problem" || call?.type !== "toolCall" || call.name !== pose.toolName || call.id !== pose.toolCallId
+		|| owner.content.some((c, i) => i !== pose.contentIndex && c.type === "toolCall" && c.id === pose.toolCallId)) return false;
+	for (let i = index + 1; i < saved.length; i++) {
+		const message = saved[i]!;
+		if (message.role === "assistant" && message.content.some(c => c.type === "toolCall" && c.id === pose.toolCallId)) break;
 		if (message.role === "custom" && message.customType === "practice-thinking"
 			&& (message.details as { problemCallId?: string } | null)?.problemCallId === pose.toolCallId) return true;
 	}

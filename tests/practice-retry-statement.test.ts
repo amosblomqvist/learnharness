@@ -17,6 +17,46 @@ describe("native retry problem boundary", () => {
 		}
 	});
 
+	it("folds a marked prose paragraph with inline references, including related questions and soft wraps", () => {
+		const prefix = join("Report volumes in mL, rounded to one place.", "~~~js\nconst initial = 14;\nconst total = initial + 3;\n~~~", "| Container | Target |\n|---|---|\n| A | 17 |");
+		for (const newline of ["\n", "\r\n"]) {
+			for (const request of ["Find `total`. Why does `initial + 3` give that result?", "Find `total`.\nWhy does `initial + 3` give that result?"]) {
+				const full = join(prefix, marker, request).replaceAll("\n", newline);
+				assert.deepEqual(practiceRetryStatement(full), {
+					full: join(prefix, request).replaceAll("\n", newline),
+					context: (prefix + "\n\n").replaceAll("\n", newline),
+				});
+			}
+		}
+	});
+
+	it("keeps new code, hidden reference metadata and explicitly structured tasks visible", () => {
+		const prefix = join("The `jobs` queue ends at noon.", "[target]: https://example.net/newValue", "[^1]: Unused: extra.");
+		for (const request of ["Calculate `job`.", "Calculate `newValue`.", "Calculate `extra`.",
+			"Apply `jobs = 5`.", "Use `jobs` and [the target][target].", "Use `jobs` and consult the note.[^1]",
+			"Use `jobs` and $z$.", "Use **`jobs`**.", "First line  \nsecond line.", "Use `jo\nbs`.",
+			"Use `jobs`.\n\nKeep the other condition."]) {
+			const full = join(prefix, marker, request);
+			assert.deepEqual(practiceRetryStatement(full), { full, context: null }, request);
+		}
+		const legacy = join(prefix, "Calculate `jobs`.");
+		assert.deepEqual(practiceRetryStatement(legacy), { full: legacy, context: null });
+	});
+
+	it("does not mistake part of a number, operator, expression or diagram for a visible reference", () => {
+		for (const [prefix, request] of [
+			["The ratio is `3.14`.", "Round to `3` places."],
+			["~~~js\nreturn left <= right;\n~~~", "Use `<` to compare the values."],
+			["~~~js\nreturn left === right;\n~~~", "What changes if you use `==` instead?"],
+			["~~~js\nif (x < 3.14) use(x);\n~~~", "Explain `x < 3`."],
+			["~~~js\nreturn x < limit.id;\n~~~", "Evaluate `x < limit`."],
+			["~~~mermaid\nflowchart LR\ninternalKey[Human label]\n~~~", "Report `internalKey`."],
+		] as const) {
+			const full = join(prefix, marker, request);
+			assert.deepEqual(practiceRetryStatement(full), { full, context: null }, request);
+		}
+	});
+
 	it("leaves all legacy, literal, incomplete or ambiguous statements intact", () => {
 		const examples = [
 			join("In °C.", "Give the answer to two decimals."),
@@ -24,7 +64,7 @@ describe("native retry problem boundary", () => {
 			join(marker, "Explain."), join("# Heading", marker, "Explain."),
 			join("[ref]: /help", marker, "Explain."),
 			join("Facts.", marker), join("Facts.", marker, "Explain.", "Footnote."),
-			join("Facts.", marker, "First line\nsecond line."),
+			join("Facts.", marker, "First line  \nsecond line."),
 			join("Facts.", marker, "Bestimme $I$."),
 			join("Facts.", marker, "- First task"),
 			"Facts.\n" + marker + "\n\nExplain.", "Facts.\n\n" + marker + "\nExplain.",

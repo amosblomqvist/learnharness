@@ -2310,7 +2310,7 @@ export function Chat({
 					onSaveQuestionDraft={(form) => { if (pending) saveQuestionDraft(pending.key, { form }); }}
 					workingRef={workingRef}
 					practice={activeProblem}
-					practiceFollowUp={!!activeProblemOccurrence && !activeProblem?.pluginProblem && hasPracticeAttempt(nativeMessages, activeProblemOccurrence)}
+					practiceFollowUp={!!activeProblemOccurrence && !activeProblem?.pluginProblem && hasPracticeAttempt(canonicalMessages, activeProblemOccurrence, nativeMessages)}
 					pluginPractice={activeProblem?.pluginProblem && activeProblemOccurrence ? {
 						snapshot: activeProblem.pluginProblem, occurrence: activeProblemOccurrence, chatId, draft: pluginProblemDraft(activeProblem.pluginProblem),
 						available: pluginProblemAvailability?.problemId === activeProblem.pluginProblem.problemId && pluginProblemAvailability.status === "available",
