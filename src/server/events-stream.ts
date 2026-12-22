@@ -61,6 +61,9 @@ export function eventsResponse(): Response {
 				const { type, ...payload } = event;
 				frame(`event: ${type}\ndata: ${JSON.stringify(payload)}\n\n`);
 			});
+			// Headers leave with the first bytes, and only they open the client's
+			// EventSource (its resync). Don't make that wait for a heartbeat.
+			frame(": open\n\n");
 			heartbeat = setInterval(() => frame(": ping\n\n"), 25_000);
 
 			teardown = stop;

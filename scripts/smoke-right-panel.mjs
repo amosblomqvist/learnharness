@@ -661,7 +661,8 @@ export function activate(ctx) {
 	const separator = await page.$eval('[aria-label="Resize right panel"]', e => { const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + 100]; });
 	await page.mouse.move(...separator); await page.mouse.down(); await page.mouse.move(separator[0] - 140, separator[1], { steps: 8 }); await page.mouse.up();
 	const desired = await check("Dragged split"); assert.ok(desired > 450);
-	await page.setViewport({ width: 640, height: 750 }); await check("Narrow split");
+	// Browsers below 768px use the phone layout, so this is the narrowest split.
+	await page.setViewport({ width: 768, height: 750 }); await check("Narrow split");
 	await page.setViewport({ width: 1440, height: 900 }); await delay(500);
 	assert.ok(Math.abs((await bounds()).panel.width - desired) < 2, "Temporary clamp never overwrites remembered width");
 	await page.setViewport({ width: 928, height: 750 }); await syntheticWco(184);
@@ -854,8 +855,8 @@ export function activate(ctx) {
 	const activeTitle = () => page.$eval(activeTab, n => n.textContent);
 	const retainedTitle = await activeTitle();
 	await page.focus(`${activeEntry} input`); await page.keyboard.type('Retained overflow draft');
-	await page.setViewport({ width: 640, height: 750 }); assert.equal(await check('Browser 352px frame with native and many plugin tabs'), 224);
-	assert.ok(await page.$eval('[data-page-frame]', e => e.clientWidth === 352));
+	await page.setViewport({ width: 768, height: 750 }); assert.equal(await check('Browser 480px frame with native and many plugin tabs'), 224);
+	assert.ok(await page.$eval('[data-page-frame]', e => e.clientWidth === 480));
 	await page.focus(activeTab); await page.keyboard.press('Home'); await page.waitForFunction(() => document.activeElement.matches('[role="tab"][aria-selected="true"]') && document.activeElement.textContent === 'Side question');
 	assert.equal(await page.$eval('[data-right-panel-tab-strip]', n => n.scrollWidth), await page.$eval('[data-right-panel-tab-strip]', n => n.clientWidth));
 	await page.setViewport({ width: 928, height: 750 }); await syntheticWco(137); await check('WCO 137px with native + overflow');
@@ -923,8 +924,8 @@ export function activate(ctx) {
 	// split. Fit and the wrapping Plan controls must remain reachable there.
 	await goto('/chat/chat_panel_teach_plan'); await click('[aria-label="Panel proof"]'); await settleMotion();
 	await click('[data-testid="plan-chip"]'); await visible(planClose); await assertPlanFit();
-	await page.setViewport({ width: 640, height: 750 }); await check('Plan narrow browser split');
-	assert.ok((await bounds()).main.width <= 128.5, 'cramped main pane exercises wrapping controls');
+	await page.setViewport({ width: 768, height: 750 }); await check('Plan narrow browser split');
+	assert.ok((await bounds()).main.width <= 256.5, 'narrowest main pane exercises wrapping controls');
 	await assertPlanFit();
 	await page.setViewport({ width: 1440, height: 900 }); await check('Plan restored browser split'); await assertPlanFit();
 	await click(planClose); await page.waitForSelector(planFrame, { hidden: true });
