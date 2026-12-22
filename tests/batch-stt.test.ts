@@ -43,6 +43,16 @@ function recording(config: Required<DictationSettings> = defaults, options: Requ
 		headers: { "content-type": "application/octet-stream", "x-dictation-config": encodeURIComponent(JSON.stringify(config)), ...options.headers },
 	});
 }
+/** A recording whose config header omits one key entirely, as an older client
+ *  or another engine's caller would send it. */
+function recordingWithout(omitted: string, config: Required<DictationSettings> = defaults, options: RequestInit = {}) {
+	const header = { ...config } as Record<string, unknown>;
+	delete header[omitted];
+	return new Request(`http://localhost/api/stt/transcribe/${config.engine}`, {
+		method: "POST", body: pcm, ...options,
+		headers: { "content-type": "application/octet-stream", "x-dictation-config": encodeURIComponent(JSON.stringify(header)), ...options.headers },
+	});
+}
 const never = async () => { assert.fail("unexpected transcription"); };
 const neverHex: typeof transcribeHex = async () => { assert.fail("unexpected Hex transcription"); };
 function deps(fetchFn: typeof fetch = never, local = never, hex: typeof transcribeHex = neverHex) { return { fetchFn, local, hex }; }
@@ -186,8 +196,12 @@ test("Hex receives one authenticated WAV request with model and language, and on
 	let calls = 0;
 	const res = await batchTranscriptionPost(recording(config), "hex", deps(never, never, hexWith(async (url, init) => {
 		calls++;
-		assert.equal(String(url), "http://127.0.0.1:49731/transcriptions?model=parakeet_v3&language=pt");
 		assert.equal(init?.method, "POST");
+		const parsed = new URL(String(url));
+		assert.equal(parsed.origin, "http://127.0.0.1:49731");
+		assert.equal(parsed.pathname, "/transcriptions");
+		assert.equal(parsed.searchParams.get("model"), "parakeet_v3");
+		assert.equal(parsed.searchParams.get("language"), "pt");
 		const headers = new Headers(init?.headers);
 		assert.equal(headers.get("authorization"), "Bearer hex_testtoken123");
 		assert.equal(headers.get("content-type"), "audio/wav");
@@ -245,13 +259,13 @@ test("Hex upstream failures map to setup or transient statuses and never echo up
 	const config = { ...defaults, engine: "hex", hexModel: "parakeet_v3" } as const;
 	writeSettings({ version: 1, dictation: config });
 	const cases = [
-		{ code: "unknown-model", upstream: 400, expected: 503 },
-		{ code: "model-not-ready", upstream: 409, expected: 503 },
-		{ code: "unsupported-model", upstream: 400, expected: 503 },
-		{ code: "queue-full", upstream: 429, expected: 502 },
-		{ code: "transcription-failed", upstream: 500, expected: 502 },
+		{ code: "unknown-model", upstream: 400, expected: 503, message: /is not available/ },
+		{ code: "model-not-ready", upstream: 409, expected: 503, message: /Install/ },
+		{ code: "unsupported-model", upstream: 400, expected: 503, message: /does not support/ },
+		{ code: "queue-full", upstream: 429, expected: 502, message: /busy/ },
+		{ code: "transcription-failed", upstream: 500, expected: 502, message: /could not transcribe/ },
 	];
-	for (const { code, upstream, expected } of cases) {
+	for (const { code, upstream, expected, message } of cases) {
 		let calls = 0;
 		const res = await batchTranscriptionPost(recording(config), "hex", deps(never, never, hexWith(async () => {
 			calls++;
@@ -260,16 +274,28 @@ test("Hex upstream failures map to setup or transient statuses and never echo up
 		assert.equal(res.status, expected, code);
 		assert.equal(calls, 1, code);
 		const text = await res.text();
+		assert.match(JSON.parse(text).message, message, code);
 		assert.doesNotMatch(text, /UPSTREAMSECRET/, code);
 	}
 });
 
-test("an empty Hex model is refused and a non-string one is a malformed recording header", async () => {
+test("the strict Hex model header applies only to Hex recordings", async () => {
+	writeSettings({ version: 1, dictation: defaults });
+	let res = await batchTranscriptionPost(recordingWithout("hexModel"), "openai", deps(async () => Response.json({ text: "ok" })));
+	assert.equal(res.status, 200);
+	assert.deepEqual(await res.json(), { text: "ok" });
+	const hexConfig = { ...defaults, engine: "hex", hexModel: "parakeet_v3" } as const;
+	writeSettings({ version: 1, dictation: hexConfig });
+	res = await batchTranscriptionPost(recordingWithout("hexModel", hexConfig), "hex", deps());
+	assert.equal(res.status, 400);
+});
+
+test("an empty Hex model snapshot is stale and a non-string one is a malformed recording header", async () => {
 	const empty = { ...defaults, engine: "hex", hexModel: "" } as const;
 	writeSettings({ version: 1, dictation: empty });
 	let res = await batchTranscriptionPost(recording(empty), "hex", deps());
-	assert.equal(res.status, 503);
-	assert.match((await res.json()).message, /Hex model/);
+	assert.equal(res.status, 409);
+	assert.match((await res.json()).message, /settings changed/);
 	const malformed = { ...defaults, engine: "hex", hexModel: 7 as unknown as string } as const;
 	res = await batchTranscriptionPost(recording(malformed), "hex", deps());
 	assert.equal(res.status, 400);

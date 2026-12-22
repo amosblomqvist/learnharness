@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createDictationLanguageStore } from "../components/dictation-preference.ts";
+import { DEFAULT_HEX_DICTATION_MODEL } from "../src/core/dictation.ts";
 import type { DictationSettings } from "../src/core/settings.ts";
 
 test("engine and language saves preserve the entire confirmed dictation section", async () => {
@@ -9,8 +10,7 @@ test("engine and language saves preserve the entire confirmed dictation section"
 		if (init?.method === "PUT") section = JSON.parse(init.body as string);
 		return Response.json({ settings: { version: 1, dictation: section } });
 	});
-	await store.getConfig();
-	assert.equal((await store.getConfig()).hexModel, "parakeet_unified_en", "the factory Hex model fills an absent field");
+	assert.equal((await store.getConfig()).hexModel, DEFAULT_HEX_DICTATION_MODEL, "the factory Hex model fills an absent field");
 	assert.equal(await store.save("pl"), true);
 	assert.equal(await store.savePatch({ engine: "groq", groqModel: "whisper-large-v3" }), true);
 	assert.deepEqual(section, { engine: "groq", language: "pl", customBaseUrl: "http://localhost:8000/v1", customModel: "speech", groqModel: "whisper-large-v3" });

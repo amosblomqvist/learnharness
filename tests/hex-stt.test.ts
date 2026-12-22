@@ -40,6 +40,20 @@ function allKeys(value: unknown): string[] {
 	return [];
 }
 
+async function hexFailure(promise: Promise<unknown>): Promise<InstanceType<typeof HexSttError>> {
+	const error = await promise.then(() => assert.fail("expected rejection"), (failure: unknown) => failure);
+	if (!(error instanceof HexSttError)) assert.fail(`expected HexSttError, got ${String(error)}`);
+	return error;
+}
+
+const failureMessages: { name: string; status: number; body: object; expected: number; message: RegExp }[] = [
+	{ name: "401 wins over an upstream code", status: 401, body: { error: { code: "unknown-model", message: "UPSTREAMSECRET" } }, expected: 502, message: /Restart Hex/ },
+	{ name: "cancelled", status: 503, body: { error: { code: "cancelled", message: "UPSTREAMSECRET" } }, expected: 502, message: /stopped/ },
+	{ name: "model-load-failed", status: 500, body: { code: "model-load-failed", message: "UPSTREAMSECRET" }, expected: 502, message: /could not transcribe/ },
+	{ name: "bare 500 with an unknown code", status: 500, body: { code: "mystery", message: "UPSTREAMSECRET" }, expected: 502, message: /could not transcribe/ },
+	{ name: "unknown code", status: 418, body: { code: "teapot", message: "UPSTREAMSECRET" }, expected: 502, message: /Hex transcription failed/ },
+];
+
 test("status is ready with malformed model entries dropped, and the response never leaks token, port or pid", async () => {
 	const { fn, calls } = fakeFetch(() => Response.json({ models: [
 		{ id: "parakeet_unified_en", name: "Parakeet Unified EN", installed: true, languages: ["en"], supportsLanguageDetection: false },
@@ -57,11 +71,15 @@ test("status is ready with malformed model entries dropped, and the response nev
 		assert.equal(typeof model.supportsLanguageDetection, "boolean");
 	}
 	assert.equal(calls.length, 1);
+	assert.equal(calls[0]!.init?.method, "GET");
+	assert.equal(calls[0]!.init?.redirect, "error");
+	assert.equal(calls[0]!.init?.cache, "no-store");
 	assert.equal(new URL(calls[0]!.url).origin, "http://127.0.0.1:49731");
 	assert.equal(new Headers(calls[0]!.init?.headers).get("authorization"), "Bearer hex_testtoken123");
 
 	const res = await hexSttStatusResponse({ fetchFn: fn, discoveryFile });
 	assert.equal(res.status, 200);
+	assert.equal(res.headers.get("cache-control"), "no-store");
 	const body = await res.json();
 	assert.equal(body.state, "ready");
 	for (const forbidden of ["token", "port", "pid"]) assert.ok(!allKeys(body).includes(forbidden), forbidden);
@@ -88,6 +106,8 @@ test("another local API version is incompatible and makes no request", async () 
 test("transcribeHex posts the WAV blob to the discovered port and returns the transcript", async () => {
 	const { fn, calls } = fakeFetch((_url, init) => {
 		assert.equal(init?.method, "POST");
+		assert.equal(init?.redirect, "error");
+		assert.equal(init?.cache, "no-store");
 		const headers = new Headers(init?.headers);
 		assert.equal(headers.get("authorization"), "Bearer hex_testtoken123");
 		assert.equal(headers.get("content-type"), "audio/wav");
@@ -124,4 +144,86 @@ test("GET /api/stt/hex returns the status document from the default discovery fi
 	assert.equal(body.state, "ready");
 	assert.equal(body.models[0].id, "parakeet_unified_en");
 	assert.doesNotMatch(JSON.stringify(body), /hex_testtoken123|49731|4242/);
+});
+
+test("status reports unreachable when the model list fails or is unreadable, after one attempt", async () => {
+	const cases: { name: string; reply: () => Response | Promise<Response> }[] = [
+		{ name: "upstream error", reply: () => new Response("boom", { status: 500 }) },
+		{ name: "transport rejection", reply: () => { throw new TypeError("fetch failed"); } },
+		{ name: "unparseable body", reply: () => new Response("not json") },
+	];
+	for (const { name, reply } of cases) {
+		const { fn, calls } = fakeFetch(reply);
+		assert.deepEqual(await hexSttStatus({ fetchFn: fn, discoveryFile }), { state: "unreachable" }, name);
+		assert.equal(calls.length, 1, name);
+	}
+});
+
+test("unusable discovery documents read as not-running without contacting Hex", async () => {
+	const cases: { name: string; raw: string }[] = [
+		{ name: "torn JSON", raw: "{" },
+		{ name: "top-level array", raw: "[]" },
+		{ name: "non-numeric port", raw: JSON.stringify({ ...DISCOVERY, port: "x" }) },
+		{ name: "empty token", raw: JSON.stringify({ ...DISCOVERY, token: "" }) },
+		{ name: "oversized document with valid fields after the padding", raw: JSON.stringify({ padding: "x".repeat(17 * 1024), ...DISCOVERY }) },
+		{ name: "non-string apiVersion", raw: JSON.stringify({ ...DISCOVERY, apiVersion: 2 }) },
+	];
+	for (const { name, raw } of cases) {
+		fs.writeFileSync(discoveryFile, raw);
+		const { fn, calls } = fakeFetch(() => { assert.fail("must not contact Hex"); });
+		assert.deepEqual(await hexSttStatus({ fetchFn: fn, discoveryFile }), { state: "not-running" }, name);
+		assert.equal(calls.length, 0, name);
+	}
+});
+
+test("parseModels accepts a bare array and fills defaults for missing fields", async () => {
+	const { fn } = fakeFetch(() => Response.json([
+		{ id: "bare", name: "Bare", installed: "yes", languages: ["en"], supportsLanguageDetection: "yes" },
+		{ id: "no-name", supportsLanguageDetection: 1 },
+	]));
+	const status = await hexSttStatus({ fetchFn: fn, discoveryFile });
+	assert.equal(status.state, "ready");
+	if (status.state !== "ready") return;
+	assert.deepEqual(status.models.map(model => model.id), ["bare", "no-name"]);
+	assert.equal(status.models[0]!.installed, false, "non-boolean installed coerces false");
+	assert.equal(status.models[0]!.supportsLanguageDetection, false, "non-boolean detection coerces false");
+	assert.equal(status.models[1]!.name, "no-name", "a missing name falls back to the id");
+	assert.equal(status.models[1]!.supportsLanguageDetection, false);
+	for (const model of status.models) assert.equal(typeof model.supportsLanguageDetection, "boolean");
+});
+
+test("transcribeHex maps connection refusal to not-running and other transport failures to generic", async () => {
+	const refused = Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } });
+	const notRunning = await hexFailure(transcribeHex(audio(), "parakeet_v3", "en", new AbortController().signal, { fetchFn: fakeFetch(() => { throw refused; }).fn, discoveryFile }));
+	assert.equal(notRunning.status, 503);
+	assert.match(notRunning.message, /not running/i);
+
+	const generic = await hexFailure(transcribeHex(audio(), "parakeet_v3", "en", new AbortController().signal, { fetchFn: fakeFetch(() => Promise.reject(new TypeError("fetch failed"))).fn, discoveryFile }));
+	assert.equal(generic.status, 502);
+	assert.match(generic.message, /Hex transcription failed/);
+});
+
+test("a malformed Hex success body is a generic 502", async () => {
+	for (const reply of [() => Response.json({ transcript: 42 }), () => new Response("not json")]) {
+		const error = await hexFailure(transcribeHex(audio(), "parakeet_v3", undefined, new AbortController().signal, { fetchFn: fakeFetch(reply).fn, discoveryFile }));
+		assert.equal(error.status, 502);
+		assert.match(error.message, /Hex transcription failed/);
+	}
+});
+
+test("queue-full is recognized from a bare error string or a top-level code", async () => {
+	for (const body of [{ error: "queue-full" }, { code: "queue-full" }]) {
+		const error = await hexFailure(transcribeHex(audio(), "parakeet_v3", "en", new AbortController().signal, { fetchFn: fakeFetch(() => Response.json(body, { status: 429 })).fn, discoveryFile }));
+		assert.equal(error.status, 502);
+		assert.match(error.message, /busy/);
+	}
+});
+
+test("upstream status and code combinations map to fixed messages without echoing upstream text", async () => {
+	for (const { name, status, body, expected, message } of failureMessages) {
+		const error = await hexFailure(transcribeHex(audio(), "parakeet_v3", "en", new AbortController().signal, { fetchFn: fakeFetch(() => Response.json(body, { status })).fn, discoveryFile }));
+		assert.equal(error.status, expected, name);
+		assert.match(error.message, message, name);
+		assert.doesNotMatch(error.message, /UPSTREAMSECRET/, name);
+	}
 });

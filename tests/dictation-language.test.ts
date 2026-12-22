@@ -44,6 +44,17 @@ describe("Nova-3 dictation language contract", () => {
 		}
 	});
 
+	it("hexModel: strict string shape at the write seam, trimmed and empty-dropped by the sanitizer", () => {
+		assert.equal(parseDictationSettingsBody({ hexModel: 7 }).ok, false);
+		assert.equal(parseDictationSettingsBody({ hexModel: "x".repeat(257) }).ok, false);
+		const empty = parseDictationSettingsBody({ hexModel: "" });
+		assert.ok(empty.ok);
+		assert.equal(empty.settings.hexModel, undefined, "an empty model name is not a stored choice");
+		const padded = parseDictationSettingsBody({ hexModel: " parakeet_v3 " });
+		assert.ok(padded.ok);
+		assert.equal(padded.settings.hexModel, "parakeet_v3", "the sanitizer trims the stored id");
+	});
+
 	it("rejects invalid API values and drops invalid stored preferences", () => {
 		assert.deepEqual(parseDictationSettingsBody({}), { ok: true, settings: {} });
 		assert.deepEqual(parseDictationSettingsBody({ language: "multi" }), { ok: true, settings: { language: "multi" } });
@@ -74,7 +85,7 @@ describe("Batch language hint contract", () => {
 	});
 
 	it("resolving an engine switch never rewrites the persisted language alias", () => {
-		for (const engine of ["deepgram", "parakeet", "openai", "groq", "custom"] as const) {
+		for (const engine of ["deepgram", "parakeet", "openai", "groq", "custom", "hex"] as const) {
 			const raw = { version: 1, dictation: { engine, language: "zh-HK" } };
 			const record = sanitizeUserSettings(raw);
 			assert.deepEqual(record, raw);

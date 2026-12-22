@@ -4,7 +4,7 @@ import { afterEach, test } from "node:test";
 import { parseHTML } from "linkedom";
 import { setDictationActive } from "../components/dictation-state.ts";
 import { notifySettingsSaved } from "../components/settings-signal.ts";
-import { AUTH_KEYS, DICTATION_LANGUAGES, selectedDictationEngine, type DictationEngineId, type AuthKeyStatus, type ModelCatalogEntry, type UserSettings } from "../src/core/index.ts";
+import { AUTH_KEYS, DICTATION_LANGUAGES, selectedDictationEngine, type DictationEngineId, type AuthKeyStatus, type HexSttStatus, type ModelCatalogEntry, type UserSettings } from "../src/core/index.ts";
 import { ModelMenuList } from "../components/settings/model-menu.tsx";
 import { InteractionLayersProvider, useInteractionLayers, type InteractionLayersController } from "../components/interaction-layers.tsx";
 let interactionController: InteractionLayersController | undefined;
@@ -50,6 +50,10 @@ async function fixture(failRead = false) {
 		keys: [] as AuthKeyStatus[],
 		selectedOverride: undefined as DictationEngineId | null | undefined,
 		nextWrite: undefined as Promise<Response> | undefined,
+		hex: { state: "ready", models: [
+			{ id: "parakeet_unified_en", name: "Parakeet Unified EN", installed: true, languages: ["en"], supportsLanguageDetection: true },
+			{ id: "parakeet_v3", name: "Parakeet V3", installed: true, languages: ["en"], supportsLanguageDetection: true },
+		] } as HexSttStatus,
 	};
 	const previous = new Map<string, PropertyDescriptor | undefined>();
 	for (const [name, value] of Object.entries({
@@ -62,6 +66,7 @@ async function fixture(failRead = false) {
 		fetch: async (url: string, init?: RequestInit) => {
 			if (url === "/api/keys") return Response.json({ keys: state.keys, providers: [] });
 			if (url === "/api/stt/local") return Response.json({ model: { id: "parakeet", label: "Parakeet", state: "missing", totalBytes: 670_000_000 } });
+			if (url === "/api/stt/hex") return Response.json(state.hex);
 			if (url === "/api/settings") return state.failRead ? Response.json({}, { status: 500 }) : Response.json({ settings: state.record, dictationEngine: state.selectedOverride === undefined ? selectedDictationEngine(state.record.dictation?.engine, state.keys.some(key => key.id === "DEEPGRAM_API_KEY" && key.present)) : state.selectedOverride });
 			assert.equal(url, "/api/settings/dictation");
 			const body = JSON.parse(init!.body as string);
@@ -346,6 +351,50 @@ test("Groq model selection uses the same menu, and capture or an outside click d
 	assert.equal(f.state.record.dictation?.engine, "groq");
 });
 
+test("Hex model row offers installed models and saves the picked one", async () => {
+	const f = await fixture();
+	f.state.record.dictation = { engine: "deepgram", language: "en", hexModel: "parakeet_unified_en" };
+	await act(async () => { notifySettingsSaved("dictation"); });
+	const { KeysSection } = await import("../components/settings/keys-section.tsx");
+	await f.render(<KeysSection />);
+	await click(byTest("dictation-engine"));
+	await click(byTest("dictation-engine-hex"));
+	const model = byTest("dictation-hex-model");
+	assert.match(model.textContent!, /Parakeet Unified EN/);
+	await click(model);
+	const menu = byTest("dictation-hex-model-menu");
+	assert.deepEqual([...menu.querySelectorAll("button")].map(option => option.dataset.testid),
+		["dictation-hex-model-parakeet_unified_en", "dictation-hex-model-parakeet_v3"]);
+	await click(byTest("dictation-hex-model-parakeet_v3"));
+	assert.equal(f.state.record.dictation?.hexModel, "parakeet_v3");
+});
+
+test("a saved Hex model missing from Hex is offered as unavailable", async () => {
+	const f = await fixture();
+	f.state.record.dictation = { engine: "hex", language: "en", hexModel: "ghost_model" };
+	await act(async () => { notifySettingsSaved("dictation"); });
+	const { KeysSection } = await import("../components/settings/keys-section.tsx");
+	await f.render(<KeysSection />);
+	assert.match(byTest("dictation-hex-model").textContent!, /ghost_model \(unavailable\)/);
+	await click(byTest("dictation-hex-model"));
+	const menu = byTest("dictation-hex-model-menu");
+	assert.deepEqual([...menu.querySelectorAll("button")].map(option => option.dataset.testid),
+		["dictation-hex-model-ghost_model", "dictation-hex-model-parakeet_unified_en", "dictation-hex-model-parakeet_v3"]);
+	await click(byTest("dictation-hex-model-parakeet_v3"));
+	assert.equal(f.state.record.dictation?.hexModel, "parakeet_v3");
+});
+
+test("Hex not running hides the model menu and shows the hint", async () => {
+	const f = await fixture();
+	f.state.record.dictation = { engine: "hex", language: "en" };
+	f.state.hex = { state: "not-running" };
+	await act(async () => { notifySettingsSaved("dictation"); });
+	const { KeysSection } = await import("../components/settings/keys-section.tsx");
+	await f.render(<KeysSection />);
+	assert.match(byTest("group-dictation").textContent!, /Hex is not running/);
+	assert.equal(document.querySelector('[data-testid="dictation-hex-model"]'), null);
+});
+
 test("the shared model menu preserves ranking, provider identity, keyboard clamping, and row content", async () => {
 	const f = await fixture();
 	const model = (id: string, provider: string): ModelCatalogEntry => ({
@@ -398,7 +447,7 @@ test("clearing each search restores the complete catalog order with Multilingual
 	}
 });
 
-for (const engine of ["openai", "groq", "custom"] as const) test(`${engine} shows generic language hints without rewriting a saved Deepgram locale`, async () => {
+for (const engine of ["openai", "groq", "custom", "hex"] as const) test(`${engine} shows generic language hints without rewriting a saved Deepgram locale`, async () => {
 	const f = await fixture();
 	f.state.record.dictation = { engine: "deepgram", language: "zh-HK" };
 	await act(async () => { notifySettingsSaved("dictation"); });
@@ -411,7 +460,7 @@ for (const engine of ["openai", "groq", "custom"] as const) test(`${engine} show
 	assert.equal(f.state.record.dictation?.language, "zh-HK");
 	assert.deepEqual(f.state.writes, ["zh-HK"], "only engine selection wrote settings");
 	assert.match(byTest("row-dictation-language").textContent!, /Language hint/);
-	assert.match(byTest("row-dictation-language").textContent!, engine === "custom" ? /support depends on your server/ : /no regional or script selection/);
+	assert.match(byTest("row-dictation-language").textContent!, engine === "custom" ? /support depends on your server/ : engine === "hex" ? /support depends on your Hex model/ : /no regional or script selection/);
 	assert.match(trigger().textContent!, /Chinese/);
 	assert.doesNotMatch(trigger().textContent!, /Cantonese|Mandarin|Traditional|Simplified/);
 	await click(trigger());
