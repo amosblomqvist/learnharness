@@ -12,24 +12,25 @@ describe("session overview Markdown", () => {
 		].join("\n");
 		assert.deepEqual(readOverviewText(source), {
 			headings: [
-				{ index: 0, depth: 3, text: "One small point" },
-				{ index: 1, depth: 1, text: "Main term & x" },
-				{ index: 2, depth: 2, text: "Another point" },
+				{ index: 0, depth: 3, text: "One small point", markdown: "One **small** point" },
+				{ index: 1, depth: 1, text: "Main term & x", markdown: "Main `term` &amp; $x$" },
+				{ index: 2, depth: 2, text: "Another point", markdown: "Another point" },
 			],
 			preview: "Read the lesson. The next line.",
+			previewMarkdown: "Read the [lesson](/chat/test).\nThe next line.\nA third line.",
 		});
 	});
 
 	it("falls back to the opening prose without formatting or callout markers", () => {
 		assert.deepEqual(readOverviewText("> [!IMPORTANT]\n> Keep the **invariant**.\n\n- First step.\n- Second step."), {
-			headings: [], preview: "Keep the invariant. First step.",
+			headings: [], preview: "Keep the invariant. First step.", previewMarkdown: "Keep the **invariant**.",
 		});
-		assert.deepEqual(readOverviewText("```\n# example\n```"), { headings: [], preview: "" });
+		assert.deepEqual(readOverviewText("```\n# example\n```"), { headings: [], preview: "", previewMarkdown: "" });
 	});
 
 	it("keeps empty headings out of the outline without shifting later destinations", () => {
 		assert.deepEqual(readOverviewText("##\n\n### Same\n\n### Same").headings, [
-			{ depth: 3, index: 1, text: "Same" }, { depth: 3, index: 2, text: "Same" },
+			{ depth: 3, index: 1, text: "Same", markdown: "Same" }, { depth: 3, index: 2, text: "Same", markdown: "Same" },
 		]);
 	});
 

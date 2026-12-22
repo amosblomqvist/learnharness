@@ -28,7 +28,7 @@ describe("session overview", () => {
 			learner("me", "How does this work?"), tutor("probe", text("Let’s find out."), call("probe_done", "done")), phaseResult, handoff,
 			tutor("plan", text("# The plan")), tutor("teach", text("## Walk the path"), posed("q", "Where to next?")),
 		]);
-		assert.deepEqual(result.map(section => [section.phase, section.entries.map(entry => entry.text)]), [
+		assert.deepEqual(result.map(section => [section.phase, section.entries.map(entry => entry.kind === "turn" ? entry.heading?.text ?? entry.prose?.text : entry.text)]), [
 			["probe", ["How does this work?", "Let’s find out."]], ["plan", ["The plan"]], ["teach", ["Walk the path"]],
 		]);
 	});
@@ -46,7 +46,7 @@ describe("session overview", () => {
 		const [first, second] = probe.entries;
 		assert.ok(first?.kind === "turn" && second?.kind === "turn");
 		assert.equal(probe.entries.length, 2);
-		assert.deepEqual([first.text, first.preview, second.text], ["Largest so far", "Opening lines.", "Main heading"]);
+		assert.deepEqual([first.heading?.text, first.prose?.text, second.heading?.text], ["Largest so far", "Opening lines.", "Main heading"]);
 		const firstQuestion = first.children[1], secondQuestion = second.children[1];
 		assert.ok(firstQuestion?.kind === "question" && secondQuestion?.kind === "question");
 		assert.deepEqual([firstQuestion.status, secondQuestion.status], ["incorrect", "pending"]);
@@ -66,7 +66,7 @@ describe("session overview", () => {
 		assert.ok(before?.kind === "turn" && artifact?.kind === "demo" && after?.kind === "turn");
 		assert.deepEqual(before.children.map(c => c.kind === "question" && c.status), ["dismissed", "answered"]);
 		assert.equal(artifact.text, "Interactive rings");
-		assert.equal(after.text, "Back to the lesson.");
+		assert.equal(after.prose?.text, "Back to the lesson.");
 		assert.doesNotMatch(JSON.stringify(section), /Raw delivery envelope|My words/);
 	});
 });

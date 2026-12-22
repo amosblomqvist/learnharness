@@ -1,5 +1,5 @@
 import {
-	QUESTION_TOOLS, citationsToReadableText, parseQuestionInput, readPluginQuestionAnswer, readPluginQuestionCancellation,
+	QUESTION_TOOLS, citationsToReadableText, parseQuestionInput, readPluginQuestionAnswer, readPluginQuestionCancellation, repairMathForDisplay,
 	transcriptViewSource, type DemoResult, type LhViewMessage, type LhViewPart, type Phase3, type QuestionAnswerData,
 	type SubagentArtifactData,
 } from "@/src/core";
@@ -11,7 +11,7 @@ export type OverviewQuestionStatus = "correct" | "incorrect" | "did not know" | 
 export type OverviewChild = (
 	| { kind: "heading"; depth: number }
 	| { kind: "question"; status: OverviewQuestionStatus }
-) & { text: string; target: OverviewDestination };
+) & { text: string; markdown: string; target: OverviewDestination };
 
 export interface OverviewDemo {
 	kind: "demo";
@@ -19,18 +19,24 @@ export interface OverviewDemo {
 	target: OverviewDestination;
 }
 
-export interface OverviewTurn {
-	kind: "turn" | "learner";
+export interface OverviewLearner {
+	kind: "learner";
 	id: string;
 	text: string;
-	preview: string;
 	target: OverviewDestination;
+}
+
+export interface OverviewTurn {
+	kind: "turn";
+	id: string;
+	heading?: Extract<OverviewChild, { kind: "heading" }>;
+	prose?: { text: string; markdown: string; target: OverviewDestination };
 	children: OverviewChild[];
 }
 
 export interface OverviewPhase {
 	phase: Phase3;
-	entries: (OverviewTurn | OverviewDemo)[];
+	entries: (OverviewTurn | OverviewLearner | OverviewDemo)[];
 }
 
 type SourceIdentifier = (source: LhViewMessage | LhViewPart) => string | undefined;
@@ -72,9 +78,8 @@ function question(part: LhViewPart): { text: string; status: OverviewQuestionSta
 }
 
 type ProtoTurn = {
-	first: OverviewDestination;
-	firstProse?: OverviewDestination;
-	preview?: string;
+	id: string;
+	prose?: OverviewTurn["prose"];
 	children: OverviewChild[];
 };
 
@@ -88,15 +93,14 @@ export function sessionOverview(rows: readonly LhViewMessage[], entriesAtAnswer:
 	let turn: ProtoTurn | undefined;
 	const flush = () => {
 		if (!turn) return;
-		const { first, firstProse, children, preview } = turn;
+		const { id, children, prose } = turn;
 		turn = undefined;
-		let primary: Extract<OverviewChild, { kind: "heading" }> | undefined;
+		let heading: OverviewTurn["heading"];
 		for (const child of children) {
-			if (child.kind === "heading" && (!primary || child.depth < primary.depth)) primary = child;
+			if (child.kind === "heading" && (!heading || child.depth < heading.depth)) heading = child;
 		}
-		section.entries.push({ kind: "turn", id: first.id, target: primary?.target ?? firstProse ?? first,
-			text: primary?.text || preview || (firstProse ? "Tutor turn" : "Question turn"),
-			preview: primary ? preview ?? "" : "", children: children.filter(child => child !== primary) });
+		if (prose || children.length) section.entries.push({ kind: "turn", id, heading, prose,
+			children: children.filter(child => child !== heading) });
 	};
 	const phase = (next: Phase3) => {
 		if (next === section.phase) return;
@@ -104,7 +108,7 @@ export function sessionOverview(rows: readonly LhViewMessage[], entriesAtAnswer:
 		section = { phase: next, entries: [] };
 		phases.push(section);
 	};
-	const start = (id: string) => turn ??= { first: { id }, children: [] };
+	const start = (id: string) => turn ??= { id, children: [] };
 
 	for (const [index, row] of rows.entries()) {
 		if (row.role === "assistant") {
@@ -118,19 +122,19 @@ export function sessionOverview(rows: readonly LhViewMessage[], entriesAtAnswer:
 					const id = identify(part);
 					if (!id) continue;
 					const current = start(id);
-					current.firstProse ??= { id };
 					const summary = summarize(part, part.text);
-					if (summary.preview) current.preview ||= summary.preview;
-					for (const { depth, index, text } of summary.headings) current.children.push({ kind: "heading", depth, text, target: { id, heading: { index, depth } } });
+					if (summary.preview) current.prose ??= { text: summary.preview, markdown: summary.previewMarkdown, target: { id } };
+					for (const { depth, index, text, markdown } of summary.headings) current.children.push({ kind: "heading", depth, text, markdown, target: { id, heading: { index, depth } } });
 					continue;
 				}
 				const details = question(part);
 				if (!details) continue;
 				const id = identify(part);
 				if (!id) continue;
-				const summary = summarize(part, details.text);
+				const summary = summarize(part, repairMathForDisplay(details.text));
 				start(id).children.push({ kind: "question", status: details.status,
-					text: summary.preview || summary.headings[0]?.text || "Question", target: { id } });
+					text: summary.preview || summary.headings[0]?.text || "Question",
+					markdown: summary.previewMarkdown || summary.headings[0]?.markdown || "", target: { id } });
 			}
 			if (seams?.has(row.parts.length)) flush();
 			continue;
@@ -153,7 +157,7 @@ export function sessionOverview(rows: readonly LhViewMessage[], entriesAtAnswer:
 		if (!text && !row.parts.some(part => part.type === "image")) continue;
 		flush();
 		const id = identify(row);
-		if (id) section.entries.push({ kind: "learner", id, text: text || "Image", preview: "", target: { id }, children: [] });
+		if (id) section.entries.push({ kind: "learner", id, text: text || "Image", target: { id } });
 	}
 	flush();
 	return phases;

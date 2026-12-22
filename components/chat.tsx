@@ -121,7 +121,7 @@ import type { SessionInputViewReader, SessionViewTargets, NativeQuestionViewStat
 import type { DispatchJobStatus, Phase3, QuestionAnswerData, QuestionFormDraft, TurnUsage, SessionPricing } from "@/src/core";
 import { isSubagentSteer, newestLearnerTurnFrom, transcriptTeachingCut } from "./transcript-rows";
 import { renderTranscriptFlow, type TranscriptEntry, type TranscriptEntryKind, type TranscriptGroup } from "./transcript-flow";
-import { TranscriptNote, TranscriptWorkingNote } from "./transcript-entry";
+import { TranscriptNote, TranscriptWorkingNote, transcriptLearnerSurfaceClass } from "./transcript-entry";
 import { TRANSCRIPT_QUIET_ACTION_INK, TranscriptEntryActions, transcriptActionAnchor } from "./transcript-entry-actions";
 import { transcriptEntryIdentity } from "./transcript-entry-identity";
 import { useDemoTranscriptRows, useRestoredDemoPanels } from "./demo-transcript";
@@ -1853,7 +1853,9 @@ export function Chat({
 	const canonicalSourceIds = useMemo(() => new Set(canonicalMessages.map(message => message.id)), [canonicalMessages]);
 	const transcriptIds = useMemo(() => transcriptEntryIdentity(canonicalMessages), [canonicalMessages]);
 	const structurePanel = useSessionStructurePanel(kind === "practice" ? undefined : surfaceTarget);
-	const [structureFilters, setStructureFilters] = useState<StructureOptions>({ headings: false, previews: false, questions: true, demos: false });
+	const [structureFilters, setStructureFilters] = useState<StructureOptions>({
+		headings: true, subheadings: false, learner: true, prose: false, questions: true, demos: false,
+	});
 	const structureOpen = structurePanel.root !== null;
 	const overviewId = useCallback((source: LhViewMessage | LhViewPart) => structureOpen ? transcriptIds.entry(source, "overview") : undefined, [structureOpen, transcriptIds]);
 	const overview = useMemo(() => structureOpen ? sessionOverview(messages, sideEntries, phases, overviewId) : [], [structureOpen, messages, sideEntries, phases, overviewId]);
@@ -2094,7 +2096,7 @@ export function Chat({
 		const learnerText = m.parts.filter(part => part.type === "text").map(part => part.text).join("\n");
 		const learnerImages = m.parts.filter(part => part.type === "image");
 		const learner = single("learner", <div data-testid="user-message" data-learner-passage="" data-transcript-row="" data-older-transcript-row={older}
-			className="w-full border-l-[calc(3ch-14px)] border-muted-foreground/30 bg-card py-1 pl-[14px] pr-4 font-ui text-xs">
+			className={cn(transcriptLearnerSurfaceClass, "w-full py-1 pl-[14px] pr-4 font-ui text-xs")}>
 			<div className="font-medium uppercase tracking-wide text-muted-foreground">You</div>
 			<div className="lh-prose whitespace-pre-wrap text-foreground" data-transcript-entry-text="">
 				<PathText text={learnerText} />

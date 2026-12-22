@@ -518,6 +518,16 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 .lh-prose :where([data-streamdown="heading-5"], [data-lh-md-heading="5"]) { @apply text-base; }
 .lh-prose :where([data-streamdown="heading-6"], [data-lh-md-heading="6"]) { @apply text-sm; }
 
+/* The outline uses the transcript's inline rendering, not its block layout.
+   Let the surrounding single-line row set size, weight, and truncation. */
+.lh-structure-markdown .lh-prose {
+	display: inline;
+	font: inherit;
+}
+.lh-structure-markdown .lh-prose > :first-child { display: inline; }
+.lh-structure-markdown .lh-prose > :not(:first-child) { display: none; }
+.lh-structure-markdown .lh-prose br { display: none; }
+
 /* lh-input (owner, typography round 2): lh-prose's 1.5 READING leading
    makes typing carets tower over the glyphs — the caret fills the line
    box (24px at 16px text, ~2× the glyph height). Inputs are not

@@ -8,13 +8,18 @@ interface TextNode {
 	children?: readonly TextNode[];
 	value?: string;
 	alt?: string | null;
+	position?: { start: { offset?: number }; end: { offset?: number } };
 }
 
-export interface OverviewHeading {
+interface OverviewSnippet {
+	text: string;
+	markdown: string;
+}
+
+export interface OverviewHeading extends OverviewSnippet {
 	depth: number;
 	/** Position among this passage's top-level Markdown headings. */
 	index: number;
-	text: string;
 }
 
 const parserOptions = { extensions: [math({ singleDollarTextMath: true })], mdastExtensions: [mathFromMarkdown()] };
@@ -32,14 +37,26 @@ function inlineText(node: TextNode): string {
 	}
 }
 
-function* proseLines(nodes: readonly TextNode[], inQuote = false): Generator<string> {
+const alert = /^\[!(note|tip|important|warning|caution)\][ \t]*(?:\r?\n|$)/i;
+
+function inlineSource(node: TextNode, source: string) {
+	const first = node.children?.[0]?.position?.start.offset;
+	const last = node.children?.at(-1)?.position?.end.offset;
+	return first === undefined || last === undefined ? "" : source.slice(first, last);
+}
+
+function* proseParagraphs(nodes: readonly TextNode[], source: string, inQuote = false): Generator<OverviewSnippet> {
 	for (const [index, node] of nodes.entries()) {
 		if (node.type === "paragraph") {
-			const text = inlineText(node);
-			const line = inQuote && index === 0 ? text.replace(/^\[!(note|tip|important|warning|caution)\][ \t]*(?:\r?\n|$)/i, "") : text;
-			for (const raw of line.split(/\r?\n/)) if (raw.trim()) yield raw.trim();
+			let text = inlineText(node);
+			let markdown = inlineSource(node, source);
+			if (inQuote) {
+				markdown = markdown.replace(/(\r?\n)(?: {0,3}>[ \t]?)+/g, "$1");
+				if (index === 0) { text = text.replace(alert, ""); markdown = markdown.replace(alert, ""); }
+			}
+			if (text.trim()) yield { text, markdown: markdown.trim() };
 		} else if (node.type === "blockquote" || node.type === "list" || node.type === "listItem") {
-			yield* proseLines(node.children ?? [], node.type === "blockquote");
+			yield* proseParagraphs(node.children ?? [], source, inQuote || node.type === "blockquote");
 		}
 	}
 }
@@ -56,18 +73,21 @@ export function compactOverviewText(text: string): string {
 /** Inspect source Markdown, not strings that only look like headings inside
  * examples, quotes or lists. Use the same legacy math input as the transcript. */
 export function readOverviewText(markdown: string) {
-	const { children } = fromMarkdown(transformMathDelimiters(markdown), parserOptions);
+	const source = transformMathDelimiters(markdown);
+	const { children } = fromMarkdown(source, parserOptions);
 	let headingIndex = 0;
 	const headings = children.flatMap((node): OverviewHeading[] => {
 		if (node.type !== "heading") return [];
 		const index = headingIndex++;
 		const text = compactOverviewText(inlineText(node));
-		return text ? [{ depth: node.depth, index, text }] : [];
+		return text ? [{ depth: node.depth, index, text, markdown: inlineSource(node, source) }] : [];
 	});
-	const lines = [];
-	for (const line of proseLines(children)) {
-		lines.push(line);
+	const lines: string[] = [];
+	let previewMarkdown = "";
+	for (const paragraph of proseParagraphs(children, source)) {
+		previewMarkdown ||= paragraph.markdown;
+		lines.push(...paragraph.text.split(/\r?\n/).filter(line => line.trim()).slice(0, 2 - lines.length));
 		if (lines.length === 2) break;
 	}
-	return { headings, preview: compactOverviewText(lines.join(" ")) };
+	return { headings, preview: compactOverviewText(lines.join(" ")), previewMarkdown };
 }

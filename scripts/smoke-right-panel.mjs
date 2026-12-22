@@ -85,6 +85,16 @@ export function activate(ctx) {
 		{ id: "u", role: "user", content: "Synthetic question", timestamp: 1 },
 		{ id: "a", role: "assistant", api: "openai-completions", provider: "custom", model: "synthetic", usage, stopReason: "toolUse", timestamp: 2, content: [{ type: "toolCall", id: "probe_panel", name: "probe", arguments: { question: "What is one plus one?", options: [{ value: "two", label: "2" }, { value: "three", label: "3" }], correctAnswer: "two", explanation: "One plus one is two." } }] },
 	] }));
+	const outlineMessages = Array.from({ length: 60 }, (_, i) => {
+		const id = `probe${i}`;
+		return { type: "toolCall", id, name: "probe", arguments: { question: `Question ${i}: what is $x^2$?`, options: [{ value: "a", label: "A" }, { value: "b", label: "B" }], correctAnswer: "a", explanation: "A is correct." } };
+	});
+	fs.writeFileSync(path.join(data, "chats/chat_panel_outline.json"), JSON.stringify({
+		version: 1, id: "chat_panel_outline", title: "Long outline", kind: "teach", createdAt: at, updatedAt: at, tree: { nodes: [], edges: [], version: 1 }, messages: [
+			{ id: "u", role: "user", content: "Synthetic lesson", timestamp: 1 },
+			{ id: "a", role: "assistant", api: "openai-completions", provider: "custom", model: "synthetic", usage, content: outlineMessages, stopReason: "toolUse", timestamp: 2 },
+		],
+	}));
 	// Dedicated cramped-session fixtures carry a real completed plan tool
 	// turn as well as phase/action chrome (the earlier native tests retain
 	// their original, minimal transcript).
@@ -353,6 +363,18 @@ export function activate(ctx) {
 	assert.equal(hiddenBounds.overhang, 0, 'main column ends at the frame edge with the retained panel hidden at fractional zoom');
 	assert.deepEqual(hiddenBounds.page, hiddenBounds.viewport, 'hiding the panel does not add page overflow');
 	console.log('Retained panel does not overflow the page at fractional zoom');
+
+	await goto('/chat/chat_panel_outline');
+	await click('[data-testid="session-structure-chip"]:enabled');
+	const outlineScroll = '[data-session-structure] .lh-overlay-scroll';
+	await visible(`${outlineScroll} .katex`);
+	const outlineBounds = await page.$eval(outlineScroll, scroller => {
+		const root = document.scrollingElement;
+		return { clips: scroller.scrollHeight > scroller.clientHeight, page: root.scrollHeight, viewport: root.clientHeight };
+	});
+	assert.ok(outlineBounds.clips, 'the long outline must overflow its scroller to exercise the regression');
+	assert.equal(outlineBounds.page, outlineBounds.viewport, 'the long outline must not add an outer page scrollbar');
+	console.log('Long Session Structure scrolls within its own panel');
 
 	// Keep the anchor's size, viewport and page size stable: only its x moves.
 	await goto('/plugins/panel-proof/editor-tab');
